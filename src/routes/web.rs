@@ -1,11 +1,25 @@
 use laravel::auth::{Authenticate, Authenticated, RedirectIfAuthenticated};
+use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 
-use crate::http::handlers::{adm, auth, erp, welcome};
+use crate::http::handlers::{adm, auth, erp, site};
 use crate::models::User;
 
 pub fn routes(route: &mut Router) {
-    route.get("/", welcome::show);
+    // Public institutional website
+    route.get("/", site::home);
+    route.get("/escritorio", site::office);
+    route.get("/atuacao", site::practice_areas);
+    route.get("/atuacao/{slug}", site::practice_area);
+    route.get("/agendamento", site::booking);
+    route.get("/clientes", site::clients);
+    route.get("/contato", site::contact);
+    route
+        .post("/contato", site::store_contact)
+        .middleware(Throttle::per_minute(5));
+    route
+        .post("/agendamento", site::store_booking)
+        .middleware(Throttle::per_minute(5));
 
     route.middleware(RedirectIfAuthenticated).group(|route| {
         route.get("/login", auth::show_login);
