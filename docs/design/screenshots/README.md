@@ -1,0 +1,16 @@
+# Website Verification Screenshots
+
+Captured from the local production build on 2026-12-02 in Chromium at device scale factor 1. The full-page JPEGs use 1440 × 1000, 768 × 1024, and 375 × 812 viewports. The capture checks waited for fonts and scrolled each page to load its images.
+
+The screenshots show the site after choosing **Recusar mapa**. The Contact screenshot therefore shows the map placeholder and directions link, and the chatbot is closed on all pages.
+
+| Route | Desktop | Tablet | Mobile |
+| --- | --- | --- | --- |
+| `/` | [1440](home-desktop.jpg) | [768](home-tablet.jpg) | [375](home-mobile.jpg) |
+| `/escritorio` | [1440](escritorio-desktop.jpg) | [768](escritorio-tablet.jpg) | [375](escritorio-mobile.jpg) |
+| `/atuacao` | [1440](atuacao-desktop.jpg) | [768](atuacao-tablet.jpg) | [375](atuacao-mobile.jpg) |
+| `/atuacao/direito-empresarial` | [1440](direito-empresarial-desktop.jpg) | [768](direito-empresarial-tablet.jpg) | [375](direito-empresarial-mobile.jpg) |
+| `/agendamento` | [1440](agendamento-desktop.jpg) | [768](agendamento-tablet.jpg) | [375](agendamento-mobile.jpg) |
+| `/clientes` | [1440](clientes-desktop.jpg) | [768](clientes-tablet.jpg) | [375](clientes-mobile.jpg) |
+| `/contato` | [1440](contato-desktop.jpg) | [768](contato-tablet.jpg) | [375](contato-mobile.jpg) |
+| `/privacidade` | [1440](privacidade-desktop.jpg) | [768](privacidade-tablet.jpg) | [375](privacidade-mobile.jpg) |
