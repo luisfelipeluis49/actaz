@@ -4,10 +4,12 @@
 //! booking forms capture leads (`source = "website_form"`) for the firm resolved
 //! from the request host, with LGPD consent, a honeypot field and rate limiting.
 
+use laravel::head::{self, Head};
 use laravel::inertia::{self, Page, props};
 use laravel::model::create;
 use laravel::prelude::*;
 use laravel::validation::ValidRequest;
+use serde_json::{Value, json};
 
 use crate::events::ContactCreated;
 use crate::http::middleware::resolve_firm::resolve_public_firm;
@@ -29,39 +31,210 @@ const LEAD_SOURCE: &str = "website_form";
 const CHATBOT_LEAD_SOURCE: &str = "website_chatbot";
 const THANK_YOU: &str = "Recebemos sua mensagem. Em breve entraremos em contato.";
 
-pub async fn home() -> Page {
-    inertia::render("Site/Home", props! {})
+pub async fn home(request: Request) -> laravel::Result<Page> {
+    render_site_page(&request, "Site/Home", "/", "Home").await
 }
 
-pub async fn office() -> Page {
-    inertia::render("Site/Office", props! {})
+pub async fn office(request: Request) -> laravel::Result<Page> {
+    render_site_page(&request, "Site/Office", "/escritorio", "Escritório").await
 }
 
-pub async fn practice_areas() -> Page {
-    inertia::render("Site/PracticeAreas", props! {})
+pub async fn practice_areas(request: Request) -> laravel::Result<Page> {
+    render_site_page(&request, "Site/PracticeAreas", "/atuacao", "Áreas de Atuação").await
 }
 
-pub async fn practice_area(Params(slug): Params<String>) -> laravel::Result<Page> {
+pub async fn practice_area(Params(slug): Params<String>, request: Request) -> laravel::Result<Page> {
     let Some((slug, title)) = PRACTICE_AREAS.iter().find(|(s, _)| *s == slug) else {
         return Err(laravel::abort(404));
     };
 
+    let firm = resolve_public_firm(Some(&request.host())).await?;
+    let seo = site_seo(firm.as_ref(), &format!("/atuacao/{slug}"))?;
+    merge_site_title(firm.as_ref(), title);
     Ok(inertia::render(
         "Site/PracticeArea",
-        props! { slug => *slug, title => *title },
+        props! { slug => *slug, title => *title, seo },
     ))
 }
 
-pub async fn booking() -> Page {
-    inertia::render("Site/Booking", props! {})
+pub async fn booking(request: Request) -> laravel::Result<Page> {
+    render_site_page(&request, "Site/Booking", "/agendamento", "Agendamento").await
 }
 
-pub async fn clients() -> Page {
-    inertia::render("Site/Clients", props! {})
+pub async fn clients(request: Request) -> laravel::Result<Page> {
+    render_site_page(&request, "Site/Clients", "/clientes", "Clientes").await
 }
 
-pub async fn contact() -> Page {
-    inertia::render("Site/Contact", props! {})
+pub async fn contact(request: Request) -> laravel::Result<Page> {
+    render_site_page(&request, "Site/Contact", "/contato", "Contato").await
+}
+
+pub async fn privacy(request: Request) -> laravel::Result<Page> {
+    render_site_page(&request, "Site/Privacy", "/privacidade", "Política de Privacidade").await
+}
+
+pub async fn sitemap(request: Request) -> laravel::Result<Response> {
+    let firm = resolve_public_firm(Some(&request.host())).await?;
+    let origin = canonical_origin(firm.as_ref());
+    let paths = [
+        "/",
+        "/escritorio",
+        "/atuacao",
+        "/agendamento",
+        "/clientes",
+        "/contato",
+        "/privacidade",
+    ];
+    let area_paths = PRACTICE_AREAS.iter().map(|(slug, _)| format!("/atuacao/{slug}"));
+    let urls = origin
+        .as_ref()
+        .map(|origin| {
+            paths
+                .iter()
+                .map(|path| format!("<url><loc>{origin}{path}</loc></url>"))
+                .chain(area_paths.map(|path| format!("<url><loc>{origin}{path}</loc></url>")))
+                .collect::<String>()
+        })
+        .unwrap_or_default();
+
+    Ok(format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">{urls}</urlset>")
+        .with_header("content-type", "application/xml; charset=utf-8"))
+}
+
+pub async fn robots(request: Request) -> laravel::Result<Response> {
+    let firm = resolve_public_firm(Some(&request.host())).await?;
+    let sitemap = canonical_origin(firm.as_ref())
+        .map(|origin| format!("Sitemap: {origin}/sitemap.xml\n"))
+        .unwrap_or_default();
+    Ok(
+        format!("User-agent: *\nAllow: /\nDisallow: /login\nDisallow: /erp\nDisallow: /adm\n{sitemap}")
+            .with_header("content-type", "text/plain; charset=utf-8"),
+    )
+}
+
+async fn render_site_page(request: &Request, component: &str, path: &str, title: &str) -> laravel::Result<Page> {
+    let firm = resolve_public_firm(Some(&request.host())).await?;
+    let seo = site_seo(firm.as_ref(), path)?;
+    merge_site_title(firm.as_ref(), title);
+    Ok(inertia::render(component, props! { seo }))
+}
+
+fn merge_site_title(firm: Option<&Firm>, title: &str) {
+    let name = firm.map(|firm| firm.name.as_str()).unwrap_or("Gammaro & Gonçalves");
+    head::merge(Head::new().exact_title(format!("{title} | {name}")));
+}
+
+fn site_seo(firm: Option<&Firm>, path: &str) -> laravel::Result<Value> {
+    let origin = canonical_origin(firm);
+    let name = firm
+        .map(|firm| firm.name.as_str())
+        .unwrap_or("Gammaro & Gonçalves Advogados");
+    let mut service = json!({
+        "@context": "https://schema.org",
+        "@type": "LegalService",
+        "name": name,
+    });
+    if let Some(origin) = origin.as_deref() {
+        service["url"] = json!(format!("{origin}/"));
+    }
+    if let Some(firm) = firm {
+        if let Some(phone) = firm.phone.as_deref().filter(|value| is_public_phone(value)) {
+            service["telephone"] = json!(phone);
+        }
+        if let Some(address) = firm.address.as_deref().filter(|value| is_public_metadata(value)) {
+            service["address"] = json!({ "@type": "PostalAddress", "streetAddress": address });
+        }
+    }
+    let json_ld = service_json_ld(&service);
+    let mut metadata = json!({ "firmName": name, "jsonLd": json_ld });
+    if let Some(origin) = origin {
+        metadata["canonicalUrl"] = json!(format!("{origin}{path}"));
+    }
+    Ok(metadata)
+}
+
+fn service_json_ld(service: &Value) -> String {
+    serde_json::to_string(service)
+        .unwrap_or_else(|_| "{}".to_string())
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e")
+        .replace('&', "\\u0026")
+}
+
+#[cfg(test)]
+mod seo_serialization_tests {
+    use super::{is_public_phone, service_json_ld};
+    use serde_json::json;
+
+    #[test]
+    fn json_ld_escapes_html_significant_characters() {
+        let encoded = service_json_ld(&json!({ "name": "Firm <script>&" }));
+        assert!(encoded.contains("\\u003cscript\\u003e\\u0026"));
+        assert!(!encoded.contains('<'));
+    }
+
+    #[test]
+    fn placeholder_phone_numbers_are_not_public_metadata() {
+        assert!(!is_public_phone("+55 11 0000-0000"));
+        assert!(!is_public_phone("placeholder"));
+        assert!(is_public_phone("+55 11 98765-4321"));
+    }
+}
+
+fn canonical_origin(firm: Option<&Firm>) -> Option<String> {
+    if let Some(domain) = firm
+        .and_then(|firm| firm.domain.as_deref())
+        .filter(|domain| is_trusted_domain(domain))
+    {
+        return Some(format!("https://{domain}"));
+    }
+
+    let app_url = std::env::var("APP_URL").unwrap_or_else(|_| "http://localhost:8000".into());
+    let origin = app_url.strip_suffix('/').unwrap_or(&app_url);
+    let (scheme, authority) = origin.split_once("://")?;
+    let valid_scheme = matches!(scheme, "https" | "http");
+    let mut authority_parts = authority.split(':');
+    let host = authority_parts.next().unwrap_or_default();
+    let port = authority_parts.next();
+    let valid_authority = is_trusted_domain(host)
+        && authority_parts.next().is_none()
+        && port.is_none_or(|port| port.parse::<u16>().is_ok_and(|port| port > 0));
+    if valid_scheme && valid_authority {
+        Some(origin.to_string())
+    } else {
+        None
+    }
+}
+
+fn is_trusted_domain(domain: &str) -> bool {
+    !domain.is_empty()
+        && domain.len() <= 253
+        && domain.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && label.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+                && label.as_bytes().last().is_some_and(u8::is_ascii_alphanumeric)
+                && label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        })
+}
+
+fn is_public_metadata(value: &str) -> bool {
+    let value = value.trim();
+    !value.is_empty()
+        && !value.to_ascii_lowercase().contains("placeholder")
+        && !value.to_ascii_lowercase().contains("confirmar")
+        && !value
+            .chars()
+            .all(|character| !character.is_ascii_digit() || character == '0')
+}
+
+fn is_public_phone(value: &str) -> bool {
+    if !is_public_metadata(value) {
+        return false;
+    }
+
+    let digits = value.chars().filter(char::is_ascii_digit).collect::<String>();
+    !digits.is_empty() && !digits.chars().all(|digit| digit == '0') && !digits.ends_with("00000000")
 }
 
 /// Return only the resolved firm's public FAQ entries for browser-side semantic matching.

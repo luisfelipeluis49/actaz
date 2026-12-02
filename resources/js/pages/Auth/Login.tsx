@@ -4,7 +4,9 @@ import { ptBR } from '../../i18n/pt-BR';
 export default function Login() {
     return (
         <div className="min-h-screen bg-slate-100 flex items-center justify-center p-6">
-            <Head title={`${ptBR.auth.title} — ${ptBR.appName}`} />
+            <Head title={`${ptBR.auth.title} — ${ptBR.appName}`}>
+                <meta name="robots" content="noindex, nofollow" />
+            </Head>
             <div className="w-full max-w-md bg-white rounded-xl shadow-sm border border-slate-200 p-8">
                 <h1 className="text-2xl font-semibold text-slate-900">{ptBR.auth.title}</h1>
                 <p className="text-sm text-slate-600 mt-1 mb-6">{ptBR.auth.subtitle}</p>

@@ -14,9 +14,9 @@ pub fn routes(route: &mut Router) {
     route.get("/agendamento", site::booking);
     route.get("/clientes", site::clients);
     route.get("/contato", site::contact);
-    route.get("/privacidade", || async {
-        laravel::inertia::render("Site/Privacy", laravel::inertia::props! {})
-    });
+    route.get("/privacidade", site::privacy);
+    route.get("/sitemap.xml", site::sitemap);
+    route.get("/robots.txt", site::robots);
     route
         .post("/contato", site::store_contact)
         .middleware(Throttle::per_minute(5));

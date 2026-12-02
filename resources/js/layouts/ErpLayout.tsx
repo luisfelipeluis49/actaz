@@ -1,4 +1,4 @@
-import { Link, router, usePage } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 import { ptBR } from '../i18n/pt-BR';
 
@@ -57,6 +57,9 @@ export default function ErpLayout({ firmName, title, children }: ErpLayoutProps)
 
     return (
         <div className="min-h-screen bg-slate-50 text-slate-900 flex">
+            <Head>
+                <meta name="robots" content="noindex, nofollow" />
+            </Head>
             <aside className="w-72 shrink-0 bg-slate-900 text-slate-100 flex flex-col border-r border-slate-800">
                 <div className="px-5 py-4 border-b border-slate-800">
                     <Link href="/erp" className="text-lg font-semibold tracking-tight text-white">

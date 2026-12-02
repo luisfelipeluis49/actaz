@@ -2,9 +2,9 @@ import { Head, Link, usePage } from '@inertiajs/react';
 import { type ReactNode, useState } from 'react';
 
 import { areaHref, firm, mainNav, type NavKey, practiceAreas } from '../components/site/content';
-import { PrivacyConsentProvider, usePrivacyConsent } from '../components/site/PrivacyConsent';
 import WebsiteChatbot from '../components/site/WebsiteChatbot';
 import { Container, cx, Line, type } from '../components/site/ui';
+import { PrivacyConsentProvider, usePrivacyConsent } from '../components/site/PrivacyConsent';
 import cloverLogo from '../../images/site/clover-logo.png';
 import footerDivider from '../../images/site/footer-divider-1004.svg';
 import footerDividerWide from '../../images/site/footer-divider-1596.svg';
@@ -27,27 +27,15 @@ const copyrightYearFormatter = new Intl.DateTimeFormat('pt-BR', {
     year: 'numeric',
 });
 
-const jsonLd = {
-    '@context': 'https://schema.org',
-    '@type': 'LegalService',
-    name: firm.legalName,
-    telephone: '+55 11 97272-8282',
-    email: firm.email,
-    address: {
-        '@type': 'PostalAddress',
-        streetAddress: 'Av. Ibirapuera, 2907 Conj. 1315',
-        addressLocality: 'São Paulo',
-        addressRegion: 'SP',
-        postalCode: '04029-200',
-        addressCountry: 'BR',
-    },
-    openingHours: 'Mo-Fr 09:00-18:00',
-};
-
 /** Public website shell: SEO head, sand background, footer and the status toast. */
 export default function SiteLayout({ title, description, children }: LayoutProps) {
-    const { copyrightYear, status } = usePage<{ copyrightYear?: number; status?: string | null }>().props;
-    const fullTitle = `${title} | ${firm.name}`;
+    const { copyrightYear, status, seo } = usePage<{
+        copyrightYear?: number;
+        status?: string | null;
+        seo?: { canonicalUrl?: string; firmName: string; jsonLd: string };
+    }>().props;
+    const siteName = seo?.firmName ?? firm.name;
+    const fullTitle = `${title} | ${siteName}`;
 
     return (
         <PrivacyConsentProvider>
@@ -56,10 +44,12 @@ export default function SiteLayout({ title, description, children }: LayoutProps
                     <meta name="description" content={description} />
                     <meta property="og:type" content="website" />
                     <meta property="og:locale" content="pt_BR" />
-                    <meta property="og:site_name" content={firm.name} />
+                    <meta property="og:site_name" content={siteName} />
                     <meta property="og:title" content={fullTitle} />
                     <meta property="og:description" content={description} />
-                    <script type="application/ld+json">{JSON.stringify(jsonLd)}</script>
+                    {seo?.canonicalUrl && <meta property="og:url" content={seo.canonicalUrl} />}
+                    {seo?.canonicalUrl && <link rel="canonical" href={seo.canonicalUrl} />}
+                    {seo && <script type="application/ld+json">{seo.jsonLd}</script>}
                 </Head>
 
                 <a
