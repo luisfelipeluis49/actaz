@@ -1,0 +1,28 @@
+name: Bug Report
+description: Report a bug or unexpected behavior
+title: '[Bug]: '
+labels: ['type:bug']
+body:
+    - type: textarea
+      id: summary
+      attributes:
+          label: Summary
+          description: What happened vs. what was expected
+      validations:
+          required: true
+    - type: textarea
+      id: repro
+      attributes:
+          label: Steps to Reproduce
+          description: Exact steps or failing test case
+      validations:
+          required: true
+    - type: textarea
+      id: acceptance
+      attributes:
+          label: Acceptance Criteria
+          value: |
+              - [ ] Regression test added
+              - [ ] Fix verified with `make check`
+      validations:
+          required: true

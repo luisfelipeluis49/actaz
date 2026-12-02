@@ -1,0 +1,227 @@
+use laravel::db::seeder;
+use laravel::model::create;
+
+use crate::models::{FaqItem, Firm, FirmUser, Permission, Profile, ProfilePermission, User};
+
+#[seeder(default, without_events)]
+pub async fn database() -> laravel::Result<()> {
+    let firm = seed_firm().await?;
+    let profiles = seed_profiles().await?;
+    let permissions = seed_permissions().await?;
+    seed_profile_permissions(&profiles, &permissions).await?;
+    seed_demo_users(&firm, &profiles).await?;
+
+    Ok(())
+}
+
+async fn seed_firm() -> laravel::Result<Firm> {
+    if let Some(existing) = Firm::query().filter(Firm::slug.eq("gammaro-goncalves")).first().await? {
+        return Ok(existing);
+    }
+
+    let faqs = vec![
+        FaqItem {
+            question: "Como acompanhar meu processo?".to_string(),
+            answer: "Clientes cadastrados podem acompanhar andamentos e prazos pelo Portal do Cliente ou pelo WhatsApp oficial do escritório.".to_string(),
+        },
+        FaqItem {
+            question: "Quais áreas o escritório atende?".to_string(),
+            answer: "Consulte nossa equipe para atendimento em Direito Civil, Empresarial, Trabalhista e Contencioso Estratégico.".to_string(),
+        },
+    ];
+
+    create!(Firm {
+        name: "Gammaro & Gonçalves Advogados",
+        slug: "gammaro-goncalves",
+        oab_registration: Some("OAB/SP (placeholder — confirmar com sócios)".to_string()),
+        address: Some("São Paulo, SP (placeholder — confirmar com Figma)".to_string()),
+        phone: Some("+55 11 0000-0000".to_string()),
+        whatsapp_number: Some("5511900000000".to_string()),
+        faq_items: serde_json::to_value(&faqs).unwrap_or_default(),
+    })
+    .await
+}
+
+async fn seed_profiles() -> laravel::Result<Vec<Profile>> {
+    let defs = [
+        (
+            "Administrator",
+            "Administrador",
+            "Acesso total de gestão, permissões e financeiro do escritório.",
+        ),
+        (
+            "AutonomousLawyer",
+            "Advogado Autônomo",
+            "Gestão completa de processos, prazos, documentos e clientes próprios.",
+        ),
+        (
+            "SupervisedLawyer",
+            "Advogado Supervisionado",
+            "Atuação em processos e prazos sob revisão de advogado supervisor.",
+        ),
+        (
+            "Collaborator",
+            "Colaborador",
+            "Apoio operacional em agenda, tarefas e triagem inicial.",
+        ),
+    ];
+
+    let mut result = Vec::with_capacity(defs.len());
+    for (name, label_pt, description) in defs {
+        if let Some(existing) = Profile::query().filter(Profile::name.eq(name)).first().await? {
+            result.push(existing);
+        } else {
+            result.push(
+                create!(Profile {
+                    name,
+                    label_pt,
+                    description,
+                })
+                .await?,
+            );
+        }
+    }
+    Ok(result)
+}
+
+async fn seed_permissions() -> laravel::Result<Vec<Permission>> {
+    let defs = [
+        ("crm.contacts.view", "crm", "Visualizar leads e clientes"),
+        ("crm.contacts.manage", "crm", "Criar e editar leads e clientes"),
+        ("crm.funnel.manage", "crm", "Gerenciar funil de atendimento e propostas"),
+        ("law.cases.view", "law", "Visualizar processos e prazos"),
+        ("law.cases.manage", "law", "Criar e editar processos e prazos"),
+        ("law.documents.manage", "law", "Gerenciar contratos e GED"),
+        ("law.billing.manage", "law", "Gerenciar honorários e faturamento"),
+        ("adm.finances.manage", "adm", "Gerenciar contas a pagar e receber"),
+        ("adm.users.manage", "adm", "Gerenciar usuários e perfis de acesso"),
+        ("adm.reports.view", "adm", "Visualizar relatórios gerenciais"),
+    ];
+
+    let mut result = Vec::with_capacity(defs.len());
+    for (key, area, description) in defs {
+        if let Some(existing) = Permission::query().filter(Permission::key.eq(key)).first().await? {
+            result.push(existing);
+        } else {
+            result.push(create!(Permission { key, area, description }).await?);
+        }
+    }
+    Ok(result)
+}
+
+async fn seed_profile_permissions(profiles: &[Profile], permissions: &[Permission]) -> laravel::Result<()> {
+    let admin = &profiles[0];
+    let autonomous = &profiles[1];
+    let supervised = &profiles[2];
+    let collaborator = &profiles[3];
+
+    let grant = |profile_id: i64, keys: &[&str]| {
+        let perm_ids: Vec<i64> = permissions
+            .iter()
+            .filter(|p| keys.contains(&p.key.as_str()))
+            .map(|p| p.id)
+            .collect();
+        async move {
+            for permission_id in perm_ids {
+                let exists = ProfilePermission::query()
+                    .filter(
+                        ProfilePermission::profile_id.eq(profile_id)
+                            & ProfilePermission::permission_id.eq(permission_id),
+                    )
+                    .first()
+                    .await?;
+                if exists.is_none() {
+                    create!(ProfilePermission {
+                        profile_id,
+                        permission_id,
+                    })
+                    .await?;
+                }
+            }
+            Ok::<_, laravel::Error>(())
+        }
+    };
+
+    let all_keys: Vec<&str> = permissions.iter().map(|p| p.key.as_str()).collect();
+    grant(admin.id, &all_keys).await?;
+    grant(
+        autonomous.id,
+        &[
+            "crm.contacts.view",
+            "crm.contacts.manage",
+            "crm.funnel.manage",
+            "law.cases.view",
+            "law.cases.manage",
+            "law.documents.manage",
+            "law.billing.manage",
+        ],
+    )
+    .await?;
+    grant(
+        supervised.id,
+        &[
+            "crm.contacts.view",
+            "law.cases.view",
+            "law.cases.manage",
+            "law.documents.manage",
+        ],
+    )
+    .await?;
+    grant(
+        collaborator.id,
+        &["crm.contacts.view", "crm.contacts.manage", "law.cases.view"],
+    )
+    .await?;
+
+    Ok(())
+}
+
+async fn seed_demo_users(firm: &Firm, profiles: &[Profile]) -> laravel::Result<()> {
+    let users = [
+        ("Administrador Demo", "admin@gammarogoncalves.com.br", profiles[0].id),
+        (
+            "Advogado Autônomo Demo",
+            "autonomo@gammarogoncalves.com.br",
+            profiles[1].id,
+        ),
+        (
+            "Advogado Supervisionado Demo",
+            "supervisionado@gammarogoncalves.com.br",
+            profiles[2].id,
+        ),
+        (
+            "Colaborador Demo",
+            "colaborador@gammarogoncalves.com.br",
+            profiles[3].id,
+        ),
+    ];
+
+    for (name, email, profile_id) in users {
+        let user = if let Some(existing) = User::query().filter(User::email.eq(email)).first().await? {
+            existing
+        } else {
+            create!(User::factory() {
+                name: name,
+                email: email,
+            })
+            .await?
+        };
+
+        let membership = FirmUser::query()
+            .filter(FirmUser::firm_id.eq(firm.id) & FirmUser::user_id.eq(user.id))
+            .first()
+            .await?;
+
+        if membership.is_none() {
+            create!(FirmUser {
+                firm_id: firm.id,
+                user_id: user.id,
+                profile_id,
+                active: true,
+            })
+            .await?;
+        }
+    }
+
+    Ok(())
+}

@@ -1,0 +1,29 @@
+# ActaZ Domain Glossary
+
+| Portuguese Term | Code / Identifier | Definition |
+| --- | --- | --- |
+| Escritório / Sociedade | `Firm` | Tenant law firm using ActaZ |
+| Perfil de Acesso | `Profile` | RBAC profile (`Administrator`, `AutonomousLawyer`, `SupervisedLawyer`, `Collaborator`) |
+| Permissão | `Permission` | Granular capability key (`<area>.<resource>.<action>`) |
+| Contato | `Contact` | Lead or client (`type`: `lead` \| `client`) |
+| Processo | `LegalCase` | Judicial or extrajudicial legal matter |
+| Tarefa | `Task` | Actionable work item shared across CRM, Law, and ADM |
+| Prazo | `Deadline` | Procedural or substantive legal deadline |
+| Prazo Processual | `DeadlineKind::Procedural` | Counted in business days (Art. 219 CPC) with court holidays/suspensions |
+| Prazo Material | `DeadlineKind::Substantive` | Statutes of limitation / decadence (calendar days) |
+| Disponibilização | `availability_date` | Date notice is made available in the official gazette |
+| Publicação / Leitura | `publication_date` | Date legally deemed published/read |
+| Prazo Interno | `soft_deadline` | Internal buffer deadline before the fatal date |
+| Prazo Fatal | `fatal_deadline` | Statutory last day for filing |
+| Segredo de Justiça | `is_sealed` | Sealed proceeding (Art. 189 CPC) requiring restricted access & encryption |
+| DJEN / DJE | `Djen` / `Dje` | National / State Electronic Justice Gazettes |
+| Domicílio Judicial Eletrônico | `ElectronicDomicile` | CNJ portal for electronic citations and intimations |
+| Honorários Convencionados | `ContractedFee` | Fees agreed by contract with the client |
+| Honorários de Sucumbência | `SuccumbenceFee` | Fees awarded by the court against the losing party |
+| Arbitramento Judicial | `CourtAssessedFee` | Fees fixed by judicial determination |
+| Perícia | `ExpertExamination` | Court-ordered technical expert examination |
+| GED | `DocumentManagement` | Electronic Document Management lifecycle |
+| ICP-Brasil A1/A3 | `IcpBrasil` | Brazilian official digital certificate standards |
+| Boleto / PIX | `Boleto` / `Pix` | Brazilian bank slip and instant payment rails |
+| LGPD | `Lgpd` | Lei Geral de Proteção de Dados (Law 13.709/2018) |
+| EOAB | `Eoab` | Estatuto da Advocacia e a OAB (Law 8.906/1994) |

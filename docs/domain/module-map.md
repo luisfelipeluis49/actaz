@@ -1,0 +1,31 @@
+# ActaZ Module Map
+
+## 1. Institutional Website (`site`)
+- Public firm pages (driven by Figma design, multi-tenant by host/domain)
+- Contact form (`website_form` lead capture + LGPD consent + honeypot + rate limit)
+- In-browser Transformers.js chatbot (`website_chatbot` FAQ + initial triage)
+- Links to ERP login (`/login`), Client Portal (`/portal`), and WhatsApp (`wa.me`)
+- Privacy Policy & Cookie Notice (LGPD)
+- SEO: Inertia SSR, meta/OG tags, JSON-LD (`LegalService` / `Attorney`), `sitemap.xml`, `robots.txt`
+
+## 2. ERP – CRM (`crm`)
+- **Agenda & Tasks** (shared board across CRM / Law / ADM)
+- **Customer-Service Funnel**: Kanban board, Proposals (billable templates + quick fee calculations), Losses (structured loss reasons)
+- **Clients & Leads**: registry, Follow-ups (automated durable-workflow reminders), Interaction logs, Conversion reports
+- **Multichannel Capture**: WhatsApp AI Assistant, Website Chatbot, Website Contact Form, Client Portal (document upload validation)
+- **Initial Triage & Lead Distribution**: Name, Email, Subject, Description; automatic assignment by practice area, specialization, and workload
+- **Contracts & Documents**: intake checklists, e-signature, document generation
+
+## 3. ERP – Law / Jurídico (`law`)
+- **Agenda & Tasks** (shared board)
+- **Cases & Deadlines**: judicial/extrajudicial dossier; automated capture from DJEN, state DJEs, Domicílio Judicial Eletrônico; sealed cases (`segredo de justiça`, Art. 189 CPC); deterministic procedural (Art. 219 CPC) and substantive deadline engine; triage → assignment → double-check with mandatory filing proof; hearings & expert examinations (*perícias*); stagnation alerts
+- **Contracts & Documents (GED)**: full lifecycle (request → draft → review → approval → signature → archive → retention → disposal) per Law 12.682/2012, Decree 10.278/2020, LGPD; templates & clause libraries; versioning & audit trail; ICP-Brasil A1/A3 & electronic signatures; expiration/obligation alerts
+- **Finances & Billing**: case-linked fees (contracted, court-assessed, succumbing — Art. 22, Law 8.906/1994), timesheets (with optional rate masking), expenses & reimbursements, consolidated invoicing queues, boleto & PIX with automatic write-off
+- **LLM Agents**: scheduled work, parallel specialized agents, multimodal input, plan review/edit/approve, automatic model routing, full auditability & citations, RAG + firm memory, external connectors (Microsoft, DMS)
+- **Vault**, **Legal Calculators**, **Public Data Extraction / Monitoring**, **Analytics & Jurimetrics**, **Taxes**
+
+## 4. ERP – ADM / Administrativo (`adm`)
+- **Agenda & Tasks** (shared board)
+- **Finances**: AP/AR (fed by billing), cash flow & delinquency, bank reconciliation, budgeting & bookkeeping (Art. 1.179 Civil Code), strict firm vs. personal account separation
+- **Roles & Permissions**: two-tier RBAC (Profiles + Permissions), scoping by practice area/client/case value/module, LGPD/EOAB confidentiality controls, user lifecycle & instant revocation, segregation of duties, audit log
+- **Reports**: conversion, losses, KPIs, finances, win-rate, tasks

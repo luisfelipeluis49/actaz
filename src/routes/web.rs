@@ -1,0 +1,223 @@
+use laravel::auth::{Authenticate, Authenticated, RedirectIfAuthenticated};
+use laravel::prelude::*;
+
+use crate::http::handlers::{adm, auth, erp, welcome};
+use crate::models::User;
+
+pub fn routes(route: &mut Router) {
+    route.get("/", welcome::show);
+
+    route.middleware(RedirectIfAuthenticated).group(|route| {
+        route.get("/login", auth::show_login);
+        route.post("/login", auth::login);
+    });
+
+    route.middleware(Authenticate).group(|route| {
+        route.post("/logout", auth::logout);
+
+        route.get("/erp", erp::dashboard);
+
+        // CRM modules
+        route.get("/erp/crm/agenda", |u: Authenticated<User>| async move {
+            erp::module_placeholder(
+                u,
+                "crm",
+                "agenda",
+                "Agenda & Tarefas",
+                "Quadro compartilhado de compromissos e tarefas.",
+            )
+            .await
+        });
+        route.get("/erp/crm/funil", |u: Authenticated<User>| async move {
+            erp::module_placeholder(
+                u,
+                "crm",
+                "funil",
+                "Funil de Atendimento",
+                "Kanban de atendimento, propostas e motivos de perda.",
+            )
+            .await
+        });
+        route.get("/erp/crm/clientes", |u: Authenticated<User>| async move {
+            erp::module_placeholder(
+                u,
+                "crm",
+                "clientes",
+                "Clientes & Leads",
+                "Base de contatos, follow-ups, interações e conversão.",
+            )
+            .await
+        });
+        route.get("/erp/crm/captura", |u: Authenticated<User>| async move {
+            erp::module_placeholder(
+                u,
+                "crm",
+                "captura",
+                "Captura Multicanal",
+                "WhatsApp, chatbot do site, formulário e portal do cliente.",
+            )
+            .await
+        });
+        route.get("/erp/crm/triagem", |u: Authenticated<User>| async move {
+            erp::module_placeholder(
+                u,
+                "crm",
+                "triagem",
+                "Triagem & Distribuição",
+                "Distribuição automática por área, especialização e carga.",
+            )
+            .await
+        });
+        route.get("/erp/crm/contratos", |u: Authenticated<User>| async move {
+            erp::module_placeholder(
+                u,
+                "crm",
+                "contratos",
+                "Contratos & Documentos (CRM)",
+                "Checklists de entrada, geração e assinatura eletrônica.",
+            )
+            .await
+        });
+        route.get("/erp/crm/contacts/{id}", erp::show_contact);
+        route.post("/erp/crm/contacts", erp::store_contact);
+
+        // Law (Jurídico) modules
+        route.get("/erp/juridico/agenda", |u: Authenticated<User>| async move {
+            erp::module_placeholder(
+                u,
+                "law",
+                "agenda",
+                "Agenda & Tarefas",
+                "Quadro compartilhado de compromissos e tarefas.",
+            )
+            .await
+        });
+        route.get("/erp/juridico/processos", |u: Authenticated<User>| async move {
+            erp::module_placeholder(
+                u,
+                "law",
+                "processos",
+                "Processos & Prazos",
+                "Dossiês, DJEN/DJE, segredo de justiça, prazos e audiências.",
+            )
+            .await
+        });
+        route.get("/erp/juridico/cases/{id}", erp::show_case);
+        route.get("/erp/juridico/documentos", |u: Authenticated<User>| async move {
+            erp::module_placeholder(
+                u,
+                "law",
+                "documentos",
+                "Contratos & GED",
+                "Ciclo de vida completo (Lei 12.682/2012, Decreto 10.278/2020) e ICP-Brasil.",
+            )
+            .await
+        });
+        route.get("/erp/juridico/faturamento", |u: Authenticated<User>| async move {
+            erp::module_placeholder(
+                u,
+                "law",
+                "faturamento",
+                "Finanças & Faturamento",
+                "Honorários, timesheets, despesas, faturas, boleto e PIX.",
+            )
+            .await
+        });
+        route.get("/erp/juridico/agentes", |u: Authenticated<User>| async move {
+            erp::module_placeholder(
+                u,
+                "law",
+                "agentes",
+                "Agentes de IA",
+                "Orquestração com aprovação humana, citações, RAG e conectores.",
+            )
+            .await
+        });
+        route.get("/erp/juridico/cofre", |u: Authenticated<User>| async move {
+            erp::module_placeholder(
+                u,
+                "law",
+                "cofre",
+                "Cofre",
+                "Armazenamento protegido de credenciais e documentos sensíveis.",
+            )
+            .await
+        });
+        route.get("/erp/juridico/calculadoras", |u: Authenticated<User>| async move {
+            erp::module_placeholder(
+                u,
+                "law",
+                "calculadoras",
+                "Calculadoras Jurídicas",
+                "Atualização monetária, juros e cálculos trabalhistas/cíveis.",
+            )
+            .await
+        });
+        route.get("/erp/juridico/monitoramento", |u: Authenticated<User>| async move {
+            erp::module_placeholder(
+                u,
+                "law",
+                "monitoramento",
+                "Extração & Monitoramento Público",
+                "Monitoramento automatizado de dados públicos e tribunais.",
+            )
+            .await
+        });
+        route.get("/erp/juridico/jurimetria", |u: Authenticated<User>| async move {
+            erp::module_placeholder(
+                u,
+                "law",
+                "jurimetria",
+                "Analytics & Jurimetria",
+                "Previsões de êxito por cliente, matéria, parte, juiz e comarca.",
+            )
+            .await
+        });
+        route.get("/erp/juridico/tributos", |u: Authenticated<User>| async move {
+            erp::module_placeholder(
+                u,
+                "law",
+                "tributos",
+                "Tributos",
+                "Apuração e acompanhamento tributário do escritório.",
+            )
+            .await
+        });
+
+        // ADM (Administrativo) modules
+        route.get("/erp/adm/agenda", |u: Authenticated<User>| async move {
+            erp::module_placeholder(
+                u,
+                "adm",
+                "agenda",
+                "Agenda & Tarefas",
+                "Quadro compartilhado de compromissos e tarefas.",
+            )
+            .await
+        });
+        route.get("/erp/adm/financas", |u: Authenticated<User>| async move {
+            erp::module_placeholder(
+                u,
+                "adm",
+                "financas",
+                "Finanças",
+                "Contas a pagar/receber, fluxo de caixa, conciliação e escrituração.",
+            )
+            .await
+        });
+        route.get("/adm/users", adm::users::index);
+        route.patch("/adm/users/{member_id}", adm::users::update);
+        route.get("/erp/adm/relatorios", |u: Authenticated<User>| async move {
+            erp::module_placeholder(
+                u,
+                "adm",
+                "relatorios",
+                "Relatórios",
+                "Conversão, perdas, KPIs, financeiro, taxa de êxito e tarefas.",
+            )
+            .await
+        });
+    });
+
+    route.fallback(async || laravel::abort(404));
+}

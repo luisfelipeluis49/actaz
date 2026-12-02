@@ -1,0 +1,20 @@
+name: Technical / Legal Spike
+description: Time-boxed investigation for an external integration, legal rule, or framework unknown
+title: '[Spike]: '
+labels: ['type:spike']
+body:
+    - type: textarea
+      id: question
+      attributes:
+          label: Question to Answer
+          description: What uncertainty does this spike resolve?
+      validations:
+          required: true
+    - type: textarea
+      id: deliverables
+      attributes:
+          label: Deliverables
+          value: |
+              - [ ] Written findings / ADR or follow-up implementation issues
+      validations:
+          required: true

@@ -1,0 +1,113 @@
+import { Link, router, usePage } from '@inertiajs/react';
+import type { ReactNode } from 'react';
+import { ptBR } from '../i18n/pt-BR';
+
+interface NavSection {
+    title: string;
+    items: { label: string; href: string }[];
+}
+
+const NAV_SECTIONS: NavSection[] = [
+    {
+        title: ptBR.areas.crm,
+        items: [
+            { label: 'Agenda & Tarefas', href: '/erp/crm/agenda' },
+            { label: 'Funil de Atendimento', href: '/erp/crm/funil' },
+            { label: 'Clientes & Leads', href: '/erp/crm/clientes' },
+            { label: 'Captura Multicanal', href: '/erp/crm/captura' },
+            { label: 'Triagem & Distribuição', href: '/erp/crm/triagem' },
+            { label: 'Contratos & Documentos', href: '/erp/crm/contratos' },
+        ],
+    },
+    {
+        title: ptBR.areas.law,
+        items: [
+            { label: 'Agenda & Tarefas', href: '/erp/juridico/agenda' },
+            { label: 'Processos & Prazos', href: '/erp/juridico/processos' },
+            { label: 'Contratos & GED', href: '/erp/juridico/documentos' },
+            { label: 'Finanças & Faturamento', href: '/erp/juridico/faturamento' },
+            { label: 'Agentes de IA', href: '/erp/juridico/agentes' },
+            { label: 'Cofre', href: '/erp/juridico/cofre' },
+            { label: 'Calculadoras Jurídicas', href: '/erp/juridico/calculadoras' },
+            { label: 'Monitoramento Público', href: '/erp/juridico/monitoramento' },
+            { label: 'Analytics & Jurimetria', href: '/erp/juridico/jurimetria' },
+            { label: 'Tributos', href: '/erp/juridico/tributos' },
+        ],
+    },
+    {
+        title: ptBR.areas.adm,
+        items: [
+            { label: 'Agenda & Tarefas', href: '/erp/adm/agenda' },
+            { label: 'Finanças', href: '/erp/adm/financas' },
+            { label: 'Usuários & Perfis', href: '/adm/users' },
+            { label: 'Relatórios', href: '/erp/adm/relatorios' },
+        ],
+    },
+];
+
+interface ErpLayoutProps {
+    firmName: string;
+    title: string;
+    children: ReactNode;
+}
+
+export default function ErpLayout({ firmName, title, children }: ErpLayoutProps) {
+    const page = usePage<{ auth?: { user?: { name: string; email: string } } }>();
+    const user = page.props.auth?.user;
+
+    return (
+        <div className="min-h-screen bg-slate-50 text-slate-900 flex">
+            <aside className="w-72 shrink-0 bg-slate-900 text-slate-100 flex flex-col border-r border-slate-800">
+                <div className="px-5 py-4 border-b border-slate-800">
+                    <Link href="/erp" className="text-lg font-semibold tracking-tight text-white">
+                        {ptBR.appName}
+                    </Link>
+                    <p className="text-xs text-slate-400 mt-1 truncate">{firmName}</p>
+                </div>
+
+                <nav aria-label="Navegação principal" className="flex-1 overflow-y-auto px-3 py-4 space-y-6">
+                    {NAV_SECTIONS.map((section) => (
+                        <div key={section.title}>
+                            <h2 className="px-3 text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
+                                {section.title}
+                            </h2>
+                            <ul className="space-y-1">
+                                {section.items.map((item) => (
+                                    <li key={item.href}>
+                                        <Link
+                                            href={item.href}
+                                            className="block rounded-md px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-800 hover:text-white transition-colors"
+                                        >
+                                            {item.label}
+                                        </Link>
+                                    </li>
+                                ))}
+                            </ul>
+                        </div>
+                    ))}
+                </nav>
+
+                <div className="px-5 py-4 border-t border-slate-800 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                        <p className="text-sm font-medium text-white truncate">{user?.name ?? 'Usuário'}</p>
+                        <p className="text-xs text-slate-400 truncate">{user?.email ?? ''}</p>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => router.post('/logout')}
+                        className="text-xs px-2.5 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200"
+                    >
+                        {ptBR.auth.logout}
+                    </button>
+                </div>
+            </aside>
+
+            <main className="flex-1 min-w-0">
+                <header className="bg-white border-b border-slate-200 px-8 py-5">
+                    <h1 className="text-xl font-semibold text-slate-900">{title}</h1>
+                </header>
+                <div className="p-8">{children}</div>
+            </main>
+        </div>
+    );
+}

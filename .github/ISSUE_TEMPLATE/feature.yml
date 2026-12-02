@@ -1,0 +1,31 @@
+name: Feature Request
+description: Propose a new feature or module capability for ActaZ
+title: '[Feat]: '
+labels: ['type:feature']
+body:
+    - type: textarea
+      id: context
+      attributes:
+          label: Context
+          description: Why is this needed and which area of ActaZ (CRM / Law / ADM / Website / Agents / Platform) does it belong to?
+      validations:
+          required: true
+    - type: textarea
+      id: acceptance
+      attributes:
+          label: Acceptance Criteria
+          description: Concrete checklist of verifiable outcomes
+          value: |
+              - [ ] 
+      validations:
+          required: true
+    - type: textarea
+      id: out_of_scope
+      attributes:
+          label: Out of Scope
+          description: Explicitly list what is NOT part of this issue
+    - type: textarea
+      id: dependencies
+      attributes:
+          label: Dependencies
+          description: Related issues or ADRs

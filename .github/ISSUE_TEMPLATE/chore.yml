@@ -1,0 +1,19 @@
+name: Chore
+description: Maintenance, refactoring, dependency updates, or tooling
+title: '[Chore]: '
+labels: ['type:chore']
+body:
+    - type: textarea
+      id: context
+      attributes:
+          label: Context
+      validations:
+          required: true
+    - type: textarea
+      id: acceptance
+      attributes:
+          label: Acceptance Criteria
+          value: |
+              - [ ] 
+      validations:
+          required: true
