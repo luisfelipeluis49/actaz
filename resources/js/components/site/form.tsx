@@ -3,8 +3,10 @@ import type { ReactNode } from 'react';
 import arrowDown from '../../../images/site/arrow-down.svg';
 import { cx, type } from './ui';
 
-const control =
-    'w-full border-[0.09375rem] border-field bg-transparent px-[1.875rem] py-5 font-body text-lg text-ink-strong placeholder:text-ink-strong/70 focus:outline-2 focus:outline-offset-2 focus:outline-navy';
+const control = cx(
+    type.body,
+    'w-full min-w-0 border-[0.0625rem] border-field bg-transparent px-4 py-3 text-ink-strong placeholder:text-ink-strong/70 focus:outline-2 focus:outline-offset-2 focus:outline-navy lg:px-[1.563dvw] lg:py-[0.99dvw] lg:leading-[1.28]',
+);
 
 type FieldProps = {
     id: string;
@@ -15,7 +17,7 @@ type FieldProps = {
 
 export function Field({ id, label, error, children }: FieldProps) {
     return (
-        <div className="flex flex-1 flex-col gap-5">
+        <div className="flex min-w-0 flex-1 flex-col gap-[clamp(0.5rem,1.042dvw,1.25rem)]">
             <label htmlFor={id} className={cx(type.h5, 'text-ink-strong')}>
                 {label}
             </label>
@@ -51,7 +53,7 @@ export function Select({ error, placeholder, children, className, ...props }: Se
                 {...props}
                 aria-invalid={error ? true : undefined}
                 aria-describedby={error ? `${props.id}-error` : undefined}
-                className={cx(control, 'appearance-none pr-16', className)}
+                className={cx(control, 'appearance-none truncate pr-12 lg:pr-[3.333dvw]', className)}
             >
                 <option value="">{placeholder}</option>
                 {children}
@@ -60,7 +62,7 @@ export function Select({ error, placeholder, children, className, ...props }: Se
                 src={arrowDown}
                 alt=""
                 aria-hidden
-                className="pointer-events-none absolute top-1/2 right-[1.875rem] size-6 -translate-y-1/2 px-[0.2656rem] py-[0.4844rem]"
+                className="pointer-events-none absolute top-1/2 right-4 size-6 -translate-y-1/2 px-[0.2656rem] py-[0.4844rem] lg:right-[1.563dvw]"
             />
         </div>
     );
@@ -113,7 +115,7 @@ export function ConsentCheckbox({
                     name="lgpd_consent"
                     checked={checked}
                     onChange={(e) => onChange(e.target.checked)}
-                    className="mt-1 size-5 accent-navy"
+                    className="mt-1 size-5 shrink-0 accent-navy"
                     aria-invalid={error ? true : undefined}
                 />
                 <span>
@@ -131,7 +133,10 @@ export function SubmitButton({ children, disabled }: { children: ReactNode; disa
         <button
             type="submit"
             disabled={disabled}
-            className="w-[15.62dvw] max-w-full bg-navy p-2.5 font-display text-xl text-white hover:opacity-90 disabled:opacity-60 xl:text-2xl"
+            className={cx(
+                type.button,
+                'w-full max-w-full bg-navy px-4 py-2.5 text-white hover:opacity-90 disabled:opacity-60 sm:w-fit lg:w-[15.625dvw]',
+            )}
         >
             {children}
         </button>

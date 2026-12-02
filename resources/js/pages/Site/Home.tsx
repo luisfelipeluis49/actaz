@@ -1,7 +1,7 @@
 import { Link } from '@inertiajs/react';
 
 import { areaHref, practiceAreas, teamIntro } from '../../components/site/content';
-import { CtaBand, ExperienceSection, Testimonial, ValuesSection } from '../../components/site/sections';
+import { CtaBand, ExperienceSection, ValuesSection } from '../../components/site/sections';
 import { Button, Container, CroppedImage, cx, Eyebrow, Line, type } from '../../components/site/ui';
 import arrowRight from '../../../images/site/arrow-right-light.svg';
 import divider479 from '../../../images/site/divider-479.svg';
@@ -76,53 +76,60 @@ export default function Home() {
             description="Gammaro & Gonçalves é um escritório de advocacia com visão de negócios e foco em resultados, especializado em soluções personalizadas para empresas."
         >
             {/* Hero */}
-            <section className="rounded-b-[1rem] bg-navy pb-16 lg:pb-[5dvw]">
-                <SiteHeader current="home" />
-                <Container className="mt-12 grid items-start gap-10 lg:mt-[6dvw] lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] lg:gap-x-[4dvw]">
-                    <div className="flex flex-col items-center gap-10 text-center text-white lg:row-span-2 lg:items-start lg:gap-[5dvw] lg:text-left">
+            <section className="relative rounded-b-[1rem] bg-navy pb-16 lg:min-h-[53.385dvw] lg:pt-[12.656dvw] lg:pb-[8.8dvw]">
+                <div className="lg:absolute lg:inset-x-0 lg:top-0">
+                    <SiteHeader current="home" />
+                </div>
+                <Container className="mt-12 grid items-start gap-10 lg:mt-0 lg:grid-cols-[minmax(0,1035fr)_minmax(0,465fr)] lg:gap-x-[5dvw]">
+                    <div className="relative z-10 flex min-w-0 flex-col items-center gap-10 text-center text-white lg:items-start lg:gap-[5.208dvw] lg:text-left">
                         <h1 className={type.display}>
                             Soluções estratégicas para o seu <span className="text-gold">sucesso</span> empresarial
                         </h1>
                         <Line src={heroDivider} className="w-[24dvw] max-w-full" />
-                        <Button href="/agendamento">Agende uma Conversa</Button>
+                        <Button href="/agendamento" className="lg:px-[1.042dvw] lg:py-[max(0.5rem,0.521dvw)]">
+                            Agende uma Conversa
+                        </Button>
                     </div>
                     <p
                         className={cx(
                             type.body,
-                            'max-w-[32rem] text-center text-white lg:col-start-2 lg:row-start-1 lg:text-left',
+                            'mx-auto max-w-[32rem] text-center text-white lg:mt-[2.813dvw] lg:text-left lg:leading-[1.28]',
                         )}
                     >
                         Gammaro &amp; Gonçalves é um escritório de advocacia com visão de negócios e foco em resultados,
                         especializado em desenvolver soluções personalizadas para empresas de diversos seguimentos da
                         economia nacional.
                     </p>
-                    <div className="mx-auto w-full max-w-[52rem] lg:col-start-2 lg:row-start-2 lg:-mb-[6.5dvw] lg:mt-[3dvw] lg:justify-self-end">
+                    <div className="mx-auto w-full max-w-[62.3125rem] lg:absolute lg:top-[max(28.958dvw,21rem)] lg:right-[max(8.333dvw,calc((100%-99.75rem)/2))] lg:w-[51.927dvw]">
                         <CroppedImage
                             src={homeHero}
                             alt="Estátua da justiça com balança"
                             frame={[997, 610]}
                             crop={[114, 6, 1179, 782]}
                             flip
+                            className="rounded-[clamp(0.75rem,1.042dvw,1.25rem)]"
                         />
                     </div>
                 </Container>
             </section>
 
-            <div className="xl:pt-[7.344dvw]">
+            <div className="lg:pt-[8.385dvw]">
                 <ValuesSection />
             </div>
 
             {/* Escritório */}
-            <section className="pb-20 xl:py-[6.25dvw]">
-                <Container className="grid items-center gap-12 xl:grid-cols-2 xl:gap-20">
-                    <div className="flex flex-col items-center gap-[3.75rem] text-center lg:items-start lg:text-left">
-                        <div className="flex flex-col gap-[1.875rem]">
+            <section className="pb-16 lg:pt-[3.542dvw] lg:pb-0">
+                <Container className="grid items-start gap-10 lg:grid-cols-[min(44.792dvw,53.75rem)_min(45.365dvw,54.4375rem)] lg:gap-[min(1.146dvw,1.375rem)]">
+                    <div className="flex min-w-0 flex-col items-center gap-8 text-center lg:items-start lg:gap-[3.125dvw] lg:text-left">
+                        <div className="flex flex-col gap-4 lg:gap-[1.563dvw]">
                             <Eyebrow>Escritório</Eyebrow>
-                            <h2 className={cx(type.h1, 'max-w-[44.79dvw] xl:max-w-[29.17dvw] 2xl:max-w-[44.79dvw]')}>
+                            <h2 className={type.h1}>
                                 Resultado e excelência na prestação do serviço são nossos Pilares
                             </h2>
                         </div>
-                        <p className={cx(type.body, 'max-w-[25.47dvw]')}>{teamIntro}</p>
+                        <p className={cx(type.body, 'max-w-prose lg:max-w-[max(25.47dvw,19rem)] lg:leading-[1.28]')}>
+                            {teamIntro}
+                        </p>
                         <Button href="/escritorio" variant="navy" wide>
                             Detalhes
                         </Button>
@@ -133,7 +140,7 @@ export default function Home() {
                         frame={[871, 778]}
                         crop={[0, 294.928, 1172.248, 1706.007]}
                         flip
-                        className="rounded-tl-[5.208dvw]"
+                        className="mx-auto rounded-tl-[clamp(1rem,5.208dvw,6.25rem)] lg:mx-0"
                     />
                 </Container>
             </section>
@@ -201,7 +208,6 @@ export default function Home() {
             <div className="xl:pt-[4.844dvw]">
                 <ExperienceSection />
             </div>
-            <Testimonial />
 
             {/* Especialidades */}
             <section className="py-20 xl:pt-[4.167dvw] xl:pb-[4.167dvw]">

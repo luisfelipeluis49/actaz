@@ -20,6 +20,11 @@ type LayoutProps = {
     children: ReactNode;
 };
 
+const copyrightYearFormatter = new Intl.DateTimeFormat('pt-BR', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric',
+});
+
 const jsonLd = {
     '@context': 'https://schema.org',
     '@type': 'LegalService',
@@ -39,11 +44,11 @@ const jsonLd = {
 
 /** Public website shell: SEO head, sand background, footer and the status toast. */
 export default function SiteLayout({ title, description, children }: LayoutProps) {
-    const { status } = usePage<{ status?: string | null }>().props;
+    const { copyrightYear, status } = usePage<{ copyrightYear?: number; status?: string | null }>().props;
     const fullTitle = `${title} | ${firm.name}`;
 
     return (
-        <div className="min-h-screen bg-sand font-body text-ink antialiased">
+        <div className="flex min-h-dvh flex-col bg-sand font-body text-ink antialiased">
             <Head title={fullTitle}>
                 <meta name="description" content={description} />
                 <meta property="og:type" content="website" />
@@ -61,7 +66,9 @@ export default function SiteLayout({ title, description, children }: LayoutProps
                 Pular para o conteúdo
             </a>
 
-            <main id="conteudo">{children}</main>
+            <main id="conteudo" className="flex-1">
+                {children}
+            </main>
 
             {status && (
                 <div
@@ -72,7 +79,7 @@ export default function SiteLayout({ title, description, children }: LayoutProps
                 </div>
             )}
 
-            <Footer />
+            <Footer copyrightYear={copyrightYear} />
         </div>
     );
 }
@@ -134,15 +141,16 @@ export function SiteHeader({ current }: { current: NavKey }) {
     );
 }
 
-function Footer() {
+function Footer({ copyrightYear }: { copyrightYear?: number }) {
     const linkCls = 'hover:text-gold';
+    const year = copyrightYear ?? copyrightYearFormatter.format(new Date());
 
     return (
-        <footer className="mt-24 rounded-tl-[1rem] bg-navy-deep pt-16 pb-10 text-white">
+        <footer className={cx(type.body, 'mt-24 rounded-tl-[1rem] bg-navy-deep pt-16 pb-10 text-white')}>
             <Container className="flex flex-col items-center gap-[3.125rem]">
                 <div className="flex items-center gap-[0.9375rem]">
                     <img src={logo} alt="" className="h-14 w-[3.562rem]" />
-                    <p className="font-display text-2xl xl:text-[clamp(1.1rem,1.667dvw,2rem)]">{firm.name}</p>
+                    <p className="font-display text-[clamp(1.5rem,calc(0.75rem+1.042dvw),2rem)]">{firm.name}</p>
                 </div>
                 <Line src={footerDivider} className="w-[52.29dvw]" />
 
@@ -151,7 +159,7 @@ function Footer() {
                         <Link href="/escritorio" className={cx(type.h6, linkCls)}>
                             Escritório
                         </Link>
-                        <p className="w-[12.5dvw]">{firm.tagline}</p>
+                        <p className="max-w-[16rem] xl:max-w-[max(12.5dvw,12rem)]">{firm.tagline}</p>
                         <div className="flex gap-[0.9375rem]">
                             <img src={iconFacebook} alt="Facebook" className="size-6" />
                             <img src={iconLinkedin} alt="LinkedIn" className="size-6" />
@@ -230,8 +238,8 @@ function Footer() {
                 </div>
 
                 <Line src={footerDividerWide} className="w-full" />
-                <p className="flex flex-wrap items-center justify-center gap-1 text-center text-base xl:text-lg">
-                    © 2025 {firm.legalName} - Todos os direitos reservados | Design &amp; Desenvolvimento
+                <p className="flex flex-wrap items-center justify-center gap-1 text-center">
+                    © {year} {firm.legalName} - Todos os direitos reservados | Design &amp; Desenvolvimento
                     <img src={cloverLogo} alt="" className="size-[1.438rem]" />
                     Clover Software
                 </p>

@@ -11,7 +11,7 @@ import {
     TextArea,
     TextInput,
 } from '../../components/site/form';
-import { CtaBand, InnerHero, Testimonial } from '../../components/site/sections';
+import { CtaBand, InnerHero } from '../../components/site/sections';
 import { Container, cx, type } from '../../components/site/ui';
 import SiteLayout from '../../layouts/SiteLayout';
 
@@ -40,16 +40,16 @@ export default function Booking() {
         <SiteLayout title="Agendamento" description="Agende uma consulta com a equipe da Gammaro & Gonçalves.">
             <InnerHero title="Agendamento" current="agendamento" />
 
-            <section className="py-20 xl:pt-[9.375dvw] xl:pb-[9.375dvw]">
+            <section className="py-[clamp(3rem,8dvw,5rem)] lg:py-[9.375dvw]">
                 <Container>
                     <h2 className={cx(type.h1, 'text-center text-ink-strong')}>Vamos marcar uma Consulta</h2>
                     <form
                         onSubmit={submit}
                         noValidate
-                        className="relative mt-16 flex flex-col gap-[3.125rem] xl:mt-[5.208dvw]"
+                        className="relative mt-10 flex flex-col gap-8 lg:mt-[4.167dvw] lg:gap-[2.604dvw]"
                     >
                         <Honeypot value={data.website} onChange={(v) => setData('website', v)} />
-                        <div className="flex flex-col gap-[3.125rem] md:flex-row">
+                        <div className="flex flex-col gap-8 md:flex-row lg:gap-[2.604dvw]">
                             <Field id="name" label="Nome*" error={errors.name}>
                                 <TextInput
                                     id="name"
@@ -76,7 +76,7 @@ export default function Booking() {
                                 />
                             </Field>
                         </div>
-                        <div className="flex flex-col gap-[3.125rem] md:flex-row">
+                        <div className="flex flex-col gap-8 md:flex-row lg:gap-[2.604dvw]">
                             <Field id="phone" label="Telefone*" error={errors.phone}>
                                 <TextInput
                                     id="phone"
@@ -108,7 +108,7 @@ export default function Booking() {
                                 </Select>
                             </Field>
                         </div>
-                        <div className="flex flex-col gap-[3.125rem] md:flex-row">
+                        <div className="flex flex-col gap-8 md:flex-row lg:gap-[2.604dvw]">
                             <Field id="date" label="Datas*" error={errors.date}>
                                 <TextInput
                                     id="date"
@@ -151,24 +151,25 @@ export default function Booking() {
                                 id="message"
                                 name="message"
                                 rows={6}
-                                className="h-[18.52dvh]"
+                                className="h-[clamp(9rem,10.417dvw,12.5rem)]"
                                 value={data.message}
                                 onChange={(e) => setData('message', e.target.value)}
                                 error={errors.message}
                             />
                         </Field>
-                        <ConsentCheckbox
-                            checked={data.lgpd_consent}
-                            onChange={(v) => setData('lgpd_consent', v)}
-                            error={errors.lgpd_consent}
-                        />
-                        <SubmitButton disabled={processing}>Agendar Consulta</SubmitButton>
+                        <div className="flex flex-col gap-4">
+                            <ConsentCheckbox
+                                checked={data.lgpd_consent}
+                                onChange={(v) => setData('lgpd_consent', v)}
+                                error={errors.lgpd_consent}
+                            />
+                            <SubmitButton disabled={processing}>Agendar Consulta</SubmitButton>
+                        </div>
                     </form>
                 </Container>
             </section>
 
             <CtaBand />
-            <Testimonial />
         </SiteLayout>
     );
 }

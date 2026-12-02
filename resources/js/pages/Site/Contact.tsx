@@ -9,9 +9,11 @@ import iconCall from '../../../images/site/icon-call-dark.svg';
 import iconLocation from '../../../images/site/icon-location-dark.svg';
 import iconMessage from '../../../images/site/icon-message-dark.svg';
 import iconTime from '../../../images/site/icon-time-dark.svg';
-import mapPin from '../../../images/site/map-pin.svg';
-import map from '../../../images/site/map.png';
 import SiteLayout from '../../layouts/SiteLayout';
+
+const mapAddress = encodeURIComponent(firm.addressShort);
+const mapEmbedUrl = `https://maps.google.com/maps?q=${mapAddress}&hl=pt-BR&output=embed`;
+const mapDirectionsUrl = `https://www.google.com/maps/dir/?api=1&destination=${mapAddress}`;
 
 export default function Contact() {
     const form = useForm({
@@ -44,17 +46,17 @@ export default function Contact() {
         >
             <InnerHero title="Contato" current="contato" />
 
-            <section className="py-20 xl:pt-[9.375dvw] xl:pb-0">
-                <Container className="grid gap-16 lg:grid-cols-[minmax(0,1fr)_minmax(0,33.54dvw)] lg:justify-between">
+            <section className="py-[clamp(3rem,8dvw,5rem)] lg:pt-[9.375dvw] lg:pb-0">
+                <Container className="grid gap-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,33.542dvw)] lg:gap-[8.542dvw]">
                     <div>
-                        <h2 className={cx(type.h1, 'text-ink-strong')}>Entre em Contato</h2>
+                        <h2 className={cx(type.h1, 'text-center text-ink-strong lg:text-left')}>Entre em Contato</h2>
                         <form
                             onSubmit={submit}
                             noValidate
-                            className="relative mt-16 flex flex-col gap-[3.125rem] xl:mt-[5.208dvw]"
+                            className="relative mt-10 flex flex-col gap-8 lg:mt-[4.167dvw] lg:gap-[2.604dvw]"
                         >
                             <Honeypot value={data.website} onChange={(v) => setData('website', v)} />
-                            <div className="flex flex-col gap-[3.125rem] sm:flex-row">
+                            <div className="flex flex-col gap-8 sm:flex-row lg:gap-[2.604dvw]">
                                 <Field id="first_name" label="Nome*" error={errors.first_name}>
                                     <TextInput
                                         id="first_name"
@@ -80,7 +82,7 @@ export default function Contact() {
                                     />
                                 </Field>
                             </div>
-                            <div className="flex flex-col gap-[3.125rem] sm:flex-row">
+                            <div className="flex flex-col gap-8 sm:flex-row lg:gap-[2.604dvw]">
                                 <Field id="phone" label="Telefone*" error={errors.phone}>
                                     <TextInput
                                         id="phone"
@@ -121,51 +123,60 @@ export default function Contact() {
                                     id="message"
                                     name="message"
                                     rows={8}
-                                    className="h-[23.15dvh]"
+                                    className="h-[clamp(10rem,13.021dvw,15.625rem)]"
                                     value={data.message}
                                     onChange={(e) => setData('message', e.target.value)}
                                     error={errors.message}
                                 />
                             </Field>
-                            <ConsentCheckbox
-                                checked={data.lgpd_consent}
-                                onChange={(v) => setData('lgpd_consent', v)}
-                                error={errors.lgpd_consent}
-                            />
-                            <SubmitButton disabled={processing}>Enviar Mensagem</SubmitButton>
+                            <div className="flex flex-col gap-4">
+                                <ConsentCheckbox
+                                    checked={data.lgpd_consent}
+                                    onChange={(v) => setData('lgpd_consent', v)}
+                                    error={errors.lgpd_consent}
+                                />
+                                <SubmitButton disabled={processing}>Enviar Mensagem</SubmitButton>
+                            </div>
                         </form>
                     </div>
 
-                    <div className="relative aspect-[644/950] w-full max-w-[33.54dvw]">
-                        <img
-                            src={map}
-                            alt={`Mapa: ${firm.addressFull}`}
-                            className="absolute inset-0 size-full object-cover"
+                    <div className="mx-auto w-full max-w-[40.25rem] text-center lg:text-left">
+                        <iframe
+                            src={mapEmbedUrl}
+                            title={`Google Maps — ${firm.addressShort}`}
+                            className="block aspect-[644/950] min-h-[14rem] w-full border-0"
+                            loading="lazy"
+                            referrerPolicy="no-referrer"
+                            allowFullScreen
                         />
-                        <img
-                            src={mapPin}
-                            alt=""
-                            aria-hidden
-                            className="absolute size-[3.375rem] px-[0.5312rem] py-[0.2812rem]"
-                            style={{ left: '32.8%', top: '38.5%' }}
-                        />
+                        <a
+                            href={mapDirectionsUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="mt-4 inline-block underline"
+                        >
+                            Como chegar pelo Google Maps
+                        </a>
                     </div>
                 </Container>
 
-                <Container className="mt-16 xl:mt-[9.375dvw]">
-                    <ul className="flex flex-col gap-6 xl:flex-row xl:items-end xl:justify-between">
+                <Container className="@container mt-12 lg:mt-[9.375dvw]">
+                    <ul className="grid grid-cols-1 gap-6 @min-[61rem]:grid-cols-[repeat(2,minmax(0,max-content))] @min-[61rem]:justify-between @min-[99.625rem]:grid-cols-[repeat(4,minmax(0,max-content))]">
                         {info.map((i) => (
-                            <li key={i.text} className="flex min-w-0 items-center gap-[0.9375rem]">
+                            <li
+                                key={i.text}
+                                className="flex min-w-0 items-center justify-center-safe gap-[0.9375rem] overflow-x-auto whitespace-nowrap lg:justify-start"
+                            >
                                 <img src={i.icon} alt="" className={cx('size-11 shrink-0', i.pad)} />
                                 {i.href ? (
                                     <a
                                         href={i.href}
-                                        className={cx(type.h6, 'text-ink-strong break-all hover:text-gold xl:text-2xl')}
+                                        className={cx(type.h6, 'shrink-0 text-ink-strong hover:text-gold')}
                                     >
                                         {i.text}
                                     </a>
                                 ) : (
-                                    <span className={cx(type.h6, 'text-ink-strong')}>{i.text}</span>
+                                    <span className={cx(type.h6, 'shrink-0 text-ink-strong')}>{i.text}</span>
                                 )}
                             </li>
                         ))}

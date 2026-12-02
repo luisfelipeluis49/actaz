@@ -13,15 +13,14 @@ export function Container({ className, children }: { className?: string; childre
 }
 
 export const type = {
-    display:
-        'font-display capitalize text-5xl leading-[1.15] md:text-7xl xl:text-[clamp(3.438rem,5.208dvw,6.25rem)] xl:leading-[7.5rem]',
-    display2:
-        'font-display text-5xl leading-tight md:text-7xl xl:text-[clamp(3.231rem,4.896dvw,5.875rem)] xl:leading-[7.5rem]',
-    h1: 'font-display capitalize text-4xl leading-tight md:text-5xl xl:text-[clamp(2.475rem,3.75dvw,4.5rem)] xl:leading-normal',
-    h4: 'font-display text-3xl leading-tight xl:text-[clamp(1.513rem,2.292dvw,2.75rem)] xl:leading-normal',
-    h5: 'font-display text-2xl xl:text-[clamp(1.1rem,1.667dvw,2rem)]',
-    h6: 'font-display text-xl xl:text-2xl',
-    body: 'font-body text-base xl:text-lg',
+    display: 'font-display text-[clamp(2.75rem,calc(0.375rem+4.896dvw),6.25rem)] leading-[1.2] capitalize',
+    display2: 'font-display text-[clamp(2.375rem,calc(0.375rem+4.583dvw),5.875rem)] leading-[1.277]',
+    h1: 'font-display text-[clamp(2.125rem,calc(0.25rem+3.542dvw),4.5rem)] leading-[1.375] capitalize',
+    h4: 'font-display text-[clamp(1.5rem,calc(0.5rem+1.875dvw),2.75rem)] leading-[1.364]',
+    h5: 'font-display text-[clamp(1.25rem,calc(0.5rem+1.25dvw),2rem)] leading-[1.375]',
+    h6: 'font-display text-[clamp(1.25rem,calc(0.5rem+0.833dvw),1.5rem)] leading-[1.375]',
+    body: 'font-body text-[clamp(1.25rem,calc(1rem+0.3125dvw),1.5rem)] leading-[1.4]',
+    button: 'font-display text-[clamp(1.125rem,calc(0.75rem+0.625dvw),1.5rem)] leading-[1.375]',
 };
 
 /** Small DM Serif label above section titles ("Escritório", "Equipe", ...). */
@@ -43,11 +42,12 @@ export function Button({ href, children, variant = 'gold', wide, className }: Bu
         <Link
             href={href}
             className={cx(
-                'inline-flex items-center justify-center font-display text-xl text-white transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 xl:text-2xl',
+                type.button,
+                'inline-flex items-center justify-center text-white transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2',
                 variant === 'gold'
                     ? 'bg-gold px-5 py-2.5 focus-visible:outline-gold'
                     : 'bg-navy p-2.5 focus-visible:outline-navy',
-                wide && 'w-[13.02dvw]',
+                wide && 'w-[clamp(7.5rem,13.021dvw,15.625rem)] max-w-full',
                 className,
             )}
         >
@@ -74,7 +74,7 @@ export function CroppedImage({ src, alt, frame: [fw, fh], crop: [x, y, w, h], fl
     return (
         <div
             className={cx('relative w-full min-w-0 max-w-full overflow-hidden', className)}
-            style={{ aspectRatio: `${fw} / ${fh}`, maxWidth: fw, ...style }}
+            style={{ aspectRatio: `${fw} / ${fh}`, maxWidth: `${fw / 16}rem`, ...style }}
         >
             <img
                 src={src}

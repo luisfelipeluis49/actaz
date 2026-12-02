@@ -1,7 +1,7 @@
 import { Link } from '@inertiajs/react';
 
 import { areaHref, practiceAreas } from '../../components/site/content';
-import { CtaBand, ExperienceSection, InnerHero, Testimonial } from '../../components/site/sections';
+import { CtaBand, ExperienceSection, InnerHero } from '../../components/site/sections';
 import { Container, CroppedImage, cx, Line, type } from '../../components/site/ui';
 import arrowRight from '../../../images/site/arrow-right-dark.svg';
 import divider727 from '../../../images/site/divider-727.svg';
@@ -36,27 +36,27 @@ export default function PracticeAreas() {
         >
             <InnerHero title="Áreas de Atuação" current="atuacao" />
 
-            <section className="pt-20 xl:pt-[9.375dvw]">
+            <section className="pt-[clamp(3rem,8dvw,5rem)] lg:pt-[9.375dvw]">
                 <Container>
-                    <div className="grid items-end gap-10 lg:grid-cols-[minmax(0,56.25dvw)_1fr]">
+                    <div className="grid items-start lg:grid-cols-[minmax(0,56.25dvw)_minmax(0,1fr)]">
                         <CroppedImage
                             src={gavel}
                             alt="Martelo de juiz"
                             frame={[1080, 402]}
                             crop={[22, 207, 1102, 726]}
                             flip
-                            className="rounded-[1rem]"
+                            className="rounded-[clamp(1rem,2.083dvw,2.5rem)]"
                         />
                         <h2
                             className={cx(
                                 type.h1,
-                                'text-center lg:relative lg:z-10 lg:-ml-[12dvw] lg:max-w-[41.15dvw] lg:text-left',
+                                'relative mt-6 text-center text-ink lg:mt-[12.813dvw] lg:-ml-[14.271dvw] lg:max-w-[41.146dvw] lg:text-left',
                             )}
                         >
                             Serviços profissionais a disposição da sua empresa
                         </h2>
                     </div>
-                    <div className="mt-16 grid gap-[2.125rem] md:grid-cols-2 md:gap-[7.396dvw] xl:mt-[12.55dvw]">
+                    <div className="mt-[clamp(2.5rem,6dvw,4rem)] grid gap-[2.125rem] md:grid-cols-2 md:gap-[7.396dvw] lg:mt-[5.208dvw]">
                         <AreaList areas={practiceAreas.slice(0, 4)} />
                         <AreaList areas={practiceAreas.slice(4)} />
                     </div>
@@ -67,7 +67,6 @@ export default function PracticeAreas() {
                 <ExperienceSection />
             </div>
             <CtaBand />
-            <Testimonial />
         </SiteLayout>
     );
 }
