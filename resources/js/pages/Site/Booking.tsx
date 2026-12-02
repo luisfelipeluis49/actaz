@@ -1,0 +1,175 @@
+import { useForm } from '@inertiajs/react';
+import type { FormEvent } from 'react';
+
+import { practiceAreas } from '../../components/site/content';
+import {
+    ConsentCheckbox,
+    Field,
+    Honeypot,
+    Select,
+    SubmitButton,
+    TextArea,
+    TextInput,
+} from '../../components/site/form';
+import { CtaBand, InnerHero } from '../../components/site/sections';
+import { Container, cx, type } from '../../components/site/ui';
+import SiteLayout from '../../layouts/SiteLayout';
+
+const slots = ['09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00'];
+
+export default function Booking() {
+    const form = useForm({
+        name: '',
+        email: '',
+        phone: '',
+        area: '',
+        date: '',
+        time: '',
+        message: '',
+        lgpd_consent: false,
+        website: '',
+    });
+    const { data, setData, errors, processing } = form;
+
+    const submit = (e: FormEvent) => {
+        e.preventDefault();
+        form.post('/agendamento', { preserveScroll: true, onSuccess: () => form.reset() });
+    };
+
+    return (
+        <SiteLayout title="Agendamento" description="Agende uma consulta com a equipe da Gammaro & Gonçalves.">
+            <InnerHero title="Agendamento" current="agendamento" />
+
+            <section className="py-[clamp(3rem,8dvw,5rem)] lg:py-[9.375dvw]">
+                <Container>
+                    <h2 className={cx(type.h1, 'text-center text-ink-strong')}>Vamos marcar uma Consulta</h2>
+                    <form
+                        onSubmit={submit}
+                        noValidate
+                        className="relative mt-10 flex flex-col gap-8 lg:mt-[4.167dvw] lg:gap-[2.604dvw]"
+                    >
+                        <Honeypot value={data.website} onChange={(v) => setData('website', v)} />
+                        <div className="flex flex-col gap-8 md:flex-row lg:gap-[2.604dvw]">
+                            <Field id="name" label="Nome*" error={errors.name}>
+                                <TextInput
+                                    id="name"
+                                    name="name"
+                                    autoComplete="name"
+                                    required
+                                    placeholder="Ex.: João Silva"
+                                    value={data.name}
+                                    onChange={(e) => setData('name', e.target.value)}
+                                    error={errors.name}
+                                />
+                            </Field>
+                            <Field id="email" label="E-mail*" error={errors.email}>
+                                <TextInput
+                                    id="email"
+                                    name="email"
+                                    type="email"
+                                    autoComplete="email"
+                                    required
+                                    placeholder="Ex.: joao.silva@email.com"
+                                    value={data.email}
+                                    onChange={(e) => setData('email', e.target.value)}
+                                    error={errors.email}
+                                />
+                            </Field>
+                        </div>
+                        <div className="flex flex-col gap-8 md:flex-row lg:gap-[2.604dvw]">
+                            <Field id="phone" label="Telefone*" error={errors.phone}>
+                                <TextInput
+                                    id="phone"
+                                    name="phone"
+                                    type="tel"
+                                    autoComplete="tel"
+                                    required
+                                    placeholder="Ex.: (11) 91234 - 5678"
+                                    value={data.phone}
+                                    onChange={(e) => setData('phone', e.target.value)}
+                                    error={errors.phone}
+                                />
+                            </Field>
+                            <Field id="area" label="Áreas de Atuação*" error={errors.area}>
+                                <Select
+                                    id="area"
+                                    name="area"
+                                    required
+                                    placeholder="Escolha as áreas relevantes"
+                                    value={data.area}
+                                    onChange={(e) => setData('area', e.target.value)}
+                                    error={errors.area}
+                                >
+                                    {practiceAreas.map((a) => (
+                                        <option key={a.slug} value={a.slug}>
+                                            {a.title}
+                                        </option>
+                                    ))}
+                                </Select>
+                            </Field>
+                        </div>
+                        <div className="flex flex-col gap-8 md:flex-row lg:gap-[2.604dvw]">
+                            <Field id="date" label="Datas*" error={errors.date}>
+                                <TextInput
+                                    id="date"
+                                    name="date"
+                                    type="date"
+                                    required
+                                    value={data.date}
+                                    onChange={(e) => setData('date', e.target.value)}
+                                    error={errors.date}
+                                />
+                            </Field>
+                            <Field id="time" label="Horários Disponíveis*" error={errors.time}>
+                                <Select
+                                    id="time"
+                                    name="time"
+                                    required
+                                    placeholder="Escolha horário"
+                                    value={data.time}
+                                    onChange={(e) => setData('time', e.target.value)}
+                                    error={errors.time}
+                                >
+                                    {slots.map((s) => (
+                                        <option key={s} value={s}>
+                                            {s}
+                                        </option>
+                                    ))}
+                                </Select>
+                            </Field>
+                        </div>
+                        <Field
+                            id="message"
+                            label={
+                                <>
+                                    Mensagem <span className="font-body text-lg">(opcional)</span>
+                                </>
+                            }
+                            error={errors.message}
+                        >
+                            <TextArea
+                                id="message"
+                                name="message"
+                                rows={6}
+                                className="h-[clamp(9rem,10.417dvw,12.5rem)]"
+                                value={data.message}
+                                onChange={(e) => setData('message', e.target.value)}
+                                error={errors.message}
+                            />
+                        </Field>
+                        <div className="flex flex-col gap-4">
+                            <ConsentCheckbox
+                                checked={data.lgpd_consent}
+                                onChange={(v) => setData('lgpd_consent', v)}
+                                error={errors.lgpd_consent}
+                            />
+                            <SubmitButton disabled={processing}>Agendar Consulta</SubmitButton>
+                        </div>
+                    </form>
+                </Container>
+            </section>
+
+            <CtaBand />
+        </SiteLayout>
+    );
+}

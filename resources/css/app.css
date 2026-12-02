@@ -11,4 +11,16 @@
         'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
         'Segoe UI Symbol', 'Noto Color Emoji';
     --font-serif: 'Instrument Serif', ui-serif, Georgia, serif;
+
+    /* Institutional website tokens (Figma z2gTtWLnKpaiJVD2WhbQLc) */
+    --font-display: 'DM Serif Display', ui-serif, Georgia, serif;
+    --font-body: 'DM Sans', ui-sans-serif, system-ui, sans-serif;
+    --color-navy: #1e2e45;
+    --color-navy-deep: #172435;
+    --color-sand: #e8e9e1;
+    --color-gold: #9a9162;
+    --color-ink: #3a3a38;
+    --color-ink-strong: #1a1a1a;
+    --color-field: #022a3a;
+    --color-muted: #777777;
 }

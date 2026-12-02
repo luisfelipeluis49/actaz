@@ -1,0 +1,188 @@
+import { useForm } from '@inertiajs/react';
+import type { FormEvent } from 'react';
+
+import { firm } from '../../components/site/content';
+import { ConsentCheckbox, Field, Honeypot, SubmitButton, TextArea, TextInput } from '../../components/site/form';
+import { InnerHero } from '../../components/site/sections';
+import { Container, cx, type } from '../../components/site/ui';
+import iconCall from '../../../images/site/icon-call-dark.svg';
+import iconLocation from '../../../images/site/icon-location-dark.svg';
+import iconMessage from '../../../images/site/icon-message-dark.svg';
+import iconTime from '../../../images/site/icon-time-dark.svg';
+import SiteLayout from '../../layouts/SiteLayout';
+
+const mapAddress = encodeURIComponent(firm.addressShort);
+const mapEmbedUrl = `https://maps.google.com/maps?q=${mapAddress}&hl=pt-BR&output=embed`;
+const mapDirectionsUrl = `https://www.google.com/maps/dir/?api=1&destination=${mapAddress}`;
+
+export default function Contact() {
+    const form = useForm({
+        first_name: '',
+        last_name: '',
+        phone: '',
+        email: '',
+        message: '',
+        lgpd_consent: false,
+        website: '',
+    });
+    const { data, setData, errors, processing } = form;
+
+    const submit = (e: FormEvent) => {
+        e.preventDefault();
+        form.post('/contato', { preserveScroll: true, onSuccess: () => form.reset() });
+    };
+
+    const info = [
+        { icon: iconCall, text: firm.phone, href: firm.phoneHref, pad: 'p-[0.2294rem]' },
+        { icon: iconLocation, text: firm.addressFull, pad: 'px-[0.4rem] py-[0.2294rem]' },
+        { icon: iconMessage, text: firm.email, href: `mailto:${firm.email}`, pad: 'px-[0.1719rem] py-[0.2294rem]' },
+        { icon: iconTime, text: firm.hours, pad: 'p-[0.2294rem]' },
+    ];
+
+    return (
+        <SiteLayout
+            title="Contato"
+            description="Fale com a Gammaro & Gonçalves: telefone, e-mail, endereço e formulário de contato."
+        >
+            <InnerHero title="Contato" current="contato" />
+
+            <section className="py-[clamp(3rem,8dvw,5rem)] lg:pt-[9.375dvw] lg:pb-0">
+                <Container className="grid gap-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,33.542dvw)] lg:gap-[8.542dvw]">
+                    <div>
+                        <h2 className={cx(type.h1, 'text-center text-ink-strong lg:text-left')}>Entre em Contato</h2>
+                        <form
+                            onSubmit={submit}
+                            noValidate
+                            className="relative mt-10 flex flex-col gap-8 lg:mt-[4.167dvw] lg:gap-[2.604dvw]"
+                        >
+                            <Honeypot value={data.website} onChange={(v) => setData('website', v)} />
+                            <div className="flex flex-col gap-8 sm:flex-row lg:gap-[2.604dvw]">
+                                <Field id="first_name" label="Nome*" error={errors.first_name}>
+                                    <TextInput
+                                        id="first_name"
+                                        name="first_name"
+                                        autoComplete="given-name"
+                                        required
+                                        placeholder="Ex.: João"
+                                        value={data.first_name}
+                                        onChange={(e) => setData('first_name', e.target.value)}
+                                        error={errors.first_name}
+                                    />
+                                </Field>
+                                <Field id="last_name" label="Sobrenome*" error={errors.last_name}>
+                                    <TextInput
+                                        id="last_name"
+                                        name="last_name"
+                                        autoComplete="family-name"
+                                        required
+                                        placeholder="Ex.: Silva"
+                                        value={data.last_name}
+                                        onChange={(e) => setData('last_name', e.target.value)}
+                                        error={errors.last_name}
+                                    />
+                                </Field>
+                            </div>
+                            <div className="flex flex-col gap-8 sm:flex-row lg:gap-[2.604dvw]">
+                                <Field id="phone" label="Telefone*" error={errors.phone}>
+                                    <TextInput
+                                        id="phone"
+                                        name="phone"
+                                        type="tel"
+                                        autoComplete="tel"
+                                        required
+                                        placeholder="Ex.: (11) 91234 - 5678"
+                                        value={data.phone}
+                                        onChange={(e) => setData('phone', e.target.value)}
+                                        error={errors.phone}
+                                    />
+                                </Field>
+                                <Field id="email" label="E-mail*" error={errors.email}>
+                                    <TextInput
+                                        id="email"
+                                        name="email"
+                                        type="email"
+                                        autoComplete="email"
+                                        required
+                                        placeholder="Ex.: joao.silva@email.com"
+                                        value={data.email}
+                                        onChange={(e) => setData('email', e.target.value)}
+                                        error={errors.email}
+                                    />
+                                </Field>
+                            </div>
+                            <Field
+                                id="message"
+                                label={
+                                    <>
+                                        Mensagem <span className="font-body text-lg">(opcional)</span>
+                                    </>
+                                }
+                                error={errors.message}
+                            >
+                                <TextArea
+                                    id="message"
+                                    name="message"
+                                    rows={8}
+                                    className="h-[clamp(10rem,13.021dvw,15.625rem)]"
+                                    value={data.message}
+                                    onChange={(e) => setData('message', e.target.value)}
+                                    error={errors.message}
+                                />
+                            </Field>
+                            <div className="flex flex-col gap-4">
+                                <ConsentCheckbox
+                                    checked={data.lgpd_consent}
+                                    onChange={(v) => setData('lgpd_consent', v)}
+                                    error={errors.lgpd_consent}
+                                />
+                                <SubmitButton disabled={processing}>Enviar Mensagem</SubmitButton>
+                            </div>
+                        </form>
+                    </div>
+
+                    <div className="mx-auto w-full max-w-[40.25rem] text-center lg:text-left">
+                        <iframe
+                            src={mapEmbedUrl}
+                            title={`Google Maps — ${firm.addressShort}`}
+                            className="block aspect-[644/950] min-h-[14rem] w-full border-0"
+                            loading="lazy"
+                            referrerPolicy="no-referrer"
+                            allowFullScreen
+                        />
+                        <a
+                            href={mapDirectionsUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="mt-4 inline-block underline"
+                        >
+                            Como chegar pelo Google Maps
+                        </a>
+                    </div>
+                </Container>
+
+                <Container className="@container mt-12 lg:mt-[9.375dvw]">
+                    <ul className="grid grid-cols-1 gap-6 @min-[61rem]:grid-cols-[repeat(2,minmax(0,max-content))] @min-[61rem]:justify-between @min-[99.625rem]:grid-cols-[repeat(4,minmax(0,max-content))]">
+                        {info.map((i) => (
+                            <li
+                                key={i.text}
+                                className="flex min-w-0 items-center justify-center-safe gap-[0.9375rem] overflow-x-auto whitespace-nowrap lg:justify-start"
+                            >
+                                <img src={i.icon} alt="" className={cx('size-11 shrink-0', i.pad)} />
+                                {i.href ? (
+                                    <a
+                                        href={i.href}
+                                        className={cx(type.h6, 'shrink-0 text-ink-strong hover:text-gold')}
+                                    >
+                                        {i.text}
+                                    </a>
+                                ) : (
+                                    <span className={cx(type.h6, 'shrink-0 text-ink-strong')}>{i.text}</span>
+                                )}
+                            </li>
+                        ))}
+                    </ul>
+                </Container>
+            </section>
+        </SiteLayout>
+    );
+}
