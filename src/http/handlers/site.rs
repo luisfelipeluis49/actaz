@@ -26,6 +26,7 @@ pub const PRACTICE_AREAS: &[(&str, &str)] = &[
 ];
 
 const LEAD_SOURCE: &str = "website_form";
+const CHATBOT_LEAD_SOURCE: &str = "website_chatbot";
 const THANK_YOU: &str = "Recebemos sua mensagem. Em breve entraremos em contato.";
 
 pub async fn home() -> Page {
@@ -61,6 +62,12 @@ pub async fn clients() -> Page {
 
 pub async fn contact() -> Page {
     inertia::render("Site/Contact", props! {})
+}
+
+/// Return only the resolved firm's public FAQ entries for browser-side semantic matching.
+pub async fn chatbot_faq(request: Request) -> laravel::Result<Json<serde_json::Value>> {
+    let firm = public_firm(&request.host()).await?;
+    Ok(Json(firm.faq_items))
 }
 
 #[laravel::input]
@@ -117,9 +124,10 @@ pub async fn store_contact(input: ValidRequest<ContactForm>) -> laravel::Result<
         &firm,
         format!("{} {}", form.first_name, form.last_name),
         form.email,
-        form.phone,
+        Some(form.phone),
         "Contato pelo site".to_string(),
         form.message,
+        LEAD_SOURCE,
     )
     .await?;
 
@@ -141,9 +149,42 @@ pub async fn store_booking(input: ValidRequest<BookingForm>) -> laravel::Result<
         &firm,
         form.name,
         form.email,
-        form.phone,
+        Some(form.phone),
         format!("Agendamento: {area_title} em {} às {}", form.date, form.time),
         form.message,
+        LEAD_SOURCE,
+    )
+    .await?;
+
+    Ok(Redirect::back().with("status", THANK_YOU))
+}
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct ChatbotLeadForm {
+    #[validate(required, max_length(120))]
+    pub name: String,
+    #[validate(required, email, max_length(255))]
+    pub email: String,
+    #[validate(required, max_length(255))]
+    pub subject: String,
+    #[validate(required, max_length(5000))]
+    pub description: String,
+    #[validate(accepted)]
+    pub lgpd_consent: bool,
+}
+
+pub async fn store_chatbot_lead(input: ValidRequest<ChatbotLeadForm>) -> laravel::Result<Redirect> {
+    let (form, request) = input.into_parts();
+    let firm = public_firm(&request.host()).await?;
+    store_lead(
+        &firm,
+        form.name,
+        form.email,
+        None,
+        form.subject,
+        Some(form.description),
+        CHATBOT_LEAD_SOURCE,
     )
     .await?;
 
@@ -164,18 +205,19 @@ async fn store_lead(
     firm: &Firm,
     name: String,
     email: String,
-    phone: String,
+    phone: Option<String>,
     subject: String,
     description: Option<String>,
+    source: &str,
 ) -> laravel::Result<()> {
     let contact = create!(Contact {
         firm_id: firm.id,
         contact_type: "lead",
         status: "new",
-        source: LEAD_SOURCE,
+        source: source,
         name: name,
         email: Some(email),
-        phone: Some(phone),
+        phone: phone,
         subject: Some(subject),
         description: description,
         lgpd_consent_at: Some(laravel::now()),

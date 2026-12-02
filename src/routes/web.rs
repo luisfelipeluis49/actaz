@@ -20,6 +20,10 @@ pub fn routes(route: &mut Router) {
     route
         .post("/agendamento", site::store_booking)
         .middleware(Throttle::per_minute(5));
+    route.get("/chatbot/faq", site::chatbot_faq);
+    route
+        .post("/chatbot/leads", site::store_chatbot_lead)
+        .middleware(Throttle::per_minute(5));
 
     route.middleware(RedirectIfAuthenticated).group(|route| {
         route.get("/login", auth::show_login);

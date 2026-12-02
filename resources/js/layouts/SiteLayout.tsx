@@ -2,6 +2,7 @@ import { Head, Link, usePage } from '@inertiajs/react';
 import { type ReactNode, useState } from 'react';
 
 import { areaHref, firm, mainNav, type NavKey, practiceAreas } from '../components/site/content';
+import WebsiteChatbot from '../components/site/WebsiteChatbot';
 import { Container, cx, Line, type } from '../components/site/ui';
 import cloverLogo from '../../images/site/clover-logo.png';
 import footerDivider from '../../images/site/footer-divider-1004.svg';
@@ -79,6 +80,7 @@ export default function SiteLayout({ title, description, children }: LayoutProps
                 </div>
             )}
 
+            <WebsiteChatbot />
             <Footer copyrightYear={copyrightYear} />
         </div>
     );

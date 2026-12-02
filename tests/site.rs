@@ -9,6 +9,7 @@ const PAGES: &[(&str, &str)] = &[
     ("/agendamento", "Site/Booking"),
     ("/clientes", "Site/Clients"),
     ("/contato", "Site/Contact"),
+    ("/privacidade", "Site/Privacy"),
 ];
 
 #[laravel::test]
@@ -126,5 +127,71 @@ async fn booking_form_records_area_date_and_time(app: Application) -> laravel::R
     )
     .await;
 
+    Ok(())
+}
+
+#[laravel::test]
+async fn chatbot_lead_is_saved_with_consent_and_chatbot_source(app: Application) -> laravel::Result<()> {
+    app.seed(seeders::database).await;
+
+    app.post("/chatbot/leads")
+        .from("/")
+        .form([
+            ("name", "Marina Alves"),
+            ("email", "marina@example.com"),
+            ("subject", "Dúvida sobre contrato"),
+            ("description", "Gostaria de conversar com a equipe."),
+            ("lgpd_consent", "1"),
+        ])
+        .await
+        .assert_redirect_back_without_errors();
+
+    app.assert_database_has(
+        "contacts",
+        json!({
+            "name": "Marina Alves",
+            "email": "marina@example.com",
+            "subject": "Dúvida sobre contrato",
+            "description": "Gostaria de conversar com a equipe.",
+            "phone": null,
+            "source": "website_chatbot",
+            "contact_type": "lead",
+        }),
+    )
+    .await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn chatbot_lead_requires_valid_email_and_consent(app: Application) -> laravel::Result<()> {
+    app.seed(seeders::database).await;
+
+    app.post("/chatbot/leads")
+        .from("/")
+        .form([
+            ("name", "Marina Alves"),
+            ("email", "not-an-email"),
+            ("subject", "Dúvida"),
+            ("description", "Preciso de retorno."),
+        ])
+        .await
+        .assert_redirect_back_with_errors(&["email", "lgpd_consent"]);
+
+    app.assert_database_missing("contacts", json!({ "email": "not-an-email" }))
+        .await;
+    Ok(())
+}
+
+#[laravel::test]
+async fn chatbot_faq_uses_the_host_resolved_firm(app: Application) -> laravel::Result<()> {
+    app.seed(seeders::database).await;
+
+    let response = app.get("/chatbot/faq").await;
+    response.assert_ok();
+    let faq = response.json();
+    assert!(faq.as_array().is_some_and(|items| !items.is_empty()));
+    assert!(faq[0]["question"].as_str().is_some());
+    assert!(faq[0]["answer"].as_str().is_some());
     Ok(())
 }

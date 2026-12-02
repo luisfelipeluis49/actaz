@@ -10,10 +10,12 @@
         "build:ssr": "vp build && vp build --ssr",
         "ssr": "node bootstrap/ssr/app.js",
         "types:check": "tsc --noEmit",
+        "test:chatbot": "node --test tests/chatbot-state.test.mjs",
         "check": "vp check",
         "check:fix": "vp check --fix"
     },
     "dependencies": {
+        "@huggingface/transformers": "^4.3.2",
         "@inertiajs/react": "^3.11.0",
         "@inertiajs/vite": "^3.11.0",
         "@tailwindcss/vite": "^4.3.3",
