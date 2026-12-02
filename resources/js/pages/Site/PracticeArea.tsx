@@ -161,7 +161,7 @@ export default function PracticeArea({ title }: Props) {
                         <h2 className={type.h1}>Jurisitas Especialistas:</h2>
                         <Link
                             href="/escritorio"
-                            className="flex items-center gap-5 font-display text-xl hover:text-gold xl:text-2xl"
+                            className="flex items-center gap-5 font-display text-xl hover:underline hover:underline-offset-4 xl:text-2xl"
                         >
                             Veja mais
                             <img src={arrowRight} alt="" className="size-8 px-1 py-[0.5419rem]" />

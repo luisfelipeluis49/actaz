@@ -59,7 +59,7 @@ export default function SiteLayout({ title, description, children }: LayoutProps
                     Pular para o conteúdo
                 </a>
 
-                <main id="conteudo" className="flex-1">
+                <main id="conteudo" tabIndex={-1} className="flex-1">
                     {children}
                 </main>
 
@@ -80,7 +80,7 @@ export default function SiteLayout({ title, description, children }: LayoutProps
 }
 
 /** Top navigation drawn over the navy hero of every page. */
-export function SiteHeader({ current }: { current: NavKey }) {
+export function SiteHeader({ current }: { current?: NavKey }) {
     const [open, setOpen] = useState(false);
 
     return (
@@ -98,7 +98,7 @@ export function SiteHeader({ current }: { current: NavKey }) {
                     aria-controls="site-nav"
                     onClick={() => setOpen((v) => !v)}
                 >
-                    <span className="sr-only">Abrir menu</span>
+                    <span className="sr-only">{open ? 'Fechar menu' : 'Abrir menu'}</span>
                     <svg
                         width="28"
                         height="28"
@@ -125,7 +125,10 @@ export function SiteHeader({ current }: { current: NavKey }) {
                             key={item.key}
                             href={item.href}
                             aria-current={item.key === current ? 'page' : undefined}
-                            className={cx('text-lg text-white hover:text-gold', item.key === current && 'font-bold')}
+                            className={cx(
+                                'text-lg text-white hover:text-gold focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold',
+                                item.key === current && 'font-bold',
+                            )}
                         >
                             {item.label}
                         </Link>

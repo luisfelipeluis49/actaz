@@ -16,7 +16,7 @@ import { heroLorem, type NavKey, teamIntro } from './content';
 import { Button, Container, CroppedImage, cx, Line, type } from './ui';
 
 /** Navy hero shared by the inner pages (Figma "Hero"). */
-export function InnerHero({ title, current, text = heroLorem }: { title: string; current: NavKey; text?: string }) {
+export function InnerHero({ title, current, text = heroLorem }: { title: string; current?: NavKey; text?: string }) {
     return (
         <section className="relative overflow-hidden rounded-b-[1rem] bg-navy pb-16 lg:min-h-[33.854dvw] lg:pt-[13.021dvw] lg:pb-[7.5dvw]">
             <img

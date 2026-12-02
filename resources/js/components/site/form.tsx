@@ -109,21 +109,27 @@ export function ConsentCheckbox({
 }) {
     return (
         <div className="flex flex-col gap-2">
-            <label className="flex items-start gap-3 text-base">
+            <label htmlFor="lgpd_consent" className="flex items-start gap-3 text-base">
                 <input
+                    id="lgpd_consent"
                     type="checkbox"
                     name="lgpd_consent"
                     checked={checked}
                     onChange={(e) => onChange(e.target.checked)}
                     className="mt-1 size-5 shrink-0 accent-navy"
                     aria-invalid={error ? true : undefined}
+                    aria-describedby={error ? 'lgpd_consent-error' : undefined}
                 />
                 <span>
                     Autorizo o uso dos meus dados pessoais para que o escritório entre em contato comigo sobre esta
                     solicitação, nos termos da Lei Geral de Proteção de Dados (Lei 13.709/2018).
                 </span>
             </label>
-            {error && <p className="text-base text-red-700">{error}</p>}
+            {error && (
+                <p id="lgpd_consent-error" className="text-base text-red-700">
+                    {error}
+                </p>
+            )}
         </div>
     );
 }
@@ -135,7 +141,7 @@ export function SubmitButton({ children, disabled }: { children: ReactNode; disa
             disabled={disabled}
             className={cx(
                 type.button,
-                'w-full max-w-full bg-navy px-4 py-2.5 text-white hover:opacity-90 disabled:opacity-60 sm:w-fit lg:w-[15.625dvw]',
+                'w-full max-w-full bg-navy px-4 py-2.5 text-white hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-navy disabled:opacity-60 sm:w-fit lg:w-[15.625dvw]',
             )}
         >
             {children}

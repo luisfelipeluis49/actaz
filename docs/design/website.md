@@ -12,25 +12,11 @@
 - The Home hero, inner heroes, and CTA bands use the requested `1rem` lower corner radius. Figma specifies a `2.5rem` radius for these navy surfaces at the reference width. Photo masks keep their own radii.
 - The inner hero and CTA copy uses a wider centered column on narrow screens to keep running text readable. The 375-wide fit-width previews are scaled views of the desktop frames. The implemented mobile layouts reflow to keep the text legible.
 - Booking and Contact include the required LGPD consent above the submit button. This adds vertical space compared with the Figma forms. On narrow screens, form fields stack and their labels remain left-aligned above their controls.
-- The public site omits testimonials and consultation prices. `/clientes` retains the site navigation and footer for the future portal. Contact uses a live Google Maps embed for the firm's address.
+- Accessibility review changed the foreground on the existing gold CTA from white to the existing dark ink token to meet WCAG 2.1 AA text contrast (measured 5.47:1). See [accessibility review](accessibility.md) for scope and verification limits.
+- The public site omits testimonials and consultation prices. `/clientes` retains the site navigation and footer for the future portal. Contact offers Google Maps only after optional consent; see [accessibility review](accessibility.md) for state checks and limits.
 
-## Status in M0 (Foundation Session)
+## Implementation Status
 
-**Blocked / Deferred (No Design Invented):**
-During the M0 foundation session, the **Figma MCP server was not connected** in the execution environment (no Figma MCP tools were exposed to inspect frames, extract design tokens, or export assets).
+The public site is implemented for `/`, `/escritorio`, `/atuacao` and its practice-area detail routes, `/agendamento`, `/clientes`, `/contato`, and `/privacidade`. The implementation includes SEO metadata, sitemap and robots routes, LGPD lead consent, the browser FAQ assistant, and optional Google Maps loading. The older M0 note that the home route was still a framework placeholder is superseded by this implementation.
 
-Per Section 3.1.1 of the project specification:
-> *"If the Figma MCP is not available or the file isn't accessible, stop the website work immediately, say so clearly in the final report, and continue with the other sections — do not invent a design."*
-
-Accordingly:
-- No speculative website design or copy was invented.
-- The root `/` route currently retains the framework placeholder until the Figma MCP session is connected and the M0 Institutional Website issue is completed.
-- The database schema, `Firm` model, and `Gammaro & Gonçalves` seeder (including `faq_items` JSON) are already in place so the website can be built directly from Figma without schema rework.
-
-## Next Steps (Once Figma MCP Is Connected)
-
-1. Inspect all desktop/tablet/mobile frames in `z2gTtWLnKpaiJVD2WhbQLc`.
-2. Extract color, typography, spacing, radius, and shadow tokens into `resources/css/app.css` (`@theme`).
-3. Export images/logos into `resources/images/`.
-4. Build `resources/js/pages/Site/` and `resources/js/components/site/` with Inertia SSR, SEO (`sitemap.xml`, `robots.txt`, JSON-LD), contact form (`website_form`), Transformers.js chatbot (`website_chatbot`), and LGPD privacy/cookie pages.
-5. Capture verification screenshots at `1440px`, `768px`, and `375px` into `docs/design/screenshots/`.
+See the [accessibility review](accessibility.md) for the browser audit scope, fixes, and remaining reflow limitation. Verification screenshots are maintained in [the design screenshots folder](screenshots/); visual review should cover 1440px, 768px, and 375px widths when refreshed.

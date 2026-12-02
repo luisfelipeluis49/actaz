@@ -149,13 +149,17 @@ export default function Contact() {
                         {info.map((i) => (
                             <li
                                 key={i.text}
-                                className="flex min-w-0 items-center justify-center-safe gap-[0.9375rem] overflow-x-auto whitespace-nowrap lg:justify-start"
+                                tabIndex={i.href ? undefined : 0}
+                                className="flex min-w-0 items-center justify-center-safe gap-[0.9375rem] overflow-x-auto whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-navy lg:justify-start"
                             >
                                 <img src={i.icon} alt="" className={cx('size-11 shrink-0', i.pad)} />
                                 {i.href ? (
                                     <a
                                         href={i.href}
-                                        className={cx(type.h6, 'shrink-0 text-ink-strong hover:text-gold')}
+                                        className={cx(
+                                            type.h6,
+                                            'shrink-0 text-ink-strong hover:underline hover:underline-offset-4',
+                                        )}
                                     >
                                         {i.text}
                                     </a>

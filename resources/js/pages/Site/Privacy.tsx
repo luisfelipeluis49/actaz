@@ -11,12 +11,11 @@ export default function Privacy() {
         >
             <InnerHero
                 title="Política de Privacidade"
-                current="contato"
                 text="Saiba como o escritório usa os dados que você envia e como alterar suas preferências no site."
             />
             <article className="py-16 lg:py-24">
                 <Container className="max-w-4xl">
-                    <p className="mb-10 text-sm text-ink/70">Informações sobre o funcionamento atual deste site.</p>
+                    <p className="mb-10 text-sm text-ink">Informações sobre o funcionamento atual deste site.</p>
                     <section className="mb-10">
                         <h2 className={cx(type.h5, 'mb-4 text-ink-strong')}>Quem recebe os dados</h2>
                         <p>A {firm.legalName} recebe os dados enviados pelos formulários deste site.</p>
@@ -31,10 +30,10 @@ export default function Privacy() {
                         </p>
                         <p className="mt-4">
                             Para responder perguntas frequentes com base nas informações do escritório, o navegador
-                            baixa o modelo multilíngue <code className="mx-1">Xenova/multilingual-e5-small</code> e
-                            arquivos ONNX/WASM do Hugging Face; o navegador pode mantê-los em cache para uso posterior.
-                            A consulta é processada no navegador e não inclui os dados de triagem nem é enviada ao
-                            provedor do modelo.
+                            baixa o modelo multilíngue <code className="mx-1">Xenova/multilingual-e5-small</code> do
+                            Hugging Face e arquivos de execução do serviço jsDelivr. O navegador pode guardá-los em
+                            cache. A consulta é processada no navegador, sem os dados de triagem, e não é enviada a
+                            esses serviços.
                         </p>
                     </section>
                     <section className="mb-10">

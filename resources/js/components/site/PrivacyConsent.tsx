@@ -1,5 +1,5 @@
 import { Link } from '@inertiajs/react';
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 type Consent = { necessary: true; googleMaps: boolean };
 type ConsentContextValue = { consent: Consent | null; openPreferences: () => void };
@@ -10,6 +10,8 @@ const ConsentContext = createContext<ConsentContextValue>({ consent: null, openP
 export function PrivacyConsentProvider({ children }: { children: ReactNode }) {
     const [consent, setConsent] = useState<Consent | null>(null);
     const [preferencesOpen, setPreferencesOpen] = useState(false);
+    const firstActionRef = useRef<HTMLButtonElement>(null);
+    const returnFocusRef = useRef<HTMLElement | null>(null);
 
     useEffect(() => {
         try {
@@ -30,7 +32,25 @@ export function PrivacyConsentProvider({ children }: { children: ReactNode }) {
         }
     }, []);
 
-    const value = useMemo(() => ({ consent, openPreferences: () => setPreferencesOpen(true) }), [consent]);
+    useEffect(() => {
+        if (preferencesOpen) {
+            firstActionRef.current?.focus();
+        } else if (returnFocusRef.current?.isConnected) {
+            returnFocusRef.current.focus();
+            returnFocusRef.current = null;
+        }
+    }, [preferencesOpen]);
+
+    const value = useMemo(
+        () => ({
+            consent,
+            openPreferences: () => {
+                returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+                setPreferencesOpen(true);
+            },
+        }),
+        [consent],
+    );
     const save = (googleMaps: boolean) => {
         const next = { necessary: true as const, googleMaps };
         try {
@@ -64,6 +84,7 @@ export function PrivacyConsentProvider({ children }: { children: ReactNode }) {
                         </div>
                         <div className="flex flex-wrap gap-3">
                             <button
+                                ref={firstActionRef}
                                 type="button"
                                 onClick={() => save(false)}
                                 className="border border-white/70 px-4 py-2 text-sm hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold"

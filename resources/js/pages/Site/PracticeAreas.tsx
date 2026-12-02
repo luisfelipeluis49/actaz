@@ -15,7 +15,9 @@ function AreaList({ areas }: { areas: readonly { slug: string; title: string }[]
                 <li key={a.slug} className="flex flex-col gap-[2.125rem]">
                     {i > 0 && <Line src={divider727} className="w-full" />}
                     <Link href={areaHref(a.slug)} className="group flex items-center gap-[4.479dvw]">
-                        <span className={cx(type.h5, 'flex-1 group-hover:text-gold')}>{a.title}</span>
+                        <span className={cx(type.h5, 'flex-1 group-hover:underline group-hover:underline-offset-4')}>
+                            {a.title}
+                        </span>
                         <img
                             src={arrowRight}
                             alt=""
