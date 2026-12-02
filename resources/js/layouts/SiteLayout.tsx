@@ -2,6 +2,7 @@ import { Head, Link, usePage } from '@inertiajs/react';
 import { type ReactNode, useState } from 'react';
 
 import { areaHref, firm, mainNav, type NavKey, practiceAreas } from '../components/site/content';
+import { PrivacyConsentProvider, usePrivacyConsent } from '../components/site/PrivacyConsent';
 import WebsiteChatbot from '../components/site/WebsiteChatbot';
 import { Container, cx, Line, type } from '../components/site/ui';
 import cloverLogo from '../../images/site/clover-logo.png';
@@ -49,40 +50,42 @@ export default function SiteLayout({ title, description, children }: LayoutProps
     const fullTitle = `${title} | ${firm.name}`;
 
     return (
-        <div className="flex min-h-dvh flex-col bg-sand font-body text-ink antialiased">
-            <Head title={fullTitle}>
-                <meta name="description" content={description} />
-                <meta property="og:type" content="website" />
-                <meta property="og:locale" content="pt_BR" />
-                <meta property="og:site_name" content={firm.name} />
-                <meta property="og:title" content={fullTitle} />
-                <meta property="og:description" content={description} />
-                <script type="application/ld+json">{JSON.stringify(jsonLd)}</script>
-            </Head>
+        <PrivacyConsentProvider>
+            <div className="flex min-h-dvh flex-col bg-sand font-body text-ink antialiased">
+                <Head title={fullTitle}>
+                    <meta name="description" content={description} />
+                    <meta property="og:type" content="website" />
+                    <meta property="og:locale" content="pt_BR" />
+                    <meta property="og:site_name" content={firm.name} />
+                    <meta property="og:title" content={fullTitle} />
+                    <meta property="og:description" content={description} />
+                    <script type="application/ld+json">{JSON.stringify(jsonLd)}</script>
+                </Head>
 
-            <a
-                href="#conteudo"
-                className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-50 focus:bg-white focus:px-4 focus:py-2"
-            >
-                Pular para o conteúdo
-            </a>
-
-            <main id="conteudo" className="flex-1">
-                {children}
-            </main>
-
-            {status && (
-                <div
-                    role="status"
-                    className="fixed inset-x-4 bottom-6 z-50 mx-auto max-w-xl bg-navy px-6 py-4 text-center text-white shadow-lg"
+                <a
+                    href="#conteudo"
+                    className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-50 focus:bg-white focus:px-4 focus:py-2"
                 >
-                    {status}
-                </div>
-            )}
+                    Pular para o conteúdo
+                </a>
 
-            <WebsiteChatbot />
-            <Footer copyrightYear={copyrightYear} />
-        </div>
+                <main id="conteudo" className="flex-1">
+                    {children}
+                </main>
+
+                {status && (
+                    <div
+                        role="status"
+                        className="fixed inset-x-4 bottom-6 z-50 mx-auto max-w-xl bg-navy px-6 py-4 text-center text-white shadow-lg"
+                    >
+                        {status}
+                    </div>
+                )}
+
+                <WebsiteChatbot />
+                <Footer copyrightYear={copyrightYear} />
+            </div>
+        </PrivacyConsentProvider>
     );
 }
 
@@ -212,7 +215,14 @@ function Footer({ copyrightYear }: { copyrightYear?: number }) {
                         <p className={type.h6}>Links</p>
                         <ul className="flex flex-col gap-[0.9375rem]">
                             <li>Termos de Uso</li>
-                            <li>Política de Privacidade</li>
+                            <li>
+                                <Link href="/privacidade" className={linkCls}>
+                                    Política de Privacidade
+                                </Link>
+                            </li>
+                            <li>
+                                <PrivacySettingsLink />
+                            </li>
                         </ul>
                     </div>
 
@@ -247,5 +257,14 @@ function Footer({ copyrightYear }: { copyrightYear?: number }) {
                 </p>
             </Container>
         </footer>
+    );
+}
+
+function PrivacySettingsLink() {
+    const { openPreferences } = usePrivacyConsent();
+    return (
+        <button type="button" onClick={openPreferences} className="text-left hover:text-gold">
+            Preferências de privacidade
+        </button>
     );
 }

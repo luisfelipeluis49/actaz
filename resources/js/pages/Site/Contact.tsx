@@ -10,6 +10,7 @@ import iconLocation from '../../../images/site/icon-location-dark.svg';
 import iconMessage from '../../../images/site/icon-message-dark.svg';
 import iconTime from '../../../images/site/icon-time-dark.svg';
 import SiteLayout from '../../layouts/SiteLayout';
+import { usePrivacyConsent } from '../../components/site/PrivacyConsent';
 
 const mapAddress = encodeURIComponent(firm.addressShort);
 const mapEmbedUrl = `https://maps.google.com/maps?q=${mapAddress}&hl=pt-BR&output=embed`;
@@ -140,24 +141,7 @@ export default function Contact() {
                         </form>
                     </div>
 
-                    <div className="mx-auto w-full max-w-[40.25rem] text-center lg:text-left">
-                        <iframe
-                            src={mapEmbedUrl}
-                            title={`Google Maps — ${firm.addressShort}`}
-                            className="block aspect-[644/950] min-h-[14rem] w-full border-0"
-                            loading="lazy"
-                            referrerPolicy="no-referrer"
-                            allowFullScreen
-                        />
-                        <a
-                            href={mapDirectionsUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="mt-4 inline-block underline"
-                        >
-                            Como chegar pelo Google Maps
-                        </a>
-                    </div>
+                    <ContactMap />
                 </Container>
 
                 <Container className="@container mt-12 lg:mt-[9.375dvw]">
@@ -184,5 +168,34 @@ export default function Contact() {
                 </Container>
             </section>
         </SiteLayout>
+    );
+}
+
+function ContactMap() {
+    const { consent, openPreferences } = usePrivacyConsent();
+
+    return (
+        <div className="mx-auto w-full max-w-[40.25rem] text-center lg:text-left">
+            {consent?.googleMaps ? (
+                <iframe
+                    src={mapEmbedUrl}
+                    title={`Google Maps — ${firm.addressShort}`}
+                    className="block aspect-[644/950] min-h-[14rem] w-full border-0"
+                    loading="lazy"
+                    referrerPolicy="no-referrer"
+                    allowFullScreen
+                />
+            ) : (
+                <div className="flex aspect-[644/950] min-h-[14rem] w-full flex-col items-center justify-center gap-4 bg-navy/5 p-6 text-center">
+                    <p>O mapa do Google é um conteúdo externo e só aparece após sua autorização.</p>
+                    <button type="button" onClick={openPreferences} className="underline underline-offset-4">
+                        Alterar preferências de privacidade
+                    </button>
+                </div>
+            )}
+            <a href={mapDirectionsUrl} target="_blank" rel="noreferrer" className="mt-4 inline-block underline">
+                Como chegar pelo Google Maps
+            </a>
+        </div>
     );
 }
