@@ -82,11 +82,16 @@ download does not take a limiter token; the caderno is off anyway (F1).
 lawyers (LGPD Art. 7º VI and IX; Art. 6º III for the minimisation above). The purpose is recorded in the
 [ROPA](ropa.md), rows 4 and 5.
 
-**B11 (OAB suffix formats).** The normaliser (`support::oab::normalize_number`) is tested against the only format
-evidenced so far, the live sample recorded for #27 (`"0999001"` with `"sp"`), plus separators and one trailing
-letter. Spike 0007 documents no other suffix format. The live, read-only check against `comunicaapi.pje.jus.br`
-(which formats DJEN returns for supplementary registrations, and whether `numeroOab` accepts a letter suffix) could
-not be run from the development environment for #107: `TODO(#107)` in `src/support/oab.rs`.
+**B11 (OAB suffix formats), checked live on 03/12/2026.** Three read-only queries to `comunicaapi.pje.jus.br`, nothing
+stored, only the shapes of the values inspected:
+- one SP number over 01–02/12/2026 returned 24 communications listing 892 lawyers. `numero_oab` came as plain digits
+  (3 to 6 places, no zero padding), `uf_oab` in uppercase, and one registration had a trailing letter (`99999B`);
+- querying that registration **with** the letter returned its 16 communications; the same digits **without** it returned
+  1 other communication; a lowercase letter matched like an uppercase one.
+
+So a letter suffix identifies a different registration, and the normaliser (`support::oab::normalize_number`) keeps one
+trailing letter, uppercased; the import queries with it. Earlier samples were zero-padded with a lowercase state
+(`"0999001"`, `"sp"`); both shapes normalise to the same key. Tested in `support::oab`.
 
 ## 4. Inbox (Jurídico > Publicações)
 
@@ -184,7 +189,7 @@ Nothing is backfilled. Only active registrations of active members are queried a
 ## 9. TODO(legal)
 
 1. ~~DJEN API terms of use for automated commercial use~~: decided in #81 round 2 (F1); the import is on under the limits of §3.1 (#107).
-2. The format of OAB numbers for supplementary and intern registrations, i.e. letter suffixes: a technical check (B11), not a legal one. The normaliser accepts one trailing letter; the live check is `TODO(#107)` (§3.1).
+2. ~~The format of OAB numbers with letter suffixes (B11).~~ Checked live on 03/12/2026: the suffix is significant and kept (§3.1).
 3. A retention period for `unmatched` and `dismissed` publications and their revisions (LGPD Art. 15–16).
 4. Publications in the society's name (CPC Art. 272 §1º): not needed by owner decision (B7, 2026-12-03): the firm does not ask for intimations in its name.
 5. Publication date and local holidays: the computed date uses the court calendar hook (`court_calendar()`, extended by #25). Spike 0007 TODO(legal) 3 still applies.

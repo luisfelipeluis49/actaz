@@ -14,14 +14,14 @@ pub fn is_oab_section(state: &str) -> bool {
 
 /// Canonical form used for matching: digits plus an optional trailing letter, uppercase, without leading zeros.
 ///
-/// DJEN sends `numero_oab` as text. The only format evidenced so far is the one recorded from the live API in spike
-/// 0007 / #27: zero-padded digits with a lowercase state (`"0999001"`, `"sp"`). Some sections are said to append a
-/// letter to supplementary registrations, so one trailing letter is accepted; spike 0007 documents no other suffix.
+/// DJEN sends `numero_oab` as text. Formats seen in the live API:
+/// - spike 0007 / #27: zero-padded digits with a lowercase state (`"0999001"`, `"sp"`);
+/// - live check of 03/12/2026 (#81 B11; 24 communications, 892 lawyer entries for one SP query): plain digits of 3 to
+///   6 places, uppercase states, and one supplementary-style registration with a trailing letter (`99999B`).
 ///
-/// TODO(#107, #81 B11): a live, read-only check against `comunicaapi.pje.jus.br` of (a) the `numero_oab` formats
-/// DJEN returns for supplementary registrations and (b) whether the `numeroOab` query parameter accepts a letter
-/// suffix (we send the normalised value, e.g. `12345A`). It could not be run from the development environment for
-/// #107; the normaliser is unchanged until it is.
+/// The suffix is significant: querying `numeroOab` with the letter returned that registration's 16 communications,
+/// the same digits without it returned 1 other one, and a lowercase letter matched like an uppercase one. So the
+/// canonical form keeps one trailing letter, uppercased, and the import queries with it.
 pub fn normalize_number(input: &str) -> Option<String> {
     let compact: String = input
         .trim()
@@ -77,6 +77,18 @@ mod tests {
         assert_eq!(normalize_number("000"), None);
         assert_eq!(normalize_number("12a45"), None);
         assert_eq!(normalize_number("12345678"), None);
+    }
+
+    /// #81 B11, live DJEN check of 03/12/2026: a registration with a letter suffix is a different registration
+    /// from the bare digits, and DJEN matches the letter case-insensitively.
+    #[test]
+    fn keeps_the_registration_suffix_seen_in_djen() {
+        assert_eq!(normalize_number("99999B").as_deref(), Some("99999B"));
+        assert_eq!(normalize_number("99999b").as_deref(), Some("99999B"));
+        assert_ne!(normalize_number("99999B"), normalize_number("99999"));
+        assert_eq!(normalize_number("0999001").as_deref(), normalize_number("999001").as_deref());
+        assert_eq!(normalize_section("SP").as_deref(), Some("SP"));
+        assert_eq!(normalize_section("sp").as_deref(), Some("SP"));
     }
 
     /// #107, #81 B11: the formats evidenced in the live sample recorded for #27 (spike 0007), and the separators
