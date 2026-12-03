@@ -1,3 +1,5 @@
+pub mod court_calendar;
+
 use laravel::db::seeder;
 use laravel::model::create;
 
@@ -10,6 +12,8 @@ pub async fn database() -> laravel::Result<()> {
     let permissions = seed_permissions().await?;
     seed_profile_permissions(&profiles, &permissions).await?;
     seed_demo_users(&firm, &profiles).await?;
+    // Court calendar reference data (#25)
+    court_calendar::seed().await?;
 
     Ok(())
 }
@@ -98,6 +102,13 @@ async fn seed_permissions() -> laravel::Result<Vec<Permission>> {
         ("adm.reports.view", "adm", "Visualizar relatórios gerenciais"),
         ("agenda.view", "shared", "Visualizar agenda e quadro de tarefas"),
         ("agenda.manage", "shared", "Criar e editar compromissos e tarefas"),
+        // Court calendar (#25)
+        ("law.calendar.view", "law", "Visualizar o calendário forense"),
+        (
+            "law.calendar.manage",
+            "law",
+            "Cadastrar, revisar e revogar entradas do calendário forense",
+        ),
     ];
 
     let mut result = Vec::with_capacity(defs.len());
@@ -158,6 +169,7 @@ async fn seed_profile_permissions(profiles: &[Profile], permissions: &[Permissio
             "law.billing.manage",
             "agenda.view",
             "agenda.manage",
+            "law.calendar.view",
         ],
     )
     .await?;
@@ -170,6 +182,7 @@ async fn seed_profile_permissions(profiles: &[Profile], permissions: &[Permissio
             "law.documents.manage",
             "agenda.view",
             "agenda.manage",
+            "law.calendar.view",
         ],
     )
     .await?;
