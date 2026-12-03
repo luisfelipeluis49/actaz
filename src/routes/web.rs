@@ -141,16 +141,19 @@ pub fn routes(route: &mut Router) {
             )
             .await
         });
-        route.get("/erp/juridico/cofre", |u: Authenticated<User>| async move {
-            erp::module_placeholder(
-                u,
-                "law",
-                "cofre",
-                "Cofre",
-                "Armazenamento protegido de credenciais e documentos sensíveis.",
+        // Sealed cases and court credentials vault (#28)
+        route.post("/erp/juridico/cases/{id}/membros", law::case_members::store);
+        route.delete("/erp/juridico/cases/{id}/membros/{user_id}", law::case_members::destroy);
+        route.get("/erp/juridico/cofre", law::court_credentials::index);
+        route.post("/erp/juridico/cofre", law::court_credentials::store);
+        route.put("/erp/juridico/cofre/{id}", law::court_credentials::update);
+        route.delete("/erp/juridico/cofre/{id}", law::court_credentials::destroy);
+        route
+            .post(
+                "/erp/juridico/cofre/{id}/revelacao",
+                law::court_credential_reveals::store,
             )
-            .await
-        });
+            .middleware(Throttle::per_minute(10));
         route.get("/erp/juridico/calculadoras", |u: Authenticated<User>| async move {
             erp::module_placeholder(
                 u,

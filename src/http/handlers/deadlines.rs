@@ -97,7 +97,11 @@ pub async fn index(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(DeadlinePolicy::view_any, ctx.firm.id).await?;
 
-    let mut query = Deadline::query().filter(Deadline::firm_id.eq(ctx.firm.id) & Deadline::completed_at.is_null());
+    let mut query = Deadline::query().filter(
+        Deadline::firm_id.eq(ctx.firm.id)
+            & Deadline::completed_at.is_null()
+            & Deadline::legal_case_id.is_in(LegalCase::visible_ids(user.id, ctx.firm.id)),
+    );
     if let Some(assignee_id) = filters.assignee_id {
         query = query.filter(Deadline::assignee_id.eq(assignee_id));
     }
@@ -111,7 +115,7 @@ pub async fn index(
         .get()
         .await?;
 
-    let cases = firm_cases(ctx.firm.id).await?;
+    let cases = firm_cases(&user, ctx.firm.id).await?;
     let members = firm_members(ctx.firm.id).await?;
     let today = laravel::now().in_tz(FIRM_TIMEZONE)?.date();
     let calendar = court_calendar();
@@ -167,7 +171,7 @@ pub async fn create(Authenticated(user): Authenticated<User>) -> laravel::Result
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(DeadlinePolicy::create, ctx.firm.id).await?;
 
-    let cases: Vec<CaseOption> = firm_cases(ctx.firm.id)
+    let cases: Vec<CaseOption> = firm_cases(&user, ctx.firm.id)
         .await?
         .into_iter()
         .filter(|c| !CLOSED_CASE_STATUSES.contains(&c.status.as_str()))
@@ -192,7 +196,7 @@ pub async fn store(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(DeadlinePolicy::create, ctx.firm.id).await?;
 
-    let legal_case = find_firm_case(ctx.firm.id, input.legal_case_id).await?;
+    let legal_case = find_firm_case(&user, ctx.firm.id, input.legal_case_id).await?;
     let request = deadline_request(&input, &legal_case).await?;
 
     if let Some(assignee_id) = input.assignee_id
@@ -217,13 +221,9 @@ pub async fn store(
     Ok(Redirect::to("/erp/juridico/prazos").with("status", "Prazo cadastrado com sucesso."))
 }
 
-/// The firm's case with this id, or 404 so another firm's cases are never revealed.
-pub async fn find_firm_case(firm_id: i64, case_id: i64) -> laravel::Result<LegalCase> {
-    LegalCase::query()
-        .filter(LegalCase::id.eq(case_id) & LegalCase::firm_id.eq(firm_id))
-        .first()
-        .await?
-        .ok_or_else(|| laravel::abort(404))
+/// The firm's case with this id if the user may see it (sealed cases, #28), or 404 so it is never revealed.
+pub async fn find_firm_case(user: &User, firm_id: i64, case_id: i64) -> laravel::Result<LegalCase> {
+    LegalCase::find_visible(user.id, firm_id, case_id).await
 }
 
 /// Builds the engine request, validating the optional court reference (`J.TR`).
@@ -252,28 +252,33 @@ pub async fn deadline_request(input: &StoreDeadlineInput, legal_case: &LegalCase
     })
 }
 
-pub async fn firm_cases(firm_id: i64) -> laravel::Result<Vec<CaseOption>> {
+/// The firm's cases this user may see (sealed cases only for their allow-list, #28), by title.
+pub async fn firm_cases(user: &User, firm_id: i64) -> laravel::Result<Vec<CaseOption>> {
     let cases = LegalCase::query()
-        .filter(LegalCase::firm_id.eq(firm_id))
-        .order_by(LegalCase::title.asc())
-        .order_by(LegalCase::id.asc())
+        .filter(LegalCase::visible_to(user.id, firm_id))
         .get()
         .await?;
 
-    Ok(cases
+    let mut options: Vec<CaseOption> = cases
         .into_iter()
-        .map(|c| CaseOption {
-            court_ref: c
-                .case_number
-                .as_deref()
-                .and_then(CourtRef::parse)
-                .and_then(|r| r.code()),
-            id: c.id,
-            title: c.title,
-            case_number: c.case_number,
-            status: c.status,
+        .map(|c| {
+            let text = c.text();
+            CaseOption {
+                court_ref: text
+                    .case_number
+                    .as_deref()
+                    .and_then(CourtRef::parse)
+                    .and_then(|r| r.code()),
+                id: c.id,
+                title: text.title,
+                case_number: text.case_number,
+                status: c.status,
+            }
         })
-        .collect())
+        .collect();
+    options.sort_by(|a, b| a.title.cmp(&b.title).then(a.id.cmp(&b.id)));
+
+    Ok(options)
 }
 
 pub async fn firm_members(firm_id: i64) -> laravel::Result<Vec<MemberOption>> {

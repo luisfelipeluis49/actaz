@@ -2,7 +2,7 @@ use laravel::auth::policy;
 use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::time::{Timestamp, civil};
 
-use crate::models::{FirmUser, User};
+use crate::models::{FirmUser, LegalCase, User};
 
 /// Areas that share the Agenda & Tasks board (`docs/domain/agenda.md`).
 pub const AGENDA_AREAS: [&str; 3] = ["crm", "law", "adm"];
@@ -42,6 +42,7 @@ impl TaskPolicy {
             .await
             .map(|m| m.is_some())
             .unwrap_or(false)
+            && can_view_linked_case(user.id, task.firm_id, task.legal_case_id).await
     }
 
     pub async fn view_any(user: &User, firm_id: i64) -> bool {
@@ -69,12 +70,17 @@ pub(crate) async fn has_permission(user_id: i64, firm_id: i64, key: &str) -> boo
         .unwrap_or(false)
 }
 
-/// Agenda items linked to a case are only visible to users who may view cases (`law.cases.view`).
-/// TODO(#28): sealed cases also need the case allow-list check here.
+/// Agenda items linked to a case are only visible to users who may view cases (`law.cases.view`) and, for a
+/// sealed case, are on its allow-list (`LegalCase::can_view_id`, #28).
 pub async fn can_view_linked_case(user_id: i64, firm_id: i64, legal_case_id: Option<i64>) -> bool {
     match legal_case_id {
         None => true,
-        Some(_) => has_permission(user_id, firm_id, CASES_VIEW_PERMISSION).await,
+        Some(_) => {
+            has_permission(user_id, firm_id, CASES_VIEW_PERMISSION).await
+                && LegalCase::can_view_id(user_id, firm_id, legal_case_id)
+                    .await
+                    .unwrap_or(false)
+        }
     }
 }
 

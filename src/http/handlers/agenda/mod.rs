@@ -116,6 +116,8 @@ struct AgendaPermissions {
 /// What the current request may see; shared by the board and the merged agenda items.
 pub struct AgendaScope {
     pub firm_id: i64,
+    /// The viewer, for the sealed-case visibility helper (`LegalCase::visible_ids`, #28).
+    pub user_id: i64,
     pub area: Option<String>,
     pub assignee_id: Option<i64>,
     pub legal_case_id: Option<i64>,
@@ -131,6 +133,11 @@ impl AgendaScope {
 
     fn case_title(&self, legal_case_id: Option<i64>) -> Option<String> {
         legal_case_id.and_then(|id| self.case_titles.get(&id).cloned())
+    }
+
+    /// IDs of the cases this viewer may see (sealed cases only for their allow-list, #28).
+    pub fn visible_case_ids(&self) -> laravel::db::Builder {
+        LegalCase::visible_ids(self.user_id, self.firm_id)
     }
 }
 
@@ -168,7 +175,7 @@ async fn index(
 
     let members = firm_members(ctx.firm.id).await?;
     let all_cases = if can_view_cases {
-        firm_cases(ctx.firm.id).await?
+        firm_cases(user.id, ctx.firm.id).await?
     } else {
         Vec::new()
     };
@@ -180,6 +187,7 @@ async fn index(
 
     let scope = AgendaScope {
         firm_id: ctx.firm.id,
+        user_id: user.id,
         area: (area != "all").then(|| area.clone()),
         assignee_id,
         legal_case_id: filters.legal_case_id.filter(|_| can_view_cases),
@@ -234,7 +242,11 @@ async fn board_tasks(
         .filter(scope.area.as_deref().map(|area| Task::area.eq(area)))
         .filter(scope.assignee_id.map(|id| Task::assignee_id.eq(id)))
         .filter(scope.legal_case_id.map(|id| Task::legal_case_id.eq(id)))
-        .filter((!scope.can_view_cases).then(|| Task::legal_case_id.is_null()))
+        .filter(if scope.can_view_cases {
+            Task::legal_case_id.is_null() | Task::legal_case_id.is_in(scope.visible_case_ids())
+        } else {
+            Task::legal_case_id.is_null()
+        })
         .filter(from.map(|date| Task::due_on.ge(date)))
         .filter(to.map(|date| Task::due_on.le(date)))
         .order_by(Task::due_on.asc())
@@ -283,24 +295,28 @@ async fn firm_members(firm_id: i64) -> laravel::Result<Vec<MemberOption>> {
         .collect())
 }
 
-// TODO(#28): leave sealed cases out unless the user is on the case allow-list.
-async fn firm_cases(firm_id: i64) -> laravel::Result<Vec<CaseOption>> {
+/// The firm's cases this user may see; sealed cases only for their allow-list (#28).
+async fn firm_cases(user_id: i64, firm_id: i64) -> laravel::Result<Vec<CaseOption>> {
     let cases = LegalCase::query()
-        .filter(LegalCase::firm_id.eq(firm_id))
-        .order_by(LegalCase::title.asc())
-        .order_by(LegalCase::id.asc())
+        .filter(LegalCase::visible_to(user_id, firm_id))
         .get()
         .await?;
 
-    Ok(cases
+    let mut options: Vec<CaseOption> = cases
         .into_iter()
-        .map(|c| CaseOption {
-            id: c.id,
-            title: c.title,
-            case_number: c.case_number,
-            status: c.status,
+        .map(|c| {
+            let text = c.text();
+            CaseOption {
+                id: c.id,
+                title: text.title,
+                case_number: text.case_number,
+                status: c.status,
+            }
         })
-        .collect())
+        .collect();
+    options.sort_by(|a, b| a.title.cmp(&b.title).then(a.id.cmp(&b.id)));
+
+    Ok(options)
 }
 
 pub fn local_today() -> laravel::Result<civil::Date> {
@@ -338,16 +354,14 @@ pub async fn ensure_member(firm_id: i64, user_id: Option<i64>, field: &str) -> l
     Ok(())
 }
 
-/// Rejects a case from another firm, or any case when the user may not view cases (`law.cases.view`).
+/// Rejects a case from another firm, a sealed case the user is not authorised for (#28), or any case when the
+/// user may not view cases (`law.cases.view`). All get the same message, so it can't probe for sealed cases.
 pub async fn ensure_linkable_case(user: &User, firm_id: i64, legal_case_id: Option<i64>) -> laravel::Result<()> {
-    let Some(legal_case_id) = legal_case_id else {
+    if legal_case_id.is_none() {
         return Ok(());
-    };
-    let in_firm = LegalCase::query()
-        .filter(LegalCase::id.eq(legal_case_id) & LegalCase::firm_id.eq(firm_id))
-        .exists()
-        .await?;
-    if !in_firm || !has_permission(user.id, firm_id, CASES_VIEW_PERMISSION).await {
+    }
+    let visible = LegalCase::can_view_id(user.id, firm_id, legal_case_id).await?;
+    if !visible || !has_permission(user.id, firm_id, CASES_VIEW_PERMISSION).await {
         return Err(field_error("legal_case_id", "Selecione um processo do escritório."));
     }
     Ok(())

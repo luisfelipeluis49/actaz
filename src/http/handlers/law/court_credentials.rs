@@ -1,0 +1,267 @@
+//! Court portal credentials vault (Jurídico > Cofre, #28). Behaviour: `docs/domain/sealed-cases.md`.
+//!
+//! Pages only ever receive a credential's label (portal, court, case). Login, password and notes stay encrypted
+//! and are read through `court_credential_reveals::store` alone.
+
+use std::collections::HashMap;
+
+use laravel::auth::Authenticated;
+use laravel::inertia::{self, Page, props};
+use laravel::model::{create, update};
+use laravel::prelude::*;
+use laravel::time::Timestamp;
+use laravel::validation::InvalidInput;
+use serde::Serialize;
+use serde_json::json;
+
+use crate::http::middleware::resolve_firm::FirmContext;
+use crate::models::court_credential::{CourtCredential, CourtCredentialPolicy};
+use crate::models::{LegalCase, User, record_activity};
+use crate::support::deadlines::CourtRef;
+
+const SUBJECT_TYPE: &str = "CourtCredential";
+const INDEX_PATH: &str = "/erp/juridico/cofre";
+
+/// Field names are prefixed with `portal_` so they can be kept out of flashed old input (`src/app.rs`).
+#[laravel::input]
+#[validate(authenticated)]
+pub struct CredentialInput {
+    #[validate(
+        required.message("Informe o nome do portal."),
+        max_length(255).message("Use no máximo :max caracteres.")
+    )]
+    pub portal_name: String,
+    #[validate(max_length(40).message("Use no máximo :max caracteres."))]
+    pub court_ref: Option<String>,
+    pub legal_case_id: Option<i64>,
+    #[validate(
+        required.message("Informe o login do portal."),
+        max_length(255).message("Use no máximo :max caracteres.")
+    )]
+    pub portal_login: String,
+    /// Required on create; on update a blank password keeps the stored one.
+    #[validate(max_length(255).message("Use no máximo :max caracteres."))]
+    pub portal_password: Option<String>,
+    #[validate(max_length(5000).message("Use no máximo :max caracteres."))]
+    pub portal_notes: Option<String>,
+}
+
+#[derive(Serialize)]
+struct CredentialRow {
+    id: i64,
+    portal_name: String,
+    court_ref: Option<String>,
+    legal_case_id: Option<i64>,
+    case_title: Option<String>,
+    created_by_name: Option<String>,
+    updated_at: Timestamp,
+}
+
+#[derive(Serialize)]
+struct CaseOption {
+    id: i64,
+    title: String,
+}
+
+pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(CourtCredentialPolicy::view_any, ctx.firm.id).await?;
+
+    let credentials = CourtCredential::query()
+        .filter(CourtCredential::visible_to(user.id, ctx.firm.id))
+        .order_by(CourtCredential::portal_name.asc())
+        .order_by(CourtCredential::id.asc())
+        .get()
+        .await?;
+
+    let cases = visible_cases(&user, ctx.firm.id).await?;
+    let titles: HashMap<i64, String> = cases.iter().map(|c| (c.id, c.title.clone())).collect();
+    let creator_ids: Vec<i64> = credentials.iter().filter_map(|c| c.created_by_id).collect();
+    let creators: HashMap<i64, String> = User::query()
+        .filter(User::id.is_in(&creator_ids))
+        .get()
+        .await?
+        .into_iter()
+        .map(|u| (u.id, u.name))
+        .collect();
+
+    let rows: Vec<CredentialRow> = credentials
+        .into_iter()
+        .map(|c| CredentialRow {
+            case_title: c.legal_case_id.and_then(|id| titles.get(&id).cloned()),
+            created_by_name: c.created_by_id.and_then(|id| creators.get(&id).cloned()),
+            id: c.id,
+            portal_name: c.portal_name,
+            court_ref: c.court_ref,
+            legal_case_id: c.legal_case_id,
+            updated_at: c.updated_at,
+        })
+        .collect();
+
+    let can_manage = CourtCredentialPolicy::create(&user, ctx.firm.id).await;
+
+    Ok(inertia::render(
+        "Erp/Law/Credentials/Index",
+        props! {
+            firm => ctx.firm,
+            credentials => rows,
+            cases => cases,
+            can_manage => can_manage,
+        },
+    )
+    .without_ssr())
+}
+
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<CredentialInput>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(CourtCredentialPolicy::create, ctx.firm.id).await?;
+    let court_ref = checked_link(&user, ctx.firm.id, &input).await?;
+    let Some(password) = input.portal_password.filter(|p| !p.is_empty()) else {
+        return Err(field_error("portal_password", "Informe a senha do portal."));
+    };
+
+    let credential = create!(CourtCredential {
+        firm_id: ctx.firm.id,
+        legal_case_id: input.legal_case_id,
+        court_ref: court_ref,
+        portal_name: input.portal_name,
+        login: input.portal_login,
+        password: password,
+        notes: input.portal_notes,
+        created_by_id: Some(user.id),
+    })
+    .await?;
+
+    record_activity(
+        Some(ctx.firm.id),
+        Some(user.id),
+        "court_credential.created",
+        Some(SUBJECT_TYPE),
+        Some(credential.id),
+        json!({ "legal_case_id": credential.legal_case_id }),
+    )
+    .await?;
+
+    Ok(Redirect::back().with("status", "Credencial salva no cofre."))
+}
+
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    Params(credential_id): Params<i64>,
+    Valid(input): Valid<CredentialInput>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let mut credential = CourtCredential::find_visible(user.id, ctx.firm.id, credential_id).await?;
+    user.authorize(CourtCredentialPolicy::update, &credential).await?;
+    let court_ref = checked_link(&user, ctx.firm.id, &input).await?;
+
+    let mut fields = Vec::new();
+    if credential.portal_name != input.portal_name {
+        fields.push("portal_name");
+    }
+    if credential.court_ref != court_ref {
+        fields.push("court_ref");
+    }
+    if credential.legal_case_id != input.legal_case_id {
+        fields.push("legal_case_id");
+    }
+    if credential.login.as_str() != input.portal_login {
+        fields.push("login");
+    }
+    if credential.notes.as_deref().map(String::as_str) != input.portal_notes.as_deref() {
+        fields.push("notes");
+    }
+    let new_password = input.portal_password.filter(|p| !p.is_empty());
+    if new_password.is_some() {
+        fields.push("password");
+    }
+    let password = new_password.unwrap_or_else(|| credential.password.as_str().to_string());
+
+    update!(credential {
+        portal_name: input.portal_name,
+        court_ref: court_ref,
+        legal_case_id: input.legal_case_id,
+        login: input.portal_login,
+        password: password,
+        notes: input.portal_notes,
+    })
+    .await?;
+
+    record_activity(
+        Some(ctx.firm.id),
+        Some(user.id),
+        "court_credential.updated",
+        Some(SUBJECT_TYPE),
+        Some(credential.id),
+        json!({ "fields": fields }),
+    )
+    .await?;
+
+    Ok(Redirect::back().with("status", "Credencial atualizada."))
+}
+
+pub async fn destroy(
+    Authenticated(user): Authenticated<User>,
+    Params(credential_id): Params<i64>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let credential = CourtCredential::find_visible(user.id, ctx.firm.id, credential_id).await?;
+    user.authorize(CourtCredentialPolicy::delete, &credential).await?;
+
+    let id = credential.id;
+    credential.delete().await?;
+
+    record_activity(
+        Some(ctx.firm.id),
+        Some(user.id),
+        "court_credential.deleted",
+        Some(SUBJECT_TYPE),
+        Some(id),
+        json!({}),
+    )
+    .await?;
+
+    Ok(Redirect::to(INDEX_PATH).with("status", "Credencial excluída."))
+}
+
+/// Validates the optional case link (same message for other firms' and hidden sealed cases) and the court ref.
+async fn checked_link(user: &User, firm_id: i64, input: &CredentialInput) -> laravel::Result<Option<String>> {
+    if !LegalCase::can_view_id(user.id, firm_id, input.legal_case_id).await? {
+        return Err(field_error("legal_case_id", "Selecione um processo do escritório."));
+    }
+
+    match input.court_ref.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        None => Ok(None),
+        Some(code) => match CourtRef::parse(code).and_then(|r| r.code()) {
+            Some(normalized) => Ok(Some(normalized)),
+            None => Err(field_error(
+                "court_ref",
+                "Informe o tribunal no formato J.TR do número CNJ (ex.: 8.26 para o TJSP).",
+            )),
+        },
+    }
+}
+
+async fn visible_cases(user: &User, firm_id: i64) -> laravel::Result<Vec<CaseOption>> {
+    let mut cases: Vec<CaseOption> = LegalCase::query()
+        .filter(LegalCase::visible_to(user.id, firm_id))
+        .get()
+        .await?
+        .into_iter()
+        .map(|c| CaseOption {
+            id: c.id,
+            title: c.text().title,
+        })
+        .collect();
+    cases.sort_by(|a, b| a.title.cmp(&b.title).then(a.id.cmp(&b.id)));
+    Ok(cases)
+}
+
+fn field_error(field: &str, message: &str) -> laravel::Error {
+    let mut errors = InvalidInput::new();
+    errors.add(field.to_string(), message.to_string());
+    errors.into()
+}

@@ -1,3 +1,4 @@
+pub mod blind_index;
 pub mod cnj;
 pub mod deadlines;
 pub mod i18n;

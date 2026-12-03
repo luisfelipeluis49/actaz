@@ -373,7 +373,7 @@ async fn dossier_shows_client_deadlines_tasks_and_timeline_of_the_case(app: Appl
         .has_count("activity", 1)
         .equals("activity.0.action", "legal_case.created")
         .equals("can_manage", true)
-        .missing("legal_case.is_sealed");
+        .equals("legal_case.is_sealed", false);
 
     Ok(())
 }
