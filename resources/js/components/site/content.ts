@@ -39,6 +39,18 @@ export const areaHref = (slug: string) => `/atuacao/${slug}`;
 export const teamIntro =
     'Nossa equipe de advogados é preparada para oferecer o melhor para os clientes, trabalhando de forma coordenada entre as diversas áreas do direito para suprir integralmente as necessidades jurídicas das empresas.';
 
-// Placeholder copy present in the Figma inner-page heroes.
-export const heroLorem =
-    'Lorem ipsum dolor sit amet consectetur. Commodo pulvinar molestie pellentesque urna libero velit porta. Velit pellentesque hac gravida pellentesque est semper. Duis lectus gravida';
+// Inner-page hero copy. Figma has Lorem ipsum placeholders here; the owner asked for real text (2026-12-02).
+export const heroText = {
+    escritorio:
+        'Uma equipe dedicada à advocacia empresarial, que une conhecimento técnico, ética e proximidade para acompanhar cada cliente em suas decisões.',
+    atuacao:
+        'Atuamos de forma integrada nas principais áreas do direito empresarial, com soluções preventivas e contenciosas alinhadas aos objetivos de cada negócio.',
+    atuacaoDetalhe:
+        'Conheça como trabalhamos nesta área: análise cuidadosa do caso, estratégia jurídica clara e acompanhamento próximo em cada etapa.',
+    agendamento:
+        'Escolha a área, a data e o horário de sua preferência. Nossa equipe confirmará o atendimento pelo telefone ou e-mail informado.',
+    contato:
+        'Fale com a nossa equipe por telefone, e-mail ou pelo formulário abaixo. Respondemos às mensagens durante o horário de atendimento.',
+    privacidade:
+        'Saiba como o escritório usa os dados que você envia pelo site e quais serviços externos são carregados nas páginas.',
+} as const;

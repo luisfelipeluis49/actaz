@@ -1,15 +1,17 @@
 import { useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
-import { practiceAreas } from '../../components/site/content';
+import { practiceAreas, heroText } from '../../components/site/content';
 import {
     ConsentCheckbox,
     Field,
+    FormAlert,
     Honeypot,
     Select,
     SubmitButton,
     TextArea,
     TextInput,
+    useWebsiteFormFeedback,
 } from '../../components/site/form';
 import { CtaBand, InnerHero } from '../../components/site/sections';
 import { Container, cx, type } from '../../components/site/ui';
@@ -30,20 +32,26 @@ export default function Booking() {
         website: '',
     });
     const { data, setData, errors, processing } = form;
+    const { formRef, alert, callbacks } = useWebsiteFormFeedback(errors, processing);
 
     const submit = (e: FormEvent) => {
         e.preventDefault();
-        form.post('/agendamento', { preserveScroll: true, onSuccess: () => form.reset() });
+        form.post('/agendamento', {
+            preserveScroll: true,
+            onSuccess: () => form.reset(),
+            ...callbacks,
+        });
     };
 
     return (
         <SiteLayout title="Agendamento" description="Agende uma consulta com a equipe da Gammaro & Gonçalves.">
-            <InnerHero title="Agendamento" current="agendamento" />
+            <InnerHero title="Agendamento" current="agendamento" text={heroText.agendamento} />
 
             <section className="py-[clamp(3rem,8dvw,5rem)] lg:py-[9.375dvw]">
                 <Container>
                     <h2 className={cx(type.h1, 'text-center text-ink-strong')}>Vamos marcar uma Consulta</h2>
                     <form
+                        ref={formRef}
                         onSubmit={submit}
                         noValidate
                         className="relative mt-10 flex flex-col gap-8 lg:mt-[4.167dvw] lg:gap-[2.604dvw]"
@@ -163,6 +171,7 @@ export default function Booking() {
                                 onChange={(v) => setData('lgpd_consent', v)}
                                 error={errors.lgpd_consent}
                             />
+                            <FormAlert message={alert} />
                             <SubmitButton disabled={processing}>Agendar Consulta</SubmitButton>
                         </div>
                     </form>

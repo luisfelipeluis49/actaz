@@ -19,6 +19,8 @@
     --color-navy-deep: #172435;
     --color-sand: #e8e9e1;
     --color-gold: #9a9162;
+    /* Slightly lighter gold for 18px header links on navy: 4.53:1 (WCAG 2.1 AA); Figma gold is 4.31:1. */
+    --color-gold-on-navy: #9e9566;
     --color-ink: #3a3a38;
     --color-ink-strong: #1a1a1a;
     --color-field: #022a3a;

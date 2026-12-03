@@ -4,7 +4,7 @@ import { type ReactNode, useState } from 'react';
 import { areaHref, firm, mainNav, type NavKey, practiceAreas } from '../components/site/content';
 import WebsiteChatbot from '../components/site/WebsiteChatbot';
 import { Container, cx, Line, type } from '../components/site/ui';
-import { PrivacyConsentProvider, usePrivacyConsent } from '../components/site/PrivacyConsent';
+import { PrivacyNoticeProvider } from '../components/site/PrivacyNotice';
 import cloverLogo from '../../images/site/clover-logo.png';
 import footerDivider from '../../images/site/footer-divider-1004.svg';
 import footerDividerWide from '../../images/site/footer-divider-1596.svg';
@@ -38,7 +38,7 @@ export default function SiteLayout({ title, description, children }: LayoutProps
     const fullTitle = `${title} | ${siteName}`;
 
     return (
-        <PrivacyConsentProvider>
+        <PrivacyNoticeProvider>
             <div className="flex min-h-dvh flex-col bg-sand font-body text-ink antialiased">
                 <Head title={fullTitle}>
                     <meta name="description" content={description} />
@@ -63,19 +63,19 @@ export default function SiteLayout({ title, description, children }: LayoutProps
                     {children}
                 </main>
 
-                {status && (
-                    <div
-                        role="status"
-                        className="fixed inset-x-4 bottom-6 z-50 mx-auto max-w-xl bg-navy px-6 py-4 text-center text-white shadow-lg"
-                    >
-                        {status}
-                    </div>
-                )}
+                {/* Always mounted so screen readers announce the status when it arrives after a form submission. */}
+                <div role="status">
+                    {status && (
+                        <p className="fixed inset-x-4 bottom-6 z-50 mx-auto max-w-xl bg-navy px-6 py-4 text-center text-white shadow-lg">
+                            {status}
+                        </p>
+                    )}
+                </div>
 
                 <WebsiteChatbot />
                 <Footer copyrightYear={copyrightYear} />
             </div>
-        </PrivacyConsentProvider>
+        </PrivacyNoticeProvider>
     );
 }
 
@@ -126,7 +126,7 @@ export function SiteHeader({ current }: { current?: NavKey }) {
                             href={item.href}
                             aria-current={item.key === current ? 'page' : undefined}
                             className={cx(
-                                'text-lg text-white hover:text-gold focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold',
+                                'text-lg text-white hover:text-gold-on-navy focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold',
                                 item.key === current && 'font-bold',
                             )}
                         >
@@ -144,7 +144,12 @@ function Footer({ copyrightYear }: { copyrightYear?: number }) {
     const year = copyrightYear ?? copyrightYearFormatter.format(new Date());
 
     return (
-        <footer className={cx(type.body, 'mt-24 rounded-tl-[1rem] bg-navy-deep pt-16 pb-10 text-white')}>
+        <footer
+            className={cx(
+                type.body,
+                'mt-24 rounded-tl-[1rem] bg-navy-deep pt-16 pb-10 text-white [overflow-wrap:anywhere]',
+            )}
+        >
             <Container className="flex flex-col items-center gap-[3.125rem]">
                 <div className="flex items-center gap-[0.9375rem]">
                     <img src={logo} alt="" className="h-14 w-[3.562rem]" />
@@ -213,9 +218,6 @@ function Footer({ copyrightYear }: { copyrightYear?: number }) {
                                     Política de Privacidade
                                 </Link>
                             </li>
-                            <li>
-                                <PrivacySettingsLink />
-                            </li>
                         </ul>
                     </div>
 
@@ -250,14 +252,5 @@ function Footer({ copyrightYear }: { copyrightYear?: number }) {
                 </p>
             </Container>
         </footer>
-    );
-}
-
-function PrivacySettingsLink() {
-    const { openPreferences } = usePrivacyConsent();
-    return (
-        <button type="button" onClick={openPreferences} className="text-left hover:text-gold">
-            Preferências de privacidade
-        </button>
     );
 }
