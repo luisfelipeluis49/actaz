@@ -1,0 +1,186 @@
+# Deadlines (Prazos): deterministic engine
+
+> Issue #24 (`needs-legal-review`). Engine: `src/support/deadlines/`. Tests: `tests/deadline_engine.rs` (rules) and `tests/deadlines.rs` (HTTP, permissions, tenancy). Design: [ADR 0011](../adr/0011-deterministic-deadline-engine.md).
+>
+> AGENTS.md rule 5: deadlines are computed by deterministic, unit-tested Rust code and **never** by an LLM. Every rule below cites the statute it implements. Anything a lawyer still has to confirm is marked **TODO(legal)**, both here and in the code.
+
+## 1. Sources
+
+Statutory text was checked on **2026-12-02** against planalto.gov.br:
+
+| Statute | Official URL |
+| --- | --- |
+| CPC, Lei 13.105/2015 | https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2015/lei/l13105.htm |
+| Lei 11.419/2006 | https://www.planalto.gov.br/ccivil_03/_ato2004-2006/2006/lei/l11419.htm |
+| Código Civil, Lei 10.406/2002 (compilada) | https://www.planalto.gov.br/ccivil_03/leis/2002/l10406compilada.htm |
+| Lei 662/1949 | https://www.planalto.gov.br/ccivil_03/leis/l0662.htm |
+| Lei 6.802/1980 | https://www.planalto.gov.br/ccivil_03/leis/l6802.htm |
+| Lei 10.607/2002 | https://www.planalto.gov.br/ccivil_03/leis/2002/l10607.htm |
+| Lei 14.759/2023 | https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2023/lei/l14759.htm |
+| Lei 5.010/1966 | https://www.planalto.gov.br/ccivil_03/leis/l5010.htm |
+
+The planalto pages have broken character encoding. The quotations below restore the accents but keep the wording.
+
+### Código de Processo Civil (Lei 13.105/2015)
+
+- **Art. 216:** "Além dos declarados em lei, são feriados, para efeito forense, os sábados, os domingos e os dias em que não haja expediente forense."
+- **Art. 219:** "Na contagem de prazo em dias, estabelecido por lei ou pelo juiz, computar-se-ão somente os dias úteis." **Parágrafo único:** "O disposto neste artigo aplica-se somente aos prazos processuais."
+- **Art. 220:** "Suspende-se o curso do prazo processual nos dias compreendidos entre 20 de dezembro e 20 de janeiro, inclusive." §1º keeps judges, the Ministério Público, the Defensoria and the Advocacia Pública working during the period, "Ressalvadas as férias individuais e os feriados instituídos por lei". §2º: "Durante a suspensão do prazo, não se realizarão audiências nem sessões de julgamento."
+- **Art. 224:** "Salvo disposição em contrário, os prazos serão contados excluindo o dia do começo e incluindo o dia do vencimento."
+  - §1º: "Os dias do começo e do vencimento do prazo serão protraídos para o primeiro dia útil seguinte, se coincidirem com dia em que o expediente forense for encerrado antes ou iniciado depois da hora normal ou houver indisponibilidade da comunicação eletrônica."
+  - §2º: "Considera-se como data de publicação o primeiro dia útil seguinte ao da disponibilização da informação no Diário da Justiça eletrônico."
+  - §3º: "A contagem do prazo terá início no primeiro dia útil que seguir ao da publicação."
+- **Art. 231**, caput: "Salvo disposição em sentido diverso, considera-se dia do começo do prazo:"
+  - V: "o dia útil seguinte à consulta ao teor da citação ou da intimação ou ao término do prazo para que a consulta se dê, quando a citação ou a intimação for eletrônica;"
+  - VII: "a data de publicação, quando a intimação se der pelo Diário da Justiça impresso ou eletrônico;"
+  - IX, included by Lei 14.195/2021: "o quinto dia útil seguinte à confirmação, na forma prevista na mensagem de citação, do recebimento da citação realizada por meio eletrônico." This is out of scope; see the TODO(legal) list.
+- **Art. 180:** "O Ministério Público gozará de prazo em dobro para manifestar-se nos autos, que terá início a partir de sua intimação pessoal, nos termos do art. 183, § 1º." §2º excludes doubling "quando a lei estabelecer, de forma expressa, prazo próprio para o Ministério Público".
+- **Art. 183:** "A União, os Estados, o Distrito Federal, os Municípios e suas respectivas autarquias e fundações de direito público gozarão de prazo em dobro para todas as suas manifestações processuais, cuja contagem terá início a partir da intimação pessoal." §2º excludes doubling "quando a lei estabelecer, de forma expressa, prazo próprio para o ente público".
+- **Art. 186:** "A Defensoria Pública gozará de prazo em dobro para todas as suas manifestações processuais." §4º excludes doubling when there is a "prazo próprio para a Defensoria Pública".
+- **Art. 229:** "Os litisconsortes que tiverem diferentes procuradores, de escritórios de advocacia distintos, terão prazos contados em dobro para todas as suas manifestações, em qualquer juízo ou tribunal, independentemente de requerimento."
+  - §1º: "Cessa a contagem do prazo em dobro se, havendo apenas 2 (dois) réus, é oferecida defesa por apenas um deles."
+  - §2º: "Não se aplica o disposto no caput aos processos em autos eletrônicos."
+
+### Lei 11.419/2006 (processo eletrônico)
+
+- **Art. 4º §3º:** "Considera-se como data da publicação o primeiro dia útil seguinte ao da disponibilização da informação no Diário da Justiça eletrônico." **§4º:** "Os prazos processuais terão início no primeiro dia útil que seguir ao considerado como data da publicação."
+- **Art. 5º §1º:** "Considerar-se-á realizada a intimação no dia em que o intimando efetivar a consulta eletrônica ao teor da intimação, certificando-se nos autos a sua realização." **§2º:** "Na hipótese do § 1º deste artigo, nos casos em que a consulta se dá em dia não útil, a intimação será considerada como realizada no primeiro dia útil seguinte." **§3º:** "A consulta referida nos §§ 1º e 2º deste artigo deverá ser feita em até 10 (dez) dias corridos contados da data do envio da intimação, sob pena de considerar-se a intimação automaticamente realizada na data do término desse prazo."
+
+### Código Civil (Lei 10.406/2002), Art. 132
+
+- caput: "Salvo disposição legal ou convencional em contrário, computam-se os prazos, excluído o dia do começo, e incluído o do vencimento."
+- §1º: "Se o dia do vencimento cair em feriado, considerar-se-á prorrogado o prazo até o seguinte dia útil."
+- §3º: "Os prazos de meses e anos expiram no dia de igual número do de início, ou no imediato, se faltar exata correspondência."
+
+### Holidays
+
+- **Lei 662/1949, Art. 1º**, as worded by Lei 10.607/2002: "São feriados nacionais os dias 1º de janeiro, 21 de abril, 1º de maio, 7 de setembro, 2 de novembro, 15 de novembro e 25 de dezembro." Lei 10.607/2002 also revoked Lei 1.266/1950.
+- **Lei 6.802/1980, Art. 1º:** "declarado feriado nacional o dia 12 de outubro, para culto público e oficial a Nossa Senhora Aparecida".
+- **Lei 14.759/2023, Art. 1º:** "Fica declarado feriado nacional o dia 20 de novembro, para a celebração do Dia Nacional de Zumbi e da Consciência Negra." It took effect on publication (DOU 22/12/2023), so the first holiday was 20/11/2024. *This law was not in the issue's list; it is included because it is a national holiday.*
+- **Lei 5.010/1966, Art. 62:** "Além dos fixados em lei, serão feriados na Justiça Federal, inclusive nos Tribunais Superiores:"
+  - I: "os dias compreendidos entre 20 de dezembro e 6 de janeiro, inclusive;"
+  - II: "os dias da Semana Santa, compreendidos entre a quarta-feira e o Domingo de Páscoa;"
+  - III: "os dias de segunda e terça-feira de Carnaval;"
+  - IV, as worded by Lei 6.741/1979: "os dias 11 de agosto, 1º e 2 de novembro e 8 de dezembro."
+
+## 2. Engine model
+
+### Non-working days: the `NonWorkingDays` trait
+
+```rust
+pub trait NonWorkingDays {
+    fn non_working_reason(&self, court: &CourtRef, date: Date) -> Option<NonWorkingReason>;
+    fn has_local_calendar(&self, court: &CourtRef) -> bool { false }
+}
+```
+
+`CourtRef` holds the CNJ `J.TR` segments, e.g. `8.26` (TJSP), `4.03` (TRF3) or `5.02` (TRT2). A deadline uses the court typed in the form; if none is given, it falls back to the court in the case's CNJ number, and otherwise to an unknown court.
+
+`NonWorkingReason.kind` decides how each day is treated:
+
+| Kind | Business day for publication (Art. 224 §2º)? | Counted in the course of the deadline? | Can be a start or end day? |
+| --- | --- | --- | --- |
+| `Weekend`, `Holiday`, `NoForensicBusiness` (Art. 216) | no | no | not applicable (skipped) |
+| `DeadlineSuspension` (court-ordered suspension) | yes | no | not applicable (skipped) |
+| `PartialHours`, `SystemUnavailable` (Art. 224 §1º) | yes | **yes** | **no**: postponed to the next full business day |
+
+Art. 224 §1º is narrower than "non-working days". It covers only reduced hours and unavailable electronic communication, and only on the **start and end** days. Weekends and holidays are already excluded by Art. 219 and §3º. A partial-hours day in the middle of a deadline is therefore counted. **TODO(legal):** confirm that mid-period counting.
+
+The **Art. 220 recess is not part of the calendar.** It suspends the *course* of procedural deadlines. It does not make days non-business days, because §1º keeps the courts working. Publication can therefore fall inside the recess, and counting resumes on 21/01. The engine applies the recess only while counting procedural deadlines, and never to substantive ones.
+
+Two calendars are shipped:
+
+- `NationalCalendar` (production): weekends; the national holidays above, citing their statutes; and, **only when the court is in the Justiça Federal (CNJ J = 4)**, the Art. 62 holidays, with Easter computed by the Gregorian algorithm.
+- `FixtureCalendar` (tests): weekends-only or national as a base, plus explicit entries and an optional "local calendar configured" flag.
+
+Unknown and state courts get national holidays only, plus warnings. Carnaval, Holy Week, Good Friday and Corpus Christi are not national holidays under federal law. Whether a state court observes them depends on the local calendar (#25). Every missing local holiday makes the computed date **earlier** than the real one, which is the conservative direction.
+
+### Procedural deadlines (`kind = procedural`, unit `business_days`)
+
+1. **Notification date by trigger:**
+   - `availability`: publication is the first business day after availability (Art. 224 §2º; Lei 11.419 Art. 4º §3º).
+   - `publication`: the given date. If it is not a business day, the engine warns.
+   - `intimation`: the consultation date. A consultation on a non-business day counts on the next business day (Lei 11.419 Art. 5º §2º).
+   - `tacit_electronic`: sending date + 10 calendar days (Lei 11.419 Art. 5º §3º), **with no shift**. **TODO(legal)** below.
+   - `manual`: the given date is the start day, and the engine emits a warning.
+2. **Start day (dia do começo):** the notification date, postponed under Art. 224 §1º if it has partial hours or a system outage. The start day itself is excluded (Art. 224 caput).
+3. **Doubling:** `length × 2` when the user picks a reason (Arts. 180/183/186/229). The engine never infers doubling and always warns about the statutory exceptions (Arts. 180 §2º, 183 §2º, 186 §4º; 229 §§1º–2º).
+4. **Counting:** each following day is counted unless it is in the 20/12–20/01 recess (Art. 220) or the calendar excludes it (Art. 219). The last counted day is the end day.
+5. **End day:** postponed under Art. 224 §1º if it has partial hours or a system outage.
+
+The excluded day is excluded only once: availability → publication → first counted day → … → Nth counted day.
+
+**Art. 231 V reading (TODO(legal)).** Art. 231 V makes "o dia útil seguinte à consulta" the dia do começo, and Art. 224 excludes the dia do começo. Read literally together, the first counted day would be the **second** business day after the consultation. The engine uses the other reading: the consultation date is the dia do começo, and the first business day after it is counted. That gives the **earlier** fatal date, which is the safe direction.
+
+### Substantive deadlines (`kind = substantive`, unit `days` / `months` / `years`)
+
+- Start day excluded and end day included (CC Art. 132 caput).
+- **Days:** trigger + N calendar days.
+- **Months and years:** same day number N months later. If that day does not exist, the end is the **next day** ("no imediato", §3º). So 31/01 + 1 month = 01/03, and 29/02/2024 + 1 year = 01/03/2025. The engine does **not** use the date library's month addition, which would clamp to 28/02.
+- **§1º:** an end day that is a weekend or holiday moves to the next business day. The unextended date is always shown in a warning. **TODO(legal):** whether "feriado" includes Saturdays and Sundays, and whether §1º applies to *decadência*.
+- The Art. 220 recess does **not** apply (Art. 219 sole paragraph and Art. 220 cover procedural deadlines only). An end date inside 20/12–20/01 raises a warning.
+- Doubling is rejected.
+
+### Internal target (`soft_deadline`)
+
+The soft deadline is `soft_offset_days` business days before the fatal date (default 2; 0–30 per deadline). It skips weekends and holidays but not the recess, because the firm works then. It is never after the fatal date. If it would fall before the start day, it is clamped to the start day and a warning is emitted.
+
+### Output
+
+`Calculation { fatal_date, soft_date, start_date, publication_date, effective_length, trail, warnings, rule_version }`.
+
+- **Trail (memória de cálculo):** ordered `{date, kind, description (pt-BR), legal_basis}`. For example, `25/12/2026 — feriado nacional — Natal — não contado (Lei 662/1949, Art. 1º …)`. The recess appears as a single step.
+- **Warnings** carry a stable `code` and a pt-BR message:
+  - `court_calendar_missing`, until #25 configures the court. It states that the computed date is conservative (earlier).
+  - `movable_court_holidays_not_applied` (courts outside the Justiça Federal).
+  - `doubled_deadline_conditions`, `tacit_intimation_review`, `manual_trigger`, `publication_on_non_working_day`.
+  - `substantive_extension_review`, `substantive_ends_in_recess`, `soft_deadline_clamped`, `calendar_before_2003`.
+- **`rule_version`** (currently `2026-12-03.1`) is stored with every calculation. Any change to the rules must bump it, add tests citing the rule, and leave stored calculations untouched.
+
+### Worked examples (from `tests/deadline_engine.rs`)
+
+| Scenario | Input | Fatal date |
+| --- | --- | --- |
+| Availability on a Friday before a Monday holiday | available Fri 04/09/2026, 15 business days | publication Tue 08/09 → **Tue 29/09/2026** |
+| Across the recess | available Mon 14/12/2026, 15 business days | 3 days in Dec + 12 from 21/01 → **Fri 05/02/2027** |
+| Carnaval in the Justiça Federal (4.03) | published Thu 12/02/2026, 5 business days | skips 16–17/02 → **Mon 23/02/2026** (state court without a calendar: Thu 19/02) |
+| Doubled, Fazenda Pública | published Mon 02/03/2026, 15 → 30 business days | **Mon 13/04/2026** |
+| Tacit electronic intimation | sent Mon 02/03/2026, 5 business days | tacit Thu 12/03 → **Thu 19/03/2026** |
+| Substantive 31/01 + 1 month | 31/01/2027 | **Mon 01/03/2027** |
+| Leap day + 1 year | 29/02/2024 | 01/03/2025 (Sat) → §1º → **Mon 03/03/2025** |
+
+## 3. Persistence, service and UI
+
+- **Migration** `2026_12_03_000300` adds these columns to `deadlines`, all nullable or defaulted: `trigger_kind`, `trigger_date`, `length`, `unit`, `doubled_reason`, `court_ref`, `calculation` (jsonb: trail, warnings, rule_version), and `soft_offset_days` (default 2). Existing columns stay. `availability_date` and `publication_date` are filled from the calculation.
+- **Service:** `models::deadline::create_deadline_for_case(&case, &actor, NewDeadline)` runs the engine on the production calendar (`court_calendar()`, TODO(#25)), stores the deadline and its trail, and logs `deadline.created` to `activity_log`. `Deadline::mark_completed` logs `deadline.completed`.
+- **Routes** (authenticated; every query is scoped by `firm_id`):
+
+| Route | Purpose | Permission |
+| --- | --- | --- |
+| `GET /erp/juridico/prazos` | Open deadlines sorted by fatal date. Highlights overdue, due today, and due within the next 5 business days (`America/Sao_Paulo`). Filters by assignee and case. | `law.cases.view` |
+| `GET /erp/juridico/prazos/novo` | Creation form. Lists the firm's cases except closed or archived ones. | `law.cases.manage` |
+| `POST /erp/juridico/prazos` | Store the deadline. The case must belong to the firm (otherwise 404). The assignee must be an active member of the firm (otherwise a validation error). | `law.cases.manage` |
+| `GET /erp/juridico/prazos/calculo` | JSON live preview of the trail. Read-only. Another firm's case returns 404. | `law.cases.manage` |
+| `POST /erp/juridico/prazos/{id}/conclusao` | Mark the deadline as cumprido. Another firm's deadline returns 404. | `law.cases.manage` |
+
+- `ErpLayout` has a "Prazos" link under Jurídico. The case dossier page is untouched (#23).
+
+## 4. Known limits
+
+- Only national holidays and the Justiça Federal Art. 62 holidays are known. State, municipal and court-specific holidays, suspensions, reduced hours and outages arrive with #25. Until then, every result carries the `court_calendar_missing` warning.
+- Physical-record triggers (juntada do mandado / AR, Art. 231 I–IV and VIII) are not modelled separately. Use `manual` with the start day.
+- Hour-based deadlines (CC Art. 132 §4º) and procedural deadlines in months or years are not supported.
+- Electronic citation (Art. 231 IX) is not supported.
+- Dates before 2003 trigger a warning, because the national holiday list follows Lei 10.607/2002.
+
+## 5. TODO(legal)
+
+1. **Art. 224 §1º mid-period:** confirm that a day with reduced hours or a system outage *inside* the period counts as a business day, so that only start and end days are postponed.
+2. **Art. 231 V × Art. 224 caput:** the engine counts from the first business day after the consultation or tacit date (earlier reading). The literal combined reading would start one business day later. Confirm.
+3. **Tacit electronic intimation (Lei 11.419 Art. 5º §3º):** does a 10th day that falls on a non-business day, or inside the recess, shift? The engine does not shift it (earlier date). Domicílio Judicial Eletrônico specifics are pending spike #7.
+4. **Carnaval, Holy Week and other Art. 62 days for courts outside the Justiça Federal:** state courts (e.g. TJSP), labour courts (TRT/TST) and the superior courts ("inclusive nos Tribunais Superiores"). The engine applies Art. 62 only when CNJ J = 4. Superior courts and labour courts get national holidays only until #25.
+5. **CC Art. 132 §1º:** does "feriado" include Saturdays and Sundays, and does the extension apply to *decadência*? The engine extends and shows the nominal date in a warning.
+6. **Substantive deadlines ending in the recess:** for example, case-law extensions for filing deadlines (MS 120 days). Currently a warning only.
+7. **Court suspensions (`DeadlineSuspension`):** confirm that they suspend counting without affecting the Art. 224 §2º publication date, as the engine models the Art. 220 recess.
+8. **Doubling exceptions:** the engine never infers them and always warns. A lawyer should confirm the warnings' wording for Arts. 180 §2º, 183 §2º, 186 §4º and 229 §§1º–2º.
+9. **Art. 231 IX** (electronic citation, Lei 14.195/2021): the 5-business-day rule is not implemented.

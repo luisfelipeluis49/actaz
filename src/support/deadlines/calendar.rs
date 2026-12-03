@@ -53,6 +53,7 @@ impl CourtRef {
     }
 
     /// Lei 5.010/1966 organizes the Justiça Federal; Art. 62 holidays apply only when the court is known to be federal.
+    /// TODO(legal): whether Art. 62 days ("inclusive nos Tribunais Superiores") apply to superior, labour or state courts.
     pub fn is_federal_justice(&self) -> bool {
         self.segment == Some(FEDERAL_JUSTICE_SEGMENT)
     }
@@ -68,6 +69,7 @@ pub enum NonWorkingKind {
     /// A day without forensic business, e.g. a court closure (Art. 216 CPC).
     NoForensicBusiness,
     /// Court-ordered suspension of deadlines while the court still works (counting stops, publication does not).
+    /// TODO(legal): confirm suspensions do not move the Art. 224 §2º publication date, as with the Art. 220 recess.
     DeadlineSuspension,
     /// Court opened late or closed early (Art. 224 §1º CPC): counted mid-period, but never a start or end day.
     PartialHours,
@@ -87,6 +89,7 @@ impl NonWorkingKind {
     }
 
     /// A day that is a business day but cannot be a start or end day (Art. 224 §1º CPC).
+    /// TODO(legal): confirm such a day still counts when it falls in the middle of the period.
     pub fn postpones_boundary(self) -> bool {
         matches!(self, Self::PartialHours | Self::SystemUnavailable)
     }

@@ -31,6 +31,8 @@ pub fn calculate(request: &DeadlineRequest, calendar: &dyn NonWorkingDays) -> Re
         rule_version: RULE_VERSION.to_string(),
     };
 
+    // TODO(legal): Art. 231 V makes "o dia útil seguinte à consulta" the dia do começo, which Art. 224 then excludes.
+    // We treat the notification date itself as the excluded start day (the earlier, conservative reading).
     let intimation_date = walk.intimation_date(request, &mut calculation)?;
     let start_date = walk.postpone_boundary(intimation_date, "dia do começo")?;
     walk.step(
