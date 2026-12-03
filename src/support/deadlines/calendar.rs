@@ -4,6 +4,8 @@ use laravel::time::ToSpan;
 use laravel::time::civil::{Date, Weekday};
 use serde::{Deserialize, Serialize};
 
+use super::court_calendar::CalendarEntryRef;
+
 /// A court identified by the CNJ unique number segments `J.TR` (Res. CNJ 65/2008), e.g. `8.26` (TJSP), `4.03` (TRF3).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CourtRef {
@@ -139,13 +141,19 @@ impl NonWorkingReason {
 
 /// Source of non-working days per court. The Art. 220 CPC recess is applied by the engine, not by calendars.
 ///
-/// #25 adds a database-backed per-court implementation; it should delegate to [`NationalCalendar`] for national days.
+/// The database-backed per-court implementation is [`super::CourtCalendar`] (#25); it delegates national days to
+/// [`NationalCalendar`].
 pub trait NonWorkingDays {
     fn non_working_reason(&self, court: &CourtRef, date: Date) -> Option<NonWorkingReason>;
 
     /// Whether local (state, municipal, court-specific) holidays and suspensions are configured for this court.
     fn has_local_calendar(&self, _court: &CourtRef) -> bool {
         false
+    }
+
+    /// Calendar entry revisions in force between `from` and `to`, recorded in the calculation for audit (#25).
+    fn entry_refs(&self, _court: &CourtRef, _from: Date, _to: Date) -> Vec<CalendarEntryRef> {
+        Vec::new()
     }
 }
 

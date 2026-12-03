@@ -541,7 +541,7 @@ fn missing_court_calendar_warns_that_the_date_is_conservative() {
         .iter()
         .find(|w| w.code == "court_calendar_missing")
         .unwrap();
-    assert!(warning.message.contains("#25"));
+    assert!(warning.message.contains("não configurado"));
     assert!(warning.message.contains("mais cedo"));
     assert!(warning.message.contains("Art. 220"));
 

@@ -1,0 +1,311 @@
+use laravel::auth::policy;
+use laravel::model::{create, model, update};
+use laravel::time::{Timestamp, civil::Date};
+use laravel::validation::InvalidInput;
+use serde_json::json;
+
+use crate::models::calendar_entry::{CalendarEntry, CalendarEntryStatus, CalendarScope};
+use crate::models::court::Court;
+use crate::models::deadline::{Deadline, request_for};
+use crate::models::{FirmUser, User, record_activity};
+use crate::support::deadlines::{Calculation, CourtRef, format_date_br};
+
+pub const REVIEW_PENDING: &str = "pending";
+pub const REVIEW_ACCEPTED: &str = "accepted";
+pub const REVIEW_DISMISSED: &str = "dismissed";
+/// A newer calendar change replaced this proposal before anyone acted on it.
+pub const REVIEW_SUPERSEDED: &str = "superseded";
+
+/// A proposed new fatal date after a calendar change. A fatal date never changes silently: a user with
+/// `law.cases.manage` accepts or dismisses it (spike 0008 §7.6; ADR 0012).
+#[model]
+pub struct DeadlineReview {
+    pub id: i64,
+    pub firm_id: i64,
+    pub deadline_id: i64,
+    pub calendar_entry_id: Option<i64>,
+    #[default]
+    pub status: String,
+    pub previous_fatal_deadline: Date,
+    pub proposed_fatal_deadline: Date,
+    pub previous_soft_deadline: Date,
+    pub proposed_soft_deadline: Date,
+    pub proposed_publication_date: Option<Date>,
+    pub reason: String,
+    pub proposed_calculation: serde_json::Value,
+    pub resolved_by_id: Option<i64>,
+    pub resolved_at: Option<Timestamp>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
+
+pub struct DeadlineReviewPolicy;
+
+#[policy]
+impl DeadlineReviewPolicy {
+    pub async fn view_any(user: &User, firm_id: i64) -> bool {
+        FirmUser::user_has_permission(user.id, firm_id, "law.cases.view")
+            .await
+            .unwrap_or(false)
+    }
+
+    pub async fn resolve(user: &User, review: &DeadlineReview) -> bool {
+        review.status == REVIEW_PENDING
+            && FirmUser::user_has_permission(user.id, review.firm_id, "law.cases.manage")
+                .await
+                .unwrap_or(false)
+    }
+}
+
+impl DeadlineReview {
+    /// The firm's review with this id, or 404 so other firms' reviews are never revealed.
+    pub async fn find_for_firm(firm_id: i64, id: i64) -> laravel::Result<DeadlineReview> {
+        DeadlineReview::query()
+            .filter(DeadlineReview::id.eq(id) & DeadlineReview::firm_id.eq(firm_id))
+            .first()
+            .await?
+            .ok_or_else(|| laravel::abort(404))
+    }
+
+    pub async fn pending_for_firm(firm_id: i64) -> laravel::Result<Vec<DeadlineReview>> {
+        DeadlineReview::query()
+            .filter(DeadlineReview::firm_id.eq(firm_id) & DeadlineReview::status.eq(REVIEW_PENDING))
+            .order_by(DeadlineReview::proposed_fatal_deadline.asc())
+            .order_by(DeadlineReview::id.asc())
+            .get()
+            .await
+    }
+
+    /// Applies the proposal to the deadline, with the new trail, and logs it.
+    pub async fn accept(mut self, actor: &User) -> laravel::Result<DeadlineReview> {
+        let mut deadline = Deadline::query()
+            .filter(Deadline::id.eq(self.deadline_id) & Deadline::firm_id.eq(self.firm_id))
+            .first()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+        if deadline.completed_at.is_some() {
+            let mut errors = InvalidInput::new();
+            errors.add("review", "O prazo já foi cumprido; descarte a revisão.");
+            return Err(errors.into());
+        }
+
+        let previous_fatal = deadline.fatal_deadline;
+        update!(deadline {
+            fatal_deadline: self.proposed_fatal_deadline,
+            soft_deadline: self.proposed_soft_deadline,
+            publication_date: self.proposed_publication_date.or(deadline.publication_date),
+            calculation: Some(self.proposed_calculation.clone()),
+        })
+        .await?;
+        self.resolve(REVIEW_ACCEPTED, actor).await?;
+
+        record_activity(
+            Some(self.firm_id),
+            Some(actor.id),
+            "deadline.recalculation_accepted",
+            Some("deadline"),
+            Some(deadline.id),
+            json!({
+                "review_id": self.id,
+                "previous_fatal_deadline": previous_fatal,
+                "fatal_deadline": deadline.fatal_deadline,
+                "soft_deadline": deadline.soft_deadline,
+            }),
+        )
+        .await?;
+
+        Ok(self)
+    }
+
+    /// Keeps the stored dates and logs the decision.
+    pub async fn dismiss(mut self, actor: &User) -> laravel::Result<DeadlineReview> {
+        self.resolve(REVIEW_DISMISSED, actor).await?;
+
+        record_activity(
+            Some(self.firm_id),
+            Some(actor.id),
+            "deadline.recalculation_dismissed",
+            Some("deadline"),
+            Some(self.deadline_id),
+            json!({
+                "review_id": self.id,
+                "fatal_deadline": self.previous_fatal_deadline,
+                "proposed_fatal_deadline": self.proposed_fatal_deadline,
+            }),
+        )
+        .await?;
+
+        Ok(self)
+    }
+
+    async fn resolve(&mut self, status: &str, actor: &User) -> laravel::Result<()> {
+        update!(self {
+            status: status.to_string(),
+            resolved_by_id: Some(actor.id),
+            resolved_at: Some(laravel::now().timestamp()),
+        })
+        .await?;
+        Ok(())
+    }
+}
+
+/// Recomputes the open deadlines a calendar change can affect and proposes, never applies, any new fatal date.
+///
+/// Affected deadlines: open, with stored engine inputs, of the entry's firm (or every firm for global entries), whose
+/// court the entry's scope can match, and whose window `[trigger_date, fatal_deadline]` intersects the old or new
+/// revision's dates. Returns the number of reviews created.
+pub async fn recalculate_for_entry_change(
+    previous: Option<&CalendarEntry>,
+    current: &CalendarEntry,
+    actor_id: Option<i64>,
+) -> laravel::Result<usize> {
+    if current.status == CalendarEntryStatus::Suggested || current.status == CalendarEntryStatus::Rejected {
+        return Ok(0);
+    }
+
+    let range_start = previous.map_or(current.starts_on, |p| p.starts_on.min(current.starts_on));
+    let range_end = previous.map_or(current.ends_on, |p| p.ends_on.max(current.ends_on));
+
+    let mut query = Deadline::query()
+        .filter(Deadline::completed_at.is_null() & Deadline::trigger_date.is_not_null())
+        .filter(Deadline::trigger_date.le(range_end) & Deadline::fatal_deadline.ge(range_start));
+    if let Some(firm_id) = current.firm_id {
+        query = query.filter(Deadline::firm_id.eq(firm_id));
+    }
+    let deadlines = query.order_by(Deadline::id.asc()).get().await?;
+
+    let court = match current.court_id {
+        Some(id) => Court::query().filter(Court::id.eq(id)).first().await?,
+        None => None,
+    };
+
+    let mut created = 0;
+    for deadline in deadlines {
+        let court_ref = deadline
+            .court_ref
+            .as_deref()
+            .and_then(CourtRef::parse)
+            .unwrap_or_default();
+        if !scope_can_match(current, previous, court.as_ref(), &court_ref) {
+            continue;
+        }
+        if propose(&deadline, current, actor_id).await? {
+            created += 1;
+        }
+    }
+
+    Ok(created)
+}
+
+fn scope_can_match(
+    current: &CalendarEntry,
+    previous: Option<&CalendarEntry>,
+    court: Option<&Court>,
+    court_ref: &CourtRef,
+) -> bool {
+    [Some(current), previous]
+        .into_iter()
+        .flatten()
+        .any(|entry| match entry.scope {
+            CalendarScope::National => true,
+            CalendarScope::Segment => entry.segment.is_some() && entry.segment == court_ref.segment.map(i32::from),
+            CalendarScope::Tribunal | CalendarScope::Unit => court.is_some_and(|c| {
+                court_ref.segment.map(i32::from) == Some(c.segment)
+                    && court_ref.tribunal.map(i32::from) == Some(c.tribunal_code)
+            }),
+        })
+}
+
+async fn propose(deadline: &Deadline, entry: &CalendarEntry, actor_id: Option<i64>) -> laravel::Result<bool> {
+    let Some(request) = request_for(deadline) else {
+        return Ok(false);
+    };
+    let calendar =
+        crate::models::calendar_entry::court_calendar(deadline.firm_id, &request.court, request.trigger_date).await?;
+    let Ok(calculation) = calendar.calculate(&request) else {
+        return Ok(false);
+    };
+
+    supersede_pending(deadline.id).await?;
+    if calculation.fatal_date == deadline.fatal_deadline {
+        return Ok(false);
+    }
+
+    let review = create!(DeadlineReview {
+        firm_id: deadline.firm_id,
+        deadline_id: deadline.id,
+        calendar_entry_id: Some(entry.id),
+        status: REVIEW_PENDING.to_string(),
+        previous_fatal_deadline: deadline.fatal_deadline,
+        proposed_fatal_deadline: calculation.fatal_date,
+        previous_soft_deadline: deadline.soft_deadline,
+        proposed_soft_deadline: calculation.soft_date,
+        proposed_publication_date: calculation.publication_date,
+        reason: reason_for(entry),
+        proposed_calculation: serde_json::to_value(&calculation)?,
+    })
+    .await?;
+
+    record_activity(
+        Some(deadline.firm_id),
+        actor_id,
+        "deadline.review_created",
+        Some("deadline"),
+        Some(deadline.id),
+        json!({
+            "review_id": review.id,
+            "calendar_entry_id": entry.id,
+            "entry_key": entry.entry_key,
+            "revision": entry.revision,
+            "previous_fatal_deadline": deadline.fatal_deadline,
+            "proposed_fatal_deadline": calculation.fatal_date,
+        }),
+    )
+    .await?;
+
+    Ok(true)
+}
+
+async fn supersede_pending(deadline_id: i64) -> laravel::Result<()> {
+    let pending = DeadlineReview::query()
+        .filter(DeadlineReview::deadline_id.eq(deadline_id) & DeadlineReview::status.eq(REVIEW_PENDING))
+        .get()
+        .await?;
+    for mut review in pending {
+        update!(review {
+            status: REVIEW_SUPERSEDED.to_string()
+        })
+        .await?;
+    }
+    Ok(())
+}
+
+fn reason_for(entry: &CalendarEntry) -> String {
+    let change = match (entry.status, entry.revision) {
+        (CalendarEntryStatus::Revoked, _) => "entrada revogada",
+        (_, 1) => "nova entrada",
+        _ => "entrada revisada",
+    };
+    let period = if entry.starts_on == entry.ends_on {
+        format_date_br(entry.starts_on)
+    } else {
+        format!(
+            "{} a {}",
+            format_date_br(entry.starts_on),
+            format_date_br(entry.ends_on)
+        )
+    };
+    let mut reason = format!(
+        "Calendário forense: {change} — {} ({period}; {})",
+        entry.title, entry.legal_basis
+    );
+    if let Some(note) = &entry.change_reason {
+        reason.push_str(&format!(". Motivo: {note}"));
+    }
+    reason.chars().take(1000).collect()
+}
+
+/// Reviews as shown on the Prazos page, with their deadline and proposed trail.
+pub fn proposal_calculation(review: &DeadlineReview) -> Option<Calculation> {
+    serde_json::from_value(review.proposed_calculation.clone()).ok()
+}

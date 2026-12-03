@@ -1,0 +1,193 @@
+use laravel::auth::policy;
+use laravel::model::{create, model};
+use laravel::time::Timestamp;
+use serde::Serialize;
+
+use crate::models::{FirmUser, User};
+use crate::support::deadlines::CourtRef;
+
+/// A tribunal identified by its CNJ segment and code (`J.TR`, Res. CNJ 65/2008). Global reference data (ADR 0012).
+#[model]
+pub struct Court {
+    pub id: i64,
+    pub segment: i32,
+    pub tribunal_code: i32,
+    pub acronym: String,
+    pub name: String,
+    pub state: Option<String>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
+
+/// Optional hierarchy below a court: comarca, foro regional, subseção, fórum, vara (spike 0008 §7.3).
+#[model]
+pub struct CourtUnit {
+    pub id: i64,
+    pub court_id: i64,
+    pub parent_id: Option<i64>,
+    pub kind: String,
+    pub name: String,
+    /// The court's own identifier, e.g. TJSP's municipality code (`7066` for São Paulo).
+    pub external_code: Option<String>,
+    #[default]
+    pub active: bool,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
+
+/// A year whose calendar for the court is complete (statewide act transcribed). Without it, deadlines keep a warning.
+#[model]
+pub struct CourtCalendarYear {
+    pub id: i64,
+    pub court_id: i64,
+    pub year: i32,
+    pub legal_basis: String,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
+
+pub const UNIT_KINDS: &[&str] = &[
+    "comarca",
+    "foro_regional",
+    "subsecao",
+    "forum",
+    "vara",
+    "upj",
+    "nucleo",
+    "turma",
+    "other",
+];
+
+/// Bound on parent walks so a corrupted hierarchy can never loop.
+const MAX_UNIT_DEPTH: usize = 10;
+
+impl Court {
+    pub fn code(&self) -> String {
+        format!("{}.{:02}", self.segment, self.tribunal_code)
+    }
+
+    pub fn label(&self) -> String {
+        format!("{} — {}", self.acronym, self.code())
+    }
+
+    pub async fn for_ref(court: &CourtRef) -> laravel::Result<Option<Court>> {
+        let (Some(segment), Some(tribunal)) = (court.segment, court.tribunal) else {
+            return Ok(None);
+        };
+
+        Court::query()
+            .filter(Court::segment.eq(i32::from(segment)) & Court::tribunal_code.eq(i32::from(tribunal)))
+            .first()
+            .await
+    }
+
+    pub async fn all_ordered() -> laravel::Result<Vec<Court>> {
+        Court::query()
+            .order_by(Court::segment.asc())
+            .order_by(Court::tribunal_code.asc())
+            .get()
+            .await
+    }
+}
+
+impl CourtUnit {
+    /// A comarca of `court` keyed by the court's own code (TJSP municipality code), created on first use.
+    pub async fn find_or_create_comarca(court: &Court, name: &str, external_code: &str) -> laravel::Result<CourtUnit> {
+        if let Some(existing) = CourtUnit::query()
+            .filter(CourtUnit::court_id.eq(court.id) & CourtUnit::external_code.eq(external_code))
+            .first()
+            .await?
+        {
+            return Ok(existing);
+        }
+
+        create!(CourtUnit {
+            court_id: court.id,
+            kind: "comarca".to_string(),
+            name: name.to_string(),
+            external_code: Some(external_code.to_string()),
+        })
+        .await
+    }
+
+    /// The unit named in `court.unit` and all its ancestors, if it belongs to `court_row`.
+    pub async fn chain_for(court_row: &Court, court: &CourtRef) -> laravel::Result<Vec<i64>> {
+        let Some(mut next) = court.unit.as_deref().and_then(|u| u.parse::<i64>().ok()) else {
+            return Ok(Vec::new());
+        };
+
+        let mut chain = Vec::new();
+        for _ in 0..MAX_UNIT_DEPTH {
+            let Some(unit) = CourtUnit::query()
+                .filter(CourtUnit::id.eq(next) & CourtUnit::court_id.eq(court_row.id))
+                .first()
+                .await?
+            else {
+                break;
+            };
+            chain.push(unit.id);
+            match unit.parent_id {
+                Some(parent) if !chain.contains(&parent) => next = parent,
+                _ => break,
+            }
+        }
+
+        Ok(chain)
+    }
+}
+
+/// A court or unit offered in the deadline form and the calendar pages (`8.26` or `8.26/12`).
+#[derive(Clone, Debug, Serialize)]
+pub struct CourtOption {
+    pub court_id: i64,
+    pub court_unit_id: Option<i64>,
+    pub code: String,
+    pub label: String,
+    pub segment: i32,
+}
+
+/// Seeded courts and their active units, ordered for selects.
+pub async fn court_options() -> laravel::Result<Vec<CourtOption>> {
+    let courts = Court::all_ordered().await?;
+    let units = CourtUnit::query()
+        .filter(CourtUnit::active.eq(true))
+        .order_by(CourtUnit::name.asc())
+        .order_by(CourtUnit::id.asc())
+        .get()
+        .await?;
+
+    let mut options = Vec::new();
+    for court in &courts {
+        options.push(CourtOption {
+            court_id: court.id,
+            court_unit_id: None,
+            code: court.code(),
+            label: court.label(),
+            segment: court.segment,
+        });
+        for unit in units.iter().filter(|u| u.court_id == court.id) {
+            let code = format!("{}/{}", court.code(), unit.id);
+            options.push(CourtOption {
+                court_id: court.id,
+                court_unit_id: Some(unit.id),
+                label: format!("{} — {} — {}", court.acronym, unit.name, code),
+                code,
+                segment: court.segment,
+            });
+        }
+    }
+
+    Ok(options)
+}
+
+/// Courts are global, read-only reference data: any active member of a firm may list them.
+pub struct CourtPolicy;
+
+#[policy]
+impl CourtPolicy {
+    pub async fn view_any(user: &User, firm_id: i64) -> bool {
+        FirmUser::active_in_firm(user.id, firm_id)
+            .await
+            .is_ok_and(|membership| membership.is_some())
+    }
+}

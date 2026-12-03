@@ -1,0 +1,40 @@
+{
+    "data": [
+        {
+            "Descricao": "RECESSO FORENSE (PROVIMENTO CSM Nº 2.813/2025)",
+            "Data": "01/01/2026 a 06/01/2026",
+            "DataInicial": "/Date(1767236400000)/",
+            "DataFinal": "/Date(1767668400000)/",
+            "DJE": "https://www.tjsp.jus.br/Download/pdf/Mensagem.pdf"
+        },
+        {
+            "Descricao": "RECESSO FORENSE (PROVIMENTO CSM Nº 2.813/2025)",
+            "Data": "01/01/2026 a 06/01/2026",
+            "DataInicial": "/Date(1767236400000)/",
+            "DataFinal": "/Date(1767668400000)/",
+            "DJE": "https://www.tjsp.jus.br/Download/pdf/Mensagem.pdf"
+        },
+        {
+            "Descricao": "SUSPENSÃO DOS PRAZOS PROCESSUAIS (ART. 220 DO CPC E RESOLUÇÃO CNJ Nº 244/2016)",
+            "Data": "07/01/2026 a 20/01/2026",
+            "DataInicial": "/Date(1767754800000)/",
+            "DataFinal": "/Date(1768878000000)/",
+            "DJE": "https://www.tjsp.jus.br/Download/pdf/Mensagem.pdf"
+        },
+        {
+            "Descricao": "COMUNICADO CONJUNTO Nº 466/2026 - SUSPENSÃO DOS PRAZOS PROCESSUAIS DA 1ª A 9ª VARAS CÍVEIS DO FORO REGIONAL I – SANTANA",
+            "Data": "22/06/2026 a 26/06/2026",
+            "DataInicial": "/Date(0)/",
+            "DataFinal": "/Date(0)/",
+            "DJE": "https://www.tjsp.jus.br/Download/pdf/Mensagem.pdf"
+        },
+        {
+            "Descricao": "PORTARIA CNJ PRESIDÊNCIA Nº 551/2026 - FICA SUSPENSA, NOS DIAS 12 E 13 DE NOVEMBRO DE 2026, A CONTAGEM DOS PRAZOS PROCESSUAIS, EM TODO O TERRITÓRIO NACIONAL",
+            "Data": "12/11/2026 a 13/11/2026",
+            "DataInicial": "/Date(0)/",
+            "DataFinal": "/Date(0)/",
+            "DJE": ""
+        },
+        { "Descricao": "DATA INVÁLIDA", "Data": "31/02/2026" }
+    ]
+}

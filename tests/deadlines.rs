@@ -138,8 +138,10 @@ async fn storing_a_deadline_runs_the_engine_and_keeps_the_trail(app: Application
     let calculation = deadline.calculation.expect("calculation stored");
     assert_eq!(calculation["rule_version"], app::support::deadlines::RULE_VERSION);
     assert!(calculation["trail"].as_array().is_some_and(|t| !t.is_empty()));
+    // TJSP 2026 is a seeded, complete court calendar year (#25), so the "not configured" warning is gone and no
+    // TJSP day falls between 08/09 and 29/09/2026 (Provimento CSM nº 2.813/2025).
     assert!(
-        calculation["warnings"]
+        !calculation["warnings"]
             .as_array()
             .unwrap()
             .iter()

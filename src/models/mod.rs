@@ -1,7 +1,10 @@
 pub mod activity_log;
 pub mod appointment;
+pub mod calendar_entry;
 pub mod contact;
+pub mod court;
 pub mod deadline;
+pub mod deadline_review;
 pub mod firm;
 pub mod legal_case;
 pub mod profile;
@@ -10,8 +13,11 @@ pub mod user;
 
 pub use activity_log::{ActivityLog, record_activity};
 pub use appointment::{Appointment, AppointmentFactory, AppointmentPolicy};
+pub use calendar_entry::{CalendarEntry, CalendarEntryFactory, CalendarEntryPolicy};
 pub use contact::{Contact, ContactFactory, ContactPolicy};
+pub use court::{Court, CourtCalendarYear, CourtPolicy, CourtUnit};
 pub use deadline::{Deadline, DeadlineFactory, DeadlinePolicy};
+pub use deadline_review::{DeadlineReview, DeadlineReviewPolicy};
 pub use firm::{FaqItem, Firm, FirmFactory, FirmPolicy};
 pub use legal_case::{LegalCase, LegalCaseFactory, LegalCasePolicy};
 pub use profile::{FirmUser, FirmUserPolicy, Permission, Profile, ProfileFactory, ProfilePermission};

@@ -1,0 +1,25 @@
+{
+    "data": [
+        {
+            "Descricao": "CARNAVAL (PROVIMENTO CSM Nº 2.813/2025)",
+            "DataFeriado": "/Date(1771210800000)/",
+            "Data": "16/02/2026"
+        },
+        {
+            "Descricao": "CARNAVAL  (PROVIMENTO CSM Nº 2.813/2025)",
+            "DataFeriado": "/Date(1771210800000)/",
+            "Data": "16/02/2026"
+        },
+        {
+            "Descricao": "DATA MAGNA DO ESTADO DE SÃO PAULO (PROVIMENTO CSM Nº 2.813/2025)",
+            "DataFeriado": "/Date(0)/",
+            "Data": "09/07/2026"
+        },
+        {
+            "Descricao": "DIA DO SERVIDOR PÚBLICO (PROVIMENTO CSM Nº 2.813/2025) ALTERADO PELO PROVIMENTO CSM Nº 2845/2026.",
+            "DataFeriado": "/Date(1793242800000)/",
+            "Data": "30/10/2026"
+        },
+        { "Descricao": "FUNDAÇÃO DA CIDADE DE SÃO PAULO", "DataFeriado": "/Date(1769310000000)/", "Data": "25/01/2026" }
+    ]
+}

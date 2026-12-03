@@ -3,6 +3,7 @@ import CalculationTrail, {
     formatPlainDateBR,
     type Calculation,
 } from '../../../../components/deadlines/CalculationTrail';
+import PendingReviews, { type DeadlineReviewRow } from '../../../../components/deadlines/PendingReviews';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
 type Urgency = 'overdue' | 'today' | 'upcoming' | 'later';
@@ -36,6 +37,7 @@ interface Props {
     filters: { assignee_id: number | null; legal_case_id: number | null };
     today: string;
     can_manage: boolean;
+    reviews: DeadlineReviewRow[];
 }
 
 const URGENCY: Record<Urgency, { label: string; row: string; badge: string }> = {
@@ -50,7 +52,16 @@ const KIND_LABEL: Record<string, string> = {
     substantive: 'Material',
 };
 
-export default function DeadlinesIndex({ firm, deadlines, cases, members, filters, today, can_manage }: Props) {
+export default function DeadlinesIndex({
+    firm,
+    deadlines,
+    cases,
+    members,
+    filters,
+    today,
+    can_manage,
+    reviews,
+}: Props) {
     const { status } = usePage<{ status?: string }>().props;
     const toast = typeof status === 'string' ? status : null;
 
@@ -78,6 +89,8 @@ export default function DeadlinesIndex({ firm, deadlines, cases, members, filter
                     {toast}
                 </div>
             )}
+
+            <PendingReviews reviews={reviews} canManage={can_manage} />
 
             <div className="mb-6 flex flex-wrap items-end gap-4">
                 <div>

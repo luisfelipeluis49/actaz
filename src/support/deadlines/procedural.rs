@@ -29,6 +29,7 @@ pub fn calculate(request: &DeadlineRequest, calendar: &dyn NonWorkingDays) -> Re
         trail: Vec::new(),
         warnings: Vec::new(),
         rule_version: RULE_VERSION.to_string(),
+        calendar_entries: Vec::new(),
     };
 
     // TODO(legal): Art. 231 V makes "o dia útil seguinte à consulta" the dia do começo, which Art. 224 then excludes.

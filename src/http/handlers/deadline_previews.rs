@@ -8,7 +8,7 @@ use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::deadline::{court_calendar, court_for};
 use crate::models::{DeadlinePolicy, User};
 use crate::support::deadlines::{
-    self, CourtRef, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit, MAX_LENGTH, TriggerKind,
+    CourtRef, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit, MAX_LENGTH, TriggerKind,
 };
 
 /// Lenient query: a half-filled form yields `{ "ready": false }` instead of an error.
@@ -71,7 +71,8 @@ pub async fn show(
         soft_offset_days: query.soft_offset_days,
     };
 
-    let response = match deadlines::calculate(&request, &court_calendar()) {
+    let calendar = court_calendar(ctx.firm.id, &court, trigger_date).await?;
+    let response = match calendar.calculate(&request) {
         Ok(calculation) => json!({
             "ready": true,
             "court_ref": court.code(),
