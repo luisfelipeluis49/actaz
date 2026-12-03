@@ -27,6 +27,8 @@ struct DeadlineDetail {
     soft_deadline: civil::Date,
     fatal_deadline: civil::Date,
     workflow_status: WorkflowStatus,
+    /// São Paulo date the deadline was cancelled after a publication review (#91); it is then closed.
+    cancelled_on: Option<civil::Date>,
     calculation: Option<serde_json::Value>,
 }
 
@@ -87,6 +89,10 @@ pub async fn show(
     let can_work = DeadlinePolicy::work(&user, &deadline).await;
     let can_check = DeadlinePolicy::double_check(&user, &deadline).await;
     let is_filer = pending_filer.unwrap_or(false);
+    // A cancelled deadline (#91) is closed: no workflow action is offered (the server refuses them too).
+    let open = deadline.cancelled_at.is_none();
+    let can_work = can_work && open;
+    let can_check = can_check && open;
     let abilities = Abilities {
         assign: can_work && status.after(WorkflowAction::Assign).is_some(),
         start: can_work && status.after(WorkflowAction::Start).is_some() && deadline.assignee_id == Some(user.id),
@@ -113,6 +119,10 @@ pub async fn show(
         soft_deadline: deadline.soft_deadline,
         fatal_deadline: deadline.fatal_deadline,
         workflow_status: status,
+        cancelled_on: match deadline.cancelled_at {
+            Some(at) => Some(at.in_tz(FIRM_TIMEZONE)?.date()),
+            None => None,
+        },
         calculation: deadline.calculation.clone(),
     };
     let today = laravel::now().in_tz(FIRM_TIMEZONE)?.date();

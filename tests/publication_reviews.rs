@@ -446,6 +446,16 @@ async fn cancelling_requires_a_reason_and_closes_the_deadline(app: Application) 
         .acting_as(&w.admin_a)
         .await
         .assert_invalid_messages(&[("workflow", "Este prazo foi cancelado e não admite mais andamento.")]);
+    app.get(format!("/erp/juridico/prazos/{}", w.deadline.id))
+        .acting_as(&w.admin_a)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .satisfies::<Option<String>>("deadline.cancelled_on", |on| on.is_some())
+        .equals("abilities.assign", false)
+        .equals("abilities.start", false)
+        .equals("abilities.file", false)
+        .equals("abilities.check", false);
     let deadline = Deadline::find_or_fail(w.deadline.id).await?;
     assert!(
         deadline

@@ -27,6 +27,8 @@ interface DeadlineDetail {
     soft_deadline: string;
     fatal_deadline: string;
     workflow_status: WorkflowStatus;
+    /** #91: set when a lawyer cancelled the deadline after a publication review; it is then closed. */
+    cancelled_on: string | null;
     calculation: Calculation | null;
 }
 
@@ -249,7 +251,13 @@ export default function DeadlineShow({
                             {deadline.case_number && <span className="text-slate-500"> — {deadline.case_title}</span>}
                         </p>
                     </div>
-                    <WorkflowStatusBadge status={deadline.workflow_status} />
+                    {deadline.cancelled_on ? (
+                        <span className="rounded-full bg-slate-200 px-2.5 py-0.5 text-xs font-medium text-slate-800">
+                            Cancelado
+                        </span>
+                    ) : (
+                        <WorkflowStatusBadge status={deadline.workflow_status} />
+                    )}
                 </div>
                 <dl className="mt-4 grid gap-4 text-sm sm:grid-cols-3">
                     <div>
@@ -307,7 +315,11 @@ export default function DeadlineShow({
                         );
                     })}
                 </ol>
-                <p className="mt-3 text-sm text-slate-600">{workflowStepHints[deadline.workflow_status]}</p>
+                <p className="mt-3 text-sm text-slate-600">
+                    {deadline.cancelled_on
+                        ? `Prazo cancelado em ${formatPlainDateBR(deadline.cancelled_on)}, após a revisão da publicação de origem. Não admite mais andamento.`
+                        : workflowStepHints[deadline.workflow_status]}
+                </p>
             </section>
 
             <div className="grid gap-6 lg:grid-cols-2">
