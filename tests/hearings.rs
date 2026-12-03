@@ -929,7 +929,9 @@ async fn art_477_deadline_supports_doubling_and_keeps_its_citation(app: Applicat
     .await?;
 
     // Art. 477 §1º CPC: 15 days to comment on the report, doubled for the Fazenda Pública (Art. 183) when the user
-    // chooses it. Published Mon 02/03/2026, 30 business days → Mon 13/04/2026 (tests/deadline_engine.rs example).
+    // chooses it. Published Mon 02/03/2026, 30 business days. The case is at TJSP (8.26), whose seeded calendar
+    // (#25, Provimento CSM nº 2.813/2025) skips Quinta-feira Santa 02/04 and Sexta-feira da Paixão 03/04, so the
+    // fatal date is Wed 15/04/2026 (13/04/2026 on the national calendar alone).
     app.post(format!("/erp/juridico/pericias/{}/prazos", examination.id))
         .acting_as(&fx.admin_a)
         .form([
@@ -950,7 +952,7 @@ async fn art_477_deadline_supports_doubling_and_keeps_its_citation(app: Applicat
         .expect("derived deadline stored");
     assert_eq!(deadline.title, "Manifestação sobre o laudo — Art. 477 §1º CPC");
     assert_eq!(deadline.length, Some(15));
-    assert_eq!(deadline.fatal_deadline, date("2026-04-13"));
+    assert_eq!(deadline.fatal_deadline, date("2026-04-15"));
 
     app.post(format!("/erp/juridico/pericias/{}/prazos", examination.id))
         .acting_as(&fx.admin_a)
