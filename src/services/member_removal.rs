@@ -1,0 +1,126 @@
+//! Removing a member from a firm (#105, #81 F5 item 7 and I11). ADR 0019, `docs/domain/retention.md`.
+//!
+//! Removal is a soft delete. The membership is turned off and marked removed, and the person's personal data in
+//! the firm's immutable logs is replaced by an opaque `usuario_removido_<uuid>`:
+//!
+//! - the sealed-case view log gets the pseudonym instead of the user id (the trigger's pseudonymization write);
+//! - the activity log keeps its rows and its `user_id`; an e-mail address in their metadata (`auth.login`) is
+//!   replaced by the pseudonym;
+//! - once the person has no active membership left, the `users` row itself is pseudonymized (name, e-mail),
+//!   its password is scrambled, its sessions are deleted and `deleted_at` is set. Every log and workflow record
+//!   (deadline assignments, filing proofs, reviews, publications…) points at that row by id, so it now shows the
+//!   pseudonym. Lei 13.709/2018 Art. 13 §4º: pseudonymization is "o tratamento por meio do qual um dado perde a
+//!   possibilidade de associação, direta ou indireta, a um indivíduo, senão pelo uso de informação adicional
+//!   mantida separadamente pelo controlador em ambiente controlado e seguro".
+//!
+//! The logs themselves stay for their periods (`services::retention`). The person's court logins
+//! (`court_credentials.holder_user_id`) are hard-deleted, their OAB registrations stop being searched, and they
+//! leave every allow-list of the firm.
+
+use laravel::db;
+use laravel::model::update;
+use laravel::str;
+
+use crate::models::{FirmUser, User};
+use crate::services::retention::with_erasure;
+
+/// Prefix of every pseudonym (`usuario_removido_<uuid>`).
+pub const PSEUDONYM_PREFIX: &str = "usuario_removido_";
+
+/// Domain of a removed user's e-mail (`.invalid` is reserved by RFC 2606 and never delivers).
+pub const PSEUDONYM_EMAIL_DOMAIN: &str = "removido.invalid";
+
+/// Counts of one removal, logged as `firm_user.removed`. No personal data.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct RemovalReport {
+    pub pseudonym: String,
+    pub credentials_deleted: u64,
+    pub allow_list_entries_removed: u64,
+    pub oab_registrations_deactivated: u64,
+    pub views_pseudonymized: u64,
+    pub activity_entries_pseudonymized: u64,
+    /// The `users` row was pseudonymized (no active membership left in any firm).
+    pub user_pseudonymized: bool,
+}
+
+pub fn new_pseudonym() -> String {
+    format!("{PSEUDONYM_PREFIX}{}", str::uuid())
+}
+
+/// Removes `membership` from its firm. The caller checked the policy and the firm (404 otherwise).
+pub async fn remove(membership: &FirmUser) -> laravel::Result<RemovalReport> {
+    let firm_id = membership.firm_id;
+    let user_id = membership.user_id;
+    let membership_id = membership.id;
+    let pseudonym = new_pseudonym();
+    let pseudonym_email = format!("{pseudonym}@{PSEUDONYM_EMAIL_DOMAIN}");
+
+    with_erasure(async || {
+        let mut membership = FirmUser::find_or_fail(membership_id).await?;
+        update!(membership {
+            active: false,
+            removed_at: Some(laravel::now().timestamp()),
+        })
+        .await?;
+
+        // Court logins held by the person: no retention, hard delete when the member leaves (#81 F5).
+        let credentials_deleted =
+            db::query!("DELETE FROM court_credentials WHERE firm_id = {firm_id} AND holder_user_id = {user_id}")
+                .delete()
+                .await?;
+        let allow_list_entries_removed =
+            db::query!("DELETE FROM case_members WHERE firm_id = {firm_id} AND user_id = {user_id}")
+                .delete()
+                .await?;
+        let oab_registrations_deactivated = db::query!(
+            "UPDATE member_oab_registrations SET active = false, updated_at = now() AT TIME ZONE 'UTC' \
+             WHERE firm_id = {firm_id} AND user_id = {user_id} AND active = true"
+        )
+        .update()
+        .await?;
+        let views_pseudonymized = db::query!(
+            "UPDATE sealed_case_views SET user_id = NULL, user_pseudonym = {pseudonym} \
+             WHERE firm_id = {firm_id} AND user_id = {user_id}"
+        )
+        .update()
+        .await?;
+        let activity_entries_pseudonymized = db::query!(
+            "UPDATE activity_log SET metadata = jsonb_set(metadata::jsonb, ARRAY['email'], to_jsonb({pseudonym_email}::text))::json \
+             WHERE user_id = {user_id} AND (firm_id = {firm_id} OR firm_id IS NULL) AND metadata::jsonb -> 'email' IS NOT NULL"
+        )
+        .update()
+        .await?;
+
+        let still_active = FirmUser::query()
+            .filter(FirmUser::user_id.eq(user_id) & FirmUser::active.eq(true))
+            .exists()
+            .await?;
+        let user_pseudonymized = !still_active;
+        if user_pseudonymized {
+            let mut user = User::find_or_fail(user_id).await?;
+            update!(user {
+                name: pseudonym.clone(),
+                email: pseudonym_email.clone(),
+                email_verified_at: None,
+                password: str::random(64),
+                remember_token: None,
+                deleted_at: Some(laravel::now().timestamp()),
+            })
+            .await?;
+            db::query!("DELETE FROM sessions WHERE user_id = {user_id}")
+                .delete()
+                .await?;
+        }
+
+        Ok(RemovalReport {
+            pseudonym: pseudonym.clone(),
+            credentials_deleted,
+            allow_list_entries_removed,
+            oab_registrations_deactivated,
+            views_pseudonymized,
+            activity_entries_pseudonymized,
+            user_pseudonymized,
+        })
+    })
+    .await
+}

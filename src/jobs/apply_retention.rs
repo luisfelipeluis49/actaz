@@ -1,0 +1,26 @@
+//! Daily retention job (#105, ADR 0019). Applies the periods of `services::retention` and logs counts only, never
+//! any content (sealed or not). Idempotent: a second run on the same day purges nothing.
+
+use laravel::queue::{Queueable, job};
+
+use crate::services::retention;
+
+#[derive(Queueable)]
+pub struct ApplyRetention;
+
+#[job(name = "retention.apply", tries = 1)]
+impl ApplyRetention {
+    pub async fn handle(self) -> laravel::Result<()> {
+        let report = retention::purge(retention::today()?).await?;
+
+        tracing::info!(
+            publications_scrubbed = report.publications_scrubbed,
+            revisions_deleted = report.revisions_deleted,
+            reveal_logs_deleted = report.reveal_logs_deleted,
+            views_deleted = report.views_deleted,
+            "retention run finished"
+        );
+
+        Ok(())
+    }
+}

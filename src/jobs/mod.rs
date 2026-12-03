@@ -17,3 +17,8 @@ pub use check_tribunal_freshness::CheckTribunalFreshness;
 mod reconcile_cadernos;
 
 pub use reconcile_cadernos::ReconcileCadernos;
+
+// Retention and erasure (#105)
+mod apply_retention;
+
+pub use apply_retention::ApplyRetention;

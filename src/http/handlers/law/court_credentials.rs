@@ -16,7 +16,7 @@ use serde_json::json;
 
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::court_credential::{CourtCredential, CourtCredentialPolicy};
-use crate::models::{LegalCase, User, record_activity};
+use crate::models::{FirmUser, LegalCase, User, record_activity};
 use crate::support::deadlines::CourtRef;
 
 const SUBJECT_TYPE: &str = "CourtCredential";
@@ -34,6 +34,8 @@ pub struct CredentialInput {
     #[validate(max_length(40).message("Use no máximo :max caracteres."))]
     pub court_ref: Option<String>,
     pub legal_case_id: Option<i64>,
+    /// The member whose personal login this is (#105): deleted when that member leaves. Empty = a firm login.
+    pub holder_user_id: Option<i64>,
     /// Required on create; on update a blank login keeps the stored one (the page never receives it).
     #[validate(max_length(255).message("Use no máximo :max caracteres."))]
     pub portal_login: Option<String>,
@@ -54,6 +56,8 @@ struct CredentialRow {
     court_ref: Option<String>,
     legal_case_id: Option<i64>,
     case_title: Option<String>,
+    holder_user_id: Option<i64>,
+    holder_name: Option<String>,
     created_by_name: Option<String>,
     updated_at: Timestamp,
 }
@@ -77,7 +81,8 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
 
     let cases = visible_cases(&user, ctx.firm.id).await?;
     let titles: HashMap<i64, String> = cases.iter().map(|c| (c.id, c.title.clone())).collect();
-    let creator_ids: Vec<i64> = credentials.iter().filter_map(|c| c.created_by_id).collect();
+    let mut creator_ids: Vec<i64> = credentials.iter().filter_map(|c| c.created_by_id).collect();
+    creator_ids.extend(credentials.iter().filter_map(|c| c.holder_user_id));
     let creators: HashMap<i64, String> = User::query()
         .filter(User::id.is_in(&creator_ids))
         .get()
@@ -91,6 +96,8 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         .map(|c| CredentialRow {
             case_title: c.legal_case_id.and_then(|id| titles.get(&id).cloned()),
             created_by_name: c.created_by_id.and_then(|id| creators.get(&id).cloned()),
+            holder_name: c.holder_user_id.and_then(|id| creators.get(&id).cloned()),
+            holder_user_id: c.holder_user_id,
             id: c.id,
             portal_name: c.portal_name,
             court_ref: c.court_ref,
@@ -100,6 +107,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         .collect();
 
     let can_manage = CourtCredentialPolicy::create(&user, ctx.firm.id).await;
+    let members = active_members(ctx.firm.id).await?;
 
     Ok(inertia::render(
         "Erp/Law/Credentials/Index",
@@ -107,6 +115,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
             firm => ctx.firm,
             credentials => rows,
             cases => cases,
+            members => members,
             can_manage => can_manage,
         },
     )
@@ -120,6 +129,7 @@ pub async fn store(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(CourtCredentialPolicy::create, ctx.firm.id).await?;
     let court_ref = checked_link(&user, ctx.firm.id, &input).await?;
+    checked_holder(ctx.firm.id, input.holder_user_id).await?;
     let Some(login) = input.portal_login.filter(|l| !l.is_empty()) else {
         return Err(field_error("portal_login", "Informe o login do portal."));
     };
@@ -136,6 +146,7 @@ pub async fn store(
         password: password,
         notes: input.portal_notes,
         created_by_id: Some(user.id),
+        holder_user_id: input.holder_user_id,
     })
     .await?;
 
@@ -161,6 +172,7 @@ pub async fn update(
     let mut credential = CourtCredential::find_visible(user.id, ctx.firm.id, credential_id).await?;
     user.authorize(CourtCredentialPolicy::update, &credential).await?;
     let court_ref = checked_link(&user, ctx.firm.id, &input).await?;
+    checked_holder(ctx.firm.id, input.holder_user_id).await?;
 
     let mut fields = Vec::new();
     if credential.portal_name != input.portal_name {
@@ -171,6 +183,9 @@ pub async fn update(
     }
     if credential.legal_case_id != input.legal_case_id {
         fields.push("legal_case_id");
+    }
+    if credential.holder_user_id != input.holder_user_id {
+        fields.push("holder_user_id");
     }
     let current_notes = credential.notes.as_deref().cloned();
     let notes = match (input.portal_clear_notes, input.portal_notes.filter(|n| !n.is_empty())) {
@@ -196,6 +211,7 @@ pub async fn update(
         portal_name: input.portal_name,
         court_ref: court_ref,
         legal_case_id: input.legal_case_id,
+        holder_user_id: input.holder_user_id,
         login: login,
         password: password,
         notes: notes,
@@ -255,6 +271,43 @@ async fn checked_link(user: &User, firm_id: i64, input: &CredentialInput) -> lar
             )),
         },
     }
+}
+
+/// The holder must be an active member of the firm (same message for other firms' users).
+async fn checked_holder(firm_id: i64, holder_user_id: Option<i64>) -> laravel::Result<()> {
+    let Some(holder) = holder_user_id else {
+        return Ok(());
+    };
+    if FirmUser::active_in_firm(holder, firm_id).await?.is_none() {
+        return Err(field_error(
+            "holder_user_id",
+            "Selecione um membro ativo do escritório.",
+        ));
+    }
+    Ok(())
+}
+
+/// Active members, for the holder select.
+async fn active_members(firm_id: i64) -> laravel::Result<Vec<CaseOption>> {
+    let ids: Vec<i64> = FirmUser::query()
+        .filter(FirmUser::firm_id.eq(firm_id) & FirmUser::active.eq(true))
+        .get()
+        .await?
+        .into_iter()
+        .map(|m| m.user_id)
+        .collect();
+    let mut members: Vec<CaseOption> = User::query()
+        .filter(User::id.is_in(&ids))
+        .get()
+        .await?
+        .into_iter()
+        .map(|u| CaseOption {
+            id: u.id,
+            title: u.name,
+        })
+        .collect();
+    members.sort_by_cached_key(|m| (m.title.to_lowercase(), m.id));
+    Ok(members)
 }
 
 async fn visible_cases(user: &User, firm_id: i64) -> laravel::Result<Vec<CaseOption>> {

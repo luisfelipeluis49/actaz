@@ -46,6 +46,11 @@ export const activityLabels: Record<string, string> = {
     'legal_case.member_removed': 'Acesso ao processo sigiloso removido',
     'legal_case.strict_seal_enabled': 'Sigilo estrito ativado',
     'legal_case.strict_seal_disabled': 'Sigilo estrito desativado',
+    // #105
+    'legal_case.secrecy_lifted': 'Levantamento do sigilo registrado',
+    'legal_case.released': 'Processo liberado para todo o escritório',
+    'lgpd.erasure_refused': 'Pedido de eliminação (LGPD) recusado',
+    'lgpd.erasure_fulfilled': 'Pedido de eliminação (LGPD) atendido',
 };
 
 export const caseFieldLabels: Record<string, string> = {

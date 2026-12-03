@@ -43,6 +43,13 @@ fn schedule(schedule: &mut Schedule) {
         .daily_at("11:30")
         .on_one_runner()
         .without_overlapping_for(laravel::time::ToSpan::hours(3));
+    // Retention (#105, ADR 0019): 08:00 UTC = 05:00 in São Paulo. Idempotent; logs counts only.
+    schedule
+        .job(crate::jobs::ApplyRetention)
+        .name("retention.apply")
+        .daily_at("08:00")
+        .on_one_runner()
+        .without_overlapping_for(laravel::time::ToSpan::hours(1));
 }
 
 async fn publication_import_due(config: Section<Djen>) -> laravel::Result<bool> {

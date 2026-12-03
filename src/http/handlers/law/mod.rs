@@ -31,3 +31,7 @@ pub mod strict_seals;
 // Publication operations (#89, #90, #91)
 pub mod caderno_runs;
 pub mod publication_reviews;
+// Retention, erasure and lifting the secrecy (#105)
+pub mod case_releases;
+pub mod erasure_requests;
+pub mod secrecy_liftings;
