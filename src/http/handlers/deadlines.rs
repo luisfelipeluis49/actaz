@@ -12,6 +12,7 @@ use std::collections::hash_map::Entry;
 use crate::models::court::court_options;
 use crate::models::deadline::{NewDeadline, court_calendar, court_for, create_deadline_for_case};
 use crate::models::deadline_review::{DeadlineReview, proposal_calculation};
+use crate::models::deadline_workflow::{WorkflowStatus, status_condition as workflow_status_condition};
 use crate::models::{Deadline, DeadlinePolicy, FirmUser, LegalCase, User};
 use crate::support::deadlines::{
     Calculation, CourtCalendar, CourtRef, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit, TriggerKind,
@@ -28,6 +29,8 @@ const CLOSED_CASE_STATUSES: [&str; 2] = ["closed", "archived"];
 pub struct DeadlineFilters {
     pub assignee_id: Option<i64>,
     pub legal_case_id: Option<i64>,
+    /// Work workflow status (#29).
+    pub workflow_status: Option<WorkflowStatus>,
 }
 
 #[laravel::input]
@@ -79,6 +82,7 @@ struct DeadlineRow {
     fatal_deadline: civil::Date,
     urgency: &'static str,
     calculation: Option<serde_json::Value>,
+    workflow_status: WorkflowStatus,
 }
 
 #[derive(Serialize)]
@@ -114,6 +118,9 @@ pub async fn index(
     if let Some(legal_case_id) = filters.legal_case_id {
         query = query.filter(Deadline::legal_case_id.eq(legal_case_id));
     }
+    if let Some(status) = filters.workflow_status {
+        query = query.filter(workflow_status_condition(status));
+    }
     let deadlines = query
         .order_by(Deadline::fatal_deadline.asc())
         .order_by(Deadline::id.asc())
@@ -141,6 +148,7 @@ pub async fn index(
         let horizon = add_business_days(calendar, &court, today, UPCOMING_BUSINESS_DAYS).unwrap_or(today);
 
         rows.push(DeadlineRow {
+            workflow_status: deadline.workflow(),
             id: deadline.id,
             title: deadline.title,
             kind: deadline.kind,

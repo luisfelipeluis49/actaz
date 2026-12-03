@@ -1,0 +1,144 @@
+# Deadline work workflow (#29)
+
+Before #29 a deadline became *cumprido* when anyone with `law.cases.manage` clicked "Marcar como cumprido". Now it
+goes through an explicit state machine, with a mandatory filing proof (comprovante de protocolo) and a double-check by
+a second user. Architecture and storage decisions: [ADR 0015](../adr/0015-filing-proofs-and-segregation.md).
+Engine and dates: [deadlines.md](deadlines.md). Sealed cases: [sealed-cases.md](sealed-cases.md).
+
+## 1. States and transitions
+
+`deadlines.workflow_status` (`WorkflowStatus` in `src/models/deadline_workflow.rs`):
+
+| Status | pt-BR | Meaning |
+| --- | --- | --- |
+| `triage` | Em triagem | Created without an assignee (e.g. from a publication, #27). |
+| `assigned` | Atribuído | A lawyer is responsible; work not started. |
+| `in_progress` | Em andamento | The assignee is working on it. |
+| `filed` | Protocolado | Filed in court with proof; waits for the double-check. |
+| `completed` | Cumprido | A second user checked the proof. Only now is `completed_at` set. |
+
+```text
+triage ──assign──▶ assigned ──start──▶ in_progress ──file (proof)──▶ filed ──approve (2nd user)──▶ completed
+                                            ▲                          │
+                                            └────────return (reason)───┘
+```
+
+| From | Action | To | Who | Route |
+| --- | --- | --- | --- | --- |
+| `triage` | assign | `assigned` | `law.cases.manage` | `POST /erp/juridico/prazos/{id}/atribuicao` |
+| `assigned` | reassign | `assigned` | `law.cases.manage` | same |
+| `in_progress` | reassign | `in_progress` | `law.cases.manage` | same |
+| `assigned` | start | `in_progress` | the assignee, with `law.cases.manage` | `POST …/inicio` |
+| `in_progress` | file | `filed` | `law.cases.manage` (recorded as the filer) | `POST …/protocolo` (multipart) |
+| `filed` | approve | `completed` | `law.deadlines.double_check`, **not the filer** | `POST …/conclusao` |
+| `filed` | return | `in_progress` | `law.deadlines.double_check`, **not the filer** | `POST …/devolucao` |
+
+Every other pair (for example starting from triage, filing from assigned, reassigning a filed deadline, anything on a
+completed deadline) is refused with a pt-BR validation error on the `workflow` field, never a 500. The whole
+status × action table is unit tested (`deadline_workflow::tests`), and the HTTP paths in `tests/deadline_workflow.rs`.
+
+Rules worth spelling out:
+
+- **Reassignment** keeps the status, except `triage`, which moves to `assigned`. A `filed` deadline can't be
+  reassigned: return it first.
+- **The assignee** must be an active member of the firm, hold `law.cases.manage` (otherwise they could never start or
+  file), and be able to see the case: for a sealed case, be on its allow-list or hold `law.cases.sealed.manage`.
+- **Only the assignee starts.** Anyone with `law.cases.manage` may file (e.g. a colleague who files on the assignee's
+  behalf); the filer is recorded on the proof.
+- **Segregation of duties.** The reviewer (approve *or* return) must not be the user who uploaded the current proof.
+  This is enforced in `deadline_workflow::approve / return_to_work`, for every profile, the Administrator included;
+  the UI only mirrors it.
+- **Order of checks** on every endpoint: the deadline must be the firm's and its case visible to the user (otherwise
+  404), then the permission (otherwise 403), then input validation, then the state and segregation rules (pt-BR
+  validation errors).
+- **Older rows** (before the migration) were backfilled: `completed` when `completed_at` was set, `assigned` with an
+  assignee, `triage` otherwise. Rows created by factories or other code with a NULL column are read the same way by
+  `Deadline::workflow()` and by the list filter (`deadline_workflow::status_condition`).
+- **Cancelled deadlines (#91)** are closed: a deadline is open when `completed_at IS NULL AND cancelled_at IS NULL`.
+  `TODO(#91)`: once `deadlines.cancelled_at` exists, `deadline_workflow::transition` must refuse every action on a
+  cancelled deadline.
+
+## 2. Filing: mandatory proof
+
+The filing form needs all three:
+
+1. **The receipt file** (comprovante de protocolo): PDF, JPEG or PNG, at most 5 MB. The type is read from the file's
+   content (magic bytes, the framework's `mimes` rule), not from its name or the browser's claim, so a text file
+   renamed `.pdf` is refused.
+2. **The protocol number** (up to 100 characters).
+3. **The filing date and time**, entered in Brasília time (`America/Sao_Paulo`). It can't be in the future (one minute
+   of tolerance for clock drift).
+
+If the filing day is **after the fatal date**, the filing is still accepted. The page shows a warning, the proof is
+badged "Após o prazo fatal", and the `deadline.filed` log row has `after_fatal_deadline: true`. It is not blocked
+because the lawyer may know of something the system doesn't (a suspension not yet in the court calendar, a system
+outage), and the reviewer must look at it in the double-check.
+
+The legal basis for "the day counts until midnight":
+
+- CPC Art. 213: "A prática eletrônica de ato processual pode ocorrer em qualquer horário até as 24 (vinte e quatro)
+  horas do último dia do prazo." Parágrafo único: "O horário vigente no juízo perante o qual o ato deve ser praticado
+  será considerado para fins de atendimento do prazo."
+- Lei 11.419/2006 Art. 3º: "Consideram-se realizados os atos processuais por meio eletrônico no dia e hora do seu
+  envio ao sistema do Poder Judiciário, do que deverá ser fornecido protocolo eletrônico." Parágrafo único: "Quando a
+  petição eletrônica for enviada para atender prazo processual, serão consideradas tempestivas as transmitidas até as
+  24 (vinte e quatro) horas do seu último dia."
+- Lei 11.419/2006 Art. 10 §1º: filings "serão considerados tempestivos os efetivados até as 24 (vinte e quatro) horas
+  do último dia".
+
+(planalto.gov.br, read 2026-12-03.) `TODO(legal)`: the comparison uses São Paulo time, but Art. 213 parágrafo único
+uses the court's local time, which differs for courts in other time zones (AC, AM, MT, MS, RO, RR and parts of PA).
+Since the late flag is only a warning, this is tolerable for now; the planalto page of the CPC also carries a "Vide
+Lei nº 15.479, de 2026" note that was not checked.
+
+## 3. Double-check (dupla checagem)
+
+The reviewer opens the deadline, downloads the proof, and either:
+
+- **confirms** with the checkbox "Conferi o comprovante: o processo, a peça e o protocolo correspondem a este prazo"
+  (required): the proof is marked `approved`, the deadline becomes `completed` and `completed_at` is set. The log gets
+  `deadline.double_checked` and, as before #29, `deadline.completed`, so the agenda, the case page and reports read
+  completions the same way; or
+- **returns** it with a required reason (5–1000 characters), e.g. wrong document: the proof is marked `returned` with
+  the reason, and the deadline goes back to `in_progress`. A new filing adds a new proof; old ones are kept.
+
+`POST /erp/juridico/prazos/{id}/conclusao` is the route #24 used for one-click completion. It keeps its path and now
+means "approve the filing" (the spec of #29 mentioned `/cumprimento`, but the code always used `/conclusao`).
+
+## 4. Files
+
+- Stored on the private disk `filing_proofs` (`storage/app/filing-proofs`, no HTTP mount) under
+  `firms/{firm_id}/deadlines/{deadline_id}/{random ulid}.{pdf|jpg|png}`. The client's filename is never used or stored.
+- `filing_proofs (firm_id, deadline_id, uploaded_by_id, protocol_number, filed_at, disk, storage_path, size, mime,
+  sha256, is_encrypted, review_status, reviewed_by_id, reviewed_at, return_reason, timestamps)`. `size`, `mime` and
+  `sha256` describe the plaintext file.
+- **Sealed case:** the file bytes are encrypted with the framework encrypter (`APP_KEY`), stored as `{ulid}.bin`; the
+  protocol number and the return reason are encrypted too (`is_encrypted = true`). Members read them decrypted.
+- **Download:** `GET /erp/juridico/prazos/{id}/comprovantes/{proof_id}` (policy `FilingProofPolicy::view`,
+  `law.cases.view`, plus case visibility). The proof must belong to that deadline and firm, otherwise 404. The response
+  is `Content-Disposition: attachment` with a neutral name (`comprovante-protocolo-{deadline}-{proof}.pdf`),
+  `X-Content-Type-Options: nosniff` and `Cache-Control: private, no-store`.
+
+## 5. Audit log
+
+Actions: `deadline.assigned`, `deadline.started`, `deadline.filed`, `deadline.double_checked`, `deadline.returned`,
+`deadline.completed`. Metadata holds ids and states only: `legal_case_id`, `from`, `to`, plus `assignee_id` /
+`previous_assignee_id`, `filing_proof_id`, `filed_by_id`, `after_fatal_deadline`. Never the protocol number, the return
+reason, file names or contents, or case text.
+
+## 6. UI
+
+- **Prazos** (`/erp/juridico/prazos`): new "Etapa" column and filter (`?workflow_status=`). The deadline title links to
+  its page. The "Marcar como cumprido" button is gone.
+- **Prazo** (`/erp/juridico/prazos/{id}`, `Erp/Law/Deadlines/Show`): case and dates, the five steps (current step has
+  `aria-current="step"`), and only the actions allowed for the current user: assign/reassign, start, the filing form
+  (labelled file input, errors linked with `aria-describedby`), and the double-check (confirm or return with reason).
+  The filer sees a note that someone else must check. Proof history with download links and review outcome.
+
+## 7. Permissions
+
+| Permission | Seeded for | Used for |
+| --- | --- | --- |
+| `law.cases.view` | all profiles | the deadline page and proof downloads |
+| `law.cases.manage` | Administrator, Autônomo, Supervisionado | assign, start, file |
+| `law.deadlines.double_check` (new) | Administrator, Autônomo | approve or return a filing |

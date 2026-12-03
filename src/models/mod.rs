@@ -7,7 +7,10 @@ pub mod court;
 pub mod court_credential;
 pub mod deadline;
 pub mod deadline_review;
+// Deadline work workflow and filing proofs (#29)
+pub mod deadline_workflow;
 pub mod expert_examination;
+pub mod filing_proof;
 pub mod firm;
 pub mod hearing;
 pub mod legal_case;
@@ -27,6 +30,7 @@ pub use court_credential::{CourtCredential, CourtCredentialPolicy};
 pub use deadline::{Deadline, DeadlineFactory, DeadlinePolicy};
 pub use deadline_review::{DeadlineReview, DeadlineReviewPolicy};
 pub use expert_examination::{ExpertExamination, ExpertExaminationFactory, ExpertExaminationPolicy};
+pub use filing_proof::{FilingProof, FilingProofPolicy};
 pub use firm::{FaqItem, Firm, FirmFactory, FirmPolicy};
 pub use hearing::{Hearing, HearingFactory, HearingPolicy};
 pub use legal_case::{LegalCase, LegalCaseFactory, LegalCasePolicy};

@@ -27,6 +27,11 @@
 | Suspensão de prazos | `CalendarEntryType::DeadlineSuspension` | Court open, counting suspended |
 | Expediente reduzido / Indisponibilidade | `PartialHours` / `SystemUnavailability` | Only move a start or end day (Art. 224 §1º CPC) |
 | Revisão de prazo | `DeadlineReview` | Proposed new fatal date after a calendar change; accepted or dismissed by a user |
+| Triagem (de prazo) | `WorkflowStatus::Triage` | Deadline created without a responsible lawyer, waiting to be assigned (#29) |
+| Protocolo | `WorkflowStatus::Filed`, `FilingProof::protocol_number` | Filing of a petition in court; also the number the court system returns for it (Lei 11.419/2006 Art. 3º) |
+| Comprovante de protocolo | `FilingProof` | Receipt (PDF or image) proving the filing, uploaded when a deadline is filed; stored privately, encrypted for sealed cases (ADR 0015) |
+| Dupla checagem | `deadline_workflow::approve` / `return_to_work` | Review of a filing by a second user, never the filer, before the deadline counts as cumprido (#29) |
+| Prazo cumprido | `WorkflowStatus::Completed`, `completed_at` | Deadline filed and double-checked |
 | Segredo de Justiça | `is_sealed` | Sealed proceeding (Art. 189 CPC) requiring restricted access & encryption |
 | Membros autorizados | `CaseMember` | Allow-list of a sealed case (`case_members`) |
 | Credencial de portal / Cofre | `CourtCredential` | Encrypted court portal login kept in the vault, revealed on demand |

@@ -1,9 +1,10 @@
 use laravel::auth::policy;
-use laravel::model::{Faker, IntoCreate, create, factory, model, update};
+use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::time::{Dates, Timestamp, ToSpan, civil};
 use laravel::validation::InvalidInput;
 use serde_json::json;
 
+use crate::models::deadline_workflow::{DOUBLE_CHECK_PERMISSION, WorkflowStatus};
 use crate::models::{FirmUser, LegalCase, User, record_activity};
 use crate::support::deadlines::{
     Calculation, CourtCalendar, CourtRef, DeadlineError, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit,
@@ -16,6 +17,8 @@ pub struct Deadline {
     pub firm_id: i64,
     pub legal_case_id: i64,
     pub assignee_id: Option<i64>,
+    /// Work workflow (#29). Read through [`Deadline::workflow`], which resolves NULL for older/factory rows.
+    pub workflow_status: Option<WorkflowStatus>,
     pub kind: String,
     pub title: String,
     pub availability_date: Option<civil::Date>,
@@ -59,8 +62,16 @@ impl DeadlinePolicy {
             .unwrap_or(false)
     }
 
-    pub async fn complete(user: &User, deadline: &Deadline) -> bool {
+    /// Assigning, starting and filing in the work workflow (#29).
+    pub async fn work(user: &User, deadline: &Deadline) -> bool {
         FirmUser::user_has_permission(user.id, deadline.firm_id, "law.cases.manage")
+            .await
+            .unwrap_or(false)
+    }
+
+    /// Reviewing a filing (approve or return). Segregation (never the filer) is enforced by the workflow (#29).
+    pub async fn double_check(user: &User, deadline: &Deadline) -> bool {
+        FirmUser::user_has_permission(user.id, deadline.firm_id, DOUBLE_CHECK_PERMISSION)
             .await
             .unwrap_or(false)
     }
@@ -143,6 +154,7 @@ pub async fn create_deadline_for_case(
         firm_id: legal_case.firm_id,
         legal_case_id: legal_case.id,
         assignee_id: new.assignee_id,
+        workflow_status: Some(WorkflowStatus::initial(new.assignee_id)),
         kind: kind_name(request.kind),
         title: new.title,
         availability_date: availability_date,
@@ -170,6 +182,7 @@ pub async fn create_deadline_for_case(
             "legal_case_id": deadline.legal_case_id,
             "fatal_deadline": deadline.fatal_deadline,
             "soft_deadline": deadline.soft_deadline,
+            "workflow_status": deadline.workflow().as_str(),
             "rule_version": calculation.rule_version,
             "calendar_entries": calculation.calendar_entries,
         }),
@@ -177,31 +190,6 @@ pub async fn create_deadline_for_case(
     .await?;
 
     Ok(deadline)
-}
-
-impl Deadline {
-    pub async fn mark_completed(mut self, actor: &User) -> laravel::Result<Deadline> {
-        if self.completed_at.is_some() {
-            return Ok(self);
-        }
-
-        update!(self {
-            completed_at: Some(laravel::now().timestamp()),
-        })
-        .await?;
-
-        record_activity(
-            Some(self.firm_id),
-            Some(actor.id),
-            "deadline.completed",
-            Some("deadline"),
-            Some(self.id),
-            json!({ "legal_case_id": self.legal_case_id }),
-        )
-        .await?;
-
-        Ok(self)
-    }
 }
 
 fn kind_name(kind: DeadlineKind) -> &'static str {

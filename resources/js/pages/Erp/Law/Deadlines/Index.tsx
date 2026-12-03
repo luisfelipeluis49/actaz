@@ -4,6 +4,8 @@ import CalculationTrail, {
     type Calculation,
 } from '../../../../components/deadlines/CalculationTrail';
 import PendingReviews, { type DeadlineReviewRow } from '../../../../components/deadlines/PendingReviews';
+import WorkflowStatusBadge from '../../../../components/deadlines/WorkflowStatusBadge';
+import { WORKFLOW_STATUSES, workflowStatusLabels, type WorkflowStatus } from '../../../../i18n/deadlineWorkflow';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
 type Urgency = 'overdue' | 'today' | 'upcoming' | 'later';
@@ -20,6 +22,7 @@ interface DeadlineRow {
     fatal_deadline: string;
     urgency: Urgency;
     calculation: Calculation | null;
+    workflow_status: WorkflowStatus;
 }
 
 interface Option {
@@ -34,16 +37,32 @@ interface Props {
     deadlines: DeadlineRow[];
     cases: Option[];
     members: Option[];
-    filters: { assignee_id: number | null; legal_case_id: number | null };
+    filters: {
+        assignee_id: number | null;
+        legal_case_id: number | null;
+        workflow_status: WorkflowStatus | null;
+    };
     today: string;
     can_manage: boolean;
     reviews: DeadlineReviewRow[];
 }
 
 const URGENCY: Record<Urgency, { label: string; row: string; badge: string }> = {
-    overdue: { label: 'Vencido', row: 'bg-red-50', badge: 'bg-red-100 text-red-800' },
-    today: { label: 'Vence hoje', row: 'bg-amber-50', badge: 'bg-amber-100 text-amber-900' },
-    upcoming: { label: 'Próximos 5 dias úteis', row: '', badge: 'bg-yellow-100 text-yellow-900' },
+    overdue: {
+        label: 'Vencido',
+        row: 'bg-red-50',
+        badge: 'bg-red-100 text-red-800',
+    },
+    today: {
+        label: 'Vence hoje',
+        row: 'bg-amber-50',
+        badge: 'bg-amber-100 text-amber-900',
+    },
+    upcoming: {
+        label: 'Próximos 5 dias úteis',
+        row: '',
+        badge: 'bg-yellow-100 text-yellow-900',
+    },
     later: { label: 'No prazo', row: '', badge: 'bg-slate-100 text-slate-700' },
 };
 
@@ -65,16 +84,17 @@ export default function DeadlinesIndex({
     const { status } = usePage<{ status?: string }>().props;
     const toast = typeof status === 'string' ? status : null;
 
-    const applyFilter = (key: 'assignee_id' | 'legal_case_id', value: string) => {
-        const next = { ...filters, [key]: value === '' ? null : Number(value) };
-        const query = Object.fromEntries(Object.entries(next).filter(([, v]) => v !== null)) as Record<string, number>;
-        router.get('/erp/juridico/prazos', query, { preserveState: true, replace: true });
-    };
-
-    const complete = (deadline: DeadlineRow) => {
-        if (window.confirm(`Marcar "${deadline.title}" como cumprido?`)) {
-            router.post(`/erp/juridico/prazos/${deadline.id}/conclusao`);
-        }
+    const applyFilter = (key: 'assignee_id' | 'legal_case_id' | 'workflow_status', value: string) => {
+        const parsed = value === '' ? null : key === 'workflow_status' ? value : Number(value);
+        const next = { ...filters, [key]: parsed };
+        const query = Object.fromEntries(Object.entries(next).filter(([, v]) => v !== null)) as Record<
+            string,
+            number | string
+        >;
+        router.get('/erp/juridico/prazos', query, {
+            preserveState: true,
+            replace: true,
+        });
     };
 
     return (
@@ -129,6 +149,24 @@ export default function DeadlinesIndex({
                         ))}
                     </select>
                 </div>
+                <div>
+                    <label htmlFor="filter-workflow" className="block text-sm font-medium text-slate-700">
+                        Etapa
+                    </label>
+                    <select
+                        id="filter-workflow"
+                        value={filters.workflow_status ?? ''}
+                        onChange={(e) => applyFilter('workflow_status', e.target.value)}
+                        className="mt-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm focus-visible:outline-2 focus-visible:outline-indigo-600"
+                    >
+                        <option value="">Todas</option>
+                        {WORKFLOW_STATUSES.filter((s) => s !== 'completed').map((s) => (
+                            <option key={s} value={s}>
+                                {workflowStatusLabels[s]}
+                            </option>
+                        ))}
+                    </select>
+                </div>
                 <p className="text-sm text-slate-500">Hoje: {formatPlainDateBR(today)}</p>
                 {can_manage && (
                     <Link
@@ -168,11 +206,9 @@ export default function DeadlinesIndex({
                                 <th scope="col" className="px-4 py-3">
                                     Situação
                                 </th>
-                                {can_manage && (
-                                    <th scope="col" className="px-4 py-3">
-                                        <span className="sr-only">Ações</span>
-                                    </th>
-                                )}
+                                <th scope="col" className="px-4 py-3">
+                                    Etapa
+                                </th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-200">
@@ -187,7 +223,12 @@ export default function DeadlinesIndex({
                                             {formatPlainDateBR(deadline.soft_deadline)}
                                         </td>
                                         <td className="px-4 py-3">
-                                            <p className="font-medium text-slate-900">{deadline.title}</p>
+                                            <Link
+                                                href={`/erp/juridico/prazos/${deadline.id}`}
+                                                className="font-medium text-slate-900 hover:underline focus-visible:outline-2 focus-visible:outline-indigo-600"
+                                            >
+                                                {deadline.title}
+                                            </Link>
                                             <p className="text-xs text-slate-500">
                                                 {KIND_LABEL[deadline.kind] ?? deadline.kind}
                                             </p>
@@ -221,17 +262,9 @@ export default function DeadlinesIndex({
                                                 {urgency.label}
                                             </span>
                                         </td>
-                                        {can_manage && (
-                                            <td className="px-4 py-3 text-right">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => complete(deadline)}
-                                                    className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-600"
-                                                >
-                                                    Marcar como cumprido
-                                                </button>
-                                            </td>
-                                        )}
+                                        <td className="px-4 py-3">
+                                            <WorkflowStatusBadge status={deadline.workflow_status} />
+                                        </td>
                                     </tr>
                                 );
                             })}

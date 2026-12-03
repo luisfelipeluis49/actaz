@@ -110,7 +110,17 @@ pub fn routes(route: &mut Router) {
         route.get("/erp/juridico/prazos/novo", deadlines::create);
         route.post("/erp/juridico/prazos", deadlines::store);
         route.get("/erp/juridico/prazos/calculo", deadline_previews::show);
+        // Deadline work workflow (#29): /conclusao is now the double-check that completes a filed deadline.
+        route.get("/erp/juridico/prazos/{id}", law::deadline_details::show);
+        route.post("/erp/juridico/prazos/{id}/atribuicao", law::deadline_assignments::store);
+        route.post("/erp/juridico/prazos/{id}/inicio", law::deadline_starts::store);
+        route.post("/erp/juridico/prazos/{id}/protocolo", law::deadline_filings::store);
         route.post("/erp/juridico/prazos/{id}/conclusao", deadline_completions::store);
+        route.post("/erp/juridico/prazos/{id}/devolucao", law::deadline_returns::store);
+        route.get(
+            "/erp/juridico/prazos/{id}/comprovantes/{proof_id}",
+            law::filing_proofs::show,
+        );
         // Court calendar and deadline recalculation reviews (#25)
         route.get("/erp/juridico/calendario", law::calendar_entries::index);
         route.get("/erp/juridico/calendario/novo", law::calendar_entries::create);

@@ -1,0 +1,158 @@
+//! The deadline page with its work workflow (#29): steps, proofs, and the actions this user may take now.
+
+use laravel::auth::Authenticated;
+use laravel::inertia::{self, Page, props};
+use laravel::prelude::*;
+use laravel::time::civil;
+use serde::Serialize;
+
+use crate::http::handlers::deadlines::{MemberOption, firm_members};
+use crate::http::middleware::resolve_firm::FirmContext;
+use crate::models::deadline_workflow::{
+    FIRM_TIMEZONE, MANAGE_PERMISSION, WorkflowAction, WorkflowStatus, find_visible, is_filer,
+};
+use crate::models::filing_proof::{FilingProofView, MAX_PROOF_KILOBYTES};
+use crate::models::{DeadlinePolicy, FilingProof, FirmUser, LegalCase, User};
+
+#[derive(Serialize)]
+struct DeadlineDetail {
+    id: i64,
+    title: String,
+    kind: String,
+    legal_case_id: i64,
+    case_title: String,
+    case_number: Option<String>,
+    assignee_id: Option<i64>,
+    assignee_name: Option<String>,
+    soft_deadline: civil::Date,
+    fatal_deadline: civil::Date,
+    workflow_status: WorkflowStatus,
+    calculation: Option<serde_json::Value>,
+}
+
+#[derive(Serialize)]
+struct ProofRow {
+    #[serde(flatten)]
+    proof: FilingProofView,
+    uploaded_by_name: Option<String>,
+    reviewed_by_name: Option<String>,
+    download_url: String,
+    /// Filed on a day after the fatal date (São Paulo time): a warning, not a block.
+    after_fatal_deadline: bool,
+}
+
+/// What the current user may do now; the server enforces the same rules again on each action.
+#[derive(Serialize)]
+struct Abilities {
+    assign: bool,
+    start: bool,
+    file: bool,
+    check: bool,
+    /// The user filed the pending proof, so the double-check must be done by someone else.
+    is_filer: bool,
+}
+
+pub async fn show(
+    Authenticated(user): Authenticated<User>,
+    Params(deadline_id): Params<i64>,
+    request: Request,
+) -> laravel::Result<Page> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let (deadline, legal_case) = find_visible(&user, ctx.firm.id, deadline_id).await?;
+    user.authorize(DeadlinePolicy::view, &deadline).await?;
+
+    let members = firm_members(ctx.firm.id).await?;
+    let name_of = |id: Option<i64>| {
+        id.and_then(|id| members.iter().find(|m| m.id == id))
+            .map(|m| m.name.clone())
+    };
+
+    let proofs = FilingProof::all_for(&deadline).await?;
+    let pending_filer = proofs
+        .first()
+        .filter(|p| p.review_status.is_none())
+        .map(|p| is_filer(p, &user));
+    let mut proof_rows = Vec::with_capacity(proofs.len());
+    for proof in &proofs {
+        proof_rows.push(ProofRow {
+            uploaded_by_name: name_of(proof.uploaded_by_id),
+            reviewed_by_name: name_of(proof.reviewed_by_id),
+            download_url: format!("/erp/juridico/prazos/{}/comprovantes/{}", deadline.id, proof.id),
+            after_fatal_deadline: proof.filed_at.in_tz(FIRM_TIMEZONE)?.date() > deadline.fatal_deadline,
+            proof: proof.view()?,
+        });
+    }
+
+    let status = deadline.workflow();
+    let can_work = DeadlinePolicy::work(&user, &deadline).await;
+    let can_check = DeadlinePolicy::double_check(&user, &deadline).await;
+    let is_filer = pending_filer.unwrap_or(false);
+    let abilities = Abilities {
+        assign: can_work && status.after(WorkflowAction::Assign).is_some(),
+        start: can_work && status.after(WorkflowAction::Start).is_some() && deadline.assignee_id == Some(user.id),
+        file: can_work && status.after(WorkflowAction::File).is_some(),
+        check: can_check && status.after(WorkflowAction::Approve).is_some() && !is_filer,
+        is_filer,
+    };
+    let assignable = if abilities.assign {
+        assignable_members(&members, ctx.firm.id, &legal_case).await?
+    } else {
+        Vec::new()
+    };
+
+    let text = legal_case.text();
+    let detail = DeadlineDetail {
+        id: deadline.id,
+        title: deadline.title.clone(),
+        kind: deadline.kind.clone(),
+        legal_case_id: deadline.legal_case_id,
+        case_title: text.title,
+        case_number: text.case_number,
+        assignee_id: deadline.assignee_id,
+        assignee_name: name_of(deadline.assignee_id),
+        soft_deadline: deadline.soft_deadline,
+        fatal_deadline: deadline.fatal_deadline,
+        workflow_status: status,
+        calculation: deadline.calculation.clone(),
+    };
+    let today = laravel::now().in_tz(FIRM_TIMEZONE)?.date();
+    let warning = request
+        .session()
+        .ok()
+        .and_then(|session| session.get::<String>("warning"));
+
+    Ok(inertia::render(
+        "Erp/Law/Deadlines/Show",
+        props! {
+            firm => ctx.firm,
+            deadline => detail,
+            proofs => proof_rows,
+            assignable => assignable,
+            abilities => abilities,
+            today => today,
+            warning => warning,
+            max_proof_kilobytes => MAX_PROOF_KILOBYTES,
+        },
+    )
+    .without_ssr())
+}
+
+/// Members who could take the deadline: active, managing cases, and able to see this case (sealed allow-list).
+async fn assignable_members(
+    members: &[MemberOption],
+    firm_id: i64,
+    legal_case: &LegalCase,
+) -> laravel::Result<Vec<MemberOption>> {
+    let mut eligible = Vec::new();
+    for member in members {
+        if FirmUser::user_has_permission(member.id, firm_id, MANAGE_PERMISSION).await?
+            && LegalCase::can_view_id(member.id, firm_id, Some(legal_case.id)).await?
+        {
+            eligible.push(MemberOption {
+                id: member.id,
+                name: member.name.clone(),
+            });
+        }
+    }
+    Ok(eligible)
+}
