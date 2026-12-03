@@ -1,0 +1,201 @@
+# Sealed cases and court credentials (Jurídico)
+
+Issue #28 (labels `needs-legal-review`, `lgpd`). AGENTS.md rule 3: sealed-case data and court credentials are
+encrypted at rest and never logged, sent to LLMs or exposed in error messages. Architecture: ADR 0014.
+
+Code: `src/models/legal_case.rs` (visibility helper, `CaseText`, sealing), `src/models/case_member.rs`,
+`src/models/court_credential.rs`, `src/support/blind_index.rs`, `src/http/handlers/law/{cases, case_members,
+confidentiality, court_credentials, court_credential_reveals}.rs`, `src/console/sealed_keys.rs`,
+`resources/js/components/law/`, `resources/js/pages/Erp/Law/Credentials/Index.tsx`.
+Tests: `tests/sealed_cases.rs`, `tests/court_credentials.rs`.
+
+## Legal basis
+
+Lei 13.105/2015 (CPC), official text at https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2015/lei/l13105.htm
+(checked 2026-12-03):
+
+> Art. 189. Os atos processuais são públicos, todavia tramitam em segredo de justiça os processos:
+>
+> I - em que o exija o interesse público ou social;
+>
+> II - que versem sobre casamento, separação de corpos, divórcio, separação, união estável, filiação, alimentos e
+> guarda de crianças e adolescentes;
+>
+> III - em que constem dados protegidos pelo direito constitucional à intimidade;
+>
+> IV - que versem sobre arbitragem, inclusive sobre cumprimento de carta arbitral, desde que a confidencialidade
+> estipulada na arbitragem seja comprovada perante o juízo.
+>
+> § 1º O direito de consultar os autos de processo que tramite em segredo de justiça e de pedir certidões de seus
+> atos é restrito às partes e aos seus procuradores.
+>
+> § 2º O terceiro que demonstrar interesse jurídico pode requerer ao juiz certidão do dispositivo da sentença, bem
+> como de inventário e de partilha resultantes de divórcio ou separação.
+
+Related: Art. 11, parágrafo único ("Nos casos de segredo de justiça, pode ser autorizada a presença somente das
+partes, de seus advogados, de defensores públicos ou do Ministério Público.") and Art. 107, I (the lawyer may examine
+records "salvo na hipótese de segredo de justiça, nas quais apenas o advogado constituído terá acesso aos autos").
+
+Lei 13.709/2018 (LGPD), https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm (checked
+2026-12-03):
+
+> Art. 46. Os agentes de tratamento devem adotar medidas de segurança, técnicas e administrativas aptas a proteger
+> os dados pessoais de acessos não autorizados e de situações acidentais ou ilícitas de destruição, perda,
+> alteração, comunicação ou qualquer forma de tratamento inadequado ou ilícito.
+>
+> § 2º As medidas de que trata o caput deste artigo deverão ser observadas desde a fase de concepção do produto ou
+> do serviço até a sua execução.
+
+Art. 189 limits who may consult the court records; it says nothing about software. ActaZ applies the same idea to its
+own copy of the case: inside the firm, only the members on the case's allow-list know the case exists. Who should be
+on that list is a firm decision the product does not make (see TODO(legal) below).
+
+## Visibility
+
+A case is **visible** to a user when it belongs to the user's current firm and either `is_sealed = false`, or the
+user is in `case_members` for it. Permissions (`law.cases.view`, `law.cases.manage`, ...) are checked on top of that by
+the policies, as before.
+
+Users who can't see a sealed case get **404** on every route that names it, and the case never appears in lists,
+search results, counts, selects, the agenda, the deadlines list or the vault. A sealed case looks exactly like a case
+that doesn't exist. Holding `law.cases.sealed.manage` does **not** by itself grant access: an administrator who is not
+on the list gets 404 too.
+
+### The helper (one place, in `src/models/legal_case.rs`)
+
+| Function | Use |
+| --- | --- |
+| `LegalCase::visible_to(user_id, firm_id) -> Condition` | Filter a `LegalCase` query. Includes the firm scope. |
+| `LegalCase::visible_ids(user_id, firm_id) -> Builder` | Subquery for linked records: `Deadline::legal_case_id.is_in(LegalCase::visible_ids(..))`. For a nullable link, `X::legal_case_id.is_null() \| X::legal_case_id.is_in(..)`. |
+| `LegalCase::find_visible(user_id, firm_id, case_id)` | Load one case or 404. |
+| `LegalCase::can_view_id(user_id, firm_id, Option<case_id>)` | Check an optional link (`None` is visible). |
+| `LegalCase::can_view(user_id, &case)` | Check a loaded case. |
+| `LegalCase::find_visible_by_cnj(user_id, firm_id, &CnjNumber)` | CNJ lookup through the plain column or the blind index. |
+| `LegalCase::cnj_condition(firm_id, &CnjNumber)` | CNJ match without visibility, for system jobs such as publication matching (#27); apply `visible_to` per user before showing anything. |
+| `LegalCase::text()` | The real title, CNJ number, subject, opposing party and description. Never read those columns directly. |
+
+### Call sites guarded
+
+| Area | Call site | How |
+| --- | --- | --- |
+| Cases | `law::cases::index` (list, filters, counts) | `visible_to` |
+| Cases | `law::cases::index` search (`search_condition`) | plain columns plus the CNJ blind index; under `visible_to` |
+| Cases | `law::cases::show` (dossier: summary, deadlines, tasks, activity) | `find_visible` |
+| Cases | `law::cases::edit`, `law::cases::update` | `find_visible` (replaces `find_in_firm`) |
+| Cases | `LegalCasePolicy::view`, `LegalCasePolicy::update` | also require `can_view` |
+| Deadlines | `deadlines::index` deadline query (including the `legal_case_id` filter) | `visible_ids` |
+| Deadlines | `deadlines::firm_cases` (list filter and form select) | `visible_to`; now takes `&User` |
+| Deadlines | `deadlines::find_firm_case` (store) | `find_visible`; now takes `&User` |
+| Deadlines | `deadline_previews::show` | `find_firm_case` |
+| Deadlines | `deadline_completions::store` (not in the issue's list; a non-member could otherwise complete a sealed case's deadline) | `visible_ids` |
+| Deadlines | `models::deadline::court_for` | reads the CNJ number through `text()`, so a sealed case keeps its court (AGENTS.md rule 5) |
+| Agenda | `agenda::firm_cases` (case select and `case_titles`) | `visible_to`; now takes the user |
+| Agenda | `agenda::board_tasks`, `items::collect_appointments`, `items::collect_task_due_dates`, `items::collect_deadline_dates` | `AgendaScope::visible_case_ids()` (`AgendaScope` gained `user_id`) |
+| Agenda | `agenda::ensure_linkable_case` (task and appointment forms) | `can_view_id`, same error message as for another firm's case |
+| Agenda | `models::task::can_view_linked_case` (`TaskPolicy` view/update/delete, `AppointmentPolicy`, both `find_for_user`, task status moves) | `can_view_id` |
+| Vault | `CourtCredential::visible_to` / `find_visible`, `court_credentials` handlers, dossier panel | `visible_ids` / `can_view_id` |
+
+Code merged in parallel (#27 publications, #30 hearings) marks its case queries with `TODO(#28)`; each should be
+wired to the helpers above.
+
+## Marking a case sealed
+
+- The case form shows the "Tramita em segredo de justiça (art. 189 do CPC)" checkbox only to holders of
+  `law.cases.sealed.manage` (seeded for Administrator only). For anyone else the server ignores the field and keeps
+  the stored value, so a member editing a sealed case can't unseal it by accident.
+- Sealing (on create or update) adds the acting user and the responsible lawyer to the allow-list and logs
+  `legal_case.sealed` with empty metadata.
+- Changing the responsible lawyer of an already sealed case does **not** add the new lawyer to the list; a manager
+  adds them in the dossier. Otherwise `law.cases.manage` alone could grant access.
+- **Unsealing** (unchecking the box, `law.cases.sealed.manage` only): the text moves back to the plain columns, the
+  ciphertext is cleared, and `legal_case.unsealed` is logged. The allow-list rows are **kept** but have no effect while
+  the case is unsealed; sealing again restores the same members (plus the actor and responsible lawyer).
+
+## Allow-list
+
+Dossier panel "Sigilo e credenciais" (`CaseConfidentialityPanel.tsx`). Every member on the list sees the list; holders
+of `law.cases.sealed.manage` who are on it can add active firm members and remove members.
+
+| Method | Path | Handler | Rule |
+| --- | --- | --- | --- |
+| POST | `/erp/juridico/cases/{id}/membros` | `law::case_members::store` | `CaseMemberPolicy::manage`; `user_id` must be an active member of the firm |
+| DELETE | `/erp/juridico/cases/{id}/membros/{user_id}` | `law::case_members::destroy` | same; the last member can't be removed ("O processo sigiloso precisa de pelo menos um membro autorizado.") |
+
+Both routes 404 for unsealed cases and for users who can't see the case. Activity: `legal_case.member_added` and
+`legal_case.member_removed` with `{ "user_id": ... }`.
+
+## Encryption at rest
+
+For a sealed case, `title`, `case_number`, `subject`, `opposing_party` and `description` are stored as one encrypted
+JSON value in `legal_cases.sealed_text` (`Encrypted<CaseText>`, APP_KEY, AES-256-CBC + HMAC). The plain columns hold
+`title = "Processo sigiloso"` and `NULL`s. The CNJ number is encrypted too: it identifies the case at the court and,
+with the parties' names, is exactly what Art. 189 protects. Exact lookups use `case_number_index`, a keyed HMAC
+blind index (ADR 0014), set for every numbered case.
+
+Not encrypted (decision, revisit with legal review): court, vara, comarca, UF, instance, phase, practice area,
+status, dates, cause value, client link and responsible lawyer. They stay plain so the engine and filters work. The
+client's name lives in `contacts` and is not encrypted (CRM data, out of scope).
+
+Search: a sealed case matches only its exact CNJ number (masked or 20 digits) and its client's name, because its
+text is ciphertext. Lists sort sealed cases by their decrypted title in memory.
+
+## Court credentials (Jurídico > Cofre)
+
+`court_credentials`: `firm_id`, `legal_case_id` (nullable), `court_ref` (J.TR, nullable), `portal_name`, `login`,
+`password`, `notes` (all three encrypted), `created_by_id`.
+
+| Method | Path | Handler | Permission |
+| --- | --- | --- | --- |
+| GET | `/erp/juridico/cofre` | `law::court_credentials::index` | `law.credentials.view` |
+| POST | `/erp/juridico/cofre` | `law::court_credentials::store` | `law.credentials.manage` |
+| PUT | `/erp/juridico/cofre/{id}` | `law::court_credentials::update` | `law.credentials.manage` (blank password keeps the stored one) |
+| DELETE | `/erp/juridico/cofre/{id}` | `law::court_credentials::destroy` | `law.credentials.manage` |
+| POST | `/erp/juridico/cofre/{id}/revelacao` | `law::court_credential_reveals::store` | `law.credentials.view`, current password, throttled 10/min |
+
+Seeded grants: Administrator (all), Advogado Autônomo (view and manage), Advogado Supervisionado (view). Colaborador
+has neither.
+
+- Pages receive only labels (portal, court, case title, author, date), never login, password or notes.
+- **Reveal** is a JSON `fetch` that sends the user's password (`current_password` rule; laravel-rust 0.1.4 has no
+  "recently confirmed" middleware, so every reveal asks). The response carries `Cache-Control: no-store` and the value
+  lives only in the component's state until "Ocultar". Each reveal logs `court_credential.revealed` (who, when, which
+  credential; metadata `legal_case_id` only). A wrong password logs nothing and returns 422 "Senha incorreta.".
+- A credential linked to a sealed case follows its allow-list (404 and unlisted for others). Linking a credential to
+  a case the user can't see fails with the same message as another firm's case.
+- Activity: `court_credential.created` (`legal_case_id`), `court_credential.updated` (`fields`: names),
+  `court_credential.deleted` (`{}`).
+
+## Never leak
+
+- **Activity metadata**: field names and ids only. `legal_case.updated` compares decrypted text, so editing a sealed
+  case's title logs `"fields": ["title"]`, never a value.
+- **Errors**: every refusal is a plain 404 or the same pt-BR validation message as for another firm's case. Tests run
+  with `APP_DEBUG=true` and assert the 404 bodies contain none of the sealed values.
+- **Old input**: `src/app.rs` `dont_flash`es `title`, `case_number`, `subject`, `opposing_party`, `description` and the
+  credential fields, so a failed validation never writes them into the session. Inertia forms keep their own state.
+- **Debug output**: `Encrypted<T>` and `CaseText` print as `[redacted]`; the plain columns of a sealed case hold only
+  the placeholder.
+- **Inertia props**: users who can't see the case never get a page for it; credential values are never props.
+- **LLM paths**: `tests/sealed_cases.rs::llm_paths_cannot_reach_case_or_credential_data` fails if
+  `src/services/agents/*` or `src/services/site_assistant.rs` mention cases, deadlines, tasks, appointments, case
+  members, credentials or `crypt::`, or if a new file appears in `src/services/agents/` without being added to it.
+
+## Known limits
+
+- With `APP_DEBUG=true`, a *server error* page shows the request, which may include form fields. Production must run
+  with `APP_DEBUG=false` (`docs/deploy.md`).
+- Task, appointment and deadline titles are not encrypted; they are hidden from non-members but stored in plain text.
+- The client contact of a sealed case is visible in the CRM.
+- After an APP_KEY rotation, run `sealed:rotate-keys` (ADR 0014) before removing the old key.
+
+## TODO(legal)
+
+- Who besides the parties' counsel may access a sealed case inside the firm under Art. 189 §1 and Art. 107 I
+  ("apenas o advogado constituído")? Interns (estagiários), the firm's other lawyers not constituted in the case,
+  administrative staff? ActaZ leaves it to the firm's allow-list and seals with the acting user and responsible lawyer.
+- Should holders of `law.cases.sealed.manage` (administrators) see that sealed cases exist (e.g. a count), or manage
+  allow-lists without access to content? Today they can't.
+- What happens when the court lifts the secrecy, or when only some documents are sealed (partial secrecy)? ActaZ
+  models a whole-case flag and keeps the allow-list on unsealing.
+- Is encrypting the CNJ number required, or are the parties' names enough? ActaZ encrypts it.
+- Should sealed-case court credentials or reveals have a retention period (LGPD Art. 15–16)?

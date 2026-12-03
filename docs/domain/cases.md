@@ -46,7 +46,9 @@ compiling; the form validates them with `one_of`. pt-BR labels live in `resource
 | `phase`: `knowledge`, `appeal`, `enforcement`, `closed` | Conhecimento, Recursal, Execução / cumprimento de sentença, Encerrado |
 | `status`: `active`, `suspended`, `closed`, `archived` | Ativo, Suspenso, Encerrado, Arquivado |
 
-`is_sealed` stays `false` and is not in the forms or page props. Sealed behaviour is #28.
+`is_sealed` (segredo de justiça), its allow-list and the encryption of `title`, `case_number`, `subject`,
+`opposing_party` and `description` are described in `docs/domain/sealed-cases.md` (#28). Read those five
+fields through `LegalCase::text()`, never from the columns: a sealed case stores a placeholder there.
 
 ## Behaviour
 
@@ -159,8 +161,10 @@ content (#28) never reaches `activity_log`.
 Before #23, `view` required only membership. It now also requires `law.cases.view`, which every
 seeded profile holds; a profile without it gets 403.
 
-Every query filters by the current firm. A case of another firm returns **404** on show, edit and
-update, and never appears in the list or search. The form's `ValidatesRequest::authorize` checks
+Every query goes through `LegalCase::visible_to` / `find_visible` (#28), which filters by the current
+firm and hides sealed cases from users outside their allow-list. A case of another firm, or a sealed case
+the user isn't authorised for, returns **404** on show, edit and update, and never appears in the list or
+search. The form's `ValidatesRequest::authorize` checks
 `law.cases.manage` before validating, so a member without it gets 403 rather than validation feedback.
 The Collaborator profile has `law.cases.view` but not `law.cases.manage`, so it can read cases but not
 create or edit them.
@@ -170,4 +174,4 @@ create or edit them.
 - Court, vara and comarca are free text. A structured court reference (CNJ segment J + tribunal TR +
   unit) comes with the court calendar in #25.
 - Several parties per side and lawyer-by-party records are out of scope. `opposing_party` is free text.
-- Sealed cases (#28) are not yet hidden from the list.
+- A sealed case is searchable only by exact CNJ number and client name (its text is encrypted, #28).

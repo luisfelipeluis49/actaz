@@ -23,6 +23,8 @@
 | Memória de cálculo | `Calculation::trail` | Ordered calculation steps with date, event and legal basis, stored with `rule_version` |
 | Tribunal (J.TR) | `CourtRef` | Court identified by the CNJ number segments J and TR (Res. CNJ 65/2008), e.g. `8.26` |
 | Segredo de Justiça | `is_sealed` | Sealed proceeding (Art. 189 CPC) requiring restricted access & encryption |
+| Membros autorizados | `CaseMember` | Allow-list of a sealed case (`case_members`) |
+| Credencial de portal / Cofre | `CourtCredential` | Encrypted court portal login kept in the vault, revealed on demand |
 | DJEN / DJE | `Djen` / `Dje` | National / State Electronic Justice Gazettes |
 | Domicílio Judicial Eletrônico | `ElectronicDomicile` | CNJ portal for electronic citations and intimations |
 | Honorários Convencionados | `ContractedFee` | Fees agreed by contract with the client |

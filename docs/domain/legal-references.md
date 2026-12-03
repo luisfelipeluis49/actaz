@@ -4,7 +4,8 @@
 
 | Statute / Rule | Relevance to ActaZ |
 | --- | --- |
-| **CPC Art. 189** (Law 13.105/2015) | Sealed proceedings (*segredo de justiça*): restricts access to parties and counsel; ActaZ encrypts sealed-case data/credentials and excludes them from logs and LLM prompts. |
+| **CPC Art. 189** (Law 13.105/2015) | Sealed proceedings (*segredo de justiça*): §1º restricts consulting the records to the parties and their counsel; see also Art. 11 p.u. and Art. 107 I. ActaZ hides sealed cases outside a per-case allow-list, encrypts their text and court credentials, and excludes them from logs and LLM prompts. Quoted in `docs/domain/sealed-cases.md` (checked 2026-12-03). |
+| **LGPD Art. 46** (Law 13.709/2018) | Security measures against unauthorised access, from product design onward. Basis for encrypting sealed-case data and credentials (ADR 0014). |
 | **CPC Art. 219** (Law 13.105/2015) | Procedural deadlines are counted in **business days** (*dias úteis*), excluding weekends, national holidays, and local court holidays/suspensions. Computed deterministically, never by LLMs. |
 | **CPC Arts. 180, 183, 186, 229** (Law 13.105/2015) | Doubled deadlines (Ministério Público, Fazenda Pública, Defensoria, co-parties with distinct counsel in physical records). Selected explicitly by the user; see `docs/domain/deadlines.md`. |
 | **CPC Arts. 216, 220, 224, 231** (Law 13.105/2015) | Forensic holidays, 20/12–20/01 suspension, start/end-day rules and DJe publication date, and the start day per type of intimation. Implemented in the deadline engine (#24). |
