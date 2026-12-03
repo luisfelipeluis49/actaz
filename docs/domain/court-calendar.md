@@ -317,7 +317,7 @@ Sources (read 2026-12-03): RISTF (local copy of the official PDF); STF news on n
 | Férias 02–31/07/2026 | `deadline_suspension` | Portaria STF 124, de 08/06/2026 (Diretoria-Geral), per STF news of 01/07/2026 |
 | Férias 07–31/01/2027 and 02–31/07/2027 | `deadline_suspension`, **active** | RISTF arts. 78 and 105 only: the 2027 act is not published (checked 2026-12-03); the entry's basis says so |
 | 2026: Semana Santa 01–03/04, 04–05/06, 10/08, 11/08, 30/10 | `no_court_business` / `holiday` | Portaria GDG 189, de 26/09/2025, as announced in STF news |
-| 2027: Carnaval 08–09/02, Semana Santa 24–26/03, 11/08, 01/11, 08/12 | `holiday`, **suggested** | Lei 5.010/1966 Art. 62 per Gemini's H4 — TODO(legal): conflicts with #98 item 1, which keeps the STF out of Art. 62 |
+| Carnaval, Semana Santa, 11/08, 01/11, 02/11, 08/12 and 20/12–06/01, every year | none: applied by code | Lei 5.010/1966 Art. 62, at the STF since rule `2026-12-04.7` (#81 round 2, H4). 2027 closures outside Art. 62 wait for the STF's 2027 act |
 
 ### STJ (3.00), #104 — 2026 and 2027 complete
 

@@ -573,18 +573,35 @@ async fn stf_seeds_suspend_deadlines_in_july_and_january(app: Application) -> la
     .await;
     assert_eq!(fatal(&easter), "2026-04-08");
 
-    // The STF 2027 closures are suggestions only until the STF publishes its 2027 act (TODO(legal), reported): Gemini's
-    // H2 example needs Semana Santa 2027, which is therefore not applied. Published Tue 23/03/2027, 3 days: Wed 24
-    // (1), Thu 25 (2), Fri 26/03/2027 (3) — Sexta-feira da Paixão is not a national holiday (Lei 9.093/1995). The
-    // calendar-missing warning tells the user to check the STF calendar.
+    // 2027 at the STF: no act yet, but Lei 5.010/1966 Art. 62 applies by code since rule 2026-12-04.7 (H4).
+    // Published Tue 23/03/2027, 3 days: Wed 24–Fri 26 (Art. 62 II, Semana Santa) skipped; Mon 29 (1), Tue 30 (2),
+    // Wed 31/03/2027 (3).
     let holy_week = preview(
         &app,
         &w,
         "court_ref=1.00&trigger_kind=publication&trigger_date=2027-03-23&length=3",
     )
     .await;
-    assert_eq!(fatal(&holy_week), "2027-03-26");
-    assert!(codes(&holy_week).iter().any(|c| c.starts_with("court_calendar")));
+    assert_eq!(fatal(&holy_week), "2027-03-31");
+
+    // Gemini's H2, against the seeds: published Tue 09/03/2027, 15 days → 10–12 (3), 15–19 (8), 22–23 (10), 24–26
+    // skipped, 29–31 (13), 01/04 (14), Fri 02/04/2027 (15).
+    let h2 = preview(
+        &app,
+        &w,
+        "court_ref=1.00&trigger_kind=publication&trigger_date=2027-03-09&length=15",
+    )
+    .await;
+    assert_eq!(fatal(&h2), "2027-04-02");
+    let stf_suggestions = CalendarEntry::query()
+        .filter(CalendarEntry::status.eq(app::models::calendar_entry::CalendarEntryStatus::Suggested))
+        .filter(CalendarEntry::title.eq("Semana Santa") & CalendarEntry::starts_on.eq(day("2027-03-24")))
+        .count()
+        .await?;
+    assert_eq!(
+        stf_suggestions, 0,
+        "Art. 62 days are applied by code, not seeded as suggestions"
+    );
     Ok(())
 }
 

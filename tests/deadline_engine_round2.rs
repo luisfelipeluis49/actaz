@@ -141,7 +141,7 @@ fn warning(result: &app::support::deadlines::Calculation, code: &str) -> String 
 
 #[test]
 fn rule_version_is_bumped_for_round_two() {
-    assert_eq!(RULE_VERSION, "2026-12-04.6");
+    assert_eq!(RULE_VERSION, "2026-12-04.7");
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -466,6 +466,23 @@ fn stf_dj_do_dia_is_the_publication_date() {
          publicação na certidão do DJe."
     );
     assert!(!result.has_warning("stf_collective_vacation"));
+}
+
+#[test]
+fn stf_gemini_h2_example_skips_holy_week_under_art_62() {
+    // Gemini's H2: DJe divulgado Mon 08/03/2027 at 19h → publication Tue 09/03/2027 (Res. STF 700/2020 art. 3º),
+    // 15 business days. Easter 2027 is Sun 28/03, so Lei 5.010/1966 Art. 62 II covers Wed 24 to Sun 28/03; applied at
+    // the STF since rule 2026-12-04.7 (H4). Counting: 10, 11, 12 (3); 15–19 (8); 22 (9), 23 (10); 24, 25, 26
+    // skipped; 29 (11), 30 (12), 31 (13), 01/04 (14), Fri 02/04/2027 (15). Same as Gemini.
+    let result = calculate(
+        &procedural(TriggerKind::Publication, "2027-03-09", 15, "1.00"),
+        &NationalCalendar,
+    )
+    .unwrap();
+    assert_eq!(result.fatal_date, d("2027-04-02"), "{:#?}", result.trail);
+    assert!(!result.has_warning("movable_court_holidays_not_applied"));
+    let holy_thursday = result.trail.iter().find(|s| s.date == d("2027-03-25")).unwrap();
+    assert!(holy_thursday.legal_basis.as_deref().unwrap().contains("Art. 62, II"));
 }
 
 #[test]

@@ -553,8 +553,7 @@ async fn suggestions_are_approved_or_rejected_per_firm(app: Application) -> lara
         .assert_ok()
         .assert_inertia()
         .component("Erp/Law/Calendar/Suggestions")
-        // 3 before #104, plus the STF's five 2027 Art. 62 days, suggestions until the STF publishes its 2027 act.
-        .has_count("suggestions", 8);
+        .has_count("suggestions", 3);
 
     let mut payload = holiday_payload(&w);
     payload["court_id"] = json!(trf3.court_id);
@@ -599,12 +598,12 @@ async fn suggestions_are_approved_or_rejected_per_firm(app: Application) -> lara
         .acting_as(&w.admin_a)
         .await
         .assert_inertia()
-        .has_count("suggestions", 6);
+        .has_count("suggestions", 1);
     app.get("/erp/juridico/calendario/sugestoes")
         .acting_as(&w.admin_b)
         .await
         .assert_inertia()
-        .has_count("suggestions", 8);
+        .has_count("suggestions", 3);
 
     Ok(())
 }

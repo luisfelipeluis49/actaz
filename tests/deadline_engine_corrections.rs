@@ -37,7 +37,7 @@ fn procedural(trigger_kind: TriggerKind, trigger: &str, length: u32, court_code:
 // ---------------------------------------------------------------------------------------------------------------
 
 #[test]
-fn art_62_applies_to_the_higher_courts_but_not_to_the_stf_or_regional_courts() {
+fn art_62_applies_to_the_higher_courts_and_the_stf_but_not_to_regional_courts() {
     // Carnaval 2026: Easter Sun 05/04/2026 − 48 = Mon 16/02, − 47 = Tue 17/02 (Art. 62, III).
     // Published Thu 12/02/2026, 5 business days.
     //   Art. 62 applies: Fri 13 (1), Mon 16 and Tue 17 skipped, Wed 18 (2), Thu 19 (3), Fri 20 (4), Mon 23/02 (5).
@@ -48,7 +48,7 @@ fn art_62_applies_to_the_higher_courts_but_not_to_the_stf_or_regional_courts() {
         ("6.00", "2026-02-23", "TSE"),
         ("7.00", "2026-02-23", "STM"),
         ("4.03", "2026-02-23", "TRF3 (unchanged)"),
-        ("1.00", "2026-02-19", "STF stays on its own calendar (spike 0092)"),
+        ("1.00", "2026-02-23", "STF since rule 2026-12-04.7 (#81 round 2, H4)"),
         ("5.02", "2026-02-19", "TRT2 is not a Tribunal Superior"),
         ("8.26", "2026-02-19", "TJSP without a local calendar"),
     ] {
@@ -81,10 +81,10 @@ fn art_62_applies_to_the_higher_courts_but_not_to_the_stf_or_regional_courts() {
 
 #[test]
 fn art_62_court_predicate() {
-    for code in ["4.03", "3.00", "5.00", "6.00", "7.00"] {
+    for code in ["4.03", "3.00", "5.00", "6.00", "7.00", "1.00"] {
         assert!(court(code).observes_federal_justice_holidays(), "{code}");
     }
-    for code in ["1.00", "5.02", "6.26", "7.01", "8.26", "9.13"] {
+    for code in ["5.02", "6.26", "7.01", "8.26", "9.13"] {
         assert!(!court(code).observes_federal_justice_holidays(), "{code}");
     }
     assert!(!CourtRef::unknown().observes_federal_justice_holidays());

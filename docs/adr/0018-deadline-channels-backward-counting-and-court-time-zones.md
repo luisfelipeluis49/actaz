@@ -45,7 +45,7 @@ Behaviour: docs/domain/deadlines.md §2b, hearings.md §5a, deadline-workflow.md
 
 - Stored deadlines are unchanged: without an alternate trigger the calculation is identical, and `channels` is
   `#[serde(default)]` in stored calculations.
-- `rule_version` moved through `2026-12-04.1` to `.6`; old calculations keep their version.
+- `rule_version` moved through `2026-12-04.1` to `.7` (`.7` applies Lei 5.010/1966 Art. 62 at the STF, #81 round 2 H4); old calculations keep their version.
 - A deadline created from a hearing is not recalculated when the hearing is rescheduled (no foreign key; the link is
   the `hearing.deadline_created` log row, as for expert examinations).
 - Only the TRF3 Turma Regional de Mato Grosso do Sul has a non-São Paulo zone in the seeds. Courts in other zones

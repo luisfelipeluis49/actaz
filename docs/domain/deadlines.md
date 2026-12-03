@@ -190,6 +190,7 @@ The soft deadline is `soft_offset_days` business days before the fatal date (def
 | `2026-12-04.4` | New trigger `backward_from_event`: counting backwards from a hearing (#103, F4). |
 | `2026-12-04.5` | Optional alternate (portal) trigger; both dates computed, the earlier adopted (#103, F3). Deadlines without one are unchanged. |
 | `2026-12-04.6` | STF and STJ warnings: "DJ do dia", personal intimation, férias (#104). Dates unchanged; the férias days come from the court calendar. |
+| `2026-12-04.7` | Lei 5.010/1966 Art. 62 days (Carnaval, Semana Santa, 11/08, 01/11, 02/11, 08/12, 20/12–06/01) also apply at the STF (`J = 1`), per #81 round 2 H4; supersedes the STF exclusion of `2026-12-03.3` (#103/#104). Moves STF deadlines later on those days. |
 
 A stored calculation keeps the version that produced it. A recalculation (court calendar change, publication review)
 runs the current rules and proposes the new date for a user to accept; it never rewrites history silently.
@@ -228,8 +229,11 @@ Art. 62: "Além dos fixados em lei, serão feriados na Justiça Federal, **inclu
 | TST | `5.00` |
 | TSE | `6.00` |
 | STM | `7.00` |
+| STF (since rule `2026-12-04.7`) | `1.00` (any TR with J = 1) |
 
-The STF (`1.00`) stays out: it is outside Res. CNJ 455/2022 and keeps its own calendar (spike 0092). Regional courts
+The STF (`1.00`) was left out in #98 (outside Res. CNJ 455/2022, own calendar, spike 0092). The #81 round-2 decision
+H4 applies "feriados nacionais e art. 62 da Lei 5.010/66" to STF civil deadlines, so since rule `2026-12-04.7` the STF
+gets the Art. 62 days too, on top of its férias entries in the court calendar (§2b). Regional courts
 (TRT, TRE, military courts) are not "Tribunais Superiores" and get national holidays plus their own court calendar.
 This moves deadlines in those four courts **later**, because the statute says so explicitly. Example: published Thu
 12/02/2026 at the TST, 5 business days → Mon 23/02/2026 (Carnaval 16–17/02 skipped); at the TRT2 → Thu 19/02/2026.
@@ -472,6 +476,7 @@ Regimento. § 1º Nos casos deste artigo, os prazos começam ou continuam a flui
 | Example | Fatal date |
 | --- | --- |
 | STF, "DJ do dia" Tue 09/03/2027, 5 days | **Tue 16/03/2027** (same as Gemini) |
+| STF, Gemini's H2: DJe divulgado Mon 08/03/2027 → published 09/03, 15 days | Semana Santa 24–26/03 skipped (Art. 62 II, rule `.7`) → **Fri 02/04/2027** (same as Gemini) |
 | STF, published Tue 29/06/2027, 5 days | 30/06, 01/07, férias, 02/08, 03/08 → **Wed 04/08/2027** |
 | STF, published Fri 18/12/2026, 5 days | recess and January férias → **Fri 05/02/2027** |
 | STJ, published Tue 30/06/2026, 5 days | **Thu 06/08/2026** |
@@ -518,6 +523,6 @@ If the source later cancels or changes that publication, each open deadline crea
 9. **Art. 231 IX** (electronic citation, Lei 14.195/2021): implemented in #98 with the earlier reading (the 5th business day is the first counted day) and a warning. Confirm the reading, and whether Art. 220 recess or court-suspension days count among the 5 business days (the engine counts them, which is earlier).
 10. **Backward counting landing on reduced hours or an outage (#103, F4):** the engine moves the date to the previous full business day (never later). Confirm.
 11. **I5, the 4th business day (#103):** never protracted, even with reduced hours or an outage. Confirm.
-12. **STF 2027 closures (#104):** the STF's 2027 act is not published; the Art. 62 days are seeded as suggestions, so they are not applied (decision for this release: the 2027 STF dates stay suggestions; a firm or the STF act activates them). Gemini's H4 implies Art. 62 applies at the STF, which conflicts with #98 item 1 (STF kept out of Art. 62 in code); the code keeps #98.
+12. **STF and Lei 5.010/1966 Art. 62 (#104):** resolved by #81 round 2 H4 and applied since rule `2026-12-04.7`; the STF 2027 holiday suggestions were removed because code covers them. Open: STF closures outside Art. 62 in 2027 (e.g. Corpus Christi, Dia do Servidor) wait for the STF's 2027 act; without them a date can be one day earlier than the real one (safe direction).
 13. **RISTJ wording (#104):** arts. 81 and 106 were read from secondary sources; the STJ's official text could not be fetched.
 14. **Ação rescisória ending in the férias (#104):** Art. 975 §1º CPC: "Prorroga-se até o primeiro dia útil imediatamente subsequente o prazo a que se refere o caput, quando expirar durante férias forenses, recesso, feriados ou em dia em que não houver expediente forense." The STF/STJ férias are seeded as `deadline_suspension`, which does not extend a substantive deadline, so a rescisória ending in the férias keeps the earlier date. Whether superior-court férias are "férias forenses" for Art. 975 §1º stays open.

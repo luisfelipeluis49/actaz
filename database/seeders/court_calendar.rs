@@ -1198,10 +1198,11 @@ const RISTJ_VACATION: &str = "RISTJ, arts. 81 (férias de 2 a 31 de janeiro e de
 /// férias suspend civil deadlines while the court still publishes (RISTF arts. 78 and 105; `deadline_suspension`), so
 /// counting resumes on the first business day after (art. 105 §1º). Where the year's act is not published yet (2027),
 /// the entry rests on the Regiment and says so. 2026 closures from Portaria GDG 189/2025 as the STF announced them.
-/// No calendar year is marked complete: the STF's 2027 holidays act is not published, and the 2026 list was read from
-/// the court's news, not the act.
+/// The Lei 5.010/1966 Art. 62 days (Carnaval, Semana Santa, 11/08, 01/11, 08/12, 20/12–06/01) are applied by code since
+/// rule `2026-12-04.7` (#81 round 2, H4), so 2027 needs no holiday rows. No calendar year is marked complete: the
+/// STF's 2027 act is not published, and the 2026 list was read from the court's news, not the act.
 fn stf_entries(stf: &Court) -> Vec<Seed> {
-    use CalendarEntryStatus::{Active, Suggested};
+    use CalendarEntryStatus::Active;
     use CalendarEntryType::{DeadlineSuspension, Holiday, NoCourtBusiness, Recess};
 
     let t = |key, status, kind, from, to, title: &str, basis: &str, url: &str| {
@@ -1335,29 +1336,6 @@ fn stf_entries(stf: &Court) -> Vec<Seed> {
         ),
     ] {
         seeds.push(t(key, Active, kind, from, to, title, STF_GDG_189, STF_NEWS_URL));
-    }
-
-    // 2027: Lei 5.010/1966 Art. 62 days the #81 round-2 decision (H4) applies to the STF, as suggestions until the
-    // STF publishes its 2027 act. TODO(legal): H4 applies Art. 62 to the STF; the engine does not (spike 0092).
-    let art_62 = format!("Lei 5.010/1966, Art. 62 (decisão H4 da 2ª rodada do #81); {pending}");
-    for (key, from, to, title) in [
-        ("stf-2027-carnaval", "2027-02-08", "2027-02-09", "Carnaval"),
-        ("stf-2027-semana-santa", "2027-03-24", "2027-03-26", "Semana Santa"),
-        (
-            "stf-2027-dia-do-advogado",
-            "2027-08-11",
-            "2027-08-11",
-            "Dia do Advogado e criação dos cursos jurídicos",
-        ),
-        (
-            "stf-2027-todos-os-santos",
-            "2027-11-01",
-            "2027-11-01",
-            "Todos os Santos",
-        ),
-        ("stf-2027-dia-da-justica", "2027-12-08", "2027-12-08", "Dia da Justiça"),
-    ] {
-        seeds.push(t(key, Suggested, Holiday, from, to, title, &art_62, RISTF_URL));
     }
 
     seeds
