@@ -26,6 +26,7 @@ const NAV_SECTIONS: NavSection[] = [
             { label: 'Agenda & Tarefas', href: '/erp/juridico/agenda' },
             { label: 'Processos & Prazos', href: '/erp/juridico/processos' },
             { label: 'Prazos', href: '/erp/juridico/prazos' },
+            { label: 'Processos parados', href: '/erp/juridico/processos-parados', permission: 'law.cases.view' },
             { label: 'Calendário forense', href: '/erp/juridico/calendario', permission: 'law.calendar.view' },
             { label: 'Audiências & Perícias', href: '/erp/juridico/audiencias-pericias' },
             { label: 'Publicações', href: '/erp/juridico/publicacoes', permission: 'law.publications.view' },

@@ -3,7 +3,7 @@ pub mod court_calendar;
 use laravel::db::seeder;
 use laravel::model::create;
 
-use crate::models::{FaqItem, Firm, FirmUser, Permission, Profile, ProfilePermission, User};
+use crate::models::{FaqItem, Firm, FirmUser, Permission, Profile, ProfilePermission, StagnationRule, User};
 
 #[seeder(default, without_events)]
 pub async fn database() -> laravel::Result<()> {
@@ -14,6 +14,8 @@ pub async fn database() -> laravel::Result<()> {
     seed_demo_users(&firm, &profiles).await?;
     // Court calendar reference data (#25)
     court_calendar::seed().await?;
+    // Stagnation alerts (#31)
+    seed_stagnation_rule(&firm).await?;
 
     Ok(())
 }
@@ -142,6 +144,12 @@ async fn seed_permissions() -> laravel::Result<Vec<Permission>> {
             "law",
             "Conferir protocolos de prazos (dupla checagem) e marcá-los como cumpridos",
         ),
+        // Stagnation alerts (#31)
+        (
+            "law.stagnation.manage",
+            "law",
+            "Configurar os prazos de alerta de processos parados",
+        ),
     ];
 
     let mut result = Vec::with_capacity(defs.len());
@@ -243,6 +251,23 @@ async fn seed_profile_permissions(profiles: &[Profile], permissions: &[Permissio
     )
     .await?;
 
+    Ok(())
+}
+
+/// Stagnation alerts (#31): a 60-day firm default for the demo firm. Firms without a rule get no alerts.
+async fn seed_stagnation_rule(firm: &Firm) -> laravel::Result<()> {
+    let exists = StagnationRule::query()
+        .filter(StagnationRule::firm_id.eq(firm.id) & StagnationRule::practice_area.is_null())
+        .exists()
+        .await?;
+    if !exists {
+        create!(StagnationRule {
+            firm_id: firm.id,
+            practice_area: None::<String>,
+            days: 60,
+        })
+        .await?;
+    }
     Ok(())
 }
 

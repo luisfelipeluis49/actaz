@@ -65,3 +65,7 @@
 | Compromisso | `Appointment` | Dated commitment on the agenda (meeting, call, visit), stored in UTC |
 | Quadro (Kanban) | `Task::status` | Task columns `todo` (A fazer), `in_progress` (Em andamento), `done` (Concluída) |
 | Item da agenda | `AgendaItem` | Typed union of what has a date on the agenda: appointment, task due date, deadline date |
+| Processo parado | `StagnationAlert` | Active case with no movement for at least its threshold; alerts the responsible lawyer and resolves itself on movement (#31, `docs/domain/stagnation-alerts.md`) |
+| Movimentação | `services::stagnation::last_movements` | Latest São Paulo date of a publication, deadline, task, appointment, hearing, expert examination or activity-log row about the case |
+| Dias de alerta (regra de paralisação) | `StagnationRule` | Days without movement (7–730) that make a case "parado": one firm default plus optional per-practice-area overrides |
+| Descarte / adiamento do alerta | `StagnationAlert.dismissed_reason` / `dismissed_until` | Dismissal with a required reason; suppresses the alert until movement or until the optional snooze date |

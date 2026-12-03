@@ -183,6 +183,22 @@ pub fn routes(route: &mut Router) {
             "/erp/juridico/publicacoes/{id}/prazos",
             law::publications::deadlines::store,
         );
+        // Stagnation alerts (#31)
+        route.get("/erp/juridico/processos-parados", law::stagnation_alerts::index);
+        route.post(
+            "/erp/juridico/processos-parados/{id}/descarte",
+            law::stagnation_alert_dismissals::store,
+        );
+        route.get("/erp/juridico/processos-parados/regras", law::stagnation_rules::index);
+        route.post("/erp/juridico/processos-parados/regras", law::stagnation_rules::store);
+        route.put(
+            "/erp/juridico/processos-parados/regras/{id}",
+            law::stagnation_rules::update,
+        );
+        route.delete(
+            "/erp/juridico/processos-parados/regras/{id}",
+            law::stagnation_rules::destroy,
+        );
         route.get("/erp/juridico/documentos", |u: Authenticated<User>| async move {
             erp::module_placeholder(
                 u,
