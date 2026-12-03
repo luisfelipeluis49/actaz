@@ -157,6 +157,8 @@ pub fn routes(route: &mut Router) {
         route.post("/erp/juridico/audiencias", law::hearings::store);
         route.put("/erp/juridico/audiencias/{id}", law::hearings::update);
         route.delete("/erp/juridico/audiencias/{id}", law::hearings::destroy);
+        // Deadlines counted back from a hearing (#103, F4)
+        route.post("/erp/juridico/audiencias/{id}/prazos", law::hearing_deadlines::store);
         route.post("/erp/juridico/pericias", law::expert_examinations::store);
         route.put("/erp/juridico/pericias/{id}", law::expert_examinations::update);
         route.delete("/erp/juridico/pericias/{id}", law::expert_examinations::destroy);

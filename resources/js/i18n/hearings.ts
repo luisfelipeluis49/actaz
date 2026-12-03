@@ -103,6 +103,24 @@ export const hearingStrings = {
         previewPending: 'Preencha o marco inicial para ver a prévia.',
         save: 'Criar prazo',
     },
+    backward: {
+        button: 'Prazos da audiência',
+        buttonLabel: (date: string) => `Criar prazo contado da audiência de ${date}`,
+        title: 'Criar prazo contado para trás da audiência',
+        intro: 'O prazo é contado para trás a partir do dia da audiência (excluído), em dias úteis, pulando feriados, dias sem expediente, suspensões e o recesso do Art. 220 CPC. A data nunca é adiada.',
+        rule: 'Prazo',
+        actor: (actor: string) => `Quem deve agir: ${actor}`,
+        length: (n: number) => `${n} dias úteis antes da audiência`,
+        deadlineTitle: 'Título do prazo',
+        courtRef: 'Tribunal (J.TR, opcional)',
+        courtHint: 'Em branco: usa o tribunal do número CNJ do processo.',
+        assignee: 'Responsável pelo prazo',
+        softOffset: 'Antecedência do prazo interno (dias úteis)',
+        preview: 'Prévia do cálculo',
+        previewPending: 'Calculando a prévia…',
+        noRules: 'Não há prazos contados para trás para este tipo de audiência.',
+        save: 'Criar prazo',
+    },
     filters: {
         legend: 'Filtros',
         kind: 'Tipo',
@@ -148,5 +166,8 @@ export function centsToInput(cents: number | null): string {
     if (cents === null) {
         return '';
     }
-    return new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(cents / 100);
+    return new Intl.NumberFormat('pt-BR', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+    }).format(cents / 100);
 }

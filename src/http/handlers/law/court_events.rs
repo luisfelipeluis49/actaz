@@ -13,6 +13,7 @@ use serde::Serialize;
 use crate::http::handlers::agenda::{TIMEZONE, local_day_start, local_today};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::expert_examination::DerivedDeadlineRule;
+use crate::models::hearing::HearingDeadlineRule;
 use crate::models::{
     DeadlinePolicy, ExpertExamination, ExpertExaminationPolicy, FirmUser, Hearing, HearingPolicy, LegalCase,
     LegalCasePolicy, User,
@@ -366,8 +367,35 @@ pub struct DossierSection {
     examinations: Vec<ExaminationView>,
     members: Vec<MemberOption>,
     derived_rules: Vec<DerivedRuleOption>,
+    /// Deadlines counted back from a hearing (#103, F4).
+    hearing_rules: Vec<HearingRuleOption>,
     can_manage: bool,
     can_create_deadlines: bool,
+}
+
+/// A deadline counted back from a hearing (#103, F4).
+#[derive(Serialize)]
+pub struct HearingRuleOption {
+    pub code: &'static str,
+    pub title: &'static str,
+    pub legal_basis: &'static str,
+    pub actor: &'static str,
+    pub hearing_type: &'static str,
+    pub length: u32,
+}
+
+pub fn hearing_rule_options() -> Vec<HearingRuleOption> {
+    HearingDeadlineRule::ALL
+        .into_iter()
+        .map(|rule| HearingRuleOption {
+            code: rule.code(),
+            title: rule.title(),
+            legal_basis: rule.legal_basis(),
+            actor: rule.actor(),
+            hearing_type: rule.hearing_type(),
+            length: rule.length(),
+        })
+        .collect()
 }
 
 /// The "Audiências" and "Perícias" sections of a case dossier; the caller has already authorised the case view.
@@ -404,6 +432,7 @@ pub async fn dossier_section(user: &User, legal_case: &LegalCase) -> laravel::Re
         examinations,
         members: member_options(&labels),
         derived_rules: derived_rule_options(),
+        hearing_rules: hearing_rule_options(),
         can_manage: can_see && ExpertExaminationPolicy::create(user, firm_id).await,
         can_create_deadlines: can_see && DeadlinePolicy::create(user, firm_id).await,
     })

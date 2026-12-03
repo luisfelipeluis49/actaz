@@ -195,7 +195,7 @@ pub async fn destroy(
 }
 
 /// The firm's hearing, or `404` when it belongs to another firm or to a case the user may not see.
-async fn find_for_user(user: &User, firm_id: i64, hearing_id: i64) -> laravel::Result<Hearing> {
+pub async fn find_for_user(user: &User, firm_id: i64, hearing_id: i64) -> laravel::Result<Hearing> {
     let hearing = Hearing::query()
         .filter(Hearing::id.eq(hearing_id) & Hearing::firm_id.eq(firm_id))
         .first()

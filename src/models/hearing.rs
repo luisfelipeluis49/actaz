@@ -89,3 +89,90 @@ impl HearingFactory {
         })
     }
 }
+
+/// Deadlines counted **backwards** from a hearing (#103, F4; #81 round 2). Each one is created by an explicit user
+/// action, through the engine (`TriggerKind::BackwardFromEvent`): the hearing day is excluded and N business days are
+/// counted back, never moving the date later. Statutory text: docs/domain/hearings.md §1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HearingDeadlineRule {
+    /// Art. 334 §5º CPC: "o réu deverá fazê-lo, por petição, apresentada com 10 (dez) dias de antecedência, contados
+    /// da data da audiência." (the defendant's notice of no interest in settlement).
+    DefendantNoSettlement,
+    /// Art. 477, caput, CPC: "O perito protocolará o laudo em juízo, no prazo fixado pelo juiz, pelo menos 20 (vinte)
+    /// dias antes da audiência de instrução e julgamento."
+    ExpertReport,
+    /// Art. 477 §4º CPC: "O perito ou o assistente técnico será intimado por meio eletrônico, com pelo menos 10 (dez)
+    /// dias de antecedência da audiência."
+    ExpertSummons,
+    /// Art. 455 §1º CPC: "A intimação deverá ser realizada por carta com aviso de recebimento, cumprindo ao advogado
+    /// juntar aos autos, com antecedência de pelo menos 3 (três) dias da data da audiência, cópia da correspondência de
+    /// intimação e do comprovante de recebimento."
+    WitnessSummonsProof,
+}
+
+impl HearingDeadlineRule {
+    pub const ALL: [Self; 4] = [
+        Self::DefendantNoSettlement,
+        Self::ExpertReport,
+        Self::ExpertSummons,
+        Self::WitnessSummonsProof,
+    ];
+
+    pub fn parse(code: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|rule| rule.code() == code)
+    }
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::DefendantNoSettlement => "art_334_5",
+            Self::ExpertReport => "art_477_caput",
+            Self::ExpertSummons => "art_477_4",
+            Self::WitnessSummonsProof => "art_455_1",
+        }
+    }
+
+    pub fn legal_basis(self) -> &'static str {
+        match self {
+            Self::DefendantNoSettlement => "Art. 334 §5º CPC",
+            Self::ExpertReport => "Art. 477, caput, CPC",
+            Self::ExpertSummons => "Art. 477 §4º CPC",
+            Self::WitnessSummonsProof => "Art. 455 §1º CPC",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::DefendantNoSettlement => "Réu: petição de desinteresse na autocomposição",
+            Self::ExpertReport => "Perito: protocolo do laudo",
+            Self::ExpertSummons => "Intimação do perito ou assistente técnico para esclarecimentos",
+            Self::WitnessSummonsProof => "Advogado: juntar a carta de intimação da testemunha e o AR",
+        }
+    }
+
+    /// Who must act by the date.
+    pub fn actor(self) -> &'static str {
+        match self {
+            Self::DefendantNoSettlement => "réu",
+            Self::ExpertReport => "perito",
+            Self::ExpertSummons => "perito ou assistente técnico (intimação)",
+            Self::WitnessSummonsProof => "advogado da parte",
+        }
+    }
+
+    /// Business days before the hearing.
+    pub fn length(self) -> u32 {
+        match self {
+            Self::DefendantNoSettlement | Self::ExpertSummons => 10,
+            Self::ExpertReport => 20,
+            Self::WitnessSummonsProof => 3,
+        }
+    }
+
+    /// The hearing type the rule belongs to: the Art. 334 conciliation, or the instruction hearing.
+    pub fn hearing_type(self) -> &'static str {
+        match self {
+            Self::DefendantNoSettlement => "conciliation",
+            Self::ExpertReport | Self::ExpertSummons | Self::WitnessSummonsProof => "instruction",
+        }
+    }
+}
