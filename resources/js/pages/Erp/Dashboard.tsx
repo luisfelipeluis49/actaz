@@ -1,4 +1,5 @@
 import { Head } from '@inertiajs/react';
+import PublicationOpsWidget, { type PublicationOpsProp } from '../../components/dashboard/PublicationOpsWidget';
 import ErpLayout from '../../layouts/ErpLayout';
 
 interface FirmProp {
@@ -7,7 +8,13 @@ interface FirmProp {
     slug: string;
 }
 
-export default function Dashboard({ firm }: { firm: FirmProp }) {
+export default function Dashboard({
+    firm,
+    publication_ops,
+}: {
+    firm: FirmProp;
+    publication_ops: PublicationOpsProp | null;
+}) {
     return (
         <ErpLayout firmName={firm.name} title="Painel do Escritório">
             <Head title="Painel — ActaZ" />
@@ -17,6 +24,7 @@ export default function Dashboard({ firm }: { firm: FirmProp }) {
                     Selecione um módulo na barra lateral para acessar as áreas de CRM, Jurídico ou Administrativo.
                 </p>
             </div>
+            <PublicationOpsWidget data={publication_ops} />
         </ErpLayout>
     );
 }

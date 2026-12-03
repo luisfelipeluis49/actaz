@@ -121,6 +121,7 @@ struct LinkedDeadline {
     title: String,
     fatal_deadline: civil::Date,
     completed: bool,
+    cancelled: bool,
 }
 
 pub async fn index(
@@ -382,6 +383,7 @@ async fn linked_deadlines(publication: &Publication) -> laravel::Result<Vec<Link
             title: d.title,
             fatal_deadline: d.fatal_deadline,
             completed: d.completed_at.is_some(),
+            cancelled: d.cancelled_at.is_some(),
         })
         .collect())
 }

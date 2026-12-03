@@ -23,6 +23,11 @@ pub struct Deadline {
     pub soft_deadline: civil::Date,
     pub fatal_deadline: civil::Date,
     pub completed_at: Option<Timestamp>,
+    /// Set only by a lawyer's decision on a publication review (#91). Open means `completed_at` and `cancelled_at`
+    /// are both null.
+    pub cancelled_at: Option<Timestamp>,
+    pub cancelled_by_id: Option<i64>,
+    pub cancellation_reason: Option<String>,
     pub trigger_kind: Option<TriggerKind>,
     pub trigger_date: Option<civil::Date>,
     pub length: Option<i32>,

@@ -106,6 +106,7 @@ pub async fn index(
     let mut query = Deadline::query().filter(
         Deadline::firm_id.eq(ctx.firm.id)
             & Deadline::completed_at.is_null()
+            & Deadline::cancelled_at.is_null()
             & Deadline::legal_case_id.is_in(LegalCase::visible_ids(user.id, ctx.firm.id)),
     );
     if let Some(assignee_id) = filters.assignee_id {
@@ -160,6 +161,7 @@ pub async fn index(
     let reviews = review_rows(ctx.firm.id, &cases).await?;
 
     let can_manage = DeadlinePolicy::create(&user, ctx.firm.id).await;
+    let publication_reviews = crate::http::handlers::law::publication_reviews::pending_rows(&user, ctx.firm.id).await?;
 
     Ok(inertia::render(
         "Erp/Law/Deadlines/Index",
@@ -172,6 +174,7 @@ pub async fn index(
             today => today,
             can_manage => can_manage,
             reviews => reviews,
+            publication_reviews => publication_reviews,
         },
     )
     .without_ssr())

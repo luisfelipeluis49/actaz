@@ -13,6 +13,7 @@ use serde_json::json;
 use super::{PublicationSource, RawPublication, SourceQuery};
 use crate::models::deadline::court_calendar;
 use crate::models::publication::{MATCH_CNJ_NUMBER, MATCH_OAB, STATUS_MATCHED, STATUS_UNMATCHED};
+use crate::models::publication_review::flag_derived_deadlines;
 use crate::models::{
     Firm, LegalCase, MemberOabRegistration, Publication, PublicationImportRun, PublicationRevision,
     publication::{PublicationContent, SealedPayload},
@@ -442,6 +443,7 @@ async fn refresh(
             counts.cancelled += 1;
         }
 
+        let previous_sha256 = publication.content_sha256.clone();
         let previous_payload = publication.content().raw_payload;
         let sealed = publication.sealed_content.is_some();
         create!(PublicationRevision {
@@ -490,6 +492,8 @@ async fn refresh(
             json!({ "source": publication.source }),
         )
         .await?;
+        // Deadlines created from it are flagged for a lawyer's decision, never changed here (#91)...
+        flag_derived_deadlines(&publication, &previous_sha256, item.is_cancelled()).await?;
     }
 
     if let Some(case_id) = late_case {

@@ -4,6 +4,10 @@ import CalculationTrail, {
     type Calculation,
 } from '../../../../components/deadlines/CalculationTrail';
 import PendingReviews, { type DeadlineReviewRow } from '../../../../components/deadlines/PendingReviews';
+import PublicationReviews, {
+    PublicationReviewWarning,
+    type PublicationReviewRow,
+} from '../../../../components/deadlines/PublicationReviews';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
 type Urgency = 'overdue' | 'today' | 'upcoming' | 'later';
@@ -38,6 +42,7 @@ interface Props {
     today: string;
     can_manage: boolean;
     reviews: DeadlineReviewRow[];
+    publication_reviews: PublicationReviewRow[];
 }
 
 const URGENCY: Record<Urgency, { label: string; row: string; badge: string }> = {
@@ -46,6 +51,11 @@ const URGENCY: Record<Urgency, { label: string; row: string; badge: string }> = 
     upcoming: { label: 'Próximos 5 dias úteis', row: '', badge: 'bg-yellow-100 text-yellow-900' },
     later: { label: 'No prazo', row: '', badge: 'bg-slate-100 text-slate-700' },
 };
+
+function publicationReviewFor(reviews: PublicationReviewRow[], deadlineId: number) {
+    const review = reviews.find((r) => r.deadline_id === deadlineId);
+    return { reviewId: review?.id, kind: review?.kind };
+}
 
 const KIND_LABEL: Record<string, string> = {
     procedural: 'Processual',
@@ -61,6 +71,7 @@ export default function DeadlinesIndex({
     today,
     can_manage,
     reviews,
+    publication_reviews,
 }: Props) {
     const { status } = usePage<{ status?: string }>().props;
     const toast = typeof status === 'string' ? status : null;
@@ -91,6 +102,7 @@ export default function DeadlinesIndex({
             )}
 
             <PendingReviews reviews={reviews} canManage={can_manage} />
+            <PublicationReviews reviews={publication_reviews} />
 
             <div className="mb-6 flex flex-wrap items-end gap-4">
                 <div>
@@ -191,6 +203,9 @@ export default function DeadlinesIndex({
                                             <p className="text-xs text-slate-500">
                                                 {KIND_LABEL[deadline.kind] ?? deadline.kind}
                                             </p>
+                                            <PublicationReviewWarning
+                                                {...publicationReviewFor(publication_reviews, deadline.id)}
+                                            />
                                             {deadline.calculation && (
                                                 <details className="mt-2">
                                                     <summary className="cursor-pointer text-xs font-medium text-indigo-700 focus-visible:outline-2 focus-visible:outline-indigo-600">

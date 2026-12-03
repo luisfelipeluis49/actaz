@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import CaseStatusBadge from '../../../../components/erp/CaseStatusBadge';
 import CaseConfidentialityPanel, { type Confidentiality } from '../../../../components/law/CaseConfidentialityPanel';
 import CaseCourtEvents from '../../../../components/hearings/CaseCourtEvents';
+import { PublicationReviewWarning } from '../../../../components/deadlines/PublicationReviews';
 import {
     activityLabels,
     caseFieldLabels,
@@ -47,6 +48,8 @@ interface DeadlineRow {
     soft_deadline: string;
     fatal_deadline: string;
     completed_at: string | null;
+    cancelled_at: string | null;
+    publication_review_id: number | null;
 }
 
 interface TaskRow {
@@ -232,11 +235,17 @@ export default function Show({
                                     </thead>
                                     <tbody className="divide-y divide-slate-100">
                                         {deadlines.map((deadline) => {
-                                            const overdue = !deadline.completed_at && deadline.fatal_deadline < today;
+                                            const overdue =
+                                                !deadline.completed_at &&
+                                                !deadline.cancelled_at &&
+                                                deadline.fatal_deadline < today;
                                             return (
                                                 <tr key={deadline.id}>
                                                     <td className="py-2 pr-4 font-medium text-slate-900">
                                                         {deadline.title}
+                                                        <PublicationReviewWarning
+                                                            reviewId={deadline.publication_review_id}
+                                                        />
                                                     </td>
                                                     <td className="py-2 pr-4 text-slate-700">
                                                         {labelFor(deadlineKindLabels, deadline.kind)}
@@ -248,7 +257,9 @@ export default function Show({
                                                         {formatIsoDateBR(deadline.fatal_deadline)}
                                                     </td>
                                                     <td className="py-2">
-                                                        {deadline.completed_at ? (
+                                                        {deadline.cancelled_at ? (
+                                                            <span className="text-slate-500">Cancelado</span>
+                                                        ) : deadline.completed_at ? (
                                                             <span className="text-emerald-700">Cumprido</span>
                                                         ) : overdue ? (
                                                             <span className="font-medium text-red-700">Vencido</span>

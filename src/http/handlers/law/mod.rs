@@ -16,3 +16,5 @@ pub mod expert_examination_deadlines;
 pub mod expert_examinations;
 pub mod hearings;
 pub mod publications;
+// Publication operations (#89, #90, #91)
+pub mod publication_reviews;

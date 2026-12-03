@@ -3,6 +3,8 @@ use laravel::inertia::{self, Page, props};
 use laravel::model::create;
 use laravel::prelude::*;
 
+pub mod publication_ops;
+
 use crate::events::ContactCreated;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{Contact, ContactPolicy, User};
@@ -23,11 +25,13 @@ pub struct StoreContactInput {
 #[laravel::auth::page(home)]
 pub async fn dashboard(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
+    let publication_ops = publication_ops::widget(&user, ctx.firm.id).await?;
 
     Ok(inertia::render(
         "Erp/Dashboard",
         props! {
             firm => ctx.firm,
+            publication_ops => publication_ops,
         },
     )
     .without_ssr())

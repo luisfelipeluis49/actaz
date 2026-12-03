@@ -26,7 +26,7 @@ All tables are tenant-owned (`firm_id NOT NULL`). See migrations `2026_12_03_000
 | `publications` | One row per firm and source item. Holds the verbatim `raw_text` (tribunal HTML) and `raw_payload` (full JSON), the parsed fields, `content_sha256`, the cancellation fields, the match (`legal_case_id`, `match_reason`, `suggested_user_id`), `status` and `seen_at`. Unique on `(firm_id, source, source_id)`. |
 | `publication_revisions` | Append-only. The previous payload and hash, saved whenever the content changes. |
 | `publication_import_runs` | One audit row per source query, with a redacted query key, the date range, HTTP status, requests, items seen, kept, new, changed and cancelled, and any error. |
-| `publication_deadlines` | The deadlines created from a publication. #91 will use it to flag deadlines of cancelled publications. |
+| `publication_deadlines` | The deadlines created from a publication. #91 uses it to flag deadlines of cancelled or changed publications. |
 
 `publication_date` is **computed**, never read from the source. The import runs the deadline engine (`TriggerKind::Availability`, with the court taken from the CNJ number) and stores the engine's `publication_date` along with `publication_rule_version`. It stays null if the engine cannot compute it.
 
@@ -48,7 +48,7 @@ All tables are tenant-owned (`firm_id NOT NULL`). See migrations `2026_12_03_000
 5. **Idempotency and revisions.** Items are upserted on `(firm_id, source, source_id)`.
    - If the content hash is unchanged, only `last_seen_at` moves.
    - If it changed, the previous payload goes to `publication_revisions` and the row is updated. The hash covers the content fields only (text, status, cancellation, dates, the sorted recipients), so bookkeeping fields such as `updated_at` never create revisions.
-6. **Cancellation.** A publication counts as cancelled when the source sets `ativo = false`, `data_cancelamento` or `motivo_cancelamento`. The row keeps its case link. The cancellation is logged as `publication.cancelled`, and the UI shows a red banner. What happens to deadlines already created from it is out of scope (#91). Nothing is changed automatically.
+6. **Cancellation.** A publication counts as cancelled when the source sets `ativo = false`, `data_cancelamento` or `motivo_cancelamento`. The row keeps its case link. The cancellation is logged as `publication.cancelled`, and the UI shows a red banner. Open deadlines already created from it get a publication review (#91, [publication-reviews.md](publication-reviews.md)); nothing is changed automatically.
 7. **Per-firm storage.** A communication that concerns two firms is stored twice, once per firm.
 
 ## 4. Inbox (Jurídico > Publicações)
@@ -121,7 +121,6 @@ Nothing is backfilled. Only active registrations of active members are queried a
 
 ## 8. Out of scope
 
-- Cancelled-publication handling for derived deadlines (#91).
 - Caderno reconciliation, the tribunal freshness monitor, STF, Domicílio (#82) and DataJud (#89, #90, #92, #93 and the spike drafts).
 - Matching on the society's name or registration (CPC Art. 272 §1º): see TODO(legal).
 

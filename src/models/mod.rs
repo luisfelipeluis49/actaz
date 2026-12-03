@@ -14,6 +14,7 @@ pub mod legal_case;
 pub mod member_oab_registration;
 pub mod profile;
 pub mod publication;
+pub mod publication_review;
 pub mod task;
 pub mod user;
 
@@ -35,5 +36,6 @@ pub use profile::{FirmUser, FirmUserPolicy, Permission, Profile, ProfileFactory,
 pub use publication::{
     Publication, PublicationDeadline, PublicationFactory, PublicationImportRun, PublicationPolicy, PublicationRevision,
 };
+pub use publication_review::{PublicationReview, PublicationReviewPolicy};
 pub use task::{Task, TaskFactory, TaskPolicy};
 pub use user::{User, UserFactory};

@@ -173,6 +173,19 @@ pub fn routes(route: &mut Router) {
             "/erp/juridico/publicacoes/{id}/prazos",
             law::publications::deadlines::store,
         );
+        // Publication operations (#89, #90, #91)
+        route.get(
+            "/erp/juridico/prazos/revisoes-publicacao/{id}",
+            law::publication_reviews::show,
+        );
+        route.get(
+            "/erp/juridico/prazos/revisoes-publicacao/{id}/calculo",
+            law::publication_reviews::previews::show,
+        );
+        route.post(
+            "/erp/juridico/prazos/revisoes-publicacao/{id}/decisao",
+            law::publication_reviews::decisions::store,
+        );
         route.get("/erp/juridico/documentos", |u: Authenticated<User>| async move {
             erp::module_placeholder(
                 u,
