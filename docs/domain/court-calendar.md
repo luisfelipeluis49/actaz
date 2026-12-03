@@ -26,7 +26,9 @@ Statutory text is quoted from planalto.gov.br as verified on 2026-12-02 (see [de
 - **Lei 11.419/2006, Art. 10 §2º:** "se o Sistema do Poder Judiciário se tornar indisponível por motivo técnico, o prazo
   fica automaticamente prorrogado para o primeiro dia útil seguinte à resolução do problema."
 - **Res. CNJ 185/2013, Art. 11** and **Res. CNJ 455/2022, Art. 8º** set when an outage qualifies (more than 60 minutes
-  between 6h and 23h, or any outage between 23h and 24h). See TODO(legal) L6 and L10.
+  between 6h and 23h, or any outage between 23h and 24h). Since #98 the entry records both facts and whether a court
+  act grants the extension, and the engine applies the "or" rule; see [deadlines.md §2a, item 6](deadlines.md) and
+  TODO(legal) L6 and L10.
 - **CPC Art. 220** and **Res. CNJ 244/2016, Art. 3º**: the 20/12–20/01 suspension is applied by the engine itself, so it
   is never stored as a calendar entry.
 
@@ -49,6 +51,8 @@ Each `calendar_entries` row has:
 - **Type:** `entry_type` (§3).
 - **Dates:** `starts_on`..`ends_on` (inclusive civil dates in São Paulo), plus `starts_at`/`ends_at` for partial hours
   and outages.
+- **Outage details (#98):** `outage_daytime_minutes`, `outage_late_night`, `outage_extension_granted`, only for
+  `system_unavailability`. All NULL = recorded before #98, treated as "a court act grants the extension".
 - **Provenance:** `title`, `legal_basis` (act, number, date), `source_url` (required on every entry created in the UI),
   `created_by_id`, `change_reason` (required for revisions and revocations).
 - **Status:** `suggested` | `active` | `revoked` | `rejected` (the spec's three statuses plus `rejected`, which records
@@ -62,12 +66,15 @@ row's `is_current` flag flips, inside a transaction. The old revision keeps its 
 
 | `entry_type` | Engine kind | Business day for publication (Art. 224 §2º)? | Counted (Art. 219)? | Start/end day |
 | --- | --- | --- | --- | --- |
-| `holiday` | `Holiday` | no | no | skipped |
+| `holiday` | `CourtHoliday` (#98) | no | no | skipped |
 | `no_court_business` (Art. 216) | `NoForensicBusiness` | no | no | skipped |
-| `recess` (court recess, e.g. RITJSP Art. 116 §2º) | `Holiday` | no | no | skipped |
+| `recess` (court recess, e.g. RITJSP Art. 116 §2º) | `CourtHoliday` (#98) | no | no | skipped |
 | `deadline_suspension` (court open) | `DeadlineSuspension` | yes (TODO(legal) L4) | no | skipped |
 | `partial_hours` | `PartialHours` | yes | **yes** | moved to the next business day (Art. 224 §1º) |
-| `system_unavailability` | `SystemUnavailable` | yes | **yes** | moved to the next business day (Art. 224 §1º) |
+| `system_unavailability` | `SystemUnavailable` | yes | **yes** | moved to the next business day (Art. 224 §1º), **only if it qualifies** (#98: act grants, or > 60 min 6h–23h, or any 23h–24h); otherwise no effect |
+
+`CourtHoliday` behaves like `Holiday` for procedural deadlines; it only matters for extrajudicial substantive deadlines,
+which a court-only day never extends (#98; [deadlines.md §2a, item 2](deadlines.md)).
 
 **Safety rule:** an outage or partial-hours entry never makes the engine skip a day in the middle of a count, because
 that would make the date later (the unsafe direction). Partial hours and outages are single-day entries with a time.
@@ -188,8 +195,10 @@ The spike's list (L1–L11) still applies. Items that the implementation depends
 - **L5:** whether entries limited to physical or electronic records, or in-person-only suspensions, affect other cases.
   Medium-specific entries are not applied until cases record their medium (TODO(#23)).
 - **L6, L10:** which outages qualify (Res. 185 "ou" vs Res. 455 "e"; start day vs end day only; whether the court's
-  certidão suffices). The calendar applies an outage entry to both the start and end day, and users enter only
-  qualifying outages.
+  certidão suffices). Since #98 the entry records the facts and the engine applies "or" (later date), with a warning
+  giving the unextended date when only one condition is met and no act grants it. A qualifying outage moves both the
+  start and the end day; a non-qualifying one moves neither (earlier date). Open: the "or" reading itself, and
+  whether the compiled Res. 455 changed Art. 8º (the CNJ site returns 403 to our fetcher).
 - **L9:** whether CNJ Portaria 551/2026 binds every segment. Seeded as a suggestion.
 - **L11:** whether SP Law 9.497/1997 (Data Magna) is in force. TJSP lists 09/07 in its own Provimentos.
 - **New, L12:** Recurring municipal holidays (e.g. São Paulo's 25/01) were seeded only for the year the feed returned

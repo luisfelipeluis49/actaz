@@ -47,6 +47,7 @@ fn entry(
         ends_on: d(to),
         title: title.to_string(),
         legal_basis: basis.to_string(),
+        outage: None,
     }
 }
 

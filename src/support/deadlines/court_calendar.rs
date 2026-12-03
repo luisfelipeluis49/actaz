@@ -11,7 +11,7 @@ use laravel::time::civil::Date;
 use serde::{Deserialize, Serialize};
 
 use super::calendar::{CourtRef, NationalCalendar, NonWorkingDays, NonWorkingKind, NonWorkingReason};
-use super::{Calculation, DeadlineError, DeadlineRequest, calculate, format_date_br, push_warning};
+use super::{Calculation, DeadlineError, DeadlineRequest, StepKind, calculate, format_date_br, push_warning};
 
 /// Identifies one revision of a calendar entry; stored in the calculation so later changes stay auditable.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -89,6 +89,49 @@ impl CalendarEntryType {
     }
 }
 
+/// Minutes of the 60-minute threshold (Res. CNJ 185/2013 Art. 11 I; Res. CNJ 455/2022 Art. 8º I).
+const OUTAGE_THRESHOLD_MINUTES: u32 = 60;
+
+/// What is known about a system outage on one day (#98, item 6). Res. CNJ 185/2013 Art. 11: deadlines ending that day
+/// are extended when "I – a indisponibilidade for superior a 60 (sessenta) minutos, ininterruptos ou não, se ocorrida
+/// entre 6h00 e 23h00; ou II – ocorrer indisponibilidade entre 23h00 e 24h00". A court act may also grant it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OutageDetails {
+    /// Minutes of outage between 06h and 23h, continuous or not.
+    pub daytime_minutes: u32,
+    /// Any outage between 23h and 24h.
+    pub late_night: bool,
+    /// A court act (portaria, certidão) grants the extension.
+    pub extension_granted: bool,
+}
+
+impl OutageDetails {
+    fn exceeds_threshold(self) -> bool {
+        self.daytime_minutes > OUTAGE_THRESHOLD_MINUTES
+    }
+
+    /// The "or" rule: a court act, or more than 60 minutes between 06h and 23h, or any outage between 23h and 24h.
+    pub fn qualifies(self) -> bool {
+        self.extension_granted || self.exceeds_threshold() || self.late_night
+    }
+
+    /// Qualifies under Res. 185's "ou" but not under the "e" of Res. 455 Art. 8º's original text, and no act grants it.
+    pub fn qualifies_only_under_or_reading(self) -> bool {
+        self.qualifies() && !self.extension_granted && !(self.exceeds_threshold() && self.late_night)
+    }
+
+    pub fn describe_pt(self) -> String {
+        let mut parts = vec![format!("{} min entre 6h e 23h", self.daytime_minutes)];
+        if self.late_night {
+            parts.push("indisponibilidade entre 23h e 24h".to_string());
+        }
+        if self.extension_granted {
+            parts.push("ato do tribunal prorroga".to_string());
+        }
+        parts.join("; ")
+    }
+}
+
 /// One active entry revision, already filtered for the court, firm and records medium.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LocalCalendarEntry {
@@ -98,9 +141,22 @@ pub struct LocalCalendarEntry {
     pub ends_on: Date,
     pub title: String,
     pub legal_basis: String,
+    /// Outage details for `system_unavailability` entries (#98). `None` for other types and for outage entries
+    /// recorded before the fields existed, which keep their effect: treated as "a court act grants the extension".
+    pub outage: Option<OutageDetails>,
 }
 
 impl LocalCalendarEntry {
+    /// Whether the entry has any effect on a deadline. An outage that does not qualify has none.
+    pub fn takes_effect(&self) -> bool {
+        self.entry_type != CalendarEntryType::SystemUnavailability || self.outage.is_none_or(OutageDetails::qualifies)
+    }
+
+    fn outage_or_only(&self) -> bool {
+        self.entry_type == CalendarEntryType::SystemUnavailability
+            && self.outage.is_some_and(OutageDetails::qualifies_only_under_or_reading)
+    }
+
     pub fn covers(&self, date: Date) -> bool {
         self.starts_on <= date && date <= self.ends_on
     }
@@ -169,6 +225,8 @@ impl CourtCalendar {
             }
         }
 
+        self.outage_warnings(calculation);
+
         let skipped: Vec<String> = self
             .records_specific
             .iter()
@@ -196,6 +254,66 @@ impl CourtCalendar {
     }
 }
 
+impl CourtCalendar {
+    /// #98, item 6: say when an outage on a start or end day did not qualify, and when an end day was extended only
+    /// under the "or" reading (Res. CNJ 185/2013 Art. 11) that Res. CNJ 455/2022 Art. 8º's "e" would not allow.
+    fn outage_warnings(&self, calculation: &mut Calculation) {
+        let outages = || {
+            self.entries
+                .iter()
+                .filter(|e| e.entry_type == CalendarEntryType::SystemUnavailability)
+        };
+
+        let boundaries = [calculation.start_date, calculation.fatal_date];
+        let ignored: Vec<String> = outages()
+            .filter(|e| !e.takes_effect() && boundaries.iter().any(|day| e.covers(*day)))
+            .map(|e| {
+                format!(
+                    "{} ({}: {})",
+                    e.title,
+                    format_date_br(e.starts_on),
+                    e.outage.map(OutageDetails::describe_pt).unwrap_or_default()
+                )
+            })
+            .collect();
+        if !ignored.is_empty() {
+            push_warning(
+                calculation,
+                "outage_not_qualifying",
+                format!(
+                    "Indisponibilidade que não prorroga o prazo: {}. Só prorroga se um ato do tribunal conceder a \
+                     prorrogação, se passar de 60 minutos entre 6h e 23h ou se houver indisponibilidade entre 23h e 24h \
+                     (Res. CNJ 185/2013, Art. 11; Res. CNJ 455/2022, Art. 8º).",
+                    ignored.join("; ")
+                ),
+            );
+        }
+
+        let last_counted = calculation
+            .trail
+            .iter()
+            .rev()
+            .find(|s| s.kind == StepKind::Counted)
+            .map(|s| s.date);
+        if let Some(end) = last_counted
+            && end != calculation.fatal_date
+            && outages().any(|e| e.outage_or_only() && e.covers(end))
+        {
+            let date = format_date_br(end);
+            push_warning(
+                calculation,
+                "outage_extension_reading",
+                format!(
+                    "O vencimento foi prorrogado por indisponibilidade do sistema em {date} que se enquadra em apenas uma \
+                     das hipóteses (mais de 60 minutos entre 6h e 23h, ou entre 23h e 24h), sem ato do tribunal. A \
+                     Res. CNJ 185/2013, Art. 11, e a Lei 11.419/2006, Art. 10, §2º, admitem a prorrogação (\"ou\"); o \
+                     texto original da Res. CNJ 455/2022, Art. 8º, usa \"e\". Por cautela, considere {date}."
+                ),
+            );
+        }
+    }
+}
+
 impl NonWorkingDays for CourtCalendar {
     fn non_working_reason(&self, court: &CourtRef, date: Date) -> Option<NonWorkingReason> {
         let national = NationalCalendar.non_working_reason(court, date);
@@ -205,7 +323,7 @@ impl NonWorkingDays for CourtCalendar {
 
         self.entries
             .iter()
-            .filter(|entry| entry.covers(date))
+            .filter(|entry| entry.covers(date) && entry.takes_effect())
             .min_by_key(|entry| entry.entry_type.precedence())
             .map(|entry| {
                 NonWorkingReason::new(

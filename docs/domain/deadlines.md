@@ -181,6 +181,7 @@ The soft deadline is `soft_offset_days` business days before the fatal date (def
 | `2026-12-03.5` | The recess warning on substantive deadlines tells 20/12–06/01 from 07/01–20/01 (#98, item 3). Dates unchanged. |
 | `2026-12-03.6` | Substantive deadlines are judicial or extrajudicial; extrajudicial ones extend only past weekends and civil holidays (#98, item 2). Stored deadlines are read as judicial. |
 | `2026-12-03.7` | New trigger `electronic_citation_confirmed` (#98, item 5). |
+| `2026-12-03.8` | Outage entries extend a deadline only if they qualify ("or" rule); outage entries recorded before keep their effect (#98, item 6). |
 
 A stored calculation keeps the version that produced it. A recalculation (court calendar change, publication review)
 runs the current rules and proposes the new date for a user to accept; it never rewrites history silently.
@@ -304,6 +305,51 @@ days count, which is also earlier (**TODO(legal)**).
 
 Example: confirmed Mon 09/03/2026, 15 business days at the TJSP → first counted day Mon 16/03, fatal **Tue
 07/04/2026** (02/04 and 03/04 are TJSP court days). Confirmed Sat 07/03 → the same.
+
+### Item 6: system outages and the "or" rule (rule `2026-12-03.8`)
+
+Sources (CNJ pages return 403 to our fetcher; quotes from spike 0008 §1.5):
+
+- **Lei 11.419/2006, Art. 10 §2º:** "se o Sistema do Poder Judiciário se tornar indisponível por motivo técnico, o
+  prazo fica automaticamente prorrogado para o primeiro dia útil seguinte à resolução do problema."
+- **Res. CNJ 185/2013, Art. 11:** "Os prazos que vencerem no dia da ocorrência de indisponibilidade […] serão
+  prorrogados para o dia útil seguinte, quando: I – a indisponibilidade for superior a 60 (sessenta) minutos,
+  ininterruptos ou não, se ocorrida entre 6h00 e 23h00; **ou** II – ocorrer indisponibilidade entre 23h00 e 24h00."
+  §1º: outages between 0h and 6h, and on holidays and weekends, have no effect.
+- **Res. CNJ 455/2022, Art. 8º** (original text, DJe-CNJ 101/2022): the same two conditions joined by **"e"**.
+
+An outage calendar entry (`system_unavailability`) now records, on `calendar_entries` (migration
+`2026_12_03_001401`):
+
+| Column | Meaning |
+| --- | --- |
+| `outage_daytime_minutes` | Minutes of outage between 06h and 23h, continuous or not (0–1020). |
+| `outage_late_night` | Any outage between 23h and 24h. |
+| `outage_extension_granted` | A court act (portaria, certidão) grants the extension. |
+
+It **qualifies** (`OutageDetails::qualifies`) if the act grants an extension, **or** the minutes are more than 60
+(exactly 60 does not), **or** there was any outage between 23h and 24h. A qualifying outage keeps the Art. 224 §1º
+effect (it moves a start or end day to the next business day and never skips a day mid-period). An outage that does
+not qualify has **no effect**, on the start day either, and the warning `outage_not_qualifying` names it when it
+falls on the start or fatal day. Several outage days in a row move the end day to the first business day without a
+qualifying outage (Lei 11.419 Art. 10 §2º); a following day with a non-qualifying outage is such a day.
+
+**The "or" reading and the earlier-date principle.** "Or" lets more outages qualify than the "e" of Res. 455's original
+text, so it gives **later** dates. The engine follows "or" because Res. 185 says so explicitly and Lei 11.419 Art. 10
+§2º extends for any technical outage; read literally, "e" would require an outage both over 60 minutes by day and
+between 23h and 24h, which the issue's review treats as a drafting slip. To keep the earlier date visible, when an end
+day was moved by an outage that qualifies under only one of the two conditions and no court act grants it, the
+warning `outage_extension_reading` gives the unextended date as the cautious one. **TODO(legal):** confirm the "or"
+reading, and whether the compiled Res. 455 (Res. 569/2024) changed Art. 8º.
+
+**Existing entries keep their effect.** Outage entries recorded before #98 have NULL in all three columns, which the
+engine reads as "a court act grants the extension" (`LocalCalendarEntry.outage = None`). Seeders and the TJSP importer
+keep writing NULL (`insert_revision`); the form always records the three values (unchecked boxes are `false`), and
+editing an old entry pre-checks "ato do tribunal concede".
+
+Examples (TJSP, published Thu 05/03/2026, 5 business days, end day Thu 12/03/2026): outage 23h15–23h30 on 12/03 →
+**13/03/2026** (with the "e" warning); 45 minutes at 14h → **12/03/2026**; outages on 12/03 (23h) and 13/03 (act) →
+**Mon 16/03/2026**.
 
 ## 3. Persistence, service and UI
 

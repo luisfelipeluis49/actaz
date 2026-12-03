@@ -4,8 +4,8 @@
 
 use app::support::deadlines::{
     CalendarEntryRef, CalendarEntryType, CourtCalendar, CourtRef, DeadlineError, DeadlineKind, DeadlineRequest,
-    DoubledReason, LengthUnit, LocalCalendarEntry, NationalCalendar, RULE_VERSION, SubstantiveNature, TriggerKind,
-    calculate,
+    DoubledReason, LengthUnit, LocalCalendarEntry, NationalCalendar, OutageDetails, RULE_VERSION, SubstantiveNature,
+    TriggerKind, calculate,
 };
 use laravel::time::civil::Date;
 
@@ -248,6 +248,7 @@ fn entry(key: &str, entry_type: CalendarEntryType, from: &str, to: &str, title: 
         ends_on: d(to),
         title: title.to_string(),
         legal_basis: "Provimento CSM nº 2.813/2025".to_string(),
+        outage: None,
     }
 }
 
@@ -417,4 +418,126 @@ fn electronic_citation_confirmed_counts_from_the_fifth_business_day() {
         .unwrap();
     assert_eq!(saturday.start_date, d("2026-03-13"));
     assert_eq!(saturday.fatal_date, d("2026-04-07"));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Item 6: system outages (Res. CNJ 185/2013 Art. 11, "ou"; Res. CNJ 455/2022 Art. 8º; Lei 11.419/2006 Art. 10 §2º).
+// ---------------------------------------------------------------------------------------------------------------
+
+fn outage(day: &str, details: Option<OutageDetails>) -> LocalCalendarEntry {
+    LocalCalendarEntry {
+        outage: details,
+        ..entry(
+            &format!("outage-{day}"),
+            CalendarEntryType::SystemUnavailability,
+            day,
+            day,
+            "eproc indisponível",
+        )
+    }
+}
+
+fn minutes(daytime_minutes: u32) -> Option<OutageDetails> {
+    Some(OutageDetails {
+        daytime_minutes,
+        ..OutageDetails::default()
+    })
+}
+
+fn late_night() -> Option<OutageDetails> {
+    Some(OutageDetails {
+        late_night: true,
+        ..OutageDetails::default()
+    })
+}
+
+fn granted() -> Option<OutageDetails> {
+    Some(OutageDetails {
+        extension_granted: true,
+        ..OutageDetails::default()
+    })
+}
+
+#[test]
+fn an_outage_extends_a_deadline_only_when_it_qualifies() {
+    // Published Thu 05/03/2026, 5 business days at the TJSP: Fri 06 (1), Mon 09 (2), Tue 10 (3), Wed 11 (4),
+    // Thu 12/03/2026 (5) = end day. A qualifying outage on 12/03 moves it to Fri 13/03/2026.
+    let request = procedural(TriggerKind::Publication, "2026-03-05", 5, "8.26");
+    let fatal = |entries: Vec<LocalCalendarEntry>| CourtCalendar::new(entries, [2026]).calculate(&request).unwrap();
+
+    // 23h15–23h30 on 12/03: an outage between 23h and 24h qualifies (Art. 11 II) → 13/03, with the "e" warning.
+    let late = fatal(vec![outage("2026-03-12", late_night())]);
+    assert_eq!(late.fatal_date, d("2026-03-13"));
+    assert!(warning(&late, "outage_extension_reading").contains("12/03/2026"));
+
+    // 45 minutes at 14h: not more than 60 minutes → no extension (12/03), and a warning says why.
+    let short = fatal(vec![outage("2026-03-12", minutes(45))]);
+    assert_eq!(short.fatal_date, d("2026-03-12"));
+    assert!(warning(&short, "outage_not_qualifying").contains("45 min"));
+
+    // Exactly 60 minutes is not "superior a 60" → 12/03. 61 minutes → 13/03.
+    assert_eq!(
+        fatal(vec![outage("2026-03-12", minutes(60))]).fatal_date,
+        d("2026-03-12")
+    );
+    assert_eq!(
+        fatal(vec![outage("2026-03-12", minutes(61))]).fatal_date,
+        d("2026-03-13")
+    );
+
+    // A court act grants the extension even for 10 minutes → 13/03, no "e" warning.
+    let act = fatal(vec![outage(
+        "2026-03-12",
+        Some(OutageDetails {
+            daytime_minutes: 10,
+            extension_granted: true,
+            ..OutageDetails::default()
+        }),
+    )]);
+    assert_eq!(act.fatal_date, d("2026-03-13"));
+    assert!(!act.has_warning("outage_extension_reading"));
+
+    // Both conditions (90 minutes and 23h–24h) → 13/03 under either reading, so no warning.
+    let both = fatal(vec![outage(
+        "2026-03-12",
+        Some(OutageDetails {
+            daytime_minutes: 90,
+            late_night: true,
+            extension_granted: false,
+        }),
+    )]);
+    assert_eq!(both.fatal_date, d("2026-03-13"));
+    assert!(!both.has_warning("outage_extension_reading"));
+
+    // An entry recorded before #98 (no details) keeps its effect: treated as granted → 13/03.
+    let legacy = fatal(vec![outage("2026-03-12", None)]);
+    assert_eq!(legacy.fatal_date, d("2026-03-13"));
+    assert!(!legacy.has_warning("outage_extension_reading"));
+    assert!(!legacy.has_warning("outage_not_qualifying"));
+}
+
+#[test]
+fn consecutive_outage_days_extend_to_the_first_day_without_a_qualifying_outage() {
+    // Lei 11.419/2006 Art. 10 §2º: extended "para o primeiro dia útil seguinte à resolução do problema".
+    // End day Thu 12/03/2026 (as above).
+    let request = procedural(TriggerKind::Publication, "2026-03-05", 5, "8.26");
+
+    // 12/03 (23h–24h) and Fri 13/03 (act grants) → Sat, Sun → Mon 16/03/2026.
+    let two = CourtCalendar::new(
+        vec![outage("2026-03-12", late_night()), outage("2026-03-13", granted())],
+        [2026],
+    )
+    .calculate(&request)
+    .unwrap();
+    assert_eq!(two.fatal_date, d("2026-03-16"));
+
+    // 12/03 qualifies, 13/03 only 45 minutes (does not qualify) → Fri 13/03/2026.
+    let one = CourtCalendar::new(
+        vec![outage("2026-03-12", late_night()), outage("2026-03-13", minutes(45))],
+        [2026],
+    )
+    .calculate(&request)
+    .unwrap();
+    assert_eq!(one.fatal_date, d("2026-03-13"));
+    assert!(one.has_warning("outage_not_qualifying"));
 }
