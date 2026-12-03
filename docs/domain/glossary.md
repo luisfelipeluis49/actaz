@@ -36,6 +36,9 @@
 | Honorários de Sucumbência | `SuccumbenceFee` | Fees awarded by the court against the losing party |
 | Arbitramento Judicial | `CourtAssessedFee` | Fees fixed by judicial determination |
 | Perícia | `ExpertExamination` | Court-ordered technical expert examination |
+| Audiência | `Hearing` | Court hearing of a case: conciliação/mediação (Art. 334 CPC), instrução e julgamento (Arts. 358 ff.), sustentação oral |
+| Perito / Assistente técnico | `expert_name` / `assistant_expert_name` | Court-appointed expert / a party's technical assistant (Arts. 465–466 CPC) |
+| Quesitos | `DerivedDeadlineRule::QuestionsAndAssistant` | Questions to the expert, due with the assistant's nomination within 15 days (Art. 465 §1º CPC) |
 | GED | `DocumentManagement` | Electronic Document Management lifecycle |
 | ICP-Brasil A1/A3 | `IcpBrasil` | Brazilian official digital certificate standards |
 | Boleto / PIX | `Boleto` / `Pix` | Brazilian bank slip and instant payment rails |

@@ -2,6 +2,7 @@ import { Head, Link, usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 import CaseStatusBadge from '../../../../components/erp/CaseStatusBadge';
 import CaseConfidentialityPanel, { type Confidentiality } from '../../../../components/law/CaseConfidentialityPanel';
+import CaseCourtEvents from '../../../../components/hearings/CaseCourtEvents';
 import {
     activityLabels,
     caseFieldLabels,
@@ -288,6 +289,8 @@ export default function Show({
                             </ul>
                         )}
                     </Section>
+
+                    <CaseCourtEvents caseId={legal_case.id} />
                 </div>
 
                 <div className="space-y-6">

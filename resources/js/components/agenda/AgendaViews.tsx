@@ -7,6 +7,8 @@ const KIND_STYLE: Record<AgendaItem['kind'], string> = {
     appointment: 'border-l-4 border-indigo-500 bg-indigo-50',
     task: 'border-l-4 border-dashed border-emerald-500 bg-emerald-50',
     deadline: 'border-l-4 border-amber-500 bg-amber-50',
+    hearing: 'border-l-4 border-sky-600 bg-sky-50',
+    expert_examination: 'border-l-4 border-dotted border-violet-600 bg-violet-50',
 };
 
 function kindLabel(item: AgendaItem): string {
@@ -17,18 +19,35 @@ function kindLabel(item: AgendaItem): string {
             return t.agenda.taskDue;
         case 'deadline':
             return item.deadline_date === 'fatal' ? t.agenda.fatalDeadline : t.agenda.softDeadline;
+        case 'hearing':
+            return t.agenda.hearing;
+        case 'expert_examination':
+            return item.examination_event === 'report_due' ? t.agenda.reportDue : t.agenda.expertExamination;
     }
 }
 
 function timeLabel(item: AgendaItem): string | null {
-    if (item.kind !== 'appointment') {
-        return null;
+    switch (item.kind) {
+        case 'appointment':
+            return item.all_day ? t.agenda.allDay : `${item.start_time}–${item.end_time}`;
+        case 'hearing':
+            return item.end_time ? `${item.start_time}–${item.end_time}` : item.start_time;
+        case 'expert_examination':
+            return item.time;
+        default:
+            return null;
     }
-    return item.all_day ? t.agenda.allDay : `${item.start_time}–${item.end_time}`;
 }
 
 function itemKey(item: AgendaItem): string {
-    return item.kind === 'deadline' ? `deadline-${item.id}-${item.deadline_date}` : `${item.kind}-${item.id}`;
+    switch (item.kind) {
+        case 'deadline':
+            return `deadline-${item.id}-${item.deadline_date}`;
+        case 'expert_examination':
+            return `expert_examination-${item.id}-${item.examination_event}`;
+        default:
+            return `${item.kind}-${item.id}`;
+    }
 }
 
 interface ItemProps {
@@ -55,7 +74,11 @@ export function AgendaItemCard({ item, canManage, onEditAppointment }: ItemProps
             <p className={`text-sm font-medium ${isDone ? 'text-slate-600 line-through' : 'text-slate-900'}`}>
                 {item.title}
             </p>
-            {item.kind === 'appointment' && item.location && <p className="break-words">{item.location}</p>}
+            {(item.kind === 'appointment' || item.kind === 'hearing') && item.location && (
+                <p className="break-words">{item.location}</p>
+            )}
+            {item.kind === 'hearing' && item.link && <p className="break-all">{item.link}</p>}
+            {item.kind === 'expert_examination' && item.place && <p className="break-words">{item.place}</p>}
             {item.case_title && <p>{item.case_title}</p>}
             {item.responsible_name && <p>{item.responsible_name}</p>}
             {item.kind === 'appointment' && canManage && (

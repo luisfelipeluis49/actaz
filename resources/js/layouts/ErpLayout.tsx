@@ -26,6 +26,7 @@ const NAV_SECTIONS: NavSection[] = [
             { label: 'Processos & Prazos', href: '/erp/juridico/processos' },
             { label: 'Prazos', href: '/erp/juridico/prazos' },
             { label: 'Calendário forense', href: '/erp/juridico/calendario' },
+            { label: 'Audiências & Perícias', href: '/erp/juridico/audiencias-pericias' },
             { label: 'Contratos & GED', href: '/erp/juridico/documentos' },
             { label: 'Finanças & Faturamento', href: '/erp/juridico/faturamento' },
             { label: 'Agentes de IA', href: '/erp/juridico/agentes' },

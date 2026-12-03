@@ -47,6 +47,9 @@ export const agendaStrings = {
         taskDue: 'Vencimento de tarefa',
         softDeadline: 'Prazo interno',
         fatalDeadline: 'Prazo fatal',
+        hearing: 'Audiência',
+        expertExamination: 'Perícia',
+        reportDue: 'Prazo do laudo pericial',
         period: (start: string, end: string) => `${start} a ${end}`,
     },
     task: {
