@@ -42,7 +42,7 @@ export default function TaskBoard({ tasks, canManage, onEdit }: Props) {
 
     return (
         <div className="flex flex-col gap-3">
-            {canManage && <p className="text-xs text-slate-500">{t.board.dropHint}</p>}
+            {canManage && <p className="text-xs text-slate-600">{t.board.dropHint}</p>}
             <div className="grid gap-4 lg:grid-cols-3">
                 {COLUMNS.map((status) => {
                     const columnTasks = tasks.filter((task) => task.status === status);
@@ -72,7 +72,7 @@ export default function TaskBoard({ tasks, canManage, onEdit }: Props) {
                                     {columnTasks.length}
                                 </span>
                             </h2>
-                            {columnTasks.length === 0 && <p className="text-xs text-slate-500">{t.board.empty}</p>}
+                            {columnTasks.length === 0 && <p className="text-xs text-slate-600">{t.board.empty}</p>}
                             <ul className="flex flex-col gap-2">
                                 {columnTasks.map((task) => (
                                     <li
@@ -87,7 +87,7 @@ export default function TaskBoard({ tasks, canManage, onEdit }: Props) {
                                             <h3
                                                 className={`text-sm font-medium ${
                                                     task.status === 'done'
-                                                        ? 'text-slate-500 line-through'
+                                                        ? 'text-slate-600 line-through'
                                                         : 'text-slate-900'
                                                 }`}
                                             >

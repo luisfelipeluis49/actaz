@@ -31,7 +31,7 @@ export function Field({ id, label, error, hint, children }: FieldProps) {
             </label>
             {children}
             {hint && (
-                <p id={`${id}-hint`} className="text-xs text-slate-500">
+                <p id={`${id}-hint`} className="text-xs text-slate-600">
                     {hint}
                 </p>
             )}
