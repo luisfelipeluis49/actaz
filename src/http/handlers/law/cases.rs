@@ -14,8 +14,9 @@ use serde_json::json;
 use crate::http::handlers::law::confidentiality::{self, Confidentiality};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::legal_case::{CASE_TYPE_EXTRAJUDICIAL, CASE_TYPE_JUDICIAL, CaseText};
+use crate::models::sealed_case_view::{SURFACE_CASE_EDIT, SURFACE_DOSSIER};
 use crate::models::{
-    ActivityLog, Contact, Deadline, FirmUser, LegalCase, LegalCasePolicy, Task, User, record_activity,
+    ActivityLog, Contact, Deadline, FirmUser, LegalCase, LegalCasePolicy, SealedCaseView, Task, User, record_activity,
 };
 use crate::support::blind_index::cnj_index;
 use crate::support::cnj::{CnjError, CnjNumber};
@@ -257,6 +258,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(case_id): Par
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
     user.authorize(LegalCasePolicy::view, &legal_case).await?;
+    SealedCaseView::record(user.id, &legal_case, SURFACE_DOSSIER).await?;
 
     let client = match legal_case.contact_id {
         Some(id) => Contact::query()
@@ -364,6 +366,7 @@ pub async fn edit(Authenticated(user): Authenticated<User>, Params(case_id): Par
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
     user.authorize(LegalCasePolicy::update, &legal_case).await?;
+    SealedCaseView::record(user.id, &legal_case, SURFACE_CASE_EDIT).await?;
 
     render_form(&user, &ctx, Some(legal_case)).await
 }
@@ -408,6 +411,10 @@ pub async fn update(
     }
     if sealed != before.is_sealed {
         log_sealing(ctx.firm.id, user.id, legal_case.id, sealed).await?;
+    }
+    // Unsealing turned strict secrecy off (#99, `LegalCase::write_text`).
+    if before.strict_seal && !legal_case.strict_seal {
+        super::strict_seals::log_strict_seal(ctx.firm.id, user.id, legal_case.id, false).await?;
     }
 
     let changed = changed_fields(&before, &legal_case);

@@ -554,6 +554,7 @@ pub async fn publication_date(firm_id: i64, item: &RawPublication) -> (Option<Da
         length: 1,
         unit: LengthUnit::BusinessDays,
         doubled_reason: None,
+        substantive_nature: None,
         court: item
             .case_number
             .as_deref()

@@ -11,7 +11,9 @@ use serde_json::json;
 use crate::models::court::{Court, CourtCalendarYear, CourtUnit};
 use crate::models::deadline_review::recalculate_for_entry_change;
 use crate::models::{FirmUser, User, record_activity};
-use crate::support::deadlines::{CalendarEntryRef, CalendarEntryType, CourtCalendar, CourtRef, LocalCalendarEntry};
+use crate::support::deadlines::{
+    CalendarEntryRef, CalendarEntryType, CourtCalendar, CourtRef, LocalCalendarEntry, OutageDetails,
+};
 
 pub const CALENDAR_VIEW_PERMISSION: &str = "law.calendar.view";
 pub const CALENDAR_MANAGE_PERMISSION: &str = "law.calendar.manage";
@@ -79,6 +81,16 @@ pub struct CalendarEntry {
     pub created_by_id: Option<i64>,
     pub import_source: Option<String>,
     pub import_external_id: Option<String>,
+    /// Outage entries only (#98, item 6): minutes of outage between 06h and 23h.
+    pub outage_daytime_minutes: Option<i32>,
+    /// Outage entries only (#98): any outage between 23h and 24h.
+    pub outage_late_night: Option<bool>,
+    /// Outage entries only (#98): a court act grants the extension. All three NULL = recorded before #98, treated as
+    /// granted so the entry keeps its effect.
+    pub outage_extension_granted: Option<bool>,
+    /// Holidays only: the day is also a civil holiday under state or municipal law, so it extends extrajudicial
+    /// substantive deadlines (Código Civil Art. 132 §1º). NULL or `false` = court-only (the earlier date).
+    pub civil_holiday: Option<bool>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -99,6 +111,23 @@ pub struct EntryFields {
     pub title: String,
     pub legal_basis: String,
     pub source_url: Option<String>,
+    /// Holidays only: also a state or municipal civil holiday (Código Civil Art. 132 §1º). Ignored for other types.
+    pub civil_holiday: bool,
+}
+
+/// Outage details of a revision (#98, item 6), kept apart from [`EntryFields`] so seeders and importers that build
+/// `EntryFields` keep compiling. All `None` = not recorded.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OutageFields {
+    pub daytime_minutes: Option<i32>,
+    pub late_night: Option<bool>,
+    pub extension_granted: Option<bool>,
+}
+
+impl OutageFields {
+    pub fn is_recorded(&self) -> bool {
+        self.daytime_minutes.is_some() || self.late_night.is_some() || self.extension_granted.is_some()
+    }
 }
 
 pub struct CalendarEntryPolicy;
@@ -174,7 +203,35 @@ impl CalendarEntry {
             title: self.title.clone(),
             legal_basis: self.legal_basis.clone(),
             source_url: self.source_url.clone(),
+            civil_holiday: self.is_civil_holiday(),
         }
+    }
+
+    /// A holiday entry that is also a civil holiday (state or municipal law).
+    pub fn is_civil_holiday(&self) -> bool {
+        self.entry_type == CalendarEntryType::Holiday && self.civil_holiday == Some(true)
+    }
+
+    pub fn outage_fields(&self) -> OutageFields {
+        OutageFields {
+            daytime_minutes: self.outage_daytime_minutes,
+            late_night: self.outage_late_night,
+            extension_granted: self.outage_extension_granted,
+        }
+    }
+
+    /// The engine's view of the outage: `None` for other entry types and for outage entries recorded before #98
+    /// (which the engine treats as "a court act grants the extension").
+    pub fn outage_details(&self) -> Option<OutageDetails> {
+        let fields = self.outage_fields();
+        if self.entry_type != CalendarEntryType::SystemUnavailability || !fields.is_recorded() {
+            return None;
+        }
+        Some(OutageDetails {
+            daytime_minutes: fields.daytime_minutes.and_then(|m| u32::try_from(m).ok()).unwrap_or(0),
+            late_night: fields.late_night.unwrap_or(false),
+            extension_granted: fields.extension_granted.unwrap_or(false),
+        })
     }
 
     pub fn entry_ref(&self) -> CalendarEntryRef {
@@ -205,11 +262,22 @@ impl CalendarEntry {
 
     /// Creates a firm-owned entry that takes effect immediately, then flags affected deadlines.
     pub async fn create_for_firm(firm_id: i64, actor: &User, fields: EntryFields) -> laravel::Result<CalendarEntry> {
-        let entry = insert_revision(
+        Self::create_for_firm_with_outage(firm_id, actor, fields, OutageFields::default()).await
+    }
+
+    /// [`CalendarEntry::create_for_firm`] with the outage details of a `system_unavailability` entry (#98).
+    pub async fn create_for_firm_with_outage(
+        firm_id: i64,
+        actor: &User,
+        fields: EntryFields,
+        outage: OutageFields,
+    ) -> laravel::Result<CalendarEntry> {
+        let entry = insert_revision_with_outage(
             str_uuid(),
             1,
             Some(firm_id),
             fields,
+            outage,
             CalendarEntryStatus::Active,
             None,
             Some(actor.id),
@@ -225,8 +293,22 @@ impl CalendarEntry {
 
     /// Adds a revision with new content. The old revision stays stored; deadlines are flagged, never changed.
     pub async fn revise(self, actor: &User, fields: EntryFields, reason: String) -> laravel::Result<CalendarEntry> {
+        let outage = self.outage_fields();
+        self.revise_with_outage(actor, fields, outage, reason).await
+    }
+
+    /// [`CalendarEntry::revise`] with new outage details (#98).
+    pub async fn revise_with_outage(
+        self,
+        actor: &User,
+        fields: EntryFields,
+        outage: OutageFields,
+        reason: String,
+    ) -> laravel::Result<CalendarEntry> {
         let firm_id = self.firm_id.ok_or_else(|| laravel::abort(403))?;
-        let next = self.next_revision(fields, self.status, Some(reason), actor).await?;
+        let next = self
+            .next_revision(fields, outage, self.status, Some(reason), actor)
+            .await?;
 
         log(&next, firm_id, actor, "calendar_entry.revised").await?;
         recalculate_for_entry_change(Some(&self), &next, Some(actor.id)).await?;
@@ -238,7 +320,13 @@ impl CalendarEntry {
     pub async fn revoke(self, actor: &User, reason: String) -> laravel::Result<CalendarEntry> {
         let firm_id = self.firm_id.ok_or_else(|| laravel::abort(403))?;
         let next = self
-            .next_revision(self.fields(), CalendarEntryStatus::Revoked, Some(reason), actor)
+            .next_revision(
+                self.fields(),
+                self.outage_fields(),
+                CalendarEntryStatus::Revoked,
+                Some(reason),
+                actor,
+            )
             .await?;
 
         log(&next, firm_id, actor, "calendar_entry.revoked").await?;
@@ -255,20 +343,34 @@ impl CalendarEntry {
         actor: &User,
         fields: EntryFields,
     ) -> laravel::Result<CalendarEntry> {
+        let outage = self.outage_fields();
+        self.approve_for_firm_with_outage(firm_id, actor, fields, outage).await
+    }
+
+    /// [`CalendarEntry::approve_for_firm`] with the outage details confirmed by the reviewer (#98).
+    pub async fn approve_for_firm_with_outage(
+        self,
+        firm_id: i64,
+        actor: &User,
+        fields: EntryFields,
+        outage: OutageFields,
+    ) -> laravel::Result<CalendarEntry> {
         let approved = if self.firm_id == Some(firm_id) {
             self.next_revision(
                 fields,
+                outage,
                 CalendarEntryStatus::Active,
                 Some("Sugestão aprovada".to_string()),
                 actor,
             )
             .await?
         } else {
-            insert_revision(
+            insert_revision_with_outage(
                 str_uuid(),
                 1,
                 Some(firm_id),
                 fields,
+                outage,
                 CalendarEntryStatus::Active,
                 Some("Sugestão aprovada".to_string()),
                 Some(actor.id),
@@ -292,14 +394,21 @@ impl CalendarEntry {
     ) -> laravel::Result<CalendarEntry> {
         let reason = Some(reason.unwrap_or_else(|| "Sugestão rejeitada".to_string()));
         let rejected = if self.firm_id == Some(firm_id) {
-            self.next_revision(self.fields(), CalendarEntryStatus::Rejected, reason, actor)
-                .await?
+            self.next_revision(
+                self.fields(),
+                self.outage_fields(),
+                CalendarEntryStatus::Rejected,
+                reason,
+                actor,
+            )
+            .await?
         } else {
-            insert_revision(
+            insert_revision_with_outage(
                 str_uuid(),
                 1,
                 Some(firm_id),
                 self.fields(),
+                self.outage_fields(),
                 CalendarEntryStatus::Rejected,
                 reason,
                 Some(actor.id),
@@ -325,6 +434,7 @@ impl CalendarEntry {
     async fn next_revision(
         &self,
         fields: EntryFields,
+        outage: OutageFields,
         status: CalendarEntryStatus,
         reason: Option<String>,
         actor: &User,
@@ -343,13 +453,25 @@ impl CalendarEntry {
             }
             update!(previous { is_current: false }).await?;
 
-            insert_revision(key, revision, firm_id, fields, status, reason, Some(actor_id), import).await
+            insert_revision_with_outage(
+                key,
+                revision,
+                firm_id,
+                fields,
+                outage,
+                status,
+                reason,
+                Some(actor_id),
+                import,
+            )
+            .await
         })
         .await
     }
 }
 
-/// Inserts one revision row. Used for firm writes, seeding and imports.
+/// Inserts one revision row. Used for firm writes, seeding and imports. Records no outage details: an outage entry
+/// inserted this way is treated as "a court act grants the extension" (#98).
 #[allow(clippy::too_many_arguments)]
 pub async fn insert_revision(
     entry_key: String,
@@ -361,7 +483,39 @@ pub async fn insert_revision(
     created_by_id: Option<i64>,
     import: Option<(String, String)>,
 ) -> laravel::Result<CalendarEntry> {
+    insert_revision_with_outage(
+        entry_key,
+        revision,
+        firm_id,
+        fields,
+        OutageFields::default(),
+        status,
+        change_reason,
+        created_by_id,
+        import,
+    )
+    .await
+}
+
+/// [`insert_revision`] with outage details (#98). They are stored only for `system_unavailability` entries.
+#[allow(clippy::too_many_arguments)]
+pub async fn insert_revision_with_outage(
+    entry_key: String,
+    revision: i32,
+    firm_id: Option<i64>,
+    fields: EntryFields,
+    outage: OutageFields,
+    status: CalendarEntryStatus,
+    change_reason: Option<String>,
+    created_by_id: Option<i64>,
+    import: Option<(String, String)>,
+) -> laravel::Result<CalendarEntry> {
     let (import_source, import_external_id) = import.unzip();
+    let outage = if fields.entry_type == CalendarEntryType::SystemUnavailability {
+        outage
+    } else {
+        OutageFields::default()
+    };
 
     create!(CalendarEntry {
         entry_key,
@@ -380,11 +534,15 @@ pub async fn insert_revision(
         title: fields.title,
         legal_basis: fields.legal_basis,
         source_url: fields.source_url,
+        civil_holiday: (fields.entry_type == CalendarEntryType::Holiday && fields.civil_holiday).then_some(true),
         status,
         change_reason,
         created_by_id,
         import_source,
         import_external_id,
+        outage_daytime_minutes: outage.daytime_minutes,
+        outage_late_night: outage.late_night,
+        outage_extension_granted: outage.extension_granted,
     })
     .await
 }
@@ -403,6 +561,10 @@ async fn log(entry: &CalendarEntry, firm_id: i64, actor: &User, action: &str) ->
             "entry_type": entry.entry_type,
             "starts_on": entry.starts_on,
             "ends_on": entry.ends_on,
+            "outage_daytime_minutes": entry.outage_daytime_minutes,
+            "outage_late_night": entry.outage_late_night,
+            "outage_extension_granted": entry.outage_extension_granted,
+            "civil_holiday": entry.civil_holiday,
         }),
     )
     .await?;
@@ -493,6 +655,8 @@ fn local_entry(entry: &CalendarEntry) -> LocalCalendarEntry {
         ends_on: entry.ends_on,
         title: entry.title.clone(),
         legal_basis: entry.legal_basis.clone(),
+        outage: entry.outage_details(),
+        civil_holiday: entry.is_civil_holiday(),
     }
 }
 

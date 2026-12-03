@@ -23,6 +23,7 @@ fn request(trigger_kind: TriggerKind, trigger: &str, length: u32) -> DeadlineReq
         length,
         unit: LengthUnit::BusinessDays,
         doubled_reason: None,
+        substantive_nature: None,
         court: tjsp(),
         soft_offset_days: 2,
     }
@@ -46,6 +47,8 @@ fn entry(
         ends_on: d(to),
         title: title.to_string(),
         legal_basis: basis.to_string(),
+        outage: None,
+        civil_holiday: false,
     }
 }
 

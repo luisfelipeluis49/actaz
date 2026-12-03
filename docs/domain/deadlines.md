@@ -18,6 +18,15 @@ Statutory text was checked on **2026-12-02** against planalto.gov.br:
 | Lei 10.607/2002 | https://www.planalto.gov.br/ccivil_03/leis/2002/l10607.htm |
 | Lei 14.759/2023 | https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2023/lei/l14759.htm |
 | Lei 5.010/1966 | https://www.planalto.gov.br/ccivil_03/leis/l5010.htm |
+| Lei 10.259/2001 (Juizados Especiais Federais) | https://www.planalto.gov.br/ccivil_03/leis/leis_2001/l10259.htm |
+| Lei 12.153/2009 (Juizados Especiais da Fazenda Pública) | https://www.planalto.gov.br/ccivil_03/_ato2007-2010/2009/lei/l12153.htm |
+| Lei 12.016/2009 (mandado de segurança) | https://www.planalto.gov.br/ccivil_03/_ato2007-2010/2009/lei/l12016.htm |
+
+The #98 additions (Lei 10.259, Lei 12.153, Lei 12.016 and CPC Arts. 183, 224 §1º, 231 and 535) were checked against
+planalto.gov.br on **2026-12-03**. The planalto CPC page could not be read past Art. 742 by our fetcher, so **CPC
+Arts. 910 and 975** were read from the Câmara dos Deputados consolidated text
+(https://www2.camara.leg.br/legin/fed/lei/2015/lei-13105-16-marco-2015-780273-normaatualizada-pl.html) on the same
+day. atos.cnj.jus.br returned 403 to our fetcher, so the CNJ resolutions are quoted from spikes 0007 and 0008.
 
 The planalto pages have broken character encoding. The quotations below restore the accents but keep the wording.
 
@@ -33,13 +42,23 @@ The planalto pages have broken character encoding. The quotations below restore 
 - **Art. 231**, caput: "Salvo disposição em sentido diverso, considera-se dia do começo do prazo:"
   - V: "o dia útil seguinte à consulta ao teor da citação ou da intimação ou ao término do prazo para que a consulta se dê, quando a citação ou a intimação for eletrônica;"
   - VII: "a data de publicação, quando a intimação se der pelo Diário da Justiça impresso ou eletrônico;"
-  - IX, included by Lei 14.195/2021: "o quinto dia útil seguinte à confirmação, na forma prevista na mensagem de citação, do recebimento da citação realizada por meio eletrônico." This is out of scope; see the TODO(legal) list.
+  - IX, included by Lei 14.195/2021: "o quinto dia útil seguinte à confirmação, na forma prevista na mensagem de citação, do recebimento da citação realizada por meio eletrônico." Implemented in #98 (§2a, item 5).
 - **Art. 180:** "O Ministério Público gozará de prazo em dobro para manifestar-se nos autos, que terá início a partir de sua intimação pessoal, nos termos do art. 183, § 1º." §2º excludes doubling "quando a lei estabelecer, de forma expressa, prazo próprio para o Ministério Público".
 - **Art. 183:** "A União, os Estados, o Distrito Federal, os Municípios e suas respectivas autarquias e fundações de direito público gozarão de prazo em dobro para todas as suas manifestações processuais, cuja contagem terá início a partir da intimação pessoal." §2º excludes doubling "quando a lei estabelecer, de forma expressa, prazo próprio para o ente público".
 - **Art. 186:** "A Defensoria Pública gozará de prazo em dobro para todas as suas manifestações processuais." §4º excludes doubling when there is a "prazo próprio para a Defensoria Pública".
 - **Art. 229:** "Os litisconsortes que tiverem diferentes procuradores, de escritórios de advocacia distintos, terão prazos contados em dobro para todas as suas manifestações, em qualquer juízo ou tribunal, independentemente de requerimento."
   - §1º: "Cessa a contagem do prazo em dobro se, havendo apenas 2 (dois) réus, é oferecida defesa por apenas um deles."
   - §2º: "Não se aplica o disposto no caput aos processos em autos eletrônicos."
+
+- **Art. 535**, caput: "A Fazenda Pública será intimada na pessoa de seu representante judicial, por carga, remessa ou meio eletrônico, para, querendo, no prazo de 30 (trinta) dias e nos próprios autos, impugnar a execução, podendo arguir:"
+- **Art. 910**, caput: "Na execução fundada em título extrajudicial, a Fazenda Pública será citada para opor embargos em 30 (trinta) dias."
+- **Art. 975**, caput: "O direito à rescisão se extingue em 2 (dois) anos contados do trânsito em julgado da última decisão proferida no processo." **§1º:** "Prorroga-se até o primeiro dia útil imediatamente subsequente o prazo a que se refere o caput, quando expirar durante férias forenses, recesso, feriados ou em dia em que não houver expediente forense."
+
+### Juizados Especiais and mandado de segurança
+
+- **Lei 10.259/2001, Art. 9º:** "Não haverá prazo diferenciado para a prática de qualquer ato processual pelas pessoas jurídicas de direito público, inclusive a interposição de recursos, devendo a citação para audiência de conciliação ser efetuada com antecedência mínima de trinta dias."
+- **Lei 12.153/2009, Art. 7º:** "Não haverá prazo diferenciado para a prática de qualquer ato processual pelas pessoas jurídicas de direito público, inclusive a de interposição de recursos, devendo a citação para a audiência de conciliação ser efetuada com antecedência mínima de 30 (trinta) dias."
+- **Lei 12.016/2009, Art. 7º, I:** the judge orders "que se notifique o coator do conteúdo da petição inicial, enviando-lhe a segunda via apresentada com as cópias dos documentos, a fim de que, no prazo de 10 (dez) dias, preste as informações;". **Art. 23:** "O direito de requerer mandado de segurança extinguir-se-á decorridos 120 (cento e vinte) dias, contados da ciência, pelo interessado, do ato impugnado."
 
 ### Lei 11.419/2006 (processo eletrônico)
 
@@ -98,7 +117,7 @@ The **Art. 220 recess is not part of the calendar.** It suspends the *course* of
 
 Three calendars are shipped:
 
-- `NationalCalendar`: weekends; the national holidays above, citing their statutes; and, **only when the court is in the Justiça Federal (CNJ J = 4)**, the Art. 62 holidays, with Easter computed by the Gregorian algorithm.
+- `NationalCalendar`: weekends; the national holidays above, citing their statutes; and, **only when the court is in the Justiça Federal (CNJ J = 4) or is a Tribunal Superior (STJ, J = 3; TST, TSE and STM, J = 5, 6, 7 with TR = 00)**, the Art. 62 holidays, with Easter computed by the Gregorian algorithm. See §2a, item 1.
 - `CourtCalendar` (production, #25): `NationalCalendar` plus the court's calendar entries for the firm, loaded from the database before the engine runs. See [court-calendar.md](court-calendar.md).
 - `FixtureCalendar` (tests): weekends-only or national as a base, plus explicit entries and an optional "local calendar configured" flag.
 
@@ -112,6 +131,7 @@ Courts without a complete calendar year get national holidays (and any entries a
    - `intimation`: the consultation date. A consultation on a non-business day counts on the next business day (Lei 11.419 Art. 5º §2º).
    - `tacit_electronic`: sending date + 10 calendar days (Lei 11.419 Art. 5º §3º), **with no shift**. **TODO(legal)** below.
    - `manual`: the given date is the start day, and the engine emits a warning.
+   - `electronic_citation_confirmed` (#98): the 5th business day after the confirmation is the first counted day (§2a, item 5).
 2. **Start day (dia do começo):** the notification date, postponed under Art. 224 §1º if it has partial hours or a system outage. The start day itself is excluded (Art. 224 caput).
 3. **Doubling:** `length × 2` when the user picks a reason (Arts. 180/183/186/229). The engine never infers doubling and always warns about the statutory exceptions (Arts. 180 §2º, 183 §2º, 186 §4º; 229 §§1º–2º).
 4. **Counting:** each following day is counted unless it is in the 20/12–20/01 recess (Art. 220) or the calendar excludes it (Art. 219). The last counted day is the end day.
@@ -126,8 +146,8 @@ The excluded day is excluded only once: availability → publication → first c
 - Start day excluded and end day included (CC Art. 132 caput).
 - **Days:** trigger + N calendar days.
 - **Months and years:** same day number N months later. If that day does not exist, the end is the **next day** ("no imediato", §3º). So 31/01 + 1 month = 01/03, and 29/02/2024 + 1 year = 01/03/2025. The engine does **not** use the date library's month addition, which would clamp to 28/02.
-- **§1º:** an end day that is a weekend or holiday moves to the next business day. The unextended date is always shown in a warning. **TODO(legal):** whether "feriado" includes Saturdays and Sundays, and whether §1º applies to *decadência*.
-- The Art. 220 recess does **not** apply (Art. 219 sole paragraph and Art. 220 cover procedural deadlines only). An end date inside 20/12–20/01 raises a warning.
+- **§1º:** an end day that is a weekend or holiday moves to the next business day. The unextended date is always shown in a warning. **TODO(legal):** whether "feriado" includes Saturdays and Sundays, and whether §1º applies to *decadência*. Since #98 the extension depends on the deadline's nature (judicial or extrajudicial, §2a item 2).
+- The Art. 220 recess does **not** apply (Art. 219 sole paragraph and Art. 220 cover procedural deadlines only). An end date inside 20/12–20/01 raises one of two warnings (§2a, item 3).
 - Doubling is rejected.
 
 ### Internal target (`soft_deadline`)
@@ -145,9 +165,28 @@ The soft deadline is `soft_offset_days` business days before the fatal date (def
   - `court_calendar_year_missing` (#25): the court has a calendar, but not for every year of the calculation window.
   - `court_calendar_records_specific` (#25): entries limited to electronic or physical records were not applied.
   - `doubled_deadline_conditions`, `tacit_intimation_review`, `manual_trigger`, `publication_on_non_working_day`.
-  - `substantive_extension_review`, `substantive_ends_in_recess`, `soft_deadline_clamped`, `calendar_before_2003`.
+  - `substantive_extension_review`, `substantive_ends_in_recess`, `substantive_ends_in_january_suspension`, `soft_deadline_clamped`, `calendar_before_2003`.
+  - #98: `doubling_does_not_stack` and the others listed in §2a.
 - **`calendar_entries`** (#25): `[{entry_key, revision}]` of the court calendar entries in force during the calculation window.
-- **`rule_version`** (currently `2026-12-03.2`; `.1` had no per-court calendar) is stored with every calculation. Any change to the rules must bump it, add tests citing the rule, and leave stored calculations untouched.
+- **`rule_version`** (see "Rule versions" below) is stored with every calculation. Any change to the rules must bump it, add tests citing the rule, and leave stored calculations untouched.
+
+### Rule versions
+
+| Version | Change |
+| --- | --- |
+| `2026-12-03.1` | National calendar only (#24). |
+| `2026-12-03.2` | Per-court calendar (#25). |
+| `2026-12-03.3` | Lei 5.010/1966 Art. 62 also in the STJ, TST, TSE and STM (#98, item 1). |
+| `2026-12-03.4` | Doubling warnings name every exception (#98, item 4). Dates unchanged. |
+| `2026-12-03.5` | The recess warning on substantive deadlines tells 20/12–06/01 from 07/01–20/01 (#98, item 3). Dates unchanged. |
+| `2026-12-03.6` | Substantive deadlines are judicial or extrajudicial; extrajudicial ones extend only past weekends and civil holidays (#98, item 2). Stored deadlines are read as judicial. |
+| `2026-12-03.7` | New trigger `electronic_citation_confirmed` (#98, item 5). |
+| `2026-12-03.8` | Outage entries extend a deadline only if they qualify ("or" rule); outage entries recorded before keep their effect (#98, item 6). |
+| `2026-12-03.9` | When an outage postpones the start day, the fatal date without that postponement is shown in a warning (#98, item 7). Dates unchanged. |
+| `2026-12-03.10` | A court-calendar `holiday` entry marked `civil_holiday` (state or municipal civil holiday) extends extrajudicial substantive deadlines (owner decision 2026-12-03). Seeded SP state and city holidays are marked. |
+
+A stored calculation keeps the version that produced it. A recalculation (court calendar change, publication review)
+runs the current rules and proposes the new date for a user to accept; it never rewrites history silently.
 
 ### Worked examples (from `tests/deadline_engine.rs`)
 
@@ -160,6 +199,175 @@ The soft deadline is `soft_offset_days` business days before the fatal date (def
 | Tacit electronic intimation | sent Mon 02/03/2026, 5 business days | tacit Thu 12/03 → **Thu 19/03/2026** |
 | Substantive 31/01 + 1 month | 31/01/2027 | **Mon 01/03/2027** |
 | Leap day + 1 year | 29/02/2024 | 01/03/2025 (Sat) → §1º → **Mon 03/03/2025** |
+
+## 2a. Corrections from the #81 legal review (#98)
+
+Source: the triaged legal review on #81 (AI output, spot-checked; it is not legal advice). Tests:
+`tests/deadline_engine_corrections.rs`, one group per item. Precedent numbers from that review are **not** relied on
+anywhere: only the statutes quoted here.
+
+**Principle: the earlier date when in doubt.** Each correction below keeps the engine on the earlier (safe) date
+whenever the law is unclear, and shows the alternative in a warning. The exception is item 1, where the statute itself
+says the Art. 62 days are holidays in the higher courts, which moves those deadlines later.
+
+### Item 1: Lei 5.010/1966 Art. 62 in the higher courts (rule `2026-12-03.3`)
+
+Art. 62: "Além dos fixados em lei, serão feriados na Justiça Federal, **inclusive nos Tribunais Superiores**: […]"
+(quoted in full in §1). The engine now applies the Art. 62 days to:
+
+| Court | CNJ `J.TR` |
+| --- | --- |
+| Justiça Federal (as before) | `4.xx` |
+| STJ | `3.00` (any TR with J = 3) |
+| TST | `5.00` |
+| TSE | `6.00` |
+| STM | `7.00` |
+
+The STF (`1.00`) stays out: it is outside Res. CNJ 455/2022 and keeps its own calendar (spike 0092). Regional courts
+(TRT, TRE, military courts) are not "Tribunais Superiores" and get national holidays plus their own court calendar.
+This moves deadlines in those four courts **later**, because the statute says so explicitly. Example: published Thu
+12/02/2026 at the TST, 5 business days → Mon 23/02/2026 (Carnaval 16–17/02 skipped); at the TRT2 → Thu 19/02/2026.
+
+### Item 4: doubling warnings (rule `2026-12-03.4`)
+
+Doubling is still chosen by the user and never inferred. Dates do not change; the warnings now say when doubling does
+**not** apply:
+
+- **Never on substantive deadlines.** Already a hard error (`DoublingRequiresProcedural`), whose message now says that
+  decadência and prescrição are never doubled. The form hides the field for substantive deadlines.
+- **Doublings never stack** (`doubling_does_not_stack`, on every doubled deadline). The model allows a single
+  `doubled_reason`, so the length is multiplied by 2 exactly once.
+- **Fazenda Pública (Art. 183 §2º):** no doubling where a statute sets a prazo próprio: Art. 535 (impugnação, 30 days),
+  Art. 910 (embargos, 30 days), the information from the authority in a mandado de segurança (Lei 12.016 Art. 7º I,
+  10 days); in the Juizados Especiais Federais and da Fazenda Pública (Lei 10.259 Art. 9º; Lei 12.153 Art. 7º, "Não
+  haverá prazo diferenciado"); and in concentrated constitutional review (case law, no statute; **TODO(legal)**).
+- **Art. 229:** no doubling in electronic records (§2º), and not in the Juizados Especiais (case law, no statute;
+  **TODO(legal)**).
+
+All of these stay in `doubled_deadline_conditions` (code unchanged).
+
+### Item 3: substantive deadlines ending in the recess (rule `2026-12-03.5`)
+
+The Art. 220 CPC suspension covers procedural deadlines only (Art. 219 sole paragraph), so it never moves a
+substantive deadline. The warning now tells two periods apart:
+
+| Fatal date in | Warning | Meaning |
+| --- | --- | --- |
+| 20/12–06/01 | `substantive_ends_in_recess` | Most courts have no business (Lei 5.010/1966 Art. 62 I for the Justiça Federal and the higher courts; local recesses such as RITJSP Art. 116 §2º). The date moves only if the court calendar records that day; otherwise the earlier date stands and the user is told to confirm. |
+| 07/01–20/01 | `substantive_ends_in_january_suspension` | The courts are open (Art. 220 §1º); the deadline ends on the exact day. Not shown when a judicial deadline was extended into January (since item 2); the extension warnings explain that date. |
+
+Examples: 25/11/2026 + 30 days → 28/12/2026 (first period); 12/12/2026 + 30 days → 11/01/2027 (second period).
+
+### Item 2: judicial vs extrajudicial substantive deadlines (rule `2026-12-03.6`)
+
+A substantive deadline now has a `substantive_nature` (`SubstantiveNature`; column `deadlines.substantive_nature`,
+migration `2026_12_03_001400`):
+
+| Nature | Meaning | The end day is extended past | Warning |
+| --- | --- | --- | --- |
+| `judicial` (default) | Met by filing a case: decadência of the MS (Lei 12.016 Art. 23, 120 days) or of the ação rescisória (Art. 975 CPC, 2 years) | any day the calendar excludes (weekend, holiday, Art. 62 day, court holiday or recess, no court business), as before | `judicial_substantive_extension`: Art. 975 §1º says so for the rescisória; for other filing deadlines it is case law, and the nominal date is shown as the cautious one |
+| `extrajudicial` | Met outside court | weekends and **civil** holidays only (CC Art. 132 §1º) | `extrajudicial_court_day_not_extended` when the end day is a court-only day |
+
+To tell civil from court-only days the engine has a new kind, `NonWorkingKind::CourtHoliday` (same effect as `Holiday`
+on procedural deadlines). The national holidays in code stay `Holiday` (civil). Lei 5.010 Art. 62 days and the court
+calendar's `holiday` and `recess` entries are `CourtHoliday`; `no_court_business` stays `NoForensicBusiness`. A
+weekend counts as civil even when an Art. 62 day is reported for it.
+
+**Civil holidays on the court calendar (rule `2026-12-03.10`, owner decision 2026-12-03):** a court-calendar
+`holiday` entry can be a state or municipal civil holiday too (Data Magna 09/07 in SP, Lei estadual 9.497/1997; São
+Paulo's 25/01, Corpus Christi and Sexta-feira Santa, Lei municipal 14.485/2007 Art. 10). Such an entry carries
+`calendar_entries.civil_holiday = true` and becomes kind `Holiday` (civil), so it extends an extrajudicial deadline.
+When a court-wide court-only holiday and a unit's civil holiday fall on the same day, the civil one wins. Unmarked
+holidays (NULL or `false`, including every row stored before the flag and every TJSP import) stay `CourtHoliday`:
+the deadline is **not** extended, and the warning tells the user to mark the entry if the day is a civil holiday.
+That is the earlier date. Statewide entries for movable municipal holidays (Corpus Christi, Sexta-feira Santa) are not
+marked, because they vary by city (Lei 9.093/1995, Art. 2º); the seeds mark them only on São Paulo city units.
+
+Existing substantive deadlines have a NULL nature, which the engine reads as judicial, so none moves. Procedural
+deadlines never store a nature. The form asks for it (radio buttons, default judicial) only for substantive
+deadlines, and the preview takes it as `substantive_nature`. Deadlines created from publications or from hearing and
+expert-examination rules stay judicial if substantive.
+
+Examples (TRF3, 4.03): 12/07/2026 + 30 days ends on Tue 11/08/2026, an Art. 62 IV day: extrajudicial **11/08/2026**,
+judicial **12/08/2026**. 25/11/2026 + 30 days ends on Natal: extrajudicial Mon **28/12/2026** (an Art. 62 I day, not
+civil), judicial Thu **07/01/2027**.
+
+### Item 5: electronic citation confirmed (rule `2026-12-03.7`)
+
+New trigger `electronic_citation_confirmed`, the date the party confirmed receipt of an electronic citation.
+
+- **Art. 231 IX CPC:** "o quinto dia útil seguinte à confirmação, na forma prevista na mensagem de citação, do
+  recebimento da citação realizada por meio eletrônico" is the dia do começo.
+- **Res. CNJ 455/2022 Art. 20 §3º-B** (compiled text, Res. 569/2024; quoted in spike 0007): "o prazo para resposta
+  começa a correr no quinto dia útil seguinte à confirmação, na forma do art. 231, IX, do CPC".
+- **Res. CNJ 455/2022 Art. 20 §1º; Lei 11.419 Art. 5º §2º:** a confirmation on a non-business day "será considerada
+  realizada no primeiro dia útil subsequente".
+
+Read with Art. 224 (the start day is excluded), Art. 231 IX would make the **6th** business day the first counted
+day. Res. 455 says the deadline "começa a correr" on the 5th. The engine takes the earlier reading: the 4th business
+day after the confirmation is the excluded start day and the 5th is the first counted day. The warning
+`electronic_citation_reading` names that day and says the literal reading ends one business day later. The five
+business days skip only days the calendar excludes (weekends, holidays, no court business); recess and suspension
+days count, which is also earlier (**TODO(legal)**).
+
+Example: confirmed Mon 09/03/2026, 15 business days at the TJSP → first counted day Mon 16/03, fatal **Tue
+07/04/2026** (02/04 and 03/04 are TJSP court days). Confirmed Sat 07/03 → the same.
+
+### Item 6: system outages and the "or" rule (rule `2026-12-03.8`)
+
+Sources (CNJ pages return 403 to our fetcher; quotes from spike 0008 §1.5):
+
+- **Lei 11.419/2006, Art. 10 §2º:** "se o Sistema do Poder Judiciário se tornar indisponível por motivo técnico, o
+  prazo fica automaticamente prorrogado para o primeiro dia útil seguinte à resolução do problema."
+- **Res. CNJ 185/2013, Art. 11:** "Os prazos que vencerem no dia da ocorrência de indisponibilidade […] serão
+  prorrogados para o dia útil seguinte, quando: I – a indisponibilidade for superior a 60 (sessenta) minutos,
+  ininterruptos ou não, se ocorrida entre 6h00 e 23h00; **ou** II – ocorrer indisponibilidade entre 23h00 e 24h00."
+  §1º: outages between 0h and 6h, and on holidays and weekends, have no effect.
+- **Res. CNJ 455/2022, Art. 8º** (original text, DJe-CNJ 101/2022): the same two conditions joined by **"e"**.
+
+An outage calendar entry (`system_unavailability`) now records, on `calendar_entries` (migration
+`2026_12_03_001401`):
+
+| Column | Meaning |
+| --- | --- |
+| `outage_daytime_minutes` | Minutes of outage between 06h and 23h, continuous or not (0–1020). |
+| `outage_late_night` | Any outage between 23h and 24h. |
+| `outage_extension_granted` | A court act (portaria, certidão) grants the extension. |
+
+It **qualifies** (`OutageDetails::qualifies`) if the act grants an extension, **or** the minutes are more than 60
+(exactly 60 does not), **or** there was any outage between 23h and 24h. A qualifying outage keeps the Art. 224 §1º
+effect (it moves a start or end day to the next business day and never skips a day mid-period). An outage that does
+not qualify has **no effect**, on the start day either, and the warning `outage_not_qualifying` names it when it
+falls on the start or fatal day. Several outage days in a row move the end day to the first business day without a
+qualifying outage (Lei 11.419 Art. 10 §2º); a following day with a non-qualifying outage is such a day.
+
+**The "or" reading and the earlier-date principle.** "Or" lets more outages qualify than the "e" of Res. 455's original
+text, so it gives **later** dates. The engine follows "or" because Res. 185 says so explicitly and Lei 11.419 Art. 10
+§2º extends for any technical outage; read literally, "e" would require an outage both over 60 minutes by day and
+between 23h and 24h, which the issue's review treats as a drafting slip. To keep the earlier date visible, when an end
+day was moved by an outage that qualifies under only one of the two conditions and no court act grants it, the
+warning `outage_extension_reading` gives the unextended date as the cautious one. **TODO(legal):** confirm the "or"
+reading, and whether the compiled Res. 455 (Res. 569/2024) changed Art. 8º.
+
+**Existing entries keep their effect.** Outage entries recorded before #98 have NULL in all three columns, which the
+engine reads as "a court act grants the extension" (`LocalCalendarEntry.outage = None`). Seeders and the TJSP importer
+keep writing NULL (`insert_revision`); the form always records the three values (unchecked boxes are `false`), and
+editing an old entry pre-checks "ato do tribunal concede".
+
+Examples (TJSP, published Thu 05/03/2026, 5 business days, end day Thu 12/03/2026): outage 23h15–23h30 on 12/03 →
+**13/03/2026** (with the "e" warning); 45 minutes at 14h → **12/03/2026**; outages on 12/03 (23h) and 13/03 (act) →
+**Mon 16/03/2026**.
+
+### Item 7: the earlier date when an outage postpones the start day (rule `2026-12-03.9`)
+
+Art. 224 §1º CPC protracts the dia do começo when there is "indisponibilidade da comunicação eletrônica". The engine
+keeps that postponement (the statute says so), and when the start day was moved by a qualifying **outage** it also
+counts the deadline from the unmoved start day on a separate walk (the main trail stays clean) and reports that fatal
+date in the warning `start_postponed_by_outage` as the cautious one. Partial hours on the start day are not covered by
+this item and give no alternative.
+
+Example: TJSP, published Fri 27/11/2026 with eproc down 08h00–10h40 (160 minutes), 5 business days → start Mon 30/11,
+fatal **Mon 07/12/2026**; the warning gives **Fri 04/12/2026**.
 
 ## 3. Persistence, service and UI
 
@@ -188,7 +396,6 @@ If the source later cancels or changes that publication, each open deadline crea
 - Court-specific days come from the court calendar (#25): TJSP 2026–2027 is complete; TRT2 is partial and TRF3 has suggestions only, so their results keep the `court_calendar_missing` warning. When a calendar entry changes, affected open deadlines get a pending review on the Prazos page; the fatal date never changes without a user accepting it ([court-calendar.md §5](court-calendar.md)).
 - Physical-record triggers (juntada do mandado / AR, Art. 231 I–IV and VIII) are not modelled separately. Use `manual` with the start day.
 - Hour-based deadlines (CC Art. 132 §4º) and procedural deadlines in months or years are not supported.
-- Electronic citation (Art. 231 IX) is not supported.
 - Dates before 2003 trigger a warning, because the national holiday list follows Lei 10.607/2002.
 
 ## 5. TODO(legal)
@@ -196,9 +403,9 @@ If the source later cancels or changes that publication, each open deadline crea
 1. **Art. 224 §1º mid-period:** confirm that a day with reduced hours or a system outage *inside* the period counts as a business day, so that only start and end days are postponed.
 2. **Art. 231 V × Art. 224 caput:** the engine counts from the first business day after the consultation or tacit date (earlier reading). The literal combined reading would start one business day later. Confirm.
 3. **Tacit electronic intimation (Lei 11.419 Art. 5º §3º):** does a 10th day that falls on a non-business day, or inside the recess, shift? The engine does not shift it (earlier date). Domicílio Judicial Eletrônico specifics are pending spike #7.
-4. **Carnaval, Holy Week and other Art. 62 days for courts outside the Justiça Federal:** state courts (e.g. TJSP), labour courts (TRT/TST) and the superior courts ("inclusive nos Tribunais Superiores"). The engine applies Art. 62 only when CNJ J = 4. Superior courts and labour courts get national holidays only until #25.
-5. **CC Art. 132 §1º:** does "feriado" include Saturdays and Sundays, and does the extension apply to *decadência*? The engine extends and shows the nominal date in a warning. The extension also walks through **court-specific** holidays. For a Justiça Federal court, an end date of 25/12 becomes 07/01 because of Art. 62 I. Whether court-specific holidays extend substantive deadlines is unresolved.
+4. **Carnaval, Holy Week and other Art. 62 days for courts outside the Justiça Federal and the higher courts:** state courts (e.g. TJSP) and regional labour courts (TRT). Since #98 the engine applies Art. 62 to J = 4 and to the STJ, TST, TSE and STM; the others depend on their court calendar (#25). Whether Art. 62 binds the regional labour courts stays open (court-calendar.md L2).
+5. **CC Art. 132 §1º:** does "feriado" include Saturdays and Sundays, and does the extension apply to *decadência*? The engine extends and shows the nominal date in a warning. Since #98, only judicial substantive deadlines walk through **court-specific** days (Art. 975 §1º CPC, expressly for the rescisória; case law for the others, e.g. the MS); extrajudicial ones extend only past weekends and civil holidays. Open: whether Art. 975 §1º extends every filing deadline, and whether every seeded civil-holiday mark matches the law of each place it covers (since rule `2026-12-03.10` a marked entry extends an extrajudicial deadline).
 6. **Substantive deadlines ending in the recess:** for example, case-law extensions for filing deadlines (MS 120 days). Currently a warning only.
 7. **Court suspensions (`DeadlineSuspension`, spike L4):** confirm that they suspend counting without affecting the Art. 224 §2º publication date, as the engine models the Art. 220 recess.
-8. **Doubling exceptions:** the engine never infers them and always warns. A lawyer should confirm the warnings' wording for Arts. 180 §2º, 183 §2º, 186 §4º and 229 §§1º–2º.
-9. **Art. 231 IX** (electronic citation, Lei 14.195/2021): the 5-business-day rule is not implemented.
+8. **Doubling exceptions:** the engine never infers them and always warns. A lawyer should confirm the warnings' wording for Arts. 180 §2º, 183 §2º, 186 §4º and 229 §§1º–2º, and the two exclusions that rest on case law only (#98): no Fazenda doubling in concentrated constitutional review, and no Art. 229 doubling in the Juizados Especiais.
+9. **Art. 231 IX** (electronic citation, Lei 14.195/2021): implemented in #98 with the earlier reading (the 5th business day is the first counted day) and a warning. Confirm the reading, and whether Art. 220 recess or court-suspension days count among the 5 business days (the engine counts them, which is earlier).

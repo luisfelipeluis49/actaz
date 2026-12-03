@@ -1,13 +1,15 @@
 # Sealed cases and court credentials (Jurídico)
 
-Issue #28 (labels `needs-legal-review`, `lgpd`). AGENTS.md rule 3: sealed-case data and court credentials are
-encrypted at rest and never logged, sent to LLMs or exposed in error messages. Architecture: ADR 0014.
+Issue #28 (labels `needs-legal-review`, `lgpd`); strict secrecy and the view log: #99. AGENTS.md rule 3: sealed-case
+data and court credentials are encrypted at rest and never logged, sent to LLMs or exposed in error messages.
+Architecture: ADR 0014, amended by ADR 0017 (strict secrecy and view log).
 
 Code: `src/models/legal_case.rs` (visibility helper, `CaseText`, sealing), `src/models/case_member.rs`,
-`src/models/court_credential.rs`, `src/support/blind_index.rs`, `src/http/handlers/law/{cases, case_members,
-confidentiality, court_credentials, court_credential_reveals}.rs`, `src/console/sealed_keys.rs`,
-`resources/js/components/law/`, `resources/js/pages/Erp/Law/Credentials/Index.tsx`.
-Tests: `tests/sealed_cases.rs`, `tests/court_credentials.rs`.
+`src/models/court_credential.rs`, `src/models/sealed_case_view.rs`, `src/support/blind_index.rs`,
+`src/http/handlers/law/{cases, case_members, confidentiality, strict_seals, court_credentials,
+court_credential_reveals}.rs`, `src/console/sealed_keys.rs`, `resources/js/components/law/`,
+`resources/js/pages/Erp/Law/Credentials/Index.tsx`.
+Tests: `tests/sealed_cases.rs`, `tests/sealed_publications.rs`, `tests/strict_secrecy.rs`, `tests/court_credentials.rs`.
 
 ## Legal basis
 
@@ -50,20 +52,44 @@ Art. 189 limits who may consult the court records; it says nothing about softwar
 own copy of the case: inside the firm, only the members on the case's allow-list, and the firm's partners, know the
 case exists. Who else should be on that list is a firm decision the product does not make (see TODO(legal) below).
 
-**Partners see every sealed case (product owner decision, 2026-12-03).** Holders of `law.cases.sealed.manage` (seeded
-for the Administrator profile, i.e. the sócios) see and manage every sealed case of their firm without being on its
-allow-list. The owner's reasoning: the client's power of attorney is normally granted to the partners and associates
-of the sociedade de advogados (EOAB, Lei 8.906/1994, Art. 15 §3º); the partners answer for the firm's acts (EOAB
-Art. 17) and so must supervise every case; and professional secrecy (Código de Ética e Disciplina da OAB) binds
-everyone in the firm who works on or has access to the case. Art. 189 CPC makes the records secret towards third
-parties and the public; it does not build a wall inside the firm that represents the party.
+**Partners see every sealed case by default (product owner decision, 2026-12-03).** Holders of
+`law.cases.sealed.manage` (seeded for the Administrator profile, i.e. the sócios) see and manage every sealed case of
+their firm without being on its allow-list, **unless the case is under strict secrecy** (below). The owner's
+reasoning: the partners answer for the firm's acts (EOAB Art. 17) and so supervise every case, and professional
+secrecy (Código de Ética e Disciplina da OAB) binds everyone in the firm who works on or has access to the case.
+Art. 189 CPC makes the records secret towards third parties and the public; it does not by itself build a wall inside
+the firm that represents the party.
+
+**Strict secrecy (#99, ADR 0017).** The legal review of #81 (D1) pointed out that the power of attorney is not
+granted to the firm as a whole. Lei 8.906/1994 (EOAB), https://www.planalto.gov.br/ccivil_03/leis/l8906.htm (checked
+2026-12-03):
+
+> Art. 15, § 3º As procurações devem ser outorgadas individualmente aos advogados e indicar a sociedade de que façam
+> parte.
+
+(An earlier version of this page paraphrased §3º as granting the procuração "to the partners and associates of the
+sociedade"; the statute says it goes to each lawyer individually, naming the firm.) So a partner who is not named in
+the procuração is not that case's "advogado constituído" (CPC Art. 107, I, quoted above: "apenas o advogado
+constituído terá acesso aos autos"; Art. 189 §1º: "restrito às partes e aos seus procuradores"), and a client may ask
+for an ethical wall even from other partners. Hence the per-case **strict secrecy** flag: the partner exception does
+not apply to a strict case, and only its allow-list sees it. Visibility is **not** extended to everyone with
+`law.cases.view` (owner decision, #81).
 
 ## Visibility
 
 A case is **visible** to a user when it belongs to the user's current firm and either `is_sealed = false`, or the
 user is in `case_members` for it. Permissions (`law.cases.view`, `law.cases.manage`, ...) are checked on top of that by
 the policies, as before. Active members whose profile holds `law.cases.sealed.manage` also see every sealed case of
-their firm (see above); an inactive member, or another firm's administrator, does not.
+their firm that is **not strict** (`strict_seal = false`, see above); an inactive member, or another firm's
+administrator, does not. Active members whose profile holds `law.cases.all.view` (the firm's owners and
+administrators; owner decision 2026-12-03) see **every** case of their firm, strict ones included. A strict case is
+otherwise visible to its allow-list only.
+
+The strict rule lives inside `LegalCase::visible_to` (and `LegalCase::can_view` asks the database through
+`can_view_id`, so both agree), so every surface listed below follows it without its own check: the cases list and
+search, the dossier, deadlines (list, form, the #29 deadline page, workflow actions and filing-proof downloads), the
+agenda, tasks, appointments, hearings and examinations, publications and their reviews, the credentials vault and
+stagnation alerts.
 
 Users who can't see a sealed case get **404** on every route that names it, and the case never appears in lists,
 search results, counts, selects, the agenda, the deadlines list or the vault. A sealed case looks exactly like a case
@@ -81,6 +107,7 @@ that doesn't exist.
 | `LegalCase::find_visible_by_cnj(user_id, firm_id, &CnjNumber)` | CNJ lookup through the plain column or the blind index. |
 | `LegalCase::cnj_condition(firm_id, &CnjNumber)` | CNJ match without visibility, for system jobs such as publication matching (#27); apply `visible_to` per user before showing anything. |
 | `LegalCase::text()` | The real title, CNJ number, subject, opposing party and description. Never read those columns directly. |
+| `SealedCaseView::record(user_id, &case, SURFACE_*)` | Log one view of a sealed case's own page (no-op for an unsealed case). Call once per page, after the policy check. |
 
 ### Call sites guarded
 
@@ -102,6 +129,7 @@ that doesn't exist.
 | Agenda | `agenda::ensure_linkable_case` (task and appointment forms) | `can_view_id`, same error message as for another firm's case |
 | Agenda | `models::task::can_view_linked_case` (`TaskPolicy` view/update/delete, `AppointmentPolicy`, both `find_for_user`, task status moves) | `can_view_id` |
 | Vault | `CourtCredential::visible_to` / `find_visible`, `court_credentials` handlers, dossier panel | `visible_ids` / `can_view_id` |
+| Strict secrecy | `law::strict_seals::update` (#99) | `find_visible`, then `LegalCasePolicy::manage_strict_seal` |
 
 | Publications | `law::publications::visible_cases` (list, show, link, deadline) and `case_summary` | `visible_to`, `text()` |
 | Publications | import matching `find_case_by_cnj` and the weekly catch-up `queried_case_numbers` (system level, no user) | `cnj_condition`, `text()` |
@@ -120,11 +148,61 @@ that doesn't exist.
   ciphertext is cleared, and `legal_case.unsealed` is logged. The allow-list rows are **kept** but have no effect while
   the case is unsealed; sealing again restores the same members (plus the actor and responsible lawyer).
 
+## Strict secrecy (sigilo estrito, #99)
+
+`legal_cases.strict_seal` (boolean, column default `false`; a CHECK constraint keeps it `false` unless `is_sealed`).
+**Sealing a case turns it on** (owner decision 2026-12-03): a newly sealed case is strict until someone allowed
+relaxes it.
+
+- **Effect:** the partner exception no longer applies; only the case's `case_members` **and the firm's
+  administrators** (`law.cases.all.view`) see the case, everywhere (see Visibility). Everyone else, partners
+  included, gets 404.
+- **Who may set it:** an administrator (`law.cases.all.view`), or someone **on the allow-list** who is a partner (`law.cases.sealed.manage`) or the case's
+  responsible lawyer, with `law.cases.view` (`LegalCasePolicy::manage_strict_seal`). Being on the list is required, so
+  nobody can lock themselves out, and a partner who sees the case only through the partner exception can't use it
+  (403; the panel tells them to authorize themselves first). Users who can't see the case get 404; an unsealed case
+  is a 404 too.
+- **Where:** the "Sigilo e credenciais" panel of the dossier, "Ativar / Desativar sigilo estrito"
+  (`PUT /erp/juridico/cases/{id}/sigilo-estrito`, field `strict`, handler `law::strict_seals::update`). Not in the
+  case form, because the responsible lawyer may lack `law.cases.manage` and `law.cases.sealed.manage`.
+- **Unsealing** turns it off (`LegalCase::write_text`), and sealing again starts strict.
+- **Activity:** `legal_case.strict_seal_enabled` and `legal_case.strict_seal_disabled` (also when unsealing turns it
+  off), metadata `{}`.
+- **Recovery:** administrators see every strict case, so they can always relax it or fix its allow-list, even when
+  the list holds no partner and not the responsible lawyer. Their views are logged like anyone else's.
+
+## View log (#99)
+
+`sealed_case_views (id, firm_id, legal_case_id, user_id, surface, viewed_at)` (`src/models/sealed_case_view.rs`).
+
+- **Append-only:** the model has no update or delete path, and a database trigger rejects `UPDATE` and `DELETE`.
+  The foreign keys have no `ON DELETE` action, so no cascade rewrites a row.
+- **Ids only:** firm, case and user ids, a surface name and a timestamp. Never a title, CNJ number or any case text.
+- **When:** one insert per page view of a sealed case's own pages, after the visibility and policy checks pass (a
+  refused request logs nothing). Unsealed cases log nothing. List pages (cases, deadlines, agenda, publications
+  inbox) are not logged: they show only the label the user may already see, and logging them would cost one insert
+  per row.
+
+| Surface | Page |
+| --- | --- |
+| `dossier` | `law::cases::show` |
+| `case_edit` | `law::cases::edit` |
+| `deadline` | `law::deadline_details::show` (#29) |
+| `filing_proof` | `law::filing_proofs::show` (download, #29) |
+| `publication` | `law::publications::show`, when the linked case is sealed |
+| `publication_review` | `law::publication_reviews::show` (#91) |
+
+- **Who sees it:** the panel "Registro de acessos" in "Sigilo e credenciais" shows the latest 50 views (who, where,
+  when) to everyone who can see the case (`SealedCaseViewPolicy::view_for_case`).
+- **Retention:** TODO(legal): not decided (#81 B8/D5 suggests keeping viewing logs 3–5 years). Rows are kept until
+  then; a purge would need a migration that relaxes the trigger.
+
 ## Allow-list
 
 Dossier panel "Sigilo e credenciais" (`CaseConfidentialityPanel.tsx`). Everyone who can see the case sees the list;
-holders of `law.cases.sealed.manage` (who see every sealed case of their firm, on the list or not) can add active firm
-members and remove members.
+holders of `law.cases.sealed.manage` who can see the case (every non-strict sealed case of their firm, on the list or
+not; a strict case only from the list, unless they also hold `law.cases.all.view`) can add active firm members and
+remove members.
 
 | Method | Path | Handler | Rule |
 | --- | --- | --- | --- |
@@ -214,8 +292,10 @@ has neither.
 - Who besides the parties' counsel may access a sealed case inside the firm under Art. 189 §1 and Art. 107 I
   ("apenas o advogado constituído")? Interns (estagiários), the firm's other lawyers not constituted in the case,
   administrative staff? ActaZ leaves it to the firm's allow-list and seals with the acting user and responsible lawyer.
-- Partners (`law.cases.sealed.manage`) see every sealed case (owner decision above). Confirm with counsel that this
-  matches the firm's powers of attorney, in particular when a partner is not named in the procuração.
+- Strict secrecy is the default for sealed cases, and administrators (`law.cases.all.view`) see every case, strict
+  ones included (owner decisions 2026-12-03). Confirm with counsel that administrators who are not named in the
+  procuração may see a sealed case (CPC Arts. 107 I and 189 §1º; EOAB Art. 15 §3º), with the view log as the control.
+- Retention of the sealed-case view log (`sealed_case_views`): #81 B8/D5 suggests 3–5 years. Not implemented.
 - What happens when the court lifts the secrecy, or when only some documents are sealed (partial secrecy)? ActaZ
   models a whole-case flag and keeps the allow-list on unsealing.
 - Is encrypting the CNJ number required, or are the parties' names enough? ActaZ encrypts it.

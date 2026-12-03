@@ -27,6 +27,7 @@ pub mod publications;
 pub mod stagnation_alert_dismissals;
 pub mod stagnation_alerts;
 pub mod stagnation_rules;
+pub mod strict_seals;
 // Publication operations (#89, #90, #91)
 pub mod caderno_runs;
 pub mod publication_reviews;

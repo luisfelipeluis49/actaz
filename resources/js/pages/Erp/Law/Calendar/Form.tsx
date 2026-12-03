@@ -7,6 +7,7 @@ import {
     SCOPE_LABEL,
     STATUS_LABEL,
     formatPeriod,
+    outageQualifies,
     type AppliesTo,
     type CalendarEntryRow,
     type CalendarScope,
@@ -91,9 +92,24 @@ export default function CalendarForm({ firm, mode, entry, history, courts }: Pro
         legal_basis: entry?.legal_basis ?? '',
         source_url: entry?.source_url ?? '',
         change_reason: '',
+        outage_daytime_minutes: entry?.outage_daytime_minutes != null ? String(entry.outage_daytime_minutes) : '',
+        outage_late_night: entry?.outage_late_night ?? false,
+        // An outage entry recorded before #98 has no details and is treated as granted; keep that when editing it.
+        outage_extension_granted:
+            entry?.outage_extension_granted ??
+            (entry?.entry_type === 'system_unavailability' &&
+                entry.outage_daytime_minutes === null &&
+                entry.outage_late_night === null),
+        civil_holiday: entry?.civil_holiday ?? false,
     });
     const { data, setData, errors, processing } = form;
     const intraday = data.entry_type === 'partial_hours' || data.entry_type === 'system_unavailability';
+    const outage = data.entry_type === 'system_unavailability';
+    const outageExtends = outageQualifies(
+        Number(data.outage_daytime_minutes || 0),
+        data.outage_late_night,
+        data.outage_extension_granted,
+    );
 
     const submit = (event: FormEvent) => {
         event.preventDefault();
@@ -105,6 +121,11 @@ export default function CalendarForm({ firm, mode, entry, history, courts }: Pro
             starts_time: intraday && values.starts_time !== '' ? values.starts_time : null,
             ends_time: intraday && values.ends_time !== '' ? values.ends_time : null,
             change_reason: values.change_reason.trim() === '' ? null : values.change_reason,
+            outage_daytime_minutes:
+                outage && values.outage_daytime_minutes !== '' ? Number(values.outage_daytime_minutes) : null,
+            outage_late_night: outage ? values.outage_late_night : null,
+            outage_extension_granted: outage ? values.outage_extension_granted : null,
+            civil_holiday: values.entry_type === 'holiday' ? values.civil_holiday : null,
         }));
         if (mode === 'edit' && entry) {
             form.put(`/erp/juridico/calendario/${entry.id}`);
@@ -329,6 +350,110 @@ export default function CalendarForm({ firm, mode, entry, history, courts }: Pro
                                 />
                             </Field>
                         </div>
+                    )}
+
+                    {data.entry_type === 'holiday' && (
+                        <div className="rounded-md border border-slate-200 p-4">
+                            <div className="flex items-start gap-2 text-sm">
+                                <input
+                                    id="civil_holiday"
+                                    type="checkbox"
+                                    checked={data.civil_holiday}
+                                    onChange={(e) => setData('civil_holiday', e.target.checked)}
+                                    aria-describedby="civil_holiday-hint"
+                                    className="mt-1 focus-visible:outline-2 focus-visible:outline-indigo-600"
+                                />
+                                <label htmlFor="civil_holiday" className="text-slate-700">
+                                    Também é feriado civil (lei estadual ou municipal)
+                                </label>
+                            </div>
+                            <p id="civil_holiday-hint" className="mt-1 text-sm text-slate-600">
+                                Marque só se a lei torna o dia feriado em todo o local deste lançamento (ex.: 9 de julho
+                                em São Paulo). Feriado civil prorroga prazos materiais extrajudiciais (Código Civil,
+                                art. 132, § 1º); feriado apenas forense, não.
+                            </p>
+                        </div>
+                    )}
+
+                    {outage && (
+                        <fieldset className="space-y-4 rounded-md border border-slate-200 p-4">
+                            <legend className="px-1 text-sm font-medium text-slate-700">
+                                Indisponibilidade (Res. CNJ 185/2013, Art. 11)
+                            </legend>
+                            <Field
+                                id="outage_daytime_minutes"
+                                label="Minutos de indisponibilidade entre 6h e 23h"
+                                error={errors.outage_daytime_minutes}
+                                hint="Some todos os períodos do dia, contínuos ou não. Informe 0 se não houve."
+                            >
+                                <input
+                                    id="outage_daytime_minutes"
+                                    type="number"
+                                    min={0}
+                                    max={1020}
+                                    value={data.outage_daytime_minutes}
+                                    onChange={(e) => setData('outage_daytime_minutes', e.target.value)}
+                                    aria-invalid={Boolean(errors.outage_daytime_minutes)}
+                                    aria-describedby={describedBy(
+                                        'outage_daytime_minutes',
+                                        errors.outage_daytime_minutes,
+                                        true,
+                                    )}
+                                    className={inputClass}
+                                    required
+                                />
+                            </Field>
+                            <div className="flex items-start gap-2 text-sm">
+                                <input
+                                    id="outage_late_night"
+                                    type="checkbox"
+                                    checked={data.outage_late_night}
+                                    onChange={(e) => setData('outage_late_night', e.target.checked)}
+                                    aria-describedby={errors.outage_late_night ? 'outage_late_night-error' : undefined}
+                                    className="mt-1 focus-visible:outline-2 focus-visible:outline-indigo-600"
+                                />
+                                <label htmlFor="outage_late_night" className="text-slate-700">
+                                    Houve indisponibilidade entre 23h e 24h
+                                </label>
+                            </div>
+                            {errors.outage_late_night && (
+                                <p id="outage_late_night-error" className="text-sm text-red-700">
+                                    {errors.outage_late_night}
+                                </p>
+                            )}
+                            <div className="flex items-start gap-2 text-sm">
+                                <input
+                                    id="outage_extension_granted"
+                                    type="checkbox"
+                                    checked={data.outage_extension_granted}
+                                    onChange={(e) => setData('outage_extension_granted', e.target.checked)}
+                                    aria-describedby={
+                                        errors.outage_extension_granted ? 'outage_extension_granted-error' : undefined
+                                    }
+                                    className="mt-1 focus-visible:outline-2 focus-visible:outline-indigo-600"
+                                />
+                                <label htmlFor="outage_extension_granted" className="text-slate-700">
+                                    Ato do tribunal (portaria ou certidão) concede a prorrogação
+                                </label>
+                            </div>
+                            {errors.outage_extension_granted && (
+                                <p id="outage_extension_granted-error" className="text-sm text-red-700">
+                                    {errors.outage_extension_granted}
+                                </p>
+                            )}
+                            <p
+                                role="status"
+                                className={
+                                    outageExtends
+                                        ? 'rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-900'
+                                        : 'rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900'
+                                }
+                            >
+                                {outageExtends
+                                    ? 'Esta indisponibilidade prorroga o dia do começo ou do vencimento que cair nela.'
+                                    : 'Esta indisponibilidade não prorroga prazos: fica registrada e aparece como aviso no cálculo.'}
+                            </p>
+                        </fieldset>
                     )}
 
                     <Field

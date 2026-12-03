@@ -85,6 +85,8 @@ pub async fn store(
         length: input.length,
         unit: input.unit,
         doubled_reason: input.doubled_reason,
+        // Publications create procedural deadlines in practice; a substantive one defaults to judicial (#98).
+        substantive_nature: None,
         court: court_for(publication.real_case_number().as_deref(), &legal_case),
         soft_offset_days: input.soft_offset_days,
     };

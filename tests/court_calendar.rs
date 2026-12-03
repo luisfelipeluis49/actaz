@@ -176,9 +176,9 @@ async fn seeding_is_idempotent_and_global(app: Application) -> laravel::Result<(
         (CalendarEntryStatus::Active, None)
     );
     assert_eq!(data_magna.court_id, Some(w.tjsp.id));
-    // TRF3 data could not be verified (spike 0008 §2.2): suggestions only.
+    // TRF3 20/04/2026 was a #25 suggestion; #97 confirmed it (Portaria CATRF3R nº 48/2025, Art. 2º): active.
     let trf3 = seeded("trf3-2026-04-20").await?;
-    assert_eq!(trf3.status, CalendarEntryStatus::Suggested);
+    assert_eq!(trf3.status, CalendarEntryStatus::Active);
 
     Ok(())
 }
@@ -542,7 +542,8 @@ async fn entries_require_a_source_and_valid_ranges(app: Application) -> laravel:
 #[laravel::test]
 async fn suggestions_are_approved_or_rejected_per_firm(app: Application) -> laravel::Result<()> {
     let w = world(&app).await?;
-    let trf3 = seeded("trf3-2026-04-20").await?;
+    // Portaria CATRF3R nº 53/2026 (Torre Sul only) stays a suggestion (#97).
+    let trf3 = seeded("trf3-2026-03-02").await?;
     let cnj = seeded("cnj-portaria-551-2026").await?;
 
     app.get("/erp/juridico/calendario/sugestoes")
@@ -551,13 +552,13 @@ async fn suggestions_are_approved_or_rejected_per_firm(app: Application) -> lara
         .assert_ok()
         .assert_inertia()
         .component("Erp/Law/Calendar/Suggestions")
-        .has_count("suggestions", 4);
+        .has_count("suggestions", 3);
 
     let mut payload = holiday_payload(&w);
     payload["court_id"] = json!(trf3.court_id);
-    payload["starts_on"] = json!("2026-04-20");
-    payload["ends_on"] = json!("2026-04-20");
-    payload["title"] = json!("Sem expediente forense (conferido)");
+    payload["starts_on"] = json!("2026-03-02");
+    payload["ends_on"] = json!("2026-03-02");
+    payload["title"] = json!("Suspensão na Torre Sul (conferido)");
     app.post(format!("/erp/juridico/calendario/sugestoes/{}/aprovacao", trf3.id))
         .acting_as(&w.supervised_a)
         .json(payload.clone())
@@ -579,8 +580,8 @@ async fn suggestions_are_approved_or_rejected_per_firm(app: Application) -> lara
         .first()
         .await?
         .expect("approved entry");
-    assert_eq!(approved.import_external_id.as_deref(), Some("trf3-2026-04-20"));
-    assert_eq!(approved.title, "Sem expediente forense (conferido)");
+    assert_eq!(approved.import_external_id.as_deref(), Some("trf3-2026-03-02"));
+    assert_eq!(approved.title, "Suspensão na Torre Sul (conferido)");
     // The global suggestion is untouched for every other firm.
     assert_eq!(
         CalendarEntry::find_or_fail(trf3.id).await?.status,
@@ -596,12 +597,12 @@ async fn suggestions_are_approved_or_rejected_per_firm(app: Application) -> lara
         .acting_as(&w.admin_a)
         .await
         .assert_inertia()
-        .has_count("suggestions", 2);
+        .has_count("suggestions", 1);
     app.get("/erp/juridico/calendario/sugestoes")
         .acting_as(&w.admin_b)
         .await
         .assert_inertia()
-        .has_count("suggestions", 4);
+        .has_count("suggestions", 3);
 
     Ok(())
 }
@@ -621,6 +622,7 @@ fn tjsp_closure(court_id: i64, title: &str) -> EntryFields {
         title: title.to_string(),
         legal_basis: "Comunicado de teste nº 2/2026".to_string(),
         source_url: Some("https://www.tjsp.jus.br/Comunicado/2".to_string()),
+        civil_holiday: false,
     }
 }
 
@@ -662,6 +664,97 @@ async fn unit_entries_apply_only_to_that_unit_and_its_descendants(app: Applicati
             .assert_ok()
             .assert_json_path("calculation.fatal_date", fatal);
     }
+
+    Ok(())
+}
+
+fn outage_payload(w: &World, minutes: Option<i32>, late_night: bool) -> serde_json::Value {
+    let mut payload = holiday_payload(w);
+    payload["entry_type"] = json!("system_unavailability");
+    payload["starts_on"] = json!("2026-09-29");
+    payload["ends_on"] = json!("2026-09-29");
+    payload["starts_time"] = json!("14:00");
+    payload["ends_time"] = json!("14:45");
+    payload["title"] = json!("eproc indisponível");
+    payload["outage_daytime_minutes"] = json!(minutes);
+    payload["outage_late_night"] = json!(late_night);
+    payload["outage_extension_granted"] = json!(false);
+    payload
+}
+
+#[laravel::test]
+async fn outage_entries_record_their_details_and_extend_only_when_they_qualify(
+    app: Application,
+) -> laravel::Result<()> {
+    // #98 item 6 (Res. CNJ 185/2013 Art. 11). Deadline: fatal Tue 29/09/2026 (see deadline_payload).
+    let w = world(&app).await?;
+    app.post("/erp/juridico/prazos")
+        .acting_as(&w.admin_a)
+        .json(deadline_payload(w.case_a.id))
+        .await
+        .assert_redirect();
+    let deadline = deadline_of(w.case_a.id).await?;
+    assert_eq!(deadline.fatal_deadline, d("2026-09-29"));
+
+    // The minutes are required for an outage entry.
+    app.post("/erp/juridico/calendario")
+        .acting_as(&w.admin_a)
+        .json(outage_payload(&w, None, false))
+        .await
+        .assert_invalid(&["outage_daytime_minutes"]);
+
+    // 45 minutes at 14h on the end day: stored, but it does not qualify, so no recalculation is proposed.
+    app.post("/erp/juridico/calendario")
+        .acting_as(&w.admin_a)
+        .json(outage_payload(&w, Some(45), false))
+        .await
+        .assert_redirect();
+    app.assert_database_has(
+        "calendar_entries",
+        json!({
+            "firm_id": w.firm_a.id,
+            "entry_type": "system_unavailability",
+            "outage_daytime_minutes": 45,
+            "outage_late_night": false,
+            "outage_extension_granted": false,
+        }),
+    )
+    .await;
+    assert_eq!(
+        DeadlineReview::query()
+            .filter(DeadlineReview::deadline_id.eq(deadline.id))
+            .count()
+            .await?,
+        0
+    );
+
+    // Revised to add an outage between 23h and 24h: it qualifies, so a review proposes Wed 30/09/2026.
+    let entry = firm_entry(w.firm_a.id).await?;
+    let mut revised = outage_payload(&w, Some(45), true);
+    revised["change_reason"] = json!("Certidão de indisponibilidade 23h15–23h30");
+    app.put(format!("/erp/juridico/calendario/{}", entry.id))
+        .acting_as(&w.admin_a)
+        .json(revised)
+        .await
+        .assert_redirect();
+    let review = DeadlineReview::query()
+        .filter(DeadlineReview::deadline_id.eq(deadline.id) & DeadlineReview::status.eq("pending"))
+        .first()
+        .await?
+        .expect("pending review");
+    assert_eq!(review.proposed_fatal_deadline, d("2026-09-30"));
+
+    // Revoking copies the outage details into the new revision.
+    let current = firm_entry(w.firm_a.id).await?;
+    assert_eq!(current.outage_late_night, Some(true));
+    app.post(format!("/erp/juridico/calendario/{}/revogacao", current.id))
+        .acting_as(&w.admin_a)
+        .json(json!({ "reason": "Lançada em duplicidade" }))
+        .await
+        .assert_redirect();
+    let revoked = firm_entry(w.firm_a.id).await?;
+    assert_eq!(revoked.outage_daytime_minutes, Some(45));
+    assert_eq!(revoked.outage_late_night, Some(true));
 
     Ok(())
 }

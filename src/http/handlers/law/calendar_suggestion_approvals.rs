@@ -2,7 +2,7 @@ use laravel::auth::Authenticated;
 use laravel::inertia::Page;
 use laravel::prelude::*;
 
-use crate::http::handlers::law::calendar_entries::{CalendarEntryInput, entry_fields, render_form};
+use crate::http::handlers::law::calendar_entries::{CalendarEntryInput, entry_fields, outage_fields, render_form};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{CalendarEntry, CalendarEntryPolicy, User};
 
@@ -30,7 +30,9 @@ pub async fn store(
         .await?;
 
     let fields = entry_fields(&input).await?;
-    suggestion.approve_for_firm(ctx.firm.id, &user, fields).await?;
+    suggestion
+        .approve_for_firm_with_outage(ctx.firm.id, &user, fields, outage_fields(&input))
+        .await?;
 
     Ok(Redirect::to(SUGGESTIONS_PATH).with("status", "Sugestão aprovada para o escritório."))
 }

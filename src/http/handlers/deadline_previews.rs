@@ -8,7 +8,7 @@ use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::deadline::{court_calendar, court_for};
 use crate::models::{DeadlinePolicy, User};
 use crate::support::deadlines::{
-    CourtRef, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit, MAX_LENGTH, TriggerKind,
+    CourtRef, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit, MAX_LENGTH, SubstantiveNature, TriggerKind,
 };
 
 /// Lenient query: a half-filled form yields `{ "ready": false }` instead of an error.
@@ -21,6 +21,7 @@ pub struct DeadlinePreviewQuery {
     pub length: Option<u32>,
     pub unit: Option<LengthUnit>,
     pub doubled_reason: Option<DoubledReason>,
+    pub substantive_nature: Option<SubstantiveNature>,
     pub court_ref: Option<String>,
     #[default = 2]
     pub soft_offset_days: u32,
@@ -67,6 +68,7 @@ pub async fn show(
         length,
         unit,
         doubled_reason: query.doubled_reason,
+        substantive_nature: query.substantive_nature,
         court: court.clone(),
         soft_offset_days: query.soft_offset_days,
     };

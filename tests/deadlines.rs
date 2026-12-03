@@ -456,3 +456,104 @@ async fn the_page_json_payload_is_accepted(app: Application) -> laravel::Result<
 
     Ok(())
 }
+
+fn substantive_form(case_id: i64, nature: Option<&str>) -> Vec<(&'static str, String)> {
+    let mut form = vec![
+        ("legal_case_id", case_id.to_string()),
+        ("title", "Notificação extrajudicial".to_string()),
+        ("kind", "substantive".to_string()),
+        ("trigger_kind", "manual".to_string()),
+        ("trigger_date", "2026-07-12".to_string()),
+        ("length", "30".to_string()),
+        ("unit", "days".to_string()),
+        ("court_ref", "4.03".to_string()),
+        ("soft_offset_days", "2".to_string()),
+    ];
+    if let Some(nature) = nature {
+        form.push(("substantive_nature", nature.to_string()));
+    }
+    form
+}
+
+#[laravel::test]
+async fn substantive_deadlines_store_their_nature_and_default_to_judicial(app: Application) -> laravel::Result<()> {
+    // #98 item 2. 12/07/2026 + 30 days → Tue 11/08/2026, an Art. 62 IV day at the TRF3 (court only).
+    // Extrajudicial: not extended (CC Art. 132 §1º) → 11/08. Judicial (and unset): extended → Wed 12/08/2026.
+    let w = world(&app).await?;
+
+    app.post("/erp/juridico/prazos")
+        .acting_as(&w.admin_a)
+        .form(substantive_form(w.case_a.id, Some("extrajudicial")))
+        .await
+        .assert_redirect();
+    app.assert_database_has(
+        "deadlines",
+        json!({
+            "legal_case_id": w.case_a.id,
+            "kind": "substantive",
+            "substantive_nature": "extrajudicial",
+            "fatal_deadline": "2026-08-11",
+        }),
+    )
+    .await;
+
+    app.post("/erp/juridico/prazos")
+        .acting_as(&w.admin_a)
+        .form(substantive_form(w.case_a.id, None))
+        .await
+        .assert_redirect();
+    app.assert_database_has(
+        "deadlines",
+        json!({
+            "legal_case_id": w.case_a.id,
+            "kind": "substantive",
+            "substantive_nature": "judicial",
+            "fatal_deadline": "2026-08-12",
+        }),
+    )
+    .await;
+
+    // A procedural deadline never stores a nature, even if one is sent.
+    let mut procedural = deadline_form(w.case_a.id, w.admin_a.id);
+    procedural.push(("substantive_nature", "extrajudicial".to_string()));
+    app.post("/erp/juridico/prazos")
+        .acting_as(&w.admin_a)
+        .form(procedural)
+        .await
+        .assert_redirect();
+    let stored = Deadline::query()
+        .filter(Deadline::legal_case_id.eq(w.case_a.id) & Deadline::kind.eq("procedural"))
+        .first()
+        .await?
+        .expect("procedural deadline");
+    assert!(stored.substantive_nature.is_none());
+
+    // A substantive deadline stored before #98 (NULL nature) is recalculated as judicial.
+    let legacy = create!(Deadline::factory() {
+        firm_id: w.firm_a.id,
+        legal_case_id: w.case_a.id,
+        kind: "substantive",
+        trigger_kind: Some(app::support::deadlines::TriggerKind::Manual),
+        trigger_date: Some("2026-07-12".parse::<laravel::time::civil::Date>().unwrap()),
+        length: Some(30),
+        unit: Some(app::support::deadlines::LengthUnit::Days),
+        court_ref: Some("4.03".to_string()),
+    })
+    .await?;
+    let request = app::models::deadline::request_for(&legacy).expect("engine inputs");
+    assert_eq!(request.substantive_nature, None);
+    let calculation = app::models::deadline::calculate_or_invalid(w.firm_a.id, &request).await?;
+    assert_eq!(calculation.fatal_date.to_string(), "2026-08-12");
+
+    // The preview takes the nature too.
+    app.get(format!(
+        "/erp/juridico/prazos/calculo?legal_case_id={}&kind=substantive&trigger_kind=manual&trigger_date=2026-07-12&length=30&unit=days&court_ref=4.03&substantive_nature=extrajudicial",
+        w.case_a.id
+    ))
+    .acting_as(&w.admin_a)
+    .await
+    .assert_ok()
+    .assert_json_path("calculation.fatal_date", "2026-08-11");
+
+    Ok(())
+}

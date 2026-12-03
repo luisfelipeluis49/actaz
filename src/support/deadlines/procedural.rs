@@ -1,6 +1,6 @@
 use laravel::time::civil::Date;
 
-use super::calendar::{CourtRef, NonWorkingDays, is_in_recess};
+use super::calendar::{CourtRef, NonWorkingDays, NonWorkingKind, is_in_recess};
 use super::{
     Calculation, DeadlineError, DeadlineRequest, DoubledReason, LengthUnit, MAX_WALK_DAYS, RULE_VERSION, StepKind,
     TrailStep, TriggerKind, format_date_br, next_day, plus_days, push_warning, soft_target,
@@ -8,6 +8,10 @@ use super::{
 
 /// Lei 11.419/2006, Art. 5º §3º: "em até 10 (dez) dias corridos contados da data do envio da intimação".
 const TACIT_INTIMATION_DAYS: u32 = 10;
+
+/// CPC Art. 231 IX: "o quinto dia útil seguinte à confirmação […] do recebimento da citação realizada por meio
+/// eletrônico". Read as the first counted day, so the excluded start day is the 4th business day (earlier reading).
+const ELECTRONIC_CITATION_FIRST_COUNTED_DAY: u32 = 5;
 
 /// Procedural deadline in business days (Arts. 219, 220, 224 and 231 CPC; Lei 11.419/2006, Arts. 4º and 5º).
 pub fn calculate(request: &DeadlineRequest, calendar: &dyn NonWorkingDays) -> Result<Calculation, DeadlineError> {
@@ -46,6 +50,38 @@ pub fn calculate(request: &DeadlineRequest, calendar: &dyn NonWorkingDays) -> Re
     let effective_length = doubled_length(request, &mut walk, &mut calculation)?;
     let last_counted = walk.count_business_days(start_date, effective_length)?;
     let fatal_date = walk.postpone_boundary(last_counted, Boundary::End)?;
+
+    // #98, item 7: Art. 224 §1º protracts a start day with "indisponibilidade da comunicação eletrônica". The
+    // postponement stays, and the fatal date without it is shown as the earlier, cautious alternative.
+    let outage_on_start = start_date != intimation_date
+        && walk
+            .reason(intimation_date)
+            .is_some_and(|r| r.kind == NonWorkingKind::SystemUnavailable);
+    if outage_on_start {
+        let mut alternative = Walk {
+            calendar,
+            court: &request.court,
+            trail: Vec::new(),
+        };
+        let alternative_last = alternative.count_business_days(intimation_date, effective_length)?;
+        let alternative_fatal = alternative.postpone_boundary(alternative_last, Boundary::End)?;
+        if alternative_fatal < fatal_date {
+            push_warning(
+                &mut calculation,
+                "start_postponed_by_outage",
+                format!(
+                    "O dia do começo ({}) teve indisponibilidade do sistema e foi protraído para {} (Art. 224, §1º, \
+                     CPC), o que leva o vencimento a {}. Sem essa protração, o vencimento seria {}: por cautela, \
+                     considere {}.",
+                    format_date_br(intimation_date),
+                    format_date_br(start_date),
+                    format_date_br(fatal_date),
+                    format_date_br(alternative_fatal),
+                    format_date_br(alternative_fatal)
+                ),
+            );
+        }
+    }
     walk.step(
         fatal_date,
         StepKind::Fatal,
@@ -108,18 +144,25 @@ fn doubled_length(
         Some(reason.legal_basis()),
     );
 
+    // The exceptions below are warnings, never inferred: the engine cannot know the court, the procedure or whether a
+    // statute sets a prazo próprio (docs/domain/deadlines.md §2a, item 4).
     let message = match reason {
         DoubledReason::CoPartiesDistinctCounsel => {
             "Art. 229 CPC: a contagem em dobro não se aplica a processos em autos eletrônicos (§2º) e cessa se, \
-             havendo apenas 2 réus, a defesa for oferecida por apenas um deles (§1º). Confirme antes de usar."
+             havendo apenas 2 réus, a defesa for oferecida por apenas um deles (§1º). Também não se aplica nos \
+             Juizados Especiais (entendimento jurisprudencial, pela celeridade do rito). Confirme antes de usar."
         }
         DoubledReason::PublicProsecutor => {
             "Art. 180 §2º CPC: não há contagem em dobro quando a lei estabelecer prazo próprio para o Ministério Público. \
              O prazo conta da intimação pessoal."
         }
         DoubledReason::PublicTreasury => {
-            "Art. 183 §2º CPC: não há contagem em dobro quando a lei estabelecer prazo próprio para o ente público. \
-             O prazo conta da intimação pessoal."
+            "Art. 183 §2º CPC: não há contagem em dobro quando a lei estabelecer, de forma expressa, prazo próprio para o \
+             ente público, como a impugnação ao cumprimento de sentença (Art. 535 CPC, 30 dias), os embargos à execução \
+             (Art. 910 CPC, 30 dias) e as informações da autoridade coatora no mandado de segurança (Lei 12.016/2009, \
+             Art. 7º, I, 10 dias). Também não há dobra nos Juizados Especiais Federais e da Fazenda Pública \
+             (Lei 10.259/2001, Art. 9º; Lei 12.153/2009, Art. 7º: \"Não haverá prazo diferenciado\") nem no controle \
+             concentrado de constitucionalidade (entendimento jurisprudencial). O prazo conta da intimação pessoal."
         }
         DoubledReason::PublicDefender => {
             "Art. 186 §4º CPC: não há contagem em dobro quando a lei estabelecer prazo próprio para a Defensoria Pública. \
@@ -127,6 +170,13 @@ fn doubled_length(
         }
     };
     push_warning(calculation, "doubled_deadline_conditions", message.to_string());
+    push_warning(
+        calculation,
+        "doubling_does_not_stack",
+        "As hipóteses de prazo em dobro (Arts. 180, 183, 186 e 229 CPC) não se acumulam: mesmo que mais de uma se \
+         aplique, o prazo é dobrado uma única vez. Prazos materiais (decadência, prescrição) nunca são dobrados."
+            .to_string(),
+    );
 
     Ok(doubled)
 }
@@ -243,6 +293,51 @@ impl Walk<'_> {
                         .to_string(),
                 );
                 Ok(tacit)
+            }
+            TriggerKind::ElectronicCitationConfirmed => {
+                self.step(
+                    trigger,
+                    StepKind::Trigger,
+                    "confirmação do recebimento da citação eletrônica".to_string(),
+                    Some("Art. 231, IX, CPC; Res. CNJ 455/2022, Art. 20, §3º-B"),
+                );
+                // A confirmation on a non-business day counts on the next business day (Res. CNJ 455/2022 Art. 20 §1º;
+                // Lei 11.419/2006 Art. 5º §2º).
+                let mut confirmed = trigger;
+                if self.is_excluded(trigger) {
+                    confirmed = self.next_business_day_after(trigger)?;
+                    self.step(
+                        confirmed,
+                        StepKind::Postponed,
+                        "confirmação em dia não útil — considerada no primeiro dia útil seguinte".to_string(),
+                        Some("Res. CNJ 455/2022, Art. 20, §1º; Lei 11.419/2006, Art. 5º §2º"),
+                    );
+                }
+                // TODO(legal): the 5 business days count every day the calendar does not exclude, including Art. 220
+                // recess and court-suspension days (courts work then): the earlier reading.
+                let mut start = confirmed;
+                for n in 1..ELECTRONIC_CITATION_FIRST_COUNTED_DAY {
+                    start = self.next_business_day_after(start)?;
+                    self.step(
+                        start,
+                        StepKind::Trigger,
+                        format!("{n}º dia útil após a confirmação"),
+                        Some("Art. 231, IX, CPC"),
+                    );
+                }
+                push_warning(
+                    calculation,
+                    "electronic_citation_reading",
+                    format!(
+                        "Citação eletrônica confirmada (Art. 231, IX, CPC; Res. CNJ 455/2022, Art. 20, §3º-B: \"o prazo \
+                         para resposta começa a correr no quinto dia útil seguinte à confirmação\"): o 5º dia útil após a \
+                         confirmação ({}) foi tratado como o primeiro dia contado (leitura mais cedo). Pela leitura literal \
+                         do Art. 231, IX, com o Art. 224, o 5º dia útil seria o dia do começo, excluído, e o prazo \
+                         terminaria um dia útil depois.",
+                        format_date_br(self.peek_next_business_day(start)?)
+                    ),
+                );
+                Ok(start)
             }
             TriggerKind::Manual => {
                 self.step(
@@ -362,6 +457,18 @@ impl Walk<'_> {
                     Some(&reason.legal_basis),
                 ),
                 _ => return Ok(candidate),
+            }
+        }
+        Err(DeadlineError::DateOutOfRange)
+    }
+
+    /// The next business day, without writing to the trail.
+    fn peek_next_business_day(&self, date: Date) -> Result<Date, DeadlineError> {
+        let mut candidate = date;
+        for _ in 0..MAX_WALK_DAYS {
+            candidate = next_day(candidate)?;
+            if !self.is_excluded(candidate) {
+                return Ok(candidate);
             }
         }
         Err(DeadlineError::DateOutOfRange)

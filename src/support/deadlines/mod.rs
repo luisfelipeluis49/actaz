@@ -18,10 +18,16 @@ pub use calendar::{
     CourtRef, FixtureCalendar, NationalCalendar, NonWorkingDays, NonWorkingKind, NonWorkingReason, easter_sunday,
     is_in_recess,
 };
-pub use court_calendar::{CalendarEntryRef, CalendarEntryType, CourtCalendar, LocalCalendarEntry};
+pub use court_calendar::{CalendarEntryRef, CalendarEntryType, CourtCalendar, LocalCalendarEntry, OutageDetails};
 
 /// Identifies the rule set that produced a stored calculation, so later rule changes never silently rewrite history.
-pub const RULE_VERSION: &str = "2026-12-03.2";
+///
+/// History (see `docs/domain/deadlines.md` §2 "Rule versions"): `.1` national calendar only; `.2` per-court calendar
+/// (#25); `.3` Lei 5.010/1966 Art. 62 in the higher courts (#98); `.4` doubling warnings (#98); `.5` recess warning
+/// periods for substantive deadlines (#98); `.6` judicial vs extrajudicial substantive deadlines (#98);
+/// `.7` electronic citation confirmed trigger (#98); `.8` outage qualification, the "or" rule (#98);
+/// `.9` earlier alternative when an outage postpones the start day (#98).
+pub const RULE_VERSION: &str = "2026-12-03.10";
 
 /// Upper bound on any day-by-day walk, so a misconfigured calendar can never loop forever.
 const MAX_WALK_DAYS: u32 = 20_000;
@@ -37,6 +43,28 @@ pub enum DeadlineKind {
     Substantive,
 }
 
+/// Whether a substantive deadline is met by filing a case in court or by an act outside court (#98, item 2).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum SubstantiveNature {
+    /// Met by filing a case, e.g. the decadência of the mandado de segurança (Lei 12.016/2009, Art. 23) or of the
+    /// ação rescisória (Art. 975 CPC). Extended past any day without court business (Art. 975 §1º CPC). The default,
+    /// and the reading of every substantive deadline stored before rule version `2026-12-03.6`.
+    #[default]
+    Judicial,
+    /// Met outside court (e.g. a contractual notice). Extended only past weekends and civil holidays (CC Art. 132 §1º).
+    Extrajudicial,
+}
+
+impl SubstantiveNature {
+    pub fn label_pt(self) -> &'static str {
+        match self {
+            Self::Judicial => "judicial (ajuizamento)",
+            Self::Extrajudicial => "extrajudicial",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum TriggerKind {
@@ -50,6 +78,9 @@ pub enum TriggerKind {
     TacitElectronic,
     /// The user states the start day (dia do começo) directly.
     Manual,
+    /// Date the party confirmed receipt of an electronic citation (CPC Art. 231 IX; Res. CNJ 455/2022 Art. 20 §3º-B):
+    /// the response deadline starts to run on the 5th business day after it (#98, item 5).
+    ElectronicCitationConfirmed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
@@ -103,6 +134,8 @@ pub struct DeadlineRequest {
     pub length: u32,
     pub unit: LengthUnit,
     pub doubled_reason: Option<DoubledReason>,
+    /// Substantive deadlines only; `None` means [`SubstantiveNature::Judicial`] (#98). Ignored for procedural ones.
+    pub substantive_nature: Option<SubstantiveNature>,
     pub court: CourtRef,
     /// Business days between the internal target (`soft_deadline`) and the fatal date.
     pub soft_offset_days: u32,
@@ -167,7 +200,10 @@ pub enum DeadlineError {
     ProceduralRequiresBusinessDays,
     #[error("Prazos materiais são contados em dias corridos, meses ou anos (Art. 132 do Código Civil).")]
     SubstantiveRequiresCalendarUnit,
-    #[error("A contagem em dobro só se aplica a prazos processuais.")]
+    #[error(
+        "A contagem em dobro só se aplica a prazos processuais (Arts. 180, 183, 186 e 229 CPC); prazos materiais, \
+         como decadência e prescrição, nunca são dobrados."
+    )]
     DoublingRequiresProcedural,
     #[error("O prazo deve ter entre 1 e 3650 unidades.")]
     InvalidLength,
@@ -271,8 +307,8 @@ fn calendar_warnings(request: &DeadlineRequest, calendar: &dyn NonWorkingDays, c
     let has_local_calendar = calendar.has_local_calendar(&request.court);
 
     if !has_local_calendar {
-        let scope = if request.court.is_federal_justice() {
-            "feriados nacionais, os feriados da Justiça Federal (Lei 5.010/1966, Art. 62)"
+        let scope = if request.court.observes_federal_justice_holidays() {
+            "feriados nacionais, os feriados da Justiça Federal e dos Tribunais Superiores (Lei 5.010/1966, Art. 62)"
         } else {
             "feriados nacionais"
         };
@@ -292,12 +328,13 @@ fn calendar_warnings(request: &DeadlineRequest, calendar: &dyn NonWorkingDays, c
         );
     }
 
-    if !request.court.is_federal_justice() && !has_local_calendar {
+    if !request.court.observes_federal_justice_holidays() && !has_local_calendar {
         push_warning(
             calculation,
             "movable_court_holidays_not_applied",
-            "Carnaval, Semana Santa, 11/08, 01/11 e 08/12 só são aplicados à Justiça Federal (Lei 5.010/1966, Art. 62). \
-             Para os demais tribunais dependem do calendário local do tribunal."
+            "Carnaval, Semana Santa, 11/08, 01/11 e 08/12 só são aplicados à Justiça Federal e aos Tribunais Superiores \
+             (STJ, TST, TSE e STM; Lei 5.010/1966, Art. 62). Para os demais tribunais, inclusive o STF, dependem do \
+             calendário local do tribunal."
                 .to_string(),
         );
     }
