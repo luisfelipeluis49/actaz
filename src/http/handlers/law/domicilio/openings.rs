@@ -39,7 +39,10 @@ pub async fn store(
         return Err(field_error("confirmed", blocker));
     }
     let Some(representative) = DomicilioRepresentative::for_user(client.id, user.id).await? else {
-        return Err(field_error("confirmed", "Você não está cadastrado como representante desta empresa."));
+        return Err(field_error(
+            "confirmed",
+            "Você não está cadastrado como representante desta empresa.",
+        ));
     };
 
     let text = confirmation_text(&client, &communication);

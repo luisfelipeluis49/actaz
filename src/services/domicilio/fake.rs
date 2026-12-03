@@ -11,9 +11,19 @@ use crate::services::agents::BoxFuture;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FakeCall {
-    List { from: String, to: String, on_behalf_of: String },
-    Open { process: String, communication: String, on_behalf_of: String },
-    Whoami { on_behalf_of: String },
+    List {
+        from: String,
+        to: String,
+        on_behalf_of: String,
+    },
+    Open {
+        process: String,
+        communication: String,
+        on_behalf_of: String,
+    },
+    Whoami {
+        on_behalf_of: String,
+    },
 }
 
 #[derive(Default)]

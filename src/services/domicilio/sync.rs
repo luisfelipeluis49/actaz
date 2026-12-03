@@ -13,8 +13,8 @@ use super::outcomes::{self, Applied};
 use super::{ApiAuth, DomicilioApi, ListQuery, ListedCommunication, MAX_WINDOW_DAYS};
 use crate::models::court::time_zone_for;
 use crate::models::domicilio::{
-    DomicilioClient, DomicilioCommunication, DomicilioCredential, DomicilioRepresentative, DomicilioSecret, OUTCOME_PENDING,
-    SUBJECT_CLIENT,
+    DomicilioClient, DomicilioCommunication, DomicilioCredential, DomicilioRepresentative, DomicilioSecret,
+    OUTCOME_PENDING, SUBJECT_CLIENT,
 };
 use crate::models::{LegalCase, record_activity};
 use crate::support::blind_index::cnj_index;
@@ -80,7 +80,10 @@ pub async fn sync_client(
     if auth.tenant_id.is_none() {
         match api.whoami(&auth).await {
             Ok(tenant) => {
-                update!(credential { tenant_id: Some(tenant.clone()) }).await?;
+                update!(credential {
+                    tenant_id: Some(tenant.clone())
+                })
+                .await?;
                 auth.tenant_id = Some(tenant);
             }
             Err(error) => return Ok(Err(error.message_pt())),

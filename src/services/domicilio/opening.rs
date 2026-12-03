@@ -20,8 +20,8 @@ use super::{DomicilioApi, ListQuery, OpenResult};
 use crate::models::court::time_zone_for;
 use crate::models::domicilio::{
     DomicilioClient, DomicilioCommunication, DomicilioCredential, DomicilioOpening, DomicilioRepresentative,
-    NewOpening, OPENING_ALREADY_OPENED, OPENING_FAILED, OPENING_OPENED, OUTCOME_CITATION_NOT_CONFIRMED, OUTCOME_PENDING,
-    STATUS_AWARE, SUBJECT_COMMUNICATION,
+    NewOpening, OPENING_ALREADY_OPENED, OPENING_FAILED, OPENING_OPENED, OUTCOME_CITATION_NOT_CONFIRMED,
+    OUTCOME_PENDING, STATUS_AWARE, SUBJECT_COMMUNICATION,
 };
 use crate::models::{User, record_activity};
 
@@ -47,17 +47,24 @@ pub async fn open(
     confirmation_text: String,
 ) -> laravel::Result<Result<Opened, String>> {
     let Some(mut credential) = DomicilioCredential::for_client(client.id).await? else {
-        return Ok(Err("Cadastre as credenciais da API desta empresa antes de abrir comunicações.".to_string()));
+        return Ok(Err(
+            "Cadastre as credenciais da API desta empresa antes de abrir comunicações.".to_string(),
+        ));
     };
     if !claim(&communication).await? {
-        return Ok(Err("Esta comunicação já foi aberta ou está sendo aberta por outra pessoa.".to_string()));
+        return Ok(Err(
+            "Esta comunicação já foi aberta ou está sendo aberta por outra pessoa.".to_string(),
+        ));
     }
 
     let mut auth = auth_for(client, &credential, representative);
     if auth.tenant_id.is_none() {
         match api.whoami(&auth).await {
             Ok(tenant) => {
-                update!(credential { tenant_id: Some(tenant.clone()) }).await?;
+                update!(credential {
+                    tenant_id: Some(tenant.clone())
+                })
+                .await?;
                 auth.tenant_id = Some(tenant);
             }
             Err(error) => {
@@ -93,7 +100,13 @@ pub async fn open(
         Err(error) => {
             DomicilioOpening::record(opening(OPENING_FAILED, error.http_status)).await?;
             release(&communication).await?;
-            log(&communication, user, "domicilio.opening_failed", json!({ "http_status": error.http_status })).await?;
+            log(
+                &communication,
+                user,
+                "domicilio.opening_failed",
+                json!({ "http_status": error.http_status }),
+            )
+            .await?;
             return Ok(Err(error.message_pt()));
         }
         Ok(OpenResult::Opened(content)) => {
@@ -136,7 +149,11 @@ pub async fn open(
     .await?;
 
     let applied = outcomes::apply(client, communication, Some(user.id)).await?;
-    Ok(Ok(if already { Opened::Before(applied) } else { Opened::Now(applied) }))
+    Ok(Ok(if already {
+        Opened::Before(applied)
+    } else {
+        Opened::Now(applied)
+    }))
 }
 
 /// `UPDATE … WHERE opened_at IS NULL AND (no claim or a stale one)`: exactly one request wins.

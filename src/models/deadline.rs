@@ -245,8 +245,7 @@ pub async fn add_alternate_trigger(
     alternate: AlternateTrigger,
     actor_id: Option<i64>,
 ) -> laravel::Result<Option<Deadline>> {
-    if deadline.completed_at.is_some() || deadline.cancelled_at.is_some() || deadline.alternate_trigger_kind.is_some()
-    {
+    if deadline.completed_at.is_some() || deadline.cancelled_at.is_some() || deadline.alternate_trigger_kind.is_some() {
         return Ok(None);
     }
     let Some(mut request) = request_for(&deadline) else {

@@ -34,7 +34,10 @@ pub async fn update(
             ));
         }
         if DomicilioCredential::for_client(client.id).await?.is_none() {
-            return Err(field_error("enabled", "Cadastre as credenciais da API antes de ligar o monitoramento."));
+            return Err(field_error(
+                "enabled",
+                "Cadastre as credenciais da API antes de ligar o monitoramento.",
+            ));
         }
         if DomicilioRepresentative::for_listing(&client).await?.is_none() {
             return Err(field_error("enabled", "Cadastre ao menos um representante ativo."));
@@ -46,11 +49,21 @@ pub async fn update(
             monitoring_changed_at: Some(laravel::now().timestamp()),
         })
         .await?;
-        log_admin(&client, user.id, "monitoring_changed", json!({ "enabled": input.enabled })).await?;
+        log_admin(
+            &client,
+            user.id,
+            "monitoring_changed",
+            json!({ "enabled": input.enabled }),
+        )
+        .await?;
     }
 
     Ok(Redirect::back().with(
         "status",
-        if input.enabled { "Monitoramento ligado." } else { "Monitoramento desligado." },
+        if input.enabled {
+            "Monitoramento ligado."
+        } else {
+            "Monitoramento desligado."
+        },
     ))
 }

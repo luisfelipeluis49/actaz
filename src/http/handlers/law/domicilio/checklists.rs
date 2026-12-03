@@ -50,7 +50,10 @@ pub async fn update(
             return Err(field_error("reference", "Informe a referência do documento."));
         }
         if input.item == "authorization" && signed_by.is_none() {
-            return Err(field_error("signed_by", "Informe quem assinou a autorização ou procuração."));
+            return Err(field_error(
+                "signed_by",
+                "Informe quem assinou a autorização ou procuração.",
+            ));
         }
     }
     let recorded_by = input.on.map(|_| user.id);

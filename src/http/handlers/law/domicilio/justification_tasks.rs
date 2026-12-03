@@ -8,7 +8,9 @@ use serde_json::json;
 
 use super::{communication_path, field_error};
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::domicilio::{DomicilioCommunication, DomicilioPolicy, OUTCOME_CITATION_NOT_CONFIRMED, SUBJECT_COMMUNICATION};
+use crate::models::domicilio::{
+    DomicilioCommunication, DomicilioPolicy, OUTCOME_CITATION_NOT_CONFIRMED, SUBJECT_COMMUNICATION,
+};
 use crate::models::{LegalCase, Task, User, record_activity};
 use crate::services::domicilio::evaluation::JUSTIFICATION_TASK_TITLE;
 
@@ -17,14 +19,21 @@ pub async fn store(Authenticated(user): Authenticated<User>, Params(id): Params<
     let mut communication = DomicilioCommunication::find_visible(user.id, ctx.firm.id, id).await?;
     user.authorize(DomicilioPolicy::work, &communication).await?;
     if communication.outcome != OUTCOME_CITATION_NOT_CONFIRMED {
-        return Err(field_error("task", "Esta comunicação não tem alerta de citação não confirmada."));
+        return Err(field_error(
+            "task",
+            "Esta comunicação não tem alerta de citação não confirmada.",
+        ));
     }
     if communication.task_id.is_some() {
         return Err(field_error("task", "A tarefa já foi criada."));
     }
 
     let assignee = match communication.legal_case_id {
-        Some(case_id) => LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?.responsible_user_id,
+        Some(case_id) => {
+            LegalCase::find_visible(user.id, ctx.firm.id, case_id)
+                .await?
+                .responsible_user_id
+        }
         None => Some(user.id),
     };
     let task = create!(Task {

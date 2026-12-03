@@ -15,9 +15,7 @@ use super::communications::{CommunicationRow, rows};
 use super::{client_path, field_error, log_admin};
 use crate::config::services::Domicilio;
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::domicilio::{
-    DomicilioClient, DomicilioCredential, DomicilioPolicy, DomicilioRepresentative,
-};
+use crate::models::domicilio::{DomicilioClient, DomicilioCredential, DomicilioPolicy, DomicilioRepresentative};
 use crate::models::{Contact, FirmUser, User};
 use crate::support::br_documents::{mask_cpf, parse_cnpj};
 
@@ -79,10 +77,7 @@ struct Option_ {
     name: String,
 }
 
-pub async fn index(
-    Authenticated(user): Authenticated<User>,
-    config: Section<Domicilio>,
-) -> laravel::Result<Page> {
+pub async fn index(Authenticated(user): Authenticated<User>, config: Section<Domicilio>) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(DomicilioPolicy::view_any, ctx.firm.id).await?;
     let can_manage = DomicilioPolicy::manage(&user, ctx.firm.id).await;
@@ -158,7 +153,13 @@ pub async fn store(Authenticated(user): Authenticated<User>, request: Request) -
         created_by_id: Some(user.id),
     })
     .await?;
-    log_admin(&client, user.id, "client_created", json!({ "legal_nature": client.legal_nature })).await?;
+    log_admin(
+        &client,
+        user.id,
+        "client_created",
+        json!({ "legal_nature": client.legal_nature }),
+    )
+    .await?;
 
     Ok(Redirect::to(client_path(client.id)).with("status", "Empresa cadastrada. Preencha a autorização (checklist)."))
 }
@@ -257,7 +258,11 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
         "complete": client.checklist_complete(),
     });
 
-    let members = if can_manage { active_members(ctx.firm.id).await? } else { Vec::new() };
+    let members = if can_manage {
+        active_members(ctx.firm.id).await?
+    } else {
+        Vec::new()
+    };
     let communications = rows(&user, ctx.firm.id, Some(client.id), can_manage).await?;
 
     Ok(inertia::render(
@@ -321,7 +326,13 @@ pub async fn update(
     if ending {
         // #81 J6: "eliminação imediata (0 dias) na revogação ou término do contrato".
         let deleted = super::credentials::hard_delete(&client).await?;
-        log_admin(&client, user.id, "contract_ended", json!({ "credentials_deleted": deleted })).await?;
+        log_admin(
+            &client,
+            user.id,
+            "contract_ended",
+            json!({ "credentials_deleted": deleted }),
+        )
+        .await?;
     }
 
     Ok(Redirect::back().with("status", "Empresa atualizada."))

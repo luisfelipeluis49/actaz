@@ -23,14 +23,20 @@ pub async fn store(
     user.authorize(DomicilioPolicy::manage, ctx.firm.id).await?;
     let client = DomicilioClient::find_for_firm(ctx.firm.id, id).await?;
     let Some(mut credential) = DomicilioCredential::for_client(client.id).await? else {
-        return Err(super::field_error("connection", "Cadastre as credenciais antes de testar."));
+        return Err(super::field_error(
+            "connection",
+            "Cadastre as credenciais antes de testar.",
+        ));
     };
     let representative = match DomicilioRepresentative::for_user(client.id, user.id).await? {
         Some(r) => Some(r),
         None => DomicilioRepresentative::for_listing(&client).await?,
     };
     let Some(representative) = representative else {
-        return Err(super::field_error("connection", "Cadastre ao menos um representante antes de testar."));
+        return Err(super::field_error(
+            "connection",
+            "Cadastre ao menos um representante antes de testar.",
+        ));
     };
 
     let mut auth = auth_for(&client, &credential, &representative);

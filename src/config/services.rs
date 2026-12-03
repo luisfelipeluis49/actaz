@@ -108,7 +108,10 @@ pub struct Domicilio {
     pub sync_enabled: bool,
 
     /// API gateway (`servers[0].url` of the production OpenAPI).
-    #[env("DOMICILIO_BASE_URL", default = "https://gateway.cloud.pje.jus.br/domicilio-eletronico")]
+    #[env(
+        "DOMICILIO_BASE_URL",
+        default = "https://gateway.cloud.pje.jus.br/domicilio-eletronico"
+    )]
     pub base_url: String,
 
     /// CNJ SSO token endpoint (OAuth2 `client_credentials`).

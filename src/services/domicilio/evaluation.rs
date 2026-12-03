@@ -50,10 +50,16 @@ pub enum Decision {
     Wait,
     Cancelled,
     /// Create a deadline with this engine trigger.
-    Deadline { trigger: TriggerKind, date: Date },
+    Deadline {
+        trigger: TriggerKind,
+        date: Date,
+    },
     /// J4: no deadline. `alert_on` is the first day after the confirmation period; the task is due
     /// [`JUSTIFICATION_TASK_BUSINESS_DAYS`] business days after it.
-    CitationNotConfirmed { alert_on: Date, task_due_on: Date },
+    CitationNotConfirmed {
+        alert_on: Date,
+        task_due_on: Date,
+    },
 }
 
 pub fn decide(facts: &Facts, calendar: &dyn NonWorkingDays, court: &CourtRef) -> Decision {
@@ -69,7 +75,10 @@ pub fn decide(facts: &Facts, calendar: &dyn NonWorkingDays, court: &CourtRef) ->
         } else {
             TriggerKind::Intimation
         };
-        return Decision::Deadline { trigger, date: aware_on };
+        return Decision::Deadline {
+            trigger,
+            date: aware_on,
+        };
     }
 
     if citation && !facts.public_law {
@@ -245,7 +254,10 @@ mod tests {
         f.aware_on = Some(date(2027, 3, 18));
         assert!(matches!(
             decide(&f, &calendar(), &tjsp()),
-            Decision::Deadline { trigger: TriggerKind::TacitElectronic, .. }
+            Decision::Deadline {
+                trigger: TriggerKind::TacitElectronic,
+                ..
+            }
         ));
     }
 

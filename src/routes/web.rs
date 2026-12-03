@@ -279,7 +279,10 @@ pub fn routes(route: &mut Router) {
         route.post("/erp/juridico/domicilio", law::domicilio::clients::store);
         route.get("/erp/juridico/domicilio/{id}", law::domicilio::clients::show);
         route.put("/erp/juridico/domicilio/{id}", law::domicilio::clients::update);
-        route.put("/erp/juridico/domicilio/{id}/checklist", law::domicilio::checklists::update);
+        route.put(
+            "/erp/juridico/domicilio/{id}/checklist",
+            law::domicilio::checklists::update,
+        );
         route.post(
             "/erp/juridico/domicilio/{id}/representantes",
             law::domicilio::representatives::store,
@@ -288,15 +291,24 @@ pub fn routes(route: &mut Router) {
             "/erp/juridico/domicilio/{id}/representantes/{representative_id}",
             law::domicilio::representatives::destroy,
         );
-        route.put("/erp/juridico/domicilio/{id}/credenciais", law::domicilio::credentials::store);
-        route.delete("/erp/juridico/domicilio/{id}/credenciais", law::domicilio::credentials::destroy);
+        route.put(
+            "/erp/juridico/domicilio/{id}/credenciais",
+            law::domicilio::credentials::store,
+        );
+        route.delete(
+            "/erp/juridico/domicilio/{id}/credenciais",
+            law::domicilio::credentials::destroy,
+        );
         route
             .post(
                 "/erp/juridico/domicilio/{id}/teste-conexao",
                 law::domicilio::connection_tests::store,
             )
             .middleware(Throttle::per_minute(6));
-        route.put("/erp/juridico/domicilio/{id}/monitoramento", law::domicilio::monitoring::update);
+        route.put(
+            "/erp/juridico/domicilio/{id}/monitoramento",
+            law::domicilio::monitoring::update,
+        );
         route.get(
             "/erp/juridico/domicilio/comunicacoes/{id}",
             law::domicilio::communications::show,

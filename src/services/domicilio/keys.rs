@@ -4,7 +4,9 @@
 use laravel::model::update;
 use laravel::stream::TryStreamExt;
 
-use crate::models::domicilio::{DomicilioCommunication, DomicilioCredential, DomicilioOpening, DomicilioRepresentative};
+use crate::models::domicilio::{
+    DomicilioCommunication, DomicilioCredential, DomicilioOpening, DomicilioRepresentative,
+};
 use crate::services::retention::with_erasure;
 use crate::support::blind_index::cnj_index;
 use crate::support::cnj::CnjNumber;

@@ -118,7 +118,11 @@ pub struct ApiError {
 impl fmt::Display for ApiError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.http_status {
-            Some(status) => write!(f, "domicílio {} failed: {} (HTTP {status})", self.operation, self.reason),
+            Some(status) => write!(
+                f,
+                "domicílio {} failed: {} (HTTP {status})",
+                self.operation, self.reason
+            ),
             None => write!(f, "domicílio {} failed: {}", self.operation, self.reason),
         }
     }
@@ -186,11 +190,11 @@ pub fn parse_item(item: &Value) -> Option<ListedCommunication> {
             .and_then(Value::as_str)
             .and_then(parse_date),
         status: text(item, "status").unwrap_or_else(|| "EM_CURSO".to_string()),
-        aware: item
-            .get("dataCiente")
-            .and_then(Value::as_str)
-            .and_then(portal_instant),
-        tacit: item.get("foiCienciaAutomatica").and_then(Value::as_bool).unwrap_or(false)
+        aware: item.get("dataCiente").and_then(Value::as_str).and_then(portal_instant),
+        tacit: item
+            .get("foiCienciaAutomatica")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
             || text(item, "cienciaAutomatica").as_deref() == Some("S"),
     })
 }

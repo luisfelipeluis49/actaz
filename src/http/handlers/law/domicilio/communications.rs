@@ -270,7 +270,10 @@ pub async fn open_blockers(
     if DomicilioRepresentative::for_user(client.id, user.id).await?.is_none() {
         blockers.push("Você não está cadastrado como representante desta empresa no Domicílio.");
     }
-    if crate::models::DomicilioCredential::for_client(client.id).await?.is_none() {
+    if crate::models::DomicilioCredential::for_client(client.id)
+        .await?
+        .is_none()
+    {
         blockers.push("A empresa ainda não tem credenciais da API cadastradas.");
     }
     Ok(blockers)
@@ -316,7 +319,10 @@ pub async fn update(
             .exists()
             .await?;
         if !valid {
-            return Err(field_error("djen_publication_id", "Selecione uma publicação deste processo."));
+            return Err(field_error(
+                "djen_publication_id",
+                "Selecione uma publicação deste processo.",
+            ));
         }
     }
 

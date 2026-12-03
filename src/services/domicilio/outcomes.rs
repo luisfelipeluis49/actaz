@@ -17,8 +17,8 @@ use crate::models::deadline::{
 use crate::models::domicilio::{
     ALERT_CITATION_NOT_CONFIRMED, ALERT_DEADLINE_FAILED, ALERT_NEEDS_CASE, DomicilioClient, DomicilioCommunication,
     DomicilioOpening, OPENING_ALREADY_OPENED, OPENING_OPENED, OUTCOME_CANCELLED, OUTCOME_CITATION_NOT_CONFIRMED,
-    OUTCOME_DEADLINE, OUTCOME_DEADLINE_FAILED, OUTCOME_PENDING, STATUS_AWARE, STATUS_CONTENT_OBTAINED, SUBJECT_COMMUNICATION,
-    TYPE_CITATION,
+    OUTCOME_DEADLINE, OUTCOME_DEADLINE_FAILED, OUTCOME_PENDING, STATUS_AWARE, STATUS_CONTENT_OBTAINED,
+    SUBJECT_COMMUNICATION, TYPE_CITATION,
 };
 use crate::models::{Deadline, LegalCase, Publication, PublicationDeadline, record_activity};
 use crate::support::deadlines::{AlternateTrigger, CourtRef, DeadlineKind, DeadlineRequest, LengthUnit, TriggerKind};
@@ -77,7 +77,10 @@ pub async fn apply(
     match decide(&facts, &calendar, &court) {
         Decision::Wait => Ok(Applied::Waiting),
         Decision::Cancelled => {
-            update!(communication { outcome: OUTCOME_CANCELLED.to_string() }).await?;
+            update!(communication {
+                outcome: OUTCOME_CANCELLED.to_string()
+            })
+            .await?;
             log(&communication, actor_id, "domicilio.communication_cancelled", json!({})).await?;
             Ok(Applied::Cancelled)
         }
@@ -106,8 +109,13 @@ pub async fn apply(
                         alert_raised_at: Some(laravel::now().timestamp()),
                     })
                     .await?;
-                    log(&communication, actor_id, "domicilio.needs_case", json!({ "trigger": trigger, "date": date }))
-                        .await?;
+                    log(
+                        &communication,
+                        actor_id,
+                        "domicilio.needs_case",
+                        json!({ "trigger": trigger, "date": date }),
+                    )
+                    .await?;
                 }
                 Ok(Applied::NeedsCase)
             }
@@ -141,7 +149,13 @@ pub async fn create_deadline(
             alert_kind: None::<String>,
         })
         .await?;
-        log(&communication, actor_id, "domicilio.deadline_updated", json!({ "deadline_id": id })).await?;
+        log(
+            &communication,
+            actor_id,
+            "domicilio.deadline_updated",
+            json!({ "deadline_id": id }),
+        )
+        .await?;
         return Ok(Applied::DeadlineUpdated(id));
     }
 
@@ -177,7 +191,13 @@ pub async fn create_deadline(
             alert_raised_at: Some(laravel::now().timestamp()),
         })
         .await?;
-        log(&communication, actor_id, "domicilio.deadline_failed", json!({ "trigger": trigger })).await?;
+        log(
+            &communication,
+            actor_id,
+            "domicilio.deadline_failed",
+            json!({ "trigger": trigger }),
+        )
+        .await?;
         return Ok(Applied::DeadlineFailed);
     }
 

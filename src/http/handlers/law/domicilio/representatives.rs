@@ -37,7 +37,10 @@ pub async fn store(
     let Some(cpf) = parse_cpf(&input.cpf) else {
         return Err(field_error("cpf", "CPF inválido: confira os dígitos verificadores."));
     };
-    if DomicilioRepresentative::for_user(client.id, input.user_id).await?.is_some() {
+    if DomicilioRepresentative::for_user(client.id, input.user_id)
+        .await?
+        .is_some()
+    {
         return Err(field_error("user_id", "Este membro já é representante desta empresa."));
     }
 

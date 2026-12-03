@@ -81,7 +81,10 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, Params(id): Param
     let deleted = hard_delete(&client).await?;
     log_admin(&client, user.id, "credentials_revoked", json!({ "deleted": deleted })).await?;
 
-    Ok(Redirect::back().with("status", "Credenciais revogadas e apagadas. O monitoramento foi desligado."))
+    Ok(Redirect::back().with(
+        "status",
+        "Credenciais revogadas e apagadas. O monitoramento foi desligado.",
+    ))
 }
 
 /// Deletes the credentials and stops the monitoring; the number of credential rows deleted.

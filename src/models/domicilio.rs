@@ -107,8 +107,14 @@ impl DomicilioClient {
     pub fn checklist_complete(&self) -> bool {
         self.representation_confirmed_on.is_some()
             && self.authorization_signed_on.is_some()
-            && self.authorization_signed_by.as_deref().is_some_and(|s| !s.trim().is_empty())
-            && self.authorization_reference.as_deref().is_some_and(|s| !s.trim().is_empty())
+            && self
+                .authorization_signed_by
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+            && self
+                .authorization_reference
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
             && self.dpa_signed_on.is_some()
             && self.contract_ended_on.is_none()
     }
