@@ -1,6 +1,6 @@
 # ADR 0014: Sealed cases: visibility helper, encryption at rest and court credentials
 
-- **Status:** Accepted
+- **Status:** Accepted; amended by ADR 0017 (strict secrecy per case and the sealed-case view log, #99)
 - **Date:** 2026-12-03
 - **Issue:** #28 (`needs-legal-review`, `lgpd`)
 

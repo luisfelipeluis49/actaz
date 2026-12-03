@@ -11,7 +11,10 @@ use laravel::time::{Timestamp, civil};
 use serde::Serialize;
 
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::{Deadline, LegalCase, Publication, PublicationReview, PublicationReviewPolicy, Task, User};
+use crate::models::sealed_case_view::SURFACE_PUBLICATION_REVIEW;
+use crate::models::{
+    Deadline, LegalCase, Publication, PublicationReview, PublicationReviewPolicy, SealedCaseView, Task, User,
+};
 use crate::support::deadlines::TriggerKind;
 
 /// A pending review as listed on the Prazos page and counted on the dashboard.
@@ -97,6 +100,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
 
     let deadline = review.deadline().await?;
     let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, deadline.legal_case_id).await?;
+    SealedCaseView::record(user.id, &legal_case, SURFACE_PUBLICATION_REVIEW).await?;
     let publication = Publication::query()
         .filter(Publication::id.eq(review.publication_id) & Publication::firm_id.eq(ctx.firm.id))
         .first()

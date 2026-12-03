@@ -21,6 +21,7 @@ pub mod profile;
 pub mod publication;
 // Stagnation alerts (#31)
 pub mod publication_review;
+pub mod sealed_case_view;
 pub mod stagnation_alert;
 pub mod stagnation_rule;
 pub mod task;
@@ -49,6 +50,7 @@ pub use publication::{
 };
 // Stagnation alerts (#31)
 pub use publication_review::{PublicationReview, PublicationReviewPolicy};
+pub use sealed_case_view::{SealedCaseView, SealedCaseViewPolicy};
 pub use stagnation_alert::{StagnationAlert, StagnationAlertFactory, StagnationAlertPolicy};
 pub use stagnation_rule::{StagnationRule, StagnationRuleFactory, StagnationRulePolicy};
 pub use task::{Task, TaskFactory, TaskPolicy};

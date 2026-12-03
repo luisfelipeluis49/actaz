@@ -18,8 +18,10 @@ use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::publication::{
     PENDING_STATUSES, STATUS_DISMISSED, STATUS_MATCHED, STATUS_PROCESSED, STATUS_UNMATCHED,
 };
+use crate::models::sealed_case_view::SURFACE_PUBLICATION;
 use crate::models::{
-    Deadline, DeadlinePolicy, LegalCase, Publication, PublicationDeadline, PublicationPolicy, PublicationRevision, User,
+    Deadline, DeadlinePolicy, LegalCase, Publication, PublicationDeadline, PublicationPolicy, PublicationRevision,
+    SealedCaseView, User,
 };
 use crate::services::publications::html_to_text;
 use crate::support::deadlines::CourtRef;
@@ -201,10 +203,14 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
     }
 
     let cases = visible_cases(user.id, ctx.firm.id).await?;
-    let linked_case = publication
+    let linked = publication
         .legal_case_id
-        .and_then(|id| cases.iter().find(|c| c.id == id))
-        .map(case_summary);
+        .and_then(|id| cases.iter().find(|c| c.id == id));
+    if let Some(case) = linked {
+        // Opening a sealed case's publication is a view of the case (#99).
+        SealedCaseView::record(user.id, case, SURFACE_PUBLICATION).await?;
+    }
+    let linked_case = linked.map(case_summary);
     let case_options: Vec<CaseSummary> = cases.iter().map(case_summary).collect();
 
     let suggested_user = match publication.suggested_user_id {

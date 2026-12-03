@@ -12,7 +12,8 @@ use crate::models::deadline_workflow::{
     FIRM_TIMEZONE, MANAGE_PERMISSION, WorkflowAction, WorkflowStatus, find_visible, is_filer,
 };
 use crate::models::filing_proof::{FilingProofView, MAX_PROOF_KILOBYTES};
-use crate::models::{DeadlinePolicy, FilingProof, FirmUser, LegalCase, User};
+use crate::models::sealed_case_view::SURFACE_DEADLINE;
+use crate::models::{DeadlinePolicy, FilingProof, FirmUser, LegalCase, SealedCaseView, User};
 
 #[derive(Serialize)]
 struct DeadlineDetail {
@@ -62,6 +63,7 @@ pub async fn show(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let (deadline, legal_case) = find_visible(&user, ctx.firm.id, deadline_id).await?;
     user.authorize(DeadlinePolicy::view, &deadline).await?;
+    SealedCaseView::record(user.id, &legal_case, SURFACE_DEADLINE).await?;
 
     let members = firm_members(ctx.firm.id).await?;
     let name_of = |id: Option<i64>| {

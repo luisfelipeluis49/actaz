@@ -37,6 +37,7 @@
 | Último envio ao DJEN | `DjenTribunal::last_sent_on` | `dataUltimoEnvio`: date a tribunal last sent a batch to DJEN; stale tribunals are flagged (#90) |
 | Prazo cancelado | `Deadline::cancelled_at` | Deadline closed by a lawyer's decision after its source publication was cancelled or changed; not the same as cumprido |
 | Segredo de Justiça | `is_sealed` | Sealed proceeding (Art. 189 CPC) requiring restricted access & encryption |
+| Sigilo estrito | `strict_seal` | Sealed case visible to its allow-list only, partners included (#99, ADR 0017) |
 | Membros autorizados | `CaseMember` | Allow-list of a sealed case (`case_members`) |
 | Credencial de portal / Cofre | `CourtCredential` | Encrypted court portal login kept in the vault, revealed on demand |
 | DJEN / DJE | `Djen` / `Dje` | National / State Electronic Justice Gazettes |

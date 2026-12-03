@@ -1,15 +1,27 @@
-//! Data for the dossier's "Sigilo e credenciais" panel (#28): the sealed case's allow-list and the case's
-//! court credentials. Only built for a case the user may see (`LegalCase::find_visible`).
+//! Data for the dossier's "Sigilo e credenciais" panel (#28, #99): the sealed case's allow-list, its strict
+//! secrecy setting and view log, and the case's court credentials. Only built for a case the user may see
+//! (`LegalCase::find_visible`).
 
 use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::models::court_credential::{CourtCredential, CourtCredentialPolicy};
-use crate::models::{CaseMember, CaseMemberPolicy, FirmUser, LegalCase, User};
+use crate::models::sealed_case_view::ViewLogRow;
+use crate::models::{
+    CaseMember, CaseMemberPolicy, FirmUser, LegalCase, LegalCasePolicy, SealedCaseView, SealedCaseViewPolicy, User,
+};
 
 #[derive(Serialize)]
 pub struct Confidentiality {
     is_sealed: bool,
+    /// Sigilo estrito (#99): only the allow-list sees the case, partners included.
+    strict_seal: bool,
+    /// The user may turn strict secrecy on or off (`LegalCasePolicy::manage_strict_seal`).
+    can_manage_strict: bool,
+    /// The user holds `law.cases.sealed.manage` but is not on the allow-list, so can't turn strict secrecy on.
+    strict_needs_membership: bool,
+    /// Latest views of the sealed case (newest first, ids resolved to names). Empty for an unsealed case.
+    views: Vec<ViewLogRow>,
     can_manage_members: bool,
     members: Vec<MemberRow>,
     /// Active firm members not yet on the allow-list; only filled for users who may manage it.
@@ -45,7 +57,16 @@ pub async fn for_case(user: &User, legal_case: &LegalCase) -> laravel::Result<Co
 
     let mut members = Vec::new();
     let mut candidates = Vec::new();
+    let mut views = Vec::new();
+    let can_manage_strict = LegalCasePolicy::manage_strict_seal(user, legal_case).await;
+    let strict_needs_membership = legal_case.is_sealed
+        && !can_manage_strict
+        && LegalCasePolicy::manage_sealed(user, legal_case.firm_id).await
+        && !CaseMember::is_member(legal_case.id, user.id).await?;
     if legal_case.is_sealed {
+        if SealedCaseViewPolicy::view_for_case(user, legal_case).await {
+            views = SealedCaseView::latest_for(legal_case).await?;
+        }
         let rows = CaseMember::for_case(legal_case.id).await?;
         for row in &rows {
             if let Some(member) = User::find(row.user_id).await? {
@@ -96,6 +117,10 @@ pub async fn for_case(user: &User, legal_case: &LegalCase) -> laravel::Result<Co
 
     Ok(Confidentiality {
         is_sealed: legal_case.is_sealed,
+        strict_seal: legal_case.strict_seal,
+        can_manage_strict,
+        strict_needs_membership,
+        views,
         can_manage_members,
         members,
         candidates,
