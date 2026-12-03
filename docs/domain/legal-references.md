@@ -6,6 +6,12 @@
 | --- | --- |
 | **CPC Art. 189** (Law 13.105/2015) | Sealed proceedings (*segredo de justiça*): restricts access to parties and counsel; ActaZ encrypts sealed-case data/credentials and excludes them from logs and LLM prompts. |
 | **CPC Art. 219** (Law 13.105/2015) | Procedural deadlines are counted in **business days** (*dias úteis*), excluding weekends, national holidays, and local court holidays/suspensions. Computed deterministically, never by LLMs. |
+| **CPC Arts. 180, 183, 186, 229** (Law 13.105/2015) | Doubled deadlines (Ministério Público, Fazenda Pública, Defensoria, co-parties with distinct counsel in physical records). Selected explicitly by the user; see `docs/domain/deadlines.md`. |
+| **CPC Arts. 216, 220, 224, 231** (Law 13.105/2015) | Forensic holidays, 20/12–20/01 suspension, start/end-day rules and DJe publication date, and the start day per type of intimation. Implemented in the deadline engine (#24). |
+| **Law 11.419/2006 Arts. 4º and 5º** | DJe publication date (first business day after availability) and electronic intimation, including tacit intimation after 10 calendar days. |
+| **Civil Code Art. 132** (Law 10.406/2002) | Counting of substantive (material/prescricional/decadencial) deadlines: start day excluded, holiday extension, months and years. |
+| **Law 662/1949 Art. 1º** (wording by Law 10.607/2002), **Law 6.802/1980**, **Law 14.759/2023** | National holidays: 01/01, 21/04, 01/05, 07/09, 12/10, 02/11, 15/11, 20/11 (since 2024), 25/12. |
+| **Law 5.010/1966 Art. 62** (item IV wording by Law 6.741/1979) | Justiça Federal holidays: 20/12–06/01, Holy Week (Wed–Easter Sunday), Carnaval Monday and Tuesday, 11/08, 01/11, 02/11, 08/12. |
 | **Law 8.906/1994 Art. 22** (EOAB) | Attorney fees: *honorários convencionados* (contracted), *arbitramento judicial* (court-assessed), and *sucumbência* (court-awarded). |
 | **Law 8.906/1994 Art. 34** (EOAB) | Professional confidentiality and ethical duties; drives RBAC least-privilege scoping and auditability. |
 | **Law 12.682/2012 & Decree 10.278/2020** | Digitization, integrity, metadata, and retention requirements for electronic documents (GED). |

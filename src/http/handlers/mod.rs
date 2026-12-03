@@ -1,6 +1,9 @@
 pub mod adm;
 pub mod agenda;
 pub mod auth;
+pub mod deadline_completions;
+pub mod deadline_previews;
+pub mod deadlines;
 pub mod erp;
 pub mod law;
 pub mod site;

@@ -15,6 +15,13 @@
 | Publicação / Leitura | `publication_date` | Date legally deemed published/read |
 | Prazo Interno | `soft_deadline` | Internal buffer deadline before the fatal date |
 | Prazo Fatal | `fatal_deadline` | Statutory last day for filing |
+| Marco inicial | `TriggerKind` (`trigger_kind`, `trigger_date`) | Event that starts a deadline: availability, publication, intimation, tacit electronic intimation, or a manual start day |
+| Dia do começo | `Calculation::start_date` | Day excluded from counting (Art. 224 caput CPC; Art. 132 CC) |
+| Prazo em dobro | `DoubledReason` | Doubled procedural deadline chosen by the user (Arts. 180, 183, 186, 229 CPC); never inferred |
+| Recesso forense | `is_in_recess` | 20/12–20/01: course of procedural deadlines suspended (Art. 220 CPC) |
+| Intimação tácita | `TriggerKind::TacitElectronic` | Electronic intimation deemed made 10 calendar days after sending (Lei 11.419/2006 Art. 5º §3º) |
+| Memória de cálculo | `Calculation::trail` | Ordered calculation steps with date, event and legal basis, stored with `rule_version` |
+| Tribunal (J.TR) | `CourtRef` | Court identified by the CNJ number segments J and TR (Res. CNJ 65/2008), e.g. `8.26` |
 | Segredo de Justiça | `is_sealed` | Sealed proceeding (Art. 189 CPC) requiring restricted access & encryption |
 | DJEN / DJE | `Djen` / `Dje` | National / State Electronic Justice Gazettes |
 | Domicílio Judicial Eletrônico | `ElectronicDomicile` | CNJ portal for electronic citations and intimations |
