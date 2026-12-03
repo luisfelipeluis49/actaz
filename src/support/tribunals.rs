@@ -1,12 +1,12 @@
 //! Mapping between a court's CNJ `J.TR` code (Res. CNJ 65/2008) and the tribunal acronym DJEN uses
 //! (`siglaTribunal`, and `sigla` in `GET /api/v1/comunicacao/tribunal`).
 //!
-//! Res. CNJ 65/2008 numbers state courts (J = 8), electoral courts (J = 6) and state military courts (J = 9) by the
-//! alphabetical order of the state's name (01 AC … 26 SP, 27 TO), regional federal courts (J = 4) and labour courts
-//! (J = 5) by region, and superior courts with TR = 00. The official text was not reachable on 2026-12-03 (403 from
-//! atos.cnj.jus.br); the table was checked against live DJEN data instead (the CNJ numbers of TJAC, TJAP, TJAM,
-//! TJDFT, TJMT, TJMS, TJRO, TJRR, TJTO, TJMMG, TJMRS, TRE-AC, TRE-SP and TRT14 communications). TODO(legal): confirm
-//! against the resolution's text.
+//! Res. CNJ 65/2008 (Art. 1º §5º; compiled text with Res. 223/2016 and 477/2022, Anexos IV, VI and VII,
+//! atos.cnj.jus.br, checked 2026-12-03) numbers state courts (J = 8) and electoral courts (J = 6) 01 to 27 by the
+//! alphabetical order of the state's name, the Federal District included (01 AC … 25 SE, 26 SP, 27 TO), and the
+//! state military courts (J = 9) of MG, RS and SP as 13, 21 and 26. Regional federal courts (J = 4) and labour courts
+//! (J = 5) are numbered by region, and superior courts use TR = 00. The acronyms were also checked against live DJEN
+//! data (TJAC, TJAP, TJAM, TJDFT, TJMT, TJMS, TJRO, TJRR, TJTO, TJMMG, TJMRS, TRE-AC, TRE-SP and TRT14).
 
 use crate::support::deadlines::CourtRef;
 

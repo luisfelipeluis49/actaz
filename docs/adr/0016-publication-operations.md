@@ -43,7 +43,7 @@ See `docs/domain/publication-reviews.md`.
   date. `active` appears only on CJF and is ignored. 93 institutions were listed; STF is absent.
 - The firm's tribunals come from the CNJ number (`J.TR`) of its **active** cases, read through `LegalCase::text()`
   and only for cases the user may see (#28). `support::tribunals::djen_acronym` maps `J.TR` to DJEN's acronym
-  (Res. CNJ 65/2008 numbering, checked against live DJEN data because the CNJ site refused the request).
+  (Res. CNJ 65/2008 Art. 1º §5º and its annexes, compiled text checked on 2026-12-03, and live DJEN data).
 - A tribunal is flagged when the business days strictly between `last_sent_on` and today reach
   `DJEN_FRESHNESS_BUSINESS_DAYS` (default 2). Days are counted with the #25 court calendar for that tribunal
   (`court_calendar` + `is_excluded`): weekends, national holidays and the tribunal's own entries. Only TJSP, TRT2 and
