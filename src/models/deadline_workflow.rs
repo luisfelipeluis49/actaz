@@ -269,16 +269,11 @@ pub async fn file(
 }
 
 /// The double-check: a second user confirms the proof matches the deadline. Only now is the deadline cumprido.
-pub async fn approve(mut deadline: Deadline, actor: &User) -> laravel::Result<Deadline> {
+pub async fn approve(deadline: Deadline, actor: &User) -> laravel::Result<Deadline> {
     let (from, to) = transition(&deadline, WorkflowAction::Approve)?;
     let mut proof = reviewable_proof(&deadline, actor).await?;
 
     proof.record_review(REVIEW_APPROVED, actor, None).await?;
-    update!(deadline {
-        workflow_status: Some(to),
-        completed_at: Some(laravel::now().timestamp()),
-    })
-    .await?;
     log(
         &deadline,
         actor,
@@ -288,16 +283,8 @@ pub async fn approve(mut deadline: Deadline, actor: &User) -> laravel::Result<De
         json!({ "filing_proof_id": proof.id, "filed_by_id": proof.uploaded_by_id }),
     )
     .await?;
-    // Kept from #24 so the agenda, reports and existing tests keep reading completions the same way.
-    record_activity(
-        Some(deadline.firm_id),
-        Some(actor.id),
-        "deadline.completed",
-        Some("deadline"),
-        Some(deadline.id),
-        json!({ "legal_case_id": deadline.legal_case_id }),
-    )
-    .await?;
+    // Sets `completed_at` and logs `deadline.completed` as in #24, so the agenda and reports read it the same way.
+    let deadline = deadline.mark_completed(actor).await?;
 
     Ok(deadline)
 }

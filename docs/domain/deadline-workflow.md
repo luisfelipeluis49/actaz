@@ -114,6 +114,9 @@ means "approve the filing" (the spec of #29 mentioned `/cumprimento`, but the co
   `sha256` describe the plaintext file.
 - **Sealed case:** the file bytes are encrypted with the framework encrypter (`APP_KEY`), stored as `{ulid}.bin`; the
   protocol number and the return reason are encrypted too (`is_encrypted = true`). Members read them decrypted.
+  Proofs follow their case, like its publications: sealing a case later re-encrypts its existing proofs (new `.bin`
+  file, old plaintext file deleted), and unsealing writes them back in plain (`FilingProof::reseal_for_case`, called
+  from `LegalCase::write_text`).
 - **Download:** `GET /erp/juridico/prazos/{id}/comprovantes/{proof_id}` (policy `FilingProofPolicy::view`,
   `law.cases.view`, plus case visibility). The proof must belong to that deadline and firm, otherwise 404. The response
   is `Content-Disposition: attachment` with a neutral name (`comprovante-protocolo-{deadline}-{proof}.pdf`),

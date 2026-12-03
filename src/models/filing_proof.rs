@@ -179,14 +179,58 @@ impl FilingProof {
         hex::decode(encoded).map_err(|_| laravel::abort(500))
     }
 
+    /// Makes a case's proofs follow its sealing (#28 with #29): encrypted when it is sealed, plain again when it is
+    /// unsealed, like its publications. Called from `LegalCase::write_text`. The new file is written before the row
+    /// points to it, and the old one is deleted last, so a failure never loses the proof.
+    pub async fn reseal_for_case(firm_id: i64, case_id: i64, sealed: bool) -> laravel::Result<()> {
+        let deadline_ids = Deadline::query()
+            .filter(Deadline::firm_id.eq(firm_id) & Deadline::legal_case_id.eq(case_id))
+            .select_column(Deadline::id);
+        let proofs = FilingProof::query()
+            .filter(
+                FilingProof::firm_id.eq(firm_id)
+                    & FilingProof::deadline_id.is_in(deadline_ids)
+                    & FilingProof::is_encrypted.eq(!sealed),
+            )
+            .get()
+            .await?;
+        for mut proof in proofs {
+            let bytes = proof.contents().await?;
+            let protocol_number = proof.protocol_number_text()?;
+            let return_reason = proof.return_reason_text()?;
+            let old_path = proof.storage_path.clone();
+            let directory = old_path.rsplit_once('/').map_or("", |(dir, _)| dir).to_string();
+            let name = laravel::str::ulid().to_string().to_lowercase();
+            let disk = storage::disk(&proof.disk)?;
+
+            let (storage_path, protocol_number, return_reason) = if sealed {
+                let path = format!("{directory}/{name}.bin");
+                disk.put(&path, crypt::encrypt_string(&hex::encode(&bytes))?).await?;
+                (
+                    path,
+                    crypt::encrypt_string(&protocol_number)?,
+                    return_reason.map(|r| crypt::encrypt_string(&r)).transpose()?,
+                )
+            } else {
+                let path = format!("{directory}/{name}.{}", extension_for(&proof.mime));
+                disk.put(&path, bytes).await?;
+                (path, protocol_number, return_reason)
+            };
+            update!(proof {
+                storage_path: storage_path,
+                protocol_number: protocol_number,
+                return_reason: return_reason,
+                is_encrypted: sealed,
+            })
+            .await?;
+            disk.delete(&old_path).await?;
+        }
+        Ok(())
+    }
+
     /// Neutral download name: never the client's filename, which could reveal a sealed case.
     pub fn download_name(&self) -> String {
-        let extension = match self.mime.as_str() {
-            "application/pdf" => "pdf",
-            "image/jpeg" => "jpg",
-            "image/png" => "png",
-            _ => "bin",
-        };
+        let extension = extension_for(&self.mime);
         format!("comprovante-protocolo-{}-{}.{extension}", self.deadline_id, self.id)
     }
 
@@ -215,6 +259,15 @@ impl FilingProof {
             return crypt::decrypt_string(value);
         }
         Ok(value.to_string())
+    }
+}
+
+fn extension_for(mime: &str) -> &'static str {
+    match mime {
+        "application/pdf" => "pdf",
+        "image/jpeg" => "jpg",
+        "image/png" => "png",
+        _ => "bin",
     }
 }
 

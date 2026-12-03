@@ -890,3 +890,84 @@ async fn new_deadlines_without_an_assignee_land_in_triage_and_the_list_filters_b
 
     Ok(())
 }
+
+#[laravel::test]
+async fn the_filer_cannot_return_their_own_filing(app: Application) -> laravel::Result<()> {
+    let w = world(&app).await?;
+    storage::fake(FILING_PROOFS_DISK)?;
+    let deadline = deadline_in(
+        w.firm_a.id,
+        w.case_a.id,
+        WorkflowStatus::InProgress,
+        Some(w.autonomous.id),
+    )
+    .await;
+    file_as(&app, &w.autonomous, deadline.id).await;
+
+    app.post(url(deadline.id, "devolucao"))
+        .acting_as(&w.autonomous)
+        .from(&format!("/erp/juridico/prazos/{}", deadline.id))
+        .form([("reason", "Quero corrigir o anexo")])
+        .await
+        .assert_invalid_messages(&[("workflow", "quem protocolou não pode conferir")]);
+    assert_eq!(status_of(deadline.id).await, WorkflowStatus::Filed);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn sealing_a_case_encrypts_its_existing_proofs_and_unsealing_restores_them(
+    app: Application,
+) -> laravel::Result<()> {
+    let w = world(&app).await?;
+    let disk = storage::fake(FILING_PROOFS_DISK)?;
+    let mut case = create!(LegalCase::factory() {
+        firm_id: w.firm_a.id,
+        title: SEALED_TITLE_TEXT,
+        responsible_user_id: Some(w.autonomous.id),
+    })
+    .await?;
+    let deadline = deadline_in(w.firm_a.id, case.id, WorkflowStatus::InProgress, Some(w.autonomous.id)).await;
+    file_as(&app, &w.autonomous, deadline.id).await;
+    app.post(url(deadline.id, "devolucao"))
+        .acting_as(&w.admin)
+        .form([("reason", "Recibo ilegível")])
+        .await
+        .assert_redirect();
+    let plain = FilingProof::latest_for(&deadline).await?.expect("proof");
+    assert!(!plain.is_encrypted);
+
+    case.seal(w.admin.id).await?;
+
+    let sealed = FilingProof::find_or_fail(plain.id).await?;
+    assert!(sealed.is_encrypted);
+    assert!(sealed.storage_path.ends_with(".bin"));
+    disk.assert_missing(&plain.storage_path).await;
+    let stored = disk.get_with_limit(&sealed.storage_path, 1024 * 1024).await?;
+    assert!(!String::from_utf8_lossy(&stored).contains(PDF_MARKER));
+    assert_ne!(sealed.protocol_number, PROTOCOL);
+    assert_ne!(sealed.return_reason.as_deref(), Some("Recibo ilegível"));
+    assert_eq!(sealed.protocol_number_text()?, PROTOCOL);
+    assert_eq!(sealed.return_reason_text()?.as_deref(), Some("Recibo ilegível"));
+    assert_eq!(sealed.sha256, plain.sha256, "integrity value describes the plaintext");
+    let response = app
+        .get(format!(
+            "/erp/juridico/prazos/{}/comprovantes/{}",
+            deadline.id, sealed.id
+        ))
+        .acting_as(&w.autonomous)
+        .await;
+    response.assert_ok();
+    assert!(response.text().contains(PDF_MARKER));
+
+    case.unseal().await?;
+
+    let restored = FilingProof::find_or_fail(plain.id).await?;
+    assert!(!restored.is_encrypted);
+    assert!(restored.storage_path.ends_with(".pdf"));
+    assert_eq!(restored.protocol_number, PROTOCOL);
+    disk.assert_missing(&sealed.storage_path).await;
+    assert!(restored.contents().await?.starts_with(b"%PDF"));
+
+    Ok(())
+}

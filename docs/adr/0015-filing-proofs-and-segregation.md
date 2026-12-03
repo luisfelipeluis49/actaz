@@ -32,7 +32,9 @@ are in `docs/domain/deadline-workflow.md`.
    `crypt::encrypt_string` (AES-256-CBC + HMAC with `APP_KEY`). Hex was chosen over base64 to avoid a new dependency
    (`hex` is already used by the blind index); it costs about 2.7× the file size, acceptable for 5 MB receipts. The
    protocol number and any return reason are encrypted the same way. SHA-256 is computed on the plaintext so the
-   integrity value is comparable across sealed and unsealed proofs. Key rotation: `APP_PREVIOUS_KEYS` keeps old files
+   integrity value is comparable across sealed and unsealed proofs. Proofs follow their case's sealing, as #28 does
+   for publications: `LegalCase::write_text` calls `FilingProof::reseal_for_case`, which rewrites each proof
+   encrypted (or plain on unsealing) under a new name, updates the row, then deletes the old file. Key rotation: `APP_PREVIOUS_KEYS` keeps old files
    readable; a re-encryption job is a follow-up if keys are ever rotated (`TODO`).
 6. **Downloads through a handler.** `GET /erp/juridico/prazos/{id}/comprovantes/{proof_id}` loads the deadline through
    the sealed-case visibility helper, then the proof scoped to that deadline and firm (404 otherwise), authorises with

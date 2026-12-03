@@ -1,5 +1,5 @@
 use laravel::auth::policy;
-use laravel::model::{Faker, IntoCreate, create, factory, model};
+use laravel::model::{Faker, IntoCreate, create, factory, model, update};
 use laravel::time::{Dates, Timestamp, ToSpan, civil};
 use laravel::validation::InvalidInput;
 use serde_json::json;
@@ -67,6 +67,11 @@ impl DeadlinePolicy {
         FirmUser::user_has_permission(user.id, deadline.firm_id, "law.cases.manage")
             .await
             .unwrap_or(false)
+    }
+
+    /// Completing a deadline: since #29 that is the double-check (kept under its #24 name for other modules).
+    pub async fn complete(user: &User, deadline: &Deadline) -> bool {
+        Self::double_check(user, deadline).await
     }
 
     /// Reviewing a filing (approve or return). Segregation (never the filer) is enforced by the workflow (#29).
@@ -190,6 +195,34 @@ pub async fn create_deadline_for_case(
     .await?;
 
     Ok(deadline)
+}
+
+impl Deadline {
+    /// Marks the deadline cumprido and logs `deadline.completed` (#24). Since #29 only the double-check
+    /// (`deadline_workflow::approve`) calls it from the UI; kept for other modules and tests.
+    pub async fn mark_completed(mut self, actor: &User) -> laravel::Result<Deadline> {
+        if self.completed_at.is_some() {
+            return Ok(self);
+        }
+
+        update!(self {
+            completed_at: Some(laravel::now().timestamp()),
+            workflow_status: Some(WorkflowStatus::Completed),
+        })
+        .await?;
+
+        record_activity(
+            Some(self.firm_id),
+            Some(actor.id),
+            "deadline.completed",
+            Some("deadline"),
+            Some(self.id),
+            json!({ "legal_case_id": self.legal_case_id }),
+        )
+        .await?;
+
+        Ok(self)
+    }
 }
 
 fn kind_name(kind: DeadlineKind) -> &'static str {
