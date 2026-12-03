@@ -3,10 +3,12 @@
 //! Every rule is documented, with the statutory text it implements, in `docs/domain/deadlines.md`.
 //! Changing any computation here requires bumping [`RULE_VERSION`] and adding tests that cite the rule.
 
+mod backward;
 mod calendar;
 mod court_calendar;
 mod procedural;
 mod substantive;
+mod superior_courts;
 
 pub use substantive::add_months;
 
@@ -19,6 +21,7 @@ pub use calendar::{
     is_in_recess,
 };
 pub use court_calendar::{CalendarEntryRef, CalendarEntryType, CourtCalendar, LocalCalendarEntry, OutageDetails};
+pub use superior_courts::{STF_SEGMENT, STJ_SEGMENT, touches_vacation};
 
 /// Identifies the rule set that produced a stored calculation, so later rule changes never silently rewrite history.
 ///
@@ -26,8 +29,12 @@ pub use court_calendar::{CalendarEntryRef, CalendarEntryType, CourtCalendar, Loc
 /// (#25); `.3` Lei 5.010/1966 Art. 62 in the higher courts (#98); `.4` doubling warnings (#98); `.5` recess warning
 /// periods for substantive deadlines (#98); `.6` judicial vs extrajudicial substantive deadlines (#98);
 /// `.7` electronic citation confirmed trigger (#98); `.8` outage qualification, the "or" rule (#98);
-/// `.9` earlier alternative when an outage postpones the start day (#98).
-pub const RULE_VERSION: &str = "2026-12-03.10";
+/// `.9` earlier alternative when an outage postpones the start day (#98); `.10` civil-holiday flag (#100).
+/// `2026-12-04.1` doubling warnings tell legal from case-law bans (#103, I2); `.2` partial hours postponing the end
+/// day warn to file by the original date (#103, I8); `.3` electronic citation: the 4th business day is never
+/// protracted (#103, I5); `.4` backward counting from a hearing (#103, F4); `.5` the same act via DJEN and a portal,
+/// the earlier date wins (#103, F3); `.6` STF and STJ warnings: férias, "DJ do dia", personal intimation (#104).
+pub const RULE_VERSION: &str = "2026-12-04.6";
 
 /// Upper bound on any day-by-day walk, so a misconfigured calendar can never loop forever.
 const MAX_WALK_DAYS: u32 = 20_000;
@@ -81,6 +88,58 @@ pub enum TriggerKind {
     /// Date the party confirmed receipt of an electronic citation (CPC Art. 231 IX; Res. CNJ 455/2022 Art. 20 §3º-B):
     /// the response deadline starts to run on the 5th business day after it (#98, item 5).
     ElectronicCitationConfirmed,
+    /// The date of an event (a hearing) the act must precede: the deadline is counted **backwards** from it, the event
+    /// day excluded, in business days, and never moved later (#103, F4; e.g. CPC Art. 334 §5º, "com 10 (dez) dias de
+    /// antecedência, contados da data da audiência").
+    BackwardFromEvent,
+}
+
+impl TriggerKind {
+    /// Triggers that come from an electronic portal (Domicílio Judicial Eletrônico or the court's own system), as
+    /// opposed to the DJe/DJEN gazette (#103, F3).
+    pub fn is_portal(self) -> bool {
+        matches!(
+            self,
+            Self::Intimation | Self::TacitElectronic | Self::ElectronicCitationConfirmed
+        )
+    }
+
+    /// Triggers that come from the electronic gazette (DJe/DJEN).
+    pub fn is_gazette(self) -> bool {
+        matches!(self, Self::Availability | Self::Publication)
+    }
+}
+
+/// The second channel of the same act (#103, F3): the intimation through a portal (Domicílio Judicial Eletrônico or
+/// the court's system) when the act was also published in the DJEN. Both dates are computed and the earlier one is
+/// the fatal date (Tema 1.180 STJ × Res. CNJ 455/2022; earlier date when in doubt). The portal integration (#82)
+/// fills it from the Domicílio.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlternateTrigger {
+    pub kind: TriggerKind,
+    pub date: Date,
+}
+
+/// Which channel's date became the fatal date when a deadline has an [`AlternateTrigger`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AdoptedChannel {
+    /// The main trigger (the DJe/DJEN).
+    Primary,
+    /// The portal intimation.
+    Alternate,
+}
+
+/// Both channels' results, stored with the calculation (#103, F3).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelComparison {
+    pub adopted: AdoptedChannel,
+    pub primary_trigger_kind: TriggerKind,
+    pub primary_trigger_date: Date,
+    pub primary_fatal_date: Date,
+    pub alternate_trigger_kind: TriggerKind,
+    pub alternate_trigger_date: Date,
+    pub alternate_fatal_date: Date,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
@@ -139,6 +198,27 @@ pub struct DeadlineRequest {
     pub court: CourtRef,
     /// Business days between the internal target (`soft_deadline`) and the fatal date.
     pub soft_offset_days: u32,
+    /// The portal intimation of the same act, when it also came through the DJEN (#103, F3). `None` for every
+    /// deadline stored before rule version `2026-12-04.5`.
+    pub alternate_trigger: Option<AlternateTrigger>,
+}
+
+impl DeadlineRequest {
+    /// First day the calendar must cover for this request: backward deadlines walk back from the event, and a
+    /// portal trigger may come before the DJEN one. Loading less would drop holidays and give a **later** backward
+    /// date (#103, F4).
+    pub fn calendar_from(&self) -> Date {
+        let mut from = self.trigger_date;
+        if let Some(alternate) = self.alternate_trigger {
+            from = from.min(alternate.date);
+        }
+        if self.trigger_kind == TriggerKind::BackwardFromEvent {
+            // N business days back, plus the Art. 220 recess and a year of holidays and suspensions as margin.
+            let margin = i64::from(self.length).saturating_mul(2).saturating_add(400);
+            from = from.checked_sub(margin.days()).unwrap_or(from);
+        }
+        from
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -186,6 +266,9 @@ pub struct Calculation {
     /// calendars and for calculations stored before rule version `2026-12-03.2`.
     #[serde(default)]
     pub calendar_entries: Vec<CalendarEntryRef>,
+    /// Both channels' fatal dates when the request had an [`AlternateTrigger`] (#103, F3).
+    #[serde(default)]
+    pub channels: Option<ChannelComparison>,
 }
 
 impl Calculation {
@@ -209,6 +292,13 @@ pub enum DeadlineError {
     InvalidLength,
     #[error("A data calculada está fora do intervalo suportado.")]
     DateOutOfRange,
+    #[error(
+        "A intimação pelo portal (Domicílio Judicial Eletrônico ou sistema do tribunal) só se combina com um prazo \
+         processual cujo marco inicial seja a disponibilização ou a publicação no DJe/DJEN."
+    )]
+    InvalidAlternateTrigger,
+    #[error("A contagem para trás a partir de uma audiência vale só para prazos processuais em dias úteis, sem dobra.")]
+    InvalidBackwardDeadline,
 }
 
 /// Computes a deadline. Deterministic: the same request and calendar always give the same result.
@@ -217,24 +307,103 @@ pub fn calculate(request: &DeadlineRequest, calendar: &dyn NonWorkingDays) -> Re
         return Err(DeadlineError::InvalidLength);
     }
 
-    let mut calculation = match request.kind {
-        DeadlineKind::Procedural => procedural::calculate(request, calendar)?,
-        DeadlineKind::Substantive => substantive::calculate(request, calendar)?,
+    let Some(alternate) = request.alternate_trigger else {
+        return calculate_single(request, calendar);
+    };
+    if request.kind != DeadlineKind::Procedural || !request.trigger_kind.is_gazette() || !alternate.kind.is_portal() {
+        return Err(DeadlineError::InvalidAlternateTrigger);
+    }
+
+    let primary_request = DeadlineRequest {
+        alternate_trigger: None,
+        ..request.clone()
+    };
+    let alternate_request = DeadlineRequest {
+        trigger_kind: alternate.kind,
+        trigger_date: alternate.date,
+        ..primary_request.clone()
+    };
+    let primary = calculate_single(&primary_request, calendar)?;
+    let alternate_calculation = calculate_single(&alternate_request, calendar)?;
+    Ok(adopt_earlier_channel(
+        &primary_request,
+        primary,
+        &alternate_request,
+        alternate_calculation,
+    ))
+}
+
+/// #103, F3 (Tema 1.180 STJ × Res. CNJ 455/2022): the earlier fatal date is adopted, the other is shown in a warning
+/// with the text of the #81 round-2 decision. On a tie the DJEN calculation is kept.
+fn adopt_earlier_channel(
+    primary_request: &DeadlineRequest,
+    primary: Calculation,
+    alternate_request: &DeadlineRequest,
+    alternate: Calculation,
+) -> Calculation {
+    let adopted = if alternate.fatal_date < primary.fatal_date {
+        AdoptedChannel::Alternate
+    } else {
+        AdoptedChannel::Primary
+    };
+    let channels = ChannelComparison {
+        adopted,
+        primary_trigger_kind: primary_request.trigger_kind,
+        primary_trigger_date: primary_request.trigger_date,
+        primary_fatal_date: primary.fatal_date,
+        alternate_trigger_kind: alternate_request.trigger_kind,
+        alternate_trigger_date: alternate_request.trigger_date,
+        alternate_fatal_date: alternate.fatal_date,
+    };
+    let (mut chosen, other) = match adopted {
+        AdoptedChannel::Primary => (primary, alternate),
+        AdoptedChannel::Alternate => (alternate, primary),
+    };
+
+    let mut entries = chosen.calendar_entries.clone();
+    entries.extend(other.calendar_entries.iter().cloned());
+    entries.sort();
+    entries.dedup();
+    chosen.calendar_entries = entries;
+
+    let message = format!(
+        "Duplicidade de canais (Tema 1.180 STJ × Res. CNJ 455/2022): data mais cedo adotada ({}). Data pelo outro \
+         canal: {}. Conferir certidão nos autos.",
+        format_date_br(chosen.fatal_date),
+        format_date_br(other.fatal_date)
+    );
+    push_warning(&mut chosen, "duplicate_channels", message);
+    chosen.channels = Some(channels);
+    chosen
+}
+
+fn calculate_single(request: &DeadlineRequest, calendar: &dyn NonWorkingDays) -> Result<Calculation, DeadlineError> {
+    let mut calculation = match (request.kind, request.trigger_kind) {
+        (_, TriggerKind::BackwardFromEvent) => backward::calculate(request, calendar)?,
+        (DeadlineKind::Procedural, _) => procedural::calculate(request, calendar)?,
+        (DeadlineKind::Substantive, _) => substantive::calculate(request, calendar)?,
     };
 
     calendar_warnings(request, calendar, &mut calculation);
+    superior_courts::warnings(request, &mut calculation);
 
-    let window_start = request.trigger_date.min(calculation.start_date);
-    let window_end = calculation
-        .trail
-        .iter()
-        .map(|step| step.date)
-        .max()
-        .unwrap_or(calculation.fatal_date)
-        .max(calculation.fatal_date);
+    let (window_start, window_end) = calculation_window(request, &calculation);
     calculation.calendar_entries = calendar.entry_refs(&request.court, window_start, window_end);
 
     Ok(calculation)
+}
+
+/// First and last day a calculation looked at: the trigger, every trail step and the fatal date. Backward deadlines
+/// end before their trigger, so both ends are taken as min and max.
+pub(crate) fn calculation_window(request: &DeadlineRequest, calculation: &Calculation) -> (Date, Date) {
+    let dates = calculation.trail.iter().map(|step| step.date).chain([
+        request.trigger_date,
+        calculation.start_date,
+        calculation.fatal_date,
+    ]);
+    let start = dates.clone().min().unwrap_or(request.trigger_date);
+    let end = dates.max().unwrap_or(request.trigger_date);
+    (start, end)
 }
 
 /// Walks back `offset` business days from the fatal date; never later than the fatal date (internal target).
@@ -306,7 +475,18 @@ pub fn format_date_br(date: Date) -> String {
 fn calendar_warnings(request: &DeadlineRequest, calendar: &dyn NonWorkingDays, calculation: &mut Calculation) {
     let has_local_calendar = calendar.has_local_calendar(&request.court);
 
-    if !has_local_calendar {
+    if !has_local_calendar && request.trigger_kind == TriggerKind::BackwardFromEvent {
+        // Counting backwards, a missing holiday makes the date LATER than the real one: the opposite of the
+        // forward case, so the user is told plainly (#103, F4).
+        push_warning(
+            calculation,
+            "court_calendar_missing",
+            "Calendário específico do tribunal não configurado: na contagem para trás, feriados locais e suspensões \
+             não cadastrados deixam a data-limite calculada MAIS TARDE que a real. Confira o calendário do tribunal \
+             e, na dúvida, cumpra antes."
+                .to_string(),
+        );
+    } else if !has_local_calendar {
         let scope = if request.court.observes_federal_justice_holidays() {
             "feriados nacionais, os feriados da Justiça Federal e dos Tribunais Superiores (Lei 5.010/1966, Art. 62)"
         } else {

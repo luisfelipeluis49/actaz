@@ -11,7 +11,10 @@ use laravel::time::civil::Date;
 use serde::{Deserialize, Serialize};
 
 use super::calendar::{CourtRef, NationalCalendar, NonWorkingDays, NonWorkingKind, NonWorkingReason};
-use super::{Calculation, DeadlineError, DeadlineRequest, StepKind, calculate, format_date_br, push_warning};
+use super::{
+    Calculation, DeadlineError, DeadlineRequest, StepKind, TriggerKind, calculate, calculation_window, format_date_br,
+    push_warning,
+};
 
 /// Identifies one revision of a calendar entry; stored in the calculation so later changes stay auditable.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -215,8 +218,14 @@ impl CourtCalendar {
     }
 
     fn coverage_warnings(&self, request: &DeadlineRequest, calculation: &mut Calculation) {
-        let from = request.trigger_date.min(calculation.start_date);
-        let to = calculation.fatal_date;
+        // Backward deadlines (#103, F4) end before their trigger, and a portal trigger (F3) may precede the DJEN
+        // one, so the window is the min and max of every date the calculation used.
+        let (mut from, mut to) = calculation_window(request, calculation);
+        if let Some(alternate) = request.alternate_trigger {
+            from = from.min(alternate.date);
+            to = to.max(alternate.date);
+        }
+        let backward = request.trigger_kind == TriggerKind::BackwardFromEvent;
 
         if !self.covered_years.is_empty() {
             let missing: Vec<String> = (from.year()..=to.year())
@@ -224,13 +233,18 @@ impl CourtCalendar {
                 .map(|year| year.to_string())
                 .collect();
             if !missing.is_empty() {
+                let effect = if backward {
+                    "o que, na contagem para trás, deixa a data-limite calculada MAIS TARDE que a real: na dúvida, \
+                     cumpra antes"
+                } else {
+                    "o que deixa a data calculada mais cedo que a real (direção conservadora)"
+                };
                 push_warning(
                     calculation,
                     "court_calendar_year_missing",
                     format!(
                         "O calendário do tribunal não está completo para {}: feriados e suspensões locais desse \
-                         período podem faltar, o que deixa a data calculada mais cedo que a real (direção \
-                         conservadora).",
+                         período podem faltar, {effect}.",
                         missing.join(", ")
                     ),
                 );

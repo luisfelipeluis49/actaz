@@ -26,6 +26,7 @@ fn request(trigger_kind: TriggerKind, trigger: &str, length: u32) -> DeadlineReq
         substantive_nature: None,
         court: tjsp(),
         soft_offset_days: 2,
+        alternate_trigger: None,
     }
 }
 

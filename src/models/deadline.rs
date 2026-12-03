@@ -7,8 +7,8 @@ use serde_json::json;
 use crate::models::deadline_workflow::{DOUBLE_CHECK_PERMISSION, WorkflowStatus};
 use crate::models::{FirmUser, LegalCase, User, record_activity};
 use crate::support::deadlines::{
-    Calculation, CourtCalendar, CourtRef, DeadlineError, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit,
-    SubstantiveNature, TriggerKind,
+    AlternateTrigger, Calculation, CourtCalendar, CourtRef, DeadlineError, DeadlineKind, DeadlineRequest,
+    DoubledReason, LengthUnit, SubstantiveNature, TriggerKind,
 };
 
 #[model]
@@ -40,6 +40,9 @@ pub struct Deadline {
     /// version `2026-12-03.6`, which the engine reads as judicial.
     pub substantive_nature: Option<SubstantiveNature>,
     pub court_ref: Option<String>,
+    /// The portal intimation of the same act (#103, F3). Both NULL on single-trigger deadlines.
+    pub alternate_trigger_kind: Option<TriggerKind>,
+    pub alternate_trigger_date: Option<civil::Date>,
     /// Calculation trail, warnings and `rule_version` exactly as computed when the deadline was created.
     pub calculation: Option<serde_json::Value>,
     #[default]
@@ -103,6 +106,12 @@ pub async fn court_calendar(firm_id: i64, court: &CourtRef, from: civil::Date) -
     crate::models::calendar_entry::court_calendar(firm_id, court, from).await
 }
 
+/// The calendar a request needs, loaded from [`DeadlineRequest::calendar_from`]: earlier than the trigger for a
+/// backward deadline (#103, F4) or an earlier portal trigger (#103, F3). Use it for every calculation.
+pub async fn calendar_for(firm_id: i64, request: &DeadlineRequest) -> laravel::Result<CourtCalendar> {
+    court_calendar(firm_id, &request.court, request.calendar_from()).await
+}
+
 /// Rebuilds the engine request from a stored deadline, or `None` for rows created before the engine (#24).
 pub fn request_for(deadline: &Deadline) -> Option<DeadlineRequest> {
     let kind = match deadline.kind.as_str() {
@@ -126,6 +135,10 @@ pub fn request_for(deadline: &Deadline) -> Option<DeadlineRequest> {
             .and_then(CourtRef::parse)
             .unwrap_or_default(),
         soft_offset_days: u32::try_from(deadline.soft_offset_days).unwrap_or(0),
+        alternate_trigger: match (deadline.alternate_trigger_kind, deadline.alternate_trigger_date) {
+            (Some(kind), Some(date)) => Some(AlternateTrigger { kind, date }),
+            _ => None,
+        },
     })
 }
 
@@ -140,11 +153,13 @@ pub fn court_for(explicit: Option<&str>, legal_case: &LegalCase) -> CourtRef {
 
 /// Runs the engine and turns rule violations into pt-BR validation errors on the matching form field.
 pub async fn calculate_or_invalid(firm_id: i64, request: &DeadlineRequest) -> laravel::Result<Calculation> {
-    let calendar = court_calendar(firm_id, &request.court, request.trigger_date).await?;
+    let calendar = calendar_for(firm_id, request).await?;
     calendar.calculate(request).map_err(|error| {
         let field = match error {
             DeadlineError::ProceduralRequiresBusinessDays | DeadlineError::SubstantiveRequiresCalendarUnit => "unit",
             DeadlineError::DoublingRequiresProcedural => "doubled_reason",
+            DeadlineError::InvalidAlternateTrigger => "alternate_trigger_kind",
+            DeadlineError::InvalidBackwardDeadline => "trigger_kind",
             DeadlineError::InvalidLength => "length",
             DeadlineError::DateOutOfRange => "trigger_date",
         };
@@ -184,6 +199,8 @@ pub async fn create_deadline_for_case(
         substantive_nature: (request.kind == DeadlineKind::Substantive)
             .then(|| request.substantive_nature.unwrap_or_default()),
         court_ref: request.court.code(),
+        alternate_trigger_kind: request.alternate_trigger.map(|a| a.kind),
+        alternate_trigger_date: request.alternate_trigger.map(|a| a.date),
         calculation: Some(stored_calculation),
         soft_offset_days: i32::try_from(request.soft_offset_days).unwrap_or(0),
     })

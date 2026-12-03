@@ -28,6 +28,7 @@ fn procedural(trigger_kind: TriggerKind, trigger: &str, length: u32, court_code:
         substantive_nature: None,
         court: court(court_code),
         soft_offset_days: 2,
+        alternate_trigger: None,
     }
 }
 
@@ -126,9 +127,9 @@ fn doubling_warnings_name_every_statutory_exception() {
         "Art. 535 CPC",
         "Art. 910 CPC",
         "Lei 12.016/2009",
-        "Lei 10.259/2001, Art. 9º",
-        "Lei 12.153/2009, Art. 7º",
-        "controle concentrado",
+        // #103, I2: the legal bans and the case-law ban are told apart (wording of the #81 round-2 decision).
+        "vedação legal expressa (Leis 10.259/2001 art. 9º e 12.153/2009 art. 7º",
+        "controle concentrado de constitucionalidade há vedação jurisprudencial",
     ] {
         assert!(conditions.contains(expected), "missing {expected}: {conditions}");
     }
@@ -148,6 +149,8 @@ fn doubling_warnings_name_every_statutory_exception() {
     let message = warning(&co_parties, "doubled_deadline_conditions");
     assert!(message.contains("autos eletrônicos"));
     assert!(message.contains("Juizados Especiais"));
+    assert!(message.contains("Lei 9.099/1995 (vedação jurisprudencial"));
+    assert!(message.contains("§2º, vedação legal"));
     assert!(co_parties.has_warning("doubling_does_not_stack"));
 
     // Without doubling, none of these warnings appear.
@@ -189,6 +192,7 @@ fn substantive_days(trigger: &str, days: u32, court_code: &str) -> DeadlineReque
         substantive_nature: None,
         court: court(court_code),
         soft_offset_days: 2,
+        alternate_trigger: None,
     }
 }
 

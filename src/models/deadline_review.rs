@@ -227,8 +227,7 @@ async fn propose(deadline: &Deadline, entry: &CalendarEntry, actor_id: Option<i6
     let Some(request) = request_for(deadline) else {
         return Ok(false);
     };
-    let calendar =
-        crate::models::calendar_entry::court_calendar(deadline.firm_id, &request.court, request.trigger_date).await?;
+    let calendar = crate::models::deadline::calendar_for(deadline.firm_id, &request).await?;
     let Ok(calculation) = calendar.calculate(&request) else {
         return Ok(false);
     };

@@ -32,6 +32,7 @@ pub fn calculate(request: &DeadlineRequest, calendar: &dyn NonWorkingDays) -> Re
         warnings: Vec::new(),
         rule_version: RULE_VERSION.to_string(),
         calendar_entries: Vec::new(),
+        channels: None,
     };
 
     let nominal_end = match request.unit {
