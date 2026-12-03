@@ -14,3 +14,5 @@ The screenshots were taken with the cookie notice dismissed and the chatbot clos
 | `/clientes` | [1440](clientes-desktop.jpg) | [768](clientes-tablet.jpg) | [375](clientes-mobile.jpg) |
 | `/contato` | [1440](contato-desktop.jpg) | [768](contato-tablet.jpg) | [375](contato-mobile.jpg) |
 | `/privacidade` | [1440](privacidade-desktop.jpg) | [768](privacidade-tablet.jpg) | [375](privacidade-mobile.jpg) |
+
+`chatbot-mobile.jpg` shows the website assistant at 375px with live Gemini answers (ADR 0010): one question about a practice area, and one asking for a case estimate, which it declines and hands off to the team.
