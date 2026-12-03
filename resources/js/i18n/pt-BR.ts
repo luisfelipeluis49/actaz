@@ -35,4 +35,12 @@ export const ptBR = {
         badge: 'Módulo em implantação',
         hint: 'Nenhum registro cadastrado ainda. Este módulo será habilitado nas próximas etapas do roadmap.',
     },
+    errors: {
+        404: 'Página não encontrada',
+        419: 'Sessão expirada. Recarregue a página e tente novamente.',
+        429: 'Muitas tentativas. Aguarde um minuto e tente novamente.',
+        500: 'Erro interno do servidor',
+        503: 'Serviço temporariamente indisponível',
+        fallback: 'Não foi possível concluir a solicitação',
+    } as Record<number | 'fallback', string>,
 } as const;

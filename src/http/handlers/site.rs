@@ -246,17 +246,32 @@ pub async fn chatbot_faq(request: Request) -> laravel::Result<Json<serde_json::V
 #[laravel::input]
 #[validate(anyone)]
 pub struct ContactForm {
-    #[validate(required, max_length(120))]
+    #[validate(
+        required.message("Informe seu nome."),
+        max_length(120).message("Use no máximo :max caracteres."),
+    )]
     pub first_name: String,
-    #[validate(required, max_length(120))]
+    #[validate(
+        required.message("Informe seu sobrenome."),
+        max_length(120).message("Use no máximo :max caracteres."),
+    )]
     pub last_name: String,
-    #[validate(required, max_length(50))]
+    #[validate(
+        required.message("Informe seu telefone."),
+        max_length(50).message("Use no máximo :max caracteres."),
+    )]
     pub phone: String,
-    #[validate(required, email, max_length(255))]
+    #[validate(
+        required.message("Informe seu e-mail."),
+        email.message("Informe um e-mail válido."),
+        max_length(255).message("Use no máximo :max caracteres."),
+    )]
     pub email: String,
-    #[validate(max_length(5000))]
+    #[validate(max_length(5000).message("Use no máximo :max caracteres."))]
     pub message: Option<String>,
-    #[validate(accepted)]
+    #[validate(accepted.message(
+        "Para enviar, autorize o uso dos seus dados pessoais conforme a LGPD."
+    ))]
     pub lgpd_consent: bool,
     /// Honeypot: real visitors never see or fill this field.
     #[serde(default)]
@@ -266,21 +281,39 @@ pub struct ContactForm {
 #[laravel::input]
 #[validate(anyone)]
 pub struct BookingForm {
-    #[validate(required, max_length(255))]
+    #[validate(
+        required.message("Informe seu nome."),
+        max_length(255).message("Use no máximo :max caracteres."),
+    )]
     pub name: String,
-    #[validate(required, email, max_length(255))]
+    #[validate(
+        required.message("Informe seu e-mail."),
+        email.message("Informe um e-mail válido."),
+        max_length(255).message("Use no máximo :max caracteres."),
+    )]
     pub email: String,
-    #[validate(required, max_length(50))]
+    #[validate(
+        required.message("Informe seu telefone."),
+        max_length(50).message("Use no máximo :max caracteres."),
+    )]
     pub phone: String,
-    #[validate(required, max_length(64))]
+    #[validate(
+        required.message("Escolha a área de atuação."),
+        max_length(64).message("Use no máximo :max caracteres."),
+    )]
     pub area: String,
-    #[validate(required, date)]
+    #[validate(required.message("Escolha a data."), date.message("Informe uma data válida."))]
     pub date: String,
-    #[validate(required, max_length(5))]
+    #[validate(
+        required.message("Escolha o horário."),
+        max_length(5).message("Use no máximo :max caracteres."),
+    )]
     pub time: String,
-    #[validate(max_length(5000))]
+    #[validate(max_length(5000).message("Use no máximo :max caracteres."))]
     pub message: Option<String>,
-    #[validate(accepted)]
+    #[validate(accepted.message(
+        "Para enviar, autorize o uso dos seus dados pessoais conforme a LGPD."
+    ))]
     pub lgpd_consent: bool,
     #[serde(default)]
     pub website: Option<String>,
@@ -335,15 +368,30 @@ pub async fn store_booking(input: ValidRequest<BookingForm>) -> laravel::Result<
 #[laravel::input]
 #[validate(anyone)]
 pub struct ChatbotLeadForm {
-    #[validate(required, max_length(120))]
+    #[validate(
+        required.message("Informe seu nome."),
+        max_length(120).message("Use no máximo :max caracteres."),
+    )]
     pub name: String,
-    #[validate(required, email, max_length(255))]
+    #[validate(
+        required.message("Informe seu e-mail."),
+        email.message("Informe um e-mail válido."),
+        max_length(255).message("Use no máximo :max caracteres."),
+    )]
     pub email: String,
-    #[validate(required, max_length(255))]
+    #[validate(
+        required.message("Informe o assunto."),
+        max_length(255).message("Use no máximo :max caracteres."),
+    )]
     pub subject: String,
-    #[validate(required, max_length(5000))]
+    #[validate(
+        required.message("Descreva sua solicitação."),
+        max_length(5000).message("Use no máximo :max caracteres."),
+    )]
     pub description: String,
-    #[validate(accepted)]
+    #[validate(accepted.message(
+        "Para enviar, autorize o uso dos seus dados pessoais conforme a LGPD."
+    ))]
     pub lgpd_consent: bool,
 }
 

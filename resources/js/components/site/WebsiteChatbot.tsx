@@ -2,6 +2,7 @@ import { useForm } from '@inertiajs/react';
 import { useEffect, useRef, useState } from 'react';
 
 import { initialChatState, transitionChat } from './chatbot-state.js';
+import { RATE_LIMIT_MESSAGE } from './form';
 
 type Faq = { question: string; answer: string };
 type Extractor = (text: string, options?: { pooling?: string; normalize?: boolean }) => Promise<{ data: Float32Array }>;
@@ -99,6 +100,16 @@ export default function WebsiteChatbot() {
     const fieldRef = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
     const questionRef = useRef<HTMLInputElement>(null);
     const form = useForm({ name: '', email: '', subject: '', description: '', lgpd_consent: false });
+    const [rateLimited, setRateLimited] = useState(false);
+    const sendRef = useRef<HTMLButtonElement>(null);
+
+    // The send button is disabled while sending, which drops focus to <body>; return it once sending ends.
+    const wasSending = useRef(false);
+    useEffect(() => {
+        const finished = wasSending.current && !form.processing;
+        wasSending.current = form.processing;
+        if (finished && document.activeElement === document.body) sendRef.current?.focus();
+    }, [form.processing]);
 
     useEffect(() => {
         if (!open) return;
@@ -158,6 +169,12 @@ export default function WebsiteChatbot() {
     function submitLead(event: React.FormEvent<HTMLFormElement>) {
         event.preventDefault();
         form.post('/chatbot/leads', {
+            onStart: () => setRateLimited(false),
+            onHttpException: (response) => {
+                if (response.status !== 429) return;
+                setRateLimited(true);
+                return false;
+            },
             onSuccess: () => {
                 setChat({ phase: 'complete', step: 0, values: { name: '', email: '', subject: '', description: '' } });
                 form.reset();
@@ -301,6 +318,7 @@ export default function WebsiteChatbot() {
                     {chat.phase === 'ready' && (
                         <form onSubmit={submitLead} className="flex flex-col gap-3 text-sm">
                             <p>Confira e autorize o envio dos seus dados à equipe do escritório.</p>
+                            {rateLimited && <p role="alert">{RATE_LIMIT_MESSAGE}</p>}
                             {Object.entries(form.errors).length > 0 && (
                                 <div role="alert">
                                     <p>Revise os dados antes de enviar:</p>
@@ -330,7 +348,11 @@ export default function WebsiteChatbot() {
                                 />
                                 Autorizo o contato e o tratamento dos dados para responder a esta solicitação.
                             </label>
-                            <button disabled={form.processing} className="rounded bg-navy px-3 py-2 text-white">
+                            <button
+                                ref={sendRef}
+                                disabled={form.processing}
+                                className="rounded bg-navy px-3 py-2 text-white"
+                            >
                                 {form.processing ? 'Enviando…' : 'Enviar solicitação'}
                             </button>
                         </form>

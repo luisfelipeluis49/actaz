@@ -195,3 +195,45 @@ async fn chatbot_faq_uses_the_host_resolved_firm(app: Application) -> laravel::R
     assert!(faq[0]["answer"].as_str().is_some());
     Ok(())
 }
+
+#[laravel::test]
+async fn website_form_errors_are_in_brazilian_portuguese(app: Application) -> laravel::Result<()> {
+    app.seed(seeders::database).await;
+
+    app.post("/contato")
+        .json(json!({ "email": "nao-e-email" }))
+        .await
+        .assert_status(422)
+        .assert_invalid_messages(&[
+            ("first_name", "Informe seu nome."),
+            ("last_name", "Informe seu sobrenome."),
+            ("phone", "Informe seu telefone."),
+            ("email", "Informe um e-mail válido."),
+            ("lgpd_consent", "Para enviar, autorize o uso dos seus dados"),
+        ]);
+
+    app.post("/agendamento")
+        .json(json!({ "date": "amanhã" }))
+        .await
+        .assert_status(422)
+        .assert_invalid_messages(&[
+            ("name", "Informe seu nome."),
+            ("email", "Informe seu e-mail."),
+            ("area", "Escolha a área de atuação."),
+            ("date", "Informe uma data válida."),
+            ("time", "Escolha o horário."),
+        ]);
+
+    app.post("/chatbot/leads")
+        .json(json!({ "email": "nao-e-email" }))
+        .await
+        .assert_status(422)
+        .assert_invalid_messages(&[
+            ("name", "Informe seu nome."),
+            ("email", "Informe um e-mail válido."),
+            ("subject", "Informe o assunto."),
+            ("description", "Descreva sua solicitação."),
+            ("lgpd_consent", "Para enviar, autorize o uso dos seus dados"),
+        ]);
+    Ok(())
+}
