@@ -2,7 +2,7 @@
 
 Captured from the local production build on 2026-12-02 in Chromium at device scale factor 1. The full-page JPEGs use 1440 × 1000, 768 × 1024, and 375 × 812 viewports. The capture checks waited for fonts and scrolled each page to load its images.
 
-The screenshots show the site after choosing **Recusar mapa**. The Contact screenshot therefore shows the map placeholder and directions link, and the chatbot is closed on all pages.
+The screenshots were taken with the cookie notice dismissed and the chatbot closed. The Contact screenshots show the loaded Google Maps embed, and at 375px the wrapped address and e-mail rows. Contact was captured with a viewport as tall as the page, so the cross-origin map frame renders; its layout height matches the full-page capture.
 
 | Route | Desktop | Tablet | Mobile |
 | --- | --- | --- | --- |
