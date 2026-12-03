@@ -337,7 +337,7 @@ export default function DeadlinesCreate({ firm, cases, members, courts }: Props)
                             id="doubled_reason"
                             label="Prazo em dobro"
                             error={errors.doubled_reason}
-                            hint="Escolha apenas quando a contagem em dobro se aplicar ao caso; o sistema nunca presume."
+                            hint="Escolha apenas quando a contagem em dobro se aplicar ao caso; o sistema nunca presume. As hipóteses não se acumulam (o prazo é dobrado uma única vez) e não valem nos Juizados Especiais nem quando a lei fixa prazo próprio."
                         >
                             <select
                                 id="doubled_reason"

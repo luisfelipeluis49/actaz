@@ -23,8 +23,8 @@ pub use court_calendar::{CalendarEntryRef, CalendarEntryType, CourtCalendar, Loc
 /// Identifies the rule set that produced a stored calculation, so later rule changes never silently rewrite history.
 ///
 /// History (see `docs/domain/deadlines.md` §2 "Rule versions"): `.1` national calendar only; `.2` per-court calendar
-/// (#25); `.3` Lei 5.010/1966 Art. 62 in the higher courts (#98).
-pub const RULE_VERSION: &str = "2026-12-03.3";
+/// (#25); `.3` Lei 5.010/1966 Art. 62 in the higher courts (#98); `.4` doubling warnings (#98).
+pub const RULE_VERSION: &str = "2026-12-03.4";
 
 /// Upper bound on any day-by-day walk, so a misconfigured calendar can never loop forever.
 const MAX_WALK_DAYS: u32 = 20_000;
@@ -170,7 +170,10 @@ pub enum DeadlineError {
     ProceduralRequiresBusinessDays,
     #[error("Prazos materiais são contados em dias corridos, meses ou anos (Art. 132 do Código Civil).")]
     SubstantiveRequiresCalendarUnit,
-    #[error("A contagem em dobro só se aplica a prazos processuais.")]
+    #[error(
+        "A contagem em dobro só se aplica a prazos processuais (Arts. 180, 183, 186 e 229 CPC); prazos materiais, \
+         como decadência e prescrição, nunca são dobrados."
+    )]
     DoublingRequiresProcedural,
     #[error("O prazo deve ter entre 1 e 3650 unidades.")]
     InvalidLength,

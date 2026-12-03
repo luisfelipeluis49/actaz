@@ -108,18 +108,25 @@ fn doubled_length(
         Some(reason.legal_basis()),
     );
 
+    // The exceptions below are warnings, never inferred: the engine cannot know the court, the procedure or whether a
+    // statute sets a prazo próprio (docs/domain/deadlines.md §2a, item 4).
     let message = match reason {
         DoubledReason::CoPartiesDistinctCounsel => {
             "Art. 229 CPC: a contagem em dobro não se aplica a processos em autos eletrônicos (§2º) e cessa se, \
-             havendo apenas 2 réus, a defesa for oferecida por apenas um deles (§1º). Confirme antes de usar."
+             havendo apenas 2 réus, a defesa for oferecida por apenas um deles (§1º). Também não se aplica nos \
+             Juizados Especiais (entendimento jurisprudencial, pela celeridade do rito). Confirme antes de usar."
         }
         DoubledReason::PublicProsecutor => {
             "Art. 180 §2º CPC: não há contagem em dobro quando a lei estabelecer prazo próprio para o Ministério Público. \
              O prazo conta da intimação pessoal."
         }
         DoubledReason::PublicTreasury => {
-            "Art. 183 §2º CPC: não há contagem em dobro quando a lei estabelecer prazo próprio para o ente público. \
-             O prazo conta da intimação pessoal."
+            "Art. 183 §2º CPC: não há contagem em dobro quando a lei estabelecer, de forma expressa, prazo próprio para o \
+             ente público, como a impugnação ao cumprimento de sentença (Art. 535 CPC, 30 dias), os embargos à execução \
+             (Art. 910 CPC, 30 dias) e as informações da autoridade coatora no mandado de segurança (Lei 12.016/2009, \
+             Art. 7º, I, 10 dias). Também não há dobra nos Juizados Especiais Federais e da Fazenda Pública \
+             (Lei 10.259/2001, Art. 9º; Lei 12.153/2009, Art. 7º: \"Não haverá prazo diferenciado\") nem no controle \
+             concentrado de constitucionalidade (entendimento jurisprudencial). O prazo conta da intimação pessoal."
         }
         DoubledReason::PublicDefender => {
             "Art. 186 §4º CPC: não há contagem em dobro quando a lei estabelecer prazo próprio para a Defensoria Pública. \
@@ -127,6 +134,13 @@ fn doubled_length(
         }
     };
     push_warning(calculation, "doubled_deadline_conditions", message.to_string());
+    push_warning(
+        calculation,
+        "doubling_does_not_stack",
+        "As hipóteses de prazo em dobro (Arts. 180, 183, 186 e 229 CPC) não se acumulam: mesmo que mais de uma se \
+         aplique, o prazo é dobrado uma única vez. Prazos materiais (decadência, prescrição) nunca são dobrados."
+            .to_string(),
+    );
 
     Ok(doubled)
 }

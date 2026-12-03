@@ -3,7 +3,8 @@
 //! Statutory text and the rule-version history: docs/domain/deadlines.md.
 
 use app::support::deadlines::{
-    CourtRef, DeadlineKind, DeadlineRequest, LengthUnit, NationalCalendar, RULE_VERSION, TriggerKind, calculate,
+    CourtRef, DeadlineError, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit, NationalCalendar, RULE_VERSION,
+    TriggerKind, calculate,
 };
 use laravel::time::civil::Date;
 
@@ -86,4 +87,87 @@ fn art_62_court_predicate() {
     assert!(!CourtRef::unknown().observes_federal_justice_holidays());
     assert!(court("5.00").is_higher_court());
     assert!(!court("4.03").is_higher_court());
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Item 4: doubling warnings (Arts. 180, 183, 186, 229 CPC; Lei 10.259/2001 Art. 9º; Lei 12.153/2009 Art. 7º).
+// ---------------------------------------------------------------------------------------------------------------
+
+fn warning(result: &app::support::deadlines::Calculation, code: &str) -> String {
+    result
+        .warnings
+        .iter()
+        .find(|w| w.code == code)
+        .unwrap_or_else(|| panic!("missing warning {code}: {:#?}", result.warnings))
+        .message
+        .clone()
+}
+
+#[test]
+fn doubling_warnings_name_every_statutory_exception() {
+    // Published Mon 02/03/2026, 15 → 30 business days (Art. 183 CPC), national calendar: March 3–6 (4), 9–13 (9),
+    // 16–20 (14), 23–27 (19), 30–31 (21), April 1 (22), 2 (23), 3 (24), 6–10 (29), Mon 13/04/2026 (30).
+    let treasury = calculate(
+        &DeadlineRequest {
+            doubled_reason: Some(DoubledReason::PublicTreasury),
+            ..procedural(TriggerKind::Publication, "2026-03-02", 15, "8.26")
+        },
+        &NationalCalendar,
+    )
+    .unwrap();
+    assert_eq!(treasury.effective_length, 30, "doubled exactly once");
+    assert_eq!(treasury.fatal_date, d("2026-04-13"));
+
+    let conditions = warning(&treasury, "doubled_deadline_conditions");
+    for expected in [
+        "Art. 183 §2º",
+        "Art. 535 CPC",
+        "Art. 910 CPC",
+        "Lei 12.016/2009",
+        "Lei 10.259/2001, Art. 9º",
+        "Lei 12.153/2009, Art. 7º",
+        "controle concentrado",
+    ] {
+        assert!(conditions.contains(expected), "missing {expected}: {conditions}");
+    }
+    let stacking = warning(&treasury, "doubling_does_not_stack");
+    assert!(stacking.contains("uma única vez"));
+    assert!(stacking.contains("nunca são dobrados"));
+
+    // Art. 229: no doubling in electronic records (§2º) nor, by case law, in the Juizados Especiais.
+    let co_parties = calculate(
+        &DeadlineRequest {
+            doubled_reason: Some(DoubledReason::CoPartiesDistinctCounsel),
+            ..procedural(TriggerKind::Publication, "2026-03-06", 5, "8.26")
+        },
+        &NationalCalendar,
+    )
+    .unwrap();
+    let message = warning(&co_parties, "doubled_deadline_conditions");
+    assert!(message.contains("autos eletrônicos"));
+    assert!(message.contains("Juizados Especiais"));
+    assert!(co_parties.has_warning("doubling_does_not_stack"));
+
+    // Without doubling, none of these warnings appear.
+    let plain = calculate(
+        &procedural(TriggerKind::Publication, "2026-03-06", 5, "8.26"),
+        &NationalCalendar,
+    )
+    .unwrap();
+    assert!(!plain.has_warning("doubled_deadline_conditions"));
+    assert!(!plain.has_warning("doubling_does_not_stack"));
+}
+
+#[test]
+fn doubling_is_never_applied_to_substantive_deadlines() {
+    let request = DeadlineRequest {
+        kind: DeadlineKind::Substantive,
+        trigger_kind: TriggerKind::Manual,
+        unit: LengthUnit::Days,
+        doubled_reason: Some(DoubledReason::PublicTreasury),
+        ..procedural(TriggerKind::Manual, "2026-03-02", 120, "8.26")
+    };
+    let error = calculate(&request, &NationalCalendar).unwrap_err();
+    assert_eq!(error, DeadlineError::DoublingRequiresProcedural);
+    assert!(error.to_string().contains("nunca são dobrados"));
 }

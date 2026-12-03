@@ -18,6 +18,15 @@ Statutory text was checked on **2026-12-02** against planalto.gov.br:
 | Lei 10.607/2002 | https://www.planalto.gov.br/ccivil_03/leis/2002/l10607.htm |
 | Lei 14.759/2023 | https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2023/lei/l14759.htm |
 | Lei 5.010/1966 | https://www.planalto.gov.br/ccivil_03/leis/l5010.htm |
+| Lei 10.259/2001 (Juizados Especiais Federais) | https://www.planalto.gov.br/ccivil_03/leis/leis_2001/l10259.htm |
+| Lei 12.153/2009 (Juizados Especiais da Fazenda Pública) | https://www.planalto.gov.br/ccivil_03/_ato2007-2010/2009/lei/l12153.htm |
+| Lei 12.016/2009 (mandado de segurança) | https://www.planalto.gov.br/ccivil_03/_ato2007-2010/2009/lei/l12016.htm |
+
+The #98 additions (Lei 10.259, Lei 12.153, Lei 12.016 and CPC Arts. 183, 224 §1º, 231 and 535) were checked against
+planalto.gov.br on **2026-12-03**. The planalto CPC page could not be read past Art. 742 by our fetcher, so **CPC
+Arts. 910 and 975** were read from the Câmara dos Deputados consolidated text
+(https://www2.camara.leg.br/legin/fed/lei/2015/lei-13105-16-marco-2015-780273-normaatualizada-pl.html) on the same
+day. atos.cnj.jus.br returned 403 to our fetcher, so the CNJ resolutions are quoted from spikes 0007 and 0008.
 
 The planalto pages have broken character encoding. The quotations below restore the accents but keep the wording.
 
@@ -40,6 +49,16 @@ The planalto pages have broken character encoding. The quotations below restore 
 - **Art. 229:** "Os litisconsortes que tiverem diferentes procuradores, de escritórios de advocacia distintos, terão prazos contados em dobro para todas as suas manifestações, em qualquer juízo ou tribunal, independentemente de requerimento."
   - §1º: "Cessa a contagem do prazo em dobro se, havendo apenas 2 (dois) réus, é oferecida defesa por apenas um deles."
   - §2º: "Não se aplica o disposto no caput aos processos em autos eletrônicos."
+
+- **Art. 535**, caput: "A Fazenda Pública será intimada na pessoa de seu representante judicial, por carga, remessa ou meio eletrônico, para, querendo, no prazo de 30 (trinta) dias e nos próprios autos, impugnar a execução, podendo arguir:"
+- **Art. 910**, caput: "Na execução fundada em título extrajudicial, a Fazenda Pública será citada para opor embargos em 30 (trinta) dias."
+- **Art. 975**, caput: "O direito à rescisão se extingue em 2 (dois) anos contados do trânsito em julgado da última decisão proferida no processo." **§1º:** "Prorroga-se até o primeiro dia útil imediatamente subsequente o prazo a que se refere o caput, quando expirar durante férias forenses, recesso, feriados ou em dia em que não houver expediente forense."
+
+### Juizados Especiais and mandado de segurança
+
+- **Lei 10.259/2001, Art. 9º:** "Não haverá prazo diferenciado para a prática de qualquer ato processual pelas pessoas jurídicas de direito público, inclusive a interposição de recursos, devendo a citação para audiência de conciliação ser efetuada com antecedência mínima de trinta dias."
+- **Lei 12.153/2009, Art. 7º:** "Não haverá prazo diferenciado para a prática de qualquer ato processual pelas pessoas jurídicas de direito público, inclusive a de interposição de recursos, devendo a citação para a audiência de conciliação ser efetuada com antecedência mínima de 30 (trinta) dias."
+- **Lei 12.016/2009, Art. 7º, I:** the judge orders "que se notifique o coator do conteúdo da petição inicial, enviando-lhe a segunda via apresentada com as cópias dos documentos, a fim de que, no prazo de 10 (dez) dias, preste as informações;". **Art. 23:** "O direito de requerer mandado de segurança extinguir-se-á decorridos 120 (cento e vinte) dias, contados da ciência, pelo interessado, do ato impugnado."
 
 ### Lei 11.419/2006 (processo eletrônico)
 
@@ -156,6 +175,7 @@ The soft deadline is `soft_offset_days` business days before the fatal date (def
 | `2026-12-03.1` | National calendar only (#24). |
 | `2026-12-03.2` | Per-court calendar (#25). |
 | `2026-12-03.3` | Lei 5.010/1966 Art. 62 also in the STJ, TST, TSE and STM (#98, item 1). |
+| `2026-12-03.4` | Doubling warnings name every exception (#98, item 4). Dates unchanged. |
 
 A stored calculation keeps the version that produced it. A recalculation (court calendar change, publication review)
 runs the current rules and proposes the new date for a user to accept; it never rewrites history silently.
@@ -200,6 +220,24 @@ The STF (`1.00`) stays out: it is outside Res. CNJ 455/2022 and keeps its own ca
 This moves deadlines in those four courts **later**, because the statute says so explicitly. Example: published Thu
 12/02/2026 at the TST, 5 business days → Mon 23/02/2026 (Carnaval 16–17/02 skipped); at the TRT2 → Thu 19/02/2026.
 
+### Item 4: doubling warnings (rule `2026-12-03.4`)
+
+Doubling is still chosen by the user and never inferred. Dates do not change; the warnings now say when doubling does
+**not** apply:
+
+- **Never on substantive deadlines.** Already a hard error (`DoublingRequiresProcedural`), whose message now says that
+  decadência and prescrição are never doubled. The form hides the field for substantive deadlines.
+- **Doublings never stack** (`doubling_does_not_stack`, on every doubled deadline). The model allows a single
+  `doubled_reason`, so the length is multiplied by 2 exactly once.
+- **Fazenda Pública (Art. 183 §2º):** no doubling where a statute sets a prazo próprio: Art. 535 (impugnação, 30 days),
+  Art. 910 (embargos, 30 days), the information from the authority in a mandado de segurança (Lei 12.016 Art. 7º I,
+  10 days); in the Juizados Especiais Federais and da Fazenda Pública (Lei 10.259 Art. 9º; Lei 12.153 Art. 7º, "Não
+  haverá prazo diferenciado"); and in concentrated constitutional review (case law, no statute; **TODO(legal)**).
+- **Art. 229:** no doubling in electronic records (§2º), and not in the Juizados Especiais (case law, no statute;
+  **TODO(legal)**).
+
+All of these stay in `doubled_deadline_conditions` (code unchanged).
+
 ## 3. Persistence, service and UI
 
 - **Migration** `2026_12_03_000300` adds these columns to `deadlines`, all nullable or defaulted: `trigger_kind`, `trigger_date`, `length`, `unit`, `doubled_reason`, `court_ref`, `calculation` (jsonb: trail, warnings, rule_version), and `soft_offset_days` (default 2). Existing columns stay. `availability_date` and `publication_date` are filled from the calculation.
@@ -239,5 +277,5 @@ If the source later cancels or changes that publication, each open deadline crea
 5. **CC Art. 132 §1º:** does "feriado" include Saturdays and Sundays, and does the extension apply to *decadência*? The engine extends and shows the nominal date in a warning. The extension also walks through **court-specific** holidays. For a Justiça Federal court, an end date of 25/12 becomes 07/01 because of Art. 62 I. Whether court-specific holidays extend substantive deadlines is unresolved.
 6. **Substantive deadlines ending in the recess:** for example, case-law extensions for filing deadlines (MS 120 days). Currently a warning only.
 7. **Court suspensions (`DeadlineSuspension`, spike L4):** confirm that they suspend counting without affecting the Art. 224 §2º publication date, as the engine models the Art. 220 recess.
-8. **Doubling exceptions:** the engine never infers them and always warns. A lawyer should confirm the warnings' wording for Arts. 180 §2º, 183 §2º, 186 §4º and 229 §§1º–2º.
+8. **Doubling exceptions:** the engine never infers them and always warns. A lawyer should confirm the warnings' wording for Arts. 180 §2º, 183 §2º, 186 §4º and 229 §§1º–2º, and the two exclusions that rest on case law only (#98): no Fazenda doubling in concentrated constitutional review, and no Art. 229 doubling in the Juizados Especiais.
 9. **Art. 231 IX** (electronic citation, Lei 14.195/2021): the 5-business-day rule is not implemented.
