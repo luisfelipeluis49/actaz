@@ -37,3 +37,7 @@
 | Valor da causa | `cause_value_cents` | Amount in dispute, in BRL cents |
 | Parte contrária | `opposing_party` | The other side of the case |
 | Dossiê | Case dossier (`Erp/Law/Cases/Show`) | Summary, parties, deadlines, tasks and history of a case |
+| Agenda & Tarefas | `Task` / `Appointment` / `AgendaItem` | Shared board for CRM, Jurídico and ADM; see `docs/domain/agenda.md` |
+| Compromisso | `Appointment` | Dated commitment on the agenda (meeting, call, visit), stored in UTC |
+| Quadro (Kanban) | `Task::status` | Task columns `todo` (A fazer), `in_progress` (Em andamento), `done` (Concluída) |
+| Item da agenda | `AgendaItem` | Typed union of what has a date on the agenda: appointment, task due date, deadline date |

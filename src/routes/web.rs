@@ -2,7 +2,7 @@ use laravel::auth::{Authenticate, Authenticated, RedirectIfAuthenticated};
 use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 
-use crate::http::handlers::{adm, auth, erp, law, site};
+use crate::http::handlers::{adm, agenda, auth, erp, law, site};
 use crate::models::User;
 
 pub fn routes(route: &mut Router) {
@@ -40,17 +40,10 @@ pub fn routes(route: &mut Router) {
 
         route.get("/erp", erp::dashboard);
 
+        // Shared Agenda & Tasks board (CRM, Jurídico and ADM)
+        agenda::routes(route);
+
         // CRM modules
-        route.get("/erp/crm/agenda", |u: Authenticated<User>| async move {
-            erp::module_placeholder(
-                u,
-                "crm",
-                "agenda",
-                "Agenda & Tarefas",
-                "Quadro compartilhado de compromissos e tarefas.",
-            )
-            .await
-        });
         route.get("/erp/crm/funil", |u: Authenticated<User>| async move {
             erp::module_placeholder(
                 u,
@@ -105,16 +98,6 @@ pub fn routes(route: &mut Router) {
         route.post("/erp/crm/contacts", erp::store_contact);
 
         // Law (Jurídico) modules
-        route.get("/erp/juridico/agenda", |u: Authenticated<User>| async move {
-            erp::module_placeholder(
-                u,
-                "law",
-                "agenda",
-                "Agenda & Tarefas",
-                "Quadro compartilhado de compromissos e tarefas.",
-            )
-            .await
-        });
         // Case registry and dossier (#23)
         route.get("/erp/juridico/processos", law::cases::index);
         route.get("/erp/juridico/processos/novo", law::cases::create);
@@ -204,16 +187,6 @@ pub fn routes(route: &mut Router) {
         });
 
         // ADM (Administrativo) modules
-        route.get("/erp/adm/agenda", |u: Authenticated<User>| async move {
-            erp::module_placeholder(
-                u,
-                "adm",
-                "agenda",
-                "Agenda & Tarefas",
-                "Quadro compartilhado de compromissos e tarefas.",
-            )
-            .await
-        });
         route.get("/erp/adm/financas", |u: Authenticated<User>| async move {
             erp::module_placeholder(
                 u,
