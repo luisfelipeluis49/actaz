@@ -113,8 +113,9 @@ fail nor silently clear the responsible member. Assigning a deactivated member t
 
 ### Closing and archiving
 
-Saving a case as `closed` or `archived` with no `closed_on` sets `closed_on` to today's date in
-`America/Sao_Paulo`.
+Saving a case as `closed` or `archived` keeps `closed_on` as entered: it is never filled in automatically
+(product decision, 2026-12-03). The phase "encerrado" and the status "closed" are independent: a case may be in its
+final phase and still active, so both stay.
 
 ### List
 

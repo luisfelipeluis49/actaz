@@ -549,6 +549,12 @@ and in every case:
 2. Should ActaZ automate the undocumented TJSP JSON import, as human-approved suggestions only, given that it has no published terms of use? The alternative is a manual process.
 3. Which courts beyond TJSP, TRF3 and TRT2 should be seeded next (e.g. TJSP second instance, STJ, TST, TRT15)?
 
+### Product owner decisions (2026-12-03)
+
+1. **Maintenance:** calendar data is maintained by users holding a dedicated permission (e.g. `law.calendar.manage`). Admin users decide which profiles get it through the normal roles and permissions screen. **No second-person verification:** an entry takes effect when saved, and every change is still recorded in the activity log.
+2. **TJSP feed:** yes. Import from TJSP's JSON endpoints as suggestions that a user with the calendar permission approves before they take effect.
+3. **Courts:** seed TJSP, TRF3 and TRT2 only. Re-verify the TRF3 data before seeding, since its servers were unreachable during this spike.
+
 ## 12. Sources
 
 All checked 2026-12-02. "Official" means the issuing body's own site. "Mirror" means another court's republication. "Secondary" means press, associations or third parties. "Index only" means we saw only a search-engine snippet.

@@ -647,7 +647,10 @@ async fn updating_a_case_logs_changes_and_status_transitions(app: Application) -
     assert_eq!(updated.title, "Depois");
     assert_eq!(updated.status, "archived");
     assert_eq!(updated.case_number.as_deref(), Some("1000123-35.2024.8.26.0100"));
-    assert!(updated.closed_on.is_some(), "archiving without a date stamps closed_on");
+    assert!(
+        updated.closed_on.is_none(),
+        "archiving without a date leaves closed_on empty"
+    );
 
     app.assert_database_has(
         "activity_log",

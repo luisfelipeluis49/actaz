@@ -423,6 +423,11 @@ Not opened. Paste into GitHub after review.
 
 ---
 
+## Product owner decisions (2026-12-03)
+
+- **Client companies' Domicílio Judicial Eletrônico (draft 5): not now.** ActaZ won't hold client companies' Domicílio credentials or integrate with their accounts. The idea is kept in a separate issue with no milestone.
+- The legal questions below are tracked in a separate legal-review issue with no milestone.
+
 ## TODO(legal)
 
 1. **DJEN API terms of use.** No specific terms were found for `comunicaapi.pje.jus.br`. Confirm that automated, commercial use by a SaaS on behalf of law firms is allowed, and whether CNJ expects registration or an agreement at scale.

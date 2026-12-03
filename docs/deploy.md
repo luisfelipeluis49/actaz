@@ -8,6 +8,7 @@ ActaZ compiles to a single Rust binary (`app`) with an optional Node.js Inertia 
 - **Web server:** `./target/release/app`
 - **Health check route:** `GET /up` (registered in `src/app.rs`)
 - **Deploy migration command:** `./target/release/app migrate --force`
+- **Seed after migrating:** `./target/release/app db:seed --force`. It's idempotent, and it grants new permissions to the access profiles. Without it, users get 403 on modules that add permissions. See README, "Seeding after migrations".
 - **Queue worker command:** `./target/release/app queue:work`
 - **Scheduler command:** `./target/release/app schedule:work`
 

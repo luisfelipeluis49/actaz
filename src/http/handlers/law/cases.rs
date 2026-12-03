@@ -455,10 +455,8 @@ impl CaseAttributes {
             .as_deref()
             .and_then(|n| CnjNumber::parse(n).ok())
             .map(|n| n.to_string());
-        let closed_on = match input.closed_on {
-            None if matches!(input.status.as_str(), "closed" | "archived") => Some(today_in_sao_paulo()?),
-            other => other,
-        };
+        // The closing date is only what the user entered: closing or archiving never fills it in.
+        let closed_on = input.closed_on;
 
         Ok(Self {
             case_number: judicial_only(case_number),
@@ -755,10 +753,6 @@ fn changed_fields(before: &LegalCase, after: &LegalCase) -> Vec<&'static str> {
 
 fn show_path(case_id: i64) -> String {
     format!("/erp/juridico/cases/{case_id}")
-}
-
-fn today_in_sao_paulo() -> laravel::Result<civil::Date> {
-    Ok(laravel::now().in_tz("America/Sao_Paulo")?.date())
 }
 
 /// CNJ unique number with Res. CNJ 65/2008 Anexo VIII check digits.

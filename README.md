@@ -16,10 +16,24 @@ cp .env.example .env
 # Set DATABASE_URL in .env and generate APP_KEY if needed
 npm install
 laravel migrate
+cargo run -- db:seed
 laravel dev
 ```
 
-Visit `http://127.0.0.1:8000`.
+Visit `http://127.0.0.1:8000`. The seeder creates a demo firm and users such as `admin@gammarogoncalves.com.br`, with password `password`.
+
+### Seeding after migrations
+
+Permissions and their grants to the access profiles come from the seeder (`database/seeders/mod.rs`), not from migrations. **After pulling or deploying changes that add permissions, run the seeder again**, locally and in every environment:
+
+```sh
+cargo run -- db:seed                 # local
+./target/release/app db:seed --force # deployed environments, after `migrate --force`
+```
+
+The seeder is idempotent: it skips records that already exist. Until it runs, users don't hold the new permissions and get 403 on those pages. For example, after the Agenda & Tarefas module (#26), every agenda page returns 403 until `agenda.view` and `agenda.manage` are seeded.
+
+The seeder doesn't update existing rows. If seeded content changes, such as the demo firm's FAQ, update existing databases by hand or with a migration.
 
 To run the full CI verification suite locally:
 
