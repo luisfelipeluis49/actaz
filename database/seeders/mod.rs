@@ -168,6 +168,22 @@ async fn seed_permissions() -> laravel::Result<Vec<Permission>> {
             "law",
             "Registrar e responder pedidos de eliminação de dados (LGPD) de processos",
         ),
+        // Domicílio Judicial Eletrônico for client companies (#82)
+        (
+            "law.domicilio.view",
+            "law",
+            "Ver as comunicações do Domicílio Judicial Eletrônico das empresas clientes",
+        ),
+        (
+            "law.domicilio.manage",
+            "law",
+            "Configurar o Domicílio das empresas clientes: autorizações, representantes, credenciais e monitoramento",
+        ),
+        (
+            "law.domicilio.open",
+            "law",
+            "Abrir o teor de comunicações do Domicílio (registra ciência em nome da empresa cliente)",
+        ),
     ];
 
     let mut result = Vec::with_capacity(defs.len());
@@ -236,6 +252,10 @@ async fn seed_profile_permissions(profiles: &[Profile], permissions: &[Permissio
             "law.publications.manage",
             // #29
             "law.deadlines.double_check",
+            // #82
+            "law.domicilio.view",
+            "law.domicilio.manage",
+            "law.domicilio.open",
         ],
     )
     .await?;
@@ -253,6 +273,8 @@ async fn seed_profile_permissions(profiles: &[Profile], permissions: &[Permissio
             "law.credentials.view",
             "law.publications.view",
             "law.publications.manage",
+            // #82: sees the communications; opening them registers ciência, so it stays with autonomous lawyers
+            "law.domicilio.view",
         ],
     )
     .await?;
