@@ -111,6 +111,68 @@ pub fn routes(route: &mut Router) {
         route.post("/erp/juridico/prazos", deadlines::store);
         route.get("/erp/juridico/prazos/calculo", deadline_previews::show);
         route.post("/erp/juridico/prazos/{id}/conclusao", deadline_completions::store);
+        // Court calendar and deadline recalculation reviews (#25)
+        route.get("/erp/juridico/calendario", law::calendar_entries::index);
+        route.get("/erp/juridico/calendario/novo", law::calendar_entries::create);
+        route.post("/erp/juridico/calendario", law::calendar_entries::store);
+        route.get("/erp/juridico/calendario/sugestoes", law::calendar_suggestions::index);
+        route.get(
+            "/erp/juridico/calendario/sugestoes/{id}/aprovacao",
+            law::calendar_suggestion_approvals::create,
+        );
+        route.post(
+            "/erp/juridico/calendario/sugestoes/{id}/aprovacao",
+            law::calendar_suggestion_approvals::store,
+        );
+        route.post(
+            "/erp/juridico/calendario/sugestoes/{id}/rejeicao",
+            law::calendar_suggestion_rejections::store,
+        );
+        route.get("/erp/juridico/calendario/{id}/editar", law::calendar_entries::edit);
+        route.put("/erp/juridico/calendario/{id}", law::calendar_entries::update);
+        route.post(
+            "/erp/juridico/calendario/{id}/revogacao",
+            law::calendar_entry_revocations::store,
+        );
+        route.post(
+            "/erp/juridico/prazos/revisoes/{id}/aceite",
+            law::deadline_review_acceptances::store,
+        );
+        route.post(
+            "/erp/juridico/prazos/revisoes/{id}/descarte",
+            law::deadline_review_dismissals::store,
+        );
+        // Hearings and expert examinations (#30)
+        route.get("/erp/juridico/audiencias-pericias", law::court_events::index);
+        route.post("/erp/juridico/audiencias", law::hearings::store);
+        route.put("/erp/juridico/audiencias/{id}", law::hearings::update);
+        route.delete("/erp/juridico/audiencias/{id}", law::hearings::destroy);
+        route.post("/erp/juridico/pericias", law::expert_examinations::store);
+        route.put("/erp/juridico/pericias/{id}", law::expert_examinations::update);
+        route.delete("/erp/juridico/pericias/{id}", law::expert_examinations::destroy);
+        route.post(
+            "/erp/juridico/pericias/{id}/prazos",
+            law::expert_examination_deadlines::store,
+        );
+        // Publications (#27)
+        route.get("/erp/juridico/publicacoes", law::publications::index);
+        route.get("/erp/juridico/publicacoes/{id}", law::publications::show);
+        route.post(
+            "/erp/juridico/publicacoes/{id}/processo",
+            law::publications::links::store,
+        );
+        route.post(
+            "/erp/juridico/publicacoes/{id}/descarte",
+            law::publications::dismissals::store,
+        );
+        route.delete(
+            "/erp/juridico/publicacoes/{id}/descarte",
+            law::publications::dismissals::destroy,
+        );
+        route.post(
+            "/erp/juridico/publicacoes/{id}/prazos",
+            law::publications::deadlines::store,
+        );
         route.get("/erp/juridico/documentos", |u: Authenticated<User>| async move {
             erp::module_placeholder(
                 u,
@@ -141,16 +203,19 @@ pub fn routes(route: &mut Router) {
             )
             .await
         });
-        route.get("/erp/juridico/cofre", |u: Authenticated<User>| async move {
-            erp::module_placeholder(
-                u,
-                "law",
-                "cofre",
-                "Cofre",
-                "Armazenamento protegido de credenciais e documentos sensíveis.",
+        // Sealed cases and court credentials vault (#28)
+        route.post("/erp/juridico/cases/{id}/membros", law::case_members::store);
+        route.delete("/erp/juridico/cases/{id}/membros/{user_id}", law::case_members::destroy);
+        route.get("/erp/juridico/cofre", law::court_credentials::index);
+        route.post("/erp/juridico/cofre", law::court_credentials::store);
+        route.put("/erp/juridico/cofre/{id}", law::court_credentials::update);
+        route.delete("/erp/juridico/cofre/{id}", law::court_credentials::destroy);
+        route
+            .post(
+                "/erp/juridico/cofre/{id}/revelacao",
+                law::court_credential_reveals::store,
             )
-            .await
-        });
+            .middleware(Throttle::per_minute(10));
         route.get("/erp/juridico/calculadoras", |u: Authenticated<User>| async move {
             erp::module_placeholder(
                 u,
@@ -205,6 +270,10 @@ pub fn routes(route: &mut Router) {
         });
         route.get("/adm/users", adm::users::index);
         route.patch("/adm/users/{member_id}", adm::users::update);
+        // Lawyers' OAB registrations (#27)
+        route.post("/adm/users/{member_id}/oab", adm::oab_registrations::store);
+        route.patch("/adm/oab/{id}", adm::oab_registrations::update);
+        route.delete("/adm/oab/{id}", adm::oab_registrations::destroy);
         route.get("/erp/adm/relatorios", |u: Authenticated<User>| async move {
             erp::module_placeholder(
                 u,

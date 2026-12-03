@@ -4,7 +4,8 @@ import { ptBR } from '../i18n/pt-BR';
 
 interface NavSection {
     title: string;
-    items: { label: string; href: string }[];
+    /** `permission`: show the link only to users whose profile has it (the server still checks every request). */
+    items: { label: string; href: string; permission?: string }[];
 }
 
 const NAV_SECTIONS: NavSection[] = [
@@ -25,10 +26,13 @@ const NAV_SECTIONS: NavSection[] = [
             { label: 'Agenda & Tarefas', href: '/erp/juridico/agenda' },
             { label: 'Processos & Prazos', href: '/erp/juridico/processos' },
             { label: 'Prazos', href: '/erp/juridico/prazos' },
+            { label: 'Calendário forense', href: '/erp/juridico/calendario', permission: 'law.calendar.view' },
+            { label: 'Audiências & Perícias', href: '/erp/juridico/audiencias-pericias' },
+            { label: 'Publicações', href: '/erp/juridico/publicacoes', permission: 'law.publications.view' },
             { label: 'Contratos & GED', href: '/erp/juridico/documentos' },
             { label: 'Finanças & Faturamento', href: '/erp/juridico/faturamento' },
             { label: 'Agentes de IA', href: '/erp/juridico/agentes' },
-            { label: 'Cofre', href: '/erp/juridico/cofre' },
+            { label: 'Cofre', href: '/erp/juridico/cofre', permission: 'law.credentials.view' },
             { label: 'Calculadoras Jurídicas', href: '/erp/juridico/calculadoras' },
             { label: 'Monitoramento Público', href: '/erp/juridico/monitoramento' },
             { label: 'Analytics & Jurimetria', href: '/erp/juridico/jurimetria' },
@@ -53,8 +57,9 @@ interface ErpLayoutProps {
 }
 
 export default function ErpLayout({ firmName, title, children }: ErpLayoutProps) {
-    const page = usePage<{ auth?: { user?: { name: string; email: string } } }>();
+    const page = usePage<{ auth?: { user?: { name: string; email: string }; permissions?: string[] } }>();
     const user = page.props.auth?.user;
+    const permissions = page.props.auth?.permissions ?? [];
 
     return (
         <div className="min-h-screen bg-slate-50 text-slate-900 flex">
@@ -76,16 +81,18 @@ export default function ErpLayout({ firmName, title, children }: ErpLayoutProps)
                                 {section.title}
                             </h2>
                             <ul className="space-y-1">
-                                {section.items.map((item) => (
-                                    <li key={item.href}>
-                                        <Link
-                                            href={item.href}
-                                            className="block rounded-md px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-800 hover:text-white transition-colors"
-                                        >
-                                            {item.label}
-                                        </Link>
-                                    </li>
-                                ))}
+                                {section.items
+                                    .filter((item) => !item.permission || permissions.includes(item.permission))
+                                    .map((item) => (
+                                        <li key={item.href}>
+                                            <Link
+                                                href={item.href}
+                                                className="block rounded-md px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-800 hover:text-white transition-colors"
+                                            >
+                                                {item.label}
+                                            </Link>
+                                        </li>
+                                    ))}
                             </ul>
                         </div>
                     ))}

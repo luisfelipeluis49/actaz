@@ -1,8 +1,15 @@
-use laravel::auth::policy;
-use laravel::model::{Faker, IntoCreate, create, factory, model};
-use laravel::time::{Timestamp, civil};
+use std::fmt;
 
-use crate::models::{FirmUser, User};
+use laravel::auth::policy;
+use laravel::crypt::Encrypted;
+use laravel::db::{self, Builder, Condition};
+use laravel::model::{Faker, IntoCreate, create, factory, model, update};
+use laravel::time::{Timestamp, civil};
+use serde::{Deserialize, Serialize};
+
+use crate::models::{CaseMember, FirmUser, Permission, ProfilePermission, User};
+use crate::support::blind_index::cnj_index;
+use crate::support::cnj::CnjNumber;
 
 /// A judicial or extrajudicial matter (processo). See `docs/domain/cases.md`.
 #[model]
@@ -16,7 +23,7 @@ pub struct LegalCase {
     pub title: String,
     pub practice_area: Option<String>,
     pub court: Option<String>,
-    // TODO(#28): sealed-case behaviour (Art. 189 CPC); kept `false` and out of the registry forms.
+    /// Segredo de justiça (Art. 189 CPC, #28). See `docs/domain/sealed-cases.md` and ADR 0014.
     #[default]
     pub is_sealed: bool,
     /// One of [`CASE_STATUSES`]. Kept as text so other modules' factories stay source compatible.
@@ -38,8 +45,80 @@ pub struct LegalCase {
     pub opened_on: Option<civil::Date>,
     pub closed_on: Option<civil::Date>,
     pub description: Option<String>,
+    /// The real [`CaseText`] of a sealed case, encrypted with `APP_KEY`. The plain columns then hold
+    /// [`SEALED_TITLE`] and `NULL`s. Read text through [`LegalCase::text`], never the columns.
+    #[serde(skip)]
+    pub sealed_text: Option<Encrypted<CaseText>>,
+    /// Blind index of the CNJ number (`support::blind_index::cnj_index`), set for every numbered case.
+    #[serde(skip)]
+    pub case_number_index: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+/// Neutral title stored in the plain `title` column of a sealed case, so a query that forgets the
+/// visibility helper shows this rather than the real title.
+pub const SEALED_TITLE: &str = "Processo sigiloso";
+
+/// Manage the allow-list and the sealed flag of cases (#28).
+pub const SEALED_MANAGE_PERMISSION: &str = "law.cases.sealed.manage";
+
+/// The free-text fields of a case that are encrypted at rest when it is sealed (ADR 0014).
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize, db::Json)]
+pub struct CaseText {
+    pub title: String,
+    pub case_number: Option<String>,
+    pub subject: Option<String>,
+    pub opposing_party: Option<String>,
+    pub description: Option<String>,
+}
+
+impl fmt::Debug for CaseText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("CaseText([redacted])")
+    }
+}
+
+/// Column values for writing a [`CaseText`]: plain for an ordinary case, placeholder plus ciphertext when sealed.
+pub struct StoredText {
+    pub title: String,
+    pub case_number: Option<String>,
+    pub subject: Option<String>,
+    pub opposing_party: Option<String>,
+    pub description: Option<String>,
+    pub sealed_text: Option<CaseText>,
+    pub case_number_index: Option<String>,
+}
+
+impl CaseText {
+    pub fn stored(self, firm_id: i64, sealed: bool) -> laravel::Result<StoredText> {
+        let case_number_index = match self.case_number.as_deref().map(CnjNumber::parse) {
+            Some(Ok(number)) => Some(cnj_index(firm_id, &number)?),
+            _ => None,
+        };
+
+        if !sealed {
+            return Ok(StoredText {
+                title: self.title,
+                case_number: self.case_number,
+                subject: self.subject,
+                opposing_party: self.opposing_party,
+                description: self.description,
+                sealed_text: None,
+                case_number_index,
+            });
+        }
+
+        Ok(StoredText {
+            title: SEALED_TITLE.to_string(),
+            case_number: None,
+            subject: None,
+            opposing_party: None,
+            description: None,
+            sealed_text: Some(self),
+            case_number_index,
+        })
+    }
 }
 
 pub const CASE_TYPE_JUDICIAL: &str = "judicial";
@@ -65,6 +144,181 @@ impl LegalCase {
     pub fn is_judicial(&self) -> bool {
         self.case_type == CASE_TYPE_JUDICIAL
     }
+
+    /// The case's real free text: decrypted for a sealed case, the plain columns otherwise.
+    /// Only call it on a case the user may see (see [`LegalCase::visible_to`]).
+    pub fn text(&self) -> CaseText {
+        if self.is_sealed
+            && let Some(sealed) = &self.sealed_text
+        {
+            return (**sealed).clone();
+        }
+
+        CaseText {
+            title: self.title.clone(),
+            case_number: self.case_number.clone(),
+            subject: self.subject.clone(),
+            opposing_party: self.opposing_party.clone(),
+            description: self.description.clone(),
+        }
+    }
+}
+
+/// # Sealed-case visibility: the one helper every case-linked query goes through (#28)
+///
+/// A case the user can see is in the current firm and either not sealed, or sealed with the user on its
+/// `case_members` allow-list (Art. 189 §1 CPC) or holding `law.cases.sealed.manage` as an active member (the
+/// partners; see [`sealed_supervisor_firms`]). Permissions (`law.cases.view`, ...) stay in the policies;
+/// these functions only answer "may this user know the case exists?". Anything else must look like a 404.
+///
+/// ```ignore
+/// // Listing cases:
+/// LegalCase::query().filter(LegalCase::visible_to(user.id, firm_id))
+/// // Listing records linked to a case (Deadline, Task, Hearing, Publication...):
+/// Deadline::query().filter(Deadline::legal_case_id.is_in(LegalCase::visible_ids(user.id, firm_id)))
+/// // Loading one case from a route or form field (404 otherwise):
+/// let legal_case = LegalCase::find_visible(user.id, firm_id, case_id).await?;
+/// // Checking an optional link: `LegalCase::can_view_id(user.id, firm_id, legal_case_id).await?`
+/// ```
+impl LegalCase {
+    /// Condition for `LegalCase` queries: the firm's cases this user may see.
+    pub fn visible_to(user_id: i64, firm_id: i64) -> Condition {
+        let allowed = CaseMember::query()
+            .filter(CaseMember::firm_id.eq(firm_id) & CaseMember::user_id.eq(user_id))
+            .select_column(CaseMember::legal_case_id);
+
+        LegalCase::firm_id.eq(firm_id)
+            & (LegalCase::is_sealed.eq(false)
+                | LegalCase::id.is_in(allowed)
+                | LegalCase::firm_id.is_in(sealed_supervisor_firms(user_id, firm_id)))
+    }
+
+    /// Subquery of the IDs of [`LegalCase::visible_to`], for `<linked>::legal_case_id.is_in(...)`.
+    pub fn visible_ids(user_id: i64, firm_id: i64) -> Builder {
+        LegalCase::query()
+            .filter(LegalCase::visible_to(user_id, firm_id))
+            .select_column(LegalCase::id)
+    }
+
+    /// The case if this user may see it, otherwise `404` (also for other firms' and missing cases).
+    pub async fn find_visible(user_id: i64, firm_id: i64, case_id: i64) -> laravel::Result<LegalCase> {
+        LegalCase::query()
+            .filter(LegalCase::id.eq(case_id) & LegalCase::visible_to(user_id, firm_id))
+            .first()
+            .await?
+            .ok_or_else(|| laravel::abort(404))
+    }
+
+    /// Whether this user may see the case with this ID in the firm. `None` (no linked case) is visible.
+    pub async fn can_view_id(user_id: i64, firm_id: i64, case_id: Option<i64>) -> laravel::Result<bool> {
+        let Some(case_id) = case_id else {
+            return Ok(true);
+        };
+        LegalCase::query()
+            .filter(LegalCase::id.eq(case_id) & LegalCase::visible_to(user_id, firm_id))
+            .exists()
+            .await
+    }
+
+    /// Whether this user may see an already loaded case.
+    pub async fn can_view(user_id: i64, legal_case: &LegalCase) -> laravel::Result<bool> {
+        if !legal_case.is_sealed {
+            return Ok(true);
+        }
+        Ok(CaseMember::is_member(legal_case.id, user_id).await?
+            || FirmUser::user_has_permission(user_id, legal_case.firm_id, SEALED_MANAGE_PERMISSION).await?)
+    }
+
+    /// The visible case with this CNJ number, matching the plain column or the blind index (sealed cases).
+    pub async fn find_visible_by_cnj(
+        user_id: i64,
+        firm_id: i64,
+        number: &CnjNumber,
+    ) -> laravel::Result<Option<LegalCase>> {
+        LegalCase::query()
+            .filter(LegalCase::visible_to(user_id, firm_id) & LegalCase::cnj_condition(firm_id, number)?)
+            .first()
+            .await
+    }
+
+    /// Matches a CNJ number on the plain column or on the blind index, without any visibility check.
+    /// For system jobs (e.g. publication matching, #27) that must then apply [`LegalCase::visible_to`] per user.
+    pub fn cnj_condition(firm_id: i64, number: &CnjNumber) -> laravel::Result<Condition> {
+        Ok(
+            LegalCase::case_number.eq(number.to_string())
+                | LegalCase::case_number_index.eq(cnj_index(firm_id, number)?),
+        )
+    }
+}
+
+/// The firm (as a one-row subquery) when this user is an active member whose profile holds
+/// `law.cases.sealed.manage`: the firm's partners, who see every sealed case (owner decision 2026-12-03; EOAB
+/// Arts. 15-17 and the Código de Ética: the sócios supervise every case and professional secrecy is shared inside
+/// the firm, so Art. 189 CPC does not create a barrier within it). Empty otherwise.
+fn sealed_supervisor_firms(user_id: i64, firm_id: i64) -> Builder {
+    let permission_ids = Permission::query()
+        .filter(Permission::key.eq(SEALED_MANAGE_PERMISSION))
+        .select_column(Permission::id);
+    let profile_ids = ProfilePermission::query()
+        .filter(ProfilePermission::permission_id.is_in(permission_ids))
+        .select_column(ProfilePermission::profile_id);
+    FirmUser::query()
+        .filter(
+            FirmUser::user_id.eq(user_id)
+                & FirmUser::firm_id.eq(firm_id)
+                & FirmUser::active.eq(true)
+                & FirmUser::profile_id.is_in(profile_ids),
+        )
+        .select_column(FirmUser::firm_id)
+}
+
+/// Writing sealed state. Callers log `legal_case.sealed` / `legal_case.unsealed` themselves.
+impl LegalCase {
+    /// Stores `text` (and `is_sealed`) through [`CaseText::stored`]: plain columns, or placeholder plus ciphertext.
+    pub async fn write_text(&mut self, text: CaseText, sealed: bool) -> laravel::Result<()> {
+        let was_sealed = self.is_sealed;
+        let stored = text.stored(self.firm_id, sealed)?;
+        update!(self {
+            is_sealed: sealed,
+            title: stored.title,
+            case_number: stored.case_number,
+            subject: stored.subject,
+            opposing_party: stored.opposing_party,
+            description: stored.description,
+            sealed_text: stored.sealed_text,
+            case_number_index: stored.case_number_index,
+        })
+        .await?;
+        // The case's publications follow it: encrypted while sealed, re-encrypted on key rotation, restored on
+        // unsealing (#28 with #27). Edits of a case that is and stays unsealed leave them alone.
+        if sealed || was_sealed {
+            crate::models::Publication::reseal_for_case(self.firm_id, self.id, sealed).await?;
+        }
+        Ok(())
+    }
+
+    /// Seals the case: encrypts its text and puts the actor and the responsible lawyer on the allow-list.
+    pub async fn seal(&mut self, actor_id: i64) -> laravel::Result<()> {
+        let text = self.text();
+        self.write_text(text, true).await?;
+        self.add_initial_members(actor_id).await
+    }
+
+    /// Puts whoever sealed the case and its responsible lawyer on the allow-list (#28).
+    pub async fn add_initial_members(&self, actor_id: i64) -> laravel::Result<()> {
+        CaseMember::add(self.firm_id, self.id, actor_id, Some(actor_id)).await?;
+        if let Some(responsible) = self.responsible_user_id {
+            CaseMember::add(self.firm_id, self.id, responsible, Some(actor_id)).await?;
+        }
+        Ok(())
+    }
+
+    /// Unseals the case: the text goes back to the plain columns. The allow-list rows are kept (unused while
+    /// unsealed) so sealing again restores the same members; see `docs/domain/sealed-cases.md`.
+    pub async fn unseal(&mut self) -> laravel::Result<()> {
+        let text = self.text();
+        self.write_text(text, false).await
+    }
 }
 
 pub struct LegalCasePolicy;
@@ -78,6 +332,7 @@ impl LegalCasePolicy {
 
     pub async fn view(user: &User, legal_case: &LegalCase) -> bool {
         Self::has(user, legal_case.firm_id, "law.cases.view").await
+            && LegalCase::can_view(user.id, legal_case).await.unwrap_or(false)
     }
 
     pub async fn create(user: &User, firm_id: i64) -> bool {
@@ -86,6 +341,13 @@ impl LegalCasePolicy {
 
     pub async fn update(user: &User, legal_case: &LegalCase) -> bool {
         Self::has(user, legal_case.firm_id, "law.cases.manage").await
+            && LegalCase::can_view(user.id, legal_case).await.unwrap_or(false)
+    }
+
+    /// Sealing, unsealing and editing the allow-list (`law.cases.sealed.manage`). Firm-level check; handlers
+    /// load the case with [`LegalCase::find_visible`] first, so a non-member gets 404.
+    pub async fn manage_sealed(user: &User, firm_id: i64) -> bool {
+        Self::has(user, firm_id, SEALED_MANAGE_PERMISSION).await
     }
 }
 

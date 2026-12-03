@@ -1,6 +1,8 @@
 import { Head, Link, usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 import CaseStatusBadge from '../../../../components/erp/CaseStatusBadge';
+import CaseConfidentialityPanel, { type Confidentiality } from '../../../../components/law/CaseConfidentialityPanel';
+import CaseCourtEvents from '../../../../components/hearings/CaseCourtEvents';
 import {
     activityLabels,
     caseFieldLabels,
@@ -74,6 +76,7 @@ interface Props {
     deadlines: DeadlineRow[];
     tasks: TaskRow[];
     activity: ActivityRow[];
+    confidentiality: Confidentiality;
 }
 
 function Section({ title, id, children }: { title: string; id: string; children: ReactNode }) {
@@ -116,6 +119,7 @@ export default function Show({
     deadlines,
     tasks,
     activity,
+    confidentiality,
 }: Props) {
     const { status } = usePage<{ status?: string }>().props;
     const toast = typeof status === 'string' ? status : null;
@@ -285,9 +289,12 @@ export default function Show({
                             </ul>
                         )}
                     </Section>
+
+                    <CaseCourtEvents caseId={legal_case.id} />
                 </div>
 
                 <div className="space-y-6">
+                    <CaseConfidentialityPanel caseId={legal_case.id} confidentiality={confidentiality} />
                     <Section title="Cliente e partes" id="case-parties">
                         <dl className="space-y-4">
                             <Detail label="Cliente">

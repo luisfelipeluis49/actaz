@@ -11,11 +11,13 @@ use laravel::validation::{Field, InvalidInput, RuleError, ValidatesRequest, Vali
 use serde::Serialize;
 use serde_json::json;
 
+use crate::http::handlers::law::confidentiality::{self, Confidentiality};
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::legal_case::{CASE_TYPE_EXTRAJUDICIAL, CASE_TYPE_JUDICIAL};
+use crate::models::legal_case::{CASE_TYPE_EXTRAJUDICIAL, CASE_TYPE_JUDICIAL, CaseText};
 use crate::models::{
     ActivityLog, Contact, Deadline, FirmUser, LegalCase, LegalCasePolicy, Task, User, record_activity,
 };
+use crate::support::blind_index::cnj_index;
 use crate::support::cnj::{CnjError, CnjNumber};
 use crate::support::money::{Money, parse_brl_cents};
 use crate::support::practice_areas::{PRACTICE_AREAS, is_practice_area};
@@ -98,6 +100,9 @@ pub struct CaseInput {
     pub description: Option<String>,
     pub contact_id: Option<i64>,
     pub responsible_user_id: Option<i64>,
+    /// Segredo de justiça (#28). Honoured only for `law.cases.sealed.manage`; others keep the stored value.
+    #[serde(default)]
+    pub is_sealed: bool,
 }
 
 impl ValidatesRequest for CaseInput {
@@ -121,10 +126,10 @@ pub async fn index(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(LegalCasePolicy::view_any, ctx.firm.id).await?;
 
-    let mut condition = LegalCase::firm_id.eq(ctx.firm.id);
+    let mut condition = LegalCase::visible_to(user.id, ctx.firm.id);
     let term = filters.q.trim();
     if !term.is_empty() {
-        condition &= search_condition(ctx.firm.id, term);
+        condition &= search_condition(ctx.firm.id, term)?;
     }
     if let Some(status) = &filters.status {
         condition &= LegalCase::status.eq(status.clone());
@@ -149,18 +154,22 @@ pub async fn index(
 
     let client_names = contact_names(ctx.firm.id, page.items().iter().filter_map(|c| c.contact_id)).await?;
     let user_names = user_names(page.items().iter().filter_map(|c| c.responsible_user_id)).await?;
-    let cases = page.map(|c| CaseRow {
-        client_name: c.contact_id.and_then(|id| client_names.get(&id).cloned()),
-        responsible_name: c.responsible_user_id.and_then(|id| user_names.get(&id).cloned()),
-        id: c.id,
-        title: c.title,
-        case_type: c.case_type,
-        case_number: c.case_number,
-        subject: c.subject,
-        status: c.status,
-        practice_area: c.practice_area,
-        court: c.court,
-        updated_at: c.updated_at,
+    let cases = page.map(|c| {
+        let text = c.text();
+        CaseRow {
+            client_name: c.contact_id.and_then(|id| client_names.get(&id).cloned()),
+            responsible_name: c.responsible_user_id.and_then(|id| user_names.get(&id).cloned()),
+            id: c.id,
+            title: text.title,
+            case_type: c.case_type,
+            case_number: text.case_number,
+            subject: text.subject,
+            is_sealed: c.is_sealed,
+            status: c.status,
+            practice_area: c.practice_area,
+            court: c.court,
+            updated_at: c.updated_at,
+        }
     });
 
     let members = firm_members(ctx.firm.id).await?;
@@ -184,7 +193,7 @@ pub async fn create(Authenticated(user): Authenticated<User>) -> laravel::Result
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(LegalCasePolicy::create, ctx.firm.id).await?;
 
-    render_form(&ctx, None).await
+    render_form(&user, &ctx, None).await
 }
 
 pub async fn store(
@@ -194,13 +203,18 @@ pub async fn store(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(LegalCasePolicy::create, ctx.firm.id).await?;
 
+    let can_seal = LegalCasePolicy::manage_sealed(&user, ctx.firm.id).await;
+    let sealed = can_seal && input.is_sealed;
     let attrs = CaseAttributes::resolve(input, ctx.firm.id, None).await?;
+    let stored = attrs.text.stored(ctx.firm.id, sealed)?;
     let legal_case = create!(LegalCase {
         firm_id: ctx.firm.id,
+        is_sealed: sealed,
+        sealed_text: stored.sealed_text,
         case_type: attrs.case_type,
-        title: attrs.title,
+        title: stored.title,
         status: attrs.status,
-        case_number: attrs.case_number,
+        case_number: stored.case_number,
         court: attrs.court,
         court_unit: attrs.court_unit,
         district: attrs.district,
@@ -208,16 +222,20 @@ pub async fn store(
         instance: attrs.instance,
         phase: attrs.phase,
         practice_area: attrs.practice_area,
-        subject: attrs.subject,
-        opposing_party: attrs.opposing_party,
+        subject: stored.subject,
+        opposing_party: stored.opposing_party,
         cause_value_cents: attrs.cause_value_cents,
         opened_on: attrs.opened_on,
         closed_on: attrs.closed_on,
-        description: attrs.description,
+        description: stored.description,
         contact_id: attrs.contact_id,
         responsible_user_id: attrs.responsible_user_id,
+        case_number_index: stored.case_number_index,
     })
     .await?;
+    if sealed {
+        legal_case.add_initial_members(user.id).await?;
+    }
 
     record_activity(
         Some(ctx.firm.id),
@@ -228,13 +246,16 @@ pub async fn store(
         json!({ "case_type": legal_case.case_type, "status": legal_case.status }),
     )
     .await?;
+    if sealed {
+        log_sealing(ctx.firm.id, user.id, legal_case.id, true).await?;
+    }
 
     Ok(Redirect::to(show_path(legal_case.id)).with("status", "Caso cadastrado com sucesso."))
 }
 
 pub async fn show(Authenticated(user): Authenticated<User>, Params(case_id): Params<i64>) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
-    let legal_case = find_in_firm(ctx.firm.id, case_id).await?;
+    let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
     user.authorize(LegalCasePolicy::view, &legal_case).await?;
 
     let client = match legal_case.contact_id {
@@ -314,10 +335,14 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(case_id): Par
         })
         .collect();
 
+    let confidentiality: Confidentiality = confidentiality::for_case(&user, &legal_case).await?;
+
+    let court_events = super::court_events::dossier_section(&user, &legal_case).await?;
     Ok(inertia::render(
         "Erp/Law/Cases/Show",
         props! {
             firm => ctx.firm,
+            confidentiality => confidentiality,
             can_manage => LegalCasePolicy::update(&user, &legal_case).await,
             practice_areas => practice_area_options(),
             legal_case => CaseView::from(legal_case),
@@ -326,6 +351,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(case_id): Par
             deadlines => deadlines,
             tasks => tasks,
             activity => activity,
+            court_events => court_events,
         },
     )
     .without_ssr())
@@ -333,10 +359,10 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(case_id): Par
 
 pub async fn edit(Authenticated(user): Authenticated<User>, Params(case_id): Params<i64>) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
-    let legal_case = find_in_firm(ctx.firm.id, case_id).await?;
+    let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
     user.authorize(LegalCasePolicy::update, &legal_case).await?;
 
-    render_form(&ctx, Some(legal_case)).await
+    render_form(&user, &ctx, Some(legal_case)).await
 }
 
 pub async fn update(
@@ -345,16 +371,20 @@ pub async fn update(
     Valid(input): Valid<CaseInput>,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
-    let mut legal_case = find_in_firm(ctx.firm.id, case_id).await?;
+    let mut legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
     user.authorize(LegalCasePolicy::update, &legal_case).await?;
 
+    let can_seal = LegalCasePolicy::manage_sealed(&user, ctx.firm.id).await;
+    let sealed = if can_seal {
+        input.is_sealed
+    } else {
+        legal_case.is_sealed
+    };
     let attrs = CaseAttributes::resolve(input, ctx.firm.id, legal_case.responsible_user_id).await?;
     let before = legal_case.clone();
     update!(legal_case {
         case_type: attrs.case_type,
-        title: attrs.title,
         status: attrs.status,
-        case_number: attrs.case_number,
         court: attrs.court,
         court_unit: attrs.court_unit,
         district: attrs.district,
@@ -362,16 +392,20 @@ pub async fn update(
         instance: attrs.instance,
         phase: attrs.phase,
         practice_area: attrs.practice_area,
-        subject: attrs.subject,
-        opposing_party: attrs.opposing_party,
         cause_value_cents: attrs.cause_value_cents,
         opened_on: attrs.opened_on,
         closed_on: attrs.closed_on,
-        description: attrs.description,
         contact_id: attrs.contact_id,
         responsible_user_id: attrs.responsible_user_id,
     })
     .await?;
+    legal_case.write_text(attrs.text, sealed).await?;
+    if sealed && !before.is_sealed {
+        legal_case.add_initial_members(user.id).await?;
+    }
+    if sealed != before.is_sealed {
+        log_sealing(ctx.firm.id, user.id, legal_case.id, sealed).await?;
+    }
 
     let changed = changed_fields(&before, &legal_case);
     if !changed.is_empty() {
@@ -403,9 +437,9 @@ pub async fn update(
 /// Validated form values after firm checks and normalization.
 struct CaseAttributes {
     case_type: String,
-    title: String,
+    /// Title, CNJ number, subject, opposing party and description: encrypted when the case is sealed.
+    text: CaseText,
     status: String,
-    case_number: Option<String>,
     court: Option<String>,
     court_unit: Option<String>,
     district: Option<String>,
@@ -413,12 +447,9 @@ struct CaseAttributes {
     instance: Option<String>,
     phase: Option<String>,
     practice_area: Option<String>,
-    subject: Option<String>,
-    opposing_party: Option<String>,
     cause_value_cents: Option<i64>,
     opened_on: Option<civil::Date>,
     closed_on: Option<civil::Date>,
-    description: Option<String>,
     contact_id: Option<i64>,
     responsible_user_id: Option<i64>,
 }
@@ -459,37 +490,40 @@ impl CaseAttributes {
         let closed_on = input.closed_on;
 
         Ok(Self {
-            case_number: judicial_only(case_number),
+            text: CaseText {
+                title: input.title,
+                case_number: judicial_only(case_number),
+                subject: input.subject,
+                opposing_party: input.opposing_party,
+                description: input.description,
+            },
             court: judicial_only(input.court),
             court_unit: judicial_only(input.court_unit),
             district: judicial_only(input.district),
             state: judicial_only(input.state),
             instance: judicial_only(input.instance),
             phase: judicial_only(input.phase),
-            subject: input.subject,
             case_type: if judicial {
                 CASE_TYPE_JUDICIAL.to_string()
             } else {
                 CASE_TYPE_EXTRAJUDICIAL.to_string()
             },
-            title: input.title,
             status: input.status,
             practice_area: input.practice_area,
-            opposing_party: input.opposing_party,
             cause_value_cents: input.cause_value.as_deref().and_then(parse_brl_cents),
             opened_on: input.opened_on,
             closed_on,
-            description: input.description,
             contact_id: input.contact_id,
             responsible_user_id: input.responsible_user_id,
         })
     }
 }
 
-/// Case fields sent to pages. `is_sealed` and fee columns stay server-side (TODO(#28)).
+/// Case fields sent to pages, only for cases the user may see. Fee columns stay server-side.
 #[derive(Serialize)]
 struct CaseView {
     id: i64,
+    is_sealed: bool,
     case_type: String,
     title: String,
     status: String,
@@ -516,15 +550,17 @@ struct CaseView {
 
 impl From<LegalCase> for CaseView {
     fn from(c: LegalCase) -> Self {
+        let text = c.text();
         Self {
+            is_sealed: c.is_sealed,
             cause_value: c
                 .cause_value_cents
                 .map(|cents| Money::brl(cents).format_pt_br().trim_start_matches("R$ ").to_string()),
             id: c.id,
             case_type: c.case_type,
-            title: c.title,
+            title: text.title,
             status: c.status,
-            case_number: c.case_number,
+            case_number: text.case_number,
             court: c.court,
             court_unit: c.court_unit,
             district: c.district,
@@ -532,12 +568,12 @@ impl From<LegalCase> for CaseView {
             instance: c.instance,
             phase: c.phase,
             practice_area: c.practice_area,
-            subject: c.subject,
-            opposing_party: c.opposing_party,
+            subject: text.subject,
+            opposing_party: text.opposing_party,
             cause_value_cents: c.cause_value_cents,
             opened_on: c.opened_on,
             closed_on: c.closed_on,
-            description: c.description,
+            description: text.description,
             contact_id: c.contact_id,
             responsible_user_id: c.responsible_user_id,
             created_at: c.created_at,
@@ -553,6 +589,7 @@ struct CaseRow {
     case_type: String,
     case_number: Option<String>,
     subject: Option<String>,
+    is_sealed: bool,
     status: String,
     practice_area: Option<String>,
     court: Option<String>,
@@ -610,7 +647,7 @@ struct ActivityRow {
     created_at: Timestamp,
 }
 
-async fn render_form(ctx: &FirmContext, legal_case: Option<LegalCase>) -> laravel::Result<Page> {
+async fn render_form(user: &User, ctx: &FirmContext, legal_case: Option<LegalCase>) -> laravel::Result<Page> {
     let clients: Vec<PersonSummary> = Contact::query()
         .filter(Contact::firm_id.eq(ctx.firm.id))
         .order_by(Contact::name.asc())
@@ -640,33 +677,28 @@ async fn render_form(ctx: &FirmContext, legal_case: Option<LegalCase>) -> larave
             clients => clients,
             members => members,
             practice_areas => practice_area_options(),
+            can_manage_sealed => LegalCasePolicy::manage_sealed(user, ctx.firm.id).await,
         },
     )
     .without_ssr())
 }
 
-async fn find_in_firm(firm_id: i64, case_id: i64) -> laravel::Result<LegalCase> {
-    LegalCase::query()
-        .filter(LegalCase::id.eq(case_id) & LegalCase::firm_id.eq(firm_id))
-        .first()
-        .await?
-        .ok_or_else(|| laravel::abort(404))
-}
-
-fn search_condition(firm_id: i64, term: &str) -> laravel::db::Condition {
+/// Text search on the plain columns. A sealed case's text is ciphertext, so it matches only through the exact
+/// CNJ number's blind index (and its client's name).
+fn search_condition(firm_id: i64, term: &str) -> laravel::Result<laravel::db::Condition> {
     let matching_clients = Contact::query()
         .filter(Contact::firm_id.eq(firm_id) & Contact::name.contains(term))
         .select_column(Contact::id);
 
-    let mut condition = LegalCase::title.contains(term)
-        | LegalCase::case_number.contains(term)
-        | LegalCase::subject.contains(term)
-        | LegalCase::contact_id.is_in(matching_clients);
+    let plain_text =
+        LegalCase::title.contains(term) | LegalCase::case_number.contains(term) | LegalCase::subject.contains(term);
+    let mut condition = (LegalCase::is_sealed.eq(false) & plain_text) | LegalCase::contact_id.is_in(matching_clients);
     if let Ok(number) = CnjNumber::parse(term) {
         condition |= LegalCase::case_number.eq(number.to_string());
+        condition |= LegalCase::case_number_index.eq(cnj_index(firm_id, &number)?);
     }
 
-    condition
+    Ok(condition)
 }
 
 /// Active members of the firm, for the responsible lawyer select and filter.
@@ -717,7 +749,9 @@ fn practice_area_options() -> Vec<SelectOption> {
         .collect()
 }
 
+/// Names of changed fields, comparing the real text (decrypted for sealed cases). Never values (#28).
 fn changed_fields(before: &LegalCase, after: &LegalCase) -> Vec<&'static str> {
+    let (old, new) = (before.text(), after.text());
     let mut changed = Vec::new();
     let mut check = |name: &'static str, differs: bool| {
         if differs {
@@ -726,9 +760,9 @@ fn changed_fields(before: &LegalCase, after: &LegalCase) -> Vec<&'static str> {
     };
 
     check("case_type", before.case_type != after.case_type);
-    check("title", before.title != after.title);
+    check("title", old.title != new.title);
     check("status", before.status != after.status);
-    check("case_number", before.case_number != after.case_number);
+    check("case_number", old.case_number != new.case_number);
     check("court", before.court != after.court);
     check("court_unit", before.court_unit != after.court_unit);
     check("district", before.district != after.district);
@@ -736,12 +770,12 @@ fn changed_fields(before: &LegalCase, after: &LegalCase) -> Vec<&'static str> {
     check("instance", before.instance != after.instance);
     check("phase", before.phase != after.phase);
     check("practice_area", before.practice_area != after.practice_area);
-    check("subject", before.subject != after.subject);
-    check("opposing_party", before.opposing_party != after.opposing_party);
+    check("subject", old.subject != new.subject);
+    check("opposing_party", old.opposing_party != new.opposing_party);
     check("cause_value_cents", before.cause_value_cents != after.cause_value_cents);
     check("opened_on", before.opened_on != after.opened_on);
     check("closed_on", before.closed_on != after.closed_on);
-    check("description", before.description != after.description);
+    check("description", old.description != new.description);
     check("contact_id", before.contact_id != after.contact_id);
     check(
         "responsible_user_id",
@@ -749,6 +783,24 @@ fn changed_fields(before: &LegalCase, after: &LegalCase) -> Vec<&'static str> {
     );
 
     changed
+}
+
+async fn log_sealing(firm_id: i64, user_id: i64, case_id: i64, sealed: bool) -> laravel::Result<()> {
+    let action = if sealed {
+        "legal_case.sealed"
+    } else {
+        "legal_case.unsealed"
+    };
+    record_activity(
+        Some(firm_id),
+        Some(user_id),
+        action,
+        Some(SUBJECT_TYPE),
+        Some(case_id),
+        json!({}),
+    )
+    .await?;
+    Ok(())
 }
 
 fn show_path(case_id: i64) -> String {

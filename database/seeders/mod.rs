@@ -1,3 +1,5 @@
+pub mod court_calendar;
+
 use laravel::db::seeder;
 use laravel::model::create;
 
@@ -10,6 +12,8 @@ pub async fn database() -> laravel::Result<()> {
     let permissions = seed_permissions().await?;
     seed_profile_permissions(&profiles, &permissions).await?;
     seed_demo_users(&firm, &profiles).await?;
+    // Court calendar reference data (#25)
+    court_calendar::seed().await?;
 
     Ok(())
 }
@@ -98,6 +102,40 @@ async fn seed_permissions() -> laravel::Result<Vec<Permission>> {
         ("adm.reports.view", "adm", "Visualizar relatórios gerenciais"),
         ("agenda.view", "shared", "Visualizar agenda e quadro de tarefas"),
         ("agenda.manage", "shared", "Criar e editar compromissos e tarefas"),
+        // Court calendar (#25)
+        ("law.calendar.view", "law", "Visualizar o calendário forense"),
+        (
+            "law.calendar.manage",
+            "law",
+            "Cadastrar, revisar e revogar entradas do calendário forense",
+        ),
+        // Sealed cases and court credentials (#28)
+        (
+            "law.cases.sealed.manage",
+            "law",
+            "Marcar processos em segredo de justiça e gerenciar quem pode acessá-los",
+        ),
+        (
+            "law.credentials.view",
+            "law",
+            "Ver e revelar credenciais de portais dos tribunais",
+        ),
+        (
+            "law.credentials.manage",
+            "law",
+            "Cadastrar e editar credenciais de portais dos tribunais",
+        ),
+        // Publications (#27)
+        (
+            "law.publications.view",
+            "law",
+            "Visualizar publicações e intimações capturadas",
+        ),
+        (
+            "law.publications.manage",
+            "law",
+            "Triar publicações: vincular a processos, descartar e gerar prazos",
+        ),
     ];
 
     let mut result = Vec::with_capacity(defs.len());
@@ -158,6 +196,12 @@ async fn seed_profile_permissions(profiles: &[Profile], permissions: &[Permissio
             "law.billing.manage",
             "agenda.view",
             "agenda.manage",
+            "law.calendar.view",
+            // #28
+            "law.credentials.view",
+            "law.credentials.manage",
+            "law.publications.view",
+            "law.publications.manage",
         ],
     )
     .await?;
@@ -170,6 +214,11 @@ async fn seed_profile_permissions(profiles: &[Profile], permissions: &[Permissio
             "law.documents.manage",
             "agenda.view",
             "agenda.manage",
+            "law.calendar.view",
+            // #28
+            "law.credentials.view",
+            "law.publications.view",
+            "law.publications.manage",
         ],
     )
     .await?;
@@ -181,6 +230,7 @@ async fn seed_profile_permissions(profiles: &[Profile], permissions: &[Permissio
             "law.cases.view",
             "agenda.view",
             "agenda.manage",
+            "law.publications.view",
         ],
     )
     .await?;

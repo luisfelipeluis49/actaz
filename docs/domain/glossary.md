@@ -22,13 +22,25 @@
 | Intimação tácita | `TriggerKind::TacitElectronic` | Electronic intimation deemed made 10 calendar days after sending (Lei 11.419/2006 Art. 5º §3º) |
 | Memória de cálculo | `Calculation::trail` | Ordered calculation steps with date, event and legal basis, stored with `rule_version` |
 | Tribunal (J.TR) | `CourtRef` | Court identified by the CNJ number segments J and TR (Res. CNJ 65/2008), e.g. `8.26` |
+| Calendário forense | `CalendarEntry`, `CourtCalendar` | Per-court holidays, closures, suspensions, reduced hours and outages, with revisions and sources (#25) |
+| Suspensão do expediente | `CalendarEntryType::NoCourtBusiness` | Day without forensic business, a forensic holiday under Art. 216 CPC |
+| Suspensão de prazos | `CalendarEntryType::DeadlineSuspension` | Court open, counting suspended |
+| Expediente reduzido / Indisponibilidade | `PartialHours` / `SystemUnavailability` | Only move a start or end day (Art. 224 §1º CPC) |
+| Revisão de prazo | `DeadlineReview` | Proposed new fatal date after a calendar change; accepted or dismissed by a user |
 | Segredo de Justiça | `is_sealed` | Sealed proceeding (Art. 189 CPC) requiring restricted access & encryption |
+| Membros autorizados | `CaseMember` | Allow-list of a sealed case (`case_members`) |
+| Credencial de portal / Cofre | `CourtCredential` | Encrypted court portal login kept in the vault, revealed on demand |
 | DJEN / DJE | `Djen` / `Dje` | National / State Electronic Justice Gazettes |
+| Publicação / Intimação (capturada) | `Publication` | Court communication captured from a source (DJEN) and stored per firm; see `docs/domain/publications.md` |
+| Inscrição na OAB (principal / suplementar) | `MemberOabRegistration` (`kind`: `principal` \| `supplementary`) | A member's OAB registration, identified by (number, state) (Lei 8.906/1994 Art. 10) |
 | Domicílio Judicial Eletrônico | `ElectronicDomicile` | CNJ portal for electronic citations and intimations |
 | Honorários Convencionados | `ContractedFee` | Fees agreed by contract with the client |
 | Honorários de Sucumbência | `SuccumbenceFee` | Fees awarded by the court against the losing party |
 | Arbitramento Judicial | `CourtAssessedFee` | Fees fixed by judicial determination |
 | Perícia | `ExpertExamination` | Court-ordered technical expert examination |
+| Audiência | `Hearing` | Court hearing of a case: conciliação/mediação (Art. 334 CPC), instrução e julgamento (Arts. 358 ff.), sustentação oral |
+| Perito / Assistente técnico | `expert_name` / `assistant_expert_name` | Court-appointed expert / a party's technical assistant (Arts. 465–466 CPC) |
+| Quesitos | `DerivedDeadlineRule::QuestionsAndAssistant` | Questions to the expert, due with the assistant's nomination within 15 days (Art. 465 §1º CPC) |
 | GED | `DocumentManagement` | Electronic Document Management lifecycle |
 | ICP-Brasil A1/A3 | `IcpBrasil` | Brazilian official digital certificate standards |
 | Boleto / PIX | `Boleto` / `Pix` | Brazilian bank slip and instant payment rails |

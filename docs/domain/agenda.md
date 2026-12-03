@@ -58,6 +58,8 @@ style per kind:
 | `appointment` | `Appointment` | Each local day from `starts_at` to `ends_at` | Solid indigo bar, with time or "Dia inteiro" |
 | `task` | `Task.due_on` | Due date | Dashed green bar, struck through when done |
 | `deadline` | `Deadline` (read-only) | `soft_deadline` ("Prazo interno") and `fatal_deadline` ("Prazo fatal") as two items | Amber bar; fatal dates in red |
+| `hearing` | `Hearing` (#30; not cancelled) | Local day of `starts_at`, with time | Sky-blue bar |
+| `expert_examination` | `ExpertExamination` (#30; not concluded) | `examination_event`: `examination` (date and time of the perícia) and `report_due` (report date set by the court, until the report is filed) | Dotted violet bar |
 
 Deadlines are read as stored, without recomputation (the deadline engine, #24, owns the dates).
 Only open deadlines (`completed_at IS NULL`) are shown. Deadlines belong to cases, so they count
@@ -91,6 +93,8 @@ pub enum AgendaItem {
     Appointment(AppointmentItem),
     Task(TaskDueItem),
     Deadline(DeadlineItem),
+    Hearing(HearingItem),
+    ExpertExamination(ExpertExaminationItem),
 }
 ```
 
@@ -98,7 +102,7 @@ and `resources/js/components/agenda/types.ts` mirrors it as a TypeScript discrim
 `kind`. Every variant carries `id`, `title`, `date` (local day), `legal_case_id`, `case_title`,
 `responsible_user_id` and `responsible_name`; the rest is kind-specific.
 
-To add a kind (hearings and expert examinations, #30):
+To add a kind (hearings and expert examinations were added this way in #30; see `docs/domain/hearings.md`):
 
 1. Add a variant and its item struct in `items.rs`.
 2. Write a `collect_*` function that applies every part of `AgendaScope` (firm, area, assignee,
@@ -106,7 +110,13 @@ To add a kind (hearings and expert examinations, #30):
 3. Give it a place in `AgendaItem::sort_key`.
 4. Add the member to the `AgendaItem` type in `types.ts`, plus a style and label in
    `AgendaViews.tsx`. TypeScript's exhaustive `switch` flags any place that misses it.
-5. Add tenant-isolation and case-visibility tests in `tests/agenda.rs`.
+5. Add tenant-isolation and case-visibility tests (`tests/agenda.rs`, or the feature's own test file as
+   `tests/hearings.rs` does).
+
+Hearings and expert examinations belong to cases. They show only for area `law` or `all`, only to users with
+`law.cases.view`, and only for cases the user may see: the queries filter with `scope.visible_case_ids()` (the
+sealed-case helper, #28) and `is_visible_case` in `items.rs` keeps only cases in the agenda's case list. An examination can produce two items with the same `id`, so the React key includes
+`examination_event`.
 
 ## Permissions and policies
 
@@ -142,10 +152,13 @@ with `law.cases.view`**, and only they can link a case.
 - `assignee_id` / `responsible_user_id` must be an active member of the same firm ("Selecione um
   membro ativo do escritório.").
 
-This is a permission check, not a per-case check. If case visibility becomes per case (for
-example the sealed-case allow-list in #28), `can_view_linked_case` in `src/models/task.rs` is the
-single place to change. `TODO(#28)`: hide items linked to sealed cases from users outside the
-case's allow-list, and leave sealed cases out of the case select.
+Sealed cases (#28) add a per-case check on top: `can_view_linked_case` in `src/models/task.rs` and
+`ensure_linkable_case` call `LegalCase::can_view_id`, the case select and `case_titles` use
+`LegalCase::visible_to`, and every `collect_*` function and the board filter linked items with
+`AgendaScope::visible_case_ids()` (`AgendaScope` carries `user_id`). Items linked to a sealed case are
+invisible (404 on update, delete and status moves) to users outside its allow-list, and linking one gives
+the same "Selecione um processo do escritório." message. A new agenda kind must apply the same filter.
+See `docs/domain/sealed-cases.md`.
 
 ## Activity log
 
@@ -171,9 +184,10 @@ case's allow-list, and leave sealed cases out of the case select.
 - Recurring appointments, reminders and notifications aren't implemented.
 - The board isn't paginated (at most 500 cards).
 - Deleting is a hard delete; the activity log keeps the record of it.
-- Hearings and expert examinations arrive with #30 through the union above.
+- Hearings and expert examinations (#30) are read-only on the agenda; they are edited on the case dossier or on
+  Jurídico > "Audiências & Perícias".
 
 ## Legal notes
 
 This module does no legal date math. Deadline dates are displayed exactly as stored by the
-deadline engine (#24, AGENTS.md rule 5). No statute is applied here.
+deadline engine (#24, AGENTS.md rule 5), and expert report due dates exactly as typed from the court order. No statute is applied here.

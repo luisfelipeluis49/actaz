@@ -38,3 +38,44 @@ impl Gemini {
         }
     }
 }
+
+/// TJSP holiday and suspension feed (#25, spike 0008 §2.1). Undocumented endpoints, so the import is off by default
+/// and only ever creates suggestions that a user with `law.calendar.manage` approves.
+#[derive(Clone, Debug, Section)]
+pub struct TjspCalendar {
+    #[env("TJSP_CALENDAR_IMPORT_ENABLED", default = false)]
+    pub enabled: bool,
+
+    /// Municipality names to query (TJSP returns statewide and municipal rows together). Defaults to São Paulo.
+    #[env("TJSP_CALENDAR_MUNICIPALITIES", separator = ",")]
+    pub municipalities: Option<Vec<String>>,
+}
+
+impl TjspCalendar {
+    pub fn municipality_names(&self) -> Vec<String> {
+        let names: Vec<String> = self
+            .municipalities
+            .iter()
+            .flatten()
+            .map(|m| m.trim().to_string())
+            .filter(|m| !m.is_empty())
+            .collect();
+        if names.is_empty() {
+            vec!["São Paulo".to_string()]
+        } else {
+            names
+        }
+    }
+}
+
+/// DJEN publication import (#27, ADR 0013). Off by default until the API terms are legally reviewed (#81).
+#[derive(Clone, Section)]
+pub struct Djen {
+    /// Enables the scheduled import (`DJEN_IMPORT_ENABLED=true`).
+    #[env("DJEN_IMPORT_ENABLED", default = false)]
+    pub import_enabled: bool,
+
+    /// Base URL of the public Comunica API.
+    #[env("DJEN_BASE_URL", default = "https://comunicaapi.pje.jus.br/api/v1")]
+    pub base_url: String,
+}

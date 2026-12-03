@@ -1,19 +1,39 @@
 pub mod activity_log;
 pub mod appointment;
+pub mod calendar_entry;
+pub mod case_member;
 pub mod contact;
+pub mod court;
+pub mod court_credential;
 pub mod deadline;
+pub mod deadline_review;
+pub mod expert_examination;
 pub mod firm;
+pub mod hearing;
 pub mod legal_case;
+pub mod member_oab_registration;
 pub mod profile;
+pub mod publication;
 pub mod task;
 pub mod user;
 
 pub use activity_log::{ActivityLog, record_activity};
 pub use appointment::{Appointment, AppointmentFactory, AppointmentPolicy};
+pub use calendar_entry::{CalendarEntry, CalendarEntryFactory, CalendarEntryPolicy};
+pub use case_member::{CaseMember, CaseMemberPolicy};
 pub use contact::{Contact, ContactFactory, ContactPolicy};
+pub use court::{Court, CourtCalendarYear, CourtPolicy, CourtUnit};
+pub use court_credential::{CourtCredential, CourtCredentialPolicy};
 pub use deadline::{Deadline, DeadlineFactory, DeadlinePolicy};
+pub use deadline_review::{DeadlineReview, DeadlineReviewPolicy};
+pub use expert_examination::{ExpertExamination, ExpertExaminationFactory, ExpertExaminationPolicy};
 pub use firm::{FaqItem, Firm, FirmFactory, FirmPolicy};
+pub use hearing::{Hearing, HearingFactory, HearingPolicy};
 pub use legal_case::{LegalCase, LegalCaseFactory, LegalCasePolicy};
+pub use member_oab_registration::{MemberOabRegistration, MemberOabRegistrationFactory, MemberOabRegistrationPolicy};
 pub use profile::{FirmUser, FirmUserPolicy, Permission, Profile, ProfileFactory, ProfilePermission};
+pub use publication::{
+    Publication, PublicationDeadline, PublicationFactory, PublicationImportRun, PublicationPolicy, PublicationRevision,
+};
 pub use task::{Task, TaskFactory, TaskPolicy};
 pub use user::{User, UserFactory};

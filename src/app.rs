@@ -21,6 +21,20 @@ pub fn configure() -> ApplicationBuilder {
                 .channels(routes::channels::routes)
                 .health("/up");
         })
+        .with_errors(|errors, _| {
+            // Sealed-case text and court credentials never reach the session as old input (#28, ADR 0014).
+            // Inertia forms keep their own state, so no page reads these back...
+            errors.dont_flash([
+                "portal_login",
+                "portal_password",
+                "portal_notes",
+                "title",
+                "case_number",
+                "subject",
+                "opposing_party",
+                "description",
+            ]);
+        })
         .with_middleware(|middleware, _| {
             middleware
                 .append(cache_build_assets)
