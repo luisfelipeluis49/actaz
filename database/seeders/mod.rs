@@ -96,6 +96,8 @@ async fn seed_permissions() -> laravel::Result<Vec<Permission>> {
         ("adm.finances.manage", "adm", "Gerenciar contas a pagar e receber"),
         ("adm.users.manage", "adm", "Gerenciar usuários e perfis de acesso"),
         ("adm.reports.view", "adm", "Visualizar relatórios gerenciais"),
+        ("agenda.view", "shared", "Visualizar agenda e quadro de tarefas"),
+        ("agenda.manage", "shared", "Criar e editar compromissos e tarefas"),
     ];
 
     let mut result = Vec::with_capacity(defs.len());
@@ -154,6 +156,8 @@ async fn seed_profile_permissions(profiles: &[Profile], permissions: &[Permissio
             "law.cases.manage",
             "law.documents.manage",
             "law.billing.manage",
+            "agenda.view",
+            "agenda.manage",
         ],
     )
     .await?;
@@ -164,12 +168,20 @@ async fn seed_profile_permissions(profiles: &[Profile], permissions: &[Permissio
             "law.cases.view",
             "law.cases.manage",
             "law.documents.manage",
+            "agenda.view",
+            "agenda.manage",
         ],
     )
     .await?;
     grant(
         collaborator.id,
-        &["crm.contacts.view", "crm.contacts.manage", "law.cases.view"],
+        &[
+            "crm.contacts.view",
+            "crm.contacts.manage",
+            "law.cases.view",
+            "agenda.view",
+            "agenda.manage",
+        ],
     )
     .await?;
 

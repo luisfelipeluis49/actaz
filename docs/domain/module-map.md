@@ -9,7 +9,7 @@
 - SEO: Inertia SSR, meta/OG tags, JSON-LD (`LegalService` / `Attorney`), `sitemap.xml`, `robots.txt`
 
 ## 2. ERP – CRM (`crm`)
-- **Agenda & Tasks** (shared board across CRM / Law / ADM)
+- **Agenda & Tasks** (shared board across CRM / Law / ADM; see `docs/domain/agenda.md`)
 - **Customer-Service Funnel**: Kanban board, Proposals (billable templates + quick fee calculations), Losses (structured loss reasons)
 - **Clients & Leads**: registry, Follow-ups (automated durable-workflow reminders), Interaction logs, Conversion reports
 - **Multichannel Capture**: WhatsApp AI Assistant, Website Chatbot, Website Contact Form, Client Portal (document upload validation)

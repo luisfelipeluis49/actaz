@@ -15,6 +15,13 @@
 | Publicação / Leitura | `publication_date` | Date legally deemed published/read |
 | Prazo Interno | `soft_deadline` | Internal buffer deadline before the fatal date |
 | Prazo Fatal | `fatal_deadline` | Statutory last day for filing |
+| Marco inicial | `TriggerKind` (`trigger_kind`, `trigger_date`) | Event that starts a deadline: availability, publication, intimation, tacit electronic intimation, or a manual start day |
+| Dia do começo | `Calculation::start_date` | Day excluded from counting (Art. 224 caput CPC; Art. 132 CC) |
+| Prazo em dobro | `DoubledReason` | Doubled procedural deadline chosen by the user (Arts. 180, 183, 186, 229 CPC); never inferred |
+| Recesso forense | `is_in_recess` | 20/12–20/01: course of procedural deadlines suspended (Art. 220 CPC) |
+| Intimação tácita | `TriggerKind::TacitElectronic` | Electronic intimation deemed made 10 calendar days after sending (Lei 11.419/2006 Art. 5º §3º) |
+| Memória de cálculo | `Calculation::trail` | Ordered calculation steps with date, event and legal basis, stored with `rule_version` |
+| Tribunal (J.TR) | `CourtRef` | Court identified by the CNJ number segments J and TR (Res. CNJ 65/2008), e.g. `8.26` |
 | Segredo de Justiça | `is_sealed` | Sealed proceeding (Art. 189 CPC) requiring restricted access & encryption |
 | DJEN / DJE | `Djen` / `Dje` | National / State Electronic Justice Gazettes |
 | Domicílio Judicial Eletrônico | `ElectronicDomicile` | CNJ portal for electronic citations and intimations |
@@ -27,3 +34,17 @@
 | Boleto / PIX | `Boleto` / `Pix` | Brazilian bank slip and instant payment rails |
 | LGPD | `Lgpd` | Lei Geral de Proteção de Dados (Law 13.709/2018) |
 | EOAB | `Eoab` | Estatuto da Advocacia e a OAB (Law 8.906/1994) |
+| Processo judicial / Caso extrajudicial | `LegalCase.case_type` (`judicial` \| `extrajudicial`) | A matter in court, or one handled outside court (negotiation, consultancy, administrative proceeding) |
+| Número único CNJ | `CnjNumber` / `LegalCase.case_number` | `NNNNNNN-DD.AAAA.J.TR.OOOO` with mod 97 check digits (Res. CNJ 65/2008) |
+| Vara / Órgão julgador | `court_unit` | Court unit handling the case |
+| Comarca / Foro | `district` | Judicial district or courthouse |
+| UF | `state` | Federative unit (state) of the court |
+| Instância | `instance` (`first`, `second`, `superior`) | Level of jurisdiction |
+| Fase processual | `phase` (`knowledge`, `appeal`, `enforcement`, `closed`) | Conhecimento, recursal, execução/cumprimento, encerrado |
+| Valor da causa | `cause_value_cents` | Amount in dispute, in BRL cents |
+| Parte contrária | `opposing_party` | The other side of the case |
+| Dossiê | Case dossier (`Erp/Law/Cases/Show`) | Summary, parties, deadlines, tasks and history of a case |
+| Agenda & Tarefas | `Task` / `Appointment` / `AgendaItem` | Shared board for CRM, Jurídico and ADM; see `docs/domain/agenda.md` |
+| Compromisso | `Appointment` | Dated commitment on the agenda (meeting, call, visit), stored in UTC |
+| Quadro (Kanban) | `Task::status` | Task columns `todo` (A fazer), `in_progress` (Em andamento), `done` (Concluída) |
+| Item da agenda | `AgendaItem` | Typed union of what has a date on the agenda: appointment, task due date, deadline date |

@@ -2,7 +2,7 @@ use laravel::auth::{Authenticate, Authenticated, RedirectIfAuthenticated};
 use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 
-use crate::http::handlers::{adm, auth, erp, site};
+use crate::http::handlers::{adm, agenda, auth, deadline_completions, deadline_previews, deadlines, erp, law, site};
 use crate::models::User;
 
 pub fn routes(route: &mut Router) {
@@ -40,17 +40,10 @@ pub fn routes(route: &mut Router) {
 
         route.get("/erp", erp::dashboard);
 
+        // Shared Agenda & Tasks board (CRM, Jurídico and ADM)
+        agenda::routes(route);
+
         // CRM modules
-        route.get("/erp/crm/agenda", |u: Authenticated<User>| async move {
-            erp::module_placeholder(
-                u,
-                "crm",
-                "agenda",
-                "Agenda & Tarefas",
-                "Quadro compartilhado de compromissos e tarefas.",
-            )
-            .await
-        });
         route.get("/erp/crm/funil", |u: Authenticated<User>| async move {
             erp::module_placeholder(
                 u,
@@ -105,27 +98,19 @@ pub fn routes(route: &mut Router) {
         route.post("/erp/crm/contacts", erp::store_contact);
 
         // Law (Jurídico) modules
-        route.get("/erp/juridico/agenda", |u: Authenticated<User>| async move {
-            erp::module_placeholder(
-                u,
-                "law",
-                "agenda",
-                "Agenda & Tarefas",
-                "Quadro compartilhado de compromissos e tarefas.",
-            )
-            .await
-        });
-        route.get("/erp/juridico/processos", |u: Authenticated<User>| async move {
-            erp::module_placeholder(
-                u,
-                "law",
-                "processos",
-                "Processos & Prazos",
-                "Dossiês, DJEN/DJE, segredo de justiça, prazos e audiências.",
-            )
-            .await
-        });
-        route.get("/erp/juridico/cases/{id}", erp::show_case);
+        // Case registry and dossier (#23)
+        route.get("/erp/juridico/processos", law::cases::index);
+        route.get("/erp/juridico/processos/novo", law::cases::create);
+        route.post("/erp/juridico/processos", law::cases::store);
+        route.get("/erp/juridico/cases/{id}", law::cases::show);
+        route.get("/erp/juridico/cases/{id}/editar", law::cases::edit);
+        route.put("/erp/juridico/cases/{id}", law::cases::update);
+        // Deadlines (#24)
+        route.get("/erp/juridico/prazos", deadlines::index);
+        route.get("/erp/juridico/prazos/novo", deadlines::create);
+        route.post("/erp/juridico/prazos", deadlines::store);
+        route.get("/erp/juridico/prazos/calculo", deadline_previews::show);
+        route.post("/erp/juridico/prazos/{id}/conclusao", deadline_completions::store);
         route.get("/erp/juridico/documentos", |u: Authenticated<User>| async move {
             erp::module_placeholder(
                 u,
@@ -208,16 +193,6 @@ pub fn routes(route: &mut Router) {
         });
 
         // ADM (Administrativo) modules
-        route.get("/erp/adm/agenda", |u: Authenticated<User>| async move {
-            erp::module_placeholder(
-                u,
-                "adm",
-                "agenda",
-                "Agenda & Tarefas",
-                "Quadro compartilhado de compromissos e tarefas.",
-            )
-            .await
-        });
         route.get("/erp/adm/financas", |u: Authenticated<User>| async move {
             erp::module_placeholder(
                 u,
