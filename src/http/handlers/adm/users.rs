@@ -6,8 +6,9 @@ use serde::Serialize;
 
 use crate::events::UserProfileUpdated;
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::{FirmUser, FirmUserPolicy, Profile, User};
+use crate::models::{FirmUser, FirmUserPolicy, MemberOabRegistration, Profile, User};
 use crate::support::i18n;
+use crate::support::oab::OAB_SECTIONS;
 
 #[derive(Serialize)]
 struct FirmMemberRow {
@@ -17,6 +18,16 @@ struct FirmMemberRow {
     email: String,
     profile_id: i64,
     profile_label: String,
+    active: bool,
+    oab_registrations: Vec<OabRegistrationRow>,
+}
+
+#[derive(Serialize)]
+struct OabRegistrationRow {
+    id: i64,
+    number: String,
+    state: String,
+    kind: String,
     active: bool,
 }
 
@@ -38,6 +49,11 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
         .await?;
 
     let profiles = Profile::query().order_by(Profile::id.asc()).get().await?;
+    let registrations = MemberOabRegistration::query()
+        .filter(MemberOabRegistration::firm_id.eq(ctx.firm.id))
+        .order_by(MemberOabRegistration::id.asc())
+        .get()
+        .await?;
     let mut members = Vec::with_capacity(memberships.len());
 
     for m in memberships {
@@ -56,6 +72,17 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
             profile_id: m.profile_id,
             profile_label,
             active: m.active,
+            oab_registrations: registrations
+                .iter()
+                .filter(|r| r.user_id == m.user_id)
+                .map(|r| OabRegistrationRow {
+                    id: r.id,
+                    number: r.number.clone(),
+                    state: r.state.clone(),
+                    kind: r.kind.clone(),
+                    active: r.active,
+                })
+                .collect(),
         });
     }
 
@@ -65,6 +92,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
             firm => ctx.firm,
             members => members,
             profiles => profiles,
+            oab_sections => OAB_SECTIONS,
         },
     )
     .without_ssr())

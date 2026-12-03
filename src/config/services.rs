@@ -38,3 +38,15 @@ impl Gemini {
         }
     }
 }
+
+/// DJEN publication import (#27, ADR 0013). Off by default until the API terms are legally reviewed (#81).
+#[derive(Clone, Section)]
+pub struct Djen {
+    /// Enables the scheduled import (`DJEN_IMPORT_ENABLED=true`).
+    #[env("DJEN_IMPORT_ENABLED", default = false)]
+    pub import_enabled: bool,
+
+    /// Base URL of the public Comunica API.
+    #[env("DJEN_BASE_URL", default = "https://comunicaapi.pje.jus.br/api/v1")]
+    pub base_url: String,
+}

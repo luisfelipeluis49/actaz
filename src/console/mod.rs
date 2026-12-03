@@ -1,8 +1,25 @@
 mod inspire;
 
+use laravel::config::Section;
 use laravel::schedule::{self, Schedule};
+
+use crate::config::services::Djen;
+use crate::jobs::{ImportPublications, is_import_hour};
 
 #[schedule::tasks]
 fn schedule(schedule: &mut Schedule) {
     schedule.command("inspire").hourly();
+
+    // Publications (#27): 06:15 and 07:15 UTC, gated to 03:15 in São Paulo and to the DJEN_IMPORT_ENABLED flag.
+    schedule
+        .job(ImportPublications::default())
+        .name("publications.import")
+        .twice_daily_at(6, 7, 15)
+        .when(publication_import_due)
+        .on_one_runner()
+        .without_overlapping_for(laravel::time::ToSpan::hours(3));
+}
+
+async fn publication_import_due(config: Section<Djen>) -> laravel::Result<bool> {
+    Ok(config.import_enabled && is_import_hour(laravel::now().timestamp())?)
 }
