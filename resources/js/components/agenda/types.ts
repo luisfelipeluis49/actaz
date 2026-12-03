@@ -59,11 +59,36 @@ export interface DeadlineItem extends AgendaItemBase {
     deadline_kind: string;
 }
 
+/** A hearing of a case (#30); cancelled hearings are not sent. */
+export interface HearingItem extends AgendaItemBase {
+    kind: 'hearing';
+    area: 'law';
+    legal_case_id: number;
+    start_time: string;
+    end_time: string | null;
+    hearing_type: string;
+    mode: string;
+    status: string;
+    location: string | null;
+    link: string | null;
+}
+
+/** The examination date or the court-set report due date of an open expert examination (#30). */
+export interface ExpertExaminationItem extends AgendaItemBase {
+    kind: 'expert_examination';
+    area: 'law';
+    legal_case_id: number;
+    examination_event: 'examination' | 'report_due';
+    time: string | null;
+    place: string | null;
+    status: string;
+}
+
 /**
  * Everything with a date on the shared agenda. New kinds (e.g. hearings, #30) add a member here
  * and a branch in `AgendaItemCard`; see docs/domain/agenda.md.
  */
-export type AgendaItem = AppointmentItem | TaskDueItem | DeadlineItem;
+export type AgendaItem = AppointmentItem | TaskDueItem | DeadlineItem | HearingItem | ExpertExaminationItem;
 
 export interface MemberOption {
     id: number;

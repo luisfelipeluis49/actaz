@@ -111,6 +111,18 @@ pub fn routes(route: &mut Router) {
         route.post("/erp/juridico/prazos", deadlines::store);
         route.get("/erp/juridico/prazos/calculo", deadline_previews::show);
         route.post("/erp/juridico/prazos/{id}/conclusao", deadline_completions::store);
+        // Hearings and expert examinations (#30)
+        route.get("/erp/juridico/audiencias-pericias", law::court_events::index);
+        route.post("/erp/juridico/audiencias", law::hearings::store);
+        route.put("/erp/juridico/audiencias/{id}", law::hearings::update);
+        route.delete("/erp/juridico/audiencias/{id}", law::hearings::destroy);
+        route.post("/erp/juridico/pericias", law::expert_examinations::store);
+        route.put("/erp/juridico/pericias/{id}", law::expert_examinations::update);
+        route.delete("/erp/juridico/pericias/{id}", law::expert_examinations::destroy);
+        route.post(
+            "/erp/juridico/pericias/{id}/prazos",
+            law::expert_examination_deadlines::store,
+        );
         route.get("/erp/juridico/documentos", |u: Authenticated<User>| async move {
             erp::module_placeholder(
                 u,
