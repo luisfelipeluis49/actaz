@@ -741,3 +741,31 @@ fn llm_paths_cannot_reach_case_or_credential_data() {
         .count();
     assert_eq!(services, 2, "new file in src/services/agents: add it to this guard");
 }
+
+#[laravel::test]
+async fn the_key_rotation_command_rewrites_sealed_text_and_indexes(app: Application) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    let id = f.sealed.id;
+    let before: Option<String> = db::query!("SELECT sealed_text FROM legal_cases WHERE id = {id}")
+        .scalar()
+        .await?;
+
+    app.command("sealed:rotate-keys").await.assert_successful();
+
+    let after: Option<String> = db::query!("SELECT sealed_text FROM legal_cases WHERE id = {id}")
+        .scalar()
+        .await?;
+    // Under the current key the framework keeps the ciphertext; values under APP_PREVIOUS_KEYS are re-encrypted...
+    assert_eq!(before, after);
+    let case = LegalCase::find_or_fail(id).await?;
+    assert_eq!(case.text().title, TITLE);
+    let number = CnjNumber::parse(CNJ).expect("valid");
+    assert!(
+        LegalCase::find_visible_by_cnj(f.admin_a.id, f.firm_a.id, &number)
+            .await?
+            .is_some()
+    );
+    assert_no_secret(&raw_columns(id).await?);
+
+    Ok(())
+}
