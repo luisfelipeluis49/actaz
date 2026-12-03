@@ -40,6 +40,10 @@ export const activityLabels: Record<string, string> = {
     'legal_case.created': 'Caso cadastrado',
     'legal_case.updated': 'Caso atualizado',
     'legal_case.status_changed': 'Situação alterada',
+    'legal_case.sealed': 'Processo colocado em segredo de justiça',
+    'legal_case.unsealed': 'Segredo de justiça retirado',
+    'legal_case.member_added': 'Acesso ao processo sigiloso concedido',
+    'legal_case.member_removed': 'Acesso ao processo sigiloso removido',
 };
 
 export const caseFieldLabels: Record<string, string> = {

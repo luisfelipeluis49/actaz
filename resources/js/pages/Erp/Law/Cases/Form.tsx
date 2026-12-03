@@ -30,6 +30,7 @@ interface CaseView {
     description: string | null;
     contact_id: number | null;
     responsible_user_id: number | null;
+    is_sealed: boolean;
 }
 
 interface Props {
@@ -38,6 +39,7 @@ interface Props {
     clients: { id: number; name: string }[];
     members: { id: number; name: string }[];
     practice_areas: { value: string; label: string }[];
+    can_manage_sealed: boolean;
 }
 
 const controlClass =
@@ -109,7 +111,7 @@ function Options({ labels }: { labels: Record<string, string> }) {
     );
 }
 
-export default function CaseForm({ firm, legal_case, clients, members, practice_areas }: Props) {
+export default function CaseForm({ firm, legal_case, clients, members, practice_areas, can_manage_sealed }: Props) {
     const editing = legal_case !== null;
     const [caseType, setCaseType] = useState(legal_case?.case_type ?? 'judicial');
     const judicial = caseType === 'judicial';
@@ -361,6 +363,33 @@ export default function CaseForm({ firm, legal_case, clients, members, practice_
                                 </Field>
                             </div>
                         </fieldset>
+
+                        {can_manage_sealed && (
+                            <fieldset className="rounded-xl border border-amber-200 bg-amber-50/40 p-6">
+                                <legend className="px-1 text-sm font-semibold text-slate-900">Sigilo</legend>
+                                <div className="flex items-start gap-3">
+                                    <input
+                                        id="case-is_sealed"
+                                        name="is_sealed"
+                                        type="checkbox"
+                                        value="1"
+                                        defaultChecked={legal_case?.is_sealed ?? false}
+                                        aria-describedby="case-is_sealed-hint"
+                                        className="mt-1 h-4 w-4 rounded border-slate-300 focus-visible:ring-2 focus-visible:ring-slate-900"
+                                    />
+                                    <div>
+                                        <label htmlFor="case-is_sealed" className="text-sm font-medium text-slate-900">
+                                            Tramita em segredo de justiça (art. 189 do CPC)
+                                        </label>
+                                        <p id="case-is_sealed-hint" className="mt-1 text-xs text-slate-600">
+                                            Somente os membros autorizados verão este processo. Ao marcar, você e o
+                                            responsável são autorizados automaticamente, e título, número CNJ, assunto,
+                                            parte contrária e descrição passam a ser armazenados criptografados.
+                                        </p>
+                                    </div>
+                                </div>
+                            </fieldset>
+                        )}
 
                         <div className="flex gap-3">
                             <button
