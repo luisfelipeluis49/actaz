@@ -170,6 +170,15 @@ export default function DeadlinesCreate({ firm, cases, members }: Props) {
 
     const submit = (event: FormEvent) => {
         event.preventDefault();
+        form.transform((values) => ({
+            ...values,
+            legal_case_id: values.legal_case_id === '' ? null : Number(values.legal_case_id),
+            length: Number(values.length),
+            soft_offset_days: Number(values.soft_offset_days),
+            assignee_id: values.assignee_id === '' ? null : Number(values.assignee_id),
+            doubled_reason: values.doubled_reason === '' ? null : values.doubled_reason,
+            court_ref: values.court_ref.trim() === '' ? null : values.court_ref.trim(),
+        }));
         form.post('/erp/juridico/prazos');
     };
 
@@ -228,6 +237,7 @@ export default function DeadlinesCreate({ firm, cases, members }: Props) {
                                     value="procedural"
                                     checked={data.kind === 'procedural'}
                                     onChange={() => setKind('procedural')}
+                                    aria-describedby={errors.kind ? 'kind-error' : undefined}
                                 />
                                 Processual (dias úteis, Art. 219 CPC)
                             </label>
@@ -238,11 +248,16 @@ export default function DeadlinesCreate({ firm, cases, members }: Props) {
                                     value="substantive"
                                     checked={data.kind === 'substantive'}
                                     onChange={() => setKind('substantive')}
+                                    aria-describedby={errors.kind ? 'kind-error' : undefined}
                                 />
                                 Material (Art. 132 CC)
                             </label>
                         </div>
-                        {errors.kind && <p className="mt-1 text-sm text-red-700">{errors.kind}</p>}
+                        {errors.kind && (
+                            <p id="kind-error" className="mt-1 text-sm text-red-700">
+                                {errors.kind}
+                            </p>
+                        )}
                     </fieldset>
 
                     <div className="grid gap-4 sm:grid-cols-2">

@@ -260,6 +260,21 @@ fn art_224_paragraph_1_postpones_only_start_and_end_days() {
 }
 
 #[test]
+fn start_day_postponed_into_the_recess_is_not_pushed_past_it() {
+    // Art. 224 §1º + Art. 220 CPC: publication Fri 18/12/2026 with partial hours → start day Mon 21/12 (a business
+    // day, though inside the recess) → counting resumes Thu 21/01/2027 → 1 business day = 21/01/2027.
+    let calendar = FixtureCalendar::weekends_only().with(
+        d("2026-12-18"),
+        NonWorkingKind::PartialHours,
+        "expediente encerrado mais cedo",
+    );
+    let result = calculate(&procedural(TriggerKind::Publication, "2026-12-18", 1), &calendar).unwrap();
+
+    assert_eq!(result.start_date, d("2026-12-21"));
+    assert_eq!(result.fatal_date, d("2027-01-21"));
+}
+
+#[test]
 fn court_suspension_stops_counting_but_not_publication() {
     // Suspension Tue 10/03–Wed 11/03. Avail. Mon 09/03 → publication Tue 10/03 (still a business day for publication)
     // → counting: 10, 11 suspended; Thu 12(1), Fri 13(2), Mon 16(3).
@@ -617,6 +632,12 @@ fn recess_and_court_reference_parsing() {
     let from_cnj = CourtRef::parse("0001234-56.2026.4.03.6100").unwrap();
     assert_eq!(from_cnj, CourtRef::new(4, 3));
     assert!(from_cnj.is_federal_justice());
+
+    // court_ref format agreed with #8/#25: "J.TR" with an optional "/unit_id".
+    let with_unit = CourtRef::parse("8.26/0100").unwrap();
+    assert_eq!(with_unit.code().as_deref(), Some("8.26/0100"));
+    assert_eq!(with_unit.unit.as_deref(), Some("0100"));
+    assert!(CourtRef::parse("8.26/").is_none());
 
     assert!(CourtRef::parse("").is_none());
     assert!(CourtRef::parse("TJSP").is_none());

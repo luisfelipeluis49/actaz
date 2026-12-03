@@ -74,7 +74,7 @@ pub trait NonWorkingDays {
 }
 ```
 
-`CourtRef` holds the CNJ `J.TR` segments, e.g. `8.26` (TJSP), `4.03` (TRF3) or `5.02` (TRT2). A deadline uses the court typed in the form; if none is given, it falls back to the court in the case's CNJ number, and otherwise to an unknown court.
+`CourtRef` holds the CNJ `J.TR` segments, e.g. `8.26` (TJSP), `4.03` (TRF3) or `5.02` (TRT2), with an optional `/unit_id` for a comarca/foro/vara (`8.26/0100`), the format agreed with spike #8 for #25. The `court_ref` column stores it, and null means an unknown court. A deadline uses the court typed in the form; if none is given, it falls back to the court in the case's CNJ number, and otherwise to an unknown court.
 
 `NonWorkingReason.kind` decides how each day is treated:
 
@@ -85,6 +85,10 @@ pub trait NonWorkingDays {
 | `PartialHours`, `SystemUnavailable` (Art. 224 §1º) | yes | **yes** | **no**: postponed to the next full business day |
 
 Art. 224 §1º is narrower than "non-working days". It covers only reduced hours and unavailable electronic communication, and only on the **start and end** days. Weekends and holidays are already excluded by Art. 219 and §3º. A partial-hours day in the middle of a deadline is therefore counted. **TODO(legal):** confirm that mid-period counting.
+
+When the **start** day is postponed, it may land on a recess or suspension day, because courts work then. When the **end** day is postponed, it must land on a fully countable day.
+
+Spike #8 proposes a separate `boundary_protraction(court, date)` trait method. The `PartialHours` and `SystemUnavailable` kinds are the equivalent hook: they never stop counting and only move a start or end day. #25 can map its "partial hours" and "system unavailability" entries onto these kinds, or split them into a second method without changing the rules.
 
 The **Art. 220 recess is not part of the calendar.** It suspends the *course* of procedural deadlines. It does not make days non-business days, because §1º keeps the courts working. Publication can therefore fall inside the recess, and counting resumes on 21/01. The engine applies the recess only while counting procedural deadlines, and never to substantive ones.
 
@@ -179,7 +183,7 @@ The soft deadline is `soft_offset_days` business days before the fatal date (def
 2. **Art. 231 V × Art. 224 caput:** the engine counts from the first business day after the consultation or tacit date (earlier reading). The literal combined reading would start one business day later. Confirm.
 3. **Tacit electronic intimation (Lei 11.419 Art. 5º §3º):** does a 10th day that falls on a non-business day, or inside the recess, shift? The engine does not shift it (earlier date). Domicílio Judicial Eletrônico specifics are pending spike #7.
 4. **Carnaval, Holy Week and other Art. 62 days for courts outside the Justiça Federal:** state courts (e.g. TJSP), labour courts (TRT/TST) and the superior courts ("inclusive nos Tribunais Superiores"). The engine applies Art. 62 only when CNJ J = 4. Superior courts and labour courts get national holidays only until #25.
-5. **CC Art. 132 §1º:** does "feriado" include Saturdays and Sundays, and does the extension apply to *decadência*? The engine extends and shows the nominal date in a warning.
+5. **CC Art. 132 §1º:** does "feriado" include Saturdays and Sundays, and does the extension apply to *decadência*? The engine extends and shows the nominal date in a warning. The extension also walks through **court-specific** holidays. For a Justiça Federal court, an end date of 25/12 becomes 07/01 because of Art. 62 I. Whether court-specific holidays extend substantive deadlines is unresolved.
 6. **Substantive deadlines ending in the recess:** for example, case-law extensions for filing deadlines (MS 120 days). Currently a warning only.
 7. **Court suspensions (`DeadlineSuspension`):** confirm that they suspend counting without affecting the Art. 224 §2º publication date, as the engine models the Art. 220 recess.
 8. **Doubling exceptions:** the engine never infers them and always warns. A lawyer should confirm the warnings' wording for Arts. 180 §2º, 183 §2º, 186 §4º and 229 §§1º–2º.

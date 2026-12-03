@@ -34,7 +34,7 @@ pub fn calculate(request: &DeadlineRequest, calendar: &dyn NonWorkingDays) -> Re
     // TODO(legal): Art. 231 V makes "o dia útil seguinte à consulta" the dia do começo, which Art. 224 then excludes.
     // We treat the notification date itself as the excluded start day (the earlier, conservative reading).
     let intimation_date = walk.intimation_date(request, &mut calculation)?;
-    let start_date = walk.postpone_boundary(intimation_date, "dia do começo")?;
+    let start_date = walk.postpone_boundary(intimation_date, Boundary::Start)?;
     walk.step(
         start_date,
         StepKind::StartDay,
@@ -44,7 +44,7 @@ pub fn calculate(request: &DeadlineRequest, calendar: &dyn NonWorkingDays) -> Re
 
     let effective_length = doubled_length(request, &mut walk, &mut calculation)?;
     let last_counted = walk.count_business_days(start_date, effective_length)?;
-    let fatal_date = walk.postpone_boundary(last_counted, "dia do vencimento")?;
+    let fatal_date = walk.postpone_boundary(last_counted, Boundary::End)?;
     walk.step(
         fatal_date,
         StepKind::Fatal,
@@ -128,6 +128,21 @@ fn doubled_length(
     push_warning(calculation, "doubled_deadline_conditions", message.to_string());
 
     Ok(doubled)
+}
+
+#[derive(Clone, Copy)]
+enum Boundary {
+    Start,
+    End,
+}
+
+impl Boundary {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Start => "dia do começo",
+            Self::End => "dia do vencimento",
+        }
+    }
 }
 
 struct Walk<'a> {
@@ -246,8 +261,9 @@ impl Walk<'_> {
         }
     }
 
-    /// Art. 224 §1º CPC: a start or end day with partial hours or unavailable systems moves to the next full business day.
-    fn postpone_boundary(&mut self, date: Date, label: &str) -> Result<Date, DeadlineError> {
+    /// Art. 224 §1º CPC: a start or end day with partial hours or unavailable systems moves to the next business day.
+    /// The start day may land in the Art. 220 recess or a court suspension (courts work then); the end day must be countable.
+    fn postpone_boundary(&mut self, date: Date, boundary: Boundary) -> Result<Date, DeadlineError> {
         let Some(reason) = self.reason(date).filter(|r| r.kind.postpones_boundary()) else {
             return Ok(date);
         };
@@ -255,12 +271,19 @@ impl Walk<'_> {
         let mut candidate = date;
         for _ in 0..MAX_WALK_DAYS {
             candidate = next_day(candidate)?;
-            if self.reason(candidate).is_none() && !is_in_recess(candidate) {
+            let acceptable = match (boundary, self.reason(candidate)) {
+                (Boundary::Start, None) => true,
+                (Boundary::Start, Some(r)) => !r.kind.excludes_day() && !r.kind.postpones_boundary(),
+                (Boundary::End, None) => !is_in_recess(candidate),
+                (Boundary::End, Some(_)) => false,
+            };
+            if acceptable {
                 self.step(
                     candidate,
                     StepKind::Postponed,
                     format!(
-                        "{label} protraído: {} em {} — primeiro dia útil seguinte",
+                        "{} protraído: {} em {} — primeiro dia útil seguinte",
+                        boundary.label(),
                         reason.description,
                         format_date_br(date)
                     ),

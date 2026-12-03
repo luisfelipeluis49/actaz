@@ -421,3 +421,41 @@ async fn create_form_offers_only_the_firms_cases_that_are_not_closed(app: Applic
 
     Ok(())
 }
+
+#[laravel::test]
+async fn the_page_json_payload_is_accepted(app: Application) -> laravel::Result<()> {
+    let w = world(&app).await?;
+
+    // Exactly what Create.tsx sends through useForm + transform (Inertia posts JSON).
+    app.post("/erp/juridico/prazos")
+        .acting_as(&w.admin_a)
+        .json(json!({
+            "legal_case_id": w.case_a.id,
+            "title": "Réplica",
+            "kind": "substantive",
+            "trigger_kind": "manual",
+            "trigger_date": "2027-01-31",
+            "length": 1,
+            "unit": "months",
+            "doubled_reason": null,
+            "assignee_id": null,
+            "court_ref": null,
+            "soft_offset_days": 2,
+        }))
+        .await
+        .assert_redirect();
+
+    // Código Civil, Art. 132 §3º: 31/01/2027 + 1 month → no 31/02 → 01/03/2027.
+    app.assert_database_has(
+        "deadlines",
+        json!({
+            "legal_case_id": w.case_a.id,
+            "title": "Réplica",
+            "kind": "substantive",
+            "fatal_deadline": "2027-03-01",
+        }),
+    )
+    .await;
+
+    Ok(())
+}

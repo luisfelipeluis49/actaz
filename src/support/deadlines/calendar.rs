@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 pub struct CourtRef {
     pub segment: Option<u8>,
     pub tribunal: Option<u8>,
+    /// Optional court unit (comarca/foro/vara) identifier from the per-court calendar (#25), as in `8.26/0100`.
+    pub unit: Option<String>,
 }
 
 /// CNJ segment `J = 4`: Justiça Federal (Res. CNJ 65/2008).
@@ -23,12 +25,28 @@ impl CourtRef {
         Self {
             segment: Some(segment),
             tribunal: Some(tribunal),
+            unit: None,
         }
     }
 
-    /// Parses `J.TR` (`8.26`) or a full CNJ number (`NNNNNNN-DD.AAAA.J.TR.OOOO`).
+    /// Parses `J.TR` (`8.26`), `J.TR/unit` (`8.26/0100`) or a full CNJ number (`NNNNNNN-DD.AAAA.J.TR.OOOO`).
     pub fn parse(input: &str) -> Option<Self> {
-        let parts: Vec<&str> = input.trim().split('.').collect();
+        let (court, unit) = match input.trim().split_once('/') {
+            Some((court, unit)) => (court, Some(unit)),
+            None => (input.trim(), None),
+        };
+        let unit = match unit {
+            Some(unit)
+                if unit.is_empty()
+                    || unit.len() > 20
+                    || !unit.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') =>
+            {
+                return None;
+            }
+            unit => unit.map(ToString::to_string),
+        };
+
+        let parts: Vec<&str> = court.split('.').collect();
         let (segment, tribunal) = match parts.as_slice() {
             [segment, tribunal] => (*segment, *tribunal),
             [_, _, segment, tribunal, _] => (*segment, *tribunal),
@@ -41,15 +59,22 @@ impl CourtRef {
 
         let segment: u8 = segment.parse().ok()?;
         let tribunal: u8 = tribunal.parse().ok()?;
-        if !(1..=9).contains(&segment) {
+        if !(1..=9).contains(&segment) || (unit.is_some() && parts.len() != 2) {
             return None;
         }
 
-        Some(Self::new(segment, tribunal))
+        Some(Self {
+            unit,
+            ..Self::new(segment, tribunal)
+        })
     }
 
     pub fn code(&self) -> Option<String> {
-        Some(format!("{}.{:02}", self.segment?, self.tribunal?))
+        let court = format!("{}.{:02}", self.segment?, self.tribunal?);
+        Some(match &self.unit {
+            Some(unit) => format!("{court}/{unit}"),
+            None => court,
+        })
     }
 
     /// Lei 5.010/1966 organizes the Justiça Federal; Art. 62 holidays apply only when the court is known to be federal.
