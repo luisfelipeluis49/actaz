@@ -50,7 +50,9 @@ impl CalendarEntryType {
 
     pub fn kind(self) -> NonWorkingKind {
         match self {
-            Self::Holiday | Self::Recess => NonWorkingKind::Holiday,
+            // Court-calendar holidays may be civil (state or municipal) or court-only; the engine treats them as
+            // court-only for extrajudicial deadlines and warns (#98, item 2).
+            Self::Holiday | Self::Recess => NonWorkingKind::CourtHoliday,
             Self::NoCourtBusiness => NonWorkingKind::NoForensicBusiness,
             Self::DeadlineSuspension => NonWorkingKind::DeadlineSuspension,
             Self::PartialHours => NonWorkingKind::PartialHours,

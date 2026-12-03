@@ -23,6 +23,7 @@ fn request(trigger_kind: TriggerKind, trigger: &str, length: u32) -> DeadlineReq
         length,
         unit: LengthUnit::BusinessDays,
         doubled_reason: None,
+        substantive_nature: None,
         court: tjsp(),
         soft_offset_days: 2,
     }

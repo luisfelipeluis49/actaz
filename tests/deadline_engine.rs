@@ -20,6 +20,7 @@ fn procedural(trigger_kind: TriggerKind, trigger: &str, length: u32) -> Deadline
         length,
         unit: LengthUnit::BusinessDays,
         doubled_reason: None,
+        substantive_nature: None,
         court: CourtRef::unknown(),
         soft_offset_days: 2,
     }
@@ -33,6 +34,7 @@ fn substantive(trigger: &str, length: u32, unit: LengthUnit) -> DeadlineRequest 
         length,
         unit,
         doubled_reason: None,
+        substantive_nature: None,
         court: CourtRef::unknown(),
         soft_offset_days: 2,
     }

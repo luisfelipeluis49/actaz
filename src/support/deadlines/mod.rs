@@ -24,8 +24,8 @@ pub use court_calendar::{CalendarEntryRef, CalendarEntryType, CourtCalendar, Loc
 ///
 /// History (see `docs/domain/deadlines.md` §2 "Rule versions"): `.1` national calendar only; `.2` per-court calendar
 /// (#25); `.3` Lei 5.010/1966 Art. 62 in the higher courts (#98); `.4` doubling warnings (#98); `.5` recess warning
-/// periods for substantive deadlines (#98).
-pub const RULE_VERSION: &str = "2026-12-03.5";
+/// periods for substantive deadlines (#98); `.6` judicial vs extrajudicial substantive deadlines (#98).
+pub const RULE_VERSION: &str = "2026-12-03.6";
 
 /// Upper bound on any day-by-day walk, so a misconfigured calendar can never loop forever.
 const MAX_WALK_DAYS: u32 = 20_000;
@@ -39,6 +39,28 @@ pub enum DeadlineKind {
     Procedural,
     /// Prazo material, prescricional or decadencial: Código Civil Art. 132.
     Substantive,
+}
+
+/// Whether a substantive deadline is met by filing a case in court or by an act outside court (#98, item 2).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum SubstantiveNature {
+    /// Met by filing a case, e.g. the decadência of the mandado de segurança (Lei 12.016/2009, Art. 23) or of the
+    /// ação rescisória (Art. 975 CPC). Extended past any day without court business (Art. 975 §1º CPC). The default,
+    /// and the reading of every substantive deadline stored before rule version `2026-12-03.6`.
+    #[default]
+    Judicial,
+    /// Met outside court (e.g. a contractual notice). Extended only past weekends and civil holidays (CC Art. 132 §1º).
+    Extrajudicial,
+}
+
+impl SubstantiveNature {
+    pub fn label_pt(self) -> &'static str {
+        match self {
+            Self::Judicial => "judicial (ajuizamento)",
+            Self::Extrajudicial => "extrajudicial",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
@@ -107,6 +129,8 @@ pub struct DeadlineRequest {
     pub length: u32,
     pub unit: LengthUnit,
     pub doubled_reason: Option<DoubledReason>,
+    /// Substantive deadlines only; `None` means [`SubstantiveNature::Judicial`] (#98). Ignored for procedural ones.
+    pub substantive_nature: Option<SubstantiveNature>,
     pub court: CourtRef,
     /// Business days between the internal target (`soft_deadline`) and the fatal date.
     pub soft_offset_days: u32,

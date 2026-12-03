@@ -88,6 +88,7 @@ pub async fn store(
         length: rule.length(),
         unit: rule.unit(),
         doubled_reason: form.doubled_reason,
+        substantive_nature: None,
         court: court_for(explicit_court, &legal_case),
         soft_offset_days: form.soft_offset_days,
     };

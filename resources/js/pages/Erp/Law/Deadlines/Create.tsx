@@ -38,7 +38,10 @@ const TRIGGERS = [
     { value: 'availability', label: 'Disponibilização no DJe/DJEN' },
     { value: 'publication', label: 'Publicação' },
     { value: 'intimation', label: 'Intimação (consulta eletrônica)' },
-    { value: 'tacit_electronic', label: 'Intimação eletrônica tácita (envio + 10 dias)' },
+    {
+        value: 'tacit_electronic',
+        label: 'Intimação eletrônica tácita (envio + 10 dias)',
+    },
     { value: 'manual', label: 'Dia do começo informado manualmente' },
 ];
 
@@ -51,12 +54,28 @@ const UNITS: Record<string, { value: string; label: string }[]> = {
     ],
 };
 
+const NATURES = [
+    {
+        value: 'judicial',
+        label: 'Judicial (ajuizamento)',
+        hint: 'Cumprido com o ajuizamento, como a decadência do mandado de segurança ou da ação rescisória. Prorroga-se se vencer em dia sem expediente forense (Art. 975 §1º CPC).',
+    },
+    {
+        value: 'extrajudicial',
+        label: 'Extrajudicial',
+        hint: 'Cumprido fora do Judiciário. Só se prorroga por fim de semana ou feriado civil (Art. 132 §1º CC); dias sem expediente apenas forense não prorrogam.',
+    },
+];
+
 const DOUBLING = [
     { value: '', label: 'Sem prazo em dobro' },
     { value: 'public_prosecutor', label: 'Ministério Público (Art. 180 CPC)' },
     { value: 'public_treasury', label: 'Fazenda Pública (Art. 183 CPC)' },
     { value: 'public_defender', label: 'Defensoria Pública (Art. 186 CPC)' },
-    { value: 'co_parties_distinct_counsel', label: 'Litisconsortes com procuradores distintos (Art. 229 CPC)' },
+    {
+        value: 'co_parties_distinct_counsel',
+        label: 'Litisconsortes com procuradores distintos (Art. 229 CPC)',
+    },
 ];
 
 const inputClass =
@@ -110,6 +129,7 @@ export default function DeadlinesCreate({ firm, cases, members, courts }: Props)
         length: '15',
         unit: 'business_days',
         doubled_reason: '',
+        substantive_nature: 'judicial',
         assignee_id: '',
         court_ref: '',
         soft_offset_days: '2',
@@ -143,6 +163,9 @@ export default function DeadlinesCreate({ firm, cases, members, courts }: Props)
                 params.set(key, data[key]);
             }
         }
+        if (data.kind === 'substantive') {
+            params.set('substantive_nature', data.substantive_nature);
+        }
 
         const controller = new AbortController();
         const timer = window.setTimeout(() => {
@@ -154,7 +177,10 @@ export default function DeadlinesCreate({ firm, cases, members, courts }: Props)
                 .then((response) =>
                     response.ok
                         ? (response.json() as Promise<Preview>)
-                        : { ready: true as const, error: 'Não foi possível calcular a prévia.' },
+                        : {
+                              ready: true as const,
+                              error: 'Não foi possível calcular a prévia.',
+                          },
                 )
                 .then(setPreview)
                 .catch(() => undefined);
@@ -172,6 +198,7 @@ export default function DeadlinesCreate({ firm, cases, members, courts }: Props)
         data.length,
         data.unit,
         data.doubled_reason,
+        data.substantive_nature,
         data.court_ref,
         data.soft_offset_days,
     ]);
@@ -185,6 +212,7 @@ export default function DeadlinesCreate({ firm, cases, members, courts }: Props)
             soft_offset_days: Number(values.soft_offset_days),
             assignee_id: values.assignee_id === '' ? null : Number(values.assignee_id),
             doubled_reason: values.doubled_reason === '' ? null : values.doubled_reason,
+            substantive_nature: values.kind === 'substantive' ? values.substantive_nature : null,
             court_ref: values.court_ref.trim() === '' ? null : values.court_ref.trim(),
         }));
         form.post('/erp/juridico/prazos');
@@ -354,6 +382,49 @@ export default function DeadlinesCreate({ firm, cases, members, courts }: Props)
                                 ))}
                             </select>
                         </Field>
+                    )}
+
+                    {data.kind === 'substantive' && (
+                        <fieldset aria-describedby={errors.substantive_nature ? 'substantive_nature-error' : undefined}>
+                            <legend className="block text-sm font-medium text-slate-700">
+                                Natureza do prazo material
+                            </legend>
+                            <div className="mt-2 space-y-3 text-sm">
+                                {NATURES.map((nature) => (
+                                    <div key={nature.value} className="flex items-start gap-2">
+                                        <input
+                                            id={`substantive_nature-${nature.value}`}
+                                            type="radio"
+                                            name="substantive_nature"
+                                            value={nature.value}
+                                            checked={data.substantive_nature === nature.value}
+                                            onChange={() => setData('substantive_nature', nature.value)}
+                                            aria-describedby={`substantive_nature-${nature.value}-hint`}
+                                            className="mt-1 focus-visible:outline-2 focus-visible:outline-indigo-600"
+                                        />
+                                        <div>
+                                            <label
+                                                htmlFor={`substantive_nature-${nature.value}`}
+                                                className="font-medium text-slate-800"
+                                            >
+                                                {nature.label}
+                                            </label>
+                                            <p
+                                                id={`substantive_nature-${nature.value}-hint`}
+                                                className="text-xs text-slate-500"
+                                            >
+                                                {nature.hint}
+                                            </p>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                            {errors.substantive_nature && (
+                                <p id="substantive_nature-error" className="mt-1 text-sm text-red-700">
+                                    {errors.substantive_nature}
+                                </p>
+                            )}
+                        </fieldset>
                     )}
 
                     <div className="grid gap-4 sm:grid-cols-2">

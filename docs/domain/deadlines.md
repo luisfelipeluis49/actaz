@@ -145,7 +145,7 @@ The excluded day is excluded only once: availability → publication → first c
 - Start day excluded and end day included (CC Art. 132 caput).
 - **Days:** trigger + N calendar days.
 - **Months and years:** same day number N months later. If that day does not exist, the end is the **next day** ("no imediato", §3º). So 31/01 + 1 month = 01/03, and 29/02/2024 + 1 year = 01/03/2025. The engine does **not** use the date library's month addition, which would clamp to 28/02.
-- **§1º:** an end day that is a weekend or holiday moves to the next business day. The unextended date is always shown in a warning. **TODO(legal):** whether "feriado" includes Saturdays and Sundays, and whether §1º applies to *decadência*.
+- **§1º:** an end day that is a weekend or holiday moves to the next business day. The unextended date is always shown in a warning. **TODO(legal):** whether "feriado" includes Saturdays and Sundays, and whether §1º applies to *decadência*. Since #98 the extension depends on the deadline's nature (judicial or extrajudicial, §2a item 2).
 - The Art. 220 recess does **not** apply (Art. 219 sole paragraph and Art. 220 cover procedural deadlines only). An end date inside 20/12–20/01 raises one of two warnings (§2a, item 3).
 - Doubling is rejected.
 
@@ -178,6 +178,7 @@ The soft deadline is `soft_offset_days` business days before the fatal date (def
 | `2026-12-03.3` | Lei 5.010/1966 Art. 62 also in the STJ, TST, TSE and STM (#98, item 1). |
 | `2026-12-03.4` | Doubling warnings name every exception (#98, item 4). Dates unchanged. |
 | `2026-12-03.5` | The recess warning on substantive deadlines tells 20/12–06/01 from 07/01–20/01 (#98, item 3). Dates unchanged. |
+| `2026-12-03.6` | Substantive deadlines are judicial or extrajudicial; extrajudicial ones extend only past weekends and civil holidays (#98, item 2). Stored deadlines are read as judicial. |
 
 A stored calculation keeps the version that produced it. A recalculation (court calendar change, publication review)
 runs the current rules and proposes the new date for a user to accept; it never rewrites history silently.
@@ -248,9 +249,38 @@ substantive deadline. The warning now tells two periods apart:
 | Fatal date in | Warning | Meaning |
 | --- | --- | --- |
 | 20/12–06/01 | `substantive_ends_in_recess` | Most courts have no business (Lei 5.010/1966 Art. 62 I for the Justiça Federal and the higher courts; local recesses such as RITJSP Art. 116 §2º). The date moves only if the court calendar records that day; otherwise the earlier date stands and the user is told to confirm. |
-| 07/01–20/01 | `substantive_ends_in_january_suspension` | The courts are open (Art. 220 §1º); the deadline ends on the exact day. |
+| 07/01–20/01 | `substantive_ends_in_january_suspension` | The courts are open (Art. 220 §1º); the deadline ends on the exact day. Not shown when a judicial deadline was extended into January (since item 2); the extension warnings explain that date. |
 
 Examples: 25/11/2026 + 30 days → 28/12/2026 (first period); 12/12/2026 + 30 days → 11/01/2027 (second period).
+
+### Item 2: judicial vs extrajudicial substantive deadlines (rule `2026-12-03.6`)
+
+A substantive deadline now has a `substantive_nature` (`SubstantiveNature`; column `deadlines.substantive_nature`,
+migration `2026_12_03_001400`):
+
+| Nature | Meaning | The end day is extended past | Warning |
+| --- | --- | --- | --- |
+| `judicial` (default) | Met by filing a case: decadência of the MS (Lei 12.016 Art. 23, 120 days) or of the ação rescisória (Art. 975 CPC, 2 years) | any day the calendar excludes (weekend, holiday, Art. 62 day, court holiday or recess, no court business), as before | `judicial_substantive_extension`: Art. 975 §1º says so for the rescisória; for other filing deadlines it is case law, and the nominal date is shown as the cautious one |
+| `extrajudicial` | Met outside court | weekends and **civil** holidays only (CC Art. 132 §1º) | `extrajudicial_court_day_not_extended` when the end day is a court-only day |
+
+To tell civil from court-only days the engine has a new kind, `NonWorkingKind::CourtHoliday` (same effect as `Holiday`
+on procedural deadlines). The national holidays in code stay `Holiday` (civil). Lei 5.010 Art. 62 days and the court
+calendar's `holiday` and `recess` entries are `CourtHoliday`; `no_court_business` stays `NoForensicBusiness`. A
+weekend counts as civil even when an Art. 62 day is reported for it.
+
+**Deviation, earlier date:** a court-calendar `holiday` entry can be a state or municipal civil holiday too (Data Magna
+09/07 in SP; São Paulo's 25/01). The calendar does not record that, so an extrajudicial deadline ending on such a day
+is **not** extended and the warning tells the user to extend it if the day is a civil holiday. This is the earlier
+date. A follow-up could add a "civil holiday" flag to calendar entries (**TODO(legal)/product**).
+
+Existing substantive deadlines have a NULL nature, which the engine reads as judicial, so none moves. Procedural
+deadlines never store a nature. The form asks for it (radio buttons, default judicial) only for substantive
+deadlines, and the preview takes it as `substantive_nature`. Deadlines created from publications or from hearing and
+expert-examination rules stay judicial if substantive.
+
+Examples (TRF3, 4.03): 12/07/2026 + 30 days ends on Tue 11/08/2026, an Art. 62 IV day: extrajudicial **11/08/2026**,
+judicial **12/08/2026**. 25/11/2026 + 30 days ends on Natal: extrajudicial Mon **28/12/2026** (an Art. 62 I day, not
+civil), judicial Thu **07/01/2027**.
 
 ## 3. Persistence, service and UI
 
@@ -288,7 +318,7 @@ If the source later cancels or changes that publication, each open deadline crea
 2. **Art. 231 V × Art. 224 caput:** the engine counts from the first business day after the consultation or tacit date (earlier reading). The literal combined reading would start one business day later. Confirm.
 3. **Tacit electronic intimation (Lei 11.419 Art. 5º §3º):** does a 10th day that falls on a non-business day, or inside the recess, shift? The engine does not shift it (earlier date). Domicílio Judicial Eletrônico specifics are pending spike #7.
 4. **Carnaval, Holy Week and other Art. 62 days for courts outside the Justiça Federal and the higher courts:** state courts (e.g. TJSP) and regional labour courts (TRT). Since #98 the engine applies Art. 62 to J = 4 and to the STJ, TST, TSE and STM; the others depend on their court calendar (#25). Whether Art. 62 binds the regional labour courts stays open (court-calendar.md L2).
-5. **CC Art. 132 §1º:** does "feriado" include Saturdays and Sundays, and does the extension apply to *decadência*? The engine extends and shows the nominal date in a warning. The extension also walks through **court-specific** holidays. For a Justiça Federal court, an end date of 25/12 becomes 07/01 because of Art. 62 I. Whether court-specific holidays extend substantive deadlines is unresolved.
+5. **CC Art. 132 §1º:** does "feriado" include Saturdays and Sundays, and does the extension apply to *decadência*? The engine extends and shows the nominal date in a warning. Since #98, only judicial substantive deadlines walk through **court-specific** days (Art. 975 §1º CPC, expressly for the rescisória; case law for the others, e.g. the MS); extrajudicial ones extend only past weekends and civil holidays. Open: whether Art. 975 §1º extends every filing deadline, and whether a court-calendar holiday that is also a state or municipal civil holiday should extend an extrajudicial deadline (the engine does not, and warns).
 6. **Substantive deadlines ending in the recess:** for example, case-law extensions for filing deadlines (MS 120 days). Currently a warning only.
 7. **Court suspensions (`DeadlineSuspension`, spike L4):** confirm that they suspend counting without affecting the Art. 224 §2º publication date, as the engine models the Art. 220 recess.
 8. **Doubling exceptions:** the engine never infers them and always warns. A lawyer should confirm the warnings' wording for Arts. 180 §2º, 183 §2º, 186 §4º and 229 §§1º–2º, and the two exclusions that rest on case law only (#98): no Fazenda doubling in concentrated constitutional review, and no Art. 229 doubling in the Juizados Especiais.

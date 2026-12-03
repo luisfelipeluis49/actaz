@@ -112,8 +112,14 @@ impl CourtRef {
 pub enum NonWorkingKind {
     /// Saturday or Sunday (Art. 216 CPC).
     Weekend,
-    /// Holiday declared by law (Art. 216 CPC).
+    /// Civil holiday declared by law for everyone, as the engine knows it: the national holidays in code (Art. 216 CPC;
+    /// Lei 662/1949). It extends extrajudicial substantive deadlines (Código Civil Art. 132 §1º).
     Holiday,
+    /// Holiday that the engine only knows to bind the courts: Lei 5.010/1966 Art. 62 days and court-calendar holidays
+    /// and recesses (#25). Same effect as `Holiday` on procedural deadlines (Art. 216 CPC), but it never extends an
+    /// extrajudicial substantive deadline (#98, item 2). A court-calendar holiday can also be a state or municipal
+    /// civil holiday; the engine cannot tell, so it warns instead (earlier date).
+    CourtHoliday,
     /// A day without forensic business, e.g. a court closure (Art. 216 CPC).
     NoForensicBusiness,
     /// Court-ordered suspension of deadlines while the court still works (counting stops, publication does not).
@@ -128,7 +134,16 @@ pub enum NonWorkingKind {
 impl NonWorkingKind {
     /// Not a business day (dia útil): excluded from counting and from "first business day" lookups (Arts. 216, 219 CPC).
     pub fn excludes_day(self) -> bool {
-        matches!(self, Self::Weekend | Self::Holiday | Self::NoForensicBusiness)
+        matches!(
+            self,
+            Self::Weekend | Self::Holiday | Self::CourtHoliday | Self::NoForensicBusiness
+        )
+    }
+
+    /// A weekend or a civil holiday: the only days that extend an extrajudicial substantive deadline (Código Civil
+    /// Art. 132 §1º; #98, item 2).
+    pub fn is_civil_non_working(self) -> bool {
+        matches!(self, Self::Weekend | Self::Holiday)
     }
 
     /// Not counted in the course of a procedural deadline (non-business days plus court suspensions).
@@ -225,6 +240,11 @@ pub fn easter_sunday(year: i16) -> Date {
     Date::new(year, month as i8, day as i8).expect("Easter is always a valid date")
 }
 
+/// Saturday or Sunday, whatever else the calendar says about the day (an Art. 62 day can mask a weekend).
+pub(crate) fn is_weekend(date: Date) -> bool {
+    matches!(date.weekday(), Weekday::Saturday | Weekday::Sunday)
+}
+
 fn weekend(date: Date) -> Option<NonWorkingReason> {
     let label = match date.weekday() {
         Weekday::Saturday => "sábado",
@@ -306,7 +326,7 @@ fn federal_justice_holiday(court: &CourtRef, date: Date) -> Option<NonWorkingRea
 }
 
 fn federal(description: &str, basis: &str) -> NonWorkingReason {
-    NonWorkingReason::new(NonWorkingKind::Holiday, description, basis)
+    NonWorkingReason::new(NonWorkingKind::CourtHoliday, description, basis)
 }
 
 /// In-memory calendar for tests and previews: an optional base calendar plus explicit entries.
