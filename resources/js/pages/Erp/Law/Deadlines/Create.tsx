@@ -46,6 +46,38 @@ const TRIGGERS = [
     { value: 'manual', label: 'Dia do começo informado manualmente' },
 ];
 
+/** The portal intimation of the same act (#103, F3): only with a DJe/DJEN trigger; the earlier date wins. */
+const PORTAL_TRIGGERS = [
+    { value: 'intimation', label: 'Intimação pelo portal (consulta eletrônica)' },
+    { value: 'tacit_electronic', label: 'Intimação tácita pelo portal (envio + 10 dias)' },
+];
+const GAZETTE = ['availability', 'publication'];
+const PORTAL = ['intimation', 'tacit_electronic', 'electronic_citation_confirmed'];
+
+/**
+ * Common substantive deadlines (#103, I3): both are filed in court, so they take the judicial nature (extended to
+ * the next day with court business, Art. 975 §1º CPC); the calculation still shows the original date.
+ */
+const PRESETS = [
+    {
+        value: 'mandado_de_seguranca',
+        label: 'Mandado de segurança — 120 dias (Lei 12.016/2009, Art. 23)',
+        title: 'Impetração de mandado de segurança (Lei 12.016/2009, Art. 23)',
+        length: '120',
+        unit: 'days',
+    },
+    {
+        value: 'acao_rescisoria',
+        label: 'Ação rescisória — 2 anos (Art. 975 CPC)',
+        title: 'Ajuizamento de ação rescisória (Art. 975 CPC)',
+        length: '2',
+        unit: 'years',
+    },
+];
+
+/** CNJ segment J = 1 (Supremo Tribunal Federal), from a `J.TR[/unit]` code. */
+const isStfCode = (code: string | null | undefined) => (code ?? '').split('/')[0].split('.')[0] === '1';
+
 const UNITS: Record<string, { value: string; label: string }[]> = {
     procedural: [{ value: 'business_days', label: 'Dias úteis' }],
     substantive: [
@@ -134,9 +166,52 @@ export default function DeadlinesCreate({ firm, cases, members, courts }: Props)
         assignee_id: '',
         court_ref: '',
         soft_offset_days: '2',
+        alternate_trigger_kind: '',
+        alternate_trigger_date: '',
+        personal_intimation: false,
     });
     const { data, setData, errors, processing } = form;
     const [preview, setPreview] = useState<Preview>({ ready: false });
+    const [preset, setPreset] = useState('');
+
+    const selectedCase = cases.find((c) => String(c.id) === data.legal_case_id);
+    const effectiveCourt = data.court_ref !== '' ? data.court_ref : (selectedCase?.court_ref ?? null);
+    const stf = isStfCode(effectiveCourt);
+    // H2 (#104): at the STF a private lawyer's deadline runs from the DJe; portal triggers only with the prerogative.
+    const triggers = TRIGGERS.filter((t) => !stf || data.personal_intimation || !PORTAL.includes(t.value)).map((t) =>
+        stf && t.value === 'publication' ? { ...t, label: 'Publicação — "DJ do dia" (Res. STF 700/2020, art. 3º)' } : t,
+    );
+    const offersPortal = data.kind === 'procedural' && GAZETTE.includes(data.trigger_kind);
+
+    // H3 (#104): an STF case starts from the publication ("DJ do dia").
+    useEffect(() => {
+        if (stf && data.trigger_kind === 'availability') {
+            setData('trigger_kind', 'publication');
+        }
+        if (stf && !data.personal_intimation && PORTAL.includes(data.trigger_kind)) {
+            setData('trigger_kind', 'publication');
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [stf, data.personal_intimation]);
+
+    const choosePreset = (value: string) => {
+        setPreset(value);
+        const chosen = PRESETS.find((p) => p.value === value);
+        if (!chosen) {
+            return;
+        }
+        setData((current) => ({
+            ...current,
+            kind: 'substantive',
+            substantive_nature: 'judicial',
+            unit: chosen.unit,
+            length: chosen.length,
+            doubled_reason: '',
+            alternate_trigger_kind: '',
+            alternate_trigger_date: '',
+            title: current.title === '' ? chosen.title : current.title,
+        }));
+    };
 
     const setKind = (kind: string) => {
         setData((current) => ({
@@ -166,6 +241,13 @@ export default function DeadlinesCreate({ firm, cases, members, courts }: Props)
         }
         if (data.kind === 'substantive') {
             params.set('substantive_nature', data.substantive_nature);
+        }
+        if (offersPortal && data.alternate_trigger_kind !== '' && data.alternate_trigger_date !== '') {
+            params.set('alternate_trigger_kind', data.alternate_trigger_kind);
+            params.set('alternate_trigger_date', data.alternate_trigger_date);
+        }
+        if (data.personal_intimation) {
+            params.set('personal_intimation', '1');
         }
 
         const controller = new AbortController();
@@ -202,6 +284,10 @@ export default function DeadlinesCreate({ firm, cases, members, courts }: Props)
         data.substantive_nature,
         data.court_ref,
         data.soft_offset_days,
+        data.alternate_trigger_kind,
+        data.alternate_trigger_date,
+        data.personal_intimation,
+        offersPortal,
     ]);
 
     const submit = (event: FormEvent) => {
@@ -215,11 +301,14 @@ export default function DeadlinesCreate({ firm, cases, members, courts }: Props)
             doubled_reason: values.doubled_reason === '' ? null : values.doubled_reason,
             substantive_nature: values.kind === 'substantive' ? values.substantive_nature : null,
             court_ref: values.court_ref.trim() === '' ? null : values.court_ref.trim(),
+            alternate_trigger_kind:
+                offersPortal && values.alternate_trigger_kind !== '' ? values.alternate_trigger_kind : null,
+            alternate_trigger_date:
+                offersPortal && values.alternate_trigger_date !== '' ? values.alternate_trigger_date : null,
+            personal_intimation: stf ? values.personal_intimation : null,
         }));
         form.post('/erp/juridico/prazos');
     };
-
-    const selectedCase = cases.find((c) => String(c.id) === data.legal_case_id);
 
     return (
         <ErpLayout firmName={firm.name} title="Novo prazo">
@@ -245,6 +334,27 @@ export default function DeadlinesCreate({ firm, cases, members, courts }: Props)
                             {cases.map((c) => (
                                 <option key={c.id} value={c.id}>
                                     {c.case_number ? `${c.case_number} — ${c.title}` : c.title}
+                                </option>
+                            ))}
+                        </select>
+                    </Field>
+
+                    <Field
+                        id="preset"
+                        label="Modelo (opcional)"
+                        hint="Preenche tipo, natureza e duração. A memória de cálculo mostra a data original e a prorrogada."
+                    >
+                        <select
+                            id="preset"
+                            value={preset}
+                            onChange={(e) => choosePreset(e.target.value)}
+                            aria-describedby={describedBy('preset', undefined, true)}
+                            className={inputClass}
+                        >
+                            <option value="">Nenhum</option>
+                            {PRESETS.map((p) => (
+                                <option key={p.value} value={p.value}>
+                                    {p.label}
                                 </option>
                             ))}
                         </select>
@@ -307,7 +417,7 @@ export default function DeadlinesCreate({ firm, cases, members, courts }: Props)
                                 aria-describedby={describedBy('trigger_kind', errors.trigger_kind)}
                                 className={inputClass}
                             >
-                                {TRIGGERS.map((t) => (
+                                {triggers.map((t) => (
                                     <option key={t.value} value={t.value}>
                                         {t.label}
                                     </option>
@@ -327,6 +437,90 @@ export default function DeadlinesCreate({ firm, cases, members, courts }: Props)
                             />
                         </Field>
                     </div>
+
+                    {stf && (
+                        <div className="space-y-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                            <p id="stf-note">
+                                No STF, &quot;DJ do dia&quot; é tratado como data de publicação (Res. STF 700/2020, art.
+                                3º); confirme a data de publicação na certidão do DJe.
+                            </p>
+                            <div className="flex items-start gap-2">
+                                <input
+                                    id="personal_intimation"
+                                    type="checkbox"
+                                    checked={data.personal_intimation}
+                                    onChange={(e) => setData('personal_intimation', e.target.checked)}
+                                    aria-describedby="personal_intimation-hint"
+                                    className="mt-1 focus-visible:outline-2 focus-visible:outline-indigo-600"
+                                />
+                                <div>
+                                    <label htmlFor="personal_intimation" className="font-medium">
+                                        Parte com prerrogativa de intimação pessoal
+                                    </label>
+                                    <p id="personal_intimation-hint" className="text-xs">
+                                        Fazenda Pública, Ministério Público ou Defensoria (Res. STF 700/2020, art. 3º, §
+                                        2º). Só então a intimação pelo portal pode ser o marco inicial.
+                                    </p>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {offersPortal && (
+                        <fieldset className="space-y-3 rounded-md border border-slate-200 p-3">
+                            <legend className="px-1 text-sm font-medium text-slate-700">
+                                Mesma intimação pelo portal (opcional)
+                            </legend>
+                            <p id="alternate-hint" className="text-xs text-slate-500">
+                                Se o ato também foi intimado pelo portal do tribunal, informe aqui: as duas datas são
+                                calculadas e a mais cedo é adotada (Tema 1.180 STJ × Res. CNJ 455/2022).
+                            </p>
+                            <div className="grid gap-4 sm:grid-cols-2">
+                                <Field
+                                    id="alternate_trigger_kind"
+                                    label="Tipo da intimação pelo portal"
+                                    error={errors.alternate_trigger_kind}
+                                >
+                                    <select
+                                        id="alternate_trigger_kind"
+                                        value={data.alternate_trigger_kind}
+                                        onChange={(e) => setData('alternate_trigger_kind', e.target.value)}
+                                        aria-invalid={Boolean(errors.alternate_trigger_kind)}
+                                        aria-describedby={describedBy(
+                                            'alternate_trigger_kind',
+                                            errors.alternate_trigger_kind,
+                                        )}
+                                        className={inputClass}
+                                    >
+                                        <option value="">Não houve</option>
+                                        {PORTAL_TRIGGERS.map((t) => (
+                                            <option key={t.value} value={t.value}>
+                                                {t.label}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </Field>
+                                <Field
+                                    id="alternate_trigger_date"
+                                    label="Data no portal"
+                                    error={errors.alternate_trigger_date}
+                                >
+                                    <input
+                                        id="alternate_trigger_date"
+                                        type="date"
+                                        value={data.alternate_trigger_date}
+                                        onChange={(e) => setData('alternate_trigger_date', e.target.value)}
+                                        aria-invalid={Boolean(errors.alternate_trigger_date)}
+                                        aria-describedby={describedBy(
+                                            'alternate_trigger_date',
+                                            errors.alternate_trigger_date,
+                                        )}
+                                        className={inputClass}
+                                    />
+                                </Field>
+                            </div>
+                        </fieldset>
+                    )}
 
                     <div className="grid gap-4 sm:grid-cols-2">
                         <Field id="length" label="Duração" error={errors.length}>
