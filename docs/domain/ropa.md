@@ -29,6 +29,7 @@ Every table below is tenant-owned (`firm_id`), so one firm's records are never p
 | 2 | Clients and the engagement (CRM) | Clients: identification and contact data | `contacts` | Art. 7º V | Not set by #81. TODO(legal) |
 | 3 | Case dossiers | Clients, opposing parties, third parties: names, CNJ number, subject, description; sensitive data in family, health or criminal matters | `legal_cases` (encrypted when sealed) | Art. 7º VI; Art. 11 II d | Kept; erasure requests refused during the period ([retention.md](retention.md) §5) |
 | 4 | Court publications linked to a case (DJEN, #27) | Parties and lawyers named in the court's text | `publications`, `publication_revisions` | Art. 7º VI | Text: 5 years after the case's final archiving |
+| 4a | Court publications matched by a member's OAB, not yet linked to a case (`unmatched`, kept for triage) | Same | `publications` | Art. 7º VI | Once linked, as row 4; never linked: kept (period open, see [retention.md](retention.md) §2) |
 | 5 | Publications that match nothing | Same | Never stored | Art. 6º III (necessity) | 0 days |
 | 6 | Manually entered STF texts (#92, #104; H7) | Same | `publications` with `source = stf_manual` | Art. 7º VI | 5 years after the case's final archiving |
 | 7 | Deadlines, hearings, expert examinations, filing proofs (#24, #29, #30) | Members (assignees, reviewers); parties named in titles and proofs | `deadlines`, `filing_proofs`, `hearings`, `expert_examinations` | Art. 7º VI | Follows the case; not set by #81 |

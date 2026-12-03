@@ -54,8 +54,11 @@ date.
 Not covered by #81 F5, so kept for now: the rest of the activity log, case dossiers, deadlines, hearings, contacts.
 
 **Publications stored as `unmatched`** (an active member's OAB pair matched, but no firm case has the CNJ number) are
-stored today, for triage. They are not "publications that match nothing". F1 decides to discard them: that change is
-in the import, owned by #107 (`TODO(#107)`). Until then they have no case to anchor the 5-year clock and are kept.
+stored for triage. They are not "publications that match nothing": an intimation to one of the firm's own lawyers has
+a confirmed link to the firm, which is what F1 allows storing, and it is how the firm learns of a case it has not
+registered yet. Once a lawyer links one to a case, that case's 5-year clock applies. A publication that is never linked
+has no case to anchor the clock and is kept. `TODO(legal)`: a period for never-linked publications is not set by #81
+F5; it goes to the next AI review round.
 
 ## 3. The retention job
 

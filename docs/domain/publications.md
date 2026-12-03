@@ -79,8 +79,8 @@ The caderno file itself is downloaded from a presigned object-storage URL, not f
 download does not take a limiter token; the caderno is off anyway (F1).
 
 **Purpose (LGPD).** Publications are processed to monitor the firm's own cases and the intimations of its own
-lawyers (LGPD Art. 7º VI and IX; Art. 6º III for the minimisation above). `TODO(#105)`: record this purpose in the
-ROPA that #105 adds.
+lawyers (LGPD Art. 7º VI and IX; Art. 6º III for the minimisation above). The purpose is recorded in the
+[ROPA](ropa.md), rows 4 and 5.
 
 **B11 (OAB suffix formats).** The normaliser (`support::oab::normalize_number`) is tested against the only format
 evidenced so far, the live sample recorded for #27 (`"0999001"` with `"sp"`), plus separators and one trailing
