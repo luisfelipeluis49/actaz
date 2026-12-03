@@ -78,6 +78,8 @@ pub struct CalendarEntryInput {
     pub outage_late_night: Option<bool>,
     /// System outages only: a court act (portaria, certidão) grants the extension.
     pub outage_extension_granted: Option<bool>,
+    /// Holidays only: also a state or municipal civil holiday (Código Civil Art. 132 §1º).
+    pub civil_holiday: Option<bool>,
 }
 
 /// One current entry revision as listed on the calendar page.
@@ -107,6 +109,7 @@ pub struct EntryRow {
     pub outage_daytime_minutes: Option<i32>,
     pub outage_late_night: Option<bool>,
     pub outage_extension_granted: Option<bool>,
+    pub civil_holiday: bool,
 }
 
 pub async fn index(
@@ -265,6 +268,7 @@ pub fn entry_row(entry: &CalendarEntry, courts: &[CourtOption]) -> laravel::Resu
         outage_daytime_minutes: entry.outage_daytime_minutes,
         outage_late_night: entry.outage_late_night,
         outage_extension_granted: entry.outage_extension_granted,
+        civil_holiday: entry.is_civil_holiday(),
     })
 }
 
@@ -379,6 +383,7 @@ pub async fn entry_fields(input: &CalendarEntryInput) -> laravel::Result<EntryFi
         title: input.title.trim().to_string(),
         legal_basis: input.legal_basis.trim().to_string(),
         source_url: Some(input.source_url.trim().to_string()),
+        civil_holiday: input.entry_type == CalendarEntryType::Holiday && input.civil_holiday.unwrap_or(false),
     })
 }
 

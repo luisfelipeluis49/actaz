@@ -88,6 +88,9 @@ pub struct CalendarEntry {
     /// Outage entries only (#98): a court act grants the extension. All three NULL = recorded before #98, treated as
     /// granted so the entry keeps its effect.
     pub outage_extension_granted: Option<bool>,
+    /// Holidays only: the day is also a civil holiday under state or municipal law, so it extends extrajudicial
+    /// substantive deadlines (Código Civil Art. 132 §1º). NULL or `false` = court-only (the earlier date).
+    pub civil_holiday: Option<bool>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -108,6 +111,8 @@ pub struct EntryFields {
     pub title: String,
     pub legal_basis: String,
     pub source_url: Option<String>,
+    /// Holidays only: also a state or municipal civil holiday (Código Civil Art. 132 §1º). Ignored for other types.
+    pub civil_holiday: bool,
 }
 
 /// Outage details of a revision (#98, item 6), kept apart from [`EntryFields`] so seeders and importers that build
@@ -198,7 +203,13 @@ impl CalendarEntry {
             title: self.title.clone(),
             legal_basis: self.legal_basis.clone(),
             source_url: self.source_url.clone(),
+            civil_holiday: self.is_civil_holiday(),
         }
+    }
+
+    /// A holiday entry that is also a civil holiday (state or municipal law).
+    pub fn is_civil_holiday(&self) -> bool {
+        self.entry_type == CalendarEntryType::Holiday && self.civil_holiday == Some(true)
     }
 
     pub fn outage_fields(&self) -> OutageFields {
@@ -523,6 +534,7 @@ pub async fn insert_revision_with_outage(
         title: fields.title,
         legal_basis: fields.legal_basis,
         source_url: fields.source_url,
+        civil_holiday: (fields.entry_type == CalendarEntryType::Holiday && fields.civil_holiday).then_some(true),
         status,
         change_reason,
         created_by_id,
@@ -552,6 +564,7 @@ async fn log(entry: &CalendarEntry, firm_id: i64, actor: &User, action: &str) ->
             "outage_daytime_minutes": entry.outage_daytime_minutes,
             "outage_late_night": entry.outage_late_night,
             "outage_extension_granted": entry.outage_extension_granted,
+            "civil_holiday": entry.civil_holiday,
         }),
     )
     .await?;
@@ -643,6 +656,7 @@ fn local_entry(entry: &CalendarEntry) -> LocalCalendarEntry {
         title: entry.title.clone(),
         legal_basis: entry.legal_basis.clone(),
         outage: entry.outage_details(),
+        civil_holiday: entry.is_civil_holiday(),
     }
 }
 

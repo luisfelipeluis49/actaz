@@ -100,6 +100,7 @@ export default function CalendarForm({ firm, mode, entry, history, courts }: Pro
             (entry?.entry_type === 'system_unavailability' &&
                 entry.outage_daytime_minutes === null &&
                 entry.outage_late_night === null),
+        civil_holiday: entry?.civil_holiday ?? false,
     });
     const { data, setData, errors, processing } = form;
     const intraday = data.entry_type === 'partial_hours' || data.entry_type === 'system_unavailability';
@@ -124,6 +125,7 @@ export default function CalendarForm({ firm, mode, entry, history, courts }: Pro
                 outage && values.outage_daytime_minutes !== '' ? Number(values.outage_daytime_minutes) : null,
             outage_late_night: outage ? values.outage_late_night : null,
             outage_extension_granted: outage ? values.outage_extension_granted : null,
+            civil_holiday: values.entry_type === 'holiday' ? values.civil_holiday : null,
         }));
         if (mode === 'edit' && entry) {
             form.put(`/erp/juridico/calendario/${entry.id}`);
@@ -347,6 +349,29 @@ export default function CalendarForm({ firm, mode, entry, history, courts }: Pro
                                     className={inputClass}
                                 />
                             </Field>
+                        </div>
+                    )}
+
+                    {data.entry_type === 'holiday' && (
+                        <div className="rounded-md border border-slate-200 p-4">
+                            <div className="flex items-start gap-2 text-sm">
+                                <input
+                                    id="civil_holiday"
+                                    type="checkbox"
+                                    checked={data.civil_holiday}
+                                    onChange={(e) => setData('civil_holiday', e.target.checked)}
+                                    aria-describedby="civil_holiday-hint"
+                                    className="mt-1 focus-visible:outline-2 focus-visible:outline-indigo-600"
+                                />
+                                <label htmlFor="civil_holiday" className="text-slate-700">
+                                    Também é feriado civil (lei estadual ou municipal)
+                                </label>
+                            </div>
+                            <p id="civil_holiday-hint" className="mt-1 text-sm text-slate-600">
+                                Marque só se a lei torna o dia feriado em todo o local deste lançamento (ex.: 9 de julho
+                                em São Paulo). Feriado civil prorroga prazos materiais extrajudiciais (Código Civil,
+                                art. 132, § 1º); feriado apenas forense, não.
+                            </p>
                         </div>
                     )}
 

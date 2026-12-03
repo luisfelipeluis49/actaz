@@ -197,6 +197,8 @@ async fn store(
             title: description.clone(),
             legal_basis: format!("Conforme TJSP (Expediente Forense): {description}"),
             source_url: Some(truncate(source_url, 1000)),
+            // Imported suggestions start court-only; a lawyer marks a civil holiday when approving or editing it.
+            civil_holiday: false,
         },
         CalendarEntryStatus::Suggested,
         Some(format!(

@@ -75,7 +75,11 @@ row's `is_current` flag flips, inside a transaction. The old revision keeps its 
 | `system_unavailability` | `SystemUnavailable` | yes | **yes** | moved to the next business day (Art. 224 §1º), **only if it qualifies** (#98: act grants, or > 60 min 6h–23h, or any 23h–24h); otherwise no effect |
 
 `CourtHoliday` behaves like `Holiday` for procedural deadlines; it only matters for extrajudicial substantive deadlines,
-which a court-only day never extends (#98; [deadlines.md §2a, item 2](deadlines.md)).
+which a court-only day never extends (#98; [deadlines.md §2a, item 2](deadlines.md)). A `holiday` entry marked
+**`civil_holiday`** ("Também é feriado civil" on the form) is a state or municipal civil holiday: the engine reads it as
+`Holiday`, so it does extend extrajudicial deadlines (owner decision 2026-12-03). Mark it only when the law makes the day
+a holiday in the whole scope of the entry. The flag is ignored on other entry types; changing it creates a revision
+like any other edit, and the seeder appends a revision to databases seeded before the flag existed.
 
 **Safety rule:** an outage or partial-hours entry never makes the engine skip a day in the middle of a count, because
 that would make the date later (the unsafe direction). Partial hours and outages are single-day entries with a time.

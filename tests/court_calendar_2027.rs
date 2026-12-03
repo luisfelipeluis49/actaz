@@ -228,6 +228,7 @@ async fn reseeding_turns_the_25_suggestions_into_revisions(app: Application) -> 
             title: "Sem expediente forense".to_string(),
             legal_basis: "Portaria CATRF3R nº 48/2025. Não confirmado".to_string(),
             source_url: Some("https://www.trf3.jus.br/seju/calendario-dos-feriados".to_string()),
+            civil_holiday: false,
         },
         CalendarEntryStatus::Suggested,
         None,
@@ -253,6 +254,55 @@ async fn reseeding_turns_the_25_suggestions_into_revisions(app: Application) -> 
     assert!(rows[1].legal_basis.contains("Art. 2º"));
     assert!(rows[1].change_reason.as_deref().is_some_and(|r| r.contains("#97")));
     assert_eq!(Court::query().count().await?, 3);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn seeded_state_and_city_holidays_are_civil_and_old_rows_get_a_revision(app: Application) -> laravel::Result<()> {
+    app.seed(seeders::database).await;
+
+    let current = |key: &'static str| async move {
+        CalendarEntry::query()
+            .filter(CalendarEntry::import_external_id.eq(key) & CalendarEntry::is_current.eq(true))
+            .first()
+            .await
+            .map(|row| row.unwrap_or_else(|| panic!("seeded {key}")))
+    };
+    // Data Magna (Lei estadual SP 9.497/1997) and São Paulo's municipal holidays (Lei municipal 14.485/2007) are civil.
+    for key in [
+        "tjsp-2026-data-magna",
+        "trt2-2027-data-magna",
+        "tjsp-2027-sp-aniversario",
+        "tjsp-2026-sp-corpus-christi",
+        "tjsp-2027-sp-sexta-paixao",
+        "trf3-2027-sede-09-07",
+    ] {
+        assert!(current(key).await?.is_civil_holiday(), "{key} is civil");
+    }
+    // Statewide Corpus Christi varies by city (Lei 9.093/1995, Art. 2º): court-only.
+    assert!(!current("tjsp-2026-corpus-christi").await?.is_civil_holiday());
+
+    // A database seeded before the flag: the current row loses it, and re-seeding appends one marking revision.
+    let mut row = current("tjsp-2026-data-magna").await?;
+    let key = row.entry_key.clone();
+    laravel::model::update!(row { civil_holiday: None }).await?;
+    assert!(!current("tjsp-2026-data-magna").await?.is_civil_holiday());
+    seeders::court_calendar::seed().await?;
+    seeders::court_calendar::seed().await?;
+    let rows = CalendarEntry::query()
+        .filter(CalendarEntry::entry_key.eq(key))
+        .order_by(CalendarEntry::revision.asc())
+        .get()
+        .await?;
+    assert_eq!(rows.len(), 2, "one marking revision only");
+    assert!(rows[1].is_current && rows[1].is_civil_holiday());
+    assert!(
+        rows[1]
+            .change_reason
+            .as_deref()
+            .is_some_and(|r| r.contains("feriado civil"))
+    );
 
     Ok(())
 }

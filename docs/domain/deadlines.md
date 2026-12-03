@@ -183,6 +183,7 @@ The soft deadline is `soft_offset_days` business days before the fatal date (def
 | `2026-12-03.7` | New trigger `electronic_citation_confirmed` (#98, item 5). |
 | `2026-12-03.8` | Outage entries extend a deadline only if they qualify ("or" rule); outage entries recorded before keep their effect (#98, item 6). |
 | `2026-12-03.9` | When an outage postpones the start day, the fatal date without that postponement is shown in a warning (#98, item 7). Dates unchanged. |
+| `2026-12-03.10` | A court-calendar `holiday` entry marked `civil_holiday` (state or municipal civil holiday) extends extrajudicial substantive deadlines (owner decision 2026-12-03). Seeded SP state and city holidays are marked. |
 
 A stored calculation keeps the version that produced it. A recalculation (court calendar change, publication review)
 runs the current rules and proposes the new date for a user to accept; it never rewrites history silently.
@@ -272,10 +273,15 @@ on procedural deadlines). The national holidays in code stay `Holiday` (civil). 
 calendar's `holiday` and `recess` entries are `CourtHoliday`; `no_court_business` stays `NoForensicBusiness`. A
 weekend counts as civil even when an Art. 62 day is reported for it.
 
-**Deviation, earlier date:** a court-calendar `holiday` entry can be a state or municipal civil holiday too (Data Magna
-09/07 in SP; São Paulo's 25/01). The calendar does not record that, so an extrajudicial deadline ending on such a day
-is **not** extended and the warning tells the user to extend it if the day is a civil holiday. This is the earlier
-date. A follow-up could add a "civil holiday" flag to calendar entries (**TODO(legal)/product**).
+**Civil holidays on the court calendar (rule `2026-12-03.10`, owner decision 2026-12-03):** a court-calendar
+`holiday` entry can be a state or municipal civil holiday too (Data Magna 09/07 in SP, Lei estadual 9.497/1997; São
+Paulo's 25/01, Corpus Christi and Sexta-feira Santa, Lei municipal 14.485/2007 Art. 10). Such an entry carries
+`calendar_entries.civil_holiday = true` and becomes kind `Holiday` (civil), so it extends an extrajudicial deadline.
+When a court-wide court-only holiday and a unit's civil holiday fall on the same day, the civil one wins. Unmarked
+holidays (NULL or `false`, including every row stored before the flag and every TJSP import) stay `CourtHoliday`:
+the deadline is **not** extended, and the warning tells the user to mark the entry if the day is a civil holiday.
+That is the earlier date. Statewide entries for movable municipal holidays (Corpus Christi, Sexta-feira Santa) are not
+marked, because they vary by city (Lei 9.093/1995, Art. 2º); the seeds mark them only on São Paulo city units.
 
 Existing substantive deadlines have a NULL nature, which the engine reads as judicial, so none moves. Procedural
 deadlines never store a nature. The form asks for it (radio buttons, default judicial) only for substantive
@@ -398,7 +404,7 @@ If the source later cancels or changes that publication, each open deadline crea
 2. **Art. 231 V × Art. 224 caput:** the engine counts from the first business day after the consultation or tacit date (earlier reading). The literal combined reading would start one business day later. Confirm.
 3. **Tacit electronic intimation (Lei 11.419 Art. 5º §3º):** does a 10th day that falls on a non-business day, or inside the recess, shift? The engine does not shift it (earlier date). Domicílio Judicial Eletrônico specifics are pending spike #7.
 4. **Carnaval, Holy Week and other Art. 62 days for courts outside the Justiça Federal and the higher courts:** state courts (e.g. TJSP) and regional labour courts (TRT). Since #98 the engine applies Art. 62 to J = 4 and to the STJ, TST, TSE and STM; the others depend on their court calendar (#25). Whether Art. 62 binds the regional labour courts stays open (court-calendar.md L2).
-5. **CC Art. 132 §1º:** does "feriado" include Saturdays and Sundays, and does the extension apply to *decadência*? The engine extends and shows the nominal date in a warning. Since #98, only judicial substantive deadlines walk through **court-specific** days (Art. 975 §1º CPC, expressly for the rescisória; case law for the others, e.g. the MS); extrajudicial ones extend only past weekends and civil holidays. Open: whether Art. 975 §1º extends every filing deadline, and whether a court-calendar holiday that is also a state or municipal civil holiday should extend an extrajudicial deadline (the engine does not, and warns).
+5. **CC Art. 132 §1º:** does "feriado" include Saturdays and Sundays, and does the extension apply to *decadência*? The engine extends and shows the nominal date in a warning. Since #98, only judicial substantive deadlines walk through **court-specific** days (Art. 975 §1º CPC, expressly for the rescisória; case law for the others, e.g. the MS); extrajudicial ones extend only past weekends and civil holidays. Open: whether Art. 975 §1º extends every filing deadline, and whether every seeded civil-holiday mark matches the law of each place it covers (since rule `2026-12-03.10` a marked entry extends an extrajudicial deadline).
 6. **Substantive deadlines ending in the recess:** for example, case-law extensions for filing deadlines (MS 120 days). Currently a warning only.
 7. **Court suspensions (`DeadlineSuspension`, spike L4):** confirm that they suspend counting without affecting the Art. 224 §2º publication date, as the engine models the Art. 220 recess.
 8. **Doubling exceptions:** the engine never infers them and always warns. A lawyer should confirm the warnings' wording for Arts. 180 §2º, 183 §2º, 186 §4º and 229 §§1º–2º, and the two exclusions that rest on case law only (#98): no Fazenda doubling in concentrated constitutional review, and no Art. 229 doubling in the Juizados Especiais.

@@ -108,6 +108,8 @@ pub async fn seed() -> laravel::Result<()> {
     Ok(())
 }
 
+const CIVIL_HOLIDAY_REVISION: &str = "Marcado como feriado civil (estadual ou municipal), que prorroga prazos materiais extrajudiciais (Código Civil, Art. 132, §1º)";
+
 struct Seed {
     key: &'static str,
     status: CalendarEntryStatus,
@@ -200,6 +202,10 @@ async fn entry(seed: Seed) -> laravel::Result<()> {
             Some(reason) if current.fields() != seed.fields || current.status != seed.status => {
                 revise(current, seed, reason).await
             }
+            // Databases seeded before the civil-holiday flag existed get a new revision that marks it.
+            _ if current.fields().civil_holiday != seed.fields.civil_holiday => {
+                revise(current, seed, CIVIL_HOLIDAY_REVISION).await
+            }
             _ => Ok(()),
         };
     }
@@ -283,6 +289,7 @@ fn tribunal(
             title: title.to_string(),
             legal_basis: legal_basis.to_string(),
             source_url: Some(source_url.to_string()),
+            civil_holiday: is_civil_holiday_key(key),
         },
         revision_reason: None,
     }
@@ -586,6 +593,7 @@ fn tjsp_entries(tjsp: &Court, sao_paulo: &CourtUnit) -> Vec<Seed> {
             title: "Fundação da Cidade de São Paulo".to_string(),
             legal_basis: "Feriado municipal de São Paulo, conforme calendário do TJSP (município 7066)".to_string(),
             source_url: Some(TJSP_FEED.to_string()),
+            civil_holiday: true,
         },
         revision_reason: None,
     });
@@ -602,6 +610,44 @@ fn tjsp_entries(tjsp: &Court, sao_paulo: &CourtUnit) -> Vec<Seed> {
         &format!("Feriado municipal de São Paulo ({SP_MUNICIPAL}), conforme calendário do TJSP (município 7066)"),
         TJSP_FEED,
     ));
+    // Sexta-feira Santa and Corpus Christi are also civil holidays of the City of São Paulo (Lei municipal
+    // 14.485/2007, Art. 10). The statewide TJSP closures above stay court-only, because these holidays vary by city;
+    // these unit entries mark them civil for the capital, so extrajudicial deadlines there are extended (Código
+    // Civil Art. 132 §1º).
+    for (key, on, title) in [
+        (
+            "tjsp-2026-sp-sexta-paixao",
+            "2026-04-03",
+            "Sexta-feira Santa (São Paulo)",
+        ),
+        (
+            "tjsp-2026-sp-corpus-christi",
+            "2026-06-04",
+            "Corpus Christi (São Paulo)",
+        ),
+        (
+            "tjsp-2027-sp-sexta-paixao",
+            "2027-03-26",
+            "Sexta-feira Santa (São Paulo)",
+        ),
+        (
+            "tjsp-2027-sp-corpus-christi",
+            "2027-05-27",
+            "Corpus Christi (São Paulo)",
+        ),
+    ] {
+        seeds.push(unit_entry(
+            tjsp,
+            sao_paulo,
+            key,
+            Active,
+            Holiday,
+            on,
+            title,
+            &format!("Feriado municipal de São Paulo ({SP_MUNICIPAL})"),
+            TJSP_FEED,
+        ));
+    }
 
     seeds
 }
@@ -1075,7 +1121,27 @@ fn national_suggestions() -> Seed {
                 "Portaria CNJ Presidência nº 551, de 13/11/2026 (texto republicado pelo TJSP) — TODO(legal) L9"
                     .to_string(),
             source_url: Some(TJSP_FEED.to_string()),
+            civil_holiday: false,
         },
         revision_reason: None,
     }
+}
+
+/// Seeded holidays that are also civil holidays, so they extend extrajudicial substantive deadlines (Código Civil
+/// Art. 132 §1º; owner decision 2026-12-03). Only days a state or municipal law makes a civil holiday for the whole
+/// scope of the entry:
+/// - 9 July, Data Magna of the State of São Paulo (Lei estadual SP 9.497/1997), on TJSP and TRT2 (both entirely in
+///   the State of São Paulo) and on the TRF3 units in São Paulo;
+/// - 25 January and Corpus Christi, holidays of the City of São Paulo (Lei municipal 14.485/2007, Art. 10), on units
+///   limited to the city.
+///
+/// Statewide TJSP or court-wide TRF3 entries for Sexta-feira Santa or Corpus Christi are **not** marked: they are
+/// municipal holidays that vary by city (Lei 9.093/1995, Art. 2º), so a court-wide flag would extend deadlines where
+/// the day is not a civil holiday.
+fn is_civil_holiday_key(key: &str) -> bool {
+    key.ends_with("-data-magna")
+        || key.ends_with("-sp-aniversario")
+        || key.ends_with("-sp-corpus-christi")
+        || key.ends_with("-sp-sexta-paixao")
+        || key.ends_with("-09-07")
 }

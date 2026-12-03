@@ -42,6 +42,8 @@ export interface CalendarEntryRow {
     outage_daytime_minutes: number | null;
     outage_late_night: boolean | null;
     outage_extension_granted: boolean | null;
+    /** Holidays only: also a state or municipal civil holiday (Código Civil, Art. 132, § 1º). */
+    civil_holiday: boolean;
 }
 
 /** Res. CNJ 185/2013 Art. 11 ("ou"; #98): a court act, more than 60 minutes between 6h and 23h, or any outage 23h–24h. */

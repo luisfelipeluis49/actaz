@@ -249,6 +249,7 @@ fn entry(key: &str, entry_type: CalendarEntryType, from: &str, to: &str, title: 
         title: title.to_string(),
         legal_basis: "Provimento CSM nº 2.813/2025".to_string(),
         outage: None,
+        civil_holiday: false,
     }
 }
 
@@ -357,6 +358,75 @@ fn extrajudicial_deadlines_are_not_extended_by_court_only_days() {
     assert_eq!(weekend.fatal_date, d("2025-03-03"));
 }
 
+/// Owner decision 2026-12-03: a court-calendar holiday marked as a civil holiday (state or municipal law) extends an
+/// extrajudicial substantive deadline (Código Civil Art. 132 §1º); a court-only one still never does.
+#[test]
+fn a_civil_holiday_entry_extends_an_extrajudicial_deadline() {
+    use SubstantiveNature::Extrajudicial;
+    let civil = |key: &str, on: &str, title: &str| LocalCalendarEntry {
+        civil_holiday: true,
+        ..entry(key, CalendarEntryType::Holiday, on, on, title)
+    };
+
+    // 09/06/2026 + 30 → Thu 09/07/2026, Data Magna (Lei estadual SP 9.497/1997), marked civil: extended. Fri 10/07 is
+    // a court-only closure, which does not extend an extrajudicial deadline → Fri 10/07/2026.
+    let tjsp = CourtCalendar::new(
+        vec![
+            civil("data-magna", "2026-07-09", "Data Magna"),
+            entry(
+                "ponte",
+                CalendarEntryType::NoCourtBusiness,
+                "2026-07-10",
+                "2026-07-10",
+                "Suspensão do expediente",
+            ),
+        ],
+        [2026],
+    );
+    let result = tjsp
+        .calculate(&nature(substantive_days("2026-06-09", 30, "8.26"), Extrajudicial))
+        .unwrap();
+    assert_eq!(result.fatal_date, d("2026-07-10"), "{:#?}", result.trail);
+
+    // A court-wide holiday and a civil holiday of the unit on the same day (Corpus Christi, Thu 04/06/2026): the civil
+    // one wins. 05/05/2026 + 30 → Thu 04/06/2026 → Fri 05/06/2026.
+    let both = CourtCalendar::new(
+        vec![
+            entry(
+                "corpus-tribunal",
+                CalendarEntryType::Holiday,
+                "2026-06-04",
+                "2026-06-04",
+                "Corpus Christi",
+            ),
+            civil("corpus-sp", "2026-06-04", "Corpus Christi (São Paulo)"),
+        ],
+        [2026],
+    );
+    let result = both
+        .calculate(&nature(substantive_days("2026-05-05", 30, "8.26"), Extrajudicial))
+        .unwrap();
+    assert_eq!(result.fatal_date, d("2026-06-05"), "{:#?}", result.trail);
+    assert!(!result.has_warning("extrajudicial_court_day_not_extended"));
+
+    // Without the civil entry the same deadline stays on Thu 04/06/2026 (court-only), with the warning.
+    let court_only = CourtCalendar::new(
+        vec![entry(
+            "corpus-tribunal",
+            CalendarEntryType::Holiday,
+            "2026-06-04",
+            "2026-06-04",
+            "Corpus Christi",
+        )],
+        [2026],
+    );
+    let result = court_only
+        .calculate(&nature(substantive_days("2026-05-05", 30, "8.26"), Extrajudicial))
+        .unwrap();
+    assert_eq!(result.fatal_date, d("2026-06-04"));
+    assert!(result.has_warning("extrajudicial_court_day_not_extended"));
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Item 5: electronic citation confirmed (CPC Art. 231 IX; Res. CNJ 455/2022 Art. 20 §§1º and 3º-B).
 // ---------------------------------------------------------------------------------------------------------------
@@ -427,6 +497,7 @@ fn electronic_citation_confirmed_counts_from_the_fifth_business_day() {
 fn outage(day: &str, details: Option<OutageDetails>) -> LocalCalendarEntry {
     LocalCalendarEntry {
         outage: details,
+        civil_holiday: false,
         ..entry(
             &format!("outage-{day}"),
             CalendarEntryType::SystemUnavailability,

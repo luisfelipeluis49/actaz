@@ -622,6 +622,7 @@ fn tjsp_closure(court_id: i64, title: &str) -> EntryFields {
         title: title.to_string(),
         legal_basis: "Comunicado de teste nº 2/2026".to_string(),
         source_url: Some("https://www.tjsp.jus.br/Comunicado/2".to_string()),
+        civil_holiday: false,
     }
 }
 

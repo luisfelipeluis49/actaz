@@ -50,8 +50,9 @@ impl CalendarEntryType {
 
     pub fn kind(self) -> NonWorkingKind {
         match self {
-            // Court-calendar holidays may be civil (state or municipal) or court-only; the engine treats them as
-            // court-only for extrajudicial deadlines and warns (#98, item 2).
+            // Court-calendar holidays are court-only unless the entry is marked civil (`civil_holiday`, then
+            // `NonWorkingKind::Holiday`; see `LocalCalendarEntry::kind`). Court-only ones never extend an
+            // extrajudicial deadline (#98, item 2).
             Self::Holiday | Self::Recess => NonWorkingKind::CourtHoliday,
             Self::NoCourtBusiness => NonWorkingKind::NoForensicBusiness,
             Self::DeadlineSuspension => NonWorkingKind::DeadlineSuspension,
@@ -144,9 +145,20 @@ pub struct LocalCalendarEntry {
     /// Outage details for `system_unavailability` entries (#98). `None` for other types and for outage entries
     /// recorded before the fields existed, which keep their effect: treated as "a court act grants the extension".
     pub outage: Option<OutageDetails>,
+    /// A holiday that is also a state or municipal civil holiday: it extends extrajudicial substantive deadlines
+    /// (Código Civil Art. 132 §1º). `false` = court-only, which never extends them (#98, item 2).
+    pub civil_holiday: bool,
 }
 
 impl LocalCalendarEntry {
+    fn kind(&self) -> NonWorkingKind {
+        if self.civil_holiday && self.entry_type == CalendarEntryType::Holiday {
+            NonWorkingKind::Holiday
+        } else {
+            self.entry_type.kind()
+        }
+    }
+
     /// Whether the entry has any effect on a deadline. An outage that does not qualify has none.
     pub fn takes_effect(&self) -> bool {
         self.entry_type != CalendarEntryType::SystemUnavailability || self.outage.is_none_or(OutageDetails::qualifies)
@@ -324,11 +336,19 @@ impl NonWorkingDays for CourtCalendar {
         self.entries
             .iter()
             .filter(|entry| entry.covers(date) && entry.takes_effect())
-            .min_by_key(|entry| entry.entry_type.precedence())
+            // On a tie (e.g. a court-wide holiday and a civil holiday of the unit), the civil one wins, so an
+            // extrajudicial deadline is extended where the day is a civil holiday (Código Civil Art. 132 §1º).
+            .min_by_key(|entry| (entry.entry_type.precedence(), !entry.civil_holiday))
             .map(|entry| {
+                let label = if entry.kind() == NonWorkingKind::Holiday && entry.entry_type == CalendarEntryType::Holiday
+                {
+                    "feriado civil"
+                } else {
+                    entry.entry_type.label_pt()
+                };
                 NonWorkingReason::new(
-                    entry.entry_type.kind(),
-                    format!("{} — {}", entry.entry_type.label_pt(), entry.title),
+                    entry.kind(),
+                    format!("{label} — {}", entry.title),
                     entry.legal_basis.clone(),
                 )
             })

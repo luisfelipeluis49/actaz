@@ -158,8 +158,8 @@ fn extend_past_holiday(
             format!(
                 "O vencimento ({}) cai em {}, dia sem expediente apenas forense. Prazo extrajudicial só se prorroga \
                  por fim de semana ou feriado civil (Código Civil, Art. 132, §1º): o vencimento fica mantido. Se esse \
-                 dia também for feriado civil estadual ou municipal, o prazo se prorroga para o dia útil seguinte; \
-                 por cautela, considere {}.",
+                 dia também for feriado civil estadual ou municipal, marque o lançamento do calendário como feriado \
+                 civil, e o prazo se prorrogará para o dia útil seguinte; por cautela, considere {}.",
                 format_date_br(nominal_end),
                 reason.description,
                 format_date_br(nominal_end)
