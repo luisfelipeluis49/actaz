@@ -42,6 +42,7 @@ const TRIGGERS = [
         value: 'tacit_electronic',
         label: 'Intimação eletrônica tácita (envio + 10 dias)',
     },
+    { value: 'electronic_citation_confirmed', label: 'Citação eletrônica confirmada (Art. 231, IX, CPC)' },
     { value: 'manual', label: 'Dia do começo informado manualmente' },
 ];
 

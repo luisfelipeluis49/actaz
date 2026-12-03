@@ -24,8 +24,9 @@ pub use court_calendar::{CalendarEntryRef, CalendarEntryType, CourtCalendar, Loc
 ///
 /// History (see `docs/domain/deadlines.md` §2 "Rule versions"): `.1` national calendar only; `.2` per-court calendar
 /// (#25); `.3` Lei 5.010/1966 Art. 62 in the higher courts (#98); `.4` doubling warnings (#98); `.5` recess warning
-/// periods for substantive deadlines (#98); `.6` judicial vs extrajudicial substantive deadlines (#98).
-pub const RULE_VERSION: &str = "2026-12-03.6";
+/// periods for substantive deadlines (#98); `.6` judicial vs extrajudicial substantive deadlines (#98);
+/// `.7` electronic citation confirmed trigger (#98).
+pub const RULE_VERSION: &str = "2026-12-03.7";
 
 /// Upper bound on any day-by-day walk, so a misconfigured calendar can never loop forever.
 const MAX_WALK_DAYS: u32 = 20_000;
@@ -76,6 +77,9 @@ pub enum TriggerKind {
     TacitElectronic,
     /// The user states the start day (dia do começo) directly.
     Manual,
+    /// Date the party confirmed receipt of an electronic citation (CPC Art. 231 IX; Res. CNJ 455/2022 Art. 20 §3º-B):
+    /// the response deadline starts to run on the 5th business day after it (#98, item 5).
+    ElectronicCitationConfirmed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]

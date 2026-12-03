@@ -42,7 +42,7 @@ The planalto pages have broken character encoding. The quotations below restore 
 - **Art. 231**, caput: "Salvo disposição em sentido diverso, considera-se dia do começo do prazo:"
   - V: "o dia útil seguinte à consulta ao teor da citação ou da intimação ou ao término do prazo para que a consulta se dê, quando a citação ou a intimação for eletrônica;"
   - VII: "a data de publicação, quando a intimação se der pelo Diário da Justiça impresso ou eletrônico;"
-  - IX, included by Lei 14.195/2021: "o quinto dia útil seguinte à confirmação, na forma prevista na mensagem de citação, do recebimento da citação realizada por meio eletrônico." This is out of scope; see the TODO(legal) list.
+  - IX, included by Lei 14.195/2021: "o quinto dia útil seguinte à confirmação, na forma prevista na mensagem de citação, do recebimento da citação realizada por meio eletrônico." Implemented in #98 (§2a, item 5).
 - **Art. 180:** "O Ministério Público gozará de prazo em dobro para manifestar-se nos autos, que terá início a partir de sua intimação pessoal, nos termos do art. 183, § 1º." §2º excludes doubling "quando a lei estabelecer, de forma expressa, prazo próprio para o Ministério Público".
 - **Art. 183:** "A União, os Estados, o Distrito Federal, os Municípios e suas respectivas autarquias e fundações de direito público gozarão de prazo em dobro para todas as suas manifestações processuais, cuja contagem terá início a partir da intimação pessoal." §2º excludes doubling "quando a lei estabelecer, de forma expressa, prazo próprio para o ente público".
 - **Art. 186:** "A Defensoria Pública gozará de prazo em dobro para todas as suas manifestações processuais." §4º excludes doubling when there is a "prazo próprio para a Defensoria Pública".
@@ -131,6 +131,7 @@ Courts without a complete calendar year get national holidays (and any entries a
    - `intimation`: the consultation date. A consultation on a non-business day counts on the next business day (Lei 11.419 Art. 5º §2º).
    - `tacit_electronic`: sending date + 10 calendar days (Lei 11.419 Art. 5º §3º), **with no shift**. **TODO(legal)** below.
    - `manual`: the given date is the start day, and the engine emits a warning.
+   - `electronic_citation_confirmed` (#98): the 5th business day after the confirmation is the first counted day (§2a, item 5).
 2. **Start day (dia do começo):** the notification date, postponed under Art. 224 §1º if it has partial hours or a system outage. The start day itself is excluded (Art. 224 caput).
 3. **Doubling:** `length × 2` when the user picks a reason (Arts. 180/183/186/229). The engine never infers doubling and always warns about the statutory exceptions (Arts. 180 §2º, 183 §2º, 186 §4º; 229 §§1º–2º).
 4. **Counting:** each following day is counted unless it is in the 20/12–20/01 recess (Art. 220) or the calendar excludes it (Art. 219). The last counted day is the end day.
@@ -179,6 +180,7 @@ The soft deadline is `soft_offset_days` business days before the fatal date (def
 | `2026-12-03.4` | Doubling warnings name every exception (#98, item 4). Dates unchanged. |
 | `2026-12-03.5` | The recess warning on substantive deadlines tells 20/12–06/01 from 07/01–20/01 (#98, item 3). Dates unchanged. |
 | `2026-12-03.6` | Substantive deadlines are judicial or extrajudicial; extrajudicial ones extend only past weekends and civil holidays (#98, item 2). Stored deadlines are read as judicial. |
+| `2026-12-03.7` | New trigger `electronic_citation_confirmed` (#98, item 5). |
 
 A stored calculation keeps the version that produced it. A recalculation (court calendar change, publication review)
 runs the current rules and proposes the new date for a user to accept; it never rewrites history silently.
@@ -282,6 +284,27 @@ Examples (TRF3, 4.03): 12/07/2026 + 30 days ends on Tue 11/08/2026, an Art. 62 I
 judicial **12/08/2026**. 25/11/2026 + 30 days ends on Natal: extrajudicial Mon **28/12/2026** (an Art. 62 I day, not
 civil), judicial Thu **07/01/2027**.
 
+### Item 5: electronic citation confirmed (rule `2026-12-03.7`)
+
+New trigger `electronic_citation_confirmed`, the date the party confirmed receipt of an electronic citation.
+
+- **Art. 231 IX CPC:** "o quinto dia útil seguinte à confirmação, na forma prevista na mensagem de citação, do
+  recebimento da citação realizada por meio eletrônico" is the dia do começo.
+- **Res. CNJ 455/2022 Art. 20 §3º-B** (compiled text, Res. 569/2024; quoted in spike 0007): "o prazo para resposta
+  começa a correr no quinto dia útil seguinte à confirmação, na forma do art. 231, IX, do CPC".
+- **Res. CNJ 455/2022 Art. 20 §1º; Lei 11.419 Art. 5º §2º:** a confirmation on a non-business day "será considerada
+  realizada no primeiro dia útil subsequente".
+
+Read with Art. 224 (the start day is excluded), Art. 231 IX would make the **6th** business day the first counted
+day. Res. 455 says the deadline "começa a correr" on the 5th. The engine takes the earlier reading: the 4th business
+day after the confirmation is the excluded start day and the 5th is the first counted day. The warning
+`electronic_citation_reading` names that day and says the literal reading ends one business day later. The five
+business days skip only days the calendar excludes (weekends, holidays, no court business); recess and suspension
+days count, which is also earlier (**TODO(legal)**).
+
+Example: confirmed Mon 09/03/2026, 15 business days at the TJSP → first counted day Mon 16/03, fatal **Tue
+07/04/2026** (02/04 and 03/04 are TJSP court days). Confirmed Sat 07/03 → the same.
+
 ## 3. Persistence, service and UI
 
 - **Migration** `2026_12_03_000300` adds these columns to `deadlines`, all nullable or defaulted: `trigger_kind`, `trigger_date`, `length`, `unit`, `doubled_reason`, `court_ref`, `calculation` (jsonb: trail, warnings, rule_version), and `soft_offset_days` (default 2). Existing columns stay. `availability_date` and `publication_date` are filled from the calculation.
@@ -309,7 +332,6 @@ If the source later cancels or changes that publication, each open deadline crea
 - Court-specific days come from the court calendar (#25): TJSP 2026–2027 is complete; TRT2 is partial and TRF3 has suggestions only, so their results keep the `court_calendar_missing` warning. When a calendar entry changes, affected open deadlines get a pending review on the Prazos page; the fatal date never changes without a user accepting it ([court-calendar.md §5](court-calendar.md)).
 - Physical-record triggers (juntada do mandado / AR, Art. 231 I–IV and VIII) are not modelled separately. Use `manual` with the start day.
 - Hour-based deadlines (CC Art. 132 §4º) and procedural deadlines in months or years are not supported.
-- Electronic citation (Art. 231 IX) is not supported.
 - Dates before 2003 trigger a warning, because the national holiday list follows Lei 10.607/2002.
 
 ## 5. TODO(legal)
@@ -322,4 +344,4 @@ If the source later cancels or changes that publication, each open deadline crea
 6. **Substantive deadlines ending in the recess:** for example, case-law extensions for filing deadlines (MS 120 days). Currently a warning only.
 7. **Court suspensions (`DeadlineSuspension`, spike L4):** confirm that they suspend counting without affecting the Art. 224 §2º publication date, as the engine models the Art. 220 recess.
 8. **Doubling exceptions:** the engine never infers them and always warns. A lawyer should confirm the warnings' wording for Arts. 180 §2º, 183 §2º, 186 §4º and 229 §§1º–2º, and the two exclusions that rest on case law only (#98): no Fazenda doubling in concentrated constitutional review, and no Art. 229 doubling in the Juizados Especiais.
-9. **Art. 231 IX** (electronic citation, Lei 14.195/2021): the 5-business-day rule is not implemented.
+9. **Art. 231 IX** (electronic citation, Lei 14.195/2021): implemented in #98 with the earlier reading (the 5th business day is the first counted day) and a warning. Confirm the reading, and whether Art. 220 recess or court-suspension days count among the 5 business days (the engine counts them, which is earlier).

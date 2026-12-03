@@ -355,3 +355,66 @@ fn extrajudicial_deadlines_are_not_extended_by_court_only_days() {
     .unwrap();
     assert_eq!(weekend.fatal_date, d("2025-03-03"));
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Item 5: electronic citation confirmed (CPC Art. 231 IX; Res. CNJ 455/2022 Art. 20 §§1º and 3º-B).
+// ---------------------------------------------------------------------------------------------------------------
+
+/// TJSP 2026 court days around Easter (Provimento CSM nº 2.813/2025): Thu 02/04 and Fri 03/04/2026.
+fn tjsp_easter_2026() -> CourtCalendar {
+    CourtCalendar::new(
+        vec![
+            entry(
+                "quinta-santa",
+                CalendarEntryType::NoCourtBusiness,
+                "2026-04-02",
+                "2026-04-02",
+                "Quinta-feira Santa",
+            ),
+            entry(
+                "sexta-santa",
+                CalendarEntryType::Holiday,
+                "2026-04-03",
+                "2026-04-03",
+                "Sexta-feira Santa",
+            ),
+        ],
+        [2026],
+    )
+}
+
+#[test]
+fn electronic_citation_confirmed_counts_from_the_fifth_business_day() {
+    // Confirmed Mon 09/03/2026. Business days after it: Tue 10 (1), Wed 11 (2), Thu 12 (3), Fri 13 (4) = excluded start
+    // day, Mon 16/03 (5) = first counted day (earlier reading).
+    // 15 days at the TJSP: 16–20 (5), 23–27 (10), Mon 30 (11), Tue 31 (12), Wed 01/04 (13), Thu 02 and Fri 03 court
+    // days skipped, Mon 06/04 (14), Tue 07/04/2026 (15). (The literal reading would end one business day later, 08/04.)
+    let request = procedural(TriggerKind::ElectronicCitationConfirmed, "2026-03-09", 15, "8.26");
+    let tjsp = tjsp_easter_2026().calculate(&request).unwrap();
+    assert_eq!(tjsp.start_date, d("2026-03-13"));
+    assert_eq!(tjsp.fatal_date, d("2026-04-07"));
+    let message = warning(&tjsp, "electronic_citation_reading");
+    assert!(message.contains("16/03/2026"));
+    assert!(message.contains("leitura literal"));
+    assert!(
+        tjsp.trail
+            .iter()
+            .any(|s| s.legal_basis.as_deref() == Some("Art. 231, IX, CPC; Res. CNJ 455/2022, Art. 20, §3º-B"))
+    );
+
+    // Without the TJSP calendar: … Wed 01/04 (13), Thu 02/04 (14), Fri 03/04/2026 (15).
+    let national = calculate(&request, &NationalCalendar).unwrap();
+    assert_eq!(national.fatal_date, d("2026-04-03"));
+
+    // Confirmed on Sat 07/03/2026 → considered Mon 09/03 (Res. 455 Art. 20 §1º) → same result as above.
+    let saturday = tjsp_easter_2026()
+        .calculate(&procedural(
+            TriggerKind::ElectronicCitationConfirmed,
+            "2026-03-07",
+            15,
+            "8.26",
+        ))
+        .unwrap();
+    assert_eq!(saturday.start_date, d("2026-03-13"));
+    assert_eq!(saturday.fatal_date, d("2026-04-07"));
+}

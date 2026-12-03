@@ -9,6 +9,10 @@ use super::{
 /// Lei 11.419/2006, Art. 5º §3º: "em até 10 (dez) dias corridos contados da data do envio da intimação".
 const TACIT_INTIMATION_DAYS: u32 = 10;
 
+/// CPC Art. 231 IX: "o quinto dia útil seguinte à confirmação […] do recebimento da citação realizada por meio
+/// eletrônico". Read as the first counted day, so the excluded start day is the 4th business day (earlier reading).
+const ELECTRONIC_CITATION_FIRST_COUNTED_DAY: u32 = 5;
+
 /// Procedural deadline in business days (Arts. 219, 220, 224 and 231 CPC; Lei 11.419/2006, Arts. 4º and 5º).
 pub fn calculate(request: &DeadlineRequest, calendar: &dyn NonWorkingDays) -> Result<Calculation, DeadlineError> {
     if request.unit != LengthUnit::BusinessDays {
@@ -258,6 +262,51 @@ impl Walk<'_> {
                 );
                 Ok(tacit)
             }
+            TriggerKind::ElectronicCitationConfirmed => {
+                self.step(
+                    trigger,
+                    StepKind::Trigger,
+                    "confirmação do recebimento da citação eletrônica".to_string(),
+                    Some("Art. 231, IX, CPC; Res. CNJ 455/2022, Art. 20, §3º-B"),
+                );
+                // A confirmation on a non-business day counts on the next business day (Res. CNJ 455/2022 Art. 20 §1º;
+                // Lei 11.419/2006 Art. 5º §2º).
+                let mut confirmed = trigger;
+                if self.is_excluded(trigger) {
+                    confirmed = self.next_business_day_after(trigger)?;
+                    self.step(
+                        confirmed,
+                        StepKind::Postponed,
+                        "confirmação em dia não útil — considerada no primeiro dia útil seguinte".to_string(),
+                        Some("Res. CNJ 455/2022, Art. 20, §1º; Lei 11.419/2006, Art. 5º §2º"),
+                    );
+                }
+                // TODO(legal): the 5 business days count every day the calendar does not exclude, including Art. 220
+                // recess and court-suspension days (courts work then): the earlier reading.
+                let mut start = confirmed;
+                for n in 1..ELECTRONIC_CITATION_FIRST_COUNTED_DAY {
+                    start = self.next_business_day_after(start)?;
+                    self.step(
+                        start,
+                        StepKind::Trigger,
+                        format!("{n}º dia útil após a confirmação"),
+                        Some("Art. 231, IX, CPC"),
+                    );
+                }
+                push_warning(
+                    calculation,
+                    "electronic_citation_reading",
+                    format!(
+                        "Citação eletrônica confirmada (Art. 231, IX, CPC; Res. CNJ 455/2022, Art. 20, §3º-B: \"o prazo \
+                         para resposta começa a correr no quinto dia útil seguinte à confirmação\"): o 5º dia útil após a \
+                         confirmação ({}) foi tratado como o primeiro dia contado (leitura mais cedo). Pela leitura literal \
+                         do Art. 231, IX, com o Art. 224, o 5º dia útil seria o dia do começo, excluído, e o prazo \
+                         terminaria um dia útil depois.",
+                        format_date_br(self.peek_next_business_day(start)?)
+                    ),
+                );
+                Ok(start)
+            }
             TriggerKind::Manual => {
                 self.step(
                     trigger,
@@ -376,6 +425,18 @@ impl Walk<'_> {
                     Some(&reason.legal_basis),
                 ),
                 _ => return Ok(candidate),
+            }
+        }
+        Err(DeadlineError::DateOutOfRange)
+    }
+
+    /// The next business day, without writing to the trail.
+    fn peek_next_business_day(&self, date: Date) -> Result<Date, DeadlineError> {
+        let mut candidate = date;
+        for _ in 0..MAX_WALK_DAYS {
+            candidate = next_day(candidate)?;
+            if !self.is_excluded(candidate) {
+                return Ok(candidate);
             }
         }
         Err(DeadlineError::DateOutOfRange)
