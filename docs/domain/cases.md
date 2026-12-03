@@ -81,8 +81,8 @@ Anexo VIII:
 > seguinte fórmula, cujo resultado deve ser igual a 1 (um): N6 N5 N4 N3 N2 N1 N0 A3 A2 A1 A0 J2 T1 R0
 > O3 O2 O1 O0 D1D0 módulo 97
 
-(The annex writes "01 00" and "J2 T1 R0" where it means the two zeroed check digits and the J and TR
-fields; the formula's meaning is unambiguous.)
+(Quoted from a text extraction of the PDF, which flattens the annex's subscript notation: "01 00" is
+the two zeroed check digits and "J2 T1 R0" is the J and TR fields.)
 
 ActaZ accepts the number masked (`1000123-35.2024.8.26.0100`) or as 20 bare digits, checks the
 layout, then applies item VI. It stores the masked form. Errors are in pt-BR:
@@ -107,7 +107,9 @@ dots only group thousands, so `1234.56` is rejected as ambiguous. The value is s
 `contact_id` must be a contact of the same firm, and `responsible_user_id` must be an **active**
 member of the same firm. Otherwise the form fails on that field ("Escolha um cliente cadastrado neste
 escritório." / "Escolha um responsável ativo neste escritório."), so another firm's IDs are never
-accepted.
+accepted. One exception: when editing, a case may keep its current responsible member even if that
+member was deactivated since. The edit form lists them as "Nome (inativo)", so unrelated edits neither
+fail nor silently clear the responsible member. Assigning a deactivated member to a case is rejected.
 
 ### Closing and archiving
 

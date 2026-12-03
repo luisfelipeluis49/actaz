@@ -687,3 +687,56 @@ async fn updating_a_case_logs_changes_and_status_transitions(app: Application) -
 
     Ok(())
 }
+
+#[laravel::test]
+async fn editing_keeps_a_deactivated_responsible_but_rejects_assigning_one(app: Application) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    let former = User::factory().create().await?;
+    create!(FirmUser {
+        firm_id: f.firm_a.id,
+        user_id: former.id,
+        profile_id: profile("AutonomousLawyer").await?.id,
+        active: false,
+    })
+    .await?;
+    let legal_case = create!(LegalCase::factory() {
+        firm_id: f.firm_a.id,
+        title: "Caso antigo",
+        responsible_user_id: former.id,
+    })
+    .await?;
+    let other_case = create!(LegalCase::factory() { firm_id: f.firm_a.id }).await?;
+
+    app.get(format!("/erp/juridico/cases/{}/editar", legal_case.id))
+        .acting_as(&f.admin_a)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .satisfies("members", |members: Vec<serde_json::Value>| {
+            members
+                .iter()
+                .any(|m| m["name"].as_str().is_some_and(|n| n.ends_with("(inativo)")))
+        });
+
+    let form = with(
+        judicial_form("Caso antigo renomeado"),
+        "responsible_user_id",
+        &former.id.to_string(),
+    );
+    app.put(format!("/erp/juridico/cases/{}", legal_case.id))
+        .acting_as(&f.admin_a)
+        .form(form.clone())
+        .await
+        .assert_redirect();
+    let updated = LegalCase::find_or_fail(legal_case.id).await?;
+    assert_eq!(updated.responsible_user_id, Some(former.id));
+    assert_eq!(updated.title, "Caso antigo renomeado");
+
+    app.put(format!("/erp/juridico/cases/{}", other_case.id))
+        .acting_as(&f.admin_a)
+        .form(form)
+        .await
+        .assert_invalid(&["responsible_user_id"]);
+
+    Ok(())
+}

@@ -194,7 +194,7 @@ pub async fn store(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(LegalCasePolicy::create, ctx.firm.id).await?;
 
-    let attrs = CaseAttributes::resolve(input, ctx.firm.id).await?;
+    let attrs = CaseAttributes::resolve(input, ctx.firm.id, None).await?;
     let legal_case = create!(LegalCase {
         firm_id: ctx.firm.id,
         case_type: attrs.case_type,
@@ -348,7 +348,7 @@ pub async fn update(
     let mut legal_case = find_in_firm(ctx.firm.id, case_id).await?;
     user.authorize(LegalCasePolicy::update, &legal_case).await?;
 
-    let attrs = CaseAttributes::resolve(input, ctx.firm.id).await?;
+    let attrs = CaseAttributes::resolve(input, ctx.firm.id, legal_case.responsible_user_id).await?;
     let before = legal_case.clone();
     update!(legal_case {
         case_type: attrs.case_type,
@@ -424,7 +424,9 @@ struct CaseAttributes {
 }
 
 impl CaseAttributes {
-    async fn resolve(input: CaseInput, firm_id: i64) -> laravel::Result<Self> {
+    /// `current_responsible` is the case's stored responsible member: keeping it is allowed even if
+    /// that member was deactivated since, so unrelated edits don't fail or clear it...
+    async fn resolve(input: CaseInput, firm_id: i64, current_responsible: Option<i64>) -> laravel::Result<Self> {
         let mut errors = InvalidInput::new();
 
         if let Some(contact_id) = input.contact_id {
@@ -437,6 +439,7 @@ impl CaseAttributes {
             }
         }
         if let Some(user_id) = input.responsible_user_id
+            && Some(user_id) != current_responsible
             && FirmUser::active_in_firm(user_id, firm_id).await?.is_none()
         {
             errors.add("responsible_user_id", "Escolha um responsável ativo neste escritório.");
@@ -620,13 +623,24 @@ async fn render_form(ctx: &FirmContext, legal_case: Option<LegalCase>) -> larave
         .map(|c| PersonSummary { id: c.id, name: c.name })
         .collect();
 
+    let mut members = firm_members(ctx.firm.id).await?;
+    if let Some(current) = legal_case.as_ref().and_then(|c| c.responsible_user_id)
+        && !members.iter().any(|m| m.id == current)
+        && let Some(user) = User::find(current).await?
+    {
+        members.push(PersonSummary {
+            id: user.id,
+            name: format!("{} (inativo)", user.name),
+        });
+    }
+
     Ok(inertia::render(
         "Erp/Law/Cases/Form",
         props! {
             firm => ctx.firm.clone(),
             legal_case => legal_case.map(CaseView::from),
             clients => clients,
-            members => firm_members(ctx.firm.id).await?,
+            members => members,
             practice_areas => practice_area_options(),
         },
     )
