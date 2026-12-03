@@ -160,6 +160,7 @@ Metadata never holds names, notes, locations or links, so sealed-case content (#
 - Other examination deadlines aren't offered: the expert's 5-day fee proposal (Art. 465 §2º), the parties' 5 days on the fee proposal (Art. 465 §3º) and the expert's 15 days to clarify (Art. 477 §2º).
 - No reminders, notifications or recurring hearings. Delete is a hard delete; the activity log keeps the record.
 - The link between a derived deadline and its examination lives in the activity log, not as a foreign key.
+- `visible_cases` checks visibility case by case (one permission lookup per case). #28's central helper should replace it with a single scoped query.
 - Editing a record on the "Audiências & Perícias" page whose case is now closed or archived keeps the case. The select only offers open cases.
 
 ## 9. TODO(legal)

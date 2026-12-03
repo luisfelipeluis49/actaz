@@ -965,3 +965,31 @@ async fn art_477_deadline_supports_doubling_and_keeps_its_citation(app: Applicat
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_firm_without_cases_gets_an_empty_page(app: Application) -> laravel::Result<()> {
+    seed(&app).await?;
+    let empty_firm = create!(Firm::factory() {
+        name: "Escritório Novo",
+        slug: "escritorio-novo",
+    })
+    .await?;
+    let admin_profile = Profile::query()
+        .filter(Profile::name.eq("Administrator"))
+        .first()
+        .await?
+        .expect("seeded profile");
+    let admin = User::factory().create().await?;
+    add_member(&empty_firm, &admin, admin_profile.id).await?;
+
+    app.get("/erp/juridico/audiencias-pericias")
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .satisfies("hearings", |rows: Vec<Value>| rows.is_empty())
+        .satisfies("examinations", |rows: Vec<Value>| rows.is_empty())
+        .satisfies("cases", |rows: Vec<Value>| rows.is_empty());
+
+    Ok(())
+}

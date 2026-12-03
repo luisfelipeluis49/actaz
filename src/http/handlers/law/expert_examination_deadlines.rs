@@ -7,9 +7,10 @@
 use laravel::auth::Authenticated;
 use laravel::prelude::*;
 use laravel::time::civil;
+use laravel::validation::ValidatesRequest;
 use serde_json::json;
 
-use super::court_events::{field_error, find_visible_case};
+use super::court_events::{field_error, find_visible_case, may_manage};
 use super::expert_examinations::find_for_user;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::deadline::{NewDeadline, court_for, create_deadline_for_case};
@@ -18,7 +19,6 @@ use crate::models::{DeadlinePolicy, ExpertExaminationPolicy, FirmUser, User, rec
 use crate::support::deadlines::{CourtRef, DeadlineRequest, DoubledReason, TriggerKind};
 
 #[laravel::input]
-#[validate(authenticated)]
 pub struct DerivedDeadlineForm {
     #[validate(
         required.message("Selecione o prazo a criar."),
@@ -44,6 +44,12 @@ pub struct DerivedDeadlineForm {
         max_value(30).message("A antecedência deve ser de no máximo 30 dias úteis.")
     )]
     pub soft_offset_days: u32,
+}
+
+impl ValidatesRequest for DerivedDeadlineForm {
+    async fn authorize(request: &Request) -> laravel::Result<bool> {
+        may_manage(request).await
+    }
 }
 
 pub async fn store(
