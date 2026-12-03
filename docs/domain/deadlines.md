@@ -71,8 +71,12 @@ The planalto pages have broken character encoding. The quotations below restore 
 pub trait NonWorkingDays {
     fn non_working_reason(&self, court: &CourtRef, date: Date) -> Option<NonWorkingReason>;
     fn has_local_calendar(&self, court: &CourtRef) -> bool { false }
+    fn entry_refs(&self, court: &CourtRef, from: Date, to: Date) -> Vec<CalendarEntryRef> { Vec::new() }
 }
 ```
+
+`entry_refs` (#25) lists the per-court calendar entry revisions in force in the calculation window; the engine stores
+them in `Calculation.calendar_entries`.
 
 `CourtRef` holds the CNJ `J.TR` segments, e.g. `8.26` (TJSP), `4.03` (TRF3) or `5.02` (TRT2), with an optional `/unit_id` for a comarca/foro/vara (`8.26/0100`), the format agreed with spike #8 for #25. The `court_ref` column stores it, and null means an unknown court. A deadline uses the court typed in the form; if none is given, it falls back to the court in the case's CNJ number, and otherwise to an unknown court.
 
@@ -88,16 +92,17 @@ Art. 224 §1º is narrower than "non-working days". It covers only reduced hours
 
 When the **start** day is postponed, it may land on a recess or suspension day, because courts work then. When the **end** day is postponed, it must land on a fully countable day.
 
-Spike #8 proposes a separate `boundary_protraction(court, date)` trait method. The `PartialHours` and `SystemUnavailable` kinds are the equivalent hook: they never stop counting and only move a start or end day. #25 can map its "partial hours" and "system unavailability" entries onto these kinds, or split them into a second method without changing the rules.
+Spike #8 proposed a separate `boundary_protraction(court, date)` trait method. The `PartialHours` and `SystemUnavailable` kinds are the equivalent hook: they never stop counting and only move a start or end day. The court calendar (#25) maps its `partial_hours` and `system_unavailability` entries onto these kinds.
 
 The **Art. 220 recess is not part of the calendar.** It suspends the *course* of procedural deadlines. It does not make days non-business days, because §1º keeps the courts working. Publication can therefore fall inside the recess, and counting resumes on 21/01. The engine applies the recess only while counting procedural deadlines, and never to substantive ones.
 
-Two calendars are shipped:
+Three calendars are shipped:
 
-- `NationalCalendar` (production): weekends; the national holidays above, citing their statutes; and, **only when the court is in the Justiça Federal (CNJ J = 4)**, the Art. 62 holidays, with Easter computed by the Gregorian algorithm.
+- `NationalCalendar`: weekends; the national holidays above, citing their statutes; and, **only when the court is in the Justiça Federal (CNJ J = 4)**, the Art. 62 holidays, with Easter computed by the Gregorian algorithm.
+- `CourtCalendar` (production, #25): `NationalCalendar` plus the court's calendar entries for the firm, loaded from the database before the engine runs. See [court-calendar.md](court-calendar.md).
 - `FixtureCalendar` (tests): weekends-only or national as a base, plus explicit entries and an optional "local calendar configured" flag.
 
-Unknown and state courts get national holidays only, plus warnings. Carnaval, Holy Week, Good Friday and Corpus Christi are not national holidays under federal law. Whether a state court observes them depends on the local calendar (#25). Every missing local holiday makes the computed date **earlier** than the real one, which is the conservative direction.
+Courts without a complete calendar year get national holidays (and any entries already recorded) plus warnings. Carnaval, Holy Week, Good Friday and Corpus Christi are not national holidays under federal law. Whether a state court observes them depends on the local calendar (#25). Every missing local holiday makes the computed date **earlier** than the real one, which is the conservative direction.
 
 ### Procedural deadlines (`kind = procedural`, unit `business_days`)
 
@@ -135,11 +140,14 @@ The soft deadline is `soft_offset_days` business days before the fatal date (def
 
 - **Trail (memória de cálculo):** ordered `{date, kind, description (pt-BR), legal_basis}`. For example, `25/12/2026 — feriado nacional — Natal — não contado (Lei 662/1949, Art. 1º …)`. The recess appears as a single step.
 - **Warnings** carry a stable `code` and a pt-BR message:
-  - `court_calendar_missing`, until #25 configures the court. It states that the computed date is conservative (earlier).
-  - `movable_court_holidays_not_applied` (courts outside the Justiça Federal).
+  - `court_calendar_missing`, while the court has no complete calendar year (`court_calendar_years`, #25). It states that the computed date is conservative (earlier).
+  - `movable_court_holidays_not_applied` (courts outside the Justiça Federal without a complete calendar year).
+  - `court_calendar_year_missing` (#25): the court has a calendar, but not for every year of the calculation window.
+  - `court_calendar_records_specific` (#25): entries limited to electronic or physical records were not applied.
   - `doubled_deadline_conditions`, `tacit_intimation_review`, `manual_trigger`, `publication_on_non_working_day`.
   - `substantive_extension_review`, `substantive_ends_in_recess`, `soft_deadline_clamped`, `calendar_before_2003`.
-- **`rule_version`** (currently `2026-12-03.1`) is stored with every calculation. Any change to the rules must bump it, add tests citing the rule, and leave stored calculations untouched.
+- **`calendar_entries`** (#25): `[{entry_key, revision}]` of the court calendar entries in force during the calculation window.
+- **`rule_version`** (currently `2026-12-03.2`; `.1` had no per-court calendar) is stored with every calculation. Any change to the rules must bump it, add tests citing the rule, and leave stored calculations untouched.
 
 ### Worked examples (from `tests/deadline_engine.rs`)
 
@@ -156,7 +164,7 @@ The soft deadline is `soft_offset_days` business days before the fatal date (def
 ## 3. Persistence, service and UI
 
 - **Migration** `2026_12_03_000300` adds these columns to `deadlines`, all nullable or defaulted: `trigger_kind`, `trigger_date`, `length`, `unit`, `doubled_reason`, `court_ref`, `calculation` (jsonb: trail, warnings, rule_version), and `soft_offset_days` (default 2). Existing columns stay. `availability_date` and `publication_date` are filled from the calculation.
-- **Service:** `models::deadline::create_deadline_for_case(&case, &actor, NewDeadline)` runs the engine on the production calendar (`court_calendar()`, TODO(#25)), stores the deadline and its trail, and logs `deadline.created` to `activity_log`. `Deadline::mark_completed` logs `deadline.completed`.
+- **Service:** `models::deadline::create_deadline_for_case(&case, &actor, NewDeadline)` loads the per-court calendar (`court_calendar(firm_id, &court, trigger_date)`, #25), runs the engine, stores the deadline and its trail, and logs `deadline.created` to `activity_log`. `Deadline::mark_completed` logs `deadline.completed`.
 - **Routes** (authenticated; every query is scoped by `firm_id`):
 
 | Route | Purpose | Permission |
@@ -171,7 +179,7 @@ The soft deadline is `soft_offset_days` business days before the fatal date (def
 
 ## 4. Known limits
 
-- Only national holidays and the Justiça Federal Art. 62 holidays are known. State, municipal and court-specific holidays, suspensions, reduced hours and outages arrive with #25. Until then, every result carries the `court_calendar_missing` warning.
+- Court-specific days come from the court calendar (#25): TJSP 2026–2027 is complete; TRT2 is partial and TRF3 has suggestions only, so their results keep the `court_calendar_missing` warning. When a calendar entry changes, affected open deadlines get a pending review on the Prazos page; the fatal date never changes without a user accepting it ([court-calendar.md §5](court-calendar.md)).
 - Physical-record triggers (juntada do mandado / AR, Art. 231 I–IV and VIII) are not modelled separately. Use `manual` with the start day.
 - Hour-based deadlines (CC Art. 132 §4º) and procedural deadlines in months or years are not supported.
 - Electronic citation (Art. 231 IX) is not supported.
@@ -185,6 +193,6 @@ The soft deadline is `soft_offset_days` business days before the fatal date (def
 4. **Carnaval, Holy Week and other Art. 62 days for courts outside the Justiça Federal:** state courts (e.g. TJSP), labour courts (TRT/TST) and the superior courts ("inclusive nos Tribunais Superiores"). The engine applies Art. 62 only when CNJ J = 4. Superior courts and labour courts get national holidays only until #25.
 5. **CC Art. 132 §1º:** does "feriado" include Saturdays and Sundays, and does the extension apply to *decadência*? The engine extends and shows the nominal date in a warning. The extension also walks through **court-specific** holidays. For a Justiça Federal court, an end date of 25/12 becomes 07/01 because of Art. 62 I. Whether court-specific holidays extend substantive deadlines is unresolved.
 6. **Substantive deadlines ending in the recess:** for example, case-law extensions for filing deadlines (MS 120 days). Currently a warning only.
-7. **Court suspensions (`DeadlineSuspension`):** confirm that they suspend counting without affecting the Art. 224 §2º publication date, as the engine models the Art. 220 recess.
+7. **Court suspensions (`DeadlineSuspension`, spike L4):** confirm that they suspend counting without affecting the Art. 224 §2º publication date, as the engine models the Art. 220 recess.
 8. **Doubling exceptions:** the engine never infers them and always warns. A lawyer should confirm the warnings' wording for Arts. 180 §2º, 183 §2º, 186 §4º and 229 §§1º–2º.
 9. **Art. 231 IX** (electronic citation, Lei 14.195/2021): the 5-business-day rule is not implemented.

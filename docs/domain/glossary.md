@@ -22,6 +22,11 @@
 | Intimação tácita | `TriggerKind::TacitElectronic` | Electronic intimation deemed made 10 calendar days after sending (Lei 11.419/2006 Art. 5º §3º) |
 | Memória de cálculo | `Calculation::trail` | Ordered calculation steps with date, event and legal basis, stored with `rule_version` |
 | Tribunal (J.TR) | `CourtRef` | Court identified by the CNJ number segments J and TR (Res. CNJ 65/2008), e.g. `8.26` |
+| Calendário forense | `CalendarEntry`, `CourtCalendar` | Per-court holidays, closures, suspensions, reduced hours and outages, with revisions and sources (#25) |
+| Suspensão do expediente | `CalendarEntryType::NoCourtBusiness` | Day without forensic business, a forensic holiday under Art. 216 CPC |
+| Suspensão de prazos | `CalendarEntryType::DeadlineSuspension` | Court open, counting suspended |
+| Expediente reduzido / Indisponibilidade | `PartialHours` / `SystemUnavailability` | Only move a start or end day (Art. 224 §1º CPC) |
+| Revisão de prazo | `DeadlineReview` | Proposed new fatal date after a calendar change; accepted or dismissed by a user |
 | Segredo de Justiça | `is_sealed` | Sealed proceeding (Art. 189 CPC) requiring restricted access & encryption |
 | DJEN / DJE | `Djen` / `Dje` | National / State Electronic Justice Gazettes |
 | Domicílio Judicial Eletrônico | `ElectronicDomicile` | CNJ portal for electronic citations and intimations |
