@@ -276,6 +276,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(case_id): Par
         None => None,
     };
 
+    let under_review = crate::models::PublicationReview::pending_by_deadline(ctx.firm.id).await?;
     let deadlines: Vec<DeadlineRow> = Deadline::query()
         .filter(Deadline::firm_id.eq(ctx.firm.id) & Deadline::legal_case_id.eq(legal_case.id))
         .order_by(Deadline::fatal_deadline.asc())
@@ -290,6 +291,8 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(case_id): Par
             soft_deadline: d.soft_deadline,
             fatal_deadline: d.fatal_deadline,
             completed_at: d.completed_at,
+            cancelled_at: d.cancelled_at,
+            publication_review_id: under_review.get(&d.id).copied(),
         })
         .collect();
 
@@ -626,6 +629,10 @@ struct DeadlineRow {
     soft_deadline: civil::Date,
     fatal_deadline: civil::Date,
     completed_at: Option<Timestamp>,
+    /// Cancelled after a publication review (#91).
+    cancelled_at: Option<Timestamp>,
+    /// Pending publication review (#91): the source publication was cancelled or changed.
+    publication_review_id: Option<i64>,
 }
 
 #[derive(Serialize)]

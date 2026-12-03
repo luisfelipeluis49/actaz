@@ -78,4 +78,17 @@ pub struct Djen {
     /// Base URL of the public Comunica API.
     #[env("DJEN_BASE_URL", default = "https://comunicaapi.pje.jus.br/api/v1")]
     pub base_url: String,
+
+    /// Daily tribunal freshness check (#90), on top of `DJEN_IMPORT_ENABLED`.
+    #[env("DJEN_FRESHNESS_ENABLED", default = false)]
+    pub freshness_enabled: bool,
+
+    /// Business days without a batch (counted with the court calendar) after which a tribunal is flagged.
+    #[env("DJEN_FRESHNESS_BUSINESS_DAYS", default = 2)]
+    pub freshness_business_days: u32,
+
+    /// Daily caderno reconciliation (#89), on top of `DJEN_IMPORT_ENABLED`. Downloads whole cadernos (up to about
+    /// 130 MB a day for TJSP), so it is off by default.
+    #[env("DJEN_CADERNO_ENABLED", default = false)]
+    pub caderno_enabled: bool,
 }

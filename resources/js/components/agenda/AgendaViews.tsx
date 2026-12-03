@@ -1,3 +1,4 @@
+import { PublicationReviewWarning } from '../deadlines/PublicationReviews';
 import { daysBetween, formatPlainDate, weekdayName } from './dates';
 import { agendaStrings as t } from './strings';
 import type { AgendaItem, AppointmentItem } from './types';
@@ -79,6 +80,7 @@ export function AgendaItemCard({ item, canManage, onEditAppointment }: ItemProps
             )}
             {item.kind === 'hearing' && item.link && <p className="break-all">{item.link}</p>}
             {item.kind === 'expert_examination' && item.place && <p className="break-words">{item.place}</p>}
+            {item.kind === 'deadline' && <PublicationReviewWarning reviewId={item.publication_review_id} />}
             {item.case_title && <p>{item.case_title}</p>}
             {item.responsible_name && <p>{item.responsible_name}</p>}
             {item.kind === 'appointment' && canManage && (

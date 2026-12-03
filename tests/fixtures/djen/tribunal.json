@@ -1,0 +1,27 @@
+[
+    {
+        "uf": "",
+        "nomeEstado": "Nacional",
+        "instituicoes": [
+            { "sigla": "CNJ", "nome": "Conselho Nacional de Justiça", "dataUltimoEnvio": "08/07/2020" },
+            { "sigla": "STJ", "nome": "Superior Tribunal de Justiça", "dataUltimoEnvio": "02/12/2026" }
+        ]
+    },
+    {
+        "uf": "MS",
+        "nomeEstado": "Mato Grosso do Sul",
+        "instituicoes": [
+            { "sigla": "TRF3", "nome": "Tribunal Regional Federal da 3ª Região", "dataUltimoEnvio": "01/12/2026" }
+        ]
+    },
+    {
+        "uf": "SP",
+        "nomeEstado": "São Paulo",
+        "instituicoes": [
+            { "sigla": "TJSP", "nome": "Tribunal de Justiça do Estado de São Paulo", "dataUltimoEnvio": "03/12/2026" },
+            { "sigla": "TRE-SP", "nome": "Tribunal Regional Eleitoral de São Paulo", "dataUltimoEnvio": "27/11/2026" },
+            { "sigla": "TRF3", "nome": "Tribunal Regional Federal da 3ª Região", "dataUltimoEnvio": "02/12/2026" },
+            { "sigla": "TRT2", "nome": "Tribunal Regional do Trabalho da 2ª Região", "dataUltimoEnvio": "30/11/2026" }
+        ]
+    }
+]

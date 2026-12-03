@@ -150,6 +150,12 @@ async fn seed_permissions() -> laravel::Result<Vec<Permission>> {
             "law",
             "Configurar os prazos de alerta de processos parados",
         ),
+        // Publication operations (#89)
+        (
+            "law.publications.audit",
+            "law",
+            "Ver a auditoria da reconciliação dos cadernos do DJEN",
+        ),
     ];
 
     let mut result = Vec::with_capacity(defs.len());

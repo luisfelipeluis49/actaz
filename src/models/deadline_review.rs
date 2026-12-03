@@ -88,6 +88,11 @@ impl DeadlineReview {
             errors.add("review", "O prazo já foi cumprido; descarte a revisão.");
             return Err(errors.into());
         }
+        if deadline.cancelled_at.is_some() {
+            let mut errors = InvalidInput::new();
+            errors.add("review", "O prazo foi cancelado; descarte a revisão.");
+            return Err(errors.into());
+        }
 
         let previous_fatal = deadline.fatal_deadline;
         update!(deadline {
@@ -167,7 +172,9 @@ pub async fn recalculate_for_entry_change(
     let range_end = previous.map_or(current.ends_on, |p| p.ends_on.max(current.ends_on));
 
     let mut query = Deadline::query()
-        .filter(Deadline::completed_at.is_null() & Deadline::trigger_date.is_not_null())
+        .filter(
+            Deadline::completed_at.is_null() & Deadline::cancelled_at.is_null() & Deadline::trigger_date.is_not_null(),
+        )
         .filter(Deadline::trigger_date.le(range_end) & Deadline::fatal_deadline.ge(range_start));
     if let Some(firm_id) = current.firm_id {
         query = query.filter(Deadline::firm_id.eq(firm_id));
@@ -266,7 +273,8 @@ async fn propose(deadline: &Deadline, entry: &CalendarEntry, actor_id: Option<i6
     Ok(true)
 }
 
-async fn supersede_pending(deadline_id: i64) -> laravel::Result<()> {
+/// Marks the deadline's pending proposals as superseded (also used when a #91 decision changes the deadline).
+pub(crate) async fn supersede_pending(deadline_id: i64) -> laravel::Result<()> {
     let pending = DeadlineReview::query()
         .filter(DeadlineReview::deadline_id.eq(deadline_id) & DeadlineReview::status.eq(REVIEW_PENDING))
         .get()

@@ -10,3 +10,10 @@ pub use import_publications::{ImportPublications, is_import_hour};
 mod detect_stagnation;
 
 pub use detect_stagnation::DetectStagnation;
+mod check_tribunal_freshness;
+
+pub use check_tribunal_freshness::CheckTribunalFreshness;
+
+mod reconcile_cadernos;
+
+pub use reconcile_cadernos::ReconcileCadernos;
