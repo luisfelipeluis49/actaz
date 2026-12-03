@@ -110,7 +110,17 @@ pub fn routes(route: &mut Router) {
         route.get("/erp/juridico/prazos/novo", deadlines::create);
         route.post("/erp/juridico/prazos", deadlines::store);
         route.get("/erp/juridico/prazos/calculo", deadline_previews::show);
+        // Deadline work workflow (#29): /conclusao is now the double-check that completes a filed deadline.
+        route.get("/erp/juridico/prazos/{id}", law::deadline_details::show);
+        route.post("/erp/juridico/prazos/{id}/atribuicao", law::deadline_assignments::store);
+        route.post("/erp/juridico/prazos/{id}/inicio", law::deadline_starts::store);
+        route.post("/erp/juridico/prazos/{id}/protocolo", law::deadline_filings::store);
         route.post("/erp/juridico/prazos/{id}/conclusao", deadline_completions::store);
+        route.post("/erp/juridico/prazos/{id}/devolucao", law::deadline_returns::store);
+        route.get(
+            "/erp/juridico/prazos/{id}/comprovantes/{proof_id}",
+            law::filing_proofs::show,
+        );
         // Court calendar and deadline recalculation reviews (#25)
         route.get("/erp/juridico/calendario", law::calendar_entries::index);
         route.get("/erp/juridico/calendario/novo", law::calendar_entries::create);
@@ -173,6 +183,36 @@ pub fn routes(route: &mut Router) {
             "/erp/juridico/publicacoes/{id}/prazos",
             law::publications::deadlines::store,
         );
+        // Stagnation alerts (#31)
+        route.get("/erp/juridico/processos-parados", law::stagnation_alerts::index);
+        route.post(
+            "/erp/juridico/processos-parados/{id}/descarte",
+            law::stagnation_alert_dismissals::store,
+        );
+        route.get("/erp/juridico/processos-parados/regras", law::stagnation_rules::index);
+        route.post("/erp/juridico/processos-parados/regras", law::stagnation_rules::store);
+        route.put(
+            "/erp/juridico/processos-parados/regras/{id}",
+            law::stagnation_rules::update,
+        );
+        route.delete(
+            "/erp/juridico/processos-parados/regras/{id}",
+            law::stagnation_rules::destroy,
+        );
+        // Publication operations (#89, #90, #91)
+        route.get(
+            "/erp/juridico/prazos/revisoes-publicacao/{id}",
+            law::publication_reviews::show,
+        );
+        route.get(
+            "/erp/juridico/prazos/revisoes-publicacao/{id}/calculo",
+            law::publication_reviews::previews::show,
+        );
+        route.post(
+            "/erp/juridico/prazos/revisoes-publicacao/{id}/decisao",
+            law::publication_reviews::decisions::store,
+        );
+        route.get("/erp/juridico/reconciliacao-cadernos", law::caderno_runs::index);
         route.get("/erp/juridico/documentos", |u: Authenticated<User>| async move {
             erp::module_placeholder(
                 u,

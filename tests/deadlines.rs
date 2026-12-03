@@ -356,7 +356,9 @@ async fn preview_returns_the_calculation_without_storing(app: Application) -> la
 }
 
 #[laravel::test]
-async fn completing_a_deadline_logs_and_removes_it_from_the_open_list(app: Application) -> laravel::Result<()> {
+async fn completing_a_deadline_needs_a_filed_proof_and_logs_it(app: Application) -> laravel::Result<()> {
+    // #29: one-click completion is gone. `/conclusao` is the double-check of a filed deadline (see
+    // tests/deadline_workflow.rs for the full workflow); an open deadline without a filing stays open.
     let w = world(&app).await?;
     let deadline = create!(Deadline::factory() {
         firm_id: w.firm_a.id,
@@ -366,27 +368,20 @@ async fn completing_a_deadline_logs_and_removes_it_from_the_open_list(app: Appli
 
     app.post(format!("/erp/juridico/prazos/{}/conclusao", deadline.id))
         .acting_as(&w.admin_a)
+        .from("/erp/juridico/prazos")
+        .form([("proof_matches", "1")])
         .await
-        .assert_redirect_to("/erp/juridico/prazos");
-
-    let deadline = Deadline::find_or_fail(deadline.id).await?;
-    assert!(deadline.completed_at.is_some());
-    app.assert_database_has(
-        "activity_log",
-        json!({
-            "firm_id": w.firm_a.id,
-            "user_id": w.admin_a.id,
-            "action": "deadline.completed",
-            "subject_id": deadline.id,
-        }),
-    )
-    .await;
+        .assert_invalid(&["workflow"]);
+    assert!(Deadline::find_or_fail(deadline.id).await?.completed_at.is_none());
+    app.assert_database_missing("activity_log", json!({ "action": "deadline.completed" }))
+        .await;
 
     app.get("/erp/juridico/prazos")
         .acting_as(&w.admin_a)
         .await
         .assert_inertia()
-        .has_count("deadlines", 0);
+        .has_count("deadlines", 1)
+        .equals("deadlines.0.workflow_status", "triage");
 
     Ok(())
 }

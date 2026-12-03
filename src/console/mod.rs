@@ -21,6 +21,28 @@ fn schedule(schedule: &mut Schedule) {
         .when(publication_import_due)
         .on_one_runner()
         .without_overlapping_for(laravel::time::ToSpan::hours(3));
+
+    // Stagnation alerts (#31): 09:00 UTC is 06:00 in São Paulo, after the night's publication import.
+    schedule
+        .job(crate::jobs::DetectStagnation)
+        .name("stagnation.detect")
+        .daily_at("09:00")
+        .on_one_runner()
+        .without_overlapping_for(laravel::time::ToSpan::hours(1));
+    // Publication operations (#89, #90): the jobs return early unless their DJEN_* flags are on.
+    // 10:30 UTC = 07:30 in São Paulo, after the morning batches.
+    schedule
+        .job(crate::jobs::CheckTribunalFreshness::default())
+        .name("publications.tribunal_freshness")
+        .daily_at("10:30")
+        .on_one_runner();
+    // 11:30 UTC = 08:30 in São Paulo: the previous business day's cadernos, after the 03:15 targeted import.
+    schedule
+        .job(crate::jobs::ReconcileCadernos::default())
+        .name("publications.caderno_reconciliation")
+        .daily_at("11:30")
+        .on_one_runner()
+        .without_overlapping_for(laravel::time::ToSpan::hours(3));
 }
 
 async fn publication_import_due(config: Section<Djen>) -> laravel::Result<bool> {

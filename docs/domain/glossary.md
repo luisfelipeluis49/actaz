@@ -27,6 +27,15 @@
 | Suspensão de prazos | `CalendarEntryType::DeadlineSuspension` | Court open, counting suspended |
 | Expediente reduzido / Indisponibilidade | `PartialHours` / `SystemUnavailability` | Only move a start or end day (Art. 224 §1º CPC) |
 | Revisão de prazo | `DeadlineReview` | Proposed new fatal date after a calendar change; accepted or dismissed by a user |
+| Triagem (de prazo) | `WorkflowStatus::Triage` | Deadline created without a responsible lawyer, waiting to be assigned (#29) |
+| Protocolo | `WorkflowStatus::Filed`, `FilingProof::protocol_number` | Filing of a petition in court; also the number the court system returns for it (Lei 11.419/2006 Art. 3º) |
+| Comprovante de protocolo | `FilingProof` | Receipt (PDF or image) proving the filing, uploaded when a deadline is filed; stored privately, encrypted for sealed cases (ADR 0015) |
+| Dupla checagem | `deadline_workflow::approve` / `return_to_work` | Review of a filing by a second user, never the filer, before the deadline counts as cumprido (#29) |
+| Prazo cumprido | `WorkflowStatus::Completed`, `completed_at` | Deadline filed and double-checked |
+| Revisão de publicação | `PublicationReview` | Pending decision on a deadline whose source publication was cancelled or changed: keep, recalculate or cancel (#91) |
+| Caderno do DJEN | `CadernoRun` | A tribunal's complete daily DJEN file (ZIP of JSON pages); reconciled daily to find communications the targeted queries missed (#89) |
+| Último envio ao DJEN | `DjenTribunal::last_sent_on` | `dataUltimoEnvio`: date a tribunal last sent a batch to DJEN; stale tribunals are flagged (#90) |
+| Prazo cancelado | `Deadline::cancelled_at` | Deadline closed by a lawyer's decision after its source publication was cancelled or changed; not the same as cumprido |
 | Segredo de Justiça | `is_sealed` | Sealed proceeding (Art. 189 CPC) requiring restricted access & encryption |
 | Membros autorizados | `CaseMember` | Allow-list of a sealed case (`case_members`) |
 | Credencial de portal / Cofre | `CourtCredential` | Encrypted court portal login kept in the vault, revealed on demand |
@@ -60,3 +69,7 @@
 | Compromisso | `Appointment` | Dated commitment on the agenda (meeting, call, visit), stored in UTC |
 | Quadro (Kanban) | `Task::status` | Task columns `todo` (A fazer), `in_progress` (Em andamento), `done` (Concluída) |
 | Item da agenda | `AgendaItem` | Typed union of what has a date on the agenda: appointment, task due date, deadline date |
+| Processo parado | `StagnationAlert` | Active case with no movement for at least its threshold; alerts the responsible lawyer and resolves itself on movement (#31, `docs/domain/stagnation-alerts.md`) |
+| Movimentação | `services::stagnation::last_movements` | Latest São Paulo date of a publication, deadline, task, appointment, hearing, expert examination or activity-log row about the case |
+| Dias de alerta (regra de paralisação) | `StagnationRule` | Days without movement (7–730) that make a case "parado": one firm default plus optional per-practice-area overrides |
+| Descarte / adiamento do alerta | `StagnationAlert.dismissed_reason` / `dismissed_until` | Dismissal with a required reason; suppresses the alert until movement or until the optional snooze date |

@@ -55,7 +55,7 @@ interface Props {
     linked_case: CaseSummary | null;
     cases: CaseSummary[];
     suggested_user: { id: number; name: string } | null;
-    deadlines: { id: number; title: string; fatal_deadline: string; completed: boolean }[];
+    deadlines: { id: number; title: string; fatal_deadline: string; completed: boolean; cancelled: boolean }[];
     members: { id: number; name: string }[];
     can_manage: boolean;
     can_create_deadline: boolean;
@@ -294,6 +294,7 @@ export default function PublicationsShow({
                                         <span className="font-medium">{deadline.title}</span> — vence em{' '}
                                         {formatPlainDateBR(deadline.fatal_deadline)}
                                         {deadline.completed && ' (concluído)'}
+                                        {deadline.cancelled && ' (cancelado)'}
                                     </li>
                                 ))}
                             </ul>

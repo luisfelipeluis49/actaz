@@ -13,6 +13,7 @@ use serde_json::json;
 use super::{PublicationSource, RawPublication, SourceQuery};
 use crate::models::deadline::court_calendar;
 use crate::models::publication::{MATCH_CNJ_NUMBER, MATCH_OAB, STATUS_MATCHED, STATUS_UNMATCHED};
+use crate::models::publication_review::flag_derived_deadlines;
 use crate::models::{
     Firm, LegalCase, MemberOabRegistration, Publication, PublicationImportRun, PublicationRevision,
     publication::{PublicationContent, SealedPayload},
@@ -187,6 +188,17 @@ pub async fn import_for_firm(
     }
 
     Ok(summary)
+}
+
+/// Stores items found outside the targeted queries (the caderno reconciliation, #89) through the same matching,
+/// sealing and storage. Call it only with items the firm has not stored yet. Returns how many were stored.
+pub async fn import_items(source_key: &str, firm_id: i64, items: &[RawPublication]) -> laravel::Result<u32> {
+    let matcher = Matcher::load(firm_id).await?;
+    let mut counts = QueryCounts::default();
+    for item in items {
+        store(source_key, firm_id, &matcher, item, &mut counts).await?;
+    }
+    Ok(counts.new)
 }
 
 fn count(value: u32) -> i32 {
@@ -442,6 +454,7 @@ async fn refresh(
             counts.cancelled += 1;
         }
 
+        let previous_sha256 = publication.content_sha256.clone();
         let previous_payload = publication.content().raw_payload;
         let sealed = publication.sealed_content.is_some();
         create!(PublicationRevision {
@@ -490,6 +503,8 @@ async fn refresh(
             json!({ "source": publication.source }),
         )
         .await?;
+        // Deadlines created from it are flagged for a lawyer's decision, never changed here (#91)...
+        flag_derived_deadlines(&publication, &previous_sha256, item.is_cancelled()).await?;
     }
 
     if let Some(case_id) = late_case {

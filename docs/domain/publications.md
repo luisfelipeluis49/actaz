@@ -26,7 +26,7 @@ All tables are tenant-owned (`firm_id NOT NULL`). See migrations `2026_12_03_000
 | `publications` | One row per firm and source item. Holds the verbatim `raw_text` (tribunal HTML) and `raw_payload` (full JSON), the parsed fields, `content_sha256`, the cancellation fields, the match (`legal_case_id`, `match_reason`, `suggested_user_id`), `status` and `seen_at`. Unique on `(firm_id, source, source_id)`. |
 | `publication_revisions` | Append-only. The previous payload and hash, saved whenever the content changes. |
 | `publication_import_runs` | One audit row per source query, with a redacted query key, the date range, HTTP status, requests, items seen, kept, new, changed and cancelled, and any error. |
-| `publication_deadlines` | The deadlines created from a publication. #91 will use it to flag deadlines of cancelled publications. |
+| `publication_deadlines` | The deadlines created from a publication. #91 uses it to flag deadlines of cancelled or changed publications. |
 
 `publication_date` is **computed**, never read from the source. The import runs the deadline engine (`TriggerKind::Availability`, with the court taken from the CNJ number) and stores the engine's `publication_date` along with `publication_rule_version`. It stays null if the engine cannot compute it.
 
@@ -48,7 +48,7 @@ All tables are tenant-owned (`firm_id NOT NULL`). See migrations `2026_12_03_000
 5. **Idempotency and revisions.** Items are upserted on `(firm_id, source, source_id)`.
    - If the content hash is unchanged, only `last_seen_at` moves.
    - If it changed, the previous payload goes to `publication_revisions` and the row is updated. The hash covers the content fields only (text, status, cancellation, dates, the sorted recipients), so bookkeeping fields such as `updated_at` never create revisions.
-6. **Cancellation.** A publication counts as cancelled when the source sets `ativo = false`, `data_cancelamento` or `motivo_cancelamento`. The row keeps its case link. The cancellation is logged as `publication.cancelled`, and the UI shows a red banner. What happens to deadlines already created from it is out of scope (#91). Nothing is changed automatically.
+6. **Cancellation.** A publication counts as cancelled when the source sets `ativo = false`, `data_cancelamento` or `motivo_cancelamento`. The row keeps its case link. The cancellation is logged as `publication.cancelled`, and the UI shows a red banner. Open deadlines already created from it get a publication review (#91, [publication-reviews.md](publication-reviews.md)); nothing is changed automatically.
 7. **Per-firm storage.** A communication that concerns two firms is stored twice, once per firm.
 
 ## 4. Inbox (Jurídico > Publicações)
@@ -87,6 +87,24 @@ The text is shown as plain text, extracted from the tribunal HTML server-side; s
 - Matching at import time uses a separate, system-level lookup with no user: `find_case_by_cnj(firm_id, number)` in `src/services/publications/import.rs`, through the blind index (`LegalCase::cnj_condition`). A sealed case still matches; only displaying the link is restricted. The weekly catch-up reads case numbers through `queried_case_numbers()`, with `LegalCase::text()`.
 - A publication linked to a sealed case is stored encrypted: text, payload and CNJ number live in `sealed_content`, revisions in `sealed_payload` (`docs/domain/sealed-cases.md`). Read them with `Publication::content()`, `real_case_number()` and `PublicationRevision::payload()`.
 
+### Tribunal freshness (#90)
+
+The inbox shows an amber warning, "Tribunais sem publicações recentes no DJEN", when a tribunal of the user's active
+cases has had no DJEN batch for `DJEN_FRESHNESS_BUSINESS_DAYS` business days (default 2), counted with the court
+calendar. Data comes from a daily check of DJEN's tribunal list, stored in the global `djen_tribunals` table. The
+check runs only with `DJEN_IMPORT_ENABLED=true` and `DJEN_FRESHNESS_ENABLED=true`. The same list is on the dashboard.
+See [ADR 0016](../adr/0016-publication-operations.md), decision 2.
+
+### Caderno reconciliation (#89)
+
+With `DJEN_IMPORT_ENABLED=true` and `DJEN_CADERNO_ENABLED=true`, a daily job downloads the previous business day's
+caderno (DJEN's full daily file) of each tribunal where the firm has active cases, checks its SHA-256 and reads it
+as a stream. Only communications of the firm's case numbers or of its members' OAB registrations are kept; the rest
+is discarded as it is read. Those the targeted queries had already stored are only counted; the others are imported
+through the normal pipeline and counted as **missed**. Administrators (`law.publications.audit`) see each run at
+**Publicações → Auditoria da reconciliação dos cadernos**. See [ADR 0016](../adr/0016-publication-operations.md),
+decision 3.
+
 ## 5. OAB registrations (ADM > Usuários)
 
 Managed by users with `adm.users.manage`:
@@ -108,6 +126,7 @@ Nothing is backfilled. Only active registrations of active members are queried a
 | --- | --- | --- | --- | --- |
 | `law.publications.view` | ✓ | ✓ | ✓ | ✓ |
 | `law.publications.manage` | ✓ | ✓ | ✓ | — |
+| `law.publications.audit` (caderno reconciliation, #89) | ✓ | — | — | — |
 | `adm.users.manage` (OAB registrations) | ✓ | — | — | — |
 
 ## 7. Privacy and logging
@@ -121,8 +140,7 @@ Nothing is backfilled. Only active registrations of active members are queried a
 
 ## 8. Out of scope
 
-- Cancelled-publication handling for derived deadlines (#91).
-- Caderno reconciliation, the tribunal freshness monitor, STF, Domicílio (#82) and DataJud (#89, #90, #92, #93 and the spike drafts).
+- STF, Domicílio (#82) and DataJud (#92, #93 and the spike drafts).
 - Matching on the society's name or registration (CPC Art. 272 §1º): see TODO(legal).
 
 ## 9. TODO(legal)

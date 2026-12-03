@@ -293,6 +293,8 @@ impl LegalCase {
         // unsealing (#28 with #27). Edits of a case that is and stays unsealed leave them alone.
         if sealed || was_sealed {
             crate::models::Publication::reseal_for_case(self.firm_id, self.id, sealed).await?;
+            // Filing proofs of its deadlines follow it too (#29, ADR 0015).
+            crate::models::FilingProof::reseal_for_case(self.firm_id, self.id, sealed).await?;
         }
         Ok(())
     }

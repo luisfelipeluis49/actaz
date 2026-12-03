@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use super::{AgendaScope, TIMEZONE, local_day_start};
 use crate::models::hearing::hearing_type_label;
-use crate::models::{Appointment, Deadline, ExpertExamination, Hearing, Task};
+use crate::models::{Appointment, Deadline, ExpertExamination, Hearing, PublicationReview, Task};
 
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -74,6 +74,8 @@ pub struct DeadlineItem {
     pub case_title: Option<String>,
     pub responsible_user_id: Option<i64>,
     pub responsible_name: Option<String>,
+    /// Pending review: the source publication was cancelled or changed and a lawyer has not decided yet (#91).
+    pub publication_review_id: Option<i64>,
 }
 
 impl AgendaItem {
@@ -212,7 +214,7 @@ async fn collect_deadline_dates(
 
     let deadlines = Deadline::query()
         .filter(Deadline::firm_id.eq(scope.firm_id))
-        .filter(Deadline::completed_at.is_null())
+        .filter(Deadline::completed_at.is_null() & Deadline::cancelled_at.is_null())
         .filter(Deadline::legal_case_id.is_in(scope.visible_case_ids()))
         .filter(
             (Deadline::soft_deadline.ge(start) & Deadline::soft_deadline.le(end))
@@ -224,6 +226,7 @@ async fn collect_deadline_dates(
         .get()
         .await?;
 
+    let under_review = PublicationReview::pending_by_deadline(scope.firm_id).await?;
     let mut items = Vec::new();
     for deadline in deadlines {
         for (deadline_date, date) in [("soft", deadline.soft_deadline), ("fatal", deadline.fatal_deadline)] {
@@ -241,6 +244,7 @@ async fn collect_deadline_dates(
                 case_title: scope.case_title(Some(deadline.legal_case_id)),
                 responsible_user_id: deadline.assignee_id,
                 responsible_name: scope.member_name(deadline.assignee_id),
+                publication_review_id: under_review.get(&deadline.id).copied(),
             }));
         }
     }

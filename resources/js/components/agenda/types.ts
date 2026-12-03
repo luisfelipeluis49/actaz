@@ -57,6 +57,8 @@ export interface DeadlineItem extends AgendaItemBase {
     legal_case_id: number;
     deadline_date: 'soft' | 'fatal';
     deadline_kind: string;
+    /** Pending review: the source publication was cancelled or changed (#91). */
+    publication_review_id: number | null;
 }
 
 /** A hearing of a case (#30); cancelled hearings are not sent. */

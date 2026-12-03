@@ -1,0 +1,43 @@
+use laravel::auth::Authenticated;
+use laravel::prelude::*;
+use laravel::time::civil;
+use serde_json::{Value, json};
+
+use crate::http::middleware::resolve_firm::FirmContext;
+use crate::models::deadline::{court_calendar, request_for};
+use crate::models::{PublicationReview, PublicationReviewPolicy, User};
+
+#[laravel::query]
+pub struct ReviewPreviewQuery {
+    pub trigger_date: Option<civil::Date>,
+}
+
+/// The engine's new dates for a recalculation: the deadline's stored rule with the trigger date being confirmed.
+/// Read-only; the decision endpoint recomputes and refuses to save a date the user did not see.
+pub async fn show(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    Query(query): Query<ReviewPreviewQuery>,
+) -> laravel::Result<Json<Value>> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let review = PublicationReview::find_visible(user.id, ctx.firm.id, id).await?;
+    user.authorize(PublicationReviewPolicy::decide, &review).await?;
+
+    let Some(trigger_date) = query.trigger_date else {
+        return Ok(Json(json!({ "ready": false })));
+    };
+    let deadline = review.deadline().await?;
+    let Some(mut request) = request_for(&deadline) else {
+        return Ok(Json(json!({
+            "ready": true,
+            "error": "Este prazo foi cadastrado sem os dados do cálculo.",
+        })));
+    };
+    request.trigger_date = trigger_date;
+
+    let calendar = court_calendar(ctx.firm.id, &request.court, trigger_date).await?;
+    Ok(Json(match calendar.calculate(&request) {
+        Ok(calculation) => json!({ "ready": true, "calculation": calculation }),
+        Err(error) => json!({ "ready": true, "error": error.to_string() }),
+    }))
+}

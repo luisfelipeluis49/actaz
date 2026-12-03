@@ -1,0 +1,250 @@
+//! Reviews of deadlines whose source publication was cancelled or changed (#91). Behaviour spec:
+//! `docs/domain/publication-reviews.md`.
+
+pub mod decisions;
+pub mod previews;
+
+use laravel::auth::Authenticated;
+use laravel::inertia::{self, Page, props};
+use laravel::prelude::*;
+use laravel::time::{Timestamp, civil};
+use serde::Serialize;
+
+use crate::http::middleware::resolve_firm::FirmContext;
+use crate::models::{Deadline, LegalCase, Publication, PublicationReview, PublicationReviewPolicy, Task, User};
+use crate::support::deadlines::TriggerKind;
+
+/// A pending review as listed on the Prazos page and counted on the dashboard.
+#[derive(Serialize)]
+pub struct PublicationReviewRow {
+    pub id: i64,
+    pub kind: String,
+    pub deadline_id: i64,
+    pub deadline_title: String,
+    pub case_label: String,
+    pub fatal_deadline: civil::Date,
+    pub assignee_id: Option<i64>,
+    pub publication_id: i64,
+    pub tribunal: String,
+    pub flagged_at: Timestamp,
+}
+
+#[derive(Serialize)]
+struct ReviewView {
+    id: i64,
+    kind: String,
+    status: String,
+    fatal_deadline_before: civil::Date,
+    fatal_deadline_after: Option<civil::Date>,
+    trigger_date_after: Option<civil::Date>,
+    decision_reason: Option<String>,
+    decided_by_name: Option<String>,
+    decided_at: Option<Timestamp>,
+    flagged_at: Timestamp,
+}
+
+#[derive(Serialize)]
+struct DeadlineView {
+    id: i64,
+    title: String,
+    kind: String,
+    trigger_kind: Option<TriggerKind>,
+    trigger_date: Option<civil::Date>,
+    length: Option<i32>,
+    unit: Option<String>,
+    soft_deadline: civil::Date,
+    fatal_deadline: civil::Date,
+    assignee_name: Option<String>,
+    is_open: bool,
+    completed: bool,
+    cancelled: bool,
+    can_recalculate: bool,
+    calculation: Option<serde_json::Value>,
+}
+
+#[derive(Serialize)]
+struct PublicationView {
+    id: i64,
+    tribunal: String,
+    availability_date: civil::Date,
+    publication_date: Option<civil::Date>,
+    cancelled: bool,
+    cancelled_on: Option<civil::Date>,
+    cancellation_reason: Option<String>,
+}
+
+#[derive(Serialize)]
+struct CaseView {
+    id: i64,
+    title: String,
+    case_number: Option<String>,
+}
+
+/// Open tasks of the deadline's case. Tasks have no link to publications or deadlines (#26/#27), so these are listed
+/// for the lawyer to check by hand; none is changed automatically.
+#[derive(Serialize)]
+struct TaskView {
+    id: i64,
+    title: String,
+    status: String,
+    due_on: Option<civil::Date>,
+}
+
+pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Page> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let review = PublicationReview::find_visible(user.id, ctx.firm.id, id).await?;
+    user.authorize(PublicationReviewPolicy::view, &review).await?;
+
+    let deadline = review.deadline().await?;
+    let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, deadline.legal_case_id).await?;
+    let publication = Publication::query()
+        .filter(Publication::id.eq(review.publication_id) & Publication::firm_id.eq(ctx.firm.id))
+        .first()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    let tasks: Vec<TaskView> = Task::query()
+        .filter(Task::firm_id.eq(ctx.firm.id) & Task::legal_case_id.eq(legal_case.id) & Task::completed_at.is_null())
+        .filter(Task::status.ne("done"))
+        .order_by(Task::due_on.asc())
+        .order_by(Task::id.asc())
+        .get()
+        .await?
+        .into_iter()
+        .map(|t| TaskView {
+            id: t.id,
+            title: t.title,
+            status: t.status,
+            due_on: t.due_on,
+        })
+        .collect();
+
+    let suggested_trigger_date = suggested_trigger_date(&deadline, &publication);
+    let can_decide = PublicationReviewPolicy::decide(&user, &review).await;
+    let text = legal_case.text();
+
+    Ok(inertia::render(
+        "Erp/Law/PublicationReviews/Show",
+        props! {
+            firm => ctx.firm,
+            review => review_view(&review).await?,
+            deadline => deadline_view(deadline).await?,
+            publication => PublicationView {
+                cancelled: publication.is_cancelled(),
+                id: publication.id,
+                tribunal: publication.tribunal,
+                availability_date: publication.availability_date,
+                publication_date: publication.publication_date,
+                cancelled_on: publication.cancelled_on,
+                cancellation_reason: publication.cancellation_reason,
+            },
+            legal_case => CaseView {
+                id: legal_case.id,
+                title: text.title,
+                case_number: text.case_number,
+            },
+            tasks => tasks,
+            suggested_trigger_date => suggested_trigger_date,
+            can_decide => can_decide,
+        },
+    )
+    .without_ssr())
+}
+
+/// Pending reviews the user may see (sealed cases, #28), with case labels read through `LegalCase::text()`.
+pub async fn pending_rows(user: &User, firm_id: i64) -> laravel::Result<Vec<PublicationReviewRow>> {
+    let mut rows = Vec::new();
+    for review in PublicationReview::pending_visible(user.id, firm_id).await? {
+        let deadline = review.deadline().await?;
+        let Some(legal_case) = LegalCase::query()
+            .filter(LegalCase::id.eq(deadline.legal_case_id) & LegalCase::visible_to(user.id, firm_id))
+            .first()
+            .await?
+        else {
+            continue;
+        };
+        let tribunal = Publication::query()
+            .filter(Publication::id.eq(review.publication_id) & Publication::firm_id.eq(firm_id))
+            .first()
+            .await?
+            .map(|p| p.tribunal)
+            .unwrap_or_default();
+        let text = legal_case.text();
+
+        rows.push(PublicationReviewRow {
+            id: review.id,
+            kind: review.kind,
+            deadline_id: deadline.id,
+            deadline_title: deadline.title,
+            case_label: text.case_number.unwrap_or(text.title),
+            fatal_deadline: deadline.fatal_deadline,
+            assignee_id: deadline.assignee_id,
+            publication_id: review.publication_id,
+            tribunal,
+            flagged_at: review.updated_at,
+        });
+    }
+    Ok(rows)
+}
+
+pub fn show_path(id: i64) -> String {
+    format!("/erp/juridico/prazos/revisoes-publicacao/{id}")
+}
+
+/// The trigger date offered for a recalculation: the publication's (new) availability date when the deadline counts
+/// from availability, otherwise the deadline's own trigger date. The lawyer always confirms or changes it.
+fn suggested_trigger_date(deadline: &Deadline, publication: &Publication) -> Option<civil::Date> {
+    match deadline.trigger_kind {
+        Some(TriggerKind::Availability) if !publication.is_cancelled() => Some(publication.availability_date),
+        _ => deadline.trigger_date,
+    }
+}
+
+async fn review_view(review: &PublicationReview) -> laravel::Result<ReviewView> {
+    let decided_by_name = match review.decided_by_id {
+        Some(id) => User::find(id).await?.map(|u| u.name),
+        None => None,
+    };
+    Ok(ReviewView {
+        id: review.id,
+        kind: review.kind.clone(),
+        status: review.status.clone(),
+        fatal_deadline_before: review.fatal_deadline_before,
+        fatal_deadline_after: review.fatal_deadline_after,
+        trigger_date_after: review.trigger_date_after,
+        decision_reason: review.decision_reason.clone(),
+        decided_by_name,
+        decided_at: review.decided_at,
+        flagged_at: review.created_at,
+    })
+}
+
+async fn deadline_view(deadline: Deadline) -> laravel::Result<DeadlineView> {
+    let assignee_name = match deadline.assignee_id {
+        Some(id) => User::find(id).await?.map(|u| u.name),
+        None => None,
+    };
+    let completed = deadline.completed_at.is_some();
+    let cancelled = deadline.cancelled_at.is_some();
+    let can_recalculate = crate::models::deadline::request_for(&deadline).is_some();
+
+    Ok(DeadlineView {
+        is_open: !completed && !cancelled,
+        unit: deadline
+            .unit
+            .and_then(|u| serde_json::to_value(u).ok())
+            .and_then(|v| v.as_str().map(ToString::to_string)),
+        id: deadline.id,
+        title: deadline.title,
+        kind: deadline.kind,
+        trigger_kind: deadline.trigger_kind,
+        trigger_date: deadline.trigger_date,
+        length: deadline.length,
+        soft_deadline: deadline.soft_deadline,
+        fatal_deadline: deadline.fatal_deadline,
+        assignee_name,
+        completed,
+        cancelled,
+        can_recalculate,
+        calculation: deadline.calculation,
+    })
+}

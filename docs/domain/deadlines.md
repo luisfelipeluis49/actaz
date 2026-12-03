@@ -164,22 +164,24 @@ The soft deadline is `soft_offset_days` business days before the fatal date (def
 ## 3. Persistence, service and UI
 
 - **Migration** `2026_12_03_000300` adds these columns to `deadlines`, all nullable or defaulted: `trigger_kind`, `trigger_date`, `length`, `unit`, `doubled_reason`, `court_ref`, `calculation` (jsonb: trail, warnings, rule_version), and `soft_offset_days` (default 2). Existing columns stay. `availability_date` and `publication_date` are filled from the calculation.
-- **Service:** `models::deadline::create_deadline_for_case(&case, &actor, NewDeadline)` loads the per-court calendar (`court_calendar(firm_id, &court, trigger_date)`, #25), runs the engine, stores the deadline and its trail, and logs `deadline.created` to `activity_log`. `Deadline::mark_completed` logs `deadline.completed`.
+- **Service:** `models::deadline::create_deadline_for_case(&case, &actor, NewDeadline)` loads the per-court calendar (`court_calendar(firm_id, &court, trigger_date)`, #25), runs the engine, stores the deadline and its trail, and logs `deadline.created` to `activity_log`. It sets `workflow_status` to `triage` (no assignee) or `assigned` (#29). Completion goes through the work workflow; see `deadline-workflow.md`.
 - **Routes** (authenticated; every query is scoped by `firm_id`):
 
 | Route | Purpose | Permission |
 | --- | --- | --- |
-| `GET /erp/juridico/prazos` | Open deadlines sorted by fatal date. Highlights overdue, due today, and due within the next 5 business days (`America/Sao_Paulo`). Filters by assignee and case. | `law.cases.view` |
+| `GET /erp/juridico/prazos` | Open deadlines sorted by fatal date. Highlights overdue, due today, and due within the next 5 business days (`America/Sao_Paulo`). Filters by assignee, case and workflow step (#29). | `law.cases.view` |
 | `GET /erp/juridico/prazos/novo` | Creation form. Lists the firm's cases except closed or archived ones. | `law.cases.manage` |
 | `POST /erp/juridico/prazos` | Store the deadline. The case must belong to the firm (otherwise 404). The assignee must be an active member of the firm (otherwise a validation error). | `law.cases.manage` |
 | `GET /erp/juridico/prazos/calculo` | JSON live preview of the trail. Read-only. Another firm's case returns 404. | `law.cases.manage` |
-| `POST /erp/juridico/prazos/{id}/conclusao` | Mark the deadline as cumprido. Another firm's deadline returns 404. | `law.cases.manage` |
+| `POST /erp/juridico/prazos/{id}/conclusao` | Since #29: the double-check that approves a filed deadline and marks it cumprido; the filer can't do it. Another firm's deadline returns 404. See `deadline-workflow.md`. | `law.deadlines.double_check` |
 
 - `ErpLayout` has a "Prazos" link under Jurídico. The case dossier page is untouched (#23).
 
 ### Deadlines from publications (#27)
 
 The publications inbox creates deadlines through `create_deadline_for_case` with `trigger_kind = availability` and the publication's availability date as `trigger_date`; each one is linked in `publication_deadlines`. See `docs/domain/publications.md`.
+
+If the source later cancels or changes that publication, each open deadline created from it gets a publication review: a lawyer keeps it, recalculates it with a confirmed trigger date, or cancels it (`cancelled_at`). A deadline is open while `completed_at` and `cancelled_at` are both null. See `docs/domain/publication-reviews.md` (#91).
 
 ## 4. Known limits
 

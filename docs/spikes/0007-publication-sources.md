@@ -407,6 +407,8 @@ Not opened. Paste into GitHub after review.
 >
 > **Acceptance criteria.**
 > - [ ] Spike doc with citations.
+>
+> **Done:** see [spike 0092](0092-stf-publications.md).
 
 ### Draft 8: DataJud enrichment (blocked on legal)
 
