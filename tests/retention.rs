@@ -425,3 +425,36 @@ async fn the_retention_job_runs_and_logs_counts_only(app: Application) -> larave
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_scrubbed_sealed_case_can_still_be_lifted_and_released(app: Application) -> laravel::Result<()> {
+    app.seed(seeders::database).await;
+    let firm = firm().await?;
+    let admin = admin().await?;
+    let legal_case = case(firm.id, "archived", Some(years_ago(6))).await?;
+    let publication = linked_publication(&legal_case, "djen").await?;
+    let mut sealed = legal_case.clone();
+    sealed.seal(admin.id).await?;
+    retention::purge(retention::today()?).await?;
+
+    app.post(format!("/erp/juridico/cases/{}/levantamento-sigilo", legal_case.id))
+        .acting_as(&admin)
+        .form([
+            ("lifted_on", "2026-11-30"),
+            ("decision", "Decisão que levantou o sigilo"),
+        ])
+        .await
+        .assert_redirect();
+    app.post(format!("/erp/juridico/cases/{}/liberacao", legal_case.id))
+        .acting_as(&admin)
+        .form([("confirm", "1")])
+        .await
+        .assert_redirect();
+
+    assert!(!LegalCase::find_or_fail(legal_case.id).await?.is_sealed);
+    let row = Publication::find_or_fail(publication.id).await?;
+    assert!(is_scrubbed(&row), "the release doesn't bring the text back");
+    assert_eq!(revisions(row.id).await?, 0);
+
+    Ok(())
+}

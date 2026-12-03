@@ -12,7 +12,7 @@ Every table below is tenant-owned (`firm_id`), so one firm's records are never p
 
 ## Legal bases used
 
-- **Art. 7º I** (consent): "mediante o fornecimento de consentimento pelo titular". Website leads only.
+- **Art. 7º I** (consent of the data subject; not re-checked against planalto in #105). Website leads only.
 - **Art. 7º V** (contract): "quando necessário para a execução de contrato ou de procedimentos preliminares relacionados
   a contrato do qual seja parte o titular, a pedido do titular dos dados;".
 - **Art. 7º VI** (regular exercise of rights): "para o exercício regular de direitos em processo judicial,
