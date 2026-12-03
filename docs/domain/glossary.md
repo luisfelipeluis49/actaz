@@ -27,3 +27,7 @@
 | Boleto / PIX | `Boleto` / `Pix` | Brazilian bank slip and instant payment rails |
 | LGPD | `Lgpd` | Lei Geral de Proteção de Dados (Law 13.709/2018) |
 | EOAB | `Eoab` | Estatuto da Advocacia e a OAB (Law 8.906/1994) |
+| Agenda & Tarefas | `Task` / `Appointment` / `AgendaItem` | Shared board for CRM, Jurídico and ADM; see `docs/domain/agenda.md` |
+| Compromisso | `Appointment` | Dated commitment on the agenda (meeting, call, visit), stored in UTC |
+| Quadro (Kanban) | `Task::status` | Task columns `todo` (A fazer), `in_progress` (Em andamento), `done` (Concluída) |
+| Item da agenda | `AgendaItem` | Typed union of what has a date on the agenda: appointment, task due date, deadline date |

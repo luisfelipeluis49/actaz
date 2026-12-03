@@ -1,4 +1,5 @@
 pub mod activity_log;
+pub mod appointment;
 pub mod contact;
 pub mod deadline;
 pub mod firm;
@@ -8,6 +9,7 @@ pub mod task;
 pub mod user;
 
 pub use activity_log::{ActivityLog, record_activity};
+pub use appointment::{Appointment, AppointmentFactory, AppointmentPolicy};
 pub use contact::{Contact, ContactFactory, ContactPolicy};
 pub use deadline::{Deadline, DeadlineFactory, DeadlinePolicy};
 pub use firm::{FaqItem, Firm, FirmFactory, FirmPolicy};
