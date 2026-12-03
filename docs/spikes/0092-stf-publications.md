@@ -7,7 +7,7 @@
   - Reading the official texts: atos.cnj.jus.br, and STF normative acts on stf.jus.br and portal.stf.jus.br.
   - A few anonymous, read-only requests to public pages and to the public DJEN API.
   - No sign-ups, no credentials, no forms submitted, no one contacted.
-  - **The internal backend of the STF Digital web app was deliberately not probed** (see 2.3).
+  - **STF Digital:** we read only its public HTML and JavaScript shell. No internal endpoint was called (see 2.3).
   - Personal data seen on public pages is not reproduced here.
 
 ## TL;DR
@@ -74,7 +74,10 @@ STF normative acts, from stf.jus.br, checked 2026-12-03:
   - **Art. 5 §2:** "Os documentos de processos sigilosos e aqueles expressamente indicados pelos Gabinetes em campo específico não serão publicados automaticamente, observado procedimento próprio."
   - **Art. 7:** the Res. 341 DJe "será mantida até que a publicação de todos os documentos seja feita no novo formato do DJe."
 
-Statutes, as quoted in spike 0007 §1.1 from planalto.gov.br: **Lei 11.419/2006 Art. 4 §3** and **CPC Art. 224 §2** use the same rule, "primeiro dia útil seguinte ao da disponibilização".
+Statutes, from planalto.gov.br, checked 2026-12-03 (planalto refused plain HTTP clients, so the text was read through a page-fetch tool):
+
+- **Lei 11.419/2006 Art. 4 §3:** "Considera-se como data da publicação o primeiro dia útil seguinte ao da disponibilização da informação no Diário da Justiça eletrônico." **§4:** "Os prazos processuais terão início no primeiro dia útil que seguir ao considerado como data da publicação." (<https://www.planalto.gov.br/ccivil_03/_ato2004-2006/2006/lei/l11419.htm>)
+- **CPC Art. 224 §2:** "Considera-se como data de publicação o primeiro dia útil seguinte ao da disponibilização da informação no Diário da Justiça eletrônico." **§3:** "A contagem do prazo terá início no primeiro dia útil que seguir ao da publicação." (<https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2015/lei/l13105.htm>)
 
 **What this means for ActaZ:**
 - Same structure as DJEN: there is a release date, and publication is the next business day **on the STF's calendar**.
@@ -102,7 +105,7 @@ Statutes, as quoted in spike 0007 §1.1 from planalto.gov.br: **Lei 11.419/2006 
   - Res. 848/2024 (<https://www.stf.jus.br/arquivo/norma/resolucao848-2024.pdf>) amended only Arts. 23 and 25 (how appeals are sent to the STF), not the articles quoted here.
 
 **What this means for ActaZ:**
-- **OAB-based matching does not carry over.** RISTF Art. 82 asks for the lawyer's *name*, not the OAB number. CPC Art. 272 §2 does require the OAB number "sob pena de nulidade", but whether DJe-STF items actually print it could not be checked (2.3).
+- **OAB-based matching does not carry over.** RISTF Art. 82 asks for the lawyer's *name*, not the OAB number. CPC Art. 272 §2 (<https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2015/lei/l13105.htm>) does require it: "Sob pena de nulidade, é indispensável que da publicação constem os nomes das partes e de seus advogados, com o respectivo número de inscrição na Ordem dos Advogados do Brasil, ou, se assim requerido, da sociedade de advogados." But whether DJe-STF items actually print it could not be checked (2.3).
 - **Only one lawyer may be named** (Res. 404 Art. 1). An STF publication on a firm's case may name a lawyer from another firm, or a firm colleague who is not an ActaZ user. Matching must use the **STF case identifier** first.
 - **Electronic intimation through the STF system is a separate channel and counts as personal** (Res. 404 Art. 7 §1). Res. 700 Art. 3 §1 ("salvo nas hipóteses em que a intimação se der por outro meio") means that, where it applies, it may be the operative intimation, much like the Domicílio for other courts.
   - **ActaZ must never log into a lawyer's STF account, hold STF credentials, or open STF intimations automatically.** Same rule as the Domicílio in spike 0007 §2.
@@ -117,7 +120,8 @@ From the RISTF (above):
   - **§2** (ER 42/2010): work is suspended "durante o recesso e as férias, bem como nos sábados, domingos, feriados e nos dias em que o Tribunal o determinar."
 - **Art. 85:** "Nenhuma publicação terá efeito de citação ou intimação, quando ocorrida durante o recesso ou as férias do Tribunal."
 - **Art. 105:** "Não correm os prazos nos períodos de férias e recesso, salvo as hipóteses previstas em lei ou neste Regimento." **§1:** deadlines "começam ou continuam a fluir no dia de reabertura do expediente."
-- **Lei 5.010/1966 Art. 62** (spike 0008 §1.3) sets the federal-justice holidays "inclusive nos Tribunais Superiores".
+- **Lei 5.010/1966 Art. 62** (<https://www.planalto.gov.br/ccivil_03/leis/l5010.htm>, checked 2026-12-03): "Além dos fixados em lei, serão feriados na Justiça Federal, inclusive nos Tribunais Superiores: I - os dias compreendidos entre 20 de dezembro e 6 de janeiro, inclusive; II - os dias da Semana Santa, compreendidos entre a quarta-feira e o Domingo de Páscoa; III - os dias de segunda e terça-feira de Carnaval; IV - os dias 11 de agosto, 1º e 2 de novembro e 8 de dezembro." (IV as worded by Lei 6.741/1979.) See also spike 0008 §1.3.
+- **CPC Art. 220 caput** (<https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2015/lei/l13105.htm>): "Suspende-se o curso do prazo processual nos dias compreendidos entre 20 de dezembro e 20 de janeiro, inclusive."
 
 So the STF needs **its own court calendar** in #25. How RISTF *férias* in January and July interact with the CPC Art. 220 suspension (20/12–20/01) is a TODO(legal).
 
@@ -163,7 +167,7 @@ The STF portal search offers separate modes: "Por Classe e Número", "Por Númer
   - Example ids come from the STF "Editais" page (<https://portal.stf.jus.br/textos/verTexto.asp?servico=processoEdital>, checked 2026-12-03). It listed editais "DJe 30/11/2026" linking to `/publico/publicacao/1059258` and `/1059014`. The ids grow over time.
 - **Format:** the server returns the same AngularJS shell (`<html ng-app="app">`, "STF Digital") for every path, **including `/robots.txt`**. The content is loaded by JavaScript from internal endpoints.
   - The app also serves the STF's internal case-management work: its public client code includes staff features such as tasks and sectors, and a Microsoft identity sign-in.
-  - **We did not probe or call its internal endpoints.** They are undocumented and not offered for third-party use. Designing on them would be scraping a private backend.
+  - **We read only the public HTML and JavaScript shell, and called no internal endpoint.** One attempt to read an internal route list was refused by our own permission controls. The spike treats that backend as off-limits: it is undocumented and not offered for third-party use, and designing on it would be scraping a private backend.
 - **Fields actually visible to us:** none. Res. 700 promises HTML with PDF views. Whether items carry the CNJ number, the STF class and number, and lawyer names with or without OAB numbers is **unconfirmed**.
 - **Freshness:** released from 19h on weekdays (Res. 700 Art. 2). The 30/11/2026 editais show that the DJe is active.
 - **Sealed cases:** not published automatically (Res. 700 Art. 5 §2).
@@ -335,7 +339,7 @@ If the product owner wants automation before Stage 2 is possible, a Judit trial 
 ## TODO(legal)
 
 1. **Automated access to STF pages.** No terms of use were found for portal.stf.jus.br or STF Digital, and `robots.txt` disallows `/processos`. May ActaZ automatically read the per-case DJ list (`/servicos/dje/…`) or public STF Digital items for paying customers? Should we ask the STF in writing first?
-2. **Which channel starts the deadline for a private lawyer at the STF.** The DJe (Res. 341 Art. 3; Res. 700 Art. 3) or an STF electronic intimation (Res. 404 Art. 7 §1, "consideradas pessoais"; Res. 700 Art. 3 §1 "salvo nas hipóteses em que a intimação se der por outro meio")? Do tacit-*ciência* rules apply to STF electronic intimations (Lei 11.419 Art. 5 §3)?
+2. **Which channel starts the deadline for a private lawyer at the STF.** The DJe (Res. 341 Art. 3; Res. 700 Art. 3) or an STF electronic intimation (Res. 404 Art. 7 §1, "consideradas pessoais"; Res. 700 Art. 3 §1 "salvo nas hipóteses em que a intimação se der por outro meio")? Do tacit-*ciência* rules apply to STF electronic intimations? Lei 11.419 Art. 5 §3 (<https://www.planalto.gov.br/ccivil_03/_ato2004-2006/2006/lei/l11419.htm>): "A consulta referida nos §§ 1º e 2º deste artigo deverá ser feita em até 10 (dez) dias corridos contados da data do envio da intimação, sob pena de considerar-se a intimação automaticamente realizada na data do término desse prazo."
 3. **"DJ do dia" date semantics** on the per-case DJ list: release or publication date? No STF item may feed the deadline engine until this is settled.
 4. **STF recess and *férias* versus CPC Art. 220.** How RISTF Arts. 78, 85 and 105 (January and July *férias*; recess 20/12–06/01) combine with CPC Art. 220 (20/12–20/01) for the start and suspension of deadlines. Also whether the RISTF has amendments after ER 58/2022 that change Arts. 78–105.
 5. **Monitoring duty when the firm's lawyer is not the one named** (Res. 404 Art. 1; RISTF Art. 82 §2). Does the firm's duty of care require watching all its STF cases regardless of who is named? This decides whether the STF watch is per case or per lawyer.
@@ -357,6 +361,9 @@ If the product owner wants automation before Stage 2 is possible, a Judit trial 
 - STF Res. 693/2020: <https://www.stf.jus.br/arquivo/norma/resolucao693-2020.pdf>
 - STF Res. 404/2009: <https://www.stf.jus.br/arquivo/norma/resolucao404-2009.pdf>
 - STF Res. 848/2024: <https://www.stf.jus.br/arquivo/norma/resolucao848-2024.pdf>
+- Lei 11.419/2006: <https://www.planalto.gov.br/ccivil_03/_ato2004-2006/2006/lei/l11419.htm>
+- CPC (Lei 13.105/2015): <https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2015/lei/l13105.htm>
+- Lei 5.010/1966: <https://www.planalto.gov.br/ccivil_03/leis/l5010.htm>
 - RISTF (updated to ER 58/2022): <https://www.stf.jus.br/arquivo/cms/legislacaoRegimentoInterno/anexo/RISTF.pdf>
 - STF legacy DJe search: <https://portal.stf.jus.br/servicos/dje/pesquisarDiarioJustica.asp>; per-case list pattern: `https://portal.stf.jus.br/servicos/dje/listarDiarioJustica.asp?tipoPesquisaDJ=AP&classe=…&numero=…`
 - STF Digital public publications: <https://digital.stf.jus.br/publico/publicacoes>
@@ -373,7 +380,7 @@ If the product owner wants automation before Stage 2 is possible, a Judit trial 
 
 **Not reviewed / unconfirmed:**
 
-- the content and fields of new-format DJe items (STF Digital is client-rendered, and its internal API was deliberately not probed);
+- the content and fields of new-format DJe items (STF Digital is client-rendered; only its public shell was read and no internal endpoint was called);
 - whether RE/ARE records show an STF *número único* or the origin CNJ number;
 - STF Push terms and coverage;
 - RISTF amendments after ER 58/2022;
