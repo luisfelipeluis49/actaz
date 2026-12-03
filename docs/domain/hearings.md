@@ -127,6 +127,31 @@ Worked examples (tested):
 | Art. 465 §1º, court 8.26 | availability Fri 04/09/2026; Mon 07/09 is a national holiday | publication Tue 08/09 → fatal **Tue 29/09/2026**, internal target Fri 25/09 |
 | Art. 477 §1º, Fazenda Pública doubling (Art. 183) | published Mon 02/03/2026, 15 → 30 business days | fatal **Mon 13/04/2026** |
 
+## 5a. Deadlines counted back from a hearing (#103, F4)
+
+"Prazos da audiência" on a hearing in the case dossier creates one of four presets (`HearingDeadlineRule` in
+`src/models/hearing.rs`). Route `POST /erp/juridico/audiencias/{id}/prazos` (`law.cases.manage` via `HearingPolicy::update`,
+plus `DeadlinePolicy::create`; another firm's hearing or a sealed case the user can't see returns 404). Statutes from
+the CPC (planalto.gov.br, local copy read 2026-12-03):
+
+| Rule code | Hearing type | Citation | Days before | Who acts |
+| --- | --- | --- | --- | --- |
+| `art_334_5` | conciliation | Art. 334 §5º: "o réu deverá fazê-lo, por petição, apresentada com 10 (dez) dias de antecedência, contados da data da audiência." | 10 | defendant |
+| `art_477_caput` | instruction | Art. 477: "O perito protocolará o laudo em juízo, no prazo fixado pelo juiz, pelo menos 20 (vinte) dias antes da audiência de instrução e julgamento." | 20 | expert |
+| `art_477_4` | instruction | Art. 477 §4º: "O perito ou o assistente técnico será intimado por meio eletrônico, com pelo menos 10 (dez) dias de antecedência da audiência." | 10 | expert or technical assistant (intimation) |
+| `art_455_1` | instruction | Art. 455 §1º: "[…] cumprindo ao advogado juntar aos autos, com antecedência de pelo menos 3 (três) dias da data da audiência, cópia da correspondência de intimação e do comprovante de recebimento." | 3 | the party's lawyer |
+
+- The event date is the hearing's local day in the court's time zone (`time_zone_for`, G1), not a typed date.
+- The engine counts back with `TriggerKind::BackwardFromEvent` (deadlines.md §2b F4): business days, hearing day
+  excluded, never moved later. No doubling.
+- A cancelled hearing, or a rule for another hearing type, is a validation error on `rule`.
+- The title always carries the citation; the log row `hearing.deadline_created` has `legal_case_id`, `deadline_id`,
+  `rule` and `legal_basis` (never case text).
+
+Tested (`tests/deadline_round2_http.rs`): instruction hearing Thu 18/03/2027 at the TJSP, Art. 477 caput → **Thu
+18/02/2027** (internal target Tue 16/02); conciliation hearing Thu 28/01/2027, Art. 334 §5º → **Mon 14/12/2026**
+across the recess.
+
 ## 6. Agenda integration
 
 `AgendaItem` gains two kinds, mirrored in `resources/js/components/agenda/types.ts`:
@@ -151,12 +176,13 @@ Both kinds belong to cases, so they appear only when the area filter is `law` or
 | `expert_examination.status_changed` | `ExpertExamination` | `legal_case_id`, `from`, `to` |
 | `expert_examination.deleted` | `ExpertExamination` | `legal_case_id` |
 | `expert_examination.deadline_created` | `ExpertExamination` | `legal_case_id`, `deadline_id`, `rule`, `legal_basis` |
+| `hearing.deadline_created` | `Hearing` | `legal_case_id`, `deadline_id`, `rule`, `legal_basis` (#103) |
 
 Metadata never holds names, notes, locations or links, so sealed-case content (#28) can't reach `activity_log` through this module.
 
 ## 8. Known limits
 
-- Countdown deadlines that run **backwards** from a hearing aren't derived. Examples: the defendant's 10-day notice of disinterest before the Art. 334 hearing (§5º), the report's 20-day lead before the instruction hearing (Art. 477 caput), and the 10-day electronic intimation of the expert before the hearing (Art. 477 §4º). The engine (#24) counts forward only.
+- Since #103, the four backward presets are created from a hearing (§5a). A deadline created from a hearing is not recalculated when the hearing is moved; create a new one and cancel the old.
 - Other examination deadlines aren't offered: the expert's 5-day fee proposal (Art. 465 §2º), the parties' 5 days on the fee proposal (Art. 465 §3º) and the expert's 15 days to clarify (Art. 477 §2º).
 - No reminders, notifications or recurring hearings. Delete is a hard delete; the activity log keeps the record.
 - The link between a derived deadline and its examination lives in the activity log, not as a foreign key.
@@ -169,4 +195,4 @@ Metadata never holds names, notes, locations or links, so sealed-case content (#
 2. **Art. 465 §1º preclusion:** is the 15-day term preclusive for naming an assistant and presenting quesitos, or may they still be presented before the examination starts? The statute doesn't say. The product shows it as an ordinary procedural deadline (the earlier, safe reading).
 3. **Art. 477 §1º trigger:** confirm that the 15 days count from the intimation about the report's filing, and that the "prazo comum" (common to both parties) has no special counting rule.
 4. **Doubling for derived deadlines:** Arts. 180/183/186/229 are offered as for any deadline. Confirm that none of them is excluded for these two terms.
-5. **Art. 334 §5º and Art. 477 caput/§4º:** these countdown periods ("com antecedência", counted back from the hearing date) need a lawyer to confirm how Art. 219 and Art. 224 apply when counting backwards, before #24 supports them.
+5. **Art. 334 §5º, 455 §1º and 477 caput/§4º:** decided in #81 round 2 (F4) and implemented in #103 (§5a; deadlines.md §2b). Open: the last day back landing on reduced hours or an outage moves to the previous full business day (deadlines.md TODO(legal) 10).

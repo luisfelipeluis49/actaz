@@ -37,9 +37,9 @@ Statutory text is quoted from planalto.gov.br as verified on 2026-12-02 (see [de
 
 | Table | Tenancy | Purpose |
 | --- | --- | --- |
-| `courts` | global | `segment` (J), `tribunal_code` (TR), acronym, name, UF. Seeded: TJSP 8.26, TRF3 4.03, TRT2 5.02. |
-| `court_units` | global | Optional hierarchy (`parent_id`): comarca, foro regional, subseção, fórum, vara… `external_code` holds the court's own code (TJSP municipality `7066`). |
-| `court_calendar_years` | global | A year whose calendar is complete for the court (its annual act transcribed). Seeded: TJSP, TRF3 and TRT2, 2026 and 2027. |
+| `courts` | global | `segment` (J), `tribunal_code` (TR), acronym, name, UF, `time_zone` (IANA, nullable, #103). Seeded: TJSP 8.26, TRF3 4.03, TRT2 5.02, STF 1.00, STJ 3.00. |
+| `court_units` | global | Optional hierarchy (`parent_id`): comarca, foro regional, subseção, fórum, vara… `external_code` holds the court's own code (TJSP municipality `7066`). `time_zone` (nullable) when the unit's differs from the court's (#103). |
+| `court_calendar_years` | global | A year whose calendar is complete for the court (its annual act transcribed). Seeded: TJSP, TRF3 and TRT2, 2026 and 2027; STJ 2026 and 2027. |
 | `calendar_entries` | global (`firm_id NULL`) or firm | One row per **revision** (see below). |
 | `deadline_reviews` | firm | Proposed recalculations awaiting a decision. |
 
@@ -299,6 +299,41 @@ are national holidays.
 | 25/01 | Comarca 7066 (2026, 2027) | Sede (2027; 2026 was a Sunday); 1ª Subseção 2027 is a suggestion | `trt2-sao-paulo` (2026, 2027) |
 | Sexta-feira Santa | Statewide (Provimentos CSM) | Code (Art. 62 II) | Region-wide (Semana Santa) |
 | Corpus Christi | Statewide | Court-wide (CATRF3R/CJF3R) | `trt2-sao-paulo` |
+
+### STF (1.00), #104 — no year marked complete
+
+Sources (read 2026-12-03): RISTF (local copy of the official PDF); STF news on noticias.stf.jus.br.
+
+- RISTF art. 78: "O ano judiciário no Tribunal divide-se em dois períodos, recaindo as férias em janeiro e julho.
+  § 1º Constituem recesso os feriados forenses compreendidos entre os dias 20 de dezembro e 6 de janeiro, inclusive."
+  (Emenda Regimental 50/2016.)
+- RISTF art. 105: "Não correm os prazos nos períodos de férias e recesso, salvo as hipóteses previstas em lei ou neste
+  Regimento. § 1º Nos casos deste artigo, os prazos começam ou continuam a fluir no dia de reabertura do expediente."
+
+| Entries | Type | Basis |
+| --- | --- | --- |
+| Recess 01–06/01 and 20–31/12, 2026 and 2027 | `recess` | RISTF art. 78 §1º |
+| Férias 07–31/01/2026 | `deadline_suspension` | RISTF arts. 78 and 105; STF announced deadlines suspended to 31/01/2026 (the act itself was not found) |
+| Férias 02–31/07/2026 | `deadline_suspension` | Portaria STF 124, de 08/06/2026 (Diretoria-Geral), per STF news of 01/07/2026 |
+| Férias 07–31/01/2027 and 02–31/07/2027 | `deadline_suspension`, **active** | RISTF arts. 78 and 105 only: the 2027 act is not published (checked 2026-12-03); the entry's basis says so |
+| 2026: Semana Santa 01–03/04, 04–05/06, 10/08, 11/08, 30/10 | `no_court_business` / `holiday` | Portaria GDG 189, de 26/09/2025, as announced in STF news |
+| 2027: Carnaval 08–09/02, Semana Santa 24–26/03, 11/08, 01/11, 08/12 | `holiday`, **suggested** | Lei 5.010/1966 Art. 62 per Gemini's H4 — TODO(legal): conflicts with #98 item 1, which keeps the STF out of Art. 62 |
+
+### STJ (3.00), #104 — 2026 and 2027 complete
+
+The recess and the Art. 62 days are applied by code (#98). Source for the rest: the STJ's 2026 calendar
+(stj.jus.br, `Calendario_STJ_2026.pdf`, which also lists the 2027 holidays).
+
+| Entries | Type | Basis |
+| --- | --- | --- |
+| Férias 07–31/01/2026 | `deadline_suspension` | Portaria STJ/GP 941/2025 (suspension 20/12/2025–31/01/2026), via STJ news republished by ARPEN-SP |
+| Férias 02–31/07/2026 | `deadline_suspension` | Portaria STJ/GP 455/2026 (STJ news, 29/06/2026); LC 35/1979 Art. 66 §1º; RISTJ arts. 81 and 106 |
+| Férias 07–31/01/2027 and 02–31/07/2027 | `deadline_suspension`, active | RISTJ arts. 81 and 106 (Regiment basis; the 2027 portarias are not published) |
+| Corpus Christi 04/06/2026 and 27/05/2027 | `no_court_business` | STJ calendar (the only STJ day the code doesn't know) |
+
+RISTJ art. 81 (férias 2–31/01 and 2–31/07; recess 20/12–06/01) and art. 106 ("Não correm os prazos no período aludido
+no art. 81, § 2º, inciso I, e nas férias, salvo nas hipóteses previstas em lei.") were read from secondary sources:
+the STJ's own RISTJ PDF returned 404 (TODO(legal)).
 
 ### National
 
