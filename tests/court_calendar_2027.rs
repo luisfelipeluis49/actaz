@@ -253,7 +253,7 @@ async fn reseeding_turns_the_25_suggestions_into_revisions(app: Application) -> 
     assert_eq!(rows[1].status, CalendarEntryStatus::Active);
     assert!(rows[1].legal_basis.contains("Art. 2º"));
     assert!(rows[1].change_reason.as_deref().is_some_and(|r| r.contains("#97")));
-    assert_eq!(Court::query().count().await?, 3);
+    assert_eq!(Court::query().count().await?, 5, "TJSP, TRF3, TRT2, STF and STJ (#104)");
 
     Ok(())
 }

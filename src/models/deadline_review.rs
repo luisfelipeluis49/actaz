@@ -157,7 +157,7 @@ impl DeadlineReview {
 /// Recomputes the open deadlines a calendar change can affect and proposes, never applies, any new fatal date.
 ///
 /// Affected deadlines: open, with stored engine inputs, of the entry's firm (or every firm for global entries), whose
-/// court the entry's scope can match, and whose window `[trigger_date, fatal_deadline]` intersects the old or new
+/// court the entry's scope can match, and whose window (trigger to fatal date, either way round) intersects the old or new
 /// revision's dates. Returns the number of reviews created.
 pub async fn recalculate_for_entry_change(
     previous: Option<&CalendarEntry>,
@@ -175,7 +175,13 @@ pub async fn recalculate_for_entry_change(
         .filter(
             Deadline::completed_at.is_null() & Deadline::cancelled_at.is_null() & Deadline::trigger_date.is_not_null(),
         )
-        .filter(Deadline::trigger_date.le(range_end) & Deadline::fatal_deadline.ge(range_start));
+        // The window is [trigger, fatal] for forward deadlines, [fatal, trigger] for one counted back from a hearing
+        // (#103, F4), and starts at the portal date when an alternate trigger is earlier (#103, F3).
+        .filter(
+            (Deadline::trigger_date.le(range_end) & Deadline::fatal_deadline.ge(range_start))
+                | (Deadline::fatal_deadline.le(range_end) & Deadline::trigger_date.ge(range_start))
+                | (Deadline::alternate_trigger_date.le(range_end) & Deadline::fatal_deadline.ge(range_start)),
+        );
     if let Some(firm_id) = current.firm_id {
         query = query.filter(Deadline::firm_id.eq(firm_id));
     }

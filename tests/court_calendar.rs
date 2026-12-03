@@ -168,7 +168,8 @@ async fn seeding_is_idempotent_and_global(app: Application) -> laravel::Result<(
             .await?,
         count
     );
-    assert_eq!(Court::query().count().await?, 3);
+    // TJSP, TRF3, TRT2, plus the STF and STJ (#104).
+    assert_eq!(Court::query().count().await?, 5);
     // Prov. CSM 2.813/2025: Data Magna 09/07/2026 is active global reference data.
     let data_magna = seeded("tjsp-2026-data-magna").await?;
     assert_eq!(
@@ -552,7 +553,8 @@ async fn suggestions_are_approved_or_rejected_per_firm(app: Application) -> lara
         .assert_ok()
         .assert_inertia()
         .component("Erp/Law/Calendar/Suggestions")
-        .has_count("suggestions", 3);
+        // 3 before #104, plus the STF's five 2027 Art. 62 days, suggestions until the STF publishes its 2027 act.
+        .has_count("suggestions", 8);
 
     let mut payload = holiday_payload(&w);
     payload["court_id"] = json!(trf3.court_id);
@@ -597,12 +599,12 @@ async fn suggestions_are_approved_or_rejected_per_firm(app: Application) -> lara
         .acting_as(&w.admin_a)
         .await
         .assert_inertia()
-        .has_count("suggestions", 1);
+        .has_count("suggestions", 6);
     app.get("/erp/juridico/calendario/sugestoes")
         .acting_as(&w.admin_b)
         .await
         .assert_inertia()
-        .has_count("suggestions", 3);
+        .has_count("suggestions", 8);
 
     Ok(())
 }

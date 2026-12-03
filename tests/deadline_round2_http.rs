@@ -633,3 +633,55 @@ async fn stj_seeds_add_corpus_christi_and_the_ferias(app: Application) -> larave
     assert!(codes(&july).contains(&"stj_collective_vacation".to_string()));
     Ok(())
 }
+
+#[laravel::test]
+async fn a_new_closure_before_a_hearing_proposes_an_earlier_backward_date(app: Application) -> laravel::Result<()> {
+    let w = world(&app).await?;
+    let instruction = hearing(w.firm_a.id, w.case_a.id, "instruction", "2027-03-18T17:00:00Z").await;
+    app.post(format!("/erp/juridico/audiencias/{}/prazos", instruction.id))
+        .acting_as(&w.admin)
+        .form(preset_form("art_477_caput", "Perito: protocolo do laudo"))
+        .await
+        .assert_redirect();
+    let deadline = only_deadline(w.case_a.id).await;
+    assert_eq!(deadline.fatal_deadline, date(2027, 2, 18));
+
+    // The window of a backward deadline runs from the fatal date to the hearing. A TJSP closure on Mon 01/03/2027
+    // inside it: 17, 16, 15 (3), 12–08 (8), 05, 04, 03, 02 (12); 01/03 skipped; Feb 26–22 (17), 19 (18), 18 (19),
+    // Wed 17/02/2027 (20). Earlier, so a review must be proposed (never applied silently).
+    let tjsp = Court::query()
+        .filter(Court::segment.eq(8) & Court::tribunal_code.eq(26))
+        .first()
+        .await?
+        .expect("TJSP");
+    app.post("/erp/juridico/calendario")
+        .acting_as(&w.admin)
+        .json(json!({
+            "scope": "tribunal",
+            "segment": null,
+            "court_id": tjsp.id,
+            "court_unit_id": null,
+            "applies_to": "all",
+            "entry_type": "no_court_business",
+            "starts_on": "2027-03-01",
+            "ends_on": "2027-03-01",
+            "starts_time": null,
+            "ends_time": null,
+            "title": "Fechamento do fórum por obras",
+            "legal_basis": "Comunicado de teste nº 1/2027",
+            "source_url": "https://www.tjsp.jus.br/Comunicado/1",
+            "change_reason": null,
+        }))
+        .await
+        .assert_redirect();
+
+    assert_eq!(only_deadline(w.case_a.id).await.fatal_deadline, date(2027, 2, 18));
+    let review = app::models::DeadlineReview::query()
+        .filter(app::models::DeadlineReview::deadline_id.eq(deadline.id))
+        .first()
+        .await?
+        .expect("pending review for the backward deadline");
+    assert_eq!(review.status, "pending");
+    assert_eq!(review.proposed_fatal_deadline, date(2027, 2, 17));
+    Ok(())
+}

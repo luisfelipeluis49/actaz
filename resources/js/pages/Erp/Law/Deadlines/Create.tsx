@@ -181,7 +181,9 @@ export default function DeadlinesCreate({ firm, cases, members, courts }: Props)
     const triggers = TRIGGERS.filter((t) => !stf || data.personal_intimation || !PORTAL.includes(t.value)).map((t) =>
         stf && t.value === 'publication' ? { ...t, label: 'Publicação — "DJ do dia" (Res. STF 700/2020, art. 3º)' } : t,
     );
-    const offersPortal = data.kind === 'procedural' && GAZETTE.includes(data.trigger_kind);
+    // At the STF the portal only counts for a party with the personal-intimation prerogative (H2).
+    const offersPortal =
+        data.kind === 'procedural' && GAZETTE.includes(data.trigger_kind) && (!stf || data.personal_intimation);
 
     // H3 (#104): an STF case starts from the publication ("DJ do dia").
     useEffect(() => {
