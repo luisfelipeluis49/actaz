@@ -2,9 +2,7 @@ use laravel::auth::{Authenticate, Authenticated, RedirectIfAuthenticated};
 use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 
-use crate::http::handlers::{
-    adm, agenda, auth, deadline_completions, deadline_previews, deadlines, erp, law, site,
-};
+use crate::http::handlers::{adm, agenda, auth, deadline_completions, deadline_previews, deadlines, erp, law, site};
 use crate::models::User;
 
 pub fn routes(route: &mut Router) {
