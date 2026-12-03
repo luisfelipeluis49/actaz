@@ -103,11 +103,12 @@ pub fn request_for(deadline: &Deadline) -> Option<DeadlineRequest> {
     })
 }
 
-/// Court for a deadline: the explicit `J.TR` reference, or the one embedded in the case's CNJ number.
+/// Court for a deadline: the explicit `J.TR` reference, or the one embedded in the case's CNJ number
+/// (read through `LegalCase::text`, since a sealed case's number is encrypted, #28).
 pub fn court_for(explicit: Option<&str>, legal_case: &LegalCase) -> CourtRef {
     explicit
         .and_then(CourtRef::parse)
-        .or_else(|| legal_case.case_number.as_deref().and_then(CourtRef::parse))
+        .or_else(|| legal_case.text().case_number.as_deref().and_then(CourtRef::parse))
         .unwrap_or_default()
 }
 

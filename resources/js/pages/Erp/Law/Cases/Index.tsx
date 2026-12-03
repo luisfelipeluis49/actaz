@@ -3,6 +3,7 @@ import { type ChangeEvent, type FormEvent, useState } from 'react';
 import CaseStatusBadge from '../../../../components/erp/CaseStatusBadge';
 import Pagination, { type PaginatorLink } from '../../../../components/erp/Pagination';
 import { caseStatusLabels, caseTypeLabels, formatTimestampBR, labelFor } from '../../../../i18n/cases';
+import SealedBadge from '../../../../components/law/SealedBadge';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
 interface CaseRow {
@@ -11,6 +12,7 @@ interface CaseRow {
     case_type: string;
     case_number: string | null;
     subject: string | null;
+    is_sealed: boolean;
     status: string;
     practice_area: string | null;
     court: string | null;
@@ -232,6 +234,11 @@ export default function Index({ firm, cases, filters, members, practice_areas, c
                                         >
                                             {row.title}
                                         </Link>
+                                        {row.is_sealed && (
+                                            <span className="ml-2">
+                                                <SealedBadge />
+                                            </span>
+                                        )}
                                         <p className="mt-0.5 text-xs text-slate-500">
                                             {labelFor(caseTypeLabels, row.case_type)}
                                             {' · '}

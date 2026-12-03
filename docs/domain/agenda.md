@@ -142,10 +142,13 @@ with `law.cases.view`**, and only they can link a case.
 - `assignee_id` / `responsible_user_id` must be an active member of the same firm ("Selecione um
   membro ativo do escritório.").
 
-This is a permission check, not a per-case check. If case visibility becomes per case (for
-example the sealed-case allow-list in #28), `can_view_linked_case` in `src/models/task.rs` is the
-single place to change. `TODO(#28)`: hide items linked to sealed cases from users outside the
-case's allow-list, and leave sealed cases out of the case select.
+Sealed cases (#28) add a per-case check on top: `can_view_linked_case` in `src/models/task.rs` and
+`ensure_linkable_case` call `LegalCase::can_view_id`, the case select and `case_titles` use
+`LegalCase::visible_to`, and every `collect_*` function and the board filter linked items with
+`AgendaScope::visible_case_ids()` (`AgendaScope` carries `user_id`). Items linked to a sealed case are
+invisible (404 on update, delete and status moves) to users outside its allow-list, and linking one gives
+the same "Selecione um processo do escritório." message. A new agenda kind must apply the same filter.
+See `docs/domain/sealed-cases.md`.
 
 ## Activity log
 

@@ -1,0 +1,65 @@
+# ADR 0014: Sealed cases: visibility helper, encryption at rest and court credentials
+
+- **Status:** Accepted
+- **Date:** 2026-12-03
+- **Issue:** #28 (`needs-legal-review`, `lgpd`)
+
+## Context
+
+AGENTS.md rule 3: sealed-case data (Art. 189 CPC) and court credentials must be encrypted at rest and never logged,
+sent to LLMs or shown in errors. LGPD Art. 46 requires technical measures against unauthorised access "desde a fase de
+concepção". Before #28, `legal_cases.is_sealed` existed but did nothing, and every member with `law.cases.view` saw
+every case. #27 (publications) needs to find cases by CNJ number, and #27 and #30 add new case-linked queries in
+parallel. Behaviour and legal text: `docs/domain/sealed-cases.md`.
+
+## Decision
+
+1. **Allow-list visibility, one helper.** `case_members (firm_id, legal_case_id, user_id, added_by_id)` lists who may
+   see a sealed case. All case visibility goes through `LegalCase::visible_to / visible_ids / find_visible /
+   can_view_id / can_view` in `src/models/legal_case.rs`. Anything the user can't see is a 404, never a 403, so a
+   sealed case's existence is not revealed. Holding `law.cases.sealed.manage` does not grant access by itself.
+2. **Shadow storage instead of changing column types.** The real text of a sealed case (title, CNJ number, subject,
+   opposing party, description) is one `Encrypted<CaseText>` JSON value in `legal_cases.sealed_text`. The plain
+   columns keep their types and hold a neutral placeholder (`"Processo sigiloso"`) and `NULL`s. Reasons:
+   - existing and parallel code that reads `case.title` keeps compiling, and if it forgets the helper it shows the
+     placeholder, not plaintext or ciphertext (fail closed);
+   - `LegalCase::text()` is the single reader; `Encrypted` redacts `Debug` and refuses to `Serialize`.
+   Alternatives rejected: per-field `Encrypted<String>` columns replacing `title` etc. (breaks typed queries, ordering
+   and every reader); separate `sealed_cases` table (a second source of truth for the same case).
+3. **Framework encryption.** `laravel::crypt::Encrypted` with `APP_KEY` (AES-256-CBC + HMAC-SHA256 by default). No
+   custom ciphers. Court credentials store `login`, `password` and `notes` the same way.
+4. **Blind index for CNJ lookups.** `case_number_index = HMAC-SHA256(K_idx, firm_id || canonical CNJ)`, hex, where
+   `K_idx = HMAC-SHA256(APP_KEY, "actaz.legal-cases.cnj-index.v1")`. It is set for every numbered case, so #27 can use
+   `LegalCase::cnj_condition` (plain column or index) without caring whether the case is sealed. The firm is part of
+   the message so the same number in two firms doesn't correlate. laravel-rust 0.1.4 keeps its HMAC helper
+   crate-private, so `src/support/blind_index.rs` uses the same `hmac`/`sha2` crates (pinned to the versions already
+   in `Cargo.lock`). HMAC is a standard construction from an audited crate, not hand-rolled crypto. The index reveals
+   equality of numbers within a firm, which the firm already knows.
+5. **Credentials are revealed, not rendered.** Only `POST /erp/juridico/cofre/{id}/revelacao` returns a credential's
+   values, as JSON with `Cache-Control: no-store`, after the `current_password` rule passes. laravel-rust 0.1.4 has no
+   "password confirmed recently" middleware (checked the bundled `authentication.md`, `validation.md`,
+   `middleware.md`), so each reveal asks for the password. Reveals are throttled (10/min) and logged without values.
+6. **Never leak by construction.** Activity metadata holds field names and ids only; `dont_flash` keeps sealed text
+   and credential fields out of the session's old input; LLM services are fenced off by a structural test.
+
+## Key handling and rotation
+
+- `APP_KEY` is the only secret. It encrypts `sealed_text` and credentials and derives the blind-index key. Keep it
+  out of the repository (AGENTS.md rule 7) and in the deployment's secret store.
+- To rotate: move the current key to `APP_PREVIOUS_KEYS`, generate a new `APP_KEY`, deploy, then run
+  `laravel sealed:rotate-keys` (`src/console/sealed_keys.rs`). It rewrites each numbered or sealed case through
+  `write_text` (recomputing the blind index with the new key; the framework re-encrypts values whose
+  `uses_previous_key()` is true) and re-encrypts stale credentials. Remove the old key only after it finishes.
+- Between the deploy and the command, CNJ lookups of sealed cases miss (the old index no longer matches); decryption
+  keeps working through `APP_PREVIOUS_KEYS`.
+- Changing `APP_CIPHER` makes existing ciphertext unreadable even with old keys; don't.
+
+## Consequences
+
+- Case-linked queries must use the helper. Parallel branches mark theirs `TODO(#28)`; `deadlines::firm_cases` and
+  `find_firm_case` now take the user, so stale call sites fail to compile instead of leaking.
+- A sealed case's text is not searchable except by exact CNJ number and client name.
+- Plain metadata (court, comarca, status, dates, client, responsible lawyer) stays unencrypted; see the TODO(legal)
+  list in `docs/domain/sealed-cases.md`.
+- Two writes on update (fields, then text) are not in one transaction; a failure between them leaves the previous
+  text, which is safe.

@@ -1,4 +1,5 @@
 mod inspire;
+mod sealed_keys;
 
 use laravel::schedule::{self, Schedule};
 

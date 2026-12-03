@@ -1,7 +1,7 @@
 //! The merged agenda: one typed union of everything that has a date on the shared calendar.
 //!
 //! To add a kind (e.g. hearings, #30): add a variant to [`AgendaItem`], a `collect_*` function
-//! that applies [`AgendaScope`], call it from [`collect`], and render the new `kind` in
+//! that applies [`AgendaScope`] (including `scope.visible_case_ids()` for sealed cases, #28), call it from [`collect`], and render the new `kind` in
 //! `resources/js/pages/Erp/Agenda/Index.tsx`. See `docs/domain/agenda.md`.
 
 use laravel::time::{Timestamp, civil};
@@ -110,7 +110,11 @@ async fn collect_appointments(
         .filter(scope.area.as_deref().map(|area| Appointment::area.eq(area)))
         .filter(scope.assignee_id.map(|id| Appointment::responsible_user_id.eq(id)))
         .filter(scope.legal_case_id.map(|id| Appointment::legal_case_id.eq(id)))
-        .filter((!scope.can_view_cases).then(|| Appointment::legal_case_id.is_null()))
+        .filter(if scope.can_view_cases {
+            Appointment::legal_case_id.is_null() | Appointment::legal_case_id.is_in(scope.visible_case_ids())
+        } else {
+            Appointment::legal_case_id.is_null()
+        })
         .order_by(Appointment::starts_at.asc())
         .get()
         .await?;
@@ -156,7 +160,11 @@ async fn collect_task_due_dates(
         .filter(scope.area.as_deref().map(|area| Task::area.eq(area)))
         .filter(scope.assignee_id.map(|id| Task::assignee_id.eq(id)))
         .filter(scope.legal_case_id.map(|id| Task::legal_case_id.eq(id)))
-        .filter((!scope.can_view_cases).then(|| Task::legal_case_id.is_null()))
+        .filter(if scope.can_view_cases {
+            Task::legal_case_id.is_null() | Task::legal_case_id.is_in(scope.visible_case_ids())
+        } else {
+            Task::legal_case_id.is_null()
+        })
         .order_by(Task::id.asc())
         .get()
         .await?;
@@ -195,6 +203,7 @@ async fn collect_deadline_dates(
     let deadlines = Deadline::query()
         .filter(Deadline::firm_id.eq(scope.firm_id))
         .filter(Deadline::completed_at.is_null())
+        .filter(Deadline::legal_case_id.is_in(scope.visible_case_ids()))
         .filter(
             (Deadline::soft_deadline.ge(start) & Deadline::soft_deadline.le(end))
                 | (Deadline::fatal_deadline.ge(start) & Deadline::fatal_deadline.le(end)),

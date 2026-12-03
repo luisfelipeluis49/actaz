@@ -28,6 +28,8 @@
 | Expediente reduzido / Indisponibilidade | `PartialHours` / `SystemUnavailability` | Only move a start or end day (Art. 224 §1º CPC) |
 | Revisão de prazo | `DeadlineReview` | Proposed new fatal date after a calendar change; accepted or dismissed by a user |
 | Segredo de Justiça | `is_sealed` | Sealed proceeding (Art. 189 CPC) requiring restricted access & encryption |
+| Membros autorizados | `CaseMember` | Allow-list of a sealed case (`case_members`) |
+| Credencial de portal / Cofre | `CourtCredential` | Encrypted court portal login kept in the vault, revealed on demand |
 | DJEN / DJE | `Djen` / `Dje` | National / State Electronic Justice Gazettes |
 | Domicílio Judicial Eletrônico | `ElectronicDomicile` | CNJ portal for electronic citations and intimations |
 | Honorários Convencionados | `ContractedFee` | Fees agreed by contract with the client |
