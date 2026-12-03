@@ -86,7 +86,10 @@ mod tests {
         assert_eq!(normalize_number("99999B").as_deref(), Some("99999B"));
         assert_eq!(normalize_number("99999b").as_deref(), Some("99999B"));
         assert_ne!(normalize_number("99999B"), normalize_number("99999"));
-        assert_eq!(normalize_number("0999001").as_deref(), normalize_number("999001").as_deref());
+        assert_eq!(
+            normalize_number("0999001").as_deref(),
+            normalize_number("999001").as_deref()
+        );
         assert_eq!(normalize_section("SP").as_deref(), Some("SP"));
         assert_eq!(normalize_section("sp").as_deref(), Some("SP"));
     }
