@@ -368,12 +368,15 @@ export default function CaseForm({ firm, legal_case, clients, members, practice_
                             <fieldset className="rounded-xl border border-amber-200 bg-amber-50/40 p-6">
                                 <legend className="px-1 text-sm font-semibold text-slate-900">Sigilo</legend>
                                 <div className="flex items-start gap-3">
+                                    {/* A sealed case is unsealed only by lifting the secrecy on the dossier (#105). */}
+                                    {legal_case?.is_sealed && <input type="hidden" name="is_sealed" value="1" />}
                                     <input
                                         id="case-is_sealed"
-                                        name="is_sealed"
+                                        name={legal_case?.is_sealed ? undefined : 'is_sealed'}
                                         type="checkbox"
                                         value="1"
                                         defaultChecked={legal_case?.is_sealed ?? false}
+                                        disabled={legal_case?.is_sealed ?? false}
                                         aria-describedby="case-is_sealed-hint"
                                         className="mt-1 h-4 w-4 rounded border-slate-300 focus-visible:ring-2 focus-visible:ring-slate-900"
                                     />
@@ -387,8 +390,14 @@ export default function CaseForm({ firm, legal_case, clients, members, practice_
                                             responsável são autorizados automaticamente, e título, número CNJ, assunto,
                                             parte contrária, descrição e publicações do processo passam a ser
                                             armazenados criptografados. O sigilo estrito pode ser relaxado no dossiê
-                                            para incluir os sócios; desmarcar o segredo de justiça também o desativa.
+                                            para incluir os sócios.
                                         </p>
+                                        {legal_case?.is_sealed && (
+                                            <p className="mt-1 text-xs font-medium text-slate-800">
+                                                Para retirar o sigilo, registre o levantamento (data e decisão) no
+                                                painel “Sigilo e credenciais” do dossiê e confirme a liberação.
+                                            </p>
+                                        )}
                                     </div>
                                 </div>
                             </fieldset>

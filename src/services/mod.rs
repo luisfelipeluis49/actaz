@@ -4,3 +4,6 @@ pub mod site_assistant;
 pub mod stagnation;
 pub mod tjsp_calendar;
 pub mod whatsapp;
+// Retention, erasure and member removal (#105)
+pub mod member_removal;
+pub mod retention;

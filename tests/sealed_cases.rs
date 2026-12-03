@@ -536,9 +536,18 @@ async fn a_member_without_sealed_manage_edits_without_unsealing(app: Application
 async fn unsealing_restores_plain_columns_and_keeps_the_allow_list(app: Application) -> laravel::Result<()> {
     let f = fixture(&app).await?;
 
-    app.put(format!("/erp/juridico/cases/{}", f.sealed.id))
+    // Unsealing goes through lifting the secrecy and confirming the release (#105, #81 F6).
+    app.post(format!("/erp/juridico/cases/{}/levantamento-sigilo", f.sealed.id))
         .acting_as(&f.admin_a)
-        .form(case_form(TITLE, false))
+        .form([
+            ("lifted_on", "2026-11-30"),
+            ("decision", "Decisão que levantou o sigilo"),
+        ])
+        .await
+        .assert_redirect();
+    app.post(format!("/erp/juridico/cases/{}/liberacao", f.sealed.id))
+        .acting_as(&f.admin_a)
+        .form([("confirm", "1")])
         .await
         .assert_redirect();
 

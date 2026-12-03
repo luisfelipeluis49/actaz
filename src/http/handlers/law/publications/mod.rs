@@ -318,6 +318,10 @@ fn case_summary(legal_case: &LegalCase) -> CaseSummary {
     }
 }
 
+/// Shown instead of a publication's text once the retention job scrubbed it (#105).
+const PURGED_TEXT: &str =
+    "Texto eliminado: prazo de retenção de 5 anos após o arquivamento definitivo do processo (LGPD).";
+
 fn view(publication: Publication, revisions: u64) -> PublicationView {
     let content = publication.content();
     let lawyers = content.raw_payload["destinatarioadvogados"]
@@ -342,7 +346,11 @@ fn view(publication: Publication, revisions: u64) -> PublicationView {
             .and_then(CourtRef::parse)
             .and_then(|c| c.code()),
         cancelled: publication.is_cancelled(),
-        text: html_to_text(&content.raw_text),
+        // Scrubbed by the retention job (#105, ADR 0019): say why the text is gone.
+        text: match publication.content_purged_at {
+            Some(_) => PURGED_TEXT.to_string(),
+            None => html_to_text(&content.raw_text),
+        },
         lawyers,
         revisions,
         id: publication.id,

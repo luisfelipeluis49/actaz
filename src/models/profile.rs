@@ -53,6 +53,8 @@ pub struct FirmUser {
     pub profile_id: i64,
     #[default]
     pub active: bool,
+    /// Removed from the firm (#105): a soft delete, never reactivated. `active` is then `false`.
+    pub removed_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

@@ -1,7 +1,10 @@
 //! Append-only log of who opened a sealed case's own pages (#99, ADR 0017). `docs/domain/sealed-cases.md`.
 //!
 //! A row holds ids, a surface name and a timestamp: never case text. A database trigger rejects `UPDATE` and
-//! `DELETE`. TODO(legal): retention period of the view log (#81 B8/D5 suggests 3–5 years); rows are kept for now.
+//! `DELETE`, except the two writes of #105 (ADR 0019), allowed only inside a transaction that set `actaz.erasure`:
+//! the pseudonymization of a removed user (`services::member_removal`) and the expiry run by the
+//! retention job (`services::retention`): 5 years after the view or after the case's final archiving, whichever is
+//! later (#81 F5). The ids are plain columns, not foreign keys, so the log never blocks deleting a user or a case.
 
 use std::collections::HashMap;
 
@@ -17,7 +20,10 @@ pub struct SealedCaseView {
     pub id: i64,
     pub firm_id: i64,
     pub legal_case_id: i64,
-    pub user_id: i64,
+    /// The viewer, until they are removed from the firm; then `None` and [`SealedCaseView::user_pseudonym`] is set.
+    pub user_id: Option<i64>,
+    /// `usuario_removido_<uuid>` once the viewer was removed (#105). The same value for all of that person's rows.
+    pub user_pseudonym: Option<String>,
     /// One of the `SURFACE_*` constants.
     pub surface: String,
     pub viewed_at: Timestamp,
@@ -49,7 +55,7 @@ impl SealedCaseView {
         create!(SealedCaseView {
             firm_id: legal_case.firm_id,
             legal_case_id: legal_case.id,
-            user_id,
+            user_id: Some(user_id),
             surface: surface.to_string(),
             viewed_at: laravel::now().timestamp(),
         })
@@ -66,7 +72,7 @@ impl SealedCaseView {
             .limit(PANEL_LIMIT)
             .get()
             .await?;
-        let mut ids: Vec<i64> = views.iter().map(|v| v.user_id).collect();
+        let mut ids: Vec<i64> = views.iter().filter_map(|v| v.user_id).collect();
         ids.sort_unstable();
         ids.dedup();
         let names: HashMap<i64, String> = if ids.is_empty() {
@@ -83,7 +89,7 @@ impl SealedCaseView {
         Ok(views
             .into_iter()
             .map(|v| ViewLogRow {
-                user_name: names.get(&v.user_id).cloned(),
+                user_name: v.user_id.and_then(|id| names.get(&id).cloned()).or(v.user_pseudonym),
                 surface: v.surface,
                 viewed_at: v.viewed_at,
             })

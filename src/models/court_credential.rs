@@ -28,6 +28,9 @@ pub struct CourtCredential {
     #[serde(skip)]
     pub notes: Option<Encrypted<String>>,
     pub created_by_id: Option<i64>,
+    /// The member whose personal login this is (#105). Hard-deleted when that member leaves the firm (#81 F5).
+    /// `None` for a firm login.
+    pub holder_user_id: Option<i64>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

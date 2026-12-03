@@ -10,6 +10,8 @@ interface CredentialRow {
     court_ref: string | null;
     legal_case_id: number | null;
     case_title: string | null;
+    holder_user_id: number | null;
+    holder_name: string | null;
     created_by_name: string | null;
     updated_at: string;
 }
@@ -18,6 +20,8 @@ interface Props {
     firm: { id: number; name: string };
     credentials: CredentialRow[];
     cases: { id: number; title: string }[];
+    /** Active members, for the holder select (#105). */
+    members: { id: number; title: string }[];
     can_manage: boolean;
 }
 
@@ -86,10 +90,12 @@ function TextField({
 function CredentialForm({
     credential,
     cases,
+    members,
     onDone,
 }: {
     credential: CredentialRow | null;
     cases: Props['cases'];
+    members: Props['members'];
     onDone?: () => void;
 }) {
     const prefix = credential ? `credential-${credential.id}` : 'credential-new';
@@ -147,6 +153,41 @@ function CredentialForm({
                         {errors.legal_case_id && (
                             <p id={`${prefix}-legal_case_id-error`} className="mt-1 text-xs text-red-600">
                                 {errors.legal_case_id}
+                            </p>
+                        )}
+                    </div>
+                    <div>
+                        <label
+                            htmlFor={`${prefix}-holder_user_id`}
+                            className="mb-1 block text-sm font-medium text-slate-700"
+                        >
+                            Titular do login
+                        </label>
+                        <select
+                            id={`${prefix}-holder_user_id`}
+                            name="holder_user_id"
+                            defaultValue={credential?.holder_user_id ?? ''}
+                            aria-invalid={Boolean(errors.holder_user_id)}
+                            aria-describedby={
+                                errors.holder_user_id
+                                    ? `${prefix}-holder_user_id-hint ${prefix}-holder_user_id-error`
+                                    : `${prefix}-holder_user_id-hint`
+                            }
+                            className={controlClass}
+                        >
+                            <option value="">Login do escritório</option>
+                            {members.map((m) => (
+                                <option key={m.id} value={m.id}>
+                                    {m.title}
+                                </option>
+                            ))}
+                        </select>
+                        <p id={`${prefix}-holder_user_id-hint`} className="mt-1 text-xs text-slate-500">
+                            Login pessoal de um membro: é excluído quando ele deixa o escritório (LGPD).
+                        </p>
+                        {errors.holder_user_id && (
+                            <p id={`${prefix}-holder_user_id-error`} className="mt-1 text-xs text-red-600">
+                                {errors.holder_user_id}
                             </p>
                         )}
                     </div>
@@ -232,7 +273,7 @@ function CredentialForm({
 }
 
 /** Jurídico > Cofre: court portal credentials, encrypted at rest and revealed on demand (#28). */
-export default function CredentialsIndex({ firm, credentials, cases, can_manage }: Props) {
+export default function CredentialsIndex({ firm, credentials, cases, members, can_manage }: Props) {
     const { status } = usePage<{ status?: string }>().props;
     const toast = typeof status === 'string' ? status : null;
     const [editing, setEditing] = useState<number | null>(null);
@@ -284,6 +325,7 @@ export default function CredentialsIndex({ firm, credentials, cases, can_manage 
                                             {' · '}
                                             Atualizada em {formatTimestampBR(credential.updated_at)}
                                             {credential.created_by_name ? ` · por ${credential.created_by_name}` : ''}
+                                            {credential.holder_name ? ` · titular: ${credential.holder_name}` : ''}
                                         </p>
                                     </div>
                                     {can_manage && (
@@ -322,6 +364,7 @@ export default function CredentialsIndex({ firm, credentials, cases, can_manage 
                                         <CredentialForm
                                             credential={credential}
                                             cases={cases}
+                                            members={members}
                                             onDone={() => setEditing(null)}
                                         />
                                     </div>
@@ -337,7 +380,7 @@ export default function CredentialsIndex({ firm, credentials, cases, can_manage 
                     <h2 id="credentials-new" className="mb-4 text-base font-semibold text-slate-900">
                         Nova credencial
                     </h2>
-                    <CredentialForm credential={null} cases={cases} />
+                    <CredentialForm credential={null} cases={cases} members={members} />
                 </section>
             )}
         </ErpLayout>

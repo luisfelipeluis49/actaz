@@ -10,6 +10,8 @@ interface MemberRow {
     profile_id: number;
     profile_label: string;
     active: boolean;
+    /** Removed from the firm (#105): soft delete, personal data pseudonymized. */
+    removed: boolean;
     oab_registrations: OabRegistration[];
 }
 
@@ -20,15 +22,27 @@ interface ProfileOption {
 }
 
 interface Props {
+    current_user_id: number;
     firm: { id: number; name: string };
     members: MemberRow[];
     profiles: ProfileOption[];
     oab_sections: string[];
 }
 
-export default function Users({ firm, members, profiles, oab_sections }: Props) {
-    const { status } = usePage<{ status?: string }>().props;
+export default function Users({ current_user_id, firm, members, profiles, oab_sections }: Props) {
+    const { status, errors } = usePage<{ status?: string; errors?: Record<string, string> }>().props;
     const toast = typeof status === 'string' ? status : null;
+    const removalError = errors?.member ?? null;
+
+    const handleRemove = (member: MemberRow) => {
+        if (
+            window.confirm(
+                `Remover ${member.name} do escritório? O acesso é encerrado, as credenciais pessoais dele no cofre são excluídas e o nome e o e-mail nos registros passam a um pseudônimo. Esta ação não pode ser desfeita.`,
+            )
+        ) {
+            router.delete(`/adm/users/${member.id}`, { preserveScroll: true });
+        }
+    };
 
     const handleProfileChange = (memberId: number, profileId: number) => {
         router.patch(`/adm/users/${memberId}`, { profile_id: profileId });
@@ -44,6 +58,15 @@ export default function Users({ firm, members, profiles, oab_sections }: Props) 
                 </div>
             )}
 
+            {removalError && (
+                <div
+                    role="alert"
+                    className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+                >
+                    {removalError}
+                </div>
+            )}
+
             <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
                 <table className="min-w-full divide-y divide-slate-200 text-sm">
                     <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-600">
@@ -53,6 +76,9 @@ export default function Users({ firm, members, profiles, oab_sections }: Props) 
                             <th className="px-6 py-3">Perfil</th>
                             <th className="px-6 py-3">Status</th>
                             <th className="px-6 py-3">Inscrições OAB</th>
+                            <th className="px-6 py-3">
+                                <span className="sr-only">Ações</span>
+                            </th>
                         </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200">
@@ -63,6 +89,7 @@ export default function Users({ firm, members, profiles, oab_sections }: Props) 
                                 <td className="px-6 py-4">
                                     <select
                                         aria-label={`Perfil de ${member.name}`}
+                                        disabled={member.removed}
                                         value={member.profile_id}
                                         onChange={(e) => handleProfileChange(member.id, Number(e.target.value))}
                                         className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
@@ -82,7 +109,7 @@ export default function Users({ firm, members, profiles, oab_sections }: Props) 
                                                 : 'bg-slate-100 text-slate-600'
                                         }`}
                                     >
-                                        {member.active ? 'Ativo' : 'Revogado'}
+                                        {member.removed ? 'Removido' : member.active ? 'Ativo' : 'Revogado'}
                                     </span>
                                 </td>
                                 <td className="px-6 py-4">
@@ -92,6 +119,18 @@ export default function Users({ firm, members, profiles, oab_sections }: Props) 
                                         registrations={member.oab_registrations}
                                         sections={oab_sections}
                                     />
+                                </td>
+                                <td className="px-6 py-4 text-right">
+                                    {!member.removed && member.user_id !== current_user_id && (
+                                        <button
+                                            type="button"
+                                            onClick={() => handleRemove(member)}
+                                            aria-label={`Remover ${member.name} do escritório`}
+                                            className="rounded-lg border border-red-300 px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-700"
+                                        >
+                                            Remover
+                                        </button>
+                                    )}
                                 </td>
                             </tr>
                         ))}

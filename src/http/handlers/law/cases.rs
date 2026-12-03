@@ -386,6 +386,15 @@ pub async fn update(
     } else {
         legal_case.is_sealed
     };
+    // Lifting the secrecy has its own two-step flow (#105, #81 F6): record the decision, then confirm the release.
+    if legal_case.is_sealed && !sealed {
+        let mut errors = InvalidInput::new();
+        errors.add(
+            "is_sealed".to_string(),
+            "Para retirar o sigilo, registre o levantamento no painel “Sigilo e credenciais” do processo.".to_string(),
+        );
+        return Err(errors.into());
+    }
     let attrs = CaseAttributes::resolve(input, ctx.firm.id, legal_case.responsible_user_id).await?;
     let before = legal_case.clone();
     update!(legal_case {

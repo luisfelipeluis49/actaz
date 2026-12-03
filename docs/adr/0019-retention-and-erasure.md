@@ -1,0 +1,109 @@
+# ADR 0019: Retention periods, pseudonymization and erasure
+
+- **Status:** Accepted
+- **Date:** 2026-12-03
+- **Issue:** #105 (from #81 round 2: F5, F6, I11, H7, J6)
+- **Amends:** ADR 0017 (the sealed-case view log's foreign keys, trigger and retention)
+
+## Context
+
+Until now nothing in ActaZ was ever deleted. The #81 legal review (round 2, decisions implemented as given) set the
+periods (F5): publication text and manually entered STF texts 5 years after the case's final archiving; 0 days for
+publications that match nothing and for revoked court credentials; the credential reveal log 5 years after each reveal;
+the sealed-case view log 5 years after the view or after the case closes, whichever is later. A removed member must be
+pseudonymized in the logs (F5 item 7, I11), a data subject's erasure request on case data is refused during the period
+(LGPD Art. 7º VI), and lifting a case's secrecy needs an explicit release (F6).
+
+Two things stood in the way:
+
+- `sealed_case_views` is append-only through a trigger that refuses every `UPDATE` and `DELETE` (ADR 0017), and its
+  foreign keys to `users` and `legal_cases` have no `ON DELETE` action, so a user or case with logged views can't be
+  deleted.
+- Users had no removal at all: `firm_user.active` existed, but nothing turned it off.
+
+Behaviour: [retention.md](../domain/retention.md), [sealed-cases.md](../domain/sealed-cases.md); processing
+activities: [ropa.md](../domain/ropa.md).
+
+## Decision
+
+1. **The view log keeps ids, not restricting foreign keys.** Migration `2026_12_04_000200` drops the foreign keys on
+   `legal_case_id` and `user_id` (`firm_id` keeps its key: tenancy rule), makes `user_id` nullable and adds
+   `user_pseudonym` with `CHECK (user_id IS NOT NULL OR user_pseudonym IS NOT NULL)`.
+
+2. **The trigger allows exactly two writes, and only when asked for.** `sealed_case_views_append_only()` is replaced
+   (`CREATE OR REPLACE`; the trigger itself is unchanged). Every `UPDATE` and `DELETE` is refused unless the
+   transaction set `actaz.erasure = 'on'`. Even then:
+   - an `UPDATE` must be the pseudonymization: `user_id` becomes `NULL`, `user_pseudonym` goes from `NULL` to a value
+     starting with `usuario_removido_`, and every other column is unchanged. A pseudonym is never rewritten;
+   - a `DELETE` must hit an expired row: viewed (São Paulo date) more than 5 years ago, and its case, if it still
+     exists, finally archived (`status` closed/archived with `closed_on`) more than 5 years ago. The trigger re-checks
+     the job's rule, so a bug in the job can't delete a row that is still within its period.
+
+   The setting is set with `set_config('actaz.erasure', 'on', true)` inside `db::transaction`
+   (`services::retention::with_erasure`). It is transaction-local, so it never stays on a pooled connection; a test
+   checks that a plain `DELETE` is refused again after a run.
+
+   Alternatives considered:
+   - *A session setting alone* (the trigger trusts the flag): one forgotten `WHERE` under the flag would erase the
+     log. Rejected; the flag is only the gate, the row checks are the rule.
+   - *A `SECURITY DEFINER` function owned by another role*: the application connects as one role, so it would add no
+     protection against the application itself and would need role management in every environment. Rejected.
+   - *No flag, rule checks only*: an ordinary `DELETE` of an old row would then succeed silently from any code path.
+     The flag keeps "append-only" the default and makes each erasure write explicit.
+   - *Pseudonymizing only the `users` row* (no `UPDATE` on the log at all): simpler, but the log would still point at
+     a person's row, and a later hard delete of that row would leave ids nobody can resolve. With `user_pseudonym` the
+     log stands on its own.
+
+3. **Five years is civil-date arithmetic, not a deadline.** `retention_ends_on(anchor) = anchor + 5 years` (jiff;
+   29/02 → 28/02, as PostgreSQL's `date - interval '5 years'`), data is kept through that day, and the court calendar is
+   not involved: these are LGPD storage periods, not procedural deadlines (AGENTS.md rule 5 does not apply). "Final
+   archiving" is `status IN (closed, archived) AND closed_on IS NOT NULL`; a case without `closed_on`, or reopened, is
+   never purged.
+
+4. **One daily job, idempotent, counts only.** `ApplyRetention` (05:00 São Paulo) runs `services::retention::purge`
+   in one transaction:
+   - publication texts of cases past their period are **scrubbed, not deleted** (`raw_text`, `raw_payload`,
+     `sealed_content`, `source_url` cleared, revisions deleted, `content_purged_at` set), because deleting the row would
+     cascade to `publication_deadlines` and `publication_reviews`. It applies to every source, so `stf_manual` texts
+     (#104) follow without their own code;
+   - `activity_log` rows with `action = 'court_credential.revealed'` older than 5 years are deleted. This is the only
+     deletion in the activity log, which otherwise stays append-only; the reveal log is a separate processing activity
+     with its own period (F5);
+   - expired view-log rows are deleted (under the trigger's checks).
+
+   It logs four counts through `tracing`, never content and nothing in the activity log.
+
+5. **Removing a member is a soft delete with pseudonymization** (`services::member_removal`):
+   - the membership is turned off and marked `removed_at`;
+   - the view log gets `usuario_removido_<uuid>`;
+   - an `email` in activity metadata is replaced;
+   - the member's court logins (`court_credentials.holder_user_id`, a new optional column) are hard-deleted (F5: 0 days
+     "when the member leaves");
+   - they leave the allow-lists, and their OAB registrations are deactivated;
+   - when they have no active membership left, the `users` row itself is pseudonymized (name, e-mail, password,
+     sessions) and gets `deleted_at`.
+
+   Logs and workflow records keep their rows and ids for their own periods, so the audit trail stays complete while no
+   longer naming the person (LGPD Art. 13 §4º). The global `users` row is not touched while the person still belongs to
+   another firm.
+
+6. **Erasure requests are answered by the period.** `ErasureDecision::for_case` refuses while the case is not archived
+   or its period runs, and logs `lgpd.erasure_refused` with a reason code, the period's end, and the legal basis
+   (Art. 7º VI; Art. 18 VI excludes data not processed on consent). After the period, the request is fulfilled by
+   running the same purge for that case at once.
+
+7. **Lifting the secrecy is two steps** (F6): record the date and the decision (encrypted; the case stays sealed), then
+   confirm "Deseja liberar este processo para todo o escritório?" to unseal it. The case form no longer unseals. The
+   allow-list rows stay, as before.
+
+## Consequences
+
+- Deleting a user or a case no longer fails because of the view log. Rows of a deleted case keep their ids and expire
+  by their own date.
+- Every erasure write is explicit (`with_erasure`) and checked twice: by the query and by the trigger.
+- A removed member's name disappears from every page that resolves user ids, including the view-log panel, which shows
+  the pseudonym.
+- Credentials that are not marked with a holder are firm logins and survive a member's departure. Firms must set the
+  holder on personal logins.
+- `unmatched` publications (an OAB match without a case) are still stored until #107 discards them at import (F1).
+- Per-document secrecy waits for documents (GED #65, Vault #59). LGPD export is #76.
