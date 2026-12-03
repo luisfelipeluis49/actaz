@@ -6,7 +6,8 @@
 > Code: `src/support/deadlines/court_calendar.rs` (pure, in-memory), `src/models/calendar_entry.rs` (loader and
 > writes), `src/models/deadline_review.rs` (recalculation), `src/services/tjsp_calendar.rs` (importer),
 > `database/seeders/court_calendar.rs` (reference data). Tests: `tests/court_calendar_engine.rs` (rules),
-> `tests/court_calendar.rs` (HTTP, tenancy, reviews) and `tests/tjsp_calendar_import.rs` (importer).
+> `tests/court_calendar.rs` (HTTP, tenancy, reviews), `tests/court_calendar_2027.rs` (2026–2027 seeds, #97) and
+> `tests/tjsp_calendar_import.rs` (importer).
 
 ## 1. Legal basis
 
@@ -36,7 +37,7 @@ Statutory text is quoted from planalto.gov.br as verified on 2026-12-02 (see [de
 | --- | --- | --- |
 | `courts` | global | `segment` (J), `tribunal_code` (TR), acronym, name, UF. Seeded: TJSP 8.26, TRF3 4.03, TRT2 5.02. |
 | `court_units` | global | Optional hierarchy (`parent_id`): comarca, foro regional, subseção, fórum, vara… `external_code` holds the court's own code (TJSP municipality `7066`). |
-| `court_calendar_years` | global | A year whose calendar is complete for the court (its statewide act transcribed). Seeded: TJSP 2026 and 2027. |
+| `court_calendar_years` | global | A year whose calendar is complete for the court (its annual act transcribed). Seeded: TJSP, TRF3 and TRT2, 2026 and 2027. |
 | `calendar_entries` | global (`firm_id NULL`) or firm | One row per **revision** (see below). |
 | `deadline_reviews` | firm | Proposed recalculations awaiting a decision. |
 
@@ -94,7 +95,8 @@ do not record their medium (earlier date, conservative); they appear in the `cou
   complete year.
 - `court_calendar_year_missing` names any year of the calculation window without a complete calendar (e.g. a TJSP
   deadline reaching 2028).
-- TRT2 and TRF3 have no complete year yet, so their deadlines keep `court_calendar_missing`.
+- TJSP, TRF3 and TRT2 have complete years for 2026 and 2027 (#97); a deadline reaching 2028 gets
+  `court_calendar_year_missing`.
 
 **Trail:** each calculation stores `calendar_entries: [{entry_key, revision}]`, the revisions in force during its
 window (rule version `2026-12-03.2`). Skipped days cite the entry's legal basis.
@@ -158,23 +160,139 @@ Rules:
 
 ## 8. Seeded reference data
 
-Seeded by `database/seeders/court_calendar.rs` (idempotent by `import_source = "seed"` and a stable key; existing
-rows are never updated). Dates applied by code are not repeated.
+Seeded by `database/seeders/court_calendar.rs`, idempotently by `import_source = "seed"` and a stable key. Rows are
+never updated in place. A seed with a `revision_reason` whose content differs from the stored current revision gets
+a new revision (append-only); #97 used this to turn the #25 TRF3 suggestions into entries and to fix the TRT2 basis
+text. Dates applied by code are not repeated:
 
-- **TJSP 2026, active:** Provimento CSM nº 2.813/2025 (DJE 25/11/2025), as amended by Provimento CSM nº 2.845/2026:
-  Carnaval 16–17/02; Quarta-feira de Cinzas 18/02 from 13h (partial hours); 02/04 and 03/04; 20/04; 04/06; 05/06;
-  09/07 Data Magna; 10/07; **30/10** Dia do Servidor (moved from 28/10); 07/12; 08/12; recess 01–06/01 and 20–31/12
-  (RITJSP Art. 116 §2º); São Paulo city anniversary 25/01 for the Comarca de São Paulo.
-- **TJSP 2027, active:** Provimento CSM nº 2.850/2026 (DEJESP 17/11/2026): 08–09/02; 10/02 from 13h; 25/03; 26/03;
-  27/05; 28/05; 09/07; 06/09; 11/10; 28/10; 01/11; 08/12; recess 01–06/01 and 20–31/12.
-- **TRT2, active, year not complete:** 01/11/2026 (Todos os Santos) and the recess 20/12/2026–06/01/2027, from TRT2's
-  official calendar page.
-- **TRF3, suggested only:** 02/03/2026 (Portaria CATRF3R 53/2026), 20/04 and 05/06/2026 (Portaria CATRF3R 48/2025). The
-  TRF3 hosts were unreachable during the spike, so none of this is confirmed.
-- **CNJ Portaria Presidência 551/2026** (12–13/11/2026, national deadline suspension), **suggested only** (TODO(legal)
-  L9).
+- national holidays, for every court;
+- Lei 5.010/1966 Art. 62 (Carnaval, Holy Week Wednesday to Sunday, 11/08, 01/11, 08/12, 20/12–06/01), for J = 4
+  only.
 
-The TJSP data comes from TJSP's own feed as recorded in spike 0008 (2026-12-02). It was not re-fetched for #25.
+Every source below is official and was read on **2026-12-03**, except where noted.
+
+### TJSP (8.26), complete for 2026 and 2027
+
+- **2026:** Provimento CSM nº 2.813/2025 (DJE 25/11/2025), as amended by Provimento CSM nº 2.845/2026:
+  - Carnaval 16–17/02;
+  - Quarta-feira de Cinzas 18/02 from 13h (partial hours);
+  - 02/04 and 03/04;
+  - 20/04, 04/06, 05/06;
+  - 09/07 Data Magna and 10/07;
+  - **30/10** Dia do Servidor (moved from 28/10);
+  - 07/12 and 08/12;
+  - recess 01–06/01 and 20–31/12 (RITJSP Art. 116 §2º).
+- **2027:** Provimento CSM nº 2.850/2026 (DEJESP 17/11/2026): 08–09/02; 10/02 from 13h; 25/03; 26/03; 27/05; 28/05;
+  09/07; 06/09; 11/10; 28/10; 01/11; 08/12; recess 01–06/01 and 20–31/12.
+- **Comarca de São Paulo (7066):** 25/01/2026 (source: spike 0008) and 25/01/2027 (#97). The TJSP feed
+  `PesquisarFeriados` returns "FUNDAÇÃO DA CIDADE DE SÃO PAULO 25/01/2027" for municipality 7066 and year 2027.
+- TJSP data comes from <https://www.tjsp.jus.br/CanaisComunicacao/Feriados/ExpedienteForense>.
+
+### TRF3 (4.03), complete for 2026 and 2027
+
+J.TR 4.03 covers both the Tribunal and the first instance (Seções Judiciárias de SP and MS). Each instance has its own
+annual act, and both acts list the same court-wide days for 2026 and for 2027. Entries cite both.
+
+| Year | Tribunal | First instance |
+| --- | --- | --- |
+| 2026 | [Portaria CATRF3R nº 48, de 29/08/2025](https://www.trf3.jus.br/documentos/seju/Feriados/2025/Portaria_CATRF3R_12304053.pdf), amended by [CATRF3R nº 58, de 07/07/2026](https://www.trf3.jus.br/documentos/seju/Feriados/2025/SEI_13298862_Portaria_CATRF3R_58.pdf) | [Portaria CJF3R nº 764, de 29/08/2025](https://web.trf3.jus.br/atos-normativos/atos-normativos-dir/Conselho%20da%20Justi%C3%A7a/Portarias/2025/Portaria0764.htm) |
+| 2027 | [Portaria CATRF3R nº 59, de 27/08/2026](https://www.trf3.jus.br/documentos/seju/Feriados/2027/Portaria_CATRF3R_13451408.pdf) (DE Adm. nº 161, 01/09/2026) | [Portaria CJF3R nº 867, de 27/08/2026](https://web.trf3.jus.br/atos-normativos/atos-normativos-dir/Conselho%20da%20Justi%C3%A7a/Portarias/2026/Portaria0867.htm) (same DE) |
+
+The Tribunal also publishes the calendar PDFs on <https://www.trf3.jus.br/seju/calendario-dos-feriados>:
+[2026, updated 25/06/2026](https://www.trf3.jus.br/documentos/seju/Feriados/2025/2026_-_calendario_de_feriados_-_at_25.06.2026.pdf)
+and
+[2027, updated 01/09/2026](https://www.trf3.jus.br/documentos/seju/Feriados/2027/2027_calendario_de_feriados_de_2027-_made_01.09.2026.pdf).
+The 2027 file name says `made`, not `atualiz`. The TRF3 hosts answer only to requests with browser-like headers.
+
+- **Court-wide, 2026:**
+  - 18/02 partial hours from 14h in SP and 13h in MS. Both are 17:00 UTC (Art. 3º).
+  - 20/04 and 05/06 (Art. 2º; these were the #25 suggestions, now revision 2).
+  - 04/06 Corpus Christi and 30/10 Dia do Servidor (Art. 1º).
+- **Court-wide, 2027:**
+  - 10/02 partial hours from 14h in SP and 13h in MS (Art. 3º).
+  - 27/05 Corpus Christi (Art. 1º).
+  - 28/05, 06/09 and 11/10 (Art. 2º). 11/10 closes the whole court. In MS it is also the state's creation holiday:
+    Art. 1º lists it and Art. 2º §2º says so. It is **not** MS-only.
+  - 29/10 Dia do Servidor (Art. 1º).
+- **Units**, created by the seeder with `external_code`:
+  - **Sede do Tribunal em São Paulo (`trf3-sede-sp`):**
+    - 09/07/2026, under CATRF3R 58, which limited it to the seat and excluded MS;
+    - 25/01/2027 and 09/07/2027 (CATRF3R 59);
+    - 02/03/2026, Portaria CATRF3R nº 53/2026: a deadline suspension in the Edifício Sede, Torre Sul only. It stays a
+      **suggestion**, because no modelled unit is that narrow.
+  - **Turma Regional de Mato Grosso do Sul (`trf3-turma-ms`):** 26/08/2026 (CATRF3R 58) and 26/08/2027 (CATRF3R 59),
+    the anniversary of Campo Grande.
+  - **Seção Judiciária do Estado de São Paulo (`jfsp`):** 09/07/2026 and 09/07/2027 (CJF3R 764 and 867, "somente no
+    Estado de São Paulo").
+  - **1ª Subseção — São Paulo (`jfsp-01`, child of `jfsp`):** 25/01/2027 is a **suggestion**. First-instance municipal
+    holidays come from a Portaria DFORSP published each January. The 2026 one is
+    [DFORSP 338/2026](https://www.jfsp.jus.br/servicos-judiciais/calendarios-dos-feriados/), and the 2027 one does not
+    exist yet.
+- **Not seeded:**
+  - Portarias CATRF3R 56 and 57/2026 (World Cup days, 24/06 and 29/06/2026). They allow remote work and shorten
+    in-person service, but they do not close the court or suspend deadlines (see L5).
+  - 24/12 and 31/12, which Art. 62 I already covers.
+
+### TRT2 (5.02), complete for 2026 and 2027
+
+Sources are the TRT2's own acts in its normative repository (Basis). The annexes match the calendar page
+<https://ww2.trt2.jus.br/servicos/agenda/feriados-e-suspensoes-de-expediente>, which cites the act for every event.
+
+- [Portaria GP nº 50, de 02/10/2025](https://basis.trt2.jus.br/handle/123456789/17686) (DEJT-2 Adm. nº 4322) sets the
+  2026 calendar.
+- [Portaria GP nº 19, de 12/08/2026](https://basis.trt2.jus.br/handle/123456789/18580) (DEJT-2 Adm. nº 4537) sets the
+  2027 calendar.
+- [Portaria GP/CR nº 15/2025](https://basis.trt2.jus.br/handle/123456789/17736) and
+  [Portaria GP/CR nº 30/2026](https://basis.trt2.jus.br/handle/123456789/18973) add deadline suspensions after the
+  recess.
+
+Lei 5.010/1966 Art. 62 is not applied by code to J = 5 (L2), so every region-wide day in the annexes is seeded except
+the national holidays:
+
+- **2026:**
+  - recess 01–06/01;
+  - deadline suspension 21–23/01 (GP/CR 15/2025);
+  - Carnaval 16–17/02, and 18/02 (a full suspension of business, not partial hours);
+  - Semana Santa 01–05/04;
+  - 20/04, 05/06, 09/07 and 10/07;
+  - **10/08** (Cursos Jurídicos, brought forward from 11/08) and 30/10;
+  - 01/11;
+  - **07/12** (Dia da Justiça, brought forward; TRT2 works on 08/12/2026);
+  - recess 20/12/2026–06/01/2027.
+- **2027:**
+  - deadline suspension 21–22/01 (GP/CR 30/2026);
+  - Carnaval 08–09/02, and 10/02 (full suspension);
+  - Semana Santa 24–28/03;
+  - 28/05, 09/07, 11/08, 06/09, 11/10 and 29/10;
+  - 01/11 and 08/12;
+  - recess 20–31/12.
+- **Município de São Paulo (sede) (`trt2-sao-paulo`):** 25/01 and Corpus Christi (04/06/2026, 27/05/2027).
+  GP/CR 30/2026 Art. 1º parágrafo único confirms that counting resumes in the city on 26/01/2027 because of the
+  25/01 holiday.
+- **Not seeded:**
+  - the other municipalities' holidays (about 30 municipalities), which is the TJSP precedent;
+  - fórum-level suspensions of in-person service (Portarias GP/CR, e.g. 3/2026 Edifício Sede, 7/2026 Zona Sul,
+    20/2026 12ª VT). Applied court-wide, they would make dates later.
+- The two #25 rows `trt2-2026-todos-os-santos` and `trt2-2026-recesso` got revision 2. Their dates did not change;
+  the basis now cites the portarias instead of "não confirmada".
+
+### São Paulo capital (Lei Municipal nº 14.485/2007, Art. 10)
+
+The [Câmara Municipal text](https://saopaulo.sp.leg.br/iah/fulltext/leis/L14485.pdf) says: "São considerados feriados
+no Município da Capital, para efeito do que determina o art. 2° da Lei Federal n° 9.093, de 12 de setembro de 1995,
+os dias 25 de janeiro, 02 de novembro, 20 de novembro, sexta-feira da Semana Santa e Corpus Christi." 02/11 and 20/11
+are national holidays.
+
+| Day | TJSP | TRF3 | TRT2 |
+| --- | --- | --- | --- |
+| 25/01 | Comarca 7066 (2026, 2027) | Sede (2027; 2026 was a Sunday); 1ª Subseção 2027 is a suggestion | `trt2-sao-paulo` (2026, 2027) |
+| Sexta-feira Santa | Statewide (Provimentos CSM) | Code (Art. 62 II) | Region-wide (Semana Santa) |
+| Corpus Christi | Statewide | Court-wide (CATRF3R/CJF3R) | `trt2-sao-paulo` |
+
+### National
+
+**CNJ Portaria Presidência 551/2026** (12–13/11/2026, national deadline suspension) is seeded as a **suggestion**
+only (TODO(legal) L9).
 
 ## 9. TODO(legal)
 
@@ -190,5 +308,13 @@ The spike's list (L1–L11) still applies. Items that the implementation depends
   qualifying outages.
 - **L9:** whether CNJ Portaria 551/2026 binds every segment. Seeded as a suggestion.
 - **L11:** whether SP Law 9.497/1997 (Data Magna) is in force. TJSP lists 09/07 in its own Provimentos.
-- **New, L12:** Recurring municipal holidays (e.g. São Paulo's 25/01) were seeded only for the year the feed returned
-  (2026); the importer suggests later years.
+- **L12:** Recurring municipal holidays are seeded only for years an official source confirms. São Paulo's 25/01 is
+  now seeded for 2026 and 2027 at TJSP, TRF3 (seat) and TRT2. At the TRF3 first instance, 2027 is a suggestion until
+  the DFORSP portaria is published.
+- **New, L13 (#97):** TRF3 J.TR 4.03 covers two instances with separate acts (CATRF3R and CJF3R). The court-wide days
+  match in 2026 and 2027. If a later year diverges, court-wide entries would need instance units.
+- **New, L14 (#97):** TRT2's region-wide days that cite Lei 5.010/1966 (Carnaval, Semana Santa, 11/08, 01/11, 08/12,
+  recess) come from its Portaria GP, not from code. The question of whether Art. 62 binds J = 5 (L2) does not change
+  the result while the portaria lists them.
+- **New, L15 (#97):** Ash Wednesday is partial hours at TRF3 (business from 14h; Art. 224 §1º moves a start or end
+  day) but a full suspension of business at TRT2 (skipped).

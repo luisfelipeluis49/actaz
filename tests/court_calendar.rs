@@ -176,9 +176,9 @@ async fn seeding_is_idempotent_and_global(app: Application) -> laravel::Result<(
         (CalendarEntryStatus::Active, None)
     );
     assert_eq!(data_magna.court_id, Some(w.tjsp.id));
-    // TRF3 data could not be verified (spike 0008 §2.2): suggestions only.
+    // TRF3 20/04/2026 was a #25 suggestion; #97 confirmed it (Portaria CATRF3R nº 48/2025, Art. 2º): active.
     let trf3 = seeded("trf3-2026-04-20").await?;
-    assert_eq!(trf3.status, CalendarEntryStatus::Suggested);
+    assert_eq!(trf3.status, CalendarEntryStatus::Active);
 
     Ok(())
 }
@@ -542,7 +542,8 @@ async fn entries_require_a_source_and_valid_ranges(app: Application) -> laravel:
 #[laravel::test]
 async fn suggestions_are_approved_or_rejected_per_firm(app: Application) -> laravel::Result<()> {
     let w = world(&app).await?;
-    let trf3 = seeded("trf3-2026-04-20").await?;
+    // Portaria CATRF3R nº 53/2026 (Torre Sul only) stays a suggestion (#97).
+    let trf3 = seeded("trf3-2026-03-02").await?;
     let cnj = seeded("cnj-portaria-551-2026").await?;
 
     app.get("/erp/juridico/calendario/sugestoes")
@@ -551,13 +552,13 @@ async fn suggestions_are_approved_or_rejected_per_firm(app: Application) -> lara
         .assert_ok()
         .assert_inertia()
         .component("Erp/Law/Calendar/Suggestions")
-        .has_count("suggestions", 4);
+        .has_count("suggestions", 3);
 
     let mut payload = holiday_payload(&w);
     payload["court_id"] = json!(trf3.court_id);
-    payload["starts_on"] = json!("2026-04-20");
-    payload["ends_on"] = json!("2026-04-20");
-    payload["title"] = json!("Sem expediente forense (conferido)");
+    payload["starts_on"] = json!("2026-03-02");
+    payload["ends_on"] = json!("2026-03-02");
+    payload["title"] = json!("Suspensão na Torre Sul (conferido)");
     app.post(format!("/erp/juridico/calendario/sugestoes/{}/aprovacao", trf3.id))
         .acting_as(&w.supervised_a)
         .json(payload.clone())
@@ -579,8 +580,8 @@ async fn suggestions_are_approved_or_rejected_per_firm(app: Application) -> lara
         .first()
         .await?
         .expect("approved entry");
-    assert_eq!(approved.import_external_id.as_deref(), Some("trf3-2026-04-20"));
-    assert_eq!(approved.title, "Sem expediente forense (conferido)");
+    assert_eq!(approved.import_external_id.as_deref(), Some("trf3-2026-03-02"));
+    assert_eq!(approved.title, "Suspensão na Torre Sul (conferido)");
     // The global suggestion is untouched for every other firm.
     assert_eq!(
         CalendarEntry::find_or_fail(trf3.id).await?.status,
@@ -596,12 +597,12 @@ async fn suggestions_are_approved_or_rejected_per_firm(app: Application) -> lara
         .acting_as(&w.admin_a)
         .await
         .assert_inertia()
-        .has_count("suggestions", 2);
+        .has_count("suggestions", 1);
     app.get("/erp/juridico/calendario/sugestoes")
         .acting_as(&w.admin_b)
         .await
         .assert_inertia()
-        .has_count("suggestions", 4);
+        .has_count("suggestions", 3);
 
     Ok(())
 }
