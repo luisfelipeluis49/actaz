@@ -15,7 +15,8 @@ use crate::models::deadline::court_calendar;
 use crate::models::publication::{MATCH_CNJ_NUMBER, MATCH_OAB, STATUS_MATCHED, STATUS_UNMATCHED};
 use crate::models::{
     Firm, LegalCase, MemberOabRegistration, Publication, PublicationImportRun, PublicationRevision,
-    publication::PublicationContent, record_activity,
+    publication::{PublicationContent, SealedPayload},
+    record_activity,
 };
 use crate::support::deadlines::{
     CourtRef, DeadlineKind, DeadlineRequest, LengthUnit, NationalCalendar, TriggerKind, is_excluded,
@@ -359,17 +360,20 @@ async fn insert(
     };
     let (publication_date, rule_version) = publication_date(firm_id, item).await;
     let now = laravel::now().timestamp();
+    // A sealed case's publication is encrypted before its first write, so no plaintext row ever exists (#28).
+    let sealed = Publication::case_is_sealed(firm_id, legal_case_id).await?;
+    let (plain, sealed_content) = content_of(item).stored(sealed);
 
     let mut publication = create!(Publication {
         firm_id,
         source: source_key,
         source_id: item.source_id.clone(),
-        source_hash: item.source_hash.clone(),
-        source_url: item.source_url.clone(),
+        source_hash: plain.source_hash,
+        source_url: plain.source_url,
         tribunal: item.tribunal.clone(),
         court_unit: item.court_unit.clone(),
         court_unit_source_id: item.court_unit_source_id.clone(),
-        case_number: item.case_number.clone(),
+        case_number: plain.case_number,
         communication_type: item.communication_type.clone(),
         document_type: item.document_type.clone(),
         procedural_class: item.procedural_class.clone(),
@@ -377,8 +381,9 @@ async fn insert(
         availability_date: item.availability_date,
         publication_date,
         publication_rule_version: rule_version,
-        raw_text: item.text.clone(),
-        raw_payload: item.payload.clone(),
+        raw_text: plain.raw_text,
+        raw_payload: plain.raw_payload,
+        sealed_content: sealed_content,
         content_sha256: item.content_sha256.clone(),
         source_active: !item.is_cancelled(),
         cancelled_on: item.cancelled_on,
@@ -391,7 +396,6 @@ async fn insert(
         last_seen_at: now,
     })
     .await?;
-    // A sealed case's publication is encrypted before anything else reads it (#28).
     publication.sync_sealing().await?;
 
     record_activity(
@@ -438,18 +442,19 @@ async fn refresh(
             counts.cancelled += 1;
         }
 
+        let previous_payload = publication.content().raw_payload;
+        let sealed = publication.sealed_content.is_some();
         create!(PublicationRevision {
             firm_id: publication.firm_id,
             publication_id: publication.id,
-            raw_payload: publication.content().raw_payload,
+            raw_payload: if sealed { json!({}) } else { previous_payload.clone() },
+            sealed_payload: sealed.then(|| SealedPayload(previous_payload)),
             content_sha256: publication.content_sha256.clone(),
         })
         .await?;
 
         let (publication_date, rule_version) = publication_date(publication.firm_id, item).await;
         update!(publication {
-            source_hash: item.source_hash.clone(),
-            source_url: item.source_url.clone(),
             court_unit: item.court_unit.clone(),
             communication_type: item.communication_type.clone(),
             document_type: item.document_type.clone(),
@@ -465,11 +470,9 @@ async fn refresh(
         })
         .await?;
         // Plain or encrypted, as the linked case requires (#28); `sync_sealing` then covers the new revision.
-        let sealed = publication.sealed_content.is_some();
         let content = PublicationContent {
-            raw_text: item.text.clone(),
-            raw_payload: item.payload.clone(),
-            case_number: publication.content().case_number,
+            case_number: publication.real_case_number(),
+            ..content_of(item)
         };
         publication.write_content(content, sealed).await?;
         publication.sync_sealing().await?;
@@ -510,6 +513,17 @@ async fn refresh(
     }
 
     Ok(())
+}
+
+/// The content a sealed case's publication keeps encrypted (`Publication::content`).
+fn content_of(item: &RawPublication) -> PublicationContent {
+    PublicationContent {
+        raw_text: item.text.clone(),
+        raw_payload: item.payload.clone(),
+        case_number: item.case_number.clone(),
+        source_url: item.source_url.clone(),
+        source_hash: item.source_hash.clone(),
+    }
 }
 
 /// Publication date via the deadline engine (CPC Art. 224 §2º; Lei 11.419/2006 Art. 4º §3º: "o primeiro dia

@@ -335,7 +335,7 @@ fn view(publication: Publication, revisions: u64) -> PublicationView {
         id: publication.id,
         source: publication.source,
         source_id: publication.source_id,
-        source_url: publication.source_url,
+        source_url: content.source_url,
         tribunal: publication.tribunal,
         court_unit: publication.court_unit,
         case_number: content.case_number,

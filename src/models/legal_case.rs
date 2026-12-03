@@ -166,8 +166,9 @@ impl LegalCase {
 
 /// # Sealed-case visibility: the one helper every case-linked query goes through (#28)
 ///
-/// A case the user can see is in the current firm and either not sealed or sealed with the user on its
-/// `case_members` allow-list (Art. 189 §1 CPC). Permissions (`law.cases.view`, ...) stay in the policies;
+/// A case the user can see is in the current firm and either not sealed, or sealed with the user on its
+/// `case_members` allow-list (Art. 189 §1 CPC) or holding `law.cases.sealed.manage` as an active member (the
+/// partners; see [`sealed_supervisor_firms`]). Permissions (`law.cases.view`, ...) stay in the policies;
 /// these functions only answer "may this user know the case exists?". Anything else must look like a 404.
 ///
 /// ```ignore
@@ -275,6 +276,7 @@ fn sealed_supervisor_firms(user_id: i64, firm_id: i64) -> Builder {
 impl LegalCase {
     /// Stores `text` (and `is_sealed`) through [`CaseText::stored`]: plain columns, or placeholder plus ciphertext.
     pub async fn write_text(&mut self, text: CaseText, sealed: bool) -> laravel::Result<()> {
+        let was_sealed = self.is_sealed;
         let stored = text.stored(self.firm_id, sealed)?;
         update!(self {
             is_sealed: sealed,
@@ -287,8 +289,12 @@ impl LegalCase {
             case_number_index: stored.case_number_index,
         })
         .await?;
-        // The case's publications follow it: encrypted while sealed, re-encrypted on key rotation (#28 with #27).
-        crate::models::Publication::reseal_for_case(self.firm_id, self.id, sealed).await
+        // The case's publications follow it: encrypted while sealed, re-encrypted on key rotation, restored on
+        // unsealing (#28 with #27). Edits of a case that is and stays unsealed leave them alone.
+        if sealed || was_sealed {
+            crate::models::Publication::reseal_for_case(self.firm_id, self.id, sealed).await?;
+        }
+        Ok(())
     }
 
     /// Seals the case: encrypts its text and puts the actor and the responsible lawyer on the allow-list.

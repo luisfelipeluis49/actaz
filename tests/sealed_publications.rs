@@ -100,12 +100,14 @@ struct RawPublication {
     raw_text: String,
     raw_payload: String,
     case_number: Option<String>,
+    source_url: Option<String>,
+    source_hash: Option<String>,
     sealed_content: Option<String>,
 }
 
 async fn raw_row(id: i64) -> laravel::Result<RawPublication> {
     let row: Option<RawPublication> = db::query!(
-        "SELECT raw_text, raw_payload::text AS raw_payload, case_number, sealed_content FROM publications WHERE id = {id}"
+        "SELECT raw_text, raw_payload::text AS raw_payload, case_number, source_url, source_hash, sealed_content FROM publications WHERE id = {id}"
     )
     .select_one_as()
     .await?;
@@ -116,6 +118,10 @@ fn assert_encrypted(row: &RawPublication) {
     assert_eq!(row.raw_text, "");
     assert_eq!(row.raw_payload, "{}");
     assert!(row.case_number.is_none());
+    assert!(
+        row.source_url.is_none() && row.source_hash.is_none(),
+        "the link and hash lead back to the case"
+    );
     let ciphertext = row.sealed_content.as_deref().expect("ciphertext stored");
     assert!(!ciphertext.contains(TEXT_FRAGMENT) && !ciphertext.contains("1000123"));
 }
@@ -135,6 +141,7 @@ async fn an_imported_publication_of_a_sealed_case_is_encrypted_at_rest(app: Appl
     let content = publication.content();
     assert!(content.raw_text.contains(TEXT_FRAGMENT));
     assert_eq!(content.case_number.as_deref(), Some(CASE_NUMBER));
+    assert!(content.source_url.is_some() && content.source_hash.is_some());
 
     // Members and partners read it; a lawyer outside the allow-list gets 404 and never sees it listed.
     let page = app

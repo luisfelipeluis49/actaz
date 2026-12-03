@@ -37,7 +37,8 @@ export default function CaseConfidentialityPanel({
                 <div className="mb-6">
                     <SealedBadge />
                     <p className="mt-2 text-sm text-slate-600">
-                        Só os membros abaixo veem este processo (art. 189, § 1º, do CPC).
+                        Só os membros abaixo e os sócios (perfil com gestão de sigilo) veem este processo (art. 189, §
+                        1º, do CPC).
                     </p>
                     <ul className="mt-3 divide-y divide-slate-100">
                         {members.map((member) => (

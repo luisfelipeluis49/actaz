@@ -382,9 +382,10 @@ export default function CaseForm({ firm, legal_case, clients, members, practice_
                                             Tramita em segredo de justiça (art. 189 do CPC)
                                         </label>
                                         <p id="case-is_sealed-hint" className="mt-1 text-xs text-slate-600">
-                                            Somente os membros autorizados verão este processo. Ao marcar, você e o
-                                            responsável são autorizados automaticamente, e título, número CNJ, assunto,
-                                            parte contrária e descrição passam a ser armazenados criptografados.
+                                            Somente os membros autorizados e os sócios (perfil com gestão de sigilo)
+                                            verão este processo. Ao marcar, você e o responsável são autorizados
+                                            automaticamente, e título, número CNJ, assunto, parte contrária, descrição e
+                                            publicações do processo passam a ser armazenados criptografados.
                                         </p>
                                     </div>
                                 </div>

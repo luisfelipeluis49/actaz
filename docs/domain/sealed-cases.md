@@ -122,8 +122,9 @@ that doesn't exist.
 
 ## Allow-list
 
-Dossier panel "Sigilo e credenciais" (`CaseConfidentialityPanel.tsx`). Every member on the list sees the list; holders
-of `law.cases.sealed.manage` who are on it can add active firm members and remove members.
+Dossier panel "Sigilo e credenciais" (`CaseConfidentialityPanel.tsx`). Everyone who can see the case sees the list;
+holders of `law.cases.sealed.manage` (who see every sealed case of their firm, on the list or not) can add active firm
+members and remove members.
 
 | Method | Path | Handler | Rule |
 | --- | --- | --- | --- |
