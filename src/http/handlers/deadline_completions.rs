@@ -1,31 +1,35 @@
+//! The double-check that completes a deadline (#29). The path is the one #24 used for one-click completion; it now
+//! goes through the workflow: only a `filed` deadline, reviewed by someone other than its filer, becomes cumprido.
+
 use laravel::auth::Authenticated;
 use laravel::prelude::*;
 
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::{Deadline, DeadlinePolicy, LegalCase, User};
+use crate::models::deadline_workflow::{approve, find_visible};
+use crate::models::{DeadlinePolicy, User};
 
-/// Marks a deadline as complete (cumprido). Another firm's deadline, or one of a sealed case the user is not
-/// authorised for (#28), is a 404.
+#[laravel::input]
+#[validate(authenticated)]
+pub struct DoubleCheckInput {
+    #[validate(accepted.message("Confirme que o comprovante corresponde a este prazo."))]
+    pub proof_matches: bool,
+}
+
+/// Approves the filing. Another firm's deadline, or one of a sealed case the user may not see, is a 404; without
+/// `law.deadlines.double_check` it is a 403; the wrong status or the filer checking their own filing is a pt-BR
+/// validation error.
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     Params(deadline_id): Params<i64>,
+    request: Request,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
+    let (deadline, _) = find_visible(&user, ctx.firm.id, deadline_id).await?;
+    user.authorize(DeadlinePolicy::double_check, &deadline).await?;
+    request.validate::<DoubleCheckInput>().await?;
 
-    let Some(deadline) = Deadline::query()
-        .filter(
-            Deadline::id.eq(deadline_id)
-                & Deadline::firm_id.eq(ctx.firm.id)
-                & Deadline::legal_case_id.is_in(LegalCase::visible_ids(user.id, ctx.firm.id)),
-        )
-        .first()
-        .await?
-    else {
-        return Err(laravel::abort(404));
-    };
+    let deadline = approve(deadline, &user).await?;
 
-    user.authorize(DeadlinePolicy::complete, &deadline).await?;
-    deadline.mark_completed(&user).await?;
-
-    Ok(Redirect::to("/erp/juridico/prazos").with("status", "Prazo marcado como cumprido."))
+    Ok(Redirect::to(format!("/erp/juridico/prazos/{}", deadline.id))
+        .with("status", "Conferência registrada: prazo cumprido."))
 }

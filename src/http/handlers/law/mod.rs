@@ -10,9 +10,16 @@ pub mod confidentiality;
 pub mod court_credential_reveals;
 pub mod court_credentials;
 pub mod court_events;
+// Deadline work workflow and filing proofs (#29)
+pub mod deadline_assignments;
+pub mod deadline_details;
+pub mod deadline_filings;
+pub mod deadline_returns;
 pub mod deadline_review_acceptances;
 pub mod deadline_review_dismissals;
+pub mod deadline_starts;
 pub mod expert_examination_deadlines;
 pub mod expert_examinations;
+pub mod filing_proofs;
 pub mod hearings;
 pub mod publications;

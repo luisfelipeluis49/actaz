@@ -136,6 +136,12 @@ async fn seed_permissions() -> laravel::Result<Vec<Permission>> {
             "law",
             "Triar publicações: vincular a processos, descartar e gerar prazos",
         ),
+        // Deadline workflow (#29)
+        (
+            "law.deadlines.double_check",
+            "law",
+            "Conferir protocolos de prazos (dupla checagem) e marcá-los como cumpridos",
+        ),
     ];
 
     let mut result = Vec::with_capacity(defs.len());
@@ -202,6 +208,8 @@ async fn seed_profile_permissions(profiles: &[Profile], permissions: &[Permissio
             "law.credentials.manage",
             "law.publications.view",
             "law.publications.manage",
+            // #29
+            "law.deadlines.double_check",
         ],
     )
     .await?;
