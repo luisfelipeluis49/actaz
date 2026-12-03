@@ -146,7 +146,7 @@ The excluded day is excluded only once: availability → publication → first c
 - **Days:** trigger + N calendar days.
 - **Months and years:** same day number N months later. If that day does not exist, the end is the **next day** ("no imediato", §3º). So 31/01 + 1 month = 01/03, and 29/02/2024 + 1 year = 01/03/2025. The engine does **not** use the date library's month addition, which would clamp to 28/02.
 - **§1º:** an end day that is a weekend or holiday moves to the next business day. The unextended date is always shown in a warning. **TODO(legal):** whether "feriado" includes Saturdays and Sundays, and whether §1º applies to *decadência*.
-- The Art. 220 recess does **not** apply (Art. 219 sole paragraph and Art. 220 cover procedural deadlines only). An end date inside 20/12–20/01 raises a warning.
+- The Art. 220 recess does **not** apply (Art. 219 sole paragraph and Art. 220 cover procedural deadlines only). An end date inside 20/12–20/01 raises one of two warnings (§2a, item 3).
 - Doubling is rejected.
 
 ### Internal target (`soft_deadline`)
@@ -164,7 +164,8 @@ The soft deadline is `soft_offset_days` business days before the fatal date (def
   - `court_calendar_year_missing` (#25): the court has a calendar, but not for every year of the calculation window.
   - `court_calendar_records_specific` (#25): entries limited to electronic or physical records were not applied.
   - `doubled_deadline_conditions`, `tacit_intimation_review`, `manual_trigger`, `publication_on_non_working_day`.
-  - `substantive_extension_review`, `substantive_ends_in_recess`, `soft_deadline_clamped`, `calendar_before_2003`.
+  - `substantive_extension_review`, `substantive_ends_in_recess`, `substantive_ends_in_january_suspension`, `soft_deadline_clamped`, `calendar_before_2003`.
+  - #98: `doubling_does_not_stack` and the others listed in §2a.
 - **`calendar_entries`** (#25): `[{entry_key, revision}]` of the court calendar entries in force during the calculation window.
 - **`rule_version`** (see "Rule versions" below) is stored with every calculation. Any change to the rules must bump it, add tests citing the rule, and leave stored calculations untouched.
 
@@ -176,6 +177,7 @@ The soft deadline is `soft_offset_days` business days before the fatal date (def
 | `2026-12-03.2` | Per-court calendar (#25). |
 | `2026-12-03.3` | Lei 5.010/1966 Art. 62 also in the STJ, TST, TSE and STM (#98, item 1). |
 | `2026-12-03.4` | Doubling warnings name every exception (#98, item 4). Dates unchanged. |
+| `2026-12-03.5` | The recess warning on substantive deadlines tells 20/12–06/01 from 07/01–20/01 (#98, item 3). Dates unchanged. |
 
 A stored calculation keeps the version that produced it. A recalculation (court calendar change, publication review)
 runs the current rules and proposes the new date for a user to accept; it never rewrites history silently.
@@ -237,6 +239,18 @@ Doubling is still chosen by the user and never inferred. Dates do not change; th
   **TODO(legal)**).
 
 All of these stay in `doubled_deadline_conditions` (code unchanged).
+
+### Item 3: substantive deadlines ending in the recess (rule `2026-12-03.5`)
+
+The Art. 220 CPC suspension covers procedural deadlines only (Art. 219 sole paragraph), so it never moves a
+substantive deadline. The warning now tells two periods apart:
+
+| Fatal date in | Warning | Meaning |
+| --- | --- | --- |
+| 20/12–06/01 | `substantive_ends_in_recess` | Most courts have no business (Lei 5.010/1966 Art. 62 I for the Justiça Federal and the higher courts; local recesses such as RITJSP Art. 116 §2º). The date moves only if the court calendar records that day; otherwise the earlier date stands and the user is told to confirm. |
+| 07/01–20/01 | `substantive_ends_in_january_suspension` | The courts are open (Art. 220 §1º); the deadline ends on the exact day. |
+
+Examples: 25/11/2026 + 30 days → 28/12/2026 (first period); 12/12/2026 + 30 days → 11/01/2027 (second period).
 
 ## 3. Persistence, service and UI
 

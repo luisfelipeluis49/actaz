@@ -171,3 +171,54 @@ fn doubling_is_never_applied_to_substantive_deadlines() {
     assert_eq!(error, DeadlineError::DoublingRequiresProcedural);
     assert!(error.to_string().contains("nunca são dobrados"));
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Item 3: substantive deadlines ending in 20/12–20/01 (Art. 220 CPC covers procedural deadlines only).
+// ---------------------------------------------------------------------------------------------------------------
+
+fn substantive_days(trigger: &str, days: u32, court_code: &str) -> DeadlineRequest {
+    DeadlineRequest {
+        kind: DeadlineKind::Substantive,
+        trigger_kind: TriggerKind::Manual,
+        trigger_date: d(trigger),
+        length: days,
+        unit: LengthUnit::Days,
+        doubled_reason: None,
+        court: court(court_code),
+        soft_offset_days: 2,
+    }
+}
+
+#[test]
+fn substantive_recess_warning_separates_closed_courts_from_open_courts() {
+    let cases = [
+        // 25/11/2026 + 30: 5 days left in November, 25 in December → Fri 25/12 (Natal) → Mon 28/12/2026.
+        ("2026-11-25", "2026-12-28", "substantive_ends_in_recess"),
+        // 07/12/2026 + 30: 24 days left in December, 6 in January → Wed 06/01/2027 (last day of the closed period).
+        ("2026-12-07", "2027-01-06", "substantive_ends_in_recess"),
+        // 12/12/2026 + 30: 19 days left in December, 11 in January → Mon 11/01/2027 (courts open).
+        ("2026-12-12", "2027-01-11", "substantive_ends_in_january_suspension"),
+        // 21/12/2026 + 30: 10 days left in December, 20 in January → Wed 20/01/2027 (last day of Art. 220).
+        ("2026-12-21", "2027-01-20", "substantive_ends_in_january_suspension"),
+    ];
+    for (trigger, fatal, code) in cases {
+        let result = calculate(&substantive_days(trigger, 30, "8.26"), &NationalCalendar).unwrap();
+        assert_eq!(result.fatal_date, d(fatal), "{trigger}: {:#?}", result.trail);
+        assert!(result.has_warning(code), "{trigger}: {:#?}", result.warnings);
+        let other = if code == "substantive_ends_in_recess" {
+            "substantive_ends_in_january_suspension"
+        } else {
+            "substantive_ends_in_recess"
+        };
+        assert!(!result.has_warning(other), "{trigger}");
+    }
+
+    let open = calculate(&substantive_days("2026-12-12", 30, "8.26"), &NationalCalendar).unwrap();
+    assert!(warning(&open, "substantive_ends_in_january_suspension").contains("dia exato"));
+
+    // 21/01/2027 is outside both periods: 22/12/2026 + 30 → Thu 21/01/2027, no recess warning.
+    let after = calculate(&substantive_days("2026-12-22", 30, "8.26"), &NationalCalendar).unwrap();
+    assert_eq!(after.fatal_date, d("2027-01-21"));
+    assert!(!after.has_warning("substantive_ends_in_recess"));
+    assert!(!after.has_warning("substantive_ends_in_january_suspension"));
+}

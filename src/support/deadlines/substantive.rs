@@ -79,15 +79,7 @@ pub fn calculate(request: &DeadlineRequest, calendar: &dyn NonWorkingDays) -> Re
         "Código Civil, Art. 132",
     ));
 
-    if is_in_recess(fatal_date) {
-        push_warning(
-            &mut calculation,
-            "substantive_ends_in_recess",
-            "O vencimento cai no período de 20/12 a 20/01. O Art. 220 CPC suspende apenas prazos processuais; \
-             confirme se o ajuizamento durante o recesso exige providência antecipada."
-                .to_string(),
-        );
-    }
+    recess_warning(fatal_date, &mut calculation);
 
     let (soft_date, clamped) = soft_target(fatal_date, request.soft_offset_days, start, &request.court, calendar)?;
     trail.push(TrailStep {
@@ -179,6 +171,43 @@ fn extend_past_holiday(
     }
 
     Err(DeadlineError::DateOutOfRange)
+}
+
+/// The Art. 220 CPC suspension (20/12–20/01) covers procedural deadlines only (Art. 219 sole paragraph), so a
+/// substantive deadline is never suspended. Two periods are told apart (#98, item 3):
+/// - 20/12–06/01: most courts have no business (Lei 5.010/1966 Art. 62 I for the Justiça Federal and the higher courts;
+///   local recesses such as RITJSP Art. 116 §2º). An extension happens only if the calendar records that day.
+/// - 07/01–20/01: the courts are open (Art. 220 §1º) and the deadline ends on the exact day.
+fn recess_warning(fatal_date: Date, calculation: &mut Calculation) {
+    if !is_in_recess(fatal_date) {
+        return;
+    }
+    let date = format_date_br(fatal_date);
+    let courts_closed = fatal_date.month() == 12 || fatal_date.day() <= 6;
+
+    if courts_closed {
+        push_warning(
+            calculation,
+            "substantive_ends_in_recess",
+            format!(
+                "O vencimento ({date}) cai entre 20/12 e 06/01, período em que a maioria dos tribunais não tem \
+                 expediente (Lei 5.010/1966, Art. 62, I, na Justiça Federal e nos Tribunais Superiores; recesso local \
+                 nos demais). O Art. 220 CPC não suspende prazos materiais. Se o calendário do tribunal não registra \
+                 o recesso, o vencimento não foi prorrogado: por cautela, considere {date} e confirme se o ajuizamento \
+                 eletrônico é possível nesse dia."
+            ),
+        );
+    } else {
+        push_warning(
+            calculation,
+            "substantive_ends_in_january_suspension",
+            format!(
+                "O vencimento ({date}) cai entre 07/01 e 20/01: os tribunais funcionam (Art. 220 §1º CPC) e a \
+                 suspensão do Art. 220 vale só para prazos processuais (Art. 219, parágrafo único). O prazo material \
+                 vence no dia exato, sem prorrogação."
+            ),
+        );
+    }
 }
 
 fn step(date: Date, kind: StepKind, description: String, legal_basis: &str) -> TrailStep {
