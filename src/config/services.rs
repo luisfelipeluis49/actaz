@@ -86,4 +86,9 @@ pub struct Djen {
     /// Business days without a batch (counted with the court calendar) after which a tribunal is flagged.
     #[env("DJEN_FRESHNESS_BUSINESS_DAYS", default = 2)]
     pub freshness_business_days: u32,
+
+    /// Daily caderno reconciliation (#89), on top of `DJEN_IMPORT_ENABLED`. Downloads whole cadernos (up to about
+    /// 130 MB a day for TJSP), so it is off by default.
+    #[env("DJEN_CADERNO_ENABLED", default = false)]
+    pub caderno_enabled: bool,
 }

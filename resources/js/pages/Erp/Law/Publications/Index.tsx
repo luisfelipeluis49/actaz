@@ -37,9 +37,10 @@ interface Props {
     filters: { status: string };
     counts: { key: string; count: number }[];
     stale_tribunals: StaleTribunal[];
+    can_audit: boolean;
 }
 
-export default function PublicationsIndex({ firm, publications, filters, counts, stale_tribunals }: Props) {
+export default function PublicationsIndex({ firm, publications, filters, counts, stale_tribunals, can_audit }: Props) {
     const { status } = usePage<{ status?: string }>().props;
     const toast = typeof status === 'string' ? status : null;
 
@@ -57,6 +58,16 @@ export default function PublicationsIndex({ firm, publications, filters, counts,
             )}
 
             <StaleTribunals tribunals={stale_tribunals} />
+            {can_audit && (
+                <p className="mb-4 text-sm">
+                    <Link
+                        href="/erp/juridico/reconciliacao-cadernos"
+                        className="text-indigo-700 hover:underline focus-visible:outline-2 focus-visible:outline-indigo-600"
+                    >
+                        Auditoria da reconciliação dos cadernos do DJEN
+                    </Link>
+                </p>
+            )}
 
             <p className="mb-4 max-w-3xl text-sm text-slate-600">
                 Intimações capturadas do DJEN para os processos do escritório e para as inscrições na OAB dos seus

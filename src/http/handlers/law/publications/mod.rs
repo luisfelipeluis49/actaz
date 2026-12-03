@@ -153,6 +153,8 @@ pub async fn index(
 
     // Tribunal freshness (#90): tribunals of the user's active cases without a DJEN batch for N business days.
     let stale_tribunals = crate::services::publications::freshness::stale_tribunals_today(user.id, ctx.firm.id).await?;
+    // Caderno reconciliation audit link (#89).
+    let can_audit = crate::models::CadernoRunPolicy::view_any(&user, ctx.firm.id).await;
     let case_titles: HashMap<i64, String> = cases.iter().map(|c| (c.id, case_summary(c).title)).collect();
     let names = user_names(page.items().iter().filter_map(|p| p.suggested_user_id)).await?;
     let publications = page.map(|p| PublicationRow {
@@ -180,6 +182,7 @@ pub async fn index(
             filters => filters,
             counts => counts,
             stale_tribunals => stale_tribunals,
+            can_audit => can_audit,
         },
     )
     .without_ssr())

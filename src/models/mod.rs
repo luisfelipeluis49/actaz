@@ -1,5 +1,6 @@
 pub mod activity_log;
 pub mod appointment;
+pub mod caderno_run;
 pub mod calendar_entry;
 pub mod case_member;
 pub mod contact;
@@ -21,6 +22,7 @@ pub mod user;
 
 pub use activity_log::{ActivityLog, record_activity};
 pub use appointment::{Appointment, AppointmentFactory, AppointmentPolicy};
+pub use caderno_run::{CadernoRun, CadernoRunPolicy};
 pub use calendar_entry::{CalendarEntry, CalendarEntryFactory, CalendarEntryPolicy};
 pub use case_member::{CaseMember, CaseMemberPolicy};
 pub use contact::{Contact, ContactFactory, ContactPolicy};

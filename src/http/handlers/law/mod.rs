@@ -17,4 +17,5 @@ pub mod expert_examinations;
 pub mod hearings;
 pub mod publications;
 // Publication operations (#89, #90, #91)
+pub mod caderno_runs;
 pub mod publication_reviews;

@@ -95,6 +95,16 @@ calendar. Data comes from a daily check of DJEN's tribunal list, stored in the g
 check runs only with `DJEN_IMPORT_ENABLED=true` and `DJEN_FRESHNESS_ENABLED=true`. The same list is on the dashboard.
 See [ADR 0016](../adr/0016-publication-operations.md), decision 2.
 
+### Caderno reconciliation (#89)
+
+With `DJEN_IMPORT_ENABLED=true` and `DJEN_CADERNO_ENABLED=true`, a daily job downloads the previous business day's
+caderno (DJEN's full daily file) of each tribunal where the firm has active cases, checks its SHA-256 and reads it
+as a stream. Only communications of the firm's case numbers or of its members' OAB registrations are kept; the rest
+is discarded as it is read. Those the targeted queries had already stored are only counted; the others are imported
+through the normal pipeline and counted as **missed**. Administrators (`law.publications.audit`) see each run at
+**Publicações → Auditoria da reconciliação dos cadernos**. See [ADR 0016](../adr/0016-publication-operations.md),
+decision 3.
+
 ## 5. OAB registrations (ADM > Usuários)
 
 Managed by users with `adm.users.manage`:
@@ -116,6 +126,7 @@ Nothing is backfilled. Only active registrations of active members are queried a
 | --- | --- | --- | --- | --- |
 | `law.publications.view` | ✓ | ✓ | ✓ | ✓ |
 | `law.publications.manage` | ✓ | ✓ | ✓ | — |
+| `law.publications.audit` (caderno reconciliation, #89) | ✓ | — | — | — |
 | `adm.users.manage` (OAB registrations) | ✓ | — | — | — |
 
 ## 7. Privacy and logging
@@ -129,7 +140,7 @@ Nothing is backfilled. Only active registrations of active members are queried a
 
 ## 8. Out of scope
 
-- Caderno reconciliation (#89), STF, Domicílio (#82) and DataJud (#92, #93 and the spike drafts).
+- STF, Domicílio (#82) and DataJud (#92, #93 and the spike drafts).
 - Matching on the society's name or registration (CPC Art. 272 §1º): see TODO(legal).
 
 ## 9. TODO(legal)

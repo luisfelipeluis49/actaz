@@ -3,11 +3,13 @@
 //! A source answers targeted queries, by (OAB number, state) or by CNJ number, with items normalised into
 //! [`RawPublication`]. Matching, storage and deadlines live elsewhere; sources never touch the database.
 
+pub mod caderno;
 pub mod djen;
 pub mod fake;
 pub mod freshness;
 pub mod import;
 pub mod rate_limiter;
+pub mod reconciliation;
 
 use std::fmt;
 

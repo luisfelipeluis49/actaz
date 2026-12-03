@@ -28,6 +28,7 @@
 | Expediente reduzido / Indisponibilidade | `PartialHours` / `SystemUnavailability` | Only move a start or end day (Art. 224 §1º CPC) |
 | Revisão de prazo | `DeadlineReview` | Proposed new fatal date after a calendar change; accepted or dismissed by a user |
 | Revisão de publicação | `PublicationReview` | Pending decision on a deadline whose source publication was cancelled or changed: keep, recalculate or cancel (#91) |
+| Caderno do DJEN | `CadernoRun` | A tribunal's complete daily DJEN file (ZIP of JSON pages); reconciled daily to find communications the targeted queries missed (#89) |
 | Último envio ao DJEN | `DjenTribunal::last_sent_on` | `dataUltimoEnvio`: date a tribunal last sent a batch to DJEN; stale tribunals are flagged (#90) |
 | Prazo cancelado | `Deadline::cancelled_at` | Deadline closed by a lawyer's decision after its source publication was cancelled or changed; not the same as cumprido |
 | Segredo de Justiça | `is_sealed` | Sealed proceeding (Art. 189 CPC) requiring restricted access & encryption |

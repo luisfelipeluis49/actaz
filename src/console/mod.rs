@@ -29,6 +29,13 @@ fn schedule(schedule: &mut Schedule) {
         .name("publications.tribunal_freshness")
         .daily_at("10:30")
         .on_one_runner();
+    // 11:30 UTC = 08:30 in São Paulo: the previous business day's cadernos, after the 03:15 targeted import.
+    schedule
+        .job(crate::jobs::ReconcileCadernos::default())
+        .name("publications.caderno_reconciliation")
+        .daily_at("11:30")
+        .on_one_runner()
+        .without_overlapping_for(laravel::time::ToSpan::hours(3));
 }
 
 async fn publication_import_due(config: Section<Djen>) -> laravel::Result<bool> {

@@ -186,6 +186,7 @@ pub fn routes(route: &mut Router) {
             "/erp/juridico/prazos/revisoes-publicacao/{id}/decisao",
             law::publication_reviews::decisions::store,
         );
+        route.get("/erp/juridico/reconciliacao-cadernos", law::caderno_runs::index);
         route.get("/erp/juridico/documentos", |u: Authenticated<User>| async move {
             erp::module_placeholder(
                 u,

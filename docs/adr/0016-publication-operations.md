@@ -52,10 +52,58 @@ See `docs/domain/publication-reviews.md`.
   "not in the list".
 - The warning shows in the publications inbox and in the dashboard widget (needs `law.publications.view`).
 
+### 3. Caderno reconciliation (#89)
+
+**Caderno format** (investigated 2026-12-03 with a handful of requests: the metadata of a few tribunals and one small
+tribunal's file, streamed in memory and discarded; nothing was written to disk or committed):
+
+- `GET /api/v1/caderno/{sigla}/{yyyy-mm-dd}/D` answers JSON metadata: `tribunal`, `sigla_tribunal`, `meio` (`D`),
+  `status` (`Processado` or `Sem comunicações`), `versao`, `data`, `total_comunicacoes`, `numero_paginas`,
+  `tamanho_bytes` (a number, or `""` when there is no file), `hash` (SHA-256 hex, or `""`) and `url`.
+- `url` is a presigned object-storage link valid for about 5 minutes. It is fetched right before the download and
+  is never logged or stored.
+- The file is a ZIP (`application/x-zip`) with one JSON entry per page (`{SIGLA}-D-{date}_{n}.json`, about 1,000
+  communications and 5 MB uncompressed each), each `{ "count": n, "items": [...] }`. Items have the search API's
+  shape (`link` was `null`), so the #27 parser reads them unchanged.
+- Entries are deflated with sizes in the local headers (general-purpose bit 3 unset; flag `0x0002` is only the
+  deflate option). No ZIP64 was seen. The SHA-256 in the metadata matched the ZIP bytes, and the item count matched
+  `total_comunicacoes`.
+- Sizes vary a lot: one small tribunal had 3,041 items in 2.7 MB; TJSP had 226,949 items, 227 pages and 124 MB for
+  the same day.
+
+**Decision:**
+
+- A daily job (`ReconcileCadernos`, 11:30 UTC = 08:30 in São Paulo, after the 03:15 targeted import) runs only when
+  `DJEN_IMPORT_ENABLED` and `DJEN_CADERNO_ENABLED` (default false) are true. It reconciles the **previous business
+  day** (the targeted import has re-checked it by then).
+- Tribunals come from the CNJ numbers of each firm's **active** cases (same `J.TR` mapping as decision 2). Each
+  tribunal's caderno is downloaded **once** and matched against every firm that has cases there.
+- The body is streamed (`client::get(url).stream()`) into a bounded channel and read on a blocking thread by a
+  sequential ZIP reader (`services::publications::caderno::scan`): local headers only, every byte hashed, one entry
+  inflated at a time (`flate2`) with a 64 MiB cap per entry and 1 GiB per file. Data descriptors (bit 3), ZIP64
+  and methods other than stored/deflate are refused rather than guessed. Memory is one page, not the day.
+- Each item is checked in memory against the firm's 20-digit CNJ numbers (all its cases, sealed ones read through
+  `LegalCase::text()`) and its active members' (OAB number, state) pairs. Non-matching items are dropped as they
+  are read (LGPD Art. 6º III); matches are kept in memory until the end.
+- Only after the file's SHA-256 equals the metadata's are matches used. A mismatch drops them all.
+- Matches the firm already stored (same `source = djen` and `source_id`) count as "already imported" and are **not**
+  re-stored, so a caderno copy can never create a spurious revision or a #91 review. The others go through the
+  normal pipeline (`import::import_items`: matching, sealing, minimisation) and count as **missed by the targeted
+  queries**.
+- Each run writes one `caderno_runs` row per firm (tribunal, date, version, status, items scanned, matched by CNJ
+  and by OAB, already imported, missed, bytes, duration, hash ok, a fixed error reason). Counts only: no content,
+  no URL. Administrators see them at `/erp/juridico/reconciliacao-cadernos` (new permission
+  `law.publications.audit`, seeded for the Administrator profile).
+- The download sits behind a `CadernoSource` trait; tests use `FakeCadernoSource` with ZIPs built in memory from
+  synthetic items.
+
 ## Consequences
 
 - Recalculation never needs new engine code: it rebuilds the request with `request_for` and changes only the
   trigger date, so the same tests and rule versions apply.
 - Deadlines created before the engine (#24) can only be kept or cancelled.
+- The caderno is a coverage check, not a capture path: it only looks at tribunals where the firm has active cases,
+  so an OAB-only communication from another tribunal is still left to the targeted OAB queries.
+- Enabling the reconciliation downloads up to about 130 MB a day per large tribunal. It stays off by default.
 - The freshness warning is a heuristic: a small tribunal can legitimately send nothing for two business days. N is
   configurable for that reason.

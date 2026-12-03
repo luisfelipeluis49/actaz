@@ -190,6 +190,17 @@ pub async fn import_for_firm(
     Ok(summary)
 }
 
+/// Stores items found outside the targeted queries (the caderno reconciliation, #89) through the same matching,
+/// sealing and storage. Call it only with items the firm has not stored yet. Returns how many were stored.
+pub async fn import_items(source_key: &str, firm_id: i64, items: &[RawPublication]) -> laravel::Result<u32> {
+    let matcher = Matcher::load(firm_id).await?;
+    let mut counts = QueryCounts::default();
+    for item in items {
+        store(source_key, firm_id, &matcher, item, &mut counts).await?;
+    }
+    Ok(counts.new)
+}
+
 fn count(value: u32) -> i32 {
     i32::try_from(value).unwrap_or(i32::MAX)
 }
