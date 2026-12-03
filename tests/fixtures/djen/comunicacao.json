@@ -1,163 +1,163 @@
 {
-  "status": "success",
-  "message": "Sucesso",
-  "count": 3,
-  "items": [
-    {
-      "id": 900000001,
-      "data_disponibilizacao": "2026-12-01",
-      "siglaTribunal": "TJSP",
-      "tipoComunicacao": "Intimação",
-      "nomeOrgao": "1ª Vara de Exemplo",
-      "idOrgao": 100001,
-      "texto": "<p>Intima&ccedil;&atilde;o da parte autora para manifesta&ccedil;&atilde;o em 15 dias.</p><p>Texto sint&eacute;tico.</p>",
-      "numero_processo": "10001233520248260100",
-      "meio": "D",
-      "link": "https://example.invalid/consulta-processual",
-      "tipoDocumento": "Despacho",
-      "nomeClasse": "PROCEDIMENTO COMUM CÍVEL",
-      "codigoClasse": "7",
-      "numeroComunicacao": 1,
-      "ativo": true,
-      "hash": "hashSintetico900000001",
-      "status": "P",
-      "motivo_cancelamento": null,
-      "data_cancelamento": null,
-      "datadisponibilizacao": "01/12/2026",
-      "meiocompleto": "Diário de Justiça Eletrônico Nacional",
-      "numeroprocessocommascara": "1000123-35.2024.8.26.0100",
-      "destinatarios": [
+    "status": "success",
+    "message": "Sucesso",
+    "count": 3,
+    "items": [
         {
-          "comunicacao_id": 900000001,
-          "nome": "PARTE AUTORA EXEMPLO",
-          "polo": "A"
+            "id": 900000001,
+            "data_disponibilizacao": "2026-12-01",
+            "siglaTribunal": "TJSP",
+            "tipoComunicacao": "Intimação",
+            "nomeOrgao": "1ª Vara de Exemplo",
+            "idOrgao": 100001,
+            "texto": "<p>Intima&ccedil;&atilde;o da parte autora para manifesta&ccedil;&atilde;o em 15 dias.</p><p>Texto sint&eacute;tico.</p>",
+            "numero_processo": "10001233520248260100",
+            "meio": "D",
+            "link": "https://example.invalid/consulta-processual",
+            "tipoDocumento": "Despacho",
+            "nomeClasse": "PROCEDIMENTO COMUM CÍVEL",
+            "codigoClasse": "7",
+            "numeroComunicacao": 1,
+            "ativo": true,
+            "hash": "hashSintetico900000001",
+            "status": "P",
+            "motivo_cancelamento": null,
+            "data_cancelamento": null,
+            "datadisponibilizacao": "01/12/2026",
+            "meiocompleto": "Diário de Justiça Eletrônico Nacional",
+            "numeroprocessocommascara": "1000123-35.2024.8.26.0100",
+            "destinatarios": [
+                {
+                    "comunicacao_id": 900000001,
+                    "nome": "PARTE AUTORA EXEMPLO",
+                    "polo": "A"
+                },
+                {
+                    "comunicacao_id": 900000001,
+                    "nome": "PARTE RE EXEMPLO",
+                    "polo": "P"
+                }
+            ],
+            "destinatarioadvogados": [
+                {
+                    "id": 1000,
+                    "comunicacao_id": 900000001,
+                    "advogado_id": 2000,
+                    "created_at": "2026-11-27T10:00:00",
+                    "updated_at": "2026-11-27T10:00:00",
+                    "advogado": {
+                        "id": 2000,
+                        "nome": "ADVOGADA EXEMPLO UM",
+                        "numero_oab": "999001",
+                        "uf_oab": "SP"
+                    }
+                }
+            ]
         },
         {
-          "comunicacao_id": 900000001,
-          "nome": "PARTE RE EXEMPLO",
-          "polo": "P"
-        }
-      ],
-      "destinatarioadvogados": [
-        {
-          "id": 1000,
-          "comunicacao_id": 900000001,
-          "advogado_id": 2000,
-          "created_at": "2026-11-27T10:00:00",
-          "updated_at": "2026-11-27T10:00:00",
-          "advogado": {
-            "id": 2000,
-            "nome": "ADVOGADA EXEMPLO UM",
-            "numero_oab": "999001",
-            "uf_oab": "SP"
-          }
-        }
-      ]
-    },
-    {
-      "id": 900000002,
-      "data_disponibilizacao": "2026-12-01",
-      "siglaTribunal": "TRT2",
-      "tipoComunicacao": "Intimação",
-      "nomeOrgao": "1ª Vara de Exemplo",
-      "idOrgao": 100001,
-      "texto": "<p>Intima&ccedil;&atilde;o sint&eacute;tica sem processo cadastrado.</p>",
-      "numero_processo": "00012343220235020001",
-      "meio": "D",
-      "link": "https://example.invalid/consulta-processual",
-      "tipoDocumento": "Despacho",
-      "nomeClasse": "PROCEDIMENTO COMUM CÍVEL",
-      "codigoClasse": "7",
-      "numeroComunicacao": 1,
-      "ativo": true,
-      "hash": "hashSintetico900000002",
-      "status": "P",
-      "motivo_cancelamento": null,
-      "data_cancelamento": null,
-      "datadisponibilizacao": "01/12/2026",
-      "meiocompleto": "Diário de Justiça Eletrônico Nacional",
-      "numeroprocessocommascara": "0001234-32.2023.5.02.0001",
-      "destinatarios": [
-        {
-          "comunicacao_id": 900000002,
-          "nome": "RECLAMANTE EXEMPLO",
-          "polo": "A"
-        }
-      ],
-      "destinatarioadvogados": [
-        {
-          "id": 1000,
-          "comunicacao_id": 900000002,
-          "advogado_id": 2000,
-          "created_at": "2026-11-27T10:00:00",
-          "updated_at": "2026-11-27T10:00:00",
-          "advogado": {
-            "id": 2000,
-            "nome": "ADVOGADA EXEMPLO UM",
-            "numero_oab": "999001",
-            "uf_oab": "SP"
-          }
+            "id": 900000002,
+            "data_disponibilizacao": "2026-12-01",
+            "siglaTribunal": "TRT2",
+            "tipoComunicacao": "Intimação",
+            "nomeOrgao": "1ª Vara de Exemplo",
+            "idOrgao": 100001,
+            "texto": "<p>Intima&ccedil;&atilde;o sint&eacute;tica sem processo cadastrado.</p>",
+            "numero_processo": "00012343220235020001",
+            "meio": "D",
+            "link": "https://example.invalid/consulta-processual",
+            "tipoDocumento": "Despacho",
+            "nomeClasse": "PROCEDIMENTO COMUM CÍVEL",
+            "codigoClasse": "7",
+            "numeroComunicacao": 1,
+            "ativo": true,
+            "hash": "hashSintetico900000002",
+            "status": "P",
+            "motivo_cancelamento": null,
+            "data_cancelamento": null,
+            "datadisponibilizacao": "01/12/2026",
+            "meiocompleto": "Diário de Justiça Eletrônico Nacional",
+            "numeroprocessocommascara": "0001234-32.2023.5.02.0001",
+            "destinatarios": [
+                {
+                    "comunicacao_id": 900000002,
+                    "nome": "RECLAMANTE EXEMPLO",
+                    "polo": "A"
+                }
+            ],
+            "destinatarioadvogados": [
+                {
+                    "id": 1000,
+                    "comunicacao_id": 900000002,
+                    "advogado_id": 2000,
+                    "created_at": "2026-11-27T10:00:00",
+                    "updated_at": "2026-11-27T10:00:00",
+                    "advogado": {
+                        "id": 2000,
+                        "nome": "ADVOGADA EXEMPLO UM",
+                        "numero_oab": "999001",
+                        "uf_oab": "SP"
+                    }
+                },
+                {
+                    "id": 1001,
+                    "comunicacao_id": 900000002,
+                    "advogado_id": 2001,
+                    "created_at": "2026-11-27T10:00:00",
+                    "updated_at": "2026-11-27T10:00:00",
+                    "advogado": {
+                        "id": 2001,
+                        "nome": "ADVOGADO EXEMPLO DOIS",
+                        "numero_oab": "999002",
+                        "uf_oab": "RJ"
+                    }
+                }
+            ]
         },
         {
-          "id": 1001,
-          "comunicacao_id": 900000002,
-          "advogado_id": 2001,
-          "created_at": "2026-11-27T10:00:00",
-          "updated_at": "2026-11-27T10:00:00",
-          "advogado": {
-            "id": 2001,
-            "nome": "ADVOGADO EXEMPLO DOIS",
-            "numero_oab": "999002",
-            "uf_oab": "RJ"
-          }
+            "id": 900000003,
+            "data_disponibilizacao": "2026-12-01",
+            "siglaTribunal": "TRF3",
+            "tipoComunicacao": "Intimação",
+            "nomeOrgao": "1ª Vara de Exemplo",
+            "idOrgao": 100001,
+            "texto": "<p>Comunica&ccedil;&atilde;o de terceiros que n&atilde;o deve ser guardada.</p>",
+            "numero_processo": "50000013420254036100",
+            "meio": "D",
+            "link": "https://example.invalid/consulta-processual",
+            "tipoDocumento": "Despacho",
+            "nomeClasse": "PROCEDIMENTO COMUM CÍVEL",
+            "codigoClasse": "7",
+            "numeroComunicacao": 1,
+            "ativo": true,
+            "hash": "hashSintetico900000003",
+            "status": "P",
+            "motivo_cancelamento": null,
+            "data_cancelamento": null,
+            "datadisponibilizacao": "01/12/2026",
+            "meiocompleto": "Diário de Justiça Eletrônico Nacional",
+            "numeroprocessocommascara": "5000001-34.2025.4.03.6100",
+            "destinatarios": [
+                {
+                    "comunicacao_id": 900000003,
+                    "nome": "PARTE ALHEIA EXEMPLO",
+                    "polo": "A"
+                }
+            ],
+            "destinatarioadvogados": [
+                {
+                    "id": 1000,
+                    "comunicacao_id": 900000003,
+                    "advogado_id": 2000,
+                    "created_at": "2026-11-27T10:00:00",
+                    "updated_at": "2026-11-27T10:00:00",
+                    "advogado": {
+                        "id": 2000,
+                        "nome": "ADVOGADO TERCEIRO EXEMPLO",
+                        "numero_oab": "999777",
+                        "uf_oab": "RJ"
+                    }
+                }
+            ]
         }
-      ]
-    },
-    {
-      "id": 900000003,
-      "data_disponibilizacao": "2026-12-01",
-      "siglaTribunal": "TRF3",
-      "tipoComunicacao": "Intimação",
-      "nomeOrgao": "1ª Vara de Exemplo",
-      "idOrgao": 100001,
-      "texto": "<p>Comunica&ccedil;&atilde;o de terceiros que n&atilde;o deve ser guardada.</p>",
-      "numero_processo": "50000013420254036100",
-      "meio": "D",
-      "link": "https://example.invalid/consulta-processual",
-      "tipoDocumento": "Despacho",
-      "nomeClasse": "PROCEDIMENTO COMUM CÍVEL",
-      "codigoClasse": "7",
-      "numeroComunicacao": 1,
-      "ativo": true,
-      "hash": "hashSintetico900000003",
-      "status": "P",
-      "motivo_cancelamento": null,
-      "data_cancelamento": null,
-      "datadisponibilizacao": "01/12/2026",
-      "meiocompleto": "Diário de Justiça Eletrônico Nacional",
-      "numeroprocessocommascara": "5000001-34.2025.4.03.6100",
-      "destinatarios": [
-        {
-          "comunicacao_id": 900000003,
-          "nome": "PARTE ALHEIA EXEMPLO",
-          "polo": "A"
-        }
-      ],
-      "destinatarioadvogados": [
-        {
-          "id": 1000,
-          "comunicacao_id": 900000003,
-          "advogado_id": 2000,
-          "created_at": "2026-11-27T10:00:00",
-          "updated_at": "2026-11-27T10:00:00",
-          "advogado": {
-            "id": 2000,
-            "nome": "ADVOGADO TERCEIRO EXEMPLO",
-            "numero_oab": "999777",
-            "uf_oab": "RJ"
-          }
-        }
-      ]
-    }
-  ]
+    ]
 }
