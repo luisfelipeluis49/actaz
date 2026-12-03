@@ -16,3 +16,7 @@ pub mod expert_examination_deadlines;
 pub mod expert_examinations;
 pub mod hearings;
 pub mod publications;
+// Stagnation alerts (#31)
+pub mod stagnation_alert_dismissals;
+pub mod stagnation_alerts;
+pub mod stagnation_rules;

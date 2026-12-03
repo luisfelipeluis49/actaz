@@ -23,11 +23,15 @@ pub struct StoreContactInput {
 #[laravel::auth::page(home)]
 pub async fn dashboard(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
+    // Stagnation alerts widget (#31)
+    let stagnation_alerts =
+        crate::http::handlers::law::stagnation_alerts::dashboard_summary(&user, ctx.firm.id).await?;
 
     Ok(inertia::render(
         "Erp/Dashboard",
         props! {
             firm => ctx.firm,
+            stagnation_alerts => stagnation_alerts,
         },
     )
     .without_ssr())
