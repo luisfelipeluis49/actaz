@@ -1,0 +1,298 @@
+//! The scheduled Domicílio listing (#81 J2): metadata only, for client companies that are ready, then J4/J5 on every
+//! pending communication. Off by default (`DOMICILIO_SYNC_ENABLED`).
+//!
+//! A client company is listed only when its monitoring is on, its J1 checklist is complete, its contract has not
+//! ended, it has credentials, and at least one active representative (whose CPF goes in `On-behalf-Of`).
+
+use laravel::model::{create, update};
+use laravel::time::ToSpan;
+use laravel::time::civil::Date;
+use serde_json::json;
+
+use super::outcomes::{self, Applied};
+use super::{ApiAuth, DomicilioApi, ListQuery, ListedCommunication, MAX_WINDOW_DAYS};
+use crate::models::court::time_zone_for;
+use crate::models::domicilio::{
+    DomicilioClient, DomicilioCommunication, DomicilioCredential, DomicilioRepresentative, DomicilioSecret,
+    OUTCOME_CITATION_NOT_CONFIRMED, OUTCOME_PENDING, STATUS_AWARE, STATUS_CONTENT_OBTAINED, SUBJECT_CLIENT,
+};
+use crate::models::{LegalCase, record_activity};
+use crate::support::blind_index::cnj_index;
+use crate::support::cnj::CnjNumber;
+use crate::support::deadlines::CourtRef;
+
+/// Days re-listed before the watermark on every run, so status changes during the 10-day ciência periods are seen.
+pub const OVERLAP_DAYS: i64 = 14;
+/// How far back the first run (or a run after a long pause) goes.
+pub const MAX_LOOKBACK_DAYS: i64 = 60;
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct SyncSummary {
+    pub clients: u32,
+    pub failed_clients: u32,
+    pub listed: u32,
+    pub new: u32,
+    pub deadlines: u32,
+    pub alerts: u32,
+}
+
+/// Lists every ready client company of every firm and applies J4/J5. `today` is the São Paulo date of the run.
+pub async fn sync_all(api: &dyn DomicilioApi, today: Date) -> laravel::Result<SyncSummary> {
+    let clients = DomicilioClient::query()
+        .filter(DomicilioClient::monitoring_enabled.eq(true) & DomicilioClient::contract_ended_on.is_null())
+        .order_by(DomicilioClient::id.asc())
+        .get()
+        .await?;
+
+    let mut summary = SyncSummary::default();
+    for client in clients {
+        if !client.checklist_complete() {
+            continue;
+        }
+        summary.clients += 1;
+        if let Err(reason) = sync_client(api, &client, today, &mut summary).await? {
+            summary.failed_clients += 1;
+            let mut client = client;
+            update!(client {
+                last_list_error: Some(reason.chars().take(120).collect::<String>()),
+            })
+            .await?;
+        }
+    }
+    Ok(summary)
+}
+
+/// One client company. The outer `Result` is a database error; the inner one a listing failure (a pt-BR reason,
+/// stored on the client: no URL, CPF or credential).
+pub async fn sync_client(
+    api: &dyn DomicilioApi,
+    client: &DomicilioClient,
+    today: Date,
+    summary: &mut SyncSummary,
+) -> laravel::Result<Result<(), String>> {
+    let Some(representative) = DomicilioRepresentative::for_listing(client).await? else {
+        return Ok(Err("Nenhum representante ativo cadastrado.".to_string()));
+    };
+    let Some(mut credential) = DomicilioCredential::for_client(client.id).await? else {
+        return Ok(Err("Credenciais da API não cadastradas.".to_string()));
+    };
+    let mut auth = auth_for(client, &credential, &representative);
+    if auth.tenant_id.is_none() {
+        match api.whoami(&auth).await {
+            Ok(tenant) => {
+                update!(credential {
+                    tenant_id: Some(tenant.clone())
+                })
+                .await?;
+                auth.tenant_id = Some(tenant);
+            }
+            Err(error) => return Ok(Err(error.message_pt())),
+        }
+    }
+
+    for query in windows(client.listed_through, today) {
+        let items = match api.list(&auth, &query).await {
+            Ok(items) => items,
+            Err(error) => return Ok(Err(error.message_pt())),
+        };
+        for item in items {
+            summary.listed += 1;
+            if store(client, item).await? {
+                summary.new += 1;
+            }
+        }
+    }
+
+    let mut client = client.clone();
+    update!(client {
+        listed_through: Some(today),
+        last_listed_at: Some(laravel::now().timestamp()),
+        last_list_error: None::<String>,
+    })
+    .await?;
+
+    let pending = DomicilioCommunication::query()
+        .filter(
+            DomicilioCommunication::domicilio_client_id.eq(client.id)
+                & DomicilioCommunication::outcome.eq(OUTCOME_PENDING),
+        )
+        .order_by(DomicilioCommunication::id.asc())
+        .get()
+        .await?;
+    for communication in pending {
+        match outcomes::apply(&client, communication, None).await? {
+            Applied::DeadlineCreated(_) | Applied::DeadlineUpdated(_) => summary.deadlines += 1,
+            Applied::CitationNotConfirmed | Applied::NeedsCase | Applied::DeadlineFailed => summary.alerts += 1,
+            Applied::Unchanged | Applied::Waiting | Applied::Cancelled => {}
+        }
+    }
+
+    record_activity(
+        Some(client.firm_id),
+        None,
+        "domicilio.listed",
+        Some(SUBJECT_CLIENT),
+        Some(client.id),
+        json!({ "listed_through": today }),
+    )
+    .await?;
+    Ok(Ok(()))
+}
+
+/// 7-day windows (the API ignores wider ones) from the watermark minus [`OVERLAP_DAYS`] (at most
+/// [`MAX_LOOKBACK_DAYS`] back) through `today`.
+pub fn windows(listed_through: Option<Date>, today: Date) -> Vec<ListQuery> {
+    let earliest = today.checked_sub(MAX_LOOKBACK_DAYS.days()).unwrap_or(today);
+    let start = listed_through
+        .and_then(|d| d.checked_sub(OVERLAP_DAYS.days()).ok())
+        .unwrap_or(earliest)
+        .max(earliest)
+        .min(today);
+
+    let mut windows = Vec::new();
+    let mut from = start;
+    while from <= today {
+        let to = from
+            .checked_add((MAX_WINDOW_DAYS - 1).days())
+            .unwrap_or(today)
+            .min(today);
+        windows.push(ListQuery { from, to });
+        let Ok(next) = to.checked_add(1.day()) else {
+            break;
+        };
+        from = next;
+    }
+    windows
+}
+
+pub fn auth_for(
+    client: &DomicilioClient,
+    credential: &DomicilioCredential,
+    representative: &DomicilioRepresentative,
+) -> ApiAuth {
+    let secret: &DomicilioSecret = &credential.secret;
+    ApiAuth {
+        client_id: secret.client_id.clone(),
+        client_secret: secret.client_secret.clone(),
+        on_behalf_of: representative.cpf.as_str().to_string(),
+        tenant_id: credential.tenant_id.clone(),
+        cnpj: client.cnpj.clone(),
+    }
+}
+
+/// Inserts or refreshes one listed communication; `true` when new. Never touches content: there is none in a
+/// listing (J2).
+async fn store(client: &DomicilioClient, item: ListedCommunication) -> laravel::Result<bool> {
+    let number = CnjNumber::parse(&item.process).ok();
+    let court = number
+        .as_ref()
+        .and_then(|n| CourtRef::parse(&n.to_string()))
+        .unwrap_or_default();
+    let zone = time_zone_for(&court).await?;
+    let sent_on = item.sent.date_in(&zone);
+    let aware_on = item.aware.map(|a| a.date_in(&zone));
+    let now = laravel::now().timestamp();
+
+    let (index, case_id) = match &number {
+        Some(number) => {
+            let case = LegalCase::query()
+                .filter(LegalCase::firm_id.eq(client.firm_id) & LegalCase::cnj_condition(client.firm_id, number)?)
+                .first()
+                .await?;
+            (Some(cnj_index(client.firm_id, number)?), case.map(|c| c.id))
+        }
+        None => (None, None),
+    };
+
+    let existing = DomicilioCommunication::query()
+        .filter(
+            DomicilioCommunication::domicilio_client_id.eq(client.id)
+                & DomicilioCommunication::source_id.eq(item.source_id.clone()),
+        )
+        .first()
+        .await?;
+
+    if let Some(mut communication) = existing {
+        let legal_case_id = communication.legal_case_id.or(case_id);
+        // A citation confirmed late in the portal: ciência happened, so the term runs and the deadline must exist
+        // (the J4 alert and its task stay; see `outcomes::create_deadline`).
+        let aware_now = [STATUS_AWARE, STATUS_CONTENT_OBTAINED].contains(&item.status.as_str()) && aware_on.is_some();
+        let outcome = if communication.outcome == OUTCOME_CITATION_NOT_CONFIRMED && aware_now {
+            OUTCOME_PENDING.to_string()
+        } else {
+            communication.outcome.clone()
+        };
+        update!(communication {
+            legal_case_id: legal_case_id,
+            outcome: outcome,
+            portal_status: item.status,
+            portal_ciencia_on: aware_on,
+            portal_tacit: item.tacit,
+            ciencia_due_on: item.ciencia_due_on,
+            last_seen_at: now,
+        })
+        .await?;
+        return Ok(false);
+    }
+
+    create!(DomicilioCommunication {
+        firm_id: client.firm_id,
+        domicilio_client_id: client.id,
+        legal_case_id: case_id,
+        source_id: item.source_id,
+        source_process: item.process,
+        case_number_index: index,
+        court_ref: court.code(),
+        court_name: item.court_name,
+        court_unit: item.court_unit,
+        communication_type: item.communication_type,
+        intimation_kind: item.intimation_kind,
+        personal: item.personal,
+        sealed_at_source: item.sealed_at_source,
+        term_length: item.term_length,
+        term_unit: item.term_unit,
+        sent_on: sent_on,
+        ciencia_due_on: item.ciencia_due_on,
+        portal_status: item.status,
+        portal_ciencia_on: aware_on,
+        portal_tacit: item.tacit,
+        last_seen_at: now,
+    })
+    .await?;
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use laravel::time::civil::date;
+
+    use super::*;
+
+    #[test]
+    fn windows_are_at_most_seven_days_and_overlap_the_watermark() {
+        let today = date(2027, 3, 20);
+        let first = windows(None, today);
+        assert_eq!(first.first().map(|w| w.from), Some(date(2027, 1, 19)));
+        assert_eq!(first.last().map(|w| w.to), Some(today));
+        assert!(first.iter().all(|w| (w.to - w.from).get_days() < 7));
+
+        let next = windows(Some(date(2027, 3, 19)), today);
+        assert_eq!(
+            next,
+            vec![
+                ListQuery {
+                    from: date(2027, 3, 5),
+                    to: date(2027, 3, 11)
+                },
+                ListQuery {
+                    from: date(2027, 3, 12),
+                    to: date(2027, 3, 18)
+                },
+                ListQuery {
+                    from: date(2027, 3, 19),
+                    to: date(2027, 3, 20)
+                },
+            ]
+        );
+    }
+}

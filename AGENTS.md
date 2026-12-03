@@ -104,7 +104,7 @@ docs/
 | Prazo fatal | `fatal_deadline` | Statutory last day for filing |
 | Publicação / Intimação | `Publication` / `Intimation` | Official court notice from DJEN, state DJE, or Domicílio Judicial Eletrônico |
 | DJEN / DJE | `Djen` / `Dje` | Diário de Justiça Eletrônico Nacional / Estadual |
-| Domicílio Judicial Eletrônico | `ElectronicDomicile` | CNJ electronic court-service portal |
+| Domicílio Judicial Eletrônico | `services::domicilio`, `DomicilioClient` | CNJ electronic court-service portal, followed per client company (#82, `docs/domain/domicilio.md`) |
 | Segredo de justiça | `is_sealed` | Sealed case under Art. 189 CPC; restricted access & encrypted credentials |
 | Honorários convencionados | `ContractedFee` | Agreed client fee (Art. 22, Law 8.906/1994) |
 | Honorários de sucumbência | `SuccumbenceFee` | Fee awarded against the losing party |

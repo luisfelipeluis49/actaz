@@ -274,6 +274,59 @@ pub fn routes(route: &mut Router) {
                 law::court_credential_reveals::store,
             )
             .middleware(Throttle::per_minute(10));
+        // Domicílio Judicial Eletrônico for client companies (#82)
+        route.get("/erp/juridico/domicilio", law::domicilio::clients::index);
+        route.post("/erp/juridico/domicilio", law::domicilio::clients::store);
+        route.get("/erp/juridico/domicilio/{id}", law::domicilio::clients::show);
+        route.put("/erp/juridico/domicilio/{id}", law::domicilio::clients::update);
+        route.put(
+            "/erp/juridico/domicilio/{id}/checklist",
+            law::domicilio::checklists::update,
+        );
+        route.post(
+            "/erp/juridico/domicilio/{id}/representantes",
+            law::domicilio::representatives::store,
+        );
+        route.delete(
+            "/erp/juridico/domicilio/{id}/representantes/{representative_id}",
+            law::domicilio::representatives::destroy,
+        );
+        route.put(
+            "/erp/juridico/domicilio/{id}/credenciais",
+            law::domicilio::credentials::store,
+        );
+        route.delete(
+            "/erp/juridico/domicilio/{id}/credenciais",
+            law::domicilio::credentials::destroy,
+        );
+        route
+            .post(
+                "/erp/juridico/domicilio/{id}/teste-conexao",
+                law::domicilio::connection_tests::store,
+            )
+            .middleware(Throttle::per_minute(6));
+        route.put(
+            "/erp/juridico/domicilio/{id}/monitoramento",
+            law::domicilio::monitoring::update,
+        );
+        route.get(
+            "/erp/juridico/domicilio/comunicacoes/{id}",
+            law::domicilio::communications::show,
+        );
+        route.put(
+            "/erp/juridico/domicilio/comunicacoes/{id}",
+            law::domicilio::communications::update,
+        );
+        route
+            .post(
+                "/erp/juridico/domicilio/comunicacoes/{id}/abertura",
+                law::domicilio::openings::store,
+            )
+            .middleware(Throttle::per_minute(10));
+        route.post(
+            "/erp/juridico/domicilio/comunicacoes/{id}/tarefa",
+            law::domicilio::justification_tasks::store,
+        );
         route.get("/erp/juridico/calculadoras", |u: Authenticated<User>| async move {
             erp::module_placeholder(
                 u,

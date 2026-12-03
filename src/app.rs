@@ -28,6 +28,10 @@ pub fn configure() -> ApplicationBuilder {
                 "portal_login",
                 "portal_password",
                 "portal_notes",
+                // Domicílio API credentials and representatives' CPFs (#82)
+                "client_id",
+                "client_secret",
+                "cpf",
                 "title",
                 "case_number",
                 "subject",

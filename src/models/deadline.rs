@@ -175,6 +175,16 @@ pub async fn create_deadline_for_case(
     actor: &User,
     new: NewDeadline,
 ) -> laravel::Result<Deadline> {
+    create_deadline_for_case_by(legal_case, Some(actor.id), new).await
+}
+
+/// [`create_deadline_for_case`] for background jobs with no user (`actor_id = None`), such as the Domicílio's tacit
+/// ciência (#82). Same engine, same calendar, same log row (with a `NULL` user).
+pub async fn create_deadline_for_case_by(
+    legal_case: &LegalCase,
+    actor_id: Option<i64>,
+    new: NewDeadline,
+) -> laravel::Result<Deadline> {
     let calculation = calculate_or_invalid(legal_case.firm_id, &new.request).await?;
     let request = &new.request;
     let availability_date = (request.trigger_kind == TriggerKind::Availability).then_some(request.trigger_date);
@@ -208,7 +218,7 @@ pub async fn create_deadline_for_case(
 
     record_activity(
         Some(deadline.firm_id),
-        Some(actor.id),
+        actor_id,
         "deadline.created",
         Some("deadline"),
         Some(deadline.id),
@@ -224,6 +234,56 @@ pub async fn create_deadline_for_case(
     .await?;
 
     Ok(deadline)
+}
+
+/// Adds the portal intimation of the same act to an open DJEN deadline (#103 F3, filled by the Domicílio, #82) and
+/// recomputes it with the engine: the earlier of the two fatal dates is adopted, so the date can only stay or move
+/// earlier. Returns `None` (and changes nothing) when the deadline is closed, already has a portal date, predates the
+/// engine, or the engine refuses the pair (the primary trigger is not a gazette one).
+pub async fn add_alternate_trigger(
+    mut deadline: Deadline,
+    alternate: AlternateTrigger,
+    actor_id: Option<i64>,
+) -> laravel::Result<Option<Deadline>> {
+    if deadline.completed_at.is_some() || deadline.cancelled_at.is_some() || deadline.alternate_trigger_kind.is_some() {
+        return Ok(None);
+    }
+    let Some(mut request) = request_for(&deadline) else {
+        return Ok(None);
+    };
+    request.alternate_trigger = Some(alternate);
+    let calendar = calendar_for(deadline.firm_id, &request).await?;
+    let Ok(calculation) = calendar.calculate(&request) else {
+        return Ok(None);
+    };
+
+    let previous_fatal = deadline.fatal_deadline;
+    update!(deadline {
+        fatal_deadline: calculation.fatal_date,
+        soft_deadline: calculation.soft_date,
+        publication_date: calculation.publication_date.or(deadline.publication_date),
+        alternate_trigger_kind: Some(alternate.kind),
+        alternate_trigger_date: Some(alternate.date),
+        calculation: Some(serde_json::to_value(&calculation)?),
+    })
+    .await?;
+
+    record_activity(
+        Some(deadline.firm_id),
+        actor_id,
+        "deadline.alternate_trigger_added",
+        Some("deadline"),
+        Some(deadline.id),
+        json!({
+            "legal_case_id": deadline.legal_case_id,
+            "previous_fatal_deadline": previous_fatal,
+            "fatal_deadline": deadline.fatal_deadline,
+            "rule_version": calculation.rule_version,
+        }),
+    )
+    .await?;
+
+    Ok(Some(deadline))
 }
 
 impl Deadline {

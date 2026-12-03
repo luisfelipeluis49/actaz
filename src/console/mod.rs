@@ -50,6 +50,14 @@ fn schedule(schedule: &mut Schedule) {
         .daily_at("08:00")
         .on_one_runner()
         .without_overlapping_for(laravel::time::ToSpan::hours(1));
+    // Domicílio Judicial Eletrônico (#82): 10:00 UTC = 07:00 in São Paulo, then 16:00 UTC = 13:00. The job returns early
+    // unless DOMICILIO_SYNC_ENABLED=true; it lists metadata only and never opens a communication.
+    schedule
+        .job(crate::jobs::SyncDomicilio::default())
+        .name("domicilio.sync")
+        .twice_daily_at(10, 16, 0)
+        .on_one_runner()
+        .without_overlapping_for(laravel::time::ToSpan::hours(2));
 }
 
 async fn publication_import_due(config: Section<Djen>) -> laravel::Result<bool> {
