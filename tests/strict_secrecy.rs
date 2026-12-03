@@ -253,7 +253,10 @@ async fn a_partner_off_the_list_gets_404_everywhere_on_a_strict_case(app: Applic
         .acting_as(&f.partner_out)
         .await;
     assert_no_secret(&publications.text());
-    publications.assert_ok();
+    publications
+        .assert_ok()
+        .assert_inertia()
+        .has_count("publications.data", 0);
 
     // The helpers every other surface uses (agenda, hearings, vault, alerts, reviews) follow it too.
     assert!(!visible(&f.partner_out, f.firm_a.id, f.sealed.id).await?);
@@ -287,6 +290,12 @@ async fn a_partner_off_the_list_gets_404_everywhere_on_a_strict_case(app: Applic
         .acting_as(&f.partner_in)
         .await
         .assert_ok();
+    app.get("/erp/juridico/publicacoes?status=all")
+        .acting_as(&f.partner_in)
+        .await
+        .assert_inertia()
+        .has_count("publications.data", 1)
+        .equals("publications.data.0.id", publication.id);
 
     Ok(())
 }
@@ -397,6 +406,16 @@ async fn only_someone_on_the_allow_list_may_turn_strict_secrecy_on(app: Applicat
         }),
     )
     .await;
+
+    // Exactly what the panel sends: `router.put(url, { strict })` posts JSON with a real boolean.
+    for strict in [true, false] {
+        app.put(strict_url(f.sealed.id))
+            .acting_as(&f.partner_in)
+            .json(json!({ "strict": strict }))
+            .await
+            .assert_redirect();
+        assert_eq!(LegalCase::find_or_fail(f.sealed.id).await?.strict_seal, strict);
+    }
 
     // An unsealed case has no strict setting.
     let plain = create!(LegalCase::factory() {
