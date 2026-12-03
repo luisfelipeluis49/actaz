@@ -68,6 +68,8 @@ export function Modal({ open, titleId, title, onClose, children }: ModalProps) {
         }
         if (open && !dialog.open) {
             dialog.showModal();
+            // React's autoFocus runs before showModal(), so focus the first form field explicitly...
+            dialog.querySelector<HTMLElement>('form input, form select, form textarea')?.focus();
         } else if (!open && dialog.open) {
             dialog.close();
         }

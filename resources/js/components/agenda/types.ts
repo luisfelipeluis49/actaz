@@ -74,6 +74,7 @@ export interface CaseOption {
     id: number;
     title: string;
     case_number: string | null;
+    status: string;
 }
 
 export interface AgendaFilters {

@@ -888,3 +888,162 @@ async fn users_without_case_access_cannot_link_cases_or_see_case_linked_items(ap
 
     Ok(())
 }
+
+// --- Payloads exactly as the Inertia dialogs send them (JSON, string IDs, "" blanks) ---------
+
+#[laravel::test]
+async fn the_task_dialog_json_payload_is_accepted(app: Application) -> laravel::Result<()> {
+    let fx = seed(&app).await?;
+    let case_a = create!(LegalCase::factory() { firm_id: fx.firm_a.id }).await?;
+
+    app.post("/erp/agenda/tasks")
+        .acting_as(&fx.admin_a)
+        .json(json!({
+            "title": "Tarefa sem vínculos",
+            "description": "",
+            "area": "adm",
+            "priority": "normal",
+            "assignee_id": "",
+            "due_on": "",
+            "legal_case_id": "",
+        }))
+        .await
+        .assert_redirect();
+
+    let blank = Task::query()
+        .filter(Task::title.eq("Tarefa sem vínculos"))
+        .first()
+        .await?
+        .expect("task created");
+    assert_eq!(blank.assignee_id, None);
+    assert_eq!(blank.due_on, None);
+    assert_eq!(blank.legal_case_id, None);
+    assert_eq!(blank.description, None);
+
+    app.put(format!("/erp/agenda/tasks/{}", blank.id))
+        .acting_as(&fx.admin_a)
+        .json(json!({
+            "title": "Tarefa com vínculos",
+            "description": "Detalhes",
+            "area": "law",
+            "priority": "high",
+            "assignee_id": fx.collaborator_a.id.to_string(),
+            "due_on": "2026-12-15",
+            "legal_case_id": case_a.id.to_string(),
+        }))
+        .await
+        .assert_redirect();
+
+    let linked = Task::find_or_fail(blank.id).await?;
+    assert_eq!(linked.assignee_id, Some(fx.collaborator_a.id));
+    assert_eq!(linked.legal_case_id, Some(case_a.id));
+    assert_eq!(linked.due_on, Some(date("2026-12-15")));
+
+    app.patch(format!("/erp/agenda/tasks/{}/status", linked.id))
+        .acting_as(&fx.admin_a)
+        .json(json!({ "status": "in_progress" }))
+        .await
+        .assert_redirect();
+    assert_eq!(Task::find_or_fail(linked.id).await?.status, "in_progress");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_appointment_dialog_json_payload_is_accepted(app: Application) -> laravel::Result<()> {
+    let fx = seed(&app).await?;
+    let case_a = create!(LegalCase::factory() { firm_id: fx.firm_a.id }).await?;
+
+    app.post("/erp/agenda/appointments")
+        .acting_as(&fx.admin_a)
+        .json(json!({
+            "title": "Reunião pelo diálogo",
+            "area": "law",
+            "starts_at": "2026-12-03T09:00",
+            "ends_at": "2026-12-03T10:00",
+            "all_day": false,
+            "location": "",
+            "responsible_user_id": fx.collaborator_a.id.to_string(),
+            "legal_case_id": case_a.id.to_string(),
+            "notes": "",
+        }))
+        .await
+        .assert_redirect();
+
+    let appointment = Appointment::query()
+        .filter(Appointment::title.eq("Reunião pelo diálogo"))
+        .first()
+        .await?
+        .expect("appointment created");
+    assert_eq!(appointment.responsible_user_id, Some(fx.collaborator_a.id));
+    assert_eq!(appointment.legal_case_id, Some(case_a.id));
+    assert_eq!(appointment.location, None);
+    assert!(!appointment.all_day);
+
+    app.put(format!("/erp/agenda/appointments/{}", appointment.id))
+        .acting_as(&fx.admin_a)
+        .json(json!({
+            "title": "Reunião pelo diálogo",
+            "area": "law",
+            "starts_at": "2026-12-03T09:00",
+            "ends_at": "2026-12-03T10:00",
+            "all_day": true,
+            "location": "Sala 1",
+            "responsible_user_id": "",
+            "legal_case_id": "",
+            "notes": "",
+        }))
+        .await
+        .assert_redirect();
+
+    let updated = Appointment::find_or_fail(appointment.id).await?;
+    assert!(updated.all_day);
+    assert_eq!(updated.responsible_user_id, None);
+    assert_eq!(updated.legal_case_id, None);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn closed_and_archived_cases_are_not_offered_for_new_links(app: Application) -> laravel::Result<()> {
+    let fx = seed(&app).await?;
+    let open_case = create!(LegalCase::factory() { firm_id: fx.firm_a.id }).await?;
+    let closed_case = create!(LegalCase::factory() {
+        firm_id: fx.firm_a.id,
+        status: "closed",
+    })
+    .await?;
+    let archived_case = create!(LegalCase::factory() {
+        firm_id: fx.firm_a.id,
+        status: "archived",
+    })
+    .await?;
+    let linked = create!(Task::factory() {
+        firm_id: fx.firm_a.id,
+        legal_case_id: Some(closed_case.id),
+    })
+    .await?;
+
+    let page = app
+        .get("/erp/juridico/agenda")
+        .acting_as(&fx.admin_a)
+        .await
+        .assert_inertia();
+    let offered: Vec<i64> = page
+        .prop("cases")
+        .and_then(Value::as_array)
+        .map(|cases| cases.iter().filter_map(|c| c["id"].as_i64()).collect())
+        .unwrap_or_default();
+    assert!(offered.contains(&open_case.id));
+    assert!(!offered.contains(&closed_case.id));
+    assert!(!offered.contains(&archived_case.id));
+
+    let card = page
+        .prop("tasks")
+        .and_then(Value::as_array)
+        .and_then(|tasks| tasks.iter().find(|t| t["id"] == linked.id).cloned())
+        .expect("linked task listed");
+    assert_eq!(card["case_title"], closed_case.title.as_str());
+
+    Ok(())
+}

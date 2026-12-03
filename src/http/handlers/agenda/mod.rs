@@ -25,6 +25,9 @@ const DEFAULT_LIST_DAYS: i64 = 30;
 /// Longest range a single agenda request may cover.
 const MAX_RANGE_DAYS: i64 = 366;
 const MAX_BOARD_TASKS: u64 = 500;
+/// Case statuses (#23) that are no longer offered when linking a task or appointment.
+/// Existing links to such cases keep showing their title.
+const CLOSED_CASE_STATUSES: [&str; 2] = ["closed", "archived"];
 
 pub fn routes(route: &mut Router) {
     route.get("/erp/crm/agenda", crm);
@@ -101,6 +104,7 @@ struct CaseOption {
     id: i64,
     title: String,
     case_number: Option<String>,
+    status: String,
 }
 
 #[derive(Serialize)]
@@ -163,11 +167,16 @@ async fn index(
     };
 
     let members = firm_members(ctx.firm.id).await?;
-    let cases = if can_view_cases {
+    let all_cases = if can_view_cases {
         firm_cases(ctx.firm.id).await?
     } else {
         Vec::new()
     };
+    let case_titles = all_cases.iter().map(|c| (c.id, c.title.clone())).collect();
+    let cases: Vec<CaseOption> = all_cases
+        .into_iter()
+        .filter(|c| !CLOSED_CASE_STATUSES.contains(&c.status.as_str()))
+        .collect();
 
     let scope = AgendaScope {
         firm_id: ctx.firm.id,
@@ -176,7 +185,7 @@ async fn index(
         legal_case_id: filters.legal_case_id.filter(|_| can_view_cases),
         can_view_cases,
         member_names: members.iter().map(|m| (m.id, m.name.clone())).collect(),
-        case_titles: cases.iter().map(|c| (c.id, c.title.clone())).collect(),
+        case_titles,
     };
 
     let tasks = board_tasks(&scope, filters.from, filters.to).await?;
@@ -289,6 +298,7 @@ async fn firm_cases(firm_id: i64) -> laravel::Result<Vec<CaseOption>> {
             id: c.id,
             title: c.title,
             case_number: c.case_number,
+            status: c.status,
         })
         .collect())
 }

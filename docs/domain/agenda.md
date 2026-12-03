@@ -138,6 +138,7 @@ with `law.cases.view`**, and only they can link a case.
   deadlines, the case list and case filter are empty, and acting on a case-linked item returns 404.
 - When a task or appointment is saved, `legal_case_id` must be a case of the same firm, and the
   user must hold `law.cases.view`; otherwise the form shows "Selecione um processo do escritório."
+- The case select offers only cases whose status is not `closed` or `archived` (#23 statuses). Items already linked to such a case keep showing its title.
 - `assignee_id` / `responsible_user_id` must be an active member of the same firm ("Selecione um
   membro ativo do escritório.").
 
