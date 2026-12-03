@@ -1,7 +1,8 @@
 //! DJEN (Diário de Justiça Eletrônico Nacional) connector over the public Comunica API
 //! (`GET /api/v1/comunicacao`, OpenAPI `djen.yml` v1.0.4; spike 0007 §1.2).
 //!
-//! Off by default (`DJEN_IMPORT_ENABLED`) until the API terms are legally reviewed (#81).
+//! On by default (`DJEN_IMPORT_ENABLED`, #107) under #81 round 2 F1: only targeted queries by OAB pair and CNJ number,
+//! every request through the process-wide limiter (`rate_limiter::DJEN_LIMITER`).
 
 use std::sync::Arc;
 
@@ -24,7 +25,7 @@ pub const DEFAULT_BASE_URL: &str = "https://comunicaapi.pje.jus.br/api/v1";
 pub const PAGE_SIZE: u32 = 100;
 /// OAB, text and CNJ-number searches are "limitadas em 10000 resultados".
 const MAX_PAGES: u32 = 10_000 / PAGE_SIZE;
-/// Attempts per page when DJEN answers 429; the limiter waits 60 s before each retry.
+/// Attempts per page when DJEN answers 429; the limiter backs off (1, 2 minutes...) before each retry.
 const MAX_RATE_LIMITED_ATTEMPTS: u32 = 3;
 
 pub struct DjenPublicationSource {

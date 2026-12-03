@@ -1,0 +1,202 @@
+//! Retention periods and erasure (#105, #81 round 2: F5, I11, H7, J6). ADR 0019, `docs/domain/retention.md`.
+//!
+//! The periods, decided in #81 F5 (owner rule: Gemini's answers are the decisions):
+//!
+//! | Data | Period | Enforced by |
+//! | --- | --- | --- |
+//! | Publication text linked to a case (any source, `stf_manual` included) | 5 years after the case's final archiving | [`purge`] |
+//! | Publications that match nothing | 0 days | the import never stores them (#27) |
+//! | Court credentials | none: hard delete on revocation, and when the holder leaves | `court_credentials::destroy`, [`crate::services::member_removal`] |
+//! | Credential reveal log (`court_credential.revealed`) | 5 years after each reveal | [`purge`] |
+//! | Sealed-case view log | 5 years after the view or after the case's final archiving, whichever is later | [`purge`] |
+//!
+//! Lei 13.709/2018 (LGPD) Art. 16: "Os dados pessoais serão eliminados após o término de seu tratamento, no âmbito e
+//! nos limites técnicos das atividades, autorizada a conservação para as seguintes finalidades: I - cumprimento de
+//! obrigação legal ou regulatória pelo controlador; […]". While the period runs, the data is processed for "o
+//! exercício regular de direitos em processo judicial, administrativo ou arbitral" (Art. 7º VI; Art. 11 II d for
+//! sensitive data).
+//!
+//! "Five years" is civil-calendar arithmetic, not a procedural deadline: no court calendar, no business days. A
+//! period anchored on 29/02 ends on 28/02 (jiff and PostgreSQL agree). Data is kept through the last day of the
+//! period and purged from the next day on.
+
+use laravel::db;
+use laravel::time::{ToSpan, civil};
+
+use crate::models::LegalCase;
+
+/// Years of every retention period of #81 F5.
+pub const RETENTION_YEARS: i64 = 5;
+
+/// Case statuses that mean the case was finally archived (`legal_case::CASE_STATUSES`). With `closed_on` set,
+/// they start the 5-year clock; a case without `closed_on` is never purged.
+pub const FINAL_STATUSES: &[&str] = &["closed", "archived"];
+
+/// The activity-log action of a credential reveal (`court_credential_reveals::store`).
+pub const REVEAL_ACTION: &str = "court_credential.revealed";
+
+/// The last day of a 5-year period that starts on `anchor`.
+pub fn retention_ends_on(anchor: civil::Date) -> civil::Date {
+    anchor.checked_add(RETENTION_YEARS.years()).unwrap_or(civil::Date::MAX)
+}
+
+/// Anything anchored strictly before this date is past its period on `today`.
+pub fn cutoff(today: civil::Date) -> civil::Date {
+    today.checked_sub(RETENTION_YEARS.years()).unwrap_or(civil::Date::MIN)
+}
+
+/// The date of the case's final archiving, if it was finally archived.
+pub fn archived_on(legal_case: &LegalCase) -> Option<civil::Date> {
+    if FINAL_STATUSES.contains(&legal_case.status.as_str()) {
+        legal_case.closed_on
+    } else {
+        None
+    }
+}
+
+/// What an LGPD erasure request on a case's data gets (#81 F5 item 7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErasureDecision {
+    /// The case was not finally archived: the 5-year period has not even started.
+    RetentionNotStarted,
+    /// The period runs until (and including) this date.
+    RetentionRunning { until: civil::Date },
+    /// The period ended on this date.
+    RetentionEnded { on: civil::Date },
+}
+
+impl ErasureDecision {
+    pub fn for_case(legal_case: &LegalCase, today: civil::Date) -> Self {
+        match archived_on(legal_case) {
+            None => Self::RetentionNotStarted,
+            Some(archived) => {
+                let until = retention_ends_on(archived);
+                if until < today {
+                    Self::RetentionEnded { on: until }
+                } else {
+                    Self::RetentionRunning { until }
+                }
+            }
+        }
+    }
+}
+
+/// Today in America/Sao_Paulo, the firm's calendar for every period.
+pub fn today() -> laravel::Result<civil::Date> {
+    Ok(laravel::now().in_tz("America/Sao_Paulo")?.date())
+}
+
+/// Counts of one retention run. Never any content: this is all that is logged.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PurgeReport {
+    pub publications_scrubbed: u64,
+    pub revisions_deleted: u64,
+    pub reveal_logs_deleted: u64,
+    pub views_deleted: u64,
+}
+
+/// Runs `callback` in a transaction where the sealed-case view log accepts its two erasure writes (ADR 0019):
+/// `set_config('actaz.erasure', 'on', true)` lasts until the transaction ends, so it never leaks to a pooled
+/// connection.
+pub async fn with_erasure<T>(callback: impl AsyncFnOnce() -> laravel::Result<T>) -> laravel::Result<T> {
+    db::transaction(async |_| {
+        db::query!("SELECT set_config('actaz.erasure', 'on', true)")
+            .select_one()
+            .await?;
+        callback().await
+    })
+    .await
+}
+
+/// Applies every period of the table above on `today` (America/Sao_Paulo), for every firm. Idempotent: a second
+/// run on the same day finds nothing left to purge.
+pub async fn purge(today: civil::Date) -> laravel::Result<PurgeReport> {
+    purge_scope(today, None).await
+}
+
+/// The same purge limited to one case, for an erasure request whose period already ended.
+pub async fn purge_case(today: civil::Date, legal_case: &LegalCase) -> laravel::Result<PurgeReport> {
+    purge_scope(today, Some((legal_case.firm_id, legal_case.id))).await
+}
+
+async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) -> laravel::Result<PurgeReport> {
+    let cutoff = cutoff(today);
+    let firm_id = case.map(|(firm, _)| firm);
+    let case_id = case.map(|(_, id)| id);
+    let finals = FINAL_STATUSES;
+
+    with_erasure(async || {
+        // Publications of finally archived cases: the revisions go, the row is scrubbed (deadlines and reviews keep
+        // their link). `sealed_content` holds the sealed text, payload, CNJ number, link and hash.
+        let revisions_deleted = db::query!(
+            "DELETE FROM publication_revisions r USING publications p, legal_cases c \
+             WHERE r.publication_id = p.id AND p.legal_case_id = c.id AND p.firm_id = c.firm_id \
+             AND p.content_purged_at IS NULL \
+             AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL AND c.closed_on < {cutoff} \
+             AND ({case_id}::bigint IS NULL OR (c.id = {case_id} AND c.firm_id = {firm_id}))"
+        )
+        .delete()
+        .await?;
+        let publications_scrubbed = db::query!(
+            "UPDATE publications p SET raw_text = '', raw_payload = jsonb_build_object(), sealed_content = NULL, \
+             source_url = NULL, content_purged_at = now() AT TIME ZONE 'UTC', updated_at = now() AT TIME ZONE 'UTC' \
+             FROM legal_cases c \
+             WHERE p.legal_case_id = c.id AND p.firm_id = c.firm_id AND p.content_purged_at IS NULL \
+             AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL AND c.closed_on < {cutoff} \
+             AND ({case_id}::bigint IS NULL OR (c.id = {case_id} AND c.firm_id = {firm_id}))"
+        )
+        .update()
+        .await?;
+
+        // Credential reveals: 5 years after each one. Firm-wide, so not part of a single case's erasure.
+        let reveal_logs_deleted = if case_id.is_none() {
+            let action = REVEAL_ACTION;
+            db::query!(
+                "DELETE FROM activity_log WHERE action = {action} \
+                 AND (created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date < {cutoff}"
+            )
+            .delete()
+            .await?
+        } else {
+            0
+        };
+
+        // Sealed-case views: 5 years after the view or after the final archiving, whichever is later. A view of a
+        // case that no longer exists only waits for its own date. The trigger re-checks the same rule.
+        let views_deleted = db::query!(
+            "DELETE FROM sealed_case_views v \
+             WHERE (v.viewed_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date < {cutoff} \
+             AND ({case_id}::bigint IS NULL OR (v.legal_case_id = {case_id} AND v.firm_id = {firm_id})) \
+             AND NOT EXISTS (SELECT 1 FROM legal_cases c WHERE c.id = v.legal_case_id \
+                 AND NOT (c.status IN ({...finals}) AND c.closed_on IS NOT NULL AND c.closed_on < {cutoff}))"
+        )
+        .delete()
+        .await?;
+
+        Ok(PurgeReport {
+            publications_scrubbed,
+            revisions_deleted,
+            reveal_logs_deleted,
+            views_deleted,
+        })
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn date(s: &str) -> civil::Date {
+        s.parse().expect("date")
+    }
+
+    #[test]
+    fn five_years_is_civil_arithmetic() {
+        assert_eq!(retention_ends_on(date("2021-12-03")), date("2026-12-03"));
+        // A period anchored on 29/02 ends on 28/02, as in PostgreSQL (`date + interval '5 years'`).
+        assert_eq!(retention_ends_on(date("2024-02-29")), date("2029-02-28"));
+        assert_eq!(cutoff(date("2029-02-28")), date("2024-02-28"));
+        assert_eq!(cutoff(date("2029-03-01")), date("2024-03-01"));
+    }
+}

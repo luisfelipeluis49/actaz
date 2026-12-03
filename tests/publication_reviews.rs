@@ -733,3 +733,78 @@ async fn the_dashboard_counts_the_assignees_pending_reviews(app: Application) ->
 
     Ok(())
 }
+
+// --- #107, #81 round 2 G4/G5 --------------------------------------------------------------------------------------
+
+#[laravel::test]
+async fn a_corrected_communication_keeps_the_original_date_and_offers_the_corrected_one(
+    app: Application,
+) -> laravel::Result<()> {
+    let w = world(&app).await?;
+    let original_fatal = w.deadline.fatal_deadline;
+
+    import(w.firm_a.id, vec![changed()]).await?;
+    let review = pending(w.deadline.id).await?;
+    let offered = previewed_fatal(&app, &w.admin_a, &review, date(2026, 12, 2)).await;
+
+    app.get(review_path(&review))
+        .acting_as(&w.admin_a)
+        .await
+        .assert_inertia()
+        .equals("deadline.fatal_deadline", original_fatal.to_string())
+        .equals("correction.trigger_date", "2026-12-02")
+        .equals("correction.from_new_availability", true)
+        .equals("correction.fatal_deadline", offered.clone())
+        .equals("suggested_trigger_date", "2026-12-02");
+
+    // The original (earlier) date stays active until the lawyer decides.
+    assert_eq!(
+        Deadline::find_or_fail(w.deadline.id).await?.fatal_deadline,
+        original_fatal
+    );
+    assert!(offered > original_fatal.to_string());
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_cancelled_communication_offers_no_corrected_date_and_changes_nothing(
+    app: Application,
+) -> laravel::Result<()> {
+    let w = world(&app).await?;
+
+    import(w.firm_a.id, vec![cancelled()]).await?;
+    let review = pending(w.deadline.id).await?;
+
+    app.get(review_path(&review))
+        .acting_as(&w.admin_a)
+        .await
+        .assert_inertia()
+        .equals("review.kind", KIND_CANCELLED)
+        .equals("correction", Value::Null);
+    assert_eq!(
+        Deadline::find_or_fail(w.deadline.id).await?.fatal_deadline,
+        w.deadline.fatal_deadline
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_availability_triggered_deadlines_get_a_corrected_date(app: Application) -> laravel::Result<()> {
+    let w = world(&app).await?;
+    let mut deadline = w.deadline.clone();
+    update!(deadline {
+        trigger_kind: Some(app::support::deadlines::TriggerKind::Manual),
+    })
+    .await?;
+
+    import(w.firm_a.id, vec![changed()]).await?;
+    let review = pending(w.deadline.id).await?;
+
+    app.get(review_path(&review))
+        .acting_as(&w.admin_a)
+        .await
+        .assert_inertia()
+        .equals("review.kind", KIND_CHANGED)
+        .equals("correction", Value::Null);
+    Ok(())
+}

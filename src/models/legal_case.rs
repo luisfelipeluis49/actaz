@@ -30,6 +30,13 @@ pub struct LegalCase {
     /// `false` while the case is not sealed (a CHECK constraint enforces it; [`LegalCase::write_text`] clears it).
     #[default]
     pub strict_seal: bool,
+    /// Lifting the secrecy (#105, #81 F6): the date of the court's decision. Recorded while the case is still
+    /// sealed; the case is released to the firm only after an explicit confirmation (`law::case_releases`).
+    pub secrecy_lifted_on: Option<civil::Date>,
+    /// The decision that lifted the secrecy, encrypted with `APP_KEY` (entered while the case is sealed; it stays
+    /// encrypted after the release). Never logged.
+    #[serde(skip)]
+    pub secrecy_lift_decision: Option<Encrypted<String>>,
     /// One of [`CASE_STATUSES`]. Kept as text so other modules' factories stay source compatible.
     pub status: String,
     pub contracted_fee_cents: Option<i64>,
@@ -56,6 +63,15 @@ pub struct LegalCase {
     /// Blind index of the CNJ number (`support::blind_index::cnj_index`), set for every numbered case.
     #[serde(skip)]
     pub case_number_index: Option<String>,
+    // Statutory stall periods (#106): see `services::stall_periods` and `docs/domain/stagnation-alerts.md` §9.
+    /// One of `services::stall_periods::ENFORCEMENT_KINDS`, or `None` when the case is not an enforcement.
+    pub enforcement_kind: Option<String>,
+    /// "Ciência da primeira tentativa infrutífera" (CPC Art. 921 §4º; Lei 6.830/1980 Art. 40).
+    pub unsuccessful_attempt_known_on: Option<civil::Date>,
+    /// Substantive prescription period in years, as given by the lawyer.
+    pub prescription_years: Option<i32>,
+    /// An act or diligence pending on the plaintiff client since this date (CPC Art. 485 III).
+    pub plaintiff_pending_since: Option<civil::Date>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -70,6 +86,9 @@ pub const SEALED_MANAGE_PERMISSION: &str = "law.cases.sealed.manage";
 /// Firm owners and administrators see every case of the firm, strict ones included (owner decision, ADR 0017).
 /// Their views of sealed cases are logged like anyone else's.
 pub const ALL_CASES_PERMISSION: &str = "law.cases.all.view";
+
+/// Register and answer data subjects' erasure requests on case data (LGPD, #105).
+pub const ERASURE_REQUESTS_PERMISSION: &str = "law.erasure_requests.manage";
 
 /// The free-text fields of a case that are encrypted at rest when it is sealed (ADR 0014).
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize, db::Json)]
@@ -309,6 +328,14 @@ impl LegalCase {
         .await?;
         // The case's publications follow it: encrypted while sealed, re-encrypted on key rotation, restored on
         // unsealing (#28 with #27). Edits of a case that is and stays unsealed leave them alone.
+        // Sealing again starts a new secrecy: a previous lifting no longer applies (#105).
+        if sealed && !was_sealed && self.secrecy_lifted_on.is_some() {
+            update!(self {
+                secrecy_lifted_on: None::<civil::Date>,
+                secrecy_lift_decision: None::<String>,
+            })
+            .await?;
+        }
         if sealed || was_sealed {
             crate::models::Publication::reseal_for_case(self.firm_id, self.id, sealed).await?;
             // Filing proofs of its deadlines follow it too (#29, ADR 0015).
@@ -380,6 +407,20 @@ impl LegalCasePolicy {
                 || (CaseMember::is_member(legal_case.id, user.id).await.unwrap_or(false)
                     && (legal_case.responsible_user_id == Some(user.id)
                         || Self::has(user, legal_case.firm_id, SEALED_MANAGE_PERMISSION).await)))
+    }
+
+    // Lifting the secrecy and the LGPD erasure requests (#105).
+    /// Recording the lifting of a sealed case's secrecy and releasing it to the firm (#81 F6): editing the case
+    /// (`law.cases.manage`) and managing sealed cases (`law.cases.sealed.manage`), on a case the user may see.
+    pub async fn lift_secrecy(user: &User, legal_case: &LegalCase) -> bool {
+        legal_case.is_sealed
+            && Self::has(user, legal_case.firm_id, SEALED_MANAGE_PERMISSION).await
+            && Self::update(user, legal_case).await
+    }
+
+    /// Registering a data subject's erasure request on the case (`law.erasure_requests.manage`).
+    pub async fn handle_erasure_request(user: &User, legal_case: &LegalCase) -> bool {
+        Self::has(user, legal_case.firm_id, ERASURE_REQUESTS_PERMISSION).await && Self::view(user, legal_case).await
     }
 }
 

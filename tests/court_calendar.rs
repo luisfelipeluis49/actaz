@@ -168,7 +168,8 @@ async fn seeding_is_idempotent_and_global(app: Application) -> laravel::Result<(
             .await?,
         count
     );
-    assert_eq!(Court::query().count().await?, 3);
+    // TJSP, TRF3, TRT2, plus the STF and STJ (#104).
+    assert_eq!(Court::query().count().await?, 5);
     // Prov. CSM 2.813/2025: Data Magna 09/07/2026 is active global reference data.
     let data_magna = seeded("tjsp-2026-data-magna").await?;
     assert_eq!(

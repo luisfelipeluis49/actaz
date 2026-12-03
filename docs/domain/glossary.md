@@ -38,6 +38,11 @@
 | Prazo cancelado | `Deadline::cancelled_at` | Deadline closed by a lawyer's decision after its source publication was cancelled or changed; not the same as cumprido |
 | Segredo de Justiça | `is_sealed` | Sealed proceeding (Art. 189 CPC) requiring restricted access & encryption |
 | Sigilo estrito | `strict_seal` | Sealed case visible to its allow-list only, partners included (#99, ADR 0017) |
+| Levantamento do sigilo | `secrecy_lifted_on`, `secrecy_lift_decision` | The court's decision lifting a case's secrecy; recorded first, then the case is released to the firm after a confirmation (#105, ADR 0019) |
+| Arquivamento definitivo | `services::retention::archived_on` | A case with status `closed` or `archived` and a `closed_on` date; starts the 5-year retention clock (#105) |
+| Prazo de retenção | `services::retention` | LGPD storage period after which data is erased (#81 F5, `docs/domain/retention.md`) |
+| Pseudonimização | `usuario_removido_<uuid>` | Replacing a removed member's personal data in the logs (LGPD Art. 13 §4º; #105) |
+| Pedido de eliminação | `lgpd.erasure_refused` / `lgpd.erasure_fulfilled` | A data subject's erasure request on case data, answered by the retention period (#105) |
 | Membros autorizados | `CaseMember` | Allow-list of a sealed case (`case_members`) |
 | Credencial de portal / Cofre | `CourtCredential` | Encrypted court portal login kept in the vault, revealed on demand |
 | DJEN / DJE | `Djen` / `Dje` | National / State Electronic Justice Gazettes |
@@ -74,3 +79,6 @@
 | Movimentação | `services::stagnation::last_movements` | Latest São Paulo date of a publication, deadline, task, appointment, hearing, expert examination or activity-log row about the case |
 | Dias de alerta (regra de paralisação) | `StagnationRule` | Days without movement (7–730) that make a case "parado": one firm default plus optional per-practice-area overrides |
 | Descarte / adiamento do alerta | `StagnationAlert.dismissed_reason` / `dismissed_until` | Dismissal with a required reason; suppresses the alert until movement or until the optional snooze date |
+| Prazos legais de paralisação | `services::stall_periods` | Statutory stall alerts on top of the firm thresholds: CPC Art. 485 II (300/365 days stopped) and III (20/30 days of a pending plaintiff act), CPC Art. 921 and Lei 6.830/1980 Art. 40 (suspension and *prescrição intercorrente*) (#106) |
+| Ciência da primeira tentativa infrutífera | `LegalCase.unsuccessful_attempt_known_on` | Milestone of CPC Art. 921 §4º: start of the one-year suspension and then of the intercurrent prescription |
+| Execução / cumprimento de sentença / execução fiscal | `LegalCase.enforcement_kind` (`execution`, `sentence_enforcement`, `tax_enforcement`) | Kind of enforcement that decides which statute governs the stall alerts |

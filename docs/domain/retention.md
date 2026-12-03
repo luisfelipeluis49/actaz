@@ -1,0 +1,118 @@
+# Retention, pseudonymization and erasure (LGPD)
+
+- **Issue:** #105, from the #81 round-2 legal review (F5, F6, I11, H7, J6). Decisions are Gemini's answers in #81,
+  implemented as given (owner rule).
+- **Architecture:** [ADR 0019](../adr/0019-retention-and-erasure.md). Processing activities and their bases:
+  [ropa.md](ropa.md).
+- **Code:** `src/services/retention.rs` (periods, purge, erasure decision), `src/services/member_removal.rs`,
+  `src/jobs/apply_retention.rs`, `src/http/handlers/adm/users.rs` (`destroy`),
+  `src/http/handlers/law/{erasure_requests, secrecy_liftings, case_releases}.rs`, migrations
+  `2026_12_04_000200` and `2026_12_04_000201`.
+- **Tests:** `tests/retention.rs` (each period, idempotency, the trigger), `tests/erasure.rs` (member removal,
+  erasure requests, lifting the secrecy).
+
+## 1. Legal basis
+
+Lei 13.709/2018 (LGPD), https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm (checked 2026-12-03):
+
+- **Art. 7º VI:** processing is allowed "para o exercício regular de direitos em processo judicial, administrativo ou
+  arbitral, esse último nos termos da Lei nº 9.307, de 23 de setembro de 1996 (Lei de Arbitragem);".
+- **Art. 11 II d** (sensitive data, without consent, when indispensable for): "exercício regular de direitos,
+  inclusive em contrato e em processo judicial, administrativo e arbitral, este último nos termos da Lei nº 9.307, de
+  23 de setembro de 1996 (Lei de Arbitragem);".
+- **Art. 13 §4º:** "a pseudonimização é o tratamento por meio do qual um dado perde a possibilidade de associação,
+  direta ou indireta, a um indivíduo, senão pelo uso de informação adicional mantida separadamente pelo controlador em
+  ambiente controlado e seguro."
+- **Art. 15 I:** processing ends on "verificação de que a finalidade foi alcançada ou de que os dados deixaram de ser
+  necessários ou pertinentes ao alcance da finalidade específica almejada;".
+- **Art. 16:** "Os dados pessoais serão eliminados após o término de seu tratamento, no âmbito e nos limites técnicos
+  das atividades, autorizada a conservação para as seguintes finalidades: I - cumprimento de obrigação legal ou
+  regulatória pelo controlador; […]".
+- **Art. 18:** the data subject may obtain "IV - anonimização, bloqueio ou eliminação de dados desnecessários,
+  excessivos ou tratados em desconformidade com o disposto nesta Lei;" and "VI - eliminação dos dados pessoais tratados
+  com o consentimento do titular, exceto nas hipóteses previstas no art. 16 desta Lei;".
+
+## 2. Periods (#81 F5)
+
+"Final archiving" is a case with `status` `closed` or `archived` **and** a `closed_on` date. A case without `closed_on`,
+or reopened (`active`, `suspended`) while keeping an old `closed_on`, is never purged.
+
+"Five years" is civil-calendar arithmetic (no court calendar, no business days; this is not a procedural deadline,
+so the deadline engine is not involved). A period anchored on 29/02 ends on 28/02. Data is kept through the last day of
+the period and purged from the next day on. Dates are America/Sao_Paulo; timestamps are compared by their São Paulo
+date.
+
+| Data | Period | How |
+| --- | --- | --- |
+| Publication text linked to a case | 5 years after the case's final archiving | Daily job: `raw_text`, `raw_payload`, `sealed_content` and `source_url` are cleared, revisions are deleted, `content_purged_at` is set. The row stays (dates, tribunal, hash, case link), so deadlines and publication reviews keep their link. The publication page then shows "Texto eliminado: prazo de retenção de 5 anos após o arquivamento definitivo do processo (LGPD)." |
+| Manually entered STF texts (`source = stf_manual`, #92/#104, #81 H7) | 5 years after the case's final archiving | The same rule: it applies to every source. |
+| Publications that match nothing | 0 days | The import never stores them (#27). |
+| Court credentials | none | Hard delete on revocation (`DELETE /erp/juridico/cofre/{id}`) and when the holder (`holder_user_id`) is removed from the firm. |
+| Credential reveal log (`activity_log`, `court_credential.revealed`) | 5 years after each reveal | Daily job deletes those rows only. |
+| Sealed-case view log (`sealed_case_views`) | 5 years after the view or after the case's final archiving, whichever is later | Daily job; a view of an open case is kept; a view of a deleted case waits only for its own date. |
+
+Not covered by #81 F5, so kept for now: the rest of the activity log, case dossiers, deadlines, hearings, contacts.
+
+**Publications stored as `unmatched`** (an active member's OAB pair matched, but no firm case has the CNJ number) are
+stored for triage. They are not "publications that match nothing": an intimation to one of the firm's own lawyers has
+a confirmed link to the firm, which is what F1 allows storing, and it is how the firm learns of a case it has not
+registered yet. Once a lawyer links one to a case, that case's 5-year clock applies. A publication that is never linked
+has no case to anchor the clock and is kept. `TODO(legal)`: a period for never-linked publications is not set by #81
+F5; it goes to the next AI review round.
+
+## 3. The retention job
+
+`ApplyRetention` (`retention.apply`), daily at 08:00 UTC (05:00 in São Paulo), `on_one_runner`, without overlapping.
+It calls `services::retention::purge(today)`, which runs in **one transaction** with `set_config('actaz.erasure', 'on',
+true)` (transaction-local), and logs four counts through `tracing` (`publications_scrubbed`, `revisions_deleted`,
+`reveal_logs_deleted`, `views_deleted`). Never content, sealed or not, and nothing in the activity log. It is
+idempotent: a second run on the same day purges nothing.
+
+## 4. Removing a member (soft delete and pseudonymization, F5 item 7, I11)
+
+ADM > Usuários & Perfis, "Remover" (`DELETE /adm/users/{member_id}`, `adm.users.manage`). The page asks for a
+confirmation. Another firm's member is a 404; nobody removes themselves, and the firm's last holder of
+`adm.users.manage` can't be removed (the page shows a pt-BR error and nothing changes).
+
+In one transaction (`services::member_removal::remove`), with a fresh pseudonym `usuario_removido_<uuid>`:
+
+1. The membership: `active = false`, `removed_at` set (a soft delete; the row stays and the page shows "Removido").
+2. The court credentials they hold (`holder_user_id`) are hard-deleted.
+3. They leave every allow-list of the firm (`case_members`).
+4. Their OAB registrations are deactivated, so the publication import stops searching them.
+5. The sealed-case view log: `user_id` → `NULL`, `user_pseudonym` → the pseudonym, on all their rows of this firm.
+6. The activity log keeps every row and its `user_id`; an `email` in the metadata (`auth.login`) becomes
+   `<pseudonym>@removido.invalid`.
+7. If they have no active membership left in any firm, the `users` row is pseudonymized: name = the pseudonym, e-mail
+   = `<pseudonym>@removido.invalid`, password scrambled, remember token and sessions removed, `deleted_at` set. Every
+   log and workflow record (deadline assignments and double checks, filing proofs, publication and deadline reviews,
+   hearings, calendar entries…) refers to the person by id only, so all of them now show the pseudonym. If the person
+   still works for another firm, the row is left alone (that firm still needs it) and only this firm's view log and
+   metadata are pseudonymized.
+
+The removal is logged as `firm_user.removed` with counts only. The logs stay for their own periods.
+
+## 5. Erasure requests on case data (F5 item 7)
+
+Dossier panel "Sigilo e credenciais" → "Pedido de eliminação de dados (LGPD)", for holders of
+`law.erasure_requests.manage` (seeded for Administrator) on a case they can see (`POST
+/erp/juridico/cases/{id}/pedidos-eliminacao`, the date the request was received).
+
+| Case | Answer | Logged |
+| --- | --- | --- |
+| Not finally archived | Refused: the 5-year period has not started | `lgpd.erasure_refused`, `reason = retention_not_started`, `retained_until = null` |
+| Archived, period running | Refused until the period's last day | `lgpd.erasure_refused`, `reason = retention_period_running`, `retained_until` |
+| Archived, period over | Accepted: the case's publication texts and expired views are purged now | `lgpd.erasure_fulfilled` with counts and `retention_ended_on` |
+
+Every refusal's metadata carries `received_on` and `legal_basis` ("LGPD art. 7º VI e art. 11 II d; art. 16 I; art.
+18 IV e VI"): the data is processed for the regular exercise of rights in judicial proceedings, not on consent, so
+Art. 18 VI does not reach it, and it is not "desnecessário" or "excessivo" (Art. 18 IV) while the period runs. The log
+never holds the requester's identity or case text.
+
+## 6. TODO(legal)
+
+1. Art. 16 I names "obrigação legal ou regulatória", while the basis during the period is Art. 7º VI. The refusal cites
+   both, as #81 F5 does; the final review should confirm the wording of the refusal.
+2. An erasure request after the period purges the data that has a period (publication texts, views). Whether the case
+   dossier itself (title, parties, deadlines) must then be erased is not decided in #81; it is kept.
+3. Periods for data not covered by #81 F5 (the rest of the activity log, dossiers, contacts and leads).

@@ -184,6 +184,13 @@ The soft deadline is `soft_offset_days` business days before the fatal date (def
 | `2026-12-03.8` | Outage entries extend a deadline only if they qualify ("or" rule); outage entries recorded before keep their effect (#98, item 6). |
 | `2026-12-03.9` | When an outage postpones the start day, the fatal date without that postponement is shown in a warning (#98, item 7). Dates unchanged. |
 | `2026-12-03.10` | A court-calendar `holiday` entry marked `civil_holiday` (state or municipal civil holiday) extends extrajudicial substantive deadlines (owner decision 2026-12-03). Seeded SP state and city holidays are marked. |
+| `2026-12-04.1` | Doubling warnings tell legal bans (Leis 10.259/2001 Art. 9º, 12.153/2009 Art. 7º, CPC Art. 229 §2º) from bans that rest on case law (#103, I2). Dates unchanged. |
+| `2026-12-04.2` | Reduced hours that postpone the end day add the warning `end_postponed_partial_hours` with the original date (#103, I8). Dates unchanged. |
+| `2026-12-04.3` | Electronic citation: the 4th business day after the confirmation is never protracted; warning when the 5th falls in the recess or a suspension (#103, I5). Can move a date one business day earlier. |
+| `2026-12-04.4` | New trigger `backward_from_event`: counting backwards from a hearing (#103, F4). |
+| `2026-12-04.5` | Optional alternate (portal) trigger; both dates computed, the earlier adopted (#103, F3). Deadlines without one are unchanged. |
+| `2026-12-04.6` | STF and STJ warnings: "DJ do dia", personal intimation, férias (#104). Dates unchanged; the férias days come from the court calendar. |
+| `2026-12-04.7` | Lei 5.010/1966 Art. 62 days (Carnaval, Semana Santa, 11/08, 01/11, 02/11, 08/12, 20/12–06/01) also apply at the STF (`J = 1`), per #81 round 2 H4; supersedes the STF exclusion of `2026-12-03.3` (#103/#104). Moves STF deadlines later on those days. |
 
 A stored calculation keeps the version that produced it. A recalculation (court calendar change, publication review)
 runs the current rules and proposes the new date for a user to accept; it never rewrites history silently.
@@ -222,8 +229,11 @@ Art. 62: "Além dos fixados em lei, serão feriados na Justiça Federal, **inclu
 | TST | `5.00` |
 | TSE | `6.00` |
 | STM | `7.00` |
+| STF (since rule `2026-12-04.7`) | `1.00` (any TR with J = 1) |
 
-The STF (`1.00`) stays out: it is outside Res. CNJ 455/2022 and keeps its own calendar (spike 0092). Regional courts
+The STF (`1.00`) was left out in #98 (outside Res. CNJ 455/2022, own calendar, spike 0092). The #81 round-2 decision
+H4 applies "feriados nacionais e art. 62 da Lei 5.010/66" to STF civil deadlines, so since rule `2026-12-04.7` the STF
+gets the Art. 62 days too, on top of its férias entries in the court calendar (§2b). Regional courts
 (TRT, TRE, military courts) are not "Tribunais Superiores" and get national holidays plus their own court calendar.
 This moves deadlines in those four courts **later**, because the statute says so explicitly. Example: published Thu
 12/02/2026 at the TST, 5 business days → Mon 23/02/2026 (Carnaval 16–17/02 skipped); at the TRT2 → Thu 19/02/2026.
@@ -369,6 +379,108 @@ this item and give no alternative.
 Example: TJSP, published Fri 27/11/2026 with eproc down 08h00–10h40 (160 minutes), 5 business days → start Mon 30/11,
 fatal **Mon 07/12/2026**; the warning gives **Fri 04/12/2026**.
 
+## 2b. #81 round 2 (#103, #104)
+
+Source: the second round of the #81 legal review (Gemini's answers are the decisions). Tests:
+`tests/deadline_engine_round2.rs` (engine, fixture calendars) and `tests/deadline_round2_http.rs` (HTTP, real
+seeds). Every expected date was counted by hand from a printed calendar; the counting is in the test comments.
+
+### I2: legal and case-law bans on doubling (rule `2026-12-04.1`)
+
+The warnings now say which bans are written in law and which are not:
+
+- **Lei 10.259/2001 Art. 9º** (planalto.gov.br, checked 2026-12-03): "Não haverá prazo diferenciado para a prática de
+  qualquer ato processual pelas pessoas jurídicas de direito público, inclusive a interposição de recursos, […]".
+- **Lei 12.153/2009 Art. 7º** (same wording, Juizados da Fazenda Pública).
+- **CPC Art. 229 §2º**: no doubling in electronic records (legal ban).
+- Case law only, no statute: no Fazenda doubling in concentrated constitutional review (STF), and no Art. 229
+  doubling in the Juizados of Lei 9.099/1995.
+
+### I8: reduced hours on the end day (rule `2026-12-04.2`)
+
+Art. 224 §1º CPC: "Os dias do começo e do vencimento do prazo serão protraídos para o primeiro dia útil seguinte, se
+coincidirem com dia em que o expediente forense for encerrado antes ou iniciado depois da hora normal […]". The
+engine keeps the postponement and adds `end_postponed_partial_hours`: "Vencimento adiado por expediente reduzido
+(art. 224, § 1º, CPC). Em autos eletrônicos, recomenda-se protocolar até a data original (…) por segurança."
+
+Example: TJSP, published Wed 03/02/2027, 3 business days: 04, 05, (08–09 Carnaval), 10/02 with reduced hours → fatal
+**Thu 11/02/2027**; the warning names 10/02/2027.
+
+### I5: electronic citation, the 4th day is never protracted (rule `2026-12-04.3`)
+
+The 4th business day after the confirmation is only the excluded start day: Art. 224 §1º no longer protracts it, so
+the 5th business day is always the first counted day (Res. CNJ 455/2022 Art. 20 §3º-B: "começa a correr no quinto dia
+útil seguinte à confirmação"). When the 5th business day falls inside the Art. 220 recess or a court suspension, the
+warning `electronic_citation_fifth_day_suspended` names the first day actually counted.
+
+| Example | Fatal date | Gemini's example |
+| --- | --- | --- |
+| Confirmed Mon 08/03/2027, 15 days, TJSP | **Tue 06/04/2027** (25/03 Quinta-feira Santa and 26/03 skipped) | Mon 05/04 (does not skip 25/03) |
+| Confirmed Mon 14/12/2026, 15 days, City of São Paulo | 5th business day 07/01 (TJSP recess excluded) → first counted Thu 21/01 → **Mon 15/02/2027** (25/01 and Carnaval 08–09/02 skipped) | Thu 11/02 (does not skip Carnaval) |
+| Confirmed Tue 02/02/2027, 5 days, TJSP | 4th day is 10/02 (reduced hours), not protracted → **Wed 17/02/2027** | — (18/02 before this rule) |
+
+The rule was followed as stated; the differences come from TJSP days Gemini's examples left out.
+
+### F4: counting backwards from a hearing (rule `2026-12-04.4`)
+
+Trigger `backward_from_event` (the hearing date). Rule: exclude the event day; step back day by day, skipping
+weekends, holidays, days without court business, court suspensions and the Art. 220 recess; the Nth business day
+reached is the last day to act. Skipping always moves the date **earlier**; the date is never moved later.
+
+- Only procedural deadlines in business days, without doubling or an alternate trigger
+  (`InvalidBackwardDeadline` otherwise).
+- If the Nth day has reduced hours or an outage, it moves to the previous full business day with the warning
+  `backward_boundary_moved_earlier` (**TODO(legal)**: Art. 224 §1º only protracts forward; the earlier date is kept).
+- Every result has the warning `backward_deadline`. Without a court calendar, `court_calendar_missing` says the date
+  may be LATER than the real one (a missing holiday moves a backward date later).
+- The calendar is loaded from `DeadlineRequest::calendar_from()`, which reaches back before the event.
+
+| Example | Fatal date |
+| --- | --- |
+| Hearing Thu 18/03/2027, 10 days, TJSP | **Thu 04/03/2027** (same as Gemini) |
+| Hearing Thu 28/01/2027, 10 days, City of São Paulo | 25/01 and 20/01–20/12 skipped → **Fri 11/12/2026** (same as Gemini); statewide TJSP → Mon 14/12/2026 |
+| Hearing Mon 15/02/2027, 3 days, TJSP | 3rd day 10/02 has reduced hours → **Fri 05/02/2027** |
+
+Hearings create the four presets (docs/domain/hearings.md §1a).
+
+### F3: the same act via DJEN and the portal (rule `2026-12-04.5`)
+
+A procedural deadline whose trigger is `availability` or `publication` may carry an alternate portal trigger
+(`intimation` or `tacit_electronic`; columns `alternate_trigger_kind`, `alternate_trigger_date`, both nullable). The
+engine computes both and adopts the **earlier** fatal date (the primary on a tie). `calculation.channels` keeps both
+dates and the warning `duplicate_channels` reads: "Duplicidade de canais (Tema 1.180 STJ × Res. CNJ 455/2022): data
+mais cedo adotada (…). Data pelo outro canal: (…). Conferir certidão nos autos." Stored deadlines without an
+alternate trigger are unchanged. The trigger is part of `DeadlineRequest`, so the publication import (#82) can fill it
+when it matches a portal intimation to a DJEN publication.
+
+Example (Gemini's, TJSP, 15 days): DJEN available Mon 08/03/2027 → **Thu 01/04/2027**; portal tacit Thu 18/03 →
+Mon 12/04/2027; the DJEN date is adopted. Gemini gives 31/03 and 09/04 because it does not skip the TJSP's
+Quinta-feira Santa (25/03).
+
+### #104: STF and STJ (rule `2026-12-04.6`)
+
+The férias themselves are court-calendar entries (court-calendar.md §9). The engine adds:
+
+- **STF, trigger `publication`:** `stf_dj_do_dia`: "No STF, 'DJ do dia' é tratado como data de publicação (Res. STF
+  700/2020, art. 3º); confirme a data de publicação na certidão do DJe." The form defaults STF deadlines to it.
+- **STF, portal trigger:** `stf_personal_intimation` (Res. STF 700/2020 art. 3º §1º: a private lawyer's deadline runs
+  from the DJe). The form and the store refuse a portal trigger at the STF unless "prerrogativa de intimação pessoal"
+  is ticked (`personal_intimation`).
+- **STF/STJ, a period touching 21–31/01 or 02–31/07:** `stf_collective_vacation` (Gemini's text: "Férias coletivas no
+  STF (RISTF art. 105): prazos cíveis suspensos, mas prazos penais e urgentes correm normalmente — confira o calendário
+  oficial do STF.") or `stj_collective_vacation` (RISTJ arts. 81 and 106).
+
+RISTF art. 105: "Não correm os prazos nos períodos de férias e recesso, salvo as hipóteses previstas em lei ou neste
+Regimento. § 1º Nos casos deste artigo, os prazos começam ou continuam a fluir no dia de reabertura do expediente."
+
+| Example | Fatal date |
+| --- | --- |
+| STF, "DJ do dia" Tue 09/03/2027, 5 days | **Tue 16/03/2027** (same as Gemini) |
+| STF, Gemini's H2: DJe divulgado Mon 08/03/2027 → published 09/03, 15 days | Semana Santa 24–26/03 skipped (Art. 62 II, rule `.7`) → **Fri 02/04/2027** (same as Gemini) |
+| STF, published Tue 29/06/2027, 5 days | 30/06, 01/07, férias, 02/08, 03/08 → **Wed 04/08/2027** |
+| STF, published Fri 18/12/2026, 5 days | recess and January férias → **Fri 05/02/2027** |
+| STJ, published Tue 30/06/2026, 5 days | **Thu 06/08/2026** |
+
 ## 3. Persistence, service and UI
 
 - **Migration** `2026_12_03_000300` adds these columns to `deadlines`, all nullable or defaulted: `trigger_kind`, `trigger_date`, `length`, `unit`, `doubled_reason`, `court_ref`, `calculation` (jsonb: trail, warnings, rule_version), and `soft_offset_days` (default 2). Existing columns stay. `availability_date` and `publication_date` are filled from the calculation.
@@ -409,3 +521,8 @@ If the source later cancels or changes that publication, each open deadline crea
 7. **Court suspensions (`DeadlineSuspension`, spike L4):** confirm that they suspend counting without affecting the Art. 224 §2º publication date, as the engine models the Art. 220 recess.
 8. **Doubling exceptions:** the engine never infers them and always warns. A lawyer should confirm the warnings' wording for Arts. 180 §2º, 183 §2º, 186 §4º and 229 §§1º–2º, and the two exclusions that rest on case law only (#98): no Fazenda doubling in concentrated constitutional review, and no Art. 229 doubling in the Juizados Especiais.
 9. **Art. 231 IX** (electronic citation, Lei 14.195/2021): implemented in #98 with the earlier reading (the 5th business day is the first counted day) and a warning. Confirm the reading, and whether Art. 220 recess or court-suspension days count among the 5 business days (the engine counts them, which is earlier).
+10. **Backward counting landing on reduced hours or an outage (#103, F4):** the engine moves the date to the previous full business day (never later). Confirm.
+11. **I5, the 4th business day (#103):** never protracted, even with reduced hours or an outage. Confirm.
+12. **STF and Lei 5.010/1966 Art. 62 (#104):** resolved by #81 round 2 H4 and applied since rule `2026-12-04.7`; the STF 2027 holiday suggestions were removed because code covers them. Open: STF closures outside Art. 62 in 2027 (e.g. Corpus Christi, Dia do Servidor) wait for the STF's 2027 act; without them a date can be one day earlier than the real one (safe direction).
+13. **RISTJ wording (#104):** arts. 81 and 106 were read from secondary sources; the STJ's official text could not be fetched.
+14. **Ação rescisória ending in the férias (#104):** Art. 975 §1º CPC: "Prorroga-se até o primeiro dia útil imediatamente subsequente o prazo a que se refere o caput, quando expirar durante férias forenses, recesso, feriados ou em dia em que não houver expediente forense." The STF/STJ férias are seeded as `deadline_suspension`, which does not extend a substantive deadline, so a rescisória ending in the férias keeps the earlier date. Whether superior-court férias are "férias forenses" for Art. 975 §1º stays open.

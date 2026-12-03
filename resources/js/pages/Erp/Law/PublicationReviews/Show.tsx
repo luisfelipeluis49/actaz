@@ -55,6 +55,14 @@ interface Props {
     legal_case: { id: number; title: string; case_number: string | null };
     tasks: { id: number; title: string; status: string; due_on: string | null }[];
     suggested_trigger_date: string | null;
+    /** #107 (G5): the date counted from a correction, shown for the lawyer to choose. */
+    correction: {
+        trigger_date: string;
+        from_new_availability: boolean;
+        fatal_deadline: string | null;
+        calculation: Calculation | null;
+        error: string | null;
+    } | null;
     can_decide: boolean;
 }
 
@@ -133,6 +141,7 @@ export default function PublicationReviewShow({
     legal_case,
     tasks,
     suggested_trigger_date,
+    correction,
     can_decide,
 }: Props) {
     const { status } = usePage<{ status?: string }>().props;
@@ -174,8 +183,10 @@ export default function PublicationReviewShow({
                 </p>
                 <p className="mt-1 text-sm text-slate-700">
                     {review.kind === 'cancelled'
-                        ? 'A fonte cancelou a publicação que originou este prazo.'
-                        : 'A fonte alterou o conteúdo da publicação que originou este prazo.'}{' '}
+                        ? publicationReviewStrings.cancelledBanner
+                        : publicationReviewStrings.changedBanner}
+                </p>
+                <p className="mt-1 text-sm text-slate-700">
                     Detectado em {formatDateBR(review.flagged_at)}. Nenhuma data foi alterada automaticamente.
                 </p>
                 {review.status !== 'pending' && (
@@ -283,12 +294,49 @@ export default function PublicationReviewShow({
                     )}
                 </Card>
 
+                {correction && (
+                    <Card id="correction-title" title={publicationReviewStrings.correctionTitle}>
+                        <dl className="grid gap-4 sm:grid-cols-2">
+                            <Detail term={publicationReviewStrings.correctionOriginal}>
+                                <span className="font-semibold tabular-nums">
+                                    {formatPlainDateBR(deadline.fatal_deadline)}
+                                </span>
+                            </Detail>
+                            <Detail term={publicationReviewStrings.correctionAlternative}>
+                                <span className="tabular-nums">
+                                    {correction.fatal_deadline ? formatPlainDateBR(correction.fatal_deadline) : '—'}
+                                </span>
+                            </Detail>
+                        </dl>
+                        <p className="mt-3 text-sm text-slate-600">
+                            {correction.from_new_availability
+                                ? publicationReviewStrings.correctionFromAvailability(
+                                      formatPlainDateBR(correction.trigger_date),
+                                  )
+                                : publicationReviewStrings.correctionFromDetection(
+                                      formatPlainDateBR(correction.trigger_date),
+                                  )}
+                        </p>
+                        <p className="mt-2 text-sm text-slate-600">{publicationReviewStrings.useCorrection}</p>
+                        {correction.error && <p className="mt-2 text-sm text-red-700">{correction.error}</p>}
+                        {correction.calculation && (
+                            <details className="mt-3">
+                                <summary className="cursor-pointer text-xs font-medium text-indigo-700 focus-visible:outline-2 focus-visible:outline-indigo-600">
+                                    Memória de cálculo a partir da retificação
+                                </summary>
+                                <div className="mt-2">
+                                    <CalculationTrail calculation={correction.calculation} />
+                                </div>
+                            </details>
+                        )}
+                    </Card>
+                )}
+
                 {review.status === 'pending' && can_decide && (
                     <Card id="decision-title" title="Decisão">
                         <DecisionForm
                             review={review}
                             deadline={deadline}
-                            publicationCancelled={publication.cancelled}
                             suggestedTriggerDate={suggested_trigger_date}
                         />
                     </Card>
@@ -308,17 +356,16 @@ export default function PublicationReviewShow({
 function DecisionForm({
     review,
     deadline,
-    publicationCancelled,
     suggestedTriggerDate,
 }: {
     review: ReviewView;
     deadline: DeadlineView;
-    publicationCancelled: boolean;
     suggestedTriggerDate: string | null;
 }) {
     const canRecalculate = deadline.is_open && deadline.can_recalculate;
+    // G4/G5 (#107): the form always starts on "keep", so nothing changes unless the lawyer chooses it.
     const form = useForm({
-        decision: deadline.is_open && publicationCancelled ? 'cancel' : 'keep',
+        decision: 'keep',
         trigger_date: suggestedTriggerDate ?? '',
         confirmed_fatal_deadline: '',
         reason: '',

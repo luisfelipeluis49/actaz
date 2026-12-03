@@ -157,6 +157,8 @@ pub fn routes(route: &mut Router) {
         route.post("/erp/juridico/audiencias", law::hearings::store);
         route.put("/erp/juridico/audiencias/{id}", law::hearings::update);
         route.delete("/erp/juridico/audiencias/{id}", law::hearings::destroy);
+        // Deadlines counted back from a hearing (#103, F4)
+        route.post("/erp/juridico/audiencias/{id}/prazos", law::hearing_deadlines::store);
         route.post("/erp/juridico/pericias", law::expert_examinations::store);
         route.put("/erp/juridico/pericias/{id}", law::expert_examinations::update);
         route.delete("/erp/juridico/pericias/{id}", law::expert_examinations::destroy);
@@ -198,6 +200,11 @@ pub fn routes(route: &mut Router) {
         route.delete(
             "/erp/juridico/processos-parados/regras/{id}",
             law::stagnation_rules::destroy,
+        );
+        // Statutory stall periods of a case (#106)
+        route.put(
+            "/erp/juridico/cases/{id}/prazos-legais-paralisacao",
+            law::case_stall_periods::update,
         );
         // Publication operations (#89, #90, #91)
         route.get(
@@ -247,6 +254,16 @@ pub fn routes(route: &mut Router) {
         route.post("/erp/juridico/cases/{id}/membros", law::case_members::store);
         route.delete("/erp/juridico/cases/{id}/membros/{user_id}", law::case_members::destroy);
         route.put("/erp/juridico/cases/{id}/sigilo-estrito", law::strict_seals::update);
+        // Lifting the secrecy, releasing the case, and LGPD erasure requests (#105)
+        route.post(
+            "/erp/juridico/cases/{id}/levantamento-sigilo",
+            law::secrecy_liftings::store,
+        );
+        route.post("/erp/juridico/cases/{id}/liberacao", law::case_releases::store);
+        route.post(
+            "/erp/juridico/cases/{id}/pedidos-eliminacao",
+            law::erasure_requests::store,
+        );
         route.get("/erp/juridico/cofre", law::court_credentials::index);
         route.post("/erp/juridico/cofre", law::court_credentials::store);
         route.put("/erp/juridico/cofre/{id}", law::court_credentials::update);
@@ -311,6 +328,8 @@ pub fn routes(route: &mut Router) {
         });
         route.get("/adm/users", adm::users::index);
         route.patch("/adm/users/{member_id}", adm::users::update);
+        // Removing a member: soft delete with pseudonymization (#105)
+        route.delete("/adm/users/{member_id}", adm::users::destroy);
         // Lawyers' OAB registrations (#27)
         route.post("/adm/users/{member_id}/oab", adm::oab_registrations::store);
         route.patch("/adm/oab/{id}", adm::oab_registrations::update);

@@ -1,16 +1,19 @@
 //! Stagnation alerts (#31): what counts as movement of a case, and the daily sweep that opens and resolves
 //! alerts. Behaviour spec: `docs/domain/stagnation-alerts.md`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::time::{Timestamp, Unit, civil};
 use serde_json::json;
 
-use crate::models::stagnation_alert::{ACTIVITY_PREFIX, STATUS_DISMISSED, STATUS_OPEN, STATUS_RESOLVED, SUBJECT_TYPE};
+use crate::models::stagnation_alert::{
+    ACTIVITY_PREFIX, KIND_THRESHOLD, STATUS_DISMISSED, STATUS_OPEN, STATUS_RESOLVED, SUBJECT_TYPE,
+};
 use crate::models::stagnation_rule::Thresholds;
 use crate::models::{Firm, LegalCase, StagnationAlert, record_activity};
+use crate::services::stall_periods;
 
 pub const TIMEZONE: &str = "America/Sao_Paulo";
 const ACTIVE_STATUS: &str = "active";
@@ -65,6 +68,8 @@ pub async fn last_movement_on(
 async fn movements(firm_id: i64, case_id: Option<i64>, now: Timestamp) -> laravel::Result<HashMap<i64, civil::Date>> {
     let today = sao_paulo_date(now)?;
     let excluded = format!("{ACTIVITY_PREFIX}%");
+    // Recording a milestone or a pending act (#106) is bookkeeping, not movement.
+    let settings_action = crate::http::handlers::law::case_stall_periods::UPDATED_ACTION;
     let case_type = CASE_SUBJECT_TYPE;
 
     // A deadline cancelled after a publication review (#91) counts as movement too.
@@ -91,6 +96,7 @@ async fn movements(firm_id: i64, case_id: Option<i64>, now: Timestamp) -> larave
             FROM activity_log
             WHERE firm_id = {firm_id}
               AND action NOT LIKE {excluded}
+              AND action <> {settings_action}
               AND ((subject_type = {case_type} AND subject_id IS NOT NULL)
                    OR json_typeof(metadata->'legal_case_id') = 'number')
         ),
@@ -136,9 +142,10 @@ pub struct SweepReport {
     pub suppressed: u32,
 }
 
-/// The daily job (#31): for every firm, resolves open alerts whose case moved (or no longer qualifies), refreshes
-/// the others, and opens one alert per active case without movement for at least its threshold. Idempotent:
-/// running it twice on the same day changes nothing. Never touches the case or its deadlines.
+/// The daily job (#31, #106): for every firm, resolves open alerts whose case moved (or no longer qualifies),
+/// refreshes the others, and opens the alerts a case should have: one for the firm's own threshold (#31) and one per
+/// statutory stall period (#106, `services::stall_periods`). Idempotent: running it twice on the same day changes
+/// nothing. Never touches the case, its status or its deadlines.
 pub async fn sweep(now: Timestamp) -> laravel::Result<SweepReport> {
     let mut report = SweepReport::default();
     for firm in Firm::query().order_by(Firm::id.asc()).get().await? {
@@ -147,6 +154,10 @@ pub async fn sweep(now: Timestamp) -> laravel::Result<SweepReport> {
     Ok(report)
 }
 
+/// Case statuses the sweep looks at. Enforcement periods keep running while a case is suspended or archived
+/// (`services::stall_periods`); the #31 threshold and Art. 485 only look at active cases.
+const SWEPT_STATUSES: &[&str] = &["active", "suspended", "archived"];
+
 /// [`sweep`] for one firm.
 pub async fn sweep_firm(firm_id: i64, now: Timestamp, report: &mut SweepReport) -> laravel::Result<()> {
     let thresholds = Thresholds::for_firm(firm_id).await?;
@@ -154,49 +165,65 @@ pub async fn sweep_firm(firm_id: i64, now: Timestamp, report: &mut SweepReport) 
         .filter(StagnationAlert::firm_id.eq(firm_id) & StagnationAlert::status.eq(STATUS_OPEN))
         .get()
         .await?;
-    if thresholds.is_empty() && open_alerts.is_empty() {
-        return Ok(());
-    }
 
     let today = sao_paulo_date(now)?;
     let movements = last_movements(firm_id, now).await?;
     let cases: HashMap<i64, LegalCase> = LegalCase::query()
-        .filter(LegalCase::firm_id.eq(firm_id) & LegalCase::status.eq(ACTIVE_STATUS))
+        .filter(LegalCase::firm_id.eq(firm_id) & LegalCase::status.is_in(SWEPT_STATUSES.iter().copied()))
         .get()
         .await?
         .into_iter()
         .map(|c| (c.id, c))
         .collect();
 
-    let mut still_open = Vec::new();
-    for mut alert in open_alerts {
-        let case = cases.get(&alert.legal_case_id);
-        let last = movements.get(&alert.legal_case_id).copied();
-        let assessment = case.and_then(|c| assess(c, last, &thresholds, today));
-        let moved = last.is_some_and(|date| date > alert.last_movement_on);
+    // What every case should have today, keyed by (case, kind).
+    let mut wanted: HashMap<(i64, String), Wanted> = HashMap::new();
+    for case in cases.values() {
+        let last = movements.get(&case.id).copied();
+        if let Some(stagnant) = assess(case, last, &thresholds, today) {
+            wanted.insert((case.id, KIND_THRESHOLD.to_string()), Wanted::threshold(stagnant));
+        }
+        for alert in stall_periods::statutory_alerts(&facts_of(case), last, today) {
+            wanted.insert((case.id, alert.kind.to_string()), Wanted::statutory(alert));
+        }
+    }
 
-        match assessment {
-            Some(stagnant) if !moved => {
-                let responsible = case.and_then(|c| c.responsible_user_id);
-                if alert.days_without_movement != stagnant.days
-                    || alert.threshold_days != stagnant.threshold
+    let mut still_open: HashSet<(i64, String)> = HashSet::new();
+    for mut alert in open_alerts {
+        let key = (alert.legal_case_id, alert.kind.clone());
+        let responsible = cases.get(&alert.legal_case_id).and_then(|c| c.responsible_user_id);
+        match wanted.get(&key) {
+            Some(want) if want.same_alert(&alert) => {
+                let days = clamp_days(want.days);
+                let threshold = clamp_days(want.threshold);
+                if alert.days_without_movement != days
+                    || alert.threshold_days != threshold
                     || alert.responsible_user_id != responsible
+                    || alert.legal_date != want.legal_date
                 {
                     update!(alert {
-                        days_without_movement: stagnant.days,
-                        threshold_days: stagnant.threshold,
+                        days_without_movement: days,
+                        threshold_days: threshold,
                         responsible_user_id: responsible,
+                        legal_date: want.legal_date,
                     })
                     .await?;
                     report.refreshed += 1;
                 }
-                still_open.push(alert.legal_case_id);
+                still_open.insert(key);
             }
-            _ => {
-                let reason = if moved {
-                    RESOLVED_BY_MOVEMENT
-                } else {
-                    RESOLVED_NOT_STAGNANT
+            want => {
+                let moved = movements
+                    .get(&alert.legal_case_id)
+                    .is_some_and(|date| *date > alert.last_movement_on);
+                let reason = match want {
+                    Some(want) if want.reference_on > alert.last_movement_on && counts_movement(&alert.kind) => {
+                        RESOLVED_BY_MOVEMENT
+                    }
+                    Some(want) if want.reference_on != alert.last_movement_on => RESOLVED_NOT_STAGNANT,
+                    Some(_) => RESOLVED_NEXT_STAGE,
+                    None if moved && counts_movement(&alert.kind) => RESOLVED_BY_MOVEMENT,
+                    None => RESOLVED_NOT_STAGNANT,
                 };
                 resolve(&mut alert, reason, now).await?;
                 report.resolved += 1;
@@ -204,38 +231,107 @@ pub async fn sweep_firm(firm_id: i64, now: Timestamp, report: &mut SweepReport) 
         }
     }
 
-    let mut latest_dismissed: HashMap<i64, StagnationAlert> = HashMap::new();
+    let mut latest_dismissed: HashMap<(i64, String), StagnationAlert> = HashMap::new();
     for alert in StagnationAlert::query()
         .filter(StagnationAlert::firm_id.eq(firm_id) & StagnationAlert::status.eq(STATUS_DISMISSED))
         .order_by(StagnationAlert::id.asc())
         .get()
         .await?
     {
-        latest_dismissed.insert(alert.legal_case_id, alert);
+        latest_dismissed.insert((alert.legal_case_id, alert.kind.clone()), alert);
     }
 
-    let mut ordered: Vec<&LegalCase> = cases.values().collect();
-    ordered.sort_by_key(|c| c.id);
-    for case in ordered {
-        if still_open.contains(&case.id) {
+    let mut ordered: Vec<(&(i64, String), &Wanted)> = wanted.iter().collect();
+    ordered.sort_by(|a, b| a.0.cmp(b.0));
+    for (key, want) in ordered {
+        if still_open.contains(key) {
             continue;
         }
-        let last = movements.get(&case.id).copied();
-        let Some(stagnant) = assess(case, last, &thresholds, today) else {
-            continue;
-        };
         if latest_dismissed
-            .get(&case.id)
-            .is_some_and(|dismissed| dismissed.suppresses(stagnant.last_movement_on, today))
+            .get(key)
+            .is_some_and(|dismissed| dismissed.suppresses_stage(want.stage.as_deref(), want.reference_on, today))
         {
             report.suppressed += 1;
             continue;
         }
-        open(case, stagnant).await?;
+        let Some(case) = cases.get(&key.0) else { continue };
+        open(case, &key.1, want).await?;
         report.opened += 1;
     }
 
     Ok(())
+}
+
+/// Why the job resolved an alert of a statutory period that moved on to its next step (300 → 365 days, ...). The
+/// next step opens as a new alert, so a dismissal only ever silences one step.
+pub const RESOLVED_NEXT_STAGE: &str = "next_stage";
+
+/// Whether movement of the case ends alerts of this kind. The enforcement periods (CPC Art. 921; Lei 6.830/1980
+/// Art. 40) run from a fixed milestone, and movement in the case does not stop them; Art. 485 III ends when the
+/// lawyer clears the pending act.
+fn counts_movement(kind: &str) -> bool {
+    kind == KIND_THRESHOLD || kind == stall_periods::KIND_STALLED_YEAR
+}
+
+/// The case facts the statutory rules read (dates and enums only, never sealed text).
+pub fn facts_of(case: &LegalCase) -> stall_periods::CaseFacts<'_> {
+    stall_periods::CaseFacts {
+        status: &case.status,
+        judicial: case.is_judicial(),
+        phase: case.phase.as_deref(),
+        enforcement_kind: case.enforcement_kind.as_deref(),
+        opened_on: case.opened_on,
+        unsuccessful_attempt_known_on: case.unsuccessful_attempt_known_on,
+        prescription_years: case.prescription_years,
+        plaintiff_pending_since: case.plaintiff_pending_since,
+    }
+}
+
+fn clamp_days(days: i64) -> i32 {
+    i32::try_from(days).unwrap_or(i32::MAX)
+}
+
+/// An alert a case should have today.
+#[derive(Clone, Debug)]
+struct Wanted {
+    stage: Option<String>,
+    reference_on: civil::Date,
+    days: i64,
+    threshold: i64,
+    legal_date: Option<civil::Date>,
+}
+
+impl Wanted {
+    fn threshold(stagnant: Stagnant) -> Self {
+        Self {
+            stage: None,
+            reference_on: stagnant.last_movement_on,
+            days: i64::from(stagnant.days),
+            threshold: i64::from(stagnant.threshold),
+            legal_date: None,
+        }
+    }
+
+    fn statutory(alert: stall_periods::StatutoryAlert) -> Self {
+        Self {
+            stage: Some(alert.stage),
+            reference_on: alert.reference_on,
+            days: alert.days,
+            threshold: alert.threshold,
+            legal_date: Some(alert.legal_date),
+        }
+    }
+
+    /// The open alert still stands for this: same stage, counted from the same date. A firm-threshold alert keeps
+    /// standing until the case moves (its stored movement date is not refreshed).
+    fn same_alert(&self, alert: &StagnationAlert) -> bool {
+        alert.stage == self.stage
+            && if alert.kind == KIND_THRESHOLD {
+                self.reference_on <= alert.last_movement_on
+            } else {
+                self.reference_on == alert.last_movement_on
+            }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -272,18 +368,22 @@ pub fn days_between(from: civil::Date, to: civil::Date) -> i64 {
         .unwrap_or(0)
 }
 
-async fn open(case: &LegalCase, stagnant: Stagnant) -> laravel::Result<StagnationAlert> {
+async fn open(case: &LegalCase, kind: &str, want: &Wanted) -> laravel::Result<StagnationAlert> {
     let alert = create!(StagnationAlert {
         firm_id: case.firm_id,
         legal_case_id: case.id,
         responsible_user_id: case.responsible_user_id,
-        last_movement_on: stagnant.last_movement_on,
-        days_without_movement: stagnant.days,
-        threshold_days: stagnant.threshold,
+        last_movement_on: want.reference_on,
+        days_without_movement: clamp_days(want.days),
+        threshold_days: clamp_days(want.threshold),
         status: STATUS_OPEN,
+        kind: kind,
+        stage: want.stage.clone(),
+        legal_date: want.legal_date,
     })
     .await?;
 
+    // Ids, kinds, dates and numbers only: the sweep sees sealed cases too (#28).
     record_activity(
         Some(alert.firm_id),
         None,
@@ -292,9 +392,12 @@ async fn open(case: &LegalCase, stagnant: Stagnant) -> laravel::Result<Stagnatio
         Some(alert.id),
         json!({
             "legal_case_id": alert.legal_case_id,
+            "kind": alert.kind,
+            "stage": alert.stage,
             "last_movement_on": alert.last_movement_on,
             "days_without_movement": alert.days_without_movement,
             "threshold_days": alert.threshold_days,
+            "legal_date": alert.legal_date,
         }),
     )
     .await?;
@@ -315,7 +418,7 @@ async fn resolve(alert: &mut StagnationAlert, reason: &str, now: Timestamp) -> l
         "stagnation_alert.resolved",
         Some(SUBJECT_TYPE),
         Some(alert.id),
-        json!({ "legal_case_id": alert.legal_case_id, "reason": reason }),
+        json!({ "legal_case_id": alert.legal_case_id, "kind": alert.kind, "reason": reason }),
     )
     .await?;
 

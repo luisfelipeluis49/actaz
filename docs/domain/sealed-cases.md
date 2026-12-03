@@ -1,15 +1,18 @@
 # Sealed cases and court credentials (Jurídico)
 
-Issue #28 (labels `needs-legal-review`, `lgpd`); strict secrecy and the view log: #99. AGENTS.md rule 3: sealed-case
-data and court credentials are encrypted at rest and never logged, sent to LLMs or exposed in error messages.
-Architecture: ADR 0014, amended by ADR 0017 (strict secrecy and view log).
+Issue #28 (labels `needs-legal-review`, `lgpd`); strict secrecy and the view log: #99; lifting the secrecy, retention
+and erasure: #105. AGENTS.md rule 3: sealed-case data and court credentials are encrypted at rest and never logged,
+sent to LLMs or exposed in error messages. Architecture: ADR 0014, amended by ADR 0017 (strict secrecy and view log)
+and ADR 0019 (retention and erasure). Retention periods: [retention.md](retention.md); processing activities:
+[ropa.md](ropa.md).
 
 Code: `src/models/legal_case.rs` (visibility helper, `CaseText`, sealing), `src/models/case_member.rs`,
 `src/models/court_credential.rs`, `src/models/sealed_case_view.rs`, `src/support/blind_index.rs`,
-`src/http/handlers/law/{cases, case_members, confidentiality, strict_seals, court_credentials,
-court_credential_reveals}.rs`, `src/console/sealed_keys.rs`, `resources/js/components/law/`,
+`src/http/handlers/law/{cases, case_members, confidentiality, strict_seals, secrecy_liftings, case_releases,
+erasure_requests, court_credentials, court_credential_reveals}.rs`, `src/services/{retention, member_removal}.rs`, `src/console/sealed_keys.rs`, `resources/js/components/law/`,
 `resources/js/pages/Erp/Law/Credentials/Index.tsx`.
-Tests: `tests/sealed_cases.rs`, `tests/sealed_publications.rs`, `tests/strict_secrecy.rs`, `tests/court_credentials.rs`.
+Tests: `tests/sealed_cases.rs`, `tests/sealed_publications.rs`, `tests/strict_secrecy.rs`, `tests/court_credentials.rs`,
+`tests/retention.rs`, `tests/erasure.rs`.
 
 ## Legal basis
 
@@ -144,9 +147,33 @@ that doesn't exist.
   `legal_case.sealed` with empty metadata.
 - Changing the responsible lawyer of an already sealed case does **not** add the new lawyer to the list; a manager
   adds them in the dossier. Otherwise `law.cases.manage` alone could grant access.
-- **Unsealing** (unchecking the box, `law.cases.sealed.manage` only): the text moves back to the plain columns, the
-  ciphertext is cleared, and `legal_case.unsealed` is logged. The allow-list rows are **kept** but have no effect while
-  the case is unsealed; sealing again restores the same members (plus the actor and responsible lawyer).
+- **Unsealing** is no longer done from the case form (#105): unticking the box of a sealed case is refused with
+  "Para retirar o sigilo, registre o levantamento no painel “Sigilo e credenciais” do processo." (the checkbox is
+  disabled there). The secrecy is lifted in two steps, below.
+
+## Lifting the secrecy (#105, #81 F6)
+
+When the court lifts the segredo de justiça, the dossier panel "Sigilo e credenciais" records it and then asks before
+anyone outside the allow-list can see the case. Who: `LegalCasePolicy::lift_secrecy`, i.e. `law.cases.manage` and
+`law.cases.sealed.manage` on a sealed case the user can see (others: 404 if they can't see it, 403 otherwise).
+
+1. **Record the lifting** (`POST /erp/juridico/cases/{id}/levantamento-sigilo`, `law::secrecy_liftings::store`): the
+   date of the decision (`secrecy_lifted_on`, required, not in the future) and the decision itself
+   (`secrecy_lift_decision`, required, up to 2,000 characters, **encrypted** with APP_KEY because it is entered while
+   the case is sealed; it stays encrypted after the release and is never sent to the page). The case **stays
+   sealed**: the allow-list still applies. Logged as `legal_case.secrecy_lifted` with `{ "lifted_on" }` only.
+2. **Release to the firm** (`POST /erp/juridico/cases/{id}/liberacao`, `law::case_releases::store`): the panel asks
+   **"Deseja liberar este processo para todo o escritório?"** ("Sim, liberar" / "Cancelar"), and the server requires
+   `confirm` to be accepted and the lifting to be recorded (409 otherwise). The case is then unsealed through
+   `LegalCase::unseal`: the text moves back to the plain columns, its publications and filing proofs are decrypted,
+   strict secrecy is turned off, and `legal_case.unsealed`, `legal_case.released` (and
+   `legal_case.strict_seal_disabled` if it was strict) are logged with `{}`.
+
+The allow-list rows are **kept** but have no effect while the case is unsealed; sealing again restores the same members
+(plus the actor and responsible lawyer) and clears the previous lifting. After the release the panel shows
+"Segredo de justiça levantado por decisão de dd/MM/yyyy".
+
+Out of scope: per-document secrecy (partial secrecy, F6), which waits for documents (GED #65, Vault #59).
 
 ## Strict secrecy (sigilo estrito, #99)
 
@@ -194,8 +221,14 @@ relaxes it.
 
 - **Who sees it:** the panel "Registro de acessos" in "Sigilo e credenciais" shows the latest 50 views (who, where,
   when) to everyone who can see the case (`SealedCaseViewPolicy::view_for_case`).
-- **Retention:** TODO(legal): not decided (#81 B8/D5 suggests keeping viewing logs 3–5 years). Rows are kept until
-  then; a purge would need a migration that relaxes the trigger.
+- **Retention (#105, #81 F5):** 5 years after the view or after the case's final archiving (status `closed` or
+  `archived` with `closed_on`), whichever is later. A view of a case that is still open is kept. The daily retention
+  job deletes expired rows ([retention.md](retention.md)).
+- **Erasure (#105, #81 I11):** the trigger (migration `2026_12_04_000200`, ADR 0019) still refuses every ordinary
+  `UPDATE` and `DELETE`. Inside a transaction that set `actaz.erasure = 'on'` it allows exactly two writes: the
+  pseudonymization of a removed member (`user_id` → `NULL`, `user_pseudonym` → `usuario_removido_<uuid>`, nothing
+  else changes) and the deletion of an expired row (the trigger re-checks the period). `legal_case_id` and `user_id`
+  are plain ids, not foreign keys, so the log never blocks deleting a user or a case.
 
 ## Allow-list
 
@@ -239,7 +272,11 @@ text is ciphertext. Lists sort sealed cases by their decrypted title in memory.
 ## Court credentials (Jurídico > Cofre)
 
 `court_credentials`: `firm_id`, `legal_case_id` (nullable), `court_ref` (J.TR, nullable), `portal_name`, `login`,
-`password`, `notes` (all three encrypted), `created_by_id`.
+`password`, `notes` (all three encrypted), `created_by_id`, `holder_user_id` (nullable, #105: the member whose
+personal login it is; empty for a firm login).
+
+Retention (#105, #81 F5): none. Deleting a credential (revocation) is a hard delete, and removing a member from the
+firm hard-deletes the credentials they hold (`holder_user_id`). Reveals are logged for 5 years after each reveal.
 
 | Method | Path | Handler | Permission |
 | --- | --- | --- | --- |
@@ -295,8 +332,8 @@ has neither.
 - Strict secrecy is the default for sealed cases, and administrators (`law.cases.all.view`) see every case, strict
   ones included (owner decisions 2026-12-03). Confirm with counsel that administrators who are not named in the
   procuração may see a sealed case (CPC Arts. 107 I and 189 §1º; EOAB Art. 15 §3º), with the view log as the control.
-- Retention of the sealed-case view log (`sealed_case_views`): #81 B8/D5 suggests 3–5 years. Not implemented.
-- What happens when the court lifts the secrecy, or when only some documents are sealed (partial secrecy)? ActaZ
-  models a whole-case flag and keeps the allow-list on unsealing.
+- Retention of the sealed-case view log: decided in #81 F5 and implemented in #105 (5 years, see above).
+- Lifting the secrecy: decided in #81 F6 and implemented in #105. Partial secrecy waits for documents (#65, #59).
 - Is encrypting the CNJ number required, or are the parties' names enough? ActaZ encrypts it.
-- Should sealed-case court credentials or reveals have a retention period (LGPD Art. 15–16)?
+- Court credentials and reveals: decided in #81 F5 and implemented in #105 (no retention for credentials; 5 years
+  for reveals).

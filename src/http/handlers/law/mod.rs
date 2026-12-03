@@ -21,9 +21,12 @@ pub mod deadline_starts;
 pub mod expert_examination_deadlines;
 pub mod expert_examinations;
 pub mod filing_proofs;
+// Deadlines counted back from a hearing (#103, F4)
+pub mod hearing_deadlines;
 pub mod hearings;
 pub mod publications;
-// Stagnation alerts (#31)
+// Stagnation alerts (#31) and statutory stall periods (#106)
+pub mod case_stall_periods;
 pub mod stagnation_alert_dismissals;
 pub mod stagnation_alerts;
 pub mod stagnation_rules;
@@ -31,3 +34,7 @@ pub mod strict_seals;
 // Publication operations (#89, #90, #91)
 pub mod caderno_runs;
 pub mod publication_reviews;
+// Retention, erasure and lifting the secrecy (#105)
+pub mod case_releases;
+pub mod erasure_requests;
+pub mod secrecy_liftings;

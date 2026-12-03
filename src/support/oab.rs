@@ -14,8 +14,14 @@ pub fn is_oab_section(state: &str) -> bool {
 
 /// Canonical form used for matching: digits plus an optional trailing letter, uppercase, without leading zeros.
 ///
-/// DJEN sends `numero_oab` as text (e.g. `"123456"`). Some sections append a letter to supplementary
-/// registrations... TODO(legal): confirm the official format of supplementary and intern registrations.
+/// DJEN sends `numero_oab` as text. The only format evidenced so far is the one recorded from the live API in spike
+/// 0007 / #27: zero-padded digits with a lowercase state (`"0999001"`, `"sp"`). Some sections are said to append a
+/// letter to supplementary registrations, so one trailing letter is accepted; spike 0007 documents no other suffix.
+///
+/// TODO(#107, #81 B11): a live, read-only check against `comunicaapi.pje.jus.br` of (a) the `numero_oab` formats
+/// DJEN returns for supplementary registrations and (b) whether the `numeroOab` query parameter accepts a letter
+/// suffix (we send the normalised value, e.g. `12345A`). It could not be run from the development environment for
+/// #107; the normaliser is unchanged until it is.
 pub fn normalize_number(input: &str) -> Option<String> {
     let compact: String = input
         .trim()
@@ -71,6 +77,26 @@ mod tests {
         assert_eq!(normalize_number("000"), None);
         assert_eq!(normalize_number("12a45"), None);
         assert_eq!(normalize_number("12345678"), None);
+    }
+
+    /// #107, #81 B11: the formats evidenced in the live sample recorded for #27 (spike 0007), and the separators
+    /// and trailing letter the normaliser accepts. Both sides of a match go through the same function.
+    #[test]
+    fn normalizes_the_formats_seen_in_the_djen_sample() {
+        // Recorded shape: zero-padded to seven digits, state in lowercase.
+        assert_eq!(normalize_number("0999001").as_deref(), Some("999001"));
+        assert_eq!(normalize_section("sp").as_deref(), Some("SP"));
+        // What a member types in the OAB registration form matches the DJEN value.
+        assert_eq!(normalize_number("999.001"), normalize_number("0999001"));
+        assert_eq!(normalize_number("999001"), normalize_number("0999001"));
+        // One trailing letter (supplementary registrations in some sections), any case, any separator.
+        assert_eq!(normalize_number("0012345a").as_deref(), Some("12345A"));
+        assert_eq!(normalize_number("12.345-A").as_deref(), Some("12345A"));
+        assert_eq!(normalize_number("12345/A").as_deref(), Some("12345A"));
+        // Anything else is not a registration number.
+        assert_eq!(normalize_number("A12345"), None);
+        assert_eq!(normalize_number("12345AB"), None);
+        assert_eq!(normalize_number("SP 12345"), None);
     }
 
     #[test]

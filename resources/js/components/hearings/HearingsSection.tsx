@@ -9,19 +9,32 @@ import {
     hearingTypeLabels,
     labelOf,
 } from '../../i18n/hearings';
+import HearingDeadlineDialog from './HearingDeadlineDialog';
 import HearingDialog from './HearingDialog';
-import type { HearingView, MemberOption } from './types';
+import type { HearingRule, HearingView, MemberOption } from './types';
 
 interface Props {
     caseId: number;
     hearings: HearingView[];
     members: MemberOption[];
     canManage: boolean;
+    /** Deadlines counted back from a hearing (#103). Empty or absent: no button. */
+    hearingRules?: HearingRule[];
+    canCreateDeadlines?: boolean;
 }
 
 /** "Audiências" section of the case dossier (#30). */
-export default function HearingsSection({ caseId, hearings, members, canManage }: Props) {
+export default function HearingsSection({
+    caseId,
+    hearings,
+    members,
+    canManage,
+    hearingRules = [],
+    canCreateDeadlines = false,
+}: Props) {
     const [editing, setEditing] = useState<HearingView | 'new' | null>(null);
+    const [deadlineFor, setDeadlineFor] = useState<HearingView | null>(null);
+    const rulesFor = (hearing: HearingView) => hearingRules.filter((r) => r.hearing_type === hearing.hearing_type);
 
     return (
         <section aria-labelledby="case-hearings" className="rounded-xl border border-slate-200 bg-white p-6">
@@ -75,6 +88,19 @@ export default function HearingsSection({ caseId, hearings, members, canManage }
                                 <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-700">
                                     {labelOf(hearingStatusLabels, hearing.status)}
                                 </span>
+                                {canManage &&
+                                    canCreateDeadlines &&
+                                    hearing.status !== 'cancelled' &&
+                                    rulesFor(hearing).length > 0 && (
+                                        <button
+                                            type="button"
+                                            className={buttonClass.small}
+                                            aria-label={t.backward.buttonLabel(formatPlainDate(hearing.date))}
+                                            onClick={() => setDeadlineFor(hearing)}
+                                        >
+                                            {t.backward.button}
+                                        </button>
+                                    )}
                                 {canManage && (
                                     <button
                                         type="button"
@@ -89,6 +115,15 @@ export default function HearingsSection({ caseId, hearings, members, canManage }
                         </li>
                     ))}
                 </ul>
+            )}
+
+            {deadlineFor !== null && (
+                <HearingDeadlineDialog
+                    hearing={deadlineFor}
+                    rules={rulesFor(deadlineFor)}
+                    members={members}
+                    onClose={() => setDeadlineFor(null)}
+                />
             )}
 
             {editing !== null && (

@@ -162,6 +162,12 @@ async fn seed_permissions() -> laravel::Result<Vec<Permission>> {
             "law",
             "Ver a auditoria da reconciliação dos cadernos do DJEN",
         ),
+        // LGPD erasure requests on case data (#105)
+        (
+            "law.erasure_requests.manage",
+            "law",
+            "Registrar e responder pedidos de eliminação de dados (LGPD) de processos",
+        ),
     ];
 
     let mut result = Vec::with_capacity(defs.len());

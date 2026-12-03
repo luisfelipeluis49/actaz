@@ -32,7 +32,7 @@ All tables are tenant-owned (`firm_id NOT NULL`). See migrations `2026_12_03_000
 
 ## 3. Import
 
-1. **Schedule.** A daily job, `ImportPublications`, runs at 03:15 America/Sao_Paulo. The scheduler works in UTC, so it is registered at 06:15 and 07:15 UTC, and a `when` predicate keeps only the run that falls in the local 03:00 hour. The DJEN cadernos are ready "a partir das 03:00". The job runs only when `DJEN_IMPORT_ENABLED=true`, which defaults to false until the API terms are legally reviewed (#81). It is scheduled with `on_one_runner` and `without_overlapping`.
+1. **Schedule.** A daily job, `ImportPublications`, runs at 03:15 America/Sao_Paulo. The scheduler works in UTC, so it is registered at 06:15 and 07:15 UTC, and a `when` predicate keeps only the run that falls in the local 03:00 hour. The DJEN cadernos are ready "a partir das 03:00". The job runs when `DJEN_IMPORT_ENABLED` is true, which is the default since #107 (#81 round 2, F1: the import may run for a commercial SaaS under the limits of §3.1); set it to false to turn it off. It is scheduled with `on_one_runner` and `without_overlapping`.
 2. **Window.** Each run's OAB queries re-query from 3 business days before today (national calendar) up to today. This picks up late items and cancellations. The weekly CNJ-number queries use a longer window (below), so consecutive catch-ups leave no gap.
 3. **Queries per firm.** The job sends targeted queries, never bulk ones:
    - one `ByOab` query for each distinct active (number, state) pair of an active member;
@@ -50,6 +50,43 @@ All tables are tenant-owned (`firm_id NOT NULL`). See migrations `2026_12_03_000
    - If it changed, the previous payload goes to `publication_revisions` and the row is updated. The hash covers the content fields only (text, status, cancellation, dates, the sorted recipients), so bookkeeping fields such as `updated_at` never create revisions.
 6. **Cancellation.** A publication counts as cancelled when the source sets `ativo = false`, `data_cancelamento` or `motivo_cancelamento`. The row keeps its case link. The cancellation is logged as `publication.cancelled`, and the UI shows a red banner. Open deadlines already created from it get a publication review (#91, [publication-reviews.md](publication-reviews.md)); nothing is changed automatically.
 7. **Per-firm storage.** A communication that concerns two firms is stored twice, once per firm.
+
+### 3.1 Limits under which the import is on (#107; #81 round 2, F1, G4, G5)
+
+Gemini's F1 answer (implemented as given) allows the DJEN import for a commercial SaaS under these limits, each one
+enforced in code and covered by a test:
+
+| Limit | Where | Test |
+| --- | --- | --- |
+| Query **only** by `numeroOab` + `ufOab` of the firm's **active** members' **active** registrations, and by `numeroProcesso` of **registered** active or suspended cases. No query by tribunal, text, party name or date alone | `Matcher::queries`, `MemberOabRegistration::active_pairs`, `queried_case_numbers` (`src/services/publications/import.rs`) | `tests/djen_source.rs::the_import_is_on_by_default_and_queries_only_the_firms_keys`, `tests/publications_import.rs::queries_use_active_members_pairs_and_case_numbers_only_when_planned` |
+| No query by the firm's own registration (sociedade): owner decision B7, the firm does not ask for intimations in its name | — | — |
+| Every DJEN API call goes through the one process-wide limiter (token bucket + exponential backoff, below) | `djen.rs` (search), `freshness.rs` (tribunal list), `reconciliation.rs` (caderno metadata) | `rate_limiter.rs` unit tests, `tests/djen_source.rs` |
+| Only publications linked to the firm (by CNJ number or a member's OAB pair) are stored; everything else is dropped in memory, without a row, a revision or a log | `store()` in `import.rs` | `tests/publications_import.rs::items_matching_nothing_leave_no_trace`, `tests/djen_source.rs` (default-on job) |
+| **No whole cadernos** (F1). The #89 caderno reconciliation downloads a tribunal's entire day (about 130 MB for TJSP), so it stays off: it needs its own `DJEN_CADERNO_ENABLED=true`, which must not be set while F1 stands, and `DJEN_IMPORT_ENABLED` never turns it on | `ReconcileCadernos` checks both flags; `DJEN_CADERNO_ENABLED` defaults to false | `tests/caderno_reconciliation.rs::turning_the_import_on_never_downloads_cadernos` |
+| The freshness check (#90) stays allowed: one small request a day for DJEN's tribunal list, no communications | `CheckTribunalFreshness` | `tests/tribunal_freshness.rs` |
+
+**Rate limiter** (`src/services/publications/rate_limiter.rs`, spike 0007 "Global rate limiter"). One serialised
+limiter per process (`DJEN_LIMITER`), one request at a time from one egress IP:
+
+- a token bucket of 20 requests refilled at one every 3 s (20 a minute, the budget seen in spike 0007), so the
+  import stays under DJEN's limit even when no `x-ratelimit-remaining` header comes back;
+- a 60 s pause once `x-ratelimit-remaining` reaches 0;
+- exponential backoff on consecutive HTTP 429s: 1, 2, 4, 8 and at most 16 minutes, never less than the minute the
+  DJEN spec asks for ("Ao receber um erro 429 orienta-se aguardar 1 minuto"); any other answer resets it. A page is
+  tried at most 3 times.
+
+The caderno file itself is downloaded from a presigned object-storage URL, not from the DJEN API, so that one
+download does not take a limiter token; the caderno is off anyway (F1).
+
+**Purpose (LGPD).** Publications are processed to monitor the firm's own cases and the intimations of its own
+lawyers (LGPD Art. 7º VI and IX; Art. 6º III for the minimisation above). The purpose is recorded in the
+[ROPA](ropa.md), rows 4 and 5.
+
+**B11 (OAB suffix formats).** The normaliser (`support::oab::normalize_number`) is tested against the only format
+evidenced so far, the live sample recorded for #27 (`"0999001"` with `"sp"`), plus separators and one trailing
+letter. Spike 0007 documents no other suffix format. The live, read-only check against `comunicaapi.pje.jus.br`
+(which formats DJEN returns for supplementary registrations, and whether `numeroOab` accepts a letter suffix) could
+not be run from the development environment for #107: `TODO(#107)` in `src/support/oab.rs`.
 
 ## 4. Inbox (Jurídico > Publicações)
 
@@ -97,7 +134,8 @@ See [ADR 0016](../adr/0016-publication-operations.md), decision 2.
 
 ### Caderno reconciliation (#89)
 
-With `DJEN_IMPORT_ENABLED=true` and `DJEN_CADERNO_ENABLED=true`, a daily job downloads the previous business day's
+**Off (F1, #107):** downloading whole cadernos is ruled out, so this stays off; see §3.1. With
+`DJEN_IMPORT_ENABLED=true` and `DJEN_CADERNO_ENABLED=true`, a daily job would download the previous business day's
 caderno (DJEN's full daily file) of each tribunal where the firm has active cases, checks its SHA-256 and reads it
 as a stream. Only communications of the firm's case numbers or of its members' OAB registrations are kept; the rest
 is discarded as it is read. Those the targeted queries had already stored are only counted; the others are imported
@@ -145,8 +183,8 @@ Nothing is backfilled. Only active registrations of active members are queried a
 
 ## 9. TODO(legal)
 
-1. DJEN API terms of use for automated commercial use (#81). The connector is off until this is cleared.
-2. The format of OAB numbers for supplementary and intern registrations, i.e. letter suffixes. The normaliser accepts one trailing letter.
+1. ~~DJEN API terms of use for automated commercial use~~: decided in #81 round 2 (F1); the import is on under the limits of §3.1 (#107).
+2. The format of OAB numbers for supplementary and intern registrations, i.e. letter suffixes: a technical check (B11), not a legal one. The normaliser accepts one trailing letter; the live check is `TODO(#107)` (§3.1).
 3. A retention period for `unmatched` and `dismissed` publications and their revisions (LGPD Art. 15–16).
-4. Publications in the society's name (CPC Art. 272 §1º): whether the firm must also match on the society registration. Not implemented.
+4. Publications in the society's name (CPC Art. 272 §1º): not needed by owner decision (B7, 2026-12-03): the firm does not ask for intimations in its name.
 5. Publication date and local holidays: the computed date uses the court calendar hook (`court_calendar()`, extended by #25). Spike 0007 TODO(legal) 3 still applies.

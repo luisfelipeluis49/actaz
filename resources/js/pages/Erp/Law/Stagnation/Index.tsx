@@ -6,7 +6,7 @@ import { formatPlainDateBR } from '../../../../components/deadlines/CalculationT
 import Pagination, { type PaginatorLink } from '../../../../components/erp/Pagination';
 import DismissDialog from '../../../../components/stagnation/DismissDialog';
 import type { StagnationAlertRow } from '../../../../components/stagnation/types';
-import { stagnationStrings as t } from '../../../../i18n/stagnation';
+import { stagnationAlertMessage, stagnationStrings as t } from '../../../../i18n/stagnation';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
 interface Filters {
@@ -141,7 +141,7 @@ export default function StagnationIndex({ firm, alerts, filters, practice_areas,
                                 {t.columns.responsible}
                             </th>
                             <th scope="col" className="px-4 py-3">
-                                {t.columns.lastMovement}
+                                {t.lastMovementOrMilestone}
                             </th>
                             <th scope="col" className="px-4 py-3">
                                 {t.columns.days}
@@ -177,6 +177,14 @@ export default function StagnationIndex({ firm, alerts, filters, practice_areas,
                                         </span>
                                     )}
                                     <span className="block text-xs text-slate-500">{areaLabel(row.practice_area)}</span>
+                                    <span className="mt-1 block text-xs font-medium text-slate-700">
+                                        {t.kinds[row.kind] ?? row.kind}
+                                    </span>
+                                    {row.kind !== 'threshold' && (
+                                        <span className="block text-xs text-amber-800">
+                                            {stagnationAlertMessage(row, formatPlainDateBR)}
+                                        </span>
+                                    )}
                                     {row.status === 'dismissed' && row.dismissed_reason && (
                                         <span className="mt-1 block text-xs text-slate-600">
                                             {row.dismissed_reason}

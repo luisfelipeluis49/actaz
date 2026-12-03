@@ -1,4 +1,5 @@
-//! Court calendar reference data (#25, #97): TJSP, TRF3 and TRT2 only (owner decision, spike 0008).
+//! Court calendar reference data (#25, #97): TJSP, TRF3 and TRT2 (owner decision, spike 0008), plus the STF and
+//! STJ férias and recess (#104).
 //!
 //! Idempotent: courts are matched by `J.TR`, units by external code, entries by `(import_source = "seed", key)`.
 //! Existing rows are never updated in place. A seed that carries a `revision_reason` and differs from the stored
@@ -14,7 +15,7 @@ use laravel::time::civil::Date;
 use crate::models::calendar_entry::{
     AppliesTo, CalendarEntry, CalendarEntryStatus, CalendarScope, EntryFields, insert_revision,
 };
-use crate::models::court::{Court, CourtCalendarYear, CourtUnit};
+use crate::models::court::{Court, CourtCalendarYear, CourtUnit, DEFAULT_TIME_ZONE};
 use crate::models::deadline_review::recalculate_for_entry_change;
 use crate::support::deadlines::CalendarEntryType;
 
@@ -59,6 +60,8 @@ pub async fn seed() -> laravel::Result<()> {
     let tjsp = court(8, 26, "TJSP", "Tribunal de Justiça do Estado de São Paulo", Some("SP")).await?;
     let trf3 = court(4, 3, "TRF3", "Tribunal Regional Federal da 3ª Região", None).await?;
     let trt2 = court(5, 2, "TRT2", "Tribunal Regional do Trabalho da 2ª Região", Some("SP")).await?;
+    let stf = court(1, 0, "STF", "Supremo Tribunal Federal", Some("DF")).await?;
+    let stj = court(3, 0, "STJ", "Superior Tribunal de Justiça", Some("DF")).await?;
     let sao_paulo = CourtUnit::find_or_create_comarca(&tjsp, "Comarca de São Paulo", "7066").await?;
     let units = Trf3Units {
         sede: unit(&trf3, None, "other", "Sede do Tribunal em São Paulo", "trf3-sede-sp").await?,
@@ -105,6 +108,13 @@ pub async fn seed() -> laravel::Result<()> {
     }
     entry(national_suggestions()).await?;
 
+    // #104: Brasília (DF) follows America/Sao_Paulo; the STJ's 2026 calendar also prints the 2027 days.
+    calendar_year(&stj, 2026, STJ_CALENDAR_2026).await?;
+    calendar_year(&stj, 2027, STJ_CALENDAR_2026).await?;
+    for seed in stf_entries(&stf).into_iter().chain(stj_entries(&stj)) {
+        entry(seed).await?;
+    }
+
     Ok(())
 }
 
@@ -131,11 +141,16 @@ async fn court(
     name: &str,
     state: Option<&str>,
 ) -> laravel::Result<Court> {
-    if let Some(existing) = Court::query()
+    // Every seeded court sits in a city on Brasília time (#103, G1). A row without a zone gets it; one set by hand stays.
+    let time_zone = Some(DEFAULT_TIME_ZONE.to_string());
+    if let Some(mut existing) = Court::query()
         .filter(Court::segment.eq(segment) & Court::tribunal_code.eq(tribunal_code))
         .first()
         .await?
     {
+        if existing.time_zone.is_none() {
+            update!(existing { time_zone: time_zone }).await?;
+        }
         return Ok(existing);
     }
 
@@ -145,6 +160,7 @@ async fn court(
         acronym: acronym.to_string(),
         name: name.to_string(),
         state: state.map(ToString::to_string),
+        time_zone: time_zone,
     })
     .await
 }
@@ -156,11 +172,15 @@ async fn unit(
     name: &str,
     external_code: &str,
 ) -> laravel::Result<CourtUnit> {
-    if let Some(existing) = CourtUnit::query()
+    let time_zone = unit_time_zone(external_code).map(ToString::to_string);
+    if let Some(mut existing) = CourtUnit::query()
         .filter(CourtUnit::court_id.eq(court.id) & CourtUnit::external_code.eq(external_code))
         .first()
         .await?
     {
+        if existing.time_zone.is_none() && time_zone.is_some() {
+            update!(existing { time_zone: time_zone }).await?;
+        }
         return Ok(existing);
     }
 
@@ -170,8 +190,18 @@ async fn unit(
         kind: kind.to_string(),
         name: name.to_string(),
         external_code: Some(external_code.to_string()),
+        time_zone: time_zone,
     })
     .await
+}
+
+/// Units whose local time differs from their court's (#103, G1; CPC Art. 213 parágrafo único): the TRF3's Turma
+/// Regional in Campo Grande (MS) is on UTC−4 with no daylight saving time.
+fn unit_time_zone(external_code: &str) -> Option<&'static str> {
+    match external_code {
+        "trf3-turma-ms" => Some("America/Campo_Grande"),
+        _ => None,
+    }
 }
 
 async fn calendar_year(court: &Court, year: i32, legal_basis: &str) -> laravel::Result<()> {
@@ -1144,4 +1174,240 @@ fn is_civil_holiday_key(key: &str) -> bool {
         || key.ends_with("-sp-corpus-christi")
         || key.ends_with("-sp-sexta-paixao")
         || key.ends_with("-09-07")
+}
+
+// #104: STF (J = 1) and STJ (J = 3). Read on 2026-12-03; quotations in docs/domain/court-calendar.md §9.
+const RISTF_URL: &str = "https://www.stf.jus.br/arquivo/cms/legislacaoregimentointerno/anexo/ristf.pdf";
+const RISTF_RECESS: &str = "RISTF, art. 78, §1º (redação da Emenda Regimental nº 50/2016): \"Constituem recesso os \
+                            feriados forenses compreendidos entre os dias 20 de dezembro e 6 de janeiro, inclusive.\"";
+const RISTF_VACATION: &str = "RISTF, arts. 78 (férias em janeiro e julho) e 105 (\"Não correm os prazos nos \
+                              períodos de férias e recesso\")";
+const STF_GDG_189: &str = "Portaria GDG nº 189, de 26/09/2025 (feriados e pontos facultativos de 2026 no STF)";
+const STF_124_URL: &str =
+    "https://noticias.stf.jus.br/postsnoticias/prazos-processuais-serao-suspensos-de-2-a-31-de-julho-no-stf-2/";
+const STF_NEWS_URL: &str = "https://noticias.stf.jus.br/";
+const STJ_CALENDAR_2026: &str = "Calendário STJ 2026 (com os feriados de 2027) e Lei 5.010/1966, Art. 62";
+const STJ_CALENDAR_URL: &str = "https://www.stj.jus.br/sites/portalp/SiteAssets/midias/Calendario_STJ_2026.pdf";
+const STJ_455_URL: &str = "https://www.stj.jus.br/sites/portalp/Paginas/Comunicacao/Noticias/2026/29062026-Prazos-processuais-ficam-suspensos-entre-os-dias-2-e-31-de-julho.aspx";
+const STJ_941_URL: &str =
+    "https://arpensp.org.br/noticia/prazos-processuais-no-tribunal-ficam-suspensos-a-partir-de-sabado-20";
+const RISTJ_VACATION: &str = "RISTJ, arts. 81 (férias de 2 a 31 de janeiro e de 2 a 31 de julho) e 106 (prazos não correm \
+                              nas férias); LC 35/1979, Art. 66, §1º";
+
+/// STF: the recess (20/12–06/01, RISTF art. 78 §1º) has no court business; the January (07–31/01) and July (02–31/07)
+/// férias suspend civil deadlines while the court still publishes (RISTF arts. 78 and 105; `deadline_suspension`), so
+/// counting resumes on the first business day after (art. 105 §1º). Where the year's act is not published yet (2027),
+/// the entry rests on the Regiment and says so. 2026 closures from Portaria GDG 189/2025 as the STF announced them.
+/// The Lei 5.010/1966 Art. 62 days (Carnaval, Semana Santa, 11/08, 01/11, 08/12, 20/12–06/01) are applied by code since
+/// rule `2026-12-04.7` (#81 round 2, H4), so 2027 needs no holiday rows. No calendar year is marked complete: the
+/// STF's 2027 act is not published, and the 2026 list was read from the court's news, not the act.
+fn stf_entries(stf: &Court) -> Vec<Seed> {
+    use CalendarEntryStatus::Active;
+    use CalendarEntryType::{DeadlineSuspension, Holiday, NoCourtBusiness, Recess};
+
+    let t = |key, status, kind, from, to, title: &str, basis: &str, url: &str| {
+        tribunal(stf, key, status, kind, from, to, title, basis, url)
+    };
+    let pending = "ato do STF para 2027 ainda não publicado (verificado em 03/12/2026)";
+    let regiment_2027 = format!("{RISTF_VACATION}; {pending}");
+    let jan_2026 = format!("{RISTF_VACATION}; prazos suspensos até 31/01/2026, conforme divulgado pelo STF");
+    let jul_2026 = format!("Portaria STF nº 124, de 08/06/2026 (Diretoria-Geral); {RISTF_VACATION}");
+
+    let mut seeds = vec![
+        t(
+            "stf-2026-recesso-janeiro",
+            Active,
+            Recess,
+            "2026-01-01",
+            "2026-01-06",
+            "Recesso forense",
+            RISTF_RECESS,
+            RISTF_URL,
+        ),
+        t(
+            "stf-2026-ferias-janeiro",
+            Active,
+            DeadlineSuspension,
+            "2026-01-07",
+            "2026-01-31",
+            "Férias coletivas — prazos cíveis suspensos",
+            &jan_2026,
+            RISTF_URL,
+        ),
+        t(
+            "stf-2026-ferias-julho",
+            Active,
+            DeadlineSuspension,
+            "2026-07-02",
+            "2026-07-31",
+            "Férias coletivas — prazos cíveis suspensos",
+            &jul_2026,
+            STF_124_URL,
+        ),
+        t(
+            "stf-2026-recesso-dezembro",
+            Active,
+            Recess,
+            "2026-12-20",
+            "2026-12-31",
+            "Recesso forense",
+            RISTF_RECESS,
+            RISTF_URL,
+        ),
+        t(
+            "stf-2027-recesso-janeiro",
+            Active,
+            Recess,
+            "2027-01-01",
+            "2027-01-06",
+            "Recesso forense",
+            RISTF_RECESS,
+            RISTF_URL,
+        ),
+        t(
+            "stf-2027-ferias-janeiro",
+            Active,
+            DeadlineSuspension,
+            "2027-01-07",
+            "2027-01-31",
+            "Férias coletivas — prazos cíveis suspensos",
+            &regiment_2027,
+            RISTF_URL,
+        ),
+        t(
+            "stf-2027-ferias-julho",
+            Active,
+            DeadlineSuspension,
+            "2027-07-02",
+            "2027-07-31",
+            "Férias coletivas — prazos cíveis suspensos",
+            &regiment_2027,
+            RISTF_URL,
+        ),
+        t(
+            "stf-2027-recesso-dezembro",
+            Active,
+            Recess,
+            "2027-12-20",
+            "2027-12-31",
+            "Recesso forense",
+            RISTF_RECESS,
+            RISTF_URL,
+        ),
+    ];
+
+    // 2026 closures announced by the STF under Portaria GDG 189/2025 (noticias.stf.jus.br, 31/03, 03/06, 07/08 and
+    // 28/10/2026). National holidays are applied by code and not repeated.
+    for (key, kind, from, to, title) in [
+        (
+            "stf-2026-semana-santa",
+            NoCourtBusiness,
+            "2026-04-01",
+            "2026-04-03",
+            "Semana Santa",
+        ),
+        (
+            "stf-2026-corpus-christi",
+            NoCourtBusiness,
+            "2026-06-04",
+            "2026-06-05",
+            "Corpus Christi e ponto facultativo",
+        ),
+        (
+            "stf-2026-08-10",
+            NoCourtBusiness,
+            "2026-08-10",
+            "2026-08-10",
+            "Ponto facultativo",
+        ),
+        (
+            "stf-2026-dia-do-advogado",
+            Holiday,
+            "2026-08-11",
+            "2026-08-11",
+            "Dia do Advogado e criação dos cursos jurídicos",
+        ),
+        (
+            "stf-2026-dia-do-servidor",
+            NoCourtBusiness,
+            "2026-10-30",
+            "2026-10-30",
+            "Dia do Servidor Público (transferido de 28/10)",
+        ),
+    ] {
+        seeds.push(t(key, Active, kind, from, to, title, STF_GDG_189, STF_NEWS_URL));
+    }
+
+    seeds
+}
+
+/// STJ: the recess (20/12–06/01) and the Art. 62 days are applied by code (Lei 5.010/1966, #98). Seeded here: the
+/// January (07–31/01) and July (02–31/07) férias as deadline suspensions (RISTJ arts. 81 and 106; LC 35/1979 Art. 66
+/// §1º; Portarias STJ/GP 941/2025 and 455/2026) and Corpus Christi, the only day of the STJ calendar the code does
+/// not know.
+fn stj_entries(stj: &Court) -> Vec<Seed> {
+    use CalendarEntryStatus::Active;
+    use CalendarEntryType::{DeadlineSuspension, NoCourtBusiness};
+
+    let t = |key, kind, from, to, title: &str, basis: &str, url: &str| {
+        tribunal(stj, key, Active, kind, from, to, title, basis, url)
+    };
+    let pending = "portaria do STJ ainda não publicada (verificado em 03/12/2026)";
+    let regiment_2027 = format!("{RISTJ_VACATION}; {pending}");
+    vec![
+        t(
+            "stj-2026-ferias-janeiro",
+            DeadlineSuspension,
+            "2026-01-07",
+            "2026-01-31",
+            "Férias forenses — prazos suspensos",
+            &format!("Portaria STJ/GP nº 941/2025 (prazos suspensos de 20/12/2025 a 31/01/2026); {RISTJ_VACATION}"),
+            STJ_941_URL,
+        ),
+        t(
+            "stj-2026-ferias-julho",
+            DeadlineSuspension,
+            "2026-07-02",
+            "2026-07-31",
+            "Férias forenses — prazos suspensos",
+            &format!("Portaria STJ/GP nº 455/2026; {RISTJ_VACATION}"),
+            STJ_455_URL,
+        ),
+        t(
+            "stj-2027-ferias-janeiro",
+            DeadlineSuspension,
+            "2027-01-07",
+            "2027-01-31",
+            "Férias forenses — prazos suspensos",
+            &regiment_2027,
+            STJ_CALENDAR_URL,
+        ),
+        t(
+            "stj-2027-ferias-julho",
+            DeadlineSuspension,
+            "2027-07-02",
+            "2027-07-31",
+            "Férias forenses — prazos suspensos",
+            &regiment_2027,
+            STJ_CALENDAR_URL,
+        ),
+        t(
+            "stj-2026-corpus-christi",
+            NoCourtBusiness,
+            "2026-06-04",
+            "2026-06-04",
+            "Corpus Christi",
+            STJ_CALENDAR_2026,
+            STJ_CALENDAR_URL,
+        ),
+        t(
+            "stj-2027-corpus-christi",
+            NoCourtBusiness,
+            "2027-05-27",
+            "2027-05-27",
+            "Corpus Christi",
+            STJ_CALENDAR_2026,
+            STJ_CALENDAR_URL,
+        ),
+    ]
 }

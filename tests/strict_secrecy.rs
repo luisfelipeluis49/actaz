@@ -463,14 +463,18 @@ async fn unsealing_turns_strict_secrecy_off_and_logs_it(app: Application) -> lar
     let mut f = fixture(&app).await?;
     make_strict(&mut f.sealed).await?;
 
-    app.put(format!("/erp/juridico/cases/{}", f.sealed.id))
+    // Unsealing goes through lifting the secrecy and confirming the release (#105, #81 F6).
+    app.post(format!("/erp/juridico/cases/{}/levantamento-sigilo", f.sealed.id))
         .acting_as(&f.partner_in)
         .form([
-            ("case_type", "judicial".to_string()),
-            ("title", TITLE.to_string()),
-            ("status", "active".to_string()),
-            ("case_number", CNJ_DIGITS.to_string()),
+            ("lifted_on", "2026-11-30"),
+            ("decision", "Decisão que levantou o sigilo"),
         ])
+        .await
+        .assert_redirect();
+    app.post(format!("/erp/juridico/cases/{}/liberacao", f.sealed.id))
+        .acting_as(&f.partner_in)
+        .form([("confirm", "1")])
         .await
         .assert_redirect();
 
@@ -509,7 +513,7 @@ async fn opening_a_sealed_dossier_logs_one_view_with_ids_only(app: Application) 
     let views = views_of(f.sealed.id).await?;
     assert_eq!(views.len(), 1, "one insert per page view");
     assert_eq!(views[0].firm_id, f.firm_a.id);
-    assert_eq!(views[0].user_id, f.partner_out.id);
+    assert_eq!(views[0].user_id, Some(f.partner_out.id));
     assert_eq!(views[0].surface, "dossier");
 
     // The raw row holds ids, the surface and a timestamp: no case text.
@@ -670,7 +674,7 @@ async fn administrators_see_every_strict_case_and_their_views_are_logged(app: Ap
         .acting_as(&admin)
         .await
         .assert_ok();
-    assert!(views_of(case.id).await?.iter().any(|v| v.user_id == admin.id));
+    assert!(views_of(case.id).await?.iter().any(|v| v.user_id == Some(admin.id)));
 
     // ...and may relax strict secrecy to recover a case nobody on its list can manage.
     app.put(strict_url(case.id))

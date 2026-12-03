@@ -60,11 +60,22 @@ export interface DerivedRule {
     length: number;
 }
 
+/** A deadline counted back from a hearing (#103, F4). */
+export interface HearingRule {
+    code: string;
+    title: string;
+    legal_basis: string;
+    actor: string;
+    hearing_type: string;
+    length: number;
+}
+
 export interface CourtEventsSection {
     hearings: HearingView[];
     examinations: ExaminationView[];
     members: MemberOption[];
     derived_rules: DerivedRule[];
+    hearing_rules?: HearingRule[];
     can_manage: boolean;
     can_create_deadlines: boolean;
 }

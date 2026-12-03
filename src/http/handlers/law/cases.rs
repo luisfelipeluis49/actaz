@@ -343,6 +343,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(case_id): Par
     let confidentiality: Confidentiality = confidentiality::for_case(&user, &legal_case).await?;
 
     let court_events = super::court_events::dossier_section(&user, &legal_case).await?;
+    let stall_periods = super::case_stall_periods::dossier_section(&user, &legal_case).await?;
     Ok(inertia::render(
         "Erp/Law/Cases/Show",
         props! {
@@ -357,6 +358,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(case_id): Par
             tasks => tasks,
             activity => activity,
             court_events => court_events,
+            stall_periods => stall_periods,
         },
     )
     .without_ssr())
@@ -386,6 +388,15 @@ pub async fn update(
     } else {
         legal_case.is_sealed
     };
+    // Lifting the secrecy has its own two-step flow (#105, #81 F6): record the decision, then confirm the release.
+    if legal_case.is_sealed && !sealed {
+        let mut errors = InvalidInput::new();
+        errors.add(
+            "is_sealed".to_string(),
+            "Para retirar o sigilo, registre o levantamento no painel “Sigilo e credenciais” do processo.".to_string(),
+        );
+        return Err(errors.into());
+    }
     let attrs = CaseAttributes::resolve(input, ctx.firm.id, legal_case.responsible_user_id).await?;
     let before = legal_case.clone();
     update!(legal_case {

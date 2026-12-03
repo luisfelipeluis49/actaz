@@ -25,6 +25,19 @@ export const publicationReviewStrings = {
     sectionIntro:
         'A fonte cancelou ou alterou a publicação que originou estes prazos. Nada foi alterado: decida para cada prazo se ele deve ser mantido, recalculado ou cancelado.',
     review: 'Revisar',
+    // #107, #81 round 2 G4/G5: what the lawyer is told; the fatal date is never changed automatically.
+    cancelledBanner:
+        'Comunicação cancelada no DJEN. Pela regra do art. 280 do CPC a intimação pode ser nula até republicação, mas o prazo foi mantido ativo por segurança — confira nos autos antes de cancelar.',
+    changedBanner:
+        'Publicação retificada: o prazo original foi mantido por segurança; abaixo está o prazo pela retificação. A retificação só reabre o prazo se corrigiu vício essencial do art. 272, § 2º, do CPC ou conteúdo substancial — decida qual data adotar.',
+    correctionTitle: 'Data contada da retificação',
+    correctionOriginal: 'Prazo fatal original (continua valendo)',
+    correctionAlternative: 'Prazo fatal contado da retificação (opção)',
+    correctionFromAvailability: (date: string) => `Retificação disponibilizada em ${date}.`,
+    correctionFromDetection: (date: string) =>
+        `O DJEN não informa a data da retificação; foi usada a data em que o ActaZ detectou o novo conteúdo (${date}).`,
+    useCorrection:
+        'Para adotar esta data, escolha “Recalcular” na decisão: a data da retificação já vem preenchida. Sem decisão, nada muda.',
 } as const;
 
 export function reviewPath(reviewId: number): string {

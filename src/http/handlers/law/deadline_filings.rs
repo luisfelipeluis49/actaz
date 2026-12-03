@@ -56,7 +56,11 @@ pub async fn store(
     if filing.late {
         return Ok(redirect.with(
             "warning",
-            "Protocolo registrado após o prazo fatal. Verifique a tempestividade antes da conferência.",
+            format!(
+                "Protocolo registrado após o prazo fatal, no horário local do juízo ({}; Art. 213, parágrafo único, \
+                 CPC). Verifique a tempestividade antes da conferência.",
+                filing.time_zone
+            ),
         ));
     }
     Ok(redirect.with(

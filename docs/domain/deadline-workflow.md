@@ -86,10 +86,13 @@ The legal basis for "the day counts until midnight":
 - Lei 11.419/2006 Art. 10 §1º: filings "serão considerados tempestivos os efetivados até as 24 (vinte e quatro) horas
   do último dia".
 
-(planalto.gov.br, read 2026-12-03.) `TODO(legal)`: the comparison uses São Paulo time, but Art. 213 parágrafo único
-uses the court's local time, which differs for courts in other time zones (AC, AM, MT, MS, RO, RR and parts of PA).
-Since the late flag is only a warning, this is tolerable for now; the planalto page of the CPC also carries a "Vide
-Lei nº 15.479, de 2026" note that was not checked.
+(planalto.gov.br, read 2026-12-03.) Since #103 (G1) the filing day is read in **the court's local time**, as Art. 213
+parágrafo único requires: the unit's `time_zone`, else its parent units', else the court's, else `America/Sao_Paulo`
+(`models::court::time_zone_for`; an invalid IANA name is skipped). Seeded: every court on `America/Sao_Paulo`, the
+TRF3's Turma Regional de Mato Grosso do Sul (`trf3-turma-ms`) on `America/Campo_Grande`. Example: fatal Mon 15/06/2026
+in Campo Grande, filed at 00h30 of 16/06 in São Paulo (23h30 of 15/06 there) → on time. The warning and the
+`deadline.filed` log row name the zone (`time_zone`). The planalto page of the CPC carries a "Vide Lei nº 15.479, de
+2026" note that was not checked.
 
 ## 3. Double-check (dupla checagem)
 

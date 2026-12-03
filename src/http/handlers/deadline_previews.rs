@@ -3,9 +3,9 @@ use laravel::prelude::*;
 use laravel::time::civil;
 use serde_json::{Value, json};
 
-use crate::http::handlers::deadlines::find_firm_case;
+use crate::http::handlers::deadlines::{alternate_trigger, find_firm_case, stf_channel_error};
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::deadline::{court_calendar, court_for};
+use crate::models::deadline::{calendar_for, court_for};
 use crate::models::{DeadlinePolicy, User};
 use crate::support::deadlines::{
     CourtRef, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit, MAX_LENGTH, SubstantiveNature, TriggerKind,
@@ -22,6 +22,9 @@ pub struct DeadlinePreviewQuery {
     pub unit: Option<LengthUnit>,
     pub doubled_reason: Option<DoubledReason>,
     pub substantive_nature: Option<SubstantiveNature>,
+    pub alternate_trigger_kind: Option<TriggerKind>,
+    pub alternate_trigger_date: Option<civil::Date>,
+    pub personal_intimation: Option<bool>,
     pub court_ref: Option<String>,
     #[default = 2]
     pub soft_offset_days: u32,
@@ -61,6 +64,20 @@ pub async fn show(
     }
 
     let court = court_for(explicit_court, &legal_case);
+    let alternate_trigger = match alternate_trigger(query.alternate_trigger_kind, query.alternate_trigger_date) {
+        Ok(alternate) => alternate,
+        Err((_, message)) => return Ok(Json(json!({ "ready": true, "error": message }))),
+    };
+    if let Some(message) = stf_channel_error(
+        &court,
+        trigger_kind,
+        alternate_trigger,
+        query.personal_intimation.unwrap_or(false),
+    ) {
+        return Ok(Json(
+            json!({ "ready": true, "court_ref": court.code(), "error": message }),
+        ));
+    }
     let request = DeadlineRequest {
         kind,
         trigger_kind,
@@ -71,9 +88,10 @@ pub async fn show(
         substantive_nature: query.substantive_nature,
         court: court.clone(),
         soft_offset_days: query.soft_offset_days,
+        alternate_trigger,
     };
 
-    let calendar = court_calendar(ctx.firm.id, &court, trigger_date).await?;
+    let calendar = calendar_for(ctx.firm.id, &request).await?;
     let response = match calendar.calculate(&request) {
         Ok(calculation) => json!({
             "ready": true,

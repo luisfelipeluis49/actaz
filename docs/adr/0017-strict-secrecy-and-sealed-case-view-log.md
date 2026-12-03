@@ -1,6 +1,6 @@
 # ADR 0017: Strict secrecy per sealed case and a sealed-case view log
 
-- **Status:** Accepted
+- **Status:** Accepted; amended by ADR 0019 (retention and erasure of the view log, #105)
 - **Date:** 2026-12-03
 - **Issue:** #99 (follow-up of the #81 legal review, item D1)
 - **Amends:** ADR 0014, decision 1 (the partner exception)
@@ -68,3 +68,12 @@ case; and every view of a sealed case is logged. Behaviour: `docs/domain/sealed-
 - Because the view-log foreign keys block deletes, hard-deleting a firm, case or user with logged views fails.
   ActaZ has no hard delete of those today; LGPD erasure of a user (when built) must handle this log explicitly.
 - List pages are not logged (cost and noise); only pages that open one sealed case are.
+
+## Amendment (ADR 0019, #105, 2026-12-03)
+
+- The view log's `legal_case_id` and `user_id` are plain ids, no longer foreign keys, so it never blocks deleting a
+  user or a case. `user_id` is nullable, and `user_pseudonym` holds `usuario_removido_<uuid>` for a removed member.
+- The trigger still refuses every ordinary `UPDATE` and `DELETE`. Inside a transaction that set `actaz.erasure`, it
+  allows only the pseudonymization of a removed member and the deletion of an expired row.
+- Retention (#81 F5): 5 years after the view or after the case's final archiving, whichever is later, applied by the
+  daily retention job. The TODO(legal) above on retention is resolved.

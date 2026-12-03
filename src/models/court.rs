@@ -15,6 +15,8 @@ pub struct Court {
     pub acronym: String,
     pub name: String,
     pub state: Option<String>,
+    /// IANA time zone of the court's seat (#103, G1), e.g. `America/Sao_Paulo`. NULL = `America/Sao_Paulo`.
+    pub time_zone: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -31,6 +33,9 @@ pub struct CourtUnit {
     pub external_code: Option<String>,
     #[default]
     pub active: bool,
+    /// IANA time zone where the unit sits, when it differs from the court's (#103, G1; CPC Art. 213 parágrafo
+    /// único), e.g. `America/Campo_Grande` for the TRF3's units in Mato Grosso do Sul. NULL = the parent's or court's.
+    pub time_zone: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -190,4 +195,35 @@ impl CourtPolicy {
             .await
             .is_ok_and(|membership| membership.is_some())
     }
+}
+
+/// Default zone when neither the unit nor the court records one: the firm's (AGENTS.md: `America/Sao_Paulo`).
+pub const DEFAULT_TIME_ZONE: &str = "America/Sao_Paulo";
+
+/// The court's local time zone for CPC Art. 213 parágrafo único ("O horário vigente no juízo perante o qual o ato deve
+/// ser praticado será considerado para fins de atendimento do prazo."; #103, G1): the unit's zone, else its
+/// ancestors', else the court's, else `America/Sao_Paulo`. A value that is not a valid IANA zone is skipped, so a bad
+/// row can never break a filing.
+pub async fn time_zone_for(court: &CourtRef) -> laravel::Result<String> {
+    let Some(court_row) = Court::for_ref(court).await? else {
+        return Ok(DEFAULT_TIME_ZONE.to_string());
+    };
+
+    let mut candidates = Vec::new();
+    for unit_id in CourtUnit::chain_for(&court_row, court).await? {
+        if let Some(unit) = CourtUnit::query().filter(CourtUnit::id.eq(unit_id)).first().await? {
+            candidates.push(unit.time_zone);
+        }
+    }
+    candidates.push(court_row.time_zone);
+
+    Ok(candidates
+        .into_iter()
+        .flatten()
+        .find(|zone| is_valid_time_zone(zone))
+        .unwrap_or_else(|| DEFAULT_TIME_ZONE.to_string()))
+}
+
+pub fn is_valid_time_zone(zone: &str) -> bool {
+    laravel::time::tz::TimeZone::get(zone).is_ok()
 }

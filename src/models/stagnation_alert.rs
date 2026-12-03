@@ -15,6 +15,8 @@ pub const ALERT_STATUSES: [&str; 3] = [STATUS_OPEN, STATUS_DISMISSED, STATUS_RES
 /// (`services::stagnation::last_movements`), or an alert would resolve itself the day after it opened.
 pub const ACTIVITY_PREFIX: &str = "stagnation_alert.";
 pub const SUBJECT_TYPE: &str = "StagnationAlert";
+/// The firm's own threshold (#31). Statutory kinds (#106) are in `services::stall_periods`.
+pub const KIND_THRESHOLD: &str = "threshold";
 
 /// An active case with no movement for at least its threshold (#31). Opened and resolved by the daily job
 /// (`services::stagnation::sweep`), dismissed by a lawyer. At most one `open` row per case (partial unique
@@ -39,6 +41,13 @@ pub struct StagnationAlert {
     pub dismissed_until: Option<civil::Date>,
     pub dismissed_at: Option<Timestamp>,
     pub resolved_at: Option<Timestamp>,
+    /// [`KIND_THRESHOLD`] (#31) or a statutory kind of #106 (`services::stall_periods`).
+    #[default]
+    pub kind: String,
+    /// The step of the kind that fired (`services::stall_periods`); `None` for [`KIND_THRESHOLD`].
+    pub stage: Option<String>,
+    /// The statutory date the alert points at (one year of stall, end of suspension, prescription).
+    pub legal_date: Option<civil::Date>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -54,6 +63,12 @@ impl StagnationAlert {
         self.status == STATUS_DISMISSED
             && last_movement_on <= self.last_movement_on
             && self.dismissed_until.is_none_or(|until| today < until)
+    }
+
+    /// [`Self::suppresses`] for an alert of the same kind at `stage` (#106): a dismissal only silences its own
+    /// stage, so the next step of a statutory period (300 → 365 days, 180 → 90 → 30 days) alerts again.
+    pub fn suppresses_stage(&self, stage: Option<&str>, reference_on: civil::Date, today: civil::Date) -> bool {
+        self.stage.as_deref() == stage && self.suppresses(reference_on, today)
     }
 
     /// The firm's alert with this ID if its case is visible to the user (sealed-case helpers, #28), else 404.

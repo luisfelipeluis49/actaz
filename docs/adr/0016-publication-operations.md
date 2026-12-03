@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-03
-- **Issues:** #91, #90, #89 (spike 0007 drafts 6, 4 and 3)
+- **Issues:** #91, #90, #89 (spike 0007 drafts 6, 4 and 3); decision 4 and the amendments marked #107
 
 ## Context
 
@@ -97,6 +97,37 @@ tribunal's file, streamed in memory and discarded; nothing was written to disk o
 - The download sits behind a `CadernoSource` trait; tests use `FakeCadernoSource` with ZIPs built in memory from
   synthetic items.
 
+### 4. The import on by default, under the round-2 limits (#107; #81 round 2, F1, G4, G5, B11)
+
+Gemini's round-2 answers are the decisions (#81). F1 allows the DJEN import for a commercial SaaS under limits, so:
+
+- **`DJEN_IMPORT_ENABLED` defaults to true** (`src/config/services.rs`, `.env.example`). It can still be set to false.
+- **Targeted queries only:** `numeroOab` + `ufOab` of active members' active registrations, and `numeroProcesso` of
+  registered active or suspended cases. No query by the firm's registration (owner decision B7), by tribunal, text or
+  party.
+- **Rate limiting:** every DJEN API call (search, tribunal list, caderno metadata) goes through the one process-wide
+  limiter, now a token bucket (20 requests, one token every 3 s) with exponential backoff on consecutive 429s
+  (1 → 16 minutes, reset by any other answer), on top of the 60 s pause when `x-ratelimit-remaining` hits zero.
+- **Storage:** only publications linked to the firm are stored; the rest are dropped in memory. The purpose goes in
+  the ROPA (#105).
+- **No whole cadernos.** F1 rules out downloading entire cadernos, which is exactly what decision 3 (#89) does. The
+  reconciliation therefore **stays off**: it keeps its own `DJEN_CADERNO_ENABLED` (default false), which must not be
+  set while F1 stands, and turning the import on never turns it on (the job checks both flags; tested). The code is
+  kept for a future decision or a CNJ agreement. The freshness check (decision 2) stays allowed: one small request a
+  day, no communications.
+- **G4 (cancelled communication):** the review banner says the intimation may be void until republished (CPC Art.
+  280) and that the fatal date is unchanged; the decision form starts on "keep" (it used to pre-select "cancel"), so
+  nothing changes without the lawyer's choice.
+- **G5 (corrected communication):** the original, earlier fatal date stays active. The review page shows, side by
+  side, the date counted from the correction (computed by the #24 engine with the stored rule, from the new
+  availability date, or from the day ActaZ detected the new content when DJEN kept the old date), and pre-fills it
+  for "Recalcular". Only deadlines counted from the availability date get it. Only the lawyer's decision changes
+  the deadline.
+- **B11:** see `docs/domain/publications.md` §3.1. The live suffix check is a `TODO(#107)`.
+
+The G4/G5 banner texts are in `resources/js/components/deadlines/PublicationReviews.tsx`
+(`publicationReviewStrings.cancelledBanner` / `changedBanner`).
+
 ## Consequences
 
 - Recalculation never needs new engine code: it rebuilds the request with `request_for` and changes only the
@@ -104,6 +135,7 @@ tribunal's file, streamed in memory and discarded; nothing was written to disk o
 - Deadlines created before the engine (#24) can only be kept or cancelled.
 - The caderno is a coverage check, not a capture path: it only looks at tribunals where the firm has active cases,
   so an OAB-only communication from another tribunal is still left to the targeted OAB queries.
-- Enabling the reconciliation downloads up to about 130 MB a day per large tribunal. It stays off by default.
+- Enabling the reconciliation downloads up to about 130 MB a day per large tribunal. It stays off by default, and
+  F1 (decision 4) rules it out for now.
 - The freshness warning is a heuristic: a small tribunal can legitimately send nothing for two business days. N is
   configurable for that reason.

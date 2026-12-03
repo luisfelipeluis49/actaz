@@ -19,6 +19,8 @@ pub struct CourtRef {
 const FEDERAL_JUSTICE_SEGMENT: u8 = 4;
 /// CNJ segment `J = 3`: Superior Tribunal de Justiça (Res. CNJ 65/2008).
 const STJ_SEGMENT: u8 = 3;
+/// CNJ segment `J = 1`: Supremo Tribunal Federal.
+const STF_SEGMENT: u8 = 1;
 /// CNJ segments `J = 5, 6, 7` (Trabalho, Eleitoral, Militar da União): with `TR = 00` they are the TST, TSE and STM.
 const HIGHER_COURT_SEGMENTS_WITH_TR_00: [u8; 3] = [5, 6, 7];
 
@@ -90,18 +92,19 @@ impl CourtRef {
 
     /// Whether the Lei 5.010/1966 Art. 62 holidays apply: "Além dos fixados em lei, serão feriados na Justiça Federal,
     /// inclusive nos Tribunais Superiores". That is the Justiça Federal (J = 4), the STJ (J = 3) and the TST, TSE and
-    /// STM (J = 5, 6, 7 with TR = 00) since rule version `2026-12-03.3` (#98). The STF (J = 1) keeps its own calendar
-    /// (spike 0092), and the regional labour, electoral and military courts are not "Tribunais Superiores".
+    /// STM (J = 5, 6, 7 with TR = 00) since rule version `2026-12-03.3` (#98), and the STF (J = 1) since `2026-12-04.7`
+    /// (#81 round 2, H4: STF civil deadlines skip "feriados nacionais e art. 62 da Lei 5.010/66"). The regional
+    /// labour, electoral and military courts are not "Tribunais Superiores".
     /// TODO(legal): whether Art. 62 also binds the regional labour courts (court-calendar.md L2).
     pub fn observes_federal_justice_holidays(&self) -> bool {
         match (self.segment, self.tribunal) {
-            (Some(FEDERAL_JUSTICE_SEGMENT | STJ_SEGMENT), _) => true,
+            (Some(FEDERAL_JUSTICE_SEGMENT | STJ_SEGMENT | STF_SEGMENT), _) => true,
             (Some(segment), Some(0)) => HIGHER_COURT_SEGMENTS_WITH_TR_00.contains(&segment),
             _ => false,
         }
     }
 
-    /// Whether the court is one of the "Tribunais Superiores" of Lei 5.010/1966 Art. 62 (STJ, TST, TSE, STM).
+    /// Whether the court is the STF or one of the "Tribunais Superiores" of Lei 5.010/1966 Art. 62 (STJ, TST, TSE, STM).
     pub fn is_higher_court(&self) -> bool {
         self.observes_federal_justice_holidays() && !self.is_federal_justice()
     }

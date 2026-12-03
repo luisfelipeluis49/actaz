@@ -2,7 +2,7 @@
 //! secrecy setting and view log, and the case's court credentials. Only built for a case the user may see
 //! (`LegalCase::find_visible`).
 
-use laravel::time::Timestamp;
+use laravel::time::{Timestamp, civil};
 use serde::Serialize;
 
 use crate::models::court_credential::{CourtCredential, CourtCredentialPolicy};
@@ -10,6 +10,7 @@ use crate::models::sealed_case_view::ViewLogRow;
 use crate::models::{
     CaseMember, CaseMemberPolicy, FirmUser, LegalCase, LegalCasePolicy, SealedCaseView, SealedCaseViewPolicy, User,
 };
+use crate::services::retention;
 
 #[derive(Serialize)]
 pub struct Confidentiality {
@@ -29,6 +30,14 @@ pub struct Confidentiality {
     can_view_credentials: bool,
     can_manage_credentials: bool,
     credentials: Vec<CredentialRow>,
+    /// Lifting the secrecy (#105, #81 F6): the decision's date, once recorded. The decision text is never sent.
+    secrecy_lifted_on: Option<civil::Date>,
+    /// The user may record the lifting and release the case (`LegalCasePolicy::lift_secrecy`).
+    can_lift_secrecy: bool,
+    /// The user may register a data subject's erasure request (`law.erasure_requests.manage`).
+    can_handle_erasure: bool,
+    /// Last day of the case's 5-year retention period, once it was finally archived (`services::retention`).
+    retention_until: Option<civil::Date>,
 }
 
 #[derive(Serialize)]
@@ -127,5 +136,9 @@ pub async fn for_case(user: &User, legal_case: &LegalCase) -> laravel::Result<Co
         can_view_credentials,
         can_manage_credentials: CourtCredentialPolicy::create(user, legal_case.firm_id).await,
         credentials,
+        secrecy_lifted_on: legal_case.secrecy_lifted_on,
+        can_lift_secrecy: LegalCasePolicy::lift_secrecy(user, legal_case).await,
+        can_handle_erasure: LegalCasePolicy::handle_erasure_request(user, legal_case).await,
+        retention_until: retention::archived_on(legal_case).map(retention::retention_ends_on),
     })
 }

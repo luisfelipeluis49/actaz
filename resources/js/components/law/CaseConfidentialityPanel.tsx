@@ -1,5 +1,6 @@
 import { Form, Link, router } from '@inertiajs/react';
-import { formatTimestampBR } from '../../i18n/cases';
+import { useState } from 'react';
+import { formatIsoDateBR, formatTimestampBR } from '../../i18n/cases';
 import CredentialReveal from './CredentialReveal';
 import SealedBadge from './SealedBadge';
 
@@ -16,6 +17,191 @@ export interface Confidentiality {
     can_view_credentials: boolean;
     can_manage_credentials: boolean;
     credentials: { id: number; portal_name: string; court_ref: string | null }[];
+    /** Lifting the secrecy (#105): the decision's date, once recorded. */
+    secrecy_lifted_on: string | null;
+    can_lift_secrecy: boolean;
+    can_handle_erasure: boolean;
+    /** Last day of the 5-year retention period, once the case was finally archived. */
+    retention_until: string | null;
+}
+
+/** The question asked before a case whose secrecy was lifted becomes visible to the whole firm (#81 F6). */
+export const RELEASE_QUESTION = 'Deseja liberar este processo para todo o escritório?';
+
+const fieldClass =
+    'w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 aria-[invalid=true]:border-red-500';
+const primaryButtonClass =
+    'rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:opacity-50';
+const secondaryButtonClass =
+    'rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900';
+
+/** Records the lifting (date and decision), then asks before releasing the case to the firm (#105). */
+function SecrecyLifting({ caseId, liftedOn }: { caseId: number; liftedOn: string | null }) {
+    const [confirming, setConfirming] = useState(false);
+
+    if (liftedOn) {
+        return (
+            <div className="mt-3 rounded-lg border border-sky-200 bg-sky-50/60 p-3">
+                <p className="text-xs text-slate-700">
+                    Sigilo levantado por decisão de {formatIsoDateBR(liftedOn)}. O processo continua visível só para os
+                    membros autorizados e os administradores até ser liberado.
+                </p>
+                {confirming ? (
+                    <div role="alertdialog" aria-labelledby="case-release-question" className="mt-2">
+                        <p id="case-release-question" className="text-sm font-medium text-slate-900">
+                            {RELEASE_QUESTION}
+                        </p>
+                        <div className="mt-2 flex gap-2">
+                            <button
+                                type="button"
+                                autoFocus
+                                className={primaryButtonClass}
+                                onClick={() =>
+                                    router.post(
+                                        `/erp/juridico/cases/${caseId}/liberacao`,
+                                        { confirm: true },
+                                        { preserveScroll: true },
+                                    )
+                                }
+                            >
+                                Sim, liberar
+                            </button>
+                            <button type="button" className={secondaryButtonClass} onClick={() => setConfirming(false)}>
+                                Cancelar
+                            </button>
+                        </div>
+                    </div>
+                ) : (
+                    <button
+                        type="button"
+                        className={`mt-2 ${secondaryButtonClass}`}
+                        onClick={() => setConfirming(true)}
+                    >
+                        Liberar para o escritório
+                    </button>
+                )}
+            </div>
+        );
+    }
+
+    return (
+        <Form
+            action={`/erp/juridico/cases/${caseId}/levantamento-sigilo`}
+            method="post"
+            options={{ preserveScroll: true }}
+            className="mt-3 grid gap-2 rounded-lg border border-slate-200 p-3"
+        >
+            {({ errors, processing }) => (
+                <>
+                    <h3 className="text-xs font-medium uppercase tracking-wider text-slate-500">Levantar o sigilo</h3>
+                    <p id="case-lift-hint" className="text-xs text-slate-600">
+                        Registre a decisão que levantou o segredo de justiça. Depois disso, você ainda precisará
+                        confirmar a liberação do processo para o escritório.
+                    </p>
+                    <div>
+                        <label htmlFor="case-lift-lifted_on" className="mb-1 block text-xs font-medium text-slate-700">
+                            Data da decisão
+                        </label>
+                        <input
+                            id="case-lift-lifted_on"
+                            name="lifted_on"
+                            type="date"
+                            required
+                            aria-invalid={Boolean(errors.lifted_on)}
+                            aria-describedby={errors.lifted_on ? 'case-lift-lifted_on-error' : 'case-lift-hint'}
+                            className={fieldClass}
+                        />
+                        {errors.lifted_on && (
+                            <p id="case-lift-lifted_on-error" className="mt-1 text-xs text-red-600">
+                                {errors.lifted_on}
+                            </p>
+                        )}
+                    </div>
+                    <div>
+                        <label htmlFor="case-lift-decision" className="mb-1 block text-xs font-medium text-slate-700">
+                            Decisão
+                        </label>
+                        <textarea
+                            id="case-lift-decision"
+                            name="decision"
+                            rows={3}
+                            required
+                            maxLength={2000}
+                            aria-invalid={Boolean(errors.decision)}
+                            aria-describedby={errors.decision ? 'case-lift-decision-error' : undefined}
+                            className={fieldClass}
+                        />
+                        {errors.decision && (
+                            <p id="case-lift-decision-error" className="mt-1 text-xs text-red-600">
+                                {errors.decision}
+                            </p>
+                        )}
+                    </div>
+                    <div>
+                        <button type="submit" disabled={processing} className={primaryButtonClass}>
+                            Registrar levantamento
+                        </button>
+                    </div>
+                </>
+            )}
+        </Form>
+    );
+}
+
+/** A data subject's erasure request on the case's data (LGPD, #105). */
+function ErasureRequest({ caseId, retentionUntil }: { caseId: number; retentionUntil: string | null }) {
+    return (
+        <div className="mt-6">
+            <h3 className="text-xs font-medium uppercase tracking-wider text-slate-500">
+                Pedido de eliminação de dados (LGPD)
+            </h3>
+            <p id="case-erasure-hint" className="mt-2 text-xs text-slate-600">
+                {retentionUntil
+                    ? `Os dados do processo são conservados até ${formatIsoDateBR(retentionUntil)} (5 anos após o arquivamento definitivo) para o exercício regular de direitos (LGPD, art. 7º, VI). Pedidos recebidos antes disso são recusados, e a recusa fica registrada.`
+                    : 'Enquanto o processo não for arquivado definitivamente, os dados são conservados para o exercício regular de direitos (LGPD, art. 7º, VI); o prazo de 5 anos começa no arquivamento. Pedidos de eliminação são recusados, e a recusa fica registrada.'}
+            </p>
+            <Form
+                action={`/erp/juridico/cases/${caseId}/pedidos-eliminacao`}
+                method="post"
+                options={{ preserveScroll: true }}
+                className="mt-2 flex flex-wrap items-end gap-2"
+            >
+                {({ errors, processing }) => (
+                    <>
+                        <div>
+                            <label
+                                htmlFor="case-erasure-received_on"
+                                className="mb-1 block text-xs font-medium text-slate-700"
+                            >
+                                Data de recebimento do pedido
+                            </label>
+                            <input
+                                id="case-erasure-received_on"
+                                name="received_on"
+                                type="date"
+                                required
+                                aria-invalid={Boolean(errors.received_on)}
+                                aria-describedby={
+                                    errors.received_on
+                                        ? 'case-erasure-hint case-erasure-received_on-error'
+                                        : 'case-erasure-hint'
+                                }
+                                className={fieldClass}
+                            />
+                        </div>
+                        <button type="submit" disabled={processing} className={primaryButtonClass}>
+                            Registrar pedido
+                        </button>
+                        {errors.received_on && (
+                            <p id="case-erasure-received_on-error" className="w-full text-xs text-red-600">
+                                {errors.received_on}
+                            </p>
+                        )}
+                    </>
+                )}
+            </Form>
+        </div>
+    );
 }
 
 /** Where a sealed case was opened (`models::sealed_case_view::SURFACE_*`). */
@@ -50,8 +236,12 @@ export default function CaseConfidentialityPanel({
         candidates,
         can_view_credentials,
         credentials,
+        secrecy_lifted_on,
+        can_lift_secrecy,
+        can_handle_erasure,
+        retention_until,
     } = confidentiality;
-    if (!is_sealed && !can_view_credentials) {
+    if (!is_sealed && !can_view_credentials && !can_handle_erasure && !secrecy_lifted_on) {
         return null;
     }
 
@@ -99,6 +289,7 @@ export default function CaseConfidentialityPanel({
                             )}
                         </div>
                     )}
+                    {can_lift_secrecy && <SecrecyLifting caseId={caseId} liftedOn={secrecy_lifted_on} />}
                     <ul className="mt-3 divide-y divide-slate-100">
                         {members.map((member) => (
                             <li key={member.user_id} className="flex items-center justify-between gap-2 py-2 text-sm">
@@ -209,6 +400,13 @@ export default function CaseConfidentialityPanel({
                 </div>
             )}
 
+            {!is_sealed && secrecy_lifted_on && (
+                <p className="mb-6 text-sm text-slate-600">
+                    Segredo de justiça levantado por decisão de {formatIsoDateBR(secrecy_lifted_on)}; processo liberado
+                    para o escritório.
+                </p>
+            )}
+
             {can_view_credentials && (
                 <div>
                     <h3 className="text-xs font-medium uppercase tracking-wider text-slate-500">
@@ -246,6 +444,8 @@ export default function CaseConfidentialityPanel({
                     </Link>
                 </div>
             )}
+
+            {can_handle_erasure && <ErasureRequest caseId={caseId} retentionUntil={retention_until} />}
         </section>
     );
 }

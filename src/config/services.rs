@@ -68,11 +68,14 @@ impl TjspCalendar {
     }
 }
 
-/// DJEN publication import (#27, ADR 0013). Off by default until the API terms are legally reviewed (#81).
+/// DJEN publication import (#27, ADR 0013, ADR 0016 decision 4). On by default since #107 (#81 round 2, F1), under
+/// limits: targeted queries only (active members' OAB pairs and registered cases' CNJ numbers), the process-wide rate
+/// limiter, and unmatched items discarded. Whole cadernos are ruled out (F1), so `caderno_enabled` is a separate
+/// switch that the import never turns on.
 #[derive(Clone, Section)]
 pub struct Djen {
-    /// Enables the scheduled import (`DJEN_IMPORT_ENABLED=true`).
-    #[env("DJEN_IMPORT_ENABLED", default = false)]
+    /// The scheduled targeted import. On by default (#107); `DJEN_IMPORT_ENABLED=false` turns it off.
+    #[env("DJEN_IMPORT_ENABLED", default = true)]
     pub import_enabled: bool,
 
     /// Base URL of the public Comunica API.
@@ -87,8 +90,9 @@ pub struct Djen {
     #[env("DJEN_FRESHNESS_BUSINESS_DAYS", default = 2)]
     pub freshness_business_days: u32,
 
-    /// Daily caderno reconciliation (#89), on top of `DJEN_IMPORT_ENABLED`. Downloads whole cadernos (up to about
-    /// 130 MB a day for TJSP), so it is off by default.
+    /// Daily caderno reconciliation (#89). Downloads whole cadernos (up to about 130 MB a day for TJSP), which #81
+    /// round 2 F1 rules out, so it stays off: it needs its own `DJEN_CADERNO_ENABLED=true`, never set in production
+    /// while F1 stands, and turning the import on never turns it on.
     #[env("DJEN_CADERNO_ENABLED", default = false)]
     pub caderno_enabled: bool,
 }
