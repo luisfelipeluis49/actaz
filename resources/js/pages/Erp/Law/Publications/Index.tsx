@@ -28,7 +28,11 @@ interface PublicationRow {
 
 interface Props {
     firm: { id: number; name: string };
-    publications: { data: PublicationRow[]; links: PaginatorLink[]; total: number };
+    publications: {
+        data: PublicationRow[];
+        links: PaginatorLink[];
+        total: number;
+    };
     filters: { status: string };
     counts: { key: string; count: number }[];
 }
@@ -76,7 +80,12 @@ export default function PublicationsIndex({ firm, publications, filters, counts 
                 })}
             </nav>
 
-            <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+            <div
+                className="overflow-x-auto rounded-xl border border-slate-200 bg-white focus-visible:outline-2 focus-visible:outline-indigo-600"
+                tabIndex={0}
+                role="region"
+                aria-label="Lista de publicações"
+            >
                 <table className="min-w-full divide-y divide-slate-200 text-sm">
                     <caption className="sr-only">
                         Publicações — {labelFor(publicationFilterLabels, filters.status)} ({publications.total})

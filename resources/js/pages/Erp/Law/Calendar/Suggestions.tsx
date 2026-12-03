@@ -81,9 +81,10 @@ export default function CalendarSuggestions({ firm, suggestions, can_manage }: P
                                                     href={s.source_url}
                                                     target="_blank"
                                                     rel="noreferrer noopener"
-                                                    className="text-indigo-700 hover:underline focus-visible:outline-2 focus-visible:outline-indigo-600"
+                                                    className="text-indigo-700 underline underline-offset-2 hover:text-indigo-900 focus-visible:outline-2 focus-visible:outline-indigo-600"
                                                 >
-                                                    Fonte<span className="sr-only"> (abre em nova aba)</span>
+                                                    Fonte
+                                                    <span className="sr-only"> (abre em nova aba)</span>
                                                 </a>
                                             </>
                                         )}
@@ -95,7 +96,8 @@ export default function CalendarSuggestions({ firm, suggestions, can_manage }: P
                                             href={`/erp/juridico/calendario/sugestoes/${s.id}/aprovacao`}
                                             className="rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
                                         >
-                                            Conferir e aprovar<span className="sr-only"> {s.title}</span>
+                                            Conferir e aprovar
+                                            <span className="sr-only"> {s.title}</span>
                                         </Link>
                                         <button
                                             type="button"
