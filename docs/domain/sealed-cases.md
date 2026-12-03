@@ -81,7 +81,9 @@ A case is **visible** to a user when it belongs to the user's current firm and e
 user is in `case_members` for it. Permissions (`law.cases.view`, `law.cases.manage`, ...) are checked on top of that by
 the policies, as before. Active members whose profile holds `law.cases.sealed.manage` also see every sealed case of
 their firm that is **not strict** (`strict_seal = false`, see above); an inactive member, or another firm's
-administrator, does not. A strict case is visible to its allow-list only.
+administrator, does not. Active members whose profile holds `law.cases.all.view` (the firm's owners and
+administrators; owner decision 2026-12-03) see **every** case of their firm, strict ones included. A strict case is
+otherwise visible to its allow-list only.
 
 The strict rule lives inside `LegalCase::visible_to` (and `LegalCase::can_view` asks the database through
 `can_view_id`, so both agree), so every surface listed below follows it without its own check: the cases list and
@@ -148,11 +150,14 @@ that doesn't exist.
 
 ## Strict secrecy (sigilo estrito, #99)
 
-`legal_cases.strict_seal` (boolean, default `false`; a CHECK constraint keeps it `false` unless `is_sealed`).
+`legal_cases.strict_seal` (boolean, column default `false`; a CHECK constraint keeps it `false` unless `is_sealed`).
+**Sealing a case turns it on** (owner decision 2026-12-03): a newly sealed case is strict until someone allowed
+relaxes it.
 
-- **Effect:** the partner exception no longer applies; only the case's `case_members` see the case, everywhere (see
-  Visibility). Everyone else, partners included, gets 404.
-- **Who may set it:** someone **on the allow-list** who is a partner (`law.cases.sealed.manage`) or the case's
+- **Effect:** the partner exception no longer applies; only the case's `case_members` **and the firm's
+  administrators** (`law.cases.all.view`) see the case, everywhere (see Visibility). Everyone else, partners
+  included, gets 404.
+- **Who may set it:** an administrator (`law.cases.all.view`), or someone **on the allow-list** who is a partner (`law.cases.sealed.manage`) or the case's
   responsible lawyer, with `law.cases.view` (`LegalCasePolicy::manage_strict_seal`). Being on the list is required, so
   nobody can lock themselves out, and a partner who sees the case only through the partner exception can't use it
   (403; the panel tells them to authorize themselves first). Users who can't see the case get 404; an unsealed case
@@ -160,12 +165,11 @@ that doesn't exist.
 - **Where:** the "Sigilo e credenciais" panel of the dossier, "Ativar / Desativar sigilo estrito"
   (`PUT /erp/juridico/cases/{id}/sigilo-estrito`, field `strict`, handler `law::strict_seals::update`). Not in the
   case form, because the responsible lawyer may lack `law.cases.manage` and `law.cases.sealed.manage`.
-- **Unsealing** turns it off (`LegalCase::write_text`), and sealing again starts non-strict.
+- **Unsealing** turns it off (`LegalCase::write_text`), and sealing again starts strict.
 - **Activity:** `legal_case.strict_seal_enabled` and `legal_case.strict_seal_disabled` (also when unsealing turns it
   off), metadata `{}`.
-- **Known gap:** if a strict case's allow-list holds no partner and not the responsible lawyer, nobody can turn strict
-  off or change the list from the product (the allow-list is managed with `law.cases.sealed.manage` by someone who sees
-  the case). Removing the last member is already refused. Open question for the owner (see TODO list).
+- **Recovery:** administrators see every strict case, so they can always relax it or fix its allow-list, even when
+  the list holds no partner and not the responsible lawyer. Their views are logged like anyone else's.
 
 ## View log (#99)
 
@@ -197,7 +201,8 @@ that doesn't exist.
 
 Dossier panel "Sigilo e credenciais" (`CaseConfidentialityPanel.tsx`). Everyone who can see the case sees the list;
 holders of `law.cases.sealed.manage` who can see the case (every non-strict sealed case of their firm, on the list or
-not; a strict case only from the list) can add active firm members and remove members.
+not; a strict case only from the list, unless they also hold `law.cases.all.view`) can add active firm members and
+remove members.
 
 | Method | Path | Handler | Rule |
 | --- | --- | --- | --- |
@@ -287,13 +292,10 @@ has neither.
 - Who besides the parties' counsel may access a sealed case inside the firm under Art. 189 §1 and Art. 107 I
   ("apenas o advogado constituído")? Interns (estagiários), the firm's other lawyers not constituted in the case,
   administrative staff? ActaZ leaves it to the firm's allow-list and seals with the acting user and responsible lawyer.
-- Partners (`law.cases.sealed.manage`) see every non-strict sealed case (owner decision above); strict secrecy (#99)
-  walls a case off from partners not on its list. Confirm with counsel that the default (partners see) matches the
-  firm's powers of attorney when a partner is not named in the procuração (EOAB Art. 15 §3º), or whether strict
-  should become the default.
+- Strict secrecy is the default for sealed cases, and administrators (`law.cases.all.view`) see every case, strict
+  ones included (owner decisions 2026-12-03). Confirm with counsel that administrators who are not named in the
+  procuração may see a sealed case (CPC Arts. 107 I and 189 §1º; EOAB Art. 15 §3º), with the view log as the control.
 - Retention of the sealed-case view log (`sealed_case_views`): #81 B8/D5 suggests 3–5 years. Not implemented.
-- A strict case whose allow-list has no partner and not the responsible lawyer can't be un-stricted or have its list
-  changed from the product. Should a firm owner have a break-glass path (itself logged)?
 - What happens when the court lifts the secrecy, or when only some documents are sealed (partial secrecy)? ActaZ
   models a whole-case flag and keeps the allow-list on unsealing.
 - Is encrypting the CNJ number required, or are the parties' names enough? ActaZ encrypts it.

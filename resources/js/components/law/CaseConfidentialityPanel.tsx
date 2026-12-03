@@ -66,15 +66,15 @@ export default function CaseConfidentialityPanel({
                     <SealedBadge />
                     <p className="mt-2 text-sm text-slate-600">
                         {strict_seal
-                            ? 'Sigilo estrito: só os membros abaixo veem este processo, inclusive entre os sócios (art. 189, § 1º, do CPC).'
-                            : 'Só os membros abaixo e os sócios (perfil com gestão de sigilo) veem este processo (art. 189, § 1º, do CPC).'}
+                            ? 'Sigilo estrito: só os membros abaixo e os administradores do escritório veem este processo (art. 189, § 1º, do CPC). Os acessos ficam registrados.'
+                            : 'Só os membros abaixo, os sócios (perfil com gestão de sigilo) e os administradores veem este processo (art. 189, § 1º, do CPC).'}
                     </p>
                     {(can_manage_strict || strict_needs_membership) && (
                         <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50/60 p-3">
                             <p id="case-strict-seal-hint" className="text-xs text-slate-700">
                                 Com o sigilo estrito, os sócios que não estão na lista deixam de ver o processo, seus
-                                prazos, publicações, audiências e credenciais. Para ativá-lo, você precisa estar na
-                                lista de membros autorizados.
+                                prazos, publicações, audiências e credenciais; os administradores continuam vendo. Para
+                                ativá-lo, você precisa estar na lista de membros autorizados.
                             </p>
                             {can_manage_strict ? (
                                 <button

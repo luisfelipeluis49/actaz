@@ -67,6 +67,10 @@ pub const SEALED_TITLE: &str = "Processo sigiloso";
 /// Manage the allow-list and the sealed flag of cases (#28).
 pub const SEALED_MANAGE_PERMISSION: &str = "law.cases.sealed.manage";
 
+/// Firm owners and administrators see every case of the firm, strict ones included (owner decision, ADR 0017).
+/// Their views of sealed cases are logged like anyone else's.
+pub const ALL_CASES_PERMISSION: &str = "law.cases.all.view";
+
 /// The free-text fields of a case that are encrypted at rest when it is sealed (ADR 0014).
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize, db::Json)]
 pub struct CaseText {
@@ -172,8 +176,9 @@ impl LegalCase {
 ///
 /// A case the user can see is in the current firm and either not sealed, or sealed with the user on its
 /// `case_members` allow-list (Art. 189 §1 CPC), or sealed **without strict secrecy** with the user holding
-/// `law.cases.sealed.manage` as an active member (the partners; see [`sealed_supervisor_firms`]). A strict case
-/// (`strict_seal`, ADR 0017) is visible to its allow-list only. Permissions (`law.cases.view`, ...) stay in the policies;
+/// `law.cases.sealed.manage` as an active member (the partners), or the user holds `law.cases.all.view` (firm owners
+/// and administrators, who see every case). A strict case (`strict_seal`, ADR 0017; the default once a case is
+/// sealed) is visible to its allow-list and to `law.cases.all.view` holders only. Permissions (`law.cases.view`, ...) stay in the policies;
 /// these functions only answer "may this user know the case exists?". Anything else must look like a 404.
 ///
 /// ```ignore
@@ -195,8 +200,9 @@ impl LegalCase {
         LegalCase::firm_id.eq(firm_id)
             & (LegalCase::is_sealed.eq(false)
                 | LegalCase::id.is_in(allowed)
+                | LegalCase::firm_id.is_in(firms_with_permission(user_id, firm_id, ALL_CASES_PERMISSION))
                 | (LegalCase::strict_seal.eq(false)
-                    & LegalCase::firm_id.is_in(sealed_supervisor_firms(user_id, firm_id))))
+                    & LegalCase::firm_id.is_in(firms_with_permission(user_id, firm_id, SEALED_MANAGE_PERMISSION))))
     }
 
     /// Subquery of the IDs of [`LegalCase::visible_to`], for `<linked>::legal_case_id.is_in(...)`.
@@ -257,13 +263,14 @@ impl LegalCase {
     }
 }
 
-/// The firm (as a one-row subquery) when this user is an active member whose profile holds
-/// `law.cases.sealed.manage`: the firm's partners, who see every sealed case (owner decision 2026-12-03; EOAB
-/// Arts. 15-17 and the Código de Ética: the sócios supervise every case and professional secrecy is shared inside
-/// the firm, so Art. 189 CPC does not create a barrier within it). Empty otherwise.
-fn sealed_supervisor_firms(user_id: i64, firm_id: i64) -> Builder {
+/// Used with `law.cases.sealed.manage` (the partners, who see every non-strict sealed case: owner decision
+/// 2026-12-03; EOAB Arts. 15-17 and the Código de Ética) and with `law.cases.all.view` (owners and administrators,
+/// who see every case: owner decision 2026-12-03, ADR 0017).
+///
+/// The firm (as a one-row subquery) if this user's active profile there holds `permission`, otherwise no rows.
+fn firms_with_permission(user_id: i64, firm_id: i64, permission: &'static str) -> Builder {
     let permission_ids = Permission::query()
-        .filter(Permission::key.eq(SEALED_MANAGE_PERMISSION))
+        .filter(Permission::key.eq(permission))
         .select_column(Permission::id);
     let profile_ids = ProfilePermission::query()
         .filter(ProfilePermission::permission_id.is_in(permission_ids))
@@ -284,8 +291,10 @@ impl LegalCase {
     pub async fn write_text(&mut self, text: CaseText, sealed: bool) -> laravel::Result<()> {
         let was_sealed = self.is_sealed;
         let stored = text.stored(self.firm_id, sealed)?;
-        // Unsealing turns strict secrecy off (#99); callers log `legal_case.strict_seal_disabled`.
-        let strict_seal = sealed && self.strict_seal;
+        // Sealing a case makes it strict by default (owner decision, ADR 0017); a partner or the responsible
+        // lawyer may relax it afterwards. Unsealing turns strict secrecy off (#99); callers log
+        // `legal_case.strict_seal_disabled`.
+        let strict_seal = sealed && (self.strict_seal || !was_sealed);
         update!(self {
             is_sealed: sealed,
             strict_seal: strict_seal,
@@ -367,9 +376,10 @@ impl LegalCasePolicy {
     pub async fn manage_strict_seal(user: &User, legal_case: &LegalCase) -> bool {
         legal_case.is_sealed
             && Self::has(user, legal_case.firm_id, "law.cases.view").await
-            && CaseMember::is_member(legal_case.id, user.id).await.unwrap_or(false)
-            && (legal_case.responsible_user_id == Some(user.id)
-                || Self::has(user, legal_case.firm_id, SEALED_MANAGE_PERMISSION).await)
+            && (Self::has(user, legal_case.firm_id, ALL_CASES_PERMISSION).await
+                || (CaseMember::is_member(legal_case.id, user.id).await.unwrap_or(false)
+                    && (legal_case.responsible_user_id == Some(user.id)
+                        || Self::has(user, legal_case.firm_id, SEALED_MANAGE_PERMISSION).await)))
     }
 }
 

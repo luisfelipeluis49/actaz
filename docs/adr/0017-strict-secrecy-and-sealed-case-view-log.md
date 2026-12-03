@@ -46,12 +46,23 @@ case; and every view of a sealed case is logged. Behaviour: `docs/domain/sealed-
    in `find_visible`, which also runs on POSTs and in loops. A trigger rejects `UPDATE` and `DELETE`, and the foreign
    keys have no `ON DELETE` action. The latest 50 views are shown on the dossier panel to whoever can see the case.
 
+5. **Amendment (owner decisions, 2026-12-03, same PR):**
+   - **Owners and administrators see every case.** A new permission `law.cases.all.view`, granted to the
+     Administrator profile, makes every case of the firm visible, strict ones included. It is one more branch of
+     `visible_to`: `... OR all-cases holder`. Their views of sealed pages are logged like anyone else's, and they may
+     relax strict secrecy (`manage_strict_seal`), which also removes the lock-out gap below.
+   - **Strict is the default.** `LegalCase::write_text` turns `strict_seal` on whenever a case goes from unsealed to
+     sealed (creation, edit, re-sealing). A partner or the responsible lawyer on the list, or an administrator, may
+     relax it to let the partners in. The column default stays `false`, so unsealed rows and existing factories are
+     unchanged.
+
 ## Consequences
 
 - A strict case disappears for partners not on its list exactly like any sealed case does for non-members: 404 and
   unlisted everywhere.
-- If a strict case's allow-list holds no partner and not the responsible lawyer, nobody can turn strict off or change
-  the list from the product. No break-glass path for now (open question in `docs/domain/sealed-cases.md`).
+- Administrators (`law.cases.all.view`) can always reach a strict case, so no case is ever locked out of the product.
+  Strict secrecy therefore walls a case off from partners who are not administrators, never from the firm's
+  administrators; the view log is the control on their access.
 - The view log grows with every sealed-page view and has no retention yet. TODO(legal): retention period (#81 B8/D5
   suggests 3–5 years); a purge will need a migration that relaxes the trigger.
 - Because the view-log foreign keys block deletes, hard-deleting a firm, case or user with logged views fails.

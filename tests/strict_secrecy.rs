@@ -8,10 +8,10 @@
 
 use app::config::filesystems::FILING_PROOFS_DISK;
 use app::models::deadline_workflow::WorkflowStatus;
-use app::models::legal_case::{CaseText, SEALED_TITLE};
+use app::models::legal_case::{ALL_CASES_PERMISSION, CaseText, SEALED_TITLE};
 use app::models::{
-    ActivityLog, CaseMember, Deadline, FilingProof, Firm, FirmUser, LegalCase, Profile, Publication, SealedCaseView,
-    User,
+    ActivityLog, CaseMember, Deadline, FilingProof, Firm, FirmUser, LegalCase, Permission, Profile, ProfilePermission,
+    Publication, SealedCaseView, User,
 };
 use app::seeders;
 use laravel::db;
@@ -33,7 +33,7 @@ struct Fixture {
     firm_a: Firm,
     /// Partner (`law.cases.sealed.manage`) who sealed the case: on the allow-list.
     partner_in: User,
-    /// Another partner of the firm, not on the allow-list.
+    /// Another partner of the firm (`law.cases.sealed.manage`, not an administrator), not on the allow-list.
     partner_out: User,
     /// Autonomous lawyer, the case's responsible lawyer: on the allow-list, without `law.cases.sealed.manage`.
     responsible: User,
@@ -64,7 +64,7 @@ async fn fixture(app: &Application) -> laravel::Result<Fixture> {
     create!(FirmUser {
         firm_id: firm_a.id,
         user_id: partner_out.id,
-        profile_id: profile("Administrator").await?.id,
+        profile_id: partner_profile().await?.id,
         active: true,
     })
     .await?;
@@ -94,6 +94,8 @@ async fn fixture(app: &Application) -> laravel::Result<Fixture> {
     })
     .await?;
     sealed.seal(partner_in.id).await?;
+    // Sealing makes a case strict by default (ADR 0017); this fixture case starts relaxed.
+    update!(sealed { strict_seal: false }).await?;
 
     Ok(Fixture {
         firm_a,
@@ -118,6 +120,29 @@ async fn user_by_email(email: &str) -> laravel::Result<User> {
         .first()
         .await?
         .expect("seeded user"))
+}
+
+/// A partner who is not a firm administrator: every Administrator permission except `law.cases.all.view`.
+async fn partner_profile() -> laravel::Result<Profile> {
+    let admin = profile("Administrator").await?;
+    let partner = create!(Profile::factory() { name: "Partner" }).await?;
+    let all_cases = Permission::query()
+        .filter(Permission::key.eq(ALL_CASES_PERMISSION))
+        .first()
+        .await?
+        .expect("seeded permission");
+    for row in ProfilePermission::query()
+        .filter(ProfilePermission::profile_id.eq(admin.id) & ProfilePermission::permission_id.ne(all_cases.id))
+        .get()
+        .await?
+    {
+        create!(ProfilePermission {
+            profile_id: partner.id,
+            permission_id: row.permission_id,
+        })
+        .await?;
+    }
+    Ok(partner)
 }
 
 async fn profile(name: &str) -> laravel::Result<Profile> {
@@ -464,10 +489,10 @@ async fn unsealing_turns_strict_secrecy_off_and_logs_it(app: Application) -> lar
         .await;
     assert!(refused.is_err(), "CHECK (NOT strict_seal OR is_sealed)");
 
-    // Sealing again starts without strict secrecy.
+    // Sealing again starts strict, as every newly sealed case (ADR 0017).
     let mut case = case;
     case.seal(f.partner_in.id).await?;
-    assert!(!LegalCase::find_or_fail(case.id).await?.strict_seal);
+    assert!(LegalCase::find_or_fail(case.id).await?.strict_seal);
 
     Ok(())
 }
@@ -610,5 +635,54 @@ async fn other_firms_never_see_or_toggle_a_strict_case(app: Application) -> lara
         }
     );
 
+    Ok(())
+}
+
+#[laravel::test]
+async fn sealing_makes_a_case_strict_by_default(app: Application) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    let mut case = create!(LegalCase::factory() { firm_id: f.firm_a.id, title: "Outro sigiloso" }).await?;
+    case.seal(f.partner_in.id).await?;
+    let case = LegalCase::find_or_fail(case.id).await?;
+    assert!(case.strict_seal, "a newly sealed case is strict");
+    assert!(!visible(&f.partner_out, f.firm_a.id, case.id).await?);
+    Ok(())
+}
+
+#[laravel::test]
+async fn administrators_see_every_strict_case_and_their_views_are_logged(app: Application) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    let mut case = f.sealed.clone();
+    make_strict(&mut case).await?;
+    // An administrator who is not on the allow-list (owner decision: owners and admins see every case).
+    let admin = create!(User::factory() { email: "dono@gammarogoncalves.com.br" }).await?;
+    create!(FirmUser {
+        firm_id: f.firm_a.id,
+        user_id: admin.id,
+        profile_id: profile("Administrator").await?.id,
+        active: true,
+    })
+    .await?;
+    assert!(!CaseMember::is_member(case.id, admin.id).await?);
+    assert!(visible(&admin, f.firm_a.id, case.id).await?);
+
+    app.get(format!("/erp/juridico/cases/{}", case.id))
+        .acting_as(&admin)
+        .await
+        .assert_ok();
+    assert!(views_of(case.id).await?.iter().any(|v| v.user_id == admin.id));
+
+    // ...and may relax strict secrecy to recover a case nobody on its list can manage.
+    app.put(strict_url(case.id))
+        .acting_as(&admin)
+        .form([("strict", "0")])
+        .await
+        .assert_redirect();
+    assert!(!LegalCase::find_or_fail(case.id).await?.strict_seal);
+
+    // The non-admin partner still can't see strict cases.
+    let mut other = create!(LegalCase::factory() { firm_id: f.firm_a.id, title: "Mais um" }).await?;
+    other.seal(f.partner_in.id).await?;
+    assert!(!visible(&f.partner_out, f.firm_a.id, other.id).await?);
     Ok(())
 }

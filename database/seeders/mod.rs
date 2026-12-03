@@ -117,6 +117,12 @@ async fn seed_permissions() -> laravel::Result<Vec<Permission>> {
             "law",
             "Marcar processos em segredo de justiça e gerenciar quem pode acessá-los",
         ),
+        // Firm owners and administrators see every case, strict secrecy included (ADR 0017)
+        (
+            "law.cases.all.view",
+            "law",
+            "Ver todos os processos do escritório, inclusive os em sigilo estrito (acessos registrados)",
+        ),
         (
             "law.credentials.view",
             "law",
