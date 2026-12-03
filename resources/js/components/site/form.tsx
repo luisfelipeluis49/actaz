@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import arrowDown from '../../../images/site/arrow-down.svg';
 import { cx, type } from './ui';
@@ -109,21 +109,83 @@ export function ConsentCheckbox({
 }) {
     return (
         <div className="flex flex-col gap-2">
-            <label className="flex items-start gap-3 text-base">
+            <label htmlFor="lgpd_consent" className="flex items-start gap-3 text-base">
                 <input
+                    id="lgpd_consent"
                     type="checkbox"
                     name="lgpd_consent"
                     checked={checked}
                     onChange={(e) => onChange(e.target.checked)}
                     className="mt-1 size-5 shrink-0 accent-navy"
                     aria-invalid={error ? true : undefined}
+                    aria-describedby={error ? 'lgpd_consent-error' : undefined}
                 />
                 <span>
                     Autorizo o uso dos meus dados pessoais para que o escritório entre em contato comigo sobre esta
                     solicitação, nos termos da Lei Geral de Proteção de Dados (Lei 13.709/2018).
                 </span>
             </label>
-            {error && <p className="text-base text-red-700">{error}</p>}
+            {error && (
+                <p id="lgpd_consent-error" className="text-base text-red-700">
+                    {error}
+                </p>
+            )}
+        </div>
+    );
+}
+
+export const RATE_LIMIT_MESSAGE =
+    'Você fez muitas tentativas em pouco tempo. Aguarde um minuto e envie novamente; seus dados continuam preenchidos.';
+
+/**
+ * Feedback shared by the public forms. After a validation error, focus moves to the first invalid field once
+ * the errors have rendered, so screen readers announce its label and error. On a 429 the page stays in place
+ * with an alert, keeping what the visitor typed.
+ */
+export function useWebsiteFormFeedback(errors: Record<string, string | undefined>, processing: boolean) {
+    const formRef = useRef<HTMLFormElement>(null);
+    const [alert, setAlert] = useState<string | null>(null);
+    const focusPending = useRef(false);
+
+    useEffect(() => {
+        if (!focusPending.current) return;
+        const field = formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
+        if (!field) return;
+        focusPending.current = false;
+        field.focus();
+    }, [errors]);
+
+    // The submit button is disabled while sending, which drops focus to <body>; return it once sending ends.
+    const wasProcessing = useRef(false);
+    useEffect(() => {
+        const finished = wasProcessing.current && !processing;
+        wasProcessing.current = processing;
+        if (!finished || focusPending.current || document.activeElement !== document.body) return;
+        formRef.current?.querySelector<HTMLElement>('button[type="submit"]')?.focus();
+    }, [processing]);
+
+    const callbacks = {
+        onStart: () => setAlert(null),
+        onError: () => {
+            focusPending.current = true;
+        },
+        onHttpException: (response: { status: number }) => {
+            if (response.status !== 429) return;
+            setAlert(RATE_LIMIT_MESSAGE);
+            return false;
+        },
+    };
+
+    return { formRef, alert, callbacks };
+}
+
+/** Always-mounted alert region, so screen readers announce a message as soon as it appears. */
+export function FormAlert({ message }: { message: string | null }) {
+    return (
+        <div role="alert">
+            {message && (
+                <p className="border-l-4 border-red-700 bg-white px-4 py-3 text-base text-red-700">{message}</p>
+            )}
         </div>
     );
 }
@@ -135,7 +197,7 @@ export function SubmitButton({ children, disabled }: { children: ReactNode; disa
             disabled={disabled}
             className={cx(
                 type.button,
-                'w-full max-w-full bg-navy px-4 py-2.5 text-white hover:opacity-90 disabled:opacity-60 sm:w-fit lg:w-[15.625dvw]',
+                'w-full max-w-full bg-navy px-4 py-2.5 text-white hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-navy disabled:opacity-60 sm:w-fit lg:w-[15.625dvw]',
             )}
         >
             {children}

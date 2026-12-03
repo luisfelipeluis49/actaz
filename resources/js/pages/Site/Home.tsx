@@ -8,16 +8,16 @@ import divider479 from '../../../images/site/divider-479.svg';
 import divider479b from '../../../images/site/divider-479-b.svg';
 import dividerWhite from '../../../images/site/divider-white-665.svg';
 import heroDivider from '../../../images/site/hero-divider.svg';
-import homeHero from '../../../images/site/home-hero.png';
-import officeStatue from '../../../images/site/office-statue.png';
-import services from '../../../images/site/services.png';
-import specialty1 from '../../../images/site/specialty-1.png';
-import specialty2 from '../../../images/site/specialty-2.png';
-import specialty3 from '../../../images/site/specialty-3.png';
-import teamGammaro from '../../../images/site/team-gammaro.png';
-import teamGoncalves from '../../../images/site/team-goncalves.png';
-import teamHaddad from '../../../images/site/team-haddad.png';
-import teamLeticia from '../../../images/site/team-leticia.png';
+import homeHero from '../../../images/site/home-hero.webp';
+import officeStatue from '../../../images/site/office-statue.webp';
+import services from '../../../images/site/services.webp';
+import specialty1 from '../../../images/site/specialty-1.webp';
+import specialty2 from '../../../images/site/specialty-2.webp';
+import specialty3 from '../../../images/site/specialty-3.webp';
+import teamGammaro from '../../../images/site/team-gammaro.webp';
+import teamGoncalves from '../../../images/site/team-goncalves.webp';
+import teamHaddad from '../../../images/site/team-haddad.webp';
+import teamLeticia from '../../../images/site/team-leticia.webp';
 import SiteLayout, { SiteHeader } from '../../layouts/SiteLayout';
 
 const team = [

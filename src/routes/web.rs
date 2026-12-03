@@ -14,11 +14,20 @@ pub fn routes(route: &mut Router) {
     route.get("/agendamento", site::booking);
     route.get("/clientes", site::clients);
     route.get("/contato", site::contact);
+    route.get("/privacidade", site::privacy);
+    route.get("/sitemap.xml", site::sitemap);
+    route.get("/robots.txt", site::robots);
     route
         .post("/contato", site::store_contact)
         .middleware(Throttle::per_minute(5));
     route
         .post("/agendamento", site::store_booking)
+        .middleware(Throttle::per_minute(5));
+    route
+        .post("/chatbot/messages", site::store_chatbot_message)
+        .middleware(Throttle::per_minute(20));
+    route
+        .post("/chatbot/leads", site::store_chatbot_lead)
         .middleware(Throttle::per_minute(5));
 
     route.middleware(RedirectIfAuthenticated).group(|route| {

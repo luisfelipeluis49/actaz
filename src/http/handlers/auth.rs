@@ -19,7 +19,7 @@ pub struct LoginInput {
 
 #[laravel::auth::page(login)]
 pub async fn show_login() -> Page {
-    inertia::render("Auth/Login", props! {})
+    inertia::render("Auth/Login", props! {}).without_ssr()
 }
 
 pub async fn login(auth: Auth<User>, Valid(input): Valid<LoginInput>) -> laravel::Result<Redirect> {

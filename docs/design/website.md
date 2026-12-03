@@ -12,25 +12,18 @@
 - The Home hero, inner heroes, and CTA bands use the requested `1rem` lower corner radius. Figma specifies a `2.5rem` radius for these navy surfaces at the reference width. Photo masks keep their own radii.
 - The inner hero and CTA copy uses a wider centered column on narrow screens to keep running text readable. The 375-wide fit-width previews are scaled views of the desktop frames. The implemented mobile layouts reflow to keep the text legible.
 - Booking and Contact include the required LGPD consent above the submit button. This adds vertical space compared with the Figma forms. On narrow screens, form fields stack and their labels remain left-aligned above their controls.
-- The public site omits testimonials and consultation prices. `/clientes` retains the site navigation and footer for the future portal. Contact uses a live Google Maps embed for the firm's address.
+- Accessibility review changed the foreground on the existing gold CTA from white to the existing dark ink token to meet WCAG 2.1 AA text contrast (measured 5.47:1). See [accessibility review](accessibility.md) for scope and verification limits.
+- The public site omits testimonials and consultation prices. `/clientes` retains the site navigation and footer for the future portal.
+- **Decision (owner, 2026-12-02):** Contact loads the Google Maps embed for every visitor, with no opt-in. The privacy policy describes the embed, and a floating informational cookie notice with one "Entendi" button mentions the session cookie and Google's map cookies. The owner considers this sufficient and closed the topic; no further review is planned.
+- Contact details keep the 4, 2, or 1 items-per-row grid and stay on one line wherever they fit. They wrap instead of scrolling when they don't: below about a 590px viewport, or when users enlarge text spacing (WCAG 2.1 SC 1.4.10 and 1.4.12). The suite number and postal code stay whole, and the e-mail breaks after `@` and before `.com.br`. The owner approved wrapping on 2026-12-02.
+- Figma's inner-page heroes contain Lorem ipsum placeholders. At the owner's request, each page has its own pt-BR intro text (`heroText` in `content.ts`).
+- Photos are served as WebP, at most 1920px on the longest side, instead of the 4096px Figma PNG exports (127 MB → 1.2 MB). Unused testimonial and map exports were dropped.
+- Header navigation hover uses `--color-gold-on-navy` (#9e9566), slightly lighter than the Figma gold (#9a9162), to reach 4.53:1 contrast on navy.
 
-## Status in M0 (Foundation Session)
+## Implementation Status
 
-**Blocked / Deferred (No Design Invented):**
-During the M0 foundation session, the **Figma MCP server was not connected** in the execution environment (no Figma MCP tools were exposed to inspect frames, extract design tokens, or export assets).
+The public site is implemented for `/`, `/escritorio`, `/atuacao` and its practice-area detail routes, `/agendamento`, `/clientes`, `/contato`, and `/privacidade`. The implementation includes SEO metadata, sitemap and robots routes, LGPD lead consent, the website assistant (Google Gemini answering from the site's content; see [ADR 0010](../adr/0010-website-assistant-gemini.md)), and the Google Maps embed. The older M0 note that the home route was still a framework placeholder is superseded by this implementation.
 
-Per Section 3.1.1 of the project specification:
-> *"If the Figma MCP is not available or the file isn't accessible, stop the website work immediately, say so clearly in the final report, and continue with the other sections — do not invent a design."*
+For performance, responses are compressed (gzip/brotli via `tower-http`), and hashed `/build/assets/` files are cached for a year. Web fonts load without blocking rendering (`display=swap`). Production should run with `INERTIA_SSR=true`; Lighthouse mobile performance is 90–99 with SSR on. SSR applies only to the public site; ERP, ADM, and login pages opt out with `.without_ssr()` and stay client-rendered.
 
-Accordingly:
-- No speculative website design or copy was invented.
-- The root `/` route currently retains the framework placeholder until the Figma MCP session is connected and the M0 Institutional Website issue is completed.
-- The database schema, `Firm` model, and `Gammaro & Gonçalves` seeder (including `faq_items` JSON) are already in place so the website can be built directly from Figma without schema rework.
-
-## Next Steps (Once Figma MCP Is Connected)
-
-1. Inspect all desktop/tablet/mobile frames in `z2gTtWLnKpaiJVD2WhbQLc`.
-2. Extract color, typography, spacing, radius, and shadow tokens into `resources/css/app.css` (`@theme`).
-3. Export images/logos into `resources/images/`.
-4. Build `resources/js/pages/Site/` and `resources/js/components/site/` with Inertia SSR, SEO (`sitemap.xml`, `robots.txt`, JSON-LD), contact form (`website_form`), Transformers.js chatbot (`website_chatbot`), and LGPD privacy/cookie pages.
-5. Capture verification screenshots at `1440px`, `768px`, and `375px` into `docs/design/screenshots/`.
+See the [accessibility review](accessibility.md) for the audit scope, fixes, results, and limits on the conformance claim. Verification screenshots are maintained in [the design screenshots folder](screenshots/); they are captured at 1440, 768, and 375px. Responsive checks also covered 1920 and 1024px.

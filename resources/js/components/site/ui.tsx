@@ -43,10 +43,10 @@ export function Button({ href, children, variant = 'gold', wide, className }: Bu
             href={href}
             className={cx(
                 type.button,
-                'inline-flex items-center justify-center text-white transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2',
+                'inline-flex items-center justify-center transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2',
                 variant === 'gold'
-                    ? 'bg-gold px-5 py-2.5 focus-visible:outline-gold'
-                    : 'bg-navy p-2.5 focus-visible:outline-navy',
+                    ? 'bg-gold px-5 py-2.5 text-ink-strong focus-visible:outline-navy'
+                    : 'bg-navy p-2.5 text-white focus-visible:outline-navy',
                 wide && 'w-[clamp(7.5rem,13.021dvw,15.625rem)] max-w-full',
                 className,
             )}

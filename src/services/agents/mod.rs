@@ -1,3 +1,5 @@
+pub mod gemini;
+
 use std::future::Future;
 use std::pin::Pin;
 

@@ -2,8 +2,8 @@ import { SiteHeader } from '../../layouts/SiteLayout';
 import dividerTick from '../../../images/site/divider-821.svg';
 import dividerVertical from '../../../images/site/divider-vertical-500.svg';
 import innerHeroDivider from '../../../images/site/inner-hero-divider.svg';
-import innerHero from '../../../images/site/inner-hero.png';
-import scales from '../../../images/site/scales.png';
+import innerHero from '../../../images/site/inner-hero.webp';
+import scales from '../../../images/site/scales.webp';
 import tickSquare from '../../../images/site/tick-square.svg';
 import valueEffortA from '../../../images/site/value-effort-a.svg';
 import valueEffortB from '../../../images/site/value-effort-b.svg';
@@ -12,11 +12,11 @@ import valueExcellenceA from '../../../images/site/value-excellence-a.svg';
 import valueExcellenceB from '../../../images/site/value-excellence-b.svg';
 import valueIntegrityA from '../../../images/site/value-integrity-a.svg';
 import valueIntegrityB from '../../../images/site/value-integrity-b.svg';
-import { heroLorem, type NavKey, teamIntro } from './content';
+import { type NavKey, teamIntro } from './content';
 import { Button, Container, CroppedImage, cx, Line, type } from './ui';
 
 /** Navy hero shared by the inner pages (Figma "Hero"). */
-export function InnerHero({ title, current, text = heroLorem }: { title: string; current: NavKey; text?: string }) {
+export function InnerHero({ title, current, text }: { title: string; current?: NavKey; text: string }) {
     return (
         <section className="relative overflow-hidden rounded-b-[1rem] bg-navy pb-16 lg:min-h-[33.854dvw] lg:pt-[13.021dvw] lg:pb-[7.5dvw]">
             <img

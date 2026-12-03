@@ -3,6 +3,7 @@
 check:
 	npm run check
 	npm run types:check
+	npm run test:chatbot
 	npm run build
 	npm run build:ssr
 	cargo fmt --check

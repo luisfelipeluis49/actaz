@@ -2,18 +2,19 @@ import { Link } from '@inertiajs/react';
 
 import { CtaBand, InnerHero } from '../../components/site/sections';
 import { Button, Container, CroppedImage, cx, type } from '../../components/site/ui';
-import statue1 from '../../../images/site/area-statue-1.png';
-import statue2 from '../../../images/site/area-statue-2.png';
+import statue1 from '../../../images/site/area-statue-1.webp';
+import statue2 from '../../../images/site/area-statue-2.webp';
 import arrowRight from '../../../images/site/arrow-right-dark-32.svg';
 import dividerVertical from '../../../images/site/divider-vertical-710.svg';
-import expertGammaro from '../../../images/site/expert-gammaro.png';
+import expertGammaro from '../../../images/site/expert-gammaro.webp';
 import stepAgreement from '../../../images/site/step-agreement.svg';
 import stepArrow from '../../../images/site/step-arrow.svg';
 import stepComputer from '../../../images/site/step-computer.svg';
 import stepHammer from '../../../images/site/step-hammer.svg';
 import stepJury from '../../../images/site/step-jury.svg';
-import teamGoncalves from '../../../images/site/team-goncalves.png';
-import teamHaddad from '../../../images/site/team-haddad.png';
+import teamGoncalves from '../../../images/site/team-goncalves.webp';
+import teamHaddad from '../../../images/site/team-haddad.webp';
+import { heroText } from '../../components/site/content';
 import SiteLayout from '../../layouts/SiteLayout';
 
 type Props = { slug: string; title: string };
@@ -59,7 +60,7 @@ const experts = [
 export default function PracticeArea({ title }: Props) {
     return (
         <SiteLayout title={title} description={`${title}: ${body[0]}`}>
-            <InnerHero title="Detalhes Atuação" current="atuacao" />
+            <InnerHero title="Detalhes Atuação" current="atuacao" text={heroText.atuacaoDetalhe} />
 
             {/* Descrição */}
             <section className="pt-[clamp(3rem,8dvw,5rem)] lg:pt-[9.375dvw]">
@@ -161,9 +162,11 @@ export default function PracticeArea({ title }: Props) {
                         <h2 className={type.h1}>Jurisitas Especialistas:</h2>
                         <Link
                             href="/escritorio"
-                            className="flex items-center gap-5 font-display text-xl hover:text-gold xl:text-2xl"
+                            className="flex items-center gap-5 font-display text-xl hover:underline hover:underline-offset-4 xl:text-2xl"
                         >
-                            Veja mais
+                            <span>
+                                Veja mais<span className="sr-only"> sobre os especialistas do escritório</span>
+                            </span>
                             <img src={arrowRight} alt="" className="size-8 px-1 py-[0.5419rem]" />
                         </Link>
                     </div>

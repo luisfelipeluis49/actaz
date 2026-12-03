@@ -1,8 +1,17 @@
 import { useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
-import { firm } from '../../components/site/content';
-import { ConsentCheckbox, Field, Honeypot, SubmitButton, TextArea, TextInput } from '../../components/site/form';
+import { firm, heroText } from '../../components/site/content';
+import {
+    ConsentCheckbox,
+    Field,
+    FormAlert,
+    Honeypot,
+    SubmitButton,
+    TextArea,
+    TextInput,
+    useWebsiteFormFeedback,
+} from '../../components/site/form';
 import { InnerHero } from '../../components/site/sections';
 import { Container, cx, type } from '../../components/site/ui';
 import iconCall from '../../../images/site/icon-call-dark.svg';
@@ -26,17 +35,33 @@ export default function Contact() {
         website: '',
     });
     const { data, setData, errors, processing } = form;
+    const { formRef, alert, callbacks } = useWebsiteFormFeedback(errors, processing);
 
     const submit = (e: FormEvent) => {
         e.preventDefault();
-        form.post('/contato', { preserveScroll: true, onSuccess: () => form.reset() });
+        form.post('/contato', {
+            preserveScroll: true,
+            onSuccess: () => form.reset(),
+            ...callbacks,
+        });
     };
 
     const info = [
-        { icon: iconCall, text: firm.phone, href: firm.phoneHref, pad: 'p-[0.2294rem]' },
-        { icon: iconLocation, text: firm.addressFull, pad: 'px-[0.4rem] py-[0.2294rem]' },
-        { icon: iconMessage, text: firm.email, href: `mailto:${firm.email}`, pad: 'px-[0.1719rem] py-[0.2294rem]' },
-        { icon: iconTime, text: firm.hours, pad: 'p-[0.2294rem]' },
+        { key: 'phone', icon: iconCall, text: firm.phone, href: firm.phoneHref, pad: 'p-[0.2294rem]' },
+        {
+            key: 'address',
+            icon: iconLocation,
+            text: keepTogether(firm.addressFull),
+            pad: 'px-[0.4rem] py-[0.2294rem]',
+        },
+        {
+            key: 'email',
+            icon: iconMessage,
+            text: breakableEmail(firm.email),
+            href: `mailto:${firm.email}`,
+            pad: 'px-[0.1719rem] py-[0.2294rem]',
+        },
+        { key: 'hours', icon: iconTime, text: firm.hours, pad: 'p-[0.2294rem]' },
     ];
 
     return (
@@ -44,13 +69,14 @@ export default function Contact() {
             title="Contato"
             description="Fale com a Gammaro & Gonçalves: telefone, e-mail, endereço e formulário de contato."
         >
-            <InnerHero title="Contato" current="contato" />
+            <InnerHero title="Contato" current="contato" text={heroText.contato} />
 
             <section className="py-[clamp(3rem,8dvw,5rem)] lg:pt-[9.375dvw] lg:pb-0">
                 <Container className="grid gap-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,33.542dvw)] lg:gap-[8.542dvw]">
                     <div>
                         <h2 className={cx(type.h1, 'text-center text-ink-strong lg:text-left')}>Entre em Contato</h2>
                         <form
+                            ref={formRef}
                             onSubmit={submit}
                             noValidate
                             className="relative mt-10 flex flex-col gap-8 lg:mt-[4.167dvw] lg:gap-[2.604dvw]"
@@ -135,48 +161,37 @@ export default function Contact() {
                                     onChange={(v) => setData('lgpd_consent', v)}
                                     error={errors.lgpd_consent}
                                 />
+                                <FormAlert message={alert} />
                                 <SubmitButton disabled={processing}>Enviar Mensagem</SubmitButton>
                             </div>
                         </form>
                     </div>
 
-                    <div className="mx-auto w-full max-w-[40.25rem] text-center lg:text-left">
-                        <iframe
-                            src={mapEmbedUrl}
-                            title={`Google Maps — ${firm.addressShort}`}
-                            className="block aspect-[644/950] min-h-[14rem] w-full border-0"
-                            loading="lazy"
-                            referrerPolicy="no-referrer"
-                            allowFullScreen
-                        />
-                        <a
-                            href={mapDirectionsUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="mt-4 inline-block underline"
-                        >
-                            Como chegar pelo Google Maps
-                        </a>
-                    </div>
+                    <ContactMap />
                 </Container>
 
                 <Container className="@container mt-12 lg:mt-[9.375dvw]">
                     <ul className="grid grid-cols-1 gap-6 @min-[61rem]:grid-cols-[repeat(2,minmax(0,max-content))] @min-[61rem]:justify-between @min-[99.625rem]:grid-cols-[repeat(4,minmax(0,max-content))]">
                         {info.map((i) => (
                             <li
-                                key={i.text}
-                                className="flex min-w-0 items-center justify-center-safe gap-[0.9375rem] overflow-x-auto whitespace-nowrap lg:justify-start"
+                                key={i.key}
+                                className="flex min-w-0 items-center justify-center-safe gap-[0.9375rem] lg:justify-start"
                             >
                                 <img src={i.icon} alt="" className={cx('size-11 shrink-0', i.pad)} />
                                 {i.href ? (
                                     <a
                                         href={i.href}
-                                        className={cx(type.h6, 'shrink-0 text-ink-strong hover:text-gold')}
+                                        className={cx(
+                                            type.h6,
+                                            'min-w-0 text-ink-strong [overflow-wrap:anywhere] hover:underline hover:underline-offset-4',
+                                        )}
                                     >
                                         {i.text}
                                     </a>
                                 ) : (
-                                    <span className={cx(type.h6, 'shrink-0 text-ink-strong')}>{i.text}</span>
+                                    <span className={cx(type.h6, 'min-w-0 text-ink-strong [overflow-wrap:anywhere]')}>
+                                        {i.text}
+                                    </span>
                                 )}
                             </li>
                         ))}
@@ -184,5 +199,54 @@ export default function Contact() {
                 </Container>
             </section>
         </SiteLayout>
+    );
+}
+
+/**
+ * Contact details stay on one line whenever they fit and wrap instead of scrolling when they don't (narrow
+ * screens, WCAG 1.4.10; user text spacing, 1.4.12). These helpers keep the suite number and postal code whole and
+ * put the e-mail's line breaks after "@" and before the top-level domain.
+ */
+function keepTogether(text: string) {
+    return text.split(/(Conj\. \d+|\d{5}-\d{3})/).map((part, index) =>
+        index % 2 ? (
+            <span key={index} className="whitespace-nowrap">
+                {part}
+            </span>
+        ) : (
+            part
+        ),
+    );
+}
+
+function breakableEmail(email: string) {
+    const [local, domain] = email.split('@');
+    const dot = domain.indexOf('.');
+    return (
+        <>
+            {local}@<wbr />
+            {domain.slice(0, dot)}
+            <wbr />
+            {domain.slice(dot)}
+        </>
+    );
+}
+
+// The Google Maps embed loads for every visitor (owner decision, 2026-12-02; see docs/design/website.md).
+function ContactMap() {
+    return (
+        <div className="mx-auto w-full max-w-[40.25rem] text-center lg:text-left">
+            <iframe
+                src={mapEmbedUrl}
+                title={`Google Maps — ${firm.addressShort}`}
+                className="block aspect-[644/950] min-h-[14rem] w-full border-0"
+                loading="lazy"
+                referrerPolicy="no-referrer"
+                allowFullScreen
+            />
+            <a href={mapDirectionsUrl} target="_blank" rel="noreferrer" className="mt-4 inline-block underline">
+                Como chegar pelo Google Maps
+            </a>
+        </div>
     );
 }

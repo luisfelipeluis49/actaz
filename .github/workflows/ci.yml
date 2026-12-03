@@ -75,6 +75,9 @@ jobs:
             - name: Typecheck
               run: npm run types:check
 
+            - name: Chatbot state tests
+              run: npm run test:chatbot
+
             - name: Lint and format
               run: npm run check
 

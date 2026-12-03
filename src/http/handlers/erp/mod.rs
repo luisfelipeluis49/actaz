@@ -29,7 +29,8 @@ pub async fn dashboard(Authenticated(user): Authenticated<User>) -> laravel::Res
         props! {
             firm => ctx.firm,
         },
-    ))
+    )
+    .without_ssr())
 }
 
 pub async fn module_placeholder(
@@ -50,7 +51,8 @@ pub async fn module_placeholder(
             title => title,
             description => description,
         },
-    ))
+    )
+    .without_ssr())
 }
 
 pub async fn show_contact(
@@ -78,7 +80,8 @@ pub async fn show_contact(
             title => contact.name,
             description => "Detalhes do contato no CRM.",
         },
-    ))
+    )
+    .without_ssr())
 }
 
 pub async fn store_contact(
@@ -137,5 +140,6 @@ pub async fn show_case(
             title => legal_case.title,
             description => "Dossiê do processo judicial/extrajudicial.",
         },
-    ))
+    )
+    .without_ssr())
 }

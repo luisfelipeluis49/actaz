@@ -5,3 +5,36 @@ pub struct Sentry {
     #[env("SENTRY_DSN")]
     pub dsn: Option<String>,
 }
+
+/// Google Gemini (Google AI Studio key), used by the website assistant (ADR 0010).
+#[derive(Clone, Section)]
+pub struct Gemini {
+    /// API key from Google AI Studio. Without it the assistant replies that it is unavailable and offers the
+    /// lead form.
+    #[env("GEMINI_API_KEY")]
+    pub api_key: Option<String>,
+
+    /// Chat models to try in order, comma-separated. Defaults to `DEFAULT_CHAT_MODELS`.
+    #[env("GEMINI_CHAT_MODELS", separator = ",")]
+    pub chat_models: Option<Vec<String>>,
+}
+
+impl Gemini {
+    /// Models tried in order when `GEMINI_CHAT_MODELS` is not set.
+    pub const DEFAULT_CHAT_MODELS: &[&str] = &["gemini-3.5-flash-lite", "gemini-3.5-flash"];
+
+    pub fn models(&self) -> Vec<String> {
+        let models: Vec<String> = self
+            .chat_models
+            .iter()
+            .flatten()
+            .map(|m| m.trim().to_string())
+            .filter(|m| !m.is_empty())
+            .collect();
+        if models.is_empty() {
+            Self::DEFAULT_CHAT_MODELS.iter().map(ToString::to_string).collect()
+        } else {
+            models
+        }
+    }
+}

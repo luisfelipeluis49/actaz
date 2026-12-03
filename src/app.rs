@@ -1,7 +1,9 @@
 use laravel::foundation::ApplicationBuilder;
+use laravel::http::layer;
 use laravel::{Application, inertia, model};
+use tower_http::compression::CompressionLayer;
 
-use crate::http::middleware::{HandleInertiaRequests, example_middleware};
+use crate::http::middleware::{HandleInertiaRequests, cache_build_assets, example_middleware};
 use crate::models::User;
 use crate::routes;
 
@@ -20,6 +22,9 @@ pub fn configure() -> ApplicationBuilder {
                 .health("/up");
         })
         .with_middleware(|middleware, _| {
+            middleware
+                .append(cache_build_assets)
+                .append(layer(CompressionLayer::new()));
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests))
                     .append(example_middleware);

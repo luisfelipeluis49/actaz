@@ -2,10 +2,11 @@ import { CtaBand, InnerHero, ValuesSection } from '../../components/site/section
 import { Container, CroppedImage, cx, Eyebrow, Line, type } from '../../components/site/ui';
 import divider131 from '../../../images/site/divider-131.svg';
 import dividerVertical from '../../../images/site/divider-vertical-826.svg';
-import modern1 from '../../../images/site/office-modern-1.png';
-import modern2 from '../../../images/site/office-modern-2.png';
-import officeStatue from '../../../images/site/office-statue.png';
-import welcome from '../../../images/site/office-welcome.png';
+import modern1 from '../../../images/site/office-modern-1.webp';
+import modern2 from '../../../images/site/office-modern-2.webp';
+import officeStatue from '../../../images/site/office-statue.webp';
+import welcome from '../../../images/site/office-welcome.webp';
+import { heroText } from '../../components/site/content';
 import SiteLayout from '../../layouts/SiteLayout';
 
 const vision = [
@@ -34,7 +35,7 @@ export default function Office() {
             title="Escritório"
             description="Conheça a Gammaro & Gonçalves: advocacia empresarial com visão de negócios, tecnologia e atendimento personalizado."
         >
-            <InnerHero title="Escritório" current="escritorio" />
+            <InnerHero title="Escritório" current="escritorio" text={heroText.escritorio} />
 
             {/* Sobre nós */}
             <section className="pt-[clamp(3rem,8dvw,5rem)] lg:pt-[9.375dvw]">

@@ -1,6 +1,6 @@
 # ADR 0007: In-Browser Website Chatbot with Transformers.js
 
-- **Status:** Accepted
+- **Status:** Superseded by [ADR 0010](0010-website-assistant-gemini.md)
 - **Date:** 2026-12-02
 
 ## Context

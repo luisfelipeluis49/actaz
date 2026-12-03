@@ -1,11 +1,11 @@
 import { Link } from '@inertiajs/react';
 
-import { areaHref, practiceAreas } from '../../components/site/content';
+import { areaHref, practiceAreas, heroText } from '../../components/site/content';
 import { CtaBand, ExperienceSection, InnerHero } from '../../components/site/sections';
 import { Container, CroppedImage, cx, Line, type } from '../../components/site/ui';
 import arrowRight from '../../../images/site/arrow-right-dark.svg';
 import divider727 from '../../../images/site/divider-727.svg';
-import gavel from '../../../images/site/practice-gavel.png';
+import gavel from '../../../images/site/practice-gavel.webp';
 import SiteLayout from '../../layouts/SiteLayout';
 
 function AreaList({ areas }: { areas: readonly { slug: string; title: string }[] }) {
@@ -15,7 +15,9 @@ function AreaList({ areas }: { areas: readonly { slug: string; title: string }[]
                 <li key={a.slug} className="flex flex-col gap-[2.125rem]">
                     {i > 0 && <Line src={divider727} className="w-full" />}
                     <Link href={areaHref(a.slug)} className="group flex items-center gap-[4.479dvw]">
-                        <span className={cx(type.h5, 'flex-1 group-hover:text-gold')}>{a.title}</span>
+                        <span className={cx(type.h5, 'flex-1 group-hover:underline group-hover:underline-offset-4')}>
+                            {a.title}
+                        </span>
                         <img
                             src={arrowRight}
                             alt=""
@@ -34,7 +36,7 @@ export default function PracticeAreas() {
             title="Áreas de Atuação"
             description="Direito Empresarial, do Trabalho, Tributário, Societário, Recuperação Judicial e Falência, Consumidor, Imobiliário e Administrativo."
         >
-            <InnerHero title="Áreas de Atuação" current="atuacao" />
+            <InnerHero title="Áreas de Atuação" current="atuacao" text={heroText.atuacao} />
 
             <section className="pt-[clamp(3rem,8dvw,5rem)] lg:pt-[9.375dvw]">
                 <Container>

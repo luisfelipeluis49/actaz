@@ -81,6 +81,8 @@ docs/
 
 **Inertia Page Mapping:** `inertia::render("Erp/Adm/Users", ...)` maps to `resources/js/pages/Erp/Adm/Users.tsx`.
 
+**Rendering Mode:** with `INERTIA_SSR=true`, only the public website (`Site/*` pages) is server-rendered, for SEO and first paint. ERP, ADM, and auth pages are client-rendered: end every one of their `inertia::render(...)` calls with `.without_ssr()`.
+
 ---
 
 ## 4. Domain Glossary (pt-BR → Code)

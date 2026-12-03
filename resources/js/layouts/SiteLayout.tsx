@@ -2,7 +2,9 @@ import { Head, Link, usePage } from '@inertiajs/react';
 import { type ReactNode, useState } from 'react';
 
 import { areaHref, firm, mainNav, type NavKey, practiceAreas } from '../components/site/content';
+import WebsiteChatbot from '../components/site/WebsiteChatbot';
 import { Container, cx, Line, type } from '../components/site/ui';
+import { PrivacyNoticeProvider } from '../components/site/PrivacyNotice';
 import cloverLogo from '../../images/site/clover-logo.png';
 import footerDivider from '../../images/site/footer-divider-1004.svg';
 import footerDividerWide from '../../images/site/footer-divider-1596.svg';
@@ -25,67 +27,60 @@ const copyrightYearFormatter = new Intl.DateTimeFormat('pt-BR', {
     year: 'numeric',
 });
 
-const jsonLd = {
-    '@context': 'https://schema.org',
-    '@type': 'LegalService',
-    name: firm.legalName,
-    telephone: '+55 11 97272-8282',
-    email: firm.email,
-    address: {
-        '@type': 'PostalAddress',
-        streetAddress: 'Av. Ibirapuera, 2907 Conj. 1315',
-        addressLocality: 'São Paulo',
-        addressRegion: 'SP',
-        postalCode: '04029-200',
-        addressCountry: 'BR',
-    },
-    openingHours: 'Mo-Fr 09:00-18:00',
-};
-
 /** Public website shell: SEO head, sand background, footer and the status toast. */
 export default function SiteLayout({ title, description, children }: LayoutProps) {
-    const { copyrightYear, status } = usePage<{ copyrightYear?: number; status?: string | null }>().props;
-    const fullTitle = `${title} | ${firm.name}`;
+    const { copyrightYear, status, seo } = usePage<{
+        copyrightYear?: number;
+        status?: string | null;
+        seo?: { canonicalUrl?: string; firmName: string; jsonLd: string };
+    }>().props;
+    const siteName = seo?.firmName ?? firm.name;
+    const fullTitle = `${title} | ${siteName}`;
 
     return (
-        <div className="flex min-h-dvh flex-col bg-sand font-body text-ink antialiased">
-            <Head title={fullTitle}>
-                <meta name="description" content={description} />
-                <meta property="og:type" content="website" />
-                <meta property="og:locale" content="pt_BR" />
-                <meta property="og:site_name" content={firm.name} />
-                <meta property="og:title" content={fullTitle} />
-                <meta property="og:description" content={description} />
-                <script type="application/ld+json">{JSON.stringify(jsonLd)}</script>
-            </Head>
+        <PrivacyNoticeProvider>
+            <div className="flex min-h-dvh flex-col bg-sand font-body text-ink antialiased">
+                <Head title={fullTitle}>
+                    <meta name="description" content={description} />
+                    <meta property="og:type" content="website" />
+                    <meta property="og:locale" content="pt_BR" />
+                    <meta property="og:site_name" content={siteName} />
+                    <meta property="og:title" content={fullTitle} />
+                    <meta property="og:description" content={description} />
+                    {seo?.canonicalUrl && <meta property="og:url" content={seo.canonicalUrl} />}
+                    {seo?.canonicalUrl && <link rel="canonical" href={seo.canonicalUrl} />}
+                    {seo && <script type="application/ld+json">{seo.jsonLd}</script>}
+                </Head>
 
-            <a
-                href="#conteudo"
-                className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-50 focus:bg-white focus:px-4 focus:py-2"
-            >
-                Pular para o conteúdo
-            </a>
-
-            <main id="conteudo" className="flex-1">
-                {children}
-            </main>
-
-            {status && (
-                <div
-                    role="status"
-                    className="fixed inset-x-4 bottom-6 z-50 mx-auto max-w-xl bg-navy px-6 py-4 text-center text-white shadow-lg"
+                <a
+                    href="#conteudo"
+                    className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-50 focus:bg-white focus:px-4 focus:py-2"
                 >
-                    {status}
-                </div>
-            )}
+                    Pular para o conteúdo
+                </a>
 
-            <Footer copyrightYear={copyrightYear} />
-        </div>
+                <main id="conteudo" tabIndex={-1} className="flex-1">
+                    {children}
+                </main>
+
+                {/* Always mounted so screen readers announce the status when it arrives after a form submission. */}
+                <div role="status">
+                    {status && (
+                        <p className="fixed inset-x-4 bottom-6 z-50 mx-auto max-w-xl bg-navy px-6 py-4 text-center text-white shadow-lg">
+                            {status}
+                        </p>
+                    )}
+                </div>
+
+                <WebsiteChatbot />
+                <Footer copyrightYear={copyrightYear} />
+            </div>
+        </PrivacyNoticeProvider>
     );
 }
 
 /** Top navigation drawn over the navy hero of every page. */
-export function SiteHeader({ current }: { current: NavKey }) {
+export function SiteHeader({ current }: { current?: NavKey }) {
     const [open, setOpen] = useState(false);
 
     return (
@@ -103,7 +98,7 @@ export function SiteHeader({ current }: { current: NavKey }) {
                     aria-controls="site-nav"
                     onClick={() => setOpen((v) => !v)}
                 >
-                    <span className="sr-only">Abrir menu</span>
+                    <span className="sr-only">{open ? 'Fechar menu' : 'Abrir menu'}</span>
                     <svg
                         width="28"
                         height="28"
@@ -130,7 +125,10 @@ export function SiteHeader({ current }: { current: NavKey }) {
                             key={item.key}
                             href={item.href}
                             aria-current={item.key === current ? 'page' : undefined}
-                            className={cx('text-lg text-white hover:text-gold', item.key === current && 'font-bold')}
+                            className={cx(
+                                'text-lg text-white hover:text-gold-on-navy focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gold',
+                                item.key === current && 'font-bold',
+                            )}
                         >
                             {item.label}
                         </Link>
@@ -146,7 +144,12 @@ function Footer({ copyrightYear }: { copyrightYear?: number }) {
     const year = copyrightYear ?? copyrightYearFormatter.format(new Date());
 
     return (
-        <footer className={cx(type.body, 'mt-24 rounded-tl-[1rem] bg-navy-deep pt-16 pb-10 text-white')}>
+        <footer
+            className={cx(
+                type.body,
+                'mt-24 rounded-tl-[1rem] bg-navy-deep pt-16 pb-10 text-white [overflow-wrap:anywhere]',
+            )}
+        >
             <Container className="flex flex-col items-center gap-[3.125rem]">
                 <div className="flex items-center gap-[0.9375rem]">
                     <img src={logo} alt="" className="h-14 w-[3.562rem]" />
@@ -210,7 +213,11 @@ function Footer({ copyrightYear }: { copyrightYear?: number }) {
                         <p className={type.h6}>Links</p>
                         <ul className="flex flex-col gap-[0.9375rem]">
                             <li>Termos de Uso</li>
-                            <li>Política de Privacidade</li>
+                            <li>
+                                <Link href="/privacidade" className={linkCls}>
+                                    Política de Privacidade
+                                </Link>
+                            </li>
                         </ul>
                     </div>
 
