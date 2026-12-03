@@ -27,9 +27,9 @@ export const publicationReviewStrings = {
     review: 'Revisar',
     // #107, #81 round 2 G4/G5: what the lawyer is told; the fatal date is never changed automatically.
     cancelledBanner:
-        'Comunicação cancelada pelo tribunal. Por segurança, o prazo fatal continua o mesmo: o ActaZ nunca o altera sozinho. Uma intimação cancelada pode não produzir efeitos até ser republicada (art. 280 do CPC), mas cabe ao advogado responsável, conferindo os autos, decidir se o prazo é mantido, recalculado ou cancelado.',
+        'Comunicação cancelada no DJEN. Pela regra do art. 280 do CPC a intimação pode ser nula até republicação, mas o prazo foi mantido ativo por segurança — confira nos autos antes de cancelar.',
     changedBanner:
-        'Comunicação retificada pelo tribunal. Por segurança, continua valendo a data original, que é a mais antiga. Se a retificação alterou elemento essencial da intimação (nomes das partes ou dos advogados, número da OAB ou da sociedade — art. 272, § 2º, do CPC), o prazo pode ser contado a partir da retificação: a data abaixo é apenas uma opção para o advogado escolher.',
+        'Publicação retificada: o prazo original foi mantido por segurança; abaixo está o prazo pela retificação. A retificação só reabre o prazo se corrigiu vício essencial do art. 272, § 2º, do CPC ou conteúdo substancial — decida qual data adotar.',
     correctionTitle: 'Data contada da retificação',
     correctionOriginal: 'Prazo fatal original (continua valendo)',
     correctionAlternative: 'Prazo fatal contado da retificação (opção)',
