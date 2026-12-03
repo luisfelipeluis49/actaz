@@ -1,0 +1,360 @@
+use laravel::time::civil::Date;
+
+use super::calendar::{CourtRef, NonWorkingDays, is_in_recess};
+use super::{
+    Calculation, DeadlineError, DeadlineRequest, DoubledReason, LengthUnit, MAX_WALK_DAYS, RULE_VERSION, StepKind,
+    TrailStep, TriggerKind, format_date_br, next_day, plus_days, push_warning, soft_target,
+};
+
+/// Lei 11.419/2006, Art. 5º §3º: "em até 10 (dez) dias corridos contados da data do envio da intimação".
+const TACIT_INTIMATION_DAYS: u32 = 10;
+
+/// Procedural deadline in business days (Arts. 219, 220, 224 and 231 CPC; Lei 11.419/2006, Arts. 4º and 5º).
+pub fn calculate(request: &DeadlineRequest, calendar: &dyn NonWorkingDays) -> Result<Calculation, DeadlineError> {
+    if request.unit != LengthUnit::BusinessDays {
+        return Err(DeadlineError::ProceduralRequiresBusinessDays);
+    }
+
+    let mut walk = Walk {
+        calendar,
+        court: &request.court,
+        trail: Vec::new(),
+    };
+    let mut calculation = Calculation {
+        fatal_date: request.trigger_date,
+        soft_date: request.trigger_date,
+        start_date: request.trigger_date,
+        publication_date: None,
+        effective_length: request.length,
+        trail: Vec::new(),
+        warnings: Vec::new(),
+        rule_version: RULE_VERSION.to_string(),
+    };
+
+    let intimation_date = walk.intimation_date(request, &mut calculation)?;
+    let start_date = walk.postpone_boundary(intimation_date, "dia do começo")?;
+    walk.step(
+        start_date,
+        StepKind::StartDay,
+        "dia do começo do prazo — excluído da contagem".to_string(),
+        Some("Art. 224, caput, CPC"),
+    );
+
+    let effective_length = doubled_length(request, &mut walk, &mut calculation)?;
+    let last_counted = walk.count_business_days(start_date, effective_length)?;
+    let fatal_date = walk.postpone_boundary(last_counted, "dia do vencimento")?;
+    walk.step(
+        fatal_date,
+        StepKind::Fatal,
+        "prazo fatal (vencimento)".to_string(),
+        Some("Art. 224, caput, CPC"),
+    );
+
+    let (soft_date, clamped) = soft_target(
+        fatal_date,
+        request.soft_offset_days,
+        start_date,
+        &request.court,
+        calendar,
+    )?;
+    walk.step(
+        soft_date,
+        StepKind::SoftTarget,
+        format!(
+            "prazo interno — {} dia(s) útil(eis) antes do vencimento",
+            request.soft_offset_days
+        ),
+        None,
+    );
+    if clamped {
+        push_warning(
+            &mut calculation,
+            "soft_deadline_clamped",
+            "O prazo interno foi ajustado para não ficar antes do início do prazo.".to_string(),
+        );
+    }
+
+    calculation.fatal_date = fatal_date;
+    calculation.soft_date = soft_date;
+    calculation.start_date = start_date;
+    calculation.effective_length = effective_length;
+    calculation.trail = walk.trail;
+
+    Ok(calculation)
+}
+
+fn doubled_length(
+    request: &DeadlineRequest,
+    walk: &mut Walk<'_>,
+    calculation: &mut Calculation,
+) -> Result<u32, DeadlineError> {
+    let Some(reason) = request.doubled_reason else {
+        return Ok(request.length);
+    };
+
+    let doubled = request.length.checked_mul(2).ok_or(DeadlineError::InvalidLength)?;
+    walk.step(
+        request.trigger_date,
+        StepKind::Doubled,
+        format!(
+            "prazo em dobro ({}) — {} dias úteis passam a {}",
+            reason.label_pt(),
+            request.length,
+            doubled
+        ),
+        Some(reason.legal_basis()),
+    );
+
+    let message = match reason {
+        DoubledReason::CoPartiesDistinctCounsel => {
+            "Art. 229 CPC: a contagem em dobro não se aplica a processos em autos eletrônicos (§2º) e cessa se, \
+             havendo apenas 2 réus, a defesa for oferecida por apenas um deles (§1º). Confirme antes de usar."
+        }
+        DoubledReason::PublicProsecutor => {
+            "Art. 180 §2º CPC: não há contagem em dobro quando a lei estabelecer prazo próprio para o Ministério Público. \
+             O prazo conta da intimação pessoal."
+        }
+        DoubledReason::PublicTreasury => {
+            "Art. 183 §2º CPC: não há contagem em dobro quando a lei estabelecer prazo próprio para o ente público. \
+             O prazo conta da intimação pessoal."
+        }
+        DoubledReason::PublicDefender => {
+            "Art. 186 §4º CPC: não há contagem em dobro quando a lei estabelecer prazo próprio para a Defensoria Pública. \
+             O prazo conta da intimação pessoal."
+        }
+    };
+    push_warning(calculation, "doubled_deadline_conditions", message.to_string());
+
+    Ok(doubled)
+}
+
+struct Walk<'a> {
+    calendar: &'a dyn NonWorkingDays,
+    court: &'a CourtRef,
+    trail: Vec<TrailStep>,
+}
+
+impl Walk<'_> {
+    /// The date the party is deemed notified, before the Art. 224 §1º boundary adjustment.
+    fn intimation_date(
+        &mut self,
+        request: &DeadlineRequest,
+        calculation: &mut Calculation,
+    ) -> Result<Date, DeadlineError> {
+        let trigger = request.trigger_date;
+
+        match request.trigger_kind {
+            TriggerKind::Availability => {
+                self.step(
+                    trigger,
+                    StepKind::Trigger,
+                    "disponibilização no Diário da Justiça eletrônico".to_string(),
+                    None,
+                );
+                let publication = self.next_business_day_after(trigger)?;
+                self.step(
+                    publication,
+                    StepKind::Publication,
+                    "data da publicação — primeiro dia útil seguinte ao da disponibilização".to_string(),
+                    Some("Art. 224 §2º CPC; Lei 11.419/2006, Art. 4º §3º"),
+                );
+                calculation.publication_date = Some(publication);
+                Ok(publication)
+            }
+            TriggerKind::Publication => {
+                self.step(
+                    trigger,
+                    StepKind::Publication,
+                    "data da publicação".to_string(),
+                    Some("Art. 231, VII, CPC"),
+                );
+                if self.is_excluded(trigger) {
+                    push_warning(
+                        calculation,
+                        "publication_on_non_working_day",
+                        format!(
+                            "A data de publicação informada ({}) não é dia útil; pela regra do Art. 224 §2º CPC \
+                             a publicação é sempre um dia útil. Confira a data.",
+                            format_date_br(trigger)
+                        ),
+                    );
+                }
+                calculation.publication_date = Some(trigger);
+                Ok(trigger)
+            }
+            TriggerKind::Intimation => {
+                self.step(
+                    trigger,
+                    StepKind::Trigger,
+                    "intimação (consulta ao teor da intimação)".to_string(),
+                    Some("Lei 11.419/2006, Art. 5º §1º"),
+                );
+                if !self.is_excluded(trigger) {
+                    return Ok(trigger);
+                }
+                let moved = self.next_business_day_after(trigger)?;
+                self.step(
+                    moved,
+                    StepKind::Postponed,
+                    "consulta em dia não útil — intimação considerada no primeiro dia útil seguinte".to_string(),
+                    Some("Lei 11.419/2006, Art. 5º §2º"),
+                );
+                Ok(moved)
+            }
+            TriggerKind::TacitElectronic => {
+                self.step(
+                    trigger,
+                    StepKind::Trigger,
+                    "envio da intimação eletrônica".to_string(),
+                    Some("Lei 11.419/2006, Art. 5º §3º"),
+                );
+                // TODO(legal): whether a 10th day on a non-working day (or in the Art. 220 recess) shifts the tacit
+                // intimation, and how the Domicílio Judicial Eletrônico rules (spike #7) change it. No shift = earlier date.
+                let tacit = plus_days(trigger, TACIT_INTIMATION_DAYS)?;
+                self.step(
+                    tacit,
+                    StepKind::Trigger,
+                    "intimação tácita — término dos 10 dias corridos sem consulta".to_string(),
+                    Some("Lei 11.419/2006, Art. 5º §3º"),
+                );
+                push_warning(
+                    calculation,
+                    "tacit_intimation_review",
+                    "Intimação tácita (Lei 11.419/2006, Art. 5º §3º): considerada realizada ao fim de 10 dias corridos \
+                     do envio, sem prorrogação. As regras do Domicílio Judicial Eletrônico estão em revisão jurídica."
+                        .to_string(),
+                );
+                Ok(tacit)
+            }
+            TriggerKind::Manual => {
+                self.step(
+                    trigger,
+                    StepKind::Trigger,
+                    "dia do começo informado manualmente".to_string(),
+                    Some("Art. 231 CPC"),
+                );
+                push_warning(
+                    calculation,
+                    "manual_trigger",
+                    "Data de início informada manualmente: confira se corresponde ao dia do começo do prazo (Art. 231 CPC)."
+                        .to_string(),
+                );
+                Ok(trigger)
+            }
+        }
+    }
+
+    /// Art. 224 §1º CPC: a start or end day with partial hours or unavailable systems moves to the next full business day.
+    fn postpone_boundary(&mut self, date: Date, label: &str) -> Result<Date, DeadlineError> {
+        let Some(reason) = self.reason(date).filter(|r| r.kind.postpones_boundary()) else {
+            return Ok(date);
+        };
+
+        let mut candidate = date;
+        for _ in 0..MAX_WALK_DAYS {
+            candidate = next_day(candidate)?;
+            if self.reason(candidate).is_none() && !is_in_recess(candidate) {
+                self.step(
+                    candidate,
+                    StepKind::Postponed,
+                    format!(
+                        "{label} protraído: {} em {} — primeiro dia útil seguinte",
+                        reason.description,
+                        format_date_br(date)
+                    ),
+                    Some("Art. 224 §1º CPC"),
+                );
+                return Ok(candidate);
+            }
+        }
+
+        Err(DeadlineError::DateOutOfRange)
+    }
+
+    /// Art. 219 CPC (business days only) and Art. 220 CPC (no counting 20/12–20/01). Returns the last counted day.
+    fn count_business_days(&mut self, start: Date, length: u32) -> Result<Date, DeadlineError> {
+        let mut date = start;
+        let mut counted = 0;
+        let mut in_recess_run = false;
+
+        for _ in 0..MAX_WALK_DAYS {
+            date = next_day(date)?;
+
+            if is_in_recess(date) {
+                if !in_recess_run {
+                    self.step(
+                        date,
+                        StepKind::Suspended,
+                        "recesso forense — curso do prazo suspenso de 20/12 a 20/01, dias não contados".to_string(),
+                        Some("Art. 220 CPC"),
+                    );
+                }
+                in_recess_run = true;
+                continue;
+            }
+            in_recess_run = false;
+
+            match self.reason(date) {
+                Some(reason) if reason.kind.stops_counting() => {
+                    self.step(
+                        date,
+                        StepKind::Skipped,
+                        format!("{} — não contado", reason.description),
+                        Some(&reason.legal_basis),
+                    );
+                }
+                reason => {
+                    counted += 1;
+                    let note = reason
+                        .map(|r| format!(" ({}; conta no curso do prazo)", r.description))
+                        .unwrap_or_default();
+                    self.step(
+                        date,
+                        StepKind::Counted,
+                        format!("{counted}º dia útil{note}"),
+                        Some("Art. 219 CPC"),
+                    );
+                    if counted == length {
+                        return Ok(date);
+                    }
+                }
+            }
+        }
+
+        Err(DeadlineError::DateOutOfRange)
+    }
+
+    fn next_business_day_after(&mut self, date: Date) -> Result<Date, DeadlineError> {
+        let mut candidate = date;
+        for _ in 0..MAX_WALK_DAYS {
+            candidate = next_day(candidate)?;
+            match self.reason(candidate) {
+                Some(reason) if reason.kind.excludes_day() => self.step(
+                    candidate,
+                    StepKind::Skipped,
+                    format!("{} — não é dia útil", reason.description),
+                    Some(&reason.legal_basis),
+                ),
+                _ => return Ok(candidate),
+            }
+        }
+        Err(DeadlineError::DateOutOfRange)
+    }
+
+    fn is_excluded(&self, date: Date) -> bool {
+        super::is_excluded(self.calendar, self.court, date)
+    }
+
+    fn reason(&self, date: Date) -> Option<super::NonWorkingReason> {
+        self.calendar.non_working_reason(self.court, date)
+    }
+
+    fn step(&mut self, date: Date, kind: StepKind, description: String, legal_basis: Option<&str>) {
+        self.trail.push(TrailStep {
+            date,
+            kind,
+            description,
+            legal_basis: legal_basis.map(ToString::to_string),
+        });
+    }
+}
