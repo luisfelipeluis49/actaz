@@ -123,7 +123,7 @@ Gemini's round-2 answers are the decisions (#81). F1 allows the DJEN import for 
   availability date, or from the day ActaZ detected the new content when DJEN kept the old date), and pre-fills it
   for "Recalcular". Only deadlines counted from the availability date get it. Only the lawyer's decision changes
   the deadline.
-- **B11:** see `docs/domain/publications.md` §3.1. The live suffix check is a `TODO(#107)`.
+- **B11:** checked live on 03/12/2026: a letter suffix is a distinct registration and is kept; see `docs/domain/publications.md` §3.1.
 
 The G4/G5 banner texts are in `resources/js/components/deadlines/PublicationReviews.tsx`
 (`publicationReviewStrings.cancelledBanner` / `changedBanner`).
