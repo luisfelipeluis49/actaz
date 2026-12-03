@@ -66,7 +66,8 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
             members => members,
             profiles => profiles,
         },
-    ))
+    )
+    .without_ssr())
 }
 
 pub async fn update(
