@@ -15,3 +15,4 @@ pub mod deadline_review_dismissals;
 pub mod expert_examination_deadlines;
 pub mod expert_examinations;
 pub mod hearings;
+pub mod publications;

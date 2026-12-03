@@ -125,6 +125,17 @@ async fn seed_permissions() -> laravel::Result<Vec<Permission>> {
             "law",
             "Cadastrar e editar credenciais de portais dos tribunais",
         ),
+        // Publications (#27)
+        (
+            "law.publications.view",
+            "law",
+            "Visualizar publicações e intimações capturadas",
+        ),
+        (
+            "law.publications.manage",
+            "law",
+            "Triar publicações: vincular a processos, descartar e gerar prazos",
+        ),
     ];
 
     let mut result = Vec::with_capacity(defs.len());
@@ -189,6 +200,8 @@ async fn seed_profile_permissions(profiles: &[Profile], permissions: &[Permissio
             // #28
             "law.credentials.view",
             "law.credentials.manage",
+            "law.publications.view",
+            "law.publications.manage",
         ],
     )
     .await?;
@@ -204,6 +217,8 @@ async fn seed_profile_permissions(profiles: &[Profile], permissions: &[Permissio
             "law.calendar.view",
             // #28
             "law.credentials.view",
+            "law.publications.view",
+            "law.publications.manage",
         ],
     )
     .await?;
@@ -215,6 +230,7 @@ async fn seed_profile_permissions(profiles: &[Profile], permissions: &[Permissio
             "law.cases.view",
             "agenda.view",
             "agenda.manage",
+            "law.publications.view",
         ],
     )
     .await?;

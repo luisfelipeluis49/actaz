@@ -1,4 +1,5 @@
 import { Head, router, usePage } from '@inertiajs/react';
+import OabRegistrations, { type OabRegistration } from '../../../components/adm/OabRegistrations';
 import ErpLayout from '../../../layouts/ErpLayout';
 
 interface MemberRow {
@@ -9,6 +10,7 @@ interface MemberRow {
     profile_id: number;
     profile_label: string;
     active: boolean;
+    oab_registrations: OabRegistration[];
 }
 
 interface ProfileOption {
@@ -21,9 +23,10 @@ interface Props {
     firm: { id: number; name: string };
     members: MemberRow[];
     profiles: ProfileOption[];
+    oab_sections: string[];
 }
 
-export default function Users({ firm, members, profiles }: Props) {
+export default function Users({ firm, members, profiles, oab_sections }: Props) {
     const { status } = usePage<{ status?: string }>().props;
     const toast = typeof status === 'string' ? status : null;
 
@@ -49,6 +52,7 @@ export default function Users({ firm, members, profiles }: Props) {
                             <th className="px-6 py-3">E-mail</th>
                             <th className="px-6 py-3">Perfil</th>
                             <th className="px-6 py-3">Status</th>
+                            <th className="px-6 py-3">Inscrições OAB</th>
                         </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200">
@@ -80,6 +84,14 @@ export default function Users({ firm, members, profiles }: Props) {
                                     >
                                         {member.active ? 'Ativo' : 'Revogado'}
                                     </span>
+                                </td>
+                                <td className="px-6 py-4">
+                                    <OabRegistrations
+                                        memberId={member.id}
+                                        memberName={member.name}
+                                        registrations={member.oab_registrations}
+                                        sections={oab_sections}
+                                    />
                                 </td>
                             </tr>
                         ))}

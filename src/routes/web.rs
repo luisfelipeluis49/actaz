@@ -154,6 +154,25 @@ pub fn routes(route: &mut Router) {
             "/erp/juridico/pericias/{id}/prazos",
             law::expert_examination_deadlines::store,
         );
+        // Publications (#27)
+        route.get("/erp/juridico/publicacoes", law::publications::index);
+        route.get("/erp/juridico/publicacoes/{id}", law::publications::show);
+        route.post(
+            "/erp/juridico/publicacoes/{id}/processo",
+            law::publications::links::store,
+        );
+        route.post(
+            "/erp/juridico/publicacoes/{id}/descarte",
+            law::publications::dismissals::store,
+        );
+        route.delete(
+            "/erp/juridico/publicacoes/{id}/descarte",
+            law::publications::dismissals::destroy,
+        );
+        route.post(
+            "/erp/juridico/publicacoes/{id}/prazos",
+            law::publications::deadlines::store,
+        );
         route.get("/erp/juridico/documentos", |u: Authenticated<User>| async move {
             erp::module_placeholder(
                 u,
@@ -251,6 +270,10 @@ pub fn routes(route: &mut Router) {
         });
         route.get("/adm/users", adm::users::index);
         route.patch("/adm/users/{member_id}", adm::users::update);
+        // Lawyers' OAB registrations (#27)
+        route.post("/adm/users/{member_id}/oab", adm::oab_registrations::store);
+        route.patch("/adm/oab/{id}", adm::oab_registrations::update);
+        route.delete("/adm/oab/{id}", adm::oab_registrations::destroy);
         route.get("/erp/adm/relatorios", |u: Authenticated<User>| async move {
             erp::module_placeholder(
                 u,

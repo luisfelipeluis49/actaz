@@ -177,6 +177,10 @@ The soft deadline is `soft_offset_days` business days before the fatal date (def
 
 - `ErpLayout` has a "Prazos" link under Jurídico. The case dossier page is untouched (#23).
 
+### Deadlines from publications (#27)
+
+The publications inbox creates deadlines through `create_deadline_for_case` with `trigger_kind = availability` and the publication's availability date as `trigger_date`; each one is linked in `publication_deadlines`. See `docs/domain/publications.md`.
+
 ## 4. Known limits
 
 - Court-specific days come from the court calendar (#25): TJSP 2026–2027 is complete; TRT2 is partial and TRF3 has suggestions only, so their results keep the `court_calendar_missing` warning. When a calendar entry changes, affected open deadlines get a pending review on the Prazos page; the fatal date never changes without a user accepting it ([court-calendar.md §5](court-calendar.md)).

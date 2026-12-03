@@ -31,6 +31,8 @@
 | Membros autorizados | `CaseMember` | Allow-list of a sealed case (`case_members`) |
 | Credencial de portal / Cofre | `CourtCredential` | Encrypted court portal login kept in the vault, revealed on demand |
 | DJEN / DJE | `Djen` / `Dje` | National / State Electronic Justice Gazettes |
+| Publicação / Intimação (capturada) | `Publication` | Court communication captured from a source (DJEN) and stored per firm; see `docs/domain/publications.md` |
+| Inscrição na OAB (principal / suplementar) | `MemberOabRegistration` (`kind`: `principal` \| `supplementary`) | A member's OAB registration, identified by (number, state) (Lei 8.906/1994 Art. 10) |
 | Domicílio Judicial Eletrônico | `ElectronicDomicile` | CNJ portal for electronic citations and intimations |
 | Honorários Convencionados | `ContractedFee` | Fees agreed by contract with the client |
 | Honorários de Sucumbência | `SuccumbenceFee` | Fees awarded by the court against the losing party |

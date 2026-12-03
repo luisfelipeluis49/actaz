@@ -11,7 +11,9 @@ pub mod expert_examination;
 pub mod firm;
 pub mod hearing;
 pub mod legal_case;
+pub mod member_oab_registration;
 pub mod profile;
+pub mod publication;
 pub mod task;
 pub mod user;
 
@@ -28,6 +30,10 @@ pub use expert_examination::{ExpertExamination, ExpertExaminationFactory, Expert
 pub use firm::{FaqItem, Firm, FirmFactory, FirmPolicy};
 pub use hearing::{Hearing, HearingFactory, HearingPolicy};
 pub use legal_case::{LegalCase, LegalCaseFactory, LegalCasePolicy};
+pub use member_oab_registration::{MemberOabRegistration, MemberOabRegistrationFactory, MemberOabRegistrationPolicy};
 pub use profile::{FirmUser, FirmUserPolicy, Permission, Profile, ProfileFactory, ProfilePermission};
+pub use publication::{
+    Publication, PublicationDeadline, PublicationFactory, PublicationImportRun, PublicationPolicy, PublicationRevision,
+};
 pub use task::{Task, TaskFactory, TaskPolicy};
 pub use user::{User, UserFactory};
