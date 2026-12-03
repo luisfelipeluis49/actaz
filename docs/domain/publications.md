@@ -33,10 +33,10 @@ All tables are tenant-owned (`firm_id NOT NULL`). See migrations `2026_12_03_000
 ## 3. Import
 
 1. **Schedule.** A daily job, `ImportPublications`, runs at 03:15 America/Sao_Paulo. The scheduler works in UTC, so it is registered at 06:15 and 07:15 UTC, and a `when` predicate keeps only the run that falls in the local 03:00 hour. The DJEN cadernos are ready "a partir das 03:00". The job runs only when `DJEN_IMPORT_ENABLED=true`, which defaults to false until the API terms are legally reviewed (#81). It is scheduled with `on_one_runner` and `without_overlapping`.
-2. **Window.** Each run re-queries from 3 business days before today (national calendar) up to today. This picks up late items and cancellations.
+2. **Window.** Each run's OAB queries re-query from 3 business days before today (national calendar) up to today. This picks up late items and cancellations. The weekly CNJ-number queries use a longer window (below), so consecutive catch-ups leave no gap.
 3. **Queries per firm.** The job sends targeted queries, never bulk ones:
    - one `ByOab` query for each distinct active (number, state) pair of an active member;
-   - on Mondays only, one `ByCaseNumber` query for each active or suspended case with a CNJ number. This is a weekly catch-up for publications where the firm's lawyer is not listed.
+   - on Mondays only, one `ByCaseNumber` query for each active or suspended case with a CNJ number, covering the last 8 calendar days (a full week since the previous Monday, plus one day of margin). This is a weekly catch-up for publications where the firm's lawyer is not listed, for example after a substabelecimento.
    
    Results come in pages of 100, the API maximum.
 4. **Matching** is deterministic and never uses an LLM:
@@ -82,9 +82,9 @@ The triage actions require `law.publications.manage`.
 
 The text is shown as plain text, extracted from the tribunal HTML server-side; source HTML is never rendered. The inbox list never sends the text or the payload.
 
-**Sealed cases (#28).** Every case-linked query (listing, showing, linking and creating deadlines) goes through `visible_cases()` in `src/http/handlers/law/publications/mod.rs`, marked `TODO(#28)`.
+**Sealed cases (#28).** Every case-linked query (listing, showing, linking and creating deadlines) goes through `visible_cases(user_id, firm_id)` in `src/http/handlers/law/publications/mod.rs`, marked `TODO(#28)`. Case titles and numbers are read only through `case_summary()` there (`TODO(#28)`: `LegalCase::text()`).
 - A publication linked to a case that the user can't see is a 404, and it is left out of lists and counts.
-- Matching at import time uses a separate, system-level lookup (`cases_with_numbers`, marked `TODO(#28): blind-index lookup`).
+- Matching at import time uses a separate, system-level lookup with no user: `find_case_by_cnj(firm_id, number)` in `src/services/publications/import.rs` (`TODO(#28)`: blind index). A sealed case still matches; only displaying the link is restricted. The weekly catch-up reads case numbers through `queried_case_numbers()` (`TODO(#28)`).
 - `raw_text` and `raw_payload` of publications that match sealed cases still need encryption: `TODO(#28)` on the model.
 
 ## 5. OAB registrations (ADM > Usuários)

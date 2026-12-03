@@ -28,7 +28,7 @@ pub async fn store(
     let mut publication = find_visible_publication(&user, ctx.firm.id, id).await?;
     user.authorize(PublicationPolicy::manage, &publication).await?;
 
-    let Some(legal_case) = find_visible_case(&user, ctx.firm.id, input.legal_case_id).await? else {
+    let Some(legal_case) = find_visible_case(user.id, ctx.firm.id, input.legal_case_id).await? else {
         let mut errors = InvalidInput::new();
         errors.add("legal_case_id", "Selecione um processo do escritório.");
         return Err(errors.into());

@@ -68,7 +68,7 @@ pub async fn store(
             "Vincule a publicação a um processo antes de gerar o prazo.",
         ));
     };
-    let legal_case = find_visible_case(&user, ctx.firm.id, case_id)
+    let legal_case = find_visible_case(user.id, ctx.firm.id, case_id)
         .await?
         .ok_or_else(|| laravel::abort(404))?;
 

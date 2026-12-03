@@ -28,6 +28,7 @@ Items have a stable numeric `id`, and their content can change later, for exampl
    - A 429 is retried up to 3 times per page. The client's own `.retry()` is not used.
    - Time comes from an injectable `Clock`; tests use `FakeClock`, so no test ever sleeps.
    - Production uses the single `DJEN_LIMITER` static. "Process-wide" assumes one queue worker runs the import: the job is scheduled with `on_one_runner` and `without_overlapping`, and there is no proxy or IP rotation.
+   - `without_overlapping` on a scheduled `.job()` only locks the dispatch, not the worker's run. The single-run guarantee comes from one dispatch per day (gated to the 03:00 local hour) and the job's 3-hour timeout with `tries = 1`.
    - If ActaZ ever runs several workers that may import at the same time, the limiter must move to a shared store (cache locks), or the work must move to the caderno strategy (spike draft 3).
 3. **Per-firm storage, keyed idempotently.**
    - Each firm stores its own row per `(firm_id, source, source_id)` (unique index), so AGENTS.md rule 1 holds without a global raw table.

@@ -76,7 +76,7 @@ fn plan(include_case_queries: bool) -> ImportPlan {
     ImportPlan {
         from: date(2026, 11, 26),
         to: date(2026, 12, 1),
-        include_case_queries,
+        case_from: include_case_queries.then(|| date(2026, 11, 23)),
     }
 }
 
@@ -321,7 +321,7 @@ async fn queries_use_active_members_pairs_and_case_numbers_only_when_planned(app
     import_for_firm(&source, w.firm_a.id, &plan(true)).await?;
     assert!(source.queries().contains(&SourceQuery::ByCaseNumber {
         digits: "10001233520248260100".into(),
-        from: date(2026, 11, 26),
+        from: date(2026, 11, 23),
         to: date(2026, 12, 1),
     }));
 

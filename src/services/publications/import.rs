@@ -3,7 +3,7 @@
 //! LGPD (Art. 6º III, necessidade): only items that match one of the firm's CNJ numbers or (OAB number, state)
 //! pairs are stored. Everything else is dropped in memory and only counted in the audit row.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use laravel::model::{create, update};
 use laravel::time::civil::Date;
@@ -16,7 +16,9 @@ use crate::models::publication::{MATCH_CNJ_NUMBER, MATCH_OAB, STATUS_MATCHED, ST
 use crate::models::{
     Firm, LegalCase, MemberOabRegistration, Publication, PublicationImportRun, PublicationRevision, record_activity,
 };
-use crate::support::deadlines::{self, CourtRef, DeadlineKind, DeadlineRequest, LengthUnit, TriggerKind, is_excluded};
+use crate::support::deadlines::{
+    self, CourtRef, DeadlineKind, DeadlineRequest, LengthUnit, NationalCalendar, TriggerKind, is_excluded,
+};
 
 /// Business days re-queried on every run, to pick up late items and cancellations (spike 0007 §1.2:
 /// cancellations "Pode levar algumas horas para refletir em todas as pesquisas").
@@ -24,31 +26,46 @@ pub const RECHECK_BUSINESS_DAYS: u32 = 3;
 
 pub const SUBJECT_TYPE: &str = "Publication";
 
+/// Calendar days covered by the weekly CNJ-number catch-up: a full week plus a margin for one failed run.
+pub const CASE_CATCH_UP_DAYS: i32 = 8;
+
 /// Case statuses whose CNJ numbers are queried directly.
 const QUERIED_CASE_STATUSES: &[&str] = &["active", "suspended"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ImportPlan {
+    /// Start of the OAB queries' range (the re-check window).
     pub from: Date,
     pub to: Date,
-    /// CNJ-number queries are a weekly catch-up (spike 0007, pipeline step 2); OAB queries run every day.
-    pub include_case_queries: bool,
+    /// Start of the CNJ-number queries' range, when they run. They are a weekly catch-up (spike 0007, pipeline
+    /// step 2), so they cover the whole week since the previous run, not only the re-check window.
+    pub case_from: Option<Date>,
 }
 
 impl ImportPlan {
-    /// The daily plan: from [`RECHECK_BUSINESS_DAYS`] business days before `today` up to `today`.
+    /// The daily plan: OAB queries from [`RECHECK_BUSINESS_DAYS`] business days before `today`; on catch-up days,
+    /// CNJ-number queries from [`CASE_CATCH_UP_DAYS`] calendar days before `today`.
     pub fn daily(today: Date, include_case_queries: bool) -> Self {
+        let from = recheck_start(today, RECHECK_BUSINESS_DAYS);
+        let case_from = include_case_queries.then(|| {
+            today
+                .checked_sub(i64::from(CASE_CATCH_UP_DAYS).days())
+                .unwrap_or(from)
+                .min(from)
+        });
+
         Self {
-            from: recheck_start(today, RECHECK_BUSINESS_DAYS),
+            from,
             to: today,
-            include_case_queries,
+            case_from,
         }
     }
 }
 
-/// Walks back `business_days` business days (national calendar; weekends and national holidays skipped).
+/// Walks back `business_days` business days (national calendar; weekends and national holidays skipped). This is
+/// a fetch window, not a deadline, so no court calendar is needed.
 pub fn recheck_start(today: Date, business_days: u32) -> Date {
-    let calendar = court_calendar();
+    let calendar = NationalCalendar;
     let court = CourtRef::unknown();
     let mut date = today;
     let mut remaining = business_days;
@@ -176,8 +193,7 @@ fn count(value: u32) -> i32 {
 
 /// The firm's matching keys: CNJ numbers of its cases, then active members' (OAB number, state) pairs.
 struct Matcher {
-    /// CNJ digits to case id.
-    cases: HashMap<String, i64>,
+    firm_id: i64,
     /// CNJ digits of cases whose numbers are queried.
     queried_cases: BTreeSet<String>,
     /// (number, state) to the member holding it.
@@ -191,21 +207,12 @@ enum Match {
 
 impl Matcher {
     async fn load(firm_id: i64) -> laravel::Result<Self> {
-        let mut cases = HashMap::new();
-        let mut queried_cases = BTreeSet::new();
-        for legal_case in cases_with_numbers(firm_id).await? {
-            let Some(number) = &legal_case.case_number else {
-                continue;
-            };
-            let digits: String = number.chars().filter(char::is_ascii_digit).collect();
-            if digits.len() != 20 {
-                continue;
-            }
-            if QUERIED_CASE_STATUSES.contains(&legal_case.status.as_str()) {
-                queried_cases.insert(digits.clone());
-            }
-            cases.entry(digits).or_insert(legal_case.id);
-        }
+        let queried_cases = queried_case_numbers(firm_id)
+            .await?
+            .into_iter()
+            .map(|number| number.chars().filter(char::is_ascii_digit).collect::<String>())
+            .filter(|digits| digits.len() == 20)
+            .collect();
 
         let oab_pairs = MemberOabRegistration::active_pairs(firm_id)
             .await?
@@ -214,7 +221,7 @@ impl Matcher {
             .collect();
 
         Ok(Self {
-            cases,
+            firm_id,
             queried_cases,
             oab_pairs,
         })
@@ -232,10 +239,10 @@ impl Matcher {
             })
             .collect();
 
-        if plan.include_case_queries {
+        if let Some(case_from) = plan.case_from {
             queries.extend(self.queried_cases.iter().map(|digits| SourceQuery::ByCaseNumber {
                 digits: digits.clone(),
-                from: plan.from,
+                from: case_from,
                 to: plan.to,
             }));
         }
@@ -244,19 +251,19 @@ impl Matcher {
     }
 
     /// CNJ number first, then OAB pairs (spike 0007, matching steps 1 and 2).
-    fn find(&self, item: &RawPublication) -> Option<Match> {
-        if let Some(case_id) = item.case_digits().and_then(|digits| self.cases.get(&digits)) {
-            return Some(Match::Case(*case_id));
+    async fn find(&self, item: &RawPublication) -> laravel::Result<Option<Match>> {
+        if let Some(case_id) = self.case_for(item).await? {
+            return Ok(Some(Match::Case(case_id)));
         }
 
-        item.lawyers.iter().find_map(|lawyer| {
-            let key = (lawyer.number.clone()?, lawyer.state.clone()?);
-            self.oab_pairs.get(&key).map(|user_id| Match::Oab(*user_id))
-        })
+        Ok(self.suggested_user(item).map(Match::Oab))
     }
 
-    fn case_for(&self, item: &RawPublication) -> Option<i64> {
-        item.case_digits().and_then(|digits| self.cases.get(&digits).copied())
+    async fn case_for(&self, item: &RawPublication) -> laravel::Result<Option<i64>> {
+        let Some(number) = &item.case_number else {
+            return Ok(None);
+        };
+        Ok(find_case_by_cnj(self.firm_id, number).await?.map(|c| c.id))
     }
 
     fn suggested_user(&self, item: &RawPublication) -> Option<i64> {
@@ -267,15 +274,32 @@ impl Matcher {
     }
 }
 
-/// System-level lookup of the firm's cases that have a CNJ number, sealed ones included: matching must still
-/// link a sealed case's publications, while who may *see* them is decided by the inbox's visibility function.
-// TODO(#28): use the blind-index lookup once sealed case numbers are encrypted.
-async fn cases_with_numbers(firm_id: i64) -> laravel::Result<Vec<LegalCase>> {
+/// The firm's case with this (masked) CNJ number, sealed ones included. System-level, with no user: matching must
+/// still link a sealed case's publications; who may *see* them is decided by the inbox's `visible_cases`.
+// TODO(#28): use LegalCase::cnj_condition / find_visible_by_cnj (blind index); sealed cases store NULL here.
+async fn find_case_by_cnj(firm_id: i64, case_number: &str) -> laravel::Result<Option<LegalCase>> {
     LegalCase::query()
-        .filter(LegalCase::firm_id.eq(firm_id) & LegalCase::case_number.is_not_null())
+        .filter(LegalCase::firm_id.eq(firm_id) & LegalCase::case_number.eq(case_number))
+        .order_by(LegalCase::id.asc())
+        .first()
+        .await
+}
+
+/// Masked CNJ numbers of the firm's active and suspended cases, for the weekly catch-up queries.
+// TODO(#28): read sealed cases' numbers through LegalCase::text(); the plain column is NULL for them.
+async fn queried_case_numbers(firm_id: i64) -> laravel::Result<Vec<String>> {
+    Ok(LegalCase::query()
+        .filter(
+            LegalCase::firm_id.eq(firm_id)
+                & LegalCase::case_number.is_not_null()
+                & LegalCase::status.is_in(QUERIED_CASE_STATUSES.iter().copied()),
+        )
         .order_by(LegalCase::id.asc())
         .get()
-        .await
+        .await?
+        .into_iter()
+        .filter_map(|c| c.case_number)
+        .collect())
 }
 
 async fn store(
@@ -300,7 +324,7 @@ async fn store(
             refresh(publication, matcher, item, counts).await
         }
         None => {
-            let Some(found) = matcher.find(item) else {
+            let Some(found) = matcher.find(item).await? else {
                 return Ok(());
             };
             counts.kept += 1;
@@ -329,7 +353,7 @@ async fn insert(
         ),
         Match::Oab(user_id) => (None, MATCH_OAB, STATUS_UNMATCHED, Some(user_id)),
     };
-    let (publication_date, rule_version) = publication_date(item);
+    let (publication_date, rule_version) = publication_date(firm_id, item).await;
     let now = laravel::now().timestamp();
 
     let publication = create!(Publication {
@@ -390,9 +414,11 @@ async fn refresh(
     counts: &mut QueryCounts,
 ) -> laravel::Result<()> {
     let now: Timestamp = laravel::now().timestamp();
-    let late_case = (publication.legal_case_id.is_none() && publication.status == STATUS_UNMATCHED)
-        .then(|| matcher.case_for(item))
-        .flatten();
+    let late_case = if publication.legal_case_id.is_none() && publication.status == STATUS_UNMATCHED {
+        matcher.case_for(item).await?
+    } else {
+        None
+    };
 
     if publication.content_sha256 == item.content_sha256 && late_case.is_none() {
         update!(publication { last_seen_at: now }).await?;
@@ -414,7 +440,7 @@ async fn refresh(
         })
         .await?;
 
-        let (publication_date, rule_version) = publication_date(item);
+        let (publication_date, rule_version) = publication_date(publication.firm_id, item).await;
         update!(publication {
             source_hash: item.source_hash.clone(),
             source_url: item.source_url.clone(),
@@ -474,7 +500,11 @@ async fn refresh(
 
 /// Publication date via the deadline engine (CPC Art. 224 §2º; Lei 11.419/2006 Art. 4º §3º: "o primeiro dia
 /// útil seguinte ao da disponibilização"), with the court from the CNJ number. Never computed by hand.
-pub fn publication_date(item: &RawPublication) -> (Option<Date>, Option<String>) {
+///
+/// The only place the import touches the court calendar: when #25 makes `court_calendar` async and per firm,
+/// only the `court_calendar()` call below changes.
+pub async fn publication_date(firm_id: i64, item: &RawPublication) -> (Option<Date>, Option<String>) {
+    let _ = firm_id;
     let request = DeadlineRequest {
         kind: DeadlineKind::Procedural,
         trigger_kind: TriggerKind::Availability,
@@ -510,5 +540,21 @@ mod tests {
         assert_eq!(recheck_start(date(2026, 12, 7), 3), date(2026, 12, 2));
         // Thu 05/11/2026 → Fri 30/10/2026: Mon 02/11 is Finados (Lei 10.607/2002), a national holiday.
         assert_eq!(recheck_start(date(2026, 11, 5), 3), date(2026, 10, 30));
+    }
+
+    #[test]
+    fn consecutive_weekly_case_catch_ups_leave_no_gap() {
+        let previous = ImportPlan::daily(date(2026, 11, 30), true);
+        let current = ImportPlan::daily(date(2026, 12, 7), true);
+
+        let start = current.case_from.expect("case queries planned");
+        assert!(start <= previous.to, "{start} must reach back to the previous Monday");
+        assert_eq!(start, date(2026, 11, 29));
+        assert_eq!(
+            current.from,
+            date(2026, 12, 2),
+            "OAB queries keep the 3-business-day window"
+        );
+        assert_eq!(ImportPlan::daily(date(2026, 12, 8), false).case_from, None);
     }
 }

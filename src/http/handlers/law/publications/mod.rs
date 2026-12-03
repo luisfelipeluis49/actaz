@@ -130,7 +130,7 @@ pub async fn index(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(PublicationPolicy::view_any, ctx.firm.id).await?;
 
-    let cases = visible_cases(&user, ctx.firm.id).await?;
+    let cases = visible_cases(user.id, ctx.firm.id).await?;
     let case_ids: Vec<i64> = cases.iter().map(|c| c.id).collect();
 
     let mut counts = Vec::with_capacity(FILTERS.len());
@@ -150,7 +150,7 @@ pub async fn index(
         .await?
         .with_query_string();
 
-    let case_titles: HashMap<i64, String> = cases.into_iter().map(|c| (c.id, c.title)).collect();
+    let case_titles: HashMap<i64, String> = cases.iter().map(|c| (c.id, case_summary(c).title)).collect();
     let names = user_names(page.items().iter().filter_map(|p| p.suggested_user_id)).await?;
     let publications = page.map(|p| PublicationRow {
         case_title: p.legal_case_id.and_then(|id| case_titles.get(&id).cloned()),
@@ -193,7 +193,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
         .await?;
     }
 
-    let cases = visible_cases(&user, ctx.firm.id).await?;
+    let cases = visible_cases(user.id, ctx.firm.id).await?;
     let linked_case = publication
         .legal_case_id
         .and_then(|id| cases.iter().find(|c| c.id == id))
@@ -237,7 +237,8 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
 
 /// The cases this user may see in the publications module: listing, showing and linking all go through here.
 // TODO(#28): use the sealed-case visibility helper
-pub async fn visible_cases(_user: &User, firm_id: i64) -> laravel::Result<Vec<LegalCase>> {
+pub async fn visible_cases(user_id: i64, firm_id: i64) -> laravel::Result<Vec<LegalCase>> {
+    let _ = user_id;
     LegalCase::query()
         .filter(LegalCase::firm_id.eq(firm_id))
         .order_by(LegalCase::title.asc())
@@ -247,8 +248,8 @@ pub async fn visible_cases(_user: &User, firm_id: i64) -> laravel::Result<Vec<Le
 }
 
 /// One of the user's visible cases, or `None` (never revealing whether another firm's case exists).
-pub async fn find_visible_case(user: &User, firm_id: i64, case_id: i64) -> laravel::Result<Option<LegalCase>> {
-    Ok(visible_cases(user, firm_id)
+pub async fn find_visible_case(user_id: i64, firm_id: i64, case_id: i64) -> laravel::Result<Option<LegalCase>> {
+    Ok(visible_cases(user_id, firm_id)
         .await?
         .into_iter()
         .find(|c| c.id == case_id))
@@ -263,7 +264,7 @@ pub async fn find_visible_publication(user: &User, firm_id: i64, id: i64) -> lar
         .ok_or_else(|| laravel::abort(404))?;
 
     if let Some(case_id) = publication.legal_case_id
-        && find_visible_case(user, firm_id, case_id).await?.is_none()
+        && find_visible_case(user.id, firm_id, case_id).await?.is_none()
     {
         return Err(laravel::abort(404));
     }
@@ -295,6 +296,8 @@ fn scope(firm_id: i64, visible_case_ids: &[i64], filter: &str) -> laravel::db::C
     condition
 }
 
+/// The only place this module reads a case's title and number.
+// TODO(#28): read them through LegalCase::text(); the plain columns hold "Processo sigiloso" for sealed cases.
 fn case_summary(legal_case: &LegalCase) -> CaseSummary {
     CaseSummary {
         id: legal_case.id,
