@@ -385,7 +385,9 @@ export default function CaseForm({ firm, legal_case, clients, members, practice_
                                             Somente os membros autorizados e os sócios (perfil com gestão de sigilo)
                                             verão este processo. Ao marcar, você e o responsável são autorizados
                                             automaticamente, e título, número CNJ, assunto, parte contrária, descrição e
-                                            publicações do processo passam a ser armazenados criptografados.
+                                            publicações do processo passam a ser armazenados criptografados. O sigilo
+                                            estrito (sem os sócios fora da lista) é ativado no dossiê; desmarcar o
+                                            segredo de justiça também o desativa.
                                         </p>
                                     </div>
                                 </div>

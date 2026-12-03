@@ -246,6 +246,7 @@ pub fn routes(route: &mut Router) {
         // Sealed cases and court credentials vault (#28)
         route.post("/erp/juridico/cases/{id}/membros", law::case_members::store);
         route.delete("/erp/juridico/cases/{id}/membros/{user_id}", law::case_members::destroy);
+        route.put("/erp/juridico/cases/{id}/sigilo-estrito", law::strict_seals::update);
         route.get("/erp/juridico/cofre", law::court_credentials::index);
         route.post("/erp/juridico/cofre", law::court_credentials::store);
         route.put("/erp/juridico/cofre/{id}", law::court_credentials::update);

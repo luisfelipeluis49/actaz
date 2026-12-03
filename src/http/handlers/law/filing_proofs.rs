@@ -6,7 +6,8 @@ use laravel::prelude::*;
 
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::deadline_workflow::find_visible;
-use crate::models::{FilingProof, FilingProofPolicy, User};
+use crate::models::sealed_case_view::SURFACE_FILING_PROOF;
+use crate::models::{FilingProof, FilingProofPolicy, SealedCaseView, User};
 
 /// Another firm's deadline or proof, a proof of another deadline, or a sealed case the user may not see: 404.
 pub async fn show(
@@ -14,9 +15,10 @@ pub async fn show(
     Params((deadline_id, proof_id)): Params<(i64, i64)>,
 ) -> laravel::Result<Response> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
-    let (deadline, _) = find_visible(&user, ctx.firm.id, deadline_id).await?;
+    let (deadline, legal_case) = find_visible(&user, ctx.firm.id, deadline_id).await?;
     let proof = FilingProof::find_for_deadline(&deadline, proof_id).await?;
     user.authorize(FilingProofPolicy::view, &proof).await?;
+    SealedCaseView::record(user.id, &legal_case, SURFACE_FILING_PROOF).await?;
 
     let contents = proof.contents().await?;
 
