@@ -540,7 +540,8 @@ async fn a_filing_after_the_fatal_date_is_accepted_with_a_warning(app: Applicati
         .assert_redirect()
         .assert_session_has(
             "warning",
-            "Protocolo registrado após o prazo fatal. Verifique a tempestividade antes da conferência.",
+            "Protocolo registrado após o prazo fatal, no horário local do juízo (America/Sao_Paulo; Art. 213, \
+             parágrafo único, CPC). Verifique a tempestividade antes da conferência.",
         );
 
     assert_eq!(status_of(deadline.id).await, WorkflowStatus::Filed);

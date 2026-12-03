@@ -226,6 +226,21 @@ pub struct Filing {
     pub deadline: Deadline,
     pub proof: FilingProof,
     pub late: bool,
+    /// IANA zone the filing day was read in: the court's local time (#103, G1).
+    pub time_zone: String,
+}
+
+/// The court's local zone for a deadline (#103, G1): its court reference, or the case's CNJ number.
+pub async fn court_time_zone(deadline: &Deadline, legal_case: &LegalCase) -> laravel::Result<String> {
+    let court = crate::models::deadline::court_for(deadline.court_ref.as_deref(), legal_case);
+    crate::models::court::time_zone_for(&court).await
+}
+
+/// Whether a filing was made after the fatal date, read in the court's local time (CPC Art. 213 parágrafo único:
+/// "O horário vigente no juízo perante o qual o ato deve ser praticado será considerado para fins de atendimento do
+/// prazo."; #103, G1). E.g. 00h30 of 16/03 in São Paulo is 23h30 of 15/03 in Campo Grande: on time there.
+pub fn filed_after(filed_at: Timestamp, fatal: laravel::time::civil::Date, time_zone: &str) -> laravel::Result<bool> {
+    Ok(filed_at.in_tz(time_zone)?.date() > fatal)
 }
 
 /// Records the filing with its mandatory proof. The filing time may not be in the future. A filing on a day after
@@ -246,9 +261,9 @@ pub async fn file(
             "A data e hora do protocolo não podem estar no futuro.",
         ));
     }
-    // TODO(legal): CPC Art. 213 parágrafo único counts the court's local time; this compares the filing day in
-    // America/Sao_Paulo, which differs for courts in other time zones (AC, AM, MT, MS, RO, RR...). Warning only.
-    let late = new.filed_at.in_tz(FIRM_TIMEZONE)?.date() > deadline.fatal_deadline;
+    // CPC Art. 213 parágrafo único: the court's local time counts (#103, G1). Warning only.
+    let time_zone = court_time_zone(&deadline, legal_case).await?;
+    let late = filed_after(new.filed_at, deadline.fatal_deadline, &time_zone)?;
 
     let proof = FilingProof::store(&deadline, legal_case, actor, new).await?;
     update!(deadline {
@@ -261,11 +276,16 @@ pub async fn file(
         "deadline.filed",
         from,
         to,
-        json!({ "filing_proof_id": proof.id, "after_fatal_deadline": late }),
+        json!({ "filing_proof_id": proof.id, "after_fatal_deadline": late, "time_zone": time_zone }),
     )
     .await?;
 
-    Ok(Filing { deadline, proof, late })
+    Ok(Filing {
+        deadline,
+        proof,
+        late,
+        time_zone,
+    })
 }
 
 /// The double-check: a second user confirms the proof matches the deadline. Only now is the deadline cumprido.

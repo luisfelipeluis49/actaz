@@ -9,7 +9,8 @@ use serde::Serialize;
 use crate::http::handlers::deadlines::{MemberOption, firm_members};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::deadline_workflow::{
-    FIRM_TIMEZONE, MANAGE_PERMISSION, WorkflowAction, WorkflowStatus, find_visible, is_filer,
+    FIRM_TIMEZONE, MANAGE_PERMISSION, WorkflowAction, WorkflowStatus, court_time_zone, filed_after, find_visible,
+    is_filer,
 };
 use crate::models::filing_proof::{FilingProofView, MAX_PROOF_KILOBYTES};
 use crate::models::sealed_case_view::SURFACE_DEADLINE;
@@ -79,13 +80,14 @@ pub async fn show(
         .first()
         .filter(|p| p.review_status.is_none())
         .map(|p| is_filer(p, &user));
+    let court_zone = court_time_zone(&deadline, &legal_case).await?;
     let mut proof_rows = Vec::with_capacity(proofs.len());
     for proof in &proofs {
         proof_rows.push(ProofRow {
             uploaded_by_name: name_of(proof.uploaded_by_id),
             reviewed_by_name: name_of(proof.reviewed_by_id),
             download_url: format!("/erp/juridico/prazos/{}/comprovantes/{}", deadline.id, proof.id),
-            after_fatal_deadline: proof.filed_at.in_tz(FIRM_TIMEZONE)?.date() > deadline.fatal_deadline,
+            after_fatal_deadline: filed_after(proof.filed_at, deadline.fatal_deadline, &court_zone)?,
             proof: proof.view()?,
         });
     }
