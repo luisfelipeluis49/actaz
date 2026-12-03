@@ -67,14 +67,13 @@ async fn movements(firm_id: i64, case_id: Option<i64>, now: Timestamp) -> larave
     let excluded = format!("{ACTIVITY_PREFIX}%");
     let case_type = CASE_SUBJECT_TYPE;
 
-    // TODO(#91): once `deadlines.cancelled_at` exists, cancelling counts as movement: replace the TODO(#91) SQL
-    // comment below with `UNION ALL SELECT legal_case_id, cancelled_at FROM deadlines WHERE firm_id = {firm_id}`.
+    // A deadline cancelled after a publication review (#91) counts as movement too.
     let rows = db::query!(
         "WITH moments AS (
             SELECT id AS legal_case_id, created_at AS at FROM legal_cases WHERE firm_id = {firm_id}
             UNION ALL SELECT legal_case_id, created_at FROM deadlines WHERE firm_id = {firm_id}
             UNION ALL SELECT legal_case_id, completed_at FROM deadlines WHERE firm_id = {firm_id}
-            -- TODO(#91): deadline cancellations (cancelled_at), see the Rust comment above
+            UNION ALL SELECT legal_case_id, cancelled_at FROM deadlines WHERE firm_id = {firm_id}
             UNION ALL SELECT legal_case_id, created_at FROM tasks WHERE firm_id = {firm_id}
             UNION ALL SELECT legal_case_id, completed_at FROM tasks WHERE firm_id = {firm_id}
             UNION ALL SELECT legal_case_id, created_at FROM appointments WHERE firm_id = {firm_id}

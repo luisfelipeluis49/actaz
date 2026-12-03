@@ -110,6 +110,17 @@ async fn every_source_counts_as_movement(app: Application) -> laravel::Result<()
     assert_eq!(movement(&firm, &case).await?, expected, "deadline completed");
 
     let case = old_case(&firm, None).await?;
+    create!(Deadline::factory() {
+        firm_id: firm.id,
+        legal_case_id: case.id,
+        created_at: instant(CASE_CREATED),
+        updated_at: instant(CASE_CREATED),
+        cancelled_at: Some(at),
+    })
+    .await?;
+    assert_eq!(movement(&firm, &case).await?, expected, "deadline cancelled (#91)");
+
+    let case = old_case(&firm, None).await?;
     create!(Task::factory() {
         firm_id: firm.id,
         legal_case_id: Some(case.id),

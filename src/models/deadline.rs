@@ -206,7 +206,8 @@ impl Deadline {
     /// Marks the deadline cumprido and logs `deadline.completed` (#24). Since #29 only the double-check
     /// (`deadline_workflow::approve`) calls it from the UI; kept for other modules and tests.
     pub async fn mark_completed(mut self, actor: &User) -> laravel::Result<Deadline> {
-        if self.completed_at.is_some() {
+        // A cancelled deadline (#91) is closed and never becomes cumprido.
+        if self.completed_at.is_some() || self.cancelled_at.is_some() {
             return Ok(self);
         }
 

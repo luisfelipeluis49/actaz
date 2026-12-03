@@ -333,7 +333,13 @@ async fn reviewable_proof(deadline: &Deadline, actor: &User) -> laravel::Result<
 }
 
 fn transition(deadline: &Deadline, action: WorkflowAction) -> laravel::Result<(WorkflowStatus, WorkflowStatus)> {
-    // TODO(#91): once `deadlines.cancelled_at` lands, a cancelled deadline is closed: refuse every action here.
+    // A deadline cancelled after a publication review (#91) is closed: no workflow action applies to it.
+    if deadline.cancelled_at.is_some() {
+        return Err(invalid(
+            "workflow",
+            "Este prazo foi cancelado e não admite mais andamento.",
+        ));
+    }
     let from = deadline.workflow();
     from.after(action).map(|to| (from, to)).ok_or_else(|| {
         invalid(

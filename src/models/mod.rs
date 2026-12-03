@@ -20,9 +20,9 @@ pub mod member_oab_registration;
 pub mod profile;
 pub mod publication;
 // Stagnation alerts (#31)
+pub mod publication_review;
 pub mod stagnation_alert;
 pub mod stagnation_rule;
-pub mod publication_review;
 pub mod task;
 pub mod user;
 
@@ -48,8 +48,8 @@ pub use publication::{
     Publication, PublicationDeadline, PublicationFactory, PublicationImportRun, PublicationPolicy, PublicationRevision,
 };
 // Stagnation alerts (#31)
+pub use publication_review::{PublicationReview, PublicationReviewPolicy};
 pub use stagnation_alert::{StagnationAlert, StagnationAlertFactory, StagnationAlertPolicy};
 pub use stagnation_rule::{StagnationRule, StagnationRuleFactory, StagnationRulePolicy};
-pub use publication_review::{PublicationReview, PublicationReviewPolicy};
 pub use task::{Task, TaskFactory, TaskPolicy};
 pub use user::{User, UserFactory};

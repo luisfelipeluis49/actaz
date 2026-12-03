@@ -441,6 +441,21 @@ async fn cancelling_requires_a_reason_and_closes_the_deadline(app: Application) 
         .has_count("deadlines", 0)
         .has_count("publication_reviews", 0);
 
+    // ...and closed to the #29 workflow: it can't be started, filed or completed any more.
+    app.post(format!("/erp/juridico/prazos/{}/inicio", w.deadline.id))
+        .acting_as(&w.admin_a)
+        .await
+        .assert_invalid_messages(&[("workflow", "Este prazo foi cancelado e não admite mais andamento.")]);
+    let deadline = Deadline::find_or_fail(w.deadline.id).await?;
+    assert!(
+        deadline
+            .clone()
+            .mark_completed(&w.admin_a)
+            .await?
+            .completed_at
+            .is_none()
+    );
+
     Ok(())
 }
 
