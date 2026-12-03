@@ -7,6 +7,7 @@ import {
     publicationFilterLabels,
     publicationStatusLabels,
 } from '../../../../i18n/publications';
+import StaleTribunals, { type StaleTribunal } from '../../../../components/publications/StaleTribunals';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
 interface PublicationRow {
@@ -35,9 +36,10 @@ interface Props {
     };
     filters: { status: string };
     counts: { key: string; count: number }[];
+    stale_tribunals: StaleTribunal[];
 }
 
-export default function PublicationsIndex({ firm, publications, filters, counts }: Props) {
+export default function PublicationsIndex({ firm, publications, filters, counts, stale_tribunals }: Props) {
     const { status } = usePage<{ status?: string }>().props;
     const toast = typeof status === 'string' ? status : null;
 
@@ -53,6 +55,8 @@ export default function PublicationsIndex({ firm, publications, filters, counts 
                     {toast}
                 </div>
             )}
+
+            <StaleTribunals tribunals={stale_tribunals} />
 
             <p className="mb-4 max-w-3xl text-sm text-slate-600">
                 Intimações capturadas do DJEN para os processos do escritório e para as inscrições na OAB dos seus

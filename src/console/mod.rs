@@ -21,6 +21,14 @@ fn schedule(schedule: &mut Schedule) {
         .when(publication_import_due)
         .on_one_runner()
         .without_overlapping_for(laravel::time::ToSpan::hours(3));
+
+    // Publication operations (#89, #90): the jobs return early unless their DJEN_* flags are on.
+    // 10:30 UTC = 07:30 in São Paulo, after the morning batches.
+    schedule
+        .job(crate::jobs::CheckTribunalFreshness::default())
+        .name("publications.tribunal_freshness")
+        .daily_at("10:30")
+        .on_one_runner();
 }
 
 async fn publication_import_due(config: Section<Djen>) -> laravel::Result<bool> {

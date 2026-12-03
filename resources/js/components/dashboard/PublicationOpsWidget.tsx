@@ -1,15 +1,33 @@
 import { Link } from '@inertiajs/react';
 import { formatPlainDateBR } from '../deadlines/CalculationTrail';
 import { publicationReviewStrings, reviewPath, type PublicationReviewRow } from '../deadlines/PublicationReviews';
+import StaleTribunals, { type StaleTribunal } from '../publications/StaleTribunals';
 
 export interface PublicationOpsProp {
     my_pending_reviews: number;
     my_reviews: PublicationReviewRow[];
+    stale_tribunals: StaleTribunal[];
 }
 
-/** Publication operations on the dashboard: reviews of the user's deadlines whose publication changed (#91). */
+/**
+ * Publication operations on the dashboard: reviews of the user's deadlines whose publication changed (#91) and
+ * tribunals without recent DJEN batches (#90).
+ */
 export default function PublicationOpsWidget({ data }: { data: PublicationOpsProp | null }) {
-    if (!data || data.my_pending_reviews === 0) {
+    if (!data) {
+        return null;
+    }
+
+    return (
+        <>
+            <PendingReviewsCard data={data} />
+            <StaleTribunals tribunals={data.stale_tribunals} compact />
+        </>
+    );
+}
+
+function PendingReviewsCard({ data }: { data: PublicationOpsProp }) {
+    if (data.my_pending_reviews === 0) {
         return null;
     }
 

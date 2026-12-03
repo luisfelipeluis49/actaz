@@ -87,6 +87,14 @@ The text is shown as plain text, extracted from the tribunal HTML server-side; s
 - Matching at import time uses a separate, system-level lookup with no user: `find_case_by_cnj(firm_id, number)` in `src/services/publications/import.rs`, through the blind index (`LegalCase::cnj_condition`). A sealed case still matches; only displaying the link is restricted. The weekly catch-up reads case numbers through `queried_case_numbers()`, with `LegalCase::text()`.
 - A publication linked to a sealed case is stored encrypted: text, payload and CNJ number live in `sealed_content`, revisions in `sealed_payload` (`docs/domain/sealed-cases.md`). Read them with `Publication::content()`, `real_case_number()` and `PublicationRevision::payload()`.
 
+### Tribunal freshness (#90)
+
+The inbox shows an amber warning, "Tribunais sem publicações recentes no DJEN", when a tribunal of the user's active
+cases has had no DJEN batch for `DJEN_FRESHNESS_BUSINESS_DAYS` business days (default 2), counted with the court
+calendar. Data comes from a daily check of DJEN's tribunal list, stored in the global `djen_tribunals` table. The
+check runs only with `DJEN_IMPORT_ENABLED=true` and `DJEN_FRESHNESS_ENABLED=true`. The same list is on the dashboard.
+See [ADR 0016](../adr/0016-publication-operations.md), decision 2.
+
 ## 5. OAB registrations (ADM > Usuários)
 
 Managed by users with `adm.users.manage`:
@@ -121,7 +129,7 @@ Nothing is backfilled. Only active registrations of active members are queried a
 
 ## 8. Out of scope
 
-- Caderno reconciliation, the tribunal freshness monitor, STF, Domicílio (#82) and DataJud (#89, #90, #92, #93 and the spike drafts).
+- Caderno reconciliation (#89), STF, Domicílio (#82) and DataJud (#92, #93 and the spike drafts).
 - Matching on the society's name or registration (CPC Art. 272 §1º): see TODO(legal).
 
 ## 9. TODO(legal)
