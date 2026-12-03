@@ -47,19 +47,27 @@ Lei 13.709/2018 (LGPD), https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018
 > do serviço até a sua execução.
 
 Art. 189 limits who may consult the court records; it says nothing about software. ActaZ applies the same idea to its
-own copy of the case: inside the firm, only the members on the case's allow-list know the case exists. Who should be
-on that list is a firm decision the product does not make (see TODO(legal) below).
+own copy of the case: inside the firm, only the members on the case's allow-list, and the firm's partners, know the
+case exists. Who else should be on that list is a firm decision the product does not make (see TODO(legal) below).
+
+**Partners see every sealed case (product owner decision, 2026-12-03).** Holders of `law.cases.sealed.manage` (seeded
+for the Administrator profile, i.e. the sócios) see and manage every sealed case of their firm without being on its
+allow-list. The owner's reasoning: the client's power of attorney is normally granted to the partners and associates
+of the sociedade de advogados (EOAB, Lei 8.906/1994, Art. 15 §3º); the partners answer for the firm's acts (EOAB
+Art. 17) and so must supervise every case; and professional secrecy (Código de Ética e Disciplina da OAB) binds
+everyone in the firm who works on or has access to the case. Art. 189 CPC makes the records secret towards third
+parties and the public; it does not build a wall inside the firm that represents the party.
 
 ## Visibility
 
 A case is **visible** to a user when it belongs to the user's current firm and either `is_sealed = false`, or the
 user is in `case_members` for it. Permissions (`law.cases.view`, `law.cases.manage`, ...) are checked on top of that by
-the policies, as before.
+the policies, as before. Active members whose profile holds `law.cases.sealed.manage` also see every sealed case of
+their firm (see above); an inactive member, or another firm's administrator, does not.
 
 Users who can't see a sealed case get **404** on every route that names it, and the case never appears in lists,
 search results, counts, selects, the agenda, the deadlines list or the vault. A sealed case looks exactly like a case
-that doesn't exist. Holding `law.cases.sealed.manage` does **not** by itself grant access: an administrator who is not
-on the list gets 404 too.
+that doesn't exist.
 
 ### The helper (one place, in `src/models/legal_case.rs`)
 
@@ -95,8 +103,9 @@ on the list gets 404 too.
 | Agenda | `models::task::can_view_linked_case` (`TaskPolicy` view/update/delete, `AppointmentPolicy`, both `find_for_user`, task status moves) | `can_view_id` |
 | Vault | `CourtCredential::visible_to` / `find_visible`, `court_credentials` handlers, dossier panel | `visible_ids` / `can_view_id` |
 
-Code merged in parallel (#27 publications, #30 hearings) marks its case queries with `TODO(#28)`; each should be
-wired to the helpers above.
+| Publications | `law::publications::visible_cases` (list, show, link, deadline) and `case_summary` | `visible_to`, `text()` |
+| Publications | import matching `find_case_by_cnj` and the weekly catch-up `queried_case_numbers` (system level, no user) | `cnj_condition`, `text()` |
+| Hearings | `law::court_events::{visible_cases, find_visible_case}` and its case options; agenda hearing and examination items | `visible_to`, `text()`, `visible_case_ids()` |
 
 ## Marking a case sealed
 
@@ -135,6 +144,15 @@ blind index (ADR 0014), set for every numbered case.
 Not encrypted (decision, revisit with legal review): court, vara, comarca, UF, instance, phase, practice area,
 status, dates, cause value, client link and responsible lawyer. They stay plain so the engine and filters work. The
 client's name lives in `contacts` and is not encrypted (CRM data, out of scope).
+
+**Publications of sealed cases.** While a publication is linked to a sealed case, its `raw_text`, `raw_payload` and
+CNJ number are stored only in `publications.sealed_content` (`Encrypted<PublicationContent>`); the plain columns hold
+`""`, `{}` and `NULL`. Revisions keep their payload in `publication_revisions.sealed_payload` the same way. Readers use
+`Publication::content()` / `real_case_number()` and `PublicationRevision::payload()`. The state follows the case:
+importing or linking a publication to a sealed case encrypts it (`Publication::sync_sealing`), and sealing,
+unsealing or re-keying a case (`LegalCase::write_text`) re-encrypts or restores all its publications
+(`Publication::reseal_for_case`). `content_sha256` stays plain: it only detects changes in the source and is a hash of
+the tribunal's own published text.
 
 Search: a sealed case matches only its exact CNJ number (masked or 20 digits) and its client's name, because its
 text is ciphertext. Lists sort sealed cases by their decrypted title in memory.
@@ -195,8 +213,8 @@ has neither.
 - Who besides the parties' counsel may access a sealed case inside the firm under Art. 189 §1 and Art. 107 I
   ("apenas o advogado constituído")? Interns (estagiários), the firm's other lawyers not constituted in the case,
   administrative staff? ActaZ leaves it to the firm's allow-list and seals with the acting user and responsible lawyer.
-- Should holders of `law.cases.sealed.manage` (administrators) see that sealed cases exist (e.g. a count), or manage
-  allow-lists without access to content? Today they can't.
+- Partners (`law.cases.sealed.manage`) see every sealed case (owner decision above). Confirm with counsel that this
+  matches the firm's powers of attorney, in particular when a partner is not named in the procuração.
 - What happens when the court lifts the secrecy, or when only some documents are sealed (partial secrecy)? ActaZ
   models a whole-case flag and keeps the allow-list on unsealing.
 - Is encrypting the CNJ number required, or are the parties' names enough? ActaZ encrypts it.

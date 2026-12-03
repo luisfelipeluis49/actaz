@@ -114,8 +114,8 @@ To add a kind (hearings and expert examinations were added this way in #30; see 
    `tests/hearings.rs` does).
 
 Hearings and expert examinations belong to cases. They show only for area `law` or `all`, only to users with
-`law.cases.view`, and only for cases in the agenda's case list (`is_visible_case` in `items.rs`,
-`TODO(#28)`). An examination can produce two items with the same `id`, so the React key includes
+`law.cases.view`, and only for cases the user may see: the queries filter with `scope.visible_case_ids()` (the
+sealed-case helper, #28) and `is_visible_case` in `items.rs` keeps only cases in the agenda's case list. An examination can produce two items with the same `id`, so the React key includes
 `examination_event`.
 
 ## Permissions and policies

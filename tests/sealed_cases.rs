@@ -613,24 +613,54 @@ async fn the_allow_list_is_managed_with_the_sealed_manage_permission(app: Applic
 }
 
 #[laravel::test]
-async fn holding_sealed_manage_alone_does_not_grant_access(app: Application) -> laravel::Result<()> {
+async fn partners_with_sealed_manage_see_every_sealed_case(app: Application) -> laravel::Result<()> {
+    // Owner decision (2026-12-03): the sócios supervise every case and professional secrecy is shared inside the
+    // firm, so holders of `law.cases.sealed.manage` see sealed cases without being on the allow-list.
     let f = fixture(&app).await?;
-    let other_admin = create!(User::factory() { email: "socia@gammarogoncalves.com.br" }).await?;
+    let partner = create!(User::factory() { email: "socia@gammarogoncalves.com.br" }).await?;
     create!(FirmUser {
         firm_id: f.firm_a.id,
-        user_id: other_admin.id,
+        user_id: partner.id,
         profile_id: profile("Administrator").await?.id,
         active: true,
     })
     .await?;
+    assert!(!CaseMember::is_member(f.sealed.id, partner.id).await?);
 
-    app.get(format!("/erp/juridico/cases/{}", f.sealed.id))
-        .acting_as(&other_admin)
-        .await
-        .assert_not_found();
+    let response = app
+        .get(format!("/erp/juridico/cases/{}", f.sealed.id))
+        .acting_as(&partner)
+        .await;
+    response.assert_ok();
+    let listed = LegalCase::query()
+        .filter(LegalCase::visible_to(partner.id, f.firm_a.id) & LegalCase::id.eq(f.sealed.id))
+        .exists()
+        .await?;
+    assert!(listed);
+
     app.post(format!("/erp/juridico/cases/{}/membros", f.sealed.id))
-        .acting_as(&other_admin)
-        .form([("user_id", other_admin.id.to_string())])
+        .acting_as(&partner)
+        .form([("user_id", partner.id.to_string())])
+        .await
+        .assert_redirect();
+    assert!(CaseMember::is_member(f.sealed.id, partner.id).await?);
+
+    // An inactive partner, or another firm's administrator, still gets 404.
+    let former = create!(User::factory() { email: "ex-socio@gammarogoncalves.com.br" }).await?;
+    create!(FirmUser {
+        firm_id: f.firm_a.id,
+        user_id: former.id,
+        profile_id: profile("Administrator").await?.id,
+        active: false,
+    })
+    .await?;
+    let hidden = LegalCase::query()
+        .filter(LegalCase::visible_to(former.id, f.firm_a.id) & LegalCase::id.eq(f.sealed.id))
+        .exists()
+        .await?;
+    assert!(!hidden);
+    app.get(format!("/erp/juridico/cases/{}", f.sealed.id))
+        .acting_as(&f.admin_b)
         .await
         .assert_not_found();
 

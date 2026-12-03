@@ -47,6 +47,8 @@ pub async fn store(
         status: status,
     })
     .await?;
+    // Linking to (or away from) a sealed case encrypts (or decrypts) the publication (#28).
+    publication.sync_sealing().await?;
 
     record_activity(
         Some(ctx.firm.id),

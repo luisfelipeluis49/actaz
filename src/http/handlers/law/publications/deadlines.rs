@@ -85,7 +85,7 @@ pub async fn store(
         length: input.length,
         unit: input.unit,
         doubled_reason: input.doubled_reason,
-        court: court_for(publication.case_number.as_deref(), &legal_case),
+        court: court_for(publication.real_case_number().as_deref(), &legal_case),
         soft_offset_days: input.soft_offset_days,
     };
     let deadline = create_deadline_for_case(

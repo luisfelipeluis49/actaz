@@ -17,7 +17,9 @@ parallel. Behaviour and legal text: `docs/domain/sealed-cases.md`.
 1. **Allow-list visibility, one helper.** `case_members (firm_id, legal_case_id, user_id, added_by_id)` lists who may
    see a sealed case. All case visibility goes through `LegalCase::visible_to / visible_ids / find_visible /
    can_view_id / can_view` in `src/models/legal_case.rs`. Anything the user can't see is a 404, never a 403, so a
-   sealed case's existence is not revealed. Holding `law.cases.sealed.manage` does not grant access by itself.
+   sealed case's existence is not revealed. Active holders of `law.cases.sealed.manage` (the partners) see every
+   sealed case of their firm (product owner decision, 2026-12-03: the partners supervise every case and
+   professional secrecy is shared inside the firm; see `docs/domain/sealed-cases.md`).
 2. **Shadow storage instead of changing column types.** The real text of a sealed case (title, CNJ number, subject,
    opposing party, description) is one `Encrypted<CaseText>` JSON value in `legal_cases.sealed_text`. The plain
    columns keep their types and hold a neutral placeholder (`"Processo sigiloso"`) and `NULL`s. Reasons:
@@ -39,7 +41,11 @@ parallel. Behaviour and legal text: `docs/domain/sealed-cases.md`.
    values, as JSON with `Cache-Control: no-store`, after the `current_password` rule passes. laravel-rust 0.1.4 has no
    "password confirmed recently" middleware (checked the bundled `authentication.md`, `validation.md`,
    `middleware.md`), so each reveal asks for the password. Reveals are throttled (10/min) and logged without values.
-6. **Never leak by construction.** Activity metadata holds field names and ids only; `dont_flash` keeps sealed text
+6. **Publications follow their case.** A publication linked to a sealed case keeps its text, payload and CNJ number
+   only in `publications.sealed_content` (and revisions in `sealed_payload`), with empty placeholders in the plain
+   columns, the same shadow-storage pattern as decision 2. Sealing, unsealing and key rotation of a case rewrite its
+   publications.
+7. **Never leak by construction.** Activity metadata holds field names and ids only; `dont_flash` keeps sealed text
    and credential fields out of the session's old input; LLM services are fenced off by a structural test.
 
 ## Key handling and rotation
@@ -56,7 +62,7 @@ parallel. Behaviour and legal text: `docs/domain/sealed-cases.md`.
 
 ## Consequences
 
-- Case-linked queries must use the helper. Parallel branches mark theirs `TODO(#28)`; `deadlines::firm_cases` and
+- Case-linked queries must use the helper (#27 and #30 were wired to it at integration); `deadlines::firm_cases` and
   `find_firm_case` now take the user, so stale call sites fail to compile instead of leaking.
 - A sealed case's text is not searchable except by exact CNJ number and client name.
 - Plain metadata (court, comarca, status, dates, client, responsible lawyer) stays unencrypted; see the TODO(legal)

@@ -90,7 +90,7 @@ The module reuses `law.cases.view` and `law.cases.manage` and adds no permission
 
 ### Case visibility (sealed cases, #28)
 
-Every case-linked check goes through one function, `can_see_case` in `court_events.rs`. Today it is `LegalCasePolicy::view`, i.e. the firm plus `law.cases.view`. `visible_cases` (listing and form selects), `find_visible_case` (404 on update, delete and derived deadlines) and `linkable_case` (form validation) all call it. On the agenda, `is_visible_case` in `items.rs` keeps only cases present in the agenda's own case list (`firm_cases`). Both places are marked `TODO(#28): use the sealed-case visibility helper`.
+Every case-linked check goes through `court_events.rs`: `can_see_case` is `LegalCasePolicy::view` (the firm, `law.cases.view` and the sealed-case allow-list, #28), and `visible_cases` / `find_visible_case` query with `LegalCase::visible_to`. `linkable_case` (form validation) calls `find_visible_case`. Case titles and numbers are read through `LegalCase::text()`. On the agenda, the hearing and examination queries filter with `scope.visible_case_ids()`.
 
 ## 4. UI
 

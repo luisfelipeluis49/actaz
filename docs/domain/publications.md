@@ -82,10 +82,10 @@ The triage actions require `law.publications.manage`.
 
 The text is shown as plain text, extracted from the tribunal HTML server-side; source HTML is never rendered. The inbox list never sends the text or the payload.
 
-**Sealed cases (#28).** Every case-linked query (listing, showing, linking and creating deadlines) goes through `visible_cases(user_id, firm_id)` in `src/http/handlers/law/publications/mod.rs`, marked `TODO(#28)`. Case titles and numbers are read only through `case_summary()` there (`TODO(#28)`: `LegalCase::text()`).
-- A publication linked to a case that the user can't see is a 404, and it is left out of lists and counts.
-- Matching at import time uses a separate, system-level lookup with no user: `find_case_by_cnj(firm_id, number)` in `src/services/publications/import.rs` (`TODO(#28)`: blind index). A sealed case still matches; only displaying the link is restricted. The weekly catch-up reads case numbers through `queried_case_numbers()` (`TODO(#28)`).
-- `raw_text` and `raw_payload` of publications that match sealed cases still need encryption: `TODO(#28)` on the model.
+**Sealed cases (#28).** Every case-linked query (listing, showing, linking and creating deadlines) goes through `visible_cases(user_id, firm_id)` in `src/http/handlers/law/publications/mod.rs`, which applies `LegalCase::visible_to`. Case titles and numbers are read only through `case_summary()`, which uses `LegalCase::text()`.
+
+- Matching at import time uses a separate, system-level lookup with no user: `find_case_by_cnj(firm_id, number)` in `src/services/publications/import.rs`, through the blind index (`LegalCase::cnj_condition`). A sealed case still matches; only displaying the link is restricted. The weekly catch-up reads case numbers through `queried_case_numbers()`, with `LegalCase::text()`.
+- A publication linked to a sealed case is stored encrypted: text, payload and CNJ number live in `sealed_content`, revisions in `sealed_payload` (`docs/domain/sealed-cases.md`). Read them with `Publication::content()`, `real_case_number()` and `PublicationRevision::payload()`.
 
 ## 5. OAB registrations (ADM > Usuários)
 

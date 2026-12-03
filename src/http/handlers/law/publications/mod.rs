@@ -153,6 +153,7 @@ pub async fn index(
     let case_titles: HashMap<i64, String> = cases.iter().map(|c| (c.id, case_summary(c).title)).collect();
     let names = user_names(page.items().iter().filter_map(|p| p.suggested_user_id)).await?;
     let publications = page.map(|p| PublicationRow {
+        case_number: p.real_case_number(),
         case_title: p.legal_case_id.and_then(|id| case_titles.get(&id).cloned()),
         suggested_user_name: p.suggested_user_id.and_then(|id| names.get(&id).cloned()),
         cancelled: p.is_cancelled(),
@@ -160,7 +161,6 @@ pub async fn index(
         id: p.id,
         tribunal: p.tribunal,
         court_unit: p.court_unit,
-        case_number: p.case_number,
         communication_type: p.communication_type,
         availability_date: p.availability_date,
         publication_date: p.publication_date,
@@ -306,7 +306,8 @@ fn case_summary(legal_case: &LegalCase) -> CaseSummary {
 }
 
 fn view(publication: Publication, revisions: u64) -> PublicationView {
-    let lawyers = publication.raw_payload["destinatarioadvogados"]
+    let content = publication.content();
+    let lawyers = content.raw_payload["destinatarioadvogados"]
         .as_array()
         .into_iter()
         .flatten()
@@ -322,13 +323,13 @@ fn view(publication: Publication, revisions: u64) -> PublicationView {
         .collect();
 
     PublicationView {
-        court_ref: publication
+        court_ref: content
             .case_number
             .as_deref()
             .and_then(CourtRef::parse)
             .and_then(|c| c.code()),
         cancelled: publication.is_cancelled(),
-        text: html_to_text(&publication.raw_text),
+        text: html_to_text(&content.raw_text),
         lawyers,
         revisions,
         id: publication.id,
@@ -337,7 +338,7 @@ fn view(publication: Publication, revisions: u64) -> PublicationView {
         source_url: publication.source_url,
         tribunal: publication.tribunal,
         court_unit: publication.court_unit,
-        case_number: publication.case_number,
+        case_number: content.case_number,
         communication_type: publication.communication_type,
         document_type: publication.document_type,
         procedural_class: publication.procedural_class,

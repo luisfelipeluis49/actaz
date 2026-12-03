@@ -1,9 +1,12 @@
 use laravel::auth::policy;
-use laravel::model::{Faker, IntoCreate, create, factory, model};
+use laravel::crypt::Encrypted;
+use laravel::db;
+use laravel::model::{Faker, IntoCreate, create, factory, model, update};
 use laravel::time::{Timestamp, civil};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::models::{FirmUser, User};
+use crate::models::{FirmUser, LegalCase, User};
 
 /// A court communication captured for one firm (`docs/domain/publications.md`, ADR 0013).
 #[model]
@@ -30,13 +33,16 @@ pub struct Publication {
     /// Data de publicação, computed by the deadline engine (CPC Art. 224 §2º; Lei 11.419/2006 Art. 4º §3º).
     pub publication_date: Option<civil::Date>,
     pub publication_rule_version: Option<String>,
-    /// Tribunal HTML, verbatim. Never logged, never rendered as HTML.
-    // TODO(#28): encrypt raw_text and raw_payload at rest when the publication matches a sealed case.
+    /// Tribunal HTML, verbatim. Never logged, never rendered as HTML. Empty while the publication is linked to a
+    /// sealed case: read it through [`Publication::content`].
     #[serde(skip)]
     pub raw_text: String,
     #[serde(skip)]
     pub raw_payload: serde_json::Value,
     pub content_sha256: String,
+    /// Text, payload and CNJ number, encrypted (APP_KEY) while the linked case is sealed (#28, Art. 189 CPC).
+    #[serde(skip)]
+    pub sealed_content: Option<Encrypted<PublicationContent>>,
     #[default]
     pub source_active: bool,
     pub cancelled_on: Option<civil::Date>,
@@ -84,6 +90,140 @@ impl Publication {
     }
 }
 
+/// What a sealed case's publication hides: the text, the source payload and the CNJ number.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize, db::Json)]
+pub struct PublicationContent {
+    pub raw_text: String,
+    pub raw_payload: serde_json::Value,
+    pub case_number: Option<String>,
+}
+
+impl std::fmt::Debug for PublicationContent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PublicationContent([redacted])")
+    }
+}
+
+/// A revision's payload, encrypted while the publication's case is sealed.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize, db::Json)]
+pub struct SealedPayload(pub serde_json::Value);
+
+impl std::fmt::Debug for SealedPayload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SealedPayload([redacted])")
+    }
+}
+
+/// Sealed-case encryption for publications (#28 with #27). The only way to read or write their content.
+impl Publication {
+    /// The real content, decrypted when sealed.
+    pub fn content(&self) -> PublicationContent {
+        if let Some(sealed) = &self.sealed_content {
+            return (**sealed).clone();
+        }
+        PublicationContent {
+            raw_text: self.raw_text.clone(),
+            raw_payload: self.raw_payload.clone(),
+            case_number: self.case_number.clone(),
+        }
+    }
+
+    /// The CNJ number, decrypted when sealed (cheaper than [`Publication::content`] for lists).
+    pub fn real_case_number(&self) -> Option<String> {
+        match &self.sealed_content {
+            Some(sealed) => sealed.case_number.clone(),
+            None => self.case_number.clone(),
+        }
+    }
+
+    /// Stores `content` in the plain columns, or encrypted with empty placeholders when `sealed`.
+    pub async fn write_content(&mut self, content: PublicationContent, sealed: bool) -> laravel::Result<()> {
+        if sealed {
+            update!(self {
+                raw_text: String::new(),
+                raw_payload: json!({}),
+                case_number: None::<String>,
+                sealed_content: Some(content),
+            })
+            .await
+        } else {
+            update!(self {
+                raw_text: content.raw_text,
+                raw_payload: content.raw_payload,
+                case_number: content.case_number,
+                sealed_content: None::<PublicationContent>,
+            })
+            .await
+        }
+    }
+
+    /// Encrypts or decrypts this publication (and its revisions) to match its linked case's sealing. Call it
+    /// after the content or the link changes.
+    pub async fn sync_sealing(&mut self) -> laravel::Result<()> {
+        let sealed = match self.legal_case_id {
+            Some(case_id) => LegalCase::query()
+                .filter(LegalCase::id.eq(case_id) & LegalCase::firm_id.eq(self.firm_id))
+                .first()
+                .await?
+                .is_some_and(|c| c.is_sealed),
+            None => false,
+        };
+        if sealed != self.sealed_content.is_some() {
+            let content = self.content();
+            self.write_content(content, sealed).await?;
+        }
+        PublicationRevision::sync_sealing(self.firm_id, self.id, sealed).await
+    }
+
+    /// Re-encrypts (or decrypts) every publication of a case after it is sealed, unsealed or its key rotated.
+    pub async fn reseal_for_case(firm_id: i64, case_id: i64, sealed: bool) -> laravel::Result<()> {
+        let publications = Publication::query()
+            .filter(Publication::firm_id.eq(firm_id) & Publication::legal_case_id.eq(case_id))
+            .get()
+            .await?;
+        for mut publication in publications {
+            let content = publication.content();
+            publication.write_content(content, sealed).await?;
+            PublicationRevision::sync_sealing(firm_id, publication.id, sealed).await?;
+        }
+        Ok(())
+    }
+}
+
+impl PublicationRevision {
+    pub fn payload(&self) -> serde_json::Value {
+        match &self.sealed_payload {
+            Some(sealed) => sealed.0.clone(),
+            None => self.raw_payload.clone(),
+        }
+    }
+
+    /// Rewrites one publication's revisions encrypted or plain (re-encrypting with the current key).
+    pub async fn sync_sealing(firm_id: i64, publication_id: i64, sealed: bool) -> laravel::Result<()> {
+        let revisions = PublicationRevision::query()
+            .filter(PublicationRevision::firm_id.eq(firm_id) & PublicationRevision::publication_id.eq(publication_id))
+            .get()
+            .await?;
+        for mut revision in revisions {
+            let payload = revision.payload();
+            if sealed {
+                update!(revision {
+                    raw_payload: json!({}),
+                    sealed_payload: Some(SealedPayload(payload)),
+                })
+                .await?;
+            } else if revision.sealed_payload.is_some() {
+                update!(revision {
+                    raw_payload: payload,
+                    sealed_payload: None::<SealedPayload>,
+                })
+                .await?;
+            }
+        }
+        Ok(())
+    }
+}
+
 /// The previous payload, kept whenever the source content changes (append-only).
 #[model]
 pub struct PublicationRevision {
@@ -93,6 +233,9 @@ pub struct PublicationRevision {
     #[serde(skip)]
     pub raw_payload: serde_json::Value,
     pub content_sha256: String,
+    /// The payload, encrypted, when the publication's case is sealed; `raw_payload` is then `{}`.
+    #[serde(skip)]
+    pub sealed_payload: Option<Encrypted<SealedPayload>>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

@@ -341,3 +341,31 @@ async fn a_password_is_required_when_creating(app: Application) -> laravel::Resu
 
     Ok(())
 }
+
+#[laravel::test]
+async fn the_vault_link_is_only_offered_to_profiles_that_may_open_it(app: Application) -> laravel::Result<()> {
+    // Owner decision (2026-12-03): hide "Cofre" from profiles without `law.credentials.view`. The shared
+    // `auth.permissions` prop drives the navigation; the route itself still answers 403.
+    let f = fixture(&app).await?;
+    let has_vault = |keys: Vec<String>| keys.iter().any(|k| k == "law.credentials.view");
+
+    app.get("/erp/juridico/agenda")
+        .acting_as(&f.collaborator)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .satisfies("auth.permissions", move |keys: Vec<String>| !has_vault(keys));
+    app.get("/erp/juridico/cofre")
+        .acting_as(&f.collaborator)
+        .await
+        .assert_forbidden();
+
+    app.get("/erp/juridico/agenda")
+        .acting_as(&f.admin_a)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .satisfies("auth.permissions", move |keys: Vec<String>| has_vault(keys));
+
+    Ok(())
+}

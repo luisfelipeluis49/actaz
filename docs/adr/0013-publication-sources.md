@@ -49,4 +49,4 @@ Items have a stable numeric `id`, and their content can change later, for exampl
 - Tests use recorded, anonymised fixtures (`tests/fixtures/djen`) through `client::fake().prevent_stray_requests()` or the fake source. CI never calls DJEN.
 - A firm with N OAB pairs costs N requests per day, plus one per active case on Mondays. At about 20 requests per minute, this suits firm-scale volumes. Hundreds of firms would need the caderno reconciliation or a CNJ agreement.
 - The same communication can be stored once per firm. That duplication is accepted in exchange for strict tenant isolation.
-- Sealed cases (#28) will need the case lookup used for matching to switch to the blind index, and `raw_text`/`raw_payload` to be encrypted when a publication matches a sealed case. Both places are marked `TODO(#28)`.
+- Sealed cases (#28): matching uses the blind index (`LegalCase::cnj_condition`), and a publication linked to a sealed case is stored encrypted (ADR 0014, decision 6).

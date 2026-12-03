@@ -14,7 +14,8 @@ use super::{PublicationSource, RawPublication, SourceQuery};
 use crate::models::deadline::court_calendar;
 use crate::models::publication::{MATCH_CNJ_NUMBER, MATCH_OAB, STATUS_MATCHED, STATUS_UNMATCHED};
 use crate::models::{
-    Firm, LegalCase, MemberOabRegistration, Publication, PublicationImportRun, PublicationRevision, record_activity,
+    Firm, LegalCase, MemberOabRegistration, Publication, PublicationImportRun, PublicationRevision,
+    publication::PublicationContent, record_activity,
 };
 use crate::support::deadlines::{
     CourtRef, DeadlineKind, DeadlineRequest, LengthUnit, NationalCalendar, TriggerKind, is_excluded,
@@ -359,7 +360,7 @@ async fn insert(
     let (publication_date, rule_version) = publication_date(firm_id, item).await;
     let now = laravel::now().timestamp();
 
-    let publication = create!(Publication {
+    let mut publication = create!(Publication {
         firm_id,
         source: source_key,
         source_id: item.source_id.clone(),
@@ -390,6 +391,8 @@ async fn insert(
         last_seen_at: now,
     })
     .await?;
+    // A sealed case's publication is encrypted before anything else reads it (#28).
+    publication.sync_sealing().await?;
 
     record_activity(
         Some(firm_id),
@@ -438,7 +441,7 @@ async fn refresh(
         create!(PublicationRevision {
             firm_id: publication.firm_id,
             publication_id: publication.id,
-            raw_payload: publication.raw_payload.clone(),
+            raw_payload: publication.content().raw_payload,
             content_sha256: publication.content_sha256.clone(),
         })
         .await?;
@@ -454,8 +457,6 @@ async fn refresh(
             availability_date: item.availability_date,
             publication_date: publication_date,
             publication_rule_version: rule_version,
-            raw_text: item.text.clone(),
-            raw_payload: item.payload.clone(),
             content_sha256: item.content_sha256.clone(),
             source_active: !item.is_cancelled(),
             cancelled_on: item.cancelled_on,
@@ -463,6 +464,15 @@ async fn refresh(
             last_seen_at: now,
         })
         .await?;
+        // Plain or encrypted, as the linked case requires (#28); `sync_sealing` then covers the new revision.
+        let sealed = publication.sealed_content.is_some();
+        let content = PublicationContent {
+            raw_text: item.text.clone(),
+            raw_payload: item.payload.clone(),
+            case_number: publication.content().case_number,
+        };
+        publication.write_content(content, sealed).await?;
+        publication.sync_sealing().await?;
 
         record_activity(
             Some(publication.firm_id),
@@ -487,6 +497,7 @@ async fn refresh(
             last_seen_at: now,
         })
         .await?;
+        publication.sync_sealing().await?;
         record_activity(
             Some(publication.firm_id),
             None,

@@ -7,7 +7,7 @@ use laravel::model::{Faker, IntoCreate, create, factory, model, update};
 use laravel::time::{Timestamp, civil};
 use serde::{Deserialize, Serialize};
 
-use crate::models::{CaseMember, FirmUser, User};
+use crate::models::{CaseMember, FirmUser, Permission, ProfilePermission, User};
 use crate::support::blind_index::cnj_index;
 use crate::support::cnj::CnjNumber;
 
@@ -186,7 +186,10 @@ impl LegalCase {
             .filter(CaseMember::firm_id.eq(firm_id) & CaseMember::user_id.eq(user_id))
             .select_column(CaseMember::legal_case_id);
 
-        LegalCase::firm_id.eq(firm_id) & (LegalCase::is_sealed.eq(false) | LegalCase::id.is_in(allowed))
+        LegalCase::firm_id.eq(firm_id)
+            & (LegalCase::is_sealed.eq(false)
+                | LegalCase::id.is_in(allowed)
+                | LegalCase::firm_id.is_in(sealed_supervisor_firms(user_id, firm_id)))
     }
 
     /// Subquery of the IDs of [`LegalCase::visible_to`], for `<linked>::legal_case_id.is_in(...)`.
@@ -221,7 +224,8 @@ impl LegalCase {
         if !legal_case.is_sealed {
             return Ok(true);
         }
-        CaseMember::is_member(legal_case.id, user_id).await
+        Ok(CaseMember::is_member(legal_case.id, user_id).await?
+            || FirmUser::user_has_permission(user_id, legal_case.firm_id, SEALED_MANAGE_PERMISSION).await?)
     }
 
     /// The visible case with this CNJ number, matching the plain column or the blind index (sealed cases).
@@ -246,6 +250,27 @@ impl LegalCase {
     }
 }
 
+/// The firm (as a one-row subquery) when this user is an active member whose profile holds
+/// `law.cases.sealed.manage`: the firm's partners, who see every sealed case (owner decision 2026-12-03; EOAB
+/// Arts. 15-17 and the Código de Ética: the sócios supervise every case and professional secrecy is shared inside
+/// the firm, so Art. 189 CPC does not create a barrier within it). Empty otherwise.
+fn sealed_supervisor_firms(user_id: i64, firm_id: i64) -> Builder {
+    let permission_ids = Permission::query()
+        .filter(Permission::key.eq(SEALED_MANAGE_PERMISSION))
+        .select_column(Permission::id);
+    let profile_ids = ProfilePermission::query()
+        .filter(ProfilePermission::permission_id.is_in(permission_ids))
+        .select_column(ProfilePermission::profile_id);
+    FirmUser::query()
+        .filter(
+            FirmUser::user_id.eq(user_id)
+                & FirmUser::firm_id.eq(firm_id)
+                & FirmUser::active.eq(true)
+                & FirmUser::profile_id.is_in(profile_ids),
+        )
+        .select_column(FirmUser::firm_id)
+}
+
 /// Writing sealed state. Callers log `legal_case.sealed` / `legal_case.unsealed` themselves.
 impl LegalCase {
     /// Stores `text` (and `is_sealed`) through [`CaseText::stored`]: plain columns, or placeholder plus ciphertext.
@@ -261,7 +286,9 @@ impl LegalCase {
             sealed_text: stored.sealed_text,
             case_number_index: stored.case_number_index,
         })
-        .await
+        .await?;
+        // The case's publications follow it: encrypted while sealed, re-encrypted on key rotation (#28 with #27).
+        crate::models::Publication::reseal_for_case(self.firm_id, self.id, sealed).await
     }
 
     /// Seals the case: encrypts its text and puts the actor and the responsible lawyer on the allow-list.
