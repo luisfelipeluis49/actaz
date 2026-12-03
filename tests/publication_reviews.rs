@@ -787,3 +787,24 @@ async fn a_cancelled_communication_offers_no_corrected_date_and_changes_nothing(
     );
     Ok(())
 }
+
+#[laravel::test]
+async fn only_availability_triggered_deadlines_get_a_corrected_date(app: Application) -> laravel::Result<()> {
+    let w = world(&app).await?;
+    let mut deadline = w.deadline.clone();
+    update!(deadline {
+        trigger_kind: Some(app::support::deadlines::TriggerKind::Manual),
+    })
+    .await?;
+
+    import(w.firm_a.id, vec![changed()]).await?;
+    let review = pending(w.deadline.id).await?;
+
+    app.get(review_path(&review))
+        .acting_as(&w.admin_a)
+        .await
+        .assert_inertia()
+        .equals("review.kind", KIND_CHANGED)
+        .equals("correction", Value::Null);
+    Ok(())
+}

@@ -123,7 +123,8 @@ Both answers confirm the behaviour above ("never changed automatically"); #107 a
   (`publication_reviews::correction_view`, the #24 engine with the stored rule). The correction's date is the
   publication's new availability date when DJEN changed it; otherwise, since DJEN sends no correction date, the
   São Paulo date ActaZ first saw the new content. "Recalcular" comes pre-filled with it; nothing changes until the
-  lawyer decides.
+  lawyer decides. The card is shown only for deadlines counted from the DJEN availability date (`trigger_kind =
+  availability`); other triggers keep the previous suggestion (their stored trigger date) and get no card.
 
 `TODO(legal)`: the texts above were written from the triaged decision (#81 round-2 triage: "banner texts as given");
 Gemini's literal wording was not available in the repository or the issues, so replace them if it differs.

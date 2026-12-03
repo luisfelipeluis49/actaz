@@ -166,7 +166,7 @@ Lei 14.195, de 26/08/2021, published in the DOU on 27/08/2021, rewrote CPC Art. 
 
 - An `execution` or `sentence_enforcement` case with `opened_on` before **27/08/2021** gets **no** suspension or prescription alerts; the case page shows a warning that the regime may differ and the dates should be checked by hand.
 - `tax_enforcement` is not affected: Lei 14.195 did not amend Lei 6.830/1980 Art. 40, so its alerts run whatever the start date.
-- An enforcement case without `opened_on` keeps its alerts (the earlier reading) and the page asks for the date.
+- An `execution` or `sentence_enforcement` case without `opened_on` keeps its alerts (the earlier reading) and the page asks for the date. Tax enforcement needs no start date for this.
 - `TODO(legal)`: whether pre-2021 tax enforcements need a warning too (STJ Tema 566 governs LEF Art. 40), and the intertemporal rule for Art. 921 cases.
 
 ### 9.4 Alerts and the sweep

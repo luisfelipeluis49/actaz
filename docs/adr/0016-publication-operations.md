@@ -121,7 +121,8 @@ Gemini's round-2 answers are the decisions (#81). F1 allows the DJEN import for 
 - **G5 (corrected communication):** the original, earlier fatal date stays active. The review page shows, side by
   side, the date counted from the correction (computed by the #24 engine with the stored rule, from the new
   availability date, or from the day ActaZ detected the new content when DJEN kept the old date), and pre-fills it
-  for "Recalcular". Only the lawyer's decision changes the deadline.
+  for "Recalcular". Only deadlines counted from the availability date get it. Only the lawyer's decision changes
+  the deadline.
 - **B11:** see `docs/domain/publications.md` §3.1. The live suffix check is a `TODO(#107)`.
 
 The G4/G5 banner texts are in `resources/js/components/deadlines/PublicationReviews.tsx`

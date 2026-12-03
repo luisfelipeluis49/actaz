@@ -220,6 +220,9 @@ async fn correction_view(
         || review.status != crate::models::publication_review::STATUS_PENDING
         || publication.is_cancelled()
         || !open
+        // Only a deadline counted from the DJEN availability date moves with the communication; other triggers
+        // (publication, intimation, manual) keep the old suggestion.
+        || deadline.trigger_kind != Some(TriggerKind::Availability)
     {
         return Ok(None);
     }

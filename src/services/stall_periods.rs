@@ -173,7 +173,7 @@ pub fn regime_notes(facts: &CaseFacts<'_>) -> Vec<RegimeNote> {
         Some(opened) if is_cpc_921(Some(kind)) && opened < lei_14195_effective() => {
             notes.push(RegimeNote::BeforeLei14195);
         }
-        None => notes.push(RegimeNote::OpenedOnMissing),
+        None if is_cpc_921(Some(kind)) => notes.push(RegimeNote::OpenedOnMissing),
         _ => {}
     }
     if prescription_years(facts).is_none() {
@@ -459,7 +459,10 @@ mod tests {
 
     #[test]
     fn tax_enforcement_defaults_to_five_years_and_others_need_n() {
-        let tax = enforcement(ENFORCEMENT_TAX, date(2027, 3, 8), None);
+        let mut tax = enforcement(ENFORCEMENT_TAX, date(2027, 3, 8), None);
+        tax.opened_on = None;
+        // Lei 14.195/2021 does not reach Lei 6.830/1980 Art. 40, so a tax case without a start date gets no note.
+        assert!(regime_notes(&tax).is_empty());
         let execution = enforcement(ENFORCEMENT_EXECUTION, date(2027, 3, 8), None);
 
         assert_eq!(enforcement_dates(&tax).unwrap().prescription_years, Some(5));

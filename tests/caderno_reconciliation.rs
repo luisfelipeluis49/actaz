@@ -262,12 +262,18 @@ async fn tribunals_come_from_each_firms_active_cases(app: Application) -> larave
     Ok(())
 }
 
-#[laravel::test]
+fn import_on() -> Application {
+    app::testing::configure()
+        .with_env("DJEN_IMPORT_ENABLED", "true")
+        .create()
+}
+
+#[laravel::test(app = import_on)]
 async fn turning_the_import_on_never_downloads_cadernos(app: Application) -> laravel::Result<()> {
     world(&app).await?;
     let http = client::fake().prevent_stray_requests();
 
-    // F1 (#107): DJEN_IMPORT_ENABLED now defaults to true, and that alone never turns the caderno on.
+    // F1 (#107): the import on (its default) never turns the caderno on; DJEN_CADERNO_ENABLED stays unset.
     app.job(ReconcileCadernos::default()).await.assert_succeeded();
 
     http.assert_nothing_sent();
