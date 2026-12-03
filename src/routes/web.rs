@@ -2,7 +2,7 @@ use laravel::auth::{Authenticate, Authenticated, RedirectIfAuthenticated};
 use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 
-use crate::http::handlers::{adm, auth, erp, site};
+use crate::http::handlers::{adm, auth, erp, law, site};
 use crate::models::User;
 
 pub fn routes(route: &mut Router) {
@@ -115,17 +115,13 @@ pub fn routes(route: &mut Router) {
             )
             .await
         });
-        route.get("/erp/juridico/processos", |u: Authenticated<User>| async move {
-            erp::module_placeholder(
-                u,
-                "law",
-                "processos",
-                "Processos & Prazos",
-                "Dossiês, DJEN/DJE, segredo de justiça, prazos e audiências.",
-            )
-            .await
-        });
-        route.get("/erp/juridico/cases/{id}", erp::show_case);
+        // Case registry and dossier (#23)
+        route.get("/erp/juridico/processos", law::cases::index);
+        route.get("/erp/juridico/processos/novo", law::cases::create);
+        route.post("/erp/juridico/processos", law::cases::store);
+        route.get("/erp/juridico/cases/{id}", law::cases::show);
+        route.get("/erp/juridico/cases/{id}/editar", law::cases::edit);
+        route.put("/erp/juridico/cases/{id}", law::cases::update);
         route.get("/erp/juridico/documentos", |u: Authenticated<User>| async move {
             erp::module_placeholder(
                 u,

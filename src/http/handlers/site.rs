@@ -20,16 +20,7 @@ use crate::services::agents::gemini::GeminiProvider;
 use crate::services::site_assistant::{self, Turn};
 
 /// Practice areas shown on the site: (slug, pt-BR title).
-pub const PRACTICE_AREAS: &[(&str, &str)] = &[
-    ("direito-empresarial", "Direito Empresarial"),
-    ("direito-do-trabalho", "Direito do Trabalho"),
-    ("direito-tributario", "Direito Tributário"),
-    ("direito-societario", "Direito Societário"),
-    ("recuperacao-judicial-e-falencia", "Recuperação Judicial e Falência"),
-    ("direito-do-consumidor", "Direito do Consumidor"),
-    ("direito-imobiliario", "Direito Imobiliário"),
-    ("direito-administrativo", "Direito Administrativo"),
-];
+pub use crate::support::practice_areas::PRACTICE_AREAS;
 
 const LEAD_SOURCE: &str = "website_form";
 const CHATBOT_LEAD_SOURCE: &str = "website_chatbot";

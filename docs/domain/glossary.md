@@ -27,3 +27,13 @@
 | Boleto / PIX | `Boleto` / `Pix` | Brazilian bank slip and instant payment rails |
 | LGPD | `Lgpd` | Lei Geral de Proteção de Dados (Law 13.709/2018) |
 | EOAB | `Eoab` | Estatuto da Advocacia e a OAB (Law 8.906/1994) |
+| Processo judicial / Caso extrajudicial | `LegalCase.case_type` (`judicial` \| `extrajudicial`) | A matter in court, or one handled outside court (negotiation, consultancy, administrative proceeding) |
+| Número único CNJ | `CnjNumber` / `LegalCase.case_number` | `NNNNNNN-DD.AAAA.J.TR.OOOO` with mod 97 check digits (Res. CNJ 65/2008) |
+| Vara / Órgão julgador | `court_unit` | Court unit handling the case |
+| Comarca / Foro | `district` | Judicial district or courthouse |
+| UF | `state` | Federative unit (state) of the court |
+| Instância | `instance` (`first`, `second`, `superior`) | Level of jurisdiction |
+| Fase processual | `phase` (`knowledge`, `appeal`, `enforcement`, `closed`) | Conhecimento, recursal, execução/cumprimento, encerrado |
+| Valor da causa | `cause_value_cents` | Amount in dispute, in BRL cents |
+| Parte contrária | `opposing_party` | The other side of the case |
+| Dossiê | Case dossier (`Erp/Law/Cases/Show`) | Summary, parties, deadlines, tasks and history of a case |

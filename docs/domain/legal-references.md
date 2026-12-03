@@ -11,3 +11,4 @@
 | **Law 12.682/2012 & Decree 10.278/2020** | Digitization, integrity, metadata, and retention requirements for electronic documents (GED). |
 | **Law 13.709/2018 Art. 46** (LGPD) | Security, technical, and administrative measures to protect personal data; drives consent recording, encryption, retention, and instant access revocation. |
 | **Civil Code Art. 1.179** (Law 10.406/2002) | Accounting/bookkeeping obligations and strict separation between firm and personal accounts. |
+| **Res. CNJ 65/2008 Art. 1º and Anexo VIII** | CNJ unique case number `NNNNNNN-DD.AAAA.J.TR.OOOO`; check digits by Módulo 97 Base 10 (ISO 7064:2003). Validated in `src/support/cnj.rs`. Official compiled text: https://atos.cnj.jus.br/files/compilado23285720221017634de539229ab.pdf (checked 2026-12-02). See `docs/domain/cases.md`. |
