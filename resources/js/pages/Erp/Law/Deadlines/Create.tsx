@@ -15,10 +15,18 @@ interface MemberOption {
     name: string;
 }
 
+interface CourtOption {
+    court_id: number;
+    court_unit_id: number | null;
+    code: string;
+    label: string;
+}
+
 interface Props {
     firm: { id: number; name: string };
     cases: CaseOption[];
     members: MemberOption[];
+    courts: CourtOption[];
 }
 
 type Preview =
@@ -92,7 +100,7 @@ function describedBy(id: string, error?: string, hint?: boolean): string | undef
     return ids.length > 0 ? ids.join(' ') : undefined;
 }
 
-export default function DeadlinesCreate({ firm, cases, members }: Props) {
+export default function DeadlinesCreate({ firm, cases, members, courts }: Props) {
     const form = useForm({
         legal_case_id: cases[0]?.id ? String(cases[0].id) : '',
         title: '',
@@ -351,25 +359,29 @@ export default function DeadlinesCreate({ firm, cases, members }: Props) {
                     <div className="grid gap-4 sm:grid-cols-2">
                         <Field
                             id="court_ref"
-                            label="Tribunal (J.TR)"
+                            label="Tribunal"
                             error={errors.court_ref}
                             hint={
                                 selectedCase?.court_ref
-                                    ? `Do número CNJ do processo: ${selectedCase.court_ref}`
-                                    : 'Ex.: 8.26 (TJSP), 4.03 (TRF3), 5.02 (TRT2).'
+                                    ? `Sem seleção, usa o tribunal do número CNJ do processo: ${selectedCase.court_ref}.`
+                                    : 'O calendário forense do tribunal escolhido entra no cálculo.'
                             }
                         >
-                            <input
+                            <select
                                 id="court_ref"
-                                type="text"
                                 value={data.court_ref}
-                                placeholder={selectedCase?.court_ref ?? ''}
                                 onChange={(e) => setData('court_ref', e.target.value)}
                                 aria-invalid={Boolean(errors.court_ref)}
                                 aria-describedby={describedBy('court_ref', errors.court_ref, true)}
                                 className={inputClass}
-                                maxLength={40}
-                            />
+                            >
+                                <option value="">Tribunal não informado</option>
+                                {courts.map((c) => (
+                                    <option key={c.code} value={c.code}>
+                                        {c.label}
+                                    </option>
+                                ))}
+                            </select>
                         </Field>
                         <Field
                             id="soft_offset_days"

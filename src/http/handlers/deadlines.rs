@@ -6,10 +6,16 @@ use laravel::validation::InvalidInput;
 use serde::Serialize;
 
 use crate::http::middleware::resolve_firm::FirmContext;
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+
+use crate::models::court::court_options;
 use crate::models::deadline::{NewDeadline, court_calendar, court_for, create_deadline_for_case};
+use crate::models::deadline_review::{DeadlineReview, proposal_calculation};
 use crate::models::{Deadline, DeadlinePolicy, FirmUser, LegalCase, User};
 use crate::support::deadlines::{
-    CourtRef, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit, TriggerKind, add_business_days,
+    Calculation, CourtCalendar, CourtRef, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit, TriggerKind,
+    add_business_days,
 };
 
 const FIRM_TIMEZONE: &str = "America/Sao_Paulo";
@@ -114,37 +120,40 @@ pub async fn index(
     let cases = firm_cases(ctx.firm.id).await?;
     let members = firm_members(ctx.firm.id).await?;
     let today = laravel::now().in_tz(FIRM_TIMEZONE)?.date();
-    let calendar = court_calendar();
+    let mut calendars: HashMap<Option<String>, CourtCalendar> = HashMap::new();
 
-    let rows = deadlines
-        .into_iter()
-        .map(|deadline| {
-            let case = cases.iter().find(|c| c.id == deadline.legal_case_id);
-            let court = deadline
-                .court_ref
-                .as_deref()
-                .and_then(CourtRef::parse)
-                .unwrap_or_default();
-            let horizon = add_business_days(&calendar, &court, today, UPCOMING_BUSINESS_DAYS).unwrap_or(today);
+    let mut rows = Vec::with_capacity(deadlines.len());
+    for deadline in deadlines {
+        let case = cases.iter().find(|c| c.id == deadline.legal_case_id);
+        let court = deadline
+            .court_ref
+            .as_deref()
+            .and_then(CourtRef::parse)
+            .unwrap_or_default();
+        let calendar = match calendars.entry(deadline.court_ref.clone()) {
+            Entry::Occupied(found) => found.into_mut(),
+            Entry::Vacant(slot) => slot.insert(court_calendar(ctx.firm.id, &court, today).await?),
+        };
+        let horizon = add_business_days(calendar, &court, today, UPCOMING_BUSINESS_DAYS).unwrap_or(today);
 
-            DeadlineRow {
-                id: deadline.id,
-                title: deadline.title,
-                kind: deadline.kind,
-                legal_case_id: deadline.legal_case_id,
-                case_title: case.map(|c| c.title.clone()).unwrap_or_default(),
-                case_number: case.and_then(|c| c.case_number.clone()),
-                assignee_name: deadline
-                    .assignee_id
-                    .and_then(|id| members.iter().find(|m| m.id == id))
-                    .map(|m| m.name.clone()),
-                soft_deadline: deadline.soft_deadline,
-                fatal_deadline: deadline.fatal_deadline,
-                urgency: urgency(deadline.fatal_deadline, today, horizon),
-                calculation: deadline.calculation,
-            }
-        })
-        .collect::<Vec<_>>();
+        rows.push(DeadlineRow {
+            id: deadline.id,
+            title: deadline.title,
+            kind: deadline.kind,
+            legal_case_id: deadline.legal_case_id,
+            case_title: case.map(|c| c.title.clone()).unwrap_or_default(),
+            case_number: case.and_then(|c| c.case_number.clone()),
+            assignee_name: deadline
+                .assignee_id
+                .and_then(|id| members.iter().find(|m| m.id == id))
+                .map(|m| m.name.clone()),
+            soft_deadline: deadline.soft_deadline,
+            fatal_deadline: deadline.fatal_deadline,
+            urgency: urgency(deadline.fatal_deadline, today, horizon),
+            calculation: deadline.calculation,
+        });
+    }
+    let reviews = review_rows(ctx.firm.id, &cases).await?;
 
     let can_manage = DeadlinePolicy::create(&user, ctx.firm.id).await;
 
@@ -158,6 +167,7 @@ pub async fn index(
             filters => filters,
             today => today,
             can_manage => can_manage,
+            reviews => reviews,
         },
     )
     .without_ssr())
@@ -173,6 +183,7 @@ pub async fn create(Authenticated(user): Authenticated<User>) -> laravel::Result
         .filter(|c| !CLOSED_CASE_STATUSES.contains(&c.status.as_str()))
         .collect();
     let members = firm_members(ctx.firm.id).await?;
+    let courts = court_options().await?;
 
     Ok(inertia::render(
         "Erp/Law/Deadlines/Create",
@@ -180,6 +191,7 @@ pub async fn create(Authenticated(user): Authenticated<User>) -> laravel::Result
             firm => ctx.firm,
             cases => cases,
             members => members,
+            courts => courts,
         },
     )
     .without_ssr())
@@ -293,6 +305,50 @@ pub async fn firm_members(firm_id: i64) -> laravel::Result<Vec<MemberOption>> {
     }
 
     Ok(members)
+}
+
+/// A pending recalculation proposal shown on the Prazos page (#25).
+#[derive(Serialize)]
+struct ReviewRow {
+    id: i64,
+    deadline_id: i64,
+    deadline_title: String,
+    case_label: String,
+    previous_fatal_deadline: civil::Date,
+    proposed_fatal_deadline: civil::Date,
+    previous_soft_deadline: civil::Date,
+    proposed_soft_deadline: civil::Date,
+    reason: String,
+    calculation: Option<Calculation>,
+}
+
+async fn review_rows(firm_id: i64, cases: &[CaseOption]) -> laravel::Result<Vec<ReviewRow>> {
+    let mut rows = Vec::new();
+    for review in DeadlineReview::pending_for_firm(firm_id).await? {
+        let Some(deadline) = Deadline::query()
+            .filter(Deadline::id.eq(review.deadline_id) & Deadline::firm_id.eq(firm_id))
+            .first()
+            .await?
+        else {
+            continue;
+        };
+        let case = cases.iter().find(|c| c.id == deadline.legal_case_id);
+        rows.push(ReviewRow {
+            id: review.id,
+            deadline_id: deadline.id,
+            deadline_title: deadline.title,
+            case_label: case
+                .map(|c| c.case_number.clone().unwrap_or_else(|| c.title.clone()))
+                .unwrap_or_default(),
+            previous_fatal_deadline: review.previous_fatal_deadline,
+            proposed_fatal_deadline: review.proposed_fatal_deadline,
+            previous_soft_deadline: review.previous_soft_deadline,
+            proposed_soft_deadline: review.proposed_soft_deadline,
+            calculation: proposal_calculation(&review),
+            reason: review.reason,
+        });
+    }
+    Ok(rows)
 }
 
 fn urgency(fatal: civil::Date, today: civil::Date, horizon: civil::Date) -> &'static str {

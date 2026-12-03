@@ -111,6 +111,37 @@ pub fn routes(route: &mut Router) {
         route.post("/erp/juridico/prazos", deadlines::store);
         route.get("/erp/juridico/prazos/calculo", deadline_previews::show);
         route.post("/erp/juridico/prazos/{id}/conclusao", deadline_completions::store);
+        // Court calendar and deadline recalculation reviews (#25)
+        route.get("/erp/juridico/calendario", law::calendar_entries::index);
+        route.get("/erp/juridico/calendario/novo", law::calendar_entries::create);
+        route.post("/erp/juridico/calendario", law::calendar_entries::store);
+        route.get("/erp/juridico/calendario/sugestoes", law::calendar_suggestions::index);
+        route.get(
+            "/erp/juridico/calendario/sugestoes/{id}/aprovacao",
+            law::calendar_suggestion_approvals::create,
+        );
+        route.post(
+            "/erp/juridico/calendario/sugestoes/{id}/aprovacao",
+            law::calendar_suggestion_approvals::store,
+        );
+        route.post(
+            "/erp/juridico/calendario/sugestoes/{id}/rejeicao",
+            law::calendar_suggestion_rejections::store,
+        );
+        route.get("/erp/juridico/calendario/{id}/editar", law::calendar_entries::edit);
+        route.put("/erp/juridico/calendario/{id}", law::calendar_entries::update);
+        route.post(
+            "/erp/juridico/calendario/{id}/revogacao",
+            law::calendar_entry_revocations::store,
+        );
+        route.post(
+            "/erp/juridico/prazos/revisoes/{id}/aceite",
+            law::deadline_review_acceptances::store,
+        );
+        route.post(
+            "/erp/juridico/prazos/revisoes/{id}/descarte",
+            law::deadline_review_dismissals::store,
+        );
         route.get("/erp/juridico/documentos", |u: Authenticated<User>| async move {
             erp::module_placeholder(
                 u,

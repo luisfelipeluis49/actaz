@@ -1,0 +1,388 @@
+//! Jurídico > Calendário forense (#25): per-court holidays and suspensions, with sources and revisions.
+
+use laravel::auth::Authenticated;
+use laravel::inertia::{self, Page, props};
+use laravel::prelude::*;
+use laravel::time::{Timestamp, civil};
+use laravel::validation::InvalidInput;
+use serde::Serialize;
+
+use crate::http::middleware::resolve_firm::FirmContext;
+use crate::models::calendar_entry::{
+    AppliesTo, CalendarEntry, CalendarEntryStatus, CalendarScope, EntryFields, pending_suggestions,
+};
+use crate::models::court::{CourtOption, court_options};
+use crate::models::{CalendarEntryPolicy, Court, CourtUnit, User};
+use crate::support::deadlines::CalendarEntryType;
+
+pub const INDEX_PATH: &str = "/erp/juridico/calendario";
+const TIMEZONE: &str = "America/Sao_Paulo";
+const LOCAL_TIME: &str = "%H:%M";
+
+#[laravel::query]
+#[derive(Serialize)]
+pub struct CalendarFilters {
+    pub court_id: Option<i64>,
+    pub year: Option<i16>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct CalendarEntryInput {
+    #[validate(required.message("Selecione o alcance."))]
+    pub scope: CalendarScope,
+    #[validate(
+        min_value(1).message("O segmento deve estar entre 1 e 9."),
+        max_value(9).message("O segmento deve estar entre 1 e 9.")
+    )]
+    pub segment: Option<i32>,
+    pub court_id: Option<i64>,
+    pub court_unit_id: Option<i64>,
+    #[validate(required.message("Selecione a quais autos se aplica."))]
+    pub applies_to: AppliesTo,
+    #[validate(required.message("Selecione o tipo."))]
+    pub entry_type: CalendarEntryType,
+    #[validate(required.message("Informe a data inicial."))]
+    pub starts_on: civil::Date,
+    #[validate(required.message("Informe a data final."))]
+    pub ends_on: civil::Date,
+    #[validate(regex(r"\A\d{2}:\d{2}\z").message("Informe o horário no formato HH:MM."))]
+    pub starts_time: Option<String>,
+    #[validate(regex(r"\A\d{2}:\d{2}\z").message("Informe o horário no formato HH:MM."))]
+    pub ends_time: Option<String>,
+    #[validate(
+        required.message("Informe a descrição."),
+        max_length(500).message("Use no máximo :max caracteres.")
+    )]
+    pub title: String,
+    #[validate(
+        required.message("Informe o fundamento (ato, número e data)."),
+        max_length(500).message("Use no máximo :max caracteres.")
+    )]
+    pub legal_basis: String,
+    #[validate(
+        required.message("Informe o link da fonte oficial (prova do feriado local, Art. 1.003 §6º CPC)."),
+        url.message("Informe um endereço http(s) válido."),
+        max_length(1000).message("Use no máximo :max caracteres.")
+    )]
+    pub source_url: String,
+    #[validate(max_length(1000).message("Use no máximo :max caracteres."))]
+    pub change_reason: Option<String>,
+}
+
+/// One current entry revision as listed on the calendar page.
+#[derive(Serialize)]
+pub struct EntryRow {
+    pub id: i64,
+    pub entry_key: String,
+    pub revision: i32,
+    pub is_global: bool,
+    pub scope: CalendarScope,
+    pub scope_label: String,
+    pub segment: Option<i32>,
+    pub court_id: Option<i64>,
+    pub court_unit_id: Option<i64>,
+    pub applies_to: AppliesTo,
+    pub entry_type: CalendarEntryType,
+    pub starts_on: civil::Date,
+    pub ends_on: civil::Date,
+    pub starts_time: Option<String>,
+    pub ends_time: Option<String>,
+    pub title: String,
+    pub legal_basis: String,
+    pub source_url: Option<String>,
+    pub status: CalendarEntryStatus,
+    pub change_reason: Option<String>,
+    pub import_source: Option<String>,
+}
+
+pub async fn index(
+    Authenticated(user): Authenticated<User>,
+    Query(filters): Query<CalendarFilters>,
+) -> laravel::Result<Page> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(CalendarEntryPolicy::view_any, ctx.firm.id).await?;
+
+    let year = filters.year.unwrap_or(laravel::now().in_tz(TIMEZONE)?.date().year());
+    let year_start = civil::Date::new(year, 1, 1).map_err(|_| laravel::abort(404))?;
+    let year_end = civil::Date::new(year, 12, 31).map_err(|_| laravel::abort(404))?;
+
+    let mut query = CalendarEntry::query()
+        .filter(CalendarEntry::is_current.eq(true))
+        .filter(CalendarEntry::status.is_in([CalendarEntryStatus::Active, CalendarEntryStatus::Revoked]))
+        .filter(CalendarEntry::firm_id.is_null() | CalendarEntry::firm_id.eq(ctx.firm.id))
+        .filter(CalendarEntry::starts_on.le(year_end) & CalendarEntry::ends_on.ge(year_start));
+    if let Some(court_id) = filters.court_id {
+        let court = Court::find_or_fail(court_id).await?;
+        query = query.filter(
+            CalendarEntry::scope.eq(CalendarScope::National)
+                | (CalendarEntry::scope.eq(CalendarScope::Segment) & CalendarEntry::segment.eq(court.segment))
+                | CalendarEntry::court_id.eq(court.id),
+        );
+    }
+    let entries = query
+        .order_by(CalendarEntry::starts_on.asc())
+        .order_by(CalendarEntry::id.asc())
+        .limit(1000)
+        .get()
+        .await?;
+
+    let courts = court_options().await?;
+    let rows = entries
+        .iter()
+        .map(|e| entry_row(e, &courts))
+        .collect::<laravel::Result<Vec<_>>>()?;
+    let suggestions = pending_suggestions(ctx.firm.id).await?.len();
+    let can_manage = CalendarEntryPolicy::create(&user, ctx.firm.id).await;
+
+    Ok(inertia::render(
+        "Erp/Law/Calendar/Index",
+        props! {
+            firm => ctx.firm,
+            entries => rows,
+            courts => courts,
+            filters => CalendarFilters { court_id: filters.court_id, year: Some(year) },
+            pending_suggestions => suggestions,
+            can_manage => can_manage,
+        },
+    )
+    .without_ssr())
+}
+
+pub async fn create(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(CalendarEntryPolicy::create, ctx.firm.id).await?;
+
+    render_form(ctx, "create", None, Vec::new()).await
+}
+
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<CalendarEntryInput>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(CalendarEntryPolicy::create, ctx.firm.id).await?;
+
+    let fields = entry_fields(&input).await?;
+    CalendarEntry::create_for_firm(ctx.firm.id, &user, fields).await?;
+
+    Ok(Redirect::to(INDEX_PATH).with("status", "Entrada do calendário cadastrada."))
+}
+
+pub async fn edit(Authenticated(user): Authenticated<User>, Params(entry_id): Params<i64>) -> laravel::Result<Page> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let entry = CalendarEntry::find_visible(ctx.firm.id, entry_id).await?;
+    user.authorize(CalendarEntryPolicy::update, &entry).await?;
+
+    let history = entry.history().await?;
+    render_form(ctx, "edit", Some(entry), history).await
+}
+
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    Params(entry_id): Params<i64>,
+    Valid(input): Valid<CalendarEntryInput>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let entry = CalendarEntry::find_visible(ctx.firm.id, entry_id).await?;
+    user.authorize(CalendarEntryPolicy::update, &entry).await?;
+
+    let reason = required_reason(input.change_reason.clone(), "change_reason")?;
+    let fields = entry_fields(&input).await?;
+    entry.revise(&user, fields, reason).await?;
+
+    Ok(Redirect::to(INDEX_PATH).with(
+        "status",
+        "Nova revisão registrada. Prazos afetados aguardam revisão em Prazos.",
+    ))
+}
+
+/// Renders the shared entry form, used to create, revise and approve suggestions.
+pub async fn render_form(
+    ctx: FirmContext,
+    mode: &str,
+    entry: Option<CalendarEntry>,
+    history: Vec<CalendarEntry>,
+) -> laravel::Result<Page> {
+    let courts = court_options().await?;
+    let entry = entry.map(|e| entry_row(&e, &courts)).transpose()?;
+    let history = history
+        .iter()
+        .map(|e| entry_row(e, &courts))
+        .collect::<laravel::Result<Vec<_>>>()?;
+
+    Ok(inertia::render(
+        "Erp/Law/Calendar/Form",
+        props! {
+            firm => ctx.firm,
+            mode => mode,
+            entry => entry,
+            history => history,
+            courts => courts,
+        },
+    )
+    .without_ssr())
+}
+
+pub fn entry_row(entry: &CalendarEntry, courts: &[CourtOption]) -> laravel::Result<EntryRow> {
+    Ok(EntryRow {
+        id: entry.id,
+        entry_key: entry.entry_key.clone(),
+        revision: entry.revision,
+        is_global: entry.is_global(),
+        scope: entry.scope,
+        scope_label: scope_label(entry, courts),
+        segment: entry.segment,
+        court_id: entry.court_id,
+        court_unit_id: entry.court_unit_id,
+        applies_to: entry.applies_to,
+        entry_type: entry.entry_type,
+        starts_on: entry.starts_on,
+        ends_on: entry.ends_on,
+        starts_time: local_time(entry.starts_at)?,
+        ends_time: local_time(entry.ends_at)?,
+        title: entry.title.clone(),
+        legal_basis: entry.legal_basis.clone(),
+        source_url: entry.source_url.clone(),
+        status: entry.status,
+        change_reason: entry.change_reason.clone(),
+        import_source: entry.import_source.clone(),
+    })
+}
+
+fn scope_label(entry: &CalendarEntry, courts: &[CourtOption]) -> String {
+    match entry.scope {
+        CalendarScope::National => "Nacional".to_string(),
+        CalendarScope::Segment => format!("Segmento J = {}", entry.segment.unwrap_or_default()),
+        CalendarScope::Tribunal => courts
+            .iter()
+            .find(|c| Some(c.court_id) == entry.court_id && c.court_unit_id.is_none())
+            .map_or_else(|| "Tribunal".to_string(), |c| c.label.clone()),
+        CalendarScope::Unit => courts
+            .iter()
+            .find(|c| c.court_unit_id.is_some() && c.court_unit_id == entry.court_unit_id)
+            .map_or_else(|| "Unidade".to_string(), |c| c.label.clone()),
+    }
+}
+
+fn local_time(value: Option<Timestamp>) -> laravel::Result<Option<String>> {
+    value
+        .map(|ts| {
+            let zoned = ts.in_tz(TIMEZONE)?;
+            Ok(format!("{:02}:{:02}", zoned.hour(), zoned.minute()))
+        })
+        .transpose()
+}
+
+/// Validates the cross-field rules and resolves the court references to stored ids.
+pub async fn entry_fields(input: &CalendarEntryInput) -> laravel::Result<EntryFields> {
+    let mut errors = InvalidInput::new();
+
+    if input.ends_on < input.starts_on {
+        errors.add("ends_on", "A data final não pode ser anterior à inicial.");
+    }
+    let intraday = matches!(
+        input.entry_type,
+        CalendarEntryType::PartialHours | CalendarEntryType::SystemUnavailability
+    );
+    if intraday && input.starts_on != input.ends_on {
+        errors.add(
+            "ends_on",
+            "Expediente reduzido e indisponibilidade valem para um único dia (Art. 224 §1º CPC): cadastre um dia por entrada.",
+        );
+    }
+
+    let (segment, court_id, court_unit_id) = match input.scope {
+        CalendarScope::National => (None, None, None),
+        CalendarScope::Segment => match input.segment {
+            Some(segment) => (Some(segment), None, None),
+            None => {
+                errors.add("segment", "Informe o segmento (J) do número CNJ.");
+                (None, None, None)
+            }
+        },
+        CalendarScope::Tribunal => match input.court_id {
+            Some(id) if Court::query().filter(Court::id.eq(id)).first().await?.is_some() => (None, Some(id), None),
+            _ => {
+                errors.add("court_id", "Selecione o tribunal.");
+                (None, None, None)
+            }
+        },
+        CalendarScope::Unit => {
+            let unit = match input.court_unit_id {
+                Some(id) => CourtUnit::query().filter(CourtUnit::id.eq(id)).first().await?,
+                None => None,
+            };
+            match unit {
+                Some(unit) => (None, Some(unit.court_id), Some(unit.id)),
+                None => {
+                    errors.add("court_unit_id", "Selecione a unidade (comarca, foro ou vara).");
+                    (None, None, None)
+                }
+            }
+        }
+    };
+
+    let starts_at = parse_time(
+        input.starts_on,
+        input.starts_time.as_deref(),
+        "starts_time",
+        &mut errors,
+    )?;
+    let ends_at = parse_time(input.ends_on, input.ends_time.as_deref(), "ends_time", &mut errors)?;
+    if intraday && starts_at.is_none() && ends_at.is_none() {
+        errors.add(
+            "starts_time",
+            "Informe o horário de início ou de término do expediente ou da indisponibilidade.",
+        );
+    }
+
+    if !errors.is_empty() {
+        return Err(errors.into());
+    }
+
+    Ok(EntryFields {
+        scope: input.scope,
+        segment,
+        court_id,
+        court_unit_id,
+        applies_to: input.applies_to,
+        entry_type: input.entry_type,
+        starts_on: input.starts_on,
+        ends_on: input.ends_on,
+        starts_at: starts_at.filter(|_| intraday),
+        ends_at: ends_at.filter(|_| intraday),
+        title: input.title.trim().to_string(),
+        legal_basis: input.legal_basis.trim().to_string(),
+        source_url: Some(input.source_url.trim().to_string()),
+    })
+}
+
+fn parse_time(
+    date: civil::Date,
+    value: Option<&str>,
+    field: &str,
+    errors: &mut InvalidInput,
+) -> laravel::Result<Option<Timestamp>> {
+    let Some(value) = value.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    match civil::Time::strptime(LOCAL_TIME, value) {
+        Ok(time) => Ok(Some(date.to_datetime(time).in_tz(TIMEZONE)?.timestamp())),
+        Err(_) => {
+            errors.add(field, "Informe um horário válido.");
+            Ok(None)
+        }
+    }
+}
+
+pub fn required_reason(value: Option<String>, field: &str) -> laravel::Result<String> {
+    match value.map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) {
+        Some(reason) => Ok(reason),
+        None => {
+            let mut errors = InvalidInput::new();
+            errors.add(field, "Informe o motivo da alteração.");
+            Err(errors.into())
+        }
+    }
+}
