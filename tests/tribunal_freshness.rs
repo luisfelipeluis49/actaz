@@ -112,7 +112,7 @@ async fn storing_is_an_upsert_into_the_global_table(_app: Application) -> larave
 async fn the_scheduled_check_does_nothing_while_the_flags_are_off(app: Application) -> laravel::Result<()> {
     let http = client::fake().prevent_stray_requests();
 
-    // DJEN_IMPORT_ENABLED and DJEN_FRESHNESS_ENABLED both default to false.
+    // DJEN_IMPORT_ENABLED defaults to true (#107); DJEN_FRESHNESS_ENABLED still defaults to false.
     app.job(CheckTribunalFreshness::default()).await.assert_succeeded();
 
     http.assert_nothing_sent();

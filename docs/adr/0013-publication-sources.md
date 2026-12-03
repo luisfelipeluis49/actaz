@@ -42,7 +42,7 @@ Items have a stable numeric `id`, and their content can change later, for exampl
    - DJEN client errors are never propagated with `?`, because the framework's error report includes the URL and the start of the body.
    - They are mapped to `SourceError`, which holds only the query kind, the status and a fixed reason.
 7. **Publication date.** It is computed by the #24 engine, never by hand, and stored with the rule version.
-8. **Off by default.** `DJEN_IMPORT_ENABLED` defaults to false until #81 clears the API terms.
+8. **Off by default.** `DJEN_IMPORT_ENABLED` defaults to false until #81 clears the API terms. *Superseded by ADR 0016 decision 4 (#107): on by default under the F1 limits.*
 
 ## Consequences
 

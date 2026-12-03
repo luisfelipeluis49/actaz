@@ -106,10 +106,24 @@ changed automatically.
 | See reviews (Prazos, review page, dashboard) | `law.cases.view`, plus case visibility |
 | Preview and decide | `law.cases.manage`, plus case visibility |
 
-## 7. TODO(legal)
+## 7. Decisions G4 and G5 (#107; #81 round 2)
 
-1. Whether a deadline counted from a DJEN communication that the tribunal later **cancelled** still runs, or whether
-   the intimation is void (CPC Art. 280) until a new one is published. ActaZ only asks the lawyer.
-2. Whether a **corrected** publication (new content) restarts the term from the new availability date, or only when
-   the correction affects the elements of CPC Art. 272 §2º. The page suggests the new availability date but the
-   lawyer decides.
+Both answers confirm the behaviour above ("never changed automatically"); #107 adds the texts and the corrected date.
+
+- **G4, cancelled communication.** The review page and the publication page show: "Comunicação cancelada pelo
+  tribunal. Por segurança, o prazo fatal continua o mesmo: o ActaZ nunca o altera sozinho. Uma intimação cancelada
+  pode não produzir efeitos até ser republicada (art. 280 do CPC), mas cabe ao advogado responsável, conferindo os
+  autos, decidir se o prazo é mantido, recalculado ou cancelado." The decision form starts on **Manter** (before #107
+  it pre-selected "Cancelar").
+- **G5, corrected communication.** "Comunicação retificada pelo tribunal. Por segurança, continua valendo a data
+  original, que é a mais antiga. Se a retificação alterou elemento essencial da intimação (nomes das partes ou dos
+  advogados, número da OAB ou da sociedade — art. 272, § 2º, do CPC), o prazo pode ser contado a partir da
+  retificação: a data abaixo é apenas uma opção para o advogado escolher." A card shows the original fatal date
+  (still active) and the fatal date counted from the correction, with its calculation trail
+  (`publication_reviews::correction_view`, the #24 engine with the stored rule). The correction's date is the
+  publication's new availability date when DJEN changed it; otherwise, since DJEN sends no correction date, the
+  São Paulo date ActaZ first saw the new content. "Recalcular" comes pre-filled with it; nothing changes until the
+  lawyer decides.
+
+`TODO(legal)`: the texts above were written from the triaged decision (#81 round-2 triage: "banner texts as given");
+Gemini's literal wording was not available in the repository or the issues, so replace them if it differs.

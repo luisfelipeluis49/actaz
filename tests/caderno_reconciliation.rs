@@ -263,11 +263,11 @@ async fn tribunals_come_from_each_firms_active_cases(app: Application) -> larave
 }
 
 #[laravel::test]
-async fn the_scheduled_job_does_nothing_while_the_flag_is_off(app: Application) -> laravel::Result<()> {
+async fn turning_the_import_on_never_downloads_cadernos(app: Application) -> laravel::Result<()> {
     world(&app).await?;
     let http = client::fake().prevent_stray_requests();
 
-    // DJEN_IMPORT_ENABLED and DJEN_CADERNO_ENABLED default to false.
+    // F1 (#107): DJEN_IMPORT_ENABLED now defaults to true, and that alone never turns the caderno on.
     app.job(ReconcileCadernos::default()).await.assert_succeeded();
 
     http.assert_nothing_sent();

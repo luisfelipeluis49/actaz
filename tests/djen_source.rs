@@ -4,13 +4,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use app::jobs::ImportPublications;
+use app::models::{Firm, FirmUser, LegalCase, MemberOabRegistration, Profile, User};
+use app::seeders;
 use app::services::publications::djen::DEFAULT_BASE_URL;
 use app::services::publications::rate_limiter::{FakeClock, RateLimiter};
 use app::services::publications::{DjenPublicationSource, PublicationSource, SourceQuery};
 use laravel::http::client::{self, Request};
+use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel::time::civil::date;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 const PAGE: &str = include_str!("fixtures/djen/comunicacao.json");
 const API: &str = "comunicaapi.pje.jus.br/api/v1/comunicacao*";
@@ -215,14 +218,136 @@ async fn connection_failures_are_reported_without_details(_app: Application) -> 
     Ok(())
 }
 
+/// #107: the import is on by default (`DJEN_IMPORT_ENABLED` unset) and queries only the firm's own keys: the OAB
+/// pairs of **active** members' **active** registrations and the CNJ numbers of registered active or suspended cases.
+/// Every request goes to the search API (never a caderno), and unmatched items leave no record.
 #[laravel::test]
-async fn the_scheduled_job_does_nothing_while_the_flag_is_off(app: Application) -> laravel::Result<()> {
+async fn the_import_is_on_by_default_and_queries_only_the_firms_keys(app: Application) -> laravel::Result<()> {
+    app.seed(seeders::database).await;
+    let firm = Firm::query()
+        .filter(Firm::slug.eq("gammaro-goncalves"))
+        .first()
+        .await?
+        .expect("seeded firm");
+    let admin = User::query()
+        .filter(User::email.eq("admin@gammarogoncalves.com.br"))
+        .first()
+        .await?
+        .expect("seeded admin");
+    let profile = Profile::query()
+        .filter(Profile::name.eq("AutonomousLawyer"))
+        .first()
+        .await?
+        .expect("profile");
+
+    // Queried: the admin's active registration and an active case's number.
+    create!(MemberOabRegistration::factory() {
+        firm_id: firm.id,
+        user_id: admin.id,
+        number: "999001",
+        state: "SP",
+    })
+    .await?;
+    create!(LegalCase::factory() {
+        firm_id: firm.id,
+        title: "Ação de cobrança",
+        case_number: Some("1000123-35.2024.8.26.0100".to_string()),
+    })
+    .await?;
+    // Never queried: an inactive registration, a former member's registration, a closed case.
+    create!(MemberOabRegistration::factory() {
+        firm_id: firm.id,
+        user_id: admin.id,
+        number: "999556",
+        state: "RJ",
+        active: false,
+    })
+    .await?;
+    let former = create!(User::factory() { name: "Ex-membro" }).await?;
+    create!(FirmUser {
+        firm_id: firm.id,
+        user_id: former.id,
+        profile_id: profile.id,
+        active: false,
+    })
+    .await?;
+    create!(MemberOabRegistration::factory() {
+        firm_id: firm.id,
+        user_id: former.id,
+        number: "999555",
+        state: "MG",
+    })
+    .await?;
+    create!(LegalCase::factory() {
+        firm_id: firm.id,
+        title: "Processo encerrado",
+        status: "closed",
+        case_number: Some("0001234-32.2023.5.02.0001".to_string()),
+    })
+    .await?;
+
+    let allowed_cases: Vec<String> = LegalCase::query()
+        .filter(LegalCase::firm_id.eq(firm.id) & LegalCase::status.is_in(["active", "suspended"]))
+        .get()
+        .await?
+        .into_iter()
+        .filter_map(|c| c.text().case_number)
+        .map(|n| n.chars().filter(char::is_ascii_digit).collect())
+        .collect();
+    assert!(!allowed_cases.iter().any(|d| d == "00012343220235020001"));
+
+    let http = client::fake()
+        .with(
+            API,
+            client::response().header("x-ratelimit-remaining", "19").json(page()),
+        )
+        .prevent_stray_requests();
+    // Monday 07/12/2026, 03:15 in São Paulo: OAB queries plus the weekly CNJ-number catch-up.
+    app.travel_to(
+        "2026-12-07T06:15:00Z"
+            .parse::<laravel::time::Timestamp>()
+            .expect("timestamp"),
+    );
+
+    // No DJEN_* variable is set in tests: this is the default configuration.
+    app.job(ImportPublications::default()).await.assert_succeeded();
+
+    http.assert_sent(|request| request.url().contains("numeroOab=999001") && request.url().contains("ufOab=SP"));
+    http.assert_sent(|request| request.url().contains("numeroProcesso=10001233520248260100"));
+    http.assert_not_sent(|request| {
+        let url = request.url();
+        let by_oab = url.contains("numeroOab=999001") && url.contains("ufOab=SP");
+        let by_case = allowed_cases
+            .iter()
+            .any(|d| url.contains(&format!("numeroProcesso={d}")));
+        !url.starts_with("https://comunicaapi.pje.jus.br/api/v1/comunicacao?") || !(by_oab || by_case)
+    });
+    http.assert_not_sent(|request| {
+        let url = request.url();
+        url.contains("999555") || url.contains("999556") || url.contains("siglaTribunal") || url.contains("/caderno")
+    });
+
+    // The fixture's third item names neither the firm's lawyers nor its cases: discarded without a record.
+    app.assert_database_missing("publications", json!({ "source_id": "900000003" }))
+        .await;
+    app.assert_database_has("publications", json!({ "source_id": "900000001", "firm_id": firm.id }))
+        .await;
+
+    Ok(())
+}
+
+fn import_off() -> Application {
+    app::testing::configure()
+        .with_env("DJEN_IMPORT_ENABLED", "false")
+        .create()
+}
+
+#[laravel::test(app = import_off)]
+async fn the_import_can_still_be_turned_off(app: Application) -> laravel::Result<()> {
     let http = client::fake().prevent_stray_requests();
 
-    // DJEN_IMPORT_ENABLED defaults to false until the API terms are reviewed (#81).
     app.job(ImportPublications::default()).await.assert_succeeded();
 
     http.assert_nothing_sent();
-
     Ok(())
 }
