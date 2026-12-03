@@ -79,3 +79,6 @@
 | Movimentação | `services::stagnation::last_movements` | Latest São Paulo date of a publication, deadline, task, appointment, hearing, expert examination or activity-log row about the case |
 | Dias de alerta (regra de paralisação) | `StagnationRule` | Days without movement (7–730) that make a case "parado": one firm default plus optional per-practice-area overrides |
 | Descarte / adiamento do alerta | `StagnationAlert.dismissed_reason` / `dismissed_until` | Dismissal with a required reason; suppresses the alert until movement or until the optional snooze date |
+| Prazos legais de paralisação | `services::stall_periods` | Statutory stall alerts on top of the firm thresholds: CPC Art. 485 II (300/365 days stopped) and III (20/30 days of a pending plaintiff act), CPC Art. 921 and Lei 6.830/1980 Art. 40 (suspension and *prescrição intercorrente*) (#106) |
+| Ciência da primeira tentativa infrutífera | `LegalCase.unsuccessful_attempt_known_on` | Milestone of CPC Art. 921 §4º: start of the one-year suspension and then of the intercurrent prescription |
+| Execução / cumprimento de sentença / execução fiscal | `LegalCase.enforcement_kind` (`execution`, `sentence_enforcement`, `tax_enforcement`) | Kind of enforcement that decides which statute governs the stall alerts |

@@ -23,7 +23,8 @@ pub mod expert_examinations;
 pub mod filing_proofs;
 pub mod hearings;
 pub mod publications;
-// Stagnation alerts (#31)
+// Stagnation alerts (#31) and statutory stall periods (#106)
+pub mod case_stall_periods;
 pub mod stagnation_alert_dismissals;
 pub mod stagnation_alerts;
 pub mod stagnation_rules;

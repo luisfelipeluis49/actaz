@@ -122,7 +122,11 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
         })
         .collect();
 
-    let suggested_trigger_date = suggested_trigger_date(&deadline, &publication);
+    let correction = correction_view(&review, &deadline, &publication).await?;
+    let suggested_trigger_date = correction
+        .as_ref()
+        .map(|c| c.trigger_date)
+        .or_else(|| suggested_trigger_date(&deadline, &publication));
     let can_decide = PublicationReviewPolicy::decide(&user, &review).await;
     let text = legal_case.text();
 
@@ -148,6 +152,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
             },
             tasks => tasks,
             suggested_trigger_date => suggested_trigger_date,
+            correction => correction,
             can_decide => can_decide,
         },
     )
@@ -188,6 +193,68 @@ pub async fn pending_rows(user: &User, firm_id: i64) -> laravel::Result<Vec<Publ
         });
     }
     Ok(rows)
+}
+
+/// #107, #81 round 2 G5: for a corrected communication the original (earlier) fatal date stays active, and the date
+/// counted from the correction is shown for the lawyer to choose. Computed by the #24 engine with the deadline's
+/// stored rule; nothing is saved until the lawyer decides.
+#[derive(Serialize)]
+struct CorrectionView {
+    /// The correction's date: the publication's new availability date when DJEN changed it, otherwise the São Paulo
+    /// date ActaZ first saw the corrected content (DJEN sends no correction date).
+    trigger_date: civil::Date,
+    /// Whether `trigger_date` is the new availability date (`true`) or the detection date (`false`).
+    from_new_availability: bool,
+    fatal_deadline: Option<civil::Date>,
+    calculation: Option<serde_json::Value>,
+    error: Option<String>,
+}
+
+async fn correction_view(
+    review: &PublicationReview,
+    deadline: &Deadline,
+    publication: &Publication,
+) -> laravel::Result<Option<CorrectionView>> {
+    let open = deadline.completed_at.is_none() && deadline.cancelled_at.is_none();
+    if review.kind != crate::models::publication_review::KIND_CHANGED
+        || review.status != crate::models::publication_review::STATUS_PENDING
+        || publication.is_cancelled()
+        || !open
+        // Only a deadline counted from the DJEN availability date moves with the communication; other triggers
+        // (publication, intimation, manual) keep the old suggestion.
+        || deadline.trigger_kind != Some(TriggerKind::Availability)
+    {
+        return Ok(None);
+    }
+    let Some(mut request) = crate::models::deadline::request_for(deadline) else {
+        return Ok(None);
+    };
+    let original = deadline.availability_date.or(deadline.trigger_date);
+    let from_new_availability = original.is_some_and(|d| publication.availability_date > d);
+    let trigger_date = if from_new_availability {
+        publication.availability_date
+    } else {
+        crate::services::stagnation::sao_paulo_date(review.created_at)?
+    };
+    request.trigger_date = trigger_date;
+
+    let calendar = crate::models::deadline::court_calendar(deadline.firm_id, &request.court, trigger_date).await?;
+    Ok(Some(match calendar.calculate(&request) {
+        Ok(calculation) => CorrectionView {
+            trigger_date,
+            from_new_availability,
+            fatal_deadline: Some(calculation.fatal_date),
+            calculation: serde_json::to_value(&calculation).ok(),
+            error: None,
+        },
+        Err(error) => CorrectionView {
+            trigger_date,
+            from_new_availability,
+            fatal_deadline: None,
+            calculation: None,
+            error: Some(error.to_string()),
+        },
+    }))
 }
 
 pub fn show_path(id: i64) -> String {

@@ -199,6 +199,11 @@ pub fn routes(route: &mut Router) {
             "/erp/juridico/processos-parados/regras/{id}",
             law::stagnation_rules::destroy,
         );
+        // Statutory stall periods of a case (#106)
+        route.put(
+            "/erp/juridico/cases/{id}/prazos-legais-paralisacao",
+            law::case_stall_periods::update,
+        );
         // Publication operations (#89, #90, #91)
         route.get(
             "/erp/juridico/prazos/revisoes-publicacao/{id}",

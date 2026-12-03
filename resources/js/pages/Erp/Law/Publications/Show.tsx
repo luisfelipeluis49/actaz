@@ -12,6 +12,7 @@ import {
     publicationStatusLabels,
     sourceLabels,
 } from '../../../../i18n/publications';
+import { publicationReviewStrings } from '../../../../components/deadlines/PublicationReviews';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
 interface PublicationView {
@@ -170,8 +171,8 @@ export default function PublicationsShow({
                 >
                     <strong>Publicação cancelada na fonte</strong>
                     {publication.cancelled_on && <> em {formatPlainDateBR(publication.cancelled_on)}</>}
-                    {publication.cancellation_reason && <>: {publication.cancellation_reason}</>}. Revise os prazos
-                    gerados a partir dela; o sistema nunca altera um prazo fatal sozinho.
+                    {publication.cancellation_reason && <>: {publication.cancellation_reason}</>}.{' '}
+                    {publicationReviewStrings.cancelledBanner}
                 </div>
             )}
 
