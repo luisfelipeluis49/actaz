@@ -169,6 +169,10 @@ The soft deadline is `soft_offset_days` business days before the fatal date (def
 
 - `ErpLayout` has a "Prazos" link under Jurídico. The case dossier page is untouched (#23).
 
+### Deadlines from publications (#27)
+
+The publications inbox creates deadlines through `create_deadline_for_case` with `trigger_kind = availability` and the publication's availability date as `trigger_date`; each one is linked in `publication_deadlines`. See `docs/domain/publications.md`.
+
 ## 4. Known limits
 
 - Only national holidays and the Justiça Federal Art. 62 holidays are known. State, municipal and court-specific holidays, suspensions, reduced hours and outages arrive with #25. Until then, every result carries the `court_calendar_missing` warning.

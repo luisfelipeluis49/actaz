@@ -24,6 +24,8 @@
 | Tribunal (J.TR) | `CourtRef` | Court identified by the CNJ number segments J and TR (Res. CNJ 65/2008), e.g. `8.26` |
 | Segredo de Justiça | `is_sealed` | Sealed proceeding (Art. 189 CPC) requiring restricted access & encryption |
 | DJEN / DJE | `Djen` / `Dje` | National / State Electronic Justice Gazettes |
+| Publicação / Intimação (capturada) | `Publication` | Court communication captured from a source (DJEN) and stored per firm; see `docs/domain/publications.md` |
+| Inscrição na OAB (principal / suplementar) | `MemberOabRegistration` (`kind`: `principal` \| `supplementary`) | A member's OAB registration, identified by (number, state) (Lei 8.906/1994 Art. 10) |
 | Domicílio Judicial Eletrônico | `ElectronicDomicile` | CNJ portal for electronic citations and intimations |
 | Honorários Convencionados | `ContractedFee` | Fees agreed by contract with the client |
 | Honorários de Sucumbência | `SuccumbenceFee` | Fees awarded by the court against the losing party |
