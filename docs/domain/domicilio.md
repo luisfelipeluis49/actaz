@@ -130,7 +130,8 @@ Then, in order:
 2. `PUT /api/v1/processos/{numeroProcesso}/comunicacoes/{numeroComunicacao}` with the lawyer's CPF;
 3. the **opening log** is written: user, CPF (encrypted), client CNPJ, communication id, act type, UTC instant,
    court-local instant and zone (`models::court::time_zone_for`), the court-local date, HTTP status, result and the
-   confirmation text shown. `domicilio_openings` is append-only (trigger); failed attempts are logged too;
+   confirmation text shown. `domicilio_openings` is append-only (trigger); failed attempts are logged too. When the
+   member is removed, their user id and CPF are cleared and a pseudonym kept ([retention.md](retention.md) §4, #81 I11);
 4. the document links are stored encrypted and shown to users who can see the case;
 5. the deadline is created through the normal path (section 7).
 

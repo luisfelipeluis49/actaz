@@ -712,8 +712,9 @@ async fn opening_a_citation_logs_the_ciencia_and_creates_the_deadline(app: Appli
         on_behalf_of: CPF.to_string(),
     }));
     let opening = DomicilioOpening::query().first().await?.expect("opening log");
-    assert_eq!(opening.user_id, w.autonomous.id);
-    assert_eq!(opening.cpf.as_str(), CPF);
+    assert_eq!(opening.user_id, Some(w.autonomous.id));
+    assert_eq!(opening.cpf.as_ref().map(|cpf| cpf.as_str()), Some(CPF));
+    assert_eq!(opening.user_pseudonym, None);
     assert_eq!(opening.client_cnpj, "11222333000181");
     assert_eq!(opening.source_id, "C-1");
     assert_eq!(opening.communication_type, "citation");
@@ -753,6 +754,25 @@ async fn opening_a_citation_logs_the_ciencia_and_creates_the_deadline(app: Appli
             .is_err()
     );
     assert!(db::query!("DELETE FROM domicilio_openings").delete().await.is_err());
+
+    // Removing the member keeps the record of who took ciência, under a pseudonym (#81 I11; ADR 0019).
+    let membership = app::models::FirmUser::query()
+        .filter(app::models::FirmUser::user_id.eq(w.autonomous.id))
+        .first()
+        .await?
+        .expect("membership");
+    app::services::member_removal::remove(&membership).await?;
+    let opening = DomicilioOpening::query().first().await?.expect("opening log");
+    assert_eq!(opening.user_id, None);
+    assert!(opening.cpf.is_none());
+    assert!(
+        opening
+            .user_pseudonym
+            .as_deref()
+            .is_some_and(|p| p.starts_with(app::services::member_removal::PSEUDONYM_PREFIX))
+    );
+    assert_eq!(opening.result, "opened");
+    assert_eq!(opening.client_cnpj, "11222333000181");
 
     Ok(())
 }

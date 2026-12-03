@@ -152,8 +152,10 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             table.foreign_id("firm_id").constrained().cascade_on_delete();
             table.big_integer("domicilio_client_id");
             table.big_integer("domicilio_communication_id");
-            table.big_integer("user_id");
-            table.text("cpf");
+            // NULL with `user_pseudonym` set once the member is removed (#81 I11; ADR 0019).
+            table.big_integer("user_id").nullable();
+            table.text("cpf").nullable();
+            table.string("user_pseudonym").length(64).nullable();
             table.string("client_cnpj").length(14);
             table.string("source_id").length(64);
             table.string("communication_type").length(20);
@@ -177,6 +179,13 @@ BEGIN
         END IF;
         -- Re-encrypting the CPF after an APP_KEY rotation (`sealed:rotate-keys`): every other column unchanged.
         IF (to_jsonb(NEW) - 'cpf') = (to_jsonb(OLD) - 'cpf') THEN
+            RETURN NEW;
+        END IF;
+        -- Pseudonymizing a removed member (#81 I11): user id and CPF cleared, the pseudonym set, nothing else changed.
+        IF OLD.user_id IS NOT NULL AND NEW.user_id IS NULL AND NEW.cpf IS NULL
+           AND OLD.user_pseudonym IS NULL AND NEW.user_pseudonym LIKE 'usuario_removido_%'
+           AND (to_jsonb(NEW) - 'user_id' - 'cpf' - 'user_pseudonym')
+             = (to_jsonb(OLD) - 'user_id' - 'cpf' - 'user_pseudonym') THEN
             RETURN NEW;
         END IF;
     END IF;

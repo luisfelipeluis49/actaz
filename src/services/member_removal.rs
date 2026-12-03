@@ -88,6 +88,13 @@ pub async fn remove(membership: &FirmUser) -> laravel::Result<RemovalReport> {
         )
         .update()
         .await?;
+        // The Domicílio opening log keeps who took ciência under the pseudonym (#81 I11): user id and CPF cleared.
+        db::query!(
+            "UPDATE domicilio_openings SET user_id = NULL, cpf = NULL, user_pseudonym = {pseudonym} \
+             WHERE firm_id = {firm_id} AND user_id = {user_id}"
+        )
+        .update()
+        .await?;
         let activity_entries_pseudonymized = db::query!(
             "UPDATE activity_log SET metadata = jsonb_set(metadata::jsonb, ARRAY['email'], to_jsonb({pseudonym_email}::text))::json \
              WHERE user_id = {user_id} AND (firm_id = {firm_id} OR firm_id IS NULL) AND metadata::jsonb -> 'email' IS NOT NULL"

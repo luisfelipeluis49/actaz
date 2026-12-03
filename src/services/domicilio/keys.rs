@@ -55,12 +55,12 @@ pub async fn rotate() -> laravel::Result<u64> {
         .get()
         .await?
         .into_iter()
-        .filter(|o| o.cpf.uses_previous_key())
+        .filter(|o| o.cpf.as_ref().is_some_and(|cpf| cpf.uses_previous_key()))
         .collect();
     count += with_erasure(async || {
         let mut rewritten = 0;
         for mut opening in stale {
-            let cpf = opening.cpf.as_str().to_string();
+            let cpf = opening.cpf.as_ref().map(|cpf| cpf.as_str().to_string());
             update!(opening { cpf: cpf }).await?;
             rewritten += 1;
         }
