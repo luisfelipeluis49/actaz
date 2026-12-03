@@ -4,101 +4,61 @@ import { useEffect, useRef, useState } from 'react';
 import { initialChatState, transitionChat } from './chatbot-state.js';
 import { RATE_LIMIT_MESSAGE } from './form';
 
-type Faq = { question: string; answer: string };
-type Extractor = (text: string, options?: { pooling?: string; normalize?: boolean }) => Promise<{ data: Float32Array }>;
+type ChatTurn = { role: 'user' | 'assistant'; content: string };
 
-let extractorPromise: Promise<Extractor> | undefined;
-function loadExtractor() {
-    if (!extractorPromise) {
-        extractorPromise = import('@huggingface/transformers')
-            .then(async ({ pipeline, env }) => {
-                env.useBrowserCache = true;
-                env.useWasmCache = true;
-                const extractor = await pipeline('feature-extraction', 'Xenova/multilingual-e5-small', { dtype: 'q8' });
-                return extractor as unknown as Extractor;
-            })
-            .catch((error) => {
-                extractorPromise = undefined;
-                throw error;
-            });
-    }
-    return extractorPromise;
+const WELCOME: ChatTurn = {
+    role: 'assistant',
+    content:
+        'Olá! Sou o assistente virtual da Gammaro & Gonçalves. Posso tirar dúvidas sobre o escritório, as áreas de atuação e o atendimento. Como posso ajudar?',
+};
+const UNAVAILABLE =
+    'Não consegui responder agora. Você pode falar com a nossa equipe pelo botão "Prefiro falar com a equipe".';
+
+function xsrfToken() {
+    const cookie = document.cookie.split('; ').find((item) => item.startsWith('XSRF-TOKEN='));
+    return cookie ? decodeURIComponent(cookie.slice('XSRF-TOKEN='.length)) : '';
 }
 
-function cosine(a: Float32Array, b: Float32Array) {
-    let dot = 0;
-    let aa = 0;
-    let bb = 0;
-    for (let i = 0; i < a.length; i++) {
-        dot += a[i]! * b[i]!;
-        aa += a[i]! * a[i]!;
-        bb += b[i]! * b[i]!;
-    }
-    return dot / (Math.sqrt(aa) * Math.sqrt(bb));
-}
-
-async function cachedFaqVectors(entries: Faq[], extractor: Extractor) {
-    const compute = () =>
-        Promise.all(
-            entries.map(async (item) => {
-                const result = await extractor(`passage: ${item.question} ${item.answer}`, {
-                    pooling: 'mean',
-                    normalize: true,
-                });
-                return result.data;
-            }),
-        );
-    let db: IDBDatabase | undefined;
+/** Sends the question and recent conversation to the site assistant (ADR 0010) and returns its reply. */
+async function askAssistant(message: string, history: ChatTurn[]): Promise<string> {
+    let response: Response;
     try {
-        const cacheKey = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(entries)));
-        const id = Array.from(new Uint8Array(cacheKey), (byte) => byte.toString(16).padStart(2, '0')).join('');
-        const database = await new Promise<IDBDatabase>((resolve, reject) => {
-            const request = indexedDB.open('actaz-chatbot', 1);
-            request.onupgradeneeded = () => request.result.createObjectStore('faq-vectors');
-            request.onsuccess = () => resolve(request.result);
-            request.onerror = () => reject(request.error);
+        response = await fetch('/chatbot/messages', {
+            method: 'POST',
+            headers: {
+                Accept: 'application/json',
+                'Content-Type': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-XSRF-TOKEN': xsrfToken(),
+            },
+            body: JSON.stringify({ message, history }),
         });
-        db = database;
-        const stored = await new Promise<number[][] | undefined>((resolve, reject) => {
-            const request = database.transaction('faq-vectors').objectStore('faq-vectors').get(id);
-            request.onsuccess = () => resolve(request.result as number[][] | undefined);
-            request.onerror = () => reject(request.error);
-        });
-        if (stored) return stored.map((vector) => Float32Array.from(vector));
-        const vectors = await compute();
-        await new Promise<void>((resolve, reject) => {
-            const request = database
-                .transaction('faq-vectors', 'readwrite')
-                .objectStore('faq-vectors')
-                .put(
-                    vectors.map((vector) => Array.from(vector)),
-                    id,
-                );
-            request.onsuccess = () => resolve();
-            request.onerror = () => reject(request.error);
-        });
-        return vectors;
     } catch {
-        return compute();
-    } finally {
-        db?.close();
+        return UNAVAILABLE;
     }
+    if (response.status === 429) return RATE_LIMIT_MESSAGE;
+    const body = (await response.json().catch(() => null)) as {
+        reply?: string;
+        errors?: Record<string, string[]>;
+    } | null;
+    if (response.ok && body?.reply) return body.reply;
+    if (response.status === 422 && body?.errors) return Object.values(body.errors).flat()[0] ?? UNAVAILABLE;
+    return body?.reply ?? UNAVAILABLE;
 }
 
-/** Browser-only semantic FAQ matching; visitor questions never leave this device. */
+/** Website assistant: answers about the firm from the site's content and hands specific cases to the team. */
 export default function WebsiteChatbot() {
     const [open, setOpen] = useState(false);
     const [question, setQuestion] = useState('');
-    const [answer, setAnswer] = useState('');
+    const [messages, setMessages] = useState<ChatTurn[]>([WELCOME]);
     const [busy, setBusy] = useState(false);
-    const [faq, setFaq] = useState<Faq[]>([]);
     const [chat, setChat] = useState(initialChatState);
     const [fieldValue, setFieldValue] = useState('');
-    const [faqVectors, setFaqVectors] = useState<Float32Array[] | null>(null);
     const [message, setMessage] = useState('');
     const triggerRef = useRef<HTMLButtonElement>(null);
     const fieldRef = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
     const questionRef = useRef<HTMLInputElement>(null);
+    const logEndRef = useRef<HTMLDivElement>(null);
     const form = useForm({ name: '', email: '', subject: '', description: '', lgpd_consent: false });
     const [rateLimited, setRateLimited] = useState(false);
     const sendRef = useRef<HTMLButtonElement>(null);
@@ -117,41 +77,21 @@ export default function WebsiteChatbot() {
         else if (chat.phase === 'faq') questionRef.current?.focus();
     }, [open, chat.phase, chat.step]);
 
+    useEffect(() => {
+        logEndRef.current?.scrollIntoView({ block: 'nearest' });
+    }, [messages, busy]);
+
     async function ask() {
         const text = question.trim();
-        if (!text) return;
+        if (!text || busy) return;
+        const history = messages.slice(-10);
+        setMessages((current) => [...current, { role: 'user', content: text }]);
+        setQuestion('');
         setBusy(true);
-        setAnswer('');
-        try {
-            const entries = faq.length
-                ? faq
-                : await fetch('/chatbot/faq', { cache: 'force-cache' }).then((r) => {
-                      if (!r.ok) throw new Error('FAQ indisponível');
-                      return r.json() as Promise<Faq[]>;
-                  });
-            setFaq(entries);
-            const extractor = await loadExtractor();
-            const vectors = faqVectors ?? (await cachedFaqVectors(entries, extractor));
-            setFaqVectors(vectors);
-            const result = await extractor(`query: ${text}`, { pooling: 'mean', normalize: true });
-            let best = -1;
-            let score = -1;
-            vectors.forEach((vector, index) => {
-                const candidate = cosine(result.data, vector);
-                if (candidate > score) {
-                    score = candidate;
-                    best = index;
-                }
-            });
-            if (best >= 0 && score >= 0.62) setAnswer(entries[best]!.answer);
-            else setChat((state) => transitionChat(state, { type: 'start-triage' }));
-        } catch {
-            setAnswer(
-                'Não foi possível carregar a busca agora. Você pode falar diretamente com a equipe pelo formulário.',
-            );
-        } finally {
-            setBusy(false);
-        }
+        const reply = await askAssistant(text, history);
+        setMessages((current) => [...current, { role: 'assistant', content: reply }]);
+        setBusy(false);
+        questionRef.current?.focus();
     }
 
     function answerStep(event: React.FormEvent<HTMLFormElement>) {
@@ -186,7 +126,7 @@ export default function WebsiteChatbot() {
     function restart() {
         setChat(initialChatState);
         setQuestion('');
-        setAnswer('');
+        setMessages([WELCOME]);
         setFieldValue('');
         form.reset();
     }
@@ -233,12 +173,36 @@ export default function WebsiteChatbot() {
                     <p className="mb-3 text-sm">Assistente informativo. Não oferece aconselhamento jurídico.</p>
                     {chat.phase === 'faq' && (
                         <>
+                            <div
+                                role="log"
+                                aria-live="polite"
+                                aria-label="Conversa"
+                                className="flex flex-col gap-2 text-sm"
+                            >
+                                {messages.map((turn, index) => (
+                                    <p
+                                        key={index}
+                                        className={
+                                            turn.role === 'user'
+                                                ? 'max-w-[85%] self-end rounded-lg bg-navy px-3 py-2 text-white'
+                                                : 'max-w-[85%] self-start rounded-lg bg-sand px-3 py-2 text-ink-strong'
+                                        }
+                                    >
+                                        <span className="sr-only">
+                                            {turn.role === 'user' ? 'Você: ' : 'Assistente: '}
+                                        </span>
+                                        {turn.content}
+                                    </p>
+                                ))}
+                                {busy && <p className="self-start text-ink">Digitando…</p>}
+                                <div ref={logEndRef} />
+                            </div>
                             <form
                                 onSubmit={(event) => {
                                     event.preventDefault();
                                     void ask();
                                 }}
-                                className="flex gap-2"
+                                className="mt-3 flex gap-2"
                             >
                                 <label className="sr-only" htmlFor="chatbot-question">
                                     Sua dúvida
@@ -253,19 +217,9 @@ export default function WebsiteChatbot() {
                                     placeholder="Digite sua dúvida"
                                 />
                                 <button className="rounded bg-navy px-3 text-white disabled:opacity-50" disabled={busy}>
-                                    {busy ? '…' : 'Enviar'}
+                                    Enviar
                                 </button>
                             </form>
-                            {busy && (
-                                <p role="status" aria-live="polite" className="mt-2 text-sm">
-                                    Preparando a busca local…
-                                </p>
-                            )}
-                            {answer && (
-                                <p role="status" className="mt-3 text-sm">
-                                    {answer}
-                                </p>
-                            )}
                             <div className="mt-3 flex flex-wrap gap-3 text-sm">
                                 <button
                                     type="button"

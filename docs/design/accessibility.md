@@ -41,7 +41,7 @@ Last verified on 2026-12-02 against a fresh debug build with production frontend
 | 1.4.12 Text spacing | Pass: no overflow on any route at 320 or 1440px, or in the contact details at 1024–1920px |
 | 1.4.3 Contrast | Pass for calculated pairs, including the nav hover at 4.53:1 and the footer hover at 4.93:1 |
 | 3.3.1 / 3.3.2 / 4.1.2 Form errors and labels | Pass: pt-BR text, `aria-invalid`, error referenced as the description |
-| 4.1.3 Status messages | Pass in the accessibility tree: persistent `role="status"` for success, `role="alert"` for rate limiting and chatbot errors |
+| 4.1.3 Status messages | Pass in the accessibility tree: persistent `role="status"` for success, `role="alert"` for rate limiting and chatbot errors, and the assistant conversation as a `role="log"` live region. Axe found no violations with a conversation open, at 320 and 1440px. |
 | 2.1.1 / 2.1.2 Keyboard, map iframe | Pass: Tab enters the Google map, moves through its controls, and leaves to "Como chegar pelo Google Maps"; no trap. The iframe is titled. |
 | 3.1.1 / 3.1.2 Language | Pass: `lang="pt-BR"`; the server-side messages users see are pt-BR |
 

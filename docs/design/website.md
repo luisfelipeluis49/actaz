@@ -22,8 +22,8 @@
 
 ## Implementation Status
 
-The public site is implemented for `/`, `/escritorio`, `/atuacao` and its practice-area detail routes, `/agendamento`, `/clientes`, `/contato`, and `/privacidade`. The implementation includes SEO metadata, sitemap and robots routes, LGPD lead consent, the browser FAQ assistant, and the Google Maps embed. The older M0 note that the home route was still a framework placeholder is superseded by this implementation.
+The public site is implemented for `/`, `/escritorio`, `/atuacao` and its practice-area detail routes, `/agendamento`, `/clientes`, `/contato`, and `/privacidade`. The implementation includes SEO metadata, sitemap and robots routes, LGPD lead consent, the website assistant (Google Gemini answering from the site's content; see [ADR 0010](../adr/0010-website-assistant-gemini.md)), and the Google Maps embed. The older M0 note that the home route was still a framework placeholder is superseded by this implementation.
 
-For performance, responses are compressed (gzip/brotli via `tower-http`), and hashed `/build/assets/` files are cached for a year. Web fonts load without blocking rendering (`display=swap`). Production should run with `INERTIA_SSR=true`; Lighthouse mobile performance is 90–99 with SSR on.
+For performance, responses are compressed (gzip/brotli via `tower-http`), and hashed `/build/assets/` files are cached for a year. Web fonts load without blocking rendering (`display=swap`). Production should run with `INERTIA_SSR=true`; Lighthouse mobile performance is 90–99 with SSR on. SSR applies only to the public site; ERP, ADM, and login pages opt out with `.without_ssr()` and stay client-rendered.
 
 See the [accessibility review](accessibility.md) for the audit scope, fixes, results, and limits on the conformance claim. Verification screenshots are maintained in [the design screenshots folder](screenshots/); they are captured at 1440, 768, and 375px. Responsive checks also covered 1920 and 1024px.

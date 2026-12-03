@@ -23,7 +23,9 @@ pub fn routes(route: &mut Router) {
     route
         .post("/agendamento", site::store_booking)
         .middleware(Throttle::per_minute(5));
-    route.get("/chatbot/faq", site::chatbot_faq);
+    route
+        .post("/chatbot/messages", site::store_chatbot_message)
+        .middleware(Throttle::per_minute(20));
     route
         .post("/chatbot/leads", site::store_chatbot_lead)
         .middleware(Throttle::per_minute(5));

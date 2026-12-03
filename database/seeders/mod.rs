@@ -26,7 +26,7 @@ async fn seed_firm() -> laravel::Result<Firm> {
         },
         FaqItem {
             question: "Quais áreas o escritório atende?".to_string(),
-            answer: "Consulte nossa equipe para atendimento em Direito Civil, Empresarial, Trabalhista e Contencioso Estratégico.".to_string(),
+            answer: "Atuamos em Direito Empresarial, do Trabalho, Tributário, Societário, Recuperação Judicial e Falência, do Consumidor, Imobiliário e Administrativo.".to_string(),
         },
     ];
 

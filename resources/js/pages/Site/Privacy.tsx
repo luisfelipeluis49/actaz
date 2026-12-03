@@ -22,15 +22,16 @@ export default function Privacy() {
                         <p>
                             Se você usar o assistente e concluir a triagem com consentimento explícito, ele envia nome,
                             e-mail, assunto e descrição para que o escritório responda à solicitação. Esses dados são
-                            registrados como contato do tipo lead. Perguntas feitas ao assistente e os dados da triagem
-                            não são enviados ao provedor do modelo de linguagem.
+                            registrados como contato do tipo lead. Os dados da triagem não são enviados ao provedor do
+                            modelo de linguagem.
                         </p>
                         <p className="mt-4">
-                            Para responder perguntas frequentes com base nas informações do escritório, o navegador
-                            baixa o modelo multilíngue <code className="mx-1">Xenova/multilingual-e5-small</code> do
-                            Hugging Face e arquivos de execução do serviço jsDelivr. O navegador pode guardá-los em
-                            cache. A consulta é processada no navegador, sem os dados de triagem, e não é enviada a
-                            esses serviços.
+                            Para responder às perguntas, o servidor do escritório envia a pergunta e as últimas
+                            mensagens da conversa ao Gemini, modelo de linguagem do Google, junto com as informações
+                            públicas deste site. O Google trata esse conteúdo conforme os termos da API do Gemini e pode
+                            usá-lo para melhorar seus produtos. O escritório registra cada pergunta, a resposta e o
+                            modelo usado, para controle de qualidade e auditoria. Não escreva dados pessoais ou detalhes
+                            do seu caso no assistente; para isso, use o botão “Prefiro falar com a equipe”.
                         </p>
                     </section>
                     <section className="mb-10">
@@ -75,9 +76,8 @@ export default function Privacy() {
                         <h2 className={cx(type.h5, 'mb-4 text-ink-strong')}>Preferências salvas no navegador</h2>
                         <p>
                             Este site usa o armazenamento local do navegador apenas para lembrar que você fechou o aviso
-                            de cookies. O assistente mantém a triagem em andamento apenas na memória da página; seus
-                            dados não são salvos nesse armazenamento. Os arquivos do modelo e do mecanismo de execução
-                            podem ser guardados separadamente no cache do navegador.
+                            de cookies. O assistente mantém a conversa e a triagem em andamento apenas na memória da
+                            página; seus dados não são salvos nesse armazenamento.
                         </p>
                     </section>
                     <section>
