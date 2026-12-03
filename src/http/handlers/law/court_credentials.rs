@@ -34,16 +34,17 @@ pub struct CredentialInput {
     #[validate(max_length(40).message("Use no máximo :max caracteres."))]
     pub court_ref: Option<String>,
     pub legal_case_id: Option<i64>,
-    #[validate(
-        required.message("Informe o login do portal."),
-        max_length(255).message("Use no máximo :max caracteres.")
-    )]
-    pub portal_login: String,
+    /// Required on create; on update a blank login keeps the stored one (the page never receives it).
+    #[validate(max_length(255).message("Use no máximo :max caracteres."))]
+    pub portal_login: Option<String>,
     /// Required on create; on update a blank password keeps the stored one.
     #[validate(max_length(255).message("Use no máximo :max caracteres."))]
     pub portal_password: Option<String>,
+    /// On update a blank value keeps the stored notes; `portal_clear_notes` removes them.
     #[validate(max_length(5000).message("Use no máximo :max caracteres."))]
     pub portal_notes: Option<String>,
+    #[serde(default)]
+    pub portal_clear_notes: bool,
 }
 
 #[derive(Serialize)]
@@ -119,6 +120,9 @@ pub async fn store(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(CourtCredentialPolicy::create, ctx.firm.id).await?;
     let court_ref = checked_link(&user, ctx.firm.id, &input).await?;
+    let Some(login) = input.portal_login.filter(|l| !l.is_empty()) else {
+        return Err(field_error("portal_login", "Informe o login do portal."));
+    };
     let Some(password) = input.portal_password.filter(|p| !p.is_empty()) else {
         return Err(field_error("portal_password", "Informe a senha do portal."));
     };
@@ -128,7 +132,7 @@ pub async fn store(
         legal_case_id: input.legal_case_id,
         court_ref: court_ref,
         portal_name: input.portal_name,
-        login: input.portal_login,
+        login: login,
         password: password,
         notes: input.portal_notes,
         created_by_id: Some(user.id),
@@ -168,12 +172,20 @@ pub async fn update(
     if credential.legal_case_id != input.legal_case_id {
         fields.push("legal_case_id");
     }
-    if credential.login.as_str() != input.portal_login {
-        fields.push("login");
-    }
-    if credential.notes.as_deref().map(String::as_str) != input.portal_notes.as_deref() {
+    let current_notes = credential.notes.as_deref().cloned();
+    let notes = match (input.portal_clear_notes, input.portal_notes.filter(|n| !n.is_empty())) {
+        (true, _) => None,
+        (false, Some(new)) => Some(new),
+        (false, None) => current_notes.clone(),
+    };
+    if notes != current_notes {
         fields.push("notes");
     }
+    let new_login = input.portal_login.filter(|l| !l.is_empty());
+    if new_login.as_deref().is_some_and(|l| l != credential.login.as_str()) {
+        fields.push("login");
+    }
+    let login = new_login.unwrap_or_else(|| credential.login.as_str().to_string());
     let new_password = input.portal_password.filter(|p| !p.is_empty());
     if new_password.is_some() {
         fields.push("password");
@@ -184,9 +196,9 @@ pub async fn update(
         portal_name: input.portal_name,
         court_ref: court_ref,
         legal_case_id: input.legal_case_id,
-        login: input.portal_login,
+        login: login,
         password: password,
-        notes: input.portal_notes,
+        notes: notes,
     })
     .await?;
 
@@ -256,7 +268,7 @@ async fn visible_cases(user: &User, firm_id: i64) -> laravel::Result<Vec<CaseOpt
             title: c.text().title,
         })
         .collect();
-    cases.sort_by(|a, b| a.title.cmp(&b.title).then(a.id.cmp(&b.id)));
+    cases.sort_by_cached_key(|c| (c.title.to_lowercase(), c.id));
     Ok(cases)
 }
 

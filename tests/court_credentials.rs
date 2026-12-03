@@ -174,7 +174,9 @@ async fn revealing_requires_the_current_password_and_is_logged_without_values(ap
         .json(json!({ "password": "errada" }))
         .await;
     assert_no_secret(&wrong.text());
-    wrong.assert_unprocessable();
+    wrong
+        .assert_unprocessable()
+        .assert_json_path("errors.password.0", "Senha incorreta.");
     app.assert_database_missing("activity_log", json!({ "action": "court_credential.revealed" }))
         .await;
 
@@ -284,29 +286,41 @@ async fn other_firms_credentials_are_not_found(app: Application) -> laravel::Res
 }
 
 #[laravel::test]
-async fn updating_keeps_the_password_when_left_blank(app: Application) -> laravel::Result<()> {
+async fn updating_keeps_login_password_and_notes_when_left_blank(app: Application) -> laravel::Result<()> {
     let f = fixture(&app).await?;
     let credential = credential(f.firm_a.id, None).await?;
 
+    // The page never receives login or notes, so a blank field keeps the stored value...
     app.put(format!("/erp/juridico/cofre/{}", credential.id))
         .acting_as(&f.admin_a)
-        .form([("portal_name", "e-SAJ"), ("portal_login", "novo.login")])
+        .form([("portal_name", "e-SAJ"), ("court_ref", "8.26")])
         .await
         .assert_redirect();
 
     let updated = CourtCredential::find_or_fail(credential.id).await?;
-    assert_eq!(updated.login.as_str(), "novo.login");
+    assert_eq!(updated.portal_name, "e-SAJ");
+    assert_eq!(updated.login.as_str(), LOGIN);
     assert_eq!(updated.password.as_str(), PASSWORD);
-    assert!(updated.notes.is_none());
+    assert_eq!(updated.notes.as_deref().map(String::as_str), Some(NOTES));
     let log = ActivityLog::query()
         .filter(ActivityLog::action.eq("court_credential.updated"))
         .first()
         .await?
         .expect("logged");
-    assert_eq!(
-        log.metadata,
-        json!({ "fields": ["portal_name", "court_ref", "login", "notes"] })
-    );
+    assert_eq!(log.metadata, json!({ "fields": ["portal_name"] }));
+
+    app.put(format!("/erp/juridico/cofre/{}", credential.id))
+        .acting_as(&f.admin_a)
+        .form([
+            ("portal_name", "e-SAJ"),
+            ("portal_login", "novo.login"),
+            ("portal_clear_notes", "1"),
+        ])
+        .await
+        .assert_redirect();
+    let updated = CourtCredential::find_or_fail(credential.id).await?;
+    assert_eq!(updated.login.as_str(), "novo.login");
+    assert!(updated.notes.is_none());
 
     Ok(())
 }
@@ -321,6 +335,7 @@ async fn a_password_is_required_when_creating(app: Application) -> laravel::Resu
         .form([("portal_name", "PJe"), ("portal_login", LOGIN), ("portal_notes", NOTES)])
         .await
         .assert_redirect_back_with_errors(&["portal_password"])
+        .assert_session_missing_input("portal_password")
         .assert_session_missing_input("portal_login")
         .assert_session_missing_input("portal_notes");
 

@@ -155,8 +155,8 @@ function CredentialForm({
                         name="portal_login"
                         label="Login"
                         error={errors.portal_login}
-                        hint={credential ? 'Informe o login novamente ao editar.' : undefined}
-                        required
+                        hint={credential ? 'Deixe em branco para manter o login atual.' : undefined}
+                        required={!credential}
                     />
                     <TextField
                         prefix={prefix}
@@ -179,13 +179,36 @@ function CredentialForm({
                             name="portal_notes"
                             rows={3}
                             aria-invalid={Boolean(errors.portal_notes)}
-                            aria-describedby={errors.portal_notes ? `${prefix}-portal_notes-error` : undefined}
+                            aria-describedby={
+                                [
+                                    credential ? `${prefix}-portal_notes-hint` : null,
+                                    errors.portal_notes ? `${prefix}-portal_notes-error` : null,
+                                ]
+                                    .filter(Boolean)
+                                    .join(' ') || undefined
+                            }
                             className={controlClass}
                         />
+                        {credential && (
+                            <p id={`${prefix}-portal_notes-hint`} className="mt-1 text-xs text-slate-500">
+                                Deixe em branco para manter as observações atuais.
+                            </p>
+                        )}
                         {errors.portal_notes && (
                             <p id={`${prefix}-portal_notes-error`} className="mt-1 text-xs text-red-600">
                                 {errors.portal_notes}
                             </p>
+                        )}
+                        {credential && (
+                            <label className="mt-2 flex items-center gap-2 text-sm text-slate-700">
+                                <input
+                                    type="checkbox"
+                                    name="portal_clear_notes"
+                                    value="1"
+                                    className="h-4 w-4 rounded border-slate-300 focus-visible:ring-2 focus-visible:ring-slate-900"
+                                />
+                                Remover observações
+                            </label>
                         )}
                     </div>
                     <div className="flex gap-2 md:col-span-2">

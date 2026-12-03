@@ -314,7 +314,7 @@ async fn firm_cases(user_id: i64, firm_id: i64) -> laravel::Result<Vec<CaseOptio
             }
         })
         .collect();
-    options.sort_by(|a, b| a.title.cmp(&b.title).then(a.id.cmp(&b.id)));
+    options.sort_by_cached_key(|c| (c.title.to_lowercase(), c.id));
 
     Ok(options)
 }

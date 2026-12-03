@@ -148,7 +148,7 @@ text is ciphertext. Lists sort sealed cases by their decrypted title in memory.
 | --- | --- | --- | --- |
 | GET | `/erp/juridico/cofre` | `law::court_credentials::index` | `law.credentials.view` |
 | POST | `/erp/juridico/cofre` | `law::court_credentials::store` | `law.credentials.manage` |
-| PUT | `/erp/juridico/cofre/{id}` | `law::court_credentials::update` | `law.credentials.manage` (blank password keeps the stored one) |
+| PUT | `/erp/juridico/cofre/{id}` | `law::court_credentials::update` | `law.credentials.manage` (blank login, password or notes keep the stored value; "Remover observações" clears notes) |
 | DELETE | `/erp/juridico/cofre/{id}` | `law::court_credentials::destroy` | `law.credentials.manage` |
 | POST | `/erp/juridico/cofre/{id}/revelacao` | `law::court_credential_reveals::store` | `law.credentials.view`, current password, throttled 10/min |
 
@@ -185,6 +185,8 @@ has neither.
 - With `APP_DEBUG=true`, a *server error* page shows the request, which may include form fields. Production must run
   with `APP_DEBUG=false` (`docs/deploy.md`).
 - Task, appointment and deadline titles are not encrypted; they are hidden from non-members but stored in plain text.
+- `task.deleted` and `appointment.deleted` (#26) keep the deleted item's title in activity metadata. A task linked to
+  a sealed case may carry revealing text there; follow-up for the agenda owner.
 - The client contact of a sealed case is visible in the CRM.
 - After an APP_KEY rotation, run `sealed:rotate-keys` (ADR 0014) before removing the old key.
 

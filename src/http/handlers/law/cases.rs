@@ -688,10 +688,9 @@ fn search_condition(firm_id: i64, term: &str) -> laravel::Result<laravel::db::Co
         .filter(Contact::firm_id.eq(firm_id) & Contact::name.contains(term))
         .select_column(Contact::id);
 
-    let mut condition = LegalCase::title.contains(term)
-        | LegalCase::case_number.contains(term)
-        | LegalCase::subject.contains(term)
-        | LegalCase::contact_id.is_in(matching_clients);
+    let plain_text =
+        LegalCase::title.contains(term) | LegalCase::case_number.contains(term) | LegalCase::subject.contains(term);
+    let mut condition = (LegalCase::is_sealed.eq(false) & plain_text) | LegalCase::contact_id.is_in(matching_clients);
     if let Ok(number) = CnjNumber::parse(term) {
         condition |= LegalCase::case_number.eq(number.to_string());
         condition |= LegalCase::case_number_index.eq(cnj_index(firm_id, &number)?);
