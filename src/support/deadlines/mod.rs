@@ -4,6 +4,7 @@
 //! Changing any computation here requires bumping [`RULE_VERSION`] and adding tests that cite the rule.
 
 mod calendar;
+mod court_calendar;
 mod procedural;
 mod substantive;
 
@@ -17,9 +18,10 @@ pub use calendar::{
     CourtRef, FixtureCalendar, NationalCalendar, NonWorkingDays, NonWorkingKind, NonWorkingReason, easter_sunday,
     is_in_recess,
 };
+pub use court_calendar::{CalendarEntryRef, CalendarEntryType, CourtCalendar, LocalCalendarEntry};
 
 /// Identifies the rule set that produced a stored calculation, so later rule changes never silently rewrite history.
-pub const RULE_VERSION: &str = "2026-12-03.1";
+pub const RULE_VERSION: &str = "2026-12-03.2";
 
 /// Upper bound on any day-by-day walk, so a misconfigured calendar can never loop forever.
 const MAX_WALK_DAYS: u32 = 20_000;
@@ -147,6 +149,10 @@ pub struct Calculation {
     pub trail: Vec<TrailStep>,
     pub warnings: Vec<Warning>,
     pub rule_version: String,
+    /// Per-court calendar entry revisions in force during the calculation window (#25). Empty for national-only
+    /// calendars and for calculations stored before rule version `2026-12-03.2`.
+    #[serde(default)]
+    pub calendar_entries: Vec<CalendarEntryRef>,
 }
 
 impl Calculation {
@@ -181,6 +187,16 @@ pub fn calculate(request: &DeadlineRequest, calendar: &dyn NonWorkingDays) -> Re
     };
 
     calendar_warnings(request, calendar, &mut calculation);
+
+    let window_start = request.trigger_date.min(calculation.start_date);
+    let window_end = calculation
+        .trail
+        .iter()
+        .map(|step| step.date)
+        .max()
+        .unwrap_or(calculation.fatal_date)
+        .max(calculation.fatal_date);
+    calculation.calendar_entries = calendar.entry_refs(&request.court, window_start, window_end);
 
     Ok(calculation)
 }
@@ -252,7 +268,9 @@ pub fn format_date_br(date: Date) -> String {
 }
 
 fn calendar_warnings(request: &DeadlineRequest, calendar: &dyn NonWorkingDays, calculation: &mut Calculation) {
-    if !calendar.has_local_calendar(&request.court) {
+    let has_local_calendar = calendar.has_local_calendar(&request.court);
+
+    if !has_local_calendar {
         let scope = if request.court.is_federal_justice() {
             "feriados nacionais, os feriados da Justiça Federal (Lei 5.010/1966, Art. 62)"
         } else {
@@ -267,19 +285,19 @@ fn calendar_warnings(request: &DeadlineRequest, calendar: &dyn NonWorkingDays, c
             calculation,
             "court_calendar_missing",
             format!(
-                "Calendário específico do tribunal não configurado (#25): o cálculo considera apenas {scope}{recess}. \
-                 Feriados locais e suspensões não considerados fazem a data calculada ficar mais cedo que a real \
+                "Calendário específico do tribunal não configurado: o cálculo considera {scope}{recess} \
+                 e apenas as entradas locais já cadastradas. Feriados locais e suspensões não considerados fazem a data calculada ficar mais cedo que a real \
                  (direção conservadora); confira o calendário do tribunal."
             ),
         );
     }
 
-    if !request.court.is_federal_justice() {
+    if !request.court.is_federal_justice() && !has_local_calendar {
         push_warning(
             calculation,
             "movable_court_holidays_not_applied",
             "Carnaval, Semana Santa, 11/08, 01/11 e 08/12 só são aplicados à Justiça Federal (Lei 5.010/1966, Art. 62). \
-             Para os demais tribunais dependem do calendário local (#25)."
+             Para os demais tribunais dependem do calendário local do tribunal."
                 .to_string(),
         );
     }
