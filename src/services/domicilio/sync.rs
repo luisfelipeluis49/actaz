@@ -14,7 +14,7 @@ use super::{ApiAuth, DomicilioApi, ListQuery, ListedCommunication, MAX_WINDOW_DA
 use crate::models::court::time_zone_for;
 use crate::models::domicilio::{
     DomicilioClient, DomicilioCommunication, DomicilioCredential, DomicilioRepresentative, DomicilioSecret,
-    OUTCOME_PENDING, SUBJECT_CLIENT,
+    OUTCOME_CITATION_NOT_CONFIRMED, OUTCOME_PENDING, STATUS_AWARE, STATUS_CONTENT_OBTAINED, SUBJECT_CLIENT,
 };
 use crate::models::{LegalCase, record_activity};
 use crate::support::blind_index::cnj_index;
@@ -214,8 +214,17 @@ async fn store(client: &DomicilioClient, item: ListedCommunication) -> laravel::
 
     if let Some(mut communication) = existing {
         let legal_case_id = communication.legal_case_id.or(case_id);
+        // A citation confirmed late in the portal: ciência happened, so the term runs and the deadline must exist
+        // (the J4 alert and its task stay; see `outcomes::create_deadline`).
+        let aware_now = [STATUS_AWARE, STATUS_CONTENT_OBTAINED].contains(&item.status.as_str()) && aware_on.is_some();
+        let outcome = if communication.outcome == OUTCOME_CITATION_NOT_CONFIRMED && aware_now {
+            OUTCOME_PENDING.to_string()
+        } else {
+            communication.outcome.clone()
+        };
         update!(communication {
             legal_case_id: legal_case_id,
+            outcome: outcome,
             portal_status: item.status,
             portal_ciencia_on: aware_on,
             portal_tacit: item.tacit,

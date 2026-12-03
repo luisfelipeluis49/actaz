@@ -146,7 +146,7 @@ pub async fn create_deadline(
         update!(communication {
             outcome: OUTCOME_DEADLINE.to_string(),
             deadline_id: Some(id),
-            alert_kind: None::<String>,
+            alert_kind: kept_alert(&communication),
         })
         .await?;
         log(
@@ -215,7 +215,7 @@ pub async fn create_deadline(
     update!(communication {
         outcome: OUTCOME_DEADLINE.to_string(),
         deadline_id: Some(id),
-        alert_kind: None::<String>,
+        alert_kind: kept_alert(&communication),
     })
     .await?;
     log(
@@ -226,6 +226,14 @@ pub async fn create_deadline(
     )
     .await?;
     Ok(Applied::DeadlineCreated(id))
+}
+
+/// The J4 alert outlives the deadline (the fine risk and the justification task remain); other alerts are resolved.
+fn kept_alert(communication: &DomicilioCommunication) -> Option<String> {
+    communication
+        .alert_kind
+        .clone()
+        .filter(|kind| kind == ALERT_CITATION_NOT_CONFIRMED)
 }
 
 /// The court of a communication: its own `J.TR` (from the CNJ number), else the linked case's.

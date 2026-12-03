@@ -120,8 +120,8 @@ pub async fn open(
     };
 
     let mut communication = communication;
-    let outcome = if communication.outcome == OUTCOME_CITATION_NOT_CONFIRMED && !already {
-        // The portal still let the citation be opened: ciência happened, so the deadline exists (earlier-date rule).
+    let outcome = if communication.outcome == OUTCOME_CITATION_NOT_CONFIRMED {
+        // Ciência happened (now, or earlier in the portal when HTTP 422), so the deadline must exist.
         OUTCOME_PENDING.to_string()
     } else {
         communication.outcome.clone()

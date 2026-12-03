@@ -145,6 +145,7 @@ listing's `dataCiente`, re-listed if needed, else the sending date (the earliest
 | Private company's citation not opened after 3 business days from sending | **No deadline.** Critical alert (fine of up to 5%, CPC 246 §1º-C) and a suggested task due 2 business days after the alert: "Documentar justa causa para a não confirmação da citação eletrônica (art. 246, § 1º-B, CPC)" |
 | Public entity's citation not opened in 10 calendar days | `TacitElectronic` from the sending date (Res. 455 Art. 20 §3º-A) |
 | Intimation not opened in 10 calendar days, or the portal says `CIENCIA_AUTOMATICA` | `TacitElectronic` from the sending date (Art. 20 §4º) |
+| Private company's citation confirmed in the portal **after** the J4 alert (or opened in ActaZ, or HTTP 422) | Deadline from the ciência date (`ElectronicCitationConfirmed`); the J4 alert and its task stay |
 | Cancelled by the court | Nothing |
 | Ciência happened but no case is linked | Critical alert; the deadline is created when a lawyer links the case |
 | The engine refuses the calculation | Critical alert: create the deadline by hand |
@@ -170,6 +171,7 @@ Hand-derived dates (TJSP 2027, with Thu 25/03 and Fri 26/03 as Holy Week holiday
 | Public entity citation not opened, 15 days | Mon 12/04/2027 | — |
 | Intimation opened 08/03, 15 days, same act in the DJEN (fatal 01/04) | Wed 31/03/2027 (portal wins) | — |
 | Private citation not opened | Alert Fri 12/03, task due Tue 16/03/2027 | same |
+| Private citation not opened, then confirmed in the portal Mon 15/03, 15 days | Tue 13/04/2027 | — |
 
 ## 8. Visibility, sealed cases and permissions
 

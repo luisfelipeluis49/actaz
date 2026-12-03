@@ -145,9 +145,12 @@ mod tests {
         CourtRef::parse("8.26").expect("court")
     }
 
-    /// National days plus the TJSP's Quinta-feira Santa (25/03/2027), as seeded.
+    /// Fixed national days plus the TJSP's Holy Week (25 and 26/03/2027), as seeded: Good Friday is movable, so it
+    /// comes from the court calendar, not from the code.
     fn calendar() -> FixtureCalendar {
-        FixtureCalendar::national().with(date(2027, 3, 25), NonWorkingKind::CourtHoliday, "Quinta-feira Santa")
+        FixtureCalendar::national()
+            .with(date(2027, 3, 25), NonWorkingKind::CourtHoliday, "Quinta-feira Santa")
+            .with(date(2027, 3, 26), NonWorkingKind::CourtHoliday, "Sexta-feira da Paixão")
     }
 
     fn facts(communication_type: &str, public_law: bool, today: Date) -> Facts {

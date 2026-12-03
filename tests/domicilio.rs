@@ -583,6 +583,40 @@ async fn a_private_citation_not_confirmed_raises_the_alert_and_no_deadline(app: 
 }
 
 #[laravel::test]
+async fn a_citation_confirmed_late_in_the_portal_still_gets_its_deadline(app: Application) -> laravel::Result<()> {
+    let w = world(&app).await?;
+    w.fake
+        .set_items(vec![item("C-1", "CITACAO", "2027-03-08T12:00:00Z", 15)]);
+    app.travel_to(instant("2027-03-12T15:00:00Z"));
+    sync(&w, date(2027, 3, 12)).await;
+    assert_eq!(communication("C-1").await.outcome, OUTCOME_CITATION_NOT_CONFIRMED);
+
+    // The company opens it in the portal on Mon 15/03/2027.
+    let mut confirmed = item("C-1", "CITACAO", "2027-03-08T12:00:00Z", 15);
+    confirmed["status"] = json!("CIENTE");
+    confirmed["dataCiente"] = json!("2027-03-15T13:00:00Z");
+    w.fake.set_items(vec![confirmed]);
+    app.travel_to(instant("2027-03-15T16:00:00Z"));
+    sync(&w, date(2027, 3, 15)).await;
+
+    // Confirmed Mon 15/03: 5th business day after it, Mon 22/03 (16, 17, 18, 19, 22), is the first counted day.
+    // 22 (1), 23 (2), 24 (3); 25 and 26/03 holidays; 29 (4), 30 (5), 31 (6), 01/04 (7), 02 (8), 05 (9), 06 (10),
+    // 07 (11), 08 (12), 09 (13), 12 (14), Tue 13/04/2027 (15).
+    let rows = deadlines(w.case_a.id).await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].trigger_kind, Some(TriggerKind::ElectronicCitationConfirmed));
+    assert_eq!(rows[0].trigger_date, Some(date(2027, 3, 15)));
+    assert_eq!(rows[0].fatal_deadline, date(2027, 4, 13));
+    let c = communication("C-1").await;
+    assert_eq!(c.outcome, OUTCOME_DEADLINE);
+    // The J4 alert stays: the fine risk and the justification task remain.
+    assert_eq!(c.alert_kind.as_deref(), Some("citation_not_confirmed"));
+    assert_eq!(w.fake.openings(), 0);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_public_entity_citation_gets_the_tacit_deadline(app: Application) -> laravel::Result<()> {
     let w = world(&app).await?;
     let mut client = DomicilioClient::find_or_fail(w.client.id).await?;
