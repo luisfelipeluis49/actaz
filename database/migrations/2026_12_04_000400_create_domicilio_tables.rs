@@ -9,7 +9,8 @@ use laravel::db::AnyTransaction;
 /// - `domicilio_communications`: listing metadata only (J2). The process number is encrypted and indexed.
 /// - `domicilio_openings`: the immutable log of every "Abrir teor" (J3). Plain id columns, no foreign keys, so the
 ///   log never blocks deleting a user or a communication; a trigger refuses UPDATE and DELETE except inside a
-///   retention transaction (`actaz.erasure = 'on'`, ADR 0019).
+///   retention transaction (`actaz.erasure = 'on'`, ADR 0019): the retention delete, and re-encrypting the CPF after
+///   a key rotation (no other column may change).
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("domicilio_clients", |table| {
@@ -170,8 +171,14 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     tx.query(
         r#"CREATE OR REPLACE FUNCTION domicilio_openings_append_only() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    IF TG_OP = 'DELETE' AND coalesce(current_setting('actaz.erasure', true), '') = 'on' THEN
-        RETURN OLD;
+    IF coalesce(current_setting('actaz.erasure', true), '') = 'on' THEN
+        IF TG_OP = 'DELETE' THEN
+            RETURN OLD;
+        END IF;
+        -- Re-encrypting the CPF after an APP_KEY rotation (`sealed:rotate-keys`): every other column unchanged.
+        IF (to_jsonb(NEW) - 'cpf') = (to_jsonb(OLD) - 'cpf') THEN
+            RETURN NEW;
+        END IF;
     END IF;
     RAISE EXCEPTION 'domicilio_openings is append-only';
 END $$"#,

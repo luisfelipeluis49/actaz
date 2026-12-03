@@ -41,8 +41,12 @@ pub async fn rotate_keys(console: &mut Console) -> laravel::Result<()> {
         credential_count += 1;
     }
 
+    // Domicílio Judicial Eletrônico (#82): CPFs, API credentials, process numbers (and their index), opened content.
+    let domicilio_count = crate::services::domicilio::keys::rotate().await?;
+
     console.success(format!(
-        "{case_count} processos reindexados/recriptografados e {credential_count} credenciais recriptografadas."
+        "{case_count} processos reindexados/recriptografados, {credential_count} credenciais recriptografadas e \
+         {domicilio_count} registros do Domicílio atualizados."
     ));
     Ok(())
 }

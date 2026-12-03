@@ -96,3 +96,25 @@ pub struct Djen {
     #[env("DJEN_CADERNO_ENABLED", default = false)]
     pub caderno_enabled: bool,
 }
+
+/// Domicílio Judicial Eletrônico for client companies (#82, ADR 0020). The listing job is **off by default** and, once
+/// on, lists only client companies whose J1 checklist is complete and whose monitoring was turned on. The URLs are
+/// the production ones from the CNJ OpenAPI (`https://gateway.cloud.pje.jus.br/domicilio-eletronico/v3/api-docs`,
+/// checked 2026-12-03); the endpoint paths live in `services::domicilio::client`.
+#[derive(Clone, Section)]
+pub struct Domicilio {
+    /// The scheduled metadata listing (J2). Off until the CNJ homologation test of J2 passes.
+    #[env("DOMICILIO_SYNC_ENABLED", default = false)]
+    pub sync_enabled: bool,
+
+    /// API gateway (`servers[0].url` of the production OpenAPI).
+    #[env("DOMICILIO_BASE_URL", default = "https://gateway.cloud.pje.jus.br/domicilio-eletronico")]
+    pub base_url: String,
+
+    /// CNJ SSO token endpoint (OAuth2 `client_credentials`).
+    #[env(
+        "DOMICILIO_TOKEN_URL",
+        default = "https://sso.cloud.pje.jus.br/auth/realms/pje/protocol/openid-connect/token"
+    )]
+    pub token_url: String,
+}

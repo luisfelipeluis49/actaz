@@ -68,6 +68,10 @@ pub async fn remove(membership: &FirmUser) -> laravel::Result<RemovalReport> {
             db::query!("DELETE FROM court_credentials WHERE firm_id = {firm_id} AND holder_user_id = {user_id}")
                 .delete()
                 .await?;
+        // Domicílio representatives (#82): the person can no longer act for the client company; their CPF goes.
+        db::query!("DELETE FROM domicilio_representatives WHERE firm_id = {firm_id} AND user_id = {user_id}")
+            .delete()
+            .await?;
         let allow_list_entries_removed =
             db::query!("DELETE FROM case_members WHERE firm_id = {firm_id} AND user_id = {user_id}")
                 .delete()

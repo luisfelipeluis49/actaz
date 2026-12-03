@@ -22,3 +22,8 @@ pub use reconcile_cadernos::ReconcileCadernos;
 mod apply_retention;
 
 pub use apply_retention::ApplyRetention;
+
+// Domicílio Judicial Eletrônico for client companies (#82)
+mod sync_domicilio;
+
+pub use sync_domicilio::SyncDomicilio;

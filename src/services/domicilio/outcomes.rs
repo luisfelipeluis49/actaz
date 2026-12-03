@@ -1,0 +1,352 @@
+//! Applies [`evaluation::decide`](super::evaluation::decide) to a stored communication: creates the deadline through
+//! the normal path (`models::deadline`), raises the J4 alert, or waits. Shared by the listing job, the opening
+//! (J3) and linking a case.
+//!
+//! Nothing here logs or alerts with case text: activity metadata holds ids, dates and codes only (sealed cases, #28).
+
+use laravel::model::{create, update};
+use laravel::time::ToSpan;
+use laravel::time::civil::Date;
+use serde_json::json;
+
+use super::evaluation::{Decision, Facts, decide};
+use crate::models::court::time_zone_for;
+use crate::models::deadline::{
+    NewDeadline, add_alternate_trigger, calendar_for, court_calendar, court_for, create_deadline_for_case_by,
+};
+use crate::models::domicilio::{
+    ALERT_CITATION_NOT_CONFIRMED, ALERT_DEADLINE_FAILED, ALERT_NEEDS_CASE, DomicilioClient, DomicilioCommunication,
+    DomicilioOpening, OPENING_ALREADY_OPENED, OPENING_OPENED, OUTCOME_CANCELLED, OUTCOME_CITATION_NOT_CONFIRMED,
+    OUTCOME_DEADLINE, OUTCOME_DEADLINE_FAILED, OUTCOME_PENDING, STATUS_AWARE, STATUS_CONTENT_OBTAINED, SUBJECT_COMMUNICATION,
+    TYPE_CITATION,
+};
+use crate::models::{Deadline, LegalCase, Publication, PublicationDeadline, record_activity};
+use crate::support::deadlines::{AlternateTrigger, CourtRef, DeadlineKind, DeadlineRequest, LengthUnit, TriggerKind};
+
+/// CPC Art. 218 §3º: "Inexistindo preceito legal ou prazo determinado pelo juiz, será de 5 (cinco) dias o prazo para
+/// a prática de ato processual a cargo da parte." Used when the court sent no term in days: the shortest general
+/// term, so the earliest fatal date, until a lawyer reads the act.
+pub const DEFAULT_LENGTH_BUSINESS_DAYS: u32 = 5;
+/// Internal target, in business days before the fatal date.
+pub const SOFT_OFFSET_DAYS: u32 = 2;
+
+/// What happened to one communication.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Applied {
+    Unchanged,
+    Waiting,
+    Cancelled,
+    DeadlineCreated(i64),
+    /// The DJEN deadline of the same act got the portal date (#103 F3).
+    DeadlineUpdated(i64),
+    CitationNotConfirmed,
+    NeedsCase,
+    DeadlineFailed,
+}
+
+/// Evaluates one pending communication on `today` (court-local) and applies the decision.
+pub async fn apply(
+    client: &DomicilioClient,
+    mut communication: DomicilioCommunication,
+    actor_id: Option<i64>,
+) -> laravel::Result<Applied> {
+    if communication.outcome != OUTCOME_PENDING {
+        return Ok(Applied::Unchanged);
+    }
+
+    let legal_case = linked_case(&communication).await?;
+    let court = court_of(&communication, legal_case.as_ref());
+    let zone = time_zone_for(&court).await?;
+    let today = laravel::now().in_tz(&zone)?.date();
+    let from = communication
+        .sent_on
+        .checked_sub(7.days())
+        .unwrap_or(communication.sent_on);
+    let calendar = court_calendar(communication.firm_id, &court, from).await?;
+
+    let facts = Facts {
+        communication_type: communication.communication_type.clone(),
+        public_law: client.is_public_law(),
+        portal_status: communication.portal_status.clone(),
+        sent_on: communication.sent_on,
+        ciencia_due_on: communication.ciencia_due_on,
+        aware_on: aware_on(&communication).await?,
+        today,
+    };
+
+    match decide(&facts, &calendar, &court) {
+        Decision::Wait => Ok(Applied::Waiting),
+        Decision::Cancelled => {
+            update!(communication { outcome: OUTCOME_CANCELLED.to_string() }).await?;
+            log(&communication, actor_id, "domicilio.communication_cancelled", json!({})).await?;
+            Ok(Applied::Cancelled)
+        }
+        Decision::CitationNotConfirmed { alert_on, task_due_on } => {
+            update!(communication {
+                outcome: OUTCOME_CITATION_NOT_CONFIRMED.to_string(),
+                alert_kind: Some(ALERT_CITATION_NOT_CONFIRMED.to_string()),
+                alert_raised_at: Some(laravel::now().timestamp()),
+                suggested_task_due_on: Some(task_due_on),
+            })
+            .await?;
+            log(
+                &communication,
+                actor_id,
+                "domicilio.citation_not_confirmed",
+                json!({ "alert_on": alert_on, "suggested_task_due_on": task_due_on }),
+            )
+            .await?;
+            Ok(Applied::CitationNotConfirmed)
+        }
+        Decision::Deadline { trigger, date } => match legal_case {
+            None => {
+                if communication.alert_kind.as_deref() != Some(ALERT_NEEDS_CASE) {
+                    update!(communication {
+                        alert_kind: Some(ALERT_NEEDS_CASE.to_string()),
+                        alert_raised_at: Some(laravel::now().timestamp()),
+                    })
+                    .await?;
+                    log(&communication, actor_id, "domicilio.needs_case", json!({ "trigger": trigger, "date": date }))
+                        .await?;
+                }
+                Ok(Applied::NeedsCase)
+            }
+            Some(legal_case) => create_deadline(communication, &legal_case, court, trigger, date, actor_id).await,
+        },
+    }
+}
+
+/// Creates the deadline of a communication whose ciência was taken (or deemed taken), or adds the portal date to the
+/// DJEN deadline of the same act. On an engine refusal the communication keeps a critical alert: ciência happened,
+/// so a missing deadline must never go unnoticed.
+pub async fn create_deadline(
+    mut communication: DomicilioCommunication,
+    legal_case: &LegalCase,
+    court: CourtRef,
+    trigger: TriggerKind,
+    date: Date,
+    actor_id: Option<i64>,
+) -> laravel::Result<Applied> {
+    let portal = AlternateTrigger { kind: trigger, date };
+    let publication = paired_publication(&communication, legal_case).await?;
+
+    if let Some(publication) = &publication
+        && let Some(existing) = open_deadline_of(publication).await?
+        && let Some(updated) = add_alternate_trigger(existing, portal, actor_id).await?
+    {
+        let id = updated.id;
+        update!(communication {
+            outcome: OUTCOME_DEADLINE.to_string(),
+            deadline_id: Some(id),
+            alert_kind: None::<String>,
+        })
+        .await?;
+        log(&communication, actor_id, "domicilio.deadline_updated", json!({ "deadline_id": id })).await?;
+        return Ok(Applied::DeadlineUpdated(id));
+    }
+
+    let (length, provisional) = length_of(&communication);
+    let (trigger_kind, trigger_date, alternate_trigger) = match &publication {
+        Some(publication) => (TriggerKind::Availability, publication.availability_date, Some(portal)),
+        None => (trigger, date, None),
+    };
+    let request = DeadlineRequest {
+        kind: DeadlineKind::Procedural,
+        trigger_kind,
+        trigger_date,
+        length,
+        unit: LengthUnit::BusinessDays,
+        // Doubling is always the lawyer's choice (Arts. 180, 183, 186, 229 CPC); without it the date is earlier.
+        doubled_reason: None,
+        substantive_nature: None,
+        court,
+        soft_offset_days: SOFT_OFFSET_DAYS,
+        alternate_trigger,
+    };
+    let new = NewDeadline {
+        title: title_of(&communication, provisional),
+        assignee_id: legal_case.responsible_user_id,
+        request,
+    };
+
+    let calendar = calendar_for(legal_case.firm_id, &new.request).await?;
+    if calendar.calculate(&new.request).is_err() {
+        update!(communication {
+            outcome: OUTCOME_DEADLINE_FAILED.to_string(),
+            alert_kind: Some(ALERT_DEADLINE_FAILED.to_string()),
+            alert_raised_at: Some(laravel::now().timestamp()),
+        })
+        .await?;
+        log(&communication, actor_id, "domicilio.deadline_failed", json!({ "trigger": trigger })).await?;
+        return Ok(Applied::DeadlineFailed);
+    }
+
+    let deadline = create_deadline_for_case_by(legal_case, actor_id, new).await?;
+    if let Some(publication) = &publication {
+        create!(PublicationDeadline {
+            firm_id: publication.firm_id,
+            publication_id: publication.id,
+            deadline_id: deadline.id,
+            created_by_id: actor_id,
+        })
+        .await?;
+    }
+    let id = deadline.id;
+    update!(communication {
+        outcome: OUTCOME_DEADLINE.to_string(),
+        deadline_id: Some(id),
+        alert_kind: None::<String>,
+    })
+    .await?;
+    log(
+        &communication,
+        actor_id,
+        "domicilio.deadline_created",
+        json!({ "deadline_id": id, "trigger": trigger, "provisional_length": provisional }),
+    )
+    .await?;
+    Ok(Applied::DeadlineCreated(id))
+}
+
+/// The court of a communication: its own `J.TR` (from the CNJ number), else the linked case's.
+pub fn court_of(communication: &DomicilioCommunication, legal_case: Option<&LegalCase>) -> CourtRef {
+    communication
+        .court_ref
+        .as_deref()
+        .and_then(CourtRef::parse)
+        .or_else(|| legal_case.map(|c| court_for(None, c)))
+        .unwrap_or_default()
+}
+
+pub async fn linked_case(communication: &DomicilioCommunication) -> laravel::Result<Option<LegalCase>> {
+    let Some(case_id) = communication.legal_case_id else {
+        return Ok(None);
+    };
+    LegalCase::query()
+        .filter(LegalCase::id.eq(case_id) & LegalCase::firm_id.eq(communication.firm_id))
+        .first()
+        .await
+}
+
+/// The court-local date of the ciência actually taken: an opening in ActaZ, or the portal's `dataCiente` when the
+/// company opened it in the portal (`CIENTE`, `INTEIRO_TEOR_OBTIDO`).
+async fn aware_on(communication: &DomicilioCommunication) -> laravel::Result<Option<Date>> {
+    let opening = DomicilioOpening::query()
+        .filter(
+            DomicilioOpening::firm_id.eq(communication.firm_id)
+                & DomicilioOpening::domicilio_communication_id.eq(communication.id)
+                & DomicilioOpening::result.is_in([OPENING_OPENED, OPENING_ALREADY_OPENED]),
+        )
+        .order_by(DomicilioOpening::id.asc())
+        .first()
+        .await?;
+    let portal = [STATUS_AWARE, STATUS_CONTENT_OBTAINED]
+        .contains(&communication.portal_status.as_str())
+        .then_some(communication.portal_ciencia_on)
+        .flatten();
+
+    Ok(match (opening.map(|o| o.court_local_date), portal) {
+        (Some(ours), Some(theirs)) => Some(ours.min(theirs)),
+        (ours, theirs) => ours.or(theirs),
+    })
+}
+
+/// `prazo` when the court sent it in days, else [`DEFAULT_LENGTH_BUSINESS_DAYS`] (marked provisional).
+/// TODO(legal): a term the court sent in hours, months or years, or none at all, gets the 5-day default of CPC
+/// Art. 218 §3º until a lawyer reads the act: the earliest date, never a later one.
+fn length_of(communication: &DomicilioCommunication) -> (u32, bool) {
+    match (communication.term_unit.as_deref(), communication.term_length) {
+        (Some("DIAS"), Some(days)) if days > 0 => (u32::try_from(days).unwrap_or(DEFAULT_LENGTH_BUSINESS_DAYS), false),
+        _ => (DEFAULT_LENGTH_BUSINESS_DAYS, true),
+    }
+}
+
+/// No client or case text: a deadline title is shown wherever the deadline is.
+fn title_of(communication: &DomicilioCommunication, provisional: bool) -> String {
+    let act = if communication.communication_type == TYPE_CITATION {
+        "Resposta à citação"
+    } else {
+        "Prazo da intimação"
+    };
+    if provisional {
+        format!("{act} (Domicílio Judicial Eletrônico) — prazo provisório de 5 dias, conferir o teor")
+    } else {
+        format!("{act} (Domicílio Judicial Eletrônico)")
+    }
+}
+
+/// The DJEN publication of the same act: the one chosen by a lawyer, else the only active DJEN publication of the same
+/// case made available on the sending date. Anything else stays unpaired (a separate deadline is safer than a
+/// wrong pairing).
+async fn paired_publication(
+    communication: &DomicilioCommunication,
+    legal_case: &LegalCase,
+) -> laravel::Result<Option<Publication>> {
+    if let Some(id) = communication.djen_publication_id {
+        return Publication::query()
+            .filter(
+                Publication::id.eq(id)
+                    & Publication::firm_id.eq(communication.firm_id)
+                    & Publication::legal_case_id.eq(legal_case.id),
+            )
+            .first()
+            .await;
+    }
+    let candidates = Publication::query()
+        .filter(
+            Publication::firm_id.eq(communication.firm_id)
+                & Publication::legal_case_id.eq(legal_case.id)
+                & Publication::source.ne("stf_manual")
+                & Publication::availability_date.eq(communication.sent_on)
+                & Publication::cancelled_on.is_null()
+                & Publication::source_active.eq(true),
+        )
+        .limit(2)
+        .get()
+        .await?;
+    Ok(if candidates.len() == 1 {
+        candidates.into_iter().next()
+    } else {
+        None
+    })
+}
+
+async fn open_deadline_of(publication: &Publication) -> laravel::Result<Option<Deadline>> {
+    let ids = PublicationDeadline::query()
+        .filter(
+            PublicationDeadline::firm_id.eq(publication.firm_id)
+                & PublicationDeadline::publication_id.eq(publication.id),
+        )
+        .select_column(PublicationDeadline::deadline_id);
+    Deadline::query()
+        .filter(
+            Deadline::id.is_in(ids)
+                & Deadline::firm_id.eq(publication.firm_id)
+                & Deadline::completed_at.is_null()
+                & Deadline::cancelled_at.is_null(),
+        )
+        .order_by(Deadline::id.asc())
+        .first()
+        .await
+}
+
+async fn log(
+    communication: &DomicilioCommunication,
+    actor_id: Option<i64>,
+    action: &str,
+    mut metadata: serde_json::Value,
+) -> laravel::Result<()> {
+    metadata["domicilio_client_id"] = json!(communication.domicilio_client_id);
+    metadata["legal_case_id"] = json!(communication.legal_case_id);
+    metadata["communication_type"] = json!(communication.communication_type);
+    record_activity(
+        Some(communication.firm_id),
+        actor_id,
+        action,
+        Some(SUBJECT_COMMUNICATION),
+        Some(communication.id),
+        metadata,
+    )
+    .await?;
+    Ok(())
+}

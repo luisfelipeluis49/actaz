@@ -9,6 +9,10 @@
 //! | Court credentials | none: hard delete on revocation, and when the holder leaves | `court_credentials::destroy`, [`crate::services::member_removal`] |
 //! | Credential reveal log (`court_credential.revealed`) | 5 years after each reveal | [`purge`] |
 //! | Sealed-case view log | 5 years after the view or after the case's final archiving, whichever is later | [`purge`] |
+//! | Domicílio communications and their opening log, linked to a case (#82, J6) | 5 years after the case's final archiving | [`purge`] |
+//! | Domicílio communications with no case (#82, J6) | 5 years after the client contract ended | [`purge`] |
+//! | Domicílio API credentials (#82, J6) | none: hard delete on revocation and at the end of the contract | `law::domicilio_credentials` |
+//! | Domicílio administrative log (`domicilio.admin.*`, #82, J6) | 5 years after each operation | [`purge`] |
 //!
 //! Lei 13.709/2018 (LGPD) Art. 16: "Os dados pessoais serão eliminados após o término de seu tratamento, no âmbito e
 //! nos limites técnicos das atividades, autorizada a conservação para as seguintes finalidades: I - cumprimento de
@@ -34,6 +38,9 @@ pub const FINAL_STATUSES: &[&str] = &["closed", "archived"];
 
 /// The activity-log action of a credential reveal (`court_credential_reveals::store`).
 pub const REVEAL_ACTION: &str = "court_credential.revealed";
+
+/// Prefix of the Domicílio's administrative log actions (checklist, representatives, credentials, monitoring; #82).
+pub const DOMICILIO_ADMIN_PREFIX: &str = "domicilio.admin.";
 
 /// The last day of a 5-year period that starts on `anchor`.
 pub fn retention_ends_on(anchor: civil::Date) -> civil::Date {
@@ -93,6 +100,9 @@ pub struct PurgeReport {
     pub revisions_deleted: u64,
     pub reveal_logs_deleted: u64,
     pub views_deleted: u64,
+    pub domicilio_communications_deleted: u64,
+    pub domicilio_openings_deleted: u64,
+    pub domicilio_admin_logs_deleted: u64,
 }
 
 /// Runs `callback` in a transaction where the sealed-case view log accepts its two erasure writes (ADR 0019):
@@ -173,11 +183,53 @@ async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) -> laravel::R
         .delete()
         .await?;
 
+        // Domicílio (#82, J6): communications of finally archived cases, and communications with no case whose
+        // client contract ended, 5 years on. Their opening log goes with them (the trigger allows it here).
+        let domicilio_openings_deleted = db::query!(
+            "DELETE FROM domicilio_openings o USING domicilio_communications m \
+             WHERE o.domicilio_communication_id = m.id AND o.firm_id = m.firm_id \
+             AND ((m.legal_case_id IS NOT NULL AND EXISTS (SELECT 1 FROM legal_cases c WHERE c.id = m.legal_case_id \
+                    AND c.firm_id = m.firm_id AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL \
+                    AND c.closed_on < {cutoff})) \
+                  OR (m.legal_case_id IS NULL AND {case_id}::bigint IS NULL AND EXISTS (SELECT 1 FROM domicilio_clients k \
+                    WHERE k.id = m.domicilio_client_id AND k.contract_ended_on IS NOT NULL \
+                    AND k.contract_ended_on < {cutoff}))) \
+             AND ({case_id}::bigint IS NULL OR (m.legal_case_id = {case_id} AND m.firm_id = {firm_id}))"
+        )
+        .delete()
+        .await?;
+        let domicilio_communications_deleted = db::query!(
+            "DELETE FROM domicilio_communications m \
+             WHERE ((m.legal_case_id IS NOT NULL AND EXISTS (SELECT 1 FROM legal_cases c WHERE c.id = m.legal_case_id \
+                    AND c.firm_id = m.firm_id AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL \
+                    AND c.closed_on < {cutoff})) \
+                  OR (m.legal_case_id IS NULL AND {case_id}::bigint IS NULL AND EXISTS (SELECT 1 FROM domicilio_clients k \
+                    WHERE k.id = m.domicilio_client_id AND k.contract_ended_on IS NOT NULL \
+                    AND k.contract_ended_on < {cutoff}))) \
+             AND ({case_id}::bigint IS NULL OR (m.legal_case_id = {case_id} AND m.firm_id = {firm_id}))"
+        )
+        .delete()
+        .await?;
+        let domicilio_admin_logs_deleted = if case_id.is_none() {
+            let pattern = format!("{DOMICILIO_ADMIN_PREFIX}%");
+            db::query!(
+                "DELETE FROM activity_log WHERE action LIKE {pattern} \
+                 AND (created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date < {cutoff}"
+            )
+            .delete()
+            .await?
+        } else {
+            0
+        };
+
         Ok(PurgeReport {
             publications_scrubbed,
             revisions_deleted,
             reveal_logs_deleted,
             views_deleted,
+            domicilio_communications_deleted,
+            domicilio_openings_deleted,
+            domicilio_admin_logs_deleted,
         })
     })
     .await
