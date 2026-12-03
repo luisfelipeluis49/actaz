@@ -10,6 +10,10 @@ export interface StagnationAlertRow {
     days_without_movement: number;
     threshold_days: number;
     status: string;
+    /** `threshold` (#31) or a statutory kind (#106). */
+    kind: string;
+    stage: string | null;
+    legal_date: string | null;
     dismissed_reason: string | null;
     dismissed_until: string | null;
     can_dismiss: boolean;

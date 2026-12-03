@@ -40,12 +40,19 @@ export default function StagnationAlertsWidget({ summary }: { summary: Stagnatio
                 <ul className="mt-4 divide-y divide-slate-200">
                     {summary.top.map((alert) => (
                         <li key={alert.id} className="flex items-center justify-between gap-4 py-2 text-sm">
-                            <Link
-                                href={`/erp/juridico/cases/${alert.legal_case_id}`}
-                                className="min-w-0 truncate text-indigo-700 hover:underline focus-visible:outline-2 focus-visible:outline-indigo-600"
-                            >
-                                {alert.case_title}
-                            </Link>
+                            <span className="min-w-0">
+                                <Link
+                                    href={`/erp/juridico/cases/${alert.legal_case_id}`}
+                                    className="block truncate text-indigo-700 hover:underline focus-visible:outline-2 focus-visible:outline-indigo-600"
+                                >
+                                    {alert.case_title}
+                                </Link>
+                                {alert.kind !== 'threshold' && (
+                                    <span className="block truncate text-xs text-slate-500">
+                                        {stagnationStrings.kinds[alert.kind] ?? alert.kind}
+                                    </span>
+                                )}
+                            </span>
                             <span className="shrink-0 text-slate-600">
                                 <span className="font-semibold text-amber-800">
                                     {stagnationStrings.daysValue(alert.days_without_movement)}

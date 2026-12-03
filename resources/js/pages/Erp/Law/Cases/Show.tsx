@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import CaseStatusBadge from '../../../../components/erp/CaseStatusBadge';
 import CaseConfidentialityPanel, { type Confidentiality } from '../../../../components/law/CaseConfidentialityPanel';
 import CaseCourtEvents from '../../../../components/hearings/CaseCourtEvents';
+import CaseStallPeriods from '../../../../components/stagnation/CaseStallPeriods';
 import { PublicationReviewWarning } from '../../../../components/deadlines/PublicationReviews';
 import {
     activityLabels,
@@ -302,6 +303,7 @@ export default function Show({
                     </Section>
 
                     <CaseCourtEvents caseId={legal_case.id} />
+                    {judicial && <CaseStallPeriods caseId={legal_case.id} />}
                 </div>
 
                 <div className="space-y-6">

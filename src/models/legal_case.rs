@@ -56,6 +56,15 @@ pub struct LegalCase {
     /// Blind index of the CNJ number (`support::blind_index::cnj_index`), set for every numbered case.
     #[serde(skip)]
     pub case_number_index: Option<String>,
+    // Statutory stall periods (#106): see `services::stall_periods` and `docs/domain/stagnation-alerts.md` §9.
+    /// One of `services::stall_periods::ENFORCEMENT_KINDS`, or `None` when the case is not an enforcement.
+    pub enforcement_kind: Option<String>,
+    /// "Ciência da primeira tentativa infrutífera" (CPC Art. 921 §4º; Lei 6.830/1980 Art. 40).
+    pub unsuccessful_attempt_known_on: Option<civil::Date>,
+    /// Substantive prescription period in years, as given by the lawyer.
+    pub prescription_years: Option<i32>,
+    /// An act or diligence pending on the plaintiff client since this date (CPC Art. 485 III).
+    pub plaintiff_pending_since: Option<civil::Date>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

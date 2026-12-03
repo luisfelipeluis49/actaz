@@ -343,6 +343,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(case_id): Par
     let confidentiality: Confidentiality = confidentiality::for_case(&user, &legal_case).await?;
 
     let court_events = super::court_events::dossier_section(&user, &legal_case).await?;
+    let stall_periods = super::case_stall_periods::dossier_section(&user, &legal_case).await?;
     Ok(inertia::render(
         "Erp/Law/Cases/Show",
         props! {
@@ -357,6 +358,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(case_id): Par
             tasks => tasks,
             activity => activity,
             court_events => court_events,
+            stall_periods => stall_periods,
         },
     )
     .without_ssr())

@@ -46,6 +46,7 @@ export const activityLabels: Record<string, string> = {
     'legal_case.member_removed': 'Acesso ao processo sigiloso removido',
     'legal_case.strict_seal_enabled': 'Sigilo estrito ativado',
     'legal_case.strict_seal_disabled': 'Sigilo estrito desativado',
+    'legal_case.stall_periods_updated': 'Prazos legais de paralisação atualizados',
 };
 
 export const caseFieldLabels: Record<string, string> = {
