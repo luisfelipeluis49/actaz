@@ -48,11 +48,11 @@ export function AgendaItemCard({ item, canManage, onEditAppointment }: ItemProps
                 isFatal ? 'ring-1 ring-red-300' : ''
             }`}
         >
-            <p className={`font-semibold uppercase tracking-wide ${isFatal ? 'text-red-700' : 'text-slate-500'}`}>
+            <p className={`font-semibold uppercase tracking-wide ${isFatal ? 'text-red-700' : 'text-slate-600'}`}>
                 {kindLabel(item)}
                 {time && <span className="ml-1 font-normal normal-case text-slate-600">· {time}</span>}
             </p>
-            <p className={`text-sm font-medium ${isDone ? 'text-slate-500 line-through' : 'text-slate-900'}`}>
+            <p className={`text-sm font-medium ${isDone ? 'text-slate-600 line-through' : 'text-slate-900'}`}>
                 {item.title}
             </p>
             {item.kind === 'appointment' && item.location && <p className="break-words">{item.location}</p>}
@@ -104,7 +104,7 @@ export function WeekView({ items, start, end, today, canManage, onEditAppointmen
                     >
                         <h2 id={headingId} className="text-xs font-semibold text-slate-700">
                             <span className="capitalize">{weekdayName(day)}</span>
-                            <span className="block font-normal text-slate-500">{formatPlainDate(day)}</span>
+                            <span className="block font-normal text-slate-600">{formatPlainDate(day)}</span>
                         </h2>
                         {dayItems.map((item) => (
                             <AgendaItemCard
