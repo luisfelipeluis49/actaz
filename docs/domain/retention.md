@@ -50,6 +50,10 @@ date.
 | Court credentials | none | Hard delete on revocation (`DELETE /erp/juridico/cofre/{id}`) and when the holder (`holder_user_id`) is removed from the firm. |
 | Credential reveal log (`activity_log`, `court_credential.revealed`) | 5 years after each reveal | Daily job deletes those rows only. |
 | Sealed-case view log (`sealed_case_views`) | 5 years after the view or after the case's final archiving, whichever is later | Daily job; a view of an open case is kept; a view of a deleted case waits only for its own date. |
+| Domicílio communications and their opening log, linked to a case (#82, J6) | 5 years after the case's final archiving | Daily job deletes the communication (metadata, encrypted process number and links) and its `domicilio_openings` rows. See [domicilio.md](domicilio.md). |
+| Domicílio communications with no case (#82, J6) | 5 years after the client contract ended (`domicilio_clients.contract_ended_on`) | Daily job, the same way. |
+| Domicílio API credentials (#82, J6) | none | Hard delete on revocation and when the contract end date is recorded; monitoring stops. |
+| Domicílio administrative log (`activity_log`, `domicilio.admin.*`) | 5 years after each operation | Daily job deletes those rows only. |
 
 Not covered by #81 F5, so kept for now: the rest of the activity log, case dossiers, deadlines, hearings, contacts.
 
@@ -64,8 +68,9 @@ F5; it goes to the next AI review round.
 
 `ApplyRetention` (`retention.apply`), daily at 08:00 UTC (05:00 in São Paulo), `on_one_runner`, without overlapping.
 It calls `services::retention::purge(today)`, which runs in **one transaction** with `set_config('actaz.erasure', 'on',
-true)` (transaction-local), and logs four counts through `tracing` (`publications_scrubbed`, `revisions_deleted`,
-`reveal_logs_deleted`, `views_deleted`). Never content, sealed or not, and nothing in the activity log. It is
+true)` (transaction-local), and logs its counts through `tracing` (`publications_scrubbed`, `revisions_deleted`,
+`reveal_logs_deleted`, `views_deleted`, and the Domicílio's `domicilio_communications_deleted`,
+`domicilio_openings_deleted`, `domicilio_admin_logs_deleted`). Never content, sealed or not, and nothing in the activity log. It is
 idempotent: a second run on the same day purges nothing.
 
 ## 4. Removing a member (soft delete and pseudonymization, F5 item 7, I11)
@@ -79,7 +84,9 @@ In one transaction (`services::member_removal::remove`), with a fresh pseudonym 
 1. The membership: `active = false`, `removed_at` set (a soft delete; the row stays and the page shows "Removido").
 2. The court credentials they hold (`holder_user_id`) are hard-deleted.
 3. They leave every allow-list of the firm (`case_members`).
-4. Their OAB registrations are deactivated, so the publication import stops searching them.
+4. Their OAB registrations are deactivated, so the publication import stops searching them. Their Domicílio
+   representative rows (with the CPF) are deleted (#82); the Domicílio opening log keeps their id and encrypted CPF for
+   its period, as the evidence of who took ciência.
 5. The sealed-case view log: `user_id` → `NULL`, `user_pseudonym` → the pseudonym, on all their rows of this firm.
 6. The activity log keeps every row and its `user_id`; an `email` in the metadata (`auth.login`) becomes
    `<pseudonym>@removido.invalid`.

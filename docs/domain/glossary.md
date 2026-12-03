@@ -48,7 +48,13 @@
 | DJEN / DJE | `Djen` / `Dje` | National / State Electronic Justice Gazettes |
 | Publicação / Intimação (capturada) | `Publication` | Court communication captured from a source (DJEN) and stored per firm; see `docs/domain/publications.md` |
 | Inscrição na OAB (principal / suplementar) | `MemberOabRegistration` (`kind`: `principal` \| `supplementary`) | A member's OAB registration, identified by (number, state) (Lei 8.906/1994 Art. 10) |
-| Domicílio Judicial Eletrônico | `ElectronicDomicile` | CNJ portal for electronic citations and intimations |
+| Domicílio Judicial Eletrônico | `services::domicilio`, `DomicilioClient` | CNJ portal for electronic citations and intimations to companies; followed per client company (#82, `docs/domain/domicilio.md`) |
+| Ciência (no Domicílio) | `DomicilioOpening` | Taking notice of a communication: opening its content registers it in the company's name and starts the term (Res. CNJ 455 Art. 20) |
+| Abrir teor | `services::domicilio::opening` | The only action that opens a Domicílio communication, behind a blocking confirmation; logged in the append-only `domicilio_openings` |
+| Ciência automática / tácita | `TriggerKind::TacitElectronic` | Ciência deemed taken 10 calendar days after sending (Res. 455 Art. 20 §§3º-A, 4º; Lei 11.419 Art. 5º §3º) |
+| Citação não confirmada | `OUTCOME_CITATION_NOT_CONFIRMED` | A private company's electronic citation not confirmed in 3 business days: no deadline, alert about the fine of up to 5% (CPC Art. 246 §§1º-A–1º-C) |
+| Representante (Domicílio) | `DomicilioRepresentative` | Firm member whose CPF the company registered in the Domicílio; sent in `On-behalf-Of` |
+| Natureza jurídica | `DomicilioClient.legal_nature` (`private`, `public`) | Direito privado (incl. empresas públicas and sociedades de economia mista) or direito público |
 | Honorários Convencionados | `ContractedFee` | Fees agreed by contract with the client |
 | Honorários de Sucumbência | `SuccumbenceFee` | Fees awarded by the court against the losing party |
 | Arbitramento Judicial | `CourtAssessedFee` | Fees fixed by judicial determination |

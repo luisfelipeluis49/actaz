@@ -18,6 +18,9 @@ impl ApplyRetention {
             revisions_deleted = report.revisions_deleted,
             reveal_logs_deleted = report.reveal_logs_deleted,
             views_deleted = report.views_deleted,
+            domicilio_communications_deleted = report.domicilio_communications_deleted,
+            domicilio_openings_deleted = report.domicilio_openings_deleted,
+            domicilio_admin_logs_deleted = report.domicilio_admin_logs_deleted,
             "retention run finished"
         );
 

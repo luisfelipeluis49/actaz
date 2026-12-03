@@ -56,7 +56,7 @@ fn only_digits(input: &str, separators: &[char]) -> Option<String> {
 }
 
 fn is_repeated(digits: &str) -> bool {
-    digits.chars().all(|c| Some(c) == digits.chars().next())
+    digits.chars().all(|c| digits.starts_with(c))
 }
 
 fn cpf_digit(numbers: &[u32]) -> u32 {
