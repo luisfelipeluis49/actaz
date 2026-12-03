@@ -13,12 +13,15 @@ use crate::models::deadline_workflow::{
 };
 use crate::models::filing_proof::{FilingProofView, MAX_PROOF_KILOBYTES};
 use crate::models::{DeadlinePolicy, FilingProof, FirmUser, LegalCase, User};
+use crate::support::deadlines::SubstantiveNature;
 
 #[derive(Serialize)]
 struct DeadlineDetail {
     id: i64,
     title: String,
     kind: String,
+    /// Substantive deadlines only (#98); NULL is read as judicial.
+    substantive_nature: Option<SubstantiveNature>,
     legal_case_id: i64,
     case_title: String,
     case_number: Option<String>,
@@ -111,6 +114,7 @@ pub async fn show(
         id: deadline.id,
         title: deadline.title.clone(),
         kind: deadline.kind.clone(),
+        substantive_nature: (deadline.kind == "substantive").then(|| deadline.substantive_nature.unwrap_or_default()),
         legal_case_id: deadline.legal_case_id,
         case_title: text.title,
         case_number: text.case_number,

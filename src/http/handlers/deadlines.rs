@@ -15,8 +15,8 @@ use crate::models::deadline_review::{DeadlineReview, proposal_calculation};
 use crate::models::deadline_workflow::{WorkflowStatus, status_condition as workflow_status_condition};
 use crate::models::{Deadline, DeadlinePolicy, FirmUser, LegalCase, User};
 use crate::support::deadlines::{
-    Calculation, CourtCalendar, CourtRef, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit, TriggerKind,
-    add_business_days,
+    Calculation, CourtCalendar, CourtRef, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit, SubstantiveNature,
+    TriggerKind, add_business_days,
 };
 
 const FIRM_TIMEZONE: &str = "America/Sao_Paulo";
@@ -58,6 +58,8 @@ pub struct StoreDeadlineInput {
     #[validate(required.message("Selecione a unidade."))]
     pub unit: LengthUnit,
     pub doubled_reason: Option<DoubledReason>,
+    /// Substantive deadlines only (#98): judicial (filing a case) or extrajudicial. Empty means judicial.
+    pub substantive_nature: Option<SubstantiveNature>,
     pub assignee_id: Option<i64>,
     #[validate(max_length(40).message("Use no máximo :max caracteres."))]
     pub court_ref: Option<String>,
@@ -270,6 +272,8 @@ pub async fn deadline_request(input: &StoreDeadlineInput, legal_case: &LegalCase
         length: input.length,
         unit: input.unit,
         doubled_reason: input.doubled_reason,
+        substantive_nature: (input.kind == DeadlineKind::Substantive)
+            .then(|| input.substantive_nature.unwrap_or_default()),
         court: court_for(explicit_court, legal_case),
         soft_offset_days: input.soft_offset_days,
     })

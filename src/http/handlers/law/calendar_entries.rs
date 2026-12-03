@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::calendar_entry::{
-    AppliesTo, CalendarEntry, CalendarEntryStatus, CalendarScope, EntryFields, pending_suggestions,
+    AppliesTo, CalendarEntry, CalendarEntryStatus, CalendarScope, EntryFields, OutageFields, pending_suggestions,
 };
 use crate::models::court::{CourtOption, court_options};
 use crate::models::{CalendarEntryPolicy, Court, CourtUnit, User};
@@ -68,6 +68,16 @@ pub struct CalendarEntryInput {
     pub source_url: String,
     #[validate(max_length(1000).message("Use no máximo :max caracteres."))]
     pub change_reason: Option<String>,
+    /// System outages only (#98, item 6; Res. CNJ 185/2013 Art. 11): minutes between 06h and 23h (17 h at most).
+    #[validate(
+        min_value(0).message("Os minutos não podem ser negativos."),
+        max_value(1020).message("Entre 6h e 23h há no máximo 1020 minutos.")
+    )]
+    pub outage_daytime_minutes: Option<i32>,
+    /// System outages only: any outage between 23h and 24h.
+    pub outage_late_night: Option<bool>,
+    /// System outages only: a court act (portaria, certidão) grants the extension.
+    pub outage_extension_granted: Option<bool>,
 }
 
 /// One current entry revision as listed on the calendar page.
@@ -94,6 +104,9 @@ pub struct EntryRow {
     pub status: CalendarEntryStatus,
     pub change_reason: Option<String>,
     pub import_source: Option<String>,
+    pub outage_daytime_minutes: Option<i32>,
+    pub outage_late_night: Option<bool>,
+    pub outage_extension_granted: Option<bool>,
 }
 
 pub async fn index(
@@ -164,7 +177,7 @@ pub async fn store(
     user.authorize(CalendarEntryPolicy::create, ctx.firm.id).await?;
 
     let fields = entry_fields(&input).await?;
-    CalendarEntry::create_for_firm(ctx.firm.id, &user, fields).await?;
+    CalendarEntry::create_for_firm_with_outage(ctx.firm.id, &user, fields, outage_fields(&input)).await?;
 
     Ok(Redirect::to(INDEX_PATH).with("status", "Entrada do calendário cadastrada."))
 }
@@ -189,7 +202,9 @@ pub async fn update(
 
     let reason = required_reason(input.change_reason.clone(), "change_reason")?;
     let fields = entry_fields(&input).await?;
-    entry.revise(&user, fields, reason).await?;
+    entry
+        .revise_with_outage(&user, fields, outage_fields(&input), reason)
+        .await?;
 
     Ok(Redirect::to(INDEX_PATH).with(
         "status",
@@ -247,6 +262,9 @@ pub fn entry_row(entry: &CalendarEntry, courts: &[CourtOption]) -> laravel::Resu
         status: entry.status,
         change_reason: entry.change_reason.clone(),
         import_source: entry.import_source.clone(),
+        outage_daytime_minutes: entry.outage_daytime_minutes,
+        outage_late_night: entry.outage_late_night,
+        outage_extension_granted: entry.outage_extension_granted,
     })
 }
 
@@ -330,6 +348,12 @@ pub async fn entry_fields(input: &CalendarEntryInput) -> laravel::Result<EntryFi
         &mut errors,
     )?;
     let ends_at = parse_time(input.ends_on, input.ends_time.as_deref(), "ends_time", &mut errors)?;
+    if input.entry_type == CalendarEntryType::SystemUnavailability && input.outage_daytime_minutes.is_none() {
+        errors.add(
+            "outage_daytime_minutes",
+            "Informe quantos minutos o sistema ficou indisponível entre 6h e 23h (0 se nenhum).",
+        );
+    }
     if intraday && starts_at.is_none() && ends_at.is_none() {
         errors.add(
             "starts_time",
@@ -356,6 +380,19 @@ pub async fn entry_fields(input: &CalendarEntryInput) -> laravel::Result<EntryFi
         legal_basis: input.legal_basis.trim().to_string(),
         source_url: Some(input.source_url.trim().to_string()),
     })
+}
+
+/// Outage details for a `system_unavailability` entry (#98, item 6); empty for every other type. Unchecked boxes are
+/// recorded as `false`, so a new outage entry never falls back to the pre-#98 "extension granted" reading.
+pub fn outage_fields(input: &CalendarEntryInput) -> OutageFields {
+    if input.entry_type != CalendarEntryType::SystemUnavailability {
+        return OutageFields::default();
+    }
+    OutageFields {
+        daytime_minutes: Some(input.outage_daytime_minutes.unwrap_or(0)),
+        late_night: Some(input.outage_late_night.unwrap_or(false)),
+        extension_granted: Some(input.outage_extension_granted.unwrap_or(false)),
+    }
 }
 
 fn parse_time(

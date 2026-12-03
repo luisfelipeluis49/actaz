@@ -17,6 +17,10 @@ pub struct CourtRef {
 
 /// CNJ segment `J = 4`: Justiça Federal (Res. CNJ 65/2008).
 const FEDERAL_JUSTICE_SEGMENT: u8 = 4;
+/// CNJ segment `J = 3`: Superior Tribunal de Justiça (Res. CNJ 65/2008).
+const STJ_SEGMENT: u8 = 3;
+/// CNJ segments `J = 5, 6, 7` (Trabalho, Eleitoral, Militar da União): with `TR = 00` they are the TST, TSE and STM.
+const HIGHER_COURT_SEGMENTS_WITH_TR_00: [u8; 3] = [5, 6, 7];
 
 impl CourtRef {
     pub fn unknown() -> Self {
@@ -79,10 +83,27 @@ impl CourtRef {
         })
     }
 
-    /// Lei 5.010/1966 organizes the Justiça Federal; Art. 62 holidays apply only when the court is known to be federal.
-    /// TODO(legal): whether Art. 62 days ("inclusive nos Tribunais Superiores") apply to superior, labour or state courts.
+    /// CNJ segment `J = 4` (Justiça Federal, Res. CNJ 65/2008).
     pub fn is_federal_justice(&self) -> bool {
         self.segment == Some(FEDERAL_JUSTICE_SEGMENT)
+    }
+
+    /// Whether the Lei 5.010/1966 Art. 62 holidays apply: "Além dos fixados em lei, serão feriados na Justiça Federal,
+    /// inclusive nos Tribunais Superiores". That is the Justiça Federal (J = 4), the STJ (J = 3) and the TST, TSE and
+    /// STM (J = 5, 6, 7 with TR = 00) since rule version `2026-12-03.3` (#98). The STF (J = 1) keeps its own calendar
+    /// (spike 0092), and the regional labour, electoral and military courts are not "Tribunais Superiores".
+    /// TODO(legal): whether Art. 62 also binds the regional labour courts (court-calendar.md L2).
+    pub fn observes_federal_justice_holidays(&self) -> bool {
+        match (self.segment, self.tribunal) {
+            (Some(FEDERAL_JUSTICE_SEGMENT | STJ_SEGMENT), _) => true,
+            (Some(segment), Some(0)) => HIGHER_COURT_SEGMENTS_WITH_TR_00.contains(&segment),
+            _ => false,
+        }
+    }
+
+    /// Whether the court is one of the "Tribunais Superiores" of Lei 5.010/1966 Art. 62 (STJ, TST, TSE, STM).
+    pub fn is_higher_court(&self) -> bool {
+        self.observes_federal_justice_holidays() && !self.is_federal_justice()
     }
 }
 
@@ -91,8 +112,14 @@ impl CourtRef {
 pub enum NonWorkingKind {
     /// Saturday or Sunday (Art. 216 CPC).
     Weekend,
-    /// Holiday declared by law (Art. 216 CPC).
+    /// Civil holiday declared by law for everyone, as the engine knows it: the national holidays in code (Art. 216 CPC;
+    /// Lei 662/1949). It extends extrajudicial substantive deadlines (Código Civil Art. 132 §1º).
     Holiday,
+    /// Holiday that the engine only knows to bind the courts: Lei 5.010/1966 Art. 62 days and court-calendar holidays
+    /// and recesses (#25). Same effect as `Holiday` on procedural deadlines (Art. 216 CPC), but it never extends an
+    /// extrajudicial substantive deadline (#98, item 2). A court-calendar holiday can also be a state or municipal
+    /// civil holiday; the engine cannot tell, so it warns instead (earlier date).
+    CourtHoliday,
     /// A day without forensic business, e.g. a court closure (Art. 216 CPC).
     NoForensicBusiness,
     /// Court-ordered suspension of deadlines while the court still works (counting stops, publication does not).
@@ -107,7 +134,16 @@ pub enum NonWorkingKind {
 impl NonWorkingKind {
     /// Not a business day (dia útil): excluded from counting and from "first business day" lookups (Arts. 216, 219 CPC).
     pub fn excludes_day(self) -> bool {
-        matches!(self, Self::Weekend | Self::Holiday | Self::NoForensicBusiness)
+        matches!(
+            self,
+            Self::Weekend | Self::Holiday | Self::CourtHoliday | Self::NoForensicBusiness
+        )
+    }
+
+    /// A weekend or a civil holiday: the only days that extend an extrajudicial substantive deadline (Código Civil
+    /// Art. 132 §1º; #98, item 2).
+    pub fn is_civil_non_working(self) -> bool {
+        matches!(self, Self::Weekend | Self::Holiday)
     }
 
     /// Not counted in the course of a procedural deadline (non-business days plus court suspensions).
@@ -157,7 +193,8 @@ pub trait NonWorkingDays {
     }
 }
 
-/// Production calendar: weekends, national holidays, and Justiça Federal holidays (Lei 5.010/1966, Art. 62).
+/// Production calendar: weekends, national holidays, and the Lei 5.010/1966 Art. 62 holidays of the Justiça Federal
+/// and the higher courts ([`CourtRef::observes_federal_justice_holidays`]).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NationalCalendar;
 
@@ -167,8 +204,8 @@ impl NonWorkingDays for NationalCalendar {
             return Some(reason);
         }
 
-        if court.is_federal_justice()
-            && let Some(reason) = federal_justice_holiday(date)
+        if court.observes_federal_justice_holidays()
+            && let Some(reason) = federal_justice_holiday(court, date)
         {
             return Some(reason);
         }
@@ -201,6 +238,11 @@ pub fn easter_sunday(year: i16) -> Date {
     let day = (h + l - 7 * m + 114) % 31 + 1;
 
     Date::new(year, month as i8, day as i8).expect("Easter is always a valid date")
+}
+
+/// Saturday or Sunday, whatever else the calendar says about the day (an Art. 62 day can mask a weekend).
+pub(crate) fn is_weekend(date: Date) -> bool {
+    matches!(date.weekday(), Weekday::Saturday | Weekday::Sunday)
 }
 
 fn weekend(date: Date) -> Option<NonWorkingReason> {
@@ -242,12 +284,17 @@ fn national_holiday(date: Date) -> Option<NonWorkingReason> {
 }
 
 /// Lei 5.010/1966, Art. 62 (inciso IV com redação da Lei 6.741/1979).
-fn federal_justice_holiday(date: Date) -> Option<NonWorkingReason> {
+fn federal_justice_holiday(court: &CourtRef, date: Date) -> Option<NonWorkingReason> {
     let (month, day) = (date.month(), date.day());
+    let label = if court.is_higher_court() {
+        "feriado forense (Lei 5.010/1966, Art. 62, inclusive nos Tribunais Superiores)"
+    } else {
+        "feriado da Justiça Federal"
+    };
 
     if (month == 12 && day >= 20) || (month == 1 && day <= 6) {
         return Some(federal(
-            "feriado da Justiça Federal — 20/12 a 06/01",
+            &format!("{label} — 20/12 a 06/01"),
             "Lei 5.010/1966, Art. 62, I",
         ));
     }
@@ -256,15 +303,12 @@ fn federal_justice_holiday(date: Date) -> Option<NonWorkingReason> {
     let offset = (date - easter).get_days();
     if (-4..=0).contains(&offset) {
         return Some(federal(
-            "feriado da Justiça Federal — Semana Santa",
+            &format!("{label} — Semana Santa"),
             "Lei 5.010/1966, Art. 62, II",
         ));
     }
     if offset == -48 || offset == -47 {
-        return Some(federal(
-            "feriado da Justiça Federal — Carnaval",
-            "Lei 5.010/1966, Art. 62, III",
-        ));
+        return Some(federal(&format!("{label} — Carnaval"), "Lei 5.010/1966, Art. 62, III"));
     }
 
     let name = match (month, day) {
@@ -276,13 +320,13 @@ fn federal_justice_holiday(date: Date) -> Option<NonWorkingReason> {
     };
 
     Some(federal(
-        &format!("feriado da Justiça Federal — {name}"),
+        &format!("{label} — {name}"),
         "Lei 5.010/1966, Art. 62, IV (redação da Lei 6.741/1979)",
     ))
 }
 
 fn federal(description: &str, basis: &str) -> NonWorkingReason {
-    NonWorkingReason::new(NonWorkingKind::Holiday, description, basis)
+    NonWorkingReason::new(NonWorkingKind::CourtHoliday, description, basis)
 }
 
 /// In-memory calendar for tests and previews: an optional base calendar plus explicit entries.

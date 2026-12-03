@@ -19,6 +19,7 @@ interface DeadlineDetail {
     id: number;
     title: string;
     kind: string;
+    substantive_nature: 'judicial' | 'extrajudicial' | null;
     legal_case_id: number;
     case_title: string;
     case_number: string | null;
@@ -70,6 +71,11 @@ interface Props {
 const KIND_LABEL: Record<string, string> = {
     procedural: 'Processual',
     substantive: 'Material',
+};
+
+const NATURE_LABEL: Record<string, string> = {
+    judicial: 'judicial (ajuizamento)',
+    extrajudicial: 'extrajudicial',
 };
 
 const inputClass =
@@ -240,7 +246,10 @@ export default function DeadlineShow({
                         <h2 id="deadline-title" className="text-lg font-semibold text-slate-900">
                             {deadline.title}
                         </h2>
-                        <p className="text-sm text-slate-500">{KIND_LABEL[deadline.kind] ?? deadline.kind}</p>
+                        <p className="text-sm text-slate-500">
+                            {KIND_LABEL[deadline.kind] ?? deadline.kind}
+                            {deadline.substantive_nature && ` — ${NATURE_LABEL[deadline.substantive_nature]}`}
+                        </p>
                         <p className="mt-2 text-sm">
                             <Link
                                 href={`/erp/juridico/cases/${deadline.legal_case_id}`}

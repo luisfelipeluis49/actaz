@@ -8,7 +8,7 @@ use crate::models::deadline_workflow::{DOUBLE_CHECK_PERMISSION, WorkflowStatus};
 use crate::models::{FirmUser, LegalCase, User, record_activity};
 use crate::support::deadlines::{
     Calculation, CourtCalendar, CourtRef, DeadlineError, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit,
-    TriggerKind,
+    SubstantiveNature, TriggerKind,
 };
 
 #[model]
@@ -36,6 +36,9 @@ pub struct Deadline {
     pub length: Option<i32>,
     pub unit: Option<LengthUnit>,
     pub doubled_reason: Option<DoubledReason>,
+    /// Substantive deadlines only (#98). NULL on procedural deadlines and on substantive ones stored before rule
+    /// version `2026-12-03.6`, which the engine reads as judicial.
+    pub substantive_nature: Option<SubstantiveNature>,
     pub court_ref: Option<String>,
     /// Calculation trail, warnings and `rule_version` exactly as computed when the deadline was created.
     pub calculation: Option<serde_json::Value>,
@@ -115,6 +118,8 @@ pub fn request_for(deadline: &Deadline) -> Option<DeadlineRequest> {
         length: u32::try_from(deadline.length?).ok()?,
         unit: deadline.unit?,
         doubled_reason: deadline.doubled_reason,
+        // NULL for rows stored before rule version 2026-12-03.6: the engine reads it as judicial (#98).
+        substantive_nature: deadline.substantive_nature,
         court: deadline
             .court_ref
             .as_deref()
@@ -176,6 +181,8 @@ pub async fn create_deadline_for_case(
         length: Some(i32::try_from(request.length).unwrap_or(i32::MAX)),
         unit: Some(request.unit),
         doubled_reason: request.doubled_reason,
+        substantive_nature: (request.kind == DeadlineKind::Substantive)
+            .then(|| request.substantive_nature.unwrap_or_default()),
         court_ref: request.court.code(),
         calculation: Some(stored_calculation),
         soft_offset_days: i32::try_from(request.soft_offset_days).unwrap_or(0),
