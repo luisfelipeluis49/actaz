@@ -2,7 +2,7 @@ use laravel::auth::{Authenticate, Authenticated, RedirectIfAuthenticated};
 use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 
-use crate::http::handlers::{adm, auth, erp, site};
+use crate::http::handlers::{adm, auth, deadline_completions, deadline_previews, deadlines, erp, site};
 use crate::models::User;
 
 pub fn routes(route: &mut Router) {
@@ -126,6 +126,12 @@ pub fn routes(route: &mut Router) {
             .await
         });
         route.get("/erp/juridico/cases/{id}", erp::show_case);
+        // Deadlines (#24)
+        route.get("/erp/juridico/prazos", deadlines::index);
+        route.get("/erp/juridico/prazos/novo", deadlines::create);
+        route.post("/erp/juridico/prazos", deadlines::store);
+        route.get("/erp/juridico/prazos/calculo", deadline_previews::show);
+        route.post("/erp/juridico/prazos/{id}/conclusao", deadline_completions::store);
         route.get("/erp/juridico/documentos", |u: Authenticated<User>| async move {
             erp::module_placeholder(
                 u,

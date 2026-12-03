@@ -1,0 +1,84 @@
+use laravel::auth::Authenticated;
+use laravel::prelude::*;
+use laravel::time::civil;
+use serde_json::{Value, json};
+
+use crate::http::handlers::deadlines::find_firm_case;
+use crate::http::middleware::resolve_firm::FirmContext;
+use crate::models::deadline::{court_calendar, court_for};
+use crate::models::{DeadlinePolicy, User};
+use crate::support::deadlines::{
+    self, CourtRef, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit, MAX_LENGTH, TriggerKind,
+};
+
+/// Lenient query: a half-filled form yields `{ "ready": false }` instead of an error.
+#[laravel::query]
+pub struct DeadlinePreviewQuery {
+    pub legal_case_id: Option<i64>,
+    pub kind: Option<DeadlineKind>,
+    pub trigger_kind: Option<TriggerKind>,
+    pub trigger_date: Option<civil::Date>,
+    pub length: Option<u32>,
+    pub unit: Option<LengthUnit>,
+    pub doubled_reason: Option<DoubledReason>,
+    pub court_ref: Option<String>,
+    #[default = 2]
+    pub soft_offset_days: u32,
+}
+
+/// Live calculation trail for the creation form. Read-only: nothing is stored.
+pub async fn show(
+    Authenticated(user): Authenticated<User>,
+    Query(query): Query<DeadlinePreviewQuery>,
+) -> laravel::Result<Json<Value>> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(DeadlinePolicy::create, ctx.firm.id).await?;
+
+    let (Some(case_id), Some(kind), Some(trigger_kind), Some(trigger_date), Some(length), Some(unit)) = (
+        query.legal_case_id,
+        query.kind,
+        query.trigger_kind,
+        query.trigger_date,
+        query.length,
+        query.unit,
+    ) else {
+        return Ok(Json(json!({ "ready": false })));
+    };
+
+    let legal_case = find_firm_case(ctx.firm.id, case_id).await?;
+    let explicit_court = query.court_ref.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    if explicit_court.is_some_and(|code| CourtRef::parse(code).is_none()) {
+        return Ok(Json(json!({
+            "ready": true,
+            "error": "Informe o tribunal no formato J.TR do número CNJ (ex.: 8.26 para o TJSP).",
+        })));
+    }
+    if length == 0 || length > MAX_LENGTH || query.soft_offset_days > 30 {
+        return Ok(Json(
+            json!({ "ready": true, "error": "Revise a duração e a antecedência do prazo interno." }),
+        ));
+    }
+
+    let court = court_for(explicit_court, &legal_case);
+    let request = DeadlineRequest {
+        kind,
+        trigger_kind,
+        trigger_date,
+        length,
+        unit,
+        doubled_reason: query.doubled_reason,
+        court: court.clone(),
+        soft_offset_days: query.soft_offset_days,
+    };
+
+    let response = match deadlines::calculate(&request, &court_calendar()) {
+        Ok(calculation) => json!({
+            "ready": true,
+            "court_ref": court.code(),
+            "calculation": calculation,
+        }),
+        Err(error) => json!({ "ready": true, "error": error.to_string() }),
+    };
+
+    Ok(Json(response))
+}
