@@ -1,6 +1,6 @@
 use laravel::time::civil::Date;
 
-use super::calendar::{CourtRef, NonWorkingDays, is_in_recess};
+use super::calendar::{CourtRef, NonWorkingDays, NonWorkingKind, is_in_recess};
 use super::{
     Calculation, DeadlineError, DeadlineRequest, DoubledReason, LengthUnit, MAX_WALK_DAYS, RULE_VERSION, StepKind,
     TrailStep, TriggerKind, format_date_br, next_day, plus_days, push_warning, soft_target,
@@ -50,6 +50,38 @@ pub fn calculate(request: &DeadlineRequest, calendar: &dyn NonWorkingDays) -> Re
     let effective_length = doubled_length(request, &mut walk, &mut calculation)?;
     let last_counted = walk.count_business_days(start_date, effective_length)?;
     let fatal_date = walk.postpone_boundary(last_counted, Boundary::End)?;
+
+    // #98, item 7: Art. 224 §1º protracts a start day with "indisponibilidade da comunicação eletrônica". The
+    // postponement stays, and the fatal date without it is shown as the earlier, cautious alternative.
+    let outage_on_start = start_date != intimation_date
+        && walk
+            .reason(intimation_date)
+            .is_some_and(|r| r.kind == NonWorkingKind::SystemUnavailable);
+    if outage_on_start {
+        let mut alternative = Walk {
+            calendar,
+            court: &request.court,
+            trail: Vec::new(),
+        };
+        let alternative_last = alternative.count_business_days(intimation_date, effective_length)?;
+        let alternative_fatal = alternative.postpone_boundary(alternative_last, Boundary::End)?;
+        if alternative_fatal < fatal_date {
+            push_warning(
+                &mut calculation,
+                "start_postponed_by_outage",
+                format!(
+                    "O dia do começo ({}) teve indisponibilidade do sistema e foi protraído para {} (Art. 224, §1º, \
+                     CPC), o que leva o vencimento a {}. Sem essa protração, o vencimento seria {}: por cautela, \
+                     considere {}.",
+                    format_date_br(intimation_date),
+                    format_date_br(start_date),
+                    format_date_br(fatal_date),
+                    format_date_br(alternative_fatal),
+                    format_date_br(alternative_fatal)
+                ),
+            );
+        }
+    }
     walk.step(
         fatal_date,
         StepKind::Fatal,

@@ -182,6 +182,7 @@ The soft deadline is `soft_offset_days` business days before the fatal date (def
 | `2026-12-03.6` | Substantive deadlines are judicial or extrajudicial; extrajudicial ones extend only past weekends and civil holidays (#98, item 2). Stored deadlines are read as judicial. |
 | `2026-12-03.7` | New trigger `electronic_citation_confirmed` (#98, item 5). |
 | `2026-12-03.8` | Outage entries extend a deadline only if they qualify ("or" rule); outage entries recorded before keep their effect (#98, item 6). |
+| `2026-12-03.9` | When an outage postpones the start day, the fatal date without that postponement is shown in a warning (#98, item 7). Dates unchanged. |
 
 A stored calculation keeps the version that produced it. A recalculation (court calendar change, publication review)
 runs the current rules and proposes the new date for a user to accept; it never rewrites history silently.
@@ -350,6 +351,17 @@ editing an old entry pre-checks "ato do tribunal concede".
 Examples (TJSP, published Thu 05/03/2026, 5 business days, end day Thu 12/03/2026): outage 23h15–23h30 on 12/03 →
 **13/03/2026** (with the "e" warning); 45 minutes at 14h → **12/03/2026**; outages on 12/03 (23h) and 13/03 (act) →
 **Mon 16/03/2026**.
+
+### Item 7: the earlier date when an outage postpones the start day (rule `2026-12-03.9`)
+
+Art. 224 §1º CPC protracts the dia do começo when there is "indisponibilidade da comunicação eletrônica". The engine
+keeps that postponement (the statute says so), and when the start day was moved by a qualifying **outage** it also
+counts the deadline from the unmoved start day on a separate walk (the main trail stays clean) and reports that fatal
+date in the warning `start_postponed_by_outage` as the cautious one. Partial hours on the start day are not covered by
+this item and give no alternative.
+
+Example: TJSP, published Fri 27/11/2026 with eproc down 08h00–10h40 (160 minutes), 5 business days → start Mon 30/11,
+fatal **Mon 07/12/2026**; the warning gives **Fri 04/12/2026**.
 
 ## 3. Persistence, service and UI
 

@@ -541,3 +541,55 @@ fn consecutive_outage_days_extend_to_the_first_day_without_a_qualifying_outage()
     assert_eq!(one.fatal_date, d("2026-03-13"));
     assert!(one.has_warning("outage_not_qualifying"));
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Item 7: an outage that postpones the start day (Art. 224 §1º CPC) also shows the earlier fatal date.
+// ---------------------------------------------------------------------------------------------------------------
+
+#[test]
+fn an_outage_on_the_start_day_shows_the_earlier_fatal_date() {
+    // Published Fri 27/11/2026 with a qualifying outage (eproc 08h00–10h40, 160 minutes) → start day Mon 30/11
+    // (excluded): Tue 01/12 (1), Wed 02 (2), Thu 03 (3), Fri 04 (4), Mon 07/12/2026 (5).
+    // Without the postponement: start Fri 27/11 → Mon 30/11 (1), 01, 02, 03, Fri 04/12/2026 (5).
+    let request = procedural(TriggerKind::Publication, "2026-11-27", 5, "8.26");
+    let calendar = CourtCalendar::new(vec![outage("2026-11-27", minutes(160))], [2026]);
+
+    let result = calendar.calculate(&request).unwrap();
+    assert_eq!(result.start_date, d("2026-11-30"));
+    assert_eq!(result.fatal_date, d("2026-12-07"));
+    let message = warning(&result, "start_postponed_by_outage");
+    assert!(message.contains("04/12/2026"));
+    assert!(message.contains("07/12/2026"));
+    assert_eq!(result.rule_version, RULE_VERSION);
+
+    // An entry recorded before #98 (treated as granted) postpones the same way and shows the same alternative.
+    let legacy = CourtCalendar::new(vec![outage("2026-11-27", None)], [2026])
+        .calculate(&request)
+        .unwrap();
+    assert_eq!(legacy.fatal_date, d("2026-12-07"));
+    assert!(warning(&legacy, "start_postponed_by_outage").contains("04/12/2026"));
+
+    // Partial hours on the start day also postpone it (Art. 224 §1º), but item 7 is about outages only.
+    let partial = CourtCalendar::new(
+        vec![entry(
+            "cinzas",
+            CalendarEntryType::PartialHours,
+            "2026-11-27",
+            "2026-11-27",
+            "Expediente a partir das 13h",
+        )],
+        [2026],
+    )
+    .calculate(&request)
+    .unwrap();
+    assert_eq!(partial.fatal_date, d("2026-12-07"));
+    assert!(!partial.has_warning("start_postponed_by_outage"));
+
+    // A non-qualifying outage (45 minutes) does not postpone the start: fatal Fri 04/12/2026, no alternative needed.
+    let short = CourtCalendar::new(vec![outage("2026-11-27", minutes(45))], [2026])
+        .calculate(&request)
+        .unwrap();
+    assert_eq!(short.fatal_date, d("2026-12-04"));
+    assert!(!short.has_warning("start_postponed_by_outage"));
+    assert!(short.has_warning("outage_not_qualifying"));
+}

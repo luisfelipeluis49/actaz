@@ -25,8 +25,9 @@ pub use court_calendar::{CalendarEntryRef, CalendarEntryType, CourtCalendar, Loc
 /// History (see `docs/domain/deadlines.md` §2 "Rule versions"): `.1` national calendar only; `.2` per-court calendar
 /// (#25); `.3` Lei 5.010/1966 Art. 62 in the higher courts (#98); `.4` doubling warnings (#98); `.5` recess warning
 /// periods for substantive deadlines (#98); `.6` judicial vs extrajudicial substantive deadlines (#98);
-/// `.7` electronic citation confirmed trigger (#98); `.8` outage qualification, the "or" rule (#98).
-pub const RULE_VERSION: &str = "2026-12-03.8";
+/// `.7` electronic citation confirmed trigger (#98); `.8` outage qualification, the "or" rule (#98);
+/// `.9` earlier alternative when an outage postpones the start day (#98).
+pub const RULE_VERSION: &str = "2026-12-03.9";
 
 /// Upper bound on any day-by-day walk, so a misconfigured calendar can never loop forever.
 const MAX_WALK_DAYS: u32 = 20_000;
