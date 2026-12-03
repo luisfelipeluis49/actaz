@@ -34,12 +34,20 @@ pub fn calculate(request: &DeadlineRequest, calendar: &dyn NonWorkingDays) -> Re
         warnings: Vec::new(),
         rule_version: RULE_VERSION.to_string(),
         calendar_entries: Vec::new(),
+        channels: None,
     };
 
     // TODO(legal): Art. 231 V makes "o dia útil seguinte à consulta" the dia do começo, which Art. 224 then excludes.
     // We treat the notification date itself as the excluded start day (the earlier, conservative reading).
     let intimation_date = walk.intimation_date(request, &mut calculation)?;
-    let start_date = walk.postpone_boundary(intimation_date, Boundary::Start)?;
+    // #103, I5 (#81 round 2): for a confirmed electronic citation the 5th business day after the confirmation is the
+    // first counted day, whatever the 4th day's hours (Res. CNJ 455/2022 Art. 20 §3º-B, "começa a correr no quinto dia
+    // útil"); the 4th day is only the arithmetic step before it and is never protracted under Art. 224 §1º.
+    let start_date = if request.trigger_kind == TriggerKind::ElectronicCitationConfirmed {
+        intimation_date
+    } else {
+        walk.postpone_boundary(intimation_date, Boundary::Start)?
+    };
     walk.step(
         start_date,
         StepKind::StartDay,
@@ -50,6 +58,24 @@ pub fn calculate(request: &DeadlineRequest, calendar: &dyn NonWorkingDays) -> Re
     let effective_length = doubled_length(request, &mut walk, &mut calculation)?;
     let last_counted = walk.count_business_days(start_date, effective_length)?;
     let fatal_date = walk.postpone_boundary(last_counted, Boundary::End)?;
+
+    // #103, I8 (#81 round 2): reduced hours on the end day protract it (Art. 224 §1º), but in electronic records the
+    // court's system may already accept filings that day, so the original date is recommended.
+    if fatal_date != last_counted
+        && walk
+            .reason(last_counted)
+            .is_some_and(|r| r.kind == NonWorkingKind::PartialHours)
+    {
+        push_warning(
+            &mut calculation,
+            "end_postponed_partial_hours",
+            format!(
+                "Vencimento adiado por expediente reduzido (art. 224, § 1º, CPC). Em autos eletrônicos, recomenda-se \
+                 protocolar até a data original ({}) por segurança.",
+                format_date_br(last_counted)
+            ),
+        );
+    }
 
     // #98, item 7: Art. 224 §1º protracts a start day with "indisponibilidade da comunicação eletrônica". The
     // postponement stays, and the fatal date without it is shown as the earlier, cautious alternative.
@@ -148,9 +174,10 @@ fn doubled_length(
     // statute sets a prazo próprio (docs/domain/deadlines.md §2a, item 4).
     let message = match reason {
         DoubledReason::CoPartiesDistinctCounsel => {
-            "Art. 229 CPC: a contagem em dobro não se aplica a processos em autos eletrônicos (§2º) e cessa se, \
-             havendo apenas 2 réus, a defesa for oferecida por apenas um deles (§1º). Também não se aplica nos \
-             Juizados Especiais (entendimento jurisprudencial, pela celeridade do rito). Confirme antes de usar."
+            "Art. 229 CPC: a contagem em dobro não se aplica a processos em autos eletrônicos (§2º, vedação legal \
+             expressa) e cessa se, havendo apenas 2 réus, a defesa for oferecida por apenas um deles (§1º). Também \
+             não se aplica nos Juizados Especiais da Lei 9.099/1995 (vedação jurisprudencial, pela celeridade do \
+             rito; não há artigo de lei). Confirme antes de usar."
         }
         DoubledReason::PublicProsecutor => {
             "Art. 180 §2º CPC: não há contagem em dobro quando a lei estabelecer prazo próprio para o Ministério Público. \
@@ -160,9 +187,10 @@ fn doubled_length(
             "Art. 183 §2º CPC: não há contagem em dobro quando a lei estabelecer, de forma expressa, prazo próprio para o \
              ente público, como a impugnação ao cumprimento de sentença (Art. 535 CPC, 30 dias), os embargos à execução \
              (Art. 910 CPC, 30 dias) e as informações da autoridade coatora no mandado de segurança (Lei 12.016/2009, \
-             Art. 7º, I, 10 dias). Também não há dobra nos Juizados Especiais Federais e da Fazenda Pública \
-             (Lei 10.259/2001, Art. 9º; Lei 12.153/2009, Art. 7º: \"Não haverá prazo diferenciado\") nem no controle \
-             concentrado de constitucionalidade (entendimento jurisprudencial). O prazo conta da intimação pessoal."
+             Art. 7º, I, 10 dias). Nos Juizados Especiais Federais e da Fazenda Pública há vedação legal expressa \
+             (Leis 10.259/2001 art. 9º e 12.153/2009 art. 7º: \"Não haverá prazo diferenciado\"). No controle \
+             concentrado de constitucionalidade há vedação jurisprudencial (STF; não há artigo de lei). O prazo conta \
+             da intimação pessoal."
         }
         DoubledReason::PublicDefender => {
             "Art. 186 §4º CPC: não há contagem em dobro quando a lei estabelecer prazo próprio para a Defensoria Pública. \
@@ -325,6 +353,7 @@ impl Walk<'_> {
                         Some("Art. 231, IX, CPC"),
                     );
                 }
+                let fifth = self.peek_next_business_day(start)?;
                 push_warning(
                     calculation,
                     "electronic_citation_reading",
@@ -334,11 +363,39 @@ impl Walk<'_> {
                          confirmação ({}) foi tratado como o primeiro dia contado (leitura mais cedo). Pela leitura literal \
                          do Art. 231, IX, com o Art. 224, o 5º dia útil seria o dia do começo, excluído, e o prazo \
                          terminaria um dia útil depois.",
-                        format_date_br(self.peek_next_business_day(start)?)
+                        format_date_br(fifth)
                     ),
                 );
+                // #103, I5: recess and suspension days count among the 5, but if the 5th falls in one of them the
+                // counting starts on the first business day after it.
+                let suspended = |date: Date| {
+                    is_in_recess(date)
+                        || self
+                            .reason(date)
+                            .is_some_and(|r| r.kind == NonWorkingKind::DeadlineSuspension)
+                };
+                if suspended(fifth) {
+                    let mut first = fifth;
+                    for _ in 0..MAX_WALK_DAYS {
+                        if !suspended(first) && !self.is_excluded(first) {
+                            break;
+                        }
+                        first = next_day(first)?;
+                    }
+                    push_warning(
+                        calculation,
+                        "electronic_citation_fifth_day_suspended",
+                        format!(
+                            "O 5º dia útil após a confirmação ({}) cai no recesso forense ou numa suspensão de prazos: \
+                             a contagem começa no primeiro dia útil seguinte, {}.",
+                            format_date_br(fifth),
+                            format_date_br(first)
+                        ),
+                    );
+                }
                 Ok(start)
             }
+            TriggerKind::BackwardFromEvent => Err(DeadlineError::InvalidBackwardDeadline),
             TriggerKind::Manual => {
                 self.step(
                     trigger,

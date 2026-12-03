@@ -91,6 +91,7 @@ pub async fn store(
         substantive_nature: None,
         court: court_for(explicit_court, &legal_case),
         soft_offset_days: form.soft_offset_days,
+        alternate_trigger: None,
     };
 
     let deadline = create_deadline_for_case(

@@ -28,6 +28,7 @@ fn procedural(trigger_kind: TriggerKind, trigger: &str, length: u32, court_code:
         substantive_nature: None,
         court: court(court_code),
         soft_offset_days: 2,
+        alternate_trigger: None,
     }
 }
 
@@ -36,7 +37,7 @@ fn procedural(trigger_kind: TriggerKind, trigger: &str, length: u32, court_code:
 // ---------------------------------------------------------------------------------------------------------------
 
 #[test]
-fn art_62_applies_to_the_higher_courts_but_not_to_the_stf_or_regional_courts() {
+fn art_62_applies_to_the_higher_courts_and_the_stf_but_not_to_regional_courts() {
     // Carnaval 2026: Easter Sun 05/04/2026 − 48 = Mon 16/02, − 47 = Tue 17/02 (Art. 62, III).
     // Published Thu 12/02/2026, 5 business days.
     //   Art. 62 applies: Fri 13 (1), Mon 16 and Tue 17 skipped, Wed 18 (2), Thu 19 (3), Fri 20 (4), Mon 23/02 (5).
@@ -47,7 +48,7 @@ fn art_62_applies_to_the_higher_courts_but_not_to_the_stf_or_regional_courts() {
         ("6.00", "2026-02-23", "TSE"),
         ("7.00", "2026-02-23", "STM"),
         ("4.03", "2026-02-23", "TRF3 (unchanged)"),
-        ("1.00", "2026-02-19", "STF stays on its own calendar (spike 0092)"),
+        ("1.00", "2026-02-23", "STF since rule 2026-12-04.7 (#81 round 2, H4)"),
         ("5.02", "2026-02-19", "TRT2 is not a Tribunal Superior"),
         ("8.26", "2026-02-19", "TJSP without a local calendar"),
     ] {
@@ -80,10 +81,10 @@ fn art_62_applies_to_the_higher_courts_but_not_to_the_stf_or_regional_courts() {
 
 #[test]
 fn art_62_court_predicate() {
-    for code in ["4.03", "3.00", "5.00", "6.00", "7.00"] {
+    for code in ["4.03", "3.00", "5.00", "6.00", "7.00", "1.00"] {
         assert!(court(code).observes_federal_justice_holidays(), "{code}");
     }
-    for code in ["1.00", "5.02", "6.26", "7.01", "8.26", "9.13"] {
+    for code in ["5.02", "6.26", "7.01", "8.26", "9.13"] {
         assert!(!court(code).observes_federal_justice_holidays(), "{code}");
     }
     assert!(!CourtRef::unknown().observes_federal_justice_holidays());
@@ -126,9 +127,9 @@ fn doubling_warnings_name_every_statutory_exception() {
         "Art. 535 CPC",
         "Art. 910 CPC",
         "Lei 12.016/2009",
-        "Lei 10.259/2001, Art. 9º",
-        "Lei 12.153/2009, Art. 7º",
-        "controle concentrado",
+        // #103, I2: the legal bans and the case-law ban are told apart (wording of the #81 round-2 decision).
+        "vedação legal expressa (Leis 10.259/2001 art. 9º e 12.153/2009 art. 7º",
+        "controle concentrado de constitucionalidade há vedação jurisprudencial",
     ] {
         assert!(conditions.contains(expected), "missing {expected}: {conditions}");
     }
@@ -148,6 +149,8 @@ fn doubling_warnings_name_every_statutory_exception() {
     let message = warning(&co_parties, "doubled_deadline_conditions");
     assert!(message.contains("autos eletrônicos"));
     assert!(message.contains("Juizados Especiais"));
+    assert!(message.contains("Lei 9.099/1995 (vedação jurisprudencial"));
+    assert!(message.contains("§2º, vedação legal"));
     assert!(co_parties.has_warning("doubling_does_not_stack"));
 
     // Without doubling, none of these warnings appear.
@@ -189,6 +192,7 @@ fn substantive_days(trigger: &str, days: u32, court_code: &str) -> DeadlineReque
         substantive_nature: None,
         court: court(court_code),
         soft_offset_days: 2,
+        alternate_trigger: None,
     }
 }
 

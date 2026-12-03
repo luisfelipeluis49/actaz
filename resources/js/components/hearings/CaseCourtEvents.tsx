@@ -21,6 +21,8 @@ export default function CaseCourtEvents({ caseId }: { caseId: number }) {
                 hearings={section.hearings}
                 members={section.members}
                 canManage={section.can_manage}
+                hearingRules={section.hearing_rules}
+                canCreateDeadlines={section.can_create_deadlines}
             />
             <ExpertExaminationsSection
                 caseId={caseId}

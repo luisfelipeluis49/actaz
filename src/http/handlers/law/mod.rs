@@ -21,6 +21,8 @@ pub mod deadline_starts;
 pub mod expert_examination_deadlines;
 pub mod expert_examinations;
 pub mod filing_proofs;
+// Deadlines counted back from a hearing (#103, F4)
+pub mod hearing_deadlines;
 pub mod hearings;
 pub mod publications;
 // Stagnation alerts (#31) and statutory stall periods (#106)
