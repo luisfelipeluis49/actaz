@@ -138,7 +138,7 @@ docs/
 - **Scope Discipline:** one issue → one PR. If scope expands, open a follow-up issue.
 - **Tests First:** write tests first for domain logic; run `make check` before pushing.
 - **Documentation & ADRs:** update docs, glossary, and `AGENTS.md` when conventions change; write an ADR in `docs/adr/` for every architectural decision.
-- **Legal Uncertainty:** if unsure about a Brazilian legal or procedural rule, leave `TODO(legal)` and open a `needs-legal-review` issue instead of guessing.
+- **Legal Uncertainty:** if unsure about a Brazilian legal or procedural rule, don't guess: add the question to the open AI legal-review round in #81 (the owner sends it to Gemini). **Gemini's answers are the decisions** and are implemented as given; a lawyer reviews only the finished product, so no work waits on counsel. Until a question is answered, use the reading that gives the earlier fatal date and leave `TODO(legal)` as a pointer for that final review.
 - **Migration Safety:** migrations are forward-only; never edit a migration that has already run in shared/production environments, and never force-push `main`.
 
 ---
