@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import CaseStatusBadge from '../../../../components/erp/CaseStatusBadge';
 import CaseConfidentialityPanel, { type Confidentiality } from '../../../../components/law/CaseConfidentialityPanel';
 import CaseCourtEvents from '../../../../components/hearings/CaseCourtEvents';
+import StfLawyersNote from '../../../../components/law/StfLawyersNote';
 import { PublicationReviewWarning } from '../../../../components/deadlines/PublicationReviews';
 import {
     activityLabels,
@@ -301,6 +302,7 @@ export default function Show({
                         )}
                     </Section>
 
+                    <StfLawyersNote caseNumber={legal_case.case_number} />
                     <CaseCourtEvents caseId={legal_case.id} />
                 </div>
 
