@@ -17,6 +17,10 @@ pub struct CourtRef {
 
 /// CNJ segment `J = 4`: Justiça Federal (Res. CNJ 65/2008).
 const FEDERAL_JUSTICE_SEGMENT: u8 = 4;
+/// CNJ segment `J = 3`: Superior Tribunal de Justiça (Res. CNJ 65/2008).
+const STJ_SEGMENT: u8 = 3;
+/// CNJ segments `J = 5, 6, 7` (Trabalho, Eleitoral, Militar da União): with `TR = 00` they are the TST, TSE and STM.
+const HIGHER_COURT_SEGMENTS_WITH_TR_00: [u8; 3] = [5, 6, 7];
 
 impl CourtRef {
     pub fn unknown() -> Self {
@@ -79,10 +83,27 @@ impl CourtRef {
         })
     }
 
-    /// Lei 5.010/1966 organizes the Justiça Federal; Art. 62 holidays apply only when the court is known to be federal.
-    /// TODO(legal): whether Art. 62 days ("inclusive nos Tribunais Superiores") apply to superior, labour or state courts.
+    /// CNJ segment `J = 4` (Justiça Federal, Res. CNJ 65/2008).
     pub fn is_federal_justice(&self) -> bool {
         self.segment == Some(FEDERAL_JUSTICE_SEGMENT)
+    }
+
+    /// Whether the Lei 5.010/1966 Art. 62 holidays apply: "Além dos fixados em lei, serão feriados na Justiça Federal,
+    /// inclusive nos Tribunais Superiores". That is the Justiça Federal (J = 4), the STJ (J = 3) and the TST, TSE and
+    /// STM (J = 5, 6, 7 with TR = 00) since rule version `2026-12-03.3` (#98). The STF (J = 1) keeps its own calendar
+    /// (spike 0092), and the regional labour, electoral and military courts are not "Tribunais Superiores".
+    /// TODO(legal): whether Art. 62 also binds the regional labour courts (court-calendar.md L2).
+    pub fn observes_federal_justice_holidays(&self) -> bool {
+        match (self.segment, self.tribunal) {
+            (Some(FEDERAL_JUSTICE_SEGMENT | STJ_SEGMENT), _) => true,
+            (Some(segment), Some(0)) => HIGHER_COURT_SEGMENTS_WITH_TR_00.contains(&segment),
+            _ => false,
+        }
+    }
+
+    /// Whether the court is one of the "Tribunais Superiores" of Lei 5.010/1966 Art. 62 (STJ, TST, TSE, STM).
+    pub fn is_higher_court(&self) -> bool {
+        self.observes_federal_justice_holidays() && !self.is_federal_justice()
     }
 }
 
@@ -157,7 +178,8 @@ pub trait NonWorkingDays {
     }
 }
 
-/// Production calendar: weekends, national holidays, and Justiça Federal holidays (Lei 5.010/1966, Art. 62).
+/// Production calendar: weekends, national holidays, and the Lei 5.010/1966 Art. 62 holidays of the Justiça Federal
+/// and the higher courts ([`CourtRef::observes_federal_justice_holidays`]).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NationalCalendar;
 
@@ -167,8 +189,8 @@ impl NonWorkingDays for NationalCalendar {
             return Some(reason);
         }
 
-        if court.is_federal_justice()
-            && let Some(reason) = federal_justice_holiday(date)
+        if court.observes_federal_justice_holidays()
+            && let Some(reason) = federal_justice_holiday(court, date)
         {
             return Some(reason);
         }
@@ -242,12 +264,17 @@ fn national_holiday(date: Date) -> Option<NonWorkingReason> {
 }
 
 /// Lei 5.010/1966, Art. 62 (inciso IV com redação da Lei 6.741/1979).
-fn federal_justice_holiday(date: Date) -> Option<NonWorkingReason> {
+fn federal_justice_holiday(court: &CourtRef, date: Date) -> Option<NonWorkingReason> {
     let (month, day) = (date.month(), date.day());
+    let label = if court.is_higher_court() {
+        "feriado forense (Lei 5.010/1966, Art. 62, inclusive nos Tribunais Superiores)"
+    } else {
+        "feriado da Justiça Federal"
+    };
 
     if (month == 12 && day >= 20) || (month == 1 && day <= 6) {
         return Some(federal(
-            "feriado da Justiça Federal — 20/12 a 06/01",
+            &format!("{label} — 20/12 a 06/01"),
             "Lei 5.010/1966, Art. 62, I",
         ));
     }
@@ -256,15 +283,12 @@ fn federal_justice_holiday(date: Date) -> Option<NonWorkingReason> {
     let offset = (date - easter).get_days();
     if (-4..=0).contains(&offset) {
         return Some(federal(
-            "feriado da Justiça Federal — Semana Santa",
+            &format!("{label} — Semana Santa"),
             "Lei 5.010/1966, Art. 62, II",
         ));
     }
     if offset == -48 || offset == -47 {
-        return Some(federal(
-            "feriado da Justiça Federal — Carnaval",
-            "Lei 5.010/1966, Art. 62, III",
-        ));
+        return Some(federal(&format!("{label} — Carnaval"), "Lei 5.010/1966, Art. 62, III"));
     }
 
     let name = match (month, day) {
@@ -276,7 +300,7 @@ fn federal_justice_holiday(date: Date) -> Option<NonWorkingReason> {
     };
 
     Some(federal(
-        &format!("feriado da Justiça Federal — {name}"),
+        &format!("{label} — {name}"),
         "Lei 5.010/1966, Art. 62, IV (redação da Lei 6.741/1979)",
     ))
 }

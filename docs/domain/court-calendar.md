@@ -180,7 +180,9 @@ The TJSP data comes from TJSP's own feed as recorded in spike 0008 (2026-12-02).
 
 The spike's list (L1–L11) still applies. Items that the implementation depends on:
 
-- **L2:** whether Law 5.010/1966 Art. 62 binds the labour justice. TRT2's 01/11 and recess come from its own calendar.
+- **L2:** whether Law 5.010/1966 Art. 62 binds the regional labour courts. TRT2's 01/11 and recess come from its own
+  calendar. Since #98 the engine applies Art. 62 to the TST (and STJ, TSE, STM), because the article names the
+  "Tribunais Superiores"; see [deadlines.md §2a](deadlines.md).
 - **L4:** whether a court-open `deadline_suspension` day counts as a business day for the publication date (Art. 224
   §2º). The engine treats it as a business day.
 - **L5:** whether entries limited to physical or electronic records, or in-person-only suspensions, affect other cases.

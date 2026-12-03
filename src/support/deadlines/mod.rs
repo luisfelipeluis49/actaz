@@ -21,7 +21,10 @@ pub use calendar::{
 pub use court_calendar::{CalendarEntryRef, CalendarEntryType, CourtCalendar, LocalCalendarEntry};
 
 /// Identifies the rule set that produced a stored calculation, so later rule changes never silently rewrite history.
-pub const RULE_VERSION: &str = "2026-12-03.2";
+///
+/// History (see `docs/domain/deadlines.md` §2 "Rule versions"): `.1` national calendar only; `.2` per-court calendar
+/// (#25); `.3` Lei 5.010/1966 Art. 62 in the higher courts (#98).
+pub const RULE_VERSION: &str = "2026-12-03.3";
 
 /// Upper bound on any day-by-day walk, so a misconfigured calendar can never loop forever.
 const MAX_WALK_DAYS: u32 = 20_000;
@@ -271,8 +274,8 @@ fn calendar_warnings(request: &DeadlineRequest, calendar: &dyn NonWorkingDays, c
     let has_local_calendar = calendar.has_local_calendar(&request.court);
 
     if !has_local_calendar {
-        let scope = if request.court.is_federal_justice() {
-            "feriados nacionais, os feriados da Justiça Federal (Lei 5.010/1966, Art. 62)"
+        let scope = if request.court.observes_federal_justice_holidays() {
+            "feriados nacionais, os feriados da Justiça Federal e dos Tribunais Superiores (Lei 5.010/1966, Art. 62)"
         } else {
             "feriados nacionais"
         };
@@ -292,12 +295,13 @@ fn calendar_warnings(request: &DeadlineRequest, calendar: &dyn NonWorkingDays, c
         );
     }
 
-    if !request.court.is_federal_justice() && !has_local_calendar {
+    if !request.court.observes_federal_justice_holidays() && !has_local_calendar {
         push_warning(
             calculation,
             "movable_court_holidays_not_applied",
-            "Carnaval, Semana Santa, 11/08, 01/11 e 08/12 só são aplicados à Justiça Federal (Lei 5.010/1966, Art. 62). \
-             Para os demais tribunais dependem do calendário local do tribunal."
+            "Carnaval, Semana Santa, 11/08, 01/11 e 08/12 só são aplicados à Justiça Federal e aos Tribunais Superiores \
+             (STJ, TST, TSE e STM; Lei 5.010/1966, Art. 62). Para os demais tribunais, inclusive o STF, dependem do \
+             calendário local do tribunal."
                 .to_string(),
         );
     }

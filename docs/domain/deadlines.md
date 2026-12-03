@@ -98,7 +98,7 @@ The **Art. 220 recess is not part of the calendar.** It suspends the *course* of
 
 Three calendars are shipped:
 
-- `NationalCalendar`: weekends; the national holidays above, citing their statutes; and, **only when the court is in the Justiça Federal (CNJ J = 4)**, the Art. 62 holidays, with Easter computed by the Gregorian algorithm.
+- `NationalCalendar`: weekends; the national holidays above, citing their statutes; and, **only when the court is in the Justiça Federal (CNJ J = 4) or is a Tribunal Superior (STJ, J = 3; TST, TSE and STM, J = 5, 6, 7 with TR = 00)**, the Art. 62 holidays, with Easter computed by the Gregorian algorithm. See §2a, item 1.
 - `CourtCalendar` (production, #25): `NationalCalendar` plus the court's calendar entries for the firm, loaded from the database before the engine runs. See [court-calendar.md](court-calendar.md).
 - `FixtureCalendar` (tests): weekends-only or national as a base, plus explicit entries and an optional "local calendar configured" flag.
 
@@ -147,7 +147,18 @@ The soft deadline is `soft_offset_days` business days before the fatal date (def
   - `doubled_deadline_conditions`, `tacit_intimation_review`, `manual_trigger`, `publication_on_non_working_day`.
   - `substantive_extension_review`, `substantive_ends_in_recess`, `soft_deadline_clamped`, `calendar_before_2003`.
 - **`calendar_entries`** (#25): `[{entry_key, revision}]` of the court calendar entries in force during the calculation window.
-- **`rule_version`** (currently `2026-12-03.2`; `.1` had no per-court calendar) is stored with every calculation. Any change to the rules must bump it, add tests citing the rule, and leave stored calculations untouched.
+- **`rule_version`** (see "Rule versions" below) is stored with every calculation. Any change to the rules must bump it, add tests citing the rule, and leave stored calculations untouched.
+
+### Rule versions
+
+| Version | Change |
+| --- | --- |
+| `2026-12-03.1` | National calendar only (#24). |
+| `2026-12-03.2` | Per-court calendar (#25). |
+| `2026-12-03.3` | Lei 5.010/1966 Art. 62 also in the STJ, TST, TSE and STM (#98, item 1). |
+
+A stored calculation keeps the version that produced it. A recalculation (court calendar change, publication review)
+runs the current rules and proposes the new date for a user to accept; it never rewrites history silently.
 
 ### Worked examples (from `tests/deadline_engine.rs`)
 
@@ -160,6 +171,34 @@ The soft deadline is `soft_offset_days` business days before the fatal date (def
 | Tacit electronic intimation | sent Mon 02/03/2026, 5 business days | tacit Thu 12/03 → **Thu 19/03/2026** |
 | Substantive 31/01 + 1 month | 31/01/2027 | **Mon 01/03/2027** |
 | Leap day + 1 year | 29/02/2024 | 01/03/2025 (Sat) → §1º → **Mon 03/03/2025** |
+
+## 2a. Corrections from the #81 legal review (#98)
+
+Source: the triaged legal review on #81 (AI output, spot-checked; it is not legal advice). Tests:
+`tests/deadline_engine_corrections.rs`, one group per item. Precedent numbers from that review are **not** relied on
+anywhere: only the statutes quoted here.
+
+**Principle: the earlier date when in doubt.** Each correction below keeps the engine on the earlier (safe) date
+whenever the law is unclear, and shows the alternative in a warning. The exception is item 1, where the statute itself
+says the Art. 62 days are holidays in the higher courts, which moves those deadlines later.
+
+### Item 1: Lei 5.010/1966 Art. 62 in the higher courts (rule `2026-12-03.3`)
+
+Art. 62: "Além dos fixados em lei, serão feriados na Justiça Federal, **inclusive nos Tribunais Superiores**: […]"
+(quoted in full in §1). The engine now applies the Art. 62 days to:
+
+| Court | CNJ `J.TR` |
+| --- | --- |
+| Justiça Federal (as before) | `4.xx` |
+| STJ | `3.00` (any TR with J = 3) |
+| TST | `5.00` |
+| TSE | `6.00` |
+| STM | `7.00` |
+
+The STF (`1.00`) stays out: it is outside Res. CNJ 455/2022 and keeps its own calendar (spike 0092). Regional courts
+(TRT, TRE, military courts) are not "Tribunais Superiores" and get national holidays plus their own court calendar.
+This moves deadlines in those four courts **later**, because the statute says so explicitly. Example: published Thu
+12/02/2026 at the TST, 5 business days → Mon 23/02/2026 (Carnaval 16–17/02 skipped); at the TRT2 → Thu 19/02/2026.
 
 ## 3. Persistence, service and UI
 
@@ -196,7 +235,7 @@ If the source later cancels or changes that publication, each open deadline crea
 1. **Art. 224 §1º mid-period:** confirm that a day with reduced hours or a system outage *inside* the period counts as a business day, so that only start and end days are postponed.
 2. **Art. 231 V × Art. 224 caput:** the engine counts from the first business day after the consultation or tacit date (earlier reading). The literal combined reading would start one business day later. Confirm.
 3. **Tacit electronic intimation (Lei 11.419 Art. 5º §3º):** does a 10th day that falls on a non-business day, or inside the recess, shift? The engine does not shift it (earlier date). Domicílio Judicial Eletrônico specifics are pending spike #7.
-4. **Carnaval, Holy Week and other Art. 62 days for courts outside the Justiça Federal:** state courts (e.g. TJSP), labour courts (TRT/TST) and the superior courts ("inclusive nos Tribunais Superiores"). The engine applies Art. 62 only when CNJ J = 4. Superior courts and labour courts get national holidays only until #25.
+4. **Carnaval, Holy Week and other Art. 62 days for courts outside the Justiça Federal and the higher courts:** state courts (e.g. TJSP) and regional labour courts (TRT). Since #98 the engine applies Art. 62 to J = 4 and to the STJ, TST, TSE and STM; the others depend on their court calendar (#25). Whether Art. 62 binds the regional labour courts stays open (court-calendar.md L2).
 5. **CC Art. 132 §1º:** does "feriado" include Saturdays and Sundays, and does the extension apply to *decadência*? The engine extends and shows the nominal date in a warning. The extension also walks through **court-specific** holidays. For a Justiça Federal court, an end date of 25/12 becomes 07/01 because of Art. 62 I. Whether court-specific holidays extend substantive deadlines is unresolved.
 6. **Substantive deadlines ending in the recess:** for example, case-law extensions for filing deadlines (MS 120 days). Currently a warning only.
 7. **Court suspensions (`DeadlineSuspension`, spike L4):** confirm that they suspend counting without affecting the Art. 224 §2º publication date, as the engine models the Art. 220 recess.
