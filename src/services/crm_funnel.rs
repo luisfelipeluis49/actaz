@@ -6,9 +6,8 @@ use serde_json::json;
 use crate::events::{OpportunityLost, OpportunityStageChanged, OpportunityWon};
 use crate::models::funnel_stage::FunnelStage;
 use crate::models::opportunity::Opportunity;
-use crate::services::follow_ups;
 use crate::models::{User, record_activity};
-use crate::services::crm_conflicts;
+use crate::services::{crm_conflicts, follow_ups};
 
 pub const INTAKE_TITLE: &str = "Atendimento inicial";
 

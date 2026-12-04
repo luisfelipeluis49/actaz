@@ -397,7 +397,7 @@ async fn run_screening(
     let cleared: HashSet<_> = query!(
         "SELECT DISTINCT fingerprint
          FROM conflict_clearances CROSS JOIN LATERAL jsonb_array_elements_text(fingerprints) AS f(fingerprint)
-         WHERE firm_id = {firm_id} AND opportunity_id = {opportunity_id} AND jsonb_exists({keys}::jsonb, fingerprint)"
+         WHERE firm_id = {firm_id} AND opportunity_id = {opportunity_id} AND fingerprint IN (SELECT jsonb_array_elements_text({keys}::jsonb))"
     )
     .select_as::<(String,)>()
     .await?
