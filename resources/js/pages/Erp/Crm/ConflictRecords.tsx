@@ -7,6 +7,7 @@ interface Props {
     firm: { name: string };
     records: {
         id: number;
+        kind: 'ex_lead' | 'ex_cliente';
         name: string;
         opponents: string[];
         triage_date: string;
@@ -21,29 +22,46 @@ export default function ConflictRecords({ firm, records }: Props) {
             {records.length === 0 ? (
                 <p>{retentionText.empty}</p>
             ) : (
-                <ul className="grid gap-4 lg:grid-cols-2">
-                    {records.map((record) => (
-                        <li key={record.id} className="rounded-lg border border-slate-200 bg-white p-4">
-                            <h2 className="font-semibold [overflow-wrap:anywhere]">{record.name}</h2>
-                            <dl className="mt-3 grid gap-2 text-sm">
-                                {record.opponents.length > 0 && (
-                                    <div>
-                                        <dt className="font-medium">{retentionText.opponents}</dt>
-                                        <dd className="[overflow-wrap:anywhere]">{record.opponents.join(', ')}</dd>
-                                    </div>
-                                )}
-                                <div>
-                                    <dt className="font-medium">{retentionText.triagedOn}</dt>
-                                    <dd>{formatIsoDateBR(record.triage_date)}</dd>
-                                </div>
-                                <div>
-                                    <dt className="font-medium">{retentionText.erasedOn}</dt>
-                                    <dd>{formatIsoDateBR(record.erased_on)}</dd>
-                                </div>
-                            </dl>
-                        </li>
-                    ))}
-                </ul>
+                <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+                    <table className="w-full text-left text-sm">
+                        <thead className="border-b border-slate-200 bg-slate-50">
+                            <tr>
+                                <th scope="col" className="px-4 py-3 font-semibold">
+                                    {retentionText.kind}
+                                </th>
+                                <th scope="col" className="px-4 py-3 font-semibold">
+                                    {retentionText.name}
+                                </th>
+                                <th scope="col" className="px-4 py-3 font-semibold">
+                                    {retentionText.opponents}
+                                </th>
+                                <th scope="col" className="px-4 py-3 font-semibold">
+                                    {retentionText.triagedOn}
+                                </th>
+                                <th scope="col" className="px-4 py-3 font-semibold">
+                                    {retentionText.erasedOn}
+                                </th>
+                            </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200">
+                            {records.map((record) => (
+                                <tr key={record.id}>
+                                    <td className="px-4 py-3">
+                                        {record.kind === 'ex_cliente'
+                                            ? retentionText.formerClient
+                                            : retentionText.formerLead}
+                                    </td>
+                                    <td className="px-4 py-3 font-medium [overflow-wrap:anywhere]">{record.name}</td>
+                                    <td className="px-4 py-3 [overflow-wrap:anywhere]">
+                                        {record.opponents.join(', ') || '—'}
+                                    </td>
+                                    <td className="px-4 py-3">{formatIsoDateBR(record.triage_date)}</td>
+                                    <td className="px-4 py-3">{formatIsoDateBR(record.erased_on)}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
             )}
         </ErpLayout>
     );

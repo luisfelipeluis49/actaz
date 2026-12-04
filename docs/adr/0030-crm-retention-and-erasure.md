@@ -6,7 +6,7 @@
 
 ## Context
 
-CRM rules 4, 5 and 15 set separate retention periods for lost leads, unanswered intake and closed client engagements. Firm staff need a scoped erasure request and ethical conflict screening after eligible leads are erased.
+CRM rules 4, 5 and 15 set separate retention periods for lost leads, unanswered intake and closed client engagements. Firm staff need a scoped erasure request and ethical conflict screening after eligible leads and clients are erased.
 
 ## Decision
 
@@ -16,10 +16,11 @@ Erasure, audit, conflict retention and aggregate upserts share one transaction. 
 
 Retained opposing parties keep a plaintext normalized `name_key` in the JSON so trigram fuzzy screening can compare names, as it does in `opportunity_opposing_parties`. Display names and document numbers are encrypted. Document comparisons use firm-scoped blind indexes, which key rotation recomputes from the retained ciphertext. The record keeps the minimum evidence for conflict screening under LGPD art. 16 I and CED arts. 19–21. Rotation cannot rebuild indexes for earlier records that contain only a document index.
 
+When a former client is anonymized, keep one `ex_cliente` record if an opportunity has an opposing party or the client has a linked legal case. It contains the encrypted client identity, encrypted opposing-party names and documents with screening indexes, dates, and engagement start/end years. It has no purge date and exists only for conflict screening while the firm exists. This implements the #81 M3 round Q24 decision under CED arts. 19–21 and 35–36 and LGPD arts. 7º II and 16 I. Ex-lead records remain `ex_lead` and purge after five years.
+
 Closed client contacts are anonymized in place. Law and Domicílio links protect a contact against hard deletion because removing those links or cascading into M1 would affect a separate retention scope. A lead erased by request can have open opportunities. They roll up under the structured loss reason `outro`. The aggregate schema uses unique dimensions with nulls treated as equal to combine repeated processing across different contacts.
 
 ## Follow-ups
 
 - #38 will combine live opportunities with historical aggregates.
 - #59 will connect Vault attachment erasure.
-- The legal review still needs to decide whether to retain former-client conflict data after five years.

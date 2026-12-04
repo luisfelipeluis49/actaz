@@ -338,7 +338,7 @@ async fn run_screening(
                     }
                     budget.comparisons -= 1;
                     let matching_document = document.and_then(|index| other_documents.get(index));
-                    let matched_index = if source == Source::FormerLead {
+                    let matched_index = if matches!(source, Source::FormerLead | Source::FormerClient) {
                         candidate.document_index.as_deref()
                     } else {
                         matching_document.and(document)

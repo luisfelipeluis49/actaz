@@ -285,6 +285,7 @@ export const conflictText = {
     lead: 'Lead de outra oportunidade',
     lead_opponent: 'Parte contrária de outra oportunidade',
     former_lead_record: 'Ex-lead (registro de conflito)',
+    former_client_record: 'Ex-cliente (registro de conflito)',
     case_opponent: 'Parte contrária em processo',
     case_client: 'Cliente vinculado a processo',
     noSimilarity: 'A busca por nomes semelhantes está indisponível. A verificação compara nomes exatos e documentos.',
@@ -361,6 +362,9 @@ export const leadDistribution = {
 export const retentionText = {
     records: 'Registros de conflito',
     empty: 'Nenhum registro de conflito.',
+    kind: 'Tipo',
+    formerLead: 'Ex-lead',
+    formerClient: 'Ex-cliente',
     name: 'Nome',
     opponents: 'Partes contrárias',
     triagedOn: 'Triagem',
