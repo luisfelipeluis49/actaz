@@ -6,7 +6,7 @@ use laravel::validation::InvalidInput;
 use serde::Serialize;
 use serde_json::json;
 
-use super::{contact_interactions, funnel};
+use super::{contact_interactions, follow_ups, funnel};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::contact_consent::{ConsentPurpose, ContactConsentPolicy};
 use crate::models::contact_interaction::ContactInteractionPolicy;
@@ -196,6 +196,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(contact_id): 
     let can_log_interactions = ContactInteractionPolicy::create(&user, ctx.firm.id).await;
     let interactions = contact_interactions::timeline(ctx.firm.id, contact.id, legal_triage).await?;
     let opportunities = funnel::contact_opportunities(ctx.firm.id, contact.id).await?;
+    let follow_ups = follow_ups::for_contact(&user, ctx.firm.id, contact.id).await?;
     let can_edit_opportunities = legal_triage && OpportunityPolicy::manage(&user, ctx.firm.id).await;
     let opportunity_members = if can_edit_opportunities {
         funnel::eligible_members(ctx.firm.id).await?
@@ -219,6 +220,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(contact_id): 
             opportunities => opportunities,
             opportunity_members => opportunity_members,
             can_edit_opportunities => can_edit_opportunities,
+            follow_ups => follow_ups,
         },
     )
     .without_ssr()

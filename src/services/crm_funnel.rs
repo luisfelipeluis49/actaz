@@ -6,6 +6,7 @@ use crate::events::{OpportunityLost, OpportunityStageChanged, OpportunityWon};
 use crate::models::funnel_stage::FunnelStage;
 use crate::models::opportunity::Opportunity;
 use crate::models::record_activity;
+use crate::services::follow_ups;
 
 pub const INTAKE_TITLE: &str = "Atendimento inicial";
 
@@ -60,7 +61,10 @@ pub async fn create_initial_opportunity(
     .scalar::<i64>()
     .await?
     .ok_or_else(|| laravel::abort(500))?;
-    log_created(firm_id, actor_user_id, opportunity_id, contact_id, stage_id, None).await
+    log_created(firm_id, actor_user_id, opportunity_id, contact_id, stage_id, None).await?;
+    // Rule 7: the lead asked for service, so the intake opportunity gets its three follow-ups (#36, ADR 0024).
+    let requested_on = follow_ups::sao_paulo_date(laravel::now().timestamp())?;
+    follow_ups::schedule_for_intake(firm_id, opportunity_id, contact_id, requested_on, actor_user_id).await
 }
 
 /// Records a new opportunity with internal ids only; titles are firm-entered text and stay out of the log.
