@@ -6,8 +6,8 @@ use serde_json::json;
 use crate::events::{OpportunityLost, OpportunityStageChanged, OpportunityWon};
 use crate::models::funnel_stage::FunnelStage;
 use crate::models::opportunity::Opportunity;
-use crate::models::record_activity;
-use crate::services::follow_ups;
+use crate::models::{User, record_activity};
+use crate::services::{crm_conflicts, follow_ups};
 
 pub const INTAKE_TITLE: &str = "Atendimento inicial";
 
@@ -112,12 +112,13 @@ pub async fn has_proceedings_ground(firm_id: i64, contact_id: i64) -> laravel::R
 pub async fn move_to_stage(
     opportunity: Opportunity,
     stage: FunnelStage,
-    actor_user_id: i64,
+    actor: &User,
     loss_reason: Option<&str>,
-) -> laravel::Result<()> {
+) -> laravel::Result<Option<crm_conflicts::Report>> {
     if opportunity.stage_id == stage.id {
-        return Ok(());
+        return Ok(None);
     }
+    let actor_user_id = actor.id;
     let firm_id = opportunity.firm_id;
     let opportunity_id = opportunity.id;
     let contact_id = opportunity.contact_id;
@@ -129,6 +130,13 @@ pub async fn move_to_stage(
         .scalar::<i64>()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
+    if status == "won" {
+        let screening = crm_conflicts::screen(&opportunity, actor, true).await?;
+        if screening.report.unresolved {
+            crm_conflicts::log(&opportunity, actor, "opportunity.conflict_blocked", json!({})).await?;
+            return Ok(Some(screening.report));
+        }
+    }
     // TODO(#113): lost_at starts the six-month retention clock for a lost lead (rule 4).
     query!(
         "UPDATE opportunities
@@ -142,7 +150,6 @@ pub async fn move_to_stage(
     .await?;
 
     if status == "won" {
-        // TODO(#114): Run the conflict check under the contact lock and block conversion on a match.
         // Rule 1: a client's engagement rests on LGPD art. 7º V, recorded as in #117; art. 7º VI and
         // art. 11 II "d" cover the proceedings activity (ADR 0021).
         let converted = query!(
@@ -238,7 +245,7 @@ pub async fn move_to_stage(
             .await?;
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 async fn log_contact(

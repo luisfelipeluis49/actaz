@@ -224,6 +224,12 @@ impl LegalCase {
                     & LegalCase::firm_id.is_in(firms_with_permission(user_id, firm_id, SEALED_MANAGE_PERMISSION))))
     }
 
+    /// Visibility for disclosing case details where the caller has not separately checked the Law policy.
+    pub(crate) fn disclosure_visibility(user_id: i64, firm_id: i64) -> Condition {
+        Self::visible_to(user_id, firm_id)
+            & Self::firm_id.is_in(firms_with_permission(user_id, firm_id, "law.cases.view"))
+    }
+
     /// Subquery of the IDs of [`LegalCase::visible_to`], for `<linked>::legal_case_id.is_in(...)`.
     pub fn visible_ids(user_id: i64, firm_id: i64) -> Builder {
         LegalCase::query()

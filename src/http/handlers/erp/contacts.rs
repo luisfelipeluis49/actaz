@@ -208,7 +208,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(contact_id): 
     Ok(inertia::render(
         "Erp/Crm/ContactDetail",
         props! {
-            firm => ctx.firm,
+            firm => &ctx.firm,
             contact => &contact,
             subject => subject,
             description => description,
@@ -219,6 +219,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(contact_id): 
             legal_interactions => legal_triage,
             opportunities => opportunities,
             opportunity_members => opportunity_members,
+            can_manage_conflicts => OpportunityPolicy::manage_conflicts(&user, ctx.firm.id).await,
             can_edit_opportunities => can_edit_opportunities,
             follow_ups => follow_ups,
         },

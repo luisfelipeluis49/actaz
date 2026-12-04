@@ -33,6 +33,7 @@ interface Props {
     opportunity_members: { id: number; name: string }[];
     can_edit_opportunities: boolean;
     follow_ups: FollowUp[];
+    can_manage_conflicts: boolean;
 }
 
 export default function ContactDetail({
@@ -49,6 +50,7 @@ export default function ContactDetail({
     opportunity_members,
     can_edit_opportunities,
     follow_ups,
+    can_manage_conflicts,
 }: Props) {
     const form = useForm({});
     const { url } = usePage();
@@ -143,6 +145,7 @@ export default function ContactDetail({
                     opportunities={opportunities}
                     members={opportunity_members}
                     canEdit={can_edit_opportunities}
+                    canManageConflicts={can_manage_conflicts}
                 />
                 <ContactFollowUps followUps={follow_ups} />
                 <ContactInteractions

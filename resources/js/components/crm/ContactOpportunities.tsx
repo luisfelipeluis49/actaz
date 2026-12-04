@@ -1,6 +1,7 @@
 import { Form, Link } from '@inertiajs/react';
 import { useState } from 'react';
 import { funnelText as text, lossReasons, opportunityStatuses, practiceAreas } from '../../i18n/crm';
+import OpportunityConflicts from './OpportunityConflicts';
 import { CrmField, crmButton, crmField } from './Fields';
 import { busyProps, usePendingFocus } from './focus';
 
@@ -106,11 +107,13 @@ export default function ContactOpportunities({
     opportunities,
     members,
     canEdit,
+    canManageConflicts,
 }: {
     contactId: number;
     opportunities: ContactOpportunity[];
     members: Member[];
     canEdit: boolean;
+    canManageConflicts: boolean;
 }) {
     const [editing, setEditing] = useState<number | null>(null);
     const [notice, setNotice] = useState('');
@@ -153,6 +156,9 @@ export default function ContactOpportunities({
                                     </div>
                                 ))}
                             </dl>
+                            {canManageConflicts && (
+                                <OpportunityConflicts opportunityId={opportunity.id} title={opportunity.title} />
+                            )}
                             {canEdit &&
                                 (editing === opportunity.id ? (
                                     <Form
