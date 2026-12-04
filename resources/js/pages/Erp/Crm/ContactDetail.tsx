@@ -1,7 +1,9 @@
-import { Head, Link, useForm } from '@inertiajs/react';
+import { Head, Link, useForm, usePage } from '@inertiajs/react';
+import { useEffect } from 'react';
 import ContactInteractions, { type InteractionPage } from '../../../components/crm/ContactInteractions';
 import ContactOpportunities, { type ContactOpportunity } from '../../../components/crm/ContactOpportunities';
 import { crmButton } from '../../../components/crm/Fields';
+import ContactFollowUps, { type FollowUp } from '../../../components/crm/FollowUps';
 import { formatTimestampBR } from '../../../i18n/cases';
 import { consentPurposeLabels, crm, type ConsentPurpose } from '../../../i18n/crm';
 import ErpLayout from '../../../layouts/ErpLayout';
@@ -14,7 +16,12 @@ interface Consent {
 
 interface Props {
     firm: { name: string };
-    contact: { id: number; name: string; email: string | null; phone: string | null };
+    contact: {
+        id: number;
+        name: string;
+        email: string | null;
+        phone: string | null;
+    };
     subject: string | null;
     description: string | null;
     consents: Consent[];
@@ -25,6 +32,7 @@ interface Props {
     opportunities: ContactOpportunity[];
     opportunity_members: { id: number; name: string }[];
     can_edit_opportunities: boolean;
+    follow_ups: FollowUp[];
 }
 
 export default function ContactDetail({
@@ -40,8 +48,23 @@ export default function ContactDetail({
     opportunities,
     opportunity_members,
     can_edit_opportunities,
+    follow_ups,
 }: Props) {
     const form = useForm({});
+    const { url } = usePage();
+
+    // "Concluir e registrar interação" on a follow-up lands here with ?registrar=interacao.
+    useEffect(() => {
+        if (
+            !can_log_interactions ||
+            new URL(url, window.location.origin).searchParams.get('registrar') !== 'interacao'
+        ) {
+            return;
+        }
+        const heading = document.getElementById('interaction-form');
+        heading?.scrollIntoView({ block: 'start' });
+        heading?.focus();
+    }, [url, can_log_interactions]);
 
     function revoke(purpose: ConsentPurpose) {
         const message =
@@ -49,7 +72,9 @@ export default function ContactDetail({
                 ? `${crm.revokeConfirm}\n\n${crm.revokeSensitiveConfirm}`
                 : crm.revokeConfirm;
         if (window.confirm(message)) {
-            form.delete(`/erp/crm/contacts/${contact.id}/consents/${purpose}`, { preserveScroll: true });
+            form.delete(`/erp/crm/contacts/${contact.id}/consents/${purpose}`, {
+                preserveScroll: true,
+            });
         }
     }
 
@@ -119,6 +144,7 @@ export default function ContactDetail({
                     members={opportunity_members}
                     canEdit={can_edit_opportunities}
                 />
+                <ContactFollowUps followUps={follow_ups} />
                 <ContactInteractions
                     contactId={contact.id}
                     opportunities={opportunities}
