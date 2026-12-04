@@ -504,3 +504,31 @@ async fn funnel_seeds_default_stages_for_new_firms(_app: Application) -> laravel
     assert!(duplicate.is_err());
     Ok(())
 }
+
+#[laravel::test]
+async fn funnel_rejects_blank_stage_names_and_titles(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = seeded(&app).await?;
+    let (contact, opportunity) = intake(&app, firm.id, &admin, "Espaços").await?;
+    let novo = stage(firm.id, "Novo").await?;
+    app.post(format!("{BOARD}/etapas"))
+        .acting_as(&admin)
+        .json(json!({"name": "   "}))
+        .await
+        .assert_status(422);
+    app.patch(format!("{BOARD}/etapas/{novo}"))
+        .acting_as(&admin)
+        .json(json!({"name": "   "}))
+        .await
+        .assert_status(422);
+    app.post(format!("/erp/crm/contacts/{contact}/opportunities"))
+        .acting_as(&admin)
+        .json(json!({"title": "   ", "practice_area": "civel"}))
+        .await
+        .assert_status(422);
+    app.patch(format!("{BOARD}/oportunidades/{opportunity}"))
+        .acting_as(&admin)
+        .json(json!({"title": "   ", "practice_area": "civel"}))
+        .await
+        .assert_status(422);
+    Ok(())
+}
