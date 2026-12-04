@@ -277,7 +277,7 @@ async fn print(
 
 fn issuance(proposal: &Proposal) -> laravel::Result<Value> {
     let snapshot = proposal.issuance.as_deref().ok_or_else(|| laravel::abort(404))?;
-    Ok(laravel::crypt::decrypt(snapshot)?)
+    laravel::crypt::decrypt(snapshot)
 }
 
 async fn update(
