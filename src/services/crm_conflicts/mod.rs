@@ -177,7 +177,7 @@ pub async fn screen(opportunity: &Opportunity, actor: &User, redact_sealed: bool
                 .downcast_ref::<db::sqlx::Error>()
                 .and_then(db::sqlx::Error::as_database_error)
                 .and_then(|error| error.code())
-                .is_some_and(|code| code == "57014") =>
+                .is_some_and(|code| matches!(code.as_ref(), "57014" | "55P03")) =>
         {
             None
         }
@@ -501,12 +501,10 @@ async fn disclose_hits(
             LegalCase::is_sealed,
             db::expr(LegalCase::disclosure_visibility(actor.id, firm_id)).alias("visible"),
         ));
-    let disclosure_query = if redact_sealed {
-        disclosure_query
-    } else {
-        disclosure_query.shared_lock()
-    };
+    // Hold the seal state through serialization without waiting on a case writer that may need the contact lock.
     let current: HashMap<_, _> = disclosure_query
+        .shared_lock()
+        .no_wait()
         .get::<(i64, bool, bool)>()
         .await?
         .into_iter()
