@@ -1,6 +1,6 @@
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
-import { crm } from '../i18n/crm';
+import { crm, funnelText } from '../i18n/crm';
 import { ptBR } from '../i18n/pt-BR';
 
 interface NavSection {
@@ -14,7 +14,7 @@ const NAV_SECTIONS: NavSection[] = [
         title: ptBR.areas.crm,
         items: [
             { label: 'Agenda & Tarefas', href: '/erp/crm/agenda' },
-            { label: 'Funil de Atendimento', href: '/erp/crm/funil' },
+            { label: funnelText.title, href: '/erp/crm/funil', permission: 'crm.contacts.view' },
             { label: crm.contacts, href: '/erp/crm/contacts', permission: 'crm.contacts.view' },
             { label: 'Captura Multicanal', href: '/erp/crm/captura' },
             { label: crm.triage, href: '/erp/crm/triagem', permission: 'crm.contacts.manage' },

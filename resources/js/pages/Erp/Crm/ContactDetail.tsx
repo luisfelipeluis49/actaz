@@ -1,5 +1,6 @@
 import { Head, Link, useForm } from '@inertiajs/react';
 import ContactInteractions, { type InteractionPage } from '../../../components/crm/ContactInteractions';
+import ContactOpportunities, { type ContactOpportunity } from '../../../components/crm/ContactOpportunities';
 import { crmButton } from '../../../components/crm/Fields';
 import { formatTimestampBR } from '../../../i18n/cases';
 import { consentPurposeLabels, crm, type ConsentPurpose } from '../../../i18n/crm';
@@ -21,6 +22,9 @@ interface Props {
     interactions: InteractionPage;
     can_log_interactions: boolean;
     legal_interactions: boolean;
+    opportunities: ContactOpportunity[];
+    opportunity_members: { id: number; name: string }[];
+    can_edit_opportunities: boolean;
 }
 
 export default function ContactDetail({
@@ -33,6 +37,9 @@ export default function ContactDetail({
     interactions,
     can_log_interactions,
     legal_interactions,
+    opportunities,
+    opportunity_members,
+    can_edit_opportunities,
 }: Props) {
     const form = useForm({});
 
@@ -106,8 +113,15 @@ export default function ContactDetail({
                         </ul>
                     )}
                 </section>
+                <ContactOpportunities
+                    contactId={contact.id}
+                    opportunities={opportunities}
+                    members={opportunity_members}
+                    canEdit={can_edit_opportunities}
+                />
                 <ContactInteractions
                     contactId={contact.id}
+                    opportunities={opportunities}
                     page={interactions}
                     canLog={can_log_interactions}
                     legalAccess={legal_interactions}
