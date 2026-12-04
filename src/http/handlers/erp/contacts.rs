@@ -1,0 +1,228 @@
+use laravel::auth::Authenticated;
+use laravel::inertia::{self, Page, props};
+use laravel::prelude::*;
+use laravel::validation::InvalidInput;
+use serde::Serialize;
+use serde_json::json;
+
+use crate::http::middleware::resolve_firm::FirmContext;
+use crate::models::contact_consent::{ConsentPurpose, ContactConsentPolicy};
+use crate::models::{Contact, ContactPolicy, Profile, User};
+use crate::services::contact_intake::{self, ConsentChoices, IntakeChannel, LeadIntake};
+
+pub fn routes(route: &mut Router) {
+    route.get("/erp/crm/contacts", index);
+    route.get("/erp/crm/clientes", index);
+    route.get("/erp/crm/triagem", create);
+    route.post("/erp/crm/contacts", store);
+    route.get("/erp/crm/contacts/{id}", show);
+    route.delete("/erp/crm/contacts/{id}/consents/{purpose}", revoke);
+}
+
+#[laravel::query]
+#[derive(Serialize)]
+pub struct ContactFilters {
+    #[validate(max_length(120))]
+    pub q: Option<String>,
+    #[serde(rename = "type")]
+    #[validate(one_of("lead", "client"))]
+    pub contact_type: Option<String>,
+    #[validate(max_length(64))]
+    pub status: Option<String>,
+    #[validate(max_length(64))]
+    pub source: Option<String>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct StoreContactInput {
+    #[validate(required.message("Informe o nome."), max_length(255).message("Use até :max caracteres."))]
+    pub name: String,
+    #[validate(email.message("Informe um e-mail válido."), max_length(255).message("Use até :max caracteres."))]
+    pub email: Option<String>,
+    #[validate(max_length(50).message("Use até :max caracteres."))]
+    pub phone: Option<String>,
+    #[validate(max_length(255).message("Use até :max caracteres."))]
+    pub subject: Option<String>,
+    #[validate(max_length(5000).message("Use até :max caracteres."))]
+    pub description: Option<String>,
+    #[validate(one_of("telefone", "presencial").message("Selecione telefone ou presencial."))]
+    pub channel: Option<String>,
+    #[serde(default)]
+    pub service_sensitive_data: bool,
+    #[serde(default)]
+    pub newsletter: bool,
+    #[validate(max_length(32))]
+    pub consent_text_version: Option<String>,
+}
+
+pub async fn index(
+    Authenticated(user): Authenticated<User>,
+    Query(filters): Query<ContactFilters>,
+) -> laravel::Result<Page> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(ContactPolicy::view_any, ctx.firm.id).await?;
+
+    let mut condition = Contact::firm_id.eq(ctx.firm.id);
+    if let Some(term) = filters.q.as_deref().map(str::trim).filter(|term| !term.is_empty()) {
+        condition &= Contact::name.contains(term) | Contact::email.contains(term) | Contact::phone.contains(term);
+    }
+    if let Some(value) = &filters.contact_type {
+        condition &= Contact::contact_type.eq(value);
+    }
+    if let Some(value) = &filters.status {
+        condition &= Contact::status.eq(value);
+    }
+    if let Some(value) = &filters.source {
+        condition &= Contact::source.eq(value);
+    }
+
+    let contacts = Contact::query()
+        .filter(condition)
+        .order_by(Contact::created_at.desc())
+        .order_by(Contact::id.desc())
+        .paginate(25)
+        .await?
+        .with_query_string()
+        .map(|contact| {
+            json!({
+                "id": contact.id,
+                "name": contact.name,
+                "email": contact.email,
+                "phone": contact.phone,
+                "contact_type": contact.contact_type,
+                "status": contact.status,
+                "source": contact.source,
+            })
+        });
+
+    let can_create = ContactPolicy::create(&user, ctx.firm.id).await;
+    Ok(inertia::render(
+        "Erp/Crm/Contacts",
+        props! {
+            firm => ctx.firm,
+            contacts => contacts,
+            filters => filters,
+            can_create => can_create,
+        },
+    )
+    .without_ssr())
+}
+
+pub async fn create(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(ContactPolicy::create, ctx.firm.id).await?;
+    let legal_triage = can_perform_legal_triage(&ctx).await?;
+
+    Ok(inertia::render(
+        "Erp/Crm/Triage",
+        props! {
+            firm => ctx.firm,
+            legal_triage => legal_triage,
+        },
+    )
+    .without_ssr())
+}
+
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<StoreContactInput>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(ContactPolicy::create, ctx.firm.id).await?;
+    let legal_triage = can_perform_legal_triage(&ctx).await?;
+    let consents = ConsentChoices {
+        sensitive_data: legal_triage && input.service_sensitive_data,
+        newsletter: legal_triage && input.newsletter,
+        text_version: input.consent_text_version,
+    };
+    if (consents.sensitive_data || consents.newsletter) && input.channel.is_none() {
+        let mut errors = InvalidInput::new();
+        errors.add("channel", "Informe o canal em que a autorização foi dada.");
+        return Err(errors.into());
+    }
+    if consents.newsletter && input.email.is_none() {
+        let mut errors = InvalidInput::new();
+        errors.add("email", "Informe o e-mail autorizado para receber novidades.");
+        return Err(errors.into());
+    }
+
+    let channel = IntakeChannel::staff(input.channel.unwrap_or_else(|| "staff".to_owned()), user.id);
+    contact_intake::record(
+        ctx.firm.id,
+        channel,
+        LeadIntake {
+            name: input.name,
+            email: input.email,
+            phone: input.phone,
+            subject: input.subject.filter(|_| legal_triage),
+            description: input.description.filter(|_| legal_triage),
+            privacy_acknowledged: false,
+            consents,
+        },
+    )
+    .await?;
+
+    Ok(Redirect::to("/erp/crm/contacts"))
+}
+
+pub async fn show(Authenticated(user): Authenticated<User>, Params(contact_id): Params<i64>) -> laravel::Result<Page> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let contact = find_contact(ctx.firm.id, contact_id).await?;
+    user.authorize(ContactPolicy::view, &contact).await?;
+    let legal_triage = can_perform_legal_triage(&ctx).await?;
+    let can_revoke = ContactPolicy::create(&user, ctx.firm.id).await;
+    let mut consents = Vec::new();
+    for purpose in ConsentPurpose::ALL {
+        if let Some(consent) = contact_intake::current_consent(ctx.firm.id, contact.id, purpose).await? {
+            user.authorize(ContactConsentPolicy::view, &consent).await?;
+            consents.push(json!({
+                "purpose": consent.purpose,
+                "status": consent.status,
+                "revoked_at": consent.revoked_at,
+            }));
+        }
+    }
+
+    let subject = contact.subject.as_deref().filter(|_| legal_triage);
+    let description = contact.description.as_deref().filter(|_| legal_triage);
+    Ok(inertia::render(
+        "Erp/Crm/ContactDetail",
+        props! {
+            firm => ctx.firm,
+            contact => &contact,
+            subject => subject,
+            description => description,
+            consents => consents,
+            can_revoke => can_revoke,
+        },
+    )
+    .without_ssr())
+}
+
+pub async fn revoke(
+    Authenticated(user): Authenticated<User>,
+    Params((contact_id, purpose)): Params<(i64, String)>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let contact = find_contact(ctx.firm.id, contact_id).await?;
+    user.authorize(ContactPolicy::create, ctx.firm.id).await?;
+    let purpose = ConsentPurpose::parse(&purpose).ok_or_else(|| laravel::abort(404))?;
+    contact_intake::revoke(&user, contact, purpose).await?;
+
+    Ok(Redirect::to(format!("/erp/crm/contacts/{contact_id}")))
+}
+
+async fn find_contact(firm_id: i64, contact_id: i64) -> laravel::Result<Contact> {
+    Contact::query()
+        .filter(Contact::firm_id.eq(firm_id) & Contact::id.eq(contact_id))
+        .first()
+        .await?
+        .ok_or_else(|| laravel::abort(404))
+}
+
+async fn can_perform_legal_triage(ctx: &FirmContext) -> laravel::Result<bool> {
+    let profile = Profile::find_or_fail(ctx.membership.profile_id).await?;
+    // TODO(#40): Allow registered interns only with a named supervising lawyer and the required notice.
+    Ok(matches!(profile.name.as_str(), "Administrator" | "AutonomousLawyer"))
+}

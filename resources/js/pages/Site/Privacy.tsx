@@ -3,27 +3,35 @@ import { InnerHero } from '../../components/site/sections';
 import { firm, heroText } from '../../components/site/content';
 import SiteLayout from '../../layouts/SiteLayout';
 
-export default function Privacy() {
+interface Controller {
+    name: string;
+    uses_institutional_email: boolean;
+    phone: string | null;
+}
+
+export default function Privacy({ controller }: { controller: Controller | null }) {
+    const email = controller?.uses_institutional_email ? firm.email : null;
+    const phone = controller?.phone;
     return (
-        <SiteLayout
-            title="Política de Privacidade"
-            description="Como os dados enviados pelo site da Gammaro & Gonçalves são tratados."
-        >
+        <SiteLayout title="Política de Privacidade" description="Como o escritório trata os dados enviados pelo site.">
             <InnerHero title="Política de Privacidade" text={heroText.privacidade} />
             <article className="py-16 lg:py-24">
                 <Container className="max-w-4xl">
                     <p className="mb-10 text-sm text-ink">Informações sobre o funcionamento atual deste site.</p>
                     <section className="mb-10">
                         <h2 className={cx(type.h5, 'mb-4 text-ink-strong')}>Quem recebe os dados</h2>
-                        <p>A {firm.legalName} recebe os dados enviados pelos formulários deste site.</p>
+                        <p>
+                            {controller
+                                ? `${controller.name} recebe os dados enviados pelos formulários deste site.`
+                                : 'O escritório recebe os dados enviados pelos formulários deste site.'}
+                        </p>
                     </section>
                     <section className="mb-10">
                         <h2 className={cx(type.h5, 'mb-4 text-ink-strong')}>Assistente do site</h2>
                         <p>
-                            Se você usar o assistente e concluir a triagem com consentimento explícito, ele envia nome,
-                            e-mail, assunto e descrição para que o escritório responda à solicitação. Esses dados são
-                            registrados como contato do tipo lead. Os dados da triagem não são enviados ao provedor do
-                            modelo de linguagem.
+                            Se você concluir a triagem no assistente, ele envia nome, e-mail, assunto e descrição para
+                            que o escritório responda à solicitação. Esses dados são registrados como contato do tipo
+                            lead. Os dados da triagem não são enviados ao provedor do modelo de linguagem.
                         </p>
                         <p className="mt-4">
                             Para responder às perguntas, o servidor do escritório envia a pergunta e as últimas
@@ -43,8 +51,43 @@ export default function Privacy() {
                             e ficam registrados como contato no sistema do escritório.
                         </p>
                         <p className="mt-4">
-                            O envio depende do seu consentimento, solicitado no próprio formulário. Não inclua
-                            informações sigilosas ou documentos de processo antes de conversar com a equipe.
+                            O escritório usa os dados da solicitação para tomar providências preliminares ao
+                            atendimento, a seu pedido (LGPD, art. 7º, V). O formulário pede que você confirme a leitura
+                            deste aviso.
+                        </p>
+                    </section>
+                    <section className="mb-10">
+                        <h2 className={cx(type.h5, 'mb-4 text-ink-strong')}>Autorizações opcionais</h2>
+                        <p>
+                            Você pode autorizar separadamente o tratamento de dados sensíveis indispensáveis à sua
+                            solicitação (LGPD, art. 11, I) e o recebimento de informações e novidades por e-mail (LGPD,
+                            art. 7º, I). Para comprovar cada autorização, o escritório guarda sua finalidade, a versão
+                            do texto, a data, o canal, o endereço IP e a identificação informada pelo navegador.
+                        </p>
+                        <p className="mt-4">
+                            Para revogar uma autorização a qualquer momento, sem custo, indique ao escritório qual
+                            autorização deseja revogar.
+                            {email ? (
+                                <>
+                                    {' '}
+                                    Envie sua solicitação para{' '}
+                                    <a className="underline [overflow-wrap:anywhere]" href={`mailto:${email}`}>
+                                        {email}
+                                    </a>
+                                    .
+                                </>
+                            ) : phone ? (
+                                <>
+                                    {' '}
+                                    Ligue para{' '}
+                                    <a className="underline" href={`tel:${phone.replace(/[^+\d]/g, '')}`}>
+                                        {phone}
+                                    </a>
+                                    .
+                                </>
+                            ) : (
+                                ' Use o canal de atendimento informado pelo seu escritório.'
+                            )}
                         </p>
                     </section>
                     <section className="mb-10">
@@ -78,16 +121,6 @@ export default function Privacy() {
                             Este site usa o armazenamento local do navegador apenas para lembrar que você fechou o aviso
                             de cookies. O assistente mantém a conversa e a triagem em andamento apenas na memória da
                             página; seus dados não são salvos nesse armazenamento.
-                        </p>
-                    </section>
-                    <section>
-                        <h2 className={cx(type.h5, 'mb-4 text-ink-strong')}>Dúvidas</h2>
-                        <p>
-                            Para dúvidas ou solicitações sobre os dados enviados pelo site, escreva para{' '}
-                            <a className="underline [overflow-wrap:anywhere]" href={`mailto:${firm.email}`}>
-                                {firm.email}
-                            </a>
-                            .
                         </p>
                     </section>
                 </Container>

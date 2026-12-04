@@ -1,0 +1,25 @@
+# ADR 0021: CRM intake and purpose-specific consent
+
+- **Status:** Accepted
+- **Issues:** #32, #39, #112
+- **Legal decisions:** [CRM legal rules](../domain/crm-legal-rules.md), rules 1–3 and 6
+
+## Intake
+
+`GET /erp/crm/contacts` lists contacts in the active firm. It requires `crm.contacts.view` and supports pagination and the `type`, `status`, `source`, and `q` filters. `/erp/crm/clientes` remains an alias. `GET /erp/crm/triagem` and `POST /erp/crm/contacts` require `crm.contacts.manage`. These routes register leads who requested service. Manual intake always sets `source = manual`.
+
+The Administrator and AutonomousLawyer profiles enter legal triage. Collaborators can register basic contact information. The server discards legal fields and consent flags from the basic flow. SupervisedLawyer retains its existing permissions. The registered-intern supervisor check belongs to #40.
+
+Leads requesting service use LGPD art. 7º V. For clients, the engagement relies on art. 7º V. The exercise of rights in proceedings relies on art. 7º VI and, for necessary sensitive data, art. 11 II d. The proceedings bases apply to that processing activity. The contact field records the service or engagement basis.
+
+The forward migration preserves historical website checkbox timestamps as privacy acknowledgments. It backfills art. 7º V on known website service requests and client engagements. Historical manual leads without recorded provenance retain a null legal basis. The migration encrypts existing and new triage text with the application key.
+
+## Consent evidence and revocation
+
+The website acknowledges the privacy notice independently of two optional, unchecked opt-ins. Sensitive data supplied in triage uses art. 11 I. Newsletter opt-in uses art. 7º I. Staff quote or present the exact opt-in text to the requester and record the response and channel. Ordinary intake can proceed with both opt-ins unchecked. The notice instructs the requester to omit sensitive information without permission.
+
+The version file in `resources/consent/` supplies the exact pt-BR text to React and Rust. A grant stores its version and SHA-256 digest of the UTF-8 text. If the copy changes, add a version file and retain the old one for audit. The server rejects grants submitted against a stale version. Lead creation, consent inserts, and the `contact.created` activity run in one transaction.
+
+Consent events store firm, contact, purpose, UTC time, capture channel, and staff actor where applicable. Web grants preserve the framework-resolved IP and browser user-agent when present, encrypted at rest. A database trigger prevents updates and deletes. A same-firm, same-contact foreign key binds each revocation to its grant. The newest event for a purpose determines current consent. Newsletter senders must require an active newsletter grant.
+
+The privacy page gives the resolved firm's contact channel for free revocation requests. The institutional email is specific to Gammaro & Gonçalves. Other firms use their public phone number when configured. After confirming the request and the subject's identity, authorized staff record revocation from the contact detail via `DELETE /erp/crm/contacts/{id}/consents/{purpose}`. Revocation appends an event, is safe to retry, and leaves the grant available as evidence. Revoking sensitive-data consent removes the lead's triage text because ordinary and sensitive details can be mixed. The other purpose and the service request are unaffected. Consent evidence retention and data-subject erasure are covered by separate milestone work.

@@ -70,12 +70,13 @@ export function Select({ error, placeholder, children, className, ...props }: Se
 
 type TextAreaProps = React.TextareaHTMLAttributes<HTMLTextAreaElement> & { error?: string };
 
-export function TextArea({ error, className, ...props }: TextAreaProps) {
+export function TextArea({ error, className, 'aria-describedby': description, ...props }: TextAreaProps) {
+    const describedBy = [description, error ? `${props.id}-error` : undefined].filter(Boolean).join(' ');
     return (
         <textarea
             {...props}
             aria-invalid={error ? true : undefined}
-            aria-describedby={error ? `${props.id}-error` : undefined}
+            aria-describedby={describedBy || undefined}
             className={cx(control, 'resize-y', className)}
         />
     );
@@ -94,42 +95,6 @@ export function Honeypot({ value, onChange }: { value: string; onChange: (v: str
                 value={value}
                 onChange={(e) => onChange(e.target.value)}
             />
-        </div>
-    );
-}
-
-export function ConsentCheckbox({
-    checked,
-    onChange,
-    error,
-}: {
-    checked: boolean;
-    onChange: (v: boolean) => void;
-    error?: string;
-}) {
-    return (
-        <div className="flex flex-col gap-2">
-            <label htmlFor="lgpd_consent" className="flex items-start gap-3 text-base">
-                <input
-                    id="lgpd_consent"
-                    type="checkbox"
-                    name="lgpd_consent"
-                    checked={checked}
-                    onChange={(e) => onChange(e.target.checked)}
-                    className="mt-1 size-5 shrink-0 accent-navy"
-                    aria-invalid={error ? true : undefined}
-                    aria-describedby={error ? 'lgpd_consent-error' : undefined}
-                />
-                <span>
-                    Autorizo o uso dos meus dados pessoais para que o escritório entre em contato comigo sobre esta
-                    solicitação, nos termos da Lei Geral de Proteção de Dados (Lei 13.709/2018).
-                </span>
-            </label>
-            {error && (
-                <p id="lgpd_consent-error" className="text-base text-red-700">
-                    {error}
-                </p>
-            )}
         </div>
     );
 }

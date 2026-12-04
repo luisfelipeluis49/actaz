@@ -1,0 +1,98 @@
+import { Head, Link, useForm } from '@inertiajs/react';
+import { crmButton } from '../../../components/crm/Fields';
+import { formatTimestampBR } from '../../../i18n/cases';
+import { consentPurposeLabels, crm, type ConsentPurpose } from '../../../i18n/crm';
+import ErpLayout from '../../../layouts/ErpLayout';
+
+interface Consent {
+    purpose: ConsentPurpose;
+    status: 'active' | 'revoked';
+    revoked_at: string | null;
+}
+
+interface Props {
+    firm: { name: string };
+    contact: { id: number; name: string; email: string | null; phone: string | null };
+    subject: string | null;
+    description: string | null;
+    consents: Consent[];
+    can_revoke: boolean;
+}
+
+export default function ContactDetail({ firm, contact, subject, description, consents, can_revoke }: Props) {
+    const form = useForm({});
+
+    function revoke(purpose: ConsentPurpose) {
+        const message =
+            purpose === 'service_sensitive_data'
+                ? `${crm.revokeConfirm}\n\n${crm.revokeSensitiveConfirm}`
+                : crm.revokeConfirm;
+        if (window.confirm(message)) {
+            form.delete(`/erp/crm/contacts/${contact.id}/consents/${purpose}`, { preserveScroll: true });
+        }
+    }
+
+    return (
+        <ErpLayout firmName={firm.name} title={contact.name}>
+            <Head title={contact.name} />
+            <Link href="/erp/crm/contacts" className="mb-4 inline-block text-sm underline underline-offset-2">
+                {crm.back}
+            </Link>
+            <div className="max-w-3xl space-y-4">
+                <dl className="space-y-3 rounded-lg border border-slate-200 bg-white p-5 text-sm">
+                    {[
+                        [crm.email, contact.email],
+                        [crm.phone, contact.phone],
+                        [crm.subject, subject],
+                        [crm.description, description],
+                    ].map(
+                        ([label, value]) =>
+                            value && (
+                                <div key={label}>
+                                    <dt className="font-medium">{label}</dt>
+                                    <dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">{value}</dd>
+                                </div>
+                            ),
+                    )}
+                </dl>
+                <section className="rounded-lg border border-slate-200 bg-white p-5" aria-labelledby="contact-consents">
+                    <h2 id="contact-consents" className="mb-2 font-semibold">
+                        {crm.consents}
+                    </h2>
+                    {consents.length === 0 ? (
+                        <p className="text-sm text-slate-700">{crm.noConsents}</p>
+                    ) : (
+                        <ul className="divide-y divide-slate-200">
+                            {consents.map(({ purpose, status, revoked_at }) => (
+                                <li
+                                    key={purpose}
+                                    className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm"
+                                >
+                                    <div>
+                                        <p className="font-medium">{consentPurposeLabels[purpose]}</p>
+                                        <p role="status" className="text-slate-700">
+                                            {revoked_at
+                                                ? `${crm.consentRevoked} · ${formatTimestampBR(revoked_at)}`
+                                                : crm.consentActive}
+                                        </p>
+                                    </div>
+                                    {can_revoke && status === 'active' && (
+                                        <button
+                                            type="button"
+                                            className={crmButton}
+                                            disabled={form.processing}
+                                            onClick={() => revoke(purpose)}
+                                            aria-label={`${crm.revoke}: ${consentPurposeLabels[purpose]}`}
+                                        >
+                                            {crm.revoke}
+                                        </button>
+                                    )}
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                </section>
+            </div>
+        </ErpLayout>
+    );
+}

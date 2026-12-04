@@ -2,21 +2,20 @@
 //!
 //! Pages are built from the Figma file `z2gTtWLnKpaiJVD2WhbQLc`. The contact and
 //! booking forms capture leads (`source = "website_form"`) for the firm resolved
-//! from the request host, with LGPD consent, a honeypot field and rate limiting.
+//! from the request host, with purpose-specific opt-ins, a honeypot field and rate limiting.
 
 use laravel::config::Section;
 use laravel::head::{self, Head};
 use laravel::inertia::{self, Page, props};
-use laravel::model::create;
 use laravel::prelude::*;
 use laravel::validation::ValidRequest;
 use serde_json::{Value, json};
 
 use crate::config::services::Gemini;
-use crate::events::ContactCreated;
 use crate::http::middleware::resolve_firm::resolve_public_firm;
-use crate::models::{Contact, FaqItem, Firm, record_activity};
+use crate::models::{FaqItem, Firm, record_activity};
 use crate::services::agents::gemini::GeminiProvider;
+use crate::services::contact_intake::{self, ConsentChoices, IntakeChannel, LeadIntake};
 use crate::services::site_assistant::{self, Turn};
 
 /// Practice areas shown on the site: (slug, pt-BR title).
@@ -65,7 +64,17 @@ pub async fn contact(request: Request) -> laravel::Result<Page> {
 }
 
 pub async fn privacy(request: Request) -> laravel::Result<Page> {
-    render_site_page(&request, "Site/Privacy", "/privacidade", "Política de Privacidade").await
+    let firm = resolve_public_firm(Some(&request.host())).await?;
+    let seo = site_seo(firm.as_ref(), "/privacidade")?;
+    merge_site_title(firm.as_ref(), "Política de Privacidade");
+    let controller = firm.map(|firm| {
+        json!({
+            "name": firm.name,
+            "uses_institutional_email": firm.slug == "gammaro-goncalves",
+            "phone": firm.phone.filter(|phone| is_public_phone(phone)),
+        })
+    });
+    Ok(inertia::render("Site/Privacy", props! { seo, controller }))
 }
 
 pub async fn sitemap(request: Request) -> laravel::Result<Response> {
@@ -355,10 +364,14 @@ pub struct ContactForm {
     pub email: String,
     #[validate(max_length(5000).message("Use no máximo :max caracteres."))]
     pub message: Option<String>,
-    #[validate(accepted.message(
-        "Para enviar, autorize o uso dos seus dados pessoais conforme a LGPD."
-    ))]
-    pub lgpd_consent: bool,
+    #[validate(accepted.message("Confirme que leu o aviso de privacidade."))]
+    pub privacy_acknowledged: bool,
+    #[serde(default)]
+    pub service_sensitive_data: bool,
+    #[serde(default)]
+    pub newsletter: bool,
+    #[validate(max_length(32))]
+    pub consent_text_version: Option<String>,
     /// Honeypot: real visitors never see or fill this field.
     #[serde(default)]
     pub website: Option<String>,
@@ -397,10 +410,14 @@ pub struct BookingForm {
     pub time: String,
     #[validate(max_length(5000).message("Use no máximo :max caracteres."))]
     pub message: Option<String>,
-    #[validate(accepted.message(
-        "Para enviar, autorize o uso dos seus dados pessoais conforme a LGPD."
-    ))]
-    pub lgpd_consent: bool,
+    #[validate(accepted.message("Confirme que leu o aviso de privacidade."))]
+    pub privacy_acknowledged: bool,
+    #[serde(default)]
+    pub service_sensitive_data: bool,
+    #[serde(default)]
+    pub newsletter: bool,
+    #[validate(max_length(32))]
+    pub consent_text_version: Option<String>,
     #[serde(default)]
     pub website: Option<String>,
 }
@@ -412,14 +429,22 @@ pub async fn store_contact(input: ValidRequest<ContactForm>) -> laravel::Result<
     }
 
     let firm = public_firm(&request.host()).await?;
-    store_lead(
-        &firm,
-        format!("{} {}", form.first_name, form.last_name),
-        form.email,
-        Some(form.phone),
-        "Contato pelo site".to_string(),
-        form.message,
-        LEAD_SOURCE,
+    contact_intake::record(
+        firm.id,
+        IntakeChannel::web(LEAD_SOURCE, &request),
+        LeadIntake {
+            name: format!("{} {}", form.first_name, form.last_name),
+            email: Some(form.email),
+            phone: Some(form.phone),
+            subject: Some("Contato pelo site".to_owned()),
+            description: form.message,
+            privacy_acknowledged: form.privacy_acknowledged,
+            consents: ConsentChoices {
+                sensitive_data: form.service_sensitive_data,
+                newsletter: form.newsletter,
+                text_version: form.consent_text_version,
+            },
+        },
     )
     .await?;
 
@@ -437,14 +462,22 @@ pub async fn store_booking(input: ValidRequest<BookingForm>) -> laravel::Result<
     };
 
     let firm = public_firm(&request.host()).await?;
-    store_lead(
-        &firm,
-        form.name,
-        form.email,
-        Some(form.phone),
-        format!("Agendamento: {area_title} em {} às {}", form.date, form.time),
-        form.message,
-        LEAD_SOURCE,
+    contact_intake::record(
+        firm.id,
+        IntakeChannel::web(LEAD_SOURCE, &request),
+        LeadIntake {
+            name: form.name,
+            email: Some(form.email),
+            phone: Some(form.phone),
+            subject: Some(format!("Agendamento: {area_title} em {} às {}", form.date, form.time)),
+            description: form.message,
+            privacy_acknowledged: form.privacy_acknowledged,
+            consents: ConsentChoices {
+                sensitive_data: form.service_sensitive_data,
+                newsletter: form.newsletter,
+                text_version: form.consent_text_version,
+            },
+        },
     )
     .await?;
 
@@ -475,23 +508,35 @@ pub struct ChatbotLeadForm {
         max_length(5000).message("Use no máximo :max caracteres."),
     )]
     pub description: String,
-    #[validate(accepted.message(
-        "Para enviar, autorize o uso dos seus dados pessoais conforme a LGPD."
-    ))]
-    pub lgpd_consent: bool,
+    #[validate(accepted.message("Confirme que leu o aviso de privacidade."))]
+    pub privacy_acknowledged: bool,
+    #[serde(default)]
+    pub service_sensitive_data: bool,
+    #[serde(default)]
+    pub newsletter: bool,
+    #[validate(max_length(32))]
+    pub consent_text_version: Option<String>,
 }
 
 pub async fn store_chatbot_lead(input: ValidRequest<ChatbotLeadForm>) -> laravel::Result<Redirect> {
     let (form, request) = input.into_parts();
     let firm = public_firm(&request.host()).await?;
-    store_lead(
-        &firm,
-        form.name,
-        form.email,
-        None,
-        form.subject,
-        Some(form.description),
-        CHATBOT_LEAD_SOURCE,
+    contact_intake::record(
+        firm.id,
+        IntakeChannel::web(CHATBOT_LEAD_SOURCE, &request),
+        LeadIntake {
+            name: form.name,
+            email: Some(form.email),
+            phone: None,
+            subject: Some(form.subject),
+            description: Some(form.description),
+            privacy_acknowledged: form.privacy_acknowledged,
+            consents: ConsentChoices {
+                sensitive_data: form.service_sensitive_data,
+                newsletter: form.newsletter,
+                text_version: form.consent_text_version,
+            },
+        },
     )
     .await?;
 
@@ -506,39 +551,4 @@ async fn public_firm(host: &str) -> laravel::Result<Firm> {
     resolve_public_firm(Some(host))
         .await?
         .ok_or_else(|| laravel::abort(404))
-}
-
-async fn store_lead(
-    firm: &Firm,
-    name: String,
-    email: String,
-    phone: Option<String>,
-    subject: String,
-    description: Option<String>,
-    source: &str,
-) -> laravel::Result<()> {
-    let contact = create!(Contact {
-        firm_id: firm.id,
-        contact_type: "lead",
-        status: "new",
-        source: source,
-        name: name,
-        email: Some(email),
-        phone: phone,
-        subject: Some(subject),
-        description: description,
-        lgpd_consent_at: Some(laravel::now()),
-    })
-    .await?;
-
-    ContactCreated {
-        firm_id: firm.id,
-        actor_user_id: None,
-        contact_id: contact.id,
-        source: contact.source,
-    }
-    .dispatch()
-    .await?;
-
-    Ok(())
 }

@@ -9,4 +9,5 @@ pub mod whatsapp;
 pub mod member_removal;
 pub mod retention;
 // Domicílio Judicial Eletrônico for client companies (#82)
+pub mod contact_intake;
 pub mod domicilio;

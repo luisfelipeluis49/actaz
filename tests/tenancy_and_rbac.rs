@@ -242,3 +242,175 @@ async fn fake_services_and_money_formatting_work(_app: Application) -> laravel::
 
     Ok(())
 }
+
+#[laravel::test]
+async fn crm_lists_only_matching_contacts_from_the_active_firm(app: Application) -> laravel::Result<()> {
+    let (firm, other_firm, admin, _) = seed_two_firms_and_users(&app).await?;
+    let contact = create!(Contact::factory() { firm_id: firm.id, name: "Contato de triagem" }).await?;
+    create!(Contact::factory() { firm_id: other_firm.id, name: "Contato de triagem externo" }).await?;
+    create!(Contact::factory() { firm_id: firm.id, name: "Outro contato" }).await?;
+    let viewer_without_permissions = User::factory().create().await?;
+    let profile = Profile::factory().create().await?;
+    create!(FirmUser {
+        firm_id: firm.id,
+        user_id: viewer_without_permissions.id,
+        profile_id: profile.id,
+        active: true
+    })
+    .await?;
+
+    let response = app
+        .get("/erp/crm/contacts?q=triagem&type=lead&status=new&source=manual")
+        .acting_as(&admin)
+        .await;
+    response
+        .assert_ok()
+        .assert_inertia()
+        .component("Erp/Crm/Contacts")
+        .equals("contacts.total", 1)
+        .equals("contacts.data.0.id", contact.id);
+
+    app.get("/erp/crm/contacts")
+        .acting_as(&viewer_without_permissions)
+        .await
+        .assert_forbidden();
+    app.get(format!("/erp/crm/contacts/{}", contact.id))
+        .acting_as(&viewer_without_permissions)
+        .await
+        .assert_forbidden();
+    Ok(())
+}
+
+#[laravel::test]
+async fn legal_triage_fields_are_restricted_to_lawyer_profiles(app: Application) -> laravel::Result<()> {
+    let (firm, _, _, _) = seed_two_firms_and_users(&app).await?;
+    let collaborator = User::query()
+        .filter(User::email.eq("colaborador@gammarogoncalves.com.br"))
+        .first()
+        .await?
+        .unwrap();
+    let supervised = User::query()
+        .filter(User::email.eq("supervisionado@gammarogoncalves.com.br"))
+        .first()
+        .await?
+        .unwrap();
+
+    // EOAB arts. 1º II and 3º §2º: collaborators only register basic contact details.
+    app.get("/erp/crm/triagem")
+        .acting_as(&collaborator)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("Erp/Crm/Triage")
+        .equals("legal_triage", false);
+    app.post("/erp/crm/contacts")
+        .acting_as(&collaborator)
+        .form([
+            ("name", "Ana"),
+            ("email", "ana@example.com"),
+            ("subject", "Assunto restrito"),
+            ("description", "Descrição restrita"),
+            ("service_sensitive_data", "1"),
+        ])
+        .await
+        .assert_redirect();
+
+    app.assert_database_has(
+        "contacts",
+        json!({
+            "firm_id": firm.id, "name": "Ana", "subject": null, "description": null, "legal_basis": "lgpd_7_v",
+        }),
+    )
+    .await;
+    app.assert_database_missing("contact_consents", json!({ "firm_id": firm.id }))
+        .await;
+
+    app.get("/erp/crm/triagem")
+        .acting_as(&supervised)
+        .await
+        .assert_forbidden();
+    app.post("/erp/crm/contacts")
+        .acting_as(&supervised)
+        .form([("name", "Ana")])
+        .await
+        .assert_forbidden();
+    Ok(())
+}
+
+#[laravel::test]
+async fn consent_revocation_preserves_grant_and_is_firm_scoped(app: Application) -> laravel::Result<()> {
+    let (firm, _, admin, foreign_admin) = seed_two_firms_and_users(&app).await?;
+    app.post("/erp/crm/contacts")
+        .acting_as(&admin)
+        .form([
+            ("name", "Ana"),
+            ("email", "ana@example.com"),
+            ("subject", "Consulta"),
+            ("description", "Descrição"),
+            ("channel", "telefone"),
+            ("service_sensitive_data", "1"),
+            ("newsletter", "1"),
+            ("consent_text_version", "2026-12-04.v1"),
+        ])
+        .await
+        .assert_redirect();
+
+    let contact = Contact::query()
+        .filter(Contact::firm_id.eq(firm.id) & Contact::email.eq("ana@example.com"))
+        .first()
+        .await?
+        .unwrap();
+    let path = format!("/erp/crm/contacts/{}/consents/service_sensitive_data", contact.id);
+    app.get(format!("/erp/crm/contacts/{}", contact.id))
+        .acting_as(&foreign_admin)
+        .await
+        .assert_not_found();
+    let supervised = User::query()
+        .filter(User::email.eq("supervisionado@gammarogoncalves.com.br"))
+        .first()
+        .await?
+        .unwrap();
+    app.delete(&path).acting_as(&supervised).await.assert_forbidden();
+    app.delete(&path).acting_as(&foreign_admin).await.assert_not_found();
+    for _ in 0..2 {
+        app.delete(&path).acting_as(&admin).await.assert_redirect();
+    }
+
+    // LGPD art. 8º §§2º and 5º: revocation is distinct from grant evidence and stops consent-based processing.
+    for status in ["active", "revoked"] {
+        app.assert_database_has(
+            "contact_consents",
+            json!({
+                "contact_id": contact.id, "purpose": "service_sensitive_data", "status": status,
+            }),
+        )
+        .await;
+    }
+    app.assert_database_count("contact_consents", 3).await;
+    app.assert_database_has(
+        "contacts",
+        json!({ "id": contact.id, "description": null, "subject": null }),
+    )
+    .await;
+    app.get(format!("/erp/crm/contacts/{}", contact.id))
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("Erp/Crm/ContactDetail")
+        .equals("consents.0.status", "revoked")
+        .equals("consents.1.status", "active");
+
+    // LGPD art. 8º §2º: the grant remains auditable even through attempted direct writes.
+    let rewrite: laravel::Result<()> = laravel::db::transaction(async |tx| {
+        tx.query("UPDATE contact_consents SET text_version = 'edited' WHERE firm_id = $1 AND contact_id = $2")
+            .bind(firm.id)
+            .bind(contact.id)
+            .statement()
+            .await?;
+        Ok(())
+    })
+    .await;
+    assert!(rewrite.unwrap_err().to_string().contains("append-only"));
+    Ok(())
+}

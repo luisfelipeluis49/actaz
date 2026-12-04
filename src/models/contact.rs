@@ -1,4 +1,5 @@
 use laravel::auth::policy;
+use laravel::crypt::Encrypted;
 use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
 
@@ -14,9 +15,12 @@ pub struct Contact {
     pub name: String,
     pub email: Option<String>,
     pub phone: Option<String>,
-    pub subject: Option<String>,
-    pub description: Option<String>,
-    pub lgpd_consent_at: Option<Timestamp>,
+    #[serde(skip)]
+    pub subject: Option<Encrypted<String>>,
+    #[serde(skip)]
+    pub description: Option<Encrypted<String>>,
+    pub privacy_acknowledged_at: Option<Timestamp>,
+    pub legal_basis: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -26,9 +30,12 @@ pub struct ContactPolicy;
 #[policy]
 impl ContactPolicy {
     pub async fn view(user: &User, contact: &Contact) -> bool {
-        FirmUser::active_in_firm(user.id, contact.firm_id)
+        Self::view_any(user, contact.firm_id).await
+    }
+
+    pub async fn view_any(user: &User, firm_id: i64) -> bool {
+        FirmUser::user_has_permission(user.id, firm_id, "crm.contacts.view")
             .await
-            .map(|m| m.is_some())
             .unwrap_or(false)
     }
 

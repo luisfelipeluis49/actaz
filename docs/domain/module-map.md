@@ -2,7 +2,7 @@
 
 ## 1. Institutional Website (`site`)
 - Public firm pages (driven by Figma design, multi-tenant by host/domain)
-- Contact form (`website_form` lead capture + LGPD consent + honeypot + rate limit)
+- Contact form (`website_form` lead capture + privacy acknowledgment + separate opt-ins + honeypot + rate limit)
 - In-browser Transformers.js chatbot (`website_chatbot` FAQ + initial triage)
 - Links to ERP login (`/login`), Client Portal (`/portal`), and WhatsApp (`wa.me`)
 - Privacy Policy & Cookie Notice (LGPD)
@@ -11,7 +11,7 @@
 ## 2. ERP – CRM (`crm`)
 - **Agenda & Tasks** (shared board across CRM / Law / ADM; see `docs/domain/agenda.md`)
 - **Customer-Service Funnel**: Kanban board, Proposals (billable templates + quick fee calculations), Losses (structured loss reasons)
-- **Clients & Leads**: registry, Follow-ups (automated durable-workflow reminders), Interaction logs, Conversion reports
+- **Clients & Leads**: [registry and consent history](../adr/0021-crm-intake-and-consent.md), Follow-ups (automated durable-workflow reminders), Interaction logs, Conversion reports
 - **Multichannel Capture**: WhatsApp AI Assistant, Website Chatbot, Website Contact Form, Client Portal (document upload validation)
 - **Initial Triage & Lead Distribution**: Name, Email, Subject, Description; automatic assignment by practice area, specialization, and workload
 - **Contracts & Documents**: intake checklists, e-signature, document generation
