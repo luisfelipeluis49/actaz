@@ -88,12 +88,9 @@ impl FirmUser {
 
     /// Permission keys of the user's active profile, for showing only the navigation they can use. The handlers
     /// and policies still check every permission themselves.
-    pub async fn permission_keys(user_id: i64) -> laravel::Result<Vec<String>> {
-        let Some(membership) = Self::active_for_user(user_id).await? else {
-            return Ok(Vec::new());
-        };
+    pub async fn permission_keys(&self) -> laravel::Result<Vec<String>> {
         let permission_ids = ProfilePermission::query()
-            .filter(ProfilePermission::profile_id.eq(membership.profile_id))
+            .filter(ProfilePermission::profile_id.eq(self.profile_id))
             .select_column(ProfilePermission::permission_id);
         Ok(Permission::query()
             .filter(Permission::id.is_in(permission_ids))

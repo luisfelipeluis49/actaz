@@ -16,6 +16,7 @@ pub const STATUS_CANCELLED: &str = "cancelled";
 pub const CANCEL_REPLIED: &str = "replied";
 pub const CANCEL_LOST: &str = "lost";
 pub const CANCEL_WON: &str = "won";
+pub const CANCEL_CASE_OPENED: &str = "case_opened";
 pub const CANCEL_MANUAL: &str = "manual";
 
 pub const SUBJECT_TYPE: &str = "FollowUp";

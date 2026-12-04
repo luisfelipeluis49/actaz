@@ -10,7 +10,9 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::follow_up::{CANCEL_MANUAL, FollowUp, FollowUpPolicy, HandlingScope, SUBJECT_TYPE};
+use crate::models::follow_up::{
+    CANCEL_CASE_OPENED, CANCEL_MANUAL, FollowUp, FollowUpPolicy, HandlingScope, SUBJECT_TYPE,
+};
 use crate::models::{User, record_activity};
 use crate::services::crm_funnel::field_error;
 use crate::services::follow_ups::{self, Scope};
@@ -96,7 +98,11 @@ fn rows_query(firm_id: i64) -> db::Builder {
         ])
 }
 
-fn flag(scope: HandlingScope, row: Row) -> FollowUpRow {
+fn flag(scope: HandlingScope, mut row: Row) -> FollowUpRow {
+    // A case may be sealed or have been sealed since cancellation. CRM exposes the status alone.
+    if row.cancel_reason.as_deref() == Some(CANCEL_CASE_OPENED) {
+        row.cancel_reason = None;
+    }
     FollowUpRow {
         can_handle: matches!(row.status.as_str(), "pending" | "due") && scope.allows(row.responsible_member_id),
         row,

@@ -90,9 +90,10 @@ pub struct LeadIntake {
 
 pub async fn record(firm_id: i64, channel: IntakeChannel, intake: LeadIntake) -> laravel::Result<Contact> {
     intake.consents.validate()?;
+    let now = laravel::now();
+    let requested_on = super::follow_ups::sao_paulo_date(now.timestamp())?;
     db::transaction(async |tx| {
         crm_funnel::lock_funnel(tx, firm_id).await?;
-        let now = laravel::now();
         let source = if channel.actor_id.is_some() {
             "manual"
         } else {
@@ -113,7 +114,7 @@ pub async fn record(firm_id: i64, channel: IntakeChannel, intake: LeadIntake) ->
         })
         .await?;
 
-        crm_funnel::create_initial_opportunity(firm_id, contact.id, channel.actor_id).await?;
+        crm_funnel::create_initial_opportunity(firm_id, contact.id, requested_on, channel.actor_id).await?;
 
         for (purpose, opted_in) in [
             (ConsentPurpose::ServiceSensitiveData, intake.consents.sensitive_data),

@@ -32,7 +32,9 @@ const statusStyles: Record<FollowUp['status'], string> = {
     cancelled: 'bg-slate-100 text-slate-700',
 };
 
-export const statusFocusId = (id: number) => `follow-up-${id}-status`;
+export const firstActionId = (id: number) => `follow-up-${id}-first-action`;
+
+const statusFocusId = (id: number) => `follow-up-${id}-status`;
 
 /** The follow-up's situation in words: due date, status and, when it stopped, why. */
 export function FollowUpStatus({ followUp }: { followUp: FollowUp }) {
@@ -60,10 +62,12 @@ export function FollowUpActions({
     followUp,
     label,
     onDone,
+    onRemoved,
 }: {
     followUp: FollowUp;
     label: string;
     onDone: (message: string, error?: boolean) => void;
+    onRemoved?: (message: string) => void;
 }) {
     const [busy, setBusy] = useState(false);
     const focusAfterRender = usePendingFocus();
@@ -79,8 +83,13 @@ export function FollowUpActions({
             onFinish: () => setBusy(false),
             onSuccess: () => {
                 if (!data.open_interaction) {
-                    onDone(text.updated);
-                    focusAfterRender([statusFocusId(followUp.id)]);
+                    const message = action === 'completion' ? text.completedNotice(label) : text.cancelledNotice(label);
+                    if (onRemoved) {
+                        onRemoved(message);
+                    } else {
+                        onDone(message);
+                        focusAfterRender([statusFocusId(followUp.id)]);
+                    }
                 }
             },
             onError: (errors) => onDone(errors.follow_up ?? Object.values(errors)[0] ?? '', true),
@@ -91,6 +100,7 @@ export function FollowUpActions({
         <div className="flex flex-wrap gap-2">
             <button
                 type="button"
+                id={firstActionId(followUp.id)}
                 className={crmButton}
                 aria-disabled={busy || undefined}
                 aria-label={`${text.done}: ${label}`}

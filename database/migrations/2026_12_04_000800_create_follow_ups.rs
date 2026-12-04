@@ -13,7 +13,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             due_on DATE NOT NULL,
             status VARCHAR(9) NOT NULL DEFAULT 'pending'
                 CHECK (status IN ('pending', 'due', 'done', 'cancelled')),
-            cancel_reason VARCHAR(8) CHECK (cancel_reason IN ('replied', 'lost', 'won', 'manual')),
+            cancel_reason VARCHAR(11) CHECK (cancel_reason IN ('replied', 'lost', 'won', 'manual', 'case_opened')),
             responsible_member_id BIGINT,
             reminded_at TIMESTAMPTZ,
             done_by_id BIGINT,
@@ -34,7 +34,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             CHECK ((done_at IS NULL) = (done_by_id IS NULL)),
             CHECK ((status = 'cancelled') = (cancel_reason IS NOT NULL)),
             CHECK ((status = 'cancelled') = (cancelled_at IS NOT NULL)),
-            CHECK ((cancel_reason = 'manual') = (cancelled_by_id IS NOT NULL))
+            CHECK ((cancel_reason IS NOT DISTINCT FROM 'manual') = (cancelled_by_id IS NOT NULL))
         )",
         "CREATE INDEX follow_ups_open_by_due_date ON follow_ups (firm_id, due_on)
             WHERE status IN ('pending', 'due')",

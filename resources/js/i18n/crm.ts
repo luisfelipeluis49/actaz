@@ -225,7 +225,9 @@ export const followUpText = {
     responsibleFilter: 'Responsável',
     next: (date: string) => `Follow-up: ${date}`,
     dueBadge: 'Follow-up pendente',
-    updated: 'Follow-up atualizado.',
+    results: 'Resultados',
+    completedNotice: (label: string) => `Follow-up concluído (${label}).`,
+    cancelledNotice: (label: string) => `Follow-up cancelado (${label}).`,
     openPage: 'Ver todos os follow-ups pendentes',
     administrators: 'Administradores (sem responsável)',
 };

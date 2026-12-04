@@ -301,6 +301,8 @@ async fn update(
     authorize_legal_edit(&user, &ctx).await?;
     let input: OpportunityInput = request.validate().await?;
     db::transaction(async |tx| {
+        // A membership demotion locks the member before clearing assigned opportunities.
+        input.validate_fields(tx, firm_id).await?;
         let previous_member = tx
             .query("SELECT responsible_member_id FROM opportunities WHERE firm_id = $1 AND id = $2 FOR UPDATE")
             .bind(firm_id)
@@ -308,7 +310,6 @@ async fn update(
             .scalar::<Option<i64>>()
             .await?
             .ok_or_else(|| laravel::abort(404))?;
-        input.validate_fields(tx, firm_id).await?;
         let title = input.title.trim();
         query!(
             "UPDATE opportunities

@@ -678,6 +678,7 @@ async fn pages_list_follow_ups_by_role(app: Application) -> laravel::Result<()> 
         .assert_ok()
         .assert_inertia()
         .component("Erp/Crm/FollowUps")
+        .equals("auth.can_receive_follow_ups", true)
         .equals("view_all", true)
         .equals("filters.responsible", "all")
         .has_count("follow_ups.data", 6);
@@ -693,6 +694,7 @@ async fn pages_list_follow_ups_by_role(app: Application) -> laravel::Result<()> 
         .await
         .assert_ok()
         .assert_inertia()
+        .equals("auth.can_receive_follow_ups", true)
         .equals("view_all", false)
         .has_count("follow_ups.data", 3)
         .equals("follow_ups.data.0.opportunity_id", assigned)
@@ -702,6 +704,7 @@ async fn pages_list_follow_ups_by_role(app: Application) -> laravel::Result<()> 
         .await
         .assert_ok()
         .assert_inertia()
+        .equals("auth.can_receive_follow_ups", false)
         .has_count("follow_ups.data", 0);
 
     app.get(BOARD)
@@ -822,7 +825,8 @@ async fn a_sweep_skips_work_when_another_connection_holds_its_lock(app: Applicat
         .update()
         .await?;
     let now = instant("2027-03-10T12:00:00Z");
-    let mut other = db::default_connection()?.outside_transaction().begin().await?;
+    // The test connection holds the lock in a savepoint. The sweep uses a different connection.
+    let mut other = db::begin().await?;
     let key = follow_ups::SWEEP_LOCK_KEY;
     assert_eq!(
         other
@@ -832,11 +836,12 @@ async fn a_sweep_skips_work_when_another_connection_holds_its_lock(app: Applicat
             .await?,
         Some(true),
     );
-    assert_eq!(follow_ups::sweep(now).await?, SweepReport::default());
+    let skipped = other.scope(async |_| follow_ups::sweep(now).await).await;
+    other.rollback().await?;
+    assert_eq!(skipped?, SweepReport::default());
     let rows = follow_ups_of(firm.id, opportunity).await?;
     assert_eq!(statuses(&rows), [("pending", None); 3]);
     assert_eq!(activity_count(firm.id, "follow_up.due", rows[0].id).await?, 0);
-    other.commit().await?;
 
     assert_eq!(follow_ups::sweep(now).await?.due, 3);
     Ok(())
@@ -885,6 +890,18 @@ async fn creating_or_updating_a_case_cancels_follow_ups_for_the_linked_contact(
         .assert_redirect();
     let rows = follow_ups_of(firm.id, second_opportunity).await?;
     assert_eq!(statuses(&rows), [("cancelled", Some("case_opened")); 3]);
-    assert_eq!(activity_count(firm.id, "follow_up.cancelled", rows[0].id).await?, 1);
+    app.assert_database_has(
+        "activity_log",
+        json!({"firm_id": firm.id, "user_id": null, "action": "follow_up.cancelled", "subject_id": rows[0].id,
+            "metadata": {"opportunity_id": second_opportunity, "contact_id": second_contact, "sequence": 1}}),
+    )
+    .await;
+    app.get(format!("/erp/crm/contacts/{second_contact}"))
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("follow_ups.0.status", "cancelled")
+        .equals("follow_ups.0.cancel_reason", serde_json::Value::Null);
     Ok(())
 }

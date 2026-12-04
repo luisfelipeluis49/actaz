@@ -6,7 +6,7 @@ import { ptBR } from '../i18n/pt-BR';
 interface NavSection {
     title: string;
     /** `permission`: show the link only to users whose profile has it (the server still checks every request). */
-    items: { label: string; href: string; permission?: string }[];
+    items: { label: string; href: string; permission?: string; requiresFollowUpEligibility?: boolean }[];
 }
 
 const NAV_SECTIONS: NavSection[] = [
@@ -28,6 +28,7 @@ const NAV_SECTIONS: NavSection[] = [
                 label: followUpText.title,
                 href: '/erp/crm/follow-ups',
                 permission: 'crm.contacts.view',
+                requiresFollowUpEligibility: true,
             },
             { label: 'Captura Multicanal', href: '/erp/crm/captura' },
             {
@@ -101,7 +102,7 @@ interface ErpLayoutProps {
 
 export default function ErpLayout({ firmName, title, children }: ErpLayoutProps) {
     const page = usePage<{
-        auth?: { user?: { name: string; email: string }; permissions?: string[] };
+        auth?: { user?: { name: string; email: string }; permissions?: string[]; can_receive_follow_ups?: boolean };
     }>();
     const user = page.props.auth?.user;
     const permissions = page.props.auth?.permissions ?? [];
@@ -127,7 +128,12 @@ export default function ErpLayout({ firmName, title, children }: ErpLayoutProps)
                             </h2>
                             <ul className="space-y-1">
                                 {section.items
-                                    .filter((item) => !item.permission || permissions.includes(item.permission))
+                                    .filter(
+                                        (item) =>
+                                            (!item.permission || permissions.includes(item.permission)) &&
+                                            (!item.requiresFollowUpEligibility ||
+                                                page.props.auth?.can_receive_follow_ups),
+                                    )
                                     .map((item) => (
                                         <li key={item.href}>
                                             <Link

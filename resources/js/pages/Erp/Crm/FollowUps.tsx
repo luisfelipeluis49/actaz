@@ -1,7 +1,14 @@
 import { Head, Link, router } from '@inertiajs/react';
-import type { FormEvent } from 'react';
+import { type FormEvent, useEffect, useState } from 'react';
 import { CrmField, crmButton, crmField } from '../../../components/crm/Fields';
-import { type FollowUp, FollowUpActions, FollowUpStatus, useFollowUpNotice } from '../../../components/crm/FollowUps';
+import { focusFirst } from '../../../components/crm/focus';
+import {
+    firstActionId,
+    type FollowUp,
+    FollowUpActions,
+    FollowUpStatus,
+    useFollowUpNotice,
+} from '../../../components/crm/FollowUps';
 import Pagination, { type PaginatorLink } from '../../../components/erp/Pagination';
 import { formatIsoDateBR } from '../../../i18n/cases';
 import { followUpResponsibleFilters, followUpStatusFilters, followUpText as text } from '../../../i18n/crm';
@@ -15,8 +22,21 @@ interface Props {
     members: { id: number; name: string }[];
 }
 
+const resultsId = 'follow-up-results';
+
 export default function FollowUps({ firm, follow_ups, filters, view_all, members }: Props) {
     const { region, notify } = useFollowUpNotice();
+    const [nextIndex, setNextIndex] = useState<number | null>(null);
+
+    useEffect(() => {
+        if (nextIndex === null) return;
+        const nextActions = follow_ups.data
+            .slice(nextIndex)
+            .filter((row) => row.can_handle)
+            .map((row) => firstActionId(row.id));
+        focusFirst([...nextActions, resultsId]);
+        setNextIndex(null);
+    }, [follow_ups.data, nextIndex]);
 
     function applyFilters(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
@@ -75,6 +95,9 @@ export default function FollowUps({ firm, follow_ups, filters, view_all, members
                         {text.filter}
                     </button>
                 </form>
+                <h2 id={resultsId} tabIndex={-1} className="font-semibold focus-visible:outline-2">
+                    {text.results}
+                </h2>
                 {region}
                 {follow_ups.data.length === 0 ? (
                     <p className="rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-700">
@@ -84,7 +107,7 @@ export default function FollowUps({ firm, follow_ups, filters, view_all, members
                     <div
                         className="max-w-full overflow-x-auto rounded-lg border border-slate-200 bg-white focus-visible:outline-2"
                         role="region"
-                        aria-label={text.title}
+                        aria-labelledby={resultsId}
                         tabIndex={0}
                     >
                         <table className="w-full text-left text-sm">
@@ -106,7 +129,7 @@ export default function FollowUps({ firm, follow_ups, filters, view_all, members
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-200">
-                                {follow_ups.data.map((followUp) => (
+                                {follow_ups.data.map((followUp, index) => (
                                     <tr key={followUp.id} className="align-top">
                                         <td className="px-4 py-3 whitespace-nowrap">
                                             {formatIsoDateBR(followUp.due_on)}
@@ -134,6 +157,10 @@ export default function FollowUps({ firm, follow_ups, filters, view_all, members
                                                 followUp={followUp}
                                                 label={`${text.sequence(followUp.sequence)}, ${followUp.contact_name}`}
                                                 onDone={notify}
+                                                onRemoved={(message) => {
+                                                    setNextIndex(index);
+                                                    notify(message);
+                                                }}
                                             />
                                         </td>
                                     </tr>

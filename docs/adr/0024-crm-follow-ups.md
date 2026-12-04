@@ -17,7 +17,7 @@ Why rows and a sweep:
 
 ## Schema
 
-`follow_ups` (migration `2026_12_04_000800_create_follow_ups`): `firm_id`, `opportunity_id`, `contact_id`, `sequence` (1–3), `due_on` (a date in `America/Sao_Paulo`), `status` (`pending` → `due` → `done`, or `cancelled`), `cancel_reason` (`replied`, `lost`, `won`, `manual`), `responsible_member_id`, `reminded_at`, `done_by_id`/`done_at`, `cancelled_by_id`/`cancelled_at`, and timestamps.
+`follow_ups` (migration `2026_12_04_000800_create_follow_ups`): `firm_id`, `opportunity_id`, `contact_id`, `sequence` (1–3), `due_on` (a date in `America/Sao_Paulo`), `status` (`pending` → `due` → `done`, or `cancelled`), `cancel_reason` (`replied`, `lost`, `won`, `manual`, `case_opened`), `responsible_member_id`, `reminded_at`, `done_by_id`/`done_at`, `cancelled_by_id`/`cancelled_at`, and timestamps.
 
 - A composite foreign key `(firm_id, contact_id, opportunity_id) → opportunities` keeps the contact, the opportunity and the firm consistent. Members are bound to the same firm through `firm_user`.
 - Check constraints tie `done_at`/`done_by_id` to `done`, `cancel_reason`/`cancelled_at` to `cancelled`, `cancelled_by_id` to a `manual` cancellation, and `reminded_at` to `due`.
@@ -25,7 +25,7 @@ Why rows and a sweep:
 
 ## Scheduling
 
-When intake creates the initial opportunity of a new lead ([ADR 0021](0021-crm-intake-and-consent.md), [ADR 0023](0023-crm-opportunities-and-funnel.md)), the same transaction creates three follow-ups. This covers the website form, the chatbot, booking and staff triage. Each is D+2, D+7 or D+15 calendar days from the request date in São Paulo. A date that falls on a weekend or a national holiday moves to the next business day (`services::follow_ups::follow_up_dates`).
+When intake creates the initial opportunity of a new lead ([ADR 0021](0021-crm-intake-and-consent.md), [ADR 0023](0023-crm-opportunities-and-funnel.md)), the same transaction creates three follow-ups. This covers the website form, the chatbot, booking and staff triage. Each is D+2, D+7 or D+15 calendar days from the request date in São Paulo, captured before intake takes the firm lock. A date that falls on a weekend or a national holiday moves to the next business day (`services::follow_ups::follow_up_dates`).
 
 The helper only uses the national holidays of `support::deadlines` (`NonWorkingKind::Holiday`: Lei 662/1949 art. 1º, Lei 6.802/1980, Lei 14.759/2023). It ignores court calendars, Lei 5.010/1966 art. 62 days, the CPC art. 220 recess, court suspensions, and state or municipal holidays. A reminder is an office act, not a court filing. Carnaval and Good Friday don't move a reminder. The helper does no deadline math, so `RULE_VERSION` is unchanged. The tests use rule 7's own examples (08/03/2027 → 10/03, 15/03, 23/03; 12/03/2027 → 15/03, 19/03, 29/03) and Tiradentes 2027.
 
@@ -35,8 +35,10 @@ Opportunities added later by hand get no follow-ups: rule 7 covers a lead who as
 
 `follow_ups.sweep` runs hourly (`SweepFollowUps`, `src/console/mod.rs`), per firm:
 
-1. **Safety net.** It cancels open follow-ups whose opportunity is lost (`lost`) or won (`won`), and those whose contact has an inbound entry that isn't a correction (`replied`). These are the same facts the listeners act on, so a missed event can't remind anyone about a lost lead (rule 7).
-2. **Due.** One `UPDATE … FROM opportunities` marks pending follow-ups with `due_on ≤ today` (São Paulo) as `due` and sets `reminded_at`. The statement checks again that the opportunity is open and that there's no reply. A second run finds no pending rows to change, so the job is idempotent.
+1. **Safety net.** It cancels pending and due follow-ups for a lost or won opportunity, a contact with an inbound entry that is not a correction, or a contact with a linked case in the same firm.
+2. **Due.** For each pending candidate with `due_on ≤ today` (São Paulo), the update rechecks that the opportunity is open and that the contact has neither replied nor been linked to a case.
+
+The job holds a PostgreSQL transaction-scoped advisory lock on a separate connection for the whole sweep. Another job exits if the lock is held. Each row's transition and its activity entry commit together in a separate transaction. An audit failure rolls back the affected row so a later sweep can retry it.
 
 Each newly due follow-up writes `follow_up.due` with `recipient_member_ids`: the responsible member, or every active Administrator when there's none (`TODO(#40)`). That is the reminder. It shows on the recipient's "Follow-ups pendentes" page, and Administrators see every follow-up of the firm, unassigned ones included.
 
@@ -50,6 +52,8 @@ Each newly due follow-up writes `follow_up.due` with `recipient_member_ids`: the
 - `OpportunityLost` cancels the opportunity's follow-ups (`lost`).
 - `OpportunityWon` cancels them too (`won`).
 
+Case creation and edits also cancel open follow-ups for the linked contact (`case_opened`) in the case write transaction.
+
 The cancellation commits or rolls back with the change (tested). It cancels `pending` and `due` rows. If the sweep marks a row due while a loss is in progress, the row lock orders the two updates, and the loss still cancels the row. Reopening an opportunity doesn't recreate follow-ups. We didn't use agenda tasks: a separately created `Task` could be orphaned by that race, any member with `agenda.manage` can edit or delete one (Collaborators included), a task has a single assignee, and there's no cancelled state.
 
 ## Done and manual cancel (rule 6)
@@ -60,14 +64,14 @@ The interface asks the lawyer to use informative wording, with no pressure, and 
 
 ## Pages
 
-- `GET /erp/crm/follow-ups` (`Erp/Crm/FollowUps`, `crm.contacts.view`) lists pending and due follow-ups, with due ones first. Each user sees the follow-ups they're responsible for. Administrators see the whole firm by default and can filter by status and by responsible member (theirs and unassigned, theirs, unassigned, or one member). Collaborators are never responsible, so their list is empty.
+- `GET /erp/crm/follow-ups` (`Erp/Crm/FollowUps`, `crm.contacts.view`) lists pending and due follow-ups, with due ones first. Each user sees the follow-ups they're responsible for. Administrators see the whole firm by default and can filter by status and by responsible member (theirs and unassigned, theirs, unassigned, or one member). The sidebar link is visible to Administrators and AutonomousLawyers with contact view permission. Other members with that permission can still open the page directly in view-only mode.
 - Contact detail lists every follow-up of the contact, grouped by opportunity. Collaborators can view this list but have no actions.
 - Kanban cards show the next open follow-up date, or "Follow-up pendente" when one is due. The board query computes both with correlated subqueries, so there's no N+1.
 - Both pages hold contact names, so they use encrypted Inertia history and `Cache-Control: private, no-store`.
 
 ## Activity log
 
-`follow_up.created`, `follow_up.due`, `follow_up.done` and `follow_up.cancelled`. Subject `FollowUp`. Metadata holds ids, the sequence number, the reason, and the recipient member ids, never names or text.
+`follow_up.created`, `follow_up.due`, `follow_up.done` and `follow_up.cancelled`. Subject `FollowUp`. Metadata holds ids, the sequence number, the reason, and the recipient member ids, never names or text. For `case_opened`, CRM exposes only the cancelled status and the audit omits the reason and actor to protect case confidentiality, including if a case is sealed later.
 
 ## Consequences
 
