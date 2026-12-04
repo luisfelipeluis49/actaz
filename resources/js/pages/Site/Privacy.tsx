@@ -2,15 +2,17 @@ import { Container, cx, type } from '../../components/site/ui';
 import { InnerHero } from '../../components/site/sections';
 import { firm, heroText } from '../../components/site/content';
 import SiteLayout from '../../layouts/SiteLayout';
+import { siteIdentityText } from '../../i18n/siteIdentity';
 
 interface Controller {
     name: string;
-    uses_institutional_email: boolean;
+    email: string | null;
     phone: string | null;
+    uses_institutional_email: boolean;
 }
 
 export default function Privacy({ controller }: { controller: Controller | null }) {
-    const email = controller?.uses_institutional_email ? firm.email : null;
+    const email = controller?.uses_institutional_email ? firm.email : controller?.email;
     const phone = controller?.phone;
     return (
         <SiteLayout title="Política de Privacidade" description="Como o escritório trata os dados enviados pelo site.">
@@ -67,27 +69,30 @@ export default function Privacy({ controller }: { controller: Controller | null 
                         <p className="mt-4">
                             Para revogar uma autorização a qualquer momento, sem custo, indique ao escritório qual
                             autorização deseja revogar.
-                            {email ? (
+                            {email && (
                                 <>
                                     {' '}
-                                    Envie sua solicitação para{' '}
-                                    <a className="underline [overflow-wrap:anywhere]" href={`mailto:${email}`}>
+                                    {siteIdentityText.sendRevocation}{' '}
+                                    <a
+                                        className="underline [overflow-wrap:anywhere]"
+                                        href={`mailto:${email.split('@').map(encodeURIComponent).join('@')}`}
+                                    >
                                         {email}
                                     </a>
                                     .
                                 </>
-                            ) : phone ? (
+                            )}
+                            {phone && (
                                 <>
                                     {' '}
-                                    Ligue para{' '}
-                                    <a className="underline" href={`tel:${phone.replace(/[^+\d]/g, '')}`}>
+                                    {siteIdentityText.callRevocation}{' '}
+                                    <a className="underline" href={`tel:${phone}`}>
                                         {phone}
                                     </a>
                                     .
                                 </>
-                            ) : (
-                                ' Use o canal de atendimento informado pelo seu escritório.'
                             )}
+                            {!email && !phone && <> {siteIdentityText.fallbackRevocation}</>}
                         </p>
                     </section>
                     <section className="mb-10">

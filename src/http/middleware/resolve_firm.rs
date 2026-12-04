@@ -1,4 +1,10 @@
+use std::sync::Arc;
+
+use laravel::http::{Next, Request, Response, middleware};
+
+use crate::config::site::Site;
 use crate::models::{Firm, FirmUser, User};
+use crate::support::i18n::SITE_INTAKE_UNAVAILABLE_PT_BR;
 
 pub struct FirmContext {
     pub firm: Firm,
@@ -17,15 +23,37 @@ impl FirmContext {
     }
 }
 
-pub async fn resolve_public_firm(host: Option<&str>) -> laravel::Result<Option<Firm>> {
-    if let Some(host_header) = host {
-        let domain = host_header.split(':').next().unwrap_or(host_header);
-        if let Some(firm) = Firm::query().filter(Firm::domain.eq(domain)).first().await? {
-            return Ok(Some(firm));
-        }
+pub async fn resolve_public_firm(request: &Request) -> laravel::Result<Option<Firm>> {
+    // The framework resolves the trusted host and strips its port.
+    let host = request.host();
+    let domain = host.strip_suffix('.').unwrap_or(&host).to_ascii_lowercase();
+    if let Some(firm) = Firm::query().filter(Firm::domain.eq(domain)).first().await? {
+        return Ok(Some(firm));
     }
 
-    let fallback_slug = std::env::var("ACTAZ_DEFAULT_FIRM_SLUG").unwrap_or_else(|_| "gammaro-goncalves".into());
+    let config = laravel::config();
+    let site = config.section::<Site>();
+    let Some(slug) = site.development_fallback_slug() else {
+        return Err(laravel::abort(404));
+    };
+    Firm::query().filter(Firm::slug.eq(slug)).first().await
+}
 
-    Firm::query().filter(Firm::slug.eq(fallback_slug)).first().await
+#[middleware]
+pub async fn require_public_intake(mut request: Request, next: Next) -> laravel::Result<Response> {
+    let firm = resolve_public_firm(&request)
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    if firm.published_site_identity().is_none() {
+        return Err(laravel::abort_with(403, SITE_INTAKE_UNAVAILABLE_PT_BR));
+    }
+    request.extensions_mut().insert(Arc::new(firm));
+    Ok(next.run(request).await)
+}
+
+pub fn intake_firm(request: &Request) -> laravel::Result<&Firm> {
+    request
+        .extension::<Arc<Firm>>()
+        .map(Arc::as_ref)
+        .ok_or_else(|| laravel::abort(404))
 }

@@ -2,6 +2,7 @@ import { Head, Link, usePage } from '@inertiajs/react';
 import { type ReactNode, useState } from 'react';
 
 import { areaHref, firm, mainNav, type NavKey, practiceAreas } from '../components/site/content';
+import PublicSiteIdentity, { type PublicIdentity } from '../components/site/PublicSiteIdentity';
 import WebsiteChatbot from '../components/site/WebsiteChatbot';
 import { Container, cx, Line, type } from '../components/site/ui';
 import { PrivacyNoticeProvider } from '../components/site/PrivacyNotice';
@@ -29,8 +30,9 @@ const copyrightYearFormatter = new Intl.DateTimeFormat('pt-BR', {
 
 /** Public website shell: SEO head, sand background, footer and the status toast. */
 export default function SiteLayout({ title, description, children }: LayoutProps) {
-    const { copyrightYear, status, seo } = usePage<{
+    const { copyrightYear, status, seo, publicIdentity } = usePage<{
         copyrightYear?: number;
+        publicIdentity?: PublicIdentity | null;
         status?: string | null;
         seo?: { canonicalUrl?: string; firmName: string; jsonLd: string };
     }>().props;
@@ -72,8 +74,8 @@ export default function SiteLayout({ title, description, children }: LayoutProps
                     )}
                 </div>
 
-                <WebsiteChatbot />
-                <Footer copyrightYear={copyrightYear} />
+                <WebsiteChatbot key={publicIdentity?.name ?? null} identity={publicIdentity ?? null} />
+                <Footer copyrightYear={copyrightYear} identity={publicIdentity} />
             </div>
         </PrivacyNoticeProvider>
     );
@@ -139,7 +141,7 @@ export function SiteHeader({ current }: { current?: NavKey }) {
     );
 }
 
-function Footer({ copyrightYear }: { copyrightYear?: number }) {
+function Footer({ copyrightYear, identity }: { copyrightYear?: number; identity?: PublicIdentity | null }) {
     const linkCls = 'hover:text-gold';
     const year = copyrightYear ?? copyrightYearFormatter.format(new Date());
 
@@ -244,6 +246,11 @@ function Footer({ copyrightYear }: { copyrightYear?: number }) {
                     </div>
                 </div>
 
+                {identity && (
+                    <div className="text-center">
+                        <PublicSiteIdentity identity={identity} />
+                    </div>
+                )}
                 <Line src={footerDividerWide} className="w-full" />
                 <p className="flex flex-wrap items-center justify-center gap-1 text-center">
                     © {year} {firm.legalName} - Todos os direitos reservados | Design &amp; Desenvolvimento

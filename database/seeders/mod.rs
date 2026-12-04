@@ -3,6 +3,7 @@ pub mod court_calendar;
 use laravel::db::seeder;
 use laravel::model::create;
 
+use crate::models::firm::{PublicOabRegistration, PublicSiteIdentity};
 use crate::models::{FaqItem, Firm, FirmUser, Permission, Profile, ProfilePermission, StagnationRule, User};
 
 #[seeder(default, without_events)]
@@ -36,6 +37,17 @@ async fn seed_firm() -> laravel::Result<Firm> {
         },
     ];
 
+    let environment = &laravel::config().app.env;
+    let demo_identity = (matches!(environment.as_str(), "local" | "testing")).then(|| PublicSiteIdentity {
+        responsible_name: Some("Escritório de Demonstração".to_owned()),
+        registrations: vec![PublicOabRegistration {
+            number: "9999999".to_owned(),
+            state: "SP".to_owned(),
+        }],
+        revocation_email: Some("privacidade@example.test".to_owned()),
+        revocation_phone: None,
+    });
+
     create!(Firm {
         name: "Gammaro & Gonçalves Advogados",
         slug: "gammaro-goncalves",
@@ -44,6 +56,7 @@ async fn seed_firm() -> laravel::Result<Firm> {
         phone: Some("+55 11 0000-0000".to_string()),
         whatsapp_number: Some("5511900000000".to_string()),
         faq_items: serde_json::to_value(&faqs).unwrap_or_default(),
+        public_site_identity: demo_identity,
     })
     .await
 }

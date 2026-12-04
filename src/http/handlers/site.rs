@@ -8,15 +8,16 @@ use laravel::config::Section;
 use laravel::head::{self, Head};
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
-use laravel::validation::ValidRequest;
 use serde_json::{Value, json};
 
 use crate::config::services::Gemini;
-use crate::http::middleware::resolve_firm::resolve_public_firm;
+use crate::http::middleware::resolve_firm::{intake_firm, resolve_public_firm};
+use crate::models::firm::LegacyRevocationContact;
 use crate::models::{FaqItem, Firm, record_activity};
 use crate::services::agents::gemini::GeminiProvider;
 use crate::services::contact_intake::{self, ConsentChoices, IntakeChannel, LeadIntake};
 use crate::services::site_assistant::{self, Turn};
+use crate::support::br_phone::normalize_phone;
 
 /// Practice areas shown on the site: (slug, pt-BR title).
 pub use crate::support::practice_areas::PRACTICE_AREAS;
@@ -42,12 +43,13 @@ pub async fn practice_area(Params(slug): Params<String>, request: Request) -> la
         return Err(laravel::abort(404));
     };
 
-    let firm = resolve_public_firm(Some(&request.host())).await?;
+    let firm = resolve_public_firm(&request).await?;
     let seo = site_seo(firm.as_ref(), &format!("/atuacao/{slug}"))?;
     merge_site_title(firm.as_ref(), title);
+    let public_identity = public_identity(firm.as_ref());
     Ok(inertia::render(
         "Site/PracticeArea",
-        props! { slug => *slug, title => *title, seo },
+        props! { slug => *slug, title => *title, seo, publicIdentity => public_identity },
     ))
 }
 
@@ -64,21 +66,38 @@ pub async fn contact(request: Request) -> laravel::Result<Page> {
 }
 
 pub async fn privacy(request: Request) -> laravel::Result<Page> {
-    let firm = resolve_public_firm(Some(&request.host())).await?;
+    let firm = resolve_public_firm(&request).await?;
     let seo = site_seo(firm.as_ref(), "/privacidade")?;
     merge_site_title(firm.as_ref(), "Política de Privacidade");
+    let public_identity = public_identity(firm.as_ref());
     let controller = firm.map(|firm| {
+        let legacy_contact = firm.legacy_revocation_contact();
+        let identity = firm.public_site_identity.unwrap_or_default();
+        let email = identity.revocation_email;
+        let mut phone = identity.revocation_phone.as_deref().and_then(normalize_phone);
+        let mut uses_institutional_email = false;
+        if email.is_none() && phone.is_none() {
+            match legacy_contact {
+                Some(LegacyRevocationContact::InstitutionalEmail) => uses_institutional_email = true,
+                Some(LegacyRevocationContact::Phone(number)) => phone = Some(number),
+                None => {}
+            }
+        }
         json!({
             "name": firm.name,
-            "uses_institutional_email": firm.slug == "gammaro-goncalves",
-            "phone": firm.phone.filter(|phone| is_public_phone(phone)),
+            "email": email,
+            "phone": phone,
+            "uses_institutional_email": uses_institutional_email,
         })
     });
-    Ok(inertia::render("Site/Privacy", props! { seo, controller }))
+    Ok(inertia::render(
+        "Site/Privacy",
+        props! { seo, controller, publicIdentity => public_identity },
+    ))
 }
 
 pub async fn sitemap(request: Request) -> laravel::Result<Response> {
-    let firm = resolve_public_firm(Some(&request.host())).await?;
+    let firm = resolve_public_firm(&request).await?;
     let origin = canonical_origin(firm.as_ref());
     let paths = [
         "/",
@@ -106,7 +125,7 @@ pub async fn sitemap(request: Request) -> laravel::Result<Response> {
 }
 
 pub async fn robots(request: Request) -> laravel::Result<Response> {
-    let firm = resolve_public_firm(Some(&request.host())).await?;
+    let firm = resolve_public_firm(&request).await?;
     let sitemap = canonical_origin(firm.as_ref())
         .map(|origin| format!("Sitemap: {origin}/sitemap.xml\n"))
         .unwrap_or_default();
@@ -117,10 +136,24 @@ pub async fn robots(request: Request) -> laravel::Result<Response> {
 }
 
 async fn render_site_page(request: &Request, component: &str, path: &str, title: &str) -> laravel::Result<Page> {
-    let firm = resolve_public_firm(Some(&request.host())).await?;
+    let firm = resolve_public_firm(request).await?;
     let seo = site_seo(firm.as_ref(), path)?;
     merge_site_title(firm.as_ref(), title);
-    Ok(inertia::render(component, props! { seo }))
+    let public_identity = public_identity(firm.as_ref());
+    Ok(inertia::render(
+        component,
+        props! { seo, publicIdentity => public_identity },
+    ))
+}
+
+fn public_identity(firm: Option<&Firm>) -> Option<Value> {
+    let identity = firm?.published_site_identity()?;
+    let registrations: Vec<_> = identity
+        .registrations
+        .iter()
+        .map(|registration| format!("OAB/{} {}", registration.state, registration.number))
+        .collect();
+    Some(json!({ "name": identity.responsible_name, "registrations": registrations }))
 }
 
 fn merge_site_title(firm: Option<&Firm>, title: &str) {
@@ -275,12 +308,9 @@ pub struct ChatbotMessageForm {
 
 /// Website assistant (ADR 0010): answers from the site's content through Gemini and logs each
 /// exchange in `activity_log` (AGENTS.md rule 6). Without a token it answers 503 so the page offers the team.
-pub async fn store_chatbot_message(
-    gemini: Section<Gemini>,
-    input: ValidRequest<ChatbotMessageForm>,
-) -> laravel::Result<Response> {
-    let (form, request) = input.into_parts();
-    let firm = public_firm(&request.host()).await?;
+pub async fn store_chatbot_message(gemini: Section<Gemini>, request: Request) -> laravel::Result<Response> {
+    let firm = intake_firm(&request)?;
+    let form: ChatbotMessageForm = request.validate().await?;
     let Some(api_key) = gemini.api_key.clone().filter(|key| !key.trim().is_empty()) else {
         return Ok(chatbot_unavailable());
     };
@@ -422,13 +452,13 @@ pub struct BookingForm {
     pub website: Option<String>,
 }
 
-pub async fn store_contact(input: ValidRequest<ContactForm>) -> laravel::Result<Redirect> {
-    let (form, request) = input.into_parts();
+pub async fn store_contact(request: Request) -> laravel::Result<Redirect> {
+    let firm = intake_firm(&request)?;
+    let form: ContactForm = request.validate().await?;
     if is_bot(&form.website) {
         return Ok(Redirect::back().with("status", THANK_YOU));
     }
 
-    let firm = public_firm(&request.host()).await?;
     contact_intake::record(
         firm.id,
         IntakeChannel::web(LEAD_SOURCE, &request),
@@ -451,8 +481,9 @@ pub async fn store_contact(input: ValidRequest<ContactForm>) -> laravel::Result<
     Ok(Redirect::back().with("status", THANK_YOU))
 }
 
-pub async fn store_booking(input: ValidRequest<BookingForm>) -> laravel::Result<Redirect> {
-    let (form, request) = input.into_parts();
+pub async fn store_booking(request: Request) -> laravel::Result<Redirect> {
+    let firm = intake_firm(&request)?;
+    let form: BookingForm = request.validate().await?;
     if is_bot(&form.website) {
         return Ok(Redirect::back().with("status", THANK_YOU));
     }
@@ -461,7 +492,6 @@ pub async fn store_booking(input: ValidRequest<BookingForm>) -> laravel::Result<
         return Err(laravel::abort(422));
     };
 
-    let firm = public_firm(&request.host()).await?;
     contact_intake::record(
         firm.id,
         IntakeChannel::web(LEAD_SOURCE, &request),
@@ -518,9 +548,9 @@ pub struct ChatbotLeadForm {
     pub consent_text_version: Option<String>,
 }
 
-pub async fn store_chatbot_lead(input: ValidRequest<ChatbotLeadForm>) -> laravel::Result<Redirect> {
-    let (form, request) = input.into_parts();
-    let firm = public_firm(&request.host()).await?;
+pub async fn store_chatbot_lead(request: Request) -> laravel::Result<Redirect> {
+    let firm = intake_firm(&request)?;
+    let form: ChatbotLeadForm = request.validate().await?;
     contact_intake::record(
         firm.id,
         IntakeChannel::web(CHATBOT_LEAD_SOURCE, &request),
@@ -545,10 +575,4 @@ pub async fn store_chatbot_lead(input: ValidRequest<ChatbotLeadForm>) -> laravel
 
 fn is_bot(honeypot: &Option<String>) -> bool {
     honeypot.as_deref().is_some_and(|v| !v.trim().is_empty())
-}
-
-async fn public_firm(host: &str) -> laravel::Result<Firm> {
-    resolve_public_firm(Some(host))
-        .await?
-        .ok_or_else(|| laravel::abort(404))
 }

@@ -12,6 +12,10 @@ ActaZ compiles to a single Rust binary (`app`) with an optional Node.js Inertia 
 - **Queue worker command:** `./target/release/app queue:work`
 - **Scheduler command:** `./target/release/app schedule:work`
 
+## Required setup for website intake (#115)
+
+**After upgrading, each existing firm must complete ADM → Identificação pública do site before its contact form, booking form, and assistant reopen.** An Administrator must save the responsible lawyer's or society's name, at least one OAB registration with UF, and a public email or phone that receives requests to revoke consent. The public Privacy page lists the configured channels. The migration leaves this setting empty. Verify the published details and all three intake surfaces after saving. See [ADR 0026](adr/0026-public-site-identity-gate.md).
+
 ## CRM consent migration
 
 Schedule downtime for the release containing `2026_12_04_000500_create_contact_consents`. Stop the old web server,
@@ -31,7 +35,7 @@ The release with `2026_12_04_000800_create_follow_ups` adds the hourly `follow_u
 4. **Object Storage:** S3-compatible bucket (`FILESYSTEM_DISK=s3`) for GED documents, filing proofs, and firm assets.
 5. **Inertia SSR:** Enable the **Inertia SSR** toggle (`INERTIA_SSR=true`) so public website pages render server-side for SEO.
 6. **Scheduler:** Enable the **Scheduler** toggle so `schedule:work` runs scheduled jobs (deadline alerts, publication capture, stagnation checks, CRM follow-ups).
-7. **Custom Domain:** Attach the firm's institutional domain (e.g., `gammarogoncalves.com.br`) and configure `firms.domain` so multi-tenant host resolution routes public traffic to the firm's site.
+7. **Custom Domain:** Attach the firm's institutional domain (e.g., `gammarogoncalves.com.br`) and store its lowercase hostname in `firms.domain`. Public pages and intake return 404 on unmatched hosts in production and staging. The `/up` health check and authenticated ERP use separate routing.
 
 ## Production Environment Checklist
 

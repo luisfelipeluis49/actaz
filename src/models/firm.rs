@@ -4,12 +4,46 @@ use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::models::User;
+use crate::models::{FirmUser, Profile, User};
+use crate::support::br_phone::normalize_phone;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, db::Json)]
 pub struct FaqItem {
     pub question: String,
     pub answer: String,
+}
+
+/// Explicitly published settings, independent of the firm's legacy metadata and member records.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, db::Json)]
+pub struct PublicSiteIdentity {
+    pub responsible_name: Option<String>,
+    pub registrations: Vec<PublicOabRegistration>,
+    pub revocation_email: Option<String>,
+    pub revocation_phone: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublicOabRegistration {
+    pub number: String,
+    pub state: String,
+}
+
+impl PublicSiteIdentity {
+    pub fn missing(&self) -> Vec<&'static str> {
+        let mut missing = Vec::new();
+        if self.responsible_name.as_deref().is_none_or(str::is_empty) {
+            missing.push("responsible_name");
+        }
+        if self.registrations.is_empty() {
+            missing.push("registrations");
+        }
+        if self.revocation_email.as_deref().is_none_or(str::is_empty)
+            && self.revocation_phone.as_deref().is_none_or(str::is_empty)
+        {
+            missing.push("revocation_contact");
+        }
+        missing
+    }
 }
 
 #[model]
@@ -24,8 +58,34 @@ pub struct Firm {
     pub whatsapp_number: Option<String>,
     #[default]
     pub faq_items: serde_json::Value,
+    #[serde(skip)]
+    pub public_site_identity: Option<PublicSiteIdentity>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+pub enum LegacyRevocationContact {
+    InstitutionalEmail,
+    Phone(String),
+}
+
+impl Firm {
+    /// Public contact previously used by the Privacy page.
+    pub fn legacy_revocation_contact(&self) -> Option<LegacyRevocationContact> {
+        if self.slug == "gammaro-goncalves" {
+            return Some(LegacyRevocationContact::InstitutionalEmail);
+        }
+        self.phone
+            .as_deref()
+            .and_then(normalize_phone)
+            .map(LegacyRevocationContact::Phone)
+    }
+
+    pub fn published_site_identity(&self) -> Option<&PublicSiteIdentity> {
+        self.public_site_identity
+            .as_ref()
+            .filter(|identity| identity.missing().is_empty())
+    }
 }
 
 pub struct FirmPolicy;
@@ -34,6 +94,22 @@ pub struct FirmPolicy;
 impl FirmPolicy {
     pub fn view(_user: &User, _firm: &Firm) -> bool {
         true
+    }
+
+    pub async fn manage_site_identity(user: &User, firm: &Firm) -> bool {
+        let Ok(Some(member)) = FirmUser::active_in_firm(user.id, firm.id).await else {
+            return false;
+        };
+        Self::site_identity_administrator(&member).await.unwrap_or(false)
+    }
+}
+
+impl FirmPolicy {
+    pub async fn site_identity_administrator(member: &FirmUser) -> laravel::Result<bool> {
+        Ok(member.active
+            && Profile::find(member.profile_id)
+                .await?
+                .is_some_and(|profile| profile.name == "Administrator"))
     }
 }
 
