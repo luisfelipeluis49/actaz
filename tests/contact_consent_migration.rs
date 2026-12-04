@@ -6,6 +6,9 @@ use laravel::{crypt, db};
 #[path = "../database/migrations/2026_12_04_000500_create_contact_consents.rs"]
 mod contact_consents;
 
+#[path = "../database/migrations/2026_12_04_000600_create_contact_interactions.rs"]
+mod contact_interactions;
+
 #[laravel::test]
 async fn upgrades_legacy_contacts_across_firms(app: Application) -> laravel::Result<()> {
     let firm_a = create!(Firm::factory() {}).await?;
@@ -14,6 +17,8 @@ async fn upgrades_legacy_contacts_across_firms(app: Application) -> laravel::Res
     db::transaction(async |tx| {
         // The test harness starts on the latest schema. Restore the legacy shape in its test transaction.
         for sql in [
+            "DROP TABLE contact_interactions",
+            "DROP FUNCTION reject_contact_interaction_mutation()",
             "DROP TABLE contact_consents",
             "DROP FUNCTION reject_contact_consent_mutation()",
             "DROP INDEX contacts_firm_recent",
@@ -63,6 +68,7 @@ async fn upgrades_legacy_contacts_across_firms(app: Application) -> laravel::Res
         }
 
         contact_consents::migrate(tx).await?;
+        contact_interactions::migrate(tx).await?;
 
         for (firm_id, id, acknowledged, basis) in inserted {
             let acknowledgment_preserved = tx

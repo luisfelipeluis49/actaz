@@ -29,3 +29,5 @@ Revocation appends an event and a text-free activity entry in one transaction an
 Contact detail and triage use Inertia history encryption and send `Cache-Control: private, no-store`. The server tells Inertia to clear its history key after revocation and logout, so returning to an older encrypted entry requires a fresh request.
 
 `sealed:rotate-keys` re-encrypts triage text and the IP and user-agent ciphertext under previous keys. It preserves plaintext evidence and all event metadata. The command briefly disables the append-only trigger inside the same transaction as the rewrap, under an exclusive table lock, and enables it before commit. A failed transaction restores the trigger and the original ciphertext.
+
+[ADR 0022](0022-crm-interaction-logs.md) applies the same sensitive-data disposition and page protection to interaction summaries.

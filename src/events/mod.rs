@@ -22,3 +22,14 @@ pub struct ContactCreated {
     pub contact_id: i64,
     pub source: String,
 }
+
+/// Carries internal references only. Follow-ups (#36) treat a new inbound entry as a reply.
+#[derive(Clone, Debug, Event)]
+pub struct ContactInteractionLogged {
+    pub firm_id: i64,
+    pub actor_user_id: i64,
+    pub contact_id: i64,
+    pub interaction_id: i64,
+    pub direction: String,
+    pub corrects_interaction_id: Option<i64>,
+}

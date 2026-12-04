@@ -5,6 +5,7 @@ pub mod calendar_entry;
 pub mod case_member;
 pub mod contact;
 pub mod contact_consent;
+pub mod contact_interaction;
 pub mod court;
 pub mod court_credential;
 pub mod deadline;

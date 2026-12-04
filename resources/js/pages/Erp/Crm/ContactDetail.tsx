@@ -1,4 +1,5 @@
 import { Head, Link, useForm } from '@inertiajs/react';
+import ContactInteractions, { type InteractionPage } from '../../../components/crm/ContactInteractions';
 import { crmButton } from '../../../components/crm/Fields';
 import { formatTimestampBR } from '../../../i18n/cases';
 import { consentPurposeLabels, crm, type ConsentPurpose } from '../../../i18n/crm';
@@ -17,9 +18,22 @@ interface Props {
     description: string | null;
     consents: Consent[];
     can_revoke: boolean;
+    interactions: InteractionPage;
+    can_log_interactions: boolean;
+    legal_interactions: boolean;
 }
 
-export default function ContactDetail({ firm, contact, subject, description, consents, can_revoke }: Props) {
+export default function ContactDetail({
+    firm,
+    contact,
+    subject,
+    description,
+    consents,
+    can_revoke,
+    interactions,
+    can_log_interactions,
+    legal_interactions,
+}: Props) {
     const form = useForm({});
 
     function revoke(purpose: ConsentPurpose) {
@@ -92,6 +106,12 @@ export default function ContactDetail({ firm, contact, subject, description, con
                         </ul>
                     )}
                 </section>
+                <ContactInteractions
+                    contactId={contact.id}
+                    page={interactions}
+                    canLog={can_log_interactions}
+                    legalAccess={legal_interactions}
+                />
             </div>
         </ErpLayout>
     );

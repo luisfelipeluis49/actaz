@@ -37,7 +37,7 @@ export const crm = {
     revoke: 'Revogar autorização',
     revokeConfirm: 'Registre a revogação somente após confirmar a identidade da pessoa e a finalidade solicitada.',
     revokeSensitiveConfirm:
-        'O assunto e a descrição são mantidos para clientes e contatos vinculados a processos. Nos demais casos, esses dados são apagados.',
+        'O assunto, a descrição e os resumos das interações são mantidos para clientes e contatos vinculados a processos. Nos demais casos, esses dados são apagados.',
 };
 
 export const contactTypes: Record<string, string> = { lead: 'Lead', client: 'Cliente' };
@@ -68,4 +68,48 @@ export const websiteIntakeOptions = {
     service_sensitive_data: false,
     newsletter: false,
     consent_text_version: consentText.version,
+};
+
+export const interactionKinds = {
+    ligacao: 'Ligação',
+    email: 'E-mail',
+    reuniao: 'Reunião',
+    whatsapp: 'WhatsApp',
+    nota: 'Nota',
+    agendamento: 'Agendamento',
+    documentos: 'Documentos',
+};
+
+export const interactionDirections = {
+    entrada: 'Entrada',
+    saida: 'Saída',
+    interna: 'Interna',
+};
+
+export const interactionText = {
+    timeline: 'Histórico de interações',
+    empty: 'Nenhuma interação nesta página.',
+    add: 'Registrar interação',
+    correct: 'Corrigir',
+    correction: 'Correção',
+    corrected: 'Corrigido',
+    saveCorrection: 'Registrar correção',
+    cancelCorrection: 'Cancelar correção',
+    correctionHelp: 'A correção gera um novo registro. O original permanece no histórico.',
+    when: 'Data e hora da interação (horário de Brasília)',
+    direction: 'Direção',
+    summary: 'Resumo',
+    required: 'Preencha os campos obrigatórios.',
+    privacy: 'Registre somente o necessário. Omita dados sensíveis e detalhes de processos em segredo de justiça.',
+    administrative: 'Registre apenas agendamentos, coleta de documentos ou contatos de saída para marcar um horário.',
+    scheduling: 'Contato de saída para agendamento (opcional)',
+    selectKind: 'Selecione um tipo',
+    selectDirection: 'Selecione a direção',
+    restricted: 'Registro restrito',
+    cleared: 'Resumo removido após revogação da autorização.',
+    saved: 'Interação registrada.',
+    correctionSaved: 'Correção registrada.',
+    pagination: 'Páginas do histórico de interações',
+    previous: 'Interações mais recentes',
+    next: 'Interações mais antigas',
 };
