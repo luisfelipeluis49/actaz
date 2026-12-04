@@ -23,11 +23,13 @@ interface Report {
     unresolved: boolean;
     similar_names_available: boolean;
     can_clear: boolean;
+    message: string | null;
 }
 
 interface ConflictState {
     parties: Party[];
     report: Report | null;
+    editable: boolean;
 }
 
 export interface ConflictBlock extends Report {
@@ -40,6 +42,7 @@ export function readConflictBlock(data: unknown): ConflictBlock | null {
 }
 
 export function ConflictResults({ report, message }: { report: Report; message?: string }) {
+    const alert = message ?? report.message;
     return (
         <div className="space-y-2 text-sm">
             <div
@@ -51,10 +54,10 @@ export function ConflictResults({ report, message }: { report: Report; message?:
                 }
             >
                 <p className="font-medium">
-                    {message ??
+                    {alert ??
                         (report.unresolved ? text.possible : report.hits.length ? text.clearedStatus : text.noHits)}
                 </p>
-                {report.unresolved && !message && <p>{text.review}</p>}
+                {report.unresolved && !alert && <p>{text.review}</p>}
                 {report.hits.length > 0 && (
                     <ul className="list-disc space-y-2 pl-5">
                         {report.hits.map(({ kind, source, name, case_id, cleared }, index) => (
@@ -77,7 +80,9 @@ export function ConflictResults({ report, message }: { report: Report; message?:
                     </ul>
                 )}
             </div>
-            {!report.similar_names_available && <p className="text-slate-700">{text.noSimilarity}</p>}
+            {!report.similar_names_available && !report.message && (
+                <p className="text-slate-700">{text.noSimilarity}</p>
+            )}
         </div>
     );
 }
@@ -138,6 +143,15 @@ function ConflictEditor({ opportunityId, onChecked }: { opportunityId: number; o
         onChecked?.();
     }
 
+    function onPartyError({ status }: { status: number }) {
+        if (status !== 409) {
+            setError(text.failed);
+            return;
+        }
+        setState((current) => current && { ...current, editable: false });
+        setError(text.reopenParties);
+    }
+
     function act(method: 'post' | 'delete', path: string) {
         if (busy) return;
         setError('');
@@ -147,8 +161,10 @@ function ConflictEditor({ opportunityId, onChecked }: { opportunityId: number; o
                     if (method === 'delete') requestAnimationFrame(() => checkButton.current?.focus());
                     update(response);
                 },
+                onHttpException: onPartyError,
+                onNetworkError: () => setError(text.failed),
             })
-            .catch(() => setError(text.failed));
+            .catch(() => {});
     }
 
     function openClearance() {
@@ -180,77 +196,83 @@ function ConflictEditor({ opportunityId, onChecked }: { opportunityId: number; o
                                             <span className="block text-xs text-slate-700">{text.documentSaved}</span>
                                         )}
                                     </span>
-                                    <button
-                                        type="button"
-                                        className="min-h-8 underline underline-offset-2"
-                                        aria-label={text.remove(party.name)}
-                                        disabled={busy}
-                                        onClick={() => act('delete', `${partyPath}/${party.id}`)}
-                                    >
-                                        {text.remove(party.name)}
-                                    </button>
+                                    {state.editable && (
+                                        <button
+                                            type="button"
+                                            className="min-h-8 underline underline-offset-2"
+                                            aria-label={text.remove(party.name)}
+                                            disabled={busy}
+                                            onClick={() => act('delete', `${partyPath}/${party.id}`)}
+                                        >
+                                            {text.remove(party.name)}
+                                        </button>
+                                    )}
                                 </li>
                             ))}
                         </ul>
                     ) : (
                         <p className="text-slate-700">{text.emptyParties}</p>
                     )}
-                    <form
-                        className="space-y-2"
-                        onSubmit={(event) => {
-                            event.preventDefault();
-                            if (busy) return;
-                            setError('');
-                            void add
-                                .post(partyPath, {
-                                    onSuccess: (response) => {
-                                        add.resetAndClearErrors();
-                                        update(response);
-                                    },
-                                })
-                                .catch(() => setError(text.failed));
-                        }}
+                    {state.editable && (
+                        <form
+                            className="space-y-2"
+                            onSubmit={(event) => {
+                                event.preventDefault();
+                                if (busy) return;
+                                setError('');
+                                void add
+                                    .post(partyPath, {
+                                        onSuccess: (response) => {
+                                            add.resetAndClearErrors();
+                                            update(response);
+                                        },
+                                        onHttpException: onPartyError,
+                                        onNetworkError: () => setError(text.failed),
+                                    })
+                                    .catch(() => {});
+                            }}
+                        >
+                            <CrmField id={roleName} label={text.name} error={add.errors.party_name}>
+                                <input
+                                    id={roleName}
+                                    className={crmField}
+                                    value={add.data.party_name}
+                                    onChange={(e) => add.setData('party_name', e.target.value)}
+                                    required
+                                    maxLength={255}
+                                    aria-invalid={Boolean(add.errors.party_name)}
+                                    aria-describedby={add.errors.party_name ? `${roleName}-error` : undefined}
+                                />
+                            </CrmField>
+                            <CrmField id={documentId} label={text.document} error={add.errors.document}>
+                                <input
+                                    id={documentId}
+                                    className={crmField}
+                                    value={add.data.document}
+                                    onChange={(e) => add.setData('document', e.target.value)}
+                                    maxLength={24}
+                                    inputMode="numeric"
+                                    autoComplete="off"
+                                    aria-invalid={Boolean(add.errors.document)}
+                                    aria-describedby={add.errors.document ? `${documentId}-error` : undefined}
+                                />
+                            </CrmField>
+                            <div className="flex flex-wrap gap-2">
+                                <button type="submit" className={crmButton} disabled={busy}>
+                                    {text.add}
+                                </button>
+                            </div>
+                        </form>
+                    )}
+                    <button
+                        type="button"
+                        className={crmButton}
+                        ref={checkButton}
+                        disabled={busy}
+                        onClick={() => act('post', `${root}/verificacoes-de-conflito`)}
                     >
-                        <CrmField id={roleName} label={text.name} error={add.errors.party_name}>
-                            <input
-                                id={roleName}
-                                className={crmField}
-                                value={add.data.party_name}
-                                onChange={(e) => add.setData('party_name', e.target.value)}
-                                required
-                                maxLength={255}
-                                aria-invalid={Boolean(add.errors.party_name)}
-                                aria-describedby={add.errors.party_name ? `${roleName}-error` : undefined}
-                            />
-                        </CrmField>
-                        <CrmField id={documentId} label={text.document} error={add.errors.document}>
-                            <input
-                                id={documentId}
-                                className={crmField}
-                                value={add.data.document}
-                                onChange={(e) => add.setData('document', e.target.value)}
-                                maxLength={24}
-                                inputMode="numeric"
-                                autoComplete="off"
-                                aria-invalid={Boolean(add.errors.document)}
-                                aria-describedby={add.errors.document ? `${documentId}-error` : undefined}
-                            />
-                        </CrmField>
-                        <div className="flex flex-wrap gap-2">
-                            <button type="submit" className={crmButton} disabled={busy}>
-                                {text.add}
-                            </button>
-                            <button
-                                type="button"
-                                className={crmButton}
-                                ref={checkButton}
-                                disabled={busy}
-                                onClick={() => act('post', `${root}/verificacoes-de-conflito`)}
-                            >
-                                {text.check}
-                            </button>
-                        </div>
-                    </form>
+                        {text.check}
+                    </button>
                     {report && <ConflictResults report={report} />}
                     {report?.unresolved && report.can_clear && (
                         <button type="button" className={crmButton} disabled={busy} onClick={openClearance}>
@@ -285,10 +307,20 @@ function ConflictEditor({ opportunityId, onChecked }: { opportunityId: number; o
                                     requestAnimationFrame(() => checkButton.current?.focus());
                                 },
                                 onError: () => justificationField.current?.focus(),
-                                onHttpException: ({ status }) => {
+                                onHttpException: ({ status, data }) => {
+                                    let message: unknown;
+                                    if (status === 409) {
+                                        try {
+                                            message = JSON.parse(data)?.message;
+                                        } catch {
+                                            message = text.resultChanged;
+                                        }
+                                    }
                                     setClearanceError(
                                         status === 409
-                                            ? text.resultChanged
+                                            ? typeof message === 'string'
+                                                ? message
+                                                : text.resultChanged
                                             : status === 403
                                               ? text.forbidden
                                               : text.failed,

@@ -450,10 +450,14 @@ async fn responsible_lawyer_clears_only_visible_hits(app: Application) -> larave
         .await;
     saved.assert_ok().assert_json_count_at("report.hits", 2);
     let snapshot = saved.json()["report"]["snapshot"].as_str().unwrap().to_owned();
-    app.assert_database_has("activity_log", json!({
-        "firm_id":firm.id,"subject_id":id,"user_id":lawyer.id,"action":"opportunity.conflict_checked",
-        "metadata":{"hits":2,"unresolved":2}
-    })).await;
+    app.assert_database_has(
+        "activity_log",
+        json!({
+            "firm_id":firm.id,"subject_id":id,"user_id":lawyer.id,"action":"opportunity.conflict_checked",
+            "metadata":{"hits":2,"unresolved":2}
+        }),
+    )
+    .await;
 
     app.post(path(id, "liberacoes-de-conflito"))
         .acting_as(&lawyer)
@@ -474,12 +478,20 @@ async fn responsible_lawyer_clears_only_visible_hits(app: Application) -> larave
     let visible = app.post(path(id, "verificacoes-de-conflito")).acting_as(&admin).await;
     visible.assert_ok().assert_json_count_at("report.hits", 3);
     for case_id in cases {
-        app.assert_database_has("sealed_case_views", json!({
-            "firm_id":firm.id,"legal_case_id":case_id,"user_id":admin.id,"surface":"crm_conflicts"
-        })).await;
-        app.assert_database_missing("sealed_case_views", json!({
-            "firm_id":firm.id,"legal_case_id":case_id,"user_id":lawyer.id
-        })).await;
+        app.assert_database_has(
+            "sealed_case_views",
+            json!({
+                "firm_id":firm.id,"legal_case_id":case_id,"user_id":admin.id,"surface":"crm_conflicts"
+            }),
+        )
+        .await;
+        app.assert_database_missing(
+            "sealed_case_views",
+            json!({
+                "firm_id":firm.id,"legal_case_id":case_id,"user_id":lawyer.id
+            }),
+        )
+        .await;
     }
     let snapshot = visible.json()["report"]["snapshot"].as_str().unwrap().to_owned();
     app.post(path(id, "liberacoes-de-conflito"))
@@ -497,10 +509,12 @@ async fn responsible_lawyer_clears_only_visible_hits(app: Application) -> larave
 }
 
 async fn stage(firm_id: i64, kind: &str) -> laravel::Result<i64> {
-    Ok(db::query!("SELECT id FROM funnel_stages WHERE firm_id = {firm_id} AND kind = {kind}")
-        .scalar::<i64>()
-        .await?
-        .unwrap())
+    Ok(
+        db::query!("SELECT id FROM funnel_stages WHERE firm_id = {firm_id} AND kind = {kind}")
+            .scalar::<i64>()
+            .await?
+            .unwrap(),
+    )
 }
 
 #[laravel::test]
@@ -573,7 +587,11 @@ async fn closed_opportunities_reject_party_changes(app: Application) -> laravel:
         if outcome == lost {
             body["loss_reason"] = json!("outro");
         }
-        app.patch(path(id, "etapa")).acting_as(&admin).json(body).await.assert_redirect();
+        app.patch(path(id, "etapa"))
+            .acting_as(&admin)
+            .json(body)
+            .await
+            .assert_redirect();
         app.post(path(id, "partes-contrarias"))
             .acting_as(&admin)
             .json(json!({"party_name":"Parte apresentada após fechamento"}))
@@ -668,9 +686,52 @@ async fn incomplete_screening_blocks_win_and_audits_without_partial_hits(app: Ap
         .assert_status(409)
         .assert_json_path("message", "Verificação de conflitos não concluída.")
         .assert_json_count_at("hits", 0);
-    app.assert_database_has("activity_log", json!({
-        "firm_id":firm.id,"subject_id":id,"action":"opportunity.conflict_checked","metadata":{"completed":false}
-    })).await;
-    app.assert_database_has("opportunities", json!({"firm_id":firm.id,"id":id,"status":"open"})).await;
+    app.assert_database_has(
+        "activity_log",
+        json!({
+            "firm_id":firm.id,"subject_id":id,"action":"opportunity.conflict_checked","metadata":{"completed":false}
+        }),
+    )
+    .await;
+    app.assert_database_has("opportunities", json!({"firm_id":firm.id,"id":id,"status":"open"}))
+        .await;
+    Ok(())
+}
+
+#[laravel::test]
+async fn reassignment_invalidates_the_previous_lawyers_clearance_authority(app: Application) -> laravel::Result<()> {
+    let (firm, admin, lawyer, _) = seeded(&app).await?;
+    let (_, id) = opportunity(firm.id, "Pessoa atendida").await?;
+    client(firm.id, "Associação Camélia").await?;
+    let former_member = FirmUser::active_in_firm(lawyer.id, firm.id).await?.unwrap();
+    let new_member = FirmUser::active_in_firm(admin.id, firm.id).await?.unwrap();
+    for member_id in [former_member.id, new_member.id] {
+        app.patch(format!("/erp/crm/funil/oportunidades/{id}"))
+            .acting_as(&admin)
+            .json(json!({"title":"Atendimento","practice_area":"outro","responsible_member_id":member_id}))
+            .await
+            .assert_redirect();
+        if member_id == former_member.id {
+            let results = app
+                .post(path(id, "partes-contrarias"))
+                .acting_as(&lawyer)
+                .json(json!({"party_name":"Associação Camélia"}))
+                .await;
+            results.assert_ok().assert_json_path("report.can_clear", true);
+        }
+    }
+    let results = app.post(path(id, "verificacoes-de-conflito")).acting_as(&admin).await;
+    results.assert_ok().assert_json_path("report.can_clear", true);
+    let snapshot = results.json()["report"]["snapshot"].as_str().unwrap().to_owned();
+    app.post(path(id, "liberacoes-de-conflito"))
+        .acting_as(&lawyer)
+        .json(json!({"snapshot":snapshot,"justification":JUSTIFICATION}))
+        .await
+        .assert_forbidden();
+    app.assert_database_missing(
+        "conflict_clearances",
+        json!({"firm_id":firm.id,"opportunity_id":id,"actor_user_id":lawyer.id}),
+    )
+    .await;
     Ok(())
 }

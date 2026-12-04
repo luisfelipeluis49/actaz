@@ -48,12 +48,18 @@ pub(super) fn exact_match(
 
 // pg_trgm pads each word with two leading spaces and one trailing space, then compares trigram sets.
 // Sealed text stays in application memory, including its normalized form and trigrams.
-pub(super) fn similar_name(left: &str, right: &str) -> bool {
-    let left = trigrams(left);
-    let right = trigrams(right);
-    let shared = left.intersection(&right).count();
-    let total = left.len() + right.len() - shared;
-    total > 0 && shared * 5 >= total * 3
+pub(super) struct FuzzyName(HashSet<[char; 3]>);
+
+impl FuzzyName {
+    pub(super) fn new(name: &str) -> Option<Self> {
+        (name.contains(' ') && name.chars().count() >= 8).then(|| Self(trigrams(name)))
+    }
+
+    pub(super) fn is_similar(&self, other: &Self) -> bool {
+        let shared = self.0.intersection(&other.0).count();
+        let total = self.0.len() + other.0.len() - shared;
+        shared * 5 >= total * 3
+    }
 }
 
 fn trigrams(name: &str) -> HashSet<[char; 3]> {
@@ -94,8 +100,13 @@ mod tests {
 
     #[test]
     fn sealed_name_similarity_obeys_the_postgres_threshold() {
-        assert!(similar_name("escritorio mirante", "escritorio miranti"));
-        assert!(!similar_name("escritorio mirante", "malva"));
-        assert!(!similar_name("", ""));
+        let mirante = FuzzyName::new("escritorio mirante").unwrap();
+        assert!(mirante.is_similar(&FuzzyName::new("escritorio miranti").unwrap()));
+        assert!(FuzzyName::new("malva").is_none());
+        assert!(FuzzyName::new("").is_none());
+        assert!(FuzzyName::new("ana").is_none());
+        assert!(FuzzyName::new("ana a").is_none());
+        assert!(FuzzyName::new("alexandre").is_none());
+        assert!(FuzzyName::new("ana dias").is_some());
     }
 }

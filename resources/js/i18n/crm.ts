@@ -281,7 +281,7 @@ export const conflictText = {
     documentMatch: 'CPF ou CNPJ igual',
     client: 'Cliente atual ou anterior',
     lead: 'Lead de outra oportunidade',
-    lead_opponent: 'Parte contrária de outro lead',
+    lead_opponent: 'Parte contrária de outra oportunidade',
     case_opponent: 'Parte contrária em processo',
     case_client: 'Cliente vinculado a processo',
     noSimilarity: 'A busca por nomes semelhantes está indisponível. A verificação compara nomes exatos e documentos.',
@@ -291,6 +291,7 @@ export const conflictText = {
     saveClearance: 'Registrar liberação',
     cancel: 'Cancelar',
     failed: 'Não foi possível concluir a operação. Tente novamente.',
+    reopenParties: 'Reabra a oportunidade antes de alterar as partes contrárias.',
     resultChanged: 'Os resultados mudaram. Verifique os conflitos novamente antes de liberar.',
     forbidden: 'Seu perfil não permite esta operação.',
 } as const;

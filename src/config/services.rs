@@ -121,3 +121,10 @@ pub struct Domicilio {
     )]
     pub token_url: String,
 }
+
+/// Firm-scoped CRM screening fails closed when it exceeds this candidate budget.
+#[derive(Clone, Section)]
+pub struct CrmConflicts {
+    #[env("CRM_CONFLICT_MAX_CANDIDATES", default = 10_000)]
+    pub max_candidates: i64,
+}

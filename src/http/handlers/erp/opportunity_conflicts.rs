@@ -11,6 +11,8 @@ use crate::services::crm_conflicts::{self, STALE_MESSAGE};
 use crate::services::crm_funnel::{field_error, find_opportunity, lock_funnel};
 use crate::support::br_documents::{parse_cnpj, parse_cpf};
 
+const REOPEN_MESSAGE: &str = "Reabra a oportunidade antes de alterar as partes contrárias.";
+
 pub fn routes(route: &mut Router) {
     route.get("/erp/crm/funil/oportunidades/{id}/partes-contrarias", index);
     route.post("/erp/crm/funil/oportunidades/{id}/partes-contrarias", store);
@@ -49,6 +51,9 @@ async fn store(
         lock_funnel(tx, firm_id).await?;
         let opportunity = find_opportunity(firm_id, id).await?;
         user.authorize(OpportunityPolicy::manage_conflicts, firm_id).await?;
+        if opportunity.status != "open" {
+            return Ok(json_response(StatusCode::CONFLICT, json!({"message": REOPEN_MESSAGE})));
+        }
         let input: PartyInput = request.validate().await?;
         let name = input.party_name.trim();
         let name_key = crm_conflicts::normalize_name(name);
@@ -79,6 +84,9 @@ async fn destroy(
         lock_funnel(tx, firm_id).await?;
         let opportunity = find_opportunity(firm_id, id).await?;
         user.authorize(OpportunityPolicy::manage_conflicts, firm_id).await?;
+        if opportunity.status != "open" {
+            return Ok(json_response(StatusCode::CONFLICT, json!({"message": REOPEN_MESSAGE})));
+        }
         let removed = query!(
             "DELETE FROM opportunity_opposing_parties
             WHERE firm_id = {firm_id} AND opportunity_id = {id} AND id = {party_id}"
@@ -123,7 +131,22 @@ async fn clear(
     let firm_id = ctx.firm.id;
     db::transaction(async |tx| {
         lock_funnel(tx, firm_id).await?;
-        let opportunity = find_opportunity(firm_id, id).await?;
+        let actor_id = user.id;
+        // ADR 0023: firm, membership, opportunity. Reassignment and demotion lock membership before opportunity.
+        let member = tx
+            .query("SELECT id FROM firm_user WHERE firm_id = $1 AND user_id = $2 AND active FOR SHARE")
+            .bind(firm_id)
+            .bind(actor_id)
+            .scalar::<i64>()
+            .await?;
+        let opportunity = Opportunity::query()
+            .filter(Opportunity::firm_id.eq(firm_id) & Opportunity::id.eq(id))
+            .lock_for_update()
+            .first_or_fail()
+            .await?;
+        if member.is_none() {
+            return Err(laravel::abort(403));
+        }
         user.authorize(OpportunityPolicy::clear_conflicts, &opportunity).await?;
         let input: ClearanceInput = request.validate().await?;
         let justification = input.justification.trim();
@@ -134,25 +157,37 @@ async fn clear(
             ));
         }
         let screening = crm_conflicts::screen(&opportunity, &user, false).await?;
-        if !screening.report.unresolved || screening.report.snapshot != input.snapshot {
+        if let Some(message) = screening.report.message {
+            return Ok(json_response(StatusCode::CONFLICT, json!({"message": message})));
+        }
+        if !screening.report.can_clear || screening.report.snapshot != input.snapshot {
             return Ok(json_response(StatusCode::CONFLICT, json!({"message": STALE_MESSAGE})));
         }
         let report = crm_conflicts::record_clearance(&opportunity, &user, screening, justification).await?;
-        state(&opportunity, Some(report)).await
+        report_state(&opportunity, &user, report).await
     })
     .await
 }
 
 async fn checked_state(opportunity: &Opportunity, actor: &User) -> laravel::Result<Response> {
     let screening = crm_conflicts::screen(opportunity, actor, false).await?;
-    state(opportunity, Some(screening.report)).await
+    report_state(opportunity, actor, screening.report).await
+}
+
+async fn report_state(
+    opportunity: &Opportunity,
+    actor: &User,
+    report: crm_conflicts::Report,
+) -> laravel::Result<Response> {
+    report.record_disclosures(opportunity.firm_id, actor.id).await?;
+    state(opportunity, Some(report)).await
 }
 
 async fn state(opportunity: &Opportunity, report: Option<crm_conflicts::Report>) -> laravel::Result<Response> {
     let parties = crm_conflicts::parties(opportunity.firm_id, opportunity.id).await?;
     Ok(json_response(
         StatusCode::OK,
-        json!({"parties": parties, "report": report}),
+        json!({"parties": parties, "report": report, "editable": opportunity.status == "open"}),
     ))
 }
 

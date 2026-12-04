@@ -179,7 +179,7 @@ async fn move_card(
 ) -> laravel::Result<Response> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let firm_id = ctx.firm.id;
-    let blocked = db::transaction(async |tx| {
+    db::transaction(async |tx| {
         lock_funnel(tx, firm_id).await?;
         let opportunity = find_opportunity(firm_id, id).await?;
         user.authorize(OpportunityPolicy::manage, firm_id).await?;
@@ -207,23 +207,15 @@ async fn move_card(
                 "Informe o motivo somente ao registrar uma perda.",
             ));
         }
-        crm_funnel::move_to_stage(opportunity, stage, &user, reason).await
-    })
-    .await?;
-    if let Some(report) = blocked {
-        #[derive(Serialize)]
-        struct Blocked {
-            message: &'static str,
-            #[serde(flatten)]
-            report: crm_conflicts::Report,
+        if let Some(report) = crm_funnel::move_to_stage(opportunity, stage, &user, reason).await? {
+            let message = report.message.unwrap_or(crm_conflicts::BLOCK_MESSAGE);
+            let mut body = json!(report);
+            body["message"] = json!(message);
+            return Ok(super::opportunity_conflicts::json_response(StatusCode::CONFLICT, body));
         }
-        let body = json!(Blocked {
-            message: crm_conflicts::BLOCK_MESSAGE,
-            report
-        });
-        return Ok(super::opportunity_conflicts::json_response(StatusCode::CONFLICT, body));
-    }
-    Ok(Redirect::to(BOARD).into_response())
+        Ok(Redirect::to(BOARD).into_response())
+    })
+    .await
 }
 
 #[laravel::input]
