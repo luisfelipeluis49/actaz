@@ -2,6 +2,7 @@ import { Form, router } from '@inertiajs/react';
 import { useState } from 'react';
 import { funnelText as text } from '../../i18n/crm';
 import { CrmField, crmButton, crmField } from './Fields';
+import { busyProps, usePendingFocus } from './focus';
 
 export interface Stage {
     id: number;
@@ -11,22 +12,40 @@ export interface Stage {
 }
 
 const stagesPath = '/erp/crm/funil/etapas';
-const actionClass = 'rounded px-2 py-1 text-sm text-slate-800 underline underline-offset-2 disabled:opacity-50';
+const actionClass =
+    'rounded px-2 py-1 text-sm text-slate-800 underline underline-offset-2 disabled:opacity-50 aria-disabled:opacity-50';
+const buttonId = (id: number, action: 'earlier' | 'later' | 'remove') => `stage-${id}-${action}`;
 
 export default function FunnelStages({ stages }: { stages: Stage[] }) {
     const [notice, setNotice] = useState('');
     const [error, setError] = useState('');
     const [processing, setProcessing] = useState(false);
+    const focusAfterRender = usePendingFocus();
     const open = stages.filter((stage) => stage.kind === 'open');
 
     function changeStage(id: number, direction?: 'earlier' | 'later') {
+        if (processing) return;
         setNotice('');
         setError('');
         setProcessing(true);
+        // After a reorder, keep focus on the moved stage's control (or its other one at an edge). After a
+        // removal, go to the next row, or to the new-stage field when no open stage follows.
+        const next = open[open.findIndex((stage) => stage.id === id) + 1];
+        const focusOnSuccess = direction
+            ? [buttonId(id, direction), buttonId(id, direction === 'earlier' ? 'later' : 'earlier')]
+            : [...(next ? [buttonId(next.id, 'remove'), buttonId(next.id, 'earlier')] : []), 'new-stage-name'];
+        const clicked = buttonId(id, direction ?? 'remove');
         const options = {
             preserveScroll: true,
-            onSuccess: () => setNotice(text.stageSaved),
-            onError: (errors: Record<string, string>) => setError(Object.values(errors).join(' ')),
+            preserveState: true,
+            onSuccess: () => {
+                setNotice(text.stageSaved);
+                focusAfterRender(focusOnSuccess);
+            },
+            onError: (errors: Record<string, string>) => {
+                setError(Object.values(errors).join(' '));
+                focusAfterRender([clicked]);
+            },
             onFinish: () => setProcessing(false),
         };
         if (direction) {
@@ -45,7 +64,7 @@ export default function FunnelStages({ stages }: { stages: Stage[] }) {
                         <Form
                             action={`${stagesPath}/${stage.id}`}
                             method="patch"
-                            options={{ preserveScroll: true }}
+                            options={{ preserveScroll: true, preserveState: true }}
                             errorBag={`stage-${stage.id}`}
                             className="flex flex-wrap items-end gap-2"
                             onStart={() => setNotice('')}
@@ -58,6 +77,11 @@ export default function FunnelStages({ stages }: { stages: Stage[] }) {
                                         label={`${text.stageName} · ${stage.name}`}
                                         error={errors.name}
                                     >
+                                        {stage.lawyer_only && (
+                                            <p id={`stage-name-${stage.id}-access`} className="text-sm text-slate-700">
+                                                {text.lawyerOnly}
+                                            </p>
+                                        )}
                                         <input
                                             id={`stage-name-${stage.id}`}
                                             name="name"
@@ -66,10 +90,22 @@ export default function FunnelStages({ stages }: { stages: Stage[] }) {
                                             required
                                             maxLength={80}
                                             aria-invalid={Boolean(errors.name)}
-                                            aria-describedby={errors.name ? `stage-name-${stage.id}-error` : undefined}
+                                            aria-describedby={
+                                                [
+                                                    stage.lawyer_only && `stage-name-${stage.id}-access`,
+                                                    errors.name && `stage-name-${stage.id}-error`,
+                                                ]
+                                                    .filter(Boolean)
+                                                    .join(' ') || undefined
+                                            }
                                         />
                                     </CrmField>
-                                    <button type="submit" className={crmButton} disabled={saving}>
+                                    <button
+                                        type="submit"
+                                        className={crmButton}
+                                        aria-label={`${text.rename} · ${stage.name}`}
+                                        {...busyProps(saving)}
+                                    >
                                         {text.rename}
                                     </button>
                                 </>
@@ -79,8 +115,10 @@ export default function FunnelStages({ stages }: { stages: Stage[] }) {
                             <div className="flex flex-wrap gap-1">
                                 <button
                                     type="button"
+                                    id={buttonId(stage.id, 'earlier')}
                                     className={actionClass}
-                                    disabled={processing || index === 0}
+                                    disabled={index === 0}
+                                    aria-disabled={processing || undefined}
                                     aria-label={`${text.earlier} · ${stage.name}`}
                                     onClick={() => changeStage(stage.id, 'earlier')}
                                 >
@@ -88,8 +126,10 @@ export default function FunnelStages({ stages }: { stages: Stage[] }) {
                                 </button>
                                 <button
                                     type="button"
+                                    id={buttonId(stage.id, 'later')}
                                     className={actionClass}
-                                    disabled={processing || index === open.length - 1}
+                                    disabled={index === open.length - 1}
+                                    aria-disabled={processing || undefined}
                                     aria-label={`${text.later} · ${stage.name}`}
                                     onClick={() => changeStage(stage.id, 'later')}
                                 >
@@ -97,8 +137,10 @@ export default function FunnelStages({ stages }: { stages: Stage[] }) {
                                 </button>
                                 <button
                                     type="button"
+                                    id={buttonId(stage.id, 'remove')}
                                     className={actionClass}
-                                    disabled={processing || open.length === 1}
+                                    disabled={open.length === 1}
+                                    aria-disabled={processing || undefined}
                                     aria-label={`${text.removeStage} · ${stage.name}`}
                                     onClick={() => changeStage(stage.id)}
                                 >
@@ -112,7 +154,7 @@ export default function FunnelStages({ stages }: { stages: Stage[] }) {
             <Form
                 action={stagesPath}
                 method="post"
-                options={{ preserveScroll: true }}
+                options={{ preserveScroll: true, preserveState: true }}
                 resetOnSuccess
                 errorBag="stage-create"
                 className="mt-3 flex flex-wrap items-end gap-2"
@@ -132,7 +174,7 @@ export default function FunnelStages({ stages }: { stages: Stage[] }) {
                                 aria-describedby={errors.name ? 'new-stage-name-error' : undefined}
                             />
                         </CrmField>
-                        <button type="submit" className={crmButton} disabled={saving}>
+                        <button type="submit" className={crmButton} {...busyProps(saving)}>
                             {text.addStage}
                         </button>
                     </>

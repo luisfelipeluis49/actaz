@@ -2,6 +2,7 @@ import { Head, Link, router } from '@inertiajs/react';
 import { type FormEvent, useRef, useState } from 'react';
 import { CrmField, crmButton, crmField } from '../../../components/crm/Fields';
 import FunnelStages, { type Stage } from '../../../components/crm/FunnelStages';
+import { busyProps, usePendingFocus } from '../../../components/crm/focus';
 import { funnelText as text, lossReasons, practiceAreas } from '../../../i18n/crm';
 import ErpLayout from '../../../layouts/ErpLayout';
 
@@ -17,10 +18,19 @@ interface Card {
     age_days: number;
 }
 
+interface OlderOutcomes {
+    stage_id: number;
+    practice_area: Card['practice_area'];
+    responsible_member_id: number | null;
+    count: number;
+}
+
 interface Props {
     firm: { name: string };
     stages: Stage[];
     opportunities: Card[];
+    older_outcomes: OlderOutcomes[];
+    recent_outcome_days: number;
     members: { id: number; name: string }[];
     can_move: boolean;
     can_perform_legal_triage: boolean;
@@ -31,6 +41,8 @@ export default function Funnel({
     firm,
     stages,
     opportunities,
+    older_outcomes,
+    recent_outcome_days,
     members,
     can_move,
     can_perform_legal_triage,
@@ -47,13 +59,22 @@ export default function Funnel({
     const [reason, setReason] = useState('');
     const lossDialog = useRef<HTMLDialogElement>(null);
     const reasonControl = useRef<HTMLSelectElement>(null);
+    const focusAfterRender = usePendingFocus();
+    const matchesFilters = (entry: { responsible_member_id: number | null; practice_area: string }) => {
+        const assigned = entry.responsible_member_id?.toString() ?? 'unassigned';
+        return (!member || assigned === member) && (!area || entry.practice_area === area);
+    };
     const byStage = new Map<number, Card[]>();
     for (const card of opportunities) {
-        const assigned = card.responsible_member_id?.toString() ?? 'unassigned';
-        if ((member && assigned !== member) || (area && card.practice_area !== area)) continue;
+        if (!matchesFilters(card)) continue;
         const cards = byStage.get(card.stage_id) ?? [];
         cards.push(card);
         byStage.set(card.stage_id, cards);
+    }
+    const olderByStage = new Map<number, number>();
+    for (const entry of older_outcomes) {
+        if (!matchesFilters(entry)) continue;
+        olderByStage.set(entry.stage_id, (olderByStage.get(entry.stage_id) ?? 0) + entry.count);
     }
 
     function canMove(from: Stage, to: Stage) {
@@ -74,18 +95,17 @@ export default function Funnel({
             { stage_id: to.id, loss_reason: lossReason ?? null },
             {
                 preserveScroll: true,
+                preserveState: true,
                 onSuccess: () => {
                     if (lossDialog.current?.open) lossDialog.current.close();
-                    requestAnimationFrame(() => {
-                        const heading = document.getElementById(`opportunity-${card.id}`);
-                        heading?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-                        heading?.focus({ preventScroll: true });
-                        setStatus(text.moved(card.title, to.name));
-                    });
+                    setStatus(text.moved(card.title, to.name));
+                    // The card's heading in its new column, or the column itself when a filter hides it.
+                    focusAfterRender([`opportunity-${card.id}`, `funnel-stage-${to.id}`]);
                 },
                 onError: (errors) => {
                     setError(Object.values(errors).join(' '));
                     if (lossDialog.current?.open) reasonControl.current?.focus();
+                    else focusAfterRender([`move-${card.id}-submit`, `move-${card.id}`]);
                 },
                 onFinish: () => setProcessing(false),
             },
@@ -160,6 +180,7 @@ export default function Funnel({
                     <div className="flex min-w-max items-start gap-3">
                         {stages.map((stage) => {
                             const cards = byStage.get(stage.id) ?? [];
+                            const older = olderByStage.get(stage.id) ?? 0;
                             const dragFrom = dragged && stages.find((entry) => entry.id === dragged.stage_id);
                             const acceptsDrop = dragFrom && canMove(dragFrom, stage);
                             return (
@@ -191,6 +212,7 @@ export default function Funnel({
                                 >
                                     <h2
                                         id={`funnel-stage-${stage.id}`}
+                                        tabIndex={-1}
                                         className="flex items-start justify-between gap-2 text-sm font-semibold"
                                     >
                                         <span className="[overflow-wrap:anywhere]">{stage.name}</span>
@@ -198,6 +220,12 @@ export default function Funnel({
                                             {cards.length}
                                         </span>
                                     </h2>
+                                    {stage.kind !== 'open' && (
+                                        <p className="text-xs text-slate-700">
+                                            {text.recentOutcomes(recent_outcome_days)}
+                                            {older > 0 && ` ${text.olderOutcomes(older)}`}
+                                        </p>
+                                    )}
                                     {cards.length === 0 && <p className="text-sm text-slate-700">{text.noCards}</p>}
                                     <ul className="space-y-3">
                                         {cards.map((card) => {
@@ -303,8 +331,9 @@ export default function Funnel({
                                                             </div>
                                                             <button
                                                                 type="submit"
+                                                                id={`move-${card.id}-submit`}
                                                                 className={`${crmButton} px-2`}
-                                                                disabled={processing}
+                                                                {...busyProps(processing)}
                                                             >
                                                                 {text.move}
                                                             </button>
@@ -358,7 +387,7 @@ export default function Funnel({
                         </select>
                     </CrmField>
                     <div className="flex flex-wrap items-center gap-4">
-                        <button type="submit" className={crmButton} disabled={processing}>
+                        <button type="submit" className={crmButton} {...busyProps(processing)}>
                             {processing ? text.moving : text.markLost}
                         </button>
                         <button

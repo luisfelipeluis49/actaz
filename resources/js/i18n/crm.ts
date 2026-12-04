@@ -37,7 +37,7 @@ export const crm = {
     revoke: 'Revogar autorização',
     revokeConfirm: 'Registre a revogação somente após confirmar a identidade da pessoa e a finalidade solicitada.',
     revokeSensitiveConfirm:
-        'O assunto, a descrição e os resumos das interações são mantidos para clientes e contatos vinculados a processos. Nos demais casos, esses dados são apagados.',
+        'O assunto, a descrição e os resumos das interações são mantidos quando o contato tem uma oportunidade ganha ou um processo vinculado. Nos demais casos, esses dados são apagados.',
 };
 
 export const contactTypes: Record<string, string> = { lead: 'Lead', client: 'Cliente' };
@@ -173,6 +173,10 @@ export const funnelText = {
     later: 'Mover etapa para depois',
     removeStage: 'Remover etapa',
     rename: 'Renomear',
+    lawyerOnly: 'Somente advogados podem mover oportunidades para esta etapa ou a partir dela.',
+    recentOutcomes: (days: number) => `Exibe os últimos ${days} dias.`,
+    olderOutcomes: (count: number) =>
+        count === 1 ? '1 oportunidade mais antiga não exibida.' : `${count} oportunidades mais antigas não exibidas.`,
     stageSaved: 'Etapas atualizadas.',
     noLinkedOpportunity: 'Sem vínculo',
     interactionOpportunity: 'Oportunidade (opcional)',

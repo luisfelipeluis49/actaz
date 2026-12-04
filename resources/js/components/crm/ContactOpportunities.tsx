@@ -2,6 +2,7 @@ import { Form, Link } from '@inertiajs/react';
 import { useState } from 'react';
 import { funnelText as text, lossReasons, opportunityStatuses, practiceAreas } from '../../i18n/crm';
 import { CrmField, crmButton, crmField } from './Fields';
+import { busyProps, usePendingFocus } from './focus';
 
 export interface ContactOpportunity {
     id: number;
@@ -113,6 +114,8 @@ export default function ContactOpportunities({
 }) {
     const [editing, setEditing] = useState<number | null>(null);
     const [notice, setNotice] = useState('');
+    const focusAfterRender = usePendingFocus();
+    const editButton = (id: number) => `opportunity-${id}-edit`;
 
     return (
         <section
@@ -156,13 +159,14 @@ export default function ContactOpportunities({
                                         action={`/erp/crm/funil/oportunidades/${opportunity.id}`}
                                         method="patch"
                                         transform={transform}
-                                        options={{ preserveScroll: true }}
+                                        options={{ preserveScroll: true, preserveState: true }}
                                         errorBag={`opportunity-${opportunity.id}`}
                                         className="space-y-3 rounded-lg border border-slate-200 p-3"
                                         aria-label={`${text.editOpportunity} · ${opportunity.title}`}
                                         onSuccess={() => {
                                             setEditing(null);
                                             setNotice(text.saved);
+                                            focusAfterRender([editButton(opportunity.id)]);
                                         }}
                                     >
                                         {({ errors, processing }) => (
@@ -174,13 +178,20 @@ export default function ContactOpportunities({
                                                     errors={errors}
                                                 />
                                                 <div className="flex flex-wrap items-center gap-4">
-                                                    <button type="submit" className={crmButton} disabled={processing}>
+                                                    <button
+                                                        type="submit"
+                                                        className={crmButton}
+                                                        {...busyProps(processing)}
+                                                    >
                                                         {text.save}
                                                     </button>
                                                     <button
                                                         type="button"
                                                         className="text-sm underline underline-offset-2"
-                                                        onClick={() => setEditing(null)}
+                                                        onClick={() => {
+                                                            setEditing(null);
+                                                            focusAfterRender([editButton(opportunity.id)]);
+                                                        }}
                                                     >
                                                         {text.cancel}
                                                     </button>
@@ -191,11 +202,13 @@ export default function ContactOpportunities({
                                 ) : (
                                     <button
                                         type="button"
+                                        id={editButton(opportunity.id)}
                                         className="py-1 text-sm underline underline-offset-2"
                                         aria-label={`${text.editOpportunity} · ${opportunity.title}`}
                                         onClick={() => {
                                             setNotice('');
                                             setEditing(opportunity.id);
+                                            focusAfterRender([`opportunity-${opportunity.id}-title`]);
                                         }}
                                     >
                                         {text.edit}
@@ -210,7 +223,7 @@ export default function ContactOpportunities({
                     action={`/erp/crm/contacts/${contactId}/opportunities`}
                     method="post"
                     transform={transform}
-                    options={{ preserveScroll: true }}
+                    options={{ preserveScroll: true, preserveState: true }}
                     resetOnSuccess
                     errorBag="opportunity-create"
                     className="space-y-3 border-t border-slate-200 pt-4"
@@ -224,7 +237,7 @@ export default function ContactOpportunities({
                                 {text.newOpportunity}
                             </h3>
                             <OpportunityFields prefix="new-opportunity" members={members} errors={errors} />
-                            <button type="submit" className={crmButton} disabled={processing}>
+                            <button type="submit" className={crmButton} {...busyProps(processing)}>
                                 {text.newOpportunity}
                             </button>
                         </>
