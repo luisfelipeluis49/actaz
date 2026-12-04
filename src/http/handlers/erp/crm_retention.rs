@@ -42,7 +42,7 @@ async fn records(user: &User, id: Option<i64>) -> laravel::Result<Page> {
     user.authorize(FirmUserPolicy::view_crm_conflict_records, firm_id)
         .await?;
     let rows = query!(
-        "SELECT id, subject_name, opposing_party_names, triage_date, erased_on
+        "SELECT id, kind, subject_name, opposing_party_names, triage_date, erased_on
          FROM crm_conflict_records WHERE firm_id = {firm_id} AND ({id}::bigint IS NULL OR id = {id})
          ORDER BY erased_on DESC, id DESC"
     )
@@ -58,6 +58,7 @@ async fn records(user: &User, id: Option<i64>) -> laravel::Result<Page> {
                 serde_json::from_str::<Vec<String>>(&row.opposing_party_names).map_err(|_| laravel::abort(500))?;
             Ok(json!({
                 "id": row.id,
+                "kind": row.kind.as_str(),
                 "name": row.subject_name.as_str(),
                 "opponents": opponents,
                 "triage_date": row.triage_date,

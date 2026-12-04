@@ -18,6 +18,7 @@ interface Hit {
         | 'case_client'
         | 'case_opponent'
         | 'former_lead_record'
+        | 'former_client_record'
         | 'sealed_case';
     name: string;
     case_id: number | null;
