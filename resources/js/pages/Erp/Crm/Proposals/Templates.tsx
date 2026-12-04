@@ -43,7 +43,7 @@ export default function Templates({
                 <Link href={minimumPath} className={linkClass}>
                     {text.feeTable}
                 </Link>
-                <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]">
+                <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]">
                     <section className={panelClass}>
                         <h2 className="text-lg font-semibold">{text.templateEntries}</h2>
                         {templates.length ? (

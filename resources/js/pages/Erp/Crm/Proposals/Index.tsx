@@ -74,7 +74,7 @@ export default function Index(props: Props) {
                     <form
                         onSubmit={start}
                         aria-labelledby="fee-calculator-heading"
-                        className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]"
+                        className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]"
                     >
                         <section className={panelClass}>
                             <h2 id="fee-calculator-heading" className="text-lg font-semibold">

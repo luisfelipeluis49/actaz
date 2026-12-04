@@ -58,7 +58,7 @@ export default function Minimums({ firm, minimums, states, default_uf }: Props) 
                     </div>
                     <Errors errors={uf.errors} />
                 </form>
-                <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+                <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
                     <section className={panelClass}>
                         <h2 className="text-lg font-semibold">{text.feeTableEntries}</h2>
                         {minimums.length ? (

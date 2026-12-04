@@ -101,7 +101,7 @@ export const emptyFee: Fee = {
     pro_bono: false,
 };
 
-export const fieldClass = 'w-full rounded-md border border-slate-500 bg-white px-3 py-2 text-slate-950';
+export const fieldClass = 'min-w-0 w-full rounded-md border border-slate-500 bg-white px-3 py-2 text-slate-950';
 export const buttonClass =
     'inline-flex items-center justify-center rounded-md border border-slate-500 bg-white px-3 py-2 font-medium text-slate-900 hover:bg-slate-100 disabled:opacity-60';
 export const primaryClass =
@@ -183,7 +183,7 @@ export function FeeFields({ fee, area, onChange }: { fee: Fee; area?: string | n
     const set = <K extends keyof Fee>(key: K, value: Fee[K]) => onChange({ ...fee, [key]: value });
 
     return (
-        <fieldset className="grid gap-3 sm:grid-cols-2">
+        <fieldset className="min-w-0 grid grid-cols-1 gap-3 sm:grid-cols-2">
             <legend className="mb-3 font-semibold">{text.fees}</legend>
             <Field label={text.mode}>
                 <select
@@ -295,7 +295,7 @@ export function ReferenceFields({
     const rows = options.minimums.filter((minimum) => minimum.uf === uf);
     const unavailable = value.minimum_id !== null && !rows.some((minimum) => minimum.id === value.minimum_id);
     return (
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="min-w-0 grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label={text.serviceUf}>
                 <select
                     className={fieldClass}
@@ -456,7 +456,7 @@ export function ClauseFields({ terms, onChange }: { terms: Terms; onChange: (ter
         ['adjustment_termination', text.adjustment],
     ] as const;
     return (
-        <fieldset className="grid gap-3 sm:grid-cols-2">
+        <fieldset className="min-w-0 grid grid-cols-1 gap-3 sm:grid-cols-2">
             <legend className="mb-3 font-semibold">{text.terms}</legend>
             <div className="sm:col-span-2">
                 <Field label={text.object}>
