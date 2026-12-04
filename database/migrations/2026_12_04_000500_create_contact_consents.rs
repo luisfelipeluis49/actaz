@@ -9,11 +9,9 @@ struct LegacyContactText {
 }
 
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-    tx.query(
-        "ALTER TABLE contacts RENAME COLUMN lgpd_consent_at TO privacy_acknowledged_at",
-    )
-    .statement()
-    .await?;
+    tx.query("ALTER TABLE contacts RENAME COLUMN lgpd_consent_at TO privacy_acknowledged_at")
+        .statement()
+        .await?;
     tx.query(
         "ALTER TABLE contacts ADD COLUMN legal_basis VARCHAR(32) CHECK (legal_basis IN ('lgpd_7_v')),
          ALTER COLUMN subject TYPE TEXT, ADD UNIQUE (firm_id, id)",
@@ -33,9 +31,11 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     let mut last_id = 0;
     loop {
         let batch = tx
-            .query("SELECT id, firm_id, subject, description FROM contacts
+            .query(
+                "SELECT id, firm_id, subject, description FROM contacts
                     WHERE id > $1 AND (subject IS NOT NULL OR description IS NOT NULL)
-                    ORDER BY id LIMIT 250")
+                    ORDER BY id LIMIT 250",
+            )
             .bind(last_id)
             .select_as::<LegacyContactText>()
             .await?;
@@ -72,12 +72,16 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             recorded_by_id BIGINT REFERENCES users(id),
             revoked_at TIMESTAMPTZ,
             grant_id BIGINT UNIQUE,
+            disposition VARCHAR(24),
             FOREIGN KEY (firm_id, contact_id) REFERENCES contacts(firm_id, id),
             UNIQUE (firm_id, contact_id, purpose, id),
             FOREIGN KEY (firm_id, contact_id, purpose, grant_id)
                 REFERENCES contact_consents(firm_id, contact_id, purpose, id),
             CHECK ((status = 'active' AND revoked_at IS NULL AND grant_id IS NULL)
-                OR (status = 'revoked' AND revoked_at = recorded_at AND grant_id IS NOT NULL))
+                OR (status = 'revoked' AND revoked_at IS NOT NULL AND revoked_at = recorded_at AND grant_id IS NOT NULL)),
+            CHECK ((status = 'revoked' AND purpose = 'service_sensitive_data'
+                    AND disposition IS NOT NULL AND disposition IN ('cleared', 'retained_art_11_ii_d'))
+                OR ((status = 'active' OR purpose = 'newsletter') AND disposition IS NULL))
         )",
     )
     .statement()

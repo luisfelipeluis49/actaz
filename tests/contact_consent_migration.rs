@@ -1,0 +1,111 @@
+use app::models::{Contact, Firm};
+use laravel::model::create;
+use laravel::testing::prelude::*;
+use laravel::{crypt, db};
+
+#[path = "../database/migrations/2026_12_04_000500_create_contact_consents.rs"]
+mod contact_consents;
+
+#[laravel::test]
+async fn upgrades_legacy_contacts_across_firms(app: Application) -> laravel::Result<()> {
+    let firm_a = create!(Firm::factory() {}).await?;
+    let firm_b = create!(Firm::factory() {}).await?;
+
+    db::transaction(async |tx| {
+        // The test harness starts on the latest schema. Restore the legacy shape in its test transaction.
+        for sql in [
+            "DROP TABLE contact_consents",
+            "DROP FUNCTION reject_contact_consent_mutation()",
+            "DROP INDEX contacts_firm_recent",
+            "ALTER TABLE contacts DROP CONSTRAINT contacts_firm_id_id_key, DROP COLUMN legal_basis,
+                ALTER COLUMN subject TYPE VARCHAR(255)",
+            "ALTER TABLE contacts RENAME COLUMN privacy_acknowledged_at TO lgpd_consent_at",
+        ] {
+            tx.query(sql).statement().await?;
+        }
+
+        let fixtures = [
+            (
+                firm_a.id,
+                "lead",
+                "website_form",
+                Some("2026-12-01T10:00:00Z"),
+                Some("lgpd_7_v"),
+            ),
+            (
+                firm_b.id,
+                "lead",
+                "website_chatbot",
+                Some("2026-12-02T11:00:00Z"),
+                Some("lgpd_7_v"),
+            ),
+            (firm_b.id, "lead", "manual", Some("2026-12-01T09:00:00Z"), None),
+            (firm_a.id, "client", "manual", None, Some("lgpd_7_v")),
+            (firm_b.id, "lead", "website_form", None, None),
+        ];
+        let mut inserted = Vec::new();
+        for (firm_id, kind, source, acknowledged, basis) in fixtures {
+            let id = tx
+                .query(
+                    "INSERT INTO contacts (firm_id, contact_type, status, source, name, subject, description,
+                        lgpd_consent_at, created_at, updated_at)
+                        VALUES ($1, $2, 'new', $3, 'Legacy intake', 'Legacy subject',
+                                'Legacy description', $4::timestamptz, now(), now()) RETURNING id",
+                )
+                .bind(firm_id)
+                .bind(kind)
+                .bind(source)
+                .bind(acknowledged)
+                .scalar::<i64>()
+                .await?
+                .unwrap();
+            inserted.push((firm_id, id, acknowledged, basis));
+        }
+
+        contact_consents::migrate(tx).await?;
+
+        for (firm_id, id, acknowledged, basis) in inserted {
+            let acknowledgment_preserved = tx
+                .query(
+                    "SELECT privacy_acknowledged_at IS NOT DISTINCT FROM $3::timestamptz
+                        FROM contacts WHERE firm_id = $1 AND id = $2",
+                )
+                .bind(firm_id)
+                .bind(id)
+                .bind(acknowledged)
+                .scalar::<bool>()
+                .await?;
+            assert_eq!(acknowledgment_preserved, Some(true));
+
+            let contact = Contact::query()
+                .filter(Contact::firm_id.eq(firm_id) & Contact::id.eq(id))
+                .first_or_fail()
+                .await?;
+            assert_eq!(contact.legal_basis.as_deref(), basis);
+            assert_eq!(contact.subject.as_deref().map(String::as_str), Some("Legacy subject"));
+            assert_eq!(
+                contact.description.as_deref().map(String::as_str),
+                Some("Legacy description")
+            );
+
+            for (sql, plaintext) in [
+                (
+                    "SELECT subject FROM contacts WHERE firm_id = $1 AND id = $2",
+                    "Legacy subject",
+                ),
+                (
+                    "SELECT description FROM contacts WHERE firm_id = $1 AND id = $2",
+                    "Legacy description",
+                ),
+            ] {
+                let ciphertext = tx.query(sql).bind(firm_id).bind(id).scalar::<String>().await?.unwrap();
+                assert_eq!(crypt::decrypt_string(&ciphertext)?, plaintext);
+            }
+        }
+        Ok(())
+    })
+    .await?;
+
+    app.assert_database_count("contact_consents", 0).await;
+    Ok(())
+}

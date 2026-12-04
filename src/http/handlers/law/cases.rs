@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use laravel::auth::Authenticated;
+use laravel::db;
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
@@ -261,16 +262,13 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(case_id): Par
     SealedCaseView::record(user.id, &legal_case, SURFACE_DOSSIER).await?;
 
     let client = match legal_case.contact_id {
-        Some(id) => Contact::query()
-            .filter(Contact::id.eq(id) & Contact::firm_id.eq(ctx.firm.id))
-            .first()
-            .await?
-            .map(|c| ClientSummary {
-                id: c.id,
-                name: c.name,
-                email: c.email,
-                phone: c.phone,
-            }),
+        Some(id) => {
+            db::table("contacts")
+                .select(["id", "name", "email", "phone"])
+                .filter(Contact::id.eq(id) & Contact::firm_id.eq(ctx.firm.id))
+                .first::<ClientSummary>()
+                .await?
+        }
         None => None,
     };
     let responsible = match legal_case.responsible_user_id {
@@ -619,7 +617,7 @@ struct CaseRow {
     updated_at: Timestamp,
 }
 
-#[derive(Serialize)]
+#[derive(db::FromRow, Serialize)]
 struct ClientSummary {
     id: i64,
     name: String,
@@ -627,7 +625,7 @@ struct ClientSummary {
     phone: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(db::FromRow, Serialize)]
 struct PersonSummary {
     id: i64,
     name: String,
@@ -673,15 +671,13 @@ struct ActivityRow {
 }
 
 async fn render_form(user: &User, ctx: &FirmContext, legal_case: Option<LegalCase>) -> laravel::Result<Page> {
-    let clients: Vec<PersonSummary> = Contact::query()
+    let clients = db::table("contacts")
+        .select(["id", "name"])
         .filter(Contact::firm_id.eq(ctx.firm.id))
         .order_by(Contact::name.asc())
         .order_by(Contact::id.asc())
-        .get()
-        .await?
-        .into_iter()
-        .map(|c| PersonSummary { id: c.id, name: c.name })
-        .collect();
+        .get::<PersonSummary>()
+        .await?;
 
     let mut members = firm_members(ctx.firm.id).await?;
     if let Some(current) = legal_case.as_ref().and_then(|c| c.responsible_user_id)
@@ -744,9 +740,10 @@ async fn firm_members(firm_id: i64) -> laravel::Result<Vec<PersonSummary>> {
 
 async fn contact_names(firm_id: i64, ids: impl Iterator<Item = i64>) -> laravel::Result<HashMap<i64, String>> {
     let ids: Vec<i64> = ids.collect();
-    Ok(Contact::query()
+    Ok(db::table("contacts")
+        .select(["id", "name"])
         .filter(Contact::firm_id.eq(firm_id) & Contact::id.is_in(ids))
-        .get()
+        .get::<PersonSummary>()
         .await?
         .into_iter()
         .map(|c| (c.id, c.name))

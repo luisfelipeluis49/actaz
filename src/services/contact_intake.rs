@@ -6,11 +6,12 @@ use laravel::http::Request;
 use laravel::model::create;
 use laravel::validation::InvalidInput;
 use serde::Deserialize;
+use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use crate::events::ContactCreated;
 use crate::models::contact_consent::{ConsentPurpose, ContactConsent, ContactConsentPolicy};
-use crate::models::{Contact, User};
+use crate::models::{Contact, LegalCase, User, record_activity};
 
 #[derive(Deserialize)]
 struct ConsentTexts {
@@ -170,15 +171,16 @@ pub async fn current_consent(
 
 pub async fn revoke(user: &User, contact: Contact, purpose: ConsentPurpose) -> laravel::Result<()> {
     db::transaction(async |tx| {
-        let id = tx
-            .query("SELECT id FROM contacts WHERE firm_id = $1 AND id = $2 FOR UPDATE")
+        let contact_type = tx
+            .query("SELECT contact_type FROM contacts WHERE firm_id = $1 AND id = $2 FOR UPDATE")
             .bind(contact.firm_id)
             .bind(contact.id)
-            .scalar::<i64>()
+            .scalar::<String>()
             .await?;
-        let Some(id) = id else {
+        let Some(contact_type) = contact_type else {
             return Err(laravel::abort(404));
         };
+        let id = contact.id;
         let Some(previous) = current_consent(contact.firm_id, id, purpose).await? else {
             return Err(laravel::abort(404));
         };
@@ -186,6 +188,21 @@ pub async fn revoke(user: &User, contact: Contact, purpose: ConsentPurpose) -> l
         if previous.status == "revoked" {
             return Ok(());
         }
+
+        let disposition = if purpose == ConsentPurpose::ServiceSensitiveData {
+            let needed_for_proceedings = contact_type == "client"
+                || LegalCase::query()
+                    .filter(LegalCase::firm_id.eq(contact.firm_id) & LegalCase::contact_id.eq(id))
+                    .exists()
+                    .await?;
+            Some(if needed_for_proceedings {
+                "retained_art_11_ii_d"
+            } else {
+                "cleared"
+            })
+        } else {
+            None
+        };
 
         let now = laravel::now();
         create!(ContactConsent {
@@ -200,11 +217,11 @@ pub async fn revoke(user: &User, contact: Contact, purpose: ConsentPurpose) -> l
             recorded_by_id: Some(user.id),
             revoked_at: Some(now.clone()),
             grant_id: Some(previous.id),
+            disposition: disposition.map(str::to_owned),
         })
         .await?;
 
-        if purpose == ConsentPurpose::ServiceSensitiveData {
-            // The triage text can mix sensitive and ordinary details. Discard it as a whole on revocation.
+        if disposition == Some("cleared") {
             tx.query(
                 "UPDATE contacts SET subject = NULL, description = NULL, updated_at = $1 WHERE firm_id = $2 AND id = $3",
             )
@@ -214,6 +231,15 @@ pub async fn revoke(user: &User, contact: Contact, purpose: ConsentPurpose) -> l
             .update()
             .await?;
         }
+        record_activity(
+            Some(contact.firm_id),
+            Some(user.id),
+            "contact.consent_revoked",
+            Some("contact"),
+            Some(id),
+            json!({ "purpose": purpose.key(), "disposition": disposition }),
+        )
+        .await?;
         Ok(())
     })
     .await

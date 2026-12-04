@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use laravel::auth::Authenticated;
 use laravel::config::Section;
+use laravel::db;
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
@@ -71,7 +72,7 @@ struct ClientRow {
     contract_ended_on: Option<civil::Date>,
 }
 
-#[derive(Serialize)]
+#[derive(db::FromRow, Serialize)]
 struct Option_ {
     id: i64,
     name: String,
@@ -94,14 +95,12 @@ pub async fn index(Authenticated(user): Authenticated<User>, config: Section<Dom
     let alerts: Vec<&CommunicationRow> = communications.iter().filter(|c| c.alert_kind.is_some()).collect();
 
     let contacts: Vec<Option_> = if can_manage {
-        Contact::query()
+        db::table("contacts")
+            .select(["id", "name"])
             .filter(Contact::firm_id.eq(ctx.firm.id) & Contact::contact_type.eq("client"))
             .order_by(Contact::name.asc())
-            .get()
+            .get::<Option_>()
             .await?
-            .into_iter()
-            .map(|c| Option_ { id: c.id, name: c.name })
-            .collect()
     } else {
         Vec::new()
     };
@@ -126,11 +125,11 @@ pub async fn store(Authenticated(user): Authenticated<User>, request: Request) -
     user.authorize(DomicilioPolicy::manage, ctx.firm.id).await?;
     let input = request.validate::<NewClientInput>().await?;
 
-    let contact = Contact::query()
+    let in_firm = Contact::query()
         .filter(Contact::id.eq(input.contact_id) & Contact::firm_id.eq(ctx.firm.id))
-        .first()
+        .exists()
         .await?;
-    if contact.is_none() {
+    if !in_firm {
         return Err(field_error("contact_id", "Selecione um cliente do escritório."));
     }
     let Some(cnpj) = parse_cnpj(&input.cnpj) else {

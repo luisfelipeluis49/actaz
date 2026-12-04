@@ -67,6 +67,7 @@ export default function Triage({ firm, legal_triage }: { firm: { name: string };
                             <input
                                 id="subject"
                                 name="subject"
+                                autoComplete="off"
                                 maxLength={255}
                                 value={data.subject}
                                 onChange={(event) => setData('subject', event.target.value)}
@@ -81,6 +82,7 @@ export default function Triage({ firm, legal_triage }: { firm: { name: string };
                             <textarea
                                 id="description"
                                 name="description"
+                                autoComplete="off"
                                 rows={5}
                                 maxLength={5000}
                                 value={data.description}

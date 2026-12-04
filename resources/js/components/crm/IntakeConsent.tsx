@@ -45,8 +45,9 @@ export function PrivacyAcknowledgment({
     const errorId = useId();
     return (
         <div className="space-y-2">
-            <a href="/privacidade" className="underline underline-offset-2">
+            <a href="/privacidade" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
                 {crm.privacyNotice}
+                <span className="sr-only"> {crm.opensInNewTab}</span>
             </a>
             <label className="flex items-start gap-3">
                 <input

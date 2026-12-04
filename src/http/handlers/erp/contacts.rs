@@ -1,4 +1,5 @@
 use laravel::auth::Authenticated;
+use laravel::db;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::validation::InvalidInput;
@@ -56,6 +57,17 @@ pub struct StoreContactInput {
     pub consent_text_version: Option<String>,
 }
 
+#[derive(db::FromRow, Serialize)]
+struct ContactListRow {
+    id: i64,
+    name: String,
+    email: Option<String>,
+    phone: Option<String>,
+    contact_type: String,
+    status: String,
+    source: String,
+}
+
 pub async fn index(
     Authenticated(user): Authenticated<User>,
     Query(filters): Query<ContactFilters>,
@@ -77,24 +89,14 @@ pub async fn index(
         condition &= Contact::source.eq(value);
     }
 
-    let contacts = Contact::query()
+    let contacts = db::table("contacts")
+        .select(["id", "name", "email", "phone", "contact_type", "status", "source"])
         .filter(condition)
         .order_by(Contact::created_at.desc())
         .order_by(Contact::id.desc())
-        .paginate(25)
+        .paginate::<ContactListRow>(25)
         .await?
-        .with_query_string()
-        .map(|contact| {
-            json!({
-                "id": contact.id,
-                "name": contact.name,
-                "email": contact.email,
-                "phone": contact.phone,
-                "contact_type": contact.contact_type,
-                "status": contact.status,
-                "source": contact.source,
-            })
-        });
+        .with_query_string();
 
     let can_create = ContactPolicy::create(&user, ctx.firm.id).await;
     Ok(inertia::render(
@@ -121,7 +123,9 @@ pub async fn create(Authenticated(user): Authenticated<User>) -> laravel::Result
             legal_triage => legal_triage,
         },
     )
-    .without_ssr())
+    .without_ssr()
+    .encrypt_history(true)
+    .with_header("cache-control", "private, no-store"))
 }
 
 pub async fn store(
@@ -197,7 +201,9 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(contact_id): 
             can_revoke => can_revoke,
         },
     )
-    .without_ssr())
+    .without_ssr()
+    .encrypt_history(true)
+    .with_header("cache-control", "private, no-store"))
 }
 
 pub async fn revoke(
@@ -209,6 +215,7 @@ pub async fn revoke(
     user.authorize(ContactPolicy::create, ctx.firm.id).await?;
     let purpose = ConsentPurpose::parse(&purpose).ok_or_else(|| laravel::abort(404))?;
     contact_intake::revoke(&user, contact, purpose).await?;
+    inertia::clear_history()?;
 
     Ok(Redirect::to(format!("/erp/crm/contacts/{contact_id}")))
 }

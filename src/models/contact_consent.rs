@@ -44,6 +44,7 @@ pub struct ContactConsent {
     pub recorded_by_id: Option<i64>,
     pub revoked_at: Option<Timestamp>,
     pub grant_id: Option<i64>,
+    pub disposition: Option<String>,
 }
 
 pub struct ContactConsentPolicy;

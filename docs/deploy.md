@@ -12,6 +12,13 @@ ActaZ compiles to a single Rust binary (`app`) with an optional Node.js Inertia 
 - **Queue worker command:** `./target/release/app queue:work`
 - **Scheduler command:** `./target/release/app schedule:work`
 
+## CRM consent migration
+
+Schedule downtime for the release containing `2026_12_04_000500_create_contact_consents`. Stop the old web server,
+workers, and scheduler before running the new binary's migration command. Seed after the migration completes, then
+start the new web server, workers, and scheduler. Use a deployment with no rolling overlap. The migration renames
+the privacy acknowledgment column and converts existing triage text to ciphertext in place.
+
 ## Required Laravel Cloud Resources
 
 1. **Database:** Serverless PostgreSQL (`database-postgres` feature enabled in `Cargo.toml`). Future `pgvector` extension for RAG.
@@ -26,4 +33,5 @@ ActaZ compiles to a single Rust binary (`app`) with an optional Node.js Inertia 
 
 - `APP_ENV=production`, `APP_DEBUG=false`, strong `APP_KEY`
 - `INERTIA_SSR=true`
+- Serve the ERP over HTTPS so Inertia can encrypt its history with Web Crypto.
 - `LLM_PROVIDER` and `WHATSAPP_PROVIDER` configured with production secrets in Laravel Cloud environment variables (never in git)

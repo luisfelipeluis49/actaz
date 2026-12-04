@@ -1,11 +1,13 @@
 use laravel::console::{Console, command};
+use laravel::crypt::{self, Encrypted};
+use laravel::db::{self, AnyTransaction};
 use laravel::model::update;
 use laravel::stream::TryStreamExt;
 
 use crate::models::{CourtCredential, LegalCase};
 
-/// After an APP_KEY rotation (ADR 0014): re-encrypt sealed case text and court credentials still under a key in
-/// APP_PREVIOUS_KEYS, and recompute every CNJ blind index with the new key.
+/// After an APP_KEY rotation (ADR 0014): re-encrypt records still under a key in APP_PREVIOUS_KEYS
+/// and recompute CNJ blind indexes with the new key.
 #[command("sealed:rotate-keys")]
 pub async fn rotate_keys(console: &mut Console) -> laravel::Result<()> {
     let mut cases = LegalCase::query().lazy_by_id(100);
@@ -44,9 +46,96 @@ pub async fn rotate_keys(console: &mut Console) -> laravel::Result<()> {
     // Domicílio Judicial Eletrônico (#82): CPFs, API credentials, process numbers (and their index), opened content.
     let domicilio_count = crate::services::domicilio::keys::rotate().await?;
 
+    let (contact_count, consent_count) = rotate_crm().await?;
+
     console.success(format!(
-        "{case_count} processos reindexados/recriptografados, {credential_count} credenciais recriptografadas e \
-         {domicilio_count} registros do Domicílio atualizados."
+        "{case_count} processos reindexados/recriptografados, {credential_count} credenciais recriptografadas, \
+         {domicilio_count} registros do Domicílio atualizados, {contact_count} contatos e \
+         {consent_count} registros de consentimento recriptografados."
     ));
     Ok(())
+}
+
+#[derive(db::FromRow)]
+struct EncryptedTextPair {
+    id: i64,
+    firm_id: i64,
+    first: Option<Encrypted<String>>,
+    second: Option<Encrypted<String>>,
+}
+
+async fn rotate_crm() -> laravel::Result<(u64, u64)> {
+    let contacts = db::transaction(async |tx| {
+        rotate_text_pairs(
+            tx,
+            "SELECT id, firm_id, subject AS first, description AS second FROM contacts
+             WHERE id > $1 AND (subject IS NOT NULL OR description IS NOT NULL)
+             ORDER BY id LIMIT 100 FOR UPDATE",
+            "UPDATE contacts SET subject = COALESCE($1, subject), description = COALESCE($2, description)
+             WHERE firm_id = $3 AND id = $4",
+        )
+        .await
+    })
+    .await?;
+
+    let consents = db::transaction(async |tx| {
+        // ALTER TABLE holds an exclusive lock through commit, so other sessions always see the guard enabled.
+        tx.query("ALTER TABLE contact_consents DISABLE TRIGGER contact_consents_append_only")
+            .statement()
+            .await?;
+        let rotated = rotate_text_pairs(
+            tx,
+            "SELECT id, firm_id, ip_address AS first, user_agent AS second FROM contact_consents
+             WHERE id > $1 AND (ip_address IS NOT NULL OR user_agent IS NOT NULL)
+             ORDER BY id LIMIT 100",
+            "UPDATE contact_consents SET ip_address = COALESCE($1, ip_address), user_agent = COALESCE($2, user_agent)
+             WHERE firm_id = $3 AND id = $4",
+        )
+        .await?;
+        tx.query("ALTER TABLE contact_consents ENABLE TRIGGER contact_consents_append_only")
+            .statement()
+            .await?;
+        Ok(rotated)
+    })
+    .await?;
+
+    Ok((contacts, consents))
+}
+
+async fn rotate_text_pairs(
+    tx: &mut AnyTransaction<'_>,
+    select: &'static str,
+    update: &'static str,
+) -> laravel::Result<u64> {
+    let mut after_id = 0;
+    let mut rotated = 0;
+    loop {
+        // Key maintenance scans every tenant. Updates match both the tenant and row from the scan.
+        let rows = tx.query(select).bind(after_id).select_as::<EncryptedTextPair>().await?;
+        if rows.is_empty() {
+            return Ok(rotated);
+        }
+        for row in rows {
+            after_id = row.id;
+            let first = rewrap(row.first)?;
+            let second = rewrap(row.second)?;
+            if first.is_some() || second.is_some() {
+                tx.query(update)
+                    .bind(first)
+                    .bind(second)
+                    .bind(row.firm_id)
+                    .bind(row.id)
+                    .update()
+                    .await?;
+                rotated += 1;
+            }
+        }
+    }
+}
+
+fn rewrap(value: Option<Encrypted<String>>) -> laravel::Result<Option<String>> {
+    value
+        .filter(Encrypted::uses_previous_key)
+        .map(|value| crypt::encrypt_string(value.as_str()))
+        .transpose()
 }

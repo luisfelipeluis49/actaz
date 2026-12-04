@@ -25,6 +25,7 @@ export const crm = {
     saving: 'Cadastrando…',
     privacyAcknowledgment: 'Li o aviso de privacidade.',
     privacyNotice: 'Ler o aviso de privacidade',
+    opensInNewTab: '(abre em nova aba)',
     sensitiveNotice:
         'Evite incluir dados sensíveis desnecessários, como informações de saúde, biometria ou antecedentes criminais. Inclua esses dados somente se forem indispensáveis e você autorizar o tratamento.',
     staffSensitiveNotice:
@@ -35,7 +36,8 @@ export const crm = {
     consentRevoked: 'Revogada',
     revoke: 'Revogar autorização',
     revokeConfirm: 'Registre a revogação somente após confirmar a identidade da pessoa e a finalidade solicitada.',
-    revokeSensitiveConfirm: 'A revogação do tratamento de dados sensíveis remove o assunto e a descrição da triagem.',
+    revokeSensitiveConfirm:
+        'O assunto e a descrição são mantidos para clientes e contatos vinculados a processos. Nos demais casos, esses dados são apagados.',
 };
 
 export const contactTypes: Record<string, string> = { lead: 'Lead', client: 'Cliente' };
