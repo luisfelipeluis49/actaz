@@ -1,5 +1,5 @@
 import { Link, useForm } from '@inertiajs/react';
-import { type FormEvent, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { formatTimestampBR } from '../../i18n/cases';
 import { crm, interactionDirections, interactionKinds, interactionText as text } from '../../i18n/crm';
 import { CrmField, crmButton, crmField } from './Fields';
@@ -71,13 +71,18 @@ export default function ContactInteractions({
         ([direction]) => legalAccess || !outboundContact || direction === 'saida',
     );
 
+    useEffect(() => {
+        if (correction || status) {
+            formHeading.current?.focus();
+        }
+    }, [correction, status]);
+
     function beginCorrection(entry: VisibleInteraction, button: HTMLButtonElement) {
         correctionButton.current = button;
         form.clearErrors();
         setStatus('');
         setCorrection(entry);
         form.setData({ ...initial, corrects_interaction_id: entry.id });
-        formHeading.current?.focus();
     }
 
     function cancelCorrection() {
@@ -96,7 +101,6 @@ export default function ContactInteractions({
                 form.resetAndClearErrors();
                 setStatus(correction ? text.correctionSaved : text.saved);
                 setCorrection(null);
-                formHeading.current?.focus();
             },
             onError: () =>
                 requestAnimationFrame(() => {

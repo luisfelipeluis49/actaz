@@ -39,6 +39,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     .statement()
     .await?;
 
+    // AFTER UPDATE exposes the new row's xmin, so this also works when revocation runs inside a savepoint.
     // TODO(#113): Erase interaction rows with the contact through the privileged retention workflow.
     tx.query(
         "CREATE FUNCTION reject_contact_interaction_mutation() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -52,6 +53,8 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
                         WHERE firm_id = OLD.firm_id AND contact_id = OLD.contact_id
                             AND id = NEW.summary_cleared_by_id
                             AND purpose = 'service_sensitive_data' AND disposition = 'cleared'
+                            AND xmin = NEW.xmin
+                            AND id::text = current_setting('actaz.contact_interaction_revocation', true)
                     )
                 THEN
                     RETURN NEW;
@@ -64,7 +67,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     .statement()
     .await?;
     tx.query(
-        "CREATE TRIGGER contact_interactions_append_only BEFORE UPDATE
+        "CREATE TRIGGER contact_interactions_append_only AFTER UPDATE
          ON contact_interactions FOR EACH ROW EXECUTE FUNCTION reject_contact_interaction_mutation()",
     )
     .statement()

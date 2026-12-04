@@ -4,7 +4,7 @@ use laravel::db::{self, col};
 use laravel::model::create;
 use laravel::pagination::SimplePaginator;
 use laravel::prelude::*;
-use laravel::time::{Timestamp, civil};
+use laravel::time::{Timestamp, civil, tz};
 use laravel::validation::InvalidInput;
 use serde_json::{Value, json};
 
@@ -30,7 +30,12 @@ pub struct StoreInteractionInput {
     pub summary: String,
     #[serde(default)]
     pub for_scheduling: bool,
-    pub corrects_interaction_id: Option<i64>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+struct CorrectionTarget {
+    corrects_interaction_id: Option<i64>,
 }
 
 #[derive(db::FromRow)]
@@ -99,7 +104,7 @@ pub(super) async fn timeline(
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     Params(contact_id): Params<i64>,
-    Valid(input): Valid<StoreInteractionInput>,
+    request: Request,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let firm_id = ctx.firm.id;
@@ -107,15 +112,6 @@ pub async fn store(
     user.authorize(ContactInteractionPolicy::create, firm_id).await?;
     // TODO(#40): Extend legal access to registered interns only with the named supervisor and notice.
     let legal_access = can_perform_legal_triage(&ctx).await?;
-    let occurred_at = civil::DateTime::strptime("%Y-%m-%dT%H:%M", &input.occurred_at)
-        .map_err(|_| field_error("occurred_at", "Informe data e hora válidas."))?
-        .in_tz(TIME_ZONE)?
-        .timestamp();
-    let summary = input.summary.trim();
-    if summary.is_empty() {
-        return Err(field_error("summary", "Informe o resumo da interação."));
-    }
-
     db::transaction(async |tx| {
         // Serialize entries and corrections with the consent disposition for this contact.
         tx.query("SELECT id FROM contacts WHERE firm_id = $1 AND id = $2 FOR UPDATE")
@@ -126,19 +122,46 @@ pub async fn store(
             .ok_or_else(|| laravel::abort(404))?;
 
         let scope = ContactInteraction::firm_id.eq(firm_id) & ContactInteraction::contact_id.eq(contact_id);
-        let (kind, direction, administrative) = if let Some(original_id) = input.corrects_interaction_id {
+        let CorrectionTarget {
+            corrects_interaction_id,
+        } = request.parse()?;
+        let original = if let Some(original_id) = corrects_interaction_id {
             let mut original = db::table("contact_interactions")
-                .select(["kind", "direction", "administrative"])
+                .select(["id", "kind", "direction", "administrative"])
                 .filter(scope.clone() & ContactInteraction::id.eq(original_id));
             if !legal_access {
                 original = original.filter(ContactInteraction::administrative.eq(true));
             }
-            let original = original
-                .first::<InteractionCategory>()
-                .await?
-                .ok_or_else(|| laravel::abort(404))?;
+            Some(
+                original
+                    .first::<InteractionCategory>()
+                    .await?
+                    .ok_or_else(|| laravel::abort(404))?,
+            )
+        } else {
+            None
+        };
+
+        let input: StoreInteractionInput = request.validate().await?;
+        let local_time = civil::DateTime::strptime("%Y-%m-%dT%H:%M", &input.occurred_at)
+            .map_err(|_| field_error("occurred_at", "Informe data e hora válidas."))?;
+        let occurred_at = tz::TimeZone::get(TIME_ZONE)?
+            .to_ambiguous_timestamp(local_time)
+            .unambiguous()
+            .map_err(|_| {
+                field_error(
+                    "occurred_at",
+                    "Escolha um horário que exista e não se repita no fuso de São Paulo.",
+                )
+            })?;
+        let summary = input.summary.trim();
+        if summary.is_empty() {
+            return Err(field_error("summary", "Informe o resumo da interação."));
+        }
+
+        let (kind, direction, administrative) = if let Some(original) = original {
             if ContactInteraction::query()
-                .filter(scope & ContactInteraction::corrects_interaction_id.eq(original_id))
+                .filter(scope & ContactInteraction::corrects_interaction_id.eq(original.id))
                 .exists()
                 .await?
             {
@@ -172,7 +195,7 @@ pub async fn store(
             occurred_at: occurred_at,
             administrative: administrative,
             summary: Some(summary.to_owned()),
-            corrects_interaction_id: input.corrects_interaction_id,
+            corrects_interaction_id: corrects_interaction_id,
         })
         .await?;
         ContactInteractionLogged {
@@ -193,6 +216,7 @@ pub async fn store(
 
 #[derive(db::FromRow)]
 struct InteractionCategory {
+    id: i64,
     kind: String,
     direction: String,
     administrative: bool,

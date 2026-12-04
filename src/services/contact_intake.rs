@@ -230,6 +230,10 @@ pub async fn revoke(user: &User, contact: Contact, purpose: ConsentPurpose) -> l
             .bind(id)
             .update()
             .await?;
+            tx.query("SELECT set_config('actaz.contact_interaction_revocation', $1, true)")
+                .bind(revocation.id.to_string())
+                .statement()
+                .await?;
             tx.query(
                 "UPDATE contact_interactions SET summary = NULL, summary_cleared_by_id = $1
                  WHERE firm_id = $2 AND contact_id = $3 AND summary IS NOT NULL",
@@ -239,6 +243,9 @@ pub async fn revoke(user: &User, contact: Contact, purpose: ConsentPurpose) -> l
             .bind(id)
             .update()
             .await?;
+            tx.query("SELECT set_config('actaz.contact_interaction_revocation', '', true)")
+                .statement()
+                .await?;
         }
         record_activity(
             Some(contact.firm_id),

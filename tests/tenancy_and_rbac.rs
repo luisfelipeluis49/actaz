@@ -361,7 +361,7 @@ async fn consent_revocation_preserves_grant_and_is_firm_scoped(app: Application)
         .await
         .assert_redirect();
 
-    let contact = Contact::query()
+    let mut contact = Contact::query()
         .filter(Contact::firm_id.eq(firm.id) & Contact::email.eq("ana@example.com"))
         .first()
         .await?
@@ -438,6 +438,50 @@ async fn consent_revocation_preserves_grant_and_is_firm_scoped(app: Application)
         .component("Erp/Crm/ContactDetail")
         .equals("consents.0.status", "revoked")
         .equals("consents.1.status", "active");
+
+    update!(contact { contact_type: "client" }).await?;
+    app.post(format!("/erp/crm/contacts/{}/interactions", contact.id))
+        .acting_as(&admin)
+        .form(INTERACTION)
+        .await
+        .assert_redirect();
+
+    let replay = laravel::db::transaction(async |tx| {
+        tx.query(
+            "SELECT set_config('actaz.contact_interaction_revocation', id::text, true)
+             FROM contact_consents
+             WHERE firm_id = $1 AND contact_id = $2
+               AND purpose = 'service_sensitive_data' AND disposition = 'cleared'",
+        )
+        .bind(firm.id)
+        .bind(contact.id)
+        .scalar::<String>()
+        .await?
+        .expect("the earlier revocation was recorded");
+
+        tx.query(
+            "UPDATE contact_interactions AS interaction
+             SET summary = NULL, summary_cleared_by_id = revocation.id
+             FROM contact_consents AS revocation
+             WHERE interaction.firm_id = $1 AND interaction.contact_id = $2
+               AND interaction.summary IS NOT NULL
+               AND revocation.firm_id = interaction.firm_id AND revocation.contact_id = interaction.contact_id
+               AND revocation.purpose = 'service_sensitive_data' AND revocation.disposition = 'cleared'",
+        )
+        .bind(firm.id)
+        .bind(contact.id)
+        .statement()
+        .await
+    })
+    .await;
+    assert!(replay.unwrap_err().to_string().contains("append-only"));
+    app.get(format!("/erp/crm/contacts/{}", contact.id))
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("interactions.data.0.summary", "Private legal summary")
+        .equals("interactions.data.1.summary", serde_json::Value::Null);
 
     // LGPD art. 8º §2º: the grant remains auditable even through attempted direct writes.
     let rewrite: laravel::Result<()> = laravel::db::transaction(async |tx| {
@@ -606,6 +650,16 @@ async fn crm_interactions_are_scoped_and_corrections_are_append_only(app: Applic
         .form(INTERACTION)
         .await
         .assert_not_found();
+    app.post(&store)
+        .acting_as(&other_admin)
+        .json(json!({ "summary": false }))
+        .await
+        .assert_not_found();
+    app.post(format!("/erp/crm/contacts/{}/interactions", other_contact.id))
+        .acting_as(&other_admin)
+        .json(json!({ "corrects_interaction_id": id, "summary": false }))
+        .await
+        .assert_not_found();
     for (actor, url) in [
         (&other_admin, store.clone()),
         (
@@ -681,7 +735,6 @@ async fn crm_interactions_are_scoped_and_corrections_are_append_only(app: Applic
     })).await;
 
     for statement in [
-        "UPDATE contact_interactions SET summary = NULL WHERE firm_id = $1 AND id = $2",
         "UPDATE contact_interactions SET direction = 'saida' WHERE firm_id = $1 AND id = $2",
         "DELETE FROM contact_interactions WHERE firm_id = $1 AND id = $2",
     ] {
@@ -689,8 +742,48 @@ async fn crm_interactions_are_scoped_and_corrections_are_append_only(app: Applic
             laravel::db::transaction(async |tx| tx.query(statement).bind(firm.id).bind(id).statement().await).await;
         assert!(result.unwrap_err().to_string().contains("append-only"));
     }
+    let missing_revocation = laravel::db::transaction(async |tx| {
+        tx.query("UPDATE contact_interactions SET summary = NULL WHERE firm_id = $1 AND id = $2")
+            .bind(firm.id)
+            .bind(id)
+            .statement()
+            .await
+    })
+    .await;
+    assert!(missing_revocation.unwrap_err().to_string().contains("check constraint"));
+
     let result = laravel::db::transaction(async |tx| tx.query("TRUNCATE contact_interactions").statement().await).await;
     assert!(result.unwrap_err().to_string().contains("append-only"));
+    Ok(())
+}
+
+#[laravel::test]
+async fn crm_interactions_reject_nonunique_local_times(app: Application) -> laravel::Result<()> {
+    let (firm, _, admin, _) = seed_two_firms_and_users(&app).await?;
+    let contact = create!(Contact::factory() { firm_id: firm.id }).await?;
+    let store = format!("/erp/crm/contacts/{}/interactions", contact.id);
+
+    for local_time in ["2018-11-04T00:30", "2019-02-16T23:30"] {
+        app.post(&store)
+            .acting_as(&admin)
+            .json(json!({
+                "kind": "nota",
+                "direction": "interna",
+                "occurred_at": local_time,
+                "summary": "Private legal summary",
+            }))
+            .await
+            .assert_status(422)
+            .assert_json_path(
+                "errors.occurred_at.0",
+                "Escolha um horário que exista e não se repita no fuso de São Paulo.",
+            );
+    }
+    app.assert_database_missing(
+        "contact_interactions",
+        json!({ "firm_id": firm.id, "contact_id": contact.id }),
+    )
+    .await;
     Ok(())
 }
 
