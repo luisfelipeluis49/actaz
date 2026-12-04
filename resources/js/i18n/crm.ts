@@ -282,6 +282,7 @@ export const conflictText = {
     client: 'Cliente atual ou anterior',
     lead: 'Lead de outra oportunidade',
     lead_opponent: 'Parte contrária de outra oportunidade',
+    former_lead_record: 'Ex-lead (registro de conflito)',
     case_opponent: 'Parte contrária em processo',
     case_client: 'Cliente vinculado a processo',
     noSimilarity: 'A busca por nomes semelhantes está indisponível. A verificação compara nomes exatos e documentos.',
@@ -353,4 +354,24 @@ export const leadDistribution = {
     memberAreas: (name: string) => `Áreas de atuação de ${name}`,
     saveSetting: 'Salvar configuração',
     saveAreas: 'Salvar áreas de atuação',
+};
+
+export const retentionText = {
+    records: 'Registros de conflito',
+    empty: 'Nenhum registro de conflito.',
+    name: 'Nome',
+    opponents: 'Partes contrárias',
+    triagedOn: 'Triagem',
+    erasedOn: 'Eliminação',
+    erase: 'Eliminar dados (LGPD)',
+    confirm: 'Confirmar eliminação',
+    cancel: 'Cancelar',
+    deleted:
+        'A eliminação remove o contato, seus dados pessoais, interações, consentimentos, acompanhamentos, checklists e propostas.',
+    retained:
+        'Se houver parte contrária registrada ou proposta emitida, um registro mínimo de conflito poderá ser mantido por cinco anos, sem uso comercial.',
+    lost_lead: 'Eliminação após perda',
+    no_reply: 'Eliminação por falta de retorno',
+    client_closed: 'Anonimização após encerramento',
+    anonymized: 'Dados pessoais anonimizados',
 };

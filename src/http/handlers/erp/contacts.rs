@@ -15,6 +15,9 @@ use crate::models::{Contact, ContactPolicy, Profile, User};
 use crate::services::contact_intake::{self, ConsentChoices, IntakeChannel, LeadIntake};
 
 pub fn routes(route: &mut Router) {
+    route.post("/erp/crm/contatos/{id}/eliminacao", super::crm_retention::store);
+    route.get("/erp/crm/registros-de-conflito", super::crm_retention::index);
+    route.get("/erp/crm/registros-de-conflito/{id}", super::crm_retention::show);
     route.get("/erp/crm/contacts", index);
     route.get("/erp/crm/clientes", index);
     route.get("/erp/crm/triagem", create);
@@ -222,6 +225,8 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(contact_id): 
             description => description,
             consents => consents,
             can_revoke => can_revoke,
+            can_erase => ContactPolicy::erase(&user, &contact).await,
+            retention_due => crate::services::crm_retention::due(ctx.firm.id, contact.id).await?,
             interactions => interactions,
             can_log_interactions => can_log_interactions,
             legal_interactions => legal_triage,

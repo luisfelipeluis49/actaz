@@ -3,7 +3,7 @@ use laravel::crypt::Encrypted;
 use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
 
-use crate::models::{FirmUser, User};
+use crate::models::{FirmUser, Profile, User};
 
 #[model]
 pub struct Contact {
@@ -21,6 +21,7 @@ pub struct Contact {
     pub description: Option<Encrypted<String>>,
     pub privacy_acknowledged_at: Option<Timestamp>,
     pub legal_basis: Option<String>,
+    pub anonymized_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -29,6 +30,14 @@ pub struct ContactPolicy;
 
 #[policy]
 impl ContactPolicy {
+    pub async fn erase(user: &User, contact: &Contact) -> bool {
+        let Ok(Some(member)) = FirmUser::active_in_firm(user.id, contact.firm_id).await else {
+            return false;
+        };
+        matches!(Profile::find(member.profile_id).await, Ok(Some(profile))
+            if matches!(profile.name.as_str(), "Administrator" | "AutonomousLawyer" | "EmployedLawyer"))
+    }
+
     pub async fn view(user: &User, contact: &Contact) -> bool {
         Self::view_any(user, contact.firm_id).await
     }

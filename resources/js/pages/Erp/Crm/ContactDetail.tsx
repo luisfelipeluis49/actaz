@@ -1,12 +1,12 @@
 import { Head, Link, useForm, usePage } from '@inertiajs/react';
-import { useEffect } from 'react';
+import { type FormEvent, useEffect, useId, useRef } from 'react';
 import ContactInteractions, { type InteractionPage } from '../../../components/crm/ContactInteractions';
 import ContactOpportunities, { type ContactOpportunity } from '../../../components/crm/ContactOpportunities';
 import { crmButton } from '../../../components/crm/Fields';
 import ContactFollowUps, { type FollowUp } from '../../../components/crm/FollowUps';
 import type { ChecklistTemplateOption, IntakeChecklist } from '../../../components/crm/IntakeChecklists';
-import { formatTimestampBR } from '../../../i18n/cases';
-import { consentPurposeLabels, crm, type ConsentPurpose } from '../../../i18n/crm';
+import { formatIsoDateBR, formatTimestampBR } from '../../../i18n/cases';
+import { consentPurposeLabels, crm, retentionText, type ConsentPurpose } from '../../../i18n/crm';
 import ErpLayout from '../../../layouts/ErpLayout';
 
 interface Consent {
@@ -22,11 +22,14 @@ interface Props {
         name: string;
         email: string | null;
         phone: string | null;
+        anonymized_at: string | null;
     };
     subject: string | null;
     description: string | null;
     consents: Consent[];
     can_revoke: boolean;
+    can_erase: boolean;
+    retention_due: { basis: 'lost_lead' | 'no_reply' | 'client_closed'; on: string } | null;
     interactions: InteractionPage;
     can_log_interactions: boolean;
     legal_interactions: boolean;
@@ -46,6 +49,8 @@ export default function ContactDetail({
     description,
     consents,
     can_revoke,
+    can_erase,
+    retention_due,
     interactions,
     can_log_interactions,
     legal_interactions,
@@ -86,12 +91,19 @@ export default function ContactDetail({
     }
 
     return (
-        <ErpLayout firmName={firm.name} title={contact.name}>
+        <ErpLayout firmName={firm.name} title={contact.name} compact>
             <Head title={contact.name} />
             <Link href="/erp/crm/contacts" className="mb-4 inline-block text-sm underline underline-offset-2">
                 {crm.back}
             </Link>
             <div className="max-w-3xl space-y-4">
+                {contact.anonymized_at && <p className="text-sm">{retentionText.anonymized}</p>}
+                {retention_due && (
+                    <p className="text-sm">
+                        {retentionText[retention_due.basis]} · {formatIsoDateBR(retention_due.on)}
+                    </p>
+                )}
+                {can_erase && !contact.anonymized_at && <ErasureDialog contactId={contact.id} />}
                 <dl className="space-y-3 rounded-lg border border-slate-200 bg-white p-5 text-sm">
                     {[
                         [crm.email, contact.email],
@@ -167,3 +179,56 @@ export default function ContactDetail({
         </ErpLayout>
     );
 }
+
+function ErasureDialog({ contactId }: { contactId: number }) {
+    const dialog = useRef<HTMLDialogElement>(null);
+    const titleId = useId();
+    const form = useForm<{ erasure?: string }>({});
+
+    function submit(event: FormEvent<HTMLFormElement>) {
+        event.preventDefault();
+        form.post(`/erp/crm/contatos/${contactId}/eliminacao`, { preserveScroll: true });
+    }
+
+    return (
+        <>
+            <button type="button" className={dangerButton} onClick={() => dialog.current?.showModal()}>
+                {retentionText.erase}
+            </button>
+            <dialog
+                ref={dialog}
+                aria-labelledby={titleId}
+                className="m-auto w-[calc(100%-2rem)] max-w-lg overscroll-contain rounded-xl bg-white p-5 text-slate-900 shadow-xl backdrop:bg-slate-950/60"
+            >
+                <h2 id={titleId} className="text-lg font-semibold">
+                    {retentionText.erase}
+                </h2>
+                <p className="mt-3 text-sm">{retentionText.deleted}</p>
+                <p className="mt-2 text-sm">{retentionText.retained}</p>
+                <form onSubmit={submit} className="mt-5 space-y-3">
+                    {form.errors.erasure && (
+                        <p role="alert" className="text-sm text-red-800">
+                            {form.errors.erasure}
+                        </p>
+                    )}
+                    <div className="flex flex-wrap justify-end gap-2">
+                        <button
+                            type="button"
+                            autoFocus
+                            className="rounded-md border border-slate-400 px-3 py-2 text-sm"
+                            onClick={() => dialog.current?.close()}
+                        >
+                            {retentionText.cancel}
+                        </button>
+                        <button type="submit" className={dangerButton} disabled={form.processing}>
+                            {retentionText.confirm}
+                        </button>
+                    </div>
+                </form>
+            </dialog>
+        </>
+    );
+}
+
+const dangerButton =
+    'rounded-md bg-red-800 px-3 py-2 text-sm font-semibold text-white hover:bg-red-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-800 disabled:opacity-60';

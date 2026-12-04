@@ -50,13 +50,27 @@ pub async fn rotate_keys(console: &mut Console) -> laravel::Result<()> {
     let (opposing_party_count, clearance_count) = rotate_conflict_evidence().await?;
 
     let (proposal_count, template_count) = rotate_proposals().await?;
+    let conflict_record_count = db::transaction(async |tx| {
+        tx.query("SET LOCAL actaz.crm_conflict_rotation = 'on'")
+            .statement()
+            .await?;
+        rotate_text_pairs(
+            tx,
+            "SELECT id, firm_id, subject_name AS first, opposing_party_names AS second
+             FROM crm_conflict_records WHERE id > $1 ORDER BY id LIMIT 100 FOR UPDATE",
+            "UPDATE crm_conflict_records SET subject_name = COALESCE($1, subject_name),
+             opposing_party_names = COALESCE($2, opposing_party_names) WHERE firm_id = $3 AND id = $4",
+        )
+        .await
+    })
+    .await?;
 
     console.success(format!(
         "{case_count} processos reindexados/recriptografados, {credential_count} credenciais recriptografadas, \
          {domicilio_count} registros do Domicílio atualizados, {contact_count} contatos e \
          {consent_count} registros de consentimento e {interaction_count} interações recriptografados. \
          {opposing_party_count} documentos de partes contrárias e {clearance_count} justificativas recriptografados. \
-         {proposal_count} propostas e {template_count} modelos recriptografados."
+         {proposal_count} propostas, {template_count} modelos e {conflict_record_count} registros de conflito recriptografados."
     ));
     Ok(())
 }

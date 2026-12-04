@@ -43,6 +43,11 @@ fn schedule(schedule: &mut Schedule) {
         .daily_at("11:30")
         .on_one_runner()
         .without_overlapping_for(laravel::time::ToSpan::hours(3));
+    schedule
+        .job(crate::jobs::ApplyCrmRetention)
+        .name("crm.retention.apply")
+        .daily_at("06:30")
+        .on_one_runner();
     // Retention (#105, ADR 0019): 08:00 UTC = 05:00 in São Paulo. Idempotent; logs counts only.
     schedule
         .job(crate::jobs::ApplyRetention)

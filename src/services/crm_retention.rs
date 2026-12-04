@@ -1,0 +1,421 @@
+use laravel::crypt::{self, Encrypted};
+use laravel::db::{self, AnyTransaction, query};
+use laravel::time::civil::Date;
+use serde_json::json;
+
+use crate::models::{Firm, record_activity};
+use crate::services::{crm_conflicts, crm_funnel, retention};
+use crate::support::civil_periods::{add_months_cc132, add_years_cc132};
+
+#[derive(Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Basis {
+    LostLead,
+    NoReply,
+    ClientClosed,
+    ErasureRequest,
+}
+
+impl Basis {
+    fn label(self) -> &'static str {
+        match self {
+            Self::LostLead => "lost_lead",
+            Self::NoReply => "no_reply",
+            Self::ClientClosed => "client_closed",
+            Self::ErasureRequest => "erasure_request",
+        }
+    }
+}
+
+#[derive(db::FromRow)]
+struct State {
+    won: bool,
+    open: bool,
+    lost_on: Option<Date>,
+    last_activity: Option<Date>,
+    closed_on: Option<Date>,
+    linked: bool,
+    anonymized: bool,
+}
+
+#[derive(serde::Serialize)]
+pub struct Due {
+    basis: Basis,
+    on: Date,
+}
+
+impl State {
+    fn due(&self) -> Option<Due> {
+        let (basis, on) = if self.anonymized {
+            return None;
+        } else if self.won {
+            if self.open {
+                return None;
+            }
+            (Basis::ClientClosed, add_years_cc132(self.closed_on?, 5))
+        } else if self.linked {
+            // A lead linked to Law or Domicílio cannot be deleted without modifying M1 records.
+            return None;
+        } else if self.open {
+            (Basis::NoReply, add_months_cc132(self.last_activity?, 6))
+        } else {
+            (Basis::LostLead, add_months_cc132(self.lost_on?, 6))
+        };
+        Some(Due { basis, on })
+    }
+}
+
+async fn state(firm_id: i64, contact_id: i64) -> laravel::Result<Option<State>> {
+    let final_statuses = retention::FINAL_STATUSES;
+    query!(
+        "SELECT c.anonymized_at IS NOT NULL AS anonymized,
+                COALESCE(o.won, false) AS won, COALESCE(o.open, false) AS open, o.lost_on,
+                GREATEST((c.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date,
+                         i.last_on) AS last_activity, l.closed_on,
+                (l.linked OR EXISTS (SELECT 1 FROM domicilio_clients d
+                    WHERE d.firm_id = c.firm_id AND d.contact_id = c.id)) AS linked
+         FROM contacts c
+         CROSS JOIN LATERAL (
+             SELECT bool_or(status = 'won') AS won, bool_or(status = 'open') AS open,
+                    max((lost_at AT TIME ZONE 'America/Sao_Paulo')::date) AS lost_on
+             FROM opportunities WHERE firm_id = c.firm_id AND contact_id = c.id
+         ) o
+         CROSS JOIN LATERAL (
+             SELECT max((occurred_at AT TIME ZONE 'America/Sao_Paulo')::date) AS last_on
+             FROM contact_interactions WHERE firm_id = c.firm_id AND contact_id = c.id
+         ) i
+         CROSS JOIN LATERAL (
+             SELECT count(*) > 0 AS linked,
+                    CASE WHEN bool_and(status IN ({...final_statuses}) AND closed_on IS NOT NULL)
+                         THEN max(closed_on) END AS closed_on
+             FROM legal_cases WHERE firm_id = c.firm_id AND contact_id = c.id
+         ) l
+         WHERE c.firm_id = {firm_id} AND c.id = {contact_id}"
+    )
+    .select_one_as()
+    .await
+}
+
+pub async fn due(firm_id: i64, contact_id: i64) -> laravel::Result<Option<Due>> {
+    Ok(state(firm_id, contact_id).await?.and_then(|state| state.due()))
+}
+
+pub async fn request_erasure(firm_id: i64, contact_id: i64, actor_id: i64) -> laravel::Result<bool> {
+    let today = retention::today()?;
+    db::transaction(async |tx| {
+        if !lock_contact(tx, firm_id, contact_id).await? {
+            return Err(laravel::abort(404));
+        }
+        let state = state(firm_id, contact_id).await?.ok_or_else(|| laravel::abort(404))?;
+        if state.won || state.linked || state.anonymized {
+            audit(
+                firm_id,
+                contact_id,
+                Some(actor_id),
+                "crm.contact.erasure_refused",
+                Basis::ErasureRequest,
+                false,
+            )
+            .await?;
+            return Ok(false);
+        }
+        process(firm_id, contact_id, today, Basis::ErasureRequest, Some(actor_id)).await?;
+        Ok(true)
+    })
+    .await
+}
+
+pub async fn sweep(today: Date) -> laravel::Result<u64> {
+    let mut lock = db::default_connection()?.outside_transaction().begin().await?;
+    let acquired = lock
+        .query("SELECT pg_try_advisory_xact_lock($1)")
+        .bind(1_130_001_i64)
+        .scalar::<bool>()
+        .await?
+        .unwrap_or(false);
+    let mut changed = 0;
+    if acquired {
+        for firm in Firm::query().order_by(Firm::id.asc()).get().await? {
+            changed += sweep_firm(firm.id, today).await?;
+        }
+    }
+    lock.commit().await?;
+    Ok(changed)
+}
+
+pub async fn sweep_firm(firm_id: i64, today: Date) -> laravel::Result<u64> {
+    let mut cursor = 0;
+    let mut changed = 0;
+    loop {
+        let ids = query!(
+            "SELECT id FROM contacts WHERE firm_id = {firm_id} AND id > {cursor}
+             AND anonymized_at IS NULL ORDER BY id LIMIT 100"
+        )
+        .select_as::<(i64,)>()
+        .await?;
+        if ids.is_empty() {
+            break;
+        }
+        for (contact_id,) in ids {
+            cursor = contact_id;
+            if !due(firm_id, contact_id).await?.is_some_and(|due| today >= due.on) {
+                continue;
+            }
+            changed += db::transaction(async |tx| {
+                if lock_contact(tx, firm_id, contact_id).await?
+                    && lock_linked_cases(firm_id, contact_id).await?
+                    && let Some(due) = due(firm_id, contact_id).await?
+                    && today >= due.on
+                {
+                    process(firm_id, contact_id, today, due.basis, None).await?;
+                    return Ok(1_u64);
+                }
+                Ok(0)
+            })
+            .await?;
+        }
+    }
+    db::transaction(async |_| {
+        let previous = enable_erasure().await?;
+        query!("DELETE FROM crm_conflict_records WHERE firm_id = {firm_id} AND purge_on <= {today}")
+            .delete()
+            .await?;
+        restore_erasure(previous).await
+    })
+    .await?;
+    Ok(changed)
+}
+
+async fn lock_contact(tx: &mut AnyTransaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<bool> {
+    crm_funnel::lock_funnel(tx, firm_id).await?;
+    Ok(tx
+        .query("SELECT id FROM contacts WHERE firm_id = $1 AND id = $2 FOR UPDATE")
+        .bind(firm_id)
+        .bind(contact_id)
+        .scalar::<i64>()
+        .await?
+        .is_some())
+}
+
+async fn lock_linked_cases(firm_id: i64, contact_id: i64) -> laravel::Result<bool> {
+    // A case edit can hold a case lock before changing its contact. Defer the contact if that edit is active.
+    Ok(query!(
+        "SELECT count(*) = (
+             SELECT count(*) FROM legal_cases WHERE firm_id = {firm_id} AND contact_id = {contact_id}
+         )
+         FROM (
+             SELECT id FROM legal_cases WHERE firm_id = {firm_id} AND contact_id = {contact_id}
+             ORDER BY id FOR SHARE SKIP LOCKED
+         ) locked"
+    )
+    .scalar::<bool>()
+    .await?
+    .unwrap_or(false))
+}
+
+async fn process(
+    firm_id: i64,
+    contact_id: i64,
+    today: Date,
+    basis: Basis,
+    actor_id: Option<i64>,
+) -> laravel::Result<()> {
+    let previous = enable_erasure().await?;
+    query!(
+        "SELECT m.id FROM firm_user m WHERE m.firm_id = {firm_id} AND EXISTS (
+             SELECT 1 FROM opportunities o WHERE o.firm_id = m.firm_id AND o.contact_id = {contact_id}
+                 AND o.responsible_member_id = m.id
+         ) ORDER BY m.id FOR UPDATE"
+    )
+    .select()
+    .await?;
+    query!(
+        "SELECT id FROM opportunities WHERE firm_id = {firm_id} AND contact_id = {contact_id} ORDER BY id FOR UPDATE"
+    )
+    .select()
+    .await?;
+    query!("SELECT id FROM follow_ups WHERE firm_id = {firm_id} AND contact_id = {contact_id} ORDER BY id FOR UPDATE")
+        .select()
+        .await?;
+
+    let client = matches!(basis, Basis::ClientClosed);
+    let kept = if client {
+        // TODO(legal): May former-client conflict data be retained beyond five years?
+        false
+    } else {
+        keep_conflict(firm_id, contact_id, today).await?
+    };
+
+    let loss_reason = if matches!(basis, Basis::NoReply) {
+        "sem_retorno"
+    } else {
+        "outro"
+    };
+    query!(
+        "UPDATE opportunities o SET status = 'lost', stage_id = s.id, lost_at = now(), loss_reason = {loss_reason}
+         FROM funnel_stages s WHERE s.firm_id = {firm_id} AND s.kind = 'lost'
+           AND o.firm_id = s.firm_id AND o.contact_id = {contact_id} AND o.status = 'open'"
+    )
+    .update()
+    .await?;
+
+    // TODO(#38): Reports combine these totals with the live opportunities for the same dimensions.
+    query!(
+        "INSERT INTO crm_funnel_aggregates
+             (firm_id, period_month, practice_area, source_channel, outcome, loss_reason, assignee_membership_id, count)
+         SELECT o.firm_id, date_trunc('month', o.created_at AT TIME ZONE 'America/Sao_Paulo')::date,
+                o.practice_area, c.source, o.status, o.loss_reason, o.responsible_member_id, count(*)
+         FROM opportunities o JOIN contacts c ON c.firm_id = o.firm_id AND c.id = o.contact_id
+         WHERE o.firm_id = {firm_id} AND o.contact_id = {contact_id}
+         GROUP BY 1, 2, 3, 4, 5, 6, 7
+         ON CONFLICT (firm_id, period_month, practice_area, source_channel, outcome, loss_reason, assignee_membership_id)
+         DO UPDATE SET count = crm_funnel_aggregates.count + EXCLUDED.count"
+    ).insert().await?;
+
+    // TODO(#59): Delete Vault files tied to the contact or its opportunities.
+    query!("DELETE FROM contact_interactions WHERE firm_id = {firm_id} AND contact_id = {contact_id}")
+        .delete()
+        .await?;
+    query!("DELETE FROM contact_consents WHERE firm_id = {firm_id} AND contact_id = {contact_id}")
+        .delete()
+        .await?;
+    query!("DELETE FROM follow_ups WHERE firm_id = {firm_id} AND contact_id = {contact_id}")
+        .delete()
+        .await?;
+    query!(
+        "DELETE FROM conflict_clearances c USING opportunities o
+         WHERE c.firm_id = {firm_id} AND o.firm_id = c.firm_id AND c.opportunity_id = o.id
+           AND o.contact_id = {contact_id}"
+    )
+    .delete()
+    .await?;
+    query!("DELETE FROM opportunities WHERE firm_id = {firm_id} AND contact_id = {contact_id}")
+        .delete()
+        .await?;
+
+    let action = if client {
+        query!(
+            "UPDATE contacts SET name = 'Cliente anonimizado', email = NULL, phone = NULL, subject = NULL,
+                 description = NULL, privacy_acknowledged_at = NULL, legal_basis = NULL,
+                 anonymized_at = now() AT TIME ZONE 'UTC', updated_at = now() AT TIME ZONE 'UTC'
+             WHERE firm_id = {firm_id} AND id = {contact_id}"
+        )
+        .update()
+        .await?;
+        "crm.contact.anonymized"
+    } else {
+        query!("DELETE FROM contacts WHERE firm_id = {firm_id} AND id = {contact_id}")
+            .delete()
+            .await?;
+        "crm.contact.erased"
+    };
+    restore_erasure(previous).await?;
+    audit(firm_id, contact_id, actor_id, action, basis, kept).await
+}
+
+async fn enable_erasure() -> laravel::Result<String> {
+    let previous = query!("SELECT current_setting('actaz.crm_erasure', true)")
+        .scalar::<Option<String>>()
+        .await?
+        .flatten()
+        .unwrap_or_default();
+    query!("SET LOCAL actaz.crm_erasure = 'on'").statement().await?;
+    Ok(previous)
+}
+
+async fn restore_erasure(previous: String) -> laravel::Result<()> {
+    query!("SELECT set_config('actaz.crm_erasure', {previous}, true)")
+        .select_one()
+        .await?;
+    Ok(())
+}
+
+#[derive(db::FromRow)]
+struct Party {
+    name: String,
+    name_key: String,
+    document_index: Option<String>,
+}
+
+async fn keep_conflict(firm_id: i64, contact_id: i64, today: Date) -> laravel::Result<bool> {
+    let parties = query!(
+        "SELECT p.name, p.name_key, p.document_index FROM opportunity_opposing_parties p
+         JOIN opportunities o ON o.firm_id = p.firm_id AND o.id = p.opportunity_id
+         WHERE o.firm_id = {firm_id} AND o.contact_id = {contact_id} ORDER BY p.id"
+    )
+    .select_as::<Party>()
+    .await?;
+    if parties.is_empty()
+        && !query!(
+            "SELECT EXISTS (SELECT 1 FROM proposals p JOIN opportunities o
+         ON o.firm_id = p.firm_id AND o.id = p.opportunity_id
+         WHERE o.firm_id = {firm_id} AND o.contact_id = {contact_id} AND p.issuance IS NOT NULL)"
+        )
+        .scalar::<bool>()
+        .await?
+        .unwrap_or(false)
+    {
+        return Ok(false);
+    }
+    let (name, triage_date, document) = query!(
+        "SELECT c.name, COALESCE((c.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date, {today}),
+                (SELECT min(d.cnpj) FROM domicilio_clients d WHERE d.firm_id = c.firm_id AND d.contact_id = c.id)
+         FROM contacts c WHERE c.firm_id = {firm_id} AND c.id = {contact_id}"
+    )
+    .select_one_as::<(String, Date, Option<String>)>()
+    .await?
+    .ok_or_else(|| laravel::abort(404))?;
+    let subject_name = crypt::encrypt_string(&name)?;
+    let subject_document_index = document
+        .as_deref()
+        .map(|digits| crm_conflicts::document_index(firm_id, digits))
+        .transpose()?;
+    let opposing_parties = json!(
+        parties
+            .iter()
+            .map(|p| json!({
+                "name_key": p.name_key, "document_index": p.document_index
+            }))
+            .collect::<Vec<_>>()
+    );
+    let names =
+        serde_json::to_string(&parties.iter().map(|p| &p.name).collect::<Vec<_>>()).expect("strings serialize as JSON");
+    let opposing_party_names = crypt::encrypt_string(&names)?;
+    let purge_on = add_years_cc132(today, 5);
+    query!(
+        "INSERT INTO crm_conflict_records
+         (firm_id, subject_name, subject_document_index, opposing_parties, opposing_party_names, triage_date, erased_on, purge_on)
+         VALUES ({firm_id}, {subject_name}, {subject_document_index}, {opposing_parties}, {opposing_party_names},
+                 {triage_date}, {today}, {purge_on})"
+    ).insert().await?;
+    Ok(true)
+}
+
+#[derive(db::FromRow)]
+pub struct ConflictRecord {
+    pub id: i64,
+    pub subject_name: Encrypted<String>,
+    pub opposing_party_names: Encrypted<String>,
+    pub triage_date: Date,
+    pub erased_on: Date,
+}
+
+async fn audit(
+    firm_id: i64,
+    contact_id: i64,
+    actor_id: Option<i64>,
+    action: &str,
+    basis: Basis,
+    kept: bool,
+) -> laravel::Result<()> {
+    record_activity(
+        Some(firm_id),
+        actor_id,
+        action,
+        Some("contact"),
+        Some(contact_id),
+        json!({"basis": basis.label(), "conflict_record_kept": kept}),
+    )
+    .await?;
+    Ok(())
+}
