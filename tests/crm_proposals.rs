@@ -16,6 +16,9 @@ async fn setup(app: &Application) -> laravel::Result<(Firm, User, User, User, Op
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()
         .await?;
+    query!("UPDATE firms SET public_site_identity = NULL WHERE id = {firm.id}")
+        .update()
+        .await?;
     let mut users = Vec::new();
     for prefix in ["admin", "colaborador", "supervisionado"] {
         users.push(

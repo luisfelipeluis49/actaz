@@ -276,7 +276,7 @@ pub async fn review(
     let (mut assessment, minimum, service_uf) = calculate(firm.id, opportunity, terms).await?;
     let (firm_id, contact_id) = (firm.id, opportunity.contact_id);
     let member_id = opportunity.responsible_member_id;
-    let parties = query!(
+    let mut parties = query!(
         "SELECT contact.name AS client, firm.name AS firm, lawyer.name AS lawyer, registration.oab
          FROM contacts AS contact JOIN firms AS firm ON firm.id = contact.firm_id
          LEFT JOIN LATERAL (
@@ -294,6 +294,16 @@ pub async fn review(
          ) AS registration ON true
          WHERE contact.firm_id = {firm_id} AND contact.id = {contact_id}"
     ).select_as::<Parties>().await?.into_iter().next().ok_or_else(|| laravel::abort(404))?;
+    if let Some(identity) = firm.published_site_identity()
+        && let Some(registration) = identity
+            .registrations
+            .iter()
+            .find(|registration| Some(registration.state.as_str()) == service_uf.as_deref())
+            .or_else(|| identity.registrations.first())
+    {
+        parties.lawyer = identity.responsible_name.clone();
+        parties.oab = Some(format!("OAB/{} {}", registration.state, registration.number));
+    }
     terms.check_required(&parties, &mut assessment);
     Ok(Review {
         parties,
