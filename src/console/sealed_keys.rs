@@ -47,11 +47,13 @@ pub async fn rotate_keys(console: &mut Console) -> laravel::Result<()> {
     let domicilio_count = crate::services::domicilio::keys::rotate().await?;
 
     let (contact_count, consent_count, interaction_count) = rotate_crm().await?;
+    let (opposing_party_count, clearance_count) = rotate_conflict_evidence().await?;
 
     console.success(format!(
         "{case_count} processos reindexados/recriptografados, {credential_count} credenciais recriptografadas, \
          {domicilio_count} registros do Domicílio atualizados, {contact_count} contatos e \
-         {consent_count} registros de consentimento e {interaction_count} interações recriptografados."
+         {consent_count} registros de consentimento e {interaction_count} interações recriptografados. \
+         {opposing_party_count} documentos de partes contrárias e {clearance_count} justificativas recriptografados."
     ));
     Ok(())
 }
@@ -119,6 +121,66 @@ async fn rotate_crm() -> laravel::Result<(u64, u64, u64)> {
     .await?;
 
     Ok((contacts, consents, interactions))
+}
+
+async fn rotate_conflict_evidence() -> laravel::Result<(u64, u64)> {
+    let parties = db::transaction(async |tx| {
+        let mut after_id = 0;
+        let mut rotated = 0;
+        loop {
+            // Rotation scans all tenants and updates each row through the firm it belongs to.
+            let rows = tx
+                .query(
+                    "SELECT id, firm_id, document AS first, NULL::text AS second FROM opportunity_opposing_parties
+                 WHERE id > $1 AND document IS NOT NULL ORDER BY id LIMIT 100 FOR UPDATE",
+                )
+                .bind(after_id)
+                .select_as::<EncryptedTextPair>()
+                .await?;
+            if rows.is_empty() {
+                return Ok(rotated);
+            }
+            for row in rows {
+                after_id = row.id;
+                if let Some(document) = row.first.filter(Encrypted::uses_previous_key) {
+                    let index = crate::services::crm_conflicts::document_index(row.firm_id, &document)?;
+                    let ciphertext = crypt::encrypt_string(&document)?;
+                    tx.query(
+                        "UPDATE opportunity_opposing_parties SET document = $1, document_index = $2
+                         WHERE firm_id = $3 AND id = $4",
+                    )
+                    .bind(ciphertext)
+                    .bind(index)
+                    .bind(row.firm_id)
+                    .bind(row.id)
+                    .update()
+                    .await?;
+                    rotated += 1;
+                }
+            }
+        }
+    })
+    .await?;
+
+    let clearances = db::transaction(async |tx| {
+        // Hold the exclusive table lock until the guard has been restored and the ciphertext committed.
+        tx.query("ALTER TABLE conflict_clearances DISABLE TRIGGER conflict_clearances_append_only")
+            .statement()
+            .await?;
+        let rotated = rotate_text_pairs(
+            tx,
+            "SELECT id, firm_id, justification AS first, NULL::text AS second FROM conflict_clearances
+             WHERE id > $1 ORDER BY id LIMIT 100",
+            "UPDATE conflict_clearances SET justification = $1 WHERE $2::text IS NULL AND firm_id = $3 AND id = $4",
+        )
+        .await?;
+        tx.query("ALTER TABLE conflict_clearances ENABLE TRIGGER conflict_clearances_append_only")
+            .statement()
+            .await?;
+        Ok(rotated)
+    })
+    .await?;
+    Ok((parties, clearances))
 }
 
 async fn rotate_text_pairs(

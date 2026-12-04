@@ -2,6 +2,11 @@ import { Head, Link, router } from '@inertiajs/react';
 import { type FormEvent, useRef, useState } from 'react';
 import { CrmField, crmButton, crmField } from '../../../components/crm/Fields';
 import FunnelStages, { type Stage } from '../../../components/crm/FunnelStages';
+import OpportunityConflicts, {
+    type ConflictBlock,
+    ConflictResults,
+    readConflictBlock,
+} from '../../../components/crm/OpportunityConflicts';
 import { busyProps, usePendingFocus } from '../../../components/crm/focus';
 import { formatIsoDateBR } from '../../../i18n/cases';
 import { followUpText, funnelText as text, lossReasons, practiceAreas } from '../../../i18n/crm';
@@ -38,6 +43,7 @@ interface Props {
     can_move: boolean;
     can_perform_legal_triage: boolean;
     can_manage_stages: boolean;
+    can_manage_conflicts: boolean;
 }
 
 export default function Funnel({
@@ -50,10 +56,12 @@ export default function Funnel({
     can_move,
     can_perform_legal_triage,
     can_manage_stages,
+    can_manage_conflicts,
 }: Props) {
     const [member, setMember] = useState('');
     const [area, setArea] = useState('');
     const [status, setStatus] = useState('');
+    const [conflict, setConflict] = useState<{ cardId: number; report: ConflictBlock } | null>(null);
     const [error, setError] = useState('');
     const [processing, setProcessing] = useState(false);
     const [dragged, setDragged] = useState<Card | null>(null);
@@ -92,6 +100,7 @@ export default function Funnel({
     function move(card: Card, to: Stage, lossReason?: string) {
         setStatus('');
         setError('');
+        setConflict(null);
         setProcessing(true);
         router.patch(
             `/erp/crm/funil/oportunidades/${card.id}/etapa`,
@@ -109,6 +118,13 @@ export default function Funnel({
                     setError(Object.values(errors).join(' '));
                     if (lossDialog.current?.open) reasonControl.current?.focus();
                     else focusAfterRender([`move-${card.id}-submit`, `move-${card.id}`]);
+                },
+                onHttpException: (response) => {
+                    const report = response.status === 409 ? readConflictBlock(response.data) : null;
+                    if (!report) return;
+                    setConflict({ cardId: card.id, report });
+                    focusAfterRender([`conflict-${card.id}`]);
+                    return false;
                 },
                 onFinish: () => setProcessing(false),
             },
@@ -308,6 +324,25 @@ export default function Funnel({
                                                     <p className="text-xs text-slate-600">
                                                         {text.age(Math.max(0, card.age_days))}
                                                     </p>
+                                                    {conflict?.cardId === card.id && (
+                                                        <div id={`conflict-${card.id}`} tabIndex={-1}>
+                                                            <ConflictResults
+                                                                report={conflict.report}
+                                                                message={conflict.report.message}
+                                                            />
+                                                        </div>
+                                                    )}
+                                                    {can_manage_conflicts && (
+                                                        <OpportunityConflicts
+                                                            opportunityId={card.id}
+                                                            title={`${card.title} · ${card.contact_name}`}
+                                                            onChecked={() =>
+                                                                setConflict((current) =>
+                                                                    current?.cardId === card.id ? null : current,
+                                                                )
+                                                            }
+                                                        />
+                                                    )}
                                                     {targets.length > 0 && (
                                                         <form
                                                             className="space-y-2"

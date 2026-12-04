@@ -11,6 +11,7 @@ use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::funnel_stage::{FunnelStage, FunnelStagePolicy};
 use crate::models::opportunity::{LOSS_REASONS, OpportunityPolicy, PRACTICE_AREAS};
 use crate::models::{User, record_activity};
+use crate::services::crm_conflicts;
 use crate::services::crm_funnel::{self, field_error, find_opportunity, find_stage, lock_funnel};
 
 pub const BOARD: &str = "/erp/crm/funil";
@@ -21,6 +22,7 @@ pub fn routes(route: &mut Router) {
     route.patch("/erp/crm/funil/oportunidades/{id}", update);
     route.post("/erp/crm/contacts/{id}/opportunities", store);
     super::funnel_stages::routes(route);
+    super::opportunity_conflicts::routes(route);
 }
 
 #[derive(db::FromRow, Serialize)]
@@ -152,6 +154,7 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
             older_outcomes => older_outcomes,
             recent_outcome_days => RECENT_OUTCOME_DAYS,
             members => eligible_members(firm_id).await?,
+            can_manage_conflicts => OpportunityPolicy::manage_conflicts(&user, firm_id).await,
             can_move => OpportunityPolicy::manage(&user, firm_id).await,
             can_perform_legal_triage => can_perform_legal_triage,
             can_manage_stages => FunnelStagePolicy::manage(&user, firm_id).await,
@@ -173,10 +176,10 @@ async fn move_card(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<i64>,
     request: Request,
-) -> laravel::Result<Redirect> {
+) -> laravel::Result<Response> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let firm_id = ctx.firm.id;
-    db::transaction(async |tx| {
+    let blocked = db::transaction(async |tx| {
         lock_funnel(tx, firm_id).await?;
         let opportunity = find_opportunity(firm_id, id).await?;
         user.authorize(OpportunityPolicy::manage, firm_id).await?;
@@ -204,10 +207,23 @@ async fn move_card(
                 "Informe o motivo somente ao registrar uma perda.",
             ));
         }
-        crm_funnel::move_to_stage(opportunity, stage, user.id, reason).await
+        crm_funnel::move_to_stage(opportunity, stage, &user, reason).await
     })
     .await?;
-    Ok(Redirect::to(BOARD))
+    if let Some(report) = blocked {
+        #[derive(Serialize)]
+        struct Blocked {
+            message: &'static str,
+            #[serde(flatten)]
+            report: crm_conflicts::Report,
+        }
+        let body = json!(Blocked {
+            message: crm_conflicts::BLOCK_MESSAGE,
+            report
+        });
+        return Ok(super::opportunity_conflicts::json_response(StatusCode::CONFLICT, body));
+    }
+    Ok(Redirect::to(BOARD).into_response())
 }
 
 #[laravel::input]
