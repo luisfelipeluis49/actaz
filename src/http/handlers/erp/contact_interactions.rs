@@ -34,10 +34,12 @@ pub struct StoreInteractionInput {
     pub opportunity_id: Option<i64>,
 }
 
+/// Record references read before validation, so unknown or foreign ids answer 404 first (AGENTS.md §5.1).
 #[laravel::input]
 #[validate(authenticated)]
-struct CorrectionTarget {
+struct InteractionTargets {
     corrects_interaction_id: Option<i64>,
+    opportunity_id: Option<i64>,
 }
 
 #[derive(db::FromRow)]
@@ -127,9 +129,18 @@ pub async fn store(
             .ok_or_else(|| laravel::abort(404))?;
 
         let scope = ContactInteraction::firm_id.eq(firm_id) & ContactInteraction::contact_id.eq(contact_id);
-        let CorrectionTarget {
+        let InteractionTargets {
             corrects_interaction_id,
+            opportunity_id: linked_opportunity,
         } = request.parse()?;
+        if let Some(id) = linked_opportunity {
+            Opportunity::query()
+                .filter(
+                    Opportunity::firm_id.eq(firm_id) & Opportunity::contact_id.eq(contact_id) & Opportunity::id.eq(id),
+                )
+                .first_or_fail()
+                .await?;
+        }
         let original = if let Some(original_id) = corrects_interaction_id {
             let mut original = db::table("contact_interactions")
                 .select(["id", "kind", "direction", "administrative", "opportunity_id"])
@@ -193,17 +204,7 @@ pub async fn store(
             if !legal_access && !administrative {
                 return Err(field_error("kind", "Registre apenas interações administrativas."));
             }
-            if let Some(id) = input.opportunity_id {
-                Opportunity::query()
-                    .filter(
-                        Opportunity::firm_id.eq(firm_id)
-                            & Opportunity::contact_id.eq(contact_id)
-                            & Opportunity::id.eq(id),
-                    )
-                    .first_or_fail()
-                    .await?;
-            }
-            (kind, direction, administrative, input.opportunity_id)
+            (kind, direction, administrative, linked_opportunity)
         };
 
         let interaction = create!(ContactInteraction {

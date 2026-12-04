@@ -1,12 +1,13 @@
 use laravel::auth::Authenticated;
 use laravel::db::{self, query};
 use laravel::prelude::*;
+use serde_json::{Value, json};
 
 use super::funnel::BOARD;
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::User;
 use crate::models::funnel_stage::{FunnelStage, FunnelStagePolicy};
 use crate::models::opportunity::Opportunity;
+use crate::models::{User, record_activity};
 use crate::services::crm_funnel::{field_error, find_stage, lock_funnel};
 
 pub(super) fn routes(route: &mut Router) {
@@ -30,23 +31,72 @@ struct StagePosition {
     direction: String,
 }
 
+/// Stage names are firm data, not personal data, but ids and positions are enough for the audit trail.
+async fn log_stage(firm_id: i64, user_id: i64, action: &str, stage_id: i64, metadata: Value) -> laravel::Result<()> {
+    record_activity(
+        Some(firm_id),
+        Some(user_id),
+        action,
+        Some("FunnelStage"),
+        Some(stage_id),
+        metadata,
+    )
+    .await?;
+    Ok(())
+}
+
+/// Names are unique per firm regardless of case and accents (`funnel_stage_name_key`).
+async fn ensure_unique_name(firm_id: i64, name: &str, except_id: Option<i64>) -> laravel::Result<()> {
+    let taken = query!(
+        "SELECT EXISTS (
+            SELECT 1 FROM funnel_stages
+            WHERE firm_id = {firm_id} AND funnel_stage_name_key(name) = funnel_stage_name_key({name})
+                AND id IS DISTINCT FROM {except_id}
+        )"
+    )
+    .scalar::<bool>()
+    .await?
+    .unwrap_or(false);
+    if taken {
+        return Err(field_error("name", "Já existe uma etapa com este nome."));
+    }
+    Ok(())
+}
+
 async fn store(Authenticated(user): Authenticated<User>, Valid(input): Valid<StageName>) -> laravel::Result<Redirect> {
     let firm_id = FirmContext::resolve_for_user(&user).await?.firm.id;
     user.authorize(FunnelStagePolicy::manage, firm_id).await?;
     db::transaction(async |tx| {
         lock_funnel(tx, firm_id).await?;
         let name = input.name.trim();
-        query!(
+        ensure_unique_name(firm_id, name, None).await?;
+        let created = query!(
             "INSERT INTO funnel_stages (firm_id, name, position, kind)
                 SELECT {firm_id}, {name}, COALESCE(MAX(position), -1) + 1, 'open'
-                FROM funnel_stages WHERE firm_id = {firm_id} AND kind = 'open'"
+                FROM funnel_stages WHERE firm_id = {firm_id} AND kind = 'open'
+                RETURNING id, position"
         )
-        .statement()
-        .await?;
-        Ok::<_, laravel::Error>(())
+        .select_as::<CreatedStage>()
+        .await?
+        .pop()
+        .ok_or_else(|| laravel::abort(500))?;
+        log_stage(
+            firm_id,
+            user.id,
+            "funnel_stage.created",
+            created.id,
+            json!({ "position": created.position }),
+        )
+        .await
     })
     .await?;
     Ok(Redirect::to(BOARD))
+}
+
+#[derive(db::FromRow)]
+struct CreatedStage {
+    id: i64,
+    position: i32,
 }
 
 async fn update(
@@ -61,10 +111,11 @@ async fn update(
         user.authorize(FunnelStagePolicy::manage, firm_id).await?;
         let input: StageName = request.validate().await?;
         let name = input.name.trim();
+        ensure_unique_name(firm_id, name, Some(id)).await?;
         query!("UPDATE funnel_stages SET name = {name} WHERE firm_id = {firm_id} AND id = {id}")
             .update()
             .await?;
-        Ok::<_, laravel::Error>(())
+        log_stage(firm_id, user.id, "funnel_stage.renamed", id, json!({})).await
     })
     .await?;
     Ok(Redirect::to(BOARD))
@@ -96,6 +147,18 @@ async fn reorder(
                     WHERE firm_id = {firm_id} AND id IN ({id}, {neighbor.id})")
                 .update()
                 .await?;
+            log_stage(
+                firm_id,
+                user.id,
+                "funnel_stage.reordered",
+                id,
+                json!({
+                    "from_position": stage.position,
+                    "to_position": neighbor.position,
+                    "swapped_with_stage_id": neighbor.id,
+                }),
+            )
+            .await?;
         }
         Ok(())
     })
@@ -138,7 +201,14 @@ async fn destroy(Authenticated(user): Authenticated<User>, Params(id): Params<i6
         query!("DELETE FROM funnel_stages WHERE firm_id = {firm_id} AND id = {id}")
             .delete()
             .await?;
-        Ok(())
+        log_stage(
+            firm_id,
+            user.id,
+            "funnel_stage.removed",
+            id,
+            json!({ "position": stage.position }),
+        )
+        .await
     })
     .await?;
     Ok(Redirect::to(BOARD))

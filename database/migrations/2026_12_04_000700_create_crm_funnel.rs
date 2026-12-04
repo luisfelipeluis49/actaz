@@ -14,6 +14,31 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         )",
         "CREATE UNIQUE INDEX funnel_stages_one_terminal_per_kind
             ON funnel_stages (firm_id, kind) WHERE kind IN ('won', 'lost')",
+        // Stage names compare without case or accents. unaccent is a trusted extension, so the database owner
+        // can install it; without it, names still compare without case.
+        "DO $$
+         DECLARE
+            unaccent_schema TEXT;
+         BEGIN
+            BEGIN
+                CREATE EXTENSION IF NOT EXISTS unaccent;
+            EXCEPTION WHEN OTHERS THEN
+                NULL;
+            END;
+            SELECT extnamespace::regnamespace::text INTO unaccent_schema FROM pg_extension WHERE extname = 'unaccent';
+            IF unaccent_schema IS NULL THEN
+                CREATE FUNCTION funnel_stage_name_key(name TEXT) RETURNS TEXT
+                    LANGUAGE sql IMMUTABLE PARALLEL SAFE STRICT RETURN lower(btrim(name));
+            ELSE
+                EXECUTE format(
+                    'CREATE FUNCTION funnel_stage_name_key(name TEXT) RETURNS TEXT
+                        LANGUAGE sql IMMUTABLE PARALLEL SAFE STRICT
+                        RETURN lower(%1$s.unaccent(%2$L::regdictionary, btrim(name)))',
+                    unaccent_schema, unaccent_schema || '.unaccent');
+            END IF;
+         END;
+         $$",
+        "CREATE UNIQUE INDEX funnel_stages_unique_name ON funnel_stages (firm_id, funnel_stage_name_key(name))",
         "CREATE FUNCTION seed_firm_funnel() RETURNS trigger LANGUAGE plpgsql AS $$
          BEGIN
             INSERT INTO funnel_stages (firm_id, name, position, kind, lawyer_only) VALUES

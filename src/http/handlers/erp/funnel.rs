@@ -3,12 +3,13 @@ use laravel::db::{self, col, query};
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde::Serialize;
+use serde_json::json;
 
 use super::contacts::{can_perform_legal_triage, find_contact};
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::User;
 use crate::models::funnel_stage::{FunnelStage, FunnelStagePolicy};
 use crate::models::opportunity::{LOSS_REASONS, OpportunityPolicy, PRACTICE_AREAS};
+use crate::models::{User, record_activity};
 use crate::services::crm_funnel::{self, field_error, find_opportunity, find_stage, lock_funnel};
 
 pub const BOARD: &str = "/erp/crm/funil";
@@ -32,6 +33,17 @@ struct Card {
     responsible_member_id: Option<i64>,
     responsible_name: Option<String>,
     age_days: i32,
+}
+
+/// Won and lost columns show outcomes from this many days back.
+const RECENT_OUTCOME_DAYS: i32 = 90;
+
+#[derive(db::FromRow, Serialize)]
+struct OlderOutcomes {
+    stage_id: i64,
+    practice_area: String,
+    responsible_member_id: Option<i64>,
+    count: i64,
 }
 
 #[derive(db::FromRow, Serialize)]
@@ -75,6 +87,11 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
         )
         .left_join("users as responsible", col("responsible.id").eq(col("member.user_id")))
         .filter(col("opportunity.firm_id").eq(firm_id))
+        // Won and lost columns keep only recent outcomes; older ones are counted below.
+        .filter(db::raw!(
+            "opportunity.status = 'open'
+             OR COALESCE(opportunity.won_at, opportunity.lost_at) >= now() - make_interval(days => {RECENT_OUTCOME_DAYS}::int)"
+        ))
         .select([
             "opportunity.id",
             "opportunity.contact_id",
@@ -96,6 +113,18 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
         .get::<Card>()
         .await?;
 
+    // Grouped by the board's filters so the browser can apply them to these counts too.
+    let older_outcomes = query!(
+        "SELECT stage_id, practice_area, responsible_member_id, count(*) AS count
+            FROM opportunities
+            WHERE firm_id = {firm_id} AND status <> 'open'
+                AND COALESCE(won_at, lost_at) < now() - make_interval(days => {RECENT_OUTCOME_DAYS}::int)
+            GROUP BY stage_id, practice_area, responsible_member_id
+            ORDER BY stage_id, practice_area, responsible_member_id NULLS FIRST"
+    )
+    .select_as::<OlderOutcomes>()
+    .await?;
+
     let can_perform_legal_triage = can_perform_legal_triage(&ctx).await?;
     Ok(inertia::render(
         "Erp/Crm/Funnel",
@@ -103,6 +132,8 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
             firm => ctx.firm,
             stages => stages,
             opportunities => opportunities,
+            older_outcomes => older_outcomes,
+            recent_outcome_days => RECENT_OUTCOME_DAYS,
             members => eligible_members(firm_id).await?,
             can_move => OpportunityPolicy::manage(&user, firm_id).await,
             can_perform_legal_triage => can_perform_legal_triage,
@@ -222,11 +253,21 @@ async fn store(
         input.validate_fields(tx, firm_id).await?;
         let stage_id = crm_funnel::first_open_stage(firm_id).await?.id;
         let title = input.title.trim();
-        query!("INSERT INTO opportunities (firm_id, contact_id, stage_id, title, practice_area, responsible_member_id)
-                VALUES ({firm_id}, {contact_id}, {stage_id}, {title}, {input.practice_area}, {input.responsible_member_id})")
-            .statement()
-            .await?;
-        Ok::<_, laravel::Error>(())
+        let opportunity_id = query!("INSERT INTO opportunities (firm_id, contact_id, stage_id, title, practice_area, responsible_member_id)
+                VALUES ({firm_id}, {contact_id}, {stage_id}, {title}, {input.practice_area}, {input.responsible_member_id})
+                RETURNING id")
+            .scalar::<i64>()
+            .await?
+            .ok_or_else(|| laravel::abort(500))?;
+        crm_funnel::log_created(
+            firm_id,
+            Some(user.id),
+            opportunity_id,
+            contact_id,
+            stage_id,
+            input.responsible_member_id,
+        )
+        .await
     }).await?;
 
     Ok(Redirect::to(format!("/erp/crm/contacts/{contact_id}")))
@@ -243,6 +284,13 @@ async fn update(
     authorize_legal_edit(&user, &ctx).await?;
     let input: OpportunityInput = request.validate().await?;
     db::transaction(async |tx| {
+        let previous_member = tx
+            .query("SELECT responsible_member_id FROM opportunities WHERE firm_id = $1 AND id = $2 FOR UPDATE")
+            .bind(firm_id)
+            .bind(id)
+            .scalar::<Option<i64>>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
         input.validate_fields(tx, firm_id).await?;
         let title = input.title.trim();
         query!(
@@ -252,6 +300,19 @@ async fn update(
                 WHERE firm_id = {firm_id} AND id = {id}"
         )
         .update()
+        .await?;
+        record_activity(
+            Some(firm_id),
+            Some(user.id),
+            "opportunity.updated",
+            Some("Opportunity"),
+            Some(id),
+            json!({
+                "contact_id": opportunity.contact_id,
+                "from_responsible_member_id": previous_member,
+                "to_responsible_member_id": input.responsible_member_id,
+            }),
+        )
         .await?;
         Ok::<_, laravel::Error>(())
     })

@@ -47,15 +47,61 @@ pub async fn find_stage(firm_id: i64, id: i64) -> laravel::Result<FunnelStage> {
         .await
 }
 
-pub async fn create_initial_opportunity(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+pub async fn create_initial_opportunity(
+    firm_id: i64,
+    contact_id: i64,
+    actor_user_id: Option<i64>,
+) -> laravel::Result<()> {
     let stage_id = first_open_stage(firm_id).await?.id;
-    query!(
+    let opportunity_id = query!(
         "INSERT INTO opportunities (firm_id, contact_id, stage_id, title)
-            VALUES ({firm_id}, {contact_id}, {stage_id}, {INTAKE_TITLE})"
+            VALUES ({firm_id}, {contact_id}, {stage_id}, {INTAKE_TITLE}) RETURNING id"
     )
-    .statement()
+    .scalar::<i64>()
+    .await?
+    .ok_or_else(|| laravel::abort(500))?;
+    log_created(firm_id, actor_user_id, opportunity_id, contact_id, stage_id, None).await
+}
+
+/// Records a new opportunity with internal ids only; titles are firm-entered text and stay out of the log.
+pub async fn log_created(
+    firm_id: i64,
+    actor_user_id: Option<i64>,
+    opportunity_id: i64,
+    contact_id: i64,
+    stage_id: i64,
+    responsible_member_id: Option<i64>,
+) -> laravel::Result<()> {
+    record_activity(
+        Some(firm_id),
+        actor_user_id,
+        "opportunity.created",
+        Some("Opportunity"),
+        Some(opportunity_id),
+        json!({
+            "contact_id": contact_id,
+            "stage_id": stage_id,
+            "responsible_member_id": responsible_member_id,
+        }),
+    )
     .await?;
     Ok(())
+}
+
+/// A won matter or a linked case grounds keeping sensitive triage data for the exercise of rights in
+/// proceedings (LGPD art. 11, II, "d"; rules 1 and 3). The contact type is not evidence of either.
+pub async fn has_proceedings_ground(firm_id: i64, contact_id: i64) -> laravel::Result<bool> {
+    Ok(query!(
+        "SELECT EXISTS (
+                SELECT 1 FROM opportunities
+                WHERE firm_id = {firm_id} AND contact_id = {contact_id} AND status = 'won'
+            ) OR EXISTS (
+                SELECT 1 FROM legal_cases WHERE firm_id = {firm_id} AND contact_id = {contact_id}
+            )"
+    )
+    .scalar::<bool>()
+    .await?
+    .unwrap_or(false))
 }
 
 pub async fn move_to_stage(
@@ -72,6 +118,12 @@ pub async fn move_to_stage(
     let contact_id = opportunity.contact_id;
     let status = stage.kind.as_str();
     let stage_id = stage.id;
+    // Lock order: firm (lock_funnel), then contact. Consent revocation locks the same contact row, so a
+    // conversion or its reversal and a revocation never see each other half done.
+    query!("SELECT id FROM contacts WHERE firm_id = {firm_id} AND id = {contact_id} FOR UPDATE")
+        .scalar::<i64>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
     // TODO(#113): lost_at starts the six-month retention clock for a lost lead (rule 4).
     query!(
         "UPDATE opportunities
@@ -86,12 +138,46 @@ pub async fn move_to_stage(
 
     if status == "won" {
         // TODO(#114): Run the conflict check under the contact lock and block conversion on a match.
-        query!(
-            "UPDATE contacts SET contact_type = 'client', status = 'converted', updated_at = now()
+        // Rule 1: a client's engagement rests on LGPD art. 7º V, recorded as in #117; art. 7º VI and
+        // art. 11 II "d" cover the proceedings activity (ADR 0021).
+        let converted = query!(
+            "UPDATE contacts
+                SET contact_type = 'client', status = 'converted', legal_basis = 'lgpd_7_v', updated_at = now()
                 WHERE firm_id = {firm_id} AND id = {contact_id} AND contact_type = 'lead'"
         )
         .update()
         .await?;
+        if converted > 0 {
+            log_contact(firm_id, actor_user_id, contact_id, "contact.converted", opportunity_id).await?;
+        }
+    } else if status == "open" && opportunity.status == "won" {
+        // Only a funnel conversion sets `converted`, so clients registered otherwise are never demoted. The
+        // lead's earlier status isn't stored; `active` reflects a lead already in service.
+        let reverted = query!(
+            "UPDATE contacts
+                SET contact_type = 'lead', status = 'active', legal_basis = 'lgpd_7_v', updated_at = now()
+                WHERE firm_id = {firm_id} AND id = {contact_id}
+                    AND contact_type = 'client' AND status = 'converted'
+                    AND NOT EXISTS (
+                        SELECT 1 FROM opportunities
+                        WHERE firm_id = {firm_id} AND contact_id = {contact_id} AND status = 'won'
+                    )
+                    AND NOT EXISTS (
+                        SELECT 1 FROM legal_cases WHERE firm_id = {firm_id} AND contact_id = {contact_id}
+                    )"
+        )
+        .update()
+        .await?;
+        if reverted > 0 {
+            log_contact(
+                firm_id,
+                actor_user_id,
+                contact_id,
+                "contact.reverted_to_lead",
+                opportunity_id,
+            )
+            .await?;
+        }
     }
 
     record_activity(
@@ -147,5 +233,24 @@ pub async fn move_to_stage(
             .await?;
         }
     }
+    Ok(())
+}
+
+async fn log_contact(
+    firm_id: i64,
+    actor_user_id: i64,
+    contact_id: i64,
+    action: &str,
+    opportunity_id: i64,
+) -> laravel::Result<()> {
+    record_activity(
+        Some(firm_id),
+        Some(actor_user_id),
+        action,
+        Some("contact"),
+        Some(contact_id),
+        json!({ "opportunity_id": opportunity_id }),
+    )
+    .await?;
     Ok(())
 }
