@@ -1,6 +1,6 @@
 use laravel::event::{Event, listener};
 
-use crate::events::{ContactCreated, UserLoggedIn, UserProfileUpdated};
+use crate::events::{ContactCreated, ContactInteractionLogged, UserLoggedIn, UserProfileUpdated};
 use crate::models::record_activity;
 
 #[listener]
@@ -45,5 +45,23 @@ pub async fn log_contact_created(event: Event<ContactCreated>) -> laravel::Resul
     )
     .await?;
 
+    Ok(())
+}
+
+#[listener(at_dispatch)]
+pub async fn log_contact_interaction(event: Event<ContactInteractionLogged>) -> laravel::Result<()> {
+    record_activity(
+        Some(event.firm_id),
+        Some(event.actor_user_id),
+        "contact.interaction_logged",
+        Some("ContactInteraction"),
+        Some(event.interaction_id),
+        serde_json::json!({
+            "contact_id": event.contact_id,
+            "direction": event.direction,
+            "corrects_interaction_id": event.corrects_interaction_id,
+        }),
+    )
+    .await?;
     Ok(())
 }

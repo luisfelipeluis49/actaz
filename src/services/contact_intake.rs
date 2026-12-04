@@ -205,7 +205,7 @@ pub async fn revoke(user: &User, contact: Contact, purpose: ConsentPurpose) -> l
         };
 
         let now = laravel::now();
-        create!(ContactConsent {
+        let revocation = create!(ContactConsent {
             firm_id: contact.firm_id,
             contact_id: id,
             purpose: purpose.key(),
@@ -226,6 +226,15 @@ pub async fn revoke(user: &User, contact: Contact, purpose: ConsentPurpose) -> l
                 "UPDATE contacts SET subject = NULL, description = NULL, updated_at = $1 WHERE firm_id = $2 AND id = $3",
             )
             .bind(now.timestamp())
+            .bind(contact.firm_id)
+            .bind(id)
+            .update()
+            .await?;
+            tx.query(
+                "UPDATE contact_interactions SET summary = NULL, summary_cleared_by_id = $1
+                 WHERE firm_id = $2 AND contact_id = $3 AND summary IS NOT NULL",
+            )
+            .bind(revocation.id)
             .bind(contact.firm_id)
             .bind(id)
             .update()

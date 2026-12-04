@@ -6,8 +6,10 @@ use laravel::validation::InvalidInput;
 use serde::Serialize;
 use serde_json::json;
 
+use super::contact_interactions;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::contact_consent::{ConsentPurpose, ContactConsentPolicy};
+use crate::models::contact_interaction::ContactInteractionPolicy;
 use crate::models::{Contact, ContactPolicy, Profile, User};
 use crate::services::contact_intake::{self, ConsentChoices, IntakeChannel, LeadIntake};
 
@@ -17,6 +19,7 @@ pub fn routes(route: &mut Router) {
     route.get("/erp/crm/triagem", create);
     route.post("/erp/crm/contacts", store);
     route.get("/erp/crm/contacts/{id}", show);
+    route.post("/erp/crm/contacts/{id}/interactions", contact_interactions::store);
     route.delete("/erp/crm/contacts/{id}/consents/{purpose}", revoke);
 }
 
@@ -188,6 +191,9 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(contact_id): 
         }
     }
 
+    user.authorize(ContactInteractionPolicy::view_any, ctx.firm.id).await?;
+    let can_log_interactions = ContactInteractionPolicy::create(&user, ctx.firm.id).await;
+    let interactions = contact_interactions::timeline(ctx.firm.id, contact.id, legal_triage).await?;
     let subject = contact.subject.as_deref().filter(|_| legal_triage);
     let description = contact.description.as_deref().filter(|_| legal_triage);
     Ok(inertia::render(
@@ -199,6 +205,9 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(contact_id): 
             description => description,
             consents => consents,
             can_revoke => can_revoke,
+            interactions => interactions,
+            can_log_interactions => can_log_interactions,
+            legal_interactions => legal_triage,
         },
     )
     .without_ssr()
@@ -220,7 +229,7 @@ pub async fn revoke(
     Ok(Redirect::to(format!("/erp/crm/contacts/{contact_id}")))
 }
 
-async fn find_contact(firm_id: i64, contact_id: i64) -> laravel::Result<Contact> {
+pub(super) async fn find_contact(firm_id: i64, contact_id: i64) -> laravel::Result<Contact> {
     Contact::query()
         .filter(Contact::firm_id.eq(firm_id) & Contact::id.eq(contact_id))
         .first()
@@ -228,7 +237,7 @@ async fn find_contact(firm_id: i64, contact_id: i64) -> laravel::Result<Contact>
         .ok_or_else(|| laravel::abort(404))
 }
 
-async fn can_perform_legal_triage(ctx: &FirmContext) -> laravel::Result<bool> {
+pub(super) async fn can_perform_legal_triage(ctx: &FirmContext) -> laravel::Result<bool> {
     let profile = Profile::find_or_fail(ctx.membership.profile_id).await?;
     // TODO(#40): Allow registered interns only with a named supervising lawyer and the required notice.
     Ok(matches!(profile.name.as_str(), "Administrator" | "AutonomousLawyer"))

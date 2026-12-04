@@ -3,6 +3,7 @@ use laravel::inertia::{self, Page, props};
 
 pub mod publication_ops;
 
+pub mod contact_interactions;
 pub mod contacts;
 
 use crate::http::middleware::resolve_firm::FirmContext;

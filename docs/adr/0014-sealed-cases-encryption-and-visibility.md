@@ -58,10 +58,11 @@ parallel. Behaviour and legal text: `docs/domain/sealed-cases.md`.
   `uses_previous_key()` is true) and re-encrypts stale credentials. Remove the old key only after it finishes.
 - Between the deploy and the command, CNJ lookups of sealed cases miss (the old index no longer matches); decryption
   keeps working through `APP_PREVIOUS_KEYS`.
-- The same command rewraps the CRM triage fields and encrypted consent evidence (IP and user-agent). This changes
-  ciphertext only and preserves plaintext evidence. The consent rewrap holds an exclusive table lock and restores
-  the append-only trigger within the transaction. Run the command with the table owner's privileges during a
-  maintenance window. See [ADR 0021](0021-crm-intake-and-consent.md).
+- The same command rewraps CRM triage fields, encrypted consent evidence (IP and user-agent), and interaction
+  summaries. This changes ciphertext only and preserves plaintext evidence. For consent evidence and interaction
+  summaries, the command holds an exclusive table lock and restores the append-only trigger within the transaction.
+  Run the command with the table owner's privileges during a maintenance window. See
+  [ADR 0021](0021-crm-intake-and-consent.md) and [ADR 0022](0022-crm-interaction-logs.md).
 - Changing `APP_CIPHER` makes existing ciphertext unreadable even with old keys; don't.
 
 ## Consequences

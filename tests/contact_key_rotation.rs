@@ -76,3 +76,46 @@ async fn rotates_triage_and_consent_ciphertext_without_changing_evidence(app: Ap
     );
     Ok(())
 }
+
+#[laravel::test(app = app_with_previous_key)]
+async fn rotates_interaction_summary_and_restores_append_only_guard(app: Application) -> laravel::Result<()> {
+    app.seed(app::seeders::database).await;
+    let firm = Firm::query()
+        .filter(Firm::slug.eq("gammaro-goncalves"))
+        .first_or_fail()
+        .await?;
+    let author = app::models::FirmUser::query()
+        .filter(app::models::FirmUser::firm_id.eq(firm.id))
+        .first_or_fail()
+        .await?;
+    let contact = create!(Contact::factory() { firm_id: firm.id }).await?;
+    let previous = Encrypter::new(PREVIOUS_KEY, Cipher::Aes256Cbc)?;
+    let old_summary = previous.encrypt_string("Historic summary")?;
+    let id = db::query!(
+        "INSERT INTO contact_interactions (firm_id, contact_id, author_user_id, kind, direction, occurred_at, summary)
+         VALUES ({firm.id}, {contact.id}, {author.user_id}, 'nota', 'interna', '2026-12-03T10:00:00Z', {old_summary})
+         RETURNING id"
+    )
+    .scalar::<i64>()
+    .await?
+    .unwrap();
+
+    app.command("sealed:rotate-keys").await.assert_successful();
+    let row = db::query!("SELECT summary, author_user_id, kind, direction FROM contact_interactions WHERE firm_id = {firm.id} AND id = {id}")
+        .select_one().await?.unwrap();
+    let summary: laravel::crypt::Encrypted<String> = row.try_get("summary")?;
+    assert!(!summary.uses_previous_key());
+    assert_eq!(summary.as_str(), "Historic summary");
+    assert_eq!(row.try_get::<i64>("author_user_id")?, author.user_id);
+    assert_eq!(row.try_get::<String>("kind")?, "nota");
+    assert_eq!(row.try_get::<String>("direction")?, "interna");
+    assert!(
+        db::query!("UPDATE contact_interactions SET summary = {old_summary} WHERE firm_id = {firm.id} AND id = {id}")
+            .update()
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("append-only")
+    );
+    Ok(())
+}

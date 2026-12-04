@@ -39,6 +39,7 @@ pub fn configure() -> ApplicationBuilder {
                 "description",
                 // Public CRM intake free text can include sensitive information (#112).
                 "message",
+                "summary",
             ]);
         })
         .with_middleware(|middleware, _| {

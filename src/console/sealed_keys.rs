@@ -46,12 +46,12 @@ pub async fn rotate_keys(console: &mut Console) -> laravel::Result<()> {
     // Domicílio Judicial Eletrônico (#82): CPFs, API credentials, process numbers (and their index), opened content.
     let domicilio_count = crate::services::domicilio::keys::rotate().await?;
 
-    let (contact_count, consent_count) = rotate_crm().await?;
+    let (contact_count, consent_count, interaction_count) = rotate_crm().await?;
 
     console.success(format!(
         "{case_count} processos reindexados/recriptografados, {credential_count} credenciais recriptografadas, \
          {domicilio_count} registros do Domicílio atualizados, {contact_count} contatos e \
-         {consent_count} registros de consentimento recriptografados."
+         {consent_count} registros de consentimento e {interaction_count} interações recriptografados."
     ));
     Ok(())
 }
@@ -64,7 +64,7 @@ struct EncryptedTextPair {
     second: Option<Encrypted<String>>,
 }
 
-async fn rotate_crm() -> laravel::Result<(u64, u64)> {
+async fn rotate_crm() -> laravel::Result<(u64, u64, u64)> {
     let contacts = db::transaction(async |tx| {
         rotate_text_pairs(
             tx,
@@ -99,7 +99,26 @@ async fn rotate_crm() -> laravel::Result<(u64, u64)> {
     })
     .await?;
 
-    Ok((contacts, consents))
+    let interactions = db::transaction(async |tx| {
+        tx.query("ALTER TABLE contact_interactions DISABLE TRIGGER contact_interactions_append_only")
+            .statement()
+            .await?;
+        let rotated = rotate_text_pairs(
+            tx,
+            "SELECT id, firm_id, summary AS first, NULL::text AS second FROM contact_interactions
+             WHERE id > $1 AND summary IS NOT NULL ORDER BY id LIMIT 100",
+            "UPDATE contact_interactions SET summary = $1
+             WHERE $2::text IS NULL AND firm_id = $3 AND id = $4",
+        )
+        .await?;
+        tx.query("ALTER TABLE contact_interactions ENABLE TRIGGER contact_interactions_append_only")
+            .statement()
+            .await?;
+        Ok(rotated)
+    })
+    .await?;
+
+    Ok((contacts, consents, interactions))
 }
 
 async fn rotate_text_pairs(
