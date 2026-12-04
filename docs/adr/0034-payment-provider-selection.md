@@ -6,56 +6,69 @@
 
 ## Context
 
-ActaZ needs boleto and Pix collections for firm legal fees. Each law firm must be the merchant and receive directly into its own provider account. ActaZ must not hold, pool, or route a firm’s or client’s funds. Legal-fee boletos must never be protested or sent to a credit bureau (CED art. 52); do not infer this restriction from absence of a field in public docs.
+ActaZ needs boleto and Pix collections for law-firm fees. Each firm is the provider account holder, completes its own KYC, and receives its collections directly into that account. ActaZ never holds, guarantees, sweeps, or moves firm funds. Provider credentials are tenant-scoped secrets, encrypted at rest and rotated/revoked per firm.
 
-The provider comparison and checked-date sources are in [payment-providers.md](../research/payment-providers.md).
+Legal-fee boleto go-live for issue #46 has a strict gate described below. The provider comparison and checked-date source list are in [payment-providers.md](../research/payment-providers.md).
 
 ## Decision
 
-Recommend **Asaas primary**, through a formally approved BaaS/subaccount arrangement, and **Efí fallback**, with each firm connecting its own Efí account. The primary/fallback designation remains conditional on written provider confirmation that protesto and credit-bureau negativação cannot be triggered for ActaZ legal-fee charges. A provider that cannot confirm both controls is not acceptable for these boletos.
+Recommend **Asaas as primary**, connected to each firm’s own Asaas account with that firm’s API key. Use **Efí as fallback**, connected to each firm’s own Efí account with that firm’s OAuth client credentials and Pix certificate. This is a provider integration choice; it does not authorize boleto go-live before the evidence gate in this ADR is met. [A1, A5, E1, E4]
 
-Asaas subaccounts keep each firm’s customers and charges under that firm’s account, support boleto, Pix, card, webhooks, and NFS-e, and provide public small-business rates. The BaaS path requires prior provider enablement, firm KYC, disclosure of Asaas as provider, and a production regulatory evaluation period with temporary account/volume limits. Efí is the fallback because a firm-owned account, due-date boleto, immediate and due-date Pix, OAuth2/mTLS security, webhook notifications, and daily confirmation files are documented. [A1–A10, E1–E9]
+Reject Asaas BaaS/subaccounts for now. Asaas terms §§5.1.5–5.1.7 make the parent account responsible for subaccount deficits, authorize debiting the parent and later recovering funds from the subaccount, and grant consent/mandates over subaccount transaction information and account actions. This conflicts with ActaZ’s firm-owned account boundary. BaaS also raises regulatory and LGPD role/data-allocation uncertainty under BCB Resolução Conjunta 16/2025. Reconsider only if a signed agreement proves direct settlement to each firm and expressly excludes any parent guarantee or liability. [A15, A16]
 
 ## Account onboarding and ownership
 
-1. ActaZ’s owner opens the platform’s legal-entity Asaas account and obtains written enablement for BaaS/subaccounts. No charges may be created from the parent balance.
-2. A firm submits its own legal entity and authorized representative details in the provider onboarding; Asaas completes its KYC and account approval. ActaZ stores the provider subaccount ID and API key as a firm-scoped encrypted secret. BaaS touchpoints show the Asaas identification/branding required by the provider.
-3. All charge creation and payment lookups use the firm’s subaccount key. No platform split or fee is attached to legal-fee charges. The firm’s Asaas subaccount is the beneficiary and receives the proceeds into its own separate Asaas account.
-4. For Efí fallback, the firm first opens/approves its own Efí account, creates API credentials and the required Pix client certificate, then connects them to its ActaZ firm profile. Store credentials and certificate encrypted and scoped to that firm. Collections are created only in that firm’s Efí account.
-5. Disconnecting a firm revokes/forgets that firm’s credentials after retained reconciliation requirements are met. Provider credentials must never be logged or exposed to other tenants.
+1. A firm opens and verifies its own Asaas account, completes provider KYC, and creates its own API key. An authorized firm administrator connects that key to the firm’s ActaZ profile. ActaZ validates the connection and stores the key encrypted and scoped to that `firm_id`.
+2. For Efí fallback, the firm opens and verifies its own Efí account, completes KYC, creates an OAuth client, and obtains the required Pix certificate. The firm administrator connects the client ID, client secret, and certificate to that firm’s ActaZ profile; ActaZ stores them encrypted and scoped to that `firm_id`. [E4]
+3. ActaZ creates charges only in the connected firm account. No parent account, marketplace split, platform fee deduction, pooled balance, guarantee, sweep, or funds transfer is part of the flow. The provider settles directly to the firm’s account.
+4. The firm may disconnect or rotate credentials. Revoke old credentials at the provider, rotate encrypted values, and retain only the minimum provider identifiers and event history needed for reconciliation and audit. Never log credentials or expose one firm’s credentials to another tenant.
+5. Existing charges remain attached to the provider account that created them. A provider switch applies only to new charges; reconcile and resolve existing charges through their original provider.
+
+The owner does not need to create a platform provider account or add provider API keys to the shared `.env`. If webhook-token derivation uses an application-wide salt, the only proposed shared environment variable is `PAYMENT_WEBHOOK_SECRET_SALT`; otherwise generate a random per-firm webhook token and store it encrypted with that firm’s connection. Names only; the owner supplies any value.
 
 ## Webhook and ledger flow
 
-For Asaas, register one charge webhook per subaccount, all pointing to ActaZ’s TLS callback endpoint, each with its own random `authToken`. Match the incoming `asaas-access-token` to the firm/subaccount and validate it in constant time. Persist the event before returning HTTP 2xx, then process asynchronously. Use provider event `id` as the webhook deduplication key. [A5, A6]
-
-For a payment event, load the corresponding charge from that firm’s Asaas account and verify paid status, amount, BRL currency, firm, and internal fee reference. Only then change the fee to `pago` and append one ledger receipt entry. Enforce uniqueness on `(firm_id, provider, provider_payment_id, entry_kind)` so retries and repeated status updates cannot add a second entry. Keep webhook event, provider charge ID, internal fee ID, and ledger entry linked for audit. Reconcile provider charges/payments and statements to ledger records; alert on missing, duplicate, reversed, refunded, and amount-mismatch records. Treat webhook callbacks as at-least-once, and never use a browser redirect as settlement proof.
+1. Authenticate the callback and resolve the connected firm/provider account. Before returning HTTP 2xx, persist the event in a durable inbox row scoped to the firm. Use the provider event ID as the idempotency key and enforce uniqueness on `(firm_id, provider, provider_event_id)`. Acknowledge only after the inbox transaction commits.
+2. A worker claims pending inbox events and processes them asynchronously. Pending events remain recoverable after a crash; retries must not create duplicate receipts.
+3. Verify the charge against the originating provider account and internal fee: provider charge ID, firm, amount, BRL currency, and current status. In one database transaction, update the charge/fee and create its ledger entry when eligible. Enforce unique `(firm_id, provider, provider_payment_id, entry_kind)` for ledger receipts.
+4. For Asaas, key inbox rows by webhook event `id`. `PAYMENT_CONFIRMED` / `CONFIRMED` is not settled money. Only `PAYMENT_RECEIVED` / `RECEIVED` creates the provider ledger receipt and changes the fee to `pago`. Exclude `PAYMENT_RECEIVED_IN_CASH` from the provider receipt path; manual cash receipts use their separate workflow. [A5]
+5. For Efí Pix, require the inbound webhook’s mTLS validation and use the Pix `endToEndId` as the provider event ID. For boleto, query the callback token before acknowledging and persist each returned status change using the provider token plus its incrementing notification-history `id` as the event ID; this handles the same token arriving again after a new change. Efí Pix callbacks have up to 8 automatic retries (9 attempts total). Outbound Pix API calls use the firm’s OAuth credentials and P12/PFX certificate. [E4–E6]
+6. Reconcile webhook state and ledger entries against provider history, confirmation files, and the firm’s statement. Alert on missing, duplicate, reversed, refunded, or amount-mismatched records. A browser redirect is never proof of payment.
 
 ## Boleto and legal controls
 
-- Store the approved contract `multa` and `juros` parameters with the fee and pass the exact snapshot to the provider. No provider default may silently set a legal term.
-- Keep the boleto and Pix free text generic. Do not put client identity, case number, court, facts, or strategy in payer-visible descriptions or instructions.
-- Do not integrate Asaas’s `paymentDunnings`/credit-bureau endpoint, protesto, PEFIN, or equivalent actions. Disable the provider controls at the account level where available. Before go-live, require written Asaas and Efí confirmation for both non-protest and non-negative reporting at account and charge level. If either provider cannot prove this, pause its legal-fee boleto path.
-- Validate boleto rendering and overdue calculation under the firm’s actual contracts before a production pilot.
+### Issue #46 go-live gate: BLOCKED
+
+**Boleto go-live for legal fees is BLOCKED** until the selected provider confirms in writing, and ActaZ demonstrates, that each legal-fee charge cannot be protested or reported to a credit bureau. The demonstration must include every applicable provider dashboard action as well as the API and charge settings. “Not automatic” is insufficient: Asaas documents a dashboard protest notice and a separate Serasa negativação feature; Efí’s terms assign protest actions to the account holder. If the selected provider cannot establish the prohibition across these paths, legal-fee boletos remain disabled. [A7, A17, E19, E20]
+
+Use a registered cobrança boleto for legal fees, never a DM/duplicata or another mercantile title. CED art. 52 bars duplicatas and other mercantile titles for lawyer fees and says an invoice issued at the client’s request cannot be protested. It does not establish ActaZ’s separate ban on credit reporting; that prohibition is ActaZ’s `finance-legal-rules.md` rule 15. [A18]
+
+### Charge terms and text
+
+- Store the approved contract `multa` percentage and `juros` parameters with the fee and pass the exact snapshot to the provider. Do not let provider defaults silently set a legal term.
+- Keep payer-visible descriptions and instructions generic. Do not put client identity, case number, court, facts, or strategy in free text. Apply a conservative ActaZ limit where a provider’s documented limit is unavailable and confirm provider-specific fields before release. [E1]
+- Do not use provider NFS-e issuance as evidence of collection or write-off. Municipality coverage and tax configuration are separate from payment settlement. [A8, A13]
 
 ## Owner actions
 
-- Create the Asaas platform account; request BaaS/subaccount contracting, regulatory onboarding requirements, fee schedule, supported NFS-e cities, and explicit legal-fee protest/negativação restrictions.
-- Owner creates this platform `.env` entry; do not commit or share its value: `ASAAS_API_KEY`. Generate each firm’s Asaas webhook token separately and store it with that firm’s subaccount key in the encrypted secret store.
-- Owner provisions the fallback Efí TLS callback endpoint. Each firm’s Efí credentials and Pix client certificate are encrypted tenant secrets, not shared `.env` values.
-- Procure and approve the provider DPA/processor terms, subprocessors, data locations, retention, breach notice, and account termination/export process.
+- Each firm creates and verifies its own Asaas or Efí account and connects its own credentials through the firm’s ActaZ profile. No platform account is required.
+- Keep each firm’s API key, OAuth client secret, Pix certificate, and webhook token in the encrypted per-firm credential store; enable rotation and revocation. The owner adds no provider credentials to shared `.env`.
+- If webhook secret derivation requires one shared salt, the proposed variable name is `PAYMENT_WEBHOOK_SECRET_SALT`. Otherwise no payment-provider environment variable is required. Never put a value in docs or source control.
+- Configure the ActaZ TLS callback endpoint. For Efí inbound Pix webhooks, configure mTLS trust and the firm-specific callback; for boleto notifications, implement token lookup against Efí’s API.
+- Before #46 go-live, obtain and retain the written provider confirmation and demonstration required above, including dashboard controls and the registered boleto type. Approve the firm-level DPA/processor roles, subprocessors, data location/retention, fee schedule, credential rotation/revocation, and refund/reversal handling.
 
 ## Risks and trade-offs
 
-- Asaas’s BaaS is not a self-serve switch: provider approval, BaaS branding, KYC, new-account review, and limited evaluation-period volume may delay multi-tenant onboarding. Per-subaccount fees are contract-specific.
-- Public sources do not establish per-charge deny controls for protesto and negativação. This is a launch blocker until contract and account settings demonstrate the hard prohibition.
-- Efí’s split API model is not selected; each firm must bring an account. Pix requires per-firm certificate management. Its sandbox does not simulate a successful payment webhook for Pix charges above R$10.
-- Published fees are indicative, checked 2026-12-04; negotiated fees, non-settled boleto fees, transfer costs, and subaccount charges can change total cost. A R$100 assumed Pix ticket is used for percentage-fee scenarios.
-- Public privacy pages do not replace a negotiated DPA or prove processor/controller roles and data residency. Legal/procurement review remains required.
-- NFS-e availability is municipality-specific and should not become a dependency for collection/write-off. Asaas’s docs note the national NFS-e portal transition for Simples Nacional issuers from 2026-11-01.
+- **Boleto prohibition is not yet proven.** Public documentation shows protest-related features or account-holder responsibilities for both candidates. This is a hard launch blocker until written confirmation and demonstration cover per-charge and dashboard paths.
+- **Credential operations move to every firm.** Each firm must maintain a provider account and authorize ActaZ’s connection. ActaZ must securely store, rotate, revoke, and scope each firm’s secrets and Efí certificates.
+- **No BaaS parent liability is accepted.** Asaas’s subaccount terms can expose the parent to subaccount deficits and transaction/account mandates. Revisit only under the signed direct-settlement/no-parent-guarantee condition above; regulatory and LGPD roles also need to be resolved.
+- **Efí sandbox limitation.** Its Pix homologation does not simulate successful payment/webhook for amounts over R$10, limiting realistic settlement testing. [E2, E3]
+- **Fees and privacy terms can change.** Public pricing is indicative as checked 2026-12-04; firm-specific contracts and transaction mix may differ. Public privacy pages do not replace DPA review or establish all controller/processor roles and data residency.
+- **NFS-e is not uniform.** Availability is municipality-specific and must not become a dependency for collection or write-off. [A8, A13]
 
 ## Consequences
 
-- The provider adapter must be tenant-scoped and secrets must be encrypted per firm.
-- The ledger remains ActaZ’s audit record; provider balance/extrato and webhook notifications are external evidence to reconcile against it.
-- Firms receive funds in provider-owned accounts; ActaZ has no collection or custody balance.
-- Boleto protest/negative reporting stays prohibited regardless of provider capability.
+- The payment adapter and credential store must be tenant-scoped; credentials are encrypted and rotated per firm.
+- The durable webhook inbox and ledger enforce provider-event and receipt idempotency. The ledger remains ActaZ’s audit record; provider history and statements are evidence to reconcile against it.
+- Firm-owned provider accounts receive the funds directly. ActaZ has no custody or collection balance and never guarantees, sweeps, or moves firm funds.
+- Issue #46 cannot enable legal-fee boleto issuance until the documented go-live gate is satisfied.
