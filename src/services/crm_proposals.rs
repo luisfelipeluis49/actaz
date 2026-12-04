@@ -408,12 +408,20 @@ pub async fn issue(
     )
     .update()
     .await?;
-    let amounts = &review.assessment;
+    let metadata = json!({
+        "proposal_id": id, "opportunity_id": opportunity_id, "version": proposal.version,
+        "status": "sent", "warnings": expected,
+    });
     if !expected.is_empty() {
-        log(firm_id, opportunity_id, id, Some(actor), ProposalEventKind::Confirmed, json!({
-            "codes": expected, "contractual_cents": amounts.contractual_cents, "minimum_cents": amounts.minimum_cents,
-            "combined_cents": amounts.combined_cents,
-        })).await?;
+        log(
+            firm_id,
+            opportunity_id,
+            id,
+            Some(actor),
+            ProposalEventKind::Confirmed,
+            metadata.clone(),
+        )
+        .await?;
     }
     log(
         firm_id,
@@ -421,9 +429,7 @@ pub async fn issue(
         id,
         Some(actor),
         ProposalEventKind::Sent,
-        json!({
-            "contractual_cents": amounts.contractual_cents, "version": proposal.version,
-        }),
+        metadata,
     )
     .await
 }

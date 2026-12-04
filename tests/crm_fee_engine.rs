@@ -73,6 +73,25 @@ fn ced_arts_30_48_49_50_money_minimum_and_practice_findings() {
         );
         assert!(result.findings.iter().any(|f| f.code == "below_minimum"));
     }
+    for area in ["trabalhista", "previdenciario"] {
+        for mode in [FeeMode::Exito, FeeMode::Hibrido] {
+            for (bps, warns) in [(1000, false), (2000, false), (2001, true)] {
+                let fee = FeeInput {
+                    mode: Some(mode),
+                    fixed_cents: Some(100_000),
+                    ..success(bps, 0)
+                };
+                assert_eq!(
+                    assess(&fee, area, None)
+                        .findings
+                        .iter()
+                        .any(|f| f.code == "practice_moderation"),
+                    warns,
+                    "{area} at {bps} bp"
+                );
+            }
+        }
+    }
     assert!(assess(&input, "civel", Some(3_000_000)).findings.is_empty());
     input.success_in_money = Some(false);
     assert!(

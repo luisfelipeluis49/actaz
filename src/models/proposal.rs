@@ -34,7 +34,7 @@ impl ProposalPolicy {
     }
 
     pub async fn manage(user: &User, firm_id: i64) -> bool {
-        // TODO(#40): define permissions and the supervising lawyer requirement for interns.
+        // TODO(#124): define permissions and the supervising lawyer requirement for interns.
         Self::view_any(user, firm_id).await
             && matches!(
                 profile_name(user, firm_id).await.as_deref(),

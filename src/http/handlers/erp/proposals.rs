@@ -118,6 +118,38 @@ async fn index(Authenticated(user): Authenticated<User>, Params(id): Params<i64>
     .with_header("cache-control", "private, no-store"))
 }
 
+// Read references independently so malformed fields elsewhere cannot mask a foreign ID.
+#[laravel::input]
+#[validate(authenticated)]
+struct TemplateReference {
+    template_id: Option<i64>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+struct PricingReference {
+    pricing: Option<MinimumReference>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+struct TermsReference {
+    terms: Option<MinimumReference>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+struct MinimumReference {
+    minimum_id: Option<i64>,
+}
+
+async fn verify_minimum_reference(firm_id: i64, reference: Option<MinimumReference>) -> laravel::Result<()> {
+    if let Some(id) = reference.and_then(|reference| reference.minimum_id) {
+        proposals::find_minimum(firm_id, id).await?;
+    }
+    Ok(())
+}
+
 #[laravel::input]
 #[validate(authenticated)]
 struct CreateInput {
@@ -133,6 +165,18 @@ async fn store(
     let (ctx, opportunity) = context(&user, id).await?;
     let firm_id = ctx.firm.id;
     user.authorize(ProposalPolicy::manage, firm_id).await?;
+    if let Some(template_id) = request
+        .parse::<TemplateReference>()
+        .ok()
+        .and_then(|input| input.template_id)
+    {
+        super::proposal_settings::find_template(firm_id, template_id).await?;
+    }
+    verify_minimum_reference(
+        firm_id,
+        request.parse::<PricingReference>().ok().and_then(|input| input.pricing),
+    )
+    .await?;
     let input: CreateInput = request.validate().await?;
     let mut terms = if let Some(template_id) = input.template_id {
         let template = super::proposal_settings::find_template(firm_id, template_id).await?;
@@ -181,6 +225,11 @@ async fn calculate(
 ) -> laravel::Result<Json<Assessment>> {
     let (ctx, opportunity) = context(&user, id).await?;
     user.authorize(ProposalPolicy::manage, ctx.firm.id).await?;
+    verify_minimum_reference(
+        ctx.firm.id,
+        request.parse::<TermsReference>().ok().and_then(|input| input.terms),
+    )
+    .await?;
     let input: TermsInput = request.validate().await?;
     input.terms.validate_size()?;
     verify_minimum(ctx.firm.id, &input.terms).await?;
@@ -289,6 +338,11 @@ async fn update(
     let firm_id = ctx.firm.id;
     proposals::find(firm_id, opportunity_id, id).await?;
     user.authorize(ProposalPolicy::manage, firm_id).await?;
+    verify_minimum_reference(
+        firm_id,
+        request.parse::<TermsReference>().ok().and_then(|input| input.terms),
+    )
+    .await?;
     let input: TermsInput = request.validate().await?;
     input.terms.validate_size()?;
     verify_minimum(firm_id, &input.terms).await?;

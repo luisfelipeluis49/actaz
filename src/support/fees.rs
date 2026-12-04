@@ -213,10 +213,10 @@ fn assess_success(input: &FeeInput, mode: FeeMode, practice_area: &str, bps: Opt
             "CED, art. 49",
         );
     }
-    if matches!(practice_area, "previdenciario" | "trabalhista") {
+    if matches!(practice_area, "previdenciario" | "trabalhista") && bps.is_some_and(|bps| bps > 2000) {
         result.warn(
             "practice_moderation",
-            "Revise a moderação dos honorários de êxito nesta área. A faixa recomendada é de 20% a 30%.",
+            "Revise a moderação dos honorários de êxito nesta área. A faixa usual de moderação é de 20% a 30%.",
             "CED, arts. 48–50; EOAB, art. 22",
         );
     }
