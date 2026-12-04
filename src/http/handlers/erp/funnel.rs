@@ -222,7 +222,10 @@ async fn move_card(
             let message = report.message.unwrap_or(crm_conflicts::BLOCK_MESSAGE);
             let mut body = json!(report);
             body["message"] = json!(message);
-            return Ok((false, Some(super::opportunity_conflicts::json_response(StatusCode::CONFLICT, body))));
+            return Ok((
+                false,
+                Some(super::opportunity_conflicts::json_response(StatusCode::CONFLICT, body)),
+            ));
         }
         Ok((newly_won, None))
     })
@@ -230,11 +233,16 @@ async fn move_card(
     if let Some(response) = conflict_response {
         return Ok(response);
     }
+    // The move has already committed, so the warning is best effort.
     if newly_won {
         match intake_checklists::required_pending(firm_id, id).await {
-            Ok(items) if !items.is_empty() => inertia::flash("intake_pending_items", items)?,
+            Ok(items) if !items.is_empty() => {
+                if inertia::flash("intake_pending_items", items).is_err() {
+                    tracing::warn!(firm_id, opportunity_id = id, "could not flash intake checklist warning");
+                }
+            }
             Ok(_) => {}
-            Err(error) => tracing::warn!(%error, firm_id, opportunity_id = id, "intake checklist warning unavailable"),
+            Err(_) => tracing::warn!(firm_id, opportunity_id = id, "intake checklist warning unavailable"),
         }
     }
     Ok(Redirect::to(BOARD).into_response())

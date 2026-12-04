@@ -18,9 +18,9 @@ pub async fn seed() -> laravel::Result<()> {
             "written_engagement",
             "Formalização do atendimento",
             json!([
-                {"label": "Registrar conferência jurídica de partes, OAB, objeto e escopo", "required": true, "kind": "tarefa"},
-                {"label": "Registrar conferência jurídica de honorários, pagamento, custos, acordo, sucumbência, reajuste e rescisão", "required": true, "kind": "tarefa"},
-                {"label": "Contrato de honorários assinado antes do início do trabalho", "required": true, "kind": "documento"},
+                {"label": "Registro da conferência jurídica de partes, OAB, objeto e escopo", "required": true, "kind": "tarefa"},
+                {"label": "Registro da conferência jurídica de honorários, pagamento, custos, acordo, sucumbência, reajuste e rescisão", "required": true, "kind": "tarefa"},
+                {"label": "Contrato de honorários assinado", "required": true, "kind": "documento"},
                 {"label": "Procuração assinada", "required": true, "kind": "documento"}
             ]),
         ),

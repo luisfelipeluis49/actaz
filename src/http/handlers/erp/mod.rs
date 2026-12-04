@@ -8,8 +8,8 @@ pub mod contacts;
 pub mod follow_ups;
 pub mod funnel;
 mod funnel_stages;
-mod opportunity_conflicts;
 pub mod intake_checklists;
+mod opportunity_conflicts;
 
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::User;

@@ -1,4 +1,4 @@
-use app::models::{Firm, FirmUser, User};
+use app::models::{ActivityLog, Firm, FirmUser, User};
 use app::seeders;
 use laravel::db::query;
 use laravel::model::create;
@@ -148,6 +148,7 @@ async fn intake_checklist_status_and_rule_six_permissions(app: Application) -> l
 
     let item = first_item(firm.id, opportunity).await?;
     let path = item_path(item);
+    let waiver_reason = "Item substituído";
     for input in [
         json!({"status": "dispensado"}),
         json!({"status": "dispensado", "waiver_reason": "   "}),
@@ -163,7 +164,7 @@ async fn intake_checklist_status_and_rule_six_permissions(app: Application) -> l
     }
     for (status, reason) in [
         ("recebido", None),
-        ("dispensado", Some("Item substituído")),
+        ("dispensado", Some(waiver_reason)),
         ("pendente", None),
     ] {
         app.patch(&path)
@@ -179,11 +180,28 @@ async fn intake_checklist_status_and_rule_six_permissions(app: Application) -> l
         )
         .await;
     }
-    app.assert_database_has(
-        "activity_log",
-        json!({"firm_id": firm.id, "action": "intake_checklist_item.status_changed", "subject_id": item}),
-    )
-    .await;
+    let checklist_id =
+        query!("SELECT checklist_id FROM intake_checklist_items WHERE firm_id = {firm.id} AND id = {item}")
+            .scalar::<i64>()
+            .await?
+            .unwrap();
+    let activity = ActivityLog::query()
+        .filter(
+            ActivityLog::firm_id.eq(Some(firm.id))
+                & ActivityLog::action.eq("intake_checklist_item.status_changed")
+                & ActivityLog::subject_type.eq(Some("IntakeChecklistItem".to_string()))
+                & ActivityLog::subject_id.eq(Some(item)),
+        )
+        .order_by(ActivityLog::id.asc())
+        .get()
+        .await?;
+    assert_eq!(activity.len(), 3);
+    let waiver = &activity[1];
+    assert_eq!(
+        waiver.metadata,
+        json!({"checklist_id": checklist_id, "from_status": "recebido", "to_status": "dispensado"})
+    );
+    assert!(!serde_json::to_string(waiver)?.contains(waiver_reason));
     Ok(())
 }
 
