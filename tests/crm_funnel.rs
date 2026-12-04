@@ -669,6 +669,34 @@ async fn funnel_reopen_and_revocation_follow_the_facts_not_the_contact_type(app:
         json!({"firm_id": firm.id, "contact_id": litigant, "status": "revoked", "disposition": "retained_art_11_ii_d"}),
     )
     .await;
+    // A client registered outside the funnel, with no won matter and no case, has no art. 11, II, "d" ground:
+    // revocation clears its triage text and interaction summaries.
+    let (legacy_client, _) = intake_with_consent(&app, firm.id, &admin, "Cliente antigo").await?;
+    db::query!("UPDATE contacts SET contact_type = 'client', status = 'active' WHERE id = {legacy_client}")
+        .update()
+        .await?;
+    app.post(format!("/erp/crm/contacts/{legacy_client}/interactions"))
+        .acting_as(&admin)
+        .form([
+            ("kind", "nota"),
+            ("direction", "interna"),
+            ("occurred_at", "2026-12-03T09:00"),
+            ("summary", "Resumo jurídico"),
+        ])
+        .await
+        .assert_redirect();
+    revoke_sensitive(&app, &admin, legacy_client).await;
+    app.assert_database_has(
+        "contact_consents",
+        json!({"firm_id": firm.id, "contact_id": legacy_client, "status": "revoked", "disposition": "cleared"}),
+    )
+    .await;
+    app.assert_database_missing(
+        "contact_interactions",
+        json!({"firm_id": firm.id, "contact_id": legacy_client, "summary_cleared_by_id": null}),
+    )
+    .await;
+
     // A client created outside the funnel is never demoted by a reopen.
     let legacy = create!(Contact::factory() { firm_id: firm.id, contact_type: "client", status: "active" }).await?;
     let legacy_id = legacy.id;
