@@ -605,12 +605,23 @@ mod tests {
             .first_or_fail()
             .await?;
         let contact = create!(Contact::factory() { firm_id: firm.id }).await?;
-        super::super::crm_funnel::create_initial_opportunity(
-            firm.id,
-            contact.id,
-            laravel::time::civil::date(2026, 12, 4),
-            None,
-        )
+        db::transaction(async |tx| {
+            super::super::crm_funnel::lock_funnel(tx, firm.id).await?;
+            let firm_id = firm.id;
+            let contact_id = contact.id;
+            query!("SELECT id FROM contacts WHERE firm_id = {firm_id} AND id = {contact_id} FOR UPDATE")
+                .scalar::<i64>()
+                .await?;
+            super::super::crm_funnel::create_initial_opportunity(
+                tx,
+                firm_id,
+                contact_id,
+                laravel::time::civil::date(2026, 12, 4),
+                None,
+                "outro",
+            )
+            .await
+        })
         .await?;
         let opportunity = Opportunity::query()
             .filter(Opportunity::firm_id.eq(firm.id) & Opportunity::contact_id.eq(contact.id))
