@@ -5,6 +5,7 @@ pub mod publication_ops;
 
 pub mod contact_interactions;
 pub mod contacts;
+mod crm_retention;
 pub mod follow_ups;
 pub mod funnel;
 mod funnel_stages;

@@ -21,13 +21,14 @@
 //! sensitive data).
 //!
 //! "Five years" is civil-calendar arithmetic, not a procedural deadline: no court calendar, no business days. A
-//! period anchored on 29/02 ends on 28/02 (jiff and PostgreSQL agree). Data is kept through the last day of the
+//! period anchored on 29/02 ends on 01/03 when the destination year has no 29/02 (CC art. 132 §3º). Data is kept through the last day of the
 //! period and purged from the next day on.
 
 use laravel::db;
-use laravel::time::{ToSpan, civil};
+use laravel::time::civil;
 
 use crate::models::LegalCase;
+use crate::support::civil_periods::add_years_cc132;
 
 /// Years of every retention period of #81 F5.
 pub const RETENTION_YEARS: i64 = 5;
@@ -44,12 +45,18 @@ pub const DOMICILIO_ADMIN_PREFIX: &str = "domicilio.admin.";
 
 /// The last day of a 5-year period that starts on `anchor`.
 pub fn retention_ends_on(anchor: civil::Date) -> civil::Date {
-    anchor.checked_add(RETENTION_YEARS.years()).unwrap_or(civil::Date::MAX)
+    add_years_cc132(anchor, RETENTION_YEARS)
 }
 
 /// Anything anchored strictly before this date is past its period on `today`.
 pub fn cutoff(today: civil::Date) -> civil::Date {
-    today.checked_sub(RETENTION_YEARS.years()).unwrap_or(civil::Date::MIN)
+    let candidate = add_years_cc132(today, -RETENTION_YEARS);
+    if let Ok(previous) = candidate.yesterday()
+        && retention_ends_on(previous) >= today
+    {
+        return previous;
+    }
+    candidate
 }
 
 /// The date of the case's final archiving, if it was finally archived.
@@ -246,9 +253,8 @@ mod tests {
     #[test]
     fn five_years_is_civil_arithmetic() {
         assert_eq!(retention_ends_on(date("2021-12-03")), date("2026-12-03"));
-        // A period anchored on 29/02 ends on 28/02, as in PostgreSQL (`date + interval '5 years'`).
-        assert_eq!(retention_ends_on(date("2024-02-29")), date("2029-02-28"));
+        assert_eq!(retention_ends_on(date("2024-02-29")), date("2029-03-01"));
         assert_eq!(cutoff(date("2029-02-28")), date("2024-02-28"));
-        assert_eq!(cutoff(date("2029-03-01")), date("2024-03-01"));
+        assert_eq!(cutoff(date("2029-03-01")), date("2024-02-29"));
     }
 }

@@ -64,6 +64,14 @@ pub struct FirmUserPolicy;
 #[policy]
 impl FirmUserPolicy {
     pub async fn manage_distribution(user: &User, firm_id: i64) -> bool {
+        Self::is_administrator(user, firm_id).await
+    }
+
+    pub async fn view_crm_conflict_records(user: &User, firm_id: i64) -> bool {
+        Self::is_administrator(user, firm_id).await
+    }
+
+    async fn is_administrator(user: &User, firm_id: i64) -> bool {
         let Ok(Some(member)) = FirmUser::active_in_firm(user.id, firm_id).await else {
             return false;
         };

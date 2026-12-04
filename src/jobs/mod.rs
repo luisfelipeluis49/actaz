@@ -32,3 +32,7 @@ pub use sync_domicilio::SyncDomicilio;
 mod sweep_follow_ups;
 
 pub use sweep_follow_ups::SweepFollowUps;
+
+mod apply_crm_retention;
+
+pub use apply_crm_retention::ApplyCrmRetention;

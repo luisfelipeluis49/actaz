@@ -13,6 +13,7 @@ pub mod contact_intake;
 pub mod crm_conflicts;
 pub mod crm_funnel;
 pub mod crm_proposals;
+pub mod crm_retention;
 pub mod domicilio;
 // Follow-ups (#36)
 pub mod follow_ups;

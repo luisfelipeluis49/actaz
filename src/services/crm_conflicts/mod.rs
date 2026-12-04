@@ -278,10 +278,9 @@ async fn run_screening(
         prepare_fuzzy(&mut fuzzy_names, &party.name_key, similar_names_available);
     }
 
-    // TODO(#113): Also check the minimal conflict records retained by the lead erasure workflow.
     let mut matched = Vec::new();
     for source in Source::ALL {
-        if parties.is_empty() && source != Source::LeadOpponent {
+        if parties.is_empty() && !source.is_opponent() {
             continue;
         }
         let mut cursor = 0;
@@ -296,7 +295,7 @@ async fn run_screening(
             if budget.candidates < 0 {
                 return Ok(None);
             }
-            let has_more = page.len() as i64 == limit;
+            let has_more = page.len() as i64 >= limit;
             let contact_ids: Vec<_> = page.iter().filter_map(|candidate| candidate.contact_id).collect();
             let Some(documents) = contact_documents(firm_id, &contact_ids, &mut budget).await? else {
                 return Ok(None);
@@ -315,7 +314,7 @@ async fn run_screening(
                     .contact_id
                     .and_then(|id| documents.get(&id))
                     .unwrap_or(&no_indexes);
-                let forward: &[PartyKey] = if source == Source::LeadOpponent { &[] } else { &parties };
+                let forward: &[PartyKey] = if source.is_opponent() { &[] } else { &parties };
                 let comparisons = forward
                     .iter()
                     .map(|party| {
@@ -326,7 +325,7 @@ async fn run_screening(
                             indexes,
                         )
                     })
-                    .chain((source == Source::LeadOpponent).then_some((
+                    .chain((source.is_opponent()).then_some((
                         0,
                         own_key.as_str(),
                         candidate.document_index.as_deref(),
@@ -339,7 +338,12 @@ async fn run_screening(
                     }
                     budget.comparisons -= 1;
                     let matching_document = document.and_then(|index| other_documents.get(index));
-                    let kind = exact_match(subject, document, &key, matching_document.and(document)).or_else(|| {
+                    let matched_index = if source == Source::FormerLead {
+                        candidate.document_index.as_deref()
+                    } else {
+                        matching_document.and(document)
+                    };
+                    let kind = exact_match(subject, document, &key, matched_index).or_else(|| {
                         let left = fuzzy_names.get(subject)?.as_ref()?;
                         let right = fuzzy_names.get(&key)?.as_ref()?;
                         left.is_similar(right).then_some(MatchKind::SimilarName)
@@ -357,7 +361,11 @@ async fn run_screening(
                         kind,
                         subject,
                         key,
-                        matching_document
+                        if source.is_record() {
+                            matched_index
+                        } else {
+                            matching_document.map(String::as_str)
+                        }
                     ])
                     .to_string();
                     hits.push(Hit {
@@ -375,7 +383,11 @@ async fn run_screening(
                         source,
                         label: source.label(&candidate),
                         was_sealed: candidate.sealed,
-                        name: name.to_owned(),
+                        name: if source.is_record() {
+                            String::new()
+                        } else {
+                            name.to_owned()
+                        },
                         hits,
                     });
                 }

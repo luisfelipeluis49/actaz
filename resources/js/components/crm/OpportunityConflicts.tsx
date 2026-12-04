@@ -11,7 +11,14 @@ interface Party {
 
 interface Hit {
     kind: 'document' | 'exact_name' | 'similar_name' | null;
-    source: 'client' | 'lead' | 'lead_opponent' | 'case_client' | 'case_opponent' | 'sealed_case';
+    source:
+        | 'client'
+        | 'lead'
+        | 'lead_opponent'
+        | 'case_client'
+        | 'case_opponent'
+        | 'former_lead_record'
+        | 'sealed_case';
     name: string;
     case_id: number | null;
     cleared: boolean;
@@ -72,7 +79,12 @@ export function ConflictResults({ report, message }: { report: Report; message?:
                                 ) : (
                                     name
                                 )}
-                                {source !== 'sealed_case' && <span> · {text[source]}</span>}
+                                {source !== 'sealed_case' && (
+                                    <span>
+                                        {name && ' · '}
+                                        {text[source]}
+                                    </span>
+                                )}
                                 {kind && <span> · {kind === 'document' ? text.documentMatch : text[kind]}</span>}
                                 {cleared && <span> · {text.cleared}</span>}
                             </li>

@@ -1,6 +1,6 @@
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
-import { checklistText, crm, followUpText, funnelText } from '../i18n/crm';
+import { checklistText, crm, followUpText, funnelText, retentionText } from '../i18n/crm';
 import { ptBR } from '../i18n/pt-BR';
 import { siteIdentityText } from '../i18n/siteIdentity';
 
@@ -44,6 +44,7 @@ const NAV_SECTIONS: NavSection[] = [
                 permission: 'crm.contacts.manage',
             },
             { label: checklistText.templates, href: '/erp/crm/checklist-templates', administratorOnly: true },
+            { label: retentionText.records, href: '/erp/crm/registros-de-conflito', administratorOnly: true },
         ],
     },
     {

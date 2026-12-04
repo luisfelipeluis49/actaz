@@ -9,6 +9,7 @@
 - SEO: Inertia SSR, meta/OG tags, JSON-LD (`LegalService` / `Attorney`), `sitemap.xml`, `robots.txt`
 
 ## 2. ERP – CRM (`crm`)
+- **Retention and erasure**: [CRM schedule, conflict records and anonymized funnel totals](retention.md#crm-contacts-and-conflict-records) ([ADR 0030](../adr/0030-crm-retention-and-erasure.md)).
 - **Agenda & Tasks** (shared board across CRM / Law / ADM; see `docs/domain/agenda.md`)
 - **Conflict screening**: [opportunity opposing parties, firm-scoped checks before conversion, and immutable lawyer clearances](../adr/0025-crm-conflict-check.md).
 - **Customer-Service Funnel**: [Kanban board of opportunities with firm-defined stages and structured loss reasons](../adr/0023-crm-opportunities-and-funnel.md), [Versioned proposals, fee calculator, firm templates and seccional minimums](../adr/0027-crm-proposals-and-fee-engine.md)
