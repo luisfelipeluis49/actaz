@@ -15,8 +15,11 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             CHECK (legal_form <> 'autonomo_pf' OR revenue_recognition = 'caixa')",
         "CREATE FUNCTION firms_finance_defaults() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN
-                IF TG_OP = 'INSERT' OR (NEW.tax_regime IS DISTINCT FROM OLD.tax_regime
-                    AND NEW.revenue_recognition IS NOT DISTINCT FROM OLD.revenue_recognition) THEN
+                IF NEW.legal_form = 'autonomo_pf' THEN
+                    NEW.revenue_recognition := 'caixa';
+                ELSIF current_setting('actaz.finance_recognition_override', true) IS DISTINCT FROM 'on'
+                    AND (TG_OP = 'INSERT' OR (NEW.tax_regime IS DISTINCT FROM OLD.tax_regime
+                    AND NEW.revenue_recognition IS NOT DISTINCT FROM OLD.revenue_recognition)) THEN
                     IF NEW.tax_regime IN ('simples_nacional', 'lucro_presumido', 'carne_leao') THEN
                         NEW.revenue_recognition := 'caixa';
                     ELSE
@@ -40,7 +43,6 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
             updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
             UNIQUE (firm_id, id),
-            CHECK ((account_number_encrypted IS NULL) = (account_number_last4 IS NULL)),
             CHECK (account_number_last4 IS NULL OR account_number_last4 ~ '^[0-9]{4}$')
         )",
         "CREATE INDEX finance_accounts_firm_active ON finance_accounts (firm_id, active, name)",
@@ -54,17 +56,31 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             UNIQUE (firm_id, id), UNIQUE (firm_id, code)
         )",
         "CREATE INDEX finance_categories_firm_active ON finance_categories (firm_id, active, name)",
-        "CREATE FUNCTION finance_category_nature_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+        "CREATE FUNCTION finance_category_guard() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN
-                IF NEW.nature IS DISTINCT FROM OLD.nature AND EXISTS
-                    (SELECT 1 FROM finance_entries WHERE firm_id = OLD.firm_id AND category_id = OLD.id) THEN
-                    RAISE EXCEPTION 'category nature cannot change after use';
+                IF NEW.code IS DISTINCT FROM OLD.code AND OLD.code IN (
+                    'honorarios_contratuais','honorarios_exito','honorarios_sucumbencia',
+                    'reembolso_despesas','aluguel','salarios','impostos','software',
+                    'custas_adiantadas','valores_terceiros','pro_labore','distribuicao_lucros',
+                    'adiantamento_distribuicao_lucros','transferencia_contas','despesa_pessoal'
+                ) THEN
+                    RAISE EXCEPTION 'default finance category codes are immutable';
+                END IF;
+                IF NEW.nature IS DISTINCT FROM OLD.nature THEN
+                    PERFORM id FROM firms WHERE id = OLD.firm_id FOR UPDATE;
+                    PERFORM id FROM finance_categories WHERE firm_id = OLD.firm_id AND id = OLD.id FOR UPDATE;
+                    IF OLD.code = 'transferencia_contas' THEN
+                        RAISE EXCEPTION 'reserved transfer category nature is immutable';
+                    END IF;
+                    IF EXISTS (SELECT 1 FROM finance_entries WHERE firm_id = OLD.firm_id AND category_id = OLD.id) THEN
+                        RAISE EXCEPTION 'category nature cannot change after use';
+                    END IF;
                 END IF;
                 RETURN NEW;
             END;
         $$",
-        "CREATE TRIGGER finance_categories_nature_guard BEFORE UPDATE OF nature ON finance_categories
-            FOR EACH ROW EXECUTE FUNCTION finance_category_nature_guard()",
+        "CREATE TRIGGER finance_categories_guard BEFORE UPDATE OF code, nature ON finance_categories
+            FOR EACH ROW EXECUTE FUNCTION finance_category_guard()",
         "CREATE FUNCTION seed_finance_categories(target_firm BIGINT) RETURNS void LANGUAGE plpgsql AS $$
             BEGIN
                 INSERT INTO finance_categories (firm_id, code, name, nature) VALUES
@@ -92,18 +108,17 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         "CREATE TRIGGER firms_seed_finance_categories AFTER INSERT ON firms
             FOR EACH ROW EXECUTE FUNCTION seed_firm_finance_categories()",
         "SELECT seed_finance_categories(id) FROM firms",
+        "ALTER TABLE activity_log ADD COLUMN subject_key TEXT",
         "CREATE TABLE finance_entries (
             id BIGSERIAL PRIMARY KEY,
             firm_id BIGINT NOT NULL REFERENCES firms(id) ON DELETE RESTRICT,
             account_id BIGINT NOT NULL,
             category_id BIGINT NOT NULL,
-            amount_cents BIGINT NOT NULL CHECK (amount_cents BETWEEN 1 AND 1000000000000),
+            amount_cents BIGINT NOT NULL CHECK (amount_cents > 0),
             direction TEXT NOT NULL CHECK (direction IN ('entrada','saida')),
             occurred_on DATE NOT NULL,
             competence_month DATE NOT NULL CHECK (extract(day FROM competence_month) = 1),
-            description VARCHAR(140) NOT NULL CHECK (length(btrim(description)) > 0),
-            contact_id BIGINT,
-            legal_case_id BIGINT,
+            description TEXT NOT NULL,
             created_by BIGINT NOT NULL,
             created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
             reverses_entry_id BIGINT,
@@ -112,8 +127,6 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             UNIQUE (firm_id, id),
             FOREIGN KEY (firm_id, account_id) REFERENCES finance_accounts(firm_id, id) ON DELETE RESTRICT,
             FOREIGN KEY (firm_id, category_id) REFERENCES finance_categories(firm_id, id) ON DELETE RESTRICT,
-            FOREIGN KEY (contact_id) REFERENCES contacts(id) ON DELETE RESTRICT,
-            FOREIGN KEY (legal_case_id) REFERENCES legal_cases(id) ON DELETE RESTRICT,
             FOREIGN KEY (firm_id, reverses_entry_id) REFERENCES finance_entries(firm_id, id) ON DELETE RESTRICT,
             FOREIGN KEY (firm_id, created_by) REFERENCES firm_user(firm_id, id) ON DELETE RESTRICT,
             CHECK ((reverses_entry_id IS NULL) = (reversal_reason IS NULL)),
@@ -123,30 +136,62 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         "CREATE INDEX finance_entries_firm_occurred ON finance_entries (firm_id, occurred_on, id)",
         "CREATE INDEX finance_entries_account_date ON finance_entries (firm_id, account_id, occurred_on)",
         "CREATE INDEX finance_entries_category_date ON finance_entries (firm_id, category_id, occurred_on)",
+        "ALTER TABLE legal_cases ADD CONSTRAINT legal_cases_firm_id_id_finance_unique UNIQUE (firm_id, id)",
+        "CREATE TABLE finance_entry_links (
+            entry_id BIGINT PRIMARY KEY,
+            firm_id BIGINT NOT NULL REFERENCES firms(id) ON DELETE RESTRICT,
+            contact_id BIGINT,
+            legal_case_id BIGINT,
+            FOREIGN KEY (firm_id, entry_id) REFERENCES finance_entries(firm_id, id) ON DELETE CASCADE,
+            FOREIGN KEY (firm_id, contact_id) REFERENCES contacts(firm_id, id) ON DELETE RESTRICT,
+            FOREIGN KEY (firm_id, legal_case_id) REFERENCES legal_cases(firm_id, id) ON DELETE RESTRICT,
+            CHECK (contact_id IS NOT NULL OR legal_case_id IS NOT NULL)
+        )",
+        "CREATE INDEX finance_entry_links_contact ON finance_entry_links (firm_id, contact_id) WHERE contact_id IS NOT NULL",
+        "CREATE INDEX finance_entry_links_case ON finance_entry_links (firm_id, legal_case_id) WHERE legal_case_id IS NOT NULL",
         "CREATE FUNCTION guard_finance_entry() RETURNS trigger LANGUAGE plpgsql AS $$
-            DECLARE entry_nature TEXT; firm_form TEXT; original finance_entries%ROWTYPE;
+            DECLARE entry_nature TEXT; firm_form TEXT; account_active BOOLEAN; category_active BOOLEAN;
+                    original finance_entries%ROWTYPE;
             BEGIN
-                IF TG_OP <> 'INSERT' THEN RAISE EXCEPTION 'financial entries are append-only; post a reversal'; END IF;
-                IF NEW.contact_id IS NOT NULL AND NOT EXISTS (
-                    SELECT 1 FROM contacts WHERE firm_id = NEW.firm_id AND id = NEW.contact_id
-                ) THEN
-                    RAISE EXCEPTION 'finance entry contact must belong to the same firm';
+                IF TG_OP = 'UPDATE' THEN
+                    IF current_setting('actaz.finance_description_rotation', true) = 'on'
+                       AND NEW.description IS DISTINCT FROM OLD.description
+                       AND (to_jsonb(NEW) - 'description') = (to_jsonb(OLD) - 'description') THEN
+                        RETURN NEW;
+                    END IF;
+                    RAISE EXCEPTION 'financial entries are append-only; post a reversal';
+                ELSIF TG_OP = 'DELETE' THEN
+                    RAISE EXCEPTION 'financial entries are append-only; post a reversal';
+                ELSIF TG_OP = 'TRUNCATE' THEN
+                    RAISE EXCEPTION 'financial entries are append-only; post a reversal';
                 END IF;
-                IF NEW.legal_case_id IS NOT NULL AND NOT EXISTS (
-                    SELECT 1 FROM legal_cases WHERE firm_id = NEW.firm_id AND id = NEW.legal_case_id
-                ) THEN
-                    RAISE EXCEPTION 'finance entry legal case must belong to the same firm';
+                SELECT legal_form INTO firm_form FROM firms WHERE id = NEW.firm_id FOR SHARE;
+                SELECT nature, active INTO entry_nature, category_active FROM finance_categories
+                    WHERE firm_id = NEW.firm_id AND id = NEW.category_id FOR SHARE;
+                SELECT active INTO account_active FROM finance_accounts
+                    WHERE firm_id = NEW.firm_id AND id = NEW.account_id FOR SHARE;
+                IF firm_form IS NULL OR entry_nature IS NULL OR account_active IS DISTINCT FROM TRUE
+                   OR category_active IS DISTINCT FROM TRUE THEN
+                    RAISE EXCEPTION 'finance entry requires active same-firm settings, category and account';
                 END IF;
-                SELECT nature INTO entry_nature FROM finance_categories WHERE firm_id = NEW.firm_id AND id = NEW.category_id;
-                SELECT legal_form INTO firm_form FROM firms WHERE id = NEW.firm_id;
+                IF (entry_nature = 'transferencia') <> (NEW.transfer_group_id IS NOT NULL) THEN
+                    RAISE EXCEPTION 'transfer entries require the reserved transfer group';
+                END IF;
                 IF entry_nature = 'despesa_pessoal' AND firm_form <> 'autonomo_pf' AND NEW.reverses_entry_id IS NULL THEN
                     RAISE EXCEPTION 'Despesa pessoal não pode ser lançada nos livros da sociedade. Registre pró-labore, distribuição de lucros ou adiantamento de distribuição.';
                 END IF;
                 IF NEW.reverses_entry_id IS NOT NULL THEN
-                    SELECT * INTO original FROM finance_entries WHERE firm_id = NEW.firm_id AND id = NEW.reverses_entry_id;
+                    SELECT * INTO original FROM finance_entries
+                    WHERE firm_id = NEW.firm_id AND id = NEW.reverses_entry_id FOR SHARE;
                     IF NOT FOUND OR original.amount_cents <> NEW.amount_cents
-                       OR original.direction = NEW.direction OR original.account_id <> NEW.account_id THEN
-                        RAISE EXCEPTION 'reversal must match the original amount and account with opposite direction';
+                       OR original.direction = NEW.direction OR original.account_id <> NEW.account_id
+                       OR original.category_id <> NEW.category_id THEN
+                        RAISE EXCEPTION 'reversal must keep original category, account and amount with opposite direction';
+                    END IF;
+                    IF entry_nature = 'despesa_pessoal' AND firm_form <> 'autonomo_pf'
+                       AND (SELECT c.nature FROM finance_categories c
+                            WHERE c.firm_id = original.firm_id AND c.id = original.category_id) <> 'despesa_pessoal' THEN
+                        RAISE EXCEPTION 'society personal expense reversal is allowed only for a historical PF expense';
                     END IF;
                     IF EXISTS (SELECT 1 FROM finance_entries WHERE firm_id = NEW.firm_id AND reverses_entry_id = original.id) THEN
                         RAISE EXCEPTION 'entry already reversed';
@@ -160,18 +205,17 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         "CREATE TRIGGER finance_entries_no_truncate BEFORE TRUNCATE ON finance_entries
             FOR EACH STATEMENT EXECUTE FUNCTION guard_finance_entry()",
         "CREATE FUNCTION validate_finance_transfer_group() RETURNS trigger LANGUAGE plpgsql AS $$
-            DECLARE linked_count BIGINT; sum_entries BIGINT; account_count BIGINT; nature_match BOOLEAN;
+            DECLARE linked_count BIGINT; account_count BIGINT; entries_in BIGINT; entries_out BIGINT;
             BEGIN
                 IF NEW.transfer_group_id IS NOT NULL THEN
-                    SELECT count(*), sum(amount_cents), count(DISTINCT account_id),
-                        bool_and(direction IN ('entrada','saida') AND c.nature = 'transferencia')
-                    INTO linked_count, sum_entries, account_count, nature_match
-                    FROM finance_entries e JOIN finance_categories c ON c.firm_id = e.firm_id AND c.id = e.category_id
-                    WHERE e.firm_id = NEW.firm_id AND e.transfer_group_id = NEW.transfer_group_id;
-                    IF linked_count <> 2 OR sum_entries <> 2 * NEW.amount_cents OR account_count <> 2 OR NOT nature_match
-                       OR (SELECT count(*) FROM finance_entries WHERE firm_id = NEW.firm_id
-                            AND transfer_group_id = NEW.transfer_group_id AND direction = 'entrada') <> 1 THEN
-                        RAISE EXCEPTION 'transfer group must contain one matching entry per account';
+                    SELECT count(*), count(DISTINCT account_id), count(*) FILTER (WHERE direction = 'entrada'),
+                        count(*) FILTER (WHERE direction = 'saida')
+                    INTO linked_count, account_count, entries_in, entries_out
+                    FROM finance_entries WHERE firm_id = NEW.firm_id AND transfer_group_id = NEW.transfer_group_id;
+                    IF linked_count <> 2 OR account_count <> 2 OR entries_in <> 1 OR entries_out <> 1
+                       OR (SELECT min(amount_cents) <> max(amount_cents) FROM finance_entries
+                           WHERE firm_id = NEW.firm_id AND transfer_group_id = NEW.transfer_group_id) THEN
+                        RAISE EXCEPTION 'transfer group must contain two equal opposite entries on different accounts';
                     END IF;
                 END IF;
                 RETURN NULL;
@@ -179,6 +223,26 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         $$",
         "CREATE CONSTRAINT TRIGGER finance_transfer_group_check AFTER INSERT ON finance_entries
             DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION validate_finance_transfer_group()",
+        "CREATE FUNCTION validate_finance_reversal() RETURNS trigger LANGUAGE plpgsql AS $$
+            DECLARE original_group UUID; reversed_legs BIGINT;
+            BEGIN
+                IF NEW.reverses_entry_id IS NOT NULL THEN
+                    SELECT transfer_group_id INTO original_group FROM finance_entries
+                    WHERE firm_id = NEW.firm_id AND id = NEW.reverses_entry_id;
+                    IF original_group IS NOT NULL THEN
+                        SELECT count(*) INTO reversed_legs FROM finance_entries r
+                        JOIN finance_entries o ON o.firm_id = r.firm_id AND o.id = r.reverses_entry_id
+                        WHERE o.firm_id = NEW.firm_id AND o.transfer_group_id = original_group;
+                        IF reversed_legs <> 2 THEN
+                            RAISE EXCEPTION 'both transfer legs must be reversed in the same transaction';
+                        END IF;
+                    END IF;
+                END IF;
+                RETURN NULL;
+            END;
+        $$",
+        "CREATE CONSTRAINT TRIGGER finance_reversal_check AFTER INSERT ON finance_entries
+            DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION validate_finance_reversal()",
         "CREATE FUNCTION finance_accounts_no_delete() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN RAISE EXCEPTION 'finance accounts must be deactivated, not deleted'; END;
         $$",
@@ -188,7 +252,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             FOR EACH STATEMENT EXECUTE FUNCTION finance_accounts_no_delete()",
         "CREATE VIEW finance_account_balances AS
             SELECT a.firm_id, a.id AS account_id,
-                a.opening_balance_cents + COALESCE(SUM(CASE e.direction WHEN 'entrada' THEN e.amount_cents ELSE -e.amount_cents END), 0) AS balance_cents
+                a.opening_balance_cents::numeric + COALESCE(SUM(CASE e.direction WHEN 'entrada' THEN e.amount_cents ELSE -e.amount_cents END), 0) AS balance_cents
             FROM finance_accounts a LEFT JOIN finance_entries e ON e.firm_id = a.firm_id AND e.account_id = a.id
             GROUP BY a.firm_id, a.id, a.opening_balance_cents",
     ] {

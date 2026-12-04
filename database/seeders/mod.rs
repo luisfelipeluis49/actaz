@@ -10,6 +10,9 @@ use crate::models::{FaqItem, Firm, FirmUser, Permission, Profile, ProfilePermiss
 #[seeder(default, without_events)]
 pub async fn database() -> laravel::Result<()> {
     let firm = seed_firm().await?;
+    query!("SELECT seed_finance_categories(id) FROM firms")
+        .statement()
+        .await?;
     let profiles = seed_profiles().await?;
     let permissions = seed_permissions().await?;
     seed_profile_permissions(&profiles, &permissions).await?;

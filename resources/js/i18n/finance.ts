@@ -7,7 +7,7 @@ export const financeText = {
     fiscal: 'Perfil fiscal',
     book: 'Livro-Caixa',
     accountNumberNotice:
-        'O número da conta é armazenado criptografado e exibido somente com os quatro últimos dígitos.',
+        'O número da conta é armazenado criptografado. Exibimos somente •••• e, quando houver ao menos seis dígitos, os quatro últimos.',
     descriptionNotice: 'A descrição poderá ser vista pelo contador. Registre apenas informações necessárias.',
     personalExpenseWarning:
         'Somente despesas indispensáveis à atividade podem ser dedutíveis. Este lançamento fica na visão de gestão e não entra no Livro-Caixa.',
@@ -58,7 +58,7 @@ export const financeText = {
         bankCode: 'Código do banco',
         branch: 'Agência',
         accountNumber: 'Número da conta',
-        openingBalance: 'Saldo inicial (centavos)',
+        openingBalance: 'Saldo inicial (R$)',
         openedOn: 'Data de abertura',
         categoriesTable: 'Tabela de categorias',
         categoriesCaption: 'Categorias e naturezas',

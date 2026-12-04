@@ -1,8 +1,10 @@
-use app::models::{Firm, User};
+use app::http::handlers::erp::finance::csv_text_cell;
+use app::models::{Contact, Firm, LegalCase, ProfilePermission, User};
 use app::seeders;
-use app::services::finance;
+use app::services::{contact_merge, crm_retention, finance};
 use laravel::crypt::{Cipher, Encrypted, Encrypter};
 use laravel::db::{self, query};
+use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::json;
 
@@ -38,6 +40,23 @@ async fn member_id(firm_id: i64, user_id: i64) -> laravel::Result<i64> {
     )
 }
 
+async fn grant_permission(firm_id: i64, user_id: i64, key: &str) -> laravel::Result<()> {
+    let profile_id = query!("SELECT profile_id FROM firm_user WHERE firm_id = {firm_id} AND user_id = {user_id}")
+        .scalar::<i64>()
+        .await?
+        .unwrap();
+    let permission_id = query!("SELECT id FROM permissions WHERE key = {key}")
+        .scalar::<i64>()
+        .await?
+        .unwrap();
+    if !query!("SELECT EXISTS (SELECT 1 FROM profile_permission WHERE profile_id = {profile_id} AND permission_id = {permission_id})")
+        .scalar::<bool>().await?.unwrap_or(false)
+    {
+        create!(ProfilePermission { profile_id, permission_id }).await?;
+    }
+    Ok(())
+}
+
 async fn account(firm_id: i64, label: &str, opening: i64) -> laravel::Result<i64> {
     finance::create_account(
         firm_id,
@@ -65,6 +84,46 @@ async fn category_id(firm_id: i64, code: &str) -> laravel::Result<i64> {
 
 async fn entry(firm_id: i64, input: finance::NewEntry<'_>) -> laravel::Result<i64> {
     finance::create_entry(firm_id, input).await
+}
+
+async fn direct_transfer_pair(
+    firm_id: i64,
+    accounts: [i64; 2],
+    category_id: i64,
+    member_id: i64,
+    amounts: [i64; 2],
+    second_direction: &str,
+) -> laravel::Result<()> {
+    let group_id = query!("SELECT gen_random_uuid()::text")
+        .scalar::<String>()
+        .await?
+        .unwrap();
+    db::transaction(async |tx| {
+        for (account, amount, direction) in [
+            (accounts[0], amounts[0], "saida"),
+            (accounts[1], amounts[1], second_direction),
+        ] {
+            tx.query(
+                "INSERT INTO finance_entries (firm_id, account_id, category_id, amount_cents,
+                direction, occurred_on, competence_month, description, created_by, transfer_group_id)
+                VALUES ($1, $2, $3, $4, $5, '2027-04-01', '2027-04-01', 'plain', $6, $7::uuid)",
+            )
+            .bind(firm_id)
+            .bind(account)
+            .bind(category_id)
+            .bind(amount)
+            .bind(direction)
+            .bind(member_id)
+            .bind(&group_id)
+            .insert()
+            .await?;
+        }
+        tx.query("SET CONSTRAINTS finance_transfer_group_check IMMEDIATE")
+            .statement()
+            .await?;
+        Ok(())
+    })
+    .await
 }
 
 /// Rule 21: the tax defaults are applied, Carnê-Leão pairs only with PF, and PF cash recognition cannot be changed.
@@ -95,6 +154,19 @@ async fn rule_21_fiscal_checks_and_defaults(_app: Application) -> laravel::Resul
         .await?
         .unwrap();
     assert_eq!(default, "competencia");
+
+    assert!(
+        query!("UPDATE firms SET tax_regime = 'carne_leao' WHERE id = {firm.id}")
+            .update()
+            .await
+            .is_err()
+    );
+    assert!(
+        query!("UPDATE firms SET legal_form = 'autonomo_pf' WHERE id = {firm.id}")
+            .update()
+            .await
+            .is_err()
+    );
 
     query!("UPDATE firms SET legal_form = 'autonomo_pf', tax_regime = 'carne_leao' WHERE id = {firm.id}")
         .update()
@@ -128,18 +200,75 @@ async fn rule_20_account_number_is_masked_and_rotated(app: Application) -> larav
     let account_id = query!("INSERT INTO finance_accounts (firm_id, kind, name, account_number_encrypted,
         account_number_last4, opened_on) VALUES ({firm.id}, 'banco', 'Conta protegida', {old}, '9012', '2027-04-01') RETURNING id")
         .scalar::<i64>().await?.unwrap();
-    app.get(PATH)
-        .acting_as(&admin)
-        .await
-        .assert_ok()
+    let member = member_id(firm.id, admin.id).await?;
+    let category = category_id(firm.id, "honorarios_contratuais").await?;
+    let old_description = Encrypter::new(OLD_KEY, Cipher::Aes256Cbc)?.encrypt_string("Descrição sigilosa")?;
+    let entry_id = query!(
+        "INSERT INTO finance_entries (firm_id, account_id, category_id, amount_cents, direction,
+        occurred_on, competence_month, description, created_by) VALUES ({firm.id}, {account_id}, {category},
+        125, 'entrada', '2027-04-02', '2027-04-01', {old_description}, {member}) RETURNING id"
+    )
+    .scalar::<i64>()
+    .await?
+    .unwrap();
+    let page = app.get(PATH).acting_as(&admin).await;
+    page.assert_ok()
         .assert_inertia()
-        .equals("accounts.0.account_number_last4", "9012");
+        .equals("accounts.0.account_number_last4", "9012")
+        .equals("accounts.0.account_number_present", true)
+        .equals("entries.0.description", "Descrição sigilosa");
+    assert!(!page.text().contains(number));
     let raw =
         query!("SELECT account_number_encrypted FROM finance_accounts WHERE firm_id = {firm.id} AND id = {account_id}")
             .scalar::<String>()
             .await?
             .unwrap();
     assert!(!raw.contains(number));
+    let description_ciphertext =
+        query!("SELECT description FROM finance_entries WHERE firm_id = {firm.id} AND id = {entry_id}")
+            .scalar::<String>()
+            .await?
+            .unwrap();
+    assert!(!description_ciphertext.contains("Descrição sigilosa"));
+    assert!(description_ciphertext.starts_with("eyJpdiI6"));
+    finance::create_account(
+        firm.id,
+        finance::NewAccount {
+            kind: "banco",
+            name: "Conta curta",
+            bank_code: None,
+            branch: None,
+            account_number: Some("12345"),
+            opening_balance_cents: 0,
+            opened_on: "2027-04-01",
+        },
+    )
+    .await?;
+    let short_mask = app.get(PATH).acting_as(&admin).await;
+    short_mask
+        .assert_ok()
+        .assert_inertia()
+        .equals("accounts.0.account_number_present", true)
+        .equals("accounts.0.account_number_last4", serde_json::Value::Null);
+    assert!(!short_mask.text().contains("12345"));
+    let failed = app
+        .post("/erp/financeiro/contas")
+        .acting_as(&admin)
+        .form([
+            ("kind", "invalido"),
+            ("name", "Conta que falhou"),
+            ("account_number", number),
+            ("opening_balance_brl", "0,00"),
+            ("opened_on", "2027-04-01"),
+        ])
+        .await;
+    failed.assert_redirect().assert_session_missing_input("account_number");
+    assert!(!failed.text().contains(number));
+    let csv = app
+        .get("/erp/financeiro/livro-caixa.csv?from=2027-04&until=2027-04")
+        .acting_as(&admin)
+        .await;
+    assert!(!csv.text().contains(number));
     app.command("sealed:rotate-keys").await.assert_successful();
     let rotated =
         query!("SELECT account_number_encrypted FROM finance_accounts WHERE firm_id = {firm.id} AND id = {account_id}")
@@ -148,6 +277,13 @@ async fn rule_20_account_number_is_masked_and_rotated(app: Application) -> larav
             .unwrap();
     assert!(!rotated.uses_previous_key());
     assert_eq!(rotated.as_str(), number);
+    let rotated_description =
+        query!("SELECT description FROM finance_entries WHERE firm_id = {firm.id} AND id = {entry_id}")
+            .scalar::<Encrypted<String>>()
+            .await?
+            .unwrap();
+    assert!(!rotated_description.uses_previous_key());
+    assert_eq!(rotated_description.as_str(), "Descrição sigilosa");
     Ok(())
 }
 
@@ -178,6 +314,7 @@ async fn rule_22_entries_are_append_only_and_reverse_once(app: Application) -> l
             contact_id: None,
             legal_case_id: None,
             created_by: member,
+            audit_user_id: autonomous.id,
         },
     )
     .await?;
@@ -194,14 +331,15 @@ async fn rule_22_entries_are_append_only_and_reverse_once(app: Application) -> l
             .is_err()
     );
     assert!(query!("TRUNCATE finance_entries").statement().await.is_err());
-    let reversal_id = finance::reverse_entry(firm.id, id, "Lançamento incorreto", member, "2027-04-03").await?;
+    let reversal_id =
+        finance::reverse_entry(firm.id, id, "Lançamento incorreto", member, autonomous.id, "2027-04-03").await?;
     let direction = query!("SELECT direction FROM finance_entries WHERE firm_id = {firm.id} AND id = {reversal_id}")
         .scalar::<String>()
         .await?
         .unwrap();
     assert_eq!(direction, "saida");
     assert!(
-        finance::reverse_entry(firm.id, id, "Segundo estorno", member, "2027-04-04")
+        finance::reverse_entry(firm.id, id, "Segundo estorno", member, autonomous.id, "2027-04-04")
             .await
             .is_err()
     );
@@ -212,8 +350,8 @@ async fn rule_22_entries_are_append_only_and_reverse_once(app: Application) -> l
 #[laravel::test]
 async fn rule_20_transfer_is_atomic_and_balance_uses_integer_cents(app: Application) -> laravel::Result<()> {
     let (firm, _, autonomous, _, _) = setup(&app).await?;
-    let from = account(firm.id, "Origem", 0).await?;
-    let to = account(firm.id, "Destino", 0).await?;
+    let from = account(firm.id, "Origem", 75_000).await?;
+    let to = account(firm.id, "Destino", 2_500).await?;
     let member = member_id(firm.id, autonomous.id).await?;
     let amount = 999_999_999_999_i64;
     entry(
@@ -229,6 +367,7 @@ async fn rule_20_transfer_is_atomic_and_balance_uses_integer_cents(app: Applicat
             contact_id: None,
             legal_case_id: None,
             created_by: member,
+            audit_user_id: autonomous.id,
         },
     )
     .await?;
@@ -242,15 +381,19 @@ async fn rule_20_transfer_is_atomic_and_balance_uses_integer_cents(app: Applicat
             competence_month: "2027-04-01",
             description: "Mover saldo",
             created_by: member,
+            audit_user_id: autonomous.id,
         },
     )
     .await?;
-    let balance =
-        query!("SELECT balance_cents FROM finance_account_balances WHERE firm_id = {firm.id} AND account_id = {from}")
-            .scalar::<i64>()
-            .await?
-            .unwrap();
-    assert_eq!(balance, amount - 50_000);
+    let balance = query!(
+        "SELECT balance_cents::text FROM finance_account_balances WHERE firm_id = {firm.id} AND account_id = {from}"
+    )
+    .scalar::<String>()
+    .await?
+    .unwrap()
+    .parse::<i64>()
+    .unwrap();
+    assert_eq!(balance, 75_000 + amount - 50_000);
     let group_count =
         query!("SELECT count(*) FROM finance_entries WHERE firm_id = {firm.id} AND transfer_group_id IS NOT NULL")
             .scalar::<i64>()
@@ -288,6 +431,14 @@ async fn rule_20_transfer_is_atomic_and_balance_uses_integer_cents(app: Applicat
     .scalar::<String>()
     .await?
     .unwrap();
+    let (transfer_subject, transfer_metadata) = query!(
+        "SELECT subject_key, metadata FROM activity_log WHERE firm_id = {firm.id} AND action = 'finance.transfer.created'"
+    )
+    .select_one_as::<(Option<String>, serde_json::Value)>()
+    .await?
+    .unwrap();
+    assert_eq!(transfer_subject.as_deref(), Some(original_group.as_str()));
+    assert_eq!(transfer_metadata, json!({"kind":"transferencia"}));
     let from_entry = query!(
         "SELECT id FROM finance_entries WHERE firm_id = {firm.id} AND transfer_group_id::text = {original_group} AND account_id = {from}"
     )
@@ -300,7 +451,23 @@ async fn rule_20_transfer_is_atomic_and_balance_uses_integer_cents(app: Applicat
     .scalar::<i64>()
     .await?
     .unwrap();
-    finance::reverse_entry(firm.id, from_entry, "Estornar transferência", member, "2027-04-04").await?;
+    let reversal_id = finance::reverse_entry(
+        firm.id,
+        from_entry,
+        "Estornar transferência",
+        member,
+        autonomous.id,
+        "2027-04-04",
+    )
+    .await?;
+    let (reversal_subject, reversal_metadata) = query!(
+        "SELECT subject_id, metadata FROM activity_log WHERE firm_id = {firm.id} AND action = 'finance.entry.reversed'"
+    )
+    .select_one_as::<(Option<i64>, serde_json::Value)>()
+    .await?
+    .unwrap();
+    assert_eq!(reversal_subject, Some(reversal_id));
+    assert_eq!(reversal_metadata, json!({"reverses_entry_id": from_entry}));
     let reversal_count = query!(
         "SELECT count(*) FROM finance_entries WHERE firm_id = {firm.id}
         AND reverses_entry_id IN (SELECT id FROM finance_entries WHERE firm_id = {firm.id} AND transfer_group_id::text = {original_group})"
@@ -310,16 +477,26 @@ async fn rule_20_transfer_is_atomic_and_balance_uses_integer_cents(app: Applicat
     .unwrap();
     assert_eq!(reversal_count, 2);
     assert!(
-        finance::reverse_entry(firm.id, to_entry, "Segundo estorno", member, "2027-04-05")
-            .await
-            .is_err()
+        finance::reverse_entry(
+            firm.id,
+            to_entry,
+            "Segundo estorno",
+            member,
+            autonomous.id,
+            "2027-04-05"
+        )
+        .await
+        .is_err()
     );
-    let restored_balance =
-        query!("SELECT balance_cents FROM finance_account_balances WHERE firm_id = {firm.id} AND account_id = {from}")
-            .scalar::<i64>()
-            .await?
-            .unwrap();
-    assert_eq!(restored_balance, amount);
+    let restored_balance = query!(
+        "SELECT balance_cents::text FROM finance_account_balances WHERE firm_id = {firm.id} AND account_id = {from}"
+    )
+    .scalar::<String>()
+    .await?
+    .unwrap()
+    .parse::<i64>()
+    .unwrap();
+    assert_eq!(restored_balance, 75_000 + amount);
     Ok(())
 }
 
@@ -346,36 +523,83 @@ async fn rule_8_personal_expenses_are_blocked_for_societies_and_allowed_for_pf(
                 contact_id: None,
                 legal_case_id: None,
                 created_by: admin_member,
-            },
+                audit_user_id: admin.id,
+            }
         )
         .await
         .is_err()
     );
-    app.post("/erp/financeiro/lancamentos")
+    let blocked = app
+        .post("/erp/financeiro/lancamentos")
         .acting_as(&admin)
         .json(json!({
-            "account_id": account_id, "category_id": personal, "amount_cents": 100, "direction": "saida",
+            "account_id": account_id, "category_id": personal, "amount_brl": "1,00", "direction": "saida",
             "occurred_on": "2027-04-01", "competence_month": "2027-04-01", "description": "Pessoal"
         }))
-        .await
-        .assert_status(422);
+        .await;
+    blocked.assert_status(422);
+    assert!(
+        blocked
+            .text()
+            .contains("Despesas pessoais não podem ser lançadas nos livros da sociedade.")
+    );
+    assert!(query!("INSERT INTO finance_entries (firm_id, account_id, category_id, amount_cents, direction,
+        occurred_on, competence_month, description, created_by)
+        VALUES ({firm.id}, {account_id}, {personal}, 100, 'saida', '2027-04-01', '2027-04-01', 'plain', {admin_member})")
+        .insert().await.is_err());
+    query!("UPDATE firms SET legal_form = 'sociedade_unipessoal' WHERE id = {firm.id}")
+        .update()
+        .await?;
+    let solo_blocked = app
+        .post("/erp/financeiro/lancamentos")
+        .acting_as(&admin)
+        .json(json!({
+            "account_id": account_id, "category_id": personal, "amount_brl": "1,00", "direction": "saida",
+            "occurred_on": "2027-04-01", "competence_month": "2027-04-01", "description": "Pessoal"
+        }))
+        .await;
+    solo_blocked.assert_status(422);
+    assert!(solo_blocked.text().contains("adiantamento de distribuição de lucros"));
+    assert!(query!("INSERT INTO finance_entries (firm_id, account_id, category_id, amount_cents, direction,
+        occurred_on, competence_month, description, created_by)
+        VALUES ({firm.id}, {account_id}, {personal}, 100, 'saida', '2027-04-01', '2027-04-01', 'plain', {admin_member})")
+        .insert().await.is_err());
     query!("UPDATE firms SET legal_form = 'autonomo_pf', tax_regime = 'carne_leao', revenue_recognition = 'caixa' WHERE id = {firm.id}")
         .update().await?;
+    app.get(PATH)
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("personal_expense_warning", true);
+    let historical_personal = entry(
+        firm.id,
+        finance::NewEntry {
+            account_id,
+            category_id: personal,
+            amount_cents: 100,
+            direction: "saida",
+            occurred_on: "2027-04-01",
+            competence_month: "2027-04-01",
+            description: "Despesa pessoal histórica PF",
+            contact_id: None,
+            legal_case_id: None,
+            created_by: admin_member,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    query!("UPDATE firms SET legal_form = 'sociedade', tax_regime = 'simples_nacional' WHERE id = {firm.id}")
+        .update()
+        .await?;
     assert!(
-        entry(
+        finance::reverse_entry(
             firm.id,
-            finance::NewEntry {
-                account_id,
-                category_id: personal,
-                amount_cents: 100,
-                direction: "saida",
-                occurred_on: "2027-04-01",
-                competence_month: "2027-04-01",
-                description: "Despesa pessoal",
-                contact_id: None,
-                legal_case_id: None,
-                created_by: admin_member,
-            },
+            historical_personal,
+            "Estorno de despesa PF histórica",
+            admin_member,
+            admin.id,
+            "2027-04-02"
         )
         .await
         .is_ok()
@@ -398,7 +622,6 @@ async fn rule_8_book_excludes_personal_transfer_and_third_party_categories_and_e
         ("honorarios_contratuais", "entrada"),
         ("despesa_pessoal", "saida"),
         ("valores_terceiros", "entrada"),
-        ("transferencia_contas", "saida"),
     ] {
         entry(
             firm.id,
@@ -413,13 +636,47 @@ async fn rule_8_book_excludes_personal_transfer_and_third_party_categories_and_e
                 contact_id: None,
                 legal_case_id: None,
                 created_by: member,
+                audit_user_id: admin.id,
             },
         )
         .await?;
     }
+    entry(
+        firm.id,
+        finance::NewEntry {
+            account_id,
+            category_id: category_id(firm.id, "honorarios_contratuais").await?,
+            amount_cents: 200,
+            direction: "entrada",
+            occurred_on: "2027-04-20",
+            competence_month: "2027-03-01",
+            description: "Receita pelo movimento",
+            contact_id: None,
+            legal_case_id: None,
+            created_by: member,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    let destination = account(firm.id, "Destino do Livro", 0).await?;
+    finance::transfer(
+        firm.id,
+        finance::NewTransfer {
+            from_account: account_id,
+            to_account: destination,
+            amount_cents: 100,
+            occurred_on: "2027-04-03",
+            competence_month: "2027-03-01",
+            description: "Transferência excluída",
+            created_by: member,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
     let rows = finance::book(firm.id, "2027-04", "2027-04").await?;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].category_code, "honorarios_contratuais");
+    assert_eq!(rows[0].total_cents, "300");
     let csv = app
         .get("/erp/financeiro/livro-caixa.csv?from=2027-04&until=2027-04")
         .acting_as(&admin)
@@ -454,6 +711,7 @@ async fn finance_permissions_and_cross_firm_ids_are_enforced(app: Application) -
             contact_id: None,
             legal_case_id: None,
             created_by: member,
+            audit_user_id: admin.id,
         },
     )
     .await?;
@@ -503,7 +761,15 @@ async fn finance_permissions_and_cross_firm_ids_are_enforced(app: Application) -
             .acting_as(user)
             .await
             .assert_status(403);
+        app.get("/erp/financeiro/livro-caixa?from=bad&until=bad")
+            .acting_as(user)
+            .await
+            .assert_status(403);
         app.get("/erp/financeiro/livro-caixa.csv?from=2027-04&until=2027-04")
+            .acting_as(user)
+            .await
+            .assert_status(403);
+        app.get("/erp/financeiro/livro-caixa.csv?from=bad&until=bad")
             .acting_as(user)
             .await
             .assert_status(403);
@@ -512,6 +778,8 @@ async fn finance_permissions_and_cross_firm_ids_are_enforced(app: Application) -
     let other_account = account(other.id, "Outra firma", 0).await?;
     let other_category = category_id(other.id, "aluguel").await?;
     let fee_category = category_id(other.id, "honorarios_contratuais").await?;
+    let other_contact = create!(Contact::factory() { firm_id: other.id, name: "Contato externo" }).await?;
+    let other_case = create!(LegalCase::factory() { firm_id: other.id, title: "Processo externo" }).await?;
     let other_member = query!(
         "INSERT INTO firm_user (firm_id, user_id, profile_id, active)
         SELECT {other.id}, {admin.id}, id, true FROM profiles WHERE name = 'Administrator' RETURNING id"
@@ -547,7 +815,38 @@ async fn finance_permissions_and_cross_firm_ids_are_enforced(app: Application) -
     app.post(format!("{PATH}/lancamentos"))
         .acting_as(&admin)
         .json(json!({
-            "account_id": other_account, "category_id": fee_category, "amount_cents": -1,
+            "account_id": other_account, "category_id": fee_category, "amount_brl": "1.23",
+            "direction": "invalid", "occurred_on": "bad", "competence_month": "bad", "description": ""
+        }))
+        .await
+        .assert_status(404);
+    for target in [
+        json!({"category_id": other_category}),
+        json!({"contact_id": other_contact.id}),
+        json!({"legal_case_id": other_case.id}),
+    ] {
+        let mut body = json!({
+            "account_id": account_id,
+            "category_id": category,
+            "amount_brl": "1,00",
+            "direction": "entrada",
+            "occurred_on": "2027-04-01",
+            "competence_month": "2027-04-01",
+            "description": "Referência válida"
+        });
+        for (key, value) in target.as_object().unwrap() {
+            body[key] = value.clone();
+        }
+        app.post(format!("{PATH}/lancamentos"))
+            .acting_as(&admin)
+            .json(body)
+            .await
+            .assert_status(404);
+    }
+    app.post(format!("{PATH}/lancamentos"))
+        .acting_as(&admin)
+        .json(json!({
+            "account_id": "malformed", "category_id": other_category, "amount_brl": "bad",
             "direction": "invalid", "occurred_on": "bad", "competence_month": "bad", "description": ""
         }))
         .await
@@ -555,7 +854,7 @@ async fn finance_permissions_and_cross_firm_ids_are_enforced(app: Application) -
     app.post(format!("{PATH}/transferencias"))
         .acting_as(&admin)
         .json(json!({
-            "from_account_id": other_account, "to_account_id": 1, "amount_cents": -1,
+            "from_account_id": other_account, "to_account_id": 1, "amount_brl": "1.23",
             "occurred_on": "bad", "competence_month": "bad", "description": ""
         }))
         .await
@@ -573,7 +872,7 @@ async fn rule_22_activity_metadata_excludes_money_and_descriptions(app: Applicat
     app.post("/erp/financeiro/lancamentos")
         .acting_as(&admin)
         .json(json!({
-            "account_id": account_id, "category_id": category_id, "amount_cents": 987654321,
+            "account_id": account_id, "category_id": category_id, "amount_brl": "9.876.543,21",
             "direction": "entrada", "occurred_on": "2027-04-01", "competence_month": "2027-04-01",
             "description": "Texto confidencial do lançamento"
         }))
@@ -603,5 +902,589 @@ async fn rule_20_new_firms_seed_categories_by_firm(_app: Application) -> laravel
         .unwrap();
     assert_eq!(count, 15);
     assert_eq!(other_count, 15);
+    Ok(())
+}
+
+/// Rule 21: the HTTP settings route forces PF to caixa even when a stale competence value is submitted.
+#[laravel::test]
+async fn rule_21_http_settings_forces_cash_recognition_for_pf(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _, _) = setup(&app).await?;
+    app.patch("/erp/financeiro/configuracoes")
+        .acting_as(&admin)
+        .json(json!({
+            "legal_form": "sociedade",
+            "tax_regime": "lucro_real",
+            "revenue_recognition": "caixa"
+        }))
+        .await
+        .assert_redirect();
+    assert_eq!(
+        query!("SELECT revenue_recognition FROM firms WHERE id = {firm.id}")
+            .scalar::<String>()
+            .await?
+            .as_deref(),
+        Some("caixa")
+    );
+    app.patch("/erp/financeiro/configuracoes")
+        .acting_as(&admin)
+        .json(json!({
+            "legal_form": "autonomo_pf",
+            "tax_regime": "carne_leao",
+            "revenue_recognition": "competencia"
+        }))
+        .await
+        .assert_redirect();
+    let (legal_form, tax_regime, recognition) =
+        query!("SELECT legal_form, tax_regime, revenue_recognition FROM firms WHERE id = {firm.id}")
+            .select_one_as::<(String, String, String)>()
+            .await?
+            .unwrap();
+    assert_eq!(
+        (legal_form.as_str(), tax_regime.as_str(), recognition.as_str()),
+        ("autonomo_pf", "carne_leao", "caixa")
+    );
+    Ok(())
+}
+
+/// Rules 8 and 20: pt-BR money parsing is strict, while large cent values stay exact through Inertia serialization.
+#[laravel::test]
+async fn rule_20_pt_br_parser_and_large_cents_are_exact(app: Application) -> laravel::Result<()> {
+    assert_eq!(finance::parse_brl_cents("1.234,56"), Some(123_456));
+    assert_eq!(finance::parse_brl_cents("1234"), Some(123_400));
+    assert_eq!(finance::parse_brl_cents("1,2"), Some(120));
+    assert_eq!(finance::parse_brl_cents("1.23"), None);
+    assert_eq!(finance::parse_brl_cents("12.34,56"), None);
+    assert_eq!(finance::parse_brl_cents("1,234"), None);
+    assert_eq!(finance::parse_brl_cents("1,"), None);
+    assert_eq!(finance::parse_brl_cents("9.999.999.999,99"), Some(999_999_999_999));
+    assert_eq!(
+        finance::parse_brl_cents("90.071.992.547.409,93"),
+        Some(9_007_199_254_740_993)
+    );
+
+    let (firm, admin, _, _, _) = setup(&app).await?;
+    account(firm.id, "Saldo acima de 2^53", 9_007_199_254_740_993).await?;
+    app.get(PATH)
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("accounts.0.opening_balance_cents", "9007199254740993")
+        .equals("accounts.0.balance_cents", "9007199254740993");
+    Ok(())
+}
+
+/// Rule 20: every exported text cell neutralizes formula prefixes before CSV quoting.
+#[laravel::test]
+async fn rule_20_csv_formula_prefixes_are_neutralized(app: Application) -> laravel::Result<()> {
+    for prefix in ['=', '+', '-', '@', '\t', '\r'] {
+        assert_eq!(csv_text_cell(&format!("{prefix}value")), format!("\"'{prefix}value\""));
+    }
+    let (firm, admin, _, _, _) = setup(&app).await?;
+    let account_id = account(firm.id, "Conta CSV", 0).await?;
+    let member = member_id(firm.id, admin.id).await?;
+    let category_id = finance::create_category(firm.id, "formula", "=2+2", "receita").await?;
+    entry(
+        firm.id,
+        finance::NewEntry {
+            account_id,
+            category_id,
+            amount_cents: 100,
+            direction: "entrada",
+            occurred_on: "2027-04-01",
+            competence_month: "2027-04-01",
+            description: "CSV",
+            contact_id: None,
+            legal_case_id: None,
+            created_by: member,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    let csv = app
+        .get("/erp/financeiro/livro-caixa.csv?from=2027-04&until=2027-04")
+        .acting_as(&admin)
+        .await;
+    assert!(csv.text().contains("\"'=2+2\""));
+    Ok(())
+}
+
+/// Rules 20 and 22: inactive accounts cannot receive entries or participate in transfers, even through SQL.
+#[laravel::test]
+async fn rule_20_inactive_accounts_reject_entry_and_transfer(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _, _) = setup(&app).await?;
+    let inactive = account(firm.id, "Inativa", 0).await?;
+    let active = account(firm.id, "Ativa", 0).await?;
+    let category = category_id(firm.id, "honorarios_contratuais").await?;
+    let member = member_id(firm.id, admin.id).await?;
+    finance::deactivate_account(firm.id, inactive).await?;
+    assert!(
+        finance::create_entry(
+            firm.id,
+            finance::NewEntry {
+                account_id: inactive,
+                category_id: category,
+                amount_cents: 100,
+                direction: "entrada",
+                occurred_on: "2027-04-01",
+                competence_month: "2027-04-01",
+                description: "Conta inativa",
+                contact_id: None,
+                legal_case_id: None,
+                created_by: member,
+                audit_user_id: admin.id,
+            }
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        finance::transfer(
+            firm.id,
+            finance::NewTransfer {
+                from_account: active,
+                to_account: inactive,
+                amount_cents: 100,
+                occurred_on: "2027-04-01",
+                competence_month: "2027-04-01",
+                description: "Conta inativa",
+                created_by: member,
+                audit_user_id: admin.id,
+            }
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        query!(
+            "INSERT INTO finance_entries (firm_id, account_id, category_id, amount_cents, direction,
+        occurred_on, competence_month, description, created_by) VALUES ({firm.id}, {inactive}, {category},
+        100, 'entrada', '2027-04-01', '2027-04-01', 'plain', {member})"
+        )
+        .insert()
+        .await
+        .is_err()
+    );
+    Ok(())
+}
+
+/// Rule 20: the reserved transfer nature and default category codes stay immutable.
+#[laravel::test]
+async fn rule_20_transfer_nature_and_seeded_codes_are_immutable(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _, _) = setup(&app).await?;
+    let transfer = category_id(firm.id, "transferencia_contas").await?;
+    let default = category_id(firm.id, "software").await?;
+    assert!(
+        query!("UPDATE finance_categories SET nature = 'despesa' WHERE firm_id = {firm.id} AND id = {transfer}")
+            .update()
+            .await
+            .is_err()
+    );
+    assert!(
+        query!("UPDATE finance_categories SET code = 'software_editado' WHERE firm_id = {firm.id} AND id = {default}")
+            .update()
+            .await
+            .is_err()
+    );
+    let used_category = category_id(firm.id, "honorarios_contratuais").await?;
+    let used_account = account(firm.id, "Conta categoria", 0).await?;
+    let member = member_id(firm.id, admin.id).await?;
+    entry(
+        firm.id,
+        finance::NewEntry {
+            account_id: used_account,
+            category_id: used_category,
+            amount_cents: 100,
+            direction: "entrada",
+            occurred_on: "2027-04-01",
+            competence_month: "2027-04-01",
+            description: "Categoria em uso",
+            contact_id: None,
+            legal_case_id: None,
+            created_by: member,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    assert!(
+        query!("UPDATE finance_categories SET nature = 'despesa' WHERE firm_id = {firm.id} AND id = {used_category}")
+            .update()
+            .await
+            .is_err()
+    );
+    query!("DELETE FROM finance_categories WHERE firm_id = {firm.id} AND id = {default}")
+        .delete()
+        .await?;
+    seeders::database().await?;
+    assert!(category_id(firm.id, "software").await? > 0);
+    Ok(())
+}
+
+/// Rule 23: merging a CRM contact reassigns its finance link while preserving the append-only entry.
+#[laravel::test]
+async fn rule_23_contact_merge_moves_finance_entry_link(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _, _) = setup(&app).await?;
+    let source = create!(Contact::factory() { firm_id: firm.id, name: "Contato origem" }).await?;
+    let target = create!(Contact::factory() { firm_id: firm.id, name: "Contato destino" }).await?;
+    let account_id = account(firm.id, "Conta CRM", 0).await?;
+    let member = member_id(firm.id, admin.id).await?;
+    let entry_id = entry(
+        firm.id,
+        finance::NewEntry {
+            account_id,
+            category_id: category_id(firm.id, "honorarios_contratuais").await?,
+            amount_cents: 1500,
+            direction: "entrada",
+            occurred_on: "2027-04-01",
+            competence_month: "2027-04-01",
+            description: "Vínculo CRM",
+            contact_id: Some(source.id),
+            legal_case_id: None,
+            created_by: member,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    contact_merge::merge(&admin, firm.id, source.id, target.id).await?;
+    let linked_contact =
+        query!("SELECT contact_id FROM finance_entry_links WHERE firm_id = {firm.id} AND entry_id = {entry_id}")
+            .scalar::<i64>()
+            .await?
+            .unwrap();
+    assert_eq!(linked_contact, target.id);
+    assert_eq!(
+        query!("SELECT count(*) FROM finance_entries WHERE firm_id = {firm.id} AND id = {entry_id}")
+            .scalar::<i64>()
+            .await?
+            .unwrap(),
+        1
+    );
+    Ok(())
+}
+
+/// Rule 23 and LGPD art. 16, I: lead erasure removes only the CRM link and keeps the finance entry.
+#[laravel::test]
+async fn rule_23_erasing_lead_keeps_finance_entry_and_removes_link(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _, _) = setup(&app).await?;
+    let lead = create!(Contact::factory() { firm_id: firm.id, name: "Lead para eliminar" }).await?;
+    let account_id = account(firm.id, "Conta retenção", 0).await?;
+    let member = member_id(firm.id, admin.id).await?;
+    let entry_id = entry(
+        firm.id,
+        finance::NewEntry {
+            account_id,
+            category_id: category_id(firm.id, "honorarios_contratuais").await?,
+            amount_cents: 2200,
+            direction: "entrada",
+            occurred_on: "2027-04-01",
+            competence_month: "2027-04-01",
+            description: "Registro retido",
+            contact_id: Some(lead.id),
+            legal_case_id: None,
+            created_by: member,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    assert!(crm_retention::request_erasure(firm.id, lead.id, admin.id).await?);
+    assert_eq!(
+        query!("SELECT count(*) FROM finance_entries WHERE firm_id = {firm.id} AND id = {entry_id}")
+            .scalar::<i64>()
+            .await?
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        query!("SELECT count(*) FROM finance_entry_links WHERE firm_id = {firm.id} AND entry_id = {entry_id}")
+            .scalar::<i64>()
+            .await?
+            .unwrap(),
+        0
+    );
+    Ok(())
+}
+
+/// Rule 7 and the sealed-case view policy: hidden linked cases return 404 on write and display no identifier on reads.
+#[laravel::test]
+async fn rule_7_finance_links_obey_sealed_case_visibility(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, supervised, _) = setup(&app).await?;
+    grant_permission(firm.id, supervised.id, "finance.view").await?;
+    grant_permission(firm.id, supervised.id, "finance.manage").await?;
+    let mut legal_case = create!(LegalCase::factory() {
+        firm_id: firm.id,
+        title: "Título sigiloso de teste",
+        case_number: "3000001-22.2027.8.26.0100",
+    })
+    .await?;
+    legal_case.seal(admin.id).await?;
+    let account_id = account(firm.id, "Conta sigilosa", 0).await?;
+    let category = category_id(firm.id, "honorarios_contratuais").await?;
+    let created = app
+        .post("/erp/financeiro/lancamentos")
+        .acting_as(&admin)
+        .json(json!({
+            "account_id": account_id,
+            "category_id": category,
+            "amount_brl": "12,34",
+            "direction": "entrada",
+            "occurred_on": "2027-04-01",
+            "competence_month": "2027-04-01",
+            "description": "Referência protegida",
+            "legal_case_id": legal_case.id
+        }))
+        .await;
+    created.assert_redirect();
+    assert_eq!(query!("SELECT count(*) FROM sealed_case_views WHERE firm_id = {firm.id} AND legal_case_id = {legal_case.id} AND user_id = {admin.id} AND surface = 'finance_entry_link'")
+        .scalar::<i64>().await?.unwrap(), 1);
+
+    let denied_link = app
+        .post("/erp/financeiro/lancamentos")
+        .acting_as(&supervised)
+        .json(json!({
+            "account_id": account_id,
+            "category_id": category,
+            "amount_brl": "1,00",
+            "direction": "entrada",
+            "occurred_on": "2027-04-02",
+            "competence_month": "2027-04-01",
+            "description": "Sem acesso",
+            "legal_case_id": legal_case.id
+        }))
+        .await;
+    denied_link.assert_status(404);
+
+    let page = app.get(PATH).acting_as(&supervised).await;
+    page.assert_ok()
+        .assert_inertia()
+        .equals("entries.0.case_reference", "Processo restrito")
+        .missing("entries.0.legal_case_id");
+    assert!(!page.text().contains("3000001-22.2027.8.26.0100"));
+    assert!(!page.text().contains("Título sigiloso de teste"));
+    Ok(())
+}
+
+/// Rules 20 and 22: direct SQL cannot create an ungrouped transfer or an invalid transfer pair.
+#[laravel::test]
+async fn rule_22_database_rejects_invalid_transfer_groups(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _, _) = setup(&app).await?;
+    let from = account(firm.id, "Origem SQL", 0).await?;
+    let to = account(firm.id, "Destino SQL", 0).await?;
+    let member = member_id(firm.id, admin.id).await?;
+    let transfer_category = category_id(firm.id, "transferencia_contas").await?;
+    assert!(
+        query!(
+            "INSERT INTO finance_entries (firm_id, account_id, category_id, amount_cents,
+        direction, occurred_on, competence_month, description, created_by)
+        VALUES ({firm.id}, {from}, {transfer_category}, 100, 'saida', '2027-04-01', '2027-04-01', 'plain', {member})"
+        )
+        .insert()
+        .await
+        .is_err()
+    );
+    assert!(
+        direct_transfer_pair(firm.id, [from, to], transfer_category, member, [100, 101], "entrada")
+            .await
+            .is_err()
+    );
+    assert!(
+        direct_transfer_pair(firm.id, [from, to], transfer_category, member, [100, 100], "saida")
+            .await
+            .is_err()
+    );
+    assert!(
+        direct_transfer_pair(firm.id, [from, from], transfer_category, member, [100, 100], "entrada")
+            .await
+            .is_err()
+    );
+
+    let group_id = finance::transfer(
+        firm.id,
+        finance::NewTransfer {
+            from_account: from,
+            to_account: to,
+            amount_cents: 100,
+            occurred_on: "2027-04-01",
+            competence_month: "2027-04-01",
+            description: "Transferência íntegra",
+            created_by: member,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    let original_leg = query!(
+        "SELECT id FROM finance_entries WHERE firm_id = {firm.id}
+        AND transfer_group_id::text = {group_id} AND account_id = {from}"
+    )
+    .scalar::<i64>()
+    .await?
+    .unwrap();
+    assert!(
+        db::transaction(async |tx| {
+            tx.query(
+                "INSERT INTO finance_entries (firm_id, account_id, category_id, amount_cents,
+            direction, occurred_on, competence_month, description, created_by,
+            reverses_entry_id, reversal_reason, transfer_group_id)
+            VALUES ($1, $2, $3, 100, 'entrada', '2027-04-02', '2027-04-01', 'plain', $4,
+                $5, 'Estorno incompleto', gen_random_uuid())",
+            )
+            .bind(firm.id)
+            .bind(from)
+            .bind(transfer_category)
+            .bind(member)
+            .bind(original_leg)
+            .insert()
+            .await?;
+            tx.query("SET CONSTRAINTS finance_reversal_check IMMEDIATE")
+                .statement()
+                .await?;
+            Ok(())
+        })
+        .await
+        .is_err()
+    );
+    Ok(())
+}
+
+/// Rules 20 and 22: reversals preserve category, account and cents, and long reasons are rejected by the database.
+#[laravel::test]
+async fn rule_22_database_rejects_mismatched_reversals(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _, _) = setup(&app).await?;
+    let first = account(firm.id, "Conta original", 0).await?;
+    let second = account(firm.id, "Conta diversa", 0).await?;
+    let member = member_id(firm.id, admin.id).await?;
+    let original_category = category_id(firm.id, "honorarios_contratuais").await?;
+    let other_category = category_id(firm.id, "software").await?;
+    let original_id = entry(
+        firm.id,
+        finance::NewEntry {
+            account_id: first,
+            category_id: original_category,
+            amount_cents: 5_000,
+            direction: "entrada",
+            occurred_on: "2027-04-01",
+            competence_month: "2027-04-01",
+            description: "Original",
+            contact_id: None,
+            legal_case_id: None,
+            created_by: member,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    for (account_id, category_id, amount) in [
+        (first, original_category, 4_999),
+        (first, other_category, 5_000),
+        (second, original_category, 5_000),
+    ] {
+        assert!(
+            query!(
+                "INSERT INTO finance_entries (firm_id, account_id, category_id, amount_cents,
+            direction, occurred_on, competence_month, description, created_by, reverses_entry_id, reversal_reason)
+            VALUES ({firm.id}, {account_id}, {category_id}, {amount}, 'saida', '2027-04-02', '2027-04-01',
+                'plain', {member}, {original_id}, 'Correção')"
+            )
+            .insert()
+            .await
+            .is_err()
+        );
+    }
+    let long_reason = "x".repeat(161);
+    assert!(
+        query!(
+            "INSERT INTO finance_entries (firm_id, account_id, category_id, amount_cents,
+        direction, occurred_on, competence_month, description, created_by, reverses_entry_id, reversal_reason)
+        VALUES ({firm.id}, {first}, {original_category}, 5000, 'saida', '2027-04-02', '2027-04-01',
+            'plain', {member}, {original_id}, {long_reason})"
+        )
+        .insert()
+        .await
+        .is_err()
+    );
+    Ok(())
+}
+
+/// Rule 22: simultaneous reversals serialize on the original entry and exactly one may commit.
+#[laravel::test]
+async fn rule_22_simultaneous_reversals_have_one_winner(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _, _) = setup(&app).await?;
+    let account_id = account(firm.id, "Conta concorrente", 0).await?;
+    let member = member_id(firm.id, admin.id).await?;
+    let original = entry(
+        firm.id,
+        finance::NewEntry {
+            account_id,
+            category_id: category_id(firm.id, "honorarios_contratuais").await?,
+            amount_cents: 3_300,
+            direction: "entrada",
+            occurred_on: "2027-04-01",
+            competence_month: "2027-04-01",
+            description: "Estorno concorrente",
+            contact_id: None,
+            legal_case_id: None,
+            created_by: member,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    let first = Box::pin(finance::reverse_entry(
+        firm.id,
+        original,
+        "Primeira correção",
+        member,
+        admin.id,
+        "2027-04-02",
+    ));
+    let second = Box::pin(finance::reverse_entry(
+        firm.id,
+        original,
+        "Segunda correção",
+        member,
+        admin.id,
+        "2027-04-02",
+    ));
+    let (one, two) = tokio::join!(first, second);
+    assert_eq!(usize::from(one.is_ok()) + usize::from(two.is_ok()), 1);
+    assert_eq!(
+        query!("SELECT count(*) FROM finance_entries WHERE firm_id = {firm.id} AND reverses_entry_id = {original}")
+            .scalar::<i64>()
+            .await?
+            .unwrap(),
+        1
+    );
+    Ok(())
+}
+
+/// Rules 8 and 20: concurrent category nature changes and entries cannot both commit across the lock boundary.
+#[laravel::test]
+async fn rule_8_category_change_and_entry_race_is_serialized(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _, _) = setup(&app).await?;
+    let account_id = account(firm.id, "Conta concorrência", 0).await?;
+    let member = member_id(firm.id, admin.id).await?;
+    let category_id = finance::create_category(firm.id, "race_category", "Categoria corrida", "despesa").await?;
+    let insert = Box::pin(finance::create_entry(
+        firm.id,
+        finance::NewEntry {
+            account_id,
+            category_id,
+            amount_cents: 100,
+            direction: "saida",
+            occurred_on: "2027-04-01",
+            competence_month: "2027-04-01",
+            description: "Corrida concorrente",
+            contact_id: None,
+            legal_case_id: None,
+            created_by: member,
+            audit_user_id: admin.id,
+        },
+    ));
+    let change = Box::pin(finance::update_category(
+        firm.id,
+        category_id,
+        "Despesa pessoal",
+        true,
+        "despesa_pessoal",
+    ));
+    let (inserted, changed) = tokio::join!(insert, change);
+    assert!(!inserted.is_ok() || !changed.is_ok());
     Ok(())
 }

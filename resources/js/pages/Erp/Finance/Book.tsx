@@ -2,20 +2,17 @@ import { Head } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 import ErpLayout from '../../../layouts/ErpLayout';
 import { financeText as text } from '../../../i18n/finance';
+import { formatFinanceCents } from '../../../i18n/finance-money';
 
-type BookRow = { category_code: string; category_name: string; direction: string; total_cents: number };
+type BookRow = { category_code: string; category_name: string; direction: string; total_cents: string };
 type Props = {
     firm: { name: string };
     filters: { from: string; until: string };
     rows: BookRow[];
-    receipts_total: number;
-    payments_total: number;
+    receipts_total: string;
+    payments_total: string;
 };
-const cents = (amount: number) => {
-    const value = BigInt(amount);
-    const reais = new Intl.NumberFormat('pt-BR').format(value / 100n);
-    return `R$\u00a0${reais},${(value % 100n).toString().padStart(2, '0')}`;
-};
+const cents = formatFinanceCents;
 const table = 'min-w-[600px] w-full text-left text-sm';
 const input = 'min-h-10 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm';
 const button =

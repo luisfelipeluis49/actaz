@@ -311,6 +311,7 @@ async fn merge_moves_evidence_preserves_target_and_keeps_oldest_series(app: Appl
         "metadata": { "source_contact_id": source, "target_contact_id": target,
             "moved": { "opportunities": 1, "interactions": 1, "consents": 2, "follow_ups": 3,
                 "checklists": 0, "proposals": 0, "opposing_parties": 0, "conflict_clearances": 0,
+                "finance_entry_links": 0,
                 "legal_cases": 0, "domicilio_clients": 0 } } }),
     )
     .await;

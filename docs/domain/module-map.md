@@ -30,6 +30,6 @@
 
 ## 4. ERP – ADM / Administrativo (`adm`)
 - **Agenda & Tasks** (shared board)
-- **Finances**: [firm-scoped accounts, ledger, fiscal settings, personal-spending separation and the minimum Livro-Caixa page/export](../adr/0034-finance-core.md), followed by AP/AR (fed by billing), cash flow & delinquency, bank reconciliation, budgeting & bookkeeping (Art. 1.179 Civil Code)
+- **Finances**: [firm-scoped accounts, append-only ledger, CRM links, fiscal settings, personal-spending separation and the minimum Livro-Caixa page/export](../adr/0035-finance-core.md), followed by AP/AR (fed by billing), cash flow & delinquency, bank reconciliation, budgeting & bookkeeping (Art. 1.179 Civil Code)
 - **Roles & Permissions**: two-tier RBAC (Profiles + Permissions), scoping by practice area/client/case value/module, LGPD/EOAB confidentiality controls, user lifecycle & instant revocation, segregation of duties, audit log
 - **Reports**: conversion, losses, KPIs, finances, win-rate, tasks

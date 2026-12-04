@@ -10,6 +10,7 @@ import {
 } from 'react';
 import ErpLayout from '../../../layouts/ErpLayout';
 import { financeText as text } from '../../../i18n/finance';
+import { formatFinanceCents } from '../../../i18n/finance-money';
 
 type Account = {
     id: number;
@@ -18,10 +19,11 @@ type Account = {
     bank_code: string | null;
     branch: string | null;
     account_number_last4: string | null;
+    account_number_present: boolean;
     active: boolean;
-    opening_balance_cents: number;
+    opening_balance_cents: string;
     opened_on: string;
-    balance_cents: number;
+    balance_cents: string;
 };
 type Category = { id: number; code: string; name: string; nature: string; active: boolean };
 type Entry = {
@@ -31,13 +33,12 @@ type Entry = {
     category_id: number;
     category_name: string;
     nature: string;
-    amount_cents: number;
+    amount_cents: string;
     direction: string;
     occurred_on: string;
     competence_month: string;
     description: string;
-    contact_id: number | null;
-    legal_case_id: number | null;
+    case_reference: string | null;
     reverses_entry_id: number | null;
     reversal_reason: string | null;
     transfer_group_id: string | null;
@@ -48,27 +49,14 @@ type Props = {
     categories: Category[];
     entries: Entry[];
     fiscal: { legal_form: string; tax_regime: string; revenue_recognition: string };
+    personal_expense_warning: boolean;
 };
 
-const money = (cents: number) => {
-    const value = BigInt(cents);
-    const negative = value < 0n;
-    const absolute = negative ? -value : value;
-    const reais = new Intl.NumberFormat('pt-BR').format(absolute / 100n);
-    const centavos = (absolute % 100n).toString().padStart(2, '0');
-    return `${negative ? '-' : ''}R$\u00a0${reais},${centavos}`;
-};
+const money = formatFinanceCents;
 const today = new Date().toISOString().slice(0, 10);
 const month = today.slice(0, 7);
-function centsFromBrl(value: string): number {
-    const normalized = value.trim().replace(/\./g, '').replace(',', '.');
-    if (!/^\d+(\.\d{1,2})?$/.test(normalized)) return 0;
-    const [reais, centavos = ''] = normalized.split('.');
-    try {
-        return Number(BigInt(reais) * 100n + BigInt((centavos + '00').slice(0, 2)));
-    } catch {
-        return 0;
-    }
+function recognitionDefault(regime: string): string {
+    return regime === 'lucro_real' ? 'competencia' : 'caixa';
 }
 function Field({ label, error, children }: { label: string; error?: string; children: ReactNode }) {
     const id = label
@@ -162,7 +150,7 @@ function ErrorFor({ id, error }: { id: string; error?: string }) {
     ) : null;
 }
 
-export default function FinanceIndex({ firm, accounts, categories, entries, fiscal }: Props) {
+export default function FinanceIndex({ firm, accounts, categories, entries, fiscal, personal_expense_warning }: Props) {
     const page = usePage<{ auth?: { permissions?: string[]; is_administrator?: boolean } }>();
     const canManage = page.props.auth?.permissions?.includes('finance.manage') ?? false;
     const isAdministrator = page.props.auth?.is_administrator ?? false;
@@ -191,14 +179,13 @@ export default function FinanceIndex({ firm, accounts, categories, entries, fisc
         bank_code: '',
         branch: '',
         account_number: '',
-        opening_balance_cents: 0,
+        opening_balance_brl: '0,00',
         opened_on: today,
     });
     const categoryForm = useForm({ code: '', name: '', nature: 'receita' });
     const entryForm = useForm({
         account_id: accounts.find((account) => account.active)?.id ?? 0,
         category_id: categories.find((category) => category.active)?.id ?? 0,
-        amount_cents: 0,
         amount_brl: '',
         direction: 'entrada',
         occurred_on: today,
@@ -212,7 +199,6 @@ export default function FinanceIndex({ firm, accounts, categories, entries, fisc
         to_account_id:
             accounts.find((account) => account.active && account.id !== accounts.find((item) => item.active)?.id)?.id ??
             0,
-        amount_cents: 0,
         amount_brl: '',
         occurred_on: today,
         competence_month: `${month}-01`,
@@ -226,7 +212,6 @@ export default function FinanceIndex({ firm, accounts, categories, entries, fisc
         event.preventDefault();
         entryForm.transform((data) => ({
             ...data,
-            amount_cents: centsFromBrl(data.amount_brl),
             contact_id: data.contact_id ? Number(data.contact_id) : null,
             legal_case_id: data.legal_case_id ? Number(data.legal_case_id) : null,
         }));
@@ -234,7 +219,6 @@ export default function FinanceIndex({ firm, accounts, categories, entries, fisc
     }
     function submitTransfer(event: FormEvent) {
         event.preventDefault();
-        transferForm.transform((data) => ({ ...data, amount_cents: centsFromBrl(data.amount_brl) }));
         transferForm.post('/erp/financeiro/transferencias');
     }
     function submitAccount(event: FormEvent) {
@@ -247,6 +231,10 @@ export default function FinanceIndex({ firm, accounts, categories, entries, fisc
     }
     function submitFiscal(event: FormEvent) {
         event.preventDefault();
+        fiscalForm.transform((data) => ({
+            ...data,
+            revenue_recognition: data.legal_form === 'autonomo_pf' ? 'caixa' : data.revenue_recognition,
+        }));
         fiscalForm.patch('/erp/financeiro/configuracoes');
     }
 
@@ -265,7 +253,25 @@ export default function FinanceIndex({ firm, accounts, categories, entries, fisc
                                     id="forma-juridica"
                                     className={control}
                                     value={fiscalForm.data.legal_form}
-                                    onChange={(e) => fiscalForm.setData('legal_form', e.target.value)}
+                                    onChange={(e) => {
+                                        const legalForm = e.target.value;
+                                        fiscalForm.setData({
+                                            ...fiscalForm.data,
+                                            legal_form: legalForm,
+                                            tax_regime:
+                                                legalForm === 'autonomo_pf' &&
+                                                fiscalForm.data.tax_regime !== 'carne_leao'
+                                                    ? 'carne_leao'
+                                                    : legalForm !== 'autonomo_pf' &&
+                                                        fiscalForm.data.tax_regime === 'carne_leao'
+                                                      ? 'simples_nacional'
+                                                      : fiscalForm.data.tax_regime,
+                                            revenue_recognition:
+                                                legalForm === 'autonomo_pf'
+                                                    ? 'caixa'
+                                                    : recognitionDefault(fiscalForm.data.tax_regime),
+                                        });
+                                    }}
                                 >
                                     <option value="autonomo_pf">{text.ui.autonomous}</option>
                                     <option value="sociedade">{text.ui.society}</option>
@@ -277,12 +283,23 @@ export default function FinanceIndex({ firm, accounts, categories, entries, fisc
                                     id="regime-tributario"
                                     className={control}
                                     value={fiscalForm.data.tax_regime}
-                                    onChange={(e) => fiscalForm.setData('tax_regime', e.target.value)}
+                                    onChange={(e) => {
+                                        fiscalForm.setData({
+                                            ...fiscalForm.data,
+                                            tax_regime: e.target.value,
+                                            revenue_recognition:
+                                                fiscalForm.data.legal_form === 'autonomo_pf'
+                                                    ? 'caixa'
+                                                    : recognitionDefault(e.target.value),
+                                        });
+                                    }}
                                 >
                                     <option value="simples_nacional">{text.ui.simples}</option>
                                     <option value="lucro_presumido">{text.ui.presumed}</option>
                                     <option value="lucro_real">{text.ui.real}</option>
-                                    <option value="carne_leao">{text.ui.carneLeao}</option>
+                                    <option value="carne_leao" disabled={fiscalForm.data.legal_form !== 'autonomo_pf'}>
+                                        {text.ui.carneLeao}
+                                    </option>
                                 </select>
                             </Field>
                             <Field label={text.ui.recognition} error={fiscalForm.errors.revenue_recognition}>
@@ -344,8 +361,10 @@ export default function FinanceIndex({ firm, accounts, categories, entries, fisc
                                         <td className="p-3">{text.accountKinds[account.kind]}</td>
                                         <td className="p-3">
                                             {account.branch ?? '—'} ·{' '}
-                                            {account.account_number_last4
-                                                ? `•••• ${account.account_number_last4}`
+                                            {account.account_number_present
+                                                ? account.account_number_last4
+                                                    ? `•••• ${account.account_number_last4}`
+                                                    : '••••'
                                                 : '—'}
                                         </td>
                                         <td className="p-3 tabular-nums">{money(account.balance_cents)}</td>
@@ -424,13 +443,12 @@ export default function FinanceIndex({ firm, accounts, categories, entries, fisc
                             </Field>
                             <Field label={text.ui.openingBalance}>
                                 <input
-                                    id="saldo-inicial-centavos"
-                                    type="number"
+                                    id="saldo-inicial"
+                                    inputMode="decimal"
                                     className={control}
-                                    value={accountForm.data.opening_balance_cents}
-                                    onChange={(e) =>
-                                        accountForm.setData('opening_balance_cents', Number(e.target.value))
-                                    }
+                                    value={accountForm.data.opening_balance_brl}
+                                    onChange={(e) => accountForm.setData('opening_balance_brl', e.target.value)}
+                                    placeholder="0,00"
                                 />
                             </Field>
                             <Field label={text.ui.openedOn}>
@@ -624,6 +642,11 @@ export default function FinanceIndex({ firm, accounts, categories, entries, fisc
                                         <td className="p-3">{entry.category_name}</td>
                                         <td className="p-3">
                                             {entry.description}
+                                            {entry.case_reference && (
+                                                <span className="block text-xs text-slate-600">
+                                                    {entry.case_reference}
+                                                </span>
+                                            )}
                                             {entry.reversal_reason && (
                                                 <span className="block text-xs text-slate-600">
                                                     {text.ui.reversal}: {entry.reversal_reason}
@@ -694,14 +717,14 @@ export default function FinanceIndex({ firm, accounts, categories, entries, fisc
                                     <option value="saida">{text.ui.outgoing}</option>
                                 </select>
                             </Field>
-                            <Field label={text.ui.amount} error={entryForm.errors.amount_cents}>
+                            <Field label={text.ui.amount} error={entryForm.errors.amount_brl}>
                                 <input
                                     id="valor"
                                     inputMode="decimal"
                                     className={control}
                                     value={entryForm.data.amount_brl}
                                     onChange={(e) => entryForm.setData('amount_brl', e.target.value)}
-                                    placeholder="0,00"
+                                    placeholder="1.234,56"
                                 />
                             </Field>
                             <Field label={text.ui.movementDate}>
@@ -753,7 +776,7 @@ export default function FinanceIndex({ firm, accounts, categories, entries, fisc
                                     onChange={(e) => entryForm.setData('legal_case_id', e.target.value)}
                                 />
                             </Field>
-                            {selectedCategory?.nature === 'despesa_pessoal' && fiscal.legal_form === 'autonomo_pf' && (
+                            {selectedCategory?.nature === 'despesa_pessoal' && personal_expense_warning && (
                                 <p
                                     role="note"
                                     className="sm:col-span-2 lg:col-span-4 rounded-md bg-amber-50 p-3 text-sm text-amber-950"
@@ -822,14 +845,14 @@ export default function FinanceIndex({ firm, accounts, categories, entries, fisc
                                         ))}
                                 </select>
                             </Field>
-                            <Field label={text.ui.amount} error={transferForm.errors.amount_cents}>
+                            <Field label={text.ui.amount} error={transferForm.errors.amount_brl}>
                                 <input
                                     id="valor-transferencia"
                                     inputMode="decimal"
                                     className={control}
                                     value={transferForm.data.amount_brl}
                                     onChange={(e) => transferForm.setData('amount_brl', e.target.value)}
-                                    placeholder="0,00"
+                                    placeholder="1.234,56"
                                 />
                             </Field>
                             <Field label={text.ui.transferDate}>

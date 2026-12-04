@@ -5,10 +5,10 @@ use laravel::http::Download;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::{FinancePolicy, User, record_activity};
+use crate::models::{FinancePolicy, LegalCase, LegalCasePolicy, SealedCaseView, User, record_activity};
 use crate::services::{crm_funnel::field_error, finance};
 
 const PATH: &str = "/erp/financeiro";
@@ -40,13 +40,38 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
     user.authorize(FinancePolicy::view, firm_id).await?;
     let accounts = finance::accounts(firm_id).await?;
     let categories = finance::categories(firm_id).await?;
-    let entries = finance::entries(firm_id).await?;
+    let mut entries = finance::entries(firm_id).await?;
+    for entry in &mut entries {
+        let Some(case_id) = entry.legal_case_id else {
+            continue;
+        };
+        if !LegalCase::can_view_id(user.id, firm_id, Some(case_id)).await? {
+            entry.case_reference = Some("Processo restrito".to_owned());
+            continue;
+        }
+        let legal_case = LegalCase::query()
+            .filter(LegalCase::firm_id.eq(firm_id) & LegalCase::id.eq(case_id))
+            .first()
+            .await?;
+        let Some(legal_case) = legal_case else {
+            entry.case_reference = Some("Processo restrito".to_owned());
+            continue;
+        };
+        if LegalCasePolicy::view(&user, &legal_case).await {
+            SealedCaseView::record(user.id, &legal_case, "finance_entry").await?;
+            let text = legal_case.text();
+            entry.case_reference = Some(text.case_number.unwrap_or(text.title));
+        } else {
+            entry.case_reference = Some("Processo restrito".to_owned());
+        }
+    }
     let fiscal = db::query!("SELECT legal_form, tax_regime, revenue_recognition FROM firms WHERE id = {firm_id}")
         .select_as::<FiscalProfile>()
         .await?
         .into_iter()
         .next()
         .ok_or_else(|| laravel::abort(404))?;
+    let personal_expense_warning = fiscal.legal_form == "autonomo_pf";
     Ok(inertia::render(
         "Erp/Finance/Index",
         props! {
@@ -55,6 +80,7 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
             categories => categories,
             entries => entries,
             fiscal => fiscal,
+            personal_expense_warning => personal_expense_warning,
         },
     )
     .without_ssr()
@@ -71,7 +97,7 @@ struct AccountInput {
     bank_code: Option<String>,
     branch: Option<String>,
     account_number: Option<String>,
-    opening_balance_cents: i64,
+    opening_balance_brl: String,
     opened_on: String,
 }
 
@@ -79,16 +105,21 @@ async fn create_account(Authenticated(user): Authenticated<User>, request: Reque
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
     let input: AccountInput = request.validate().await?;
+    let opening_balance_cents = finance::parse_brl_cents(&input.opening_balance_brl);
+    let account_number = input
+        .account_number
+        .as_deref()
+        .filter(|number| !number.trim().is_empty());
     if !["banco", "caixa", "transitoria_terceiros"].contains(&input.kind.as_str())
-        || input.opening_balance_cents.unsigned_abs() > 1_000_000_000_000
+        || opening_balance_cents.is_none()
         || !valid_date(&input.opened_on)
-        || input.account_number.as_ref().is_some_and(|number| {
-            number.len() > 80 || number.len() < 4 || !number.bytes().all(|byte| byte.is_ascii_digit())
+        || account_number.is_some_and(|number| {
+            number.is_empty() || number.len() > 80 || !number.bytes().all(|byte| byte.is_ascii_digit())
         })
     {
         return Err(field_error(
-            "name",
-            "Confira os dados da conta e informe o saldo em centavos dentro do limite.",
+            "opening_balance_brl",
+            "Confira os dados da conta e informe o saldo no formato brasileiro.",
         ));
     }
     let id = finance::create_account(
@@ -98,8 +129,8 @@ async fn create_account(Authenticated(user): Authenticated<User>, request: Reque
             name: input.name.trim(),
             bank_code: input.bank_code.as_deref(),
             branch: input.branch.as_deref(),
-            account_number: input.account_number.as_deref(),
-            opening_balance_cents: input.opening_balance_cents,
+            account_number,
+            opening_balance_cents: opening_balance_cents.expect("balance validated above"),
             opened_on: &input.opened_on,
         },
     )
@@ -121,8 +152,8 @@ async fn deactivate_account(
     Params(id): Params<i64>,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
-    ensure_exists(ctx.firm.id, "finance_accounts", id).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    ensure_exists(ctx.firm.id, "finance_accounts", id).await?;
     finance::deactivate_account(ctx.firm.id, id).await?;
     record_activity(
         Some(ctx.firm.id),
@@ -197,8 +228,8 @@ async fn update_category(
     request: Request,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
-    ensure_exists(ctx.firm.id, "finance_categories", id).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    ensure_exists(ctx.firm.id, "finance_categories", id).await?;
     let input: UpdateCategoryInput = request.validate().await?;
     if ![
         "receita",
@@ -230,7 +261,8 @@ async fn update_category(
 struct EntryInput {
     account_id: i64,
     category_id: i64,
-    amount_cents: i64,
+    #[validate(required, max_length(40))]
+    amount_brl: String,
     direction: String,
     occurred_on: String,
     competence_month: String,
@@ -243,10 +275,10 @@ struct EntryInput {
 #[laravel::input]
 #[validate(authenticated)]
 struct EntryTargets {
-    account_id: Option<i64>,
-    category_id: Option<i64>,
-    contact_id: Option<i64>,
-    legal_case_id: Option<i64>,
+    account_id: Option<Value>,
+    category_id: Option<Value>,
+    contact_id: Option<Value>,
+    legal_case_id: Option<Value>,
 }
 
 async fn create_entry(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Redirect> {
@@ -259,35 +291,43 @@ async fn create_entry(Authenticated(user): Authenticated<User>, request: Request
         legal_case_id,
     } = request.parse()?;
     let firm_id = ctx.firm.id;
-    if let Some(id) = account_id {
+    if let Some(id) = target_id(account_id.as_ref()) {
         ensure_exists(firm_id, "finance_accounts", id).await?;
     }
-    if let Some(id) = category_id {
+    if let Some(id) = target_id(category_id.as_ref()) {
         ensure_exists(firm_id, "finance_categories", id).await?;
     }
-    if let Some(id) = contact_id {
+    if let Some(id) = target_id(contact_id.as_ref()) {
         ensure_exists(firm_id, "contacts", id).await?;
     }
-    if let Some(id) = legal_case_id {
+    if let Some(id) = target_id(legal_case_id.as_ref()) {
         ensure_exists(firm_id, "legal_cases", id).await?;
     }
     let input: EntryInput = request.validate().await?;
-    if !(1..=1_000_000_000_000).contains(&input.amount_cents)
+    let amount_cents = finance::parse_brl_cents(&input.amount_brl).filter(|amount| *amount > 0);
+    if amount_cents.is_none()
         || !["entrada", "saida"].contains(&input.direction.as_str())
         || !valid_date(&input.occurred_on)
         || !valid_competence_month(&input.competence_month)
     {
         return Err(field_error(
-            "amount_cents",
-            "Informe valor positivo em centavos e datas válidas.",
+            "amount_brl",
+            "Informe um valor em reais no formato brasileiro e datas válidas.",
         ));
     }
-    let id = finance::create_entry(
+    if let Some(case_id) = input.legal_case_id {
+        let legal_case = LegalCase::find_visible(user.id, firm_id, case_id).await?;
+        if !LegalCasePolicy::view(&user, &legal_case).await {
+            return Err(laravel::abort(404));
+        }
+        SealedCaseView::record(user.id, &legal_case, "finance_entry_link").await?;
+    }
+    finance::create_entry(
         firm_id,
         finance::NewEntry {
             account_id: input.account_id,
             category_id: input.category_id,
-            amount_cents: input.amount_cents,
+            amount_cents: amount_cents.expect("amount validated above"),
             direction: &input.direction,
             occurred_on: &input.occurred_on,
             competence_month: &input.competence_month,
@@ -295,16 +335,8 @@ async fn create_entry(Authenticated(user): Authenticated<User>, request: Request
             contact_id: input.contact_id,
             legal_case_id: input.legal_case_id,
             created_by: ctx.membership.id,
+            audit_user_id: user.id,
         },
-    )
-    .await?;
-    record_activity(
-        Some(firm_id),
-        Some(user.id),
-        "finance.entry.created",
-        Some("FinanceEntry"),
-        Some(id),
-        json!({"kind": input.direction}),
     )
     .await?;
     Ok(Redirect::to(PATH))
@@ -324,27 +356,19 @@ async fn reverse_entry(
     request: Request,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
-    ensure_exists(ctx.firm.id, "finance_entries", id).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    ensure_exists(ctx.firm.id, "finance_entries", id).await?;
     let input: ReversalInput = request.validate().await?;
     if !valid_date(&input.occurred_on) {
         return Err(field_error("occurred_on", "Informe uma data válida."));
     }
-    let reversal_id = finance::reverse_entry(
+    finance::reverse_entry(
         ctx.firm.id,
         id,
         input.reason.trim(),
         ctx.membership.id,
+        user.id,
         &input.occurred_on,
-    )
-    .await?;
-    record_activity(
-        Some(ctx.firm.id),
-        Some(user.id),
-        "finance.entry.reversed",
-        Some("FinanceEntry"),
-        Some(reversal_id),
-        json!({"reverses_entry_id": id}),
     )
     .await?;
     Ok(Redirect::to(PATH))
@@ -355,7 +379,8 @@ async fn reverse_entry(
 struct TransferInput {
     from_account_id: i64,
     to_account_id: i64,
-    amount_cents: i64,
+    #[validate(required, max_length(40))]
+    amount_brl: String,
     occurred_on: String,
     competence_month: String,
     #[validate(required, max_length(140))]
@@ -365,8 +390,8 @@ struct TransferInput {
 #[laravel::input]
 #[validate(authenticated)]
 struct TransferTargets {
-    from_account_id: Option<i64>,
-    to_account_id: Option<i64>,
+    from_account_id: Option<Value>,
+    to_account_id: Option<Value>,
 }
 
 async fn transfer(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Redirect> {
@@ -377,43 +402,36 @@ async fn transfer(Authenticated(user): Authenticated<User>, request: Request) ->
         to_account_id,
     } = request.parse()?;
     let firm_id = ctx.firm.id;
-    if let Some(id) = from_account_id {
+    if let Some(id) = target_id(from_account_id.as_ref()) {
         ensure_exists(firm_id, "finance_accounts", id).await?;
     }
-    if let Some(id) = to_account_id {
+    if let Some(id) = target_id(to_account_id.as_ref()) {
         ensure_exists(firm_id, "finance_accounts", id).await?;
     }
     let input: TransferInput = request.validate().await?;
+    let amount_cents = finance::parse_brl_cents(&input.amount_brl).filter(|amount| *amount > 0);
     if input.from_account_id == input.to_account_id
-        || !(1..=1_000_000_000_000).contains(&input.amount_cents)
+        || amount_cents.is_none()
         || !valid_date(&input.occurred_on)
         || !valid_competence_month(&input.competence_month)
     {
         return Err(field_error(
-            "amount_cents",
-            "Selecione contas diferentes, valor positivo e datas válidas.",
+            "amount_brl",
+            "Selecione contas diferentes, valor em reais válido e datas válidas.",
         ));
     }
-    finance::transfer(
+    let _group_id = finance::transfer(
         firm_id,
         finance::NewTransfer {
             from_account: input.from_account_id,
             to_account: input.to_account_id,
-            amount_cents: input.amount_cents,
+            amount_cents: amount_cents.expect("amount validated above"),
             occurred_on: &input.occurred_on,
             competence_month: &input.competence_month,
             description: input.description.trim(),
             created_by: ctx.membership.id,
+            audit_user_id: user.id,
         },
-    )
-    .await?;
-    record_activity(
-        Some(firm_id),
-        Some(user.id),
-        "finance.transfer.created",
-        Some("FinanceTransfer"),
-        None,
-        json!({"kind": "transferencia"}),
     )
     .await?;
     Ok(Redirect::to(PATH))
@@ -424,7 +442,7 @@ async fn transfer(Authenticated(user): Authenticated<User>, request: Request) ->
 struct FiscalInput {
     legal_form: String,
     tax_regime: String,
-    revenue_recognition: String,
+    revenue_recognition: Option<String>,
 }
 
 async fn update_fiscal_profile(
@@ -436,7 +454,6 @@ async fn update_fiscal_profile(
     let input: FiscalInput = request.validate().await?;
     if !["autonomo_pf", "sociedade", "sociedade_unipessoal"].contains(&input.legal_form.as_str())
         || !["simples_nacional", "lucro_presumido", "lucro_real", "carne_leao"].contains(&input.tax_regime.as_str())
-        || !["caixa", "competencia"].contains(&input.revenue_recognition.as_str())
     {
         return Err(field_error(
             "tax_regime",
@@ -449,24 +466,39 @@ async fn update_fiscal_profile(
             "Carnê-Leão só pode ser usado por advogado autônomo (PF).",
         ));
     }
-    if input.legal_form == "autonomo_pf" && input.revenue_recognition != "caixa" {
+    let revenue_recognition = if input.legal_form == "autonomo_pf" {
+        "caixa"
+    } else {
+        input
+            .revenue_recognition
+            .as_deref()
+            .unwrap_or(match input.tax_regime.as_str() {
+                "lucro_real" => "competencia",
+                _ => "caixa",
+            })
+    };
+    let explicit_recognition_override = input.revenue_recognition.is_some() && input.legal_form != "autonomo_pf";
+    if !["caixa", "competencia"].contains(&revenue_recognition) {
         return Err(field_error(
             "revenue_recognition",
-            "Para advogado autônomo, o reconhecimento de receita é fixo pelo regime de caixa.",
+            "Selecione uma forma de reconhecimento válida.",
         ));
     }
     let firm_id = ctx.firm.id;
     db::transaction(async |tx| {
+        tx.query("SELECT id FROM firms WHERE id = $1 FOR UPDATE")
+            .bind(firm_id)
+            .select_as::<(i64,)>()
+            .await?;
+        if explicit_recognition_override {
+            tx.query("SET LOCAL actaz.finance_recognition_override = 'on'")
+                .statement()
+                .await?;
+        }
         db::query!(
             tx,
-            "UPDATE firms SET legal_form = {input.legal_form}, tax_regime = {input.tax_regime}
-            WHERE id = {firm_id}"
-        )
-        .update()
-        .await?;
-        db::query!(
-            tx,
-            "UPDATE firms SET revenue_recognition = {input.revenue_recognition}, updated_at = now()
+            "UPDATE firms SET legal_form = {input.legal_form}, tax_regime = {input.tax_regime},
+                revenue_recognition = {revenue_recognition}, updated_at = now()
             WHERE id = {firm_id}"
         )
         .update()
@@ -492,25 +524,15 @@ struct BookFilters {
     until: String,
 }
 
-async fn show_book(
-    Authenticated(user): Authenticated<User>,
-    Query(filters): Query<BookFilters>,
-) -> laravel::Result<Page> {
+async fn show_book(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::view, ctx.firm.id).await?;
     user.authorize(FinancePolicy::view_book, ctx.firm.id).await?;
+    let filters = request.query::<BookFilters>().await?;
     validate_book_filters(&filters)?;
     let rows = finance::book(ctx.firm.id, &filters.from, &filters.until).await?;
-    let receipts_total = rows
-        .iter()
-        .filter(|row| row.direction == "entrada")
-        .map(|row| row.total_cents)
-        .sum::<i64>();
-    let payments_total = rows
-        .iter()
-        .filter(|row| row.direction == "saida")
-        .map(|row| row.total_cents)
-        .sum::<i64>();
+    let receipts_total = finance::checked_total(&rows, "entrada").ok_or_else(|| laravel::abort(500))?;
+    let payments_total = finance::checked_total(&rows, "saida").ok_or_else(|| laravel::abort(500))?;
     Ok(inertia::render(
         "Erp/Finance/Book",
         props! {
@@ -526,34 +548,39 @@ async fn show_book(
     .with_header("cache-control", "private, no-store"))
 }
 
-async fn export_book(
-    Authenticated(user): Authenticated<User>,
-    Query(filters): Query<BookFilters>,
-) -> laravel::Result<Response> {
+async fn export_book(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::view, ctx.firm.id).await?;
     user.authorize(FinancePolicy::view_book, ctx.firm.id).await?;
+    let filters = request.query::<BookFilters>().await?;
     validate_book_filters(&filters)?;
     let rows = finance::book(ctx.firm.id, &filters.from, &filters.until).await?;
-    let mut csv = String::from("categoria,codigo,direcao,total_centavos\r\n");
-    let mut receipts_total = 0_i64;
-    let mut payments_total = 0_i64;
-    for row in rows {
-        if row.direction == "entrada" {
-            receipts_total += row.total_cents;
-        } else {
-            payments_total += row.total_cents;
-        }
+    let mut csv = format!(
+        "{},{},{},{}\r\n",
+        csv_text_cell("categoria"),
+        csv_text_cell("codigo"),
+        csv_text_cell("direcao"),
+        csv_text_cell("total_centavos")
+    );
+    for row in &rows {
         csv.push_str(&format!(
-            "\"{}\",\"{}\",\"{}\",{}\r\n",
-            row.category_name.replace('"', "\"\""),
-            row.category_code,
-            row.direction,
+            "{},{},{},{}\r\n",
+            csv_text_cell(&row.category_name),
+            csv_text_cell(&row.category_code),
+            csv_text_cell(&row.direction),
             row.total_cents
         ));
     }
+    let receipts_total = finance::checked_total(&rows, "entrada").ok_or_else(|| laravel::abort(500))?;
+    let payments_total = finance::checked_total(&rows, "saida").ok_or_else(|| laravel::abort(500))?;
     csv.push_str(&format!(
-        "\"TOTAL DE ENTRADAS\",,,{receipts_total}\r\n\"TOTAL DE SAÍDAS\",,,{payments_total}\r\n"
+        "{},{},,{}\r\n{},{},,{}\r\n",
+        csv_text_cell("TOTAL DE ENTRADAS"),
+        csv_text_cell(""),
+        receipts_total,
+        csv_text_cell("TOTAL DE SAÍDAS"),
+        csv_text_cell(""),
+        payments_total
     ));
     Ok(Download::new("livro-caixa.csv", csv.into_bytes())
         .content_type("text/csv; charset=utf-8")
@@ -562,6 +589,27 @@ async fn export_book(
             ("x-content-type-options", "nosniff"),
         ])
         .into_response())
+}
+
+pub fn csv_text_cell(value: &str) -> String {
+    let needs_prefix = value
+        .chars()
+        .next()
+        .is_some_and(|first| matches!(first, '=' | '+' | '-' | '@' | '\t' | '\r'));
+    let escaped = if needs_prefix {
+        format!("'{value}")
+    } else {
+        value.to_owned()
+    };
+    format!("\"{}\"", escaped.replace('"', "\"\""))
+}
+
+fn target_id(value: Option<&Value>) -> Option<i64> {
+    match value? {
+        Value::Number(number) => number.as_i64(),
+        Value::String(id) => id.parse().ok(),
+        _ => None,
+    }
 }
 
 fn validate_book_filters(filters: &BookFilters) -> laravel::Result<()> {
