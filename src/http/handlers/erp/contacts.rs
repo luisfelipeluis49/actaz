@@ -6,7 +6,7 @@ use laravel::validation::InvalidInput;
 use serde::Serialize;
 use serde_json::json;
 
-use super::{contact_interactions, follow_ups, funnel};
+use super::{contact_interactions, follow_ups, funnel, intake_checklists};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::contact_consent::{ConsentPurpose, ContactConsentPolicy};
 use crate::models::contact_interaction::ContactInteractionPolicy;
@@ -197,6 +197,12 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(contact_id): 
     let interactions = contact_interactions::timeline(ctx.firm.id, contact.id, legal_triage).await?;
     let opportunities = funnel::contact_opportunities(ctx.firm.id, contact.id).await?;
     let follow_ups = follow_ups::for_contact(&user, ctx.firm.id, contact.id).await?;
+    let checklists = intake_checklists::for_contact(ctx.firm.id, contact.id).await?;
+    let checklist_templates = if can_revoke {
+        intake_checklists::template_options(ctx.firm.id).await?
+    } else {
+        Vec::new()
+    };
     let can_edit_opportunities = legal_triage && OpportunityPolicy::manage(&user, ctx.firm.id).await;
     let opportunity_members = if can_edit_opportunities {
         funnel::eligible_members(ctx.firm.id).await?
@@ -222,6 +228,8 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(contact_id): 
             can_manage_conflicts => OpportunityPolicy::manage_conflicts(&user, ctx.firm.id).await,
             can_edit_opportunities => can_edit_opportunities,
             follow_ups => follow_ups,
+            checklists => checklists,
+            checklist_templates => checklist_templates,
         },
     )
     .without_ssr()
