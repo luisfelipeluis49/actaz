@@ -115,6 +115,12 @@ async fn seed_permissions() -> laravel::Result<Vec<Permission>> {
         ("law.documents.manage", "law", "Gerenciar contratos e GED"),
         ("law.billing.manage", "law", "Gerenciar honorários e faturamento"),
         ("adm.finances.manage", "adm", "Gerenciar contas a pagar e receber"),
+        ("finance.view", "finance", "Visualizar contas e lançamentos financeiros"),
+        (
+            "finance.manage",
+            "finance",
+            "Gerenciar contas e lançamentos financeiros",
+        ),
         ("adm.users.manage", "adm", "Gerenciar usuários e perfis de acesso"),
         ("adm.reports.view", "adm", "Visualizar relatórios gerenciais"),
         ("agenda.view", "shared", "Visualizar agenda e quadro de tarefas"),

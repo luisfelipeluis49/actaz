@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { checklistText, crm, followUpText, funnelText, reportText, retentionText } from '../i18n/crm';
 import { ptBR } from '../i18n/pt-BR';
 import { siteIdentityText } from '../i18n/siteIdentity';
+import { financeText } from '../i18n/finance';
 
 interface NavSection {
     title: string;
@@ -18,6 +19,10 @@ interface NavSection {
 }
 
 const NAV_SECTIONS: NavSection[] = [
+    {
+        title: financeText.title,
+        items: [{ label: financeText.title, href: '/erp/financeiro', permission: 'finance.view' }],
+    },
     {
         title: ptBR.areas.crm,
         items: [
@@ -145,21 +150,22 @@ export default function ErpLayout({ firmName, title, children, compact = false }
                 </div>
 
                 <nav aria-label="Navegação principal" className="flex-1 overflow-y-auto px-3 py-4 space-y-6">
-                    {NAV_SECTIONS.map((section) => (
-                        <div key={section.title}>
-                            <h2 className="px-3 text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
-                                {section.title}
-                            </h2>
-                            <ul className="space-y-1">
-                                {section.items
-                                    .filter(
-                                        (item) =>
-                                            (!item.permission || permissions.includes(item.permission)) &&
-                                            (!item.administratorOnly || page.props.auth?.is_administrator) &&
-                                            (!item.requiresFollowUpEligibility ||
-                                                page.props.auth?.can_receive_follow_ups),
-                                    )
-                                    .map((item) => (
+                    {NAV_SECTIONS.map((section) => {
+                        const visibleItems = section.items.filter(
+                            (item) =>
+                                (!item.permission || permissions.includes(item.permission)) &&
+                                (!item.administratorOnly || page.props.auth?.is_administrator) &&
+                                (!item.requiresFollowUpEligibility || page.props.auth?.can_receive_follow_ups),
+                        );
+                        const hasSiteIdentity = section.title === ptBR.areas.adm && siteIdentity;
+                        if (visibleItems.length === 0 && !hasSiteIdentity) return null;
+                        return (
+                            <div key={section.title}>
+                                <h2 className="px-3 text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
+                                    {section.title}
+                                </h2>
+                                <ul className="space-y-1">
+                                    {visibleItems.map((item) => (
                                         <li key={item.href}>
                                             <Link
                                                 href={item.href}
@@ -169,19 +175,20 @@ export default function ErpLayout({ firmName, title, children, compact = false }
                                             </Link>
                                         </li>
                                     ))}
-                                {section.title === ptBR.areas.adm && siteIdentity && (
-                                    <li>
-                                        <Link
-                                            href={siteIdentityPath}
-                                            className="block rounded-md px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-800 hover:text-white transition-colors"
-                                        >
-                                            {siteIdentityText.settings}
-                                        </Link>
-                                    </li>
-                                )}
-                            </ul>
-                        </div>
-                    ))}
+                                    {hasSiteIdentity && (
+                                        <li>
+                                            <Link
+                                                href={siteIdentityPath}
+                                                className="block rounded-md px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-800 hover:text-white transition-colors"
+                                            >
+                                                {siteIdentityText.settings}
+                                            </Link>
+                                        </li>
+                                    )}
+                                </ul>
+                            </div>
+                        );
+                    })}
                 </nav>
 
                 <div className="px-5 py-4 border-t border-slate-800 flex items-center justify-between gap-2">

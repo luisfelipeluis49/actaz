@@ -15,6 +15,7 @@ pub mod deadline_workflow;
 pub mod djen_tribunal;
 pub mod expert_examination;
 pub mod filing_proof;
+pub mod finance;
 pub mod firm;
 // Follow-ups (#36)
 pub mod follow_up;
@@ -51,6 +52,7 @@ pub use deadline_review::{DeadlineReview, DeadlineReviewPolicy};
 pub use djen_tribunal::{DjenTribunal, DjenTribunalPolicy};
 pub use expert_examination::{ExpertExamination, ExpertExaminationFactory, ExpertExaminationPolicy};
 pub use filing_proof::{FilingProof, FilingProofPolicy};
+pub use finance::FinancePolicy;
 pub use firm::{FaqItem, Firm, FirmFactory, FirmPolicy};
 pub use follow_up::{FollowUp, FollowUpPolicy};
 pub use hearing::{Hearing, HearingFactory, HearingPolicy};
