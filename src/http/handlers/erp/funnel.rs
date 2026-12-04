@@ -425,9 +425,15 @@ async fn set_assistant(
 ) -> laravel::Result<Redirect> {
     let firm_id = FirmContext::resolve_for_user(&user).await?.firm.id;
     let contact_id = db::transaction(async |tx| {
+        // ADR 0023 lock order: firm, contact, membership, opportunity.
         lock_funnel(tx, firm_id).await?;
-        let opportunity = find_opportunity(firm_id, id).await?;
-        user.authorize(OpportunityPolicy::set_assistant, &opportunity).await?;
+        let contact_id = find_opportunity(firm_id, id).await?.contact_id;
+        tx.query("SELECT id FROM contacts WHERE firm_id = $1 AND id = $2 FOR UPDATE")
+            .bind(firm_id)
+            .bind(contact_id)
+            .scalar::<i64>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
         let input: AssistantInput = request.parse()?;
         let assistant = if let Some(member_id) = input.assistant_membership_id {
             Some(

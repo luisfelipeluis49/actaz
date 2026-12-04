@@ -179,7 +179,12 @@ pub async fn store(
                 Some(original) => original.opportunity_id,
                 None => linked_opportunity,
             }
-            .ok_or_else(|| laravel::abort(403))?;
+            .ok_or_else(|| {
+                field_error(
+                    "opportunity_id",
+                    "Vincule a interação a uma oportunidade em que você atua como assistente.",
+                )
+            })?;
             let opportunity = crate::services::crm_funnel::lock_opportunity(firm_id, id).await?;
             user.authorize(OpportunityPolicy::assist, &opportunity).await?;
             legal_access = true;

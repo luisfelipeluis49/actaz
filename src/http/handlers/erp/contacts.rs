@@ -12,7 +12,7 @@ use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::contact_consent::{ConsentPurpose, ContactConsentPolicy};
 use crate::models::contact_interaction::ContactInteractionPolicy;
 use crate::models::opportunity::OpportunityPolicy;
-use crate::models::{Contact, ContactPolicy, Profile, User};
+use crate::models::{Contact, ContactPolicy, Profile, User, record_activity};
 use crate::services::contact_intake::{self, ConsentChoices, IntakeChannel, LeadIntake};
 
 pub fn routes(route: &mut Router) {
@@ -331,6 +331,16 @@ async fn update_triage(
             subject: input.subject.filter(|value| !value.trim().is_empty()),
             description: input.description.filter(|value| !value.trim().is_empty()),
         })
+        .await?;
+        // The audit records that triage changed, never its content (rule 6, LGPD minimization).
+        record_activity(
+            Some(firm_id),
+            Some(user.id),
+            "contact.triage_updated",
+            Some("Contact"),
+            Some(contact_id),
+            json!({"contact_id": contact_id, "opportunity_id": id}),
+        )
         .await?;
         Ok::<_, laravel::Error>(contact_id)
     })

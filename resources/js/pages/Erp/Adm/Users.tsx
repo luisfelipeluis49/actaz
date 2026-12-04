@@ -140,10 +140,17 @@ export default function Users({
                                                 <>
                                                     <label htmlFor={`kind-${member.id}`}>{supervision.kind}</label>
                                                     <select
+                                                        key={`kind-${member.supervision_kind}`}
                                                         id={`kind-${member.id}`}
                                                         name="supervision_kind"
                                                         defaultValue={member.supervision_kind ?? ''}
                                                         className="rounded border border-slate-500 p-2"
+                                                        aria-invalid={Boolean(fields.supervision_kind)}
+                                                        aria-describedby={
+                                                            fields.supervision_kind || fields.supervisor_membership_id
+                                                                ? `supervision-error-${member.id}`
+                                                                : undefined
+                                                        }
                                                     >
                                                         {Object.entries(supervision.kinds).map(([key, label]) => (
                                                             <option key={key} value={key}>
@@ -155,10 +162,17 @@ export default function Users({
                                                         {supervision.supervisor}
                                                     </label>
                                                     <select
+                                                        key={`supervisor-${member.supervisor_membership_id}`}
                                                         id={`supervisor-${member.id}`}
                                                         name="supervisor_membership_id"
                                                         defaultValue={member.supervisor_membership_id ?? ''}
                                                         className="rounded border border-slate-500 p-2"
+                                                        aria-invalid={Boolean(fields.supervisor_membership_id)}
+                                                        aria-describedby={
+                                                            fields.supervision_kind || fields.supervisor_membership_id
+                                                                ? `supervision-error-${member.id}`
+                                                                : undefined
+                                                        }
                                                     >
                                                         <option value="">{supervision.noSupervisor}</option>
                                                         {members
@@ -183,7 +197,11 @@ export default function Users({
                                                             ))}
                                                     </select>
                                                     {(fields.supervision_kind || fields.supervisor_membership_id) && (
-                                                        <p role="alert" className="text-red-800">
+                                                        <p
+                                                            id={`supervision-error-${member.id}`}
+                                                            role="alert"
+                                                            className="text-red-800"
+                                                        >
                                                             {fields.supervision_kind || fields.supervisor_membership_id}
                                                         </p>
                                                     )}

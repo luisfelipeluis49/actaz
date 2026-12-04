@@ -389,6 +389,7 @@ async fn seed_demo_users(firm: &Firm, profiles: &[Profile]) -> laravel::Result<(
             "UPDATE firm_user AS member SET supervision_kind = 'estagiario',
             supervisor_membership_id = {supervisor_id} FROM users
             WHERE member.firm_id = {firm_id} AND member.profile_id = {assistant_profile} AND member.active
+                AND member.supervisor_membership_id IS NULL
                 AND users.id = member.user_id AND users.email = 'supervisionado@gammarogoncalves.com.br'
             RETURNING member.id"
         )
@@ -405,7 +406,8 @@ async fn seed_demo_users(firm: &Firm, profiles: &[Profile]) -> laravel::Result<(
     Ok(())
 }
 
-async fn seed_supervision_opportunity(firm_id: i64, supervisor_id: i64, assistant_id: i64) -> laravel::Result<()> {
+/// Seeds one assisted opportunity. Idempotent: an existing opportunity for the demo contact is left alone.
+pub async fn seed_supervision_opportunity(firm_id: i64, supervisor_id: i64, assistant_id: i64) -> laravel::Result<()> {
     laravel::db::transaction(async |tx| {
         crate::services::crm_funnel::lock_funnel(tx, firm_id).await?;
         let contact_id = query!("SELECT id FROM contacts WHERE firm_id = {firm_id}

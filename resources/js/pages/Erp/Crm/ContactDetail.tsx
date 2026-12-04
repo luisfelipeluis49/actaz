@@ -224,12 +224,11 @@ export default function ContactDetail({
                 <ContactInteractions
                     contactId={contact.id}
                     opportunities={
-                        assisted_ids.length
-                            ? opportunities.filter(({ id }) => assisted_ids.includes(id))
-                            : opportunities
+                        is_supervised ? opportunities.filter(({ id }) => assisted_ids.includes(id)) : opportunities
                     }
                     page={interactions}
                     canLog={can_log_interactions}
+                    requireOpportunity={is_supervised}
                     legalAccess={legal_interactions}
                 />
             </div>

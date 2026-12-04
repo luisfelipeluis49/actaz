@@ -38,7 +38,7 @@ impl inertia::Middleware for HandleInertiaRequests {
             _ => Value::Null,
         };
         let supervisor_name = match &membership {
-            Some(member) if request.path().starts_with("/erp/crm/") => {
+            Some(member) if request.path().starts_with("/erp/crm/") && member.supervisor_membership_id.is_some() => {
                 let firm_id = member.firm_id;
                 let supervisor_id = member.supervisor_membership_id;
                 laravel::db::query!(

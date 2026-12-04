@@ -183,6 +183,7 @@ export const funnelText = {
     stageSaved: 'Etapas atualizadas.',
     noLinkedOpportunity: 'Sem vínculo',
     interactionOpportunity: 'Oportunidade (opcional)',
+    interactionOpportunityRequired: 'Oportunidade em que você atua',
     linkedOpportunity: 'Oportunidade',
     stage: 'Etapa',
     status: 'Situação',
