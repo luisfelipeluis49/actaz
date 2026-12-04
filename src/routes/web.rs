@@ -51,6 +51,7 @@ pub fn routes(route: &mut Router) {
         // CRM modules
         erp::funnel::routes(route);
         erp::intake_checklists::routes(route);
+        erp::proposals::routes(route);
         erp::contacts::routes(route);
         erp::follow_ups::routes(route);
         route.get("/erp/crm/captura", |u: Authenticated<User>| async move {

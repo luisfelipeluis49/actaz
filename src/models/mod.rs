@@ -26,7 +26,10 @@ pub mod legal_case;
 pub mod member_oab_registration;
 pub mod opportunity;
 pub mod profile;
+pub mod proposal;
+pub mod proposal_template;
 pub mod publication;
+pub mod seccional_fee_minimum;
 // Stagnation alerts (#31)
 pub mod publication_review;
 pub mod sealed_case_view;

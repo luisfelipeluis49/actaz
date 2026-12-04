@@ -49,11 +49,14 @@ pub async fn rotate_keys(console: &mut Console) -> laravel::Result<()> {
     let (contact_count, consent_count, interaction_count) = rotate_crm().await?;
     let (opposing_party_count, clearance_count) = rotate_conflict_evidence().await?;
 
+    let (proposal_count, template_count) = rotate_proposals().await?;
+
     console.success(format!(
         "{case_count} processos reindexados/recriptografados, {credential_count} credenciais recriptografadas, \
          {domicilio_count} registros do Domicílio atualizados, {contact_count} contatos e \
          {consent_count} registros de consentimento e {interaction_count} interações recriptografados. \
-         {opposing_party_count} documentos de partes contrárias e {clearance_count} justificativas recriptografados."
+         {opposing_party_count} documentos de partes contrárias e {clearance_count} justificativas recriptografados. \
+         {proposal_count} propostas e {template_count} modelos recriptografados."
     ));
     Ok(())
 }
@@ -181,6 +184,37 @@ async fn rotate_conflict_evidence() -> laravel::Result<(u64, u64)> {
     })
     .await?;
     Ok((parties, clearances))
+}
+
+async fn rotate_proposals() -> laravel::Result<(u64, u64)> {
+    db::transaction(async |tx| {
+        // The exclusive lock keeps the guard enabled for every other session.
+        tx.query("ALTER TABLE proposals DISABLE TRIGGER guard_proposal_version")
+            .statement()
+            .await?;
+        let proposals = rotate_text_pairs(
+            tx,
+            "SELECT id, firm_id, terms AS first, issuance AS second FROM proposals
+             WHERE id > $1 ORDER BY id LIMIT 100",
+            "UPDATE proposals SET terms = COALESCE($1, terms), issuance = COALESCE($2, issuance)
+             WHERE firm_id = $3 AND id = $4",
+        )
+        .await?;
+        tx.query("ALTER TABLE proposals ENABLE TRIGGER guard_proposal_version")
+            .statement()
+            .await?;
+
+        let templates = rotate_text_pairs(
+            tx,
+            "SELECT id, firm_id, defaults AS first, NULL::text AS second FROM proposal_templates
+             WHERE id > $1 ORDER BY id LIMIT 100 FOR UPDATE",
+            "UPDATE proposal_templates SET defaults = $1
+             WHERE $2::text IS NULL AND firm_id = $3 AND id = $4",
+        )
+        .await?;
+        Ok((proposals, templates))
+    })
+    .await
 }
 
 async fn rotate_text_pairs(

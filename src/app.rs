@@ -44,6 +44,10 @@ pub fn configure() -> ApplicationBuilder {
                 "document",
                 "justification",
                 "waiver_reason",
+                // Proposal and fee-table forms carry confidential pricing and terms.
+                "terms",
+                "pricing",
+                "minimum_cents",
             ]);
         })
         .with_middleware(|middleware, _| {

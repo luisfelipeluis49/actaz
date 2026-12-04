@@ -2,6 +2,7 @@ pub mod blind_index;
 pub mod br_phone;
 pub mod cnj;
 pub mod deadlines;
+pub mod fees;
 pub mod i18n;
 pub mod money;
 pub mod oab;
