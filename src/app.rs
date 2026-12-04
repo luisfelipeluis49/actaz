@@ -43,6 +43,7 @@ pub fn configure() -> ApplicationBuilder {
                 "party_name",
                 "document",
                 "justification",
+                "waiver_reason",
             ]);
         })
         .with_middleware(|middleware, _| {

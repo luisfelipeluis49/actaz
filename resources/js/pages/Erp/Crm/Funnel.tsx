@@ -1,4 +1,4 @@
-import { Head, Link, router } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import { type FormEvent, useRef, useState } from 'react';
 import { CrmField, crmButton, crmField } from '../../../components/crm/Fields';
 import FunnelStages, { type Stage } from '../../../components/crm/FunnelStages';
@@ -9,7 +9,7 @@ import OpportunityConflicts, {
 } from '../../../components/crm/OpportunityConflicts';
 import { busyProps, usePendingFocus } from '../../../components/crm/focus';
 import { formatIsoDateBR } from '../../../i18n/cases';
-import { followUpText, funnelText as text, lossReasons, practiceAreas } from '../../../i18n/crm';
+import { checklistText, followUpText, funnelText as text, lossReasons, practiceAreas } from '../../../i18n/crm';
 import ErpLayout from '../../../layouts/ErpLayout';
 
 interface Card {
@@ -24,7 +24,10 @@ interface Card {
     age_days: number;
     next_follow_up_on: string | null;
     follow_up_due: boolean;
+    required_checklist_pending_count: number;
 }
+
+type PendingItem = { id: number; checklist: string; label: string };
 
 interface OlderOutcomes {
     stage_id: number;
@@ -58,6 +61,8 @@ export default function Funnel({
     can_manage_stages,
     can_manage_conflicts,
 }: Props) {
+    const flashItems = usePage().flash.intake_pending_items;
+    const pendingItems = Array.isArray(flashItems) ? (flashItems as PendingItem[]) : [];
     const [member, setMember] = useState('');
     const [area, setArea] = useState('');
     const [status, setStatus] = useState('');
@@ -195,6 +200,20 @@ export default function Funnel({
                 <p role="status" className={status ? 'text-sm text-slate-700' : 'sr-only'}>
                     {status}
                 </p>
+                <div role="alert">
+                    {pendingItems.length > 0 && (
+                        <div className="rounded-lg border border-amber-500 bg-amber-50 p-3 text-sm text-amber-950">
+                            <p className="font-semibold">{checklistText.winWarning}</p>
+                            <ul className="list-disc pl-5 [overflow-wrap:anywhere]">
+                                {pendingItems.map((item) => (
+                                    <li key={item.id}>
+                                        {item.checklist} · {item.label}
+                                    </li>
+                                ))}
+                            </ul>
+                        </div>
+                    )}
+                </div>
                 <section aria-label={text.board} className="relative overflow-x-auto px-1 pb-4">
                     <div className="flex min-w-max items-start gap-3">
                         {stages.map((stage) => {
@@ -317,6 +336,16 @@ export default function Funnel({
                                                                         : followUpText.next(
                                                                               formatIsoDateBR(card.next_follow_up_on),
                                                                           )}
+                                                                </dd>
+                                                            </div>
+                                                        )}
+                                                        {card.required_checklist_pending_count > 0 && (
+                                                            <div>
+                                                                <dt className="sr-only">{checklistText.checklists}</dt>
+                                                                <dd className="inline-block rounded bg-amber-50 px-2 font-medium text-amber-950">
+                                                                    {checklistText.requiredPending(
+                                                                        card.required_checklist_pending_count,
+                                                                    )}
                                                                 </dd>
                                                             </div>
                                                         )}

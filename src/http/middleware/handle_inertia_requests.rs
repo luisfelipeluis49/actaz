@@ -15,15 +15,16 @@ impl inertia::Middleware for HandleInertiaRequests {
             Some(user) => FirmUser::active_for_user(user.id).await?,
             None => None,
         };
-        let (permissions, can_receive_follow_ups) = match &membership {
+        let (permissions, can_receive_follow_ups, is_administrator) = match &membership {
             Some(membership) => {
                 let profile = Profile::find_or_fail(membership.profile_id).await?;
                 (
                     membership.permission_keys().await?,
                     matches!(profile.name.as_str(), "Administrator" | "AutonomousLawyer"),
+                    profile.name == "Administrator",
                 )
             }
-            None => (Vec::new(), false),
+            None => (Vec::new(), false, false),
         };
         let site_identity = match &membership {
             Some(member)
@@ -46,6 +47,7 @@ impl inertia::Middleware for HandleInertiaRequests {
                 user => user,
                 permissions => permissions,
                 can_receive_follow_ups => can_receive_follow_ups,
+                is_administrator => is_administrator,
             },
         })
     }

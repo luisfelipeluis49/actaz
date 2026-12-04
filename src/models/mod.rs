@@ -20,6 +20,8 @@ pub mod firm;
 pub mod follow_up;
 pub mod funnel_stage;
 pub mod hearing;
+pub mod intake_checklist;
+pub mod intake_checklist_template;
 pub mod legal_case;
 pub mod member_oab_registration;
 pub mod opportunity;

@@ -1,13 +1,19 @@
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
-import { crm, followUpText, funnelText } from '../i18n/crm';
+import { checklistText, crm, followUpText, funnelText } from '../i18n/crm';
 import { ptBR } from '../i18n/pt-BR';
 import { siteIdentityText } from '../i18n/siteIdentity';
 
 interface NavSection {
     title: string;
     /** `permission`: show the link only to users whose profile has it (the server still checks every request). */
-    items: { label: string; href: string; permission?: string; requiresFollowUpEligibility?: boolean }[];
+    items: {
+        label: string;
+        href: string;
+        permission?: string;
+        requiresFollowUpEligibility?: boolean;
+        administratorOnly?: boolean;
+    }[];
 }
 
 const NAV_SECTIONS: NavSection[] = [
@@ -37,7 +43,7 @@ const NAV_SECTIONS: NavSection[] = [
                 href: '/erp/crm/triagem',
                 permission: 'crm.contacts.manage',
             },
-            { label: 'Contratos & Documentos', href: '/erp/crm/contratos' },
+            { label: checklistText.templates, href: '/erp/crm/checklist-templates', administratorOnly: true },
         ],
     },
     {
@@ -106,7 +112,12 @@ interface ErpLayoutProps {
 
 export default function ErpLayout({ firmName, title, children }: ErpLayoutProps) {
     const page = usePage<{
-        auth?: { user?: { name: string; email: string }; permissions?: string[]; can_receive_follow_ups?: boolean };
+        auth?: {
+            user?: { name: string; email: string };
+            permissions?: string[];
+            can_receive_follow_ups?: boolean;
+            is_administrator?: boolean;
+        };
         siteIdentity?: SiteIdentityChecklist | null;
     }>();
     const siteIdentity = page.props.siteIdentity;
@@ -137,6 +148,7 @@ export default function ErpLayout({ firmName, title, children }: ErpLayoutProps)
                                     .filter(
                                         (item) =>
                                             (!item.permission || permissions.includes(item.permission)) &&
+                                            (!item.administratorOnly || page.props.auth?.is_administrator) &&
                                             (!item.requiresFollowUpEligibility ||
                                                 page.props.auth?.can_receive_follow_ups),
                                     )

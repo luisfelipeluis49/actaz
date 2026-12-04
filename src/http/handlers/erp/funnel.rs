@@ -7,6 +7,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use super::contacts::{can_perform_legal_triage, find_contact};
+use super::intake_checklists;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::funnel_stage::{FunnelStage, FunnelStagePolicy};
 use crate::models::opportunity::{LOSS_REASONS, OpportunityPolicy, PRACTICE_AREAS};
@@ -39,6 +40,7 @@ struct Card {
     /// Earliest open follow-up (#36), and whether one is already due; no N+1, one subquery per card in the query.
     next_follow_up_on: Option<civil::Date>,
     follow_up_due: bool,
+    required_checklist_pending_count: i64,
 }
 
 /// Won and lost columns show outcomes from this many days back.
@@ -126,6 +128,14 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
                     AND follow_up.status = 'due')"
             )
             .alias("follow_up_due"),
+            db::raw!(
+                "(SELECT count(*) FROM intake_checklists AS checklist
+                   JOIN intake_checklist_items AS item
+                     ON item.firm_id = checklist.firm_id AND item.checklist_id = checklist.id
+                  WHERE checklist.firm_id = opportunity.firm_id AND checklist.opportunity_id = opportunity.id
+                    AND item.required AND item.status = 'pendente')"
+            )
+            .alias("required_checklist_pending_count"),
         ))
         .order_by(col("opportunity.created_at").desc())
         .order_by(col("opportunity.id").desc())
@@ -179,7 +189,7 @@ async fn move_card(
 ) -> laravel::Result<Response> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let firm_id = ctx.firm.id;
-    db::transaction(async |tx| {
+    let (newly_won, conflict_response) = db::transaction(async |tx| {
         lock_funnel(tx, firm_id).await?;
         let opportunity = find_opportunity(firm_id, id).await?;
         user.authorize(OpportunityPolicy::manage, firm_id).await?;
@@ -207,15 +217,27 @@ async fn move_card(
                 "Informe o motivo somente ao registrar uma perda.",
             ));
         }
+        let newly_won = stage.kind == "won" && stage.id != opportunity.stage_id;
         if let Some(report) = crm_funnel::move_to_stage(opportunity, stage, &user, reason).await? {
             let message = report.message.unwrap_or(crm_conflicts::BLOCK_MESSAGE);
             let mut body = json!(report);
             body["message"] = json!(message);
-            return Ok(super::opportunity_conflicts::json_response(StatusCode::CONFLICT, body));
+            return Ok((false, Some(super::opportunity_conflicts::json_response(StatusCode::CONFLICT, body))));
         }
-        Ok(Redirect::to(BOARD).into_response())
+        Ok((newly_won, None))
     })
-    .await
+    .await?;
+    if let Some(response) = conflict_response {
+        return Ok(response);
+    }
+    if newly_won {
+        match intake_checklists::required_pending(firm_id, id).await {
+            Ok(items) if !items.is_empty() => inertia::flash("intake_pending_items", items)?,
+            Ok(_) => {}
+            Err(error) => tracing::warn!(%error, firm_id, opportunity_id = id, "intake checklist warning unavailable"),
+        }
+    }
+    Ok(Redirect::to(BOARD).into_response())
 }
 
 #[laravel::input]

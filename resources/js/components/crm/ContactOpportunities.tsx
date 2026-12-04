@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { funnelText as text, lossReasons, opportunityStatuses, practiceAreas } from '../../i18n/crm';
 import OpportunityConflicts from './OpportunityConflicts';
 import { CrmField, crmButton, crmField } from './Fields';
+import OpportunityChecklists, { type ChecklistTemplateOption, type IntakeChecklist } from './IntakeChecklists';
 import { busyProps, usePendingFocus } from './focus';
 
 export interface ContactOpportunity {
@@ -108,12 +109,18 @@ export default function ContactOpportunities({
     members,
     canEdit,
     canManageConflicts,
+    checklists,
+    checklistTemplates,
+    canManageChecklists,
 }: {
     contactId: number;
     opportunities: ContactOpportunity[];
     members: Member[];
     canEdit: boolean;
     canManageConflicts: boolean;
+    checklists: IntakeChecklist[];
+    checklistTemplates: ChecklistTemplateOption[];
+    canManageChecklists: boolean;
 }) {
     const [editing, setEditing] = useState<number | null>(null);
     const [notice, setNotice] = useState('');
@@ -159,6 +166,14 @@ export default function ContactOpportunities({
                             {canManageConflicts && (
                                 <OpportunityConflicts opportunityId={opportunity.id} title={opportunity.title} />
                             )}
+                            <OpportunityChecklists
+                                opportunityId={opportunity.id}
+                                checklists={checklists.filter(
+                                    (checklist) => checklist.opportunity_id === opportunity.id,
+                                )}
+                                templates={checklistTemplates}
+                                canManage={canManageChecklists}
+                            />
                             {canEdit &&
                                 (editing === opportunity.id ? (
                                     <Form

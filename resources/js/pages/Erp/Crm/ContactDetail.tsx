@@ -4,6 +4,7 @@ import ContactInteractions, { type InteractionPage } from '../../../components/c
 import ContactOpportunities, { type ContactOpportunity } from '../../../components/crm/ContactOpportunities';
 import { crmButton } from '../../../components/crm/Fields';
 import ContactFollowUps, { type FollowUp } from '../../../components/crm/FollowUps';
+import type { ChecklistTemplateOption, IntakeChecklist } from '../../../components/crm/IntakeChecklists';
 import { formatTimestampBR } from '../../../i18n/cases';
 import { consentPurposeLabels, crm, type ConsentPurpose } from '../../../i18n/crm';
 import ErpLayout from '../../../layouts/ErpLayout';
@@ -34,6 +35,8 @@ interface Props {
     can_edit_opportunities: boolean;
     follow_ups: FollowUp[];
     can_manage_conflicts: boolean;
+    checklists: IntakeChecklist[];
+    checklist_templates: ChecklistTemplateOption[];
 }
 
 export default function ContactDetail({
@@ -51,6 +54,8 @@ export default function ContactDetail({
     can_edit_opportunities,
     follow_ups,
     can_manage_conflicts,
+    checklists,
+    checklist_templates,
 }: Props) {
     const form = useForm({});
     const { url } = usePage();
@@ -146,6 +151,9 @@ export default function ContactDetail({
                     members={opportunity_members}
                     canEdit={can_edit_opportunities}
                     canManageConflicts={can_manage_conflicts}
+                    checklists={checklists}
+                    checklistTemplates={checklist_templates}
+                    canManageChecklists={can_revoke}
                 />
                 <ContactFollowUps followUps={follow_ups} />
                 <ContactInteractions

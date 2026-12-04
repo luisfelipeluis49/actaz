@@ -295,3 +295,50 @@ export const conflictText = {
     resultChanged: 'Os resultados mudaram. Verifique os conflitos novamente antes de liberar.',
     forbidden: 'Seu perfil não permite esta operação.',
 } as const;
+
+export const checklistStatuses = {
+    pendente: 'Pendente',
+    recebido: 'Recebido',
+    dispensado: 'Dispensado',
+} as const;
+
+export const checklistKinds = {
+    documento: 'Documento',
+    tarefa: 'Tarefa',
+} as const;
+
+export const checklistText = {
+    templates: 'Modelos de checklist',
+    checklists: 'Checklists de entrada',
+    noChecklists: 'Nenhum checklist aplicado.',
+    noTemplates: 'Nenhum modelo disponível.',
+    selectTemplate: 'Selecione um modelo',
+    apply: 'Aplicar modelo',
+    applied: 'Checklist aplicado.',
+    progress: (received: number, total: number) => `${received} de ${total} recebidos`,
+    waived: (count: number) => `${count} ${count === 1 ? 'dispensado' : 'dispensados'}`,
+    requiredPending: (count: number) =>
+        count === 1 ? '1 item obrigatório pendente' : `${count} itens obrigatórios pendentes`,
+    winWarning: 'Oportunidade ganha com itens obrigatórios pendentes',
+    required: 'Obrigatório',
+    optional: 'Opcional',
+    status: 'Status',
+    updateStatus: 'Atualizar status',
+    reason: 'Motivo da dispensa',
+    reasonHelp: 'Descreva o motivo em até 160 caracteres. Não inclua dados pessoais.',
+    updatedBy: (name: string) => `Último registro por ${name}`,
+    statusSaved: 'Status salvo.',
+    newTemplate: 'Novo modelo',
+    templateName: 'Nome do modelo',
+    anyArea: 'Todas as áreas',
+    templateHelp: 'Use nomes e itens genéricos. As alterações valem para as próximas aplicações do modelo.',
+    item: (position: number) => `Item ${position}`,
+    itemLabel: 'Nome do item',
+    kind: 'Tipo',
+    addItem: 'Adicionar item',
+    removeItem: 'Remover item',
+    moveUp: 'Mover item para cima',
+    moveDown: 'Mover item para baixo',
+    save: 'Salvar',
+    templateSaved: 'Modelo salvo.',
+} as const;

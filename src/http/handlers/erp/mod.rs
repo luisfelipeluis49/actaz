@@ -9,6 +9,7 @@ pub mod follow_ups;
 pub mod funnel;
 mod funnel_stages;
 mod opportunity_conflicts;
+pub mod intake_checklists;
 
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::User;

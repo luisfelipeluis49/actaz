@@ -1,4 +1,5 @@
 pub mod court_calendar;
+mod intake_checklists;
 
 use laravel::db::seeder;
 use laravel::model::create;
@@ -17,6 +18,7 @@ pub async fn database() -> laravel::Result<()> {
     court_calendar::seed().await?;
     // Stagnation alerts (#31)
     seed_stagnation_rule(&firm).await?;
+    intake_checklists::seed().await?;
 
     Ok(())
 }

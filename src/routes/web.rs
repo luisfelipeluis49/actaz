@@ -50,6 +50,7 @@ pub fn routes(route: &mut Router) {
 
         // CRM modules
         erp::funnel::routes(route);
+        erp::intake_checklists::routes(route);
         erp::contacts::routes(route);
         erp::follow_ups::routes(route);
         route.get("/erp/crm/captura", |u: Authenticated<User>| async move {
@@ -62,16 +63,7 @@ pub fn routes(route: &mut Router) {
             )
             .await
         });
-        route.get("/erp/crm/contratos", |u: Authenticated<User>| async move {
-            erp::module_placeholder(
-                u,
-                "crm",
-                "contratos",
-                "Contratos & Documentos (CRM)",
-                "Checklists de entrada, geração e assinatura eletrônica.",
-            )
-            .await
-        });
+        route.get("/erp/crm/contratos", || async { Redirect::to("/erp/crm/contacts") });
         // Law (Jurídico) modules
         // Case registry and dossier (#23)
         route.get("/erp/juridico/processos", law::cases::index);
