@@ -1,7 +1,7 @@
 import { Link, useForm } from '@inertiajs/react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { formatTimestampBR } from '../../i18n/cases';
-import { crm, interactionDirections, interactionKinds, interactionText as text } from '../../i18n/crm';
+import { crm, funnelText, interactionDirections, interactionKinds, interactionText as text } from '../../i18n/crm';
 import { CrmField, crmButton, crmField } from './Fields';
 
 type Kind = keyof typeof interactionKinds;
@@ -19,6 +19,7 @@ interface VisibleInteraction extends InteractionMetadata {
     summary: string | null;
     corrected: boolean;
     corrects_interaction_id: number | null;
+    opportunity_id: number | null;
 }
 
 export interface InteractionPage {
@@ -34,6 +35,7 @@ interface InteractionForm {
     summary: string;
     for_scheduling: boolean;
     corrects_interaction_id: number | null;
+    opportunity_id: string;
 }
 
 const initial: InteractionForm = {
@@ -43,15 +45,18 @@ const initial: InteractionForm = {
     summary: '',
     for_scheduling: false,
     corrects_interaction_id: null,
+    opportunity_id: '',
 };
 
 export default function ContactInteractions({
     contactId,
+    opportunities,
     page,
     canLog,
     legalAccess,
 }: {
     contactId: number;
+    opportunities: { id: number; title: string }[];
     page: InteractionPage;
     canLog: boolean;
     legalAccess: boolean;
@@ -94,7 +99,11 @@ export default function ContactInteractions({
     function submit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
         setStatus('');
-        form.transform((data) => ({ ...data, for_scheduling: scheduling && data.for_scheduling }));
+        form.transform((data) => ({
+            ...data,
+            for_scheduling: scheduling && data.for_scheduling,
+            opportunity_id: data.opportunity_id ? Number(data.opportunity_id) : null,
+        }));
         form.post(`/erp/crm/contacts/${contactId}/interactions`, {
             preserveScroll: true,
             onSuccess: () => {
@@ -196,6 +205,31 @@ export default function ContactInteractions({
                             </CrmField>
                         </div>
                     )}
+                    {!correction && opportunities.length > 0 && (
+                        <CrmField
+                            id="interaction-opportunity"
+                            label={funnelText.interactionOpportunity}
+                            error={form.errors.opportunity_id}
+                        >
+                            <select
+                                id="interaction-opportunity"
+                                className={`${crmField} min-w-0`}
+                                value={form.data.opportunity_id}
+                                aria-invalid={Boolean(form.errors.opportunity_id)}
+                                aria-describedby={
+                                    form.errors.opportunity_id ? 'interaction-opportunity-error' : undefined
+                                }
+                                onChange={(event) => form.setData('opportunity_id', event.target.value)}
+                            >
+                                <option value="">{funnelText.noLinkedOpportunity}</option>
+                                {opportunities.map(({ id, title }) => (
+                                    <option key={id} value={id}>
+                                        {title}
+                                    </option>
+                                ))}
+                            </select>
+                        </CrmField>
+                    )}
                     {scheduling && legalAccess && (
                         <label className="flex items-center gap-2 text-sm">
                             <input
@@ -280,6 +314,12 @@ export default function ContactInteractions({
                                             {entry.corrects_interaction_id !== null && ` · ${text.correction}`}
                                             {entry.corrected && ` · ${text.corrected}`}
                                         </p>
+                                        {entry.opportunity_id !== null && (
+                                            <p className="text-slate-700">
+                                                {funnelText.linkedOpportunity}:{' '}
+                                                {opportunities.find(({ id }) => id === entry.opportunity_id)?.title}
+                                            </p>
+                                        )}
                                         <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
                                             {entry.summary ?? text.cleared}
                                         </p>

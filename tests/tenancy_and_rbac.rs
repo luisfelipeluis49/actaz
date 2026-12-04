@@ -538,13 +538,30 @@ async fn sensitive_consent_revocation_retains_text_for_clients_and_case_contacts
             .await
             .assert_redirect();
 
-        let mut contact = Contact::query()
+        let contact = Contact::query()
             .filter(Contact::firm_id.eq(firm.id) & Contact::name.eq(name))
             .first_or_fail()
             .await?;
         assert_eq!(contact.contact_type, "lead");
         if converted {
-            update!(contact { contact_type: "client" }).await?;
+            // The retention ground is the won matter, not the contact type.
+            let won = laravel::db::query!(
+                "SELECT stage.id FROM funnel_stages AS stage WHERE stage.firm_id = {firm.id} AND stage.kind = 'won'"
+            )
+            .scalar::<i64>()
+            .await?
+            .unwrap();
+            let opportunity = laravel::db::query!(
+                "SELECT id FROM opportunities WHERE firm_id = {firm.id} AND contact_id = {contact.id}"
+            )
+            .scalar::<i64>()
+            .await?
+            .unwrap();
+            app.patch(format!("/erp/crm/funil/oportunidades/{opportunity}/etapa"))
+                .acting_as(&admin)
+                .form([("stage_id", won.to_string())])
+                .await
+                .assert_redirect();
         } else {
             create!(LegalCase::factory() {
                 firm_id: firm.id,

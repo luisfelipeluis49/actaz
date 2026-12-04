@@ -32,4 +32,27 @@ pub struct ContactInteractionLogged {
     pub interaction_id: i64,
     pub direction: String,
     pub corrects_interaction_id: Option<i64>,
+    pub opportunity_id: Option<i64>,
+}
+
+#[derive(Clone, Debug, Event)]
+pub struct OpportunityStageChanged {
+    pub firm_id: i64,
+    pub opportunity_id: i64,
+    pub from_stage_id: i64,
+    pub to_stage_id: i64,
+}
+
+/// Contains only resource identifiers. Consumers load current state in the firm scope.
+#[derive(Clone, Debug, Event)]
+pub struct OpportunityWon {
+    pub firm_id: i64,
+    pub opportunity_id: i64,
+}
+
+/// Follow-ups (#36) cancel pending reminders when an opportunity is lost.
+#[derive(Clone, Debug, Event)]
+pub struct OpportunityLost {
+    pub firm_id: i64,
+    pub opportunity_id: i64,
 }

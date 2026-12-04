@@ -16,9 +16,11 @@ pub mod djen_tribunal;
 pub mod expert_examination;
 pub mod filing_proof;
 pub mod firm;
+pub mod funnel_stage;
 pub mod hearing;
 pub mod legal_case;
 pub mod member_oab_registration;
+pub mod opportunity;
 pub mod profile;
 pub mod publication;
 // Stagnation alerts (#31)

@@ -20,6 +20,7 @@ pub struct ContactInteraction {
     pub summary: Option<Encrypted<String>>,
     pub summary_cleared_by_id: Option<i64>,
     pub corrects_interaction_id: Option<i64>,
+    pub opportunity_id: Option<i64>,
 }
 
 pub struct ContactInteractionPolicy;

@@ -11,7 +11,8 @@ use sha2::{Digest, Sha256};
 
 use crate::events::ContactCreated;
 use crate::models::contact_consent::{ConsentPurpose, ContactConsent, ContactConsentPolicy};
-use crate::models::{Contact, LegalCase, User, record_activity};
+use crate::models::{Contact, User, record_activity};
+use crate::services::crm_funnel;
 
 #[derive(Deserialize)]
 struct ConsentTexts {
@@ -89,7 +90,8 @@ pub struct LeadIntake {
 
 pub async fn record(firm_id: i64, channel: IntakeChannel, intake: LeadIntake) -> laravel::Result<Contact> {
     intake.consents.validate()?;
-    db::transaction(async |_| {
+    db::transaction(async |tx| {
+        crm_funnel::lock_funnel(tx, firm_id).await?;
         let now = laravel::now();
         let source = if channel.actor_id.is_some() {
             "manual"
@@ -110,6 +112,8 @@ pub async fn record(firm_id: i64, channel: IntakeChannel, intake: LeadIntake) ->
             legal_basis: Some("lgpd_7_v".to_owned()),
         })
         .await?;
+
+        crm_funnel::create_initial_opportunity(firm_id, contact.id, channel.actor_id).await?;
 
         for (purpose, opted_in) in [
             (ConsentPurpose::ServiceSensitiveData, intake.consents.sensitive_data),
@@ -171,15 +175,12 @@ pub async fn current_consent(
 
 pub async fn revoke(user: &User, contact: Contact, purpose: ConsentPurpose) -> laravel::Result<()> {
     db::transaction(async |tx| {
-        let contact_type = tx
-            .query("SELECT contact_type FROM contacts WHERE firm_id = $1 AND id = $2 FOR UPDATE")
+        tx.query("SELECT id FROM contacts WHERE firm_id = $1 AND id = $2 FOR UPDATE")
             .bind(contact.firm_id)
             .bind(contact.id)
-            .scalar::<String>()
-            .await?;
-        let Some(contact_type) = contact_type else {
-            return Err(laravel::abort(404));
-        };
+            .scalar::<i64>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
         let id = contact.id;
         let Some(previous) = current_consent(contact.firm_id, id, purpose).await? else {
             return Err(laravel::abort(404));
@@ -190,12 +191,8 @@ pub async fn revoke(user: &User, contact: Contact, purpose: ConsentPurpose) -> l
         }
 
         let disposition = if purpose == ConsentPurpose::ServiceSensitiveData {
-            let needed_for_proceedings = contact_type == "client"
-                || LegalCase::query()
-                    .filter(LegalCase::firm_id.eq(contact.firm_id) & LegalCase::contact_id.eq(id))
-                    .exists()
-                    .await?;
-            Some(if needed_for_proceedings {
+            // Retention follows the facts (a won matter or a linked case), not the contact type.
+            Some(if crm_funnel::has_proceedings_ground(contact.firm_id, id).await? {
                 "retained_art_11_ii_d"
             } else {
                 "cleared"

@@ -44,16 +44,7 @@ pub fn routes(route: &mut Router) {
         agenda::routes(route);
 
         // CRM modules
-        route.get("/erp/crm/funil", |u: Authenticated<User>| async move {
-            erp::module_placeholder(
-                u,
-                "crm",
-                "funil",
-                "Funil de Atendimento",
-                "Kanban de atendimento, propostas e motivos de perda.",
-            )
-            .await
-        });
+        erp::funnel::routes(route);
         erp::contacts::routes(route);
         route.get("/erp/crm/captura", |u: Authenticated<User>| async move {
             erp::module_placeholder(

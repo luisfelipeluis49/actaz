@@ -26,7 +26,7 @@ Every table below is tenant-owned (`firm_id`), so one firm's records are never p
 
 | # | Activity | Data subjects and data | Where | Basis | Period |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Requested service intake (website and staff) | Prospects: name, e-mail, phone, intake text, website privacy acknowledgment | `contacts` | Art. 7º V | See [CRM legal decisions](crm-legal-rules.md), rule 4 |
+| 1 | Requested service intake (website and staff) | Prospects: name, e-mail, phone, intake text, website privacy acknowledgment; funnel opportunities (generic title, practice area, stage, structured loss reason) | `contacts`, `opportunities` | Art. 7º V | See [CRM legal decisions](crm-legal-rules.md), rule 4 |
 | 1a | Optional sensitive information in triage | Prospects: sensitive content supplied for the request, consent evidence | Encrypted intake text in `contacts`; grant and revocation events in `contact_consents` | Art. 11 I | Revocation removes the intake text and preserves the authorization evidence |
 | 1b | Newsletter opt-in | Subscribers: e-mail and consent evidence | `contacts`, `contact_consents` | Art. 7º I | Revocation ends permission to send and preserves the authorization evidence |
 | 2 | Clients and the engagement (CRM) | Clients: identification and contact data | `contacts` | Art. 7º V | Not set by #81. TODO(legal) |

@@ -37,7 +37,7 @@ export const crm = {
     revoke: 'Revogar autorização',
     revokeConfirm: 'Registre a revogação somente após confirmar a identidade da pessoa e a finalidade solicitada.',
     revokeSensitiveConfirm:
-        'O assunto, a descrição e os resumos das interações são mantidos para clientes e contatos vinculados a processos. Nos demais casos, esses dados são apagados.',
+        'O assunto, a descrição e os resumos das interações são mantidos quando o contato tem uma oportunidade ganha ou um processo vinculado. Nos demais casos, esses dados são apagados.',
 };
 
 export const contactTypes: Record<string, string> = { lead: 'Lead', client: 'Cliente' };
@@ -112,4 +112,84 @@ export const interactionText = {
     pagination: 'Páginas do histórico de interações',
     previous: 'Interações mais recentes',
     next: 'Interações mais antigas',
+};
+
+export const practiceAreas = {
+    civel: 'Cível',
+    trabalhista: 'Trabalhista',
+    previdenciario: 'Previdenciário',
+    criminal: 'Criminal',
+    familia: 'Família',
+    tributario: 'Tributário',
+    empresarial: 'Empresarial',
+    consumidor: 'Consumidor',
+    outro: 'Outra',
+};
+
+export const lossReasons = {
+    preco: 'Preço',
+    concorrencia: 'Concorrência',
+    fora_do_escopo: 'Fora do escopo',
+    conflito_interesses: 'Conflito de interesses',
+    sem_retorno: 'Sem retorno',
+    desistencia: 'Desistência',
+    outro: 'Outro',
+};
+
+export const funnelText = {
+    title: 'Funil de atendimento',
+    opportunity: 'Oportunidade',
+    opportunities: 'Oportunidades',
+    noOpportunities: 'Nenhuma oportunidade.',
+    newOpportunity: 'Nova oportunidade',
+    editOpportunity: 'Editar oportunidade',
+    opportunityTitle: 'Título curto',
+    titleHelp: 'Use um rótulo genérico, sem dados sensíveis ou detalhes do caso.',
+    practiceArea: 'Área de atuação',
+    responsible: 'Responsável',
+    unassigned: 'Sem responsável',
+    allMembers: 'Todos os responsáveis',
+    allAreas: 'Todas as áreas',
+    board: 'Quadro de oportunidades',
+    filters: 'Filtrar oportunidades',
+    noCards: 'Nenhuma oportunidade nesta etapa.',
+    moveTo: 'Mover para…',
+    move: 'Mover',
+    moving: 'Movendo…',
+    moved: (title: string, stage: string) => `“${title}” foi movida para ${stage}.`,
+    drag: 'Arrastar oportunidade',
+    age: (days: number) => (days === 0 ? 'Criada hoje' : days === 1 ? 'Há 1 dia' : `Há ${days} dias`),
+    markLost: 'Registrar perda',
+    lossReason: 'Motivo da perda',
+    selectReason: 'Selecione um motivo',
+    save: 'Salvar',
+    cancel: 'Cancelar',
+    saved: 'Oportunidade salva.',
+    stageSettings: 'Configurar etapas',
+    stageName: 'Nome da etapa',
+    newStage: 'Nova etapa',
+    addStage: 'Adicionar etapa',
+    earlier: 'Mover etapa para antes',
+    later: 'Mover etapa para depois',
+    removeStage: 'Remover etapa',
+    rename: 'Renomear',
+    lawyerOnly: 'Somente advogados podem mover oportunidades para esta etapa ou a partir dela.',
+    recentOutcomes: (days: number) => `Exibe os últimos ${days} dias.`,
+    olderOutcomes: (count: number) =>
+        count === 1 ? '1 oportunidade mais antiga não exibida.' : `${count} oportunidades mais antigas não exibidas.`,
+    stageSaved: 'Etapas atualizadas.',
+    noLinkedOpportunity: 'Sem vínculo',
+    interactionOpportunity: 'Oportunidade (opcional)',
+    linkedOpportunity: 'Oportunidade',
+    stage: 'Etapa',
+    status: 'Situação',
+    viewBoard: 'Abrir funil de atendimento',
+    edit: 'Editar',
+    lossReasonShown: (reason: string) => `Motivo da perda: ${reason}`,
+};
+
+export const opportunityStatuses = {
+    open: 'Em andamento',
+    won: 'Ganha',
+    lost: 'Perdida',
 };

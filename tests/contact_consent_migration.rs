@@ -18,6 +18,8 @@ async fn upgrades_legacy_contacts_across_firms(app: Application) -> laravel::Res
         // The test harness starts on the latest schema. Restore the legacy shape in its test transaction.
         for sql in [
             "DROP TABLE contact_interactions",
+            "DROP TRIGGER firm_user_clear_opportunity_assignments ON firm_user",
+            "DROP TABLE opportunities",
             "DROP FUNCTION reject_contact_interaction_mutation()",
             "DROP TABLE contact_consents",
             "DROP FUNCTION reject_contact_consent_mutation()",
