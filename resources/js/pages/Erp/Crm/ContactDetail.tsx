@@ -1,13 +1,16 @@
-import { Head, Link, useForm, usePage } from '@inertiajs/react';
+import { Form, Head, Link, useForm, usePage } from '@inertiajs/react';
 import { type FormEvent, useEffect, useId, useRef } from 'react';
 import ContactInteractions, { type InteractionPage } from '../../../components/crm/ContactInteractions';
 import ContactMergeDialog from '../../../components/crm/ContactMergeDialog';
-import ContactOpportunities, { type ContactOpportunity } from '../../../components/crm/ContactOpportunities';
-import { crmButton } from '../../../components/crm/Fields';
+import ContactOpportunities, {
+    type AssistantOption,
+    type ContactOpportunity,
+} from '../../../components/crm/ContactOpportunities';
+import { CrmField, crmButton, crmField } from '../../../components/crm/Fields';
 import ContactFollowUps, { type FollowUp } from '../../../components/crm/FollowUps';
 import type { ChecklistTemplateOption, IntakeChecklist } from '../../../components/crm/IntakeChecklists';
 import { formatIsoDateBR, formatTimestampBR } from '../../../i18n/cases';
-import { consentPurposeLabels, crm, retentionText, type ConsentPurpose } from '../../../i18n/crm';
+import { consentPurposeLabels, crm, retentionText, supervisionText, type ConsentPurpose } from '../../../i18n/crm';
 import ErpLayout from '../../../layouts/ErpLayout';
 
 interface Consent {
@@ -35,6 +38,10 @@ interface Props {
     can_log_interactions: boolean;
     legal_interactions: boolean;
     opportunities: ContactOpportunity[];
+    is_supervised: boolean;
+    assisted_ids: number[];
+    assistant_options: AssistantOption[] | null;
+    assistant_manager_id: number;
     opportunity_members: { id: number; name: string }[];
     can_edit_opportunities: boolean;
     follow_ups: FollowUp[];
@@ -56,6 +63,10 @@ export default function ContactDetail({
     can_log_interactions,
     legal_interactions,
     opportunities,
+    is_supervised,
+    assisted_ids,
+    assistant_options,
+    assistant_manager_id,
     opportunity_members,
     can_edit_opportunities,
     follow_ups,
@@ -64,7 +75,7 @@ export default function ContactDetail({
     checklist_templates,
 }: Props) {
     const form = useForm({});
-    const { url } = usePage();
+    const { url, props } = usePage<{ auth?: { is_administrator?: boolean } }>();
 
     // "Concluir e registrar interação" on a follow-up lands here with ?registrar=interacao.
     useEffect(() => {
@@ -159,11 +170,51 @@ export default function ContactDetail({
                         </ul>
                     )}
                 </section>
+                {assisted_ids.length > 0 && !contact.anonymized_at && (
+                    <Form
+                        method="patch"
+                        action={`/erp/crm/oportunidades/${assisted_ids[0]}/triagem`}
+                        aria-label={supervisionText.editTriage}
+                        className="space-y-3 rounded-lg border border-slate-200 bg-white p-5"
+                        options={{ preserveScroll: true }}
+                    >
+                        {({ errors, processing }) => (
+                            <>
+                                <h2 className="font-semibold">{supervisionText.editTriage}</h2>
+                                <CrmField id="triage-subject" label={crm.subject} error={errors.subject}>
+                                    <input
+                                        id="triage-subject"
+                                        name="subject"
+                                        defaultValue={subject ?? ''}
+                                        maxLength={200}
+                                        className={crmField}
+                                    />
+                                </CrmField>
+                                <CrmField id="triage-description" label={crm.description} error={errors.description}>
+                                    <textarea
+                                        id="triage-description"
+                                        name="description"
+                                        defaultValue={description ?? ''}
+                                        maxLength={5000}
+                                        className={crmField}
+                                    />
+                                </CrmField>
+                                <button type="submit" className={crmButton} disabled={processing}>
+                                    {supervisionText.save}
+                                </button>
+                            </>
+                        )}
+                    </Form>
+                )}
                 <ContactOpportunities
                     contactId={contact.id}
                     opportunities={opportunities}
                     members={opportunity_members}
                     canEdit={can_edit_opportunities}
+                    assistantOptions={assistant_options}
+                    assistantManagerId={assistant_manager_id}
+                    isAdministrator={Boolean(props.auth?.is_administrator)}
+                    showProposalLinks={!is_supervised}
                     canManageConflicts={can_manage_conflicts}
                     checklists={checklists}
                     checklistTemplates={checklist_templates}
@@ -172,7 +223,11 @@ export default function ContactDetail({
                 <ContactFollowUps followUps={follow_ups} />
                 <ContactInteractions
                     contactId={contact.id}
-                    opportunities={opportunities}
+                    opportunities={
+                        assisted_ids.length
+                            ? opportunities.filter(({ id }) => assisted_ids.includes(id))
+                            : opportunities
+                    }
                     page={interactions}
                     canLog={can_log_interactions}
                     legalAccess={legal_interactions}

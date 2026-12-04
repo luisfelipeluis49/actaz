@@ -2,7 +2,6 @@ use laravel::auth::Authenticated;
 use laravel::db::{self, query};
 use laravel::http::Request;
 use laravel::inertia::{self, Page, props};
-use laravel::model::update;
 use laravel::prelude::*;
 use laravel::validation::InvalidInput;
 use serde::Serialize;
@@ -30,6 +29,8 @@ struct FirmMemberRow {
     email: String,
     profile_id: i64,
     profile_label: String,
+    supervision_kind: Option<String>,
+    supervisor_membership_id: Option<i64>,
     active: bool,
     /// Removed from the firm (#105): a soft delete; the name and e-mail may already be a pseudonym.
     removed: bool,
@@ -51,6 +52,8 @@ struct OabRegistrationRow {
 pub struct UpdateMemberProfileInput {
     #[validate(required, exists(Profile::id))]
     pub profile_id: i64,
+    supervision_kind: Option<String>,
+    supervisor_membership_id: Option<i64>,
 }
 
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
@@ -95,6 +98,8 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
             email: member_user.email,
             profile_id: m.profile_id,
             profile_label,
+            supervision_kind: m.supervision_kind,
+            supervisor_membership_id: m.supervisor_membership_id,
             active: m.active,
             removed: m.removed_at.is_some(),
             practice_areas: member_areas
@@ -138,26 +143,77 @@ pub async fn update(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FirmUserPolicy::manage, ctx.firm.id).await?;
 
-    let Some(mut membership) = FirmUser::query()
-        .filter(FirmUser::id.eq(member_id) & FirmUser::firm_id.eq(ctx.firm.id))
-        .first()
-        .await?
-    else {
-        return Err(laravel::abort(404));
-    };
-
-    update!(membership {
-        profile_id: input.profile_id,
+    let firm_id = ctx.firm.id;
+    db::transaction(async |tx| {
+        crm_funnel::lock_funnel(tx, firm_id).await?;
+        let member = tx
+            .query("SELECT * FROM firm_user WHERE firm_id = $1 AND id = $2 AND removed_at IS NULL")
+            .bind(firm_id)
+            .bind(member_id)
+            .select_one_as::<FirmUser>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+        let profile = Profile::find_or_fail(input.profile_id).await?;
+        let supervised = profile.name == "SupervisedLawyer";
+        if (supervised
+            || member.supervision_kind.is_some()
+            || input.supervisor_membership_id.is_some()
+            || input.supervision_kind.is_some())
+            && !FirmUserPolicy::manage_distribution(&user, firm_id).await
+        {
+            return Err(laravel::abort(403));
+        }
+        let kind = if supervised {
+            let kind = input
+                .supervision_kind
+                .as_deref()
+                .or(member.supervision_kind.as_deref())
+                .unwrap_or("estagiario");
+            if !matches!(kind, "estagiario" | "advogado_supervisionado") {
+                return Err(crm_funnel::field_error(
+                    "supervision_kind",
+                    "Selecione um tipo de supervisão válido.",
+                ));
+            }
+            Some(kind)
+        } else {
+            None
+        };
+        if let Some(supervisor_id) = input.supervisor_membership_id {
+            let eligible = tx
+                .query(
+                    "SELECT id FROM firm_user WHERE firm_id = $1 AND id = $2 AND active
+                AND removed_at IS NULL AND profile_name IN ('Administrator', 'AutonomousLawyer') FOR SHARE",
+                )
+                .bind(firm_id)
+                .bind(supervisor_id)
+                .scalar::<i64>()
+                .await?
+                .is_some();
+            if !supervised || supervisor_id == member_id || !eligible {
+                return Err(crm_funnel::field_error(
+                    "supervisor_membership_id",
+                    "Selecione um advogado supervisor ativo do escritório.",
+                ));
+            }
+        }
+        query!(
+            "UPDATE firm_user SET profile_id = {input.profile_id}, supervision_kind = {kind},
+            supervisor_membership_id = {input.supervisor_membership_id}, updated_at = now()
+            WHERE firm_id = {firm_id} AND id = {member_id} AND removed_at IS NULL"
+        )
+        .update()
+        .await?;
+        UserProfileUpdated {
+            firm_id,
+            actor_user_id: user.id,
+            target_user_id: member.user_id,
+            profile_id: input.profile_id,
+        }
+        .dispatch()
+        .await?;
+        Ok::<_, laravel::Error>(())
     })
-    .await?;
-
-    UserProfileUpdated {
-        firm_id: ctx.firm.id,
-        actor_user_id: user.id,
-        target_user_id: membership.user_id,
-        profile_id: input.profile_id,
-    }
-    .dispatch()
     .await?;
 
     Ok(Redirect::to("/adm/users").with("status", i18n::msg_profile_updated_pt_br()))

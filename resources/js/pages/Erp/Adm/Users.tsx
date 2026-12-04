@@ -1,5 +1,6 @@
+import { supervisionText as supervision } from '../../../i18n/crm';
 import LeadDistribution from '../../../components/adm/LeadDistribution';
-import { Head, router, usePage } from '@inertiajs/react';
+import { Form, Head, router, usePage } from '@inertiajs/react';
 import OabRegistrations, { type OabRegistration } from '../../../components/adm/OabRegistrations';
 import ErpLayout from '../../../layouts/ErpLayout';
 
@@ -11,6 +12,8 @@ interface MemberRow {
     email: string;
     profile_id: number;
     profile_label: string;
+    supervision_kind: keyof typeof supervision.kinds | null;
+    supervisor_membership_id: number | null;
     active: boolean;
     /** Removed from the firm (#105): soft delete, personal data pseudonymized. */
     removed: boolean;
@@ -84,7 +87,7 @@ export default function Users({
                 />
             )}
 
-            <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+            <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
                 <table className="min-w-full divide-y divide-slate-200 text-sm">
                     <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-600">
                         <tr>
@@ -117,6 +120,84 @@ export default function Users({
                                             </option>
                                         ))}
                                     </select>
+                                    {can_manage_distribution && !member.removed && member.supervision_kind && (
+                                        <Form
+                                            aria-label={`${supervision.kind} · ${member.name}`}
+                                            method="patch"
+                                            action={`/adm/users/${member.id}`}
+                                            className="mt-3 grid gap-2"
+                                            errorBag={`supervision-${member.id}`}
+                                            options={{ preserveScroll: true }}
+                                            transform={(data) => ({
+                                                ...data,
+                                                profile_id: member.profile_id,
+                                                supervisor_membership_id: data.supervisor_membership_id
+                                                    ? Number(data.supervisor_membership_id)
+                                                    : null,
+                                            })}
+                                        >
+                                            {({ processing, errors: fields }) => (
+                                                <>
+                                                    <label htmlFor={`kind-${member.id}`}>{supervision.kind}</label>
+                                                    <select
+                                                        id={`kind-${member.id}`}
+                                                        name="supervision_kind"
+                                                        defaultValue={member.supervision_kind ?? ''}
+                                                        className="rounded border border-slate-500 p-2"
+                                                    >
+                                                        {Object.entries(supervision.kinds).map(([key, label]) => (
+                                                            <option key={key} value={key}>
+                                                                {label}
+                                                            </option>
+                                                        ))}
+                                                    </select>
+                                                    <label htmlFor={`supervisor-${member.id}`}>
+                                                        {supervision.supervisor}
+                                                    </label>
+                                                    <select
+                                                        id={`supervisor-${member.id}`}
+                                                        name="supervisor_membership_id"
+                                                        defaultValue={member.supervisor_membership_id ?? ''}
+                                                        className="rounded border border-slate-500 p-2"
+                                                    >
+                                                        <option value="">{supervision.noSupervisor}</option>
+                                                        {members
+                                                            .filter(
+                                                                (candidate) =>
+                                                                    candidate.id !== member.id &&
+                                                                    candidate.active &&
+                                                                    !candidate.removed &&
+                                                                    profiles.some(
+                                                                        (profile) =>
+                                                                            profile.id === candidate.profile_id &&
+                                                                            [
+                                                                                'Administrator',
+                                                                                'AutonomousLawyer',
+                                                                            ].includes(profile.name),
+                                                                    ),
+                                                            )
+                                                            .map((candidate) => (
+                                                                <option key={candidate.id} value={candidate.id}>
+                                                                    {candidate.name}
+                                                                </option>
+                                                            ))}
+                                                    </select>
+                                                    {(fields.supervision_kind || fields.supervisor_membership_id) && (
+                                                        <p role="alert" className="text-red-800">
+                                                            {fields.supervision_kind || fields.supervisor_membership_id}
+                                                        </p>
+                                                    )}
+                                                    <button
+                                                        type="submit"
+                                                        disabled={processing}
+                                                        className="rounded border border-slate-500 px-3 py-2"
+                                                    >
+                                                        {supervision.save}
+                                                    </button>
+                                                </>
+                                            )}
+                                        </Form>
+                                    )}
                                 </td>
                                 <td className="px-6 py-4">
                                     <span

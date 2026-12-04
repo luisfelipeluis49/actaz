@@ -391,3 +391,16 @@ export const contactMergeText = {
 };
 
 export const chatbotOptionalPhone = 'Telefone (opcional)';
+
+export const supervisionText = {
+    notice: (name: string) =>
+        `A consultoria jurídica e a contratação de serviços advocatícios são privativas de advogados. Você atua sob a supervisão de ${name}.`,
+    assistant: 'Assistente',
+    noAssistant: 'Sem assistente',
+    supervisor: 'Advogado supervisor',
+    noSupervisor: 'Sem supervisor',
+    kind: 'Tipo de supervisão',
+    kinds: { estagiario: 'Estagiário', advogado_supervisionado: 'Advogado supervisionado' },
+    save: 'Salvar',
+    editTriage: 'Editar triagem',
+} as const;

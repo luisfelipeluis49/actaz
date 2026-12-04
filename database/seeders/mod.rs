@@ -1,7 +1,7 @@
 pub mod court_calendar;
 mod intake_checklists;
 
-use laravel::db::seeder;
+use laravel::db::{query, seeder};
 use laravel::model::create;
 
 use crate::models::firm::{PublicOabRegistration, PublicSiteIdentity};
@@ -368,10 +368,60 @@ async fn seed_demo_users(firm: &Firm, profiles: &[Profile]) -> laravel::Result<(
                 user_id: user.id,
                 profile_id,
                 active: true,
+                supervision_kind: (profile_id == profiles[2].id).then_some("estagiario"),
             })
             .await?;
         }
     }
 
+    let firm_id = firm.id;
+    let supervisor_profile = profiles[1].id;
+    let assistant_profile = profiles[2].id;
+    let supervisor_id = query!(
+        "SELECT member.id FROM firm_user AS member JOIN users ON users.id = member.user_id
+        WHERE member.firm_id = {firm_id} AND member.profile_id = {supervisor_profile}
+            AND member.active AND users.email = 'autonomo@gammarogoncalves.com.br'"
+    )
+    .scalar::<i64>()
+    .await?;
+    if let Some(supervisor_id) = supervisor_id {
+        let assistant_id = query!(
+            "UPDATE firm_user AS member SET supervision_kind = 'estagiario',
+            supervisor_membership_id = {supervisor_id} FROM users
+            WHERE member.firm_id = {firm_id} AND member.profile_id = {assistant_profile} AND member.active
+                AND users.id = member.user_id AND users.email = 'supervisionado@gammarogoncalves.com.br'
+            RETURNING member.id"
+        )
+        .scalar::<i64>()
+        .await?;
+        // Default tests create their own CRM records. The interactive demo gets a dedicated sample.
+        if let Some(assistant_id) =
+            assistant_id.filter(|_| laravel::config().app.env != laravel::config::app::Environment::Testing)
+        {
+            seed_supervision_opportunity(firm_id, supervisor_id, assistant_id).await?;
+        }
+    }
+
     Ok(())
+}
+
+async fn seed_supervision_opportunity(firm_id: i64, supervisor_id: i64, assistant_id: i64) -> laravel::Result<()> {
+    laravel::db::transaction(async |tx| {
+        crate::services::crm_funnel::lock_funnel(tx, firm_id).await?;
+        let contact_id = query!("SELECT id FROM contacts WHERE firm_id = {firm_id}
+            AND email = 'triagem-demo@example.test' ORDER BY id LIMIT 1").scalar::<i64>().await?;
+        let contact_id = if let Some(id) = contact_id {
+            id
+        } else {
+            query!("INSERT INTO contacts (firm_id, name, email, contact_type, status, source, created_at, updated_at)
+                VALUES ({firm_id}, 'Contato de demonstração', 'triagem-demo@example.test', 'lead', 'active',
+                    'manual', now(), now()) RETURNING id").scalar::<i64>().await?.ok_or_else(|| laravel::abort(500))?
+        };
+        query!("INSERT INTO opportunities (firm_id, contact_id, stage_id, title, responsible_member_id, assistant_membership_id)
+            SELECT {firm_id}, {contact_id}, stage.id, 'Triagem supervisionada', {supervisor_id}, {assistant_id}
+            FROM funnel_stages AS stage WHERE stage.firm_id = {firm_id} AND stage.kind = 'open'
+                AND NOT EXISTS (SELECT 1 FROM opportunities WHERE firm_id = {firm_id} AND contact_id = {contact_id})
+            ORDER BY stage.position LIMIT 1").statement().await?;
+        Ok(())
+    }).await
 }

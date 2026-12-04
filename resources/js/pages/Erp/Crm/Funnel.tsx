@@ -14,6 +14,7 @@ import { checklistText, followUpText, funnelText as text, lossReasons, practiceA
 import ErpLayout from '../../../layouts/ErpLayout';
 
 interface Card {
+    assistant_membership_id: number | null;
     id: number;
     contact_id: number;
     contact_name: string;
@@ -45,6 +46,7 @@ interface Props {
     recent_outcome_days: number;
     members: { id: number; name: string }[];
     can_move: boolean;
+    assistant_member_id: number;
     can_perform_legal_triage: boolean;
     can_manage_stages: boolean;
     can_manage_conflicts: boolean;
@@ -59,6 +61,7 @@ export default function Funnel({
     recent_outcome_days,
     members,
     can_move,
+    assistant_member_id,
     can_perform_legal_triage,
     can_manage_stages,
     can_manage_conflicts,
@@ -96,7 +99,10 @@ export default function Funnel({
         olderByStage.set(entry.stage_id, (olderByStage.get(entry.stage_id) ?? 0) + entry.count);
     }
 
-    function canMove(from: Stage, to: Stage) {
+    function canMove(card: Card, from: Stage, to: Stage) {
+        if (card.assistant_membership_id === assistant_member_id) {
+            return from.id !== to.id && from.kind === 'open' && to.kind === 'open';
+        }
         return (
             can_move &&
             from.id !== to.id &&
@@ -233,7 +239,7 @@ export default function Funnel({
                             const cards = byStage.get(stage.id) ?? [];
                             const older = olderByStage.get(stage.id) ?? 0;
                             const dragFrom = dragged && stages.find((entry) => entry.id === dragged.stage_id);
-                            const acceptsDrop = dragFrom && canMove(dragFrom, stage);
+                            const acceptsDrop = dragged && dragFrom && canMove(dragged, dragFrom, stage);
                             return (
                                 <section
                                     key={stage.id}
@@ -280,7 +286,7 @@ export default function Funnel({
                                     {cards.length === 0 && <p className="text-sm text-slate-700">{text.noCards}</p>}
                                     <ul className="space-y-3">
                                         {cards.map((card) => {
-                                            const targets = stages.filter((to) => canMove(stage, to));
+                                            const targets = stages.filter((to) => canMove(card, stage, to));
                                             return (
                                                 <li
                                                     key={card.id}

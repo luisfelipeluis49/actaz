@@ -35,6 +35,13 @@ pub async fn first_open_stage(firm_id: i64) -> laravel::Result<FunnelStage> {
         .await
 }
 
+pub async fn lock_opportunity(firm_id: i64, id: i64) -> laravel::Result<Opportunity> {
+    query!("SELECT * FROM opportunities WHERE firm_id = {firm_id} AND id = {id} FOR UPDATE")
+        .select_one_as::<Opportunity>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))
+}
+
 pub async fn find_opportunity(firm_id: i64, id: i64) -> laravel::Result<Opportunity> {
     Opportunity::query()
         .filter(Opportunity::firm_id.eq(firm_id) & Opportunity::id.eq(id))
