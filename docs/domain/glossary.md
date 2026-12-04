@@ -7,6 +7,8 @@
 | Permissão | `Permission` | Granular capability key (`<area>.<resource>.<action>`) |
 | Contato | `Contact` | Lead or client (`type`: `lead` \| `client`) |
 | Oportunidade | `Opportunity` | One legal matter for a contact; a card on the service funnel (`status`: `open` \| `won` \| `lost`) |
+| Proposta de honorários | `Proposal` | Versioned offer tied to an opportunity, with terms, validity and a record of issuance and response (#34) |
+| Tabela seccional | `SeccionalFeeMinimum` | Firm-maintained minimum fee by service and UF, used during proposal pricing (#34) |
 | Etapa do funil | `FunnelStage` | Firm-defined funnel column (`kind`: `open` \| `won` \| `lost`) |
 | Motivo da perda | `loss_reason` | Fixed category recorded when an opportunity is lost; no free text (#35) |
 | Follow-up | `FollowUp` | Internal reminder to contact a lead who asked for service and hasn't replied; at most 3 per intake opportunity (rule 7, [ADR 0024](../adr/0024-crm-follow-ups.md)) |

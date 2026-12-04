@@ -10,6 +10,8 @@ pub mod funnel;
 mod funnel_stages;
 pub mod intake_checklists;
 mod opportunity_conflicts;
+mod proposal_settings;
+pub mod proposals;
 
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::User;

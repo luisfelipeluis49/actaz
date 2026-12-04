@@ -1,4 +1,5 @@
 import { Head, Link, router, usePage } from '@inertiajs/react';
+import { proposalText } from '../../../i18n/proposals';
 import { type FormEvent, useRef, useState } from 'react';
 import { CrmField, crmButton, crmField } from '../../../components/crm/Fields';
 import FunnelStages, { type Stage } from '../../../components/crm/FunnelStages';
@@ -47,6 +48,7 @@ interface Props {
     can_perform_legal_triage: boolean;
     can_manage_stages: boolean;
     can_manage_conflicts: boolean;
+    can_manage_proposal_settings: boolean;
 }
 
 export default function Funnel({
@@ -60,6 +62,7 @@ export default function Funnel({
     can_perform_legal_triage,
     can_manage_stages,
     can_manage_conflicts,
+    can_manage_proposal_settings,
 }: Props) {
     const flashItems = usePage().flash.intake_pending_items;
     const pendingItems = Array.isArray(flashItems) ? (flashItems as PendingItem[]) : [];
@@ -191,6 +194,16 @@ export default function Funnel({
                         </select>
                     </CrmField>
                 </div>
+                {can_manage_proposal_settings && (
+                    <nav aria-label={proposalText.title} className="flex flex-wrap gap-4 text-sm">
+                        <Link href="/erp/crm/propostas/modelos" className="underline underline-offset-2">
+                            {proposalText.templates}
+                        </Link>
+                        <Link href="/erp/crm/propostas/tabela-seccional" className="underline underline-offset-2">
+                            {proposalText.feeTable}
+                        </Link>
+                    </nav>
+                )}
                 {can_manage_stages && <FunnelStages stages={stages} />}
                 {error && !loss && (
                     <p role="alert" className="text-sm text-red-700">
@@ -309,6 +322,13 @@ export default function Funnel({
                                                         className="text-slate-800 underline underline-offset-2"
                                                     >
                                                         {card.contact_name}
+                                                    </Link>
+                                                    <Link
+                                                        href={`/erp/crm/oportunidades/${card.id}/propostas`}
+                                                        aria-label={`${proposalText.title} · ${card.title} · ${card.contact_name}`}
+                                                        className="block font-medium text-slate-800 underline underline-offset-2"
+                                                    >
+                                                        {proposalText.title}
                                                     </Link>
                                                     <dl className="space-y-1 text-slate-700">
                                                         <div className="flex flex-wrap items-baseline gap-x-1">

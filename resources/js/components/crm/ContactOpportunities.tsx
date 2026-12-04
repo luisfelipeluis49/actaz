@@ -1,3 +1,4 @@
+import { proposalText } from '../../i18n/proposals';
 import { Form, Link } from '@inertiajs/react';
 import { useState } from 'react';
 import { funnelText as text, lossReasons, opportunityStatuses, practiceAreas } from '../../i18n/crm';
@@ -174,6 +175,13 @@ export default function ContactOpportunities({
                                 templates={checklistTemplates}
                                 canManage={canManageChecklists}
                             />
+                            <Link
+                                href={`/erp/crm/oportunidades/${opportunity.id}/propostas`}
+                                className="inline-block underline underline-offset-2"
+                                aria-label={`${proposalText.title} · ${opportunity.title}`}
+                            >
+                                {proposalText.title}
+                            </Link>
                             {canEdit &&
                                 (editing === opportunity.id ? (
                                     <Form

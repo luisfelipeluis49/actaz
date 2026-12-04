@@ -168,6 +168,7 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
             can_move => OpportunityPolicy::manage(&user, firm_id).await,
             can_perform_legal_triage => can_perform_legal_triage,
             can_manage_stages => FunnelStagePolicy::manage(&user, firm_id).await,
+            can_manage_proposal_settings => crate::models::proposal_template::ProposalTemplatePolicy::manage(&user, firm_id).await,
         },
     )
     .without_ssr()
