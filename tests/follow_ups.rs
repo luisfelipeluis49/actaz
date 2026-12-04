@@ -4,7 +4,7 @@
 //! or an Administrator completes or cancels one.
 
 use app::events::ContactInteractionLogged;
-use app::models::{Contact, Firm, FirmUser, User};
+use app::models::{Contact, Firm, FirmUser, LegalCase, User};
 use app::seeders;
 use app::services::follow_ups::{self, SweepReport, follow_up_dates, is_business_day};
 use app::support::deadlines::{CourtRef, NationalCalendar, NonWorkingDays, NonWorkingKind};
@@ -747,5 +747,144 @@ async fn follow_ups_are_isolated_per_firm(app: Application) -> laravel::Result<(
             .iter()
             .all(|row| row.status == "pending")
     );
+    Ok(())
+}
+
+#[laravel::test]
+async fn intake_just_before_midnight_uses_the_sao_paulo_date(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _) = seeded(&app).await?;
+    app.travel_to(instant("2027-03-09T02:59:59Z"));
+    let (_, opportunity) = intake(&app, firm.id, &admin, "Pedido antes da meia-noite").await?;
+    let rows = follow_ups_of(firm.id, opportunity).await?;
+    assert_eq!(
+        rows.iter().map(|row| row.due_on).collect::<Vec<_>>(),
+        [d("2027-03-10"), d("2027-03-15"), d("2027-03-23")],
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn sweep_rolls_back_a_transition_when_its_audit_insert_fails(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _) = seeded(&app).await?;
+    let (contact, opportunity) = intake(&app, firm.id, &admin, "Lead para reprocessar").await?;
+    let now = instant("2027-03-10T12:00:00Z");
+    db::query!(
+        "UPDATE follow_ups SET due_on = CASE WHEN sequence = 1 THEN DATE '2027-03-10' ELSE DATE '2027-03-11' END
+            WHERE firm_id = {firm.id} AND opportunity_id = {opportunity}"
+    )
+    .update()
+    .await?;
+    let first = follow_ups_of(firm.id, opportunity).await?[0].id;
+
+    db::query!(
+        "ALTER TABLE activity_log ADD CONSTRAINT test_follow_up_audit CHECK (action <> 'follow_up.due') NOT VALID"
+    )
+    .statement()
+    .await?;
+    assert!(follow_ups::sweep(now).await.is_err());
+    assert_eq!(follow_ups_of(firm.id, opportunity).await?[0].status, "pending");
+    assert_eq!(activity_count(firm.id, "follow_up.due", first).await?, 0);
+    db::query!("ALTER TABLE activity_log DROP CONSTRAINT test_follow_up_audit")
+        .statement()
+        .await?;
+    assert_eq!(follow_ups::sweep(now).await?.due, 1);
+    assert_eq!(activity_count(firm.id, "follow_up.due", first).await?, 1);
+
+    create!(LegalCase::factory() { firm_id: firm.id, contact_id: contact }).await?;
+    db::query!(
+        "ALTER TABLE activity_log ADD CONSTRAINT test_follow_up_audit CHECK (action <> 'follow_up.cancelled') NOT VALID"
+    )
+    .statement()
+    .await?;
+    assert!(follow_ups::sweep(now).await.is_err());
+    assert_eq!(
+        statuses(&follow_ups_of(firm.id, opportunity).await?),
+        [("due", None), ("pending", None), ("pending", None)],
+    );
+    assert_eq!(activity_count(firm.id, "follow_up.cancelled", first).await?, 0);
+    db::query!("ALTER TABLE activity_log DROP CONSTRAINT test_follow_up_audit")
+        .statement()
+        .await?;
+    assert_eq!(follow_ups::sweep(now).await?.cancelled, 3);
+    assert_eq!(
+        statuses(&follow_ups_of(firm.id, opportunity).await?),
+        [("cancelled", Some("case_opened")); 3],
+    );
+    assert_eq!(activity_count(firm.id, "follow_up.cancelled", first).await?, 1);
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_sweep_skips_work_when_another_connection_holds_its_lock(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _) = seeded(&app).await?;
+    let (_, opportunity) = intake(&app, firm.id, &admin, "Lead aguardando o job").await?;
+    db::query!("UPDATE follow_ups SET due_on = DATE '2027-03-10' WHERE firm_id = {firm.id}")
+        .update()
+        .await?;
+    let now = instant("2027-03-10T12:00:00Z");
+    let mut other = db::default_connection()?.outside_transaction().begin().await?;
+    let key = follow_ups::SWEEP_LOCK_KEY;
+    assert_eq!(
+        other
+            .query("SELECT pg_try_advisory_xact_lock($1)")
+            .bind(key)
+            .scalar::<bool>()
+            .await?,
+        Some(true),
+    );
+    assert_eq!(follow_ups::sweep(now).await?, SweepReport::default());
+    let rows = follow_ups_of(firm.id, opportunity).await?;
+    assert_eq!(statuses(&rows), [("pending", None); 3]);
+    assert_eq!(activity_count(firm.id, "follow_up.due", rows[0].id).await?, 0);
+    other.commit().await?;
+
+    assert_eq!(follow_ups::sweep(now).await?.due, 3);
+    Ok(())
+}
+
+#[laravel::test]
+async fn creating_or_updating_a_case_cancels_follow_ups_for_the_linked_contact(
+    app: Application,
+) -> laravel::Result<()> {
+    let (firm, admin, _, _) = seeded(&app).await?;
+    let (first_contact, first_opportunity) = intake(&app, firm.id, &admin, "Lead do novo caso").await?;
+    let (second_contact, second_opportunity) = intake(&app, firm.id, &admin, "Lead do caso atualizado").await?;
+    let title = "Acordo extrajudicial";
+    let form = |contact_id: String| {
+        [
+            ("title", title.to_string()),
+            ("case_type", "extrajudicial".to_string()),
+            ("status", "active".to_string()),
+            ("subject", "Acordo".to_string()),
+            ("contact_id", contact_id),
+        ]
+    };
+    app.post("/erp/juridico/processos")
+        .acting_as(&admin)
+        .form(form(first_contact.to_string()))
+        .await
+        .assert_redirect();
+    let case = LegalCase::query()
+        .filter(LegalCase::firm_id.eq(firm.id) & LegalCase::title.eq(title))
+        .first_or_fail()
+        .await?;
+    assert_eq!(case.contact_id, Some(first_contact));
+    assert_eq!(
+        statuses(&follow_ups_of(firm.id, first_opportunity).await?),
+        [("cancelled", Some("case_opened")); 3],
+    );
+    assert_eq!(
+        statuses(&follow_ups_of(firm.id, second_opportunity).await?),
+        [("pending", None); 3]
+    );
+
+    app.put(format!("/erp/juridico/cases/{}", case.id))
+        .acting_as(&admin)
+        .form(form(second_contact.to_string()))
+        .await
+        .assert_redirect();
+    let rows = follow_ups_of(firm.id, second_opportunity).await?;
+    assert_eq!(statuses(&rows), [("cancelled", Some("case_opened")); 3]);
+    assert_eq!(activity_count(firm.id, "follow_up.cancelled", rows[0].id).await?, 1);
     Ok(())
 }
