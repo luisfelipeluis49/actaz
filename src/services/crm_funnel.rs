@@ -54,18 +54,20 @@ pub async fn create_initial_opportunity(
     contact_id: i64,
     requested_on: Date,
     actor_user_id: Option<i64>,
-) -> laravel::Result<()> {
+    practice_area: &str,
+) -> laravel::Result<i64> {
     let stage_id = first_open_stage(firm_id).await?.id;
     let opportunity_id = query!(
-        "INSERT INTO opportunities (firm_id, contact_id, stage_id, title)
-            VALUES ({firm_id}, {contact_id}, {stage_id}, {INTAKE_TITLE}) RETURNING id"
+        "INSERT INTO opportunities (firm_id, contact_id, stage_id, title, practice_area)
+            VALUES ({firm_id}, {contact_id}, {stage_id}, {INTAKE_TITLE}, {practice_area}) RETURNING id"
     )
     .scalar::<i64>()
     .await?
     .ok_or_else(|| laravel::abort(500))?;
     log_created(firm_id, actor_user_id, opportunity_id, contact_id, stage_id, None).await?;
     // Rule 7: the lead asked for service, so the intake opportunity gets its three follow-ups (#36, ADR 0024).
-    follow_ups::schedule_for_intake(firm_id, opportunity_id, contact_id, requested_on, actor_user_id).await
+    follow_ups::schedule_for_intake(firm_id, opportunity_id, contact_id, requested_on, actor_user_id).await?;
+    Ok(opportunity_id)
 }
 
 /// Records a new opportunity with internal ids only; titles are firm-entered text and stay out of the log.
@@ -262,6 +264,89 @@ async fn log_contact(
         Some("contact"),
         Some(contact_id),
         json!({ "opportunity_id": opportunity_id }),
+    )
+    .await?;
+    Ok(())
+}
+
+#[derive(laravel::db::FromRow)]
+struct DistributionCandidate {
+    id: i64,
+    score: i64,
+    candidate_count: i64,
+}
+
+/// The caller holds the firm lock. Lock eligible members before updating the opportunity,
+/// in the same order as manual reassignment and the membership eligibility trigger.
+pub async fn auto_assign_intake(
+    tx: &mut AnyTransaction<'_>,
+    firm_id: i64,
+    opportunity_id: i64,
+    practice_area: &str,
+    actor_user_id: Option<i64>,
+) -> laravel::Result<()> {
+    let candidate = tx
+        .query(
+            "WITH eligible AS MATERIALIZED (
+                SELECT member.id, member.last_assigned_at, preference.exact
+                FROM firm_user AS member
+                JOIN firms AS firm ON firm.id = member.firm_id AND firm.crm_auto_distribution_enabled
+                JOIN profiles AS profile ON profile.id = member.profile_id
+                CROSS JOIN LATERAL (
+                    SELECT bool_or(area.practice_area = $2) AS exact
+                    FROM firm_user_practice_areas AS area
+                    WHERE area.firm_id = member.firm_id AND area.firm_user_id = member.id
+                      AND area.practice_area IN ($2, 'outro')
+                ) AS preference
+                WHERE member.firm_id = $1 AND member.active AND preference.exact IS NOT NULL
+                  AND profile.name IN ('Administrator', 'AutonomousLawyer')
+                ORDER BY member.id
+                FOR NO KEY UPDATE OF member
+            )
+            SELECT eligible.id,
+                (SELECT count(*) FROM opportunities AS opportunity
+                 WHERE opportunity.firm_id = $1 AND opportunity.responsible_member_id = eligible.id
+                   AND opportunity.status = 'open') AS score,
+                count(*) OVER (PARTITION BY eligible.exact) AS candidate_count
+            FROM eligible
+            ORDER BY eligible.exact DESC, score, eligible.last_assigned_at NULLS FIRST, eligible.id
+            LIMIT 1",
+        )
+        .bind(firm_id)
+        .bind(practice_area)
+        .select_as::<DistributionCandidate>()
+        .await?;
+    let Some(candidate) = candidate.into_iter().next() else {
+        return Ok(());
+    };
+    let member_id = candidate.id;
+    tx.query("UPDATE firm_user SET last_assigned_at = clock_timestamp() WHERE firm_id = $1 AND id = $2")
+        .bind(firm_id)
+        .bind(member_id)
+        .update()
+        .await?;
+    // The existing update trigger copies this assignment to the pending follow-ups.
+    tx.query(
+        "UPDATE opportunities SET responsible_member_id = $3
+              WHERE firm_id = $1 AND id = $2",
+    )
+    .bind(firm_id)
+    .bind(opportunity_id)
+    .bind(member_id)
+    .update()
+    .await?;
+    record_activity(
+        Some(firm_id),
+        actor_user_id,
+        "opportunity.auto_assigned",
+        Some("Opportunity"),
+        Some(opportunity_id),
+        json!({
+            "firm_user_id": member_id,
+            "practice_area": practice_area,
+            "candidate_count": candidate.candidate_count,
+            "score": candidate.score,
+        }),
     )
     .await?;
     Ok(())

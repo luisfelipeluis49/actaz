@@ -371,6 +371,7 @@ fn chatbot_unavailable() -> Response {
 #[laravel::input]
 #[validate(anyone)]
 pub struct ContactForm {
+    pub practice_area: Option<String>,
     #[validate(
         required.message("Informe seu nome."),
         max_length(120).message("Use no máximo :max caracteres."),
@@ -410,6 +411,7 @@ pub struct ContactForm {
 #[laravel::input]
 #[validate(anyone)]
 pub struct BookingForm {
+    pub practice_area: Option<String>,
     #[validate(
         required.message("Informe seu nome."),
         max_length(255).message("Use no máximo :max caracteres."),
@@ -466,6 +468,7 @@ pub async fn store_contact(request: Request) -> laravel::Result<Redirect> {
             name: format!("{} {}", form.first_name, form.last_name),
             email: Some(form.email),
             phone: Some(form.phone),
+            practice_area: form.practice_area,
             subject: Some("Contato pelo site".to_owned()),
             description: form.message,
             privacy_acknowledged: form.privacy_acknowledged,
@@ -499,6 +502,7 @@ pub async fn store_booking(request: Request) -> laravel::Result<Redirect> {
             name: form.name,
             email: Some(form.email),
             phone: Some(form.phone),
+            practice_area: form.practice_area,
             subject: Some(format!("Agendamento: {area_title} em {} às {}", form.date, form.time)),
             description: form.message,
             privacy_acknowledged: form.privacy_acknowledged,
@@ -558,6 +562,7 @@ pub async fn store_chatbot_lead(request: Request) -> laravel::Result<Redirect> {
             name: form.name,
             email: Some(form.email),
             phone: None,
+            practice_area: None,
             subject: Some(form.subject),
             description: Some(form.description),
             privacy_acknowledged: form.privacy_acknowledged,

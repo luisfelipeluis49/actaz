@@ -22,6 +22,6 @@ Decisions are implemented as given (AGENTS.md §6). Citations were checked again
 - The Kanban card is an `opportunities` row (one per legal matter, linked to a contact); the contact becomes a client when an opportunity is won.
 - Orchestrator defaults the owner hasn't objected to (as of 2026-12-03):
 - Funnel stages are set by each firm, with seeded defaults: Novo → Triagem → Reunião → Proposta enviada → Ganho / Perdido.
-- Distribution: a per-member list of practice areas; workload = open opportunities; round-robin among the least-loaded eligible lawyers in the lead's area; managers can reassign by hand. Eligibility follows rule 6.
+- Distribution (#40, [ADR 0029](../adr/0029-crm-lead-distribution.md)): administrators may enable assignment at intake. Active Administrators and AutonomousLawyers qualify by configured practice area, with an `outro` fallback. Workload counts open opportunities. Ties use the oldest automatic assignment (unassigned first), then membership ID. Existing manual reassignment remains available. The registered-intern workflow under rule 6 is tracked in #124.
 - Multichannel capture (WhatsApp, email inbox) is out of M2. #41 is checklists only in M2; contract generation and e-signature come after the Vault (#59, M4).
 - Seccional fee-table minimums are entered by each firm, per UF (not shipped with the product).

@@ -14,7 +14,7 @@
 - **Customer-Service Funnel**: [Kanban board of opportunities with firm-defined stages and structured loss reasons](../adr/0023-crm-opportunities-and-funnel.md), Proposals (billable templates + quick fee calculations)
 - **Clients & Leads**: [registry and consent history](../adr/0021-crm-intake-and-consent.md), [Follow-ups](../adr/0024-crm-follow-ups.md) (up to three internal reminders per new lead, D+2/D+7/D+15, swept hourly; nothing sent to the lead), [Interaction logs](../adr/0022-crm-interaction-logs.md), Conversion reports
 - **Multichannel Capture**: WhatsApp AI Assistant, Website Chatbot, Website Contact Form, Client Portal (document upload validation)
-- **Initial Triage & Lead Distribution**: Name, Email, Subject, Description; automatic assignment by practice area, specialization, and workload
+- **Initial Triage & Lead Distribution**: Name, Email, Subject, Description; optional subject area and administrator-enabled assignment by member practice area and open-opportunity workload ([ADR 0029](../adr/0029-crm-lead-distribution.md))
 - **Contracts & Documents** ([ADR 0028](../adr/0028-crm-intake-checklists.md)): firm templates, opportunity intake checklists, and advisory warnings for required pending items. Contract generation, document storage, and e-signature follow the Vault (#59, M4).
 
 ## 3. ERP – Law / Jurídico (`law`)

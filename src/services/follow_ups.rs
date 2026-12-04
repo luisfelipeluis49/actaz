@@ -271,7 +271,7 @@ async fn sweep_firm(firm_id: i64, now: Timestamp, report: &mut SweepReport) -> l
         return Ok(());
     }
 
-    // TODO(#40): without a responsible lawyer, the reminder goes to the firm's Administrators.
+    // TODO(#124): without a responsible lawyer, the reminder goes to the firm's Administrators.
     let administrators = query!(
         "SELECT member.id FROM firm_user AS member
             JOIN profiles ON profiles.id = member.profile_id

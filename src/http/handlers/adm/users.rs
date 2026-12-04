@@ -1,4 +1,6 @@
 use laravel::auth::Authenticated;
+use laravel::db::{self, query};
+use laravel::http::Request;
 use laravel::inertia::{self, Page, props};
 use laravel::model::update;
 use laravel::prelude::*;
@@ -8,10 +10,17 @@ use serde_json::json;
 
 use crate::events::UserProfileUpdated;
 use crate::http::middleware::resolve_firm::FirmContext;
+use crate::models::opportunity::PRACTICE_AREAS;
 use crate::models::{FirmUser, FirmUserPolicy, MemberOabRegistration, Profile, User, record_activity};
-use crate::services::member_removal;
+use crate::services::{crm_funnel, member_removal};
 use crate::support::i18n;
 use crate::support::oab::OAB_SECTIONS;
+
+#[derive(db::FromRow)]
+struct MemberPracticeArea {
+    firm_user_id: i64,
+    practice_area: String,
+}
 
 #[derive(Serialize)]
 struct FirmMemberRow {
@@ -25,6 +34,7 @@ struct FirmMemberRow {
     /// Removed from the firm (#105): a soft delete; the name and e-mail may already be a pseudonym.
     removed: bool,
     oab_registrations: Vec<OabRegistrationRow>,
+    practice_areas: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -47,6 +57,15 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FirmUserPolicy::manage, ctx.firm.id).await?;
 
+    let firm_id = ctx.firm.id;
+    let can_manage_distribution = FirmUserPolicy::manage_distribution(&user, firm_id).await;
+    let member_areas = if can_manage_distribution {
+        query!("SELECT firm_user_id, practice_area FROM firm_user_practice_areas WHERE firm_id = {firm_id}")
+            .select_as::<MemberPracticeArea>()
+            .await?
+    } else {
+        Vec::new()
+    };
     let memberships = FirmUser::query()
         .filter(FirmUser::firm_id.eq(ctx.firm.id))
         .order_by(FirmUser::id.asc())
@@ -78,6 +97,11 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
             profile_label,
             active: m.active,
             removed: m.removed_at.is_some(),
+            practice_areas: member_areas
+                .iter()
+                .filter(|area| area.firm_user_id == m.id)
+                .map(|area| area.practice_area.clone())
+                .collect(),
             oab_registrations: registrations
                 .iter()
                 .filter(|r| r.user_id == m.user_id)
@@ -100,6 +124,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
             members => members,
             profiles => profiles,
             oab_sections => OAB_SECTIONS,
+            can_manage_distribution => can_manage_distribution,
         },
     )
     .without_ssr())
@@ -210,4 +235,81 @@ fn member_error(message: &str) -> laravel::Error {
     let mut errors = InvalidInput::new();
     errors.add("member".to_string(), message.to_string());
     errors.into()
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct DistributionInput {
+    pub enabled: bool,
+}
+
+pub async fn update_distribution(
+    Authenticated(user): Authenticated<User>,
+    request: Request,
+) -> laravel::Result<Redirect> {
+    let firm_id = FirmContext::resolve_for_user(&user).await?.firm.id;
+    user.authorize(FirmUserPolicy::manage_distribution, firm_id).await?;
+    let input: DistributionInput = request.validate().await?;
+    query!(
+        "UPDATE firms SET crm_auto_distribution_enabled = {input.enabled}, updated_at = now()
+        WHERE id = {firm_id}"
+    )
+    .update()
+    .await?;
+    Ok(Redirect::to("/adm/users").with("status", "Distribuição automática atualizada."))
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+struct PracticeAreasInput {
+    practice_areas: Vec<String>,
+}
+
+pub async fn update_practice_areas(
+    Authenticated(user): Authenticated<User>,
+    Params(member_id): Params<i64>,
+    request: Request,
+) -> laravel::Result<Redirect> {
+    let firm_id = FirmContext::resolve_for_user(&user).await?.firm.id;
+    user.authorize(FirmUserPolicy::manage_distribution, firm_id).await?;
+    db::transaction(async |tx| {
+        crm_funnel::lock_funnel(tx, firm_id).await?;
+        tx.query("SELECT id FROM firm_user WHERE firm_id = $1 AND id = $2 AND removed_at IS NULL FOR SHARE")
+            .bind(firm_id)
+            .bind(member_id)
+            .scalar::<i64>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+        let input: PracticeAreasInput = request.validate().await?;
+        if input.practice_areas.len() > PRACTICE_AREAS.len()
+            || input
+                .practice_areas
+                .iter()
+                .any(|area| !PRACTICE_AREAS.contains(&area.as_str()))
+        {
+            return Err(crm_funnel::field_error(
+                "practice_areas",
+                "Selecione áreas de atuação válidas.",
+            ));
+        }
+        tx.query("DELETE FROM firm_user_practice_areas WHERE firm_id = $1 AND firm_user_id = $2")
+            .bind(firm_id)
+            .bind(member_id)
+            .delete()
+            .await?;
+        for area in input.practice_areas {
+            tx.query(
+                "INSERT INTO firm_user_practice_areas (firm_id, firm_user_id, practice_area)
+                VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+            )
+            .bind(firm_id)
+            .bind(member_id)
+            .bind(area)
+            .statement()
+            .await?;
+        }
+        Ok(())
+    })
+    .await?;
+    Ok(Redirect::to("/adm/users").with("status", "Áreas de atuação atualizadas."))
 }

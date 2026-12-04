@@ -66,7 +66,7 @@ impl FollowUpPolicy {
 
     /// Completing or cancelling a follow-up is part of the legal handling of the lead (rule 6; EOAB art. 1º II): only
     /// the responsible lawyer or an Administrator may do it. Unassigned follow-ups go to the Administrators.
-    /// TODO(#40): registered interns with a named supervising lawyer.
+    /// TODO(#124): registered interns with a named supervising lawyer.
     pub async fn handle(user: &User, follow_up: &FollowUp) -> bool {
         HandlingScope::for_user(user, follow_up.firm_id)
             .await

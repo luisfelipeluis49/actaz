@@ -196,7 +196,7 @@ async fn move_card(
         let input: MoveInput = request.validate().await?;
         let stage = find_stage(firm_id, input.stage_id).await?;
         let current_stage = find_stage(firm_id, opportunity.stage_id).await?;
-        // TODO(#40): Registered interns need a named supervisor and the required notice.
+        // TODO(#124): Registered interns need a named supervisor and the required notice.
         if (stage.lawyer_only || current_stage.lawyer_only) && !can_perform_legal_triage(&ctx).await? {
             return Err(laravel::abort(403));
         }
@@ -339,6 +339,7 @@ async fn update(
     authorize_legal_edit(&user, &ctx).await?;
     let input: OpportunityInput = request.validate().await?;
     db::transaction(async |tx| {
+        lock_funnel(tx, firm_id).await?;
         // A membership demotion locks the member before clearing assigned opportunities.
         input.validate_fields(tx, firm_id).await?;
         let previous_member = tx
@@ -370,6 +371,20 @@ async fn update(
             }),
         )
         .await?;
+        if previous_member != input.responsible_member_id {
+            record_activity(
+                Some(firm_id),
+                Some(user.id),
+                "opportunity.reassigned",
+                Some("Opportunity"),
+                Some(id),
+                json!({
+                    "from_responsible_member_id": previous_member,
+                    "to_responsible_member_id": input.responsible_member_id,
+                }),
+            )
+            .await?;
+        }
         Ok::<_, laravel::Error>(())
     })
     .await?;

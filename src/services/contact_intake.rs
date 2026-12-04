@@ -80,6 +80,7 @@ impl IntakeChannel {
 }
 
 pub struct LeadIntake {
+    pub practice_area: Option<String>,
     pub name: String,
     pub email: Option<String>,
     pub phone: Option<String>,
@@ -91,6 +92,13 @@ pub struct LeadIntake {
 
 pub async fn record(firm_id: i64, channel: IntakeChannel, intake: LeadIntake) -> laravel::Result<Contact> {
     intake.consents.validate()?;
+    let practice_area = intake.practice_area.as_deref().unwrap_or("outro");
+    if !crate::models::opportunity::PRACTICE_AREAS.contains(&practice_area) {
+        return Err(crm_funnel::field_error(
+            "practice_area",
+            "Selecione uma área do assunto válida.",
+        ));
+    }
     let now = laravel::now();
     let requested_on = super::follow_ups::sao_paulo_date(now.timestamp())?;
     db::transaction(async |tx| {
@@ -126,7 +134,11 @@ pub async fn record(firm_id: i64, channel: IntakeChannel, intake: LeadIntake) ->
         })
         .await?;
 
-        crm_funnel::create_initial_opportunity(firm_id, contact.id, requested_on, channel.actor_id).await?;
+        let opportunity_id =
+            crm_funnel::create_initial_opportunity(firm_id, contact.id, requested_on, channel.actor_id, practice_area)
+                .await?;
+
+        crm_funnel::auto_assign_intake(tx, firm_id, opportunity_id, practice_area, channel.actor_id).await?;
 
         for (purpose, opted_in) in [
             (ConsentPurpose::ServiceSensitiveData, intake.consents.sensitive_data),

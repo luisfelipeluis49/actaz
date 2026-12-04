@@ -29,3 +29,7 @@ The public site is implemented for `/`, `/escritorio`, `/atuacao` and its practi
 For performance, responses are compressed (gzip/brotli via `tower-http`), and hashed `/build/assets/` files are cached for a year. Web fonts load without blocking rendering (`display=swap`). Production should run with `INERTIA_SSR=true`; Lighthouse mobile performance is 90–99 with SSR on. SSR applies only to the public site; ERP, ADM, and login pages opt out with `.without_ssr()` and stay client-rendered.
 
 See the [accessibility review](accessibility.md) for the audit scope, fixes, results, and limits on the conformance claim. Verification screenshots are maintained in [the design screenshots folder](screenshots/); they are captured at 1440, 768, and 375px. Responsive checks also covered 1920 and 1024px.
+
+### Intake subject area (#40)
+
+The contact and booking forms include an optional, labeled “Área do assunto” select above the sensitive-data notice. It uses the existing form spacing and defaults to “Não sei / outro”. Booking keeps its existing service selector. This is a functional addition to the Figma form layout.
