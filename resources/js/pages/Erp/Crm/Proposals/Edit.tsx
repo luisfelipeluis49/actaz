@@ -53,7 +53,7 @@ function Editor(props: Props) {
         send.post(`${href}/enviar`, { preserveScroll: true });
     }
     return (
-        <ErpLayout firmName={firm.name} title={text.edit}>
+        <ErpLayout compact firmName={firm.name} title={text.edit}>
             <div className="mx-auto max-w-6xl space-y-4">
                 <Link href={base} className={linkClass}>
                     {text.back}

@@ -31,7 +31,7 @@ export default function Minimums({ firm, minimums, states, default_uf }: Props) 
     const minimum = minimums.find((row) => row.id === selected);
     const uf = useForm({ uf: default_uf ?? '' });
     return (
-        <ErpLayout firmName={firm.name} title={text.feeTable}>
+        <ErpLayout compact firmName={firm.name} title={text.feeTable}>
             <Head title={text.feeTable} />
             <div className="mx-auto max-w-6xl space-y-4">
                 <Link href={templatePath} className={linkClass}>

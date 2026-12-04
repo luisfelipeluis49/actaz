@@ -108,9 +108,10 @@ interface ErpLayoutProps {
     firmName: string;
     title: string;
     children: ReactNode;
+    compact?: boolean;
 }
 
-export default function ErpLayout({ firmName, title, children }: ErpLayoutProps) {
+export default function ErpLayout({ firmName, title, children, compact = false }: ErpLayoutProps) {
     const page = usePage<{
         auth?: {
             user?: { name: string; email: string };
@@ -129,7 +130,9 @@ export default function ErpLayout({ firmName, title, children }: ErpLayoutProps)
             <Head>
                 <meta name="robots" content="noindex, nofollow" />
             </Head>
-            <aside className="w-72 shrink-0 bg-slate-900 text-slate-100 flex flex-col border-r border-slate-800">
+            <aside
+                className={`w-72 shrink-0 bg-slate-900 text-slate-100 flex-col border-r border-slate-800 ${compact ? 'hidden md:flex' : 'flex'}`}
+            >
                 <div className="px-5 py-4 border-b border-slate-800">
                     <Link href="/erp" className="text-lg font-semibold tracking-tight text-white">
                         {ptBR.appName}
@@ -195,8 +198,13 @@ export default function ErpLayout({ firmName, title, children }: ErpLayoutProps)
             <main className="flex-1 min-w-0">
                 <header className="bg-white border-b border-slate-200 px-8 py-5">
                     <h1 className="text-xl font-semibold text-slate-900">{title}</h1>
+                    {compact && (
+                        <Link href="/erp" className="text-sm underline md:hidden">
+                            {ptBR.appName}
+                        </Link>
+                    )}
                 </header>
-                <div className="p-8">
+                <div className={compact ? 'p-4 md:p-8' : 'p-8'}>
                     {siteIdentity && siteIdentity.missing.length > 0 && (
                         <section
                             aria-labelledby="site-intake-status"

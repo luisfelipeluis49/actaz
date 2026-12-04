@@ -53,7 +53,7 @@ export default function Index(props: Props) {
         create.post(base);
     }
     return (
-        <ErpLayout firmName={firm.name} title={text.title}>
+        <ErpLayout compact firmName={firm.name} title={text.title}>
             <div className="mx-auto max-w-6xl space-y-5">
                 <div className="flex flex-wrap items-baseline justify-between gap-3">
                     <Link href={`/erp/crm/contacts/${opportunity.contact_id}`} className={linkClass}>

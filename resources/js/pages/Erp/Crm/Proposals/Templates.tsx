@@ -37,7 +37,7 @@ export default function Templates({
     const [selected, setSelected] = useState<number>();
     const template = templates.find((row) => row.id === selected);
     return (
-        <ErpLayout firmName={firm.name} title={text.templates}>
+        <ErpLayout compact firmName={firm.name} title={text.templates}>
             <Head title={text.templates} />
             <div className="mx-auto max-w-6xl space-y-4">
                 <Link href={minimumPath} className={linkClass}>

@@ -35,7 +35,7 @@ export default function Show(props: Props) {
         ...(props.can_revise ? [{ path: 'revisar', label: text.revise }] : []),
     ];
     return (
-        <ErpLayout firmName={props.firm.name} title={text.proposal}>
+        <ErpLayout compact firmName={props.firm.name} title={text.proposal}>
             <div className="mx-auto max-w-4xl space-y-4">
                 <nav aria-label={text.title} className="flex flex-wrap justify-between gap-3">
                     <Link className={linkClass} href={base}>
