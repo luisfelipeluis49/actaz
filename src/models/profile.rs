@@ -73,6 +73,11 @@ impl FirmUserPolicy {
         Self::is_administrator(user, firm_id).await
     }
 
+    /// Conversion reports by lawyer are admin-only (CRM rule 15, ADR 0033).
+    pub async fn view_crm_reports(user: &User, firm_id: i64) -> bool {
+        Self::is_administrator(user, firm_id).await
+    }
+
     async fn is_administrator(user: &User, firm_id: i64) -> bool {
         let Ok(Some(member)) = FirmUser::active_in_firm(user.id, firm_id).await else {
             return false;
