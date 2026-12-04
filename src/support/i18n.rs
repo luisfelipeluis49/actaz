@@ -15,3 +15,13 @@ pub fn msg_profile_updated_pt_br() -> &'static str {
 pub fn msg_invalid_credentials_pt_br() -> &'static str {
     "E-mail ou senha inválidos."
 }
+
+pub const SITE_INTAKE_UNAVAILABLE_PT_BR: &str = "O atendimento on-line está indisponível no momento.";
+pub const SITE_IDENTITY_SAVED_PT_BR: &str = "Identificação pública salva.";
+pub const SITE_IDENTITY_NAME_LENGTH_PT_BR: &str = "Use no máximo 160 caracteres no nome.";
+pub const SITE_IDENTITY_OAB_LENGTH_PT_BR: &str = "Use no máximo 300 caracteres para as inscrições.";
+pub const SITE_IDENTITY_OAB_FORMAT_PT_BR: &str =
+    "Informe uma inscrição válida por linha, com UF e número. Exemplo: SP 12345.";
+pub const SITE_IDENTITY_OAB_LIMIT_PT_BR: &str = "Informe até 10 inscrições.";
+pub const SITE_IDENTITY_EMAIL_PT_BR: &str = "Informe um e-mail válido com até 254 caracteres.";
+pub const SITE_IDENTITY_PHONE_PT_BR: &str = "Informe um telefone válido com DDD.";

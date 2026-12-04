@@ -2,6 +2,7 @@ import { Head, Link, router, usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 import { crm, followUpText, funnelText } from '../i18n/crm';
 import { ptBR } from '../i18n/pt-BR';
+import { siteIdentityText } from '../i18n/siteIdentity';
 
 interface NavSection {
     title: string;
@@ -94,6 +95,9 @@ const NAV_SECTIONS: NavSection[] = [
     },
 ];
 
+type SiteIdentityChecklist = { missing: Array<keyof typeof siteIdentityText.missing> };
+const siteIdentityPath = '/adm/site-identity';
+
 interface ErpLayoutProps {
     firmName: string;
     title: string;
@@ -103,7 +107,9 @@ interface ErpLayoutProps {
 export default function ErpLayout({ firmName, title, children }: ErpLayoutProps) {
     const page = usePage<{
         auth?: { user?: { name: string; email: string }; permissions?: string[]; can_receive_follow_ups?: boolean };
+        siteIdentity?: SiteIdentityChecklist | null;
     }>();
+    const siteIdentity = page.props.siteIdentity;
     const user = page.props.auth?.user;
     const permissions = page.props.auth?.permissions ?? [];
 
@@ -144,6 +150,16 @@ export default function ErpLayout({ firmName, title, children }: ErpLayoutProps)
                                             </Link>
                                         </li>
                                     ))}
+                                {section.title === ptBR.areas.adm && siteIdentity && (
+                                    <li>
+                                        <Link
+                                            href={siteIdentityPath}
+                                            className="block rounded-md px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-800 hover:text-white transition-colors"
+                                        >
+                                            {siteIdentityText.settings}
+                                        </Link>
+                                    </li>
+                                )}
                             </ul>
                         </div>
                     ))}
@@ -168,7 +184,29 @@ export default function ErpLayout({ firmName, title, children }: ErpLayoutProps)
                 <header className="bg-white border-b border-slate-200 px-8 py-5">
                     <h1 className="text-xl font-semibold text-slate-900">{title}</h1>
                 </header>
-                <div className="p-8">{children}</div>
+                <div className="p-8">
+                    {siteIdentity && siteIdentity.missing.length > 0 && (
+                        <section
+                            aria-labelledby="site-intake-status"
+                            className="mb-4 max-w-2xl rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950"
+                        >
+                            <h2 id="site-intake-status" className="font-semibold">
+                                {siteIdentityText.missingTitle}
+                            </h2>
+                            <ul className="my-2 list-disc pl-5">
+                                {siteIdentity.missing.map((field) => (
+                                    <li key={field}>{siteIdentityText.missing[field]}</li>
+                                ))}
+                            </ul>
+                            {page.url !== siteIdentityPath && (
+                                <Link href={siteIdentityPath} className="underline">
+                                    {siteIdentityText.configure}
+                                </Link>
+                            )}
+                        </section>
+                    )}
+                    {children}
+                </div>
             </main>
         </div>
     );

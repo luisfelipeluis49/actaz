@@ -1,3 +1,4 @@
+use app::models::firm::PublicSiteIdentity;
 use app::models::{Contact, Firm, contact_consent::ConsentPurpose};
 use app::seeders;
 use app::services::contact_intake::current_consent;
@@ -29,7 +30,11 @@ async fn privacy_page_uses_the_resolved_firms_revocation_channel(app: Applicatio
     create!(Firm::factory() {
         name: "Segundo Escritório",
         domain: Some("outro.example.test".to_owned()),
-        phone: Some("+55 11 99987-6543".to_owned()),
+        phone: Some("+55 11 98989-8989".to_owned()),
+        public_site_identity: Some(PublicSiteIdentity {
+            revocation_phone: Some("+55 11 99987-6543".to_owned()),
+            ..PublicSiteIdentity::default()
+        }),
     })
     .await?;
 
@@ -40,7 +45,7 @@ async fn privacy_page_uses_the_resolved_firms_revocation_channel(app: Applicatio
         .assert_inertia()
         .component("Site/Privacy")
         .equals("controller.name", "Segundo Escritório")
-        .equals("controller.uses_institutional_email", false)
+        .equals("controller.email", serde_json::Value::Null)
         .equals("controller.phone", "+55 11 99987-6543");
     Ok(())
 }
