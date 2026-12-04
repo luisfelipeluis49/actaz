@@ -533,3 +533,36 @@ async fn rotated_conflict_documents_match_with_only_the_current_key(app: Applica
         })
         .await
 }
+
+#[laravel::test]
+async fn merged_lead_retention_uses_moved_interaction_and_opposing_party(app: Application) -> laravel::Result<()> {
+    let firm_id = seed(&app).await?;
+    let actor = member("admin").await?;
+    let (source, opportunity) = contact(firm_id, "open").await?;
+    let (target, _) = contact(firm_id, "open").await?;
+    let summary = laravel::crypt::encrypt_string("Contato por e-mail")?;
+    query!(
+        "INSERT INTO contact_interactions (firm_id, contact_id, opportunity_id, author_user_id, kind, direction, occurred_at, summary)
+         VALUES ({firm_id}, {source}, {opportunity}, {actor.id}, 'email', 'saida', '2027-04-15 12:00+00', {summary})"
+    ).insert().await?;
+    query!(
+        "INSERT INTO opportunity_opposing_parties (firm_id, opportunity_id, name, name_key)
+         VALUES ({firm_id}, {opportunity}, 'Parte de Teste', 'parte de teste')"
+    )
+    .insert()
+    .await?;
+    Box::pin(async {
+        app.post(format!("/erp/crm/contatos/{source}/mesclar"))
+            .acting_as(&actor)
+            .json(json!({"target_contact_id": target}))
+            .await
+    })
+    .await
+    .assert_redirect_to(format!("/erp/crm/contacts/{target}"));
+    assert_eq!(sweep_firm(firm_id, date(2027, 10, 14)).await?, 0);
+    assert_eq!(sweep_firm(firm_id, date(2027, 10, 15)).await?, 1);
+    assert_activity(firm_id, target, "crm.contact.erased", "no_reply", true).await?;
+    app.assert_database_has("crm_conflict_records", json!({"firm_id": firm_id}))
+        .await;
+    Ok(())
+}

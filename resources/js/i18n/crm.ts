@@ -252,6 +252,7 @@ export const followUpCancelReasons = {
     lost: 'oportunidade perdida',
     won: 'oportunidade ganha',
     manual: 'cancelado manualmente',
+    merged: 'contato mesclado',
 };
 
 export const followUpResponsibleFilters = {
@@ -375,3 +376,18 @@ export const retentionText = {
     client_closed: 'Anonimização após encerramento',
     anonymized: 'Dados pessoais anonimizados',
 };
+
+export const contactMergeText = {
+    open: 'Mesclar com outro contato',
+    searchLabel: 'Nome, e-mail ou telefone do contato de destino',
+    search: 'Buscar',
+    searching: 'Buscando…',
+    empty: 'Nenhum contato encontrado.',
+    failed: 'Não foi possível buscar os contatos. Tente novamente.',
+    choose: 'Selecione o contato de destino',
+    confirm: 'Confirmar mesclagem',
+    notice: 'O contato atual será removido. Todos os registros vinculados serão transferidos para o contato selecionado.',
+    cancel: 'Cancelar',
+};
+
+export const chatbotOptionalPhone = 'Telefone (opcional)';

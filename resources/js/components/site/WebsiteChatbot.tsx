@@ -1,6 +1,6 @@
 import { useForm } from '@inertiajs/react';
 import { IntakeOptIn, PrivacyAcknowledgment, SensitiveDataNotice } from '../crm/IntakeConsent';
-import { websiteIntakeOptions } from '../../i18n/crm';
+import { chatbotOptionalPhone, websiteIntakeOptions } from '../../i18n/crm';
 import { useEffect, useRef, useState } from 'react';
 
 import { initialChatState, transitionChat } from './chatbot-state.js';
@@ -68,6 +68,7 @@ export default function WebsiteChatbot({ identity }: { identity: PublicIdentity 
     const form = useForm({
         name: '',
         email: '',
+        phone: '',
         subject: '',
         description: '',
         ...websiteIntakeOptions,
@@ -334,6 +335,17 @@ export default function WebsiteChatbot({ identity }: { identity: PublicIdentity 
                                     >
                                         Editar dados
                                     </button>
+                                    <label className="grid gap-1">
+                                        {chatbotOptionalPhone}
+                                        <input
+                                            type="tel"
+                                            autoComplete="tel"
+                                            maxLength={50}
+                                            value={form.data.phone}
+                                            onChange={(event) => form.setData('phone', event.target.value)}
+                                            className="rounded border border-slate-500 px-2 py-1"
+                                        />
+                                    </label>
                                     <IntakeOptIn
                                         purpose="newsletter"
                                         checked={form.data.newsletter}

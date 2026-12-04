@@ -1,0 +1,420 @@
+use app::models::contact_consent::{ConsentPurpose, active_grant_for};
+use app::models::{Contact, Firm, User};
+use laravel::db::query;
+use laravel::model::create;
+use laravel::testing::prelude::*;
+use laravel::testing::{TestRequest, TestResponse};
+
+async fn seed(app: &Application) -> laravel::Result<i64> {
+    app.seed(app::seeders::database).await;
+    Ok(Firm::query()
+        .filter(Firm::slug.eq("gammaro-goncalves"))
+        .first_or_fail()
+        .await?
+        .id)
+}
+
+fn submission(app: &Application, email: &str, phone: &str, consent: &str) -> TestRequest {
+    app.post("/contato")
+        .from("/contato")
+        .header("User-Agent", "CRM integration test")
+        .with_ip(std::net::Ipv4Addr::new(192, 0, 2, 42))
+        .form([
+            ("first_name", "Contato"),
+            ("last_name", "Teste"),
+            ("email", email),
+            ("phone", phone),
+            ("message", "Preciso revisar um contrato."),
+            ("privacy_acknowledged", "1"),
+            ("newsletter", consent),
+            ("service_sensitive_data", consent),
+            ("consent_text_version", "2026-12-04.v1"),
+        ])
+}
+
+async fn contact(firm_id: i64, email: &str) -> laravel::Result<Contact> {
+    Contact::query()
+        .filter(Contact::firm_id.eq(firm_id) & Contact::email.eq(email))
+        .first_or_fail()
+        .await
+}
+
+async fn member(login: &str) -> laravel::Result<User> {
+    User::query()
+        .filter(User::email.eq(format!("{login}@gammarogoncalves.com.br")))
+        .first_or_fail()
+        .await
+}
+
+fn merge(app: &Application, user: &User, source: i64, target: i64) -> TestRequest {
+    app.post(format!("/erp/crm/contatos/{source}/mesclar"))
+        .acting_as(user)
+        .json(json!({ "target_contact_id": target }))
+}
+
+fn assert_public_responses_equal(a: &TestResponse, b: &TestResponse) {
+    assert_eq!(a.status(), b.status());
+    assert_eq!(a.text(), b.text());
+    assert_eq!(a.header("location"), b.header("location"));
+    assert_eq!(a.session("status"), b.session("status"));
+    assert!(a.session("status").is_some());
+}
+
+#[laravel::test]
+async fn duplicate_form_preserves_response_and_stores_evidence(app: Application) -> laravel::Result<()> {
+    let firm_id = seed(&app).await?;
+    let first = submission(&app, "dedupe@example.test", "11999876543", "0").await;
+    first.assert_redirect_back_without_errors();
+    let contact = contact(firm_id, "dedupe@example.test").await?;
+    let duplicate = submission(&app, "DEDUPE@example.test", "11988765432", "1").await;
+    duplicate.assert_redirect_back_without_errors();
+    assert_public_responses_equal(&first, &duplicate);
+    let id = contact.id;
+    app.assert_database_missing(
+        "contacts",
+        json!({ "firm_id": firm_id, "email": "DEDUPE@example.test" }),
+    )
+    .await;
+    app.assert_database_has("contacts", json!({ "id": id, "phone": "11999876543" }))
+        .await;
+    let (interaction_id, opportunity_id, summary) = query!(
+        "SELECT id, opportunity_id, summary FROM contact_interactions WHERE firm_id = {firm_id}
+         AND contact_id = {id} AND channel = 'website_form' AND direction = 'entrada'"
+    )
+    .select_one_as::<(i64, i64, String)>()
+    .await?
+    .unwrap();
+    assert_eq!(
+        laravel::crypt::decrypt_string(&summary)?,
+        "Contato pelo site\n\nPreciso revisar um contrato."
+    );
+    let follow_ups = query!("SELECT count(*) FROM follow_ups WHERE firm_id = {firm_id} AND contact_id = {id}")
+        .scalar::<i64>()
+        .await?;
+    let cancelled = query!(
+        "SELECT count(*) FROM follow_ups WHERE firm_id = {firm_id} AND contact_id = {id}
+                            AND status = 'cancelled' AND cancel_reason = 'replied'"
+    )
+    .scalar::<i64>()
+    .await?;
+    assert_eq!(follow_ups, Some(3));
+    assert_eq!(cancelled, follow_ups);
+    for purpose in ["newsletter", "service_sensitive_data"] {
+        let (ip, agent, hash) = query!(
+            "SELECT ip_address, user_agent, text_hash FROM contact_consents
+             WHERE firm_id = {firm_id} AND contact_id = {id} AND purpose = {purpose}
+             AND text_version = '2026-12-04.v1' AND status = 'active' AND recorded_at IS NOT NULL"
+        )
+        .select_one_as::<(String, String, String)>()
+        .await?
+        .unwrap();
+        assert_eq!(laravel::crypt::decrypt_string(&ip)?, "192.0.2.42");
+        assert_eq!(laravel::crypt::decrypt_string(&agent)?, "CRM integration test");
+        assert_eq!(hash.len(), 64);
+    }
+    app.assert_database_has("activity_log", json!({ "firm_id": firm_id, "action": "crm.contact.duplicate_attached",
+        "metadata": { "contact_id": id, "opportunity_id": opportunity_id, "interaction_id": interaction_id, "matched_by": "email" } })).await;
+    Ok(())
+}
+
+#[laravel::test]
+async fn chatbot_matches_phone_and_email_wins_over_phone(app: Application) -> laravel::Result<()> {
+    let firm_id = seed(&app).await?;
+    submission(&app, "phone@example.test", "11999876543", "0")
+        .await
+        .assert_redirect_back_without_errors();
+    submission(&app, "email@example.test", "11988765432", "0")
+        .await
+        .assert_redirect_back_without_errors();
+    let by_phone = contact(firm_id, "phone@example.test").await?.id;
+    let by_email = contact(firm_id, "email@example.test").await?.id;
+    for (email, id) in [("new@example.test", by_phone), ("email@example.test", by_email)] {
+        app.post("/chatbot/leads")
+            .from("/")
+            .form([
+                ("name", "Contato Teste"),
+                ("email", email),
+                ("phone", "+55 (11) 99987-6543"),
+                ("subject", "Contrato"),
+                ("description", "Solicitação de revisão."),
+                ("privacy_acknowledged", "1"),
+            ])
+            .await
+            .assert_redirect_back_without_errors();
+        app.assert_database_has(
+            "contact_interactions",
+            json!({ "firm_id": firm_id, "contact_id": id, "channel": "website_chatbot" }),
+        )
+        .await;
+    }
+    app.assert_database_missing("contacts", json!({ "firm_id": firm_id, "email": "new@example.test" }))
+        .await;
+    Ok(())
+}
+
+#[laravel::test]
+async fn matching_is_tenant_scoped_and_excludes_ineligible_contacts(app: Application) -> laravel::Result<()> {
+    let firm_id = seed(&app).await?;
+    let identity = Firm::find_or_fail(firm_id).await?.public_site_identity;
+    let other = create!(Firm::factory() {
+        domain: Some("second.example.test".to_owned()),
+        public_site_identity: identity,
+    })
+    .await?
+    .id;
+    let email = "eligibility@example.test";
+    let phone = "11999876543";
+    submission(&app, email, phone, "0")
+        .await
+        .assert_redirect_back_without_errors();
+    let id = contact(firm_id, email).await?.id;
+    submission(&app, email, phone, "0")
+        .header("Host", "second.example.test")
+        .await
+        .assert_redirect_back_without_errors();
+    contact(other, email).await?;
+    query!("UPDATE contacts SET contact_type = 'client' WHERE firm_id = {firm_id} AND id = {id}")
+        .update()
+        .await?;
+    submission(&app, email, phone, "0")
+        .await
+        .assert_redirect_back_without_errors();
+    let (second,) = query!("SELECT max(id) FROM contacts WHERE firm_id = {firm_id} AND email = {email}")
+        .select_one_as::<(i64,)>()
+        .await?
+        .unwrap();
+    assert!(second > id);
+    query!("UPDATE contacts SET anonymized_at = now() WHERE firm_id = {firm_id} AND id = {second}")
+        .update()
+        .await?;
+    submission(&app, email, phone, "0")
+        .await
+        .assert_redirect_back_without_errors();
+    let third = query!("SELECT max(id) FROM contacts WHERE firm_id = {firm_id} AND email = {email}")
+        .scalar::<i64>()
+        .await?
+        .unwrap();
+    assert!(third > second);
+    query!(
+        "UPDATE opportunities SET status = 'lost', lost_at = now(), loss_reason = 'preco',
+            stage_id = (SELECT id FROM funnel_stages WHERE firm_id = {firm_id} AND kind = 'lost')
+            WHERE firm_id = {firm_id} AND contact_id = {third}"
+    )
+    .update()
+    .await?;
+    submission(&app, email, phone, "0")
+        .with_ip(std::net::Ipv4Addr::new(192, 0, 2, 43))
+        .await
+        .assert_redirect_back_without_errors();
+    let count = query!("SELECT count(*) FROM contacts WHERE firm_id = {firm_id} AND email = {email}")
+        .scalar::<i64>()
+        .await?;
+    assert_eq!(count, Some(4));
+    Ok(())
+}
+
+#[laravel::test]
+async fn simultaneous_submissions_create_one_lead(app: Application) -> laravel::Result<()> {
+    let firm_id = seed(&app).await?;
+    let email = "parallel@example.test";
+    let (first, second) = tokio::join!(
+        Box::pin(async { submission(&app, email, "11999876543", "0").await }),
+        Box::pin(async { submission(&app, email, "11999876543", "0").await }),
+    );
+    first.assert_redirect_back_without_errors();
+    second.assert_redirect_back_without_errors();
+    let count = query!("SELECT count(*) FROM contacts WHERE firm_id = {firm_id} AND email = {email}")
+        .scalar::<i64>()
+        .await?;
+    assert_eq!(count, Some(1));
+    Ok(())
+}
+
+#[laravel::test]
+async fn merge_moves_evidence_preserves_target_and_keeps_oldest_series(app: Application) -> laravel::Result<()> {
+    let firm_id = seed(&app).await?;
+    let admin = member("admin").await?;
+    submission(&app, "target@example.test", "11999876543", "0")
+        .await
+        .assert_redirect_back_without_errors();
+    submission(&app, "source@example.test", "11988765432", "1")
+        .await
+        .assert_redirect_back_without_errors();
+    let target = contact(firm_id, "target@example.test").await?.id;
+    let source = contact(firm_id, "source@example.test").await?.id;
+    query!("UPDATE contacts SET phone = NULL WHERE firm_id = {firm_id} AND id = {target}")
+        .update()
+        .await?;
+    query!("UPDATE opportunities SET created_at = '2026-01-01' WHERE firm_id = {firm_id} AND contact_id = {target}")
+        .update()
+        .await?;
+    let ciphertext = laravel::crypt::encrypt_string("Resumo de teste")?;
+    let admin_id = admin.id;
+    query!(
+        "INSERT INTO contact_interactions (firm_id, contact_id, author_user_id, kind, direction, occurred_at, summary)
+        VALUES ({firm_id}, {source}, {admin_id}, 'nota', 'interna', now(), {ciphertext})"
+    )
+    .insert()
+    .await?;
+    assert!(
+        query!(
+            "UPDATE contact_interactions SET contact_id = {target} WHERE firm_id = {firm_id} AND contact_id = {source}"
+        )
+        .update()
+        .await
+        .is_err()
+    );
+    assert!(
+        query!("UPDATE contact_consents SET contact_id = {target} WHERE firm_id = {firm_id} AND contact_id = {source}")
+            .update()
+            .await
+            .is_err()
+    );
+
+    Box::pin(async { merge(&app, &admin, source, target).await })
+        .await
+        .assert_redirect_to(format!("/erp/crm/contacts/{target}"));
+    app.assert_database_missing("contacts", json!({ "firm_id": firm_id, "id": source }))
+        .await;
+    app.assert_database_has(
+        "contacts",
+        json!({ "firm_id": firm_id, "id": target, "email": "target@example.test",
+        "phone": "11988765432" }),
+    )
+    .await;
+    let purpose = ConsentPurpose::Newsletter;
+    assert!(
+        active_grant_for(firm_id, target, purpose, "source@example.test")
+            .await?
+            .is_some()
+    );
+    assert!(
+        active_grant_for(firm_id, target, purpose, "target@example.test")
+            .await?
+            .is_none()
+    );
+    let counts = query!(
+        "SELECT status, count(*) FROM follow_ups WHERE firm_id = {firm_id} AND contact_id = {target}
+                         GROUP BY status ORDER BY status"
+    )
+    .select_as::<(String, i64)>()
+    .await?;
+    assert_eq!(counts, vec![("cancelled".to_owned(), 3), ("pending".to_owned(), 3)]);
+    app.assert_database_has(
+        "follow_ups",
+        json!({ "firm_id": firm_id, "contact_id": target, "cancel_reason": "merged" }),
+    )
+    .await;
+    app.assert_database_has(
+        "activity_log",
+        json!({ "firm_id": firm_id, "action": "crm.contact.merged",
+        "metadata": { "source_contact_id": source, "target_contact_id": target,
+            "moved": { "opportunities": 1, "interactions": 1, "consents": 2, "follow_ups": 3,
+                "checklists": 0, "proposals": 0, "opposing_parties": 0, "conflict_clearances": 0,
+                "legal_cases": 0, "domicilio_clients": 0 } } }),
+    )
+    .await;
+    Ok(())
+}
+
+#[laravel::test]
+async fn merge_checks_firm_role_and_client_direction(app: Application) -> laravel::Result<()> {
+    let firm_id = seed(&app).await?;
+    let other = create!(Firm::factory() {}).await?.id;
+    let source = create!(Contact::factory() { firm_id: firm_id, contact_type: "client" })
+        .await?
+        .id;
+    let target = create!(Contact::factory() { firm_id: firm_id }).await?.id;
+    let foreign = create!(Contact::factory() { firm_id: other, name: "Busca Exata" })
+        .await?
+        .id;
+    let admin = member("admin").await?;
+    for role in ["colaborador", "supervisionado"] {
+        merge(&app, &member(role).await?, source, target)
+            .await
+            .assert_forbidden();
+    }
+    merge(&app, &admin, foreign, target).await.assert_not_found();
+    merge(&app, &admin, source, foreign).await.assert_not_found();
+    merge(&app, &admin, source, target).await.assert_status(422);
+    merge(&app, &admin, target, target).await.assert_status(422);
+    let local = create!(Contact::factory() { firm_id: firm_id, name: "Busca Exata" })
+        .await?
+        .id;
+    let response = app
+        .get(format!("/erp/crm/contatos/{target}/destinos?q=Busca"))
+        .acting_as(&admin)
+        .await;
+    response.assert_ok().assert_json_path("0.id", local);
+    let results: Vec<serde_json::Value> = serde_json::from_str(&response.text()).unwrap();
+    assert_eq!(results.len(), 1);
+    query!("UPDATE contacts SET anonymized_at = now() WHERE firm_id = {firm_id} AND id = {local}")
+        .update()
+        .await?;
+    merge(&app, &admin, local, target).await.assert_status(422);
+    merge(&app, &admin, target, local).await.assert_status(422);
+    Ok(())
+}
+
+#[laravel::test]
+async fn phone_match_records_consent_for_submitted_email(app: Application) -> laravel::Result<()> {
+    let firm_id = seed(&app).await?;
+    let phone = "11999876543";
+    submission(&app, "old@example.test", phone, "0")
+        .await
+        .assert_redirect_back_without_errors();
+    let id = contact(firm_id, "old@example.test").await?.id;
+    submission(&app, "NEW@example.test", phone, "1")
+        .await
+        .assert_redirect_back_without_errors();
+    let purpose = ConsentPurpose::Newsletter;
+    assert!(
+        active_grant_for(firm_id, id, purpose, "old@example.test")
+            .await?
+            .is_none()
+    );
+    let grant = active_grant_for(firm_id, id, purpose, "new@example.test")
+        .await?
+        .unwrap();
+    assert_eq!(grant.authorized_address.as_deref(), Some("new@example.test"));
+    submission(&app, "another@example.test", phone, "1")
+        .await
+        .assert_redirect_back_without_errors();
+    let admin = member("admin").await?;
+    app.delete(format!("/erp/crm/contacts/{id}/consents/newsletter"))
+        .acting_as(&admin)
+        .await
+        .assert_redirect_to(format!("/erp/crm/contacts/{id}"));
+    for email in ["new@example.test", "another@example.test"] {
+        assert!(active_grant_for(firm_id, id, purpose, email).await?.is_none());
+    }
+    Ok(())
+}
+
+#[laravel::test]
+async fn won_opportunity_excludes_a_lead_with_an_open_opportunity(app: Application) -> laravel::Result<()> {
+    let firm_id = seed(&app).await?;
+    let email = "won@example.test";
+    let phone = "11999876543";
+    submission(&app, email, phone, "0")
+        .await
+        .assert_redirect_back_without_errors();
+    let id = contact(firm_id, email).await?.id;
+    query!(
+        "INSERT INTO opportunities (firm_id, contact_id, title, stage_id, status, won_at)
+         SELECT {firm_id}, {id}, 'Atendimento concluído', id, 'won', now()
+         FROM funnel_stages WHERE firm_id = {firm_id} AND kind = 'won'"
+    )
+    .insert()
+    .await?;
+    submission(&app, email, phone, "0")
+        .await
+        .assert_redirect_back_without_errors();
+    assert_eq!(
+        query!("SELECT count(*) FROM contacts WHERE firm_id = {firm_id} AND email = {email}")
+            .scalar::<i64>()
+            .await?,
+        Some(2)
+    );
+    Ok(())
+}

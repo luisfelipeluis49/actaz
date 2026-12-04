@@ -70,7 +70,7 @@ async fn unconfigured_firm_blocks_all_site_intake_before_processing(app: Applica
         (
             "/agendamento",
             json!({
-                "name": "Joana Silva", "email": "joana@example.test", "phone": "11912345678",
+                "name": "Marina Silva", "email": "marina@example.test", "phone": "11987654321",
                 "area": "direito-do-trabalho", "date": "2027-01-15", "time": "10:00",
                 "privacy_acknowledged": true,
             }),
@@ -78,7 +78,7 @@ async fn unconfigured_firm_blocks_all_site_intake_before_processing(app: Applica
         (
             "/chatbot/leads",
             json!({
-                "name": "Joana Silva", "email": "joana@example.test", "subject": "Contato",
+                "name": "Paula Silva", "email": "paula@example.test", "subject": "Contato",
                 "description": "Gostaria de conversar.", "privacy_acknowledged": true,
             }),
         ),

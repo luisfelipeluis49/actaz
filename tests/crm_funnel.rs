@@ -35,7 +35,7 @@ async fn stage(firm_id: i64, name: &str) -> laravel::Result<i64> {
 async fn intake(app: &Application, firm_id: i64, user: &User, name: &str) -> laravel::Result<(i64, i64)> {
     app.post("/erp/crm/contacts")
         .acting_as(user)
-        .form([("name", name), ("email", "lead@example.test")])
+        .form([("name", name)])
         .await
         .assert_redirect_to("/erp/crm/contacts");
     let contact = Contact::query()
@@ -1001,7 +1001,7 @@ async fn intake_distributes_by_area_and_open_load(app: Application) -> laravel::
     let name = "Área exata com maior carga";
     app.post("/erp/crm/contacts")
         .acting_as(&admin)
-        .json(json!({"name": name, "email": "lead@example.test", "practice_area": "civel"}))
+        .json(json!({"name": name, "practice_area": "civel"}))
         .await
         .assert_redirect_to("/erp/crm/contacts");
     let contact = Contact::query()
@@ -1045,7 +1045,7 @@ async fn intake_distributes_by_area_and_open_load(app: Application) -> laravel::
     .await;
     app.post("/erp/crm/contacts")
         .acting_as(&admin)
-        .json(json!({"name": "Lead inválido", "email": "lead@example.test", "practice_area": "invalid"}))
+        .json(json!({"name": "Lead inválido", "practice_area": "invalid"}))
         .await
         .assert_status(422);
     Ok(())
@@ -1130,7 +1130,7 @@ async fn distribution_settings_and_candidate_pool_are_firm_scoped(app: Applicati
     ] {
         app.post("/erp/crm/contacts")
             .acting_as(&admin)
-            .json(json!({"name": name, "email": "lead@example.test", "practice_area": area}))
+            .json(json!({"name": name, "practice_area": area}))
             .await
             .assert_redirect_to("/erp/crm/contacts");
         let contact = Contact::query()
@@ -1175,7 +1175,7 @@ async fn distribution_settings_and_candidate_pool_are_firm_scoped(app: Applicati
         .assert_redirect_to("/adm/users");
     app.post("/erp/crm/contacts")
         .acting_as(&admin)
-        .json(json!({"name": "Sem responsável", "email": "lead@example.test", "practice_area": "civel"}))
+        .json(json!({"name": "Sem responsável", "practice_area": "civel"}))
         .await
         .assert_redirect_to("/erp/crm/contacts");
     let contact = Contact::query()

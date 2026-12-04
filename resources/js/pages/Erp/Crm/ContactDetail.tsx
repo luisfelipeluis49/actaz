@@ -1,6 +1,7 @@
 import { Head, Link, useForm, usePage } from '@inertiajs/react';
 import { type FormEvent, useEffect, useId, useRef } from 'react';
 import ContactInteractions, { type InteractionPage } from '../../../components/crm/ContactInteractions';
+import ContactMergeDialog from '../../../components/crm/ContactMergeDialog';
 import ContactOpportunities, { type ContactOpportunity } from '../../../components/crm/ContactOpportunities';
 import { crmButton } from '../../../components/crm/Fields';
 import ContactFollowUps, { type FollowUp } from '../../../components/crm/FollowUps';
@@ -104,6 +105,7 @@ export default function ContactDetail({
                     </p>
                 )}
                 {can_erase && !contact.anonymized_at && <ErasureDialog contactId={contact.id} />}
+                {can_erase && !contact.anonymized_at && <ContactMergeDialog contactId={contact.id} />}
                 <dl className="space-y-3 rounded-lg border border-slate-200 bg-white p-5 text-sm">
                     {[
                         [crm.email, contact.email],

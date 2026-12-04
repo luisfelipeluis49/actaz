@@ -1,7 +1,14 @@
 import { Link, useForm } from '@inertiajs/react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { formatTimestampBR } from '../../i18n/cases';
-import { crm, funnelText, interactionDirections, interactionKinds, interactionText as text } from '../../i18n/crm';
+import {
+    contactSources,
+    crm,
+    funnelText,
+    interactionDirections,
+    interactionKinds,
+    interactionText as text,
+} from '../../i18n/crm';
 import { CrmField, crmButton, crmField } from './Fields';
 
 type Kind = keyof typeof interactionKinds;
@@ -10,7 +17,8 @@ type Direction = keyof typeof interactionDirections;
 interface InteractionMetadata {
     kind: Kind;
     occurred_at: string;
-    author: string;
+    author: string | null;
+    channel?: string | null;
 }
 
 interface VisibleInteraction extends InteractionMetadata {
@@ -141,7 +149,7 @@ export default function ContactInteractions({
                     {correction && (
                         <p className="text-sm text-slate-700">
                             {interactionKinds[correction.kind]} · {formatTimestampBR(correction.occurred_at)} ·{' '}
-                            {correction.author}. {text.correctionHelp}
+                            {interactionAuthor(correction)}. {text.correctionHelp}
                         </p>
                     )}
                     {form.errors.corrects_interaction_id && (
@@ -305,7 +313,7 @@ export default function ContactInteractions({
                             >
                                 <p className="font-medium">{label}</p>
                                 <p className="text-slate-700">
-                                    <time dateTime={entry.occurred_at}>{date}</time> · {entry.author}
+                                    <time dateTime={entry.occurred_at}>{date}</time> · {interactionAuthor(entry)}
                                 </p>
                                 {'id' in entry ? (
                                     <>
@@ -350,4 +358,8 @@ export default function ContactInteractions({
             )}
         </section>
     );
+}
+
+function interactionAuthor(entry: InteractionMetadata) {
+    return entry.author ?? (entry.channel ? contactSources[entry.channel] : null);
 }

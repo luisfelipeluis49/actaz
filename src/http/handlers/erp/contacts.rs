@@ -23,6 +23,8 @@ pub fn routes(route: &mut Router) {
     route.get("/erp/crm/triagem", create);
     route.post("/erp/crm/contacts", store);
     route.get("/erp/crm/contacts/{id}", show);
+    route.get("/erp/crm/contatos/{id}/destinos", merge_targets);
+    route.post("/erp/crm/contatos/{id}/mesclar", merge);
     route.post("/erp/crm/contacts/{id}/interactions", contact_interactions::store);
     route.delete("/erp/crm/contacts/{id}/consents/{purpose}", revoke);
 }
@@ -85,7 +87,7 @@ pub async fn index(
 
     let mut condition = Contact::firm_id.eq(ctx.firm.id);
     if let Some(term) = filters.q.as_deref().map(str::trim).filter(|term| !term.is_empty()) {
-        condition &= Contact::name.contains(term) | Contact::email.contains(term) | Contact::phone.contains(term);
+        condition &= search_condition(term);
     }
     if let Some(value) = &filters.contact_type {
         condition &= Contact::contact_type.eq(value);
@@ -270,4 +272,70 @@ pub(super) async fn can_perform_legal_triage(ctx: &FirmContext) -> laravel::Resu
     let profile = Profile::find_or_fail(ctx.membership.profile_id).await?;
     // TODO(#124): Allow registered interns only with a named supervising lawyer and the required notice.
     Ok(matches!(profile.name.as_str(), "Administrator" | "AutonomousLawyer"))
+}
+
+fn search_condition(term: &str) -> db::Condition {
+    Contact::name.contains(term) | Contact::email.contains(term) | Contact::phone.contains(term)
+}
+
+#[derive(Serialize, db::FromRow)]
+struct MergeTarget {
+    id: i64,
+    name: String,
+    email: Option<String>,
+    phone: Option<String>,
+    contact_type: String,
+}
+
+async fn merge_targets(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    Query(filters): Query<ContactFilters>,
+) -> laravel::Result<impl IntoResponse> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let firm_id = ctx.firm.id;
+    let source = find_contact(firm_id, id).await?;
+    user.authorize(ContactPolicy::erase, &source).await?;
+    let targets = match filters.q.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
+        Some(q) => {
+            db::table("contacts")
+                .select(["id", "name", "email", "phone", "contact_type"])
+                .filter(
+                    Contact::firm_id.eq(firm_id)
+                        & Contact::id.ne(id)
+                        & Contact::anonymized_at.is_null()
+                        & search_condition(q),
+                )
+                .order_by(Contact::name.asc())
+                .order_by(Contact::id.asc())
+                .limit(20)
+                .get::<MergeTarget>()
+                .await?
+        }
+        None => Vec::new(),
+    };
+    Ok(Json(targets).with_header("cache-control", "private, no-store"))
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+struct MergeInput {
+    target_contact_id: i64,
+}
+
+async fn merge(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    request: Request,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let firm_id = ctx.firm.id;
+    let source = find_contact(firm_id, id).await?;
+    user.authorize(ContactPolicy::erase, &source).await?;
+    let input: MergeInput = request.parse()?;
+    find_contact(firm_id, input.target_contact_id).await?;
+    let input: MergeInput = request.validate().await?;
+    crate::services::contact_merge::merge(&user, firm_id, id, input.target_contact_id).await?;
+    inertia::clear_history()?;
+    Ok(Redirect::to(format!("/erp/crm/contacts/{}", input.target_contact_id)))
 }

@@ -47,7 +47,8 @@ struct TimelineRow {
     id: i64,
     kind: String,
     direction: String,
-    author: String,
+    author: Option<String>,
+    channel: Option<String>,
     occurred_at: Timestamp,
     summary: Option<Encrypted<String>>,
     administrative: bool,
@@ -63,7 +64,7 @@ pub(super) async fn timeline(
 ) -> laravel::Result<SimplePaginator<Value>> {
     let summary = db::raw!("CASE WHEN {legal_access} OR entry.administrative THEN entry.summary END");
     let page = db::table("contact_interactions as entry")
-        .join("users as author", col("author.id").eq(col("entry.author_user_id")))
+        .left_join("users as author", col("author.id").eq(col("entry.author_user_id")))
         .left_join(
             "contact_interactions as correction",
             col("correction.firm_id").eq(col("entry.firm_id"))
@@ -76,6 +77,7 @@ pub(super) async fn timeline(
             "entry.kind",
             "entry.direction",
             "author.name as author",
+            "entry.channel",
             "entry.occurred_at",
             "entry.administrative",
             "entry.corrects_interaction_id",
@@ -92,14 +94,18 @@ pub(super) async fn timeline(
 
     Ok(page.map(|row| {
         if !legal_access && !row.administrative {
-            return json!({ "kind": row.kind, "occurred_at": row.occurred_at, "author": row.author });
+            let mut metadata = json!({ "kind": row.kind, "occurred_at": row.occurred_at, "author": row.author });
+            if let Some(channel) = row.channel {
+                metadata["channel"] = json!(channel);
+            }
+            return metadata;
         }
         json!({
             "id": row.id,
             "kind": row.kind,
             "direction": row.direction,
             "occurred_at": row.occurred_at,
-            "author": row.author,
+            "channel": row.channel, "author": row.author,
             "summary": row.summary.as_deref(),
             "corrects_interaction_id": row.corrects_interaction_id,
             "corrected": row.corrected,
@@ -210,7 +216,7 @@ pub async fn store(
         let interaction = create!(ContactInteraction {
             firm_id: firm_id,
             contact_id: contact_id,
-            author_user_id: user.id,
+            author_user_id: Some(user.id),
             kind: kind,
             direction: direction,
             occurred_at: occurred_at,
@@ -222,7 +228,7 @@ pub async fn store(
         .await?;
         ContactInteractionLogged {
             firm_id,
-            actor_user_id: user.id,
+            actor_user_id: Some(user.id),
             contact_id,
             interaction_id: interaction.id,
             direction: interaction.direction,
