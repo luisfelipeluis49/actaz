@@ -14,10 +14,12 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     )
     .statement()
     .await?;
-    // Intake titles never use the encrypted subject or description.
+    // Intake titles never use the encrypted subject or description. The framework stores naive timestamps
+    // in UTC, and a contact without a creation date takes the backfill time.
     tx.query(
         "INSERT INTO opportunities (firm_id, contact_id, stage_id, title, created_at, updated_at)
-         SELECT contact.firm_id, contact.id, first_stage.id, 'Atendimento inicial', contact.created_at, now()
+         SELECT contact.firm_id, contact.id, first_stage.id, 'Atendimento inicial',
+                COALESCE(contact.created_at AT TIME ZONE 'UTC', now()), now()
          FROM contacts AS contact
          CROSS JOIN LATERAL (
              SELECT id FROM funnel_stages

@@ -14,6 +14,15 @@ async fn funnel_backfills_only_leads_without_an_opportunity_in_each_firm(app: Ap
     let lead_b = create!(Contact::factory() { firm_id: firm_b.id }).await?;
     let client = create!(Contact::factory() { firm_id: firm_b.id, contact_type: "client" }).await?;
     let existing = create!(Contact::factory() { firm_id: firm_b.id }).await?;
+    let undated = create!(Contact::factory() { firm_id: firm_a.id }).await?;
+    let dated = create!(Contact::factory() { firm_id: firm_a.id }).await?;
+    // The framework stores naive timestamps as UTC; a missing creation date must not abort the backfill.
+    db::query!("UPDATE contacts SET created_at = NULL WHERE id = {undated.id}")
+        .update()
+        .await?;
+    db::query!("UPDATE contacts SET created_at = '2026-01-01 03:00:00' WHERE id = {dated.id}")
+        .update()
+        .await?;
     db::transaction(async |tx| {
         tx.query("ALTER TABLE contact_interactions DROP COLUMN opportunity_id")
             .statement()
@@ -29,7 +38,14 @@ async fn funnel_backfills_only_leads_without_an_opportunity_in_each_firm(app: Ap
         backfill::migrate(tx).await
     })
     .await?;
-    for lead in [lead_a, lead_b] {
+    let dated_card = db::query!(
+        "SELECT created_at = '2026-01-01T03:00:00Z'::timestamptz FROM opportunities
+            WHERE firm_id = {dated.firm_id} AND contact_id = {dated.id}"
+    )
+    .scalar::<bool>()
+    .await?;
+    assert_eq!(dated_card, Some(true));
+    for lead in [lead_a, lead_b, undated] {
         app.assert_database_has(
             "opportunities",
             json!({"firm_id": lead.firm_id, "contact_id": lead.id, "title": "Atendimento inicial", "status": "open"}),
