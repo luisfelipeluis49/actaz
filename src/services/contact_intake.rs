@@ -9,10 +9,12 @@ use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use crate::events::ContactCreated;
+use crate::events::{ContactCreated, ContactInteractionLogged};
 use crate::models::contact_consent::{ConsentPurpose, ContactConsent, ContactConsentPolicy};
+use crate::models::contact_interaction::ContactInteraction;
 use crate::models::{Contact, Firm, User, record_activity};
 use crate::services::crm_funnel;
+use crate::support::br_phone::normalize_phone;
 use crate::support::i18n::SITE_INTAKE_UNAVAILABLE_PT_BR;
 
 #[derive(Deserialize)]
@@ -92,8 +94,8 @@ pub struct LeadIntake {
 
 pub async fn record(firm_id: i64, channel: IntakeChannel, intake: LeadIntake) -> laravel::Result<Contact> {
     intake.consents.validate()?;
-    let practice_area = intake.practice_area.as_deref().unwrap_or("outro");
-    if !crate::models::opportunity::PRACTICE_AREAS.contains(&practice_area) {
+    let practice_area = intake.practice_area.clone().unwrap_or_else(|| "outro".to_owned());
+    if !crate::models::opportunity::PRACTICE_AREAS.contains(&practice_area.as_str()) {
         return Err(crm_funnel::field_error(
             "practice_area",
             "Selecione uma área do assunto válida.",
@@ -119,24 +121,97 @@ pub async fn record(firm_id: i64, channel: IntakeChannel, intake: LeadIntake) ->
         } else {
             &channel.name
         };
-        let contact = create!(Contact {
-            firm_id: firm_id,
-            contact_type: "lead",
-            status: "new",
-            source: source,
-            name: intake.name,
-            email: intake.email,
-            phone: intake.phone,
-            subject: intake.subject,
-            description: intake.description,
-            privacy_acknowledged_at: intake.privacy_acknowledged.then_some(now.clone()),
-            legal_basis: Some("lgpd_7_v".to_owned()),
-        })
-        .await?;
-
-        // ADR 0023 lock order: firm, contact, membership, opportunity, then follow-ups.
-        crm_funnel::create_initial_opportunity(tx, firm_id, contact.id, requested_on, channel.actor_id, practice_area)
+        let duplicate = find_duplicate(tx, firm_id, &intake).await?;
+        let contact = if let Some((contact_id, matched_by)) = duplicate {
+            let contact = Contact::query()
+                .filter(Contact::firm_id.eq(firm_id) & Contact::id.eq(contact_id))
+                .first_or_fail()
+                .await?;
+            if let Some(user_id) = channel.actor_id {
+                tx.query("SELECT id FROM firm_user WHERE firm_id = $1 AND user_id = $2 AND active FOR KEY SHARE")
+                    .bind(firm_id)
+                    .bind(user_id)
+                    .scalar::<i64>()
+                    .await?
+                    .ok_or_else(|| laravel::abort(403))?;
+            }
+            let opportunity_id = tx
+                .query(
+                    "SELECT o.id FROM opportunities o
+                 WHERE o.firm_id = $1 AND o.contact_id = $2 AND o.status = 'open'
+                 ORDER BY COALESCE((SELECT max(i.occurred_at) FROM contact_interactions i
+                      WHERE i.firm_id = o.firm_id AND i.opportunity_id = o.id), o.created_at) DESC, o.id
+                 LIMIT 1 FOR UPDATE",
+                )
+                .bind(firm_id)
+                .bind(contact_id)
+                .scalar::<i64>()
+                .await?
+                .ok_or_else(|| laravel::abort(404))?;
+            let interaction = create!(ContactInteraction {
+                firm_id: firm_id,
+                contact_id: contact_id,
+                opportunity_id: Some(opportunity_id),
+                author_user_id: channel.actor_id,
+                channel: Some(channel.name.clone()),
+                kind: "nota",
+                direction: "entrada",
+                occurred_at: now.clone(),
+                summary: Some(intake.description.or(intake.subject).unwrap_or_default()),
+            })
             .await?;
+            ContactInteractionLogged {
+                firm_id,
+                actor_user_id: channel.actor_id,
+                contact_id,
+                interaction_id: interaction.id,
+                direction: interaction.direction,
+                corrects_interaction_id: None,
+                opportunity_id: Some(opportunity_id),
+            }
+            .dispatch()
+            .await?;
+            record_activity(
+                Some(firm_id),
+                channel.actor_id,
+                "crm.contact.duplicate_attached",
+                Some("contact"),
+                Some(contact_id),
+                json!({
+                    "contact_id": contact_id, "opportunity_id": opportunity_id,
+                    "interaction_id": interaction.id, "matched_by": matched_by,
+                }),
+            )
+            .await?;
+            contact
+        } else {
+            let contact = create!(Contact {
+                firm_id: firm_id,
+                contact_type: "lead",
+                status: "new",
+                source: source,
+                name: intake.name,
+                email: intake.email,
+                phone: intake.phone,
+                subject: intake.subject,
+                description: intake.description,
+                privacy_acknowledged_at: intake.privacy_acknowledged.then_some(now.clone()),
+                legal_basis: Some("lgpd_7_v".to_owned()),
+            })
+            .await?;
+
+            // ADR 0023 lock order: firm, contact, membership, opportunity, then follow-ups.
+            crm_funnel::create_initial_opportunity(
+                tx,
+                firm_id,
+                contact.id,
+                requested_on,
+                channel.actor_id,
+                &practice_area,
+            )
+            .await?;
+            contact
+        };
 
         for (purpose, opted_in) in [
             (ConsentPurpose::ServiceSensitiveData, intake.consents.sensitive_data),
@@ -166,18 +241,72 @@ pub async fn record(firm_id: i64, channel: IntakeChannel, intake: LeadIntake) ->
             .await?;
         }
 
-        ContactCreated {
-            firm_id,
-            actor_user_id: channel.actor_id,
-            contact_id: contact.id,
-            source: contact.source.clone(),
+        if duplicate.is_none() {
+            ContactCreated {
+                firm_id,
+                actor_user_id: channel.actor_id,
+                contact_id: contact.id,
+                source: contact.source.clone(),
+            }
+            .dispatch()
+            .await?;
         }
-        .dispatch()
-        .await?;
-
         Ok(contact)
     })
     .await
+}
+
+#[derive(db::FromRow)]
+struct Candidate {
+    id: i64,
+    email: Option<String>,
+    phone: Option<String>,
+}
+
+async fn find_duplicate(
+    tx: &mut db::AnyTransaction<'_>,
+    firm_id: i64,
+    intake: &LeadIntake,
+) -> laravel::Result<Option<(i64, &'static str)>> {
+    let email = intake
+        .email
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_lowercase);
+    let phone = intake.phone.as_deref().and_then(normalize_phone);
+    if email.is_none() && phone.is_none() {
+        return Ok(None);
+    }
+    let candidates = tx.query(
+        "SELECT c.id, c.email, c.phone FROM contacts c
+         WHERE c.firm_id = $1 AND c.anonymized_at IS NULL AND c.contact_type <> 'client'
+           AND EXISTS (SELECT 1 FROM opportunities o WHERE o.firm_id = c.firm_id AND o.contact_id = c.id AND o.status = 'open')
+           AND NOT EXISTS (SELECT 1 FROM opportunities o WHERE o.firm_id = c.firm_id AND o.contact_id = c.id AND o.status = 'won')
+         ORDER BY COALESCE((SELECT max(i.occurred_at) FROM contact_interactions i
+             WHERE i.firm_id = c.firm_id AND i.contact_id = c.id), c.created_at) DESC, c.id",
+    ).bind(firm_id).select_as::<Candidate>().await?;
+    let mut phone_match = None;
+    let mut best = None;
+    for candidate in candidates {
+        if email.is_some() && candidate.email.as_deref().map(|value| value.trim().to_lowercase()) == email {
+            best = Some((candidate.id, "email"));
+            break;
+        }
+        if phone_match.is_none() && phone.is_some() && candidate.phone.as_deref().and_then(normalize_phone) == phone {
+            phone_match = Some((candidate.id, "phone"));
+        }
+    }
+    let duplicate = best.or(phone_match);
+    if let Some((id, _)) = duplicate {
+        tx.query("SELECT id FROM contacts WHERE firm_id = $1 AND id = $2 FOR UPDATE")
+            .bind(firm_id)
+            .bind(id)
+            .scalar::<i64>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+    }
+    Ok(duplicate)
 }
 
 pub async fn current_consent(

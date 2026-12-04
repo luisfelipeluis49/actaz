@@ -10,6 +10,7 @@ pub mod member_removal;
 pub mod retention;
 // Domicílio Judicial Eletrônico for client companies (#82)
 pub mod contact_intake;
+pub mod contact_merge;
 pub mod crm_conflicts;
 pub mod crm_funnel;
 pub mod crm_proposals;

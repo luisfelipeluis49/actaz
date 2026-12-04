@@ -97,6 +97,10 @@ async fn state(firm_id: i64, contact_id: i64) -> laravel::Result<Option<State>> 
     .await
 }
 
+pub(super) async fn is_client(firm_id: i64, contact_id: i64) -> laravel::Result<bool> {
+    Ok(state(firm_id, contact_id).await?.is_some_and(|state| state.client))
+}
+
 pub async fn due(firm_id: i64, contact_id: i64) -> laravel::Result<Option<Due>> {
     Ok(state(firm_id, contact_id).await?.and_then(|state| state.due()))
 }

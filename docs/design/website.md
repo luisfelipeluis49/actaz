@@ -33,3 +33,7 @@ See the [accessibility review](accessibility.md) for the audit scope, fixes, res
 ### Intake subject area (#40)
 
 The contact and booking forms include an optional, labeled “Área do assunto” select above the sensitive-data notice. It uses the existing form spacing and defaults to “Não sei / outro”. Booking keeps its existing service selector. This is a functional addition to the Figma form layout.
+
+### Chatbot intake contact details (#121)
+
+The chatbot confirmation adds an optional phone field so visitors can provide a callback number for the team.

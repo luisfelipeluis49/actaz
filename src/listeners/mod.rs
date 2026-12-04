@@ -55,7 +55,7 @@ pub async fn log_contact_created(event: Event<ContactCreated>) -> laravel::Resul
 pub async fn log_contact_interaction(event: Event<ContactInteractionLogged>) -> laravel::Result<()> {
     record_activity(
         Some(event.firm_id),
-        Some(event.actor_user_id),
+        event.actor_user_id,
         "contact.interaction_logged",
         Some("ContactInteraction"),
         Some(event.interaction_id),

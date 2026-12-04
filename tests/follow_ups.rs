@@ -122,7 +122,7 @@ async fn seeded(app: &Application) -> laravel::Result<(Firm, User, User, User)> 
 async fn intake(app: &Application, firm_id: i64, user: &User, name: &str) -> laravel::Result<(i64, i64)> {
     app.post("/erp/crm/contacts")
         .acting_as(user)
-        .form([("name", name), ("email", "lead@example.test")])
+        .form([("name", name)])
         .await
         .assert_redirect_to("/erp/crm/contacts");
     let contact = Contact::query()
@@ -312,7 +312,7 @@ async fn an_inbound_reply_cancels_the_follow_ups(app: Application) -> laravel::R
     // A correction restates an older entry; it is not a new reply (ADR 0022).
     ContactInteractionLogged {
         firm_id: firm.id,
-        actor_user_id: admin.id,
+        actor_user_id: Some(admin.id),
         contact_id: contact,
         interaction_id: 1,
         direction: "entrada".to_owned(),

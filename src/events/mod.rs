@@ -27,7 +27,7 @@ pub struct ContactCreated {
 #[derive(Clone, Debug, Event)]
 pub struct ContactInteractionLogged {
     pub firm_id: i64,
-    pub actor_user_id: i64,
+    pub actor_user_id: Option<i64>,
     pub contact_id: i64,
     pub interaction_id: i64,
     pub direction: String,

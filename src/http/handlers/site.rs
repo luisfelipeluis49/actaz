@@ -521,6 +521,8 @@ pub async fn store_booking(request: Request) -> laravel::Result<Redirect> {
 #[laravel::input]
 #[validate(anyone)]
 pub struct ChatbotLeadForm {
+    #[validate(max_length(50))]
+    pub phone: Option<String>,
     #[validate(
         required.message("Informe seu nome."),
         max_length(120).message("Use no máximo :max caracteres."),
@@ -561,7 +563,7 @@ pub async fn store_chatbot_lead(request: Request) -> laravel::Result<Redirect> {
         LeadIntake {
             name: form.name,
             email: Some(form.email),
-            phone: None,
+            phone: form.phone,
             practice_area: None,
             subject: Some(form.subject),
             description: Some(form.description),
