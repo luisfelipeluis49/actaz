@@ -1,9 +1,10 @@
 import { useForm } from '@inertiajs/react';
+import { IntakeOptIn, PrivacyAcknowledgment, SensitiveDataNotice } from '../../components/crm/IntakeConsent';
+import { websiteIntakeOptions } from '../../i18n/crm';
 import type { FormEvent } from 'react';
 
 import { firm, heroText } from '../../components/site/content';
 import {
-    ConsentCheckbox,
     Field,
     FormAlert,
     Honeypot,
@@ -31,7 +32,7 @@ export default function Contact() {
         phone: '',
         email: '',
         message: '',
-        lgpd_consent: false,
+        ...websiteIntakeOptions,
         website: '',
     });
     const { data, setData, errors, processing } = form;
@@ -136,6 +137,12 @@ export default function Contact() {
                                     />
                                 </Field>
                             </div>
+                            <SensitiveDataNotice id="sensitive-data-notice" />
+                            <IntakeOptIn
+                                purpose="service_sensitive_data"
+                                checked={data.service_sensitive_data}
+                                onChange={(checked) => setData('service_sensitive_data', checked)}
+                            />
                             <Field
                                 id="message"
                                 label={
@@ -148,6 +155,7 @@ export default function Contact() {
                                 <TextArea
                                     id="message"
                                     name="message"
+                                    aria-describedby="sensitive-data-notice"
                                     rows={8}
                                     className="h-[clamp(10rem,13.021dvw,15.625rem)]"
                                     value={data.message}
@@ -156,12 +164,17 @@ export default function Contact() {
                                 />
                             </Field>
                             <div className="flex flex-col gap-4">
-                                <ConsentCheckbox
-                                    checked={data.lgpd_consent}
-                                    onChange={(v) => setData('lgpd_consent', v)}
-                                    error={errors.lgpd_consent}
+                                <IntakeOptIn
+                                    purpose="newsletter"
+                                    checked={data.newsletter}
+                                    onChange={(checked) => setData('newsletter', checked)}
                                 />
-                                <FormAlert message={alert} />
+                                <PrivacyAcknowledgment
+                                    checked={data.privacy_acknowledged}
+                                    onChange={(v) => setData('privacy_acknowledged', v)}
+                                    error={errors.privacy_acknowledged}
+                                />
+                                <FormAlert message={errors.consent_text_version || alert} />
                                 <SubmitButton disabled={processing}>Enviar Mensagem</SubmitButton>
                             </div>
                         </form>

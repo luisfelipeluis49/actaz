@@ -2,6 +2,8 @@
 
 > **Important:** Engineers and agents must never invent or guess statutory interpretations. When a rule needs legal confirmation, mark `TODO(legal)` in code and open a `needs-legal-review` issue.
 
+See the [M2 CRM legal decisions](crm-legal-rules.md) for lead intake, purpose-specific consent, and triage.
+
 | Statute / Rule | Relevance to ActaZ |
 | --- | --- |
 | **CPC Art. 189** (Law 13.105/2015) | Sealed proceedings (*segredo de justiça*): §1º restricts consulting the records to the parties and their counsel; see also Art. 11 p.u. and Art. 107 I. ActaZ hides sealed cases outside a per-case allow-list, encrypts their text and court credentials, and excludes them from logs and LLM prompts. Quoted in `docs/domain/sealed-cases.md` (checked 2026-12-03). |

@@ -54,16 +54,7 @@ pub fn routes(route: &mut Router) {
             )
             .await
         });
-        route.get("/erp/crm/clientes", |u: Authenticated<User>| async move {
-            erp::module_placeholder(
-                u,
-                "crm",
-                "clientes",
-                "Clientes & Leads",
-                "Base de contatos, follow-ups, interações e conversão.",
-            )
-            .await
-        });
+        erp::contacts::routes(route);
         route.get("/erp/crm/captura", |u: Authenticated<User>| async move {
             erp::module_placeholder(
                 u,
@@ -71,16 +62,6 @@ pub fn routes(route: &mut Router) {
                 "captura",
                 "Captura Multicanal",
                 "WhatsApp, chatbot do site, formulário e portal do cliente.",
-            )
-            .await
-        });
-        route.get("/erp/crm/triagem", |u: Authenticated<User>| async move {
-            erp::module_placeholder(
-                u,
-                "crm",
-                "triagem",
-                "Triagem & Distribuição",
-                "Distribuição automática por área, especialização e carga.",
             )
             .await
         });
@@ -94,9 +75,6 @@ pub fn routes(route: &mut Router) {
             )
             .await
         });
-        route.get("/erp/crm/contacts/{id}", erp::show_contact);
-        route.post("/erp/crm/contacts", erp::store_contact);
-
         // Law (Jurídico) modules
         // Case registry and dossier (#23)
         route.get("/erp/juridico/processos", law::cases::index);

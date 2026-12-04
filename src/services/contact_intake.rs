@@ -1,0 +1,246 @@
+use std::sync::OnceLock;
+
+use laravel::auth::Authorizable;
+use laravel::db;
+use laravel::http::Request;
+use laravel::model::create;
+use laravel::validation::InvalidInput;
+use serde::Deserialize;
+use serde_json::json;
+use sha2::{Digest, Sha256};
+
+use crate::events::ContactCreated;
+use crate::models::contact_consent::{ConsentPurpose, ContactConsent, ContactConsentPolicy};
+use crate::models::{Contact, LegalCase, User, record_activity};
+
+#[derive(Deserialize)]
+struct ConsentTexts {
+    version: String,
+    service_sensitive_data: String,
+    newsletter: String,
+}
+
+fn consent_texts() -> &'static ConsentTexts {
+    static TEXTS: OnceLock<ConsentTexts> = OnceLock::new();
+    TEXTS.get_or_init(|| {
+        serde_json::from_str(include_str!("../../resources/consent/2026-12-04.v1.json"))
+            .expect("the bundled consent text must be valid")
+    })
+}
+
+pub struct ConsentChoices {
+    pub sensitive_data: bool,
+    pub newsletter: bool,
+    pub text_version: Option<String>,
+}
+
+impl ConsentChoices {
+    pub fn validate(&self) -> laravel::Result<()> {
+        if (self.sensitive_data || self.newsletter)
+            && self.text_version.as_deref() != Some(consent_texts().version.as_str())
+        {
+            let mut errors = InvalidInput::new();
+            errors.add(
+                "consent_text_version",
+                "Atualize a página e confira o novo texto de autorização antes de enviar.",
+            );
+            return Err(errors.into());
+        }
+        Ok(())
+    }
+}
+
+pub struct IntakeChannel {
+    pub name: String,
+    ip_address: Option<String>,
+    user_agent: Option<String>,
+    actor_id: Option<i64>,
+}
+
+impl IntakeChannel {
+    pub fn web(source: &str, request: &Request) -> Self {
+        Self {
+            name: source.to_owned(),
+            ip_address: Some(request.ip().to_string()),
+            user_agent: request.header("user-agent").map(str::to_owned),
+            actor_id: None,
+        }
+    }
+
+    pub fn staff(channel: String, user_id: i64) -> Self {
+        Self {
+            name: channel,
+            ip_address: None,
+            user_agent: None,
+            actor_id: Some(user_id),
+        }
+    }
+}
+
+pub struct LeadIntake {
+    pub name: String,
+    pub email: Option<String>,
+    pub phone: Option<String>,
+    pub subject: Option<String>,
+    pub description: Option<String>,
+    pub privacy_acknowledged: bool,
+    pub consents: ConsentChoices,
+}
+
+pub async fn record(firm_id: i64, channel: IntakeChannel, intake: LeadIntake) -> laravel::Result<Contact> {
+    intake.consents.validate()?;
+    db::transaction(async |_| {
+        let now = laravel::now();
+        let source = if channel.actor_id.is_some() {
+            "manual"
+        } else {
+            &channel.name
+        };
+        let contact = create!(Contact {
+            firm_id: firm_id,
+            contact_type: "lead",
+            status: "new",
+            source: source,
+            name: intake.name,
+            email: intake.email,
+            phone: intake.phone,
+            subject: intake.subject,
+            description: intake.description,
+            privacy_acknowledged_at: intake.privacy_acknowledged.then_some(now.clone()),
+            legal_basis: Some("lgpd_7_v".to_owned()),
+        })
+        .await?;
+
+        for (purpose, opted_in) in [
+            (ConsentPurpose::ServiceSensitiveData, intake.consents.sensitive_data),
+            (ConsentPurpose::Newsletter, intake.consents.newsletter),
+        ] {
+            if !opted_in {
+                continue;
+            }
+            let texts = consent_texts();
+            let text = match purpose {
+                ConsentPurpose::ServiceSensitiveData => &texts.service_sensitive_data,
+                ConsentPurpose::Newsletter => &texts.newsletter,
+            };
+            create!(ContactConsent {
+                firm_id: firm_id,
+                contact_id: contact.id,
+                purpose: purpose.key(),
+                status: "active",
+                text_version: texts.version.clone(),
+                text_hash: hex::encode(Sha256::digest(text.as_bytes())),
+                recorded_at: now.clone(),
+                channel: channel.name.clone(),
+                ip_address: channel.ip_address.clone(),
+                user_agent: channel.user_agent.clone(),
+                recorded_by_id: channel.actor_id,
+            })
+            .await?;
+        }
+
+        ContactCreated {
+            firm_id,
+            actor_user_id: channel.actor_id,
+            contact_id: contact.id,
+            source: contact.source.clone(),
+        }
+        .dispatch()
+        .await?;
+
+        Ok(contact)
+    })
+    .await
+}
+
+pub async fn current_consent(
+    firm_id: i64,
+    contact_id: i64,
+    purpose: ConsentPurpose,
+) -> laravel::Result<Option<ContactConsent>> {
+    ContactConsent::query()
+        .filter(
+            ContactConsent::firm_id.eq(firm_id)
+                & ContactConsent::contact_id.eq(contact_id)
+                & ContactConsent::purpose.eq(purpose.key()),
+        )
+        .order_by(ContactConsent::id.desc())
+        .first()
+        .await
+}
+
+pub async fn revoke(user: &User, contact: Contact, purpose: ConsentPurpose) -> laravel::Result<()> {
+    db::transaction(async |tx| {
+        let contact_type = tx
+            .query("SELECT contact_type FROM contacts WHERE firm_id = $1 AND id = $2 FOR UPDATE")
+            .bind(contact.firm_id)
+            .bind(contact.id)
+            .scalar::<String>()
+            .await?;
+        let Some(contact_type) = contact_type else {
+            return Err(laravel::abort(404));
+        };
+        let id = contact.id;
+        let Some(previous) = current_consent(contact.firm_id, id, purpose).await? else {
+            return Err(laravel::abort(404));
+        };
+        user.authorize(ContactConsentPolicy::revoke, &previous).await?;
+        if previous.status == "revoked" {
+            return Ok(());
+        }
+
+        let disposition = if purpose == ConsentPurpose::ServiceSensitiveData {
+            let needed_for_proceedings = contact_type == "client"
+                || LegalCase::query()
+                    .filter(LegalCase::firm_id.eq(contact.firm_id) & LegalCase::contact_id.eq(id))
+                    .exists()
+                    .await?;
+            Some(if needed_for_proceedings {
+                "retained_art_11_ii_d"
+            } else {
+                "cleared"
+            })
+        } else {
+            None
+        };
+
+        let now = laravel::now();
+        create!(ContactConsent {
+            firm_id: contact.firm_id,
+            contact_id: id,
+            purpose: purpose.key(),
+            status: "revoked",
+            text_version: previous.text_version,
+            text_hash: previous.text_hash,
+            recorded_at: now.clone(),
+            channel: "staff",
+            recorded_by_id: Some(user.id),
+            revoked_at: Some(now.clone()),
+            grant_id: Some(previous.id),
+            disposition: disposition.map(str::to_owned),
+        })
+        .await?;
+
+        if disposition == Some("cleared") {
+            tx.query(
+                "UPDATE contacts SET subject = NULL, description = NULL, updated_at = $1 WHERE firm_id = $2 AND id = $3",
+            )
+            .bind(now.timestamp())
+            .bind(contact.firm_id)
+            .bind(id)
+            .update()
+            .await?;
+        }
+        record_activity(
+            Some(contact.firm_id),
+            Some(user.id),
+            "contact.consent_revoked",
+            Some("contact"),
+            Some(id),
+            json!({ "purpose": purpose.key(), "disposition": disposition }),
+        )
+        .await?;
+        Ok(())
+    })
+    .await
+}

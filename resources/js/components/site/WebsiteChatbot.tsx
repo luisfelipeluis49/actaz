@@ -1,4 +1,6 @@
 import { useForm } from '@inertiajs/react';
+import { IntakeOptIn, PrivacyAcknowledgment, SensitiveDataNotice } from '../crm/IntakeConsent';
+import { websiteIntakeOptions } from '../../i18n/crm';
 import { useEffect, useRef, useState } from 'react';
 
 import { initialChatState, transitionChat } from './chatbot-state.js';
@@ -59,7 +61,7 @@ export default function WebsiteChatbot() {
     const fieldRef = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
     const questionRef = useRef<HTMLInputElement>(null);
     const logEndRef = useRef<HTMLDivElement>(null);
-    const form = useForm({ name: '', email: '', subject: '', description: '', lgpd_consent: false });
+    const form = useForm({ name: '', email: '', subject: '', description: '', ...websiteIntakeOptions });
     const [rateLimited, setRateLimited] = useState(false);
     const sendRef = useRef<HTMLButtonElement>(null);
 
@@ -238,15 +240,24 @@ export default function WebsiteChatbot() {
                         <form onSubmit={answerStep} className="flex flex-col gap-2">
                             <label htmlFor="chatbot-step">{labels[currentField]}</label>
                             {currentField === 'description' ? (
-                                <textarea
-                                    ref={fieldRef as React.RefObject<HTMLTextAreaElement>}
-                                    id="chatbot-step"
-                                    required
-                                    maxLength={5000}
-                                    value={fieldValue}
-                                    onChange={(event) => setFieldValue(event.target.value)}
-                                    className="rounded border border-stone-300 px-3 py-2"
-                                />
+                                <>
+                                    <SensitiveDataNotice id="chatbot-sensitive-data-notice" />
+                                    <IntakeOptIn
+                                        purpose="service_sensitive_data"
+                                        checked={form.data.service_sensitive_data}
+                                        onChange={(checked) => form.setData('service_sensitive_data', checked)}
+                                    />
+                                    <textarea
+                                        aria-describedby="chatbot-sensitive-data-notice"
+                                        ref={fieldRef as React.RefObject<HTMLTextAreaElement>}
+                                        id="chatbot-step"
+                                        required
+                                        maxLength={5000}
+                                        value={fieldValue}
+                                        onChange={(event) => setFieldValue(event.target.value)}
+                                        className="rounded border border-stone-300 px-3 py-2"
+                                    />
+                                </>
                             ) : (
                                 <input
                                     ref={fieldRef as React.RefObject<HTMLInputElement>}
@@ -271,7 +282,7 @@ export default function WebsiteChatbot() {
                     )}
                     {chat.phase === 'ready' && (
                         <form onSubmit={submitLead} className="flex flex-col gap-3 text-sm">
-                            <p>Confira e autorize o envio dos seus dados à equipe do escritório.</p>
+                            <p>Confira os dados que serão enviados à equipe do escritório.</p>
                             {rateLimited && <p role="alert">{RATE_LIMIT_MESSAGE}</p>}
                             {Object.entries(form.errors).length > 0 && (
                                 <div role="alert">
@@ -293,15 +304,15 @@ export default function WebsiteChatbot() {
                             >
                                 Editar dados
                             </button>
-                            <label className="flex items-start gap-2">
-                                <input
-                                    type="checkbox"
-                                    required
-                                    checked={form.data.lgpd_consent}
-                                    onChange={(event) => form.setData('lgpd_consent', event.target.checked)}
-                                />
-                                Autorizo o contato e o tratamento dos dados para responder a esta solicitação.
-                            </label>
+                            <IntakeOptIn
+                                purpose="newsletter"
+                                checked={form.data.newsletter}
+                                onChange={(checked) => form.setData('newsletter', checked)}
+                            />
+                            <PrivacyAcknowledgment
+                                checked={form.data.privacy_acknowledged}
+                                onChange={(checked) => form.setData('privacy_acknowledged', checked)}
+                            />
                             <button
                                 ref={sendRef}
                                 disabled={form.processing}

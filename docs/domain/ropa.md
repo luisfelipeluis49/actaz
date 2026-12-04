@@ -12,7 +12,8 @@ Every table below is tenant-owned (`firm_id`), so one firm's records are never p
 
 ## Legal bases used
 
-- **Art. 7º I** (consent of the data subject; not re-checked against planalto in #105). Website leads only.
+- **Art. 7º I** (consent of the data subject) covers optional newsletter subscriptions.
+- **Art. 11 I** (specific, prominent consent) covers sensitive data supplied during initial triage.
 - **Art. 7º V** (contract): "quando necessário para a execução de contrato ou de procedimentos preliminares relacionados
   a contrato do qual seja parte o titular, a pedido do titular dos dados;".
 - **Art. 7º VI** (regular exercise of rights): "para o exercício regular de direitos em processo judicial,
@@ -25,7 +26,9 @@ Every table below is tenant-owned (`firm_id`), so one firm's records are never p
 
 | # | Activity | Data subjects and data | Where | Basis | Period |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Website leads (contact form, booking, chatbot) | Prospects: name, e-mail, phone, message, consent time | `contacts` (`source` website_*), `lgpd_consent_at` | Art. 7º I (explicit consent recorded) | Not set by #81. TODO(legal) |
+| 1 | Requested service intake (website and staff) | Prospects: name, e-mail, phone, intake text, website privacy acknowledgment | `contacts` | Art. 7º V | See [CRM legal decisions](crm-legal-rules.md), rule 4 |
+| 1a | Optional sensitive information in triage | Prospects: sensitive content supplied for the request, consent evidence | Encrypted intake text in `contacts`; grant and revocation events in `contact_consents` | Art. 11 I | Revocation removes the intake text and preserves the authorization evidence |
+| 1b | Newsletter opt-in | Subscribers: e-mail and consent evidence | `contacts`, `contact_consents` | Art. 7º I | Revocation ends permission to send and preserves the authorization evidence |
 | 2 | Clients and the engagement (CRM) | Clients: identification and contact data | `contacts` | Art. 7º V | Not set by #81. TODO(legal) |
 | 3 | Case dossiers | Clients, opposing parties, third parties: names, CNJ number, subject, description; sensitive data in family, health or criminal matters | `legal_cases` (encrypted when sealed) | Art. 7º VI; Art. 11 II d | Kept; erasure requests refused during the period ([retention.md](retention.md) §5) |
 | 4 | Court publications linked to a case (DJEN, #27) | Parties and lawyers named in the court's text | `publications`, `publication_revisions` | Art. 7º VI | Text: 5 years after the case's final archiving |

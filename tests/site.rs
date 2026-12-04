@@ -1,5 +1,9 @@
+use app::models::{Contact, Firm, contact_consent::ConsentPurpose};
 use app::seeders;
+use app::services::contact_intake::current_consent;
+use laravel::model::create;
 use laravel::testing::prelude::*;
+use sha2::{Digest, Sha256};
 
 const PAGES: &[(&str, &str)] = &[
     ("/", "Site/Home"),
@@ -20,23 +24,49 @@ async fn every_public_page_renders(app: Application) {
 }
 
 #[laravel::test]
+async fn privacy_page_uses_the_resolved_firms_revocation_channel(app: Application) -> laravel::Result<()> {
+    app.seed(seeders::database).await;
+    create!(Firm::factory() {
+        name: "Segundo Escritório",
+        domain: Some("outro.example.test".to_owned()),
+        phone: Some("+55 11 99987-6543".to_owned()),
+    })
+    .await?;
+
+    app.get("/privacidade")
+        .header("Host", "outro.example.test")
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("Site/Privacy")
+        .equals("controller.name", "Segundo Escritório")
+        .equals("controller.uses_institutional_email", false)
+        .equals("controller.phone", "+55 11 99987-6543");
+    Ok(())
+}
+
+#[laravel::test]
 async fn unknown_practice_area_is_not_found(app: Application) {
     app.get("/atuacao/direito-espacial").await.assert_status(404);
 }
 
 #[laravel::test]
-async fn contact_form_creates_a_website_lead_with_consent(app: Application) -> laravel::Result<()> {
+async fn contact_form_records_precontract_basis_and_separate_consent(app: Application) -> laravel::Result<()> {
     app.seed(seeders::database).await;
 
     app.post("/contato")
         .from("/contato")
+        .header("User-Agent", "ActaZ test browser")
+        .with_ip(std::net::Ipv4Addr::new(192, 0, 2, 7))
         .form([
             ("first_name", "Joana"),
             ("last_name", "Prado"),
             ("phone", "(11) 91234-5678"),
             ("email", "joana@exemplo.com.br"),
             ("message", "Preciso revisar um contrato."),
-            ("lgpd_consent", "1"),
+            ("service_sensitive_data", "1"),
+            ("consent_text_version", "2026-12-04.v1"),
+            ("privacy_acknowledged", "1"),
         ])
         .await
         .assert_redirect_back_without_errors();
@@ -48,15 +78,49 @@ async fn contact_form_creates_a_website_lead_with_consent(app: Application) -> l
             "email": "joana@exemplo.com.br",
             "source": "website_form",
             "contact_type": "lead",
+            "legal_basis": "lgpd_7_v",
         }),
     )
     .await;
 
+    // LGPD art. 8º §§1º, 2º and 4º: evidence is specific to each authorized purpose.
+    app.assert_database_has(
+        "contact_consents",
+        json!({
+            "purpose": "service_sensitive_data",
+            "text_version": "2026-12-04.v1",
+            "channel": "website_form",
+            "status": "active",
+        }),
+    )
+    .await;
+    app.assert_database_missing("contact_consents", json!({ "purpose": "newsletter" }))
+        .await;
+    let lead = Contact::query()
+        .filter(Contact::email.eq("joana@exemplo.com.br"))
+        .first()
+        .await?
+        .unwrap();
+    let evidence = current_consent(lead.firm_id, lead.id, ConsentPurpose::ServiceSensitiveData)
+        .await?
+        .unwrap();
+    let text: serde_json::Value =
+        serde_json::from_str(include_str!("../resources/consent/2026-12-04.v1.json")).unwrap();
+    let expected_hash = hex::encode(Sha256::digest(
+        text["service_sensitive_data"].as_str().unwrap().as_bytes(),
+    ));
+    assert_eq!(evidence.text_hash, expected_hash);
+    assert_eq!(evidence.ip_address.as_deref().map(String::as_str), Some("192.0.2.7"));
+    assert_eq!(
+        evidence.user_agent.as_deref().map(String::as_str),
+        Some("ActaZ test browser")
+    );
+    assert!(lead.privacy_acknowledged_at.is_some());
     Ok(())
 }
 
 #[laravel::test]
-async fn contact_form_requires_lgpd_consent(app: Application) -> laravel::Result<()> {
+async fn contact_form_requires_privacy_acknowledgment(app: Application) -> laravel::Result<()> {
     app.seed(seeders::database).await;
 
     app.post("/contato")
@@ -68,12 +132,28 @@ async fn contact_form_requires_lgpd_consent(app: Application) -> laravel::Result
             ("email", "joana@exemplo.com.br"),
         ])
         .await
-        .assert_redirect_back_with_errors(&["lgpd_consent"]);
+        .assert_redirect_back_with_errors(&["privacy_acknowledged"]);
 
     app.assert_database_missing("contacts", json!({ "email": "joana@exemplo.com.br" }))
         .await;
 
     Ok(())
+}
+
+#[laravel::test]
+async fn public_intake_rejects_opt_in_under_an_unknown_text_version(app: Application) {
+    app.seed(seeders::database).await;
+    app.post("/contato")
+        .json(json!({
+            "first_name": "Joana", "last_name": "Prado", "email": "joana@example.com",
+            "phone": "11912345678", "privacy_acknowledged": true,
+            "newsletter": true, "consent_text_version": "obsolete",
+        }))
+        .await
+        .assert_status(422)
+        .assert_invalid_messages(&[("consent_text_version", "Atualize a página")]);
+    app.assert_database_missing("contacts", json!({ "email": "joana@example.com" }))
+        .await;
 }
 
 #[laravel::test]
@@ -87,7 +167,7 @@ async fn honeypot_submissions_are_discarded(app: Application) -> laravel::Result
             ("last_name", "Spam"),
             ("phone", "000"),
             ("email", "bot@spam.example"),
-            ("lgpd_consent", "1"),
+            ("privacy_acknowledged", "1"),
             ("website", "https://spam.example"),
         ])
         .await
@@ -112,7 +192,7 @@ async fn booking_form_records_area_date_and_time(app: Application) -> laravel::R
             ("area", "direito-do-trabalho"),
             ("date", "2027-01-15"),
             ("time", "10:00"),
-            ("lgpd_consent", "1"),
+            ("privacy_acknowledged", "1"),
         ])
         .await
         .assert_redirect_back_without_errors();
@@ -122,7 +202,7 @@ async fn booking_form_records_area_date_and_time(app: Application) -> laravel::R
         json!({
             "email": "carlos@exemplo.com.br",
             "source": "website_form",
-            "subject": "Agendamento: Direito do Trabalho em 2027-01-15 às 10:00",
+            "legal_basis": "lgpd_7_v",
         }),
     )
     .await;
@@ -131,7 +211,7 @@ async fn booking_form_records_area_date_and_time(app: Application) -> laravel::R
 }
 
 #[laravel::test]
-async fn chatbot_lead_is_saved_with_consent_and_chatbot_source(app: Application) -> laravel::Result<()> {
+async fn chatbot_lead_is_saved_with_acknowledgment_and_chatbot_source(app: Application) -> laravel::Result<()> {
     app.seed(seeders::database).await;
 
     app.post("/chatbot/leads")
@@ -141,7 +221,7 @@ async fn chatbot_lead_is_saved_with_consent_and_chatbot_source(app: Application)
             ("email", "marina@example.com"),
             ("subject", "Dúvida sobre contrato"),
             ("description", "Gostaria de conversar com a equipe."),
-            ("lgpd_consent", "1"),
+            ("privacy_acknowledged", "1"),
         ])
         .await
         .assert_redirect_back_without_errors();
@@ -151,20 +231,29 @@ async fn chatbot_lead_is_saved_with_consent_and_chatbot_source(app: Application)
         json!({
             "name": "Marina Alves",
             "email": "marina@example.com",
-            "subject": "Dúvida sobre contrato",
-            "description": "Gostaria de conversar com a equipe.",
+            "legal_basis": "lgpd_7_v",
             "phone": null,
             "source": "website_chatbot",
             "contact_type": "lead",
         }),
     )
     .await;
+    let lead = Contact::query()
+        .filter(Contact::email.eq("marina@example.com"))
+        .first()
+        .await?
+        .unwrap();
+    assert_eq!(
+        lead.description.as_deref().map(|text| text.as_str()),
+        Some("Gostaria de conversar com a equipe.")
+    );
+    assert!(lead.privacy_acknowledged_at.is_some());
 
     Ok(())
 }
 
 #[laravel::test]
-async fn chatbot_lead_requires_valid_email_and_consent(app: Application) -> laravel::Result<()> {
+async fn chatbot_lead_requires_valid_email_and_privacy_acknowledgment(app: Application) -> laravel::Result<()> {
     app.seed(seeders::database).await;
 
     app.post("/chatbot/leads")
@@ -176,7 +265,7 @@ async fn chatbot_lead_requires_valid_email_and_consent(app: Application) -> lara
             ("description", "Preciso de retorno."),
         ])
         .await
-        .assert_redirect_back_with_errors(&["email", "lgpd_consent"]);
+        .assert_redirect_back_with_errors(&["email", "privacy_acknowledged"]);
 
     app.assert_database_missing("contacts", json!({ "email": "not-an-email" }))
         .await;
@@ -196,7 +285,7 @@ async fn website_form_errors_are_in_brazilian_portuguese(app: Application) -> la
             ("last_name", "Informe seu sobrenome."),
             ("phone", "Informe seu telefone."),
             ("email", "Informe um e-mail válido."),
-            ("lgpd_consent", "Para enviar, autorize o uso dos seus dados"),
+            ("privacy_acknowledged", "Confirme que leu o aviso de privacidade."),
         ]);
 
     app.post("/agendamento")
@@ -220,7 +309,7 @@ async fn website_form_errors_are_in_brazilian_portuguese(app: Application) -> la
             ("email", "Informe um e-mail válido."),
             ("subject", "Informe o assunto."),
             ("description", "Descreva sua solicitação."),
-            ("lgpd_consent", "Para enviar, autorize o uso dos seus dados"),
+            ("privacy_acknowledged", "Confirme que leu o aviso de privacidade."),
         ]);
     Ok(())
 }

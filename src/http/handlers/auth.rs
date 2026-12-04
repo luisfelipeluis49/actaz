@@ -45,6 +45,7 @@ pub async fn login(auth: Auth<User>, Valid(input): Valid<LoginInput>) -> laravel
 
 pub async fn logout(auth: Auth<User>) -> laravel::Result<Redirect> {
     auth.logout().await?;
+    inertia::clear_history()?;
 
     Ok(Redirect::to("/login"))
 }
