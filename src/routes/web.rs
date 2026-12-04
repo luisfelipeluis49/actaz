@@ -349,6 +349,11 @@ pub fn routes(route: &mut Router) {
         route.get("/adm/site-identity", adm::site_identity::show);
         route.patch("/adm/site-identity/{firm_id}", adm::site_identity::save);
         route.get("/adm/users", adm::users::index);
+        route.patch("/adm/lead-distribution", adm::users::update_distribution);
+        route.patch(
+            "/adm/users/{member_id}/practice-areas",
+            adm::users::update_practice_areas,
+        );
         route.patch("/adm/users/{member_id}", adm::users::update);
         // Removing a member: soft delete with pseudonymization (#105)
         route.delete("/adm/users/{member_id}", adm::users::destroy);

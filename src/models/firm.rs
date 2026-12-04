@@ -60,6 +60,8 @@ pub struct Firm {
     pub faq_items: serde_json::Value,
     #[serde(skip)]
     pub public_site_identity: Option<PublicSiteIdentity>,
+    #[default]
+    pub crm_auto_distribution_enabled: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

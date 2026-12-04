@@ -162,6 +162,31 @@ async fn public_intake_rejects_opt_in_under_an_unknown_text_version(app: Applica
 }
 
 #[laravel::test]
+async fn public_intake_validates_subject_area(app: Application) {
+    app.seed(seeders::database).await;
+    for (path, mut data) in [
+        ("/contato", json!({"first_name": "Joana", "last_name": "Prado"})),
+        (
+            "/agendamento",
+            json!({"name": "Joana Prado", "area": "direito-do-trabalho",
+            "date": "2027-01-15", "time": "10:00"}),
+        ),
+    ] {
+        data["email"] = json!("joana@example.test");
+        data["phone"] = json!("11912345678");
+        data["privacy_acknowledged"] = json!(true);
+        data["practice_area"] = json!("not_a_practice_area");
+        app.post(path)
+            .json(data)
+            .await
+            .assert_status(422)
+            .assert_invalid_messages(&[("practice_area", "Selecione uma área do assunto válida.")]);
+    }
+    app.assert_database_missing("contacts", json!({"email": "joana@example.test"}))
+        .await;
+}
+
+#[laravel::test]
 async fn honeypot_submissions_are_discarded(app: Application) -> laravel::Result<()> {
     app.seed(seeders::database).await;
 

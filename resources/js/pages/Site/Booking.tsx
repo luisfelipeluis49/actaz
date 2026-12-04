@@ -1,3 +1,4 @@
+import IntakePracticeArea from '../../components/crm/IntakePracticeArea';
 import PublicSiteIdentity, { type PublicIdentity } from '../../components/site/PublicSiteIdentity';
 import { siteIdentityText } from '../../i18n/siteIdentity';
 import { useForm } from '@inertiajs/react';
@@ -24,6 +25,7 @@ const slots = ['09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '1
 
 export default function Booking({ publicIdentity }: { publicIdentity: PublicIdentity | null }) {
     const form = useForm({
+        practice_area: 'outro',
         name: '',
         email: '',
         phone: '',
@@ -154,6 +156,11 @@ export default function Booking({ publicIdentity }: { publicIdentity: PublicIden
                                     </Select>
                                 </Field>
                             </div>
+                            <IntakePracticeArea
+                                value={data.practice_area}
+                                onChange={(value) => setData('practice_area', value)}
+                                error={errors.practice_area}
+                            />
                             <SensitiveDataNotice id="sensitive-data-notice" />
                             <IntakeOptIn
                                 purpose="service_sensitive_data"

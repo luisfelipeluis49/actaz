@@ -342,3 +342,15 @@ export const checklistText = {
     save: 'Salvar',
     templateSaved: 'Modelo salvo.',
 } as const;
+
+export const leadDistribution = {
+    subjectArea: 'Área do assunto',
+    unknownArea: 'Não sei / outro',
+    heading: 'Distribuição de novos leads',
+    enabled: 'Ativar distribuição automática',
+    description:
+        'Novos leads são encaminhados a advogados ativos conforme a área do assunto e a quantidade de oportunidades abertas.',
+    memberAreas: (name: string) => `Áreas de atuação de ${name}`,
+    saveSetting: 'Salvar configuração',
+    saveAreas: 'Salvar áreas de atuação',
+};

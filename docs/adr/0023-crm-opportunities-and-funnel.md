@@ -30,7 +30,7 @@ Creating an opportunity (at intake or by hand) writes `opportunity.created` with
 
 ## Rule 6 (EOAB art. 1º II)
 
-Only active Administrator or AutonomousLawyer members can be the responsible member. The server checks this on every write, and a trigger on `firm_user` clears the assignment when a member is deactivated or moved to another profile. Collaborators can view the board with `crm.contacts.view`. If granted `crm.funnel.manage`, they can move cards only between stages that aren't `lawyer_only`, such as Novo → Triagem → Reunião for scheduling. They can't set the title, practice area or responsible member. SupervisedLawyer keeps its current permissions (view only by default) until #40 defines the supervising-lawyer requirement (`TODO(#40)`).
+Only active Administrator or AutonomousLawyer members can be the responsible member. The server checks this on every write, and a trigger on `firm_user` clears the assignment when a member is deactivated or moved to another profile. Collaborators can view the board with `crm.contacts.view`. If granted `crm.funnel.manage`, they can move cards only between stages that aren't `lawyer_only`, such as Novo → Triagem → Reunião for scheduling. They can't set the title, practice area or responsible member. SupervisedLawyer keeps its current permissions (view only by default) until #124 defines the supervising-lawyer requirement (`TODO(#124)`).
 
 ## Board
 

@@ -41,6 +41,7 @@ pub struct ContactFilters {
 #[laravel::input]
 #[validate(authenticated)]
 pub struct StoreContactInput {
+    pub practice_area: Option<String>,
     #[validate(required.message("Informe o nome."), max_length(255).message("Use até :max caracteres."))]
     pub name: String,
     #[validate(email.message("Informe um e-mail válido."), max_length(255).message("Use até :max caracteres."))]
@@ -160,6 +161,7 @@ pub async fn store(
         ctx.firm.id,
         channel,
         LeadIntake {
+            practice_area: input.practice_area,
             name: input.name,
             email: input.email,
             phone: input.phone,
@@ -261,6 +263,6 @@ pub(super) async fn find_contact(firm_id: i64, contact_id: i64) -> laravel::Resu
 
 pub(super) async fn can_perform_legal_triage(ctx: &FirmContext) -> laravel::Result<bool> {
     let profile = Profile::find_or_fail(ctx.membership.profile_id).await?;
-    // TODO(#40): Allow registered interns only with a named supervising lawyer and the required notice.
+    // TODO(#124): Allow registered interns only with a named supervising lawyer and the required notice.
     Ok(matches!(profile.name.as_str(), "Administrator" | "AutonomousLawyer"))
 }

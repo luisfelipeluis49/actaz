@@ -26,14 +26,24 @@ async fn user(login: &str) -> laravel::Result<User> {
 
 async fn opportunity(firm_id: i64, name: &str) -> laravel::Result<(Contact, i64)> {
     let contact = create!(Contact::factory() { firm_id: firm_id, name: name }).await?;
-    app::services::crm_funnel::create_initial_opportunity(
-        firm_id,
-        contact.id,
-        laravel::time::civil::date(2026, 12, 4),
-        None,
-    )
+    let contact_id = contact.id;
+    db::transaction(async |tx| {
+        app::services::crm_funnel::lock_funnel(tx, firm_id).await?;
+        db::query!("SELECT id FROM contacts WHERE firm_id = {firm_id} AND id = {contact_id} FOR UPDATE")
+            .scalar::<i64>()
+            .await?;
+        app::services::crm_funnel::create_initial_opportunity(
+            tx,
+            firm_id,
+            contact_id,
+            laravel::time::civil::date(2026, 12, 4),
+            None,
+            "outro",
+        )
+        .await
+    })
     .await?;
-    let id = db::query!("SELECT id FROM opportunities WHERE firm_id = {firm_id} AND contact_id = {contact.id}")
+    let id = db::query!("SELECT id FROM opportunities WHERE firm_id = {firm_id} AND contact_id = {contact_id}")
         .scalar::<i64>()
         .await?
         .unwrap();

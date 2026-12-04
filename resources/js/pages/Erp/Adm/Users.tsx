@@ -1,9 +1,11 @@
+import LeadDistribution from '../../../components/adm/LeadDistribution';
 import { Head, router, usePage } from '@inertiajs/react';
 import OabRegistrations, { type OabRegistration } from '../../../components/adm/OabRegistrations';
 import ErpLayout from '../../../layouts/ErpLayout';
 
 interface MemberRow {
     id: number;
+    practice_areas: string[];
     user_id: number;
     name: string;
     email: string;
@@ -23,13 +25,21 @@ interface ProfileOption {
 
 interface Props {
     current_user_id: number;
-    firm: { id: number; name: string };
+    firm: { id: number; name: string; crm_auto_distribution_enabled: boolean };
+    can_manage_distribution: boolean;
     members: MemberRow[];
     profiles: ProfileOption[];
     oab_sections: string[];
 }
 
-export default function Users({ current_user_id, firm, members, profiles, oab_sections }: Props) {
+export default function Users({
+    current_user_id,
+    firm,
+    members,
+    profiles,
+    oab_sections,
+    can_manage_distribution,
+}: Props) {
     const { status, errors } = usePage<{ status?: string; errors?: Record<string, string> }>().props;
     const toast = typeof status === 'string' ? status : null;
     const removalError = errors?.member ?? null;
@@ -65,6 +75,13 @@ export default function Users({ current_user_id, firm, members, profiles, oab_se
                 >
                     {removalError}
                 </div>
+            )}
+
+            {can_manage_distribution && (
+                <LeadDistribution
+                    enabled={firm.crm_auto_distribution_enabled}
+                    members={members.filter((member) => !member.removed)}
+                />
             )}
 
             <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">

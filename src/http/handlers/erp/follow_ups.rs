@@ -140,7 +140,7 @@ async fn index(
         other => rows.filter(col("follow_up.status").eq(other.to_owned())),
     };
     // Everyone sees the follow-ups they are responsible for. Administrators see the whole firm, unassigned ones
-    // included (TODO(#40)), and can narrow it down.
+    // included (TODO(#124)), and can narrow it down.
     let responsible = if view_all {
         filters.responsible.clone().unwrap_or_else(|| "all".to_owned())
     } else {

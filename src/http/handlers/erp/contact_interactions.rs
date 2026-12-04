@@ -117,7 +117,7 @@ pub async fn store(
     let firm_id = ctx.firm.id;
     find_contact(firm_id, contact_id).await?;
     user.authorize(ContactInteractionPolicy::create, firm_id).await?;
-    // TODO(#40): Extend legal access to registered interns only with the named supervisor and notice.
+    // TODO(#124): Extend legal access to registered interns only with the named supervisor and notice.
     let legal_access = can_perform_legal_triage(&ctx).await?;
     db::transaction(async |tx| {
         // Serialize entries and corrections with the consent disposition for this contact.

@@ -1,3 +1,4 @@
+import IntakePracticeArea from '../../../components/crm/IntakePracticeArea';
 import { Head, Link, useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 import { CrmField, crmButton, crmField } from '../../../components/crm/Fields';
@@ -13,6 +14,7 @@ const basicFields = [
 
 export default function Triage({ firm, legal_triage }: { firm: { name: string }; legal_triage: boolean }) {
     const { data, errors, setData, post, processing } = useForm({
+        practice_area: 'outro',
         name: '',
         email: '',
         phone: '',
@@ -55,6 +57,11 @@ export default function Triage({ firm, legal_triage }: { firm: { name: string };
                         />
                     </CrmField>
                 ))}
+                <IntakePracticeArea
+                    value={data.practice_area}
+                    onChange={(value) => setData('practice_area', value)}
+                    error={errors.practice_area}
+                />
                 {legal_triage && (
                     <>
                         <SensitiveDataNotice id="triage-sensitive-notice" staff />
