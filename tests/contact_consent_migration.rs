@@ -26,6 +26,7 @@ async fn upgrades_legacy_contacts_across_firms(app: Application) -> laravel::Res
             "DROP TRIGGER firm_user_clear_opportunity_assignments ON firm_user",
             "DROP TABLE conflict_clearances",
             "DROP TABLE opportunity_opposing_parties",
+            "DROP TABLE proposals",
             "DROP TABLE opportunities",
             "DROP FUNCTION reject_contact_interaction_mutation()",
             "DROP TABLE contact_consents",
