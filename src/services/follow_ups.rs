@@ -81,8 +81,8 @@ pub async fn schedule_for_intake(
 ) -> laravel::Result<()> {
     for (sequence, due_on) in (1_i16..).zip(follow_up_dates(requested_on)) {
         let id = query!(
-            "INSERT INTO follow_ups (firm_id, opportunity_id, contact_id, sequence, due_on)
-                SELECT {firm_id}, id, contact_id, {sequence}, {due_on} FROM opportunities
+            "INSERT INTO follow_ups (firm_id, opportunity_id, contact_id, sequence, due_on, responsible_member_id)
+                SELECT {firm_id}, id, contact_id, {sequence}, {due_on}, responsible_member_id FROM opportunities
                 WHERE firm_id = {firm_id} AND id = {opportunity_id} AND contact_id = {contact_id}
                 RETURNING id"
         )

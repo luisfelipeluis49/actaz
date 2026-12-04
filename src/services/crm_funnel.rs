@@ -50,24 +50,30 @@ pub async fn find_stage(firm_id: i64, id: i64) -> laravel::Result<FunnelStage> {
 }
 
 pub async fn create_initial_opportunity(
+    tx: &mut AnyTransaction<'_>,
     firm_id: i64,
     contact_id: i64,
     requested_on: Date,
     actor_user_id: Option<i64>,
     practice_area: &str,
-) -> laravel::Result<i64> {
+) -> laravel::Result<()> {
+    let candidate = lock_distribution_candidate(tx, firm_id, practice_area).await?;
+    let member_id = candidate.as_ref().map(|candidate| candidate.id);
     let stage_id = first_open_stage(firm_id).await?.id;
     let opportunity_id = query!(
-        "INSERT INTO opportunities (firm_id, contact_id, stage_id, title, practice_area)
-            VALUES ({firm_id}, {contact_id}, {stage_id}, {INTAKE_TITLE}, {practice_area}) RETURNING id"
+        "INSERT INTO opportunities (firm_id, contact_id, stage_id, title, practice_area, responsible_member_id)
+            VALUES ({firm_id}, {contact_id}, {stage_id}, {INTAKE_TITLE}, {practice_area}, {member_id}) RETURNING id"
     )
     .scalar::<i64>()
     .await?
     .ok_or_else(|| laravel::abort(500))?;
-    log_created(firm_id, actor_user_id, opportunity_id, contact_id, stage_id, None).await?;
+    log_created(firm_id, actor_user_id, opportunity_id, contact_id, stage_id, member_id).await?;
     // Rule 7: the lead asked for service, so the intake opportunity gets its three follow-ups (#36, ADR 0024).
     follow_ups::schedule_for_intake(firm_id, opportunity_id, contact_id, requested_on, actor_user_id).await?;
-    Ok(opportunity_id)
+    if let Some(candidate) = candidate {
+        record_auto_assignment(tx, firm_id, opportunity_id, actor_user_id, candidate).await?;
+    }
+    Ok(())
 }
 
 /// Records a new opportunity with internal ids only; titles are firm-entered text and stay out of the log.
@@ -276,15 +282,11 @@ struct DistributionCandidate {
     candidate_count: i64,
 }
 
-/// The caller holds the firm lock. Lock eligible members before updating the opportunity,
-/// in the same order as manual reassignment and the membership eligibility trigger.
-pub async fn auto_assign_intake(
+async fn lock_distribution_candidate(
     tx: &mut AnyTransaction<'_>,
     firm_id: i64,
-    opportunity_id: i64,
     practice_area: &str,
-    actor_user_id: Option<i64>,
-) -> laravel::Result<()> {
+) -> laravel::Result<Option<DistributionCandidate>> {
     let candidate = tx
         .query(
             "WITH eligible AS MATERIALIZED (
@@ -301,7 +303,7 @@ pub async fn auto_assign_intake(
                 WHERE member.firm_id = $1 AND member.active AND preference.exact IS NOT NULL
                   AND profile.name IN ('Administrator', 'AutonomousLawyer')
                 ORDER BY member.id
-                FOR NO KEY UPDATE OF member
+                FOR UPDATE OF member
             )
             SELECT eligible.id,
                 (SELECT count(*) FROM opportunities AS opportunity
@@ -316,25 +318,22 @@ pub async fn auto_assign_intake(
         .bind(practice_area)
         .select_as::<DistributionCandidate>()
         .await?;
-    let Some(candidate) = candidate.into_iter().next() else {
-        return Ok(());
-    };
+    Ok(candidate.into_iter().next())
+}
+
+async fn record_auto_assignment(
+    tx: &mut AnyTransaction<'_>,
+    firm_id: i64,
+    opportunity_id: i64,
+    actor_user_id: Option<i64>,
+    candidate: DistributionCandidate,
+) -> laravel::Result<()> {
     let member_id = candidate.id;
     tx.query("UPDATE firm_user SET last_assigned_at = clock_timestamp() WHERE firm_id = $1 AND id = $2")
         .bind(firm_id)
         .bind(member_id)
         .update()
         .await?;
-    // The existing update trigger copies this assignment to the pending follow-ups.
-    tx.query(
-        "UPDATE opportunities SET responsible_member_id = $3
-              WHERE firm_id = $1 AND id = $2",
-    )
-    .bind(firm_id)
-    .bind(opportunity_id)
-    .bind(member_id)
-    .update()
-    .await?;
     record_activity(
         Some(firm_id),
         actor_user_id,
@@ -343,7 +342,7 @@ pub async fn auto_assign_intake(
         Some(opportunity_id),
         json!({
             "firm_user_id": member_id,
-            "practice_area": practice_area,
+            "opportunity_id": opportunity_id,
             "candidate_count": candidate.candidate_count,
             "score": candidate.score,
         }),

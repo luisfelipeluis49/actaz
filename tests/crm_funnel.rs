@@ -950,7 +950,12 @@ async fn intake_distributes_by_area_and_open_load(app: Application) -> laravel::
     let [first, second] = eligible.as_slice() else {
         panic!("expected two eligible members");
     };
-    for (index, expected) in [first.id, second.id, second.id, first.id].into_iter().enumerate() {
+    // Both workloads are zero. A NULL timestamp must beat a lower ID.
+    db::query!("UPDATE firm_user SET last_assigned_at = now() WHERE firm_id = {firm_id} AND id = {first.id}")
+        .update()
+        .await?;
+    let mut last_opportunity = 0;
+    for (index, expected) in [second.id, first.id, second.id, first.id].into_iter().enumerate() {
         if index == 2 {
             // Both have one open opportunity. An older timestamp must beat a lower ID.
             db::query!(
@@ -961,6 +966,7 @@ async fn intake_distributes_by_area_and_open_load(app: Application) -> laravel::
             .await?;
         }
         let (_, opportunity) = intake(&app, firm_id, &admin, &format!("Lead {index}")).await?;
+        last_opportunity = opportunity;
         app.assert_database_has(
             "opportunities",
             json!({
@@ -978,6 +984,65 @@ async fn intake_distributes_by_area_and_open_load(app: Application) -> laravel::
             Some(3)
         );
     }
+    let lost = stage(firm_id, "Perdido").await?;
+    app.patch(format!("{BOARD}/oportunidades/{last_opportunity}/etapa"))
+        .acting_as(&admin)
+        .json(json!({"stage_id": lost, "loss_reason": "preco"}))
+        .await
+        .assert_redirect_to(BOARD);
+
+    // The exact match has two open leads, while the outro-only member has one.
+    db::query!(
+        "INSERT INTO firm_user_practice_areas (firm_id, firm_user_id, practice_area)
+         VALUES ({firm_id}, {second.id}, 'civel')"
+    )
+    .statement()
+    .await?;
+    let name = "Área exata com maior carga";
+    app.post("/erp/crm/contacts")
+        .acting_as(&admin)
+        .json(json!({"name": name, "email": "lead@example.test", "practice_area": "civel"}))
+        .await
+        .assert_redirect_to("/erp/crm/contacts");
+    let contact = Contact::query()
+        .filter(Contact::firm_id.eq(firm_id) & Contact::name.eq(name))
+        .first_or_fail()
+        .await?;
+    app.assert_database_has(
+        "opportunities",
+        json!({"firm_id": firm_id, "contact_id": contact.id, "responsible_member_id": second.id}),
+    )
+    .await;
+
+    // Restore the second member's open workload before checking the first member's score.
+    let lost_exact = db::query!("SELECT id FROM opportunities WHERE firm_id = {firm_id} AND contact_id = {contact.id}")
+        .scalar::<i64>()
+        .await?
+        .unwrap();
+    app.patch(format!("{BOARD}/oportunidades/{lost_exact}/etapa"))
+        .acting_as(&admin)
+        .json(json!({"stage_id": lost, "loss_reason": "preco"}))
+        .await
+        .assert_redirect_to(BOARD);
+    db::query!(
+        "UPDATE firm_user SET last_assigned_at = now() - interval '1 day'
+        WHERE firm_id = {firm_id} AND id = {second.id}"
+    )
+    .update()
+    .await?;
+    let (_, opportunity) = intake(&app, firm_id, &admin, "Carga sem encerrados").await?;
+    app.assert_database_has(
+        "opportunities",
+        json!({"firm_id": firm_id, "id": opportunity, "responsible_member_id": first.id}),
+    )
+    .await;
+
+    app.assert_database_has(
+        "activity_log",
+        json!({"firm_id": firm_id, "subject_id": opportunity, "action": "opportunity.auto_assigned",
+            "metadata": {"firm_user_id": first.id, "opportunity_id": opportunity, "candidate_count": 2, "score": 1}}),
+    )
+    .await;
     app.post("/erp/crm/contacts")
         .acting_as(&admin)
         .json(json!({"name": "Lead inválido", "email": "lead@example.test", "practice_area": "invalid"}))
@@ -1019,6 +1084,20 @@ async fn distribution_settings_and_candidate_pool_are_firm_scoped(app: Applicati
         .json(json!({"practice_areas": ["outro"]}))
         .await
         .assert_redirect_to("/adm/users");
+    app.patch(&areas_path)
+        .acting_as(&admin)
+        .json(json!({"practice_areas": ["civel", "invalid"]}))
+        .await
+        .assert_status(422);
+    assert_eq!(
+        db::query!(
+            "SELECT string_agg(practice_area, ',' ORDER BY practice_area) FROM firm_user_practice_areas
+            WHERE firm_id = {firm_id} AND firm_user_id = {admin_member_id}"
+        )
+        .scalar::<String>()
+        .await?,
+        Some("outro".to_owned())
+    );
     let (_, off) = intake(&app, firm_id, &admin, "Desativado").await?;
     app.assert_database_has(
         "opportunities",
@@ -1073,11 +1152,20 @@ async fn distribution_settings_and_candidate_pool_are_firm_scoped(app: Applicati
             "activity_log",
             json!({
                 "action": "opportunity.auto_assigned", "firm_id": firm_id, "subject_id": opportunity_id,
-                "metadata": {"firm_user_id": admin_member_id, "practice_area": area, "candidate_count": 1,
+                "metadata": {"firm_user_id": admin_member_id, "opportunity_id": opportunity_id, "candidate_count": 1,
                     "score": i64::from(area == "criminal")}
             }),
         )
         .await;
+        assert_eq!(
+            db::query!(
+                "SELECT jsonb_exists(metadata::jsonb, 'practice_area') FROM activity_log
+                WHERE firm_id = {firm_id} AND subject_id = {opportunity_id} AND action = 'opportunity.auto_assigned'"
+            )
+            .scalar::<bool>()
+            .await?,
+            Some(false)
+        );
     }
 
     app.patch(&areas_path)

@@ -134,11 +134,9 @@ pub async fn record(firm_id: i64, channel: IntakeChannel, intake: LeadIntake) ->
         })
         .await?;
 
-        let opportunity_id =
-            crm_funnel::create_initial_opportunity(firm_id, contact.id, requested_on, channel.actor_id, practice_area)
-                .await?;
-
-        crm_funnel::auto_assign_intake(tx, firm_id, opportunity_id, practice_area, channel.actor_id).await?;
+        // ADR 0023 lock order: firm, contact, membership, opportunity, then follow-ups.
+        crm_funnel::create_initial_opportunity(tx, firm_id, contact.id, requested_on, channel.actor_id, practice_area)
+            .await?;
 
         for (purpose, opted_in) in [
             (ConsentPurpose::ServiceSensitiveData, intake.consents.sensitive_data),
