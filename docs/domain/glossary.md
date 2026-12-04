@@ -6,6 +6,9 @@
 | Perfil de Acesso | `Profile` | RBAC profile (`Administrator`, `AutonomousLawyer`, `SupervisedLawyer`, `Collaborator`) |
 | Permissão | `Permission` | Granular capability key (`<area>.<resource>.<action>`) |
 | Contato | `Contact` | Lead or client (`type`: `lead` \| `client`) |
+| Oportunidade | `Opportunity` | One legal matter for a contact; a card on the service funnel (`status`: `open` \| `won` \| `lost`) |
+| Etapa do funil | `FunnelStage` | Firm-defined funnel column (`kind`: `open` \| `won` \| `lost`) |
+| Motivo da perda | `loss_reason` | Fixed category recorded when an opportunity is lost; no free text (#35) |
 | Processo | `LegalCase` | Judicial or extrajudicial legal matter |
 | Tarefa | `Task` | Actionable work item shared across CRM, Law, and ADM |
 | Prazo | `Deadline` | Procedural or substantive legal deadline |
