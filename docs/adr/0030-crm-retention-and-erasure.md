@@ -18,6 +18,8 @@ Retained opposing parties keep a plaintext normalized `name_key` in the JSON so 
 
 When a former client is anonymized, keep one `ex_cliente` record if an opportunity has an opposing party or the client has a linked legal case. It contains the encrypted client identity, encrypted opposing-party names and documents with screening indexes, dates, and engagement start/end years. It has no purge date and exists only for conflict screening while the firm exists. This implements the #81 M3 round Q24 decision under CED arts. 19–21 and 35–36 and LGPD arts. 7º II and 16 I. Ex-lead records remain `ex_lead` and purge after five years.
 
+Sealed legal cases qualify a former client for a registry row, but none of their counterparties are copied. Their existing case-screening path retains sealed-case visibility checks, redaction and disclosure logging. Engagement start year is the earliest available case opening, case creation, opportunity win, opportunity creation or contact creation year, capped at the latest case-closure year so inconsistent historical dates cannot block anonymization.
+
 Closed client contacts are anonymized in place. Law and Domicílio links protect a contact against hard deletion because removing those links or cascading into M1 would affect a separate retention scope. A lead erased by request can have open opportunities. They roll up under the structured loss reason `outro`. The aggregate schema uses unique dimensions with nulls treated as equal to combine repeated processing across different contacts.
 
 ## Follow-ups

@@ -3,7 +3,6 @@ use laravel::db::{self, AnyTransaction, query};
 use laravel::time::civil::Date;
 use serde_json::json;
 
-use crate::models::legal_case::CaseText;
 use crate::models::{Firm, record_activity};
 use crate::services::{crm_conflicts, crm_funnel, retention};
 use crate::support::civil_periods::{add_months_cc132, add_years_cc132};
@@ -345,13 +344,6 @@ struct Party {
     document: Option<Encrypted<String>>,
 }
 
-#[derive(db::FromRow)]
-struct CaseParty {
-    is_sealed: bool,
-    opposing_party: Option<String>,
-    sealed_text: Option<Encrypted<CaseText>>,
-}
-
 struct ConflictRecordInput<'a> {
     firm_id: i64,
     name: &'a str,
@@ -419,13 +411,11 @@ async fn keep_client_conflict(firm_id: i64, contact_id: i64, today: Date) -> lar
     .scalar::<bool>()
     .await?
     .unwrap_or(false);
-    let cases = query!(
-        "SELECT is_sealed, opposing_party, sealed_text FROM legal_cases
-         WHERE firm_id = {firm_id} AND contact_id = {contact_id} ORDER BY id"
-    )
-    .select_as::<CaseParty>()
-    .await?;
-    if !has_opposing_party && cases.is_empty() {
+    let has_linked_case =
+        query!("SELECT EXISTS (SELECT 1 FROM legal_cases WHERE firm_id = {firm_id} AND contact_id = {contact_id})")
+            .scalar::<bool>()
+            .await?;
+    if !has_opposing_party && !has_linked_case.unwrap_or(false) {
         return Ok(false);
     }
 
@@ -433,20 +423,30 @@ async fn keep_client_conflict(firm_id: i64, contact_id: i64, today: Date) -> lar
         "SELECT c.name,
                 (c.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date,
                 (SELECT min(d.cnpj) FROM domicilio_clients d WHERE d.firm_id = c.firm_id AND d.contact_id = c.id),
-                COALESCE(
-                    (SELECT min(EXTRACT(YEAR FROM COALESCE(l.opened_on, l.created_at::date)))::int
-                     FROM legal_cases l WHERE l.firm_id = c.firm_id AND l.contact_id = c.id),
-                    (SELECT min(EXTRACT(YEAR FROM o.created_at AT TIME ZONE 'America/Sao_Paulo'))::int
-                     FROM opportunities o WHERE o.firm_id = c.firm_id AND o.contact_id = c.id)
+                LEAST(
+                    COALESCE((SELECT min(EXTRACT(YEAR FROM l.opened_on)::int)
+                              FROM legal_cases l WHERE l.firm_id = c.firm_id AND l.contact_id = c.id), e.end_year),
+                    COALESCE((SELECT min(EXTRACT(YEAR FROM l.created_at AT TIME ZONE 'America/Sao_Paulo')::int)
+                              FROM legal_cases l WHERE l.firm_id = c.firm_id AND l.contact_id = c.id), e.end_year),
+                    COALESCE((SELECT min(EXTRACT(YEAR FROM o.won_at AT TIME ZONE 'America/Sao_Paulo')::int)
+                              FROM opportunities o WHERE o.firm_id = c.firm_id AND o.contact_id = c.id), e.end_year),
+                    COALESCE((SELECT min(EXTRACT(YEAR FROM o.created_at AT TIME ZONE 'America/Sao_Paulo')::int)
+                              FROM opportunities o WHERE o.firm_id = c.firm_id AND o.contact_id = c.id), e.end_year),
+                    EXTRACT(YEAR FROM c.created_at AT TIME ZONE 'America/Sao_Paulo')::int,
+                    e.end_year
                 ),
-                COALESCE(
-                    (SELECT max(EXTRACT(YEAR FROM l.closed_on)::int)
-                     FROM legal_cases l WHERE l.firm_id = c.firm_id AND l.contact_id = c.id),
-                    EXTRACT(YEAR FROM {today})::int
-                )
-         FROM contacts c WHERE c.firm_id = {firm_id} AND c.id = {contact_id}"
+                e.end_year
+         FROM contacts c
+         CROSS JOIN LATERAL (
+             SELECT COALESCE(
+                 EXTRACT(YEAR FROM (SELECT max(l.closed_on) FROM legal_cases l
+                     WHERE l.firm_id = c.firm_id AND l.contact_id = c.id))::int,
+                 EXTRACT(YEAR FROM {today})::int
+             ) AS end_year
+         ) e
+         WHERE c.firm_id = {firm_id} AND c.id = {contact_id}"
     )
-    .select_one_as::<(String, Date, Option<String>, Option<i32>, i32)>()
+    .select_one_as::<(String, Date, Option<String>, i32, i32)>()
     .await?
     .ok_or_else(|| laravel::abort(404))?;
     let mut parties = query!(
@@ -456,13 +456,15 @@ async fn keep_client_conflict(firm_id: i64, contact_id: i64, today: Date) -> lar
     )
     .select_as::<Party>()
     .await?;
-    for case in cases {
-        let name = if case.is_sealed {
-            case.sealed_text.as_deref().and_then(|text| text.opposing_party.clone())
-        } else {
-            case.opposing_party
-        };
-        if let Some(name) = name.filter(|name| !name.trim().is_empty()) {
+    let case_parties = query!(
+        "SELECT opposing_party FROM legal_cases
+         WHERE firm_id = {firm_id} AND contact_id = {contact_id} AND NOT is_sealed
+           AND opposing_party IS NOT NULL ORDER BY id"
+    )
+    .select_as::<(String,)>()
+    .await?;
+    for (name,) in case_parties {
+        if !name.trim().is_empty() {
             parties.push(Party {
                 name_key: crm_conflicts::normalize_name(&name),
                 name,
@@ -479,7 +481,7 @@ async fn keep_client_conflict(firm_id: i64, contact_id: i64, today: Date) -> lar
         purge_on: None,
         kind: "ex_cliente",
         parties: &parties,
-        engagement_years: start_year.map(|start| (start, end_year)),
+        engagement_years: Some((start_year, end_year)),
     })
     .await?;
     Ok(true)

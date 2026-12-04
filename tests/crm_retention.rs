@@ -1,3 +1,4 @@
+use app::models::legal_case::CaseText;
 use app::models::opportunity::Opportunity;
 use app::models::{Contact, Firm, LegalCase, User};
 use app::services::crm_retention::{request_erasure, sweep_firm};
@@ -330,6 +331,124 @@ async fn client_without_conflict_evidence_creates_no_record(app: Application) ->
     Ok(())
 }
 
+/// CED arts. 19–21 and CPC art. 189: sealed counterparties stay exclusively on the case screening path.
+#[laravel::test]
+async fn sealed_case_counterparties_are_not_copied_into_the_client_registry(app: Application) -> laravel::Result<()> {
+    let firm_id = seed(&app).await?;
+    let lawyer = member("autonomo").await?;
+    let (client_id, _) = contact(firm_id, "won").await?;
+    let mut case = create!(LegalCase::factory() { firm_id: firm_id, contact_id: Some(client_id) }).await?;
+    let secret_party = "Parte Reservada do Processo";
+    case.write_text(
+        CaseText {
+            title: "Processo sigiloso".into(),
+            opposing_party: Some(secret_party.into()),
+            ..CaseText::default()
+        },
+        true,
+    )
+    .await?;
+    query!(
+        "UPDATE legal_cases SET status = 'closed', opened_on = '2020-03-15', closed_on = '2027-05-20'
+         WHERE firm_id = {firm_id} AND id = {case.id}"
+    )
+    .update()
+    .await?;
+
+    assert_eq!(sweep_firm(firm_id, date(2032, 5, 20)).await?, 1);
+    let (opposing_parties, encrypted_names) = query!(
+        "SELECT opposing_parties, opposing_party_names FROM crm_conflict_records
+         WHERE firm_id = {firm_id} AND kind = 'ex_cliente'"
+    )
+    .select_one_as::<(serde_json::Value, laravel::crypt::Encrypted<String>)>()
+    .await?
+    .unwrap();
+    assert_eq!(opposing_parties, json!([]));
+    assert_eq!(encrypted_names.as_str(), "[]");
+
+    let (_, screening) = contact(firm_id, "open").await?;
+    let normalized = app::services::crm_conflicts::normalize_name(secret_party);
+    query!(
+        "INSERT INTO opportunity_opposing_parties (firm_id, opportunity_id, name, name_key)
+         VALUES ({firm_id}, {screening}, {secret_party}, {normalized})"
+    )
+    .insert()
+    .await?;
+    let response = app
+        .post(format!(
+            "/erp/crm/funil/oportunidades/{screening}/verificacoes-de-conflito"
+        ))
+        .acting_as(&lawyer)
+        .await;
+    response.assert_ok();
+    let body = response.json();
+    let hits = body["report"]["hits"].as_array().unwrap();
+    assert!(
+        hits.iter()
+            .all(|hit| { hit["name"] != secret_party && hit["source"] != "former_client_record" })
+    );
+    Ok(())
+}
+
+/// CED arts. 19–21 and CC art. 132 §3º: a later case-entry date cannot block the anonymization sweep.
+#[laravel::test]
+async fn engagement_years_include_the_closure_and_are_capped_at_it(app: Application) -> laravel::Result<()> {
+    let firm_id = seed(&app).await?;
+    let (client_id, _) = contact(firm_id, "won").await?;
+    let case_id = create!(LegalCase::factory() { firm_id: firm_id, contact_id: Some(client_id) })
+        .await?
+        .id;
+    query!(
+        "UPDATE legal_cases SET status = 'closed', closed_on = '2020-03-15', created_at = '2026-04-01 12:00'
+         WHERE firm_id = {firm_id} AND id = {case_id}"
+    )
+    .update()
+    .await?;
+
+    assert_eq!(sweep_firm(firm_id, date(2025, 3, 15)).await?, 1);
+    let years = query!(
+        "SELECT engagement_start_year, engagement_end_year FROM crm_conflict_records
+         WHERE firm_id = {firm_id} AND kind = 'ex_cliente'"
+    )
+    .select_one_as::<(i32, i32)>()
+    .await?
+    .unwrap();
+    assert_eq!(years, (2020, 2020));
+    assert_activity(firm_id, client_id, "crm.contact.anonymized", "client_closed", true).await?;
+    Ok(())
+}
+
+#[laravel::test]
+async fn conflict_record_kind_requires_the_matching_purge_date(app: Application) -> laravel::Result<()> {
+    seed(&app).await?;
+    query!(
+        r#"DO $$ BEGIN
+             BEGIN
+               INSERT INTO crm_conflict_records
+                   (firm_id, subject_name, opposing_parties, opposing_party_names, triage_date, erased_on, purge_on, kind)
+               VALUES ((SELECT min(id) FROM firms), 'test-name', '[]', 'test-names', CURRENT_DATE, CURRENT_DATE, NULL, 'ex_lead');
+               RAISE EXCEPTION 'expected ex_lead NULL purge_on to be rejected';
+             EXCEPTION WHEN check_violation THEN NULL;
+             END;
+             BEGIN
+               INSERT INTO crm_conflict_records
+                   (firm_id, subject_name, opposing_parties, opposing_party_names, triage_date, erased_on, purge_on, kind)
+               VALUES ((SELECT min(id) FROM firms), 'test-name', '[]', 'test-names', CURRENT_DATE, CURRENT_DATE,
+                       CURRENT_DATE + 1, 'ex_cliente');
+               RAISE EXCEPTION 'expected ex_cliente non-NULL purge_on to be rejected';
+             EXCEPTION WHEN check_violation THEN NULL;
+             END;
+           END $$"#
+    )
+    .statement()
+    .await?;
+    app.assert_database_missing("crm_conflict_records", json!({"kind": "ex_lead"}))
+        .await;
+    app.assert_database_missing("crm_conflict_records", json!({"kind": "ex_cliente"}))
+        .await;
+    Ok(())
+}
+
 /// LGPD arts. 7º VI, 16 I and 18 VI and CED arts. 19–21: enforce confidentiality and tenant boundaries.
 #[laravel::test]
 async fn erasure_and_conflict_records_are_role_and_tenant_scoped(app: Application) -> laravel::Result<()> {
@@ -339,6 +458,21 @@ async fn erasure_and_conflict_records_are_role_and_tenant_scoped(app: Applicatio
     let (foreign, _) = contact(other, "open").await?;
     let admin = member("admin").await?;
     let lawyer = member("autonomo").await?;
+    create_record(
+        firm_id,
+        &laravel::crypt::encrypt_string("Lead arquivado")?,
+        &laravel::crypt::encrypt_string("[]")?,
+    )
+    .await?;
+    let client_name = laravel::crypt::encrypt_string("Cliente arquivado")?;
+    let empty_opponents = laravel::crypt::encrypt_string("[]")?;
+    query!(
+        "INSERT INTO crm_conflict_records
+         (firm_id, subject_name, opposing_parties, opposing_party_names, triage_date, erased_on, purge_on, kind)
+         VALUES ({firm_id}, {client_name}, '[]', {empty_opponents}, '2027-03-15', '2032-09-15', NULL, 'ex_cliente')"
+    )
+    .insert()
+    .await?;
     let record = create_record(
         other,
         &laravel::crypt::encrypt_string("Nome")?,
@@ -358,7 +492,14 @@ async fn erasure_and_conflict_records_are_role_and_tenant_scoped(app: Applicatio
     app.get("/erp/crm/registros-de-conflito")
         .acting_as(&admin)
         .await
-        .assert_ok();
+        .assert_ok()
+        .assert_inertia()
+        .component("Erp/Crm/ConflictRecords")
+        .has_count("records", 2)
+        .satisfies("records", |rows: Vec<serde_json::Value>| {
+            let kinds: Vec<_> = rows.iter().filter_map(|row| row["kind"].as_str()).collect();
+            kinds.contains(&"ex_lead") && kinds.contains(&"ex_cliente")
+        });
     app.get(format!("/erp/crm/registros-de-conflito/{record}"))
         .acting_as(&admin)
         .await
