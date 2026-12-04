@@ -57,23 +57,27 @@ pub async fn create_initial_opportunity(
     actor_user_id: Option<i64>,
     practice_area: &str,
 ) -> laravel::Result<()> {
-    let candidate = lock_distribution_candidate(tx, firm_id, practice_area).await?;
-    let member_id = candidate.as_ref().map(|candidate| candidate.id);
-    let stage_id = first_open_stage(firm_id).await?.id;
-    let opportunity_id = query!(
-        "INSERT INTO opportunities (firm_id, contact_id, stage_id, title, practice_area, responsible_member_id)
-            VALUES ({firm_id}, {contact_id}, {stage_id}, {INTAKE_TITLE}, {practice_area}, {member_id}) RETURNING id"
-    )
-    .scalar::<i64>()
-    .await?
-    .ok_or_else(|| laravel::abort(500))?;
-    log_created(firm_id, actor_user_id, opportunity_id, contact_id, stage_id, member_id).await?;
-    // Rule 7: the lead asked for service, so the intake opportunity gets its three follow-ups (#36, ADR 0024).
-    follow_ups::schedule_for_intake(firm_id, opportunity_id, contact_id, requested_on, actor_user_id).await?;
-    if let Some(candidate) = candidate {
-        record_auto_assignment(tx, firm_id, opportunity_id, actor_user_id, candidate).await?;
-    }
-    Ok(())
+    // Keep the intake queries off the stack of callers that compose several transactions.
+    Box::pin(async {
+        let candidate = lock_distribution_candidate(tx, firm_id, practice_area).await?;
+        let member_id = candidate.as_ref().map(|candidate| candidate.id);
+        let stage_id = first_open_stage(firm_id).await?.id;
+        let opportunity_id = query!(
+            "INSERT INTO opportunities (firm_id, contact_id, stage_id, title, practice_area, responsible_member_id)
+                VALUES ({firm_id}, {contact_id}, {stage_id}, {INTAKE_TITLE}, {practice_area}, {member_id}) RETURNING id"
+        )
+        .scalar::<i64>()
+        .await?
+        .ok_or_else(|| laravel::abort(500))?;
+        log_created(firm_id, actor_user_id, opportunity_id, contact_id, stage_id, member_id).await?;
+        // Rule 7: the lead asked for service, so the intake opportunity gets its three follow-ups (#36, ADR 0024).
+        follow_ups::schedule_for_intake(firm_id, opportunity_id, contact_id, requested_on, actor_user_id).await?;
+        if let Some(candidate) = candidate {
+            record_auto_assignment(tx, firm_id, opportunity_id, actor_user_id, candidate).await?;
+        }
+        Ok(())
+    })
+    .await
 }
 
 /// Records a new opportunity with internal ids only; titles are firm-entered text and stay out of the log.
