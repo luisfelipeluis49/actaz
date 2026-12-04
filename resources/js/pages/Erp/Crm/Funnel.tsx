@@ -156,7 +156,7 @@ export default function Funnel({
                 <p role="status" className={status ? 'text-sm text-slate-700' : 'sr-only'}>
                     {status}
                 </p>
-                <section aria-label={text.board} className="overflow-x-auto px-1 pb-4">
+                <section aria-label={text.board} className="relative overflow-x-auto px-1 pb-4">
                     <div className="flex min-w-max items-start gap-3">
                         {stages.map((stage) => {
                             const cards = byStage.get(stage.id) ?? [];
@@ -261,7 +261,7 @@ export default function Funnel({
                                                     </p>
                                                     {targets.length > 0 && (
                                                         <form
-                                                            className="flex flex-wrap items-end gap-2"
+                                                            className="space-y-2"
                                                             onSubmit={(event) => {
                                                                 event.preventDefault();
                                                                 const id = new FormData(event.currentTarget).get(
@@ -273,7 +273,7 @@ export default function Funnel({
                                                                 if (to) requestMove(card, to);
                                                             }}
                                                         >
-                                                            <div className="min-w-0 flex-1 space-y-1">
+                                                            <div className="space-y-1">
                                                                 <label
                                                                     htmlFor={`move-${card.id}`}
                                                                     className="block text-xs font-medium"
