@@ -13,7 +13,7 @@ use crate::events::ContactInteractionLogged;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::User;
 use crate::models::contact_interaction::{ContactInteraction, ContactInteractionPolicy};
-use crate::models::opportunity::Opportunity;
+use crate::models::opportunity::{Opportunity, OpportunityPolicy};
 
 const TIME_ZONE: &str = "America/Sao_Paulo";
 
@@ -51,7 +51,7 @@ struct TimelineRow {
     channel: Option<String>,
     occurred_at: Timestamp,
     summary: Option<Encrypted<String>>,
-    administrative: bool,
+    granted: bool,
     corrects_interaction_id: Option<i64>,
     corrected: bool,
     opportunity_id: Option<i64>,
@@ -61,8 +61,16 @@ pub(super) async fn timeline(
     firm_id: i64,
     contact_id: i64,
     legal_access: bool,
+    member_id: i64,
 ) -> laravel::Result<SimplePaginator<Value>> {
-    let summary = db::raw!("CASE WHEN {legal_access} OR entry.administrative THEN entry.summary END");
+    let granted = db::raw!(
+        "({legal_access} OR entry.administrative OR EXISTS (
+        SELECT 1 FROM opportunities AS opportunity WHERE opportunity.firm_id = entry.firm_id
+            AND opportunity.id = entry.opportunity_id AND opportunity.assistant_membership_id = {member_id}))"
+    );
+    let summary = db::raw!("CASE WHEN ({legal_access} OR entry.administrative OR EXISTS (
+        SELECT 1 FROM opportunities AS opportunity WHERE opportunity.firm_id = entry.firm_id
+            AND opportunity.id = entry.opportunity_id AND opportunity.assistant_membership_id = {member_id})) THEN entry.summary END");
     let page = db::table("contact_interactions as entry")
         .left_join("users as author", col("author.id").eq(col("entry.author_user_id")))
         .left_join(
@@ -79,12 +87,12 @@ pub(super) async fn timeline(
             "author.name as author",
             "entry.channel",
             "entry.occurred_at",
-            "entry.administrative",
             "entry.corrects_interaction_id",
             "entry.opportunity_id",
         ])
         .add_select((
             summary.alias("summary"),
+            granted.alias("granted"),
             db::raw!("correction.id IS NOT NULL").alias("corrected"),
         ))
         .order_by(col("entry.occurred_at").desc())
@@ -93,7 +101,7 @@ pub(super) async fn timeline(
         .await?;
 
     Ok(page.map(|row| {
-        if !legal_access && !row.administrative {
+        if !row.granted {
             let mut metadata = json!({ "kind": row.kind, "occurred_at": row.occurred_at, "author": row.author });
             if let Some(channel) = row.channel {
                 metadata["channel"] = json!(channel);
@@ -122,9 +130,11 @@ pub async fn store(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let firm_id = ctx.firm.id;
     find_contact(firm_id, contact_id).await?;
-    user.authorize(ContactInteractionPolicy::create, firm_id).await?;
-    // TODO(#124): Extend legal access to registered interns only with the named supervisor and notice.
-    let legal_access = can_perform_legal_triage(&ctx).await?;
+    let supervised = ctx.membership.supervision_kind.is_some();
+    if !supervised {
+        user.authorize(ContactInteractionPolicy::create, firm_id).await?;
+    }
+    let mut legal_access = can_perform_legal_triage(&ctx).await?;
     db::transaction(async |tx| {
         // Serialize entries and corrections with the consent disposition for this contact.
         tx.query("SELECT id FROM contacts WHERE firm_id = $1 AND id = $2 FOR UPDATE")
@@ -151,7 +161,7 @@ pub async fn store(
             let mut original = db::table("contact_interactions")
                 .select(["id", "kind", "direction", "administrative", "opportunity_id"])
                 .filter(scope.clone() & ContactInteraction::id.eq(original_id));
-            if !legal_access {
+            if !legal_access && !supervised {
                 original = original.filter(ContactInteraction::administrative.eq(true));
             }
             Some(
@@ -163,6 +173,22 @@ pub async fn store(
         } else {
             None
         };
+
+        if supervised {
+            let id = match &original {
+                Some(original) => original.opportunity_id,
+                None => linked_opportunity,
+            }
+            .ok_or_else(|| {
+                field_error(
+                    "opportunity_id",
+                    "Vincule a interação a uma oportunidade em que você atua como assistente.",
+                )
+            })?;
+            let opportunity = crate::services::crm_funnel::lock_opportunity(firm_id, id).await?;
+            user.authorize(OpportunityPolicy::assist, &opportunity).await?;
+            legal_access = true;
+        }
 
         let input: StoreInteractionInput = request.validate().await?;
         let local_time = civil::DateTime::strptime("%Y-%m-%dT%H:%M", &input.occurred_at)

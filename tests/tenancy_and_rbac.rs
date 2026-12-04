@@ -857,11 +857,12 @@ async fn crm_interactions_limit_collaborators_to_administrative_work(app: Applic
             response.assert_invalid(&["kind"]);
         }
     }
+    // A supervised member must link the entry to an opportunity they assist (ADR 0032).
     app.post(&store)
         .acting_as(&supervised)
         .form(INTERACTION)
         .await
-        .assert_forbidden();
+        .assert_invalid(&["opportunity_id"]);
     let response = app.get(&detail).acting_as(&collaborator).await;
     let inertia = response.assert_ok().assert_inertia();
     inertia

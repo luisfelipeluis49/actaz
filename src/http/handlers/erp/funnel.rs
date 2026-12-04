@@ -19,6 +19,7 @@ pub const BOARD: &str = "/erp/crm/funil";
 
 pub fn routes(route: &mut Router) {
     route.get(BOARD, index);
+    route.put("/erp/crm/oportunidades/{id}/assistente", set_assistant);
     route.patch("/erp/crm/funil/oportunidades/{id}/etapa", move_card);
     route.patch("/erp/crm/funil/oportunidades/{id}", update);
     route.post("/erp/crm/contacts/{id}/opportunities", store);
@@ -34,6 +35,7 @@ struct Card {
     title: String,
     stage_id: i64,
     practice_area: String,
+    assistant_membership_id: Option<i64>,
     responsible_member_id: Option<i64>,
     responsible_name: Option<String>,
     age_days: i32,
@@ -108,6 +110,7 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
             "opportunity.stage_id",
             "opportunity.practice_area",
             "opportunity.responsible_member_id",
+            "opportunity.assistant_membership_id",
             "responsible.name as responsible_name",
         ])
         // Card age counts calendar days in the firm's time zone (AGENTS.md §1).
@@ -165,7 +168,8 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
             recent_outcome_days => RECENT_OUTCOME_DAYS,
             members => eligible_members(firm_id).await?,
             can_manage_conflicts => OpportunityPolicy::manage_conflicts(&user, firm_id).await,
-            can_move => OpportunityPolicy::manage(&user, firm_id).await,
+            can_move => ctx.membership.supervision_kind.is_none() && OpportunityPolicy::manage(&user, firm_id).await,
+            assistant_member_id => ctx.membership.id,
             can_perform_legal_triage => can_perform_legal_triage,
             can_manage_stages => FunnelStagePolicy::manage(&user, firm_id).await,
             can_manage_proposal_settings => crate::models::proposal_template::ProposalTemplatePolicy::manage(&user, firm_id).await,
@@ -193,12 +197,27 @@ async fn move_card(
     let (newly_won, conflict_response) = db::transaction(async |tx| {
         lock_funnel(tx, firm_id).await?;
         let opportunity = find_opportunity(firm_id, id).await?;
-        user.authorize(OpportunityPolicy::manage, firm_id).await?;
+        let contact_id = opportunity.contact_id;
+        query!("SELECT id FROM contacts WHERE firm_id = {firm_id} AND id = {contact_id} FOR UPDATE")
+            .scalar::<i64>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+        let opportunity = crm_funnel::lock_opportunity(firm_id, id).await?;
+        let assisted = OpportunityPolicy::assist(&user, &opportunity).await;
+        if !assisted {
+            if ctx.membership.supervision_kind.is_some() {
+                return Err(laravel::abort(403));
+            }
+            user.authorize(OpportunityPolicy::manage, firm_id).await?;
+        }
         let input: MoveInput = request.validate().await?;
         let stage = find_stage(firm_id, input.stage_id).await?;
         let current_stage = find_stage(firm_id, opportunity.stage_id).await?;
-        // TODO(#124): Registered interns need a named supervisor and the required notice.
-        if (stage.lawyer_only || current_stage.lawyer_only) && !can_perform_legal_triage(&ctx).await? {
+        if (assisted && (stage.kind != "open" || current_stage.kind != "open"))
+            || (!assisted
+                && (stage.lawyer_only || current_stage.lawyer_only)
+                && !can_perform_legal_triage(&ctx).await?)
+        {
             return Err(laravel::abort(403));
         }
         if current_stage.id != stage.id && current_stage.kind != "open" && stage.kind != "open" {
@@ -393,9 +412,82 @@ async fn update(
     Ok(Redirect::to(format!("/erp/crm/contacts/{}", opportunity.contact_id)))
 }
 
+#[laravel::input]
+#[validate(authenticated)]
+struct AssistantInput {
+    assistant_membership_id: Option<i64>,
+}
+
+async fn set_assistant(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    request: Request,
+) -> laravel::Result<Redirect> {
+    let firm_id = FirmContext::resolve_for_user(&user).await?.firm.id;
+    let contact_id = db::transaction(async |tx| {
+        // ADR 0023 lock order: firm, contact, membership, opportunity.
+        lock_funnel(tx, firm_id).await?;
+        let contact_id = find_opportunity(firm_id, id).await?.contact_id;
+        tx.query("SELECT id FROM contacts WHERE firm_id = $1 AND id = $2 FOR UPDATE")
+            .bind(firm_id)
+            .bind(contact_id)
+            .scalar::<i64>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+        let input: AssistantInput = request.parse()?;
+        let assistant = if let Some(member_id) = input.assistant_membership_id {
+            Some(
+                tx.query("SELECT * FROM firm_user WHERE firm_id = $1 AND id = $2 FOR SHARE")
+                    .bind(firm_id)
+                    .bind(member_id)
+                    .select_one_as::<crate::models::FirmUser>()
+                    .await?
+                    .ok_or_else(|| laravel::abort(404))?,
+            )
+        } else {
+            None
+        };
+        let _: AssistantInput = request.validate().await?;
+        let opportunity = crm_funnel::lock_opportunity(firm_id, id).await?;
+        user.authorize(OpportunityPolicy::set_assistant, &opportunity).await?;
+        if assistant.is_some_and(|member| {
+            !member.active
+                || member.removed_at.is_some()
+                || member.supervision_kind.is_none()
+                || member.supervisor_membership_id.is_none()
+                || member.supervisor_membership_id != opportunity.responsible_member_id
+        }) {
+            return Err(field_error(
+                "assistant_membership_id",
+                "Selecione um membro ativo supervisionado pelo responsável.",
+            ));
+        }
+
+        let assistant_membership_id = input.assistant_membership_id;
+        query!(
+            "UPDATE opportunities SET assistant_membership_id = {assistant_membership_id}, updated_at = now()
+                WHERE firm_id = {firm_id} AND id = {id}"
+        )
+        .update()
+        .await?;
+        record_activity(
+            Some(firm_id),
+            Some(user.id),
+            "opportunity.assistant_set",
+            Some("Opportunity"),
+            Some(id),
+            json!({"opportunity_id": id, "assistant_membership_id": assistant_membership_id}),
+        )
+        .await?;
+        Ok::<_, laravel::Error>(opportunity.contact_id)
+    })
+    .await?;
+    Ok(Redirect::to(format!("/erp/crm/contacts/{contact_id}")))
+}
+
 pub(super) async fn contact_opportunities(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<ContactOpportunity>> {
     query!(
-        "SELECT opportunity.id, opportunity.title, opportunity.practice_area, opportunity.responsible_member_id,
+        "SELECT opportunity.id, opportunity.title, opportunity.practice_area, opportunity.responsible_member_id, opportunity.assistant_membership_id,
                 responsible.name AS responsible_name, opportunity.status, opportunity.loss_reason,
                 stage.name AS stage_name
             FROM opportunities AS opportunity
@@ -412,6 +504,7 @@ pub(super) async fn contact_opportunities(firm_id: i64, contact_id: i64) -> lara
 
 #[derive(db::FromRow, Serialize)]
 pub(super) struct ContactOpportunity {
+    assistant_membership_id: Option<i64>,
     id: i64,
     title: String,
     practice_area: String,
@@ -420,4 +513,34 @@ pub(super) struct ContactOpportunity {
     status: String,
     loss_reason: Option<String>,
     stage_name: String,
+}
+
+#[derive(db::FromRow, Serialize)]
+pub(super) struct AssistantOption {
+    id: i64,
+    name: String,
+    supervisor_membership_id: i64,
+}
+
+pub(super) async fn assistant_options(user: &User, firm_id: i64) -> laravel::Result<Option<Vec<AssistantOption>>> {
+    let Some(member) = crate::models::FirmUser::active_in_firm(user.id, firm_id).await? else {
+        return Ok(None);
+    };
+    let profile = crate::models::Profile::find_or_fail(member.profile_id).await?;
+    let supervisor_filter = match profile.name.as_str() {
+        "Administrator" => None,
+        "AutonomousLawyer" => Some(member.id),
+        _ => return Ok(None),
+    };
+    query!(
+        "SELECT member.id, users.name, member.supervisor_membership_id
+        FROM firm_user AS member JOIN users ON users.id = member.user_id
+        WHERE member.firm_id = {firm_id} AND member.active AND member.removed_at IS NULL
+            AND member.supervision_kind IS NOT NULL AND member.supervisor_membership_id IS NOT NULL
+            AND ({supervisor_filter}::bigint IS NULL OR member.supervisor_membership_id = {supervisor_filter}::bigint)
+        ORDER BY users.name, member.id"
+    )
+    .select_as::<AssistantOption>()
+    .await
+    .map(Some)
 }

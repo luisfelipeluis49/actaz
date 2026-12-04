@@ -1,3 +1,4 @@
+import { supervisionText } from '../i18n/crm';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 import { checklistText, crm, followUpText, funnelText, retentionText } from '../i18n/crm';
@@ -114,6 +115,7 @@ interface ErpLayoutProps {
 
 export default function ErpLayout({ firmName, title, children, compact = false }: ErpLayoutProps) {
     const page = usePage<{
+        supervisor_name?: string;
         auth?: {
             user?: { name: string; email: string };
             permissions?: string[];
@@ -225,6 +227,11 @@ export default function ErpLayout({ firmName, title, children, compact = false }
                                 </Link>
                             )}
                         </section>
+                    )}
+                    {page.props.supervisor_name && (
+                        <p className="mb-4 rounded-lg border border-blue-300 bg-blue-50 p-4 font-medium text-blue-950">
+                            {supervisionText.notice(page.props.supervisor_name)}
+                        </p>
                     )}
                     {children}
                 </div>

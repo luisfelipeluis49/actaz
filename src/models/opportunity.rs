@@ -36,6 +36,7 @@ pub struct Opportunity {
     #[default]
     pub practice_area: String,
     pub responsible_member_id: Option<i64>,
+    pub assistant_membership_id: Option<i64>,
     #[default]
     pub status: String,
     pub won_at: Option<Timestamp>,
@@ -51,6 +52,28 @@ pub struct OpportunityPolicy;
 impl OpportunityPolicy {
     pub async fn view_any(user: &User, firm_id: i64) -> bool {
         ContactPolicy::view_any(user, firm_id).await
+    }
+
+    pub async fn assist(user: &User, opportunity: &Opportunity) -> bool {
+        Self::view_any(user, opportunity.firm_id).await
+            && FirmUser::active_in_firm(user.id, opportunity.firm_id)
+                .await
+                .ok()
+                .flatten()
+                .is_some_and(|member| {
+                    member.supervision_kind.is_some()
+                        && opportunity.assistant_membership_id == Some(member.id)
+                        && member.supervisor_membership_id.is_some()
+                        && member.supervisor_membership_id == opportunity.responsible_member_id
+                })
+    }
+
+    pub async fn set_assistant(user: &User, opportunity: &Opportunity) -> bool {
+        match Self::conflict_role(user, opportunity.firm_id).await {
+            Some((_, true)) => true,
+            Some((id, false)) => opportunity.responsible_member_id == Some(id),
+            None => false,
+        }
     }
 
     pub async fn manage_conflicts(user: &User, firm_id: i64) -> bool {

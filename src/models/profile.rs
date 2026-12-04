@@ -55,6 +55,8 @@ pub struct FirmUser {
     pub active: bool,
     /// Removed from the firm (#105): a soft delete, never reactivated. `active` is then `false`.
     pub removed_at: Option<Timestamp>,
+    pub supervision_kind: Option<String>,
+    pub supervisor_membership_id: Option<i64>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

@@ -176,6 +176,7 @@ pub struct SweepReport {
 
 #[derive(laravel::db::FromRow)]
 struct MarkedDue {
+    assistant_membership_id: Option<i64>,
     id: i64,
     opportunity_id: i64,
     contact_id: i64,
@@ -271,7 +272,6 @@ async fn sweep_firm(firm_id: i64, now: Timestamp, report: &mut SweepReport) -> l
         return Ok(());
     }
 
-    // TODO(#124): without a responsible lawyer, the reminder goes to the firm's Administrators.
     let administrators = query!(
         "SELECT member.id FROM firm_user AS member
             JOIN profiles ON profiles.id = member.profile_id
@@ -311,7 +311,7 @@ async fn mark_due(firm_id: i64, id: i64, today: Date, now: Timestamp, administra
                     WHERE matter.firm_id = follow_up.firm_id AND matter.contact_id = follow_up.contact_id
                 )
             RETURNING follow_up.id, follow_up.opportunity_id, follow_up.contact_id, follow_up.sequence,
-                follow_up.responsible_member_id"
+                follow_up.responsible_member_id, opportunity.assistant_membership_id"
     )
     .update_returning_as::<MarkedDue>()
     .await?;
@@ -319,7 +319,7 @@ async fn mark_due(firm_id: i64, id: i64, today: Date, now: Timestamp, administra
         return Ok(false);
     };
     let recipients = match row.responsible_member_id {
-        Some(id) => vec![id],
+        Some(id) => std::iter::once(id).chain(row.assistant_membership_id).collect(),
         None => administrators.to_vec(),
     };
     record_activity(

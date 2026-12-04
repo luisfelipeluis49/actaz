@@ -62,14 +62,23 @@ export default function ContactInteractions({
     page,
     canLog,
     legalAccess,
+    requireOpportunity = false,
 }: {
     contactId: number;
     opportunities: { id: number; title: string }[];
     page: InteractionPage;
     canLog: boolean;
     legalAccess: boolean;
+    /** Supervised members log only against an opportunity they assist (ADR 0032). */
+    requireOpportunity?: boolean;
 }) {
     const form = useForm(initial);
+    // A required select has no empty option, so the first assisted opportunity is preselected.
+    useEffect(() => {
+        if (requireOpportunity && !form.data.opportunity_id && opportunities.length > 0) {
+            form.setData('opportunity_id', String(opportunities[0].id));
+        }
+    }, [requireOpportunity, opportunities, form]);
     const [correction, setCorrection] = useState<VisibleInteraction | null>(null);
     const [status, setStatus] = useState('');
     const errorSummary = useRef<HTMLParagraphElement>(null);
@@ -216,20 +225,25 @@ export default function ContactInteractions({
                     {!correction && opportunities.length > 0 && (
                         <CrmField
                             id="interaction-opportunity"
-                            label={funnelText.interactionOpportunity}
+                            label={
+                                requireOpportunity
+                                    ? funnelText.interactionOpportunityRequired
+                                    : funnelText.interactionOpportunity
+                            }
                             error={form.errors.opportunity_id}
                         >
                             <select
                                 id="interaction-opportunity"
                                 className={`${crmField} min-w-0`}
                                 value={form.data.opportunity_id}
+                                required={requireOpportunity}
                                 aria-invalid={Boolean(form.errors.opportunity_id)}
                                 aria-describedby={
                                     form.errors.opportunity_id ? 'interaction-opportunity-error' : undefined
                                 }
                                 onChange={(event) => form.setData('opportunity_id', event.target.value)}
                             >
-                                <option value="">{funnelText.noLinkedOpportunity}</option>
+                                {!requireOpportunity && <option value="">{funnelText.noLinkedOpportunity}</option>}
                                 {opportunities.map(({ id, title }) => (
                                     <option key={id} value={id}>
                                         {title}
