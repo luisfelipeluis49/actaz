@@ -136,7 +136,7 @@ docs/
 - **One GitHub issue at a time:** read the issue and linked ADRs first. If a change spans more than one module, post a brief implementation plan comment on the issue before editing code.
 - **Branching & Commits:** branch from `main` as `type/issue-number-slug` (e.g., `feat/42-deadline-calculator`). Use Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`, `test:`, `refactor:`). Include `Closes #N` in the PR body.
 - **Scope Discipline:** one issue → one PR. If scope expands, open a follow-up issue.
-- **Tests First:** write tests first for domain logic; run `make check` before pushing.
+- **Tests First:** write tests first for domain logic; see §9 for when to run `make check`.
 - **Documentation & ADRs:** update docs, glossary, and `AGENTS.md` when conventions change; write an ADR in `docs/adr/` for every architectural decision.
 - **Legal Uncertainty:** if unsure about a Brazilian legal or procedural rule, don't guess: add the question to the open AI legal-review round in #81 (the owner sends it to Gemini). **Gemini's answers are the decisions** and are implemented as given; a lawyer reviews only the finished product, so no work waits on counsel. Until a question is answered, use the reading that gives the earlier fatal date and leave `TODO(legal)` as a pointer for that final review.
 - **Migration Safety:** migrations are forward-only; never edit a migration that has already run in shared/production environments, and never force-push `main`.
@@ -166,3 +166,22 @@ docs/
 | Run Rust tests | `cargo test` |
 | Format Rust & frontend | `make fmt` |
 | Typecheck frontend | `npm run types:check` |
+
+---
+
+## 9. Working Agreements
+
+- Always merge with a **regular merge commit** (`gh api -X PUT repos/luisfelipeluis49/actaz/pulls/N/merge -f merge_method=merge`), **never squash**.
+- Get **owner approval** before pushing or merging unless the owner already approved that specific PR or wave.
+- Update the **roadmap** (issue #77) and GitHub milestones whenever issues are opened, closed, or moved.
+  - M7 Polishing holds #95 (mobile sidebar), #101 (notifications), and #102 (other court calendars). Filing-proof production storage waits for the Vault (#59, M4).
+- For **parallel builds**, give each worktree a private path and a unique `<n>`. The shared build directory in `~/.cargo/config.toml` can corrupt parallel builds.
+  - `CARGO_BUILD_BUILD_DIR=<private>/build-<n>` and `CARGO_TARGET_DIR=<private>/target-<n>`
+  - `DATABASE_URL=postgres://luis@localhost/actaz_wt_<n>?host=/var/run/postgresql` and `RUST_TEST_THREADS=3`
+  - Agents must leave the `actaz` database and port 8000 alone.
+- The owner adds **API keys** to `.env`. Keep keys out of all output and follow §5 for commits.
+- Run **only the relevant tests** while iterating. Run `make check` once before opening the PR (§7).
+- For the **local app**, run `./target/debug/app migrate` followed by `./target/debug/app db:seed` (use `$CARGO_TARGET_DIR/debug/app` with a custom target directory). Use `db:seed --force` on deploy.
+  - The local demo password is `password` for `admin@gammarogoncalves.com.br`, `autonomo@gammarogoncalves.com.br`, `supervisionado@gammarogoncalves.com.br`, and `colaborador@gammarogoncalves.com.br`.
+  - Give UI changes a quick browser check with axe for WCAG 2.1 AA.
+- For **legal review** (§6), collect the questions in a Portuguese Gemini prompt asking for code-ready rules and hand-checked date examples. Verify Gemini's citations against official sources and its date examples against court holidays. Bump `rule_version` for each deadline rule change ([ADR 0011](docs/adr/0011-deterministic-deadline-engine.md)).
