@@ -25,3 +25,6 @@ pub const SITE_IDENTITY_OAB_FORMAT_PT_BR: &str =
 pub const SITE_IDENTITY_OAB_LIMIT_PT_BR: &str = "Informe até 10 inscrições.";
 pub const SITE_IDENTITY_EMAIL_PT_BR: &str = "Informe um e-mail válido com até 254 caracteres.";
 pub const SITE_IDENTITY_PHONE_PT_BR: &str = "Informe um telefone válido com DDD.";
+
+pub const SITE_IDENTITY_REVOCATION_REQUIRED_PT_BR: &str =
+    "Mantenha um e-mail ou telefone para pedidos de revogação de consentimento.";

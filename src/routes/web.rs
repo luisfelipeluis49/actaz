@@ -3,6 +3,7 @@ use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 
 use crate::http::handlers::{adm, agenda, auth, deadline_completions, deadline_previews, deadlines, erp, law, site};
+use crate::http::middleware::resolve_firm::require_public_intake;
 use crate::models::User;
 
 pub fn routes(route: &mut Router) {
@@ -19,15 +20,19 @@ pub fn routes(route: &mut Router) {
     route.get("/robots.txt", site::robots);
     route
         .post("/contato", site::store_contact)
+        .middleware(require_public_intake)
         .middleware(Throttle::per_minute(5));
     route
         .post("/agendamento", site::store_booking)
+        .middleware(require_public_intake)
         .middleware(Throttle::per_minute(5));
     route
         .post("/chatbot/messages", site::store_chatbot_message)
+        .middleware(require_public_intake)
         .middleware(Throttle::per_minute(20));
     route
         .post("/chatbot/leads", site::store_chatbot_lead)
+        .middleware(require_public_intake)
         .middleware(Throttle::per_minute(5));
 
     route.middleware(RedirectIfAuthenticated).group(|route| {

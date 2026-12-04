@@ -11,8 +11,9 @@ use sha2::{Digest, Sha256};
 
 use crate::events::ContactCreated;
 use crate::models::contact_consent::{ConsentPurpose, ContactConsent, ContactConsentPolicy};
-use crate::models::{Contact, User, record_activity};
+use crate::models::{Contact, Firm, User, record_activity};
 use crate::services::crm_funnel;
+use crate::support::i18n::SITE_INTAKE_UNAVAILABLE_PT_BR;
 
 #[derive(Deserialize)]
 struct ConsentTexts {
@@ -94,6 +95,17 @@ pub async fn record(firm_id: i64, channel: IntakeChannel, intake: LeadIntake) ->
     let requested_on = super::follow_ups::sao_paulo_date(now.timestamp())?;
     db::transaction(async |tx| {
         crm_funnel::lock_funnel(tx, firm_id).await?;
+        if channel.actor_id.is_none() && (intake.consents.sensitive_data || intake.consents.newsletter) {
+            // A settings change may have removed the channel after this request passed the gate.
+            let firm = Firm::find_or_fail(firm_id).await?;
+            let has_configured_contact = firm
+                .public_site_identity
+                .as_ref()
+                .is_some_and(|identity| identity.revocation_email.is_some() || identity.revocation_phone.is_some());
+            if !has_configured_contact && firm.legacy_revocation_contact().is_none() {
+                return Err(laravel::abort_with(403, SITE_INTAKE_UNAVAILABLE_PT_BR));
+            }
+        }
         let source = if channel.actor_id.is_some() {
             "manual"
         } else {

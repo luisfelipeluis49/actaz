@@ -7,14 +7,18 @@ use laravel::validation::{InvalidInput, Rule, Rules, ValidatesRequest};
 use serde_json::json;
 
 use crate::http::middleware::resolve_firm::FirmContext;
+use crate::models::contact_consent::ContactConsent;
 use crate::models::firm::{PublicOabRegistration, PublicSiteIdentity};
 use crate::models::{FirmPolicy, User, record_activity};
+use crate::services::crm_funnel;
+use crate::support::br_phone::normalize_phone;
 use crate::support::i18n::*;
 use crate::support::oab::{normalize_number, normalize_section};
 
 const SETTINGS_PATH: &str = "/adm/site-identity";
 
 #[laravel::input]
+#[serde(deny_unknown_fields)]
 struct SiteIdentityInput {
     responsible_name: Option<String>,
     registrations: Option<String>,
@@ -41,6 +45,9 @@ impl ValidatesRequest for SiteIdentityInput {
                 "revocation_email",
                 [
                     Rule::email().message(SITE_IDENTITY_EMAIL_PT_BR),
+                    Rule::regex(r"\A[A-Za-z0-9_+\-]+(?:\.[A-Za-z0-9_+\-]+)*@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+\z")
+                        .expect("the revocation email pattern must compile")
+                        .message(SITE_IDENTITY_EMAIL_PT_BR),
                     Rule::max_length(254).message(SITE_IDENTITY_EMAIL_PT_BR),
                 ],
             )
@@ -78,22 +85,27 @@ pub async fn save(
         responsible_name: nonblank(input.responsible_name),
         registrations: parse_registrations(input.registrations.as_deref().unwrap_or_default())?,
         revocation_email: nonblank(input.revocation_email),
-        revocation_phone: nonblank(input.revocation_phone),
+        revocation_phone: nonblank(input.revocation_phone)
+            .map(|number| {
+                normalize_phone(&number).ok_or_else(|| invalid("revocation_phone", SITE_IDENTITY_PHONE_PT_BR))
+            })
+            .transpose()?,
     };
-    if let Some(phone) = identity.revocation_phone.as_deref() {
-        let digits: String = phone.chars().filter(char::is_ascii_digit).collect();
-        let valid_format = phone
-            .strip_prefix('+')
-            .unwrap_or(phone)
-            .chars()
-            .all(|c| c.is_ascii_digit() || matches!(c, ' ' | '(' | ')' | '-'));
-        if !valid_format || !(10..=15).contains(&digits.len()) || digits.ends_with("00000000") {
-            return Err(invalid("revocation_phone", SITE_IDENTITY_PHONE_PT_BR));
-        }
-    }
 
     let published = identity.missing().is_empty();
-    db::transaction(async |_| {
+    db::transaction(async |tx| {
+        // Contact intake takes this same firm lock before it can record consent.
+        crm_funnel::lock_funnel(tx, firm_id).await?;
+        if identity.revocation_email.is_none()
+            && identity.revocation_phone.is_none()
+            && firm.legacy_revocation_contact().is_none()
+            && ContactConsent::query()
+                .filter(ContactConsent::firm_id.eq(firm_id))
+                .exists()
+                .await?
+        {
+            return Err(invalid("revocation_email", SITE_IDENTITY_REVOCATION_REQUIRED_PT_BR));
+        }
         update!(firm {
             public_site_identity: Some(identity)
         })

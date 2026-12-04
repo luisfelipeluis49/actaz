@@ -1,6 +1,6 @@
 import { Container, cx, type } from '../../components/site/ui';
 import { InnerHero } from '../../components/site/sections';
-import { heroText } from '../../components/site/content';
+import { firm, heroText } from '../../components/site/content';
 import SiteLayout from '../../layouts/SiteLayout';
 import { siteIdentityText } from '../../i18n/siteIdentity';
 
@@ -8,10 +8,11 @@ interface Controller {
     name: string;
     email: string | null;
     phone: string | null;
+    uses_institutional_email: boolean;
 }
 
 export default function Privacy({ controller }: { controller: Controller | null }) {
-    const email = controller?.email;
+    const email = controller?.uses_institutional_email ? firm.email : controller?.email;
     const phone = controller?.phone;
     return (
         <SiteLayout title="Política de Privacidade" description="Como o escritório trata os dados enviados pelo site.">
@@ -72,7 +73,10 @@ export default function Privacy({ controller }: { controller: Controller | null 
                                 <>
                                     {' '}
                                     {siteIdentityText.sendRevocation}{' '}
-                                    <a className="underline [overflow-wrap:anywhere]" href={`mailto:${email}`}>
+                                    <a
+                                        className="underline [overflow-wrap:anywhere]"
+                                        href={`mailto:${email.split('@').map(encodeURIComponent).join('@')}`}
+                                    >
                                         {email}
                                     </a>
                                     .
@@ -82,7 +86,7 @@ export default function Privacy({ controller }: { controller: Controller | null 
                                 <>
                                     {' '}
                                     {siteIdentityText.callRevocation}{' '}
-                                    <a className="underline" href={`tel:${phone.replace(/[^+\d]/g, '')}`}>
+                                    <a className="underline" href={`tel:${phone}`}>
                                         {phone}
                                     </a>
                                     .

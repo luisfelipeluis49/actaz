@@ -5,6 +5,7 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::models::{FirmUser, Profile, User};
+use crate::support::br_phone::normalize_phone;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, db::Json)]
 pub struct FaqItem {
@@ -63,7 +64,23 @@ pub struct Firm {
     pub updated_at: Timestamp,
 }
 
+pub enum LegacyRevocationContact {
+    InstitutionalEmail,
+    Phone(String),
+}
+
 impl Firm {
+    /// Public contact previously used by the Privacy page.
+    pub fn legacy_revocation_contact(&self) -> Option<LegacyRevocationContact> {
+        if self.slug == "gammaro-goncalves" {
+            return Some(LegacyRevocationContact::InstitutionalEmail);
+        }
+        self.phone
+            .as_deref()
+            .and_then(normalize_phone)
+            .map(LegacyRevocationContact::Phone)
+    }
+
     pub fn published_site_identity(&self) -> Option<&PublicSiteIdentity> {
         self.public_site_identity
             .as_ref()

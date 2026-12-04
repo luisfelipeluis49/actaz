@@ -46,7 +46,7 @@ async fn privacy_page_uses_the_resolved_firms_revocation_channel(app: Applicatio
         .component("Site/Privacy")
         .equals("controller.name", "Segundo Escritório")
         .equals("controller.email", serde_json::Value::Null)
-        .equals("controller.phone", "+55 11 99987-6543");
+        .equals("controller.phone", "+5511999876543");
     Ok(())
 }
 
