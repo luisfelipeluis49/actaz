@@ -27,7 +27,7 @@ Retention writes the aggregate rows in the same transaction that deletes the opp
 - `by_month`: created, won and lost for every month in the range, zero-filled;
 - `by_area`: the same counts per practice area, for areas with at least one opportunity;
 - `by_loss_reason`: the count per objective loss reason;
-- `by_lawyer`: won, lost and conversion per responsible membership. Each row has a `kind`: `member` (with the name from the firm's memberships), `unassigned` ("Sem responsável") or `removed` ("Membro removido", for a membership that no longer belongs to the firm). Aggregate rows have no foreign key on the assignee, so a removed member keeps its counts;
+- `by_lawyer`: won, lost and conversion per responsible membership. Each row has a `kind`: `member` (with the name from the firm's memberships), `unassigned` ("Sem responsável") or `removed` ("Membro removido", for a membership that no longer belongs to the firm). Aggregate rows have no foreign key on the assignee, so a removed member keeps its counts. All removed memberships are merged into one row, so no other firm's membership id or name is shown;
 - `by_channel`: the same counts per `contacts.source`, which is the source channel.
 
 **Conversion.** `conversion_bp = won / (won + lost)` in basis points, using half-up integer arithmetic: `(2·won·10000 + d) / (2·d)` with `d = won + lost`. The result is `null` when `d = 0`. The UI formats it as a percentage with one decimal in pt-BR, from the integer value only (for example "33,3%").
@@ -43,4 +43,4 @@ Retention writes the aggregate rows in the same transaction that deletes the opp
 - The `TODO(#38)` in `crm_retention.rs` now points to this ADR.
 - The conversion rate for a lawyer, a practice area or a channel is computed from the same counts as the totals, so the sums always agree.
 - Filters and month spans are checked on the server before any SQL runs.
-- Accessibility was checked by code review and the component tests only. An axe run on the rendered page is pending, because no browser tool was available for this change.
+- Accessibility was checked by code review only. The axe check (WCAG 2.1 AA) on the rendered page is pending, because no browser tool was available for this change.

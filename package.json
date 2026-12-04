@@ -10,7 +10,7 @@
         "build:ssr": "vp build && vp build --ssr",
         "ssr": "node bootstrap/ssr/app.js",
         "types:check": "tsc --noEmit",
-        "test:chatbot": "node --test tests/chatbot-state.test.mjs",
+        "test:js": "node --test tests/*.test.mjs",
         "check": "vp check",
         "check:fix": "vp check --fix"
     },

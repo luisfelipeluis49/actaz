@@ -2,6 +2,7 @@ import { Head, useForm, usePage } from '@inertiajs/react';
 import type { FormEvent, ReactNode } from 'react';
 import { contactSources, lossReasons, practiceAreas, reportText } from '../../../i18n/crm';
 import ErpLayout from '../../../layouts/ErpLayout';
+import { formatConversion, formatMonth } from '../../../components/crm/report-format.js';
 
 const PATH = '/erp/crm/relatorios';
 
@@ -30,19 +31,9 @@ interface Props {
     };
 }
 
-/** Basis points to a pt-BR percentage with one decimal, computed from integers ("33,3%"). */
-function formatConversion(bp: number | null): string {
-    if (bp === null) {
-        return reportText.noOutcome;
-    }
-    const tenths = Math.floor((bp + 5) / 10);
-    return `${Math.floor(tenths / 10)},${tenths % 10}%`;
-}
-
-/** `2027-01` to `01/2027`, without going through Date (which can shift the month by time zone). */
-function formatMonth(month: string): string {
-    const [year, number] = month.split('-');
-    return `${number}/${year}`;
+/** Formats a conversion value, with the pt-BR "no outcome" label for null. */
+function conversion(bp: number | null): string {
+    return formatConversion(bp, reportText.noOutcome);
 }
 
 function lawyerLabel(row: Props['report']['by_lawyer'][number]): string {
@@ -62,18 +53,12 @@ function channelLabel(channel: string | null): string {
     return contactSources[channel] ?? channel;
 }
 
-function ReportTable({ title, children }: { title: string; children: ReactNode }) {
+/** Horizontal scroll stays inside the table container; the table itself is the only announced region. */
+function ReportTable({ children }: { children: ReactNode }) {
     return (
-        <section className="space-y-2">
-            <div
-                className="overflow-x-auto rounded-lg border border-slate-200 bg-white"
-                role="region"
-                aria-label={title}
-                tabIndex={0}
-            >
-                {children}
-            </div>
-        </section>
+        <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white" tabIndex={0}>
+            {children}
+        </div>
     );
 }
 
@@ -234,9 +219,7 @@ export default function Reports({ firm, filters, report }: Props) {
                         ))}
                         <div className="rounded-lg border border-slate-200 bg-white p-3">
                             <dt className="text-sm text-slate-600">{reportText.conversion}</dt>
-                            <dd className="text-2xl font-semibold tabular-nums">
-                                {formatConversion(totals.conversion_bp)}
-                            </dd>
+                            <dd className="text-2xl font-semibold tabular-nums">{conversion(totals.conversion_bp)}</dd>
                         </div>
                     </dl>
                 </section>
@@ -247,7 +230,7 @@ export default function Reports({ firm, filters, report }: Props) {
                     </p>
                 ) : (
                     <>
-                        <ReportTable title={reportText.byMonth}>
+                        <ReportTable>
                             <table className="min-w-full text-sm">
                                 <caption className="px-3 py-2 text-left font-semibold">{reportText.byMonth}</caption>
                                 <thead className="bg-slate-50 text-left">
@@ -281,7 +264,7 @@ export default function Reports({ firm, filters, report }: Props) {
                             </table>
                         </ReportTable>
 
-                        <ReportTable title={reportText.byArea}>
+                        <ReportTable>
                             <table className="min-w-full text-sm">
                                 <caption className="px-3 py-2 text-left font-semibold">{reportText.byArea}</caption>
                                 <thead className="bg-slate-50 text-left">
@@ -313,7 +296,7 @@ export default function Reports({ firm, filters, report }: Props) {
                                             <td className="px-3 py-2 text-right tabular-nums">{row.won}</td>
                                             <td className="px-3 py-2 text-right tabular-nums">{row.lost}</td>
                                             <td className="px-3 py-2 text-right tabular-nums">
-                                                {formatConversion(row.conversion_bp)}
+                                                {conversion(row.conversion_bp)}
                                             </td>
                                         </tr>
                                     ))}
@@ -321,7 +304,7 @@ export default function Reports({ firm, filters, report }: Props) {
                             </table>
                         </ReportTable>
 
-                        <ReportTable title={reportText.byLossReason}>
+                        <ReportTable>
                             <table className="min-w-full text-sm">
                                 <caption className="px-3 py-2 text-left font-semibold">
                                     {reportText.byLossReason}
@@ -358,7 +341,7 @@ export default function Reports({ firm, filters, report }: Props) {
                             </table>
                         </ReportTable>
 
-                        <ReportTable title={reportText.byLawyer}>
+                        <ReportTable>
                             <table className="min-w-full text-sm">
                                 <caption className="px-3 py-2 text-left font-semibold">{reportText.byLawyer}</caption>
                                 <thead className="bg-slate-50 text-left">
@@ -378,15 +361,15 @@ export default function Reports({ firm, filters, report }: Props) {
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {report.by_lawyer.map((row, index) => (
-                                        <tr key={`${row.kind}-${index}`} className="border-t border-slate-100">
+                                    {report.by_lawyer.map((row) => (
+                                        <tr key={`${row.kind}:${row.name ?? ''}`} className="border-t border-slate-100">
                                             <th scope="row" className="px-3 py-2 text-left font-normal">
                                                 {lawyerLabel(row)}
                                             </th>
                                             <td className="px-3 py-2 text-right tabular-nums">{row.won}</td>
                                             <td className="px-3 py-2 text-right tabular-nums">{row.lost}</td>
                                             <td className="px-3 py-2 text-right tabular-nums">
-                                                {formatConversion(row.conversion_bp)}
+                                                {conversion(row.conversion_bp)}
                                             </td>
                                         </tr>
                                     ))}
@@ -394,7 +377,7 @@ export default function Reports({ firm, filters, report }: Props) {
                             </table>
                         </ReportTable>
 
-                        <ReportTable title={reportText.byChannel}>
+                        <ReportTable>
                             <table className="min-w-full text-sm">
                                 <caption className="px-3 py-2 text-left font-semibold">{reportText.byChannel}</caption>
                                 <thead className="bg-slate-50 text-left">
@@ -417,11 +400,8 @@ export default function Reports({ firm, filters, report }: Props) {
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {report.by_channel.map((row, index) => (
-                                        <tr
-                                            key={`${row.channel ?? 'none'}-${index}`}
-                                            className="border-t border-slate-100"
-                                        >
+                                    {report.by_channel.map((row) => (
+                                        <tr key={row.channel ?? 'none'} className="border-t border-slate-100">
                                             <th scope="row" className="px-3 py-2 text-left font-normal">
                                                 {channelLabel(row.channel)}
                                             </th>
@@ -429,7 +409,7 @@ export default function Reports({ firm, filters, report }: Props) {
                                             <td className="px-3 py-2 text-right tabular-nums">{row.won}</td>
                                             <td className="px-3 py-2 text-right tabular-nums">{row.lost}</td>
                                             <td className="px-3 py-2 text-right tabular-nums">
-                                                {formatConversion(row.conversion_bp)}
+                                                {conversion(row.conversion_bp)}
                                             </td>
                                         </tr>
                                     ))}

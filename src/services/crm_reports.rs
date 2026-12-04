@@ -124,31 +124,31 @@ pub fn conversion_bp(won: i64, lost: i64) -> Option<i64> {
 /// Parses and validates the filters. Errors are keyed by field and carry pt-BR messages.
 pub fn parse_filters(raw: &RawFilters, current_month: Date) -> Result<Filters, InvalidInput> {
     let mut errors = InvalidInput::new();
+    let mut months_valid = true;
     let to = match raw.ate.as_deref() {
         None => current_month,
-        Some(value) => match parse_month(value) {
-            Some(date) => date,
-            None => {
-                errors.add("ate", "Informe o mês final no formato AAAA-MM.");
-                current_month
-            }
-        },
+        Some(value) => parse_month(value).unwrap_or_else(|| {
+            errors.add("ate", "Informe o mês final no formato AAAA-MM.");
+            months_valid = false;
+            current_month
+        }),
     };
     let from = match raw.de.as_deref() {
         None => add_months(to, 1 - DEFAULT_MONTHS),
-        Some(value) => match parse_month(value) {
-            Some(date) => date,
-            None => {
-                errors.add("de", "Informe o mês inicial no formato AAAA-MM.");
-                to
-            }
-        },
+        Some(value) => parse_month(value).unwrap_or_else(|| {
+            errors.add("de", "Informe o mês inicial no formato AAAA-MM.");
+            months_valid = false;
+            to
+        }),
     };
-    let span = month_index(to) - month_index(from) + 1;
-    if span < 1 {
-        errors.add("ate", "O mês final deve ser igual ou posterior ao mês inicial.");
-    } else if span > MAX_MONTHS {
-        errors.add("de", "Escolha um período de até 36 meses.");
+    // The span only means something when both months parsed.
+    if months_valid {
+        let span = month_index(to) - month_index(from) + 1;
+        if span < 1 {
+            errors.add("ate", "O mês final deve ser igual ou posterior ao mês inicial.");
+        } else if span > MAX_MONTHS {
+            errors.add("de", "Escolha um período de até 36 meses.");
+        }
     }
     let area = match raw.area.as_deref() {
         None => None,
@@ -212,6 +212,8 @@ pub async fn summary(firm_id: i64, filters: &Filters) -> laravel::Result<Summary
                    o.responsible_member_id AS assignee_membership_id, count(*)::bigint AS n
             FROM opportunities o JOIN contacts c ON c.firm_id = o.firm_id AND c.id = o.contact_id
             WHERE o.firm_id = {firm_id}
+              AND o.created_at >= ({filters.from}::date::timestamp AT TIME ZONE 'America/Sao_Paulo')
+              AND o.created_at < (({filters.to}::date + INTERVAL '1 month')::timestamp AT TIME ZONE 'America/Sao_Paulo')
             GROUP BY 1, 2, 3, 4, 5, 6
             UNION ALL
             SELECT period_month, practice_area, source_channel, outcome, loss_reason, assignee_membership_id, count
@@ -239,6 +241,9 @@ fn fold(filters: &Filters, rows: &[ReportRow], members: &[MemberRow]) -> Summary
     let mut by_area = vec![Counts::default(); PRACTICE_AREAS.len()];
     let mut by_reason = vec![0_i64; LOSS_REASONS.len()];
     let mut by_lawyer: Vec<(Option<i64>, Counts)> = Vec::new();
+    // Counts of every membership that no longer belongs to the firm, reported as one "removed" row.
+    let mut removed = Counts::default();
+    let mut has_removed = false;
     let mut by_channel: Vec<(Option<String>, Counts)> = Vec::new();
 
     for row in rows {
@@ -261,7 +266,13 @@ fn fold(filters: &Filters, rows: &[ReportRow], members: &[MemberRow]) -> Summary
         {
             by_reason[index] += row.count;
         }
-        entry(&mut by_lawyer, row.assignee_membership_id, counts);
+        match row.assignee_membership_id {
+            Some(id) if !members.iter().any(|member| member.id == id) => {
+                add(&mut removed, counts);
+                has_removed = true;
+            }
+            assignee => entry(&mut by_lawyer, assignee, counts),
+        }
         entry(&mut by_channel, row.source_channel.clone(), counts);
     }
 
@@ -284,6 +295,15 @@ fn fold(filters: &Filters, rows: &[ReportRow], members: &[MemberRow]) -> Summary
             }
         })
         .collect();
+    if has_removed {
+        lawyers.push(LawyerRow {
+            kind: "removed",
+            name: None,
+            won: removed.won,
+            lost: removed.lost,
+            conversion_bp: conversion_bp(removed.won, removed.lost),
+        });
+    }
     // Named members first (by name), then removed members, then unassigned, so the table order is stable.
     lawyers.sort_by(|a, b| {
         let rank = |row: &LawyerRow| match row.kind {
@@ -375,12 +395,17 @@ fn parse_month(value: &str) -> Option<Date> {
     if bytes.len() != 7 || bytes[4] != b'-' {
         return None;
     }
-    let year: i32 = value[..4].parse().ok()?;
-    let month: i8 = value[5..].parse().ok()?;
-    if !value[..4].bytes().all(|byte| byte.is_ascii_digit()) || !(1..=12).contains(&month) {
+    // `str::parse` accepts a leading `+`, so check every byte is an ASCII digit first.
+    let digits = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
+    if !digits(&value[..4]) || !digits(&value[5..]) {
         return None;
     }
-    Some(civil::date(i16::try_from(year).ok()?, month, 1))
+    let year: i16 = value[..4].parse().ok()?;
+    let month: i8 = value[5..].parse().ok()?;
+    if !(1..=12).contains(&month) {
+        return None;
+    }
+    Some(civil::date(year, month, 1))
 }
 
 fn month_index(date: Date) -> i32 {
