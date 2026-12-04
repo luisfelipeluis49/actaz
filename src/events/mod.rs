@@ -56,3 +56,13 @@ pub struct OpportunityLost {
     pub firm_id: i64,
     pub opportunity_id: i64,
 }
+
+/// The proposal audit event carries identifiers and the transition only.
+#[derive(Clone, Debug, Event)]
+pub struct ProposalChanged {
+    pub firm_id: i64,
+    pub opportunity_id: i64,
+    pub proposal_id: i64,
+    pub actor_user_id: Option<i64>,
+    pub kind: crate::models::proposal::ProposalEventKind,
+}
