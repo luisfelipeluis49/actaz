@@ -11,7 +11,7 @@
 ## 2. ERP – CRM (`crm`)
 - **Agenda & Tasks** (shared board across CRM / Law / ADM; see `docs/domain/agenda.md`)
 - **Customer-Service Funnel**: [Kanban board of opportunities with firm-defined stages and structured loss reasons](../adr/0023-crm-opportunities-and-funnel.md), Proposals (billable templates + quick fee calculations)
-- **Clients & Leads**: [registry and consent history](../adr/0021-crm-intake-and-consent.md), Follow-ups (automated durable-workflow reminders), [Interaction logs](../adr/0022-crm-interaction-logs.md), Conversion reports
+- **Clients & Leads**: [registry and consent history](../adr/0021-crm-intake-and-consent.md), [Follow-ups](../adr/0024-crm-follow-ups.md) (up to three internal reminders per new lead, D+2/D+7/D+15, swept hourly; nothing sent to the lead), [Interaction logs](../adr/0022-crm-interaction-logs.md), Conversion reports
 - **Multichannel Capture**: WhatsApp AI Assistant, Website Chatbot, Website Contact Form, Client Portal (document upload validation)
 - **Initial Triage & Lead Distribution**: Name, Email, Subject, Description; automatic assignment by practice area, specialization, and workload
 - **Contracts & Documents**: intake checklists, e-signature, document generation

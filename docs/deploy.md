@@ -19,6 +19,10 @@ workers, and scheduler before running the new binary's migration command. Seed a
 start the new web server, workers, and scheduler. Use a deployment with no rolling overlap. The migration renames
 the privacy acknowledgment column and converts existing triage text to ciphertext in place.
 
+## CRM follow-ups job
+
+The release with `2026_12_04_000800_create_follow_ups` adds the hourly `follow_ups.sweep` job (`SweepFollowUps`, [ADR 0024](adr/0024-crm-follow-ups.md)). It needs the scheduler and a queue worker. No flag or secret is needed. The job is idempotent and only updates `follow_ups` rows. It sends nothing to leads. The migration doesn't backfill: only leads created after the deploy get follow-ups.
+
 ## Required Laravel Cloud Resources
 
 1. **Database:** Serverless PostgreSQL (`database-postgres` feature enabled in `Cargo.toml`). Future `pgvector` extension for RAG.
@@ -26,7 +30,7 @@ the privacy acknowledgment column and converts existing triage text to ciphertex
 3. **Queue:** Laravel Cloud Managed Queue / SQS (`sqs` feature enabled in `Cargo.toml`; set `QUEUE_CONNECTION=sqs` in production).
 4. **Object Storage:** S3-compatible bucket (`FILESYSTEM_DISK=s3`) for GED documents, filing proofs, and firm assets.
 5. **Inertia SSR:** Enable the **Inertia SSR** toggle (`INERTIA_SSR=true`) so public website pages render server-side for SEO.
-6. **Scheduler:** Enable the **Scheduler** toggle so `schedule:work` runs scheduled jobs (deadline alerts, publication capture, stagnation checks).
+6. **Scheduler:** Enable the **Scheduler** toggle so `schedule:work` runs scheduled jobs (deadline alerts, publication capture, stagnation checks, CRM follow-ups).
 7. **Custom Domain:** Attach the firm's institutional domain (e.g., `gammarogoncalves.com.br`) and configure `firms.domain` so multi-tenant host resolution routes public traffic to the firm's site.
 
 ## Production Environment Checklist
