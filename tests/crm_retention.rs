@@ -1,3 +1,4 @@
+use app::models::opportunity::Opportunity;
 use app::models::{Contact, Firm, LegalCase, User};
 use app::services::crm_retention::{request_erasure, sweep_firm};
 use laravel::testing::prelude::*;
@@ -42,6 +43,16 @@ fn erasure_path(id: i64) -> String {
     format!("/erp/crm/contatos/{id}/eliminacao")
 }
 
+async fn assert_activity(firm_id: i64, id: i64, action: &str, basis: &str, kept: bool) -> laravel::Result<()> {
+    let metadata = query!(
+        "SELECT metadata FROM activity_log WHERE firm_id = {firm_id} AND subject_id = {id} AND action = {action}"
+    )
+    .scalar::<serde_json::Value>()
+    .await?;
+    assert_eq!(metadata, Some(json!({"basis": basis, "conflict_record_kept": kept})));
+    Ok(())
+}
+
 /// LGPD arts. 15 I, 16 I and IV and CC art. 132 §3º: erase on the six-month date with aggregate upserts.
 #[laravel::test]
 async fn due_leads_roll_up_by_outcome_and_firm(app: Application) -> laravel::Result<()> {
@@ -73,6 +84,7 @@ async fn due_leads_roll_up_by_outcome_and_firm(app: Application) -> laravel::Res
     .await;
     app.assert_database_missing("crm_funnel_aggregates", json!({"firm_id": other}))
         .await;
+    assert_activity(firm_id, lost, "crm.contact.erased", "lost_lead", false).await?;
     let metadata = query!(
         "SELECT metadata FROM activity_log WHERE firm_id = {firm_id} AND subject_id = {open}
                            AND action = 'crm.contact.erased'"
@@ -94,6 +106,7 @@ async fn erasure_retains_conflict_evidence_and_purges_on_due_date(app: Applicati
     let (id, opportunity) = contact(firm_id, "open").await?;
     let (no_evidence, _) = contact(firm_id, "open").await?;
     assert!(request_erasure(firm_id, no_evidence, actor.id).await?);
+    assert_activity(firm_id, no_evidence, "crm.contact.erased", "erasure_request", false).await?;
     app.assert_database_missing("crm_conflict_records", json!({"firm_id": firm_id}))
         .await;
     let (issued, issued_opportunity) = contact(firm_id, "open").await?;
@@ -114,9 +127,12 @@ async fn erasure_retains_conflict_evidence_and_purges_on_due_date(app: Applicati
         json!({"firm_id": firm_id, "opportunity_id": issued_opportunity}),
     )
     .await;
+    let digits = "52998224725";
+    let document = laravel::crypt::encrypt_string(digits)?;
+    let index = app::services::crm_conflicts::document_index(firm_id, digits)?;
     query!(
-        "INSERT INTO opportunity_opposing_parties (firm_id, opportunity_id, name, name_key)
-         VALUES ({firm_id}, {opportunity}, 'Parte de Teste', 'parte de teste')"
+        "INSERT INTO opportunity_opposing_parties (firm_id, opportunity_id, name, name_key, document, document_index)
+         VALUES ({firm_id}, {opportunity}, 'Parte de Teste', 'parte de teste', {document}, {index})"
     )
     .insert()
     .await?;
@@ -134,6 +150,15 @@ async fn erasure_retains_conflict_evidence_and_purges_on_due_date(app: Applicati
         metadata,
         Some(json!({"basis": "erasure_request", "conflict_record_kept": true}))
     );
+
+    let retained_document = query!(
+        "SELECT opposing_parties->0->>'document' FROM crm_conflict_records
+         WHERE firm_id = {firm_id} AND jsonb_array_length(opposing_parties) = 1"
+    )
+    .scalar::<String>()
+    .await?
+    .unwrap();
+    assert_eq!(laravel::crypt::decrypt_string(&retained_document)?, digits);
 
     let (_, screening) = contact(firm_id, "open").await?;
     app.post(format!("/erp/crm/funil/oportunidades/{screening}/partes-contrarias"))
@@ -182,11 +207,7 @@ async fn client_requires_closed_cases_and_is_anonymized_on_due_date(app: Applica
             "Os dados são mantidos até o fim do prazo de retenção, conforme os arts. 7º, VI, e 16, I, da LGPD.",
         );
 
-    app.assert_database_has(
-        "activity_log",
-        json!({"firm_id": firm_id, "subject_id": id, "action": "crm.contact.erasure_refused"}),
-    )
-    .await;
+    assert_activity(firm_id, id, "crm.contact.erasure_refused", "erasure_request", false).await?;
     assert_eq!(sweep_firm(firm_id, date(2032, 5, 20)).await?, 0);
     let case_id = create!(LegalCase::factory() { firm_id: firm_id, contact_id: Some(id) })
         .await?
@@ -198,8 +219,18 @@ async fn client_requires_closed_cases_and_is_anonymized_on_due_date(app: Applica
     )
     .update()
     .await?;
+    let earlier_case = create!(LegalCase::factory() { firm_id: firm_id, contact_id: Some(id) })
+        .await?
+        .id;
+    query!(
+        "UPDATE legal_cases SET status = 'closed', closed_on = '2027-04-20'
+            WHERE firm_id = {firm_id} AND id = {earlier_case}"
+    )
+    .update()
+    .await?;
     assert_eq!(sweep_firm(firm_id, date(2032, 5, 19)).await?, 0);
     assert_eq!(sweep_firm(firm_id, date(2032, 5, 20)).await?, 1);
+    assert_activity(firm_id, id, "crm.contact.anonymized", "client_closed", false).await?;
     app.assert_database_has(
         "contacts",
         json!({"firm_id": firm_id, "id": id, "name": "Cliente anonimizado", "email": null}),
@@ -342,4 +373,163 @@ async fn rotates_both_conflict_record_names(app: Application) -> laravel::Result
     assert_eq!(opponents.as_str(), "[\"Outra pessoa\"]");
     assert!(!subject.uses_previous_key() && !opponents.uses_previous_key());
     Ok(())
+}
+
+/// LGPD arts. 7º VI and 16 I: an explicit client classification does not require a won opportunity.
+#[laravel::test]
+async fn client_type_takes_precedence_over_lead_outcomes(app: Application) -> laravel::Result<()> {
+    let firm_id = seed(&app).await?;
+    let actor = member("admin").await?;
+    let (lost, _) = contact(firm_id, "lost").await?;
+    let (open, _) = contact(firm_id, "open").await?;
+    for id in [lost, open] {
+        query!("UPDATE contacts SET contact_type = 'client' WHERE firm_id = {firm_id} AND id = {id}")
+            .update()
+            .await?;
+        assert!(!request_erasure(firm_id, id, actor.id).await?);
+        assert_activity(firm_id, id, "crm.contact.erasure_refused", "erasure_request", false).await?;
+    }
+    assert_eq!(sweep_firm(firm_id, date(2027, 9, 15)).await?, 0);
+    for id in [lost, open] {
+        app.assert_database_has("contacts", json!({"firm_id": firm_id, "id": id}))
+            .await;
+    }
+    let case_id = create!(LegalCase::factory() { firm_id: firm_id, contact_id: Some(lost) })
+        .await?
+        .id;
+    query!(
+        "UPDATE legal_cases SET status = 'closed', closed_on = '2027-05-20'
+            WHERE firm_id = {firm_id} AND id = {case_id}"
+    )
+    .update()
+    .await?;
+    assert_eq!(sweep_firm(firm_id, date(2032, 5, 19)).await?, 0);
+    assert_eq!(sweep_firm(firm_id, date(2032, 5, 20)).await?, 1);
+    assert_activity(firm_id, lost, "crm.contact.anonymized", "client_closed", false).await?;
+    Ok(())
+}
+
+/// CC art. 132 §3º: the last loss or interaction starts the six-month retention period.
+#[laravel::test]
+async fn lead_due_dates_use_latest_loss_and_interaction(app: Application) -> laravel::Result<()> {
+    let firm_id = seed(&app).await?;
+    let actor = member("admin").await?;
+    let (lost, first) = contact(firm_id, "lost").await?;
+    query!(
+        "INSERT INTO opportunities (firm_id, contact_id, title, stage_id, status, lost_at, loss_reason)
+            SELECT firm_id, contact_id, 'Segundo atendimento', stage_id, status, '2027-04-15 12:00+00', loss_reason
+            FROM opportunities WHERE firm_id = {firm_id} AND id = {first}"
+    )
+    .insert()
+    .await?;
+    let (open, _) = contact(firm_id, "open").await?;
+    let summary = laravel::crypt::encrypt_string("Contato por e-mail")?;
+    query!(
+        "INSERT INTO contact_interactions (firm_id, contact_id, author_user_id, kind, direction, occurred_at, summary)
+            VALUES ({firm_id}, {open}, {actor.id}, 'email', 'saida', '2027-04-15 12:00+00', {summary})"
+    )
+    .insert()
+    .await?;
+
+    assert_eq!(sweep_firm(firm_id, date(2027, 10, 14)).await?, 0);
+    assert_eq!(sweep_firm(firm_id, date(2027, 10, 15)).await?, 2);
+    assert_activity(firm_id, lost, "crm.contact.erased", "lost_lead", false).await?;
+    assert_activity(firm_id, open, "crm.contact.erased", "no_reply", false).await?;
+    Ok(())
+}
+
+#[laravel::test]
+async fn retention_job_purges_only_due_conflict_records(app: Application) -> laravel::Result<()> {
+    let firm_id = seed(&app).await?;
+    let other = create!(Firm::factory() {}).await?.id;
+    let today = app::services::retention::today()?;
+    let tomorrow = today.tomorrow()?;
+    let name = laravel::crypt::encrypt_string("Nome")?;
+    let opponents = laravel::crypt::encrypt_string("[]")?;
+    query!(
+        "INSERT INTO crm_conflict_records
+         (firm_id, subject_name, opposing_parties, opposing_party_names, triage_date, erased_on, purge_on)
+         VALUES ({firm_id}, {name}, '[]', {opponents}, {today}, {today}, {today}),
+                ({other}, {name}, '[]', {opponents}, {today}, {today}, {tomorrow})"
+    )
+    .insert()
+    .await?;
+
+    app::jobs::ApplyCrmRetention.handle().await?;
+    app.assert_database_missing("crm_conflict_records", json!({"firm_id": firm_id}))
+        .await;
+    app.assert_database_has("crm_conflict_records", json!({"firm_id": other, "purge_on": tomorrow}))
+        .await;
+    Ok(())
+}
+
+#[laravel::test(app = previous_key_app)]
+async fn rotated_conflict_documents_match_with_only_the_current_key(app: Application) -> laravel::Result<()> {
+    use app::services::crm_conflicts::{document_index, screen};
+    use laravel::crypt::{Cipher, Encrypter};
+
+    let firm_id = seed(&app).await?;
+    let old = Encrypter::new(OLD_KEY, Cipher::Aes256Cbc)?;
+    let subject_digits = "52998224725";
+    let opponent_digits = "12345678000195";
+    let subject_document = old.encrypt_string(subject_digits)?;
+    let subject_name = old.encrypt_string("Antigo titular")?;
+    let opponent_names = old.encrypt_string("[\"Antiga parte\"]")?;
+    let parties = json!([{
+        "name_key": "antiga parte",
+        "document": old.encrypt_string(opponent_digits)?,
+        "document_index": "old-opponent-index"
+    }]);
+    query!(
+        "INSERT INTO crm_conflict_records
+         (firm_id, subject_name, subject_document, subject_document_index, opposing_parties, opposing_party_names,
+          triage_date, erased_on, purge_on)
+         VALUES ({firm_id}, {subject_name}, {subject_document}, 'old-subject-index', {parties}, {opponent_names},
+                 '2027-03-15', '2027-09-15', '2032-09-15')"
+    )
+    .insert()
+    .await?;
+    app.command("sealed:rotate-keys").await.assert_successful();
+    let current_key = app.config().app.key.clone().unwrap();
+    let database = laravel::db::manager();
+    // Reuse the test transaction while booting an encrypter without previous keys.
+    let current_only = app::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_services(move |services| {
+            services.instance_as::<laravel::db::DatabaseManager>(database.into());
+        })
+        .with_env("APP_CIPHER", "AES-256-CBC")
+        .with_env("APP_KEY", current_key)
+        .with_env("APP_PREVIOUS_KEYS", "")
+        .create();
+    current_only.scope(async || {
+        assert!(laravel::config().app.previous_keys.is_empty());
+        let actor = member("admin").await?;
+        let (id, opportunity_id) = contact(firm_id, "open").await?;
+        let index = document_index(firm_id, subject_digits)?;
+        let document = laravel::crypt::encrypt_string(subject_digits)?;
+        query!(
+            "INSERT INTO opportunity_opposing_parties (firm_id, opportunity_id, name, name_key, document, document_index)
+             VALUES ({firm_id}, {opportunity_id}, 'Companhia Aurora', 'companhia aurora', {document}, {index})"
+        )
+        .insert()
+        .await?;
+        query!(
+            "INSERT INTO domicilio_clients (firm_id, contact_id, legal_name, cnpj)
+                VALUES ({firm_id}, {id}, 'Empresa Horizonte', {opponent_digits})"
+        )
+        .insert()
+        .await?;
+
+        let opportunity = Opportunity::find_or_fail(opportunity_id).await?;
+            let report = serde_json::to_value(screen(&opportunity, &actor, false).await?.report).unwrap();
+            let hits = report["hits"].as_array().unwrap();
+            assert_eq!(hits.len(), 2);
+            for hit in hits {
+                assert_eq!(hit["kind"], "document");
+                assert_eq!(hit["source"], "former_lead_record");
+            }
+            Ok(())
+        })
+        .await
 }

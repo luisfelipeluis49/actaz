@@ -29,7 +29,7 @@ impl Basis {
 
 #[derive(db::FromRow)]
 struct State {
-    won: bool,
+    client: bool,
     open: bool,
     lost_on: Option<Date>,
     last_activity: Option<Date>,
@@ -48,7 +48,7 @@ impl State {
     fn due(&self) -> Option<Due> {
         let (basis, on) = if self.anonymized {
             return None;
-        } else if self.won {
+        } else if self.client {
             if self.open {
                 return None;
             }
@@ -69,7 +69,8 @@ async fn state(firm_id: i64, contact_id: i64) -> laravel::Result<Option<State>> 
     let final_statuses = retention::FINAL_STATUSES;
     query!(
         "SELECT c.anonymized_at IS NOT NULL AS anonymized,
-                COALESCE(o.won, false) AS won, COALESCE(o.open, false) AS open, o.lost_on,
+                (c.contact_type = 'client' OR COALESCE(o.won, false)) AS client,
+                COALESCE(o.open, false) AS open, o.lost_on,
                 GREATEST((c.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date,
                          i.last_on) AS last_activity, l.closed_on,
                 (l.linked OR EXISTS (SELECT 1 FROM domicilio_clients d
@@ -107,7 +108,7 @@ pub async fn request_erasure(firm_id: i64, contact_id: i64, actor_id: i64) -> la
             return Err(laravel::abort(404));
         }
         let state = state(firm_id, contact_id).await?.ok_or_else(|| laravel::abort(404))?;
-        if state.won || state.linked || state.anonymized {
+        if state.client || state.linked || state.anonymized {
             audit(
                 firm_id,
                 contact_id,
@@ -334,12 +335,12 @@ async fn restore_erasure(previous: String) -> laravel::Result<()> {
 struct Party {
     name: String,
     name_key: String,
-    document_index: Option<String>,
+    document: Option<Encrypted<String>>,
 }
 
 async fn keep_conflict(firm_id: i64, contact_id: i64, today: Date) -> laravel::Result<bool> {
     let parties = query!(
-        "SELECT p.name, p.name_key, p.document_index FROM opportunity_opposing_parties p
+        "SELECT p.name, p.name_key, p.document FROM opportunity_opposing_parties p
          JOIN opportunities o ON o.firm_id = p.firm_id AND o.id = p.opportunity_id
          WHERE o.firm_id = {firm_id} AND o.contact_id = {contact_id} ORDER BY p.id"
     )
@@ -366,29 +367,37 @@ async fn keep_conflict(firm_id: i64, contact_id: i64, today: Date) -> laravel::R
     .await?
     .ok_or_else(|| laravel::abort(404))?;
     let subject_name = crypt::encrypt_string(&name)?;
-    let subject_document_index = document
-        .as_deref()
-        .map(|digits| crm_conflicts::document_index(firm_id, digits))
-        .transpose()?;
-    let opposing_parties = json!(
-        parties
-            .iter()
-            .map(|p| json!({
-                "name_key": p.name_key, "document_index": p.document_index
-            }))
-            .collect::<Vec<_>>()
-    );
+    let (subject_document, subject_document_index) = protect_document(firm_id, document.as_deref())?;
+    let opposing_parties = parties
+        .iter()
+        .map(|party| {
+            let (document, document_index) = protect_document(firm_id, party.document.as_deref().map(String::as_str))?;
+            Ok(json!({"name_key": party.name_key, "document": document, "document_index": document_index}))
+        })
+        .collect::<laravel::Result<Vec<_>>>()?;
+    let opposing_parties = json!(opposing_parties);
     let names =
         serde_json::to_string(&parties.iter().map(|p| &p.name).collect::<Vec<_>>()).expect("strings serialize as JSON");
     let opposing_party_names = crypt::encrypt_string(&names)?;
     let purge_on = add_years_cc132(today, 5);
     query!(
         "INSERT INTO crm_conflict_records
-         (firm_id, subject_name, subject_document_index, opposing_parties, opposing_party_names, triage_date, erased_on, purge_on)
-         VALUES ({firm_id}, {subject_name}, {subject_document_index}, {opposing_parties}, {opposing_party_names},
+         (firm_id, subject_name, subject_document, subject_document_index, opposing_parties, opposing_party_names,
+          triage_date, erased_on, purge_on)
+         VALUES ({firm_id}, {subject_name}, {subject_document}, {subject_document_index}, {opposing_parties}, {opposing_party_names},
                  {triage_date}, {today}, {purge_on})"
     ).insert().await?;
     Ok(true)
+}
+
+fn protect_document(firm_id: i64, document: Option<&str>) -> laravel::Result<(Option<String>, Option<String>)> {
+    let Some(document) = document else {
+        return Ok((None, None));
+    };
+    Ok((
+        Some(crypt::encrypt_string(document)?),
+        Some(crm_conflicts::document_index(firm_id, document)?),
+    ))
 }
 
 #[derive(db::FromRow)]

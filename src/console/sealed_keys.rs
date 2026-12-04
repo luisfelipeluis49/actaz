@@ -50,20 +50,7 @@ pub async fn rotate_keys(console: &mut Console) -> laravel::Result<()> {
     let (opposing_party_count, clearance_count) = rotate_conflict_evidence().await?;
 
     let (proposal_count, template_count) = rotate_proposals().await?;
-    let conflict_record_count = db::transaction(async |tx| {
-        tx.query("SET LOCAL actaz.crm_conflict_rotation = 'on'")
-            .statement()
-            .await?;
-        rotate_text_pairs(
-            tx,
-            "SELECT id, firm_id, subject_name AS first, opposing_party_names AS second
-             FROM crm_conflict_records WHERE id > $1 ORDER BY id LIMIT 100 FOR UPDATE",
-            "UPDATE crm_conflict_records SET subject_name = COALESCE($1, subject_name),
-             opposing_party_names = COALESCE($2, opposing_party_names) WHERE firm_id = $3 AND id = $4",
-        )
-        .await
-    })
-    .await?;
+    let conflict_record_count = rotate_conflict_records().await?;
 
     console.success(format!(
         "{case_count} processos reindexados/recriptografados, {credential_count} credenciais recriptografadas, \
@@ -198,6 +185,87 @@ async fn rotate_conflict_evidence() -> laravel::Result<(u64, u64)> {
     })
     .await?;
     Ok((parties, clearances))
+}
+
+#[derive(db::FromRow)]
+struct ConflictRecordKeys {
+    id: i64,
+    firm_id: i64,
+    subject_name: Option<Encrypted<String>>,
+    opposing_party_names: Option<Encrypted<String>>,
+    subject_document: Option<Encrypted<String>>,
+    opposing_parties: serde_json::Value,
+}
+
+async fn rotate_conflict_records() -> laravel::Result<u64> {
+    db::transaction(async |tx| {
+        tx.query("SET LOCAL actaz.crm_conflict_rotation = 'on'")
+            .statement()
+            .await?;
+        let encrypter = crypt::Encrypter::from_config(&laravel::config().app)?;
+        let mut after_id = 0;
+        let mut rotated = 0;
+        loop {
+            let rows = tx
+                .query(
+                    "SELECT id, firm_id, subject_name, opposing_party_names, subject_document, opposing_parties
+                 FROM crm_conflict_records WHERE id > $1 ORDER BY id LIMIT 100 FOR UPDATE",
+                )
+                .bind(after_id)
+                .select_as::<ConflictRecordKeys>()
+                .await?;
+            if rows.is_empty() {
+                return Ok(rotated);
+            }
+            for mut row in rows {
+                after_id = row.id;
+                let subject_name = rewrap(row.subject_name)?;
+                let party_names = rewrap(row.opposing_party_names)?;
+                let mut subject_document = None;
+                let mut subject_index = None;
+                if let Some(document) = row.subject_document.filter(Encrypted::uses_previous_key) {
+                    subject_index = Some(crate::services::crm_conflicts::document_index(row.firm_id, &document)?);
+                    subject_document = Some(crypt::encrypt_string(&document)?);
+                }
+                let mut parties_changed = false;
+                if let Some(parties) = row.opposing_parties.as_array_mut() {
+                    for party in parties {
+                        if let Some(ciphertext) = party["document"].as_str() {
+                            let (document, key) = encrypter
+                                .decrypt_string_with_key(ciphertext)
+                                .map_err(laravel::Error::from)?;
+                            if key != 0 {
+                                party["document"] = crypt::encrypt_string(&document)?.into();
+                                party["document_index"] =
+                                    crate::services::crm_conflicts::document_index(row.firm_id, &document)?.into();
+                                parties_changed = true;
+                            }
+                        }
+                    }
+                }
+                if subject_name.is_some() || party_names.is_some() || subject_document.is_some() || parties_changed {
+                    tx.query(
+                        "UPDATE crm_conflict_records SET subject_name = COALESCE($1, subject_name),
+                         opposing_party_names = COALESCE($2, opposing_party_names),
+                         subject_document = COALESCE($3, subject_document),
+                         subject_document_index = COALESCE($4, subject_document_index),
+                         opposing_parties = $5 WHERE firm_id = $6 AND id = $7",
+                    )
+                    .bind(subject_name)
+                    .bind(party_names)
+                    .bind(subject_document)
+                    .bind(subject_index)
+                    .bind(row.opposing_parties)
+                    .bind(row.firm_id)
+                    .bind(row.id)
+                    .update()
+                    .await?;
+                    rotated += 1;
+                }
+            }
+        }
+    })
+    .await
 }
 
 async fn rotate_proposals() -> laravel::Result<(u64, u64)> {

@@ -14,6 +14,8 @@ Use the [retention schedule](../domain/retention.md#crm-contacts-and-conflict-re
 
 Erasure, audit, conflict retention and aggregate upserts share one transaction. A transaction-local `actaz.crm_erasure` setting admits deletes on protected CRM tables. Conflict records are append-only with scoped purge and encrypted-column key rotation. Only administrators can view decrypted retained names. CRM screening reuses the conflict matching rules with a distinct source.
 
+Retained opposing parties keep a plaintext normalized `name_key` in the JSON so trigram fuzzy screening can compare names, as it does in `opportunity_opposing_parties`. Display names and document numbers are encrypted. Document comparisons use firm-scoped blind indexes, which key rotation recomputes from the retained ciphertext. The record keeps the minimum evidence for conflict screening under LGPD art. 16 I and CED arts. 19–21. Rotation cannot rebuild indexes for earlier records that contain only a document index.
+
 Closed client contacts are anonymized in place. Law and Domicílio links protect a contact against hard deletion because removing those links or cascading into M1 would affect a separate retention scope. A lead erased by request can have open opportunities. They roll up under the structured loss reason `outro`. The aggregate schema uses unique dimensions with nulls treated as equal to combine repeated processing across different contacts.
 
 ## Follow-ups
