@@ -237,6 +237,33 @@ async fn booking_form_records_area_date_and_time(app: Application) -> laravel::R
     )
     .await;
 
+    app.post("/agendamento")
+        .from("/agendamento")
+        .form([
+            ("name", "Carlos Lima"),
+            ("email", "carlos@exemplo.com.br"),
+            ("phone", "(11) 99999-0000"),
+            ("area", "direito-do-trabalho"),
+            ("date", "2027-01-16"),
+            ("time", "11:30"),
+            ("message", "Gostaria de discutir meu contrato."),
+            ("privacy_acknowledged", "1"),
+        ])
+        .await
+        .assert_redirect_back_without_errors();
+    let summary = laravel::db::query!(
+        "SELECT i.summary FROM contact_interactions i
+         JOIN contacts c ON c.firm_id = i.firm_id AND c.id = i.contact_id
+         JOIN firms f ON f.id = c.firm_id
+         WHERE f.slug = 'gammaro-goncalves' AND c.email = 'carlos@exemplo.com.br'"
+    )
+    .scalar::<String>()
+    .await?
+    .unwrap();
+    let summary = laravel::crypt::decrypt_string(&summary)?;
+    assert!(summary.starts_with("Agendamento: Direito do Trabalho"));
+    assert!(summary.ends_with("2027-01-16 às 11:30\n\nGostaria de discutir meu contrato."));
+
     Ok(())
 }
 

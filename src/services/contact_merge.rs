@@ -46,6 +46,28 @@ pub async fn merge(user: &User, firm_id: i64, source_id: i64, target_id: i64) ->
             .bind(target_id)
             .select_as::<(i64,)>()
             .await?;
+        // ADR 0023: case edits can lock a case before its contact. Defer the merge if any case is busy.
+        let cases_locked = tx
+            .query(
+                "SELECT count(*) = (
+                 SELECT count(*) FROM legal_cases WHERE firm_id = $1 AND contact_id IN ($2, $3)
+             ) FROM (
+                 SELECT id FROM legal_cases WHERE firm_id = $1 AND contact_id IN ($2, $3)
+                 ORDER BY id FOR SHARE SKIP LOCKED
+             ) locked",
+            )
+            .bind(firm_id)
+            .bind(source_id)
+            .bind(target_id)
+            .scalar::<bool>()
+            .await?
+            .unwrap_or(false);
+        if !cases_locked {
+            return Err(crm_funnel::field_error(
+                "target_contact_id",
+                "Há um processo em edição. Tente mesclar os contatos novamente.",
+            ));
+        }
         tx.query("SET CONSTRAINTS ALL DEFERRED").statement().await?;
         tx.query("SET LOCAL actaz.crm_merge = 'on'").statement().await?;
 

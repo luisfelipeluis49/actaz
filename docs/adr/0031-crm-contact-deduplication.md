@@ -13,3 +13,7 @@ A match records an encrypted inbound interaction on the most recently active ope
 Administrators and lawyers authorized to erase contacts can merge within a firm. The transaction locks the firm, then both contacts in ID order and both sets of opportunities. Composite foreign keys are deferred during reassignment and checked before deleting the source. The merge guard permits contact ID changes on consent and interaction evidence with every other field preserved. Proposals, opposing parties and conflict clearances follow their opportunity IDs. The target retains populated fields and receives source values for empty fields. A client source requires a client target.
 
 Only the oldest open opportunity's reminder series can remain pending after merge. The standard reply and case-link cancellation rules still apply. Audit events record IDs, match kind and counts without contact names or message content.
+
+Each consent preserves the normalized email submitted with the grant, even when a phone match attaches the intake to a contact with a different email. The migration backfills older evidence from the contact's email at migration time. The merge preserves this address. Senders must check the active grant for the exact recipient address, and staff newsletter revocation applies to all addresses on the contact.
+
+Repeat submissions keep the subject and message together in the encrypted interaction. As in retention, a merge checks linked case locks with `FOR SHARE SKIP LOCKED` and asks staff to retry if a case edit is in progress.
