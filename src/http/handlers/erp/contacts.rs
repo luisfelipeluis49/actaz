@@ -6,10 +6,11 @@ use laravel::validation::InvalidInput;
 use serde::Serialize;
 use serde_json::json;
 
-use super::contact_interactions;
+use super::{contact_interactions, funnel};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::contact_consent::{ConsentPurpose, ContactConsentPolicy};
 use crate::models::contact_interaction::ContactInteractionPolicy;
+use crate::models::opportunity::OpportunityPolicy;
 use crate::models::{Contact, ContactPolicy, Profile, User};
 use crate::services::contact_intake::{self, ConsentChoices, IntakeChannel, LeadIntake};
 
@@ -194,6 +195,13 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(contact_id): 
     user.authorize(ContactInteractionPolicy::view_any, ctx.firm.id).await?;
     let can_log_interactions = ContactInteractionPolicy::create(&user, ctx.firm.id).await;
     let interactions = contact_interactions::timeline(ctx.firm.id, contact.id, legal_triage).await?;
+    let opportunities = funnel::contact_opportunities(ctx.firm.id, contact.id).await?;
+    let can_edit_opportunities = legal_triage && OpportunityPolicy::manage(&user, ctx.firm.id).await;
+    let opportunity_members = if can_edit_opportunities {
+        funnel::eligible_members(ctx.firm.id).await?
+    } else {
+        Vec::new()
+    };
     let subject = contact.subject.as_deref().filter(|_| legal_triage);
     let description = contact.description.as_deref().filter(|_| legal_triage);
     Ok(inertia::render(
@@ -208,6 +216,9 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(contact_id): 
             interactions => interactions,
             can_log_interactions => can_log_interactions,
             legal_interactions => legal_triage,
+            opportunities => opportunities,
+            opportunity_members => opportunity_members,
+            can_edit_opportunities => can_edit_opportunities,
         },
     )
     .without_ssr()

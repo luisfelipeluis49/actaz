@@ -13,6 +13,7 @@ use crate::events::ContactInteractionLogged;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::User;
 use crate::models::contact_interaction::{ContactInteraction, ContactInteractionPolicy};
+use crate::models::opportunity::Opportunity;
 
 const TIME_ZONE: &str = "America/Sao_Paulo";
 
@@ -30,6 +31,7 @@ pub struct StoreInteractionInput {
     pub summary: String,
     #[serde(default)]
     pub for_scheduling: bool,
+    pub opportunity_id: Option<i64>,
 }
 
 #[laravel::input]
@@ -49,6 +51,7 @@ struct TimelineRow {
     administrative: bool,
     corrects_interaction_id: Option<i64>,
     corrected: bool,
+    opportunity_id: Option<i64>,
 }
 
 pub(super) async fn timeline(
@@ -74,6 +77,7 @@ pub(super) async fn timeline(
             "entry.occurred_at",
             "entry.administrative",
             "entry.corrects_interaction_id",
+            "entry.opportunity_id",
         ])
         .add_select((
             summary.alias("summary"),
@@ -97,6 +101,7 @@ pub(super) async fn timeline(
             "summary": row.summary.as_deref(),
             "corrects_interaction_id": row.corrects_interaction_id,
             "corrected": row.corrected,
+            "opportunity_id": row.opportunity_id,
         })
     }))
 }
@@ -127,7 +132,7 @@ pub async fn store(
         } = request.parse()?;
         let original = if let Some(original_id) = corrects_interaction_id {
             let mut original = db::table("contact_interactions")
-                .select(["id", "kind", "direction", "administrative"])
+                .select(["id", "kind", "direction", "administrative", "opportunity_id"])
                 .filter(scope.clone() & ContactInteraction::id.eq(original_id));
             if !legal_access {
                 original = original.filter(ContactInteraction::administrative.eq(true));
@@ -159,7 +164,7 @@ pub async fn store(
             return Err(field_error("summary", "Informe o resumo da interação."));
         }
 
-        let (kind, direction, administrative) = if let Some(original) = original {
+        let (kind, direction, administrative, opportunity_id) = if let Some(original) = original {
             if ContactInteraction::query()
                 .filter(scope & ContactInteraction::corrects_interaction_id.eq(original.id))
                 .exists()
@@ -170,7 +175,12 @@ pub async fn store(
                     "Este registro já foi corrigido.",
                 ));
             }
-            (original.kind, original.direction, original.administrative)
+            (
+                original.kind,
+                original.direction,
+                original.administrative,
+                original.opportunity_id,
+            )
         } else {
             let kind = input
                 .kind
@@ -183,7 +193,17 @@ pub async fn store(
             if !legal_access && !administrative {
                 return Err(field_error("kind", "Registre apenas interações administrativas."));
             }
-            (kind, direction, administrative)
+            if let Some(id) = input.opportunity_id {
+                Opportunity::query()
+                    .filter(
+                        Opportunity::firm_id.eq(firm_id)
+                            & Opportunity::contact_id.eq(contact_id)
+                            & Opportunity::id.eq(id),
+                    )
+                    .first_or_fail()
+                    .await?;
+            }
+            (kind, direction, administrative, input.opportunity_id)
         };
 
         let interaction = create!(ContactInteraction {
@@ -196,6 +216,7 @@ pub async fn store(
             administrative: administrative,
             summary: Some(summary.to_owned()),
             corrects_interaction_id: corrects_interaction_id,
+            opportunity_id: opportunity_id,
         })
         .await?;
         ContactInteractionLogged {
@@ -205,6 +226,7 @@ pub async fn store(
             interaction_id: interaction.id,
             direction: interaction.direction,
             corrects_interaction_id: interaction.corrects_interaction_id,
+            opportunity_id: interaction.opportunity_id,
         }
         .dispatch()
         .await
@@ -220,6 +242,7 @@ struct InteractionCategory {
     kind: String,
     direction: String,
     administrative: bool,
+    opportunity_id: Option<i64>,
 }
 
 fn field_error(field: &str, message: &str) -> laravel::Error {

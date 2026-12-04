@@ -5,6 +5,8 @@ pub mod publication_ops;
 
 pub mod contact_interactions;
 pub mod contacts;
+pub mod funnel;
+mod funnel_stages;
 
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::User;

@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 use crate::events::ContactCreated;
 use crate::models::contact_consent::{ConsentPurpose, ContactConsent, ContactConsentPolicy};
 use crate::models::{Contact, LegalCase, User, record_activity};
+use crate::services::crm_funnel;
 
 #[derive(Deserialize)]
 struct ConsentTexts {
@@ -89,7 +90,8 @@ pub struct LeadIntake {
 
 pub async fn record(firm_id: i64, channel: IntakeChannel, intake: LeadIntake) -> laravel::Result<Contact> {
     intake.consents.validate()?;
-    db::transaction(async |_| {
+    db::transaction(async |tx| {
+        crm_funnel::lock_funnel(tx, firm_id).await?;
         let now = laravel::now();
         let source = if channel.actor_id.is_some() {
             "manual"
@@ -110,6 +112,8 @@ pub async fn record(firm_id: i64, channel: IntakeChannel, intake: LeadIntake) ->
             legal_basis: Some("lgpd_7_v".to_owned()),
         })
         .await?;
+
+        crm_funnel::create_initial_opportunity(firm_id, contact.id).await?;
 
         for (purpose, opted_in) in [
             (ConsentPurpose::ServiceSensitiveData, intake.consents.sensitive_data),
