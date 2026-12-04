@@ -2,6 +2,7 @@ use laravel::auth::Authenticated;
 use laravel::db::{self, col, query};
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
+use laravel::time::civil;
 use serde::Serialize;
 use serde_json::json;
 
@@ -33,6 +34,9 @@ struct Card {
     responsible_member_id: Option<i64>,
     responsible_name: Option<String>,
     age_days: i32,
+    /// Earliest open follow-up (#36), and whether one is already due; no N+1, one subquery per card in the query.
+    next_follow_up_on: Option<civil::Date>,
+    follow_up_due: bool,
 }
 
 /// Won and lost columns show outcomes from this many days back.
@@ -107,7 +111,20 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
             "((now() AT TIME ZONE 'America/Sao_Paulo')::date
               - (opportunity.created_at AT TIME ZONE 'America/Sao_Paulo')::date)::int"
         )
-        .alias("age_days"),))
+        .alias("age_days"),
+            db::raw!(
+                "(SELECT min(follow_up.due_on) FROM follow_ups AS follow_up
+                  WHERE follow_up.firm_id = opportunity.firm_id AND follow_up.opportunity_id = opportunity.id
+                    AND follow_up.status IN ('pending', 'due'))"
+            )
+            .alias("next_follow_up_on"),
+            db::raw!(
+                "EXISTS (SELECT 1 FROM follow_ups AS follow_up
+                  WHERE follow_up.firm_id = opportunity.firm_id AND follow_up.opportunity_id = opportunity.id
+                    AND follow_up.status = 'due')"
+            )
+            .alias("follow_up_due"),
+        ))
         .order_by(col("opportunity.created_at").desc())
         .order_by(col("opportunity.id").desc())
         .get::<Card>()
@@ -284,6 +301,8 @@ async fn update(
     authorize_legal_edit(&user, &ctx).await?;
     let input: OpportunityInput = request.validate().await?;
     db::transaction(async |tx| {
+        // A membership demotion locks the member before clearing assigned opportunities.
+        input.validate_fields(tx, firm_id).await?;
         let previous_member = tx
             .query("SELECT responsible_member_id FROM opportunities WHERE firm_id = $1 AND id = $2 FOR UPDATE")
             .bind(firm_id)
@@ -291,7 +310,6 @@ async fn update(
             .scalar::<Option<i64>>()
             .await?
             .ok_or_else(|| laravel::abort(404))?;
-        input.validate_fields(tx, firm_id).await?;
         let title = input.title.trim();
         query!(
             "UPDATE opportunities

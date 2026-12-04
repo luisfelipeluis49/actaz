@@ -94,6 +94,7 @@ docs/
 | Permissão | `Permission` | Granular capability (`crm.contacts.view`, `adm.users.manage`, etc.) |
 | Contato / Lead / Cliente | `Contact` | Person or entity (`type`: `lead` \| `client`; `source`: `website_form`, `website_chatbot`, `whatsapp`, `manual`) |
 | Oportunidade / Etapa do funil | `Opportunity` / `FunnelStage` | One legal matter for a contact on the service funnel; firm-defined stages, structured `loss_reason` ([ADR 0023](docs/adr/0023-crm-opportunities-and-funnel.md)) |
+| Follow-up | `FollowUp` | Internal reminder for the responsible lawyer to contact a lead, at most 3 per intake opportunity ([ADR 0024](docs/adr/0024-crm-follow-ups.md)) |
 | Processo | `LegalCase` | Judicial or extrajudicial case dossier |
 | Tarefa | `Task` | Work item shared across Agenda & Tasks |
 | Prazo | `Deadline` | Procedural or substantive deadline |

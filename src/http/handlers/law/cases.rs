@@ -14,11 +14,13 @@ use serde_json::json;
 
 use crate::http::handlers::law::confidentiality::{self, Confidentiality};
 use crate::http::middleware::resolve_firm::FirmContext;
+use crate::models::follow_up::CANCEL_CASE_OPENED;
 use crate::models::legal_case::{CASE_TYPE_EXTRAJUDICIAL, CASE_TYPE_JUDICIAL, CaseText};
 use crate::models::sealed_case_view::{SURFACE_CASE_EDIT, SURFACE_DOSSIER};
 use crate::models::{
     ActivityLog, Contact, Deadline, FirmUser, LegalCase, LegalCasePolicy, SealedCaseView, Task, User, record_activity,
 };
+use crate::services::follow_ups::{self, Scope};
 use crate::support::blind_index::cnj_index;
 use crate::support::cnj::{CnjError, CnjNumber};
 use crate::support::money::{Money, parse_brl_cents};
@@ -209,48 +211,61 @@ pub async fn store(
     let sealed = can_seal && input.is_sealed;
     let attrs = CaseAttributes::resolve(input, ctx.firm.id, None).await?;
     let stored = attrs.text.stored(ctx.firm.id, sealed)?;
-    let legal_case = create!(LegalCase {
-        firm_id: ctx.firm.id,
-        is_sealed: sealed,
-        sealed_text: stored.sealed_text,
-        case_type: attrs.case_type,
-        title: stored.title,
-        status: attrs.status,
-        case_number: stored.case_number,
-        court: attrs.court,
-        court_unit: attrs.court_unit,
-        district: attrs.district,
-        state: attrs.state,
-        instance: attrs.instance,
-        phase: attrs.phase,
-        practice_area: attrs.practice_area,
-        subject: stored.subject,
-        opposing_party: stored.opposing_party,
-        cause_value_cents: attrs.cause_value_cents,
-        opened_on: attrs.opened_on,
-        closed_on: attrs.closed_on,
-        description: stored.description,
-        contact_id: attrs.contact_id,
-        responsible_user_id: attrs.responsible_user_id,
-        case_number_index: stored.case_number_index,
+    let legal_case = db::transaction(async |_| {
+        let legal_case = create!(LegalCase {
+            firm_id: ctx.firm.id,
+            is_sealed: sealed,
+            sealed_text: stored.sealed_text,
+            case_type: attrs.case_type,
+            title: stored.title,
+            status: attrs.status,
+            case_number: stored.case_number,
+            court: attrs.court,
+            court_unit: attrs.court_unit,
+            district: attrs.district,
+            state: attrs.state,
+            instance: attrs.instance,
+            phase: attrs.phase,
+            practice_area: attrs.practice_area,
+            subject: stored.subject,
+            opposing_party: stored.opposing_party,
+            cause_value_cents: attrs.cause_value_cents,
+            opened_on: attrs.opened_on,
+            closed_on: attrs.closed_on,
+            description: stored.description,
+            contact_id: attrs.contact_id,
+            responsible_user_id: attrs.responsible_user_id,
+            case_number_index: stored.case_number_index,
+        })
+        .await?;
+        if sealed {
+            legal_case.add_initial_members(user.id).await?;
+        }
+
+        record_activity(
+            Some(ctx.firm.id),
+            Some(user.id),
+            "legal_case.created",
+            Some(SUBJECT_TYPE),
+            Some(legal_case.id),
+            json!({ "case_type": legal_case.case_type, "status": legal_case.status }),
+        )
+        .await?;
+        if sealed {
+            log_sealing(ctx.firm.id, user.id, legal_case.id, true).await?;
+        }
+        if let Some(contact_id) = legal_case.contact_id {
+            follow_ups::cancel_open(
+                ctx.firm.id,
+                Scope::Contact(contact_id),
+                CANCEL_CASE_OPENED,
+                Some(user.id),
+            )
+            .await?;
+        }
+        Ok(legal_case)
     })
     .await?;
-    if sealed {
-        legal_case.add_initial_members(user.id).await?;
-    }
-
-    record_activity(
-        Some(ctx.firm.id),
-        Some(user.id),
-        "legal_case.created",
-        Some(SUBJECT_TYPE),
-        Some(legal_case.id),
-        json!({ "case_type": legal_case.case_type, "status": legal_case.status }),
-    )
-    .await?;
-    if sealed {
-        log_sealing(ctx.firm.id, user.id, legal_case.id, true).await?;
-    }
 
     Ok(Redirect::to(show_path(legal_case.id)).with("status", "Caso cadastrado com sucesso."))
 }
@@ -397,58 +412,71 @@ pub async fn update(
     }
     let attrs = CaseAttributes::resolve(input, ctx.firm.id, legal_case.responsible_user_id).await?;
     let before = legal_case.clone();
-    update!(legal_case {
-        case_type: attrs.case_type,
-        status: attrs.status,
-        court: attrs.court,
-        court_unit: attrs.court_unit,
-        district: attrs.district,
-        state: attrs.state,
-        instance: attrs.instance,
-        phase: attrs.phase,
-        practice_area: attrs.practice_area,
-        cause_value_cents: attrs.cause_value_cents,
-        opened_on: attrs.opened_on,
-        closed_on: attrs.closed_on,
-        contact_id: attrs.contact_id,
-        responsible_user_id: attrs.responsible_user_id,
+    db::transaction(async |_| {
+        update!(legal_case {
+            case_type: attrs.case_type,
+            status: attrs.status,
+            court: attrs.court,
+            court_unit: attrs.court_unit,
+            district: attrs.district,
+            state: attrs.state,
+            instance: attrs.instance,
+            phase: attrs.phase,
+            practice_area: attrs.practice_area,
+            cause_value_cents: attrs.cause_value_cents,
+            opened_on: attrs.opened_on,
+            closed_on: attrs.closed_on,
+            contact_id: attrs.contact_id,
+            responsible_user_id: attrs.responsible_user_id,
+        })
+        .await?;
+        legal_case.write_text(attrs.text, sealed).await?;
+        if sealed && !before.is_sealed {
+            legal_case.add_initial_members(user.id).await?;
+        }
+        if sealed != before.is_sealed {
+            log_sealing(ctx.firm.id, user.id, legal_case.id, sealed).await?;
+        }
+        // Unsealing turned strict secrecy off (#99, `LegalCase::write_text`).
+        if before.strict_seal && !legal_case.strict_seal {
+            super::strict_seals::log_strict_seal(ctx.firm.id, user.id, legal_case.id, false).await?;
+        }
+
+        let changed = changed_fields(&before, &legal_case);
+        if !changed.is_empty() {
+            record_activity(
+                Some(ctx.firm.id),
+                Some(user.id),
+                "legal_case.updated",
+                Some(SUBJECT_TYPE),
+                Some(legal_case.id),
+                json!({ "fields": changed }),
+            )
+            .await?;
+        }
+        if before.status != legal_case.status {
+            record_activity(
+                Some(ctx.firm.id),
+                Some(user.id),
+                "legal_case.status_changed",
+                Some(SUBJECT_TYPE),
+                Some(legal_case.id),
+                json!({ "from": before.status, "to": legal_case.status }),
+            )
+            .await?;
+        }
+        if let Some(contact_id) = legal_case.contact_id {
+            follow_ups::cancel_open(
+                ctx.firm.id,
+                Scope::Contact(contact_id),
+                CANCEL_CASE_OPENED,
+                Some(user.id),
+            )
+            .await?;
+        }
+        Ok(())
     })
     .await?;
-    legal_case.write_text(attrs.text, sealed).await?;
-    if sealed && !before.is_sealed {
-        legal_case.add_initial_members(user.id).await?;
-    }
-    if sealed != before.is_sealed {
-        log_sealing(ctx.firm.id, user.id, legal_case.id, sealed).await?;
-    }
-    // Unsealing turned strict secrecy off (#99, `LegalCase::write_text`).
-    if before.strict_seal && !legal_case.strict_seal {
-        super::strict_seals::log_strict_seal(ctx.firm.id, user.id, legal_case.id, false).await?;
-    }
-
-    let changed = changed_fields(&before, &legal_case);
-    if !changed.is_empty() {
-        record_activity(
-            Some(ctx.firm.id),
-            Some(user.id),
-            "legal_case.updated",
-            Some(SUBJECT_TYPE),
-            Some(legal_case.id),
-            json!({ "fields": changed }),
-        )
-        .await?;
-    }
-    if before.status != legal_case.status {
-        record_activity(
-            Some(ctx.firm.id),
-            Some(user.id),
-            "legal_case.status_changed",
-            Some(SUBJECT_TYPE),
-            Some(legal_case.id),
-            json!({ "from": before.status, "to": legal_case.status }),
-        )
-        .await?;
-    }
 
     Ok(Redirect::to(show_path(legal_case.id)).with("status", "Caso atualizado com sucesso."))
 }

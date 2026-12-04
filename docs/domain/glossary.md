@@ -9,6 +9,7 @@
 | Oportunidade | `Opportunity` | One legal matter for a contact; a card on the service funnel (`status`: `open` \| `won` \| `lost`) |
 | Etapa do funil | `FunnelStage` | Firm-defined funnel column (`kind`: `open` \| `won` \| `lost`) |
 | Motivo da perda | `loss_reason` | Fixed category recorded when an opportunity is lost; no free text (#35) |
+| Follow-up | `FollowUp` | Internal reminder to contact a lead who asked for service and hasn't replied; at most 3 per intake opportunity (rule 7, [ADR 0024](../adr/0024-crm-follow-ups.md)) |
 | Processo | `LegalCase` | Judicial or extrajudicial legal matter |
 | Tarefa | `Task` | Actionable work item shared across CRM, Law, and ADM |
 | Prazo | `Deadline` | Procedural or substantive legal deadline |

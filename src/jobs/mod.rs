@@ -27,3 +27,8 @@ pub use apply_retention::ApplyRetention;
 mod sync_domicilio;
 
 pub use sync_domicilio::SyncDomicilio;
+
+// Follow-ups (#36)
+mod sweep_follow_ups;
+
+pub use sweep_follow_ups::SweepFollowUps;

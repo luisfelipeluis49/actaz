@@ -58,6 +58,14 @@ fn schedule(schedule: &mut Schedule) {
         .twice_daily_at(10, 16, 0)
         .on_one_runner()
         .without_overlapping_for(laravel::time::ToSpan::hours(2));
+    // Follow-ups (#36, ADR 0024): hourly, so a reminder dated today shows within an hour of São Paulo midnight.
+    // Idempotent; internal reminders only, nothing is sent to leads.
+    schedule
+        .job(crate::jobs::SweepFollowUps)
+        .name("follow_ups.sweep")
+        .hourly()
+        .on_one_runner()
+        .without_overlapping_for(laravel::time::ToSpan::minutes(55));
 }
 
 async fn publication_import_due(config: Section<Djen>) -> laravel::Result<bool> {

@@ -16,6 +16,8 @@ pub mod djen_tribunal;
 pub mod expert_examination;
 pub mod filing_proof;
 pub mod firm;
+// Follow-ups (#36)
+pub mod follow_up;
 pub mod funnel_stage;
 pub mod hearing;
 pub mod legal_case;
@@ -45,6 +47,7 @@ pub use djen_tribunal::{DjenTribunal, DjenTribunalPolicy};
 pub use expert_examination::{ExpertExamination, ExpertExaminationFactory, ExpertExaminationPolicy};
 pub use filing_proof::{FilingProof, FilingProofPolicy};
 pub use firm::{FaqItem, Firm, FirmFactory, FirmPolicy};
+pub use follow_up::{FollowUp, FollowUpPolicy};
 pub use hearing::{Hearing, HearingFactory, HearingPolicy};
 pub use legal_case::{LegalCase, LegalCaseFactory, LegalCasePolicy};
 pub use member_oab_registration::{MemberOabRegistration, MemberOabRegistrationFactory, MemberOabRegistrationPolicy};

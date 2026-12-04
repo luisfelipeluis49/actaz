@@ -1,3 +1,6 @@
+// Follow-ups (#36)
+pub mod follow_ups;
+
 use laravel::event::{Event, listener};
 
 use crate::events::{ContactCreated, ContactInteractionLogged, UserLoggedIn, UserProfileUpdated};

@@ -40,7 +40,10 @@ export const crm = {
         'O assunto, a descrição e os resumos das interações são mantidos quando o contato tem uma oportunidade ganha ou um processo vinculado. Nos demais casos, esses dados são apagados.',
 };
 
-export const contactTypes: Record<string, string> = { lead: 'Lead', client: 'Cliente' };
+export const contactTypes: Record<string, string> = {
+    lead: 'Lead',
+    client: 'Cliente',
+};
 export const contactStatuses: Record<string, string> = {
     new: 'Novo',
     active: 'Ativo',
@@ -192,4 +195,68 @@ export const opportunityStatuses = {
     open: 'Em andamento',
     won: 'Ganha',
     lost: 'Perdida',
+};
+
+/** Follow-ups (#36, ADR 0024): internal reminders to contact a lead; nothing is sent to the lead. */
+export const followUpText = {
+    title: 'Follow-ups pendentes',
+    section: 'Follow-ups',
+    intro: 'Lembretes internos para retomar o contato com leads que pediram atendimento e ainda não responderam. Nada é enviado automaticamente ao lead.',
+    guidance:
+        'Ao entrar em contato, use linguagem informativa, sem insistência, e ofereça uma forma clara de o lead pedir para não ser mais procurado. Se ele responder, registre a resposta como interação de entrada; se desistir, marque a oportunidade como perdida (desistência). Os dois cancelam todos os follow-ups restantes de uma vez.',
+    sequence: (n: number) => `${n}º de 3`,
+    dueOn: 'Data',
+    contact: 'Contato',
+    opportunity: 'Oportunidade',
+    responsible: 'Responsável',
+    status: 'Situação',
+    actions: 'Ações',
+    none: 'Nenhum follow-up.',
+    noneForUser: 'Nenhum follow-up para você nesta lista.',
+    done: 'Concluir',
+    doneAndLog: 'Concluir e registrar interação',
+    cancel: 'Cancelar follow-up',
+    cancelConfirm: 'Cancelar este follow-up? Ele não volta a aparecer.',
+    doneBy: (name: string, date: string) => `Concluído por ${name} em ${date}`,
+    viewOnly: 'Somente o advogado responsável ou um administrador pode concluir ou cancelar.',
+    filters: 'Filtrar follow-ups',
+    filter: 'Filtrar',
+    statusFilter: 'Situação',
+    responsibleFilter: 'Responsável',
+    next: (date: string) => `Follow-up: ${date}`,
+    dueBadge: 'Follow-up pendente',
+    results: 'Resultados',
+    completedNotice: (label: string) => `Follow-up concluído (${label}).`,
+    cancelledNotice: (label: string) => `Follow-up cancelado (${label}).`,
+    openPage: 'Ver todos os follow-ups pendentes',
+    administrators: 'Administradores (sem responsável)',
+};
+
+export const followUpStatuses = {
+    pending: 'Agendado',
+    due: 'Pendente',
+    done: 'Concluído',
+    cancelled: 'Cancelado',
+};
+
+export const followUpStatusFilters = {
+    open: 'Agendados e pendentes',
+    due: 'Pendentes',
+    pending: 'Agendados',
+    done: 'Concluídos',
+    cancelled: 'Cancelados',
+};
+
+export const followUpCancelReasons = {
+    replied: 'o lead respondeu',
+    lost: 'oportunidade perdida',
+    won: 'oportunidade ganha',
+    manual: 'cancelado manualmente',
+};
+
+export const followUpResponsibleFilters = {
+    all: 'Todos',
+    mine_or_unassigned: 'Meus e sem responsável',
+    mine: 'Meus',
+    unassigned: 'Sem responsável',
 };

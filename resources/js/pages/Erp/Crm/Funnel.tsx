@@ -3,7 +3,8 @@ import { type FormEvent, useRef, useState } from 'react';
 import { CrmField, crmButton, crmField } from '../../../components/crm/Fields';
 import FunnelStages, { type Stage } from '../../../components/crm/FunnelStages';
 import { busyProps, usePendingFocus } from '../../../components/crm/focus';
-import { funnelText as text, lossReasons, practiceAreas } from '../../../i18n/crm';
+import { formatIsoDateBR } from '../../../i18n/cases';
+import { followUpText, funnelText as text, lossReasons, practiceAreas } from '../../../i18n/crm';
 import ErpLayout from '../../../layouts/ErpLayout';
 
 interface Card {
@@ -16,6 +17,8 @@ interface Card {
     responsible_member_id: number | null;
     responsible_name: string | null;
     age_days: number;
+    next_follow_up_on: string | null;
+    follow_up_due: boolean;
 }
 
 interface OlderOutcomes {
@@ -283,6 +286,24 @@ export default function Funnel({
                                                             <dt className="sr-only">{text.responsible}</dt>
                                                             <dd>{card.responsible_name ?? text.unassigned}</dd>
                                                         </div>
+                                                        {card.next_follow_up_on && (
+                                                            <div>
+                                                                <dt className="sr-only">{followUpText.section}</dt>
+                                                                <dd
+                                                                    className={
+                                                                        card.follow_up_due
+                                                                            ? 'font-medium text-amber-900'
+                                                                            : undefined
+                                                                    }
+                                                                >
+                                                                    {card.follow_up_due
+                                                                        ? followUpText.dueBadge
+                                                                        : followUpText.next(
+                                                                              formatIsoDateBR(card.next_follow_up_on),
+                                                                          )}
+                                                                </dd>
+                                                            </div>
+                                                        )}
                                                     </dl>
                                                     <p className="text-xs text-slate-600">
                                                         {text.age(Math.max(0, card.age_days))}

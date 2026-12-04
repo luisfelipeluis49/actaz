@@ -1,12 +1,12 @@
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
-import { crm, funnelText } from '../i18n/crm';
+import { crm, followUpText, funnelText } from '../i18n/crm';
 import { ptBR } from '../i18n/pt-BR';
 
 interface NavSection {
     title: string;
     /** `permission`: show the link only to users whose profile has it (the server still checks every request). */
-    items: { label: string; href: string; permission?: string }[];
+    items: { label: string; href: string; permission?: string; requiresFollowUpEligibility?: boolean }[];
 }
 
 const NAV_SECTIONS: NavSection[] = [
@@ -14,10 +14,28 @@ const NAV_SECTIONS: NavSection[] = [
         title: ptBR.areas.crm,
         items: [
             { label: 'Agenda & Tarefas', href: '/erp/crm/agenda' },
-            { label: funnelText.title, href: '/erp/crm/funil', permission: 'crm.contacts.view' },
-            { label: crm.contacts, href: '/erp/crm/contacts', permission: 'crm.contacts.view' },
+            {
+                label: funnelText.title,
+                href: '/erp/crm/funil',
+                permission: 'crm.contacts.view',
+            },
+            {
+                label: crm.contacts,
+                href: '/erp/crm/contacts',
+                permission: 'crm.contacts.view',
+            },
+            {
+                label: followUpText.title,
+                href: '/erp/crm/follow-ups',
+                permission: 'crm.contacts.view',
+                requiresFollowUpEligibility: true,
+            },
             { label: 'Captura Multicanal', href: '/erp/crm/captura' },
-            { label: crm.triage, href: '/erp/crm/triagem', permission: 'crm.contacts.manage' },
+            {
+                label: crm.triage,
+                href: '/erp/crm/triagem',
+                permission: 'crm.contacts.manage',
+            },
             { label: 'Contratos & Documentos', href: '/erp/crm/contratos' },
         ],
     },
@@ -27,15 +45,38 @@ const NAV_SECTIONS: NavSection[] = [
             { label: 'Agenda & Tarefas', href: '/erp/juridico/agenda' },
             { label: 'Processos & Prazos', href: '/erp/juridico/processos' },
             { label: 'Prazos', href: '/erp/juridico/prazos' },
-            { label: 'Processos parados', href: '/erp/juridico/processos-parados', permission: 'law.cases.view' },
-            { label: 'Calendário forense', href: '/erp/juridico/calendario', permission: 'law.calendar.view' },
-            { label: 'Audiências & Perícias', href: '/erp/juridico/audiencias-pericias' },
-            { label: 'Publicações', href: '/erp/juridico/publicacoes', permission: 'law.publications.view' },
-            { label: 'Domicílio Eletrônico', href: '/erp/juridico/domicilio', permission: 'law.domicilio.view' },
+            {
+                label: 'Processos parados',
+                href: '/erp/juridico/processos-parados',
+                permission: 'law.cases.view',
+            },
+            {
+                label: 'Calendário forense',
+                href: '/erp/juridico/calendario',
+                permission: 'law.calendar.view',
+            },
+            {
+                label: 'Audiências & Perícias',
+                href: '/erp/juridico/audiencias-pericias',
+            },
+            {
+                label: 'Publicações',
+                href: '/erp/juridico/publicacoes',
+                permission: 'law.publications.view',
+            },
+            {
+                label: 'Domicílio Eletrônico',
+                href: '/erp/juridico/domicilio',
+                permission: 'law.domicilio.view',
+            },
             { label: 'Contratos & GED', href: '/erp/juridico/documentos' },
             { label: 'Finanças & Faturamento', href: '/erp/juridico/faturamento' },
             { label: 'Agentes de IA', href: '/erp/juridico/agentes' },
-            { label: 'Cofre', href: '/erp/juridico/cofre', permission: 'law.credentials.view' },
+            {
+                label: 'Cofre',
+                href: '/erp/juridico/cofre',
+                permission: 'law.credentials.view',
+            },
             { label: 'Calculadoras Jurídicas', href: '/erp/juridico/calculadoras' },
             { label: 'Monitoramento Público', href: '/erp/juridico/monitoramento' },
             { label: 'Analytics & Jurimetria', href: '/erp/juridico/jurimetria' },
@@ -60,7 +101,9 @@ interface ErpLayoutProps {
 }
 
 export default function ErpLayout({ firmName, title, children }: ErpLayoutProps) {
-    const page = usePage<{ auth?: { user?: { name: string; email: string }; permissions?: string[] } }>();
+    const page = usePage<{
+        auth?: { user?: { name: string; email: string }; permissions?: string[]; can_receive_follow_ups?: boolean };
+    }>();
     const user = page.props.auth?.user;
     const permissions = page.props.auth?.permissions ?? [];
 
@@ -85,7 +128,12 @@ export default function ErpLayout({ firmName, title, children }: ErpLayoutProps)
                             </h2>
                             <ul className="space-y-1">
                                 {section.items
-                                    .filter((item) => !item.permission || permissions.includes(item.permission))
+                                    .filter(
+                                        (item) =>
+                                            (!item.permission || permissions.includes(item.permission)) &&
+                                            (!item.requiresFollowUpEligibility ||
+                                                page.props.auth?.can_receive_follow_ups),
+                                    )
                                     .map((item) => (
                                         <li key={item.href}>
                                             <Link

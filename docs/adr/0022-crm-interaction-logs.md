@@ -16,4 +16,4 @@ PostgreSQL rejects edits, deletes, and truncation. Sensitive-data consent revoca
 
 `sealed:rotate-keys` rewraps summaries under the current key, preserving metadata. An exclusive table lock protects the transactional bypass of the update trigger, following [ADR 0014](0014-sealed-cases-encryption-and-visibility.md).
 
-`ContactInteractionLogged` carries internal IDs, direction, and the correction reference. Its activity listener records `contact.interaction_logged` in the write transaction. Follow-ups (#36) can consume successful events with direction `entrada` and no correction reference as the lead-replied signal.
+`ContactInteractionLogged` carries internal IDs, direction, and the correction reference. Its activity listener records `contact.interaction_logged` in the write transaction. Follow-ups (#36) treat successful events with direction `entrada` and no correction reference as the lead-replied signal ([ADR 0024](0024-crm-follow-ups.md)).
