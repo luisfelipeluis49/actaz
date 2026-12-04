@@ -264,7 +264,8 @@ async fn process(
     .update()
     .await?;
 
-    // TODO(#38): Reports combine these totals with the live opportunities for the same dimensions.
+    // These rows feed the conversion reports, which add the live opportunities for the same dimensions
+    // (`crm_reports::summary`, ADR 0033).
     query!(
         "INSERT INTO crm_funnel_aggregates
              (firm_id, period_month, practice_area, source_channel, outcome, loss_reason, assignee_membership_id, count)

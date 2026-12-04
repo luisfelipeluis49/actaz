@@ -76,7 +76,7 @@ jobs:
               run: npm run types:check
 
             - name: Chatbot state tests
-              run: npm run test:chatbot
+              run: npm run test:js
 
             - name: Lint and format
               run: npm run check
