@@ -74,6 +74,7 @@ interface ActivityRow {
 interface Props {
     firm: { id: number; name: string };
     can_manage: boolean;
+    can_log_expenses: boolean;
     practice_areas: { value: string; label: string }[];
     legal_case: CaseView;
     client: { id: number; name: string; email: string | null; phone: string | null } | null;
@@ -117,6 +118,7 @@ function describeActivity(row: ActivityRow): string {
 export default function Show({
     firm,
     can_manage,
+    can_log_expenses,
     practice_areas,
     legal_case,
     client,
@@ -168,6 +170,24 @@ export default function Show({
                     )}
                 </div>
             </div>
+
+            <nav aria-label="Abas do processo" className="mb-6 flex gap-2 overflow-x-auto border-b border-slate-200">
+                <Link
+                    href={`/erp/juridico/cases/${legal_case.id}`}
+                    aria-current="page"
+                    className="whitespace-nowrap border-b-2 border-slate-900 px-4 py-3 text-sm font-medium"
+                >
+                    Processo
+                </Link>
+                {can_log_expenses && (
+                    <Link
+                        href={`/erp/juridico/cases/${legal_case.id}/despesas`}
+                        className="whitespace-nowrap border-b-2 border-transparent px-4 py-3 text-sm text-slate-600 hover:border-slate-300"
+                    >
+                        Despesas
+                    </Link>
+                )}
+            </nav>
 
             <div className="grid gap-6 lg:grid-cols-3">
                 <div className="space-y-6 lg:col-span-2">

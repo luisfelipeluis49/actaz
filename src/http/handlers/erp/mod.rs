@@ -7,6 +7,7 @@ pub mod contact_interactions;
 pub mod contacts;
 pub mod crm_reports;
 mod crm_retention;
+pub mod expenses;
 pub mod finance;
 pub mod follow_ups;
 pub mod funnel;

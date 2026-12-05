@@ -46,6 +46,8 @@ pub const SURFACE_PUBLICATION_REVIEW: &str = "publication_review";
 pub const SURFACE_CRM_CONFLICTS: &str = "crm_conflicts";
 /// Time entry pages and reports that disclose an authorized sealed case.
 pub const SURFACE_TIMESHEET: &str = "timesheet";
+/// An authorized receipt download for a case expense (#44).
+pub const SURFACE_CASE_EXPENSE_RECEIPT: &str = "case_expense_receipt";
 
 /// How many of the latest views the confidentiality panel shows.
 pub const PANEL_LIMIT: u64 = 50;
