@@ -245,6 +245,9 @@ export default function FinanceIndex({ firm, accounts, categories, entries, fisc
             <Head title={`${text.title} · ActaZ`} />
             <div className="mx-auto max-w-7xl space-y-8">
                 <div className="flex flex-wrap gap-3">
+                    <Link className={button} href="/erp/financeiro/despesas">
+                        Despesas de processos
+                    </Link>
                     <Link className={button} href="/erp/financeiro/titulos">
                         Contas a pagar e a receber
                     </Link>
