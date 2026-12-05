@@ -470,79 +470,86 @@ pub async fn update_fiscal_profile(
 
 /// Creates an append-only ledger row. Rule 8 separation and same-firm links are checked before commit.
 pub async fn create_entry(firm_id: i64, input: NewEntry<'_>) -> laravel::Result<i64> {
+    db::transaction(async |tx| create_entry_tx(tx, firm_id, input).await).await
+}
+
+pub(crate) async fn create_entry_tx(
+    tx: &mut AnyTransaction<'_>,
+    firm_id: i64,
+    input: NewEntry<'_>,
+) -> laravel::Result<i64> {
     let encrypted = crypt::encrypt_string(input.description)?;
-    db::transaction(async |tx| {
-        let legal_form = tx
-            .query("SELECT legal_form FROM firms WHERE id = $1 FOR SHARE")
-            .bind(firm_id)
-            .scalar::<String>()
-            .await?
-            .ok_or_else(|| laravel::abort(404))?;
-        let category = tx
-            .query("SELECT nature, active FROM finance_categories WHERE firm_id = $1 AND id = $2 FOR SHARE")
-            .bind(firm_id)
-            .bind(input.category_id)
-            .select_one_as::<(String, bool)>()
-            .await?
-            .ok_or_else(|| laravel::abort(404))?;
-        let account_active = tx
-            .query("SELECT active FROM finance_accounts WHERE firm_id = $1 AND id = $2 FOR SHARE")
-            .bind(firm_id)
-            .bind(input.account_id)
-            .scalar::<bool>()
-            .await?
-            .ok_or_else(|| laravel::abort(404))?;
-        if !category.1 || !account_active {
-            let mut errors = InvalidInput::new();
-            errors.add("account_id", "Selecione uma conta e categoria ativos.");
-            return Err(errors.into());
-        }
-        if legal_form != "autonomo_pf" && category.0 == "despesa_pessoal" {
-            return Err(personal_expense_error());
-        }
-        let id = tx
-            .query(
-                "INSERT INTO finance_entries (firm_id, account_id, category_id, amount_cents, direction,
-                 occurred_on, competence_month, description, created_by)
-                 VALUES ($1, $2, $3, $4, $5, $6::date, $7::date, $8, $9) RETURNING id",
-            )
-            .bind(firm_id)
-            .bind(input.account_id)
-            .bind(input.category_id)
-            .bind(input.amount_cents)
-            .bind(input.direction)
-            .bind(input.occurred_on)
-            .bind(input.competence_month)
-            .bind(encrypted)
-            .bind(input.created_by)
-            .insert_returning_id()
-            .await?
-            .ok_or_else(|| laravel::abort(500))?;
-        if input.contact_id.is_some() || input.legal_case_id.is_some() {
-            tx.query("INSERT INTO finance_entry_links (firm_id, entry_id, contact_id, legal_case_id) VALUES ($1, $2, $3, $4)")
-                .bind(firm_id)
-                .bind(id)
-                .bind(input.contact_id)
-                .bind(input.legal_case_id)
-                .insert()
-                .await?;
-        }
-        audit_tx(
-            tx,
-            AuditEvent {
-                firm_id,
-                user_id: input.audit_user_id,
-                action: "finance.entry.created",
-                subject_type: "FinanceEntry",
-                subject_id: Some(id),
-                subject_key: None,
-                metadata: json!({"kind": input.direction}),
-            },
+    let legal_form = tx
+        .query("SELECT legal_form FROM firms WHERE id = $1 FOR SHARE")
+        .bind(firm_id)
+        .scalar::<String>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    let category = tx
+        .query("SELECT nature, active FROM finance_categories WHERE firm_id = $1 AND id = $2 FOR SHARE")
+        .bind(firm_id)
+        .bind(input.category_id)
+        .select_one_as::<(String, bool)>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    let account_active = tx
+        .query("SELECT active FROM finance_accounts WHERE firm_id = $1 AND id = $2 FOR SHARE")
+        .bind(firm_id)
+        .bind(input.account_id)
+        .scalar::<bool>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    if !category.1 || !account_active {
+        let mut errors = InvalidInput::new();
+        errors.add("account_id", "Selecione uma conta e categoria ativos.");
+        return Err(errors.into());
+    }
+    if legal_form != "autonomo_pf" && category.0 == "despesa_pessoal" {
+        return Err(personal_expense_error());
+    }
+    let id = tx
+        .query(
+            "INSERT INTO finance_entries (firm_id, account_id, category_id, amount_cents, direction,
+             occurred_on, competence_month, description, created_by)
+             VALUES ($1, $2, $3, $4, $5, $6::date, $7::date, $8, $9) RETURNING id",
         )
+        .bind(firm_id)
+        .bind(input.account_id)
+        .bind(input.category_id)
+        .bind(input.amount_cents)
+        .bind(input.direction)
+        .bind(input.occurred_on)
+        .bind(input.competence_month)
+        .bind(encrypted)
+        .bind(input.created_by)
+        .insert_returning_id()
+        .await?
+        .ok_or_else(|| laravel::abort(500))?;
+    if input.contact_id.is_some() || input.legal_case_id.is_some() {
+        tx.query(
+            "INSERT INTO finance_entry_links (firm_id, entry_id, contact_id, legal_case_id) VALUES ($1, $2, $3, $4)",
+        )
+        .bind(firm_id)
+        .bind(id)
+        .bind(input.contact_id)
+        .bind(input.legal_case_id)
+        .insert()
         .await?;
-        Ok(id)
-    })
-    .await
+    }
+    audit_tx(
+        tx,
+        AuditEvent {
+            firm_id,
+            user_id: input.audit_user_id,
+            action: "finance.entry.created",
+            subject_type: "FinanceEntry",
+            subject_id: Some(id),
+            subject_key: None,
+            metadata: json!({"kind": input.direction}),
+        },
+    )
+    .await?;
+    Ok(id)
 }
 
 pub async fn reverse_entry(
@@ -637,6 +644,20 @@ pub async fn reverse_entry(
             let mut errors = InvalidInput::new();
             errors.add("reason", "Este lançamento já foi estornado.");
             return Err(errors.into());
+        }
+        for (original_id, ..) in &originals {
+            let matched = tx
+                .query("SELECT EXISTS (SELECT 1 FROM bank_reconciliation_matches WHERE firm_id = $1 AND entry_id = $2 AND unmatched_at IS NULL)")
+                .bind(firm_id)
+                .bind(original_id)
+                .scalar::<bool>()
+                .await?
+                .unwrap_or(false);
+            if matched {
+                let mut errors = InvalidInput::new();
+                errors.add("reason", "Desfaça a conciliação bancária antes de estornar este lançamento.");
+                return Err(errors.into());
+            }
         }
         let reversal_group = if originals.len() == 2 {
             Some(
@@ -842,10 +863,11 @@ pub fn checked_total(rows: &[BookRow], direction: &str) -> Option<String> {
 }
 
 /// Re-wrap account numbers and encrypted descriptions under the current key (rule 20; `sealed:rotate-keys`).
-pub async fn rotate_encrypted_fields() -> laravel::Result<(u64, u64)> {
+pub async fn rotate_encrypted_fields() -> laravel::Result<(u64, u64, u64)> {
     let account_count = rotate_account_numbers().await?;
     let description_count = rotate_descriptions().await?;
-    Ok((account_count, description_count))
+    let bank_memo_count = crate::services::bank_reconciliation::rotate_memos().await?;
+    Ok((account_count, description_count, bank_memo_count))
 }
 
 async fn rotate_account_numbers() -> laravel::Result<u64> {
