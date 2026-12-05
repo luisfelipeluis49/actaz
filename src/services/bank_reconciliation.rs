@@ -272,11 +272,24 @@ fn parse_signed_brl(value: &str) -> Option<i64> {
 
 fn parse_ofx_amount(value: &str) -> Option<i64> {
     let value = value.trim();
-    if let Some(magnitude) = value.strip_prefix('-') {
-        finance::parse_brl_cents(magnitude)?.checked_neg()
+    let (negative, magnitude) = if let Some(magnitude) = value.strip_prefix('-') {
+        (true, magnitude)
     } else {
-        finance::parse_brl_cents(value)
+        (false, value)
+    };
+    if magnitude.contains(',') {
+        return None;
     }
+    let normalized = if let Some((reais, cents)) = magnitude.split_once('.') {
+        if cents.is_empty() || cents.len() > 2 || !cents.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        format!("{reais},{cents}")
+    } else {
+        magnitude.to_owned()
+    };
+    let cents = finance::parse_brl_cents(&normalized)?;
+    if negative { cents.checked_neg() } else { Some(cents) }
 }
 
 fn parse_ofx_date(value: &str) -> Option<String> {
@@ -734,17 +747,17 @@ pub async fn summary(firm_id: i64, account_id: i64, from: &str, until: &str) -> 
             SELECT closing_balance_cents::text AS cents FROM bank_statement_imports WHERE firm_id = {firm_id}
                 AND account_id = {account_id} AND closing_balance_cents IS NOT NULL
                 AND period_from < (({until} || '-01')::date + INTERVAL '1 month')
-                AND period_to >= {from}::date
+                AND period_to >= (({from} || '-01')::date)
             ORDER BY period_to DESC, id DESC LIMIT 1
         ), counts AS (
             SELECT count(*) FILTER (WHERE status = 'pendente') AS pending,
                 count(*) FILTER (WHERE status = 'conciliado') AS reconciled,
                 count(*) FILTER (WHERE status = 'ignorado') AS ignored
             FROM bank_statement_lines WHERE firm_id = {firm_id} AND account_id = {account_id}
-                AND posted_on >= {from}::date AND posted_on < (({until} || '-01')::date + INTERVAL '1 month')
+                AND posted_on >= (({from} || '-01')::date) AND posted_on < (({until} || '-01')::date + INTERVAL '1 month')
         ), unmatched AS (
             SELECT count(*) AS amount FROM finance_entries e WHERE e.firm_id = {firm_id} AND e.account_id = {account_id}
-                AND e.occurred_on >= {from}::date AND e.occurred_on < (({until} || '-01')::date + INTERVAL '1 month')
+                AND e.occurred_on >= (({from} || '-01')::date) AND e.occurred_on < (({until} || '-01')::date + INTERVAL '1 month')
                 AND e.reverses_entry_id IS NULL
                 AND NOT EXISTS (SELECT 1 FROM finance_entries r WHERE r.firm_id = e.firm_id AND r.reverses_entry_id = e.id)
                 AND NOT EXISTS (SELECT 1 FROM bank_reconciliation_matches m WHERE m.firm_id = e.firm_id AND m.entry_id = e.id AND m.unmatched_at IS NULL)
