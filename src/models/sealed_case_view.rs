@@ -48,6 +48,8 @@ pub const SURFACE_CRM_CONFLICTS: &str = "crm_conflicts";
 pub const SURFACE_TIMESHEET: &str = "timesheet";
 /// An authorized receipt download for a case expense (#44).
 pub const SURFACE_CASE_EXPENSE_RECEIPT: &str = "case_expense_receipt";
+/// Vault documents, including filing proofs, linked to a visible sealed case.
+pub const SURFACE_VAULT: &str = "vault_document";
 
 /// How many of the latest views the confidentiality panel shows.
 pub const PANEL_LIMIT: u64 = 50;

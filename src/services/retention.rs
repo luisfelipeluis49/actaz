@@ -110,6 +110,7 @@ pub struct PurgeReport {
     pub domicilio_communications_deleted: u64,
     pub domicilio_openings_deleted: u64,
     pub domicilio_admin_logs_deleted: u64,
+    pub vault_documents_erased: u64,
 }
 
 /// Runs `callback` in a transaction where the sealed-case view log accepts its two erasure writes (ADR 0019):
@@ -142,7 +143,24 @@ async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) -> laravel::R
     let case_id = case.map(|(_, id)| id);
     let finals = FINAL_STATUSES;
 
-    with_erasure(async || {
+    let pending_proofs = db::query!(
+        "SELECT fp.firm_id,fp.id
+         FROM filing_proofs fp
+         JOIN vault_documents d ON d.firm_id=fp.firm_id AND d.source_filing_proof_id=fp.id
+         JOIN legal_cases c ON c.id=d.legal_case_id AND c.firm_id=d.firm_id
+         WHERE d.erased_at IS NULL AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL
+           AND c.closed_on < {cutoff} AND ({case_id}::bigint IS NULL OR (c.id={case_id} AND c.firm_id={firm_id}))
+           AND fp.erased_at IS NULL
+           AND (fp.source_cleanup_pending OR fp.disk<>d.disk OR fp.storage_path<>d.storage_path)
+         ORDER BY fp.firm_id,fp.id"
+    )
+    .select_as::<(i64, i64)>()
+    .await?;
+    for (proof_firm_id, proof_id) in pending_proofs {
+        crate::console::vault::migrate_one(proof_firm_id, proof_id).await?;
+    }
+
+    let (report, vault_objects) = with_erasure(async || {
         // Publications of finally archived cases: the revisions go, the row is scrubbed (deadlines and reviews keep
         // their link). `sealed_content` holds the sealed text, payload, CNJ number, link and hash.
         let revisions_deleted = db::query!(
@@ -229,17 +247,79 @@ async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) -> laravel::R
             0
         };
 
-        Ok(PurgeReport {
-            publications_scrubbed,
-            revisions_deleted,
-            reveal_logs_deleted,
-            views_deleted,
-            domicilio_communications_deleted,
-            domicilio_openings_deleted,
-            domicilio_admin_logs_deleted,
-        })
+        let _locked_proofs = db::query!(
+            "SELECT fp.firm_id,fp.id
+             FROM filing_proofs fp
+             JOIN vault_documents d ON d.firm_id=fp.firm_id AND d.source_filing_proof_id=fp.id
+             JOIN legal_cases c ON c.id=d.legal_case_id AND c.firm_id=d.firm_id
+             WHERE d.erased_at IS NULL AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL
+               AND c.closed_on < {cutoff} AND ({case_id}::bigint IS NULL OR (c.id={case_id} AND c.firm_id={firm_id}))
+               AND fp.erased_at IS NULL
+             ORDER BY fp.firm_id,fp.id FOR UPDATE OF fp"
+        )
+        .select_as::<(i64, i64)>()
+        .await?;
+
+        // The proof tombstone and Vault unlink commit together. A pending legacy cleanup keeps its link for a retry.
+        let vault_objects = db::query!(
+            "WITH eligible AS (
+                SELECT d.firm_id,d.id,d.disk,d.storage_path,d.source_filing_proof_id
+                FROM vault_documents d JOIN legal_cases c ON c.id=d.legal_case_id AND c.firm_id=d.firm_id
+                WHERE d.erased_at IS NULL AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL
+                  AND c.closed_on < {cutoff} AND ({case_id}::bigint IS NULL OR (c.id={case_id} AND c.firm_id={firm_id}))
+                  AND (d.source_filing_proof_id IS NULL OR EXISTS (
+                    SELECT 1 FROM filing_proofs fp WHERE fp.firm_id=d.firm_id AND fp.id=d.source_filing_proof_id
+                      AND fp.erased_at IS NULL AND fp.source_cleanup_pending=FALSE
+                      AND fp.disk=d.disk AND fp.storage_path=d.storage_path
+                  ))
+             ), erased_proofs AS (
+                UPDATE filing_proofs fp SET erased_at=now(),protocol_number='',return_reason=NULL,
+                    disk='vault',storage_path='erased/proofs/'||fp.firm_id::text||'/'||fp.id::text,
+                    size=1,mime='application/pdf',
+                    sha256='e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+                    is_encrypted=FALSE,source_cleanup_pending=FALSE,source_cleanup_disk=NULL,source_cleanup_path=NULL,
+                    updated_at=now()
+                FROM eligible e WHERE e.firm_id=fp.firm_id AND e.source_filing_proof_id=fp.id
+                  AND fp.erased_at IS NULL
+                RETURNING fp.firm_id,fp.id
+             )
+             UPDATE vault_documents d SET title_encrypted='',kind='other',legal_case_id=NULL,contact_id=NULL,
+                uploaded_by_id=NULL,retention_obligation=FALSE,storage_path='erased/'||d.firm_id::text||'/'||d.id::text,
+                data_key_encrypted='',mime_type='application/pdf',size_bytes=1,
+                sha256='e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+                source_filing_proof_id=NULL,deleted_at=COALESCE(d.deleted_at,now()),updated_at=now(),erased_at=now()
+             FROM eligible e WHERE d.firm_id=e.firm_id AND d.id=e.id
+               AND (e.source_filing_proof_id IS NULL OR EXISTS (
+                   SELECT 1 FROM erased_proofs p WHERE p.firm_id=e.firm_id AND p.id=e.source_filing_proof_id
+               ))
+             RETURNING e.disk,e.storage_path",
+        )
+        .select_as::<(String, String)>()
+        .await?;
+
+        Ok((
+            PurgeReport {
+                publications_scrubbed,
+                revisions_deleted,
+                reveal_logs_deleted,
+                views_deleted,
+                domicilio_communications_deleted,
+                domicilio_openings_deleted,
+                domicilio_admin_logs_deleted,
+                vault_documents_erased: vault_objects.len() as u64,
+            },
+            vault_objects,
+        ))
     })
-    .await
+    .await?;
+
+    for (disk_name, path) in vault_objects {
+        if let Ok(disk) = laravel::storage::disk(&disk_name) {
+            // If an object store is unavailable, the object is no longer referenced and the orphan sweep retries it.
+            let _ = disk.delete(&path).await;
+        }
+    }
+    Ok(report)
 }
 
 #[cfg(test)]

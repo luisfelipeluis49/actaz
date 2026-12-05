@@ -1,5 +1,5 @@
 use laravel::auth::{Authenticate, Authenticated, RedirectIfAuthenticated};
-use laravel::http::middleware::Throttle;
+use laravel::http::middleware::{LimitUploads, Throttle};
 use laravel::prelude::*;
 
 use crate::http::handlers::{adm, agenda, auth, deadline_completions, deadline_previews, deadlines, erp, law, site};
@@ -91,7 +91,10 @@ pub fn routes(route: &mut Router) {
         route.get("/erp/juridico/prazos/{id}", law::deadline_details::show);
         route.post("/erp/juridico/prazos/{id}/atribuicao", law::deadline_assignments::store);
         route.post("/erp/juridico/prazos/{id}/inicio", law::deadline_starts::store);
-        route.post("/erp/juridico/prazos/{id}/protocolo", law::deadline_filings::store);
+        route
+            .post("/erp/juridico/prazos/{id}/protocolo", law::deadline_filings::store)
+            .middleware(LimitUploads::megabytes(6))
+            .middleware(crate::http::middleware::secure_upload_csrf);
         route.post("/erp/juridico/prazos/{id}/conclusao", deadline_completions::store);
         route.post("/erp/juridico/prazos/{id}/devolucao", law::deadline_returns::store);
         route.get(
@@ -197,16 +200,7 @@ pub fn routes(route: &mut Router) {
             law::publication_reviews::decisions::store,
         );
         route.get("/erp/juridico/reconciliacao-cadernos", law::caderno_runs::index);
-        route.get("/erp/juridico/documentos", |u: Authenticated<User>| async move {
-            erp::module_placeholder(
-                u,
-                "law",
-                "documentos",
-                "Contratos & GED",
-                "Ciclo de vida completo (Lei 12.682/2012, Decreto 10.278/2020) e ICP-Brasil.",
-            )
-            .await
-        });
+        law::vault::routes(route);
         route.get("/erp/juridico/faturamento", |u: Authenticated<User>| async move {
             erp::module_placeholder(
                 u,

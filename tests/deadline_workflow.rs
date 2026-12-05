@@ -2,7 +2,7 @@
 //! downloads, sealed-case encryption, permissions and tenant isolation. The full status × action table is unit
 //! tested in `src/models/deadline_workflow.rs`.
 
-use app::config::filesystems::FILING_PROOFS_DISK;
+use app::config::filesystems::VAULT_DISK;
 use app::models::deadline_workflow::WorkflowStatus;
 use app::models::{ActivityLog, Deadline, FilingProof, Firm, FirmUser, LegalCase, Profile, Publication, User};
 use app::seeders;
@@ -174,7 +174,7 @@ async fn assert_logged(deadline_id: i64, action: &str, expected: serde_json::Val
 #[laravel::test]
 async fn a_deadline_goes_from_triage_to_completed_with_a_second_user_checking(app: Application) -> laravel::Result<()> {
     let w = world(&app).await?;
-    storage::fake(FILING_PROOFS_DISK)?;
+    storage::fake(VAULT_DISK)?;
     let deadline = create!(Deadline::factory() {
         firm_id: w.firm_a.id,
         legal_case_id: w.case_a.id,
@@ -267,7 +267,7 @@ async fn a_deadline_goes_from_triage_to_completed_with_a_second_user_checking(ap
 #[laravel::test]
 async fn the_checker_returns_a_filing_with_a_reason_kept_out_of_the_log(app: Application) -> laravel::Result<()> {
     let w = world(&app).await?;
-    storage::fake(FILING_PROOFS_DISK)?;
+    storage::fake(VAULT_DISK)?;
     let deadline = deadline_in(
         w.firm_a.id,
         w.case_a.id,
@@ -328,7 +328,7 @@ async fn the_checker_returns_a_filing_with_a_reason_kept_out_of_the_log(app: App
 #[laravel::test]
 async fn forbidden_transitions_are_pt_br_validation_errors(app: Application) -> laravel::Result<()> {
     let w = world(&app).await?;
-    storage::fake(FILING_PROOFS_DISK)?;
+    storage::fake(VAULT_DISK)?;
     let assignee = Some(w.admin.id);
     let triage = deadline_in(w.firm_a.id, w.case_a.id, WorkflowStatus::Triage, None).await;
     let assigned = deadline_in(w.firm_a.id, w.case_a.id, WorkflowStatus::Assigned, assignee).await;
@@ -443,7 +443,7 @@ async fn only_the_assignee_starts_and_only_eligible_lawyers_are_assigned(app: Ap
 #[laravel::test]
 async fn filing_requires_a_real_small_proof_and_a_past_date(app: Application) -> laravel::Result<()> {
     let w = world(&app).await?;
-    storage::fake(FILING_PROOFS_DISK)?;
+    storage::fake(VAULT_DISK)?;
     let deadline = deadline_in(w.firm_a.id, w.case_a.id, WorkflowStatus::InProgress, Some(w.admin.id)).await;
     let back = format!("/erp/juridico/prazos/{}", deadline.id);
 
@@ -521,7 +521,7 @@ async fn filing_requires_a_real_small_proof_and_a_past_date(app: Application) ->
 #[laravel::test]
 async fn a_filing_after_the_fatal_date_is_accepted_with_a_warning(app: Application) -> laravel::Result<()> {
     let w = world(&app).await?;
-    storage::fake(FILING_PROOFS_DISK)?;
+    storage::fake(VAULT_DISK)?;
     let deadline = create!(Deadline::factory() {
         firm_id: w.firm_a.id,
         legal_case_id: w.case_a.id,
@@ -553,21 +553,23 @@ async fn a_filing_after_the_fatal_date_is_accepted_with_a_warning(app: Applicati
 #[laravel::test]
 async fn proofs_download_privately_and_only_through_their_deadline(app: Application) -> laravel::Result<()> {
     let w = world(&app).await?;
-    let disk = storage::fake(FILING_PROOFS_DISK)?;
+    let disk = storage::fake(VAULT_DISK)?;
     let deadline = deadline_in(w.firm_a.id, w.case_a.id, WorkflowStatus::InProgress, Some(w.admin.id)).await;
     file_as(&app, &w.admin, deadline.id).await;
     let proof = FilingProof::latest_for(&deadline).await?.expect("proof");
 
-    // Stored on the private disk under the firm, with a random name: never the client's filename.
+    // Stored as encrypted Vault ciphertext under the firm, never under the client's filename.
     assert!(
         proof
             .storage_path
-            .starts_with(&format!("firms/{}/deadlines/{}/", w.firm_a.id, deadline.id))
+            .starts_with(&format!("firms/{}/documents/", w.firm_a.id))
     );
-    assert!(proof.storage_path.ends_with(".pdf"));
+    assert!(proof.storage_path.ends_with(".enc"));
     assert!(!proof.storage_path.contains("recibo"));
     disk.assert_exists(&proof.storage_path).await;
     assert!(!proof.is_encrypted);
+    let stored = disk.get_with_limit(&proof.storage_path, 1024 * 1024).await?;
+    assert!(!String::from_utf8_lossy(&stored).contains(PDF_MARKER));
     assert_eq!(proof.sha256.len(), 64);
 
     let download = format!("/erp/juridico/prazos/{}/comprovantes/{}", deadline.id, proof.id);
@@ -602,7 +604,7 @@ async fn proofs_download_privately_and_only_through_their_deadline(app: Applicat
 #[laravel::test]
 async fn a_sealed_cases_proof_is_encrypted_and_hidden_from_non_members(app: Application) -> laravel::Result<()> {
     let w = world(&app).await?;
-    let disk = storage::fake(FILING_PROOFS_DISK)?;
+    let disk = storage::fake(VAULT_DISK)?;
     let mut sealed = create!(LegalCase::factory() {
         firm_id: w.firm_a.id,
         title: SEALED_TITLE_TEXT,
@@ -622,7 +624,7 @@ async fn a_sealed_cases_proof_is_encrypted_and_hidden_from_non_members(app: Appl
     let proof = FilingProof::latest_for(&deadline).await?.expect("proof");
 
     assert!(proof.is_encrypted);
-    assert!(proof.storage_path.ends_with(".bin"));
+    assert!(proof.storage_path.ends_with(".enc"));
     let stored = disk.get_with_limit(&proof.storage_path, 1024 * 1024).await?;
     let stored = String::from_utf8_lossy(&stored);
     assert!(
@@ -689,7 +691,7 @@ async fn a_sealed_cases_proof_is_encrypted_and_hidden_from_non_members(app: Appl
 #[laravel::test]
 async fn another_firms_deadline_is_not_found_on_every_route(app: Application) -> laravel::Result<()> {
     let w = world(&app).await?;
-    storage::fake(FILING_PROOFS_DISK)?;
+    storage::fake(VAULT_DISK)?;
     let id = w.deadline_b.id;
 
     app.get(format!("/erp/juridico/prazos/{id}"))
@@ -729,7 +731,7 @@ async fn another_firms_deadline_is_not_found_on_every_route(app: Application) ->
 #[laravel::test]
 async fn each_action_needs_its_permission(app: Application) -> laravel::Result<()> {
     let w = world(&app).await?;
-    storage::fake(FILING_PROOFS_DISK)?;
+    storage::fake(VAULT_DISK)?;
     let assigned = deadline_in(
         w.firm_a.id,
         w.case_a.id,
@@ -895,7 +897,7 @@ async fn new_deadlines_without_an_assignee_land_in_triage_and_the_list_filters_b
 #[laravel::test]
 async fn the_filer_cannot_return_their_own_filing(app: Application) -> laravel::Result<()> {
     let w = world(&app).await?;
-    storage::fake(FILING_PROOFS_DISK)?;
+    storage::fake(VAULT_DISK)?;
     let deadline = deadline_in(
         w.firm_a.id,
         w.case_a.id,
@@ -917,11 +919,11 @@ async fn the_filer_cannot_return_their_own_filing(app: Application) -> laravel::
 }
 
 #[laravel::test]
-async fn sealing_a_case_encrypts_its_existing_proofs_and_unsealing_restores_them(
+async fn sealing_a_case_reencrypts_proof_metadata_without_changing_vault_ciphertext(
     app: Application,
 ) -> laravel::Result<()> {
     let w = world(&app).await?;
-    let disk = storage::fake(FILING_PROOFS_DISK)?;
+    let disk = storage::fake(VAULT_DISK)?;
     let mut case = create!(LegalCase::factory() {
         firm_id: w.firm_a.id,
         title: SEALED_TITLE_TEXT,
@@ -937,14 +939,16 @@ async fn sealing_a_case_encrypts_its_existing_proofs_and_unsealing_restores_them
         .assert_redirect();
     let plain = FilingProof::latest_for(&deadline).await?.expect("proof");
     assert!(!plain.is_encrypted);
+    let stored_before = disk.get_with_limit(&plain.storage_path, 1024 * 1024).await?;
 
     case.seal(w.admin.id).await?;
 
     let sealed = FilingProof::find_or_fail(plain.id).await?;
     assert!(sealed.is_encrypted);
-    assert!(sealed.storage_path.ends_with(".bin"));
-    disk.assert_missing(&plain.storage_path).await;
+    assert!(sealed.storage_path.ends_with(".enc"));
+    assert_eq!(sealed.storage_path, plain.storage_path);
     let stored = disk.get_with_limit(&sealed.storage_path, 1024 * 1024).await?;
+    assert_eq!(stored, stored_before);
     assert!(!String::from_utf8_lossy(&stored).contains(PDF_MARKER));
     assert_ne!(sealed.protocol_number, PROTOCOL);
     assert_ne!(sealed.return_reason.as_deref(), Some("Recibo ilegível"));
@@ -965,9 +969,12 @@ async fn sealing_a_case_encrypts_its_existing_proofs_and_unsealing_restores_them
 
     let restored = FilingProof::find_or_fail(plain.id).await?;
     assert!(!restored.is_encrypted);
-    assert!(restored.storage_path.ends_with(".pdf"));
+    assert_eq!(restored.storage_path, plain.storage_path);
     assert_eq!(restored.protocol_number, PROTOCOL);
-    disk.assert_missing(&sealed.storage_path).await;
+    assert_eq!(
+        disk.get_with_limit(&restored.storage_path, 1024 * 1024).await?,
+        stored_before
+    );
     assert!(restored.contents().await?.starts_with(b"%PDF"));
 
     Ok(())

@@ -83,6 +83,9 @@ pub async fn show(
     let court_zone = court_time_zone(&deadline, &legal_case).await?;
     let mut proof_rows = Vec::with_capacity(proofs.len());
     for proof in &proofs {
+        if let Some(document) = crate::services::vault::by_filing_proof(ctx.firm.id, proof.id).await? {
+            crate::services::vault::record_view(user.id, &document).await?;
+        }
         proof_rows.push(ProofRow {
             uploaded_by_name: name_of(proof.uploaded_by_id),
             reviewed_by_name: name_of(proof.reviewed_by_id),

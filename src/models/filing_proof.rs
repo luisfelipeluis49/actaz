@@ -1,22 +1,19 @@
 //! Filing proofs (comprovantes de protocolo) of the deadline workflow (#29, ADR 0015).
 //!
-//! The file lives on the private [`FILING_PROOFS_DISK`] under `firms/{firm}/deadlines/{deadline}/{random}`; the
-//! client's filename is never used or stored. For a sealed case (Art. 189 CPC, #28) the file bytes, the protocol
-//! number and any return reason are encrypted with the application key (`laravel::crypt`), and the path ends in a
-//! neutral `.bin`. Size, MIME type and SHA-256 always describe the plaintext.
+//! New proof files use the Vault's application-level AES-GCM encryption. Old rows remain readable until the
+//! resumable vault migration moves them. Sealed-case protocol numbers and return reasons remain app-key encrypted.
 
 use laravel::auth::policy;
 use laravel::crypt;
-use laravel::http::UploadedFile;
-use laravel::model::{create, model, update};
-use laravel::storage;
+use laravel::db;
+use laravel::model::{model, update};
 use laravel::time::Timestamp;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
+use sha2::Digest;
 
-use crate::config::filesystems::FILING_PROOFS_DISK;
 use crate::models::deadline_workflow::invalid;
 use crate::models::{Deadline, FirmUser, LegalCase, User};
+use crate::services::vault::{self, NewDocument};
 
 /// Upload limit for a proof (5 MiB), well under the 16 MB multipart default so the validator answers first.
 pub const MAX_PROOF_KILOBYTES: u64 = 5 * 1024;
@@ -27,6 +24,12 @@ const MAX_STORED_BYTES: u64 = 4 * MAX_PROOF_KILOBYTES * 1024;
 
 pub const REVIEW_APPROVED: &str = "approved";
 pub const REVIEW_RETURNED: &str = "returned";
+
+enum ResealStep {
+    Complete,
+    MigrateToVault,
+    DeleteOldObject { disk: String, path: String },
+}
 
 #[model]
 pub struct FilingProof {
@@ -47,6 +50,17 @@ pub struct FilingProof {
     pub sha256: String,
     #[default]
     pub is_encrypted: bool,
+    #[default]
+    pub source_cleanup_pending: bool,
+    #[default]
+    #[serde(skip)]
+    pub source_cleanup_disk: Option<String>,
+    #[default]
+    #[serde(skip)]
+    pub source_cleanup_path: Option<String>,
+    #[default]
+    #[serde(skip)]
+    pub erased_at: Option<Timestamp>,
     pub review_status: Option<String>,
     pub reviewed_by_id: Option<i64>,
     pub reviewed_at: Option<Timestamp>,
@@ -58,8 +72,8 @@ pub struct FilingProof {
 }
 
 /// What the filer submits with the proof file.
-pub struct NewFilingProof<'a> {
-    pub file: &'a UploadedFile,
+pub struct NewFilingProof {
+    pub bytes: Vec<u8>,
     pub protocol_number: String,
     pub filed_at: Timestamp,
 }
@@ -78,52 +92,84 @@ impl FilingProofPolicy {
 }
 
 impl FilingProof {
-    /// Stores the upload on the private disk (encrypted for a sealed case) and records it.
+    /// Stores the upload in the Vault, encrypted before it reaches storage.
     pub async fn store(
         deadline: &Deadline,
         legal_case: &LegalCase,
         actor: &User,
-        new: NewFilingProof<'_>,
+        new: NewFilingProof,
     ) -> laravel::Result<FilingProof> {
-        let bytes = new.file.bytes().await?;
-        let mime = new
-            .file
-            .content_type()
+        let NewFilingProof {
+            bytes,
+            protocol_number: submitted_protocol_number,
+            filed_at,
+        } = new;
+        let mime = vault::sniff_mime(&bytes)
             .filter(|mime| PROOF_MIME_TYPES.contains(mime))
             .ok_or_else(|| invalid("proof", "Envie um arquivo PDF, JPG ou PNG."))?
             .to_string();
-        let sha256 = hex::encode(Sha256::digest(&bytes));
+        if bytes.is_empty() || bytes.len() > MAX_PROOF_KILOBYTES as usize * 1024 {
+            return Err(invalid("proof", "O comprovante deve ter até 5 MB."));
+        }
+        let sha256 = hex::encode(sha2::Sha256::digest(&bytes));
         let size = i64::try_from(bytes.len()).unwrap_or(i64::MAX);
         let sealed = legal_case.is_sealed;
-
-        let directory = format!("firms/{}/deadlines/{}", deadline.firm_id, deadline.id);
-        let name = laravel::str::ulid().to_string().to_lowercase();
-        let disk = storage::disk(FILING_PROOFS_DISK)?;
-        let (storage_path, protocol_number) = if sealed {
-            let path = format!("{directory}/{name}.bin");
-            disk.put(&path, crypt::encrypt_string(&hex::encode(&bytes))?).await?;
-            (path, crypt::encrypt_string(&new.protocol_number)?)
+        let protocol_number = if sealed {
+            crypt::encrypt_string(&submitted_protocol_number)?
         } else {
-            let extension = new.file.extension().unwrap_or("bin");
-            let path = format!("{directory}/{name}.{extension}");
-            disk.put(&path, bytes).await?;
-            (path, new.protocol_number)
+            submitted_protocol_number
         };
-
-        create!(FilingProof {
-            firm_id: deadline.firm_id,
-            deadline_id: deadline.id,
-            uploaded_by_id: Some(actor.id),
-            protocol_number: protocol_number,
-            filed_at: new.filed_at,
-            disk: FILING_PROOFS_DISK,
-            storage_path: storage_path,
-            size: size,
-            mime: mime,
-            sha256: sha256,
-            is_encrypted: sealed,
-        })
-        .await
+        let document_id = vault::reserve_document_id().await?;
+        let prepared = Box::pin(vault::prepare_document(
+            deadline.firm_id,
+            document_id,
+            "Comprovante de protocolo",
+            bytes,
+        ))
+        .await?;
+        let insert = Box::pin(db::transaction(async |tx| {
+            let proof_id = tx
+                .query(
+                    "INSERT INTO filing_proofs (firm_id,deadline_id,uploaded_by_id,protocol_number,filed_at,disk,
+                        storage_path,size,mime,sha256,is_encrypted,source_cleanup_pending,created_at,updated_at)
+                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,FALSE,now(),now()) RETURNING id",
+                )
+                .bind(deadline.firm_id)
+                .bind(deadline.id)
+                .bind(Some(actor.id))
+                .bind(&protocol_number)
+                .bind(filed_at)
+                .bind(&prepared.disk)
+                .bind(&prepared.storage_path)
+                .bind(size)
+                .bind(&mime)
+                .bind(&sha256)
+                .bind(sealed)
+                .scalar::<i64>()
+                .await?
+                .ok_or_else(|| laravel::abort(500))?;
+            let input = NewDocument {
+                title: "Comprovante de protocolo",
+                kind: "receipt",
+                legal_case_id: Some(legal_case.id),
+                contact_id: legal_case.contact_id,
+                uploaded_by_id: Some(actor.id),
+                retention_obligation: true,
+                source_filing_proof_id: Some(proof_id),
+                record_upload: true,
+            };
+            vault::insert_prepared(tx, &prepared, &input, Some(proof_id)).await?;
+            Ok(proof_id)
+        }))
+        .await;
+        let proof_id = match insert {
+            Ok(id) => id,
+            Err(error) => {
+                let _ = vault::discard_object(&prepared.storage_path).await;
+                return Err(error);
+            }
+        };
+        FilingProof::find_or_fail(proof_id).await
     }
 
     /// The deadline's most recent proof: the one a double-check reviews.
@@ -157,10 +203,16 @@ impl FilingProof {
     }
 
     pub fn protocol_number_text(&self) -> laravel::Result<String> {
+        if self.erased_at.is_some() {
+            return Ok("Documento eliminado".to_string());
+        }
         self.reveal(&self.protocol_number)
     }
 
     pub fn return_reason_text(&self) -> laravel::Result<Option<String>> {
+        if self.erased_at.is_some() {
+            return Ok(None);
+        }
         self.return_reason
             .as_deref()
             .map(|reason| self.reveal(reason))
@@ -169,7 +221,18 @@ impl FilingProof {
 
     /// The plaintext file, decrypted when stored encrypted.
     pub async fn contents(&self) -> laravel::Result<Vec<u8>> {
-        let stored = storage::disk(&self.disk)?
+        if self.erased_at.is_some() {
+            return Err(laravel::abort_with(410, "Documento eliminado pelo prazo de retenção."));
+        }
+        if let Some(document) = vault::by_filing_proof(self.firm_id, self.id).await? {
+            let contents = vault::contents(&document).await?;
+            if contents.len() as i64 != self.size || hex::encode(sha2::Sha256::digest(&contents)) != self.sha256 {
+                return Err(laravel::abort(500));
+            }
+            return Ok(contents);
+        }
+
+        let stored = laravel::storage::disk(&self.disk)?
             .get_with_limit(&self.storage_path, MAX_STORED_BYTES)
             .await?;
         if !self.is_encrypted {
@@ -186,44 +249,28 @@ impl FilingProof {
         let deadline_ids = Deadline::query()
             .filter(Deadline::firm_id.eq(firm_id) & Deadline::legal_case_id.eq(case_id))
             .select_column(Deadline::id);
-        let proofs = FilingProof::query()
+        let proof_ids = FilingProof::query()
             .filter(
                 FilingProof::firm_id.eq(firm_id)
                     & FilingProof::deadline_id.is_in(deadline_ids)
-                    & FilingProof::is_encrypted.eq(!sealed),
+                    & FilingProof::erased_at.is_null(),
             )
+            .select_column(FilingProof::id)
             .get()
             .await?;
-        for mut proof in proofs {
-            let bytes = proof.contents().await?;
-            let protocol_number = proof.protocol_number_text()?;
-            let return_reason = proof.return_reason_text()?;
-            let old_path = proof.storage_path.clone();
-            let directory = old_path.rsplit_once('/').map_or("", |(dir, _)| dir).to_string();
-            let name = laravel::str::ulid().to_string().to_lowercase();
-            let disk = storage::disk(&proof.disk)?;
-
-            let (storage_path, protocol_number, return_reason) = if sealed {
-                let path = format!("{directory}/{name}.bin");
-                disk.put(&path, crypt::encrypt_string(&hex::encode(&bytes))?).await?;
-                (
-                    path,
-                    crypt::encrypt_string(&protocol_number)?,
-                    return_reason.map(|r| crypt::encrypt_string(&r)).transpose()?,
-                )
-            } else {
-                let path = format!("{directory}/{name}.{}", extension_for(&proof.mime));
-                disk.put(&path, bytes).await?;
-                (path, protocol_number, return_reason)
-            };
-            update!(proof {
-                storage_path: storage_path,
-                protocol_number: protocol_number,
-                return_reason: return_reason,
-                is_encrypted: sealed,
-            })
-            .await?;
-            disk.delete(&old_path).await?;
+        for proof_id in proof_ids {
+            loop {
+                match Box::pin(reseal_one(firm_id, proof_id, sealed)).await? {
+                    ResealStep::Complete => break,
+                    ResealStep::MigrateToVault => {
+                        crate::console::vault::migrate_one(firm_id, proof_id).await?;
+                    }
+                    ResealStep::DeleteOldObject { disk, path } => {
+                        laravel::storage::disk(&disk)?.delete(&path).await?;
+                        break;
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -260,6 +307,111 @@ impl FilingProof {
         }
         Ok(value.to_string())
     }
+}
+
+async fn reseal_one(firm_id: i64, proof_id: i64, sealed: bool) -> laravel::Result<ResealStep> {
+    Box::pin(db::transaction(async |tx| {
+        let proof = tx
+            .query("SELECT * FROM filing_proofs WHERE firm_id=$1 AND id=$2 FOR UPDATE")
+            .bind(firm_id)
+            .bind(proof_id)
+            .select_as::<FilingProof>()
+            .await?
+            .into_iter()
+            .next()
+            .ok_or_else(|| laravel::abort(404))?;
+        if proof.erased_at.is_some() {
+            return Ok(ResealStep::Complete);
+        }
+
+        let linked_document = tx
+            .query("SELECT disk,storage_path FROM vault_documents WHERE firm_id=$1 AND source_filing_proof_id=$2")
+            .bind(firm_id)
+            .bind(proof_id)
+            .select_as::<(String, String)>()
+            .await?
+            .into_iter()
+            .next();
+        if let Some((document_disk, document_path)) = linked_document {
+            if proof.source_cleanup_pending || proof.disk != document_disk || proof.storage_path != document_path {
+                return Ok(ResealStep::MigrateToVault);
+            }
+            if proof.is_encrypted == sealed {
+                return Ok(ResealStep::Complete);
+            }
+
+            let protocol_number = proof.protocol_number_text()?;
+            let return_reason = proof.return_reason_text()?;
+            let protocol_number = if sealed {
+                crypt::encrypt_string(&protocol_number)?
+            } else {
+                protocol_number
+            };
+            let return_reason = if sealed {
+                return_reason.map(|reason| crypt::encrypt_string(&reason)).transpose()?
+            } else {
+                return_reason
+            };
+            tx.query(
+                "UPDATE filing_proofs SET protocol_number=$1,return_reason=$2,is_encrypted=$3,updated_at=now()
+                 WHERE firm_id=$4 AND id=$5",
+            )
+            .bind(protocol_number)
+            .bind(return_reason)
+            .bind(sealed)
+            .bind(firm_id)
+            .bind(proof_id)
+            .update()
+            .await?;
+            return Ok(ResealStep::Complete);
+        }
+
+        if proof.source_cleanup_pending {
+            return Err(laravel::abort(500));
+        }
+        if proof.is_encrypted == sealed {
+            return Ok(ResealStep::Complete);
+        }
+
+        let bytes = proof.contents().await?;
+        let old_path = proof.storage_path.clone();
+        let directory = old_path.rsplit_once('/').map_or("", |(dir, _)| dir).to_string();
+        let name = laravel::str::ulid().to_string().to_lowercase();
+        let disk = laravel::storage::disk(&proof.disk)?;
+        let protocol_number = proof.protocol_number_text()?;
+        let return_reason = proof.return_reason_text()?;
+        let (storage_path, protocol_number, return_reason) = if sealed {
+            let path = format!("{directory}/{name}.bin");
+            disk.put(&path, crypt::encrypt_string(&hex::encode(&bytes))?).await?;
+            (
+                path,
+                crypt::encrypt_string(&protocol_number)?,
+                return_reason.map(|reason| crypt::encrypt_string(&reason)).transpose()?,
+            )
+        } else {
+            let path = format!("{directory}/{name}.{}", extension_for(&proof.mime));
+            disk.put(&path, bytes).await?;
+            (path, protocol_number, return_reason)
+        };
+        tx.query(
+            "UPDATE filing_proofs SET disk=$1,storage_path=$2,protocol_number=$3,return_reason=$4,
+                is_encrypted=$5,updated_at=now() WHERE firm_id=$6 AND id=$7",
+        )
+        .bind(&proof.disk)
+        .bind(&storage_path)
+        .bind(protocol_number)
+        .bind(return_reason)
+        .bind(sealed)
+        .bind(firm_id)
+        .bind(proof_id)
+        .update()
+        .await?;
+        Ok(ResealStep::DeleteOldObject {
+            disk: proof.disk,
+            path: old_path,
+        })
+    }))
+    .await
 }
 
 fn extension_for(mime: &str) -> &'static str {

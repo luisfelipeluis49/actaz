@@ -343,9 +343,19 @@ impl LegalCase {
             .await?;
         }
         if sealed || was_sealed {
-            crate::models::Publication::reseal_for_case(self.firm_id, self.id, sealed).await?;
+            Box::pin(crate::models::Publication::reseal_for_case(
+                self.firm_id,
+                self.id,
+                sealed,
+            ))
+            .await?;
             // Filing proofs of its deadlines follow it too (#29, ADR 0015).
-            crate::models::FilingProof::reseal_for_case(self.firm_id, self.id, sealed).await?;
+            Box::pin(crate::models::FilingProof::reseal_for_case(
+                self.firm_id,
+                self.id,
+                sealed,
+            ))
+            .await?;
         }
         Ok(())
     }

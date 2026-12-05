@@ -82,6 +82,7 @@ pub async fn store(
                     "publications_scrubbed": report.publications_scrubbed,
                     "revisions_deleted": report.revisions_deleted,
                     "views_deleted": report.views_deleted,
+                    "vault_documents_erased": report.vault_documents_erased,
                 }),
                 "Pedido de eliminação atendido: o prazo de retenção terminou e os dados sujeitos a ele foram \
                  eliminados."
