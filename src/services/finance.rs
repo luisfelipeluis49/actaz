@@ -1226,22 +1226,8 @@ pub async fn create_titles(firm_id: i64, input: NewTitle<'_>) -> laravel::Result
                 .insert()
                 .await?;
             }
-            if input.kind == "receber" && let Some(contact_id) = input.contact_id {
-                let channels = tx.query("SELECT email,phone,timezone FROM contacts WHERE firm_id=$1 AND id=$2")
-                    .bind(firm_id).bind(contact_id).select_one_as::<(Option<String>,Option<String>,String)>().await?;
-                if let Some((email,phone,timezone)) = channels {
-                    let destinations = [("email",email.is_some()),("whatsapp",phone.is_some())];
-                    for offset in crate::services::finance_collection::DEFAULT_REMINDER_OFFSETS {
-                        let reminder_date = crate::services::finance_collection::next_reminder_date(
-                            due.checked_add(i64::from(offset).days()).map_err(|_|laravel::abort(500))?);
-                        for (channel,available) in destinations {
-                            if !available { continue; }
-                            tx.query("INSERT INTO collection_reminders(firm_id,title_id,offset_days,channel,timezone,scheduled_at)
-                                VALUES($1,$2,$3,$4,$5,(($6::date + time '09:00') AT TIME ZONE $5))")
-                                .bind(firm_id).bind(id).bind(offset).bind(channel).bind(&timezone).bind(reminder_date.to_string()).insert().await?;
-                        }
-                    }
-                }
+            if input.kind == "receber" {
+                initialize_receivable_collection(tx, firm_id, id, due, input.contact_id).await?;
             }
             audit_tx(
                 tx,
@@ -1261,6 +1247,67 @@ pub async fn create_titles(firm_id: i64, input: NewTitle<'_>) -> laravel::Result
         Ok(ids)
     })
     .await
+}
+
+async fn initialize_receivable_collection(
+    tx: &mut AnyTransaction<'_>,
+    firm_id: i64,
+    title_id: i64,
+    due_on: laravel::time::civil::Date,
+    contact_id: Option<i64>,
+) -> laravel::Result<()> {
+    tx.query(
+        "INSERT INTO finance_title_charges(firm_id,title_id) VALUES($1,$2) ON CONFLICT (firm_id,title_id) DO NOTHING",
+    )
+    .bind(firm_id)
+    .bind(title_id)
+    .insert()
+    .await?;
+
+    let Some(contact_id) = contact_id else {
+        return Ok(());
+    };
+    let Some((contact_type, email, phone, timezone)) = tx
+        .query("SELECT contact_type,email,phone,timezone FROM contacts WHERE firm_id=$1 AND id=$2")
+        .bind(firm_id)
+        .bind(contact_id)
+        .select_one_as::<(String, Option<String>, Option<String>, String)>()
+        .await?
+    else {
+        return Err(laravel::abort(404));
+    };
+    let destinations = [("email", email.is_some()), ("whatsapp", phone.is_some())];
+    for offset in crate::services::finance_collection::DEFAULT_REMINDER_OFFSETS {
+        let reminder_date = crate::services::finance_collection::next_reminder_date(
+            due_on
+                .checked_add(i64::from(offset).days())
+                .map_err(|_| laravel::abort(500))?,
+        );
+        for (channel, available) in destinations {
+            if !available {
+                continue;
+            }
+            let status = if contact_type == "client" {
+                "agendada"
+            } else {
+                "sem_destinatario"
+            };
+            tx.query(
+                "INSERT INTO collection_reminders(firm_id,title_id,offset_days,channel,timezone,scheduled_at,status)
+                VALUES($1,$2,$3,$4,$5,(($6::date + time '09:00') AT TIME ZONE $5),$7)",
+            )
+            .bind(firm_id)
+            .bind(title_id)
+            .bind(offset)
+            .bind(channel)
+            .bind(&timezone)
+            .bind(reminder_date.to_string())
+            .bind(status)
+            .insert()
+            .await?;
+        }
+    }
+    Ok(())
 }
 
 /// Creates one receivable through the finance-title rules inside a caller-owned transaction.
@@ -1373,6 +1420,9 @@ pub async fn create_title_in_transaction(
             .bind(input.legal_case_id)
             .insert()
             .await?;
+    }
+    if input.kind == "receber" {
+        initialize_receivable_collection(tx, firm_id, id, due, input.contact_id).await?;
     }
     audit_tx(
         tx,
