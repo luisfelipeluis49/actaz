@@ -561,10 +561,8 @@ pub async fn reverse_entry(
     audit_user_id: i64,
     occurred_on: &str,
 ) -> laravel::Result<i64> {
-    db::transaction(async |tx| {
-        reverse_entry_tx(tx, firm_id, id, reason, created_by, audit_user_id, occurred_on).await
-    })
-    .await
+    db::transaction(async |tx| reverse_entry_tx(tx, firm_id, id, reason, created_by, audit_user_id, occurred_on).await)
+        .await
 }
 
 pub(crate) struct ReverseEntryText<'a> {
@@ -699,7 +697,10 @@ pub(crate) async fn reverse_entry_tx_with_text(
             .unwrap_or(false);
         if matched {
             let mut errors = InvalidInput::new();
-            errors.add("reason", "Desfaça a conciliação bancária antes de estornar este lançamento.");
+            errors.add(
+                "reason",
+                "Desfaça a conciliação bancária antes de estornar este lançamento.",
+            );
             return Err(errors.into());
         }
     }
@@ -1119,6 +1120,14 @@ pub async fn title_settlements(firm_id: i64, kind: &str) -> laravel::Result<Vec<
 }
 
 pub async fn create_titles(firm_id: i64, input: NewTitle<'_>) -> laravel::Result<Vec<i64>> {
+    db::transaction(async |tx| create_titles_tx(tx, firm_id, input).await).await
+}
+
+pub(crate) async fn create_titles_tx(
+    tx: &mut AnyTransaction<'_>,
+    firm_id: i64,
+    input: NewTitle<'_>,
+) -> laravel::Result<Vec<i64>> {
     if input.installments == 0 || input.installments > 60 {
         let mut errors = InvalidInput::new();
         errors.add("installments", "Informe de 1 a 60 parcelas.");
@@ -1153,7 +1162,7 @@ pub async fn create_titles(firm_id: i64, input: NewTitle<'_>) -> laravel::Result
         .map_err(|_| laravel::abort(422))?;
     let group_id = if input.installments > 1 {
         Some(
-            db::query!("SELECT gen_random_uuid()::text")
+            tx.query("SELECT gen_random_uuid()::text")
                 .scalar::<String>()
                 .await?
                 .ok_or_else(|| laravel::abort(500))?,
@@ -1161,133 +1170,130 @@ pub async fn create_titles(firm_id: i64, input: NewTitle<'_>) -> laravel::Result
     } else {
         None
     };
-    db::transaction(async |tx| {
-        tx.query("SELECT id FROM firms WHERE id = $1 FOR UPDATE")
+    tx.query("SELECT id FROM firms WHERE id = $1 FOR UPDATE")
+        .bind(firm_id)
+        .select_as::<(i64,)>()
+        .await?
+        .first()
+        .ok_or_else(|| laravel::abort(404))?;
+    let nature = tx
+        .query("SELECT nature FROM finance_categories WHERE firm_id = $1 AND id = $2 AND active FOR SHARE")
+        .bind(firm_id)
+        .bind(input.category_id)
+        .scalar::<String>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    let expected = if input.kind == "receber" { "receita" } else { "despesa" };
+    if !["pagar", "receber"].contains(&input.kind) || nature != expected {
+        let mut errors = InvalidInput::new();
+        errors.add(
+            "category_id",
+            "Selecione uma categoria ativa e compatível com o título.",
+        );
+        return Err(errors.into());
+    }
+    if let Some(account_id) = input.default_account_id {
+        let active = tx
+            .query("SELECT active FROM finance_accounts WHERE firm_id = $1 AND id = $2 FOR SHARE")
             .bind(firm_id)
+            .bind(account_id)
+            .scalar::<bool>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+        if !active {
+            let mut errors = InvalidInput::new();
+            errors.add("default_account_id", "Selecione uma conta ativa.");
+            return Err(errors.into());
+        }
+    }
+    for contact_id in [input.contact_id].into_iter().flatten() {
+        tx.query("SELECT id FROM contacts WHERE firm_id = $1 AND id = $2")
+            .bind(firm_id)
+            .bind(contact_id)
             .select_as::<(i64,)>()
             .await?
             .first()
             .ok_or_else(|| laravel::abort(404))?;
-        let nature = tx
-            .query("SELECT nature FROM finance_categories WHERE firm_id = $1 AND id = $2 AND active FOR SHARE")
+    }
+    for legal_case_id in [input.legal_case_id].into_iter().flatten() {
+        tx.query("SELECT id FROM legal_cases WHERE firm_id = $1 AND id = $2")
             .bind(firm_id)
-            .bind(input.category_id)
-            .scalar::<String>()
+            .bind(legal_case_id)
+            .select_as::<(i64,)>()
             .await?
+            .first()
             .ok_or_else(|| laravel::abort(404))?;
-        let expected = if input.kind == "receber" { "receita" } else { "despesa" };
-        if !["pagar", "receber"].contains(&input.kind) || nature != expected {
-            let mut errors = InvalidInput::new();
-            errors.add(
-                "category_id",
-                "Selecione uma categoria ativa e compatível com o título.",
-            );
-            return Err(errors.into());
-        }
-        if let Some(account_id) = input.default_account_id {
-            let active = tx
-                .query("SELECT active FROM finance_accounts WHERE firm_id = $1 AND id = $2 FOR SHARE")
-                .bind(firm_id)
-                .bind(account_id)
-                .scalar::<bool>()
-                .await?
-                .ok_or_else(|| laravel::abort(404))?;
-            if !active {
-                let mut errors = InvalidInput::new();
-                errors.add("default_account_id", "Selecione uma conta ativa.");
-                return Err(errors.into());
-            }
-        }
-        for contact_id in [input.contact_id].into_iter().flatten() {
-            tx.query("SELECT id FROM contacts WHERE firm_id = $1 AND id = $2")
-                .bind(firm_id)
-                .bind(contact_id)
-                .select_as::<(i64,)>()
-                .await?
-                .first()
-                .ok_or_else(|| laravel::abort(404))?;
-        }
-        for legal_case_id in [input.legal_case_id].into_iter().flatten() {
-            tx.query("SELECT id FROM legal_cases WHERE firm_id = $1 AND id = $2")
-                .bind(firm_id)
-                .bind(legal_case_id)
-                .select_as::<(i64,)>()
-                .await?
-                .first()
-                .ok_or_else(|| laravel::abort(404))?;
-        }
-        let mut ids = Vec::with_capacity(usize::from(input.installments));
-        let base = input.amount_cents / i64::from(input.installments);
-        let remainder = input.amount_cents % i64::from(input.installments);
-        let mut installment_due = due;
-        for index in 0..input.installments {
-            let amount = base + if index == 0 { remainder } else { 0 };
-            let due_on = installment_due.to_string();
-            installment_due = add_months_cc132(installment_due, 1);
-            let id = tx
-                .query(
-                    "INSERT INTO finance_titles (firm_id, kind, category_id, default_account_id, description,
-                 document_number, issued_on, due_on, competence_month, amount_cents, installment_group_id,
-                 installment_index, installment_total, created_by)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7::date,$8::date,$9::date,$10,$11::uuid,$12,$13,$14) RETURNING id",
-                )
-                .bind(firm_id)
-                .bind(input.kind)
-                .bind(input.category_id)
-                .bind(input.default_account_id)
-                .bind(&encrypted)
-                .bind(input.document_number)
-                .bind(input.issued_on)
-                .bind(&due_on)
-                .bind(input.competence_month)
-                .bind(amount)
-                .bind(group_id.as_deref())
-                .bind(if input.installments > 1 {
-                    Some(i16::from(index + 1))
-                } else {
-                    None
-                })
-                .bind(if input.installments > 1 {
-                    Some(i16::from(input.installments))
-                } else {
-                    None
-                })
-                .bind(input.created_by)
-                .insert_returning_id()
-                .await?
-                .ok_or_else(|| laravel::abort(500))?;
-            if input.contact_id.is_some() || input.legal_case_id.is_some() {
-                tx.query(
-                    "INSERT INTO finance_title_links (firm_id,title_id,contact_id,legal_case_id) VALUES ($1,$2,$3,$4)",
-                )
-                .bind(firm_id)
-                .bind(id)
-                .bind(input.contact_id)
-                .bind(input.legal_case_id)
-                .insert()
-                .await?;
-            }
-            if input.kind == "receber" {
-                initialize_receivable_collection(tx, firm_id, id, due, input.contact_id).await?;
-            }
-            audit_tx(
-                tx,
-                AuditEvent {
-                    firm_id,
-                    user_id: input.audit_user_id,
-                    action: "finance.title.created",
-                    subject_type: "FinanceTitle",
-                    subject_id: Some(id),
-                    subject_key: None,
-                    metadata: json!({"kind": input.kind}),
-                },
+    }
+    let mut ids = Vec::with_capacity(usize::from(input.installments));
+    let base = input.amount_cents / i64::from(input.installments);
+    let remainder = input.amount_cents % i64::from(input.installments);
+    let mut installment_due = due;
+    for index in 0..input.installments {
+        let amount = base + if index == 0 { remainder } else { 0 };
+        let due_on = installment_due.to_string();
+        installment_due = add_months_cc132(installment_due, 1);
+        let id = tx
+            .query(
+                "INSERT INTO finance_titles (firm_id, kind, category_id, default_account_id, description,
+             document_number, issued_on, due_on, competence_month, amount_cents, installment_group_id,
+             installment_index, installment_total, created_by)
+             VALUES ($1,$2,$3,$4,$5,$6,$7::date,$8::date,$9::date,$10,$11::uuid,$12,$13,$14) RETURNING id",
             )
+            .bind(firm_id)
+            .bind(input.kind)
+            .bind(input.category_id)
+            .bind(input.default_account_id)
+            .bind(&encrypted)
+            .bind(input.document_number)
+            .bind(input.issued_on)
+            .bind(&due_on)
+            .bind(input.competence_month)
+            .bind(amount)
+            .bind(group_id.as_deref())
+            .bind(if input.installments > 1 {
+                Some(i16::from(index + 1))
+            } else {
+                None
+            })
+            .bind(if input.installments > 1 {
+                Some(i16::from(input.installments))
+            } else {
+                None
+            })
+            .bind(input.created_by)
+            .insert_returning_id()
+            .await?
+            .ok_or_else(|| laravel::abort(500))?;
+        if input.contact_id.is_some() || input.legal_case_id.is_some() {
+            tx.query(
+                "INSERT INTO finance_title_links (firm_id,title_id,contact_id,legal_case_id) VALUES ($1,$2,$3,$4)",
+            )
+            .bind(firm_id)
+            .bind(id)
+            .bind(input.contact_id)
+            .bind(input.legal_case_id)
+            .insert()
             .await?;
-            ids.push(id);
         }
-        Ok(ids)
-    })
-    .await
+        if input.kind == "receber" {
+            initialize_receivable_collection(tx, firm_id, id, due, input.contact_id).await?;
+        }
+        audit_tx(
+            tx,
+            AuditEvent {
+                firm_id,
+                user_id: input.audit_user_id,
+                action: "finance.title.created",
+                subject_type: "FinanceTitle",
+                subject_id: Some(id),
+                subject_key: None,
+                metadata: json!({"kind": input.kind}),
+            },
+        )
+        .await?;
+        ids.push(id);
+    }
+    Ok(ids)
 }
 
 async fn initialize_receivable_collection(
@@ -1666,10 +1672,18 @@ async fn settle_title_tx_source(
     .await?;
     crate::services::case_expenses::sync_title_lifecycle_tx(tx, firm_id, title_id).await?;
     if paid + input.principal_cents == title.0 {
-        tx.query("UPDATE collection_outbox SET status='cancelado' WHERE firm_id=$1 AND title_id=$2 AND status='pendente'")
-            .bind(firm_id).bind(title_id).update().await?;
+        tx.query(
+            "UPDATE collection_outbox SET status='cancelado' WHERE firm_id=$1 AND title_id=$2 AND status='pendente'",
+        )
+        .bind(firm_id)
+        .bind(title_id)
+        .update()
+        .await?;
         tx.query("UPDATE collection_reminders SET active=false WHERE firm_id=$1 AND title_id=$2 AND active=true")
-            .bind(firm_id).bind(title_id).update().await?;
+            .bind(firm_id)
+            .bind(title_id)
+            .update()
+            .await?;
     }
     audit_tx(
         tx,

@@ -430,12 +430,21 @@ async fn reimbursement_requires_receipts_creates_title_and_finishes_on_settlemen
             .await?
             .is_empty()
     );
-    let title = query!("SELECT description,amount_cents FROM finance_titles WHERE firm_id={firm.id} AND id={title_id}")
-        .select_one_as::<(Encrypted<String>, i64)>()
-        .await?
-        .unwrap();
+    let title = query!(
+        "SELECT description,amount_cents,due_on::text FROM finance_titles WHERE firm_id={firm.id} AND id={title_id}"
+    )
+    .select_one_as::<(Encrypted<String>, i64, String)>()
+    .await?
+    .unwrap();
     assert_eq!(title.0.as_str(), "Reembolso de despesas — Ref. 04/2027");
     assert_eq!(title.1, 12_345);
+    assert_eq!(title.2, "2027-05-10");
+    assert_eq!(
+        query!("SELECT multa_bps,encargos_mode,contratual_monthly_bps FROM finance_title_charges WHERE firm_id={firm.id} AND title_id={title_id}")
+            .select_one_as::<(i32, String, Option<i32>)>()
+            .await?,
+        Some((0, "legal".into(), None))
+    );
     assert_eq!(
         query!("SELECT metadata FROM activity_log WHERE firm_id={firm.id} AND action='finance.expense.reimbursement_requested' AND subject_id={title_id}")
             .scalar::<serde_json::Value>()
