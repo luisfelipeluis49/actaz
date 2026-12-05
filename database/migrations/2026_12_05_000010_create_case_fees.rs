@@ -62,6 +62,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             FOREIGN KEY(firm_id,opposing_contact_id) REFERENCES contacts(firm_id,id) ON DELETE RESTRICT,
             FOREIGN KEY(firm_id,responsible_membership_id) REFERENCES firm_user(firm_id,id) ON DELETE RESTRICT,
             FOREIGN KEY(firm_id,receivable_title_id) REFERENCES finance_titles(firm_id,id) ON DELETE RESTRICT,
+            FOREIGN KEY(firm_id,settlement_id) REFERENCES finance_title_settlements(firm_id,id) ON DELETE RESTRICT,
             FOREIGN KEY(firm_id,created_by) REFERENCES firm_user(firm_id,id) ON DELETE RESTRICT,
             CHECK ((stage='previsao_condicional' AND receivable_title_id IS NULL AND settlement_id IS NULL)
                 OR (stage='a_receber' AND receivable_title_id IS NOT NULL AND settlement_id IS NULL)
@@ -81,11 +82,21 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         "CREATE TABLE case_fee_distributions (
             id BIGSERIAL PRIMARY KEY, firm_id BIGINT NOT NULL, event_id BIGINT NOT NULL, member_id BIGINT,
             owner_kind TEXT NOT NULL CHECK(owner_kind IN ('firm','lawyer','holding')),
-            amount_cents BIGINT NOT NULL CHECK(amount_cents >= 0), category_code TEXT NOT NULL,
+            amount_cents BIGINT NOT NULL CHECK(amount_cents >= 0), category_code TEXT NOT NULL, finance_title_id BIGINT,
             created_at TIMESTAMPTZ NOT NULL DEFAULT now(), UNIQUE(firm_id,id),
             FOREIGN KEY(firm_id,event_id) REFERENCES case_fee_events(firm_id,id) ON DELETE RESTRICT,
-            FOREIGN KEY(firm_id,member_id) REFERENCES firm_user(firm_id,id) ON DELETE RESTRICT
+            FOREIGN KEY(firm_id,member_id) REFERENCES firm_user(firm_id,id) ON DELETE RESTRICT,
+            FOREIGN KEY(firm_id,finance_title_id) REFERENCES finance_titles(firm_id,id) ON DELETE RESTRICT,
+            UNIQUE(firm_id,finance_title_id),
+            CHECK ((owner_kind='firm' AND category_code='honorarios_sucumbencia' AND member_id IS NULL)
+                OR (owner_kind='lawyer' AND member_id IS NOT NULL AND category_code IN ('honorarios_sucumbencia','sucumbencia_devida_advogado'))
+                OR (owner_kind='holding' AND category_code='sucumbencia_pendente_rateio')),
+            CHECK (finance_title_id IS NULL OR (owner_kind='lawyer' AND category_code='sucumbencia_devida_advogado'))
         )",
+        "CREATE FUNCTION case_fee_distribution_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION 'case fee distributions are append only'; END; $$",
+        "CREATE TRIGGER case_fee_distribution_immutable BEFORE UPDATE OR DELETE ON case_fee_distributions
+            FOR EACH ROW EXECUTE FUNCTION case_fee_distribution_immutable()",
         "CREATE TABLE sucumbencia_split_agreements (
             id BIGSERIAL PRIMARY KEY, firm_id BIGINT NOT NULL REFERENCES firms(id) ON DELETE RESTRICT,
             member_id BIGINT NOT NULL, firm_bps INTEGER NOT NULL CHECK(firm_bps BETWEEN 0 AND 10000),
@@ -102,33 +113,47 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             client_contact_id BIGINT NOT NULL, amount_cents BIGINT NOT NULL CHECK(amount_cents > 0),
             recorded_on DATE NOT NULL, evidence_reference_encrypted TEXT,
             created_by BIGINT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), UNIQUE(firm_id,id),
+            UNIQUE(firm_id,event_id),
             FOREIGN KEY(firm_id,event_id) REFERENCES case_fee_events(firm_id,id) ON DELETE RESTRICT,
             FOREIGN KEY(firm_id,client_contact_id) REFERENCES contacts(firm_id,id) ON DELETE RESTRICT,
             FOREIGN KEY(firm_id,created_by) REFERENCES firm_user(firm_id,id) ON DELETE RESTRICT
         )",
         "CREATE TABLE case_fee_destaque_requests (
             id BIGSERIAL PRIMARY KEY, firm_id BIGINT NOT NULL, legal_case_id BIGINT NOT NULL, agreement_id BIGINT NOT NULL,
-            event_id BIGINT, lifting_reference_encrypted TEXT NOT NULL,
+            event_id BIGINT NOT NULL, lifting_reference_encrypted TEXT NOT NULL,
             status TEXT NOT NULL DEFAULT 'rascunho' CHECK(status IN ('rascunho','pronto_para_protocolo','protocolado')),
             ended_mandate_confirmed BOOLEAN NOT NULL DEFAULT FALSE,
             created_by BIGINT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-            UNIQUE(firm_id,id), FOREIGN KEY(firm_id,legal_case_id) REFERENCES legal_cases(firm_id,id) ON DELETE RESTRICT,
+            UNIQUE(firm_id,id), UNIQUE(firm_id,event_id), FOREIGN KEY(firm_id,legal_case_id) REFERENCES legal_cases(firm_id,id) ON DELETE RESTRICT,
             FOREIGN KEY(firm_id,agreement_id) REFERENCES case_fee_agreements(firm_id,id) ON DELETE RESTRICT,
             FOREIGN KEY(firm_id,event_id) REFERENCES case_fee_events(firm_id,id) ON DELETE RESTRICT,
             FOREIGN KEY(firm_id,created_by) REFERENCES firm_user(firm_id,id) ON DELETE RESTRICT
         )",
         "CREATE FUNCTION case_fee_agreement_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
-            BEGIN RAISE EXCEPTION 'case fee agreements are append only'; END;
+            BEGIN
+                IF current_setting('actaz.case_fee_key_rotation',true)='on'
+                   AND (to_jsonb(NEW)-'contract_reference_encrypted'-'retention_clause_encrypted') =
+                       (to_jsonb(OLD)-'contract_reference_encrypted'-'retention_clause_encrypted') THEN RETURN NEW; END IF;
+                RAISE EXCEPTION 'case fee agreements are append only';
+            END;
         $$",
         "CREATE TRIGGER case_fee_agreement_immutable BEFORE UPDATE OR DELETE ON case_fee_agreements
             FOR EACH ROW EXECUTE FUNCTION case_fee_agreement_immutable()",
         "CREATE FUNCTION case_fee_split_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
-            BEGIN RAISE EXCEPTION 'sucumbencia split agreements are append only'; END;
+            BEGIN
+                IF current_setting('actaz.case_fee_key_rotation',true)='on'
+                   AND (to_jsonb(NEW)-'signed_reference_encrypted') = (to_jsonb(OLD)-'signed_reference_encrypted') THEN RETURN NEW; END IF;
+                RAISE EXCEPTION 'sucumbencia split agreements are append only';
+            END;
         $$",
         "CREATE TRIGGER case_fee_split_immutable BEFORE UPDATE OR DELETE ON sucumbencia_split_agreements
             FOR EACH ROW EXECUTE FUNCTION case_fee_split_immutable()",
         "CREATE FUNCTION case_fee_event_transition_guard() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN
+                IF TG_OP='DELETE' THEN RAISE EXCEPTION 'case fee events are retained'; END IF;
+                IF current_setting('actaz.case_fee_key_rotation',true)='on'
+                   AND (to_jsonb(NEW)-'evidence_reference_encrypted'-'cancel_reason_encrypted') =
+                       (to_jsonb(OLD)-'evidence_reference_encrypted'-'cancel_reason_encrypted') THEN RETURN NEW; END IF;
                 IF NEW.stage IS DISTINCT FROM OLD.stage AND NOT (
                     (OLD.stage='previsao_condicional' AND NEW.stage IN ('a_receber','cancelado')) OR
                     (OLD.stage='a_receber' AND NEW.stage IN ('receita_realizada','cancelado'))
@@ -140,8 +165,99 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
                 RETURN NEW;
             END;
         $$",
-        "CREATE TRIGGER case_fee_event_transition_guard BEFORE UPDATE ON case_fee_events
+        "CREATE TRIGGER case_fee_event_transition_guard BEFORE UPDATE OR DELETE ON case_fee_events
             FOR EACH ROW EXECUTE FUNCTION case_fee_event_transition_guard()",
+        "CREATE FUNCTION case_fee_transition_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF TG_OP='DELETE' THEN RAISE EXCEPTION 'case fee event transitions are append only'; END IF;
+                IF current_setting('actaz.case_fee_key_rotation',true)='on'
+                   AND (to_jsonb(NEW)-'evidence_reference_encrypted')=(to_jsonb(OLD)-'evidence_reference_encrypted') THEN RETURN NEW; END IF;
+                RAISE EXCEPTION 'case fee event transitions are append only';
+            END;
+        $$",
+        "CREATE TRIGGER case_fee_transition_immutable BEFORE UPDATE OR DELETE ON case_fee_event_transitions
+            FOR EACH ROW EXECUTE FUNCTION case_fee_transition_immutable()",
+        "CREATE FUNCTION case_fee_reciprocal_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF TG_OP='DELETE' THEN RAISE EXCEPTION 'reciprocal fee obligations are retained'; END IF;
+                IF current_setting('actaz.case_fee_key_rotation',true)='on'
+                   AND (to_jsonb(NEW)-'evidence_reference_encrypted')=(to_jsonb(OLD)-'evidence_reference_encrypted') THEN RETURN NEW; END IF;
+                RAISE EXCEPTION 'reciprocal fee obligations are immutable';
+            END;
+        $$",
+        "CREATE TRIGGER case_fee_reciprocal_immutable BEFORE UPDATE OR DELETE ON case_fee_reciprocal_obligations
+            FOR EACH ROW EXECUTE FUNCTION case_fee_reciprocal_immutable()",
+        "CREATE FUNCTION case_fee_destaque_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF TG_OP='DELETE' THEN RAISE EXCEPTION 'destaque requests are retained'; END IF;
+                IF current_setting('actaz.case_fee_key_rotation',true)='on'
+                   AND (to_jsonb(NEW)-'lifting_reference_encrypted')=(to_jsonb(OLD)-'lifting_reference_encrypted') THEN RETURN NEW; END IF;
+                IF NEW.firm_id IS DISTINCT FROM OLD.firm_id OR NEW.legal_case_id IS DISTINCT FROM OLD.legal_case_id
+                   OR NEW.agreement_id IS DISTINCT FROM OLD.agreement_id THEN RAISE EXCEPTION 'destaque request identity is immutable'; END IF;
+                IF NEW.status IS DISTINCT FROM OLD.status AND NOT ((OLD.status='rascunho' AND NEW.status='pronto_para_protocolo')
+                    OR (OLD.status='pronto_para_protocolo' AND NEW.status='protocolado')) THEN
+                    RAISE EXCEPTION 'invalid destaque request transition';
+                END IF;
+                RETURN NEW;
+            END;
+        $$",
+        "CREATE TRIGGER case_fee_destaque_guard BEFORE UPDATE OR DELETE ON case_fee_destaque_requests
+            FOR EACH ROW EXECUTE FUNCTION case_fee_destaque_guard()",
+        "CREATE OR REPLACE FUNCTION finance_title_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+            DECLARE nature TEXT; category_code TEXT; expected_nature TEXT; category_active BOOLEAN; account_active BOOLEAN;
+            BEGIN
+                IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'finance titles are retained'; END IF;
+                IF TG_OP = 'INSERT' AND NEW.status IS DISTINCT FROM 'aberto' THEN
+                    RAISE EXCEPTION 'new finance titles must start open';
+                END IF;
+                IF TG_OP = 'UPDATE' AND current_setting('actaz.finance_title_description_rotation', true) = 'on'
+                   AND NEW.description IS DISTINCT FROM OLD.description
+                   AND (to_jsonb(NEW) - 'description') = (to_jsonb(OLD) - 'description') THEN
+                    RETURN NEW;
+                END IF;
+                IF TG_OP = 'UPDATE' AND (NEW.amount_cents, NEW.kind, NEW.firm_id, NEW.category_id)
+                   IS DISTINCT FROM (OLD.amount_cents, OLD.kind, OLD.firm_id, OLD.category_id)
+                   AND EXISTS (SELECT 1 FROM finance_title_settlements WHERE firm_id = OLD.firm_id AND title_id = OLD.id) THEN
+                    RAISE EXCEPTION 'settled title fields are immutable';
+                END IF;
+                IF TG_OP = 'INSERT' THEN
+                    SELECT c.nature,c.code,c.active INTO nature,category_code,category_active FROM finance_categories c
+                        WHERE c.firm_id=NEW.firm_id AND c.id=NEW.category_id;
+                    expected_nature := CASE WHEN NEW.kind='pagar' AND category_code='sucumbencia_devida_advogado' THEN 'passivo_terceiros'
+                        ELSE CASE NEW.kind WHEN 'pagar' THEN 'despesa' WHEN 'receber' THEN 'receita' ELSE '' END END;
+                    IF NOT FOUND OR category_active IS DISTINCT FROM TRUE OR nature <> expected_nature THEN
+                        RAISE EXCEPTION 'finance title requires an active compatible category';
+                    END IF;
+                    IF NEW.default_account_id IS NOT NULL THEN
+                        SELECT active INTO account_active FROM finance_accounts WHERE firm_id=NEW.firm_id AND id=NEW.default_account_id;
+                        IF account_active IS DISTINCT FROM TRUE THEN RAISE EXCEPTION 'default account must be active'; END IF;
+                    END IF;
+                END IF;
+                IF TG_OP = 'UPDATE' AND (NEW.kind IS DISTINCT FROM OLD.kind OR NEW.category_id IS DISTINCT FROM OLD.category_id) THEN
+                    SELECT c.nature,c.code,c.active INTO nature,category_code,category_active FROM finance_categories c
+                        WHERE c.firm_id=NEW.firm_id AND c.id=NEW.category_id;
+                    expected_nature := CASE WHEN NEW.kind='pagar' AND category_code='sucumbencia_devida_advogado' THEN 'passivo_terceiros'
+                        ELSE CASE NEW.kind WHEN 'pagar' THEN 'despesa' WHEN 'receber' THEN 'receita' ELSE '' END END;
+                    IF NOT FOUND OR category_active IS DISTINCT FROM TRUE OR nature <> expected_nature THEN
+                        RAISE EXCEPTION 'finance title requires an active compatible category';
+                    END IF;
+                END IF;
+                IF TG_OP = 'UPDATE' AND NEW.status IS DISTINCT FROM OLD.status
+                   AND current_setting('actaz.finance_title_status', true) IS DISTINCT FROM 'on'
+                   AND NEW.status <> 'cancelado' THEN
+                    RAISE EXCEPTION 'title status is derived from settlements';
+                END IF;
+                IF NEW.status = 'cancelado' AND OLD.status <> 'cancelado' THEN
+                    IF EXISTS (SELECT 1 FROM invoices i WHERE i.firm_id=OLD.firm_id AND i.receivable_title_id=OLD.id AND i.status<>'cancelada')
+                       AND COALESCE(current_setting('actaz.invoice_cancel',true),'') <> 'on' THEN
+                        RAISE EXCEPTION 'cancele pela fatura';
+                    END IF;
+                    IF EXISTS (SELECT 1 FROM finance_title_settlements WHERE firm_id = OLD.firm_id AND title_id = OLD.id AND reversed_by_entry_id IS NULL) THEN
+                        RAISE EXCEPTION 'titles with active settlements cannot be cancelled';
+                    END IF;
+                END IF;
+                RETURN NEW;
+            END; $$",
     ] {
         tx.query(sql).statement().await?;
     }

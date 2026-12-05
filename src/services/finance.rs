@@ -1157,6 +1157,15 @@ pub async fn create_titles(firm_id: i64, input: NewTitle<'_>) -> laravel::Result
     db::transaction(async |tx| create_titles_tx(tx, firm_id, input).await).await
 }
 
+fn expected_title_nature(kind: &str, category_code: &str) -> Option<&'static str> {
+    match (kind, category_code) {
+        ("pagar", "sucumbencia_devida_advogado") => Some("passivo_terceiros"),
+        ("pagar", _) => Some("despesa"),
+        ("receber", _) => Some("receita"),
+        _ => None,
+    }
+}
+
 pub(crate) async fn create_titles_tx(
     tx: &mut AnyTransaction<'_>,
     firm_id: i64,
@@ -1210,15 +1219,15 @@ pub(crate) async fn create_titles_tx(
         .await?
         .first()
         .ok_or_else(|| laravel::abort(404))?;
-    let nature = tx
-        .query("SELECT nature FROM finance_categories WHERE firm_id = $1 AND id = $2 AND active FOR SHARE")
+    let (nature, category_code) = tx
+        .query("SELECT nature,code FROM finance_categories WHERE firm_id = $1 AND id = $2 AND active FOR SHARE")
         .bind(firm_id)
         .bind(input.category_id)
-        .scalar::<String>()
+        .select_one_as::<(String, String)>()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
-    let expected = if input.kind == "receber" { "receita" } else { "despesa" };
-    if !["pagar", "receber"].contains(&input.kind) || nature != expected {
+    let expected = expected_title_nature(input.kind, &category_code);
+    if expected.is_none_or(|expected| nature != expected) {
         let mut errors = InvalidInput::new();
         errors.add(
             "category_id",
@@ -1428,11 +1437,9 @@ pub async fn create_title_in_transaction(
     if competence.day() != 1 {
         return Err(laravel::abort(422));
     }
-    let expected_nature = match input.kind {
-        "pagar" => "despesa",
-        "receber" => "receita",
-        _ => return Err(laravel::abort(422)),
-    };
+    if !["pagar", "receber"].contains(&input.kind) {
+        return Err(laravel::abort(422));
+    }
     let encrypted = crypt::encrypt_string(input.description)?;
     tx.query("SELECT id FROM firms WHERE id=$1 FOR UPDATE")
         .bind(firm_id)
@@ -1440,14 +1447,14 @@ pub async fn create_title_in_transaction(
         .await?
         .first()
         .ok_or_else(|| laravel::abort(404))?;
-    let nature = tx
-        .query("SELECT nature FROM finance_categories WHERE firm_id=$1 AND id=$2 AND active FOR SHARE")
+    let (nature, category_code) = tx
+        .query("SELECT nature,code FROM finance_categories WHERE firm_id=$1 AND id=$2 AND active FOR SHARE")
         .bind(firm_id)
         .bind(input.category_id)
-        .scalar::<String>()
+        .select_one_as::<(String, String)>()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
-    if nature != expected_nature {
+    if expected_title_nature(input.kind, &category_code).is_none_or(|expected| nature != expected) {
         return Err(laravel::abort(422));
     }
     if let Some(account_id) = input.default_account_id {
@@ -1704,10 +1711,10 @@ async fn settle_title_tx_source(
         .first()
         .ok_or_else(|| laravel::abort(404))?;
     let category = tx
-        .query("SELECT nature,active FROM finance_categories WHERE firm_id=$1 AND id=$2 FOR SHARE")
+        .query("SELECT nature,code,active FROM finance_categories WHERE firm_id=$1 AND id=$2 FOR SHARE")
         .bind(firm_id)
         .bind(snapshot.0)
-        .select_one_as::<(String, bool)>()
+        .select_one_as::<(String, String, bool)>()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
     let account = tx
@@ -1717,7 +1724,7 @@ async fn settle_title_tx_source(
         .select_one_as::<(String, bool)>()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
-    if !account.1 || !category.1 {
+    if !account.1 || !category.2 {
         let mut errors = InvalidInput::new();
         errors.add("account_id", "Selecione uma conta e categoria ativas.");
         return Err(errors.into());
@@ -1772,12 +1779,10 @@ async fn settle_title_tx_source(
             late_after_cancellation: false,
         });
     }
-    let expected = if title.2 == "pagar" {
-        ("saida", "despesa")
-    } else {
-        ("entrada", "receita")
-    };
-    if category.0 != expected.1 {
+    let expected_direction = if title.2 == "pagar" { "saida" } else { "entrada" };
+    if title.1 == "cancelado"
+        || expected_title_nature(&title.2, &category.1).is_none_or(|expected| category.0 != expected)
+    {
         let mut errors = InvalidInput::new();
         errors.add("title_id", "Este título não pode receber baixa.");
         return Err(errors.into());
@@ -1829,7 +1834,7 @@ async fn settle_title_tx_source(
         .bind(input.account_id)
         .bind(title.3)
         .bind(amount)
-        .bind(expected.0)
+        .bind(expected_direction)
         .bind(input.paid_on)
         .bind(&title.4)
         .bind(&encrypted)
