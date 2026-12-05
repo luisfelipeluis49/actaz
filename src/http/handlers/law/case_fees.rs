@@ -4,6 +4,7 @@ use laravel::db;
 use laravel::http::Json;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
+use serde_json::Value;
 
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{FinancePolicy, FirmUser, FirmUserPolicy, LegalCase, LegalCasePolicy, User};
@@ -64,6 +65,12 @@ struct AgreementInput {
 
 #[laravel::input]
 #[validate(authenticated)]
+struct AgreementTargets {
+    hourly_config_id: Option<Value>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
 struct FeeEventInput {
     kind: String,
     amount_brl: String,
@@ -118,6 +125,7 @@ struct VinculoInput {
 #[validate(authenticated)]
 struct ReciprocalInput {
     opposing_contact_id: i64,
+    responsible_membership_id: Option<i64>,
     amount_to_firm_brl: String,
     amount_from_client_brl: String,
     recorded_on: String,
@@ -128,6 +136,7 @@ struct ReciprocalInput {
 #[validate(authenticated)]
 struct ReciprocalTargets {
     opposing_contact_id: i64,
+    responsible_membership_id: Option<Value>,
 }
 
 #[laravel::input]
@@ -148,7 +157,14 @@ struct DestaqueTargets {
 #[laravel::input]
 #[validate(authenticated)]
 struct DestaqueReadyInput {
-    confirm_ended_mandate: bool,
+    confirm_ended_mandate: Option<bool>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+struct DestaqueProtocolInput {
+    confirm_ended_mandate: Option<bool>,
+    confirm_issuance_already_recorded: Option<bool>,
 }
 
 pub async fn index(Authenticated(user): Authenticated<User>, Params(case_id): Params<i64>) -> laravel::Result<Page> {
@@ -216,6 +232,11 @@ async fn create_agreement(
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
     let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
     user.authorize(LegalCasePolicy::view, &legal_case).await?;
+    let targets: AgreementTargets = request.parse()?;
+    if let Some(hourly_config_id) = targets.hourly_config_id.as_ref().and_then(value_id) {
+        db::query!("SELECT id FROM case_billing_configs WHERE firm_id={ctx.firm.id} AND legal_case_id={case_id} AND id={hourly_config_id}")
+            .select_as::<(i64,)>().await?.first().ok_or_else(||laravel::abort(404))?;
+    }
     let input: AgreementInput = request.parse()?;
     let member = FirmUser::active_in_firm(user.id, ctx.firm.id)
         .await?
@@ -389,6 +410,14 @@ async fn create_reciprocal(
         .await?
         .first()
         .ok_or_else(|| laravel::abort(404))?;
+    let responsible_membership_id = targets.responsible_membership_id.as_ref().and_then(value_id);
+    if let Some(membership_id) = responsible_membership_id {
+        db::query!("SELECT id FROM firm_user WHERE firm_id={firm_id} AND id={membership_id} AND active")
+            .select_as::<(i64,)>()
+            .await?
+            .first()
+            .ok_or_else(|| laravel::abort(404))?;
+    }
     let input: ReciprocalInput = request.parse()?;
     let member = FirmUser::active_in_firm(user.id, ctx.firm.id)
         .await?
@@ -413,6 +442,7 @@ async fn create_reciprocal(
             amount_from_client_cents: from_client,
             recorded_on: &input.recorded_on,
             evidence_reference: input.evidence_reference.as_deref(),
+            responsible_membership_id: input.responsible_membership_id.or(responsible_membership_id),
             membership_id: member.id,
             actor_id: user.id,
         },
@@ -478,13 +508,20 @@ async fn ready_destaque(
         return Err(laravel::abort(404));
     }
     let input: DestaqueReadyInput = request.parse()?;
-    let warnings =
-        case_fees::ready_destaque_request(ctx.firm.id, request_id, input.confirm_ended_mandate, user.id).await?;
+    let warnings = case_fees::ready_destaque_request(
+        ctx.firm.id,
+        request_id,
+        input.confirm_ended_mandate.unwrap_or(false),
+        user.id,
+    )
+    .await?;
     let status = match (warnings.ended_mandate, warnings.issuance_already_recorded) {
         (true, true) => {
-            "Pedido pronto. O mandato foi encerrado e há emissão registrada; avalie medida autônoma e protocolo anterior à expedição."
+            "Pedido pronto. O mandato ou o processo está encerrado e há emissão registrada; avalie medida autônoma e protocolo anterior à expedição."
         }
-        (true, false) => "Pedido pronto. O mandato foi encerrado; uma medida autônoma pode ser necessária.",
+        (true, false) => {
+            "Pedido pronto. O mandato ou o processo está encerrado; uma medida autônoma pode ser necessária."
+        }
         (false, true) => "Pedido pronto. Já há emissão registrada para este evento.",
         (false, false) => "Pedido pronto para protocolo.",
     };
@@ -494,6 +531,7 @@ async fn ready_destaque(
 async fn protocolar_destaque(
     Authenticated(user): Authenticated<User>,
     Params((case_id, request_id)): Params<(i64, i64)>,
+    request: Request,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
@@ -506,8 +544,24 @@ async fn protocolar_destaque(
     {
         return Err(laravel::abort(404));
     }
-    case_fees::protocolar_destaque_request(ctx.firm.id, request_id, user.id).await?;
-    Ok(Redirect::to(case_fees_path(case_id)).with("status", "Protocolo do pedido registrado."))
+    let input: DestaqueProtocolInput = request.parse()?;
+    let warnings = case_fees::protocolar_destaque_request(
+        ctx.firm.id,
+        request_id,
+        input.confirm_ended_mandate.unwrap_or(false),
+        input.confirm_issuance_already_recorded.unwrap_or(false),
+        user.id,
+    )
+    .await?;
+    let status = match (warnings.ended_mandate, warnings.issuance_already_recorded) {
+        (true, true) => "Protocolo registrado após confirmar mandato encerrado e emissão; avalie medidas autônomas.",
+        (true, false) => {
+            "Protocolo registrado após confirmar o encerramento do mandato ou do processo; avalie medida autônoma."
+        }
+        (false, true) => "Protocolo registrado após confirmar a emissão já ocorrida.",
+        (false, false) => "Protocolo do pedido registrado.",
+    };
+    Ok(Redirect::to(case_fees_path(case_id)).with("status", status))
 }
 
 pub async fn sucumbencia_index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
@@ -527,7 +581,7 @@ pub async fn sucumbencia_index(Authenticated(user): Authenticated<User>) -> lara
 pub async fn split_agreements_index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
-    user.authorize(FirmUserPolicy::manage, ctx.firm.id).await?;
+    user.authorize(FirmUserPolicy::manage_distribution, ctx.firm.id).await?;
     let agreements = case_fees::split_agreements(ctx.firm.id).await?;
     let firm_id = ctx.firm.id;
     let members = db::query!(
@@ -547,13 +601,21 @@ pub async fn split_agreements_index(Authenticated(user): Authenticated<User>) ->
     .with_headers([("cache-control", "private, no-store")]))
 }
 
+fn value_id(value: &Value) -> Option<i64> {
+    match value {
+        Value::Number(number) => number.as_i64(),
+        Value::String(value) => value.parse().ok(),
+        _ => None,
+    }
+}
+
 async fn update_member_vinculo(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<i64>,
     request: Request,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
-    user.authorize(FirmUserPolicy::manage, ctx.firm.id).await?;
+    user.authorize(FirmUserPolicy::manage_distribution, ctx.firm.id).await?;
     let firm_id = ctx.firm.id;
     db::query!("SELECT id FROM firm_user WHERE firm_id={firm_id} AND id={id} AND active")
         .select_as::<(i64,)>()
@@ -571,7 +633,7 @@ async fn create_split_agreement(
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
-    user.authorize(FirmUserPolicy::manage, ctx.firm.id).await?;
+    user.authorize(FirmUserPolicy::manage_distribution, ctx.firm.id).await?;
     let targets: SplitTargets = request.parse()?;
     let firm_id = ctx.firm.id;
     db::query!("SELECT id FROM firm_user WHERE firm_id={firm_id} AND id={targets.member_id} AND active")

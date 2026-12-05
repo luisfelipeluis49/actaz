@@ -1,6 +1,6 @@
 use app::models::{Contact, Firm, LegalCase, User};
 use app::seeders;
-use app::services::{case_fees, finance, finance_books, finance_collection};
+use app::services::{case_fees, finance, finance_books, finance_collection, payments};
 use laravel::crypt::{Cipher, Encrypted, Encrypter};
 use laravel::db::{self, query};
 use laravel::model::create;
@@ -177,6 +177,20 @@ async fn advance(
     .await
 }
 
+async fn receive_on(firm_id: i64, actor: &User, event_id: i64, on: &str) -> laravel::Result<Option<i64>> {
+    case_fees::transition_event(
+        firm_id,
+        event_id,
+        "a_receber",
+        on,
+        "Liquidação final 321",
+        None,
+        member(firm_id, actor.id).await?,
+        actor.id,
+    )
+    .await
+}
+
 async fn event_ledger(firm_id: i64, event_id: i64) -> laravel::Result<Vec<(String, String, i64)>> {
     query!("SELECT c.code,e.direction,sum(e.amount_cents)::bigint FROM case_fee_event_titles ft
         JOIN finance_title_settlements s ON s.firm_id=ft.firm_id AND s.title_id=ft.finance_title_id AND s.reversed_by_entry_id IS NULL
@@ -184,6 +198,397 @@ async fn event_ledger(firm_id: i64, event_id: i64) -> laravel::Result<Vec<(Strin
         JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id
         WHERE ft.firm_id={firm_id} AND ft.event_id={event_id} GROUP BY c.code,e.direction ORDER BY c.code,e.direction")
         .select_as::<(String,String,i64)>().await
+}
+
+#[laravel::test]
+async fn concurrent_receivable_transition_creates_one_title_transition_and_audit(
+    app: Application,
+) -> laravel::Result<()> {
+    let (firm, admin, legal_case, _, opposing_id) = setup(&app).await?;
+    let membership_id = member(firm.id, admin.id).await?;
+    let event_id = event(
+        firm.id,
+        &admin,
+        legal_case.id,
+        None,
+        Some(opposing_id),
+        Some(membership_id),
+        "sucumbencia",
+        120_000,
+    )
+    .await?;
+    let (first, second) = tokio::join!(
+        case_fees::transition_event(
+            firm.id,
+            event_id,
+            "a_receber",
+            "2027-03-01",
+            "Liquidação",
+            None,
+            membership_id,
+            admin.id
+        ),
+        case_fees::transition_event(
+            firm.id,
+            event_id,
+            "a_receber",
+            "2027-03-01",
+            "Liquidação",
+            None,
+            membership_id,
+            admin.id
+        ),
+    );
+    assert_eq!(usize::from(first.is_ok()) + usize::from(second.is_ok()), 1);
+    assert_eq!(
+        query!("SELECT count(*) FROM case_fee_event_titles WHERE firm_id={firm.id} AND event_id={event_id}")
+            .scalar::<i64>()
+            .await?,
+        Some(1)
+    );
+    assert_eq!(query!("SELECT count(*) FROM case_fee_event_transitions WHERE firm_id={firm.id} AND event_id={event_id} AND to_stage='a_receber'").scalar::<i64>().await?, Some(1));
+    assert_eq!(query!("SELECT count(*) FROM activity_log WHERE firm_id={firm.id} AND subject_type='CaseFeeEvent' AND subject_id={event_id} AND action='finance.case_fee_event.transitioned'").scalar::<i64>().await?, Some(1));
+    Ok(())
+}
+
+#[laravel::test]
+async fn provider_settlement_uses_finance_lifecycle_and_realizes_fee_event(app: Application) -> laravel::Result<()> {
+    let (firm, admin, legal_case, client_id, _) = setup(&app).await?;
+    let account_id = account(firm.id, &admin).await?;
+    let membership_id = member(firm.id, admin.id).await?;
+    payments::save_payer_document(firm.id, client_id, "cpf", "529.982.247-25", membership_id, admin.id).await?;
+    let event_id = event(
+        firm.id,
+        &admin,
+        legal_case.id,
+        Some(client_id),
+        None,
+        None,
+        "contratual",
+        10_000,
+    )
+    .await?;
+    receive_on(firm.id, &admin, event_id, "2027-03-01").await?;
+    let title_id =
+        query!("SELECT finance_title_id FROM case_fee_event_titles WHERE firm_id={firm.id} AND event_id={event_id}")
+            .scalar::<i64>()
+            .await?
+            .expect("fee title");
+    let (connection_id, reveal_id) = payments::create_connection(
+        firm.id,
+        "asaas",
+        "producao",
+        payments::Credentials {
+            api_key: "case-fee-test-key".into(),
+            environment: "producao".into(),
+        },
+        account_id,
+        membership_id,
+        admin.id,
+    )
+    .await?;
+    let (token, _) = payments::consume_secret_reveal(firm.id, admin.id, &reveal_id).await?;
+    let fake = payments::FakeProvider::default();
+    let charge_id = payments::create_charge(firm.id, title_id, "pix", None, "2027-03-10", &fake, admin.id).await?;
+    let provider_id =
+        query!("SELECT provider_charge_id FROM finance_charges WHERE firm_id={firm.id} AND id={charge_id}")
+            .scalar::<String>()
+            .await?
+            .expect("provider charge");
+    let public_id = query!(
+        "SELECT public_id::text FROM payment_provider_connections WHERE firm_id={firm.id} AND id={connection_id}"
+    )
+    .scalar::<String>()
+    .await?
+    .expect("provider connection");
+    {
+        let mut charges = fake.charges.lock().unwrap();
+        let charge = charges
+            .iter_mut()
+            .find(|charge| charge.id == provider_id)
+            .expect("fake charge");
+        charge.status = "RECEIVED".into();
+        charge.net_cents = Some(9_900);
+        charge.payment_id = Some("provider-payment-fee-event".into());
+        charge.paid_on = Some("2027-03-10".into());
+    }
+    let connection = payments::authenticate_webhook(&public_id, token.as_str()).await?;
+    payments::receive_webhook(&connection, json!({"id":"evt-case-fee-received","event":"PAYMENT_RECEIVED","payment":{"id":provider_id,"value":100.00,"currency":"BRL"}})).await?;
+    payments::process_webhook_inbox(&fake, 50).await?;
+    let fee_event = case_fees::events(firm.id, legal_case.id)
+        .await?
+        .into_iter()
+        .find(|item| item.id == event_id)
+        .expect("fee event");
+    assert_eq!(fee_event.stage, "receita_realizada");
+    assert_eq!(query!("SELECT count(*) FROM finance_title_settlements WHERE firm_id={firm.id} AND title_id={title_id} AND reversed_by_entry_id IS NULL").scalar::<i64>().await?, Some(1));
+    assert_eq!(query!("SELECT count(*) FROM activity_log WHERE firm_id={firm.id} AND action='finance.case_fee_event.realized' AND subject_id={event_id}").scalar::<i64>().await?, Some(1));
+    let settlement_id = query!("SELECT id FROM finance_title_settlements WHERE firm_id={firm.id} AND title_id={title_id} AND reversed_by_entry_id IS NULL").scalar::<i64>().await?.expect("provider settlement");
+    finance::undo_title_settlement(firm.id, settlement_id, membership_id, admin.id, "2027-03-11").await?;
+    assert_eq!(
+        case_fees::events(firm.id, legal_case.id)
+            .await?
+            .into_iter()
+            .find(|item| item.id == event_id)
+            .unwrap()
+            .stage,
+        "a_receber"
+    );
+    assert_eq!(
+        event_ledger(firm.id, event_id).await?,
+        Vec::<(String, String, i64)>::new()
+    );
+    assert!(
+        case_fees::transition_event(
+            firm.id,
+            event_id,
+            "cancelado",
+            "2027-03-12",
+            "Cancelamento",
+            Some("Tentar cancelar após realização"),
+            membership_id,
+            admin.id,
+        )
+        .await
+        .is_err()
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn fee_event_stages_are_forward_only_and_cancellation_keeps_reason_encrypted(
+    app: Application,
+) -> laravel::Result<()> {
+    let (firm, admin, legal_case, client_id, _) = setup(&app).await?;
+    let account_id = account(firm.id, &admin).await?;
+    let membership_id = member(firm.id, admin.id).await?;
+    let cancellation = event(
+        firm.id,
+        &admin,
+        legal_case.id,
+        Some(client_id),
+        None,
+        None,
+        "contratual",
+        35_000,
+    )
+    .await?;
+    receive_on(firm.id, &admin, cancellation, "2027-03-01").await?;
+    let title_id = query!(
+        "SELECT finance_title_id FROM case_fee_event_titles WHERE firm_id={firm.id} AND event_id={cancellation}"
+    )
+    .scalar::<i64>()
+    .await?
+    .expect("fee title");
+    app.post(format!("/erp/financeiro/titulos/{title_id}/cancelamentos"))
+        .acting_as(&admin)
+        .json(json!({"reason":"texto livre para cancelar"}))
+        .await
+        .assert_status(422);
+    assert!(
+        finance::cancel_title(firm.id, title_id, "texto privado de cancelamento", admin.id)
+            .await
+            .is_err()
+    );
+    case_fees::transition_event(
+        firm.id,
+        cancellation,
+        "cancelado",
+        "2027-03-02",
+        "Cancelamento",
+        Some("Motivo sigiloso do cliente"),
+        membership_id,
+        admin.id,
+    )
+    .await?;
+    assert_eq!(
+        query!("SELECT cancellation_reason FROM finance_titles WHERE firm_id={firm.id} AND id={title_id}")
+            .scalar::<String>()
+            .await?
+            .as_deref(),
+        Some(format!("Cancelado via evento de honorários #{cancellation}").as_str())
+    );
+    let encrypted_reason =
+        query!("SELECT cancel_reason_encrypted FROM case_fee_events WHERE firm_id={firm.id} AND id={cancellation}")
+            .scalar::<Encrypted<String>>()
+            .await?
+            .expect("encrypted event reason");
+    assert_eq!(encrypted_reason.as_str(), "Motivo sigiloso do cliente");
+
+    let realized = event(
+        firm.id,
+        &admin,
+        legal_case.id,
+        Some(client_id),
+        None,
+        None,
+        "contratual",
+        50_000,
+    )
+    .await?;
+    receive_on(firm.id, &admin, realized, "2027-03-03").await?;
+    let realized_title =
+        query!("SELECT finance_title_id FROM case_fee_event_titles WHERE firm_id={firm.id} AND event_id={realized}")
+            .scalar::<i64>()
+            .await?
+            .expect("realization title");
+    finance::settle_title(
+        firm.id,
+        realized_title,
+        finance::NewSettlement {
+            account_id,
+            principal_cents: 50_000,
+            acrescimo_cents: 0,
+            desconto_cents: 0,
+            paid_on: "2027-03-04",
+            created_by: membership_id,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    assert_eq!(
+        case_fees::events(firm.id, legal_case.id)
+            .await?
+            .into_iter()
+            .find(|item| item.id == realized)
+            .unwrap()
+            .stage,
+        "receita_realizada"
+    );
+    assert!(
+        case_fees::transition_event(
+            firm.id,
+            realized,
+            "a_receber",
+            "2027-03-05",
+            "Volta",
+            None,
+            membership_id,
+            admin.id
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        case_fees::transition_event(
+            firm.id,
+            realized,
+            "cancelado",
+            "2027-03-05",
+            "Cancelamento",
+            Some("Não permitido"),
+            membership_id,
+            admin.id
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(
+        query!("SELECT status FROM finance_titles WHERE firm_id={firm.id} AND id={realized_title}")
+            .scalar::<String>()
+            .await?
+            .as_deref(),
+        Some("quitado")
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn split_agreement_validity_includes_both_boundaries(app: Application) -> laravel::Result<()> {
+    let (firm, admin, legal_case, _, opposing_id) = setup(&app).await?;
+    let membership_id = member(firm.id, admin.id).await?;
+    query!("UPDATE firm_user SET vinculo='empregado' WHERE firm_id={firm.id} AND id={membership_id}")
+        .update()
+        .await?;
+    app.post("/erp/financeiro/honorarios-sucumbencia/rateios").acting_as(&admin)
+        .json(json!({"member_id":membership_id,"firm_bps":7000,"lawyer_bps":3000,"signed_reference":"Acordo inválido","valid_from":"2027-03-01","valid_until":"2027-02-28"}))
+        .await.assert_status(422);
+    case_fees::create_split_agreement(
+        firm.id,
+        case_fees::NewSplitAgreement {
+            member_id: membership_id,
+            firm_bps: 7_000,
+            lawyer_bps: 3_000,
+            signed_reference: "Acordo com vigência delimitada",
+            valid_from: "2027-03-01",
+            valid_until: Some("2027-03-31"),
+            membership_id,
+            actor_id: admin.id,
+        },
+    )
+    .await?;
+    let before = event(
+        firm.id,
+        &admin,
+        legal_case.id,
+        None,
+        Some(opposing_id),
+        Some(membership_id),
+        "sucumbencia",
+        20_000,
+    )
+    .await?;
+    receive_on(firm.id, &admin, before, "2027-02-28").await?;
+    let on_start = event(
+        firm.id,
+        &admin,
+        legal_case.id,
+        None,
+        Some(opposing_id),
+        Some(membership_id),
+        "sucumbencia",
+        20_000,
+    )
+    .await?;
+    receive_on(firm.id, &admin, on_start, "2027-03-01").await?;
+    let on_end = event(
+        firm.id,
+        &admin,
+        legal_case.id,
+        None,
+        Some(opposing_id),
+        Some(membership_id),
+        "sucumbencia",
+        20_000,
+    )
+    .await?;
+    receive_on(firm.id, &admin, on_end, "2027-03-31").await?;
+    let after = event(
+        firm.id,
+        &admin,
+        legal_case.id,
+        None,
+        Some(opposing_id),
+        Some(membership_id),
+        "sucumbencia",
+        20_000,
+    )
+    .await?;
+    receive_on(firm.id, &admin, after, "2027-04-01").await?;
+    for event_id in [before, after] {
+        assert_eq!(
+            query!("SELECT count(*) FROM case_fee_event_titles WHERE firm_id={firm.id} AND event_id={event_id}")
+                .scalar::<i64>()
+                .await?,
+            Some(1)
+        );
+        assert_eq!(
+            query!("SELECT category_code FROM case_fee_event_titles WHERE firm_id={firm.id} AND event_id={event_id}")
+                .scalar::<String>()
+                .await?
+                .as_deref(),
+            Some("sucumbencia_pendente_rateio")
+        );
+    }
+    for event_id in [on_start, on_end] {
+        assert_eq!(
+            query!("SELECT count(*) FROM case_fee_event_titles WHERE firm_id={firm.id} AND event_id={event_id}")
+                .scalar::<i64>()
+                .await?,
+            Some(2)
+        );
+    }
+    Ok(())
 }
 
 fn reported_revenue_cents(report: &finance_books::BooksReport) -> i64 {
@@ -360,7 +765,7 @@ async fn sucumbencia_ownership_uses_relationship_and_agreed_bps(app: Application
     let (firm, admin, legal_case, _, opposing_id) = setup(&app).await?;
     let account_id = account(firm.id, &admin).await?;
     let admin_member = member(firm.id, admin.id).await?;
-    query!("UPDATE firms SET legal_form='autonomo_pf',tax_regime='carne_leao',revenue_recognition='caixa' WHERE id={firm.id}")
+    query!("UPDATE firms SET legal_form='sociedade',tax_regime='lucro_presumido',revenue_recognition='caixa' WHERE id={firm.id}")
         .update().await?;
     query!("UPDATE firm_user SET vinculo='autonomo' WHERE firm_id={firm.id} AND id={admin_member}")
         .update()
@@ -467,6 +872,10 @@ async fn sucumbencia_ownership_uses_relationship_and_agreed_bps(app: Application
     );
     let pending_books = finance_books::books_report(firm.id, admin.id, "2027-03", "2027-03").await?;
     assert_eq!(reported_revenue_cents(&pending_books), 2_000_000);
+    assert_eq!(
+        reported_revenue_cents(&pending_books),
+        reported_revenue_cents(&partner_books)
+    );
 
     query!("UPDATE firm_user SET vinculo='associado' WHERE firm_id={firm.id} AND id={admin_member}")
         .update()
@@ -803,13 +1212,19 @@ async fn split_sucumbencia_receives_by_title_and_realizes_only_after_all_titles_
     assert_eq!(reopened.stage, "a_receber");
     assert_eq!(query!("SELECT t.status FROM case_fee_distributions d JOIN finance_titles t ON t.firm_id=d.firm_id AND t.id=d.finance_title_id
         WHERE d.firm_id={firm.id} AND d.event_id={event_id} AND d.owner_kind='lawyer' ORDER BY d.id DESC LIMIT 1")
-        .scalar::<String>().await?.as_deref(),Some("cancelado"));
+        .scalar::<String>().await?.as_deref(),Some("aberto"));
     Ok(())
 }
 
 #[laravel::test]
 async fn reciprocal_sucumbencia_keeps_two_gross_items_without_netting(app: Application) -> laravel::Result<()> {
     let (firm, admin, legal_case, _, opposing_id) = setup(&app).await?;
+    let membership_id = member(firm.id, admin.id).await?;
+    let account_id = account(firm.id, &admin).await?;
+    query!("UPDATE firms SET legal_form='sociedade',tax_regime='lucro_presumido',revenue_recognition='caixa' WHERE id={firm.id}").update().await?;
+    query!("UPDATE firm_user SET vinculo='socio' WHERE firm_id={firm.id} AND id={membership_id}")
+        .update()
+        .await?;
     let event_id = case_fees::create_reciprocal(
         firm.id,
         case_fees::NewReciprocal {
@@ -819,7 +1234,8 @@ async fn reciprocal_sucumbencia_keeps_two_gross_items_without_netting(app: Appli
             amount_from_client_cents: 800_000,
             recorded_on: "2027-02-01",
             evidence_reference: Some("Sentença"),
-            membership_id: member(firm.id, admin.id).await?,
+            responsible_membership_id: Some(membership_id),
+            membership_id,
             actor_id: admin.id,
         },
     )
@@ -827,11 +1243,58 @@ async fn reciprocal_sucumbencia_keeps_two_gross_items_without_netting(app: Appli
     let row = query!("SELECT e.amount_cents,r.amount_cents FROM case_fee_events e JOIN case_fee_reciprocal_obligations r ON r.firm_id=e.firm_id AND r.event_id=e.id WHERE e.firm_id={firm.id} AND e.id={event_id}")
         .select_one_as::<(i64,i64)>().await?.expect("reciprocal pair");
     assert_eq!(row, (1_200_000, 800_000));
+    receive_on(firm.id, &admin, event_id, "2027-03-01").await?;
+    let receivable = query!("SELECT ft.finance_title_id,ft.category_code FROM case_fee_event_titles ft WHERE ft.firm_id={firm.id} AND ft.event_id={event_id}")
+        .select_one_as::<(i64,String)>().await?.expect("partner receipt");
+    assert_eq!(receivable.1, "honorarios_sucumbencia");
+    assert!(
+        finance::settle_title(
+            firm.id,
+            receivable.0,
+            finance::NewSettlement {
+                account_id,
+                principal_cents: 1_200_000,
+                acrescimo_cents: 0,
+                desconto_cents: 800_000,
+                paid_on: "2027-03-02",
+                created_by: membership_id,
+                audit_user_id: admin.id,
+            }
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(
+        query!("SELECT status FROM finance_titles WHERE firm_id={firm.id} AND id={receivable.0}")
+            .scalar::<String>()
+            .await?
+            .as_deref(),
+        Some("aberto")
+    );
+    assert!(
+        case_fees::create_reciprocal(
+            firm.id,
+            case_fees::NewReciprocal {
+                case_id: legal_case.id,
+                opposing_contact_id: opposing_id,
+                amount_to_firm_cents: 1,
+                amount_from_client_cents: 1,
+                recorded_on: "2027-02-01",
+                evidence_reference: None,
+                responsible_membership_id: None,
+                membership_id,
+                actor_id: admin.id,
+            }
+        )
+        .await
+        .is_ok(),
+        "the case's responsible lawyer is used as the default"
+    );
     assert_eq!(
         query!("SELECT count(*) FROM finance_titles t JOIN finance_title_links l ON l.firm_id=t.firm_id AND l.title_id=t.id WHERE t.firm_id={firm.id} AND l.legal_case_id={legal_case.id}")
             .scalar::<i64>()
             .await?,
-        Some(0)
+        Some(1)
     );
     assert!(
         case_fees::create_reciprocal(
@@ -843,7 +1306,8 @@ async fn reciprocal_sucumbencia_keeps_two_gross_items_without_netting(app: Appli
                 amount_from_client_cents: 0,
                 recorded_on: "2027-02-01",
                 evidence_reference: None,
-                membership_id: member(firm.id, admin.id).await?,
+                responsible_membership_id: Some(membership_id),
+                membership_id,
                 actor_id: admin.id,
             }
         )
@@ -949,7 +1413,7 @@ async fn destaque_requires_written_filed_agreement_and_warns_after_issuance(app:
         },
     )
     .await?;
-    query!("UPDATE legal_cases SET status='closed' WHERE firm_id={firm.id} AND id={legal_case.id}")
+    query!("UPDATE contacts SET contract_mandate_ended_on='2027-02-15' WHERE firm_id={firm.id} AND id={client_id}")
         .update()
         .await?;
     let request_id = case_fees::create_destaque_request(
@@ -971,6 +1435,161 @@ async fn destaque_requires_written_filed_agreement_and_warns_after_issuance(app:
     let warnings = case_fees::ready_destaque_request(firm.id, request_id, true, admin.id).await?;
     assert!(warnings.ended_mandate);
     assert!(warnings.issuance_already_recorded);
+    Ok(())
+}
+
+#[laravel::test]
+async fn destaque_http_rechecks_open_case_mandate_and_new_issuance_before_protocol(
+    app: Application,
+) -> laravel::Result<()> {
+    let (firm, admin, legal_case, client_id, _) = setup(&app).await?;
+    let membership_id = member(firm.id, admin.id).await?;
+    let agreement_id = case_fees::create_agreement(
+        firm.id,
+        case_fees::NewAgreement {
+            case_id: legal_case.id,
+            client_contact_id: Some(client_id),
+            fee_kind: "contratual_fixo",
+            amount_cents: Some(100_000),
+            success_bps: None,
+            minimum_cents: None,
+            hourly_config_id: None,
+            contract_reference: Some("Contrato assinado"),
+            contract_reference_date: Some("2027-01-10"),
+            contract_filed_on: Some("2027-01-12"),
+            retention_clause: None,
+            effective_on: "2027-01-10",
+            membership_id,
+            actor_id: admin.id,
+        },
+    )
+    .await?;
+    let event_id = case_fees::create_event(
+        firm.id,
+        case_fees::NewFeeEvent {
+            case_id: legal_case.id,
+            agreement_id: Some(agreement_id),
+            kind: "contratual",
+            amount_cents: 100_000,
+            recognition_on: "2027-02-01",
+            client_contact_id: Some(client_id),
+            opposing_contact_id: None,
+            responsible_membership_id: Some(membership_id),
+            evidence_reference: None,
+            membership_id,
+            actor_id: admin.id,
+        },
+    )
+    .await?;
+    let request_id = case_fees::create_destaque_request(
+        firm.id,
+        legal_case.id,
+        agreement_id,
+        event_id,
+        "RPV 2027-02",
+        membership_id,
+        admin.id,
+    )
+    .await?;
+    query!("UPDATE contacts SET contract_mandate_ended_on='2027-02-15' WHERE firm_id={firm.id} AND id={client_id}")
+        .update()
+        .await?;
+    app.post(format!(
+        "/erp/juridico/cases/{}/honorarios/destaques/{request_id}/pronto",
+        legal_case.id
+    ))
+    .acting_as(&admin)
+    .json(json!({}))
+    .await
+    .assert_status(422);
+    app.post(format!(
+        "/erp/juridico/cases/{}/honorarios/destaques/{request_id}/pronto",
+        legal_case.id
+    ))
+    .acting_as(&admin)
+    .json(json!({"confirm_ended_mandate":true}))
+    .await
+    .assert_redirect();
+
+    receive_on(firm.id, &admin, event_id, "2027-03-01").await?;
+    app.post(format!(
+        "/erp/juridico/cases/{}/honorarios/destaques/{request_id}/protocolo",
+        legal_case.id
+    ))
+    .acting_as(&admin)
+    .json(json!({"confirm_ended_mandate":true}))
+    .await
+    .assert_status(422);
+    app.post(format!(
+        "/erp/juridico/cases/{}/honorarios/destaques/{request_id}/protocolo",
+        legal_case.id
+    ))
+    .acting_as(&admin)
+    .json(json!({"confirm_ended_mandate":true,"confirm_issuance_already_recorded":true}))
+    .await
+    .assert_redirect();
+    let confirmed = query!("SELECT ended_mandate_confirmed,issuance_already_recorded_confirmed FROM case_fee_destaque_requests WHERE firm_id={firm.id} AND id={request_id}")
+        .select_one_as::<(bool,bool)>().await?.expect("destaque confirmations");
+    assert_eq!(confirmed, (true, true));
+    assert_eq!(
+        query!("SELECT status FROM legal_cases WHERE firm_id={firm.id} AND id={legal_case.id}")
+            .scalar::<String>()
+            .await?
+            .as_deref(),
+        Some("active")
+    );
+
+    query!("UPDATE contacts SET contract_mandate_ended_on=NULL WHERE firm_id={firm.id} AND id={client_id}")
+        .update()
+        .await?;
+    query!(
+        "UPDATE legal_cases SET status='closed',closed_on='2027-03-02' WHERE firm_id={firm.id} AND id={legal_case.id}"
+    )
+    .update()
+    .await?;
+    let closed_case_event = case_fees::create_event(
+        firm.id,
+        case_fees::NewFeeEvent {
+            case_id: legal_case.id,
+            agreement_id: Some(agreement_id),
+            kind: "contratual",
+            amount_cents: 100_000,
+            recognition_on: "2027-02-10",
+            client_contact_id: Some(client_id),
+            opposing_contact_id: None,
+            responsible_membership_id: Some(membership_id),
+            evidence_reference: None,
+            membership_id,
+            actor_id: admin.id,
+        },
+    )
+    .await?;
+    let closed_case_request = case_fees::create_destaque_request(
+        firm.id,
+        legal_case.id,
+        agreement_id,
+        closed_case_event,
+        "RPV após encerramento",
+        membership_id,
+        admin.id,
+    )
+    .await?;
+    app.post(format!(
+        "/erp/juridico/cases/{}/honorarios/destaques/{closed_case_request}/pronto",
+        legal_case.id
+    ))
+    .acting_as(&admin)
+    .json(json!({}))
+    .await
+    .assert_status(422);
+    app.post(format!(
+        "/erp/juridico/cases/{}/honorarios/destaques/{closed_case_request}/pronto",
+        legal_case.id
+    ))
+    .acting_as(&admin)
+    .json(json!({"confirm_ended_mandate":true}))
+    .await
+    .assert_redirect();
     Ok(())
 }
 
@@ -1005,21 +1624,54 @@ async fn encrypted_case_fee_fields_rotate_from_previous_key(app: Application) ->
         },
     )
     .await?;
+    let event_id = event(
+        firm.id,
+        &admin,
+        legal_case.id,
+        Some(client_id),
+        None,
+        None,
+        "contratual",
+        50_000,
+    )
+    .await?;
+    let membership_id = member(firm.id, admin.id).await?;
+    case_fees::transition_event(
+        firm.id,
+        event_id,
+        "cancelado",
+        "2027-02-01",
+        "Cancelado",
+        Some("Motivo antigo criptografado"),
+        membership_id,
+        admin.id,
+    )
+    .await?;
     let old_reference = Encrypter::new(OLD_KEY, Cipher::Aes256Cbc)?.encrypt_string("Contrato chave antiga")?;
     let old_retention = Encrypter::new(OLD_KEY, Cipher::Aes256Cbc)?.encrypt_string("Retenção chave antiga")?;
+    let old_reason = Encrypter::new(OLD_KEY, Cipher::Aes256Cbc)?.encrypt_string("Motivo antigo criptografado")?;
     db::transaction(async |tx| {
         tx.query("SELECT set_config('actaz.case_fee_key_rotation','on',true)").statement().await?;
         tx.query("UPDATE case_fee_agreements SET contract_reference_encrypted=$1,retention_clause_encrypted=$2 WHERE firm_id=$3 AND id=$4")
             .bind(old_reference).bind(old_retention).bind(firm.id).bind(id).update().await?;
+        tx.query("UPDATE case_fee_events SET cancel_reason_encrypted=$1 WHERE firm_id=$2 AND id=$3")
+            .bind(old_reason).bind(firm.id).bind(event_id).update().await?;
         Ok(())
     }).await?;
-    assert_eq!(case_fees::rotate_encrypted_fields().await?, 2);
+    assert_eq!(case_fees::rotate_encrypted_fields().await?, 3);
     let (reference,retention)=query!("SELECT contract_reference_encrypted,retention_clause_encrypted FROM case_fee_agreements WHERE firm_id={firm.id} AND id={id}")
         .select_one_as::<(Encrypted<String>,Encrypted<String>)>().await?.expect("rotated fields");
     assert!(!reference.uses_previous_key());
     assert!(!retention.uses_previous_key());
     assert_eq!(reference.as_str(), "Contrato chave antiga");
     assert_eq!(retention.as_str(), "Retenção chave antiga");
+    let reason =
+        query!("SELECT cancel_reason_encrypted FROM case_fee_events WHERE firm_id={firm.id} AND id={event_id}")
+            .scalar::<Encrypted<String>>()
+            .await?
+            .expect("rotated cancellation reason");
+    assert!(!reason.uses_previous_key());
+    assert_eq!(reason.as_str(), "Motivo antigo criptografado");
     Ok(())
 }
 
@@ -1159,5 +1811,137 @@ async fn finance_access_hides_sealed_and_cross_firm_records_and_requires_finance
         .await
         .is_err()
     );
+    Ok(())
+}
+
+#[laravel::test]
+async fn malformed_cross_firm_targets_and_sealed_writes_are_hidden(app: Application) -> laravel::Result<()> {
+    let (firm, admin, legal_case, client_id, opposing_id) = setup(&app).await?;
+    let own_member = member(firm.id, admin.id).await?;
+    let own_agreement = case_fees::create_agreement(
+        firm.id,
+        case_fees::NewAgreement {
+            case_id: legal_case.id,
+            client_contact_id: Some(client_id),
+            fee_kind: "contratual_fixo",
+            amount_cents: Some(10_000),
+            success_bps: None,
+            minimum_cents: None,
+            hourly_config_id: None,
+            contract_reference: None,
+            contract_reference_date: None,
+            contract_filed_on: None,
+            retention_clause: None,
+            effective_on: "2027-01-01",
+            membership_id: own_member,
+            actor_id: admin.id,
+        },
+    )
+    .await?;
+    let own_event = event(
+        firm.id,
+        &admin,
+        legal_case.id,
+        Some(client_id),
+        None,
+        None,
+        "contratual",
+        10_000,
+    )
+    .await?;
+    receive_on(firm.id, &admin, own_event, "2027-03-01").await?;
+    let own_title =
+        query!("SELECT finance_title_id FROM case_fee_event_titles WHERE firm_id={firm.id} AND event_id={own_event}")
+            .scalar::<i64>()
+            .await?
+            .expect("own fee title");
+
+    let foreign_firm = Firm::factory().create().await?;
+    let profile_id = query!("SELECT profile_id FROM firm_user WHERE firm_id={firm.id} AND user_id={admin.id}")
+        .scalar::<i64>()
+        .await?
+        .expect("admin profile");
+    let foreign_member = query!("INSERT INTO firm_user(firm_id,user_id,profile_id,active,created_at,updated_at) VALUES({foreign_firm.id},{admin.id},{profile_id},true,now(),now()) RETURNING id")
+        .scalar::<i64>().await?.expect("foreign member");
+    let foreign_client = create!(Contact::factory() { firm_id:foreign_firm.id, contact_type:"client", status:"active", name:"Cliente externo" }).await?;
+    let foreign_opponent = create!(Contact::factory() { firm_id:foreign_firm.id, contact_type:"lead", status:"active", name:"Parte externa" }).await?;
+    let foreign_case = create!(LegalCase::factory() { firm_id:foreign_firm.id, contact_id:Some(foreign_client.id), title:"Caso externo" }).await?;
+    let foreign_account = account(foreign_firm.id, &admin).await?;
+    let foreign_config = query!("INSERT INTO case_billing_configs(firm_id,legal_case_id) VALUES({foreign_firm.id},{foreign_case.id}) RETURNING id").scalar::<i64>().await?.expect("foreign billing config");
+    let foreign_agreement = case_fees::create_agreement(
+        foreign_firm.id,
+        case_fees::NewAgreement {
+            case_id: foreign_case.id,
+            client_contact_id: Some(foreign_client.id),
+            fee_kind: "contratual_fixo",
+            amount_cents: Some(10_000),
+            success_bps: None,
+            minimum_cents: None,
+            hourly_config_id: None,
+            contract_reference: Some("Contrato externo"),
+            contract_reference_date: Some("2027-01-01"),
+            contract_filed_on: Some("2027-01-02"),
+            retention_clause: None,
+            effective_on: "2027-01-01",
+            membership_id: foreign_member,
+            actor_id: admin.id,
+        },
+    )
+    .await?;
+    let foreign_event = event(
+        foreign_firm.id,
+        &admin,
+        foreign_case.id,
+        Some(foreign_client.id),
+        None,
+        Some(foreign_member),
+        "contratual",
+        10_000,
+    )
+    .await?;
+
+    app.post(format!("/erp/juridico/cases/{}/honorarios/acordos", legal_case.id))
+        .acting_as(&admin)
+        .json(json!({"hourly_config_id":foreign_config,"effective_on":"malformed","fee_kind":"hora"}))
+        .await
+        .assert_status(404);
+    app.post(format!("/erp/financeiro/titulos/{own_title}/baixas"))
+        .acting_as(&admin)
+        .json(json!({"account_id":foreign_account,"principal_brl":"not money"}))
+        .await
+        .assert_status(404);
+    app.post(format!("/erp/juridico/cases/{}/honorarios/eventos", legal_case.id)).acting_as(&admin)
+        .json(json!({"kind":"sucumbencia","amount_brl":"bad","opposing_contact_id":foreign_opponent.id,"responsible_membership_id":own_member})).await.assert_status(404);
+    app.post(format!("/erp/juridico/cases/{}/honorarios/eventos", legal_case.id)).acting_as(&admin)
+        .json(json!({"kind":"sucumbencia","amount_brl":"bad","opposing_contact_id":opposing_id,"responsible_membership_id":foreign_member})).await.assert_status(404);
+    app.post(format!("/erp/juridico/cases/{}/honorarios/destaques", legal_case.id))
+        .acting_as(&admin)
+        .json(json!({"agreement_id":foreign_agreement,"event_id":own_event}))
+        .await
+        .assert_status(404);
+    app.post(format!("/erp/juridico/cases/{}/honorarios/destaques", legal_case.id))
+        .acting_as(&admin)
+        .json(json!({"agreement_id":own_agreement,"event_id":foreign_event}))
+        .await
+        .assert_status(404);
+
+    let collaborator = User::query()
+        .filter(User::email.eq("colaborador@gammarogoncalves.com.br"))
+        .first_or_fail()
+        .await?;
+    grant_permission(firm.id, collaborator.id, "finance.manage").await?;
+    grant_permission(firm.id, collaborator.id, "law.cases.view").await?;
+    for key in ["law.cases.all.view", "law.cases.sealed.manage"] {
+        revoke_permission(firm.id, collaborator.id, key).await?;
+    }
+    let mut sealed_case =
+        create!(LegalCase::factory() { firm_id:firm.id, contact_id:Some(client_id), title:"Dossiê sob sigilo" })
+            .await?;
+    sealed_case.seal(admin.id).await?;
+    app.post(format!("/erp/juridico/cases/{}/honorarios/acordos", sealed_case.id))
+        .acting_as(&collaborator)
+        .json(json!({}))
+        .await
+        .assert_status(404);
     Ok(())
 }

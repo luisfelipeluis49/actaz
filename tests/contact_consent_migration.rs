@@ -67,6 +67,17 @@ async fn upgrades_legacy_contacts_across_firms(app: Application) -> laravel::Res
             // links depend on that key in the current schema and are unrelated to this test.
             "DROP TABLE finance_title_links",
             "DROP TABLE finance_entry_links",
+            // Case fee history owns contact references and must be removed before the legacy contact key.
+            "DROP TABLE case_fee_event_titles",
+            "DROP TABLE case_fee_event_transitions",
+            "DROP TABLE case_fee_distributions",
+            "DROP TABLE case_fee_reciprocal_obligations",
+            "DROP TABLE case_fee_destaque_requests",
+            "DROP TABLE case_fee_events",
+            "DROP TABLE case_fee_agreements",
+            "DROP TABLE sucumbencia_split_agreements",
+            "DROP TRIGGER case_fee_title_cancel_guard ON finance_titles",
+            "DROP FUNCTION case_fee_title_cancel_guard()",
             "DROP INDEX contacts_firm_recent",
             "ALTER TABLE contacts DROP CONSTRAINT contacts_firm_id_id_key, DROP COLUMN legal_basis,
                 ALTER COLUMN subject TYPE VARCHAR(255)",

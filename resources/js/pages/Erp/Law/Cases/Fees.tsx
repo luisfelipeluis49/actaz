@@ -61,6 +61,9 @@ type Destaque = {
     status: string;
     lifting_reference: string;
     ended_mandate_confirmed: boolean;
+    ended_mandate: boolean;
+    issuance_already_recorded: boolean;
+    issuance_already_recorded_confirmed: boolean;
 };
 type Props = {
     firm: { name: string };
@@ -671,6 +674,17 @@ export default function Fees({
                                         Referência da evidência
                                         <input name="evidence_reference" maxLength={120} className={input} />
                                     </label>
+                                    <label className="grid gap-1 text-sm font-medium sm:col-span-2">
+                                        Advogado responsável pela sucumbência
+                                        <select name="responsible_membership_id" className={input} defaultValue="">
+                                            <option value="">Responsável indicado no processo</option>
+                                            {members.map((member) => (
+                                                <option key={member.id} value={member.id}>
+                                                    {member.name} · {member.vinculo}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </label>
                                     {Object.entries(errors).map(([key, value]) => (
                                         <p key={key} role="alert" className="text-sm text-red-700 sm:col-span-2">
                                             {value}
@@ -712,16 +726,30 @@ export default function Fees({
                                 >
                                     {({ errors, processing }) => (
                                         <>
-                                            <label className="flex min-h-12 items-center gap-2 text-sm">
-                                                <input
-                                                    type="checkbox"
-                                                    name="confirm_ended_mandate"
-                                                    value="true"
-                                                    className="size-5 accent-slate-900"
-                                                />
-                                                Confirmo ciência de que o mandato foi encerrado e pode ser necessária
-                                                medida autônoma
-                                            </label>
+                                            {request.ended_mandate && (
+                                                <div className="w-full rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+                                                    O mandato tem data de encerramento registrada ou o processo está encerrado. Uma medida autônoma
+                                                    pode ser necessária.
+                                                </div>
+                                            )}
+                                            {request.issuance_already_recorded && (
+                                                <div className="w-full rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+                                                    Já há emissão registrada para este evento; o pedido deveria ser
+                                                    preparado antes da expedição.
+                                                </div>
+                                            )}
+                                            {request.ended_mandate && (
+                                                <label className="flex min-h-12 items-center gap-2 text-sm">
+                                                    <input
+                                                        type="checkbox"
+                                                        name="confirm_ended_mandate"
+                                                        value="true"
+                                                        className="size-5 accent-slate-900"
+                                                    />
+                                                    Confirmo ciência do encerramento do mandato e da possível
+                                                    necessidade de medida autônoma
+                                                </label>
+                                            )}
                                             {Object.entries(errors).map(([key, value]) => (
                                                 <span key={key} role="alert" className="text-sm text-red-700">
                                                     {value}
@@ -743,13 +771,54 @@ export default function Fees({
                                     method="post"
                                     className="mt-3"
                                 >
-                                    {({ processing }) => (
-                                        <button
-                                            disabled={processing}
-                                            className="min-h-12 rounded-md border border-slate-300 px-4 py-2 text-sm"
-                                        >
-                                            Registrar protocolo
-                                        </button>
+                                    {({ errors, processing }) => (
+                                        <div className="grid gap-3">
+                                            {request.ended_mandate && (
+                                                <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+                                                    O mandato tem data de encerramento registrada ou o processo está encerrado. Confirme antes de
+                                                    registrar o protocolo.
+                                                </div>
+                                            )}
+                                            {request.issuance_already_recorded && (
+                                                <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+                                                    A emissão foi registrada desde que o pedido ficou pronto. Confirme
+                                                    que revisou a possibilidade de protocolo anterior à expedição.
+                                                </div>
+                                            )}
+                                            {request.ended_mandate && (
+                                                <label className="flex min-h-12 items-center gap-2 text-sm">
+                                                    <input
+                                                        type="checkbox"
+                                                        name="confirm_ended_mandate"
+                                                        value="true"
+                                                        className="size-5 accent-slate-900"
+                                                    />
+                                                    Confirmo ciência do encerramento do mandato
+                                                </label>
+                                            )}
+                                            {request.issuance_already_recorded && (
+                                                <label className="flex min-h-12 items-center gap-2 text-sm">
+                                                    <input
+                                                        type="checkbox"
+                                                        name="confirm_issuance_already_recorded"
+                                                        value="true"
+                                                        className="size-5 accent-slate-900"
+                                                    />
+                                                    Confirmo que revisei a emissão já registrada
+                                                </label>
+                                            )}
+                                            {Object.entries(errors).map(([key, value]) => (
+                                                <p key={key} role="alert" className="text-sm text-red-700">
+                                                    {value}
+                                                </p>
+                                            ))}
+                                            <button
+                                                disabled={processing}
+                                                className="min-h-12 rounded-md border border-slate-300 px-4 py-2 text-sm"
+                                            >
+                                                Registrar protocolo
+                                            </button>
+                                        </div>
                                     )}
                                 </Form>
                             )}

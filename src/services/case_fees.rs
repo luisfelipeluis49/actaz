@@ -146,6 +146,9 @@ pub struct DestaqueRequest {
     pub status: String,
     pub lifting_reference: String,
     pub ended_mandate_confirmed: bool,
+    pub ended_mandate: bool,
+    pub issuance_already_recorded: bool,
+    pub issuance_already_recorded_confirmed: bool,
 }
 
 #[derive(FromRow)]
@@ -156,6 +159,9 @@ struct StoredDestaqueRequest {
     status: String,
     lifting_reference: Encrypted<String>,
     ended_mandate_confirmed: bool,
+    ended_mandate: bool,
+    issuance_already_recorded: bool,
+    issuance_already_recorded_confirmed: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -226,6 +232,7 @@ pub struct NewReciprocal<'a> {
     pub amount_from_client_cents: i64,
     pub recorded_on: &'a str,
     pub evidence_reference: Option<&'a str>,
+    pub responsible_membership_id: Option<i64>,
     pub membership_id: i64,
     pub actor_id: i64,
 }
@@ -319,7 +326,7 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
 }
 
 pub async fn create_agreement(firm_id: i64, input: NewAgreement<'_>) -> laravel::Result<i64> {
-    validate_agreement(&input)?;
+    validate_agreement_fields(&input)?;
     let contract = input
         .contract_reference
         .map(str::trim)
@@ -345,6 +352,7 @@ pub async fn create_agreement(firm_id: i64, input: NewAgreement<'_>) -> laravel:
                 .bind(firm_id).bind(input.case_id).bind(config_id)
                 .select_as::<(i64,)>().await?.first().ok_or_else(||laravel::abort(404))?;
         }
+        validate_agreement_dates(&input)?;
         require_member(tx, firm_id, input.membership_id).await?;
         let previous = tx.query("SELECT id,version FROM case_fee_agreements WHERE firm_id=$1 AND legal_case_id=$2 ORDER BY version DESC,id DESC LIMIT 1 FOR UPDATE")
             .bind(firm_id).bind(input.case_id).select_one_as::<(i64,i32)>().await?;
@@ -439,13 +447,24 @@ pub async fn create_reciprocal(firm_id: i64, input: NewReciprocal<'_>) -> larave
         .transpose()?;
     db::transaction(async |tx|{
         lock_firm(tx,firm_id).await?;
-        let client=tx.query("SELECT contact_id FROM legal_cases WHERE firm_id=$1 AND id=$2 FOR UPDATE").bind(firm_id).bind(input.case_id).scalar::<Option<i64>>().await?.ok_or_else(||laravel::abort(404))?.ok_or_else(||laravel::abort(422))?;
+        let (case_contact,case_responsible_user_id)=tx.query("SELECT contact_id,responsible_user_id FROM legal_cases WHERE firm_id=$1 AND id=$2 FOR UPDATE")
+            .bind(firm_id).bind(input.case_id).select_one_as::<(Option<i64>,Option<i64>)>().await?.ok_or_else(||laravel::abort(404))?;
+        let client=case_contact.ok_or_else(||laravel::abort(422))?;
+        let responsible_membership_id = if let Some(member_id)=input.responsible_membership_id {
+            require_member(tx,firm_id,member_id).await?;
+            member_id
+        } else if let Some(user_id)=case_responsible_user_id {
+            tx.query("SELECT id FROM firm_user WHERE firm_id=$1 AND user_id=$2 AND active")
+                .bind(firm_id).bind(user_id).scalar::<i64>().await?.ok_or_else(||field_error("responsible_membership_id","Informe um advogado responsável ativo neste escritório."))?
+        } else {
+            return Err(field_error("responsible_membership_id","Informe o advogado responsável pela sucumbência recíproca."));
+        };
         require_member(tx,firm_id,input.membership_id).await?;
         require_contact(tx,firm_id,client,"client").await?;
         require_contact(tx,firm_id,input.opposing_contact_id,"any").await?;
-        let event=tx.query("INSERT INTO case_fee_events(firm_id,legal_case_id,event_kind,amount_cents,recognition_on,opposing_contact_id,evidence_reference_encrypted,created_by)
-            VALUES($1,$2,'sucumbencia',$3,$4::date,$5,$6,$7) RETURNING id").bind(firm_id).bind(input.case_id).bind(input.amount_to_firm_cents)
-            .bind(input.recorded_on).bind(input.opposing_contact_id).bind(evidence).bind(input.membership_id).scalar::<i64>().await?.ok_or_else(||laravel::abort(500))?;
+        let event=tx.query("INSERT INTO case_fee_events(firm_id,legal_case_id,event_kind,amount_cents,recognition_on,opposing_contact_id,responsible_membership_id,evidence_reference_encrypted,created_by)
+            VALUES($1,$2,'sucumbencia',$3,$4::date,$5,$6,$7,$8) RETURNING id").bind(firm_id).bind(input.case_id).bind(input.amount_to_firm_cents)
+            .bind(input.recorded_on).bind(input.opposing_contact_id).bind(responsible_membership_id).bind(evidence).bind(input.membership_id).scalar::<i64>().await?.ok_or_else(||laravel::abort(500))?;
         tx.query("INSERT INTO case_fee_reciprocal_obligations(firm_id,event_id,client_contact_id,amount_cents,recorded_on,evidence_reference_encrypted,created_by)
             VALUES($1,$2,$3,$4,$5::date,$6,$7)").bind(firm_id).bind(event).bind(client).bind(input.amount_from_client_cents).bind(input.recorded_on)
             .bind(input.evidence_reference.map(str::trim).filter(|v|!v.is_empty()).map(crypt::encrypt_string).transpose()?).bind(input.membership_id).insert().await?;
@@ -456,8 +475,19 @@ pub async fn create_reciprocal(firm_id: i64, input: NewReciprocal<'_>) -> larave
 }
 
 pub async fn destaque_requests(firm_id: i64, case_id: i64) -> laravel::Result<Vec<DestaqueRequest>> {
-    let rows=db::query!("SELECT id,agreement_id,event_id,status,lifting_reference_encrypted AS lifting_reference,ended_mandate_confirmed
-        FROM case_fee_destaque_requests WHERE firm_id={firm_id} AND legal_case_id={case_id} ORDER BY id DESC").select_as::<StoredDestaqueRequest>().await?;
+    let rows = db::query!(
+        "SELECT r.id,r.agreement_id,r.event_id,r.status,r.lifting_reference_encrypted AS lifting_reference,
+        r.ended_mandate_confirmed,(lc.status IN ('closed','archived') OR COALESCE(c.contract_mandate_ended_on IS NOT NULL,false)) AS ended_mandate,
+        COALESCE(e.stage IN ('a_receber','receita_realizada'),false) AS issuance_already_recorded,
+        r.issuance_already_recorded_confirmed
+        FROM case_fee_destaque_requests r
+        JOIN legal_cases lc ON lc.firm_id=r.firm_id AND lc.id=r.legal_case_id
+        LEFT JOIN contacts c ON c.firm_id=lc.firm_id AND c.id=lc.contact_id
+        LEFT JOIN case_fee_events e ON e.firm_id=r.firm_id AND e.id=r.event_id
+        WHERE r.firm_id={firm_id} AND r.legal_case_id={case_id} ORDER BY r.id DESC"
+    )
+    .select_as::<StoredDestaqueRequest>()
+    .await?;
     Ok(rows
         .into_iter()
         .map(|row| DestaqueRequest {
@@ -467,6 +497,9 @@ pub async fn destaque_requests(firm_id: i64, case_id: i64) -> laravel::Result<Ve
             status: row.status,
             lifting_reference: row.lifting_reference.as_str().to_owned(),
             ended_mandate_confirmed: row.ended_mandate_confirmed,
+            ended_mandate: row.ended_mandate,
+            issuance_already_recorded: row.issuance_already_recorded,
+            issuance_already_recorded_confirmed: row.issuance_already_recorded_confirmed,
         })
         .collect())
 }
@@ -523,16 +556,18 @@ pub async fn ready_destaque_request(
             .bind(firm_id).bind(request_id).scalar::<i64>().await?.ok_or_else(||laravel::abort(404))?;
         tx.query("SELECT id FROM legal_cases WHERE firm_id=$1 AND id=$2 FOR UPDATE")
             .bind(firm_id).bind(case_id).select_as::<(i64,)>().await?.first().ok_or_else(||laravel::abort(404))?;
-        let row=tx.query("SELECT r.legal_case_id,r.agreement_id,r.event_id,r.status,lc.status,
+        let row=tx.query("SELECT r.legal_case_id,r.agreement_id,r.event_id,r.status,
+            (lc.status IN ('closed','archived') OR COALESCE(c.contract_mandate_ended_on IS NOT NULL,false)),
             a.contract_reference_encrypted IS NOT NULL,a.contract_filed_on IS NOT NULL,COALESCE(e.stage,'')
             FROM case_fee_destaque_requests r JOIN legal_cases lc ON lc.firm_id=r.firm_id AND lc.id=r.legal_case_id
+            LEFT JOIN contacts c ON c.firm_id=lc.firm_id AND c.id=lc.contact_id
             JOIN case_fee_agreements a ON a.firm_id=r.firm_id AND a.id=r.agreement_id
             LEFT JOIN case_fee_events e ON e.firm_id=r.firm_id AND e.id=r.event_id
             WHERE r.firm_id=$1 AND r.id=$2 FOR UPDATE OF r").bind(firm_id).bind(request_id)
-            .select_one_as::<(i64,i64,i64,String,String,bool,bool,String)>().await?.ok_or_else(||laravel::abort(404))?;
+            .select_one_as::<(i64,i64,i64,String,bool,bool,bool,String)>().await?.ok_or_else(||laravel::abort(404))?;
         if row.3!="rascunho"||!row.5||!row.6{return Err(field_error("stage","Para protocolar, o acordo precisa ter referência escrita assinada e data de juntada aos autos."));}
-        let ended=row.4=="closed";
-        if ended&&!confirm_ended_mandate{return Err(field_error("confirm_ended_mandate","O mandato foi encerrado. Confirme a necessidade de medida autônoma."));}
+        let ended=row.4;
+        if ended&&!confirm_ended_mandate{return Err(field_error("confirm_ended_mandate","O mandato ou o processo está encerrado. Confirme a necessidade de medida autônoma."));}
         let issued=row.7=="a_receber"||row.7=="receita_realizada";
         tx.query("UPDATE case_fee_destaque_requests SET status='pronto_para_protocolo',ended_mandate_confirmed=$1,updated_at=now() WHERE firm_id=$2 AND id=$3")
             .bind(ended&&confirm_ended_mandate).bind(firm_id).bind(request_id).update().await?;
@@ -541,18 +576,41 @@ pub async fn ready_destaque_request(
     }).await
 }
 
-pub async fn protocolar_destaque_request(firm_id: i64, request_id: i64, actor_id: i64) -> laravel::Result<()> {
+pub async fn protocolar_destaque_request(
+    firm_id: i64,
+    request_id: i64,
+    confirm_ended_mandate: bool,
+    confirm_issuance_already_recorded: bool,
+    actor_id: i64,
+) -> laravel::Result<DestaqueWarnings> {
     db::transaction(async |tx|{
         lock_firm(tx,firm_id).await?;
         let case_id=tx.query("SELECT legal_case_id FROM case_fee_destaque_requests WHERE firm_id=$1 AND id=$2")
             .bind(firm_id).bind(request_id).scalar::<i64>().await?.ok_or_else(||laravel::abort(404))?;
         tx.query("SELECT id FROM legal_cases WHERE firm_id=$1 AND id=$2 FOR UPDATE")
             .bind(firm_id).bind(case_id).select_as::<(i64,)>().await?.first().ok_or_else(||laravel::abort(404))?;
-        tx.query("UPDATE case_fee_destaque_requests SET status='protocolado',updated_at=now() WHERE firm_id=$1 AND id=$2 AND status='pronto_para_protocolo'")
+        let row=tx.query("SELECT r.status,(lc.status IN ('closed','archived') OR COALESCE(c.contract_mandate_ended_on IS NOT NULL,false)),COALESCE(e.stage,'')
+            FROM case_fee_destaque_requests r JOIN legal_cases lc ON lc.firm_id=r.firm_id AND lc.id=r.legal_case_id
+            LEFT JOIN contacts c ON c.firm_id=lc.firm_id AND c.id=lc.contact_id
+            LEFT JOIN case_fee_events e ON e.firm_id=r.firm_id AND e.id=r.event_id
+            WHERE r.firm_id=$1 AND r.id=$2 FOR UPDATE OF r").bind(firm_id).bind(request_id)
+            .select_one_as::<(String,bool,String)>().await?.ok_or_else(||laravel::abort(404))?;
+        if row.0!="pronto_para_protocolo" {return Err(laravel::abort(404));}
+        let warnings=DestaqueWarnings { ended_mandate:row.1, issuance_already_recorded:matches!(row.2.as_str(),"a_receber"|"receita_realizada") };
+        if warnings.ended_mandate && !confirm_ended_mandate {
+            return Err(field_error("confirm_ended_mandate","O mandato ou o processo está encerrado. Confirme a necessidade de medida autônoma."));
+        }
+        if warnings.issuance_already_recorded && !confirm_issuance_already_recorded {
+            return Err(field_error("confirm_issuance_already_recorded","Há emissão registrada para este evento. Confirme que revisou a possibilidade de protocolo anterior à expedição."));
+        }
+        tx.query("UPDATE case_fee_destaque_requests SET status='protocolado',
+                ended_mandate_confirmed=ended_mandate_confirmed OR $1,
+                issuance_already_recorded_confirmed=issuance_already_recorded_confirmed OR $2,updated_at=now()
+            WHERE firm_id=$3 AND id=$4")
+            .bind(warnings.ended_mandate&&confirm_ended_mandate).bind(warnings.issuance_already_recorded&&confirm_issuance_already_recorded)
             .bind(firm_id).bind(request_id).update().await?;
-        if !tx.query("SELECT EXISTS(SELECT 1 FROM case_fee_destaque_requests WHERE firm_id=$1 AND id=$2 AND status='protocolado')")
-            .bind(firm_id).bind(request_id).scalar::<bool>().await?.unwrap_or(false){return Err(laravel::abort(404));}
-        audit_tx(tx,firm_id,actor_id,"finance.case_fee_destaque.protocolado","CaseFeeDestaqueRequest",request_id,json!({"kind":"destaque"})).await
+        audit_tx(tx,firm_id,actor_id,"finance.case_fee_destaque.protocolado","CaseFeeDestaqueRequest",request_id,json!({"kind":"destaque"})).await?;
+        Ok(warnings)
     }).await
 }
 
@@ -674,6 +732,15 @@ pub async fn transition_event(
             .bind(firm_id).bind(event_id)
             .select_one_as::<(String,i64,String,Option<i64>,Option<i64>,Option<i64>)>().await?.ok_or_else(|| laravel::abort(404))?;
         let (kind, amount, from, client, opposing, responsible) = row;
+        if to_stage == "cancelado"
+            && tx.query("SELECT EXISTS(SELECT 1 FROM case_fee_event_transitions WHERE firm_id=$1 AND event_id=$2 AND to_stage='receita_realizada')")
+                .bind(firm_id).bind(event_id).scalar::<bool>().await?.unwrap_or(false)
+        {
+            return Err(field_error(
+                "stage",
+                "Um evento já realizado não pode ser cancelado; use o estorno do Financeiro para revisar as baixas.",
+            ));
+        }
         let primary_title = match (from.as_str(), to_stage) {
             ("previsao_condicional", "a_receber") => {
                 let specs = title_specs(tx, firm_id, &kind, amount, responsible, transitioned_on).await?;
@@ -693,10 +760,14 @@ pub async fn transition_event(
                 if from == "a_receber" {
                     let titles = current_event_title_ids(tx, firm_id, event_id).await?;
                     if titles.is_empty() { return Err(laravel::abort(422)); }
+                    tx.query("SELECT set_config('actaz.case_fee_title_cancel','on',true)")
+                        .statement().await?;
                     for title_id in titles {
-                        finance::cancel_title_in_transaction(tx, firm_id, title_id,
-                            cancel_reason.unwrap_or("Cancelamento administrativo"), actor_id).await?;
+                        let generic_reason=format!("Cancelado via evento de honorários #{event_id}");
+                        finance::cancel_title_in_transaction(tx, firm_id, title_id, &generic_reason, actor_id).await?;
                     }
+                    tx.query("SELECT set_config('actaz.case_fee_title_cancel','off',true)")
+                        .statement().await?;
                 }
                 tx.query("UPDATE case_fee_events SET stage='cancelado',cancel_reason_encrypted=$1,updated_at=now() WHERE firm_id=$2 AND id=$3")
                     .bind(cancellation).bind(firm_id).bind(event_id).update().await?;
@@ -748,28 +819,27 @@ async fn title_specs(
             amount_cents,
         }]);
     };
-    let (vinculo, legal_form) = tx.query("SELECT fu.vinculo,f.legal_form FROM firm_user fu JOIN firms f ON f.id=fu.firm_id WHERE fu.firm_id=$1 AND fu.id=$2 AND fu.active FOR SHARE OF fu")
-        .bind(firm_id).bind(member_id).select_one_as::<(String,String)>().await?.ok_or_else(|| laravel::abort(404))?;
-    match (vinculo.as_str(), legal_form.as_str()) {
-        ("autonomo", "autonomo_pf") => Ok(vec![EventTitleSpec {
+    let vinculo = tx
+        .query("SELECT vinculo FROM firm_user WHERE firm_id=$1 AND id=$2 AND active FOR SHARE")
+        .bind(firm_id)
+        .bind(member_id)
+        .scalar::<String>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    match vinculo.as_str() {
+        "autonomo" => Ok(vec![EventTitleSpec {
             owner: "lawyer",
             member_id: Some(member_id),
             category: "sucumbencia_devida_advogado",
             amount_cents,
         }]),
-        ("socio", _) => Ok(vec![EventTitleSpec {
+        "socio" => Ok(vec![EventTitleSpec {
             owner: "firm",
             member_id: None,
             category: "honorarios_sucumbencia",
             amount_cents,
         }]),
-        ("autonomo", _) => Ok(vec![EventTitleSpec {
-            owner: "holding",
-            member_id: Some(member_id),
-            category: "sucumbencia_pendente_rateio",
-            amount_cents,
-        }]),
-        ("empregado" | "associado", _) => {
+        "empregado" | "associado" => {
             let agreement = tx.query("SELECT lawyer_bps FROM sucumbencia_split_agreements WHERE firm_id=$1 AND member_id=$2 AND valid_from<=$3::date AND (valid_until IS NULL OR valid_until>=$3::date) ORDER BY valid_from DESC,id DESC LIMIT 1")
                 .bind(firm_id).bind(member_id).bind(as_of).scalar::<i32>().await?;
             let Some(lawyer_bps) = agreement else {
@@ -994,6 +1064,15 @@ pub async fn create_split_agreement(firm_id: i64, input: NewSplitAgreement<'_>) 
             "As participações devem somar 100% e incluir a referência assinada.",
         ));
     }
+    if input
+        .valid_until
+        .is_some_and(|valid_until| valid_until < input.valid_from)
+    {
+        return Err(field_error(
+            "valid_until",
+            "A data final deve ser igual ou posterior à data inicial.",
+        ));
+    }
     let reference = crypt::encrypt_string(input.signed_reference.trim())?;
     db::transaction(async |tx|{
         lock_firm(tx,firm_id).await?;
@@ -1120,7 +1199,13 @@ async fn reissue_unpaid_holding_events(
         if specs.len() != 2 {
             continue;
         }
+        tx.query("SELECT set_config('actaz.case_fee_title_cancel','on',true)")
+            .statement()
+            .await?;
         finance::cancel_title_in_transaction(tx, firm_id, old_title_id, "Reemissão após acordo de rateio", actor_id)
+            .await?;
+        tx.query("SELECT set_config('actaz.case_fee_title_cancel','off',true)")
+            .statement()
             .await?;
         let mut primary = None;
         for spec in specs {
@@ -1285,37 +1370,6 @@ pub(crate) async fn sync_event_after_title_settlement_tx(
     Ok(())
 }
 
-pub(crate) async fn before_title_settlement_reversal_tx(
-    tx: &mut AnyTransaction<'_>,
-    firm_id: i64,
-    title_id: i64,
-) -> laravel::Result<()> {
-    let Some(event_id) = tx.query("SELECT e.id FROM case_fee_event_titles ft JOIN case_fee_events e ON e.firm_id=ft.firm_id AND e.id=ft.event_id
-        WHERE ft.firm_id=$1 AND ft.finance_title_id=$2 AND e.stage='receita_realizada'")
-        .bind(firm_id).bind(title_id).scalar::<i64>().await? else { return Ok(()); };
-    let unpaid_or_paid_payable = tx
-        .query(
-            "SELECT d.finance_title_id FROM case_fee_distributions d
-        WHERE d.firm_id=$1 AND d.event_id=$2 AND d.owner_kind='lawyer' AND d.finance_title_id IS NOT NULL
-        ORDER BY d.id DESC LIMIT 1",
-        )
-        .bind(firm_id)
-        .bind(event_id)
-        .scalar::<i64>()
-        .await?;
-    if let Some(payable_id) = unpaid_or_paid_payable {
-        let paid = tx.query("SELECT EXISTS(SELECT 1 FROM finance_title_settlements WHERE firm_id=$1 AND title_id=$2 AND reversed_by_entry_id IS NULL)")
-            .bind(firm_id).bind(payable_id).scalar::<bool>().await?.unwrap_or(false);
-        if paid {
-            return Err(field_error(
-                "settlement_id",
-                "Estorne primeiro a baixa do pagamento ao advogado para reverter a sucumbência recebida.",
-            ));
-        }
-    }
-    Ok(())
-}
-
 pub(crate) async fn sync_event_after_title_reversal_tx(
     tx: &mut AnyTransaction<'_>,
     firm_id: i64,
@@ -1346,11 +1400,6 @@ pub(crate) async fn sync_event_after_title_reversal_tx(
         .bind(firm_id).bind(event_id).scalar::<bool>().await?.unwrap_or(false);
     if !unsettled {
         return Ok(());
-    }
-    if kind == "sucumbencia"
-        && let Some(payable_id) = tx.query("SELECT d.finance_title_id FROM case_fee_distributions d WHERE d.firm_id=$1 AND d.event_id=$2 AND d.owner_kind='lawyer' AND d.finance_title_id IS NOT NULL ORDER BY d.id DESC LIMIT 1")
-            .bind(firm_id).bind(event_id).scalar::<i64>().await? {
-            finance::cancel_title_in_transaction(tx, firm_id, payable_id, "Estorno da sucumbência recebida", actor_id).await?;
     }
     tx.query("SELECT set_config('actaz.case_fee_lifecycle_sync','on',true)")
         .statement()
@@ -1405,27 +1454,48 @@ async fn distribute_realized_sucumbencia(
         ORDER BY ft.id")
         .bind(firm_id).bind(event_id).select_as::<(String,Option<i64>,String,i64)>().await?;
     for (owner, member_id, category, amount) in rows {
-        let payable = if owner == "lawyer" {
-            Some(
-                create_sucumbencia_payable_title(tx, firm_id, case_id, amount, paid_on, membership_id, actor_id)
-                    .await?,
-            )
+        let (payable, record_lawyer_distribution) = if owner == "lawyer" {
+            let existing = tx.query("SELECT d.finance_title_id FROM case_fee_distributions d JOIN finance_titles pt ON pt.firm_id=d.firm_id AND pt.id=d.finance_title_id
+                WHERE d.firm_id=$1 AND d.event_id=$2 AND d.owner_kind='lawyer' AND pt.status<>'cancelado'
+                ORDER BY d.id DESC LIMIT 1")
+                .bind(firm_id).bind(event_id).scalar::<i64>().await?;
+            if let Some(title_id) = existing {
+                (Some(title_id), false)
+            } else {
+                (
+                    Some(
+                        create_sucumbencia_payable_title(
+                            tx,
+                            firm_id,
+                            case_id,
+                            amount,
+                            paid_on,
+                            membership_id,
+                            actor_id,
+                        )
+                        .await?,
+                    ),
+                    true,
+                )
+            }
         } else {
-            None
+            (None, true)
         };
-        record_distribution(
-            tx,
-            firm_id,
-            event_id,
-            DistributionDetails {
-                member_id,
-                owner: &owner,
-                amount_cents: amount,
-                category: &category,
-                finance_title_id: payable,
-            },
-        )
-        .await?;
+        if record_lawyer_distribution {
+            record_distribution(
+                tx,
+                firm_id,
+                event_id,
+                DistributionDetails {
+                    member_id,
+                    owner: &owner,
+                    amount_cents: amount,
+                    category: &category,
+                    finance_title_id: payable,
+                },
+            )
+            .await?;
+        }
     }
     audit_tx(
         tx,
@@ -1606,7 +1676,7 @@ fn agreement_from_row(row: StoredAgreement) -> laravel::Result<FeeAgreement> {
     })
 }
 
-fn validate_agreement(input: &NewAgreement<'_>) -> laravel::Result<()> {
+fn validate_agreement_fields(input: &NewAgreement<'_>) -> laravel::Result<()> {
     let valid = match input.fee_kind {
         "contratual_fixo" | "contratual_mensal" => {
             input.amount_cents.is_some_and(|n| n > 0) && input.success_bps.is_none() && input.minimum_cents.is_none()
@@ -1630,13 +1700,23 @@ fn validate_agreement(input: &NewAgreement<'_>) -> laravel::Result<()> {
             .is_some_and(|s| s.trim().is_empty() || s.chars().count() > 120)
         || input.retention_clause.is_some_and(|s| s.chars().count() > 500)
         || input.contract_reference.is_some() != input.contract_reference_date.is_some()
-        || !valid_date(input.effective_on)
-        || input.contract_reference_date.is_some_and(|date| !valid_date(date))
-        || input.contract_filed_on.is_some_and(|date| !valid_date(date))
     {
         return Err(field_error(
             "fee_kind",
             "Revise o tipo, o valor e as referências do contrato.",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_agreement_dates(input: &NewAgreement<'_>) -> laravel::Result<()> {
+    if !valid_date(input.effective_on)
+        || input.contract_reference_date.is_some_and(|date| !valid_date(date))
+        || input.contract_filed_on.is_some_and(|date| !valid_date(date))
+    {
+        return Err(field_error(
+            "effective_on",
+            "Informe datas válidas para o acordo de honorários.",
         ));
     }
     Ok(())

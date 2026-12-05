@@ -115,12 +115,19 @@ struct TitleTargets {
 }
 
 #[laravel::input]
+#[validate(authenticated)]
 struct TitleSettlementInput {
     account_id: i64,
     principal_brl: String,
     acrescimo_brl: String,
     desconto_brl: String,
     paid_on: String,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+struct TitleSettlementTargets {
+    account_id: Option<Value>,
 }
 
 #[laravel::input]
@@ -589,6 +596,10 @@ async fn settle_title(
     ensure_exists(ctx.firm.id, "finance_titles", id).await?;
     ensure_title_case_visible(&user, ctx.firm.id, id).await?;
     let kind = finance_title_kind(ctx.firm.id, id).await?;
+    let targets: TitleSettlementTargets = request.parse()?;
+    if let Some(account_id) = target_id(targets.account_id.as_ref()) {
+        ensure_exists(ctx.firm.id, "finance_accounts", account_id).await?;
+    }
     let input: TitleSettlementInput = request.parse()?;
     ensure_exists(ctx.firm.id, "finance_accounts", input.account_id).await?;
     let principal = finance::parse_brl_cents(&input.principal_brl);
@@ -646,6 +657,15 @@ async fn cancel_title(
     ensure_exists(ctx.firm.id, "finance_titles", id).await?;
     ensure_title_case_visible(&user, ctx.firm.id, id).await?;
     let kind = finance_title_kind(ctx.firm.id, id).await?;
+    if !db::query!(
+        "SELECT finance_title_id FROM case_fee_event_titles WHERE firm_id={ctx.firm.id} AND finance_title_id={id}"
+    )
+    .select_as::<(i64,)>()
+    .await?
+    .is_empty()
+    {
+        return Err(field_error("reason", "Use o cancelamento do evento de honorários"));
+    }
     let input: TitleCancellationInput = request.parse()?;
     if input.reason.trim().is_empty() || input.reason.chars().count() > 160 {
         return Err(field_error(
