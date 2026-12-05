@@ -538,6 +538,30 @@ pub async fn download_receipt(firm_id: i64, receipt_id: i64) -> laravel::Result<
     Ok((bytes, row.mime_type, row.original_name.as_str().to_owned()))
 }
 
+/// Removes a newly attached receipt only during the unreferenced 24-hour correction window.
+pub async fn delete_receipt(firm_id: i64, receipt_id: i64, audit_user_id: i64) -> laravel::Result<()> {
+    let key = db::transaction(async |tx| {
+        let row = tx.query("SELECT r.storage_key,r.expense_id,
+            (e.status='registrada' AND r.created_at >= now()-interval '24 hours'
+             AND NOT f.finance_tax_proceeding_open
+             AND NOT EXISTS(SELECT 1 FROM case_expense_title_links l WHERE l.firm_id=r.firm_id AND l.expense_id=r.expense_id)
+             AND NOT EXISTS(SELECT 1 FROM case_expense_opponent_reimbursements o WHERE o.firm_id=r.firm_id AND o.expense_id=r.expense_id)) AS can_delete
+            FROM case_expense_receipts r JOIN case_expenses e ON e.firm_id=r.firm_id AND e.id=r.expense_id
+            JOIN firms f ON f.id=r.firm_id WHERE r.firm_id=$1 AND r.id=$2 FOR UPDATE OF r,e")
+            .bind(firm_id).bind(receipt_id).select_one_as::<(String,i64,bool)>().await?
+            .ok_or_else(||laravel::abort(404))?;
+        if !row.2 { return Err(laravel::abort(422)); }
+        tx.query("DELETE FROM case_expense_receipts WHERE firm_id=$1 AND id=$2")
+            .bind(firm_id).bind(receipt_id).delete().await?;
+        audit(tx,firm_id,audit_user_id,"finance.expense.receipt_deleted","CaseExpenseReceipt",receipt_id,
+            json!({"kind":"receipt","expense_id":row.1})).await?;
+        Ok(row.0)
+    }).await?;
+    let disk = storage::disk(CASE_EXPENSE_RECEIPTS_DISK)?;
+    let _ = disk.delete(&key).await;
+    Ok(())
+}
+
 pub async fn rotate_encrypted_fields() -> laravel::Result<(u64, u64)> {
     db::transaction(async |tx| {
         tx.query("SET LOCAL actaz.case_expense_key_rotation='on'").statement().await?;
