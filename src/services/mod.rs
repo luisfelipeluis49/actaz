@@ -22,6 +22,7 @@ pub mod domicilio;
 pub mod finance;
 pub mod finance_collection;
 pub mod invoicing;
+pub mod payments;
 pub mod timesheets;
 // Follow-ups (#36)
 pub mod follow_ups;

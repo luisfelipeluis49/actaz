@@ -44,11 +44,11 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             connection_id BIGINT NOT NULL,
             title_id BIGINT NOT NULL,
             provider TEXT NOT NULL CHECK (provider IN ('asaas','efi')),
-            provider_charge_id TEXT NOT NULL,
+            provider_charge_id TEXT,
             kind TEXT NOT NULL CHECK (kind IN ('boleto','pix')),
             amount_cents BIGINT NOT NULL CHECK (amount_cents > 0),
             due_on DATE NOT NULL,
-            status TEXT NOT NULL CHECK (status IN ('pendente','confirmado','recebido','cancelado','refundado','erro')),
+            status TEXT NOT NULL CHECK (status IN ('criando','pendente','confirmado','recebido','cancelado','refundado','erro')),
             payment_payload_encrypted TEXT,
             generic_description TEXT NOT NULL,
             created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -58,7 +58,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             FOREIGN KEY (firm_id,title_id) REFERENCES finance_titles(firm_id,id) ON DELETE RESTRICT
         )",
         "CREATE UNIQUE INDEX finance_charges_one_active_per_title ON finance_charges(firm_id,title_id)
-            WHERE status IN ('pendente','confirmado')",
+            WHERE status IN ('criando','pendente','confirmado')",
         "CREATE TABLE payment_webhook_inbox (
             id BIGSERIAL PRIMARY KEY,
             firm_id BIGINT NOT NULL,
