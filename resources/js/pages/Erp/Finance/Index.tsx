@@ -243,9 +243,17 @@ export default function FinanceIndex({ firm, accounts, categories, entries, fisc
         <ErpLayout firmName={firm.name} title={text.title} compact>
             <Head title={`${text.title} · ActaZ`} />
             <div className="mx-auto max-w-7xl space-y-8">
-                <Link className={button} href="/erp/financeiro/titulos">
-                    Contas a pagar e a receber
-                </Link>
+                <div className="flex flex-wrap gap-3">
+                    <Link className={button} href="/erp/financeiro/titulos">
+                        Contas a pagar e a receber
+                    </Link>
+                    <Link
+                        className="inline-flex min-h-11 items-center rounded-md border border-slate-300 px-4 text-sm font-semibold hover:bg-slate-100"
+                        href="/erp/financeiro/conciliacao"
+                    >
+                        {text.reconciliation}
+                    </Link>
+                </div>
                 {canManage && (
                     <section aria-labelledby="fiscal-title" className="rounded-xl border border-slate-200 bg-white p-5">
                         <h2 id="fiscal-title" className="text-lg font-semibold">

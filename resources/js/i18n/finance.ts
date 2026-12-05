@@ -6,6 +6,7 @@ export const financeText = {
     transfer: 'Transferência entre contas',
     fiscal: 'Perfil fiscal',
     book: 'Livro-Caixa',
+    reconciliation: 'Conciliação bancária',
     accountNumberNotice:
         'O número da conta é armazenado criptografado. Exibimos somente •••• e, quando houver ao menos seis dígitos, os quatro últimos.',
     descriptionNotice: 'A descrição poderá ser vista pelo contador. Registre apenas informações necessárias.',

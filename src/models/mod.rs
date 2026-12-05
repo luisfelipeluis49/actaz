@@ -52,7 +52,7 @@ pub use deadline_review::{DeadlineReview, DeadlineReviewPolicy};
 pub use djen_tribunal::{DjenTribunal, DjenTribunalPolicy};
 pub use expert_examination::{ExpertExamination, ExpertExaminationFactory, ExpertExaminationPolicy};
 pub use filing_proof::{FilingProof, FilingProofPolicy};
-pub use finance::FinancePolicy;
+pub use finance::{BankStatementImport, BankStatementLine, FinancePolicy};
 pub use firm::{FaqItem, Firm, FirmFactory, FirmPolicy};
 pub use follow_up::{FollowUp, FollowUpPolicy};
 pub use hearing::{Hearing, HearingFactory, HearingPolicy};
