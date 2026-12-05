@@ -78,6 +78,14 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             FOREIGN KEY(firm_id,event_id) REFERENCES case_fee_events(firm_id,id) ON DELETE RESTRICT,
             FOREIGN KEY(firm_id,actor_membership_id) REFERENCES firm_user(firm_id,id) ON DELETE RESTRICT
         )",
+        "CREATE TABLE case_fee_distributions (
+            id BIGSERIAL PRIMARY KEY, firm_id BIGINT NOT NULL, event_id BIGINT NOT NULL, member_id BIGINT,
+            owner_kind TEXT NOT NULL CHECK(owner_kind IN ('firm','lawyer','holding')),
+            amount_cents BIGINT NOT NULL CHECK(amount_cents >= 0), category_code TEXT NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(), UNIQUE(firm_id,id),
+            FOREIGN KEY(firm_id,event_id) REFERENCES case_fee_events(firm_id,id) ON DELETE RESTRICT,
+            FOREIGN KEY(firm_id,member_id) REFERENCES firm_user(firm_id,id) ON DELETE RESTRICT
+        )",
         "CREATE TABLE sucumbencia_split_agreements (
             id BIGSERIAL PRIMARY KEY, firm_id BIGINT NOT NULL REFERENCES firms(id) ON DELETE RESTRICT,
             member_id BIGINT NOT NULL, firm_bps INTEGER NOT NULL CHECK(firm_bps BETWEEN 0 AND 10000),
