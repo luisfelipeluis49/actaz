@@ -49,6 +49,7 @@ pub struct ClientFundStatementRow {
     pub transferred_on: String,
     pub proof_reference: String,
     pub tax_description: Option<String>,
+    pub reversed: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -84,6 +85,8 @@ pub struct StatementItemRow {
     pub net_cents: String,
     pub authorization_kind: Option<String>,
     pub authorization_reference: Option<String>,
+    pub authorization_clause: Option<String>,
+    pub authorization_signed_on: Option<String>,
 }
 
 #[derive(Debug, Serialize, FromRow)]
@@ -93,6 +96,9 @@ pub struct StatementExpenseRow {
     pub legal_case_id: i64,
     pub case_reference: Option<String>,
     pub category_name: String,
+    pub description: String,
+    pub incurred_on: String,
+    pub proof_reference: Option<String>,
 }
 
 pub struct NewReceipt<'a> {
@@ -123,6 +129,13 @@ pub struct NewStatement<'a> {
     pub audit_user_id: i64,
 }
 
+pub struct NewReversal<'a> {
+    pub reversed_on: &'a str,
+    pub reason: &'a str,
+    pub created_by: i64,
+    pub audit_user_id: i64,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PassOnDeadline {
     pub warning_on: Date,
@@ -134,6 +147,7 @@ struct ReceiptSnapshot {
     id: i64,
     contact_id: i64,
     legal_case_id: Option<i64>,
+    account_id: i64,
     origin: String,
     cleared_on: String,
     remaining_cents: i64,
@@ -146,6 +160,8 @@ struct ExpenseSnapshot {
     title_id: Option<i64>,
     amount_cents: i64,
     competence_month: String,
+    status: String,
+    funding_state: String,
 }
 
 /// The first two and fifth business days after client money clears (rule 6).
@@ -273,7 +289,11 @@ pub async fn receipts(firm_id: i64) -> laravel::Result<Vec<ClientFundReceipt>> {
         "SELECT r.id,r.contact_id,c.name AS client_name,r.legal_case_id,
             CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE lc.case_number END AS case_reference,
             r.origin,r.gross_cents::text AS gross_cents,
-            (r.gross_cents-COALESCE((SELECT sum(i.gross_cents) FROM client_fund_statement_items i WHERE i.firm_id=r.firm_id AND i.receipt_id=r.id),0))::text AS balance_cents,
+            CASE WHEN EXISTS(SELECT 1 FROM client_fund_receipt_reversals rr WHERE rr.firm_id=r.firm_id AND rr.receipt_id=r.id) THEN '0'
+              ELSE (r.gross_cents-COALESCE((SELECT sum(i.gross_cents) FROM client_fund_statement_items i
+                JOIN client_fund_statements s ON s.firm_id=i.firm_id AND s.id=i.statement_id
+                WHERE i.firm_id=r.firm_id AND i.receipt_id=r.id
+                  AND NOT EXISTS(SELECT 1 FROM client_fund_statement_reversals sr WHERE sr.firm_id=s.firm_id AND sr.statement_id=s.id)),0))::text END AS balance_cents,
             r.cleared_on::text AS cleared_on,r.description_encrypted AS description
          FROM client_fund_receipts r JOIN contacts c ON c.firm_id=r.firm_id AND c.id=r.contact_id
          LEFT JOIN legal_cases lc ON lc.firm_id=r.firm_id AND lc.id=r.legal_case_id
@@ -333,12 +353,16 @@ struct StoredReceipt {
 pub async fn client_fund_balances(firm_id: i64) -> laravel::Result<Vec<ClientFundBalance>> {
     db::query!(
         "SELECT c.id AS contact_id,c.name AS client_name,
-            (COALESCE(sum(r.gross_cents),0)-COALESCE(sum(x.consumed_cents),0))::text AS balance_cents,
-            count(DISTINCT r.id)::bigint AS receipt_count
+            (COALESCE(sum(CASE WHEN rr.receipt_id IS NULL THEN r.gross_cents ELSE 0 END),0)-COALESCE(sum(x.consumed_cents),0))::text AS balance_cents,
+            count(DISTINCT r.id) FILTER (WHERE rr.receipt_id IS NULL)::bigint AS receipt_count
          FROM contacts c LEFT JOIN client_fund_receipts r ON r.firm_id=c.firm_id AND r.contact_id=c.id
-         LEFT JOIN LATERAL (SELECT sum(i.gross_cents) AS consumed_cents FROM client_fund_statement_items i WHERE i.firm_id=r.firm_id AND i.receipt_id=r.id) x ON TRUE
+         LEFT JOIN client_fund_receipt_reversals rr ON rr.firm_id=r.firm_id AND rr.receipt_id=r.id
+         LEFT JOIN LATERAL (SELECT sum(i.gross_cents) AS consumed_cents FROM client_fund_statement_items i
+            JOIN client_fund_statements s ON s.firm_id=i.firm_id AND s.id=i.statement_id
+            WHERE i.firm_id=r.firm_id AND i.receipt_id=r.id
+              AND NOT EXISTS(SELECT 1 FROM client_fund_statement_reversals sr WHERE sr.firm_id=s.firm_id AND sr.statement_id=s.id)) x ON TRUE
          WHERE c.firm_id={firm_id} AND c.contact_type='client' GROUP BY c.id,c.name
-         HAVING COALESCE(sum(r.gross_cents),0)-COALESCE(sum(x.consumed_cents),0) <> 0 ORDER BY c.name,c.id"
+         HAVING COALESCE(sum(CASE WHEN rr.receipt_id IS NULL THEN r.gross_cents ELSE 0 END),0)-COALESCE(sum(x.consumed_cents),0) <> 0 ORDER BY c.name,c.id"
     )
     .select_as::<ClientFundBalance>()
     .await
@@ -438,26 +462,56 @@ pub async fn create_statement(firm_id: i64, input: NewStatement<'_>) -> laravel:
         lock_firm(tx,firm_id).await?;
         let mut receipts = Vec::new();
         for receipt_id in &receipt_ids {
-            let row = tx.query("SELECT r.id,r.contact_id,r.legal_case_id,r.origin,r.cleared_on::text,
-                (r.gross_cents-COALESCE((SELECT sum(i.gross_cents) FROM client_fund_statement_items i WHERE i.firm_id=r.firm_id AND i.receipt_id=r.id),0))::bigint AS remaining_cents
+            let row = tx.query("SELECT r.id,r.contact_id,r.legal_case_id,r.account_id,r.origin,r.cleared_on::text,
+                (r.gross_cents-COALESCE((SELECT sum(i.gross_cents) FROM client_fund_statement_items i
+                    JOIN client_fund_statements s ON s.firm_id=i.firm_id AND s.id=i.statement_id
+                    WHERE i.firm_id=r.firm_id AND i.receipt_id=r.id
+                      AND NOT EXISTS(SELECT 1 FROM client_fund_statement_reversals sr WHERE sr.firm_id=s.firm_id AND sr.statement_id=s.id)),0))::bigint AS remaining_cents
                 FROM client_fund_receipts r WHERE r.firm_id=$1 AND r.id=$2 FOR UPDATE")
                 .bind(firm_id).bind(receipt_id).select_one_as::<ReceiptSnapshot>().await?.ok_or_else(|| laravel::abort(404))?;
+            if tx.query("SELECT EXISTS(SELECT 1 FROM client_fund_receipt_reversals WHERE firm_id=$1 AND receipt_id=$2)")
+                .bind(firm_id).bind(receipt_id).scalar::<bool>().await?.unwrap_or(false) {
+                return Err(field_error("receipt_ids", "Um recibo estornado não pode ser incluído em outra prestação."));
+            }
             if row.remaining_cents <= 0 { return Err(field_error("receipt_ids", "Este recibo já foi totalmente repassado.")); }
             receipts.push(row);
         }
         let contact_id = receipts[0].contact_id;
         if receipts.iter().any(|r| r.contact_id != contact_id) { return Err(field_error("receipt_ids", "Selecione recibos de um único cliente.")); }
+        if receipts.iter().any(|r| r.account_id != receipts[0].account_id)
+            || input.holding_account_id != receipts[0].account_id
+        {
+            return Err(field_error("holding_account_id", "Os recibos devem pertencer à mesma conta que recebeu os depósitos."));
+        }
         let mut expenses = Vec::new();
         for expense_id in &expense_ids {
-            let row = tx.query("SELECT e.id,e.legal_case_id,l.title_id,e.amount_cents,date_trunc('month',e.incurred_on)::date::text AS competence_month
+            let row = tx.query("SELECT e.id,e.legal_case_id,l.title_id,
+                CASE WHEN l.title_id IS NOT NULL THEN
+                    CASE WHEN t.status IN ('aberto','parcial') THEN GREATEST(l.allocation_cents-COALESCE((
+                        SELECT sum(a.amount_cents) FROM case_expense_settlement_allocations a
+                        JOIN finance_title_settlements s ON s.firm_id=a.firm_id AND s.id=a.settlement_id
+                        WHERE a.firm_id=e.firm_id AND a.title_id=l.title_id AND a.expense_id=e.id AND s.reversed_by_entry_id IS NULL),0),0)
+                    ELSE 0 END
+                ELSE GREATEST(e.amount_cents-COALESCE((SELECT sum(op.firm_cents) FROM case_expense_opponent_reimbursements op
+                    WHERE op.firm_id=e.firm_id AND op.expense_id=e.id AND op.firm_entry_id IS NOT NULL AND NOT EXISTS(
+                        SELECT 1 FROM finance_entries rev WHERE rev.firm_id=op.firm_id AND rev.reverses_entry_id=op.firm_entry_id)),0),0)
+                END::bigint AS amount_cents,date_trunc('month',e.incurred_on)::date::text AS competence_month,
+                e.status,e.funding_state
                 FROM case_expenses e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
                 LEFT JOIN case_expense_title_links l ON l.firm_id=e.firm_id AND l.expense_id=e.id AND l.active
+                LEFT JOIN finance_titles t ON t.firm_id=l.firm_id AND t.id=l.title_id
                 WHERE e.firm_id=$1 AND e.id=$2 AND lc.contact_id=$3 AND e.funding_state='adiantada_escritorio_pendente'
                   AND e.status IN ('registrada','em_reembolso') AND e.reimbursable
                   AND EXISTS(SELECT 1 FROM case_expense_receipts r WHERE r.firm_id=e.firm_id AND r.expense_id=e.id)
-                  AND NOT EXISTS(SELECT 1 FROM client_fund_statement_expenses s WHERE s.firm_id=e.firm_id AND s.expense_id=e.id)
+                  AND NOT EXISTS(SELECT 1 FROM client_fund_statement_expenses se
+                    JOIN client_fund_statements ss ON ss.firm_id=se.firm_id AND ss.id=se.statement_id
+                    WHERE se.firm_id=e.firm_id AND se.expense_id=e.id
+                      AND NOT EXISTS(SELECT 1 FROM client_fund_statement_reversals sr WHERE sr.firm_id=ss.firm_id AND sr.statement_id=ss.id))
                 FOR UPDATE OF e")
                 .bind(firm_id).bind(expense_id).bind(contact_id).select_one_as::<ExpenseSnapshot>().await?.ok_or_else(|| laravel::abort(404))?;
+            if row.amount_cents <= 0 {
+                return Err(field_error("expense_ids", "Esta despesa já foi integralmente reembolsada."));
+            }
             if let Some(title_id) = row.title_id {
                 let linked = tx.query("SELECT expense_id FROM case_expense_title_links WHERE firm_id=$1 AND title_id=$2 AND active ORDER BY expense_id")
                     .bind(firm_id).bind(title_id).select_as::<(i64,)>().await?;
@@ -473,9 +527,14 @@ pub async fn create_statement(firm_id: i64, input: NewStatement<'_>) -> laravel:
             .ok_or_else(|| field_error("net_cents", "O valor líquido não pode ser negativo."))?;
         if input.fee_cents > 0 {
             let authorization_id = input.authorization_id.ok_or_else(|| field_error("authorization_id", "Registre uma autorização válida para reter honorários."))?;
-            let authorization = tx.query("SELECT contact_id,legal_case_id,revoked_at,kind FROM fee_retention_authorizations WHERE firm_id=$1 AND id=$2 FOR SHARE")
-                .bind(firm_id).bind(authorization_id).select_one_as::<(i64,Option<i64>,Option<String>,String)>().await?.ok_or_else(|| laravel::abort(404))?;
-            if authorization.0 != contact_id || authorization.2.is_some() || receipts.iter().any(|r| authorization.1.is_some_and(|case_id| r.legal_case_id != Some(case_id))) {
+            let authorization = tx.query("SELECT contact_id,legal_case_id,
+                    (revoked_at IS NOT NULL AND (revoked_at AT TIME ZONE 'America/Sao_Paulo')::date <= $3::date),kind,signed_on::text
+                FROM fee_retention_authorizations WHERE firm_id=$1 AND id=$2 FOR SHARE")
+                .bind(firm_id).bind(authorization_id).bind(input.transferred_on)
+                .select_one_as::<(i64,Option<i64>,bool,String,Option<String>)>().await?.ok_or_else(|| laravel::abort(404))?;
+            let signed_after_transfer = authorization.3 == "autorizacao_especial"
+                && authorization.4.as_deref().is_some_and(|signed_on| signed_on > input.transferred_on);
+            if authorization.0 != contact_id || authorization.2 || signed_after_transfer || receipts.iter().any(|r| authorization.1.is_some_and(|case_id| r.legal_case_id != Some(case_id))) {
                 return Err(field_error("authorization_id", "A autorização está revogada ou não corresponde ao cliente e processo."));
             }
         }
@@ -500,16 +559,11 @@ pub async fn create_statement(firm_id: i64, input: NewStatement<'_>) -> laravel:
             .bind(input.holding_account_id).bind(input.destination_account_id).bind(input.transferred_on).bind(input.proof_reference.trim()).bind(tax_description).bind(input.created_by)
             .insert_returning_id().await?.ok_or_else(||laravel::abort(500))?;
         let competence=format!("{}-01",&input.transferred_on[..7]);
-        let mut net_entry_id=None;
         let mut fee_entry_id=None;
         let mut expense_entries=Vec::new();
-        if net_cents > 0 { net_entry_id=Some(finance::create_entry_tx(tx,firm_id,finance::NewEntry{account_id:input.holding_account_id,category_id:liability,amount_cents:net_cents,direction:"saida",occurred_on:input.transferred_on,competence_month:&competence,description:"Repasse de valores ao cliente",contact_id:Some(contact_id),legal_case_id:None,created_by:input.created_by,audit_user_id:input.audit_user_id}).await?); }
         if input.fee_cents > 0 {
-            finance::create_entry_tx(tx,firm_id,finance::NewEntry{account_id:input.holding_account_id,category_id:liability,amount_cents:input.fee_cents,direction:"saida",occurred_on:input.transferred_on,competence_month:&competence,description:"Retenção autorizada de honorários",contact_id:Some(contact_id),legal_case_id:None,created_by:input.created_by,audit_user_id:input.audit_user_id}).await?;
             fee_entry_id=Some(finance::create_entry_tx(tx,firm_id,finance::NewEntry{account_id:input.firm_account_id,category_id:fees,amount_cents:input.fee_cents,direction:"entrada",occurred_on:input.transferred_on,competence_month:&competence,description:"Honorários retidos conforme prestação de contas",contact_id:Some(contact_id),legal_case_id:None,created_by:input.created_by,audit_user_id:input.audit_user_id}).await?);
         }
-        if expenses_cents > 0 { finance::create_entry_tx(tx,firm_id,finance::NewEntry{account_id:input.holding_account_id,category_id:liability,amount_cents:expenses_cents,direction:"saida",occurred_on:input.transferred_on,competence_month:&competence,description:"Reembolso de despesas conforme prestação de contas",contact_id:Some(contact_id),legal_case_id:None,created_by:input.created_by,audit_user_id:input.audit_user_id}).await?; }
-        if input.tax_cents > 0 { finance::create_entry_tx(tx,firm_id,finance::NewEntry{account_id:input.holding_account_id,category_id:liability,amount_cents:input.tax_cents,direction:"saida",occurred_on:input.transferred_on,competence_month:&competence,description:"Tributo retido na prestação de contas",contact_id:Some(contact_id),legal_case_id:None,created_by:input.created_by,audit_user_id:input.audit_user_id}).await?; }
         for expense in &expenses {
             let title_id=expense.title_id;
             let entry_id=if let Some(title_id)=title_id {
@@ -529,20 +583,131 @@ pub async fn create_statement(firm_id: i64, input: NewStatement<'_>) -> laravel:
             let expense=gross.saturating_sub(fee).min(expenses_left); expenses_left-=expense;
             let tax=gross.saturating_sub(fee).saturating_sub(expense).min(tax_left); tax_left-=tax;
             let net=gross-fee-expense-tax;
-            tx.query("INSERT INTO client_fund_statement_items(firm_id,statement_id,receipt_id,legal_case_id,origin,cleared_on,gross_cents,fee_cents,expense_cents,tax_cents,net_cents,authorization_id,fee_entry_id,net_entry_id)
-                VALUES($1,$2,$3,$4,$5,$6::date,$7,$8,$9,$10,$11,$12,$13,$14)")
+            let payout_entry_id=if net>0 { Some(finance::create_entry_tx(tx,firm_id,finance::NewEntry{account_id:receipt.account_id,category_id:liability,amount_cents:net,direction:"saida",occurred_on:input.transferred_on,competence_month:&competence,description:"Repasse de valores ao cliente",contact_id:Some(contact_id),legal_case_id:None,created_by:input.created_by,audit_user_id:input.audit_user_id}).await?) } else { None };
+            let fee_liability_entry_id=if fee>0 { Some(finance::create_entry_tx(tx,firm_id,finance::NewEntry{account_id:receipt.account_id,category_id:liability,amount_cents:fee,direction:"saida",occurred_on:input.transferred_on,competence_month:&competence,description:"Retenção autorizada de honorários",contact_id:Some(contact_id),legal_case_id:None,created_by:input.created_by,audit_user_id:input.audit_user_id}).await?) } else { None };
+            let expense_liability_entry_id=if expense>0 { Some(finance::create_entry_tx(tx,firm_id,finance::NewEntry{account_id:receipt.account_id,category_id:liability,amount_cents:expense,direction:"saida",occurred_on:input.transferred_on,competence_month:&competence,description:"Retenção de reembolso de despesas",contact_id:Some(contact_id),legal_case_id:None,created_by:input.created_by,audit_user_id:input.audit_user_id}).await?) } else { None };
+            let tax_liability_entry_id=if tax>0 { Some(finance::create_entry_tx(tx,firm_id,finance::NewEntry{account_id:receipt.account_id,category_id:liability,amount_cents:tax,direction:"saida",occurred_on:input.transferred_on,competence_month:&competence,description:"Tributo retido na prestação de contas",contact_id:Some(contact_id),legal_case_id:None,created_by:input.created_by,audit_user_id:input.audit_user_id}).await?) } else { None };
+            tx.query("INSERT INTO client_fund_statement_items(firm_id,statement_id,receipt_id,legal_case_id,origin,cleared_on,gross_cents,fee_cents,expense_cents,tax_cents,net_cents,authorization_id,fee_entry_id,payout_entry_id,fee_liability_entry_id,expense_liability_entry_id,tax_liability_entry_id)
+                VALUES($1,$2,$3,$4,$5,$6::date,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)")
                 .bind(firm_id).bind(statement_id).bind(receipt.id).bind(receipt.legal_case_id).bind(&receipt.origin).bind(&receipt.cleared_on).bind(gross).bind(fee).bind(expense).bind(tax).bind(net)
-                .bind(input.authorization_id).bind(fee_entry_id).bind(net_entry_id).insert().await?;
+                .bind(input.authorization_id).bind(fee_entry_id).bind(payout_entry_id).bind(fee_liability_entry_id).bind(expense_liability_entry_id).bind(tax_liability_entry_id).insert().await?;
         }
         for (expense_id,amount,entry_id) in &expense_entries {
-            tx.query("INSERT INTO client_fund_statement_expenses(firm_id,statement_id,expense_id,entry_id,amount_cents) VALUES($1,$2,$3,$4,$5)")
-                .bind(firm_id).bind(statement_id).bind(expense_id).bind(entry_id).bind(amount).insert().await?;
+            let expense = expenses.iter().find(|expense| expense.id == *expense_id).ok_or_else(||laravel::abort(500))?;
+            tx.query("INSERT INTO client_fund_statement_expenses(firm_id,statement_id,expense_id,entry_id,amount_cents,previous_status,previous_funding_state)
+                VALUES($1,$2,$3,$4,$5,$6,$7)")
+                .bind(firm_id).bind(statement_id).bind(expense_id).bind(entry_id).bind(amount)
+                .bind(&expense.status).bind(&expense.funding_state).insert().await?;
         }
-        let remaining=tx.query("SELECT COALESCE(sum(r.gross_cents),0)-COALESCE(sum(x.used_cents),0) FROM client_fund_receipts r LEFT JOIN LATERAL (SELECT sum(i.gross_cents) used_cents FROM client_fund_statement_items i WHERE i.firm_id=r.firm_id AND i.receipt_id=r.id) x ON TRUE WHERE r.firm_id=$1 AND r.contact_id=$2")
+        let remaining=tx.query("SELECT COALESCE(sum(r.gross_cents),0)-COALESCE(sum(x.used_cents),0) FROM client_fund_receipts r LEFT JOIN LATERAL (SELECT sum(i.gross_cents) used_cents FROM client_fund_statement_items i JOIN client_fund_statements s ON s.firm_id=i.firm_id AND s.id=i.statement_id WHERE i.firm_id=r.firm_id AND i.receipt_id=r.id AND NOT EXISTS(SELECT 1 FROM client_fund_statement_reversals sr WHERE sr.firm_id=s.firm_id AND sr.statement_id=s.id)) x ON TRUE WHERE r.firm_id=$1 AND r.contact_id=$2 AND NOT EXISTS(SELECT 1 FROM client_fund_receipt_reversals rr WHERE rr.firm_id=r.firm_id AND rr.receipt_id=r.id)")
             .bind(firm_id).bind(contact_id).scalar::<i64>().await?.unwrap_or(0);
         if remaining == 0 { tx.query("DELETE FROM client_fund_bank_details WHERE firm_id=$1 AND contact_id=$2").bind(firm_id).bind(contact_id).delete().await?; }
         audit(tx,firm_id,input.audit_user_id,"finance.client_fund.statement.created","ClientFundStatement",statement_id,json!({"kind":"prestacao_contas","receipt_ids":receipt_ids,"expense_ids":expense_ids})).await?;
         Ok(statement_id)
+    }).await
+}
+
+pub async fn reverse_statement(firm_id: i64, statement_id: i64, input: NewReversal<'_>) -> laravel::Result<()> {
+    if input.reversed_on.parse::<Date>().is_err()
+        || input.reason.trim().is_empty()
+        || input.reason.chars().count() > 240
+    {
+        return Err(field_error(
+            "reason",
+            "Informe uma justificativa e uma data válidas para o estorno.",
+        ));
+    }
+    let encrypted_reason = crypt::encrypt_string(input.reason.trim())?;
+    db::transaction(async |tx| {
+        lock_firm(tx, firm_id).await?;
+        let statement = tx.query("SELECT contact_id FROM client_fund_statements WHERE firm_id=$1 AND id=$2 FOR UPDATE")
+            .bind(firm_id).bind(statement_id).scalar::<i64>().await?.ok_or_else(|| laravel::abort(404))?;
+        if tx.query("SELECT EXISTS(SELECT 1 FROM client_fund_statement_reversals WHERE firm_id=$1 AND statement_id=$2)")
+            .bind(firm_id).bind(statement_id).scalar::<bool>().await?.unwrap_or(false) {
+            return Err(field_error("statement_id", "Esta prestação de contas já foi estornada."));
+        }
+        let reversal_id = tx.query("INSERT INTO client_fund_statement_reversals(firm_id,statement_id,reversed_on,reason_encrypted,created_by)
+            VALUES($1,$2,$3::date,$4,$5) RETURNING id")
+            .bind(firm_id).bind(statement_id).bind(input.reversed_on).bind(encrypted_reason).bind(input.created_by)
+            .insert_returning_id().await?.ok_or_else(|| laravel::abort(500))?;
+        let title_settlements = tx.query("SELECT DISTINCT s.id FROM finance_title_settlements s
+            JOIN client_fund_statement_expenses e ON e.firm_id=s.firm_id AND e.entry_id=s.entry_id
+            WHERE s.firm_id=$1 AND e.statement_id=$2 AND s.reversed_by_entry_id IS NULL ORDER BY s.id")
+            .bind(firm_id).bind(statement_id).select_as::<(i64,)>().await?.into_iter().map(|row| row.0).collect::<Vec<_>>();
+        let mut entry_ids = tx.query("SELECT payout_entry_id FROM client_fund_statement_items WHERE firm_id=$1 AND statement_id=$2 AND payout_entry_id IS NOT NULL
+            UNION SELECT fee_entry_id FROM client_fund_statement_items WHERE firm_id=$1 AND statement_id=$2 AND fee_entry_id IS NOT NULL
+            UNION SELECT fee_liability_entry_id FROM client_fund_statement_items WHERE firm_id=$1 AND statement_id=$2 AND fee_liability_entry_id IS NOT NULL
+            UNION SELECT expense_liability_entry_id FROM client_fund_statement_items WHERE firm_id=$1 AND statement_id=$2 AND expense_liability_entry_id IS NOT NULL
+            UNION SELECT tax_liability_entry_id FROM client_fund_statement_items WHERE firm_id=$1 AND statement_id=$2 AND tax_liability_entry_id IS NOT NULL
+            UNION SELECT e.entry_id FROM client_fund_statement_expenses e WHERE e.firm_id=$1 AND e.statement_id=$2
+              AND NOT EXISTS(SELECT 1 FROM finance_title_settlements s WHERE s.firm_id=e.firm_id AND s.entry_id=e.entry_id)")
+            .bind(firm_id).bind(statement_id).select_as::<(i64,)>().await?.into_iter().map(|row| row.0).collect::<Vec<_>>();
+        entry_ids.sort_unstable();
+        entry_ids.dedup();
+        tx.query("SET LOCAL actaz.client_fund_reversal = 'on'").statement().await?;
+        for entry_id in entry_ids {
+            finance::reverse_entry_tx_with_text(tx, firm_id, entry_id, finance::ReverseEntryText {
+                reason: input.reason.trim(), description: "Estorno de prestação de contas de valores de terceiros",
+            }, input.created_by, input.audit_user_id, input.reversed_on).await?;
+        }
+        for settlement_id in title_settlements {
+            finance::undo_title_settlement_tx(tx, firm_id, settlement_id, input.created_by, input.audit_user_id, input.reversed_on).await?;
+        }
+        let standalone_expenses = tx.query("SELECT e.expense_id,e.previous_status,e.previous_funding_state
+            FROM client_fund_statement_expenses e WHERE e.firm_id=$1 AND e.statement_id=$2
+              AND NOT EXISTS(SELECT 1 FROM finance_title_settlements s WHERE s.firm_id=e.firm_id AND s.entry_id=e.entry_id)")
+            .bind(firm_id).bind(statement_id).select_as::<(i64,String,String)>().await?;
+        for (expense_id, previous_status, previous_funding_state) in standalone_expenses {
+            case_expenses::restore_client_fund_expense_tx(tx, firm_id, expense_id, &previous_status, &previous_funding_state).await?;
+        }
+        tx.query("SET LOCAL actaz.client_fund_reversal = 'off'").statement().await?;
+        audit(tx, firm_id, input.audit_user_id, "finance.client_fund.statement.reversed", "ClientFundStatement", statement_id,
+            json!({"kind":"prestacao_contas_reversed","reversal_id":reversal_id})).await?;
+        let _ = statement;
+        Ok(())
+    }).await
+}
+
+pub async fn reverse_receipt(firm_id: i64, receipt_id: i64, input: NewReversal<'_>) -> laravel::Result<()> {
+    if input.reversed_on.parse::<Date>().is_err()
+        || input.reason.trim().is_empty()
+        || input.reason.chars().count() > 240
+    {
+        return Err(field_error(
+            "reason",
+            "Informe uma justificativa e uma data válidas para o estorno.",
+        ));
+    }
+    let encrypted_reason = crypt::encrypt_string(input.reason.trim())?;
+    db::transaction(async |tx| {
+        lock_firm(tx, firm_id).await?;
+        let receipt = tx.query("SELECT entry_id,contact_id FROM client_fund_receipts WHERE firm_id=$1 AND id=$2 FOR UPDATE")
+            .bind(firm_id).bind(receipt_id).select_one_as::<(i64,i64)>().await?.ok_or_else(|| laravel::abort(404))?;
+        if tx.query("SELECT EXISTS(SELECT 1 FROM client_fund_receipt_reversals WHERE firm_id=$1 AND receipt_id=$2)")
+            .bind(firm_id).bind(receipt_id).scalar::<bool>().await?.unwrap_or(false) {
+            return Err(field_error("receipt_id", "Este recibo já foi estornado."));
+        }
+        let allocated = tx.query("SELECT COALESCE(sum(i.gross_cents),0) FROM client_fund_statement_items i
+            JOIN client_fund_statements s ON s.firm_id=i.firm_id AND s.id=i.statement_id
+            WHERE i.firm_id=$1 AND i.receipt_id=$2
+              AND NOT EXISTS(SELECT 1 FROM client_fund_statement_reversals sr WHERE sr.firm_id=s.firm_id AND sr.statement_id=s.id)")
+            .bind(firm_id).bind(receipt_id).scalar::<i64>().await?.unwrap_or(0);
+        if allocated > 0 {
+            return Err(field_error("receipt_id", "Estorne primeiro as prestações de contas vinculadas a este recibo."));
+        }
+        tx.query("SET LOCAL actaz.client_fund_reversal = 'on'").statement().await?;
+        finance::reverse_entry_tx_with_text(tx, firm_id, receipt.0, finance::ReverseEntryText {
+            reason: input.reason.trim(), description: "Estorno de recebimento de valores de terceiros",
+        }, input.created_by, input.audit_user_id, input.reversed_on).await?;
+        tx.query("SET LOCAL actaz.client_fund_reversal = 'off'").statement().await?;
+        tx.query("INSERT INTO client_fund_receipt_reversals(firm_id,receipt_id,reversal_entry_id,reversed_on,reason_encrypted,created_by)
+            SELECT $1,$2,e.id,$3::date,$4,$5 FROM finance_entries e WHERE e.firm_id=$1 AND e.reverses_entry_id=$6")
+            .bind(firm_id).bind(receipt_id).bind(input.reversed_on).bind(encrypted_reason).bind(input.created_by).bind(receipt.0)
+            .insert().await?;
+        audit(tx, firm_id, input.audit_user_id, "finance.client_fund.receipt.reversed", "ClientFundReceipt", receipt_id,
+            json!({"kind":"receipt_reversed"})).await?;
+        let _ = receipt.1;
+        Ok(())
     }).await
 }
 
@@ -562,13 +727,16 @@ pub async fn statements(firm_id: i64) -> laravel::Result<Vec<ClientFundStatement
         transferred_on: String,
         proof_reference: String,
         tax_description: Option<Encrypted<String>>,
+        reversed: bool,
     }
-    db::query!("SELECT s.id,s.year,s.number,s.contact_id,c.name AS client_name,s.gross_cents::text AS gross_cents,s.fees_cents::text AS fees_cents,s.expenses_cents::text AS expenses_cents,s.tax_cents::text AS tax_cents,s.net_cents::text AS net_cents,s.transferred_on::text AS transferred_on,s.proof_reference,s.tax_description_encrypted AS tax_description FROM client_fund_statements s JOIN contacts c ON c.firm_id=s.firm_id AND c.id=s.contact_id WHERE s.firm_id={firm_id} ORDER BY s.year DESC,s.number DESC")
+    db::query!("SELECT s.id,s.year,s.number,s.contact_id,c.name AS client_name,s.gross_cents::text AS gross_cents,s.fees_cents::text AS fees_cents,s.expenses_cents::text AS expenses_cents,s.tax_cents::text AS tax_cents,s.net_cents::text AS net_cents,s.transferred_on::text AS transferred_on,s.proof_reference,s.tax_description_encrypted AS tax_description,
+        EXISTS(SELECT 1 FROM client_fund_statement_reversals r WHERE r.firm_id=s.firm_id AND r.statement_id=s.id) AS reversed
+        FROM client_fund_statements s JOIN contacts c ON c.firm_id=s.firm_id AND c.id=s.contact_id WHERE s.firm_id={firm_id} ORDER BY s.year DESC,s.number DESC")
         .select_as::<StoredStatement>().await?.into_iter().map(|row|Ok(ClientFundStatementRow {
             id:row.id,year:row.year,number:row.number,contact_id:row.contact_id,client_name:row.client_name,
             gross_cents:row.gross_cents,fees_cents:row.fees_cents,expenses_cents:row.expenses_cents,
             tax_cents:row.tax_cents,net_cents:row.net_cents,transferred_on:row.transferred_on,
-            proof_reference:row.proof_reference,tax_description:row.tax_description.map(|value|value.as_str().to_owned()),
+            proof_reference:row.proof_reference,tax_description:row.tax_description.map(|value|value.as_str().to_owned()),reversed:row.reversed,
         })).collect::<laravel::Result<Vec<_>>>()
 }
 
@@ -602,33 +770,99 @@ pub async fn fee_authorizations(firm_id: i64) -> laravel::Result<Vec<FeeAuthoriz
 }
 
 pub async fn statement_items(firm_id: i64, statement_id: i64) -> laravel::Result<Vec<StatementItemRow>> {
+    #[derive(FromRow)]
+    struct StoredItem {
+        receipt_id: i64,
+        origin: String,
+        cleared_on: String,
+        legal_case_id: Option<i64>,
+        case_reference: Option<String>,
+        gross_cents: String,
+        fee_cents: String,
+        expense_cents: String,
+        tax_cents: String,
+        net_cents: String,
+        authorization_kind: Option<String>,
+        authorization_reference: Option<String>,
+        authorization_clause: Option<Encrypted<String>>,
+        authorization_signed_on: Option<String>,
+    }
     db::query!(
         "SELECT i.receipt_id,i.origin,i.cleared_on::text AS cleared_on,i.legal_case_id,
         CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE lc.case_number END AS case_reference,
         i.gross_cents::text AS gross_cents,i.fee_cents::text AS fee_cents,i.expense_cents::text AS expense_cents,
         i.tax_cents::text AS tax_cents,i.net_cents::text AS net_cents,
-        a.kind AS authorization_kind,a.document_reference AS authorization_reference
+        a.kind AS authorization_kind,a.document_reference AS authorization_reference,
+        a.clause_encrypted AS authorization_clause,a.signed_on::text AS authorization_signed_on
         FROM client_fund_statement_items i LEFT JOIN legal_cases lc ON lc.firm_id=i.firm_id AND lc.id=i.legal_case_id
         LEFT JOIN fee_retention_authorizations a ON a.firm_id=i.firm_id AND a.id=i.authorization_id
         WHERE i.firm_id={firm_id} AND i.statement_id={statement_id} ORDER BY i.receipt_id"
     )
-    .select_as::<StatementItemRow>()
-    .await
+    .select_as::<StoredItem>()
+    .await?
+    .into_iter()
+    .map(|row| {
+        Ok(StatementItemRow {
+            receipt_id: row.receipt_id,
+            origin: row.origin,
+            cleared_on: row.cleared_on,
+            legal_case_id: row.legal_case_id,
+            case_reference: row.case_reference,
+            gross_cents: row.gross_cents,
+            fee_cents: row.fee_cents,
+            expense_cents: row.expense_cents,
+            tax_cents: row.tax_cents,
+            net_cents: row.net_cents,
+            authorization_kind: row.authorization_kind,
+            authorization_reference: row.authorization_reference,
+            authorization_clause: row.authorization_clause.map(|value| value.as_str().to_owned()),
+            authorization_signed_on: row.authorization_signed_on,
+        })
+    })
+    .collect()
 }
 
 pub async fn statement_expenses(firm_id: i64, statement_id: i64) -> laravel::Result<Vec<StatementExpenseRow>> {
+    #[derive(FromRow)]
+    struct StoredExpense {
+        expense_id: i64,
+        amount_cents: String,
+        legal_case_id: i64,
+        case_reference: Option<String>,
+        category_name: String,
+        description: Encrypted<String>,
+        incurred_on: String,
+        proof_reference: Option<Encrypted<String>>,
+    }
     db::query!(
         "SELECT se.expense_id,se.amount_cents::text AS amount_cents,e.legal_case_id,
             CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE lc.case_number END AS case_reference,
-            fc.name AS category_name
+            fc.name AS category_name,e.description_encrypted AS description,e.incurred_on::text AS incurred_on,
+            proof.original_name_encrypted AS proof_reference
          FROM client_fund_statement_expenses se
          JOIN case_expenses e ON e.firm_id=se.firm_id AND e.id=se.expense_id
          JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
          JOIN finance_categories fc ON fc.firm_id=e.firm_id AND fc.id=e.category_id
+         LEFT JOIN LATERAL (SELECT r.original_name_encrypted FROM case_expense_receipts r
+            WHERE r.firm_id=e.firm_id AND r.expense_id=e.id ORDER BY r.id LIMIT 1) proof ON TRUE
          WHERE se.firm_id={firm_id} AND se.statement_id={statement_id} ORDER BY se.expense_id"
     )
-    .select_as::<StatementExpenseRow>()
-    .await
+    .select_as::<StoredExpense>()
+    .await?
+    .into_iter()
+    .map(|row| {
+        Ok(StatementExpenseRow {
+            expense_id: row.expense_id,
+            amount_cents: row.amount_cents,
+            legal_case_id: row.legal_case_id,
+            case_reference: row.case_reference,
+            category_name: row.category_name,
+            description: row.description.as_str().to_owned(),
+            incurred_on: row.incurred_on,
+            proof_reference: row.proof_reference.map(|value| value.as_str().to_owned()),
+        })
+    })
+    .collect()
 }
 
 pub async fn bank_details(firm_id: i64, contact_id: i64) -> laravel::Result<Option<String>> {
@@ -650,7 +884,12 @@ pub async fn set_bank_details(firm_id: i64, contact_id: i64, details: &str, audi
     let encrypted = crypt::encrypt_string(details.trim())?;
     db::transaction(async |tx| {
         lock_firm(tx,firm_id).await?; ensure_client(tx,firm_id,contact_id).await?;
-        let balance=tx.query("SELECT COALESCE(sum(r.gross_cents),0)-COALESCE((SELECT sum(i.gross_cents) FROM client_fund_statement_items i JOIN client_fund_receipts rr ON rr.firm_id=i.firm_id AND rr.id=i.receipt_id WHERE rr.firm_id=$1 AND rr.contact_id=$2),0) FROM client_fund_receipts r WHERE r.firm_id=$1 AND r.contact_id=$2")
+        let balance=tx.query("SELECT COALESCE(sum(r.gross_cents) FILTER (WHERE rr.receipt_id IS NULL),0)-COALESCE(sum(x.used_cents),0)
+            FROM client_fund_receipts r LEFT JOIN client_fund_receipt_reversals rr ON rr.firm_id=r.firm_id AND rr.receipt_id=r.id
+            LEFT JOIN LATERAL (SELECT sum(i.gross_cents) used_cents FROM client_fund_statement_items i
+                JOIN client_fund_statements s ON s.firm_id=i.firm_id AND s.id=i.statement_id WHERE i.firm_id=r.firm_id AND i.receipt_id=r.id
+                AND NOT EXISTS(SELECT 1 FROM client_fund_statement_reversals sr WHERE sr.firm_id=s.firm_id AND sr.statement_id=s.id)) x ON TRUE
+            WHERE r.firm_id=$1 AND r.contact_id=$2")
             .bind(firm_id).bind(contact_id).scalar::<i64>().await?.unwrap_or(0);
         if balance == 0 { return Err(field_error("contact_id", "Não há saldo pendente para cadastrar dados de transferência.")); }
         tx.query("INSERT INTO client_fund_bank_details(firm_id,contact_id,details_encrypted,updated_at) VALUES($1,$2,$3,now()) ON CONFLICT(firm_id,contact_id) DO UPDATE SET details_encrypted=EXCLUDED.details_encrypted,updated_at=now()")
@@ -740,7 +979,9 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
 pub async fn sweep_critical_tasks() -> laravel::Result<u64> {
     let today = laravel::now().in_tz("America/Sao_Paulo")?.date();
     let candidates=db::query!("SELECT r.firm_id,r.id,r.legal_case_id,r.cleared_on::text FROM client_fund_receipts r
-        WHERE r.gross_cents>COALESCE((SELECT sum(i.gross_cents) FROM client_fund_statement_items i WHERE i.firm_id=r.firm_id AND i.receipt_id=r.id),0)
+        WHERE NOT EXISTS(SELECT 1 FROM client_fund_receipt_reversals rr WHERE rr.firm_id=r.firm_id AND rr.receipt_id=r.id)
+          AND r.gross_cents>COALESCE((SELECT sum(i.gross_cents) FROM client_fund_statement_items i JOIN client_fund_statements s ON s.firm_id=i.firm_id AND s.id=i.statement_id
+              WHERE i.firm_id=r.firm_id AND i.receipt_id=r.id AND NOT EXISTS(SELECT 1 FROM client_fund_statement_reversals sr WHERE sr.firm_id=s.firm_id AND sr.statement_id=s.id)),0)
           AND NOT EXISTS(SELECT 1 FROM client_fund_critical_tasks t WHERE t.firm_id=r.firm_id AND t.receipt_id=r.id)
         ORDER BY r.firm_id,r.id")
         .select_as::<(i64,i64,Option<i64>,String)>().await?;
@@ -754,7 +995,9 @@ pub async fn sweep_critical_tasks() -> laravel::Result<u64> {
         db::transaction(async |tx| {
             lock_firm(tx,firm_id).await?;
             let still_open=tx.query("SELECT id FROM client_fund_receipts r WHERE r.firm_id=$1 AND r.id=$2
-                AND r.gross_cents>COALESCE((SELECT sum(i.gross_cents) FROM client_fund_statement_items i WHERE i.firm_id=r.firm_id AND i.receipt_id=r.id),0)
+                AND NOT EXISTS(SELECT 1 FROM client_fund_receipt_reversals rr WHERE rr.firm_id=r.firm_id AND rr.receipt_id=r.id)
+                AND r.gross_cents>COALESCE((SELECT sum(i.gross_cents) FROM client_fund_statement_items i JOIN client_fund_statements s ON s.firm_id=i.firm_id AND s.id=i.statement_id
+                    WHERE i.firm_id=r.firm_id AND i.receipt_id=r.id AND NOT EXISTS(SELECT 1 FROM client_fund_statement_reversals sr WHERE sr.firm_id=s.firm_id AND sr.statement_id=s.id)),0)
                 AND NOT EXISTS(SELECT 1 FROM client_fund_critical_tasks t WHERE t.firm_id=r.firm_id AND t.receipt_id=r.id) FOR UPDATE")
                 .bind(firm_id).bind(receipt_id).scalar::<i64>().await?;
             if still_open.is_none() { return Ok(false); }

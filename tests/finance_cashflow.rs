@@ -548,7 +548,7 @@ async fn cash_flow_separates_realized_projected_overdue_and_excluded_entries(app
         .find(|row| row.period == "2027-03-20" && row.bucket == "Projetado")
         .unwrap();
     assert_eq!(future_out.projected_out_cents, "1000");
-    assert_eq!(rows.last().unwrap().running_balance_cents, "16500");
+    assert_eq!(rows.last().unwrap().running_balance_cents, "16000");
     assert_eq!(
         finance_collection::cash_flow(firm.id, "2027-03-01", "2027-03-31", "week", None).await?[0].period,
         "Vencidos"

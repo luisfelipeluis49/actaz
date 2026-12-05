@@ -440,8 +440,15 @@ pub async fn cash_flow(
         GROUP BY t.id,c.nature,c.code ORDER BY t.due_on,t.id")
         .select_as::<FlowTitle>().await?;
     let current = db::query!(
-        "SELECT COALESCE(sum(b.balance_cents),0)::text
+        "SELECT COALESCE(sum(CASE WHEN a.kind='transitoria_terceiros' THEN 0
+                ELSE b.balance_cents-COALESCE(held.balance_cents,0) END),0)::text
         FROM finance_account_balances b
+        JOIN finance_accounts a ON a.firm_id=b.firm_id AND a.id=b.account_id
+        LEFT JOIN LATERAL (
+            SELECT sum(CASE WHEN e.direction='entrada' THEN e.amount_cents ELSE -e.amount_cents END)::bigint AS balance_cents
+            FROM finance_entries e JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id
+            WHERE e.firm_id=b.firm_id AND e.account_id=b.account_id AND c.nature='passivo_terceiros'
+        ) held ON TRUE
         WHERE b.firm_id={firm_id} AND ({account_id}::bigint IS NULL OR b.account_id={account_id})"
     )
     .scalar::<String>()

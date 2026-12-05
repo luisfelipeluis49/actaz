@@ -36,6 +36,8 @@ struct State {
     closed_on: Option<Date>,
     linked: bool,
     anonymized: bool,
+    client_fund_balance_outstanding: bool,
+    client_fund_activity_on: Option<Date>,
 }
 
 #[derive(serde::Serialize)]
@@ -49,10 +51,14 @@ impl State {
         let (basis, on) = if self.anonymized {
             return None;
         } else if self.client {
-            if self.open {
+            if self.open || self.client_fund_balance_outstanding {
                 return None;
             }
-            (Basis::ClientClosed, add_years_cc132(self.closed_on?, 5))
+            let mut on = add_years_cc132(self.closed_on?, 5);
+            if let Some(activity_on) = self.client_fund_activity_on {
+                on = on.max(add_years_cc132(activity_on, 5));
+            }
+            (Basis::ClientClosed, on)
         } else if self.linked {
             // A lead linked to Law or Domicílio cannot be deleted without modifying M1 records.
             return None;
@@ -75,6 +81,23 @@ async fn state(firm_id: i64, contact_id: i64) -> laravel::Result<Option<State>> 
                          i.last_on) AS last_activity, l.closed_on,
                 (l.linked OR EXISTS (SELECT 1 FROM domicilio_clients d
                     WHERE d.firm_id = c.firm_id AND d.contact_id = c.id)) AS linked
+                ,(
+                    COALESCE((SELECT sum(r.gross_cents) FROM client_fund_receipts r
+                        WHERE r.firm_id=c.firm_id AND r.contact_id=c.id
+                          AND NOT EXISTS(SELECT 1 FROM client_fund_receipt_reversals rr WHERE rr.firm_id=r.firm_id AND rr.receipt_id=r.id)),0)
+                    -COALESCE((SELECT sum(i.gross_cents) FROM client_fund_statement_items i
+                        JOIN client_fund_statements s ON s.firm_id=i.firm_id AND s.id=i.statement_id
+                        WHERE s.firm_id=c.firm_id AND s.contact_id=c.id
+                          AND NOT EXISTS(SELECT 1 FROM client_fund_statement_reversals sr WHERE sr.firm_id=s.firm_id AND sr.statement_id=s.id)),0)
+                ) <> 0 AS client_fund_balance_outstanding,
+                (SELECT max(activity_on) FROM (
+                    SELECT r.cleared_on AS activity_on FROM client_fund_receipts r WHERE r.firm_id=c.firm_id AND r.contact_id=c.id
+                    UNION ALL SELECT s.transferred_on FROM client_fund_statements s WHERE s.firm_id=c.firm_id AND s.contact_id=c.id
+                    UNION ALL SELECT sr.reversed_on FROM client_fund_statement_reversals sr JOIN client_fund_statements s ON s.firm_id=sr.firm_id AND s.id=sr.statement_id WHERE s.firm_id=c.firm_id AND s.contact_id=c.id
+                    UNION ALL SELECT rr.reversed_on FROM client_fund_receipt_reversals rr JOIN client_fund_receipts r ON r.firm_id=rr.firm_id AND r.id=rr.receipt_id WHERE r.firm_id=c.firm_id AND r.contact_id=c.id
+                    UNION ALL SELECT a.created_at::date FROM fee_retention_authorizations a WHERE a.firm_id=c.firm_id AND a.contact_id=c.id
+                    UNION ALL SELECT a.revoked_at::date FROM fee_retention_authorizations a WHERE a.firm_id=c.firm_id AND a.contact_id=c.id AND a.revoked_at IS NOT NULL
+                ) fund_activity) AS client_fund_activity_on
          FROM contacts c
          CROSS JOIN LATERAL (
              SELECT bool_or(status = 'won') AS won, bool_or(status = 'open') AS open,

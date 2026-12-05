@@ -853,6 +853,37 @@ pub(crate) async fn settle_client_fund_expense_tx(
     Ok(())
 }
 
+pub(crate) async fn restore_client_fund_expense_tx(
+    tx: &mut AnyTransaction<'_>,
+    firm_id: i64,
+    expense_id: i64,
+    previous_status: &str,
+    previous_funding_state: &str,
+) -> laravel::Result<()> {
+    if !matches!(previous_status, "registrada" | "em_reembolso")
+        || previous_funding_state != "adiantada_escritorio_pendente"
+    {
+        return Err(laravel::abort(500));
+    }
+    tx.query("SET LOCAL actaz.case_expense_state='on'").statement().await?;
+    let changed = tx
+        .query(
+            "UPDATE case_expenses SET status=$1,funding_state=$2,updated_at=now()
+        WHERE firm_id=$3 AND id=$4 AND status='reembolsada' AND funding_state='adiantada_escritorio_ja_reembolsada'",
+        )
+        .bind(previous_status)
+        .bind(previous_funding_state)
+        .bind(firm_id)
+        .bind(expense_id)
+        .update()
+        .await?;
+    tx.query("SET LOCAL actaz.case_expense_state='off'").statement().await?;
+    if changed == 0 {
+        return Err(laravel::abort(404));
+    }
+    Ok(())
+}
+
 pub async fn list_unbilled_reimbursable(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<Expense>> {
     // TODO(#45): use this per-client queue when assembling invoices. Eligibility is applied in
     // SQL before any page/limit so older valid expenses cannot disappear behind ineligible rows.

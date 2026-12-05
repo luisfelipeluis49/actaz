@@ -21,6 +21,14 @@ pub fn routes(route: &mut Router) {
         revoke_authorization,
     );
     route.post("/erp/financeiro/valores-de-terceiros/prestacoes", store_statement);
+    route.post(
+        "/erp/financeiro/valores-de-terceiros/prestacoes/{id}/estornar",
+        reverse_statement,
+    );
+    route.post(
+        "/erp/financeiro/valores-de-terceiros/recebimentos/{id}/estornar",
+        reverse_receipt,
+    );
     route.get("/erp/financeiro/valores-de-terceiros/prestacoes.csv", export_statements);
     route.get("/erp/financeiro/valores-de-terceiros/prestacoes/{id}", show_statement);
     route.get(
@@ -321,7 +329,97 @@ async fn revoke_authorization(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
     ensure_exists(ctx.firm.id, "fee_retention_authorizations", id).await?;
+    let firm_id = ctx.firm.id;
+    let case_id =
+        db::query!("SELECT legal_case_id FROM fee_retention_authorizations WHERE firm_id={firm_id} AND id={id}")
+            .scalar::<Option<i64>>()
+            .await?
+            .flatten();
+    if let Some(case_id) = case_id {
+        let case = LegalCase::find_visible(user.id, firm_id, case_id).await?;
+        if case.is_sealed {
+            SealedCaseView::record(user.id, &case, "client_fund_authorization").await?;
+        }
+    }
     client_funds::revoke_fee_authorization(ctx.firm.id, id, user.id).await?;
+    Ok(Redirect::to(PATH))
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+struct ReversalInput {
+    reversed_on: String,
+    reason: String,
+}
+
+async fn reverse_statement(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    request: Request,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    ensure_exists(ctx.firm.id, "client_fund_statements", id).await?;
+    for item in client_funds::statement_items(ctx.firm.id, id).await? {
+        if let Some(case_id) = item.legal_case_id {
+            let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
+            if case.is_sealed {
+                SealedCaseView::record(user.id, &case, "client_fund_statement_reversal").await?;
+            }
+        }
+    }
+    for expense in client_funds::statement_expenses(ctx.firm.id, id).await? {
+        let case = LegalCase::find_visible(user.id, ctx.firm.id, expense.legal_case_id).await?;
+        if case.is_sealed {
+            SealedCaseView::record(user.id, &case, "client_fund_statement_reversal").await?;
+        }
+    }
+    let input: ReversalInput = request.validate().await?;
+    client_funds::reverse_statement(
+        ctx.firm.id,
+        id,
+        client_funds::NewReversal {
+            reversed_on: &input.reversed_on,
+            reason: &input.reason,
+            created_by: ctx.membership.id,
+            audit_user_id: user.id,
+        },
+    )
+    .await?;
+    Ok(Redirect::to(format!("{PATH}/prestacoes/{id}")))
+}
+
+async fn reverse_receipt(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    request: Request,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    ensure_exists(ctx.firm.id, "client_fund_receipts", id).await?;
+    let firm_id = ctx.firm.id;
+    let case_id = db::query!("SELECT legal_case_id FROM client_fund_receipts WHERE firm_id={firm_id} AND id={id}")
+        .scalar::<Option<i64>>()
+        .await?
+        .flatten();
+    if let Some(case_id) = case_id {
+        let case = LegalCase::find_visible(user.id, firm_id, case_id).await?;
+        if case.is_sealed {
+            SealedCaseView::record(user.id, &case, "client_fund_receipt_reversal").await?;
+        }
+    }
+    let input: ReversalInput = request.validate().await?;
+    client_funds::reverse_receipt(
+        ctx.firm.id,
+        id,
+        client_funds::NewReversal {
+            reversed_on: &input.reversed_on,
+            reason: &input.reason,
+            created_by: ctx.membership.id,
+            audit_user_id: user.id,
+        },
+    )
+    .await?;
     Ok(Redirect::to(PATH))
 }
 
@@ -493,9 +591,10 @@ async fn render_statement(user: User, id: i64, component: &str) -> laravel::Resu
         }
         expense.case_reference = case.text().case_number.or(Some("Processo restrito".to_owned()));
     }
+    let can_manage = user.authorize(FinancePolicy::manage, ctx.firm.id).await.is_ok();
     Ok(inertia::render(
         component,
-        props! {firm=>ctx.firm,statement=>statement,items=>items,expenses=>expenses},
+        props! {firm=>ctx.firm,statement=>statement,items=>items,expenses=>expenses,can_manage=>can_manage},
     )
     .without_ssr()
     .encrypt_history(true)

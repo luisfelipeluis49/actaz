@@ -1,6 +1,6 @@
 use app::models::{Contact, Firm, LegalCase, ProfilePermission, User};
 use app::seeders;
-use app::services::{case_expenses, client_funds, crm_retention, finance};
+use app::services::{case_expenses, client_funds, crm_retention, finance, finance_collection};
 use laravel::crypt::{Cipher, Encrypted, Encrypter};
 use laravel::db::{self, query};
 use laravel::model::create;
@@ -326,6 +326,38 @@ async fn fee_retention_requires_a_live_authorization_and_statement_closes_balanc
     )
     .await;
     assert!(revoked.is_err());
+    let late_authorization = client_funds::create_fee_authorization(
+        firm.id,
+        contact,
+        None,
+        "autorizacao_especial",
+        "Autorização futura",
+        None,
+        Some("2027-05-19"),
+        member_id,
+        admin.id,
+    )
+    .await?;
+    let late_statement = client_funds::create_statement(
+        firm.id,
+        client_funds::NewStatement {
+            receipt_ids: &[receipt_id],
+            fee_cents: 1_000,
+            authorization_id: Some(late_authorization),
+            expense_ids: &[],
+            tax_cents: 0,
+            tax_description: None,
+            holding_account_id: holding,
+            firm_account_id: office,
+            destination_account_id: destination,
+            transferred_on: "2027-05-18",
+            proof_reference: "TRF-late-auth",
+            created_by: member_id,
+            audit_user_id: admin.id,
+        },
+    )
+    .await;
+    assert!(late_statement.is_err());
     let authorization = client_funds::create_fee_authorization(
         firm.id,
         contact,
@@ -361,12 +393,52 @@ async fn fee_retention_requires_a_live_authorization_and_statement_closes_balanc
     assert_eq!(statement, (1, 10_000, 1_000, 0, 500, 8_500));
     let liability_out=query!("SELECT COALESCE(sum(e.amount_cents),0)::bigint FROM finance_entries e JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id WHERE e.firm_id={firm.id} AND c.code='valores_terceiros' AND e.direction='saida'").scalar::<i64>().await?.unwrap();
     assert_eq!(liability_out, 10_000);
+    assert_eq!(query!("SELECT i.net_cents,n.amount_cents,f.amount_cents,t.amount_cents,fe.amount_cents FROM client_fund_statement_items i JOIN finance_entries n ON n.firm_id=i.firm_id AND n.id=i.payout_entry_id JOIN finance_entries f ON f.firm_id=i.firm_id AND f.id=i.fee_liability_entry_id JOIN finance_entries t ON t.firm_id=i.firm_id AND t.id=i.tax_liability_entry_id JOIN finance_entries fe ON fe.firm_id=i.firm_id AND fe.id=i.fee_entry_id WHERE i.firm_id={firm.id} AND i.statement_id={statement_id}")
+        .select_one_as::<(i64,i64,i64,i64,i64)>().await?.unwrap(), (8_500,8_500,1_000,500,1_000));
     assert_eq!(query!("SELECT COALESCE(sum(e.amount_cents),0)::bigint FROM finance_entries e JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id WHERE e.firm_id={firm.id} AND c.code='honorarios_contratuais' AND e.direction='entrada'").scalar::<i64>().await?,Some(1_000));
     assert_eq!(client_funds::client_fund_balances(firm.id).await?.len(), 0);
     assert_eq!(
         query!("SELECT metadata FROM activity_log WHERE firm_id={firm.id} AND action='finance.client_fund.statement.created' AND subject_id={statement_id}")
             .scalar::<serde_json::Value>().await?,
         Some(json!({"kind":"prestacao_contas","receipt_ids":[receipt_id],"expense_ids":[]}))
+    );
+    let clause_receipt = receipt(firm.id, &admin, member_id, contact, holding, None, "2027-05-19", 1_000).await?;
+    let clause_authorization = client_funds::create_fee_authorization(
+        firm.id,
+        contact,
+        None,
+        "clausula_contratual",
+        "Contrato 13 cláusula 5",
+        Some("O cliente autoriza a retenção dos honorários contratados."),
+        None,
+        member_id,
+        admin.id,
+    )
+    .await?;
+    let clause_statement = client_funds::create_statement(
+        firm.id,
+        client_funds::NewStatement {
+            receipt_ids: &[clause_receipt],
+            fee_cents: 100,
+            authorization_id: Some(clause_authorization),
+            expense_ids: &[],
+            tax_cents: 0,
+            tax_description: None,
+            holding_account_id: holding,
+            firm_account_id: office,
+            destination_account_id: destination,
+            transferred_on: "2027-05-20",
+            proof_reference: "TRF-clausula",
+            created_by: member_id,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    assert_eq!(
+        client_funds::statement_items(firm.id, clause_statement).await?[0]
+            .authorization_clause
+            .as_deref(),
+        Some("O cliente autoriza a retenção dos honorários contratados.")
     );
     assert!(
         query!(
@@ -382,6 +454,132 @@ async fn fee_retention_requires_a_live_authorization_and_statement_closes_balanc
             .await
             .is_err()
     );
+    Ok(())
+}
+
+#[laravel::test]
+async fn statements_allocate_each_receipt_to_its_receiving_account_and_reject_mixed_accounts(
+    app: Application,
+) -> laravel::Result<()> {
+    let (firm, admin, member_id) = setup(&app).await?;
+    let contact = client(firm.id, "Cliente de múltiplos recibos").await?;
+    let holding = account(firm.id, &admin, "transitoria_terceiros", "Custódia um").await?;
+    let other = account(firm.id, &admin, "banco", "Custódia dois").await?;
+    let office = account(firm.id, &admin, "banco", "Sociedade").await?;
+    let one = receipt(firm.id, &admin, member_id, contact, holding, None, "2027-05-10", 5_000).await?;
+    let two = receipt(firm.id, &admin, member_id, contact, holding, None, "2027-05-11", 7_000).await?;
+    let statement_id = client_funds::create_statement(
+        firm.id,
+        client_funds::NewStatement {
+            receipt_ids: &[one, two],
+            fee_cents: 0,
+            authorization_id: None,
+            expense_ids: &[],
+            tax_cents: 0,
+            tax_description: None,
+            holding_account_id: holding,
+            firm_account_id: office,
+            destination_account_id: office,
+            transferred_on: "2027-05-18",
+            proof_reference: "TRF-multi",
+            created_by: member_id,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    let allocations = query!(
+        "SELECT i.receipt_id,i.gross_cents,e.account_id,e.amount_cents,e.direction
+        FROM client_fund_statement_items i JOIN finance_entries e ON e.firm_id=i.firm_id AND e.id=i.payout_entry_id
+        WHERE i.firm_id={firm.id} AND i.statement_id={statement_id} ORDER BY i.receipt_id"
+    )
+    .select_as::<(i64, i64, i64, i64, String)>()
+    .await?;
+    assert_eq!(
+        allocations,
+        vec![
+            (one, 5_000, holding, 5_000, "saida".to_owned()),
+            (two, 7_000, holding, 7_000, "saida".to_owned())
+        ]
+    );
+    assert_eq!(query!("SELECT count(DISTINCT payout_entry_id) FROM client_fund_statement_items WHERE firm_id={firm.id} AND statement_id={statement_id}").scalar::<i64>().await?,Some(2));
+
+    let three = receipt(firm.id, &admin, member_id, contact, holding, None, "2027-05-12", 1_000).await?;
+    let four = receipt(firm.id, &admin, member_id, contact, other, None, "2027-05-13", 2_000).await?;
+    let mixed = client_funds::create_statement(
+        firm.id,
+        client_funds::NewStatement {
+            receipt_ids: &[three, four],
+            fee_cents: 0,
+            authorization_id: None,
+            expense_ids: &[],
+            tax_cents: 0,
+            tax_description: None,
+            holding_account_id: holding,
+            firm_account_id: office,
+            destination_account_id: office,
+            transferred_on: "2027-05-18",
+            proof_reference: "TRF-mixed",
+            created_by: member_id,
+            audit_user_id: admin.id,
+        },
+    )
+    .await;
+    assert_eq!(mixed.unwrap_err().status(), 422);
+    Ok(())
+}
+
+#[laravel::test]
+async fn competing_statements_cannot_allocate_the_same_receipt_twice(app: Application) -> laravel::Result<()> {
+    let (firm, admin, member_id) = setup(&app).await?;
+    let contact = client(firm.id, "Cliente concorrente").await?;
+    let holding = account(firm.id, &admin, "transitoria_terceiros", "Custódia").await?;
+    let office = account(firm.id, &admin, "banco", "Sociedade").await?;
+    let receipt_id = receipt(firm.id, &admin, member_id, contact, holding, None, "2027-05-10", 4_200).await?;
+    let first_ids = [receipt_id];
+    let second_ids = [receipt_id];
+    let first_input = client_funds::NewStatement {
+        receipt_ids: &first_ids,
+        fee_cents: 0,
+        authorization_id: None,
+        expense_ids: &[],
+        tax_cents: 0,
+        tax_description: None,
+        holding_account_id: holding,
+        firm_account_id: office,
+        destination_account_id: office,
+        transferred_on: "2027-05-18",
+        proof_reference: "race-a",
+        created_by: member_id,
+        audit_user_id: admin.id,
+    };
+    let second_input = client_funds::NewStatement {
+        receipt_ids: &second_ids,
+        fee_cents: 0,
+        authorization_id: None,
+        expense_ids: &[],
+        tax_cents: 0,
+        tax_description: None,
+        holding_account_id: holding,
+        firm_account_id: office,
+        destination_account_id: office,
+        transferred_on: "2027-05-18",
+        proof_reference: "race-b",
+        created_by: member_id,
+        audit_user_id: admin.id,
+    };
+    let (first, second) = tokio::join!(
+        client_funds::create_statement(firm.id, first_input),
+        client_funds::create_statement(firm.id, second_input),
+    );
+    assert_ne!(first.is_ok(), second.is_ok());
+    assert_eq!(
+        query!("SELECT count(*) FROM client_fund_statement_items WHERE firm_id={firm.id} AND receipt_id={receipt_id}")
+            .scalar::<i64>()
+            .await?,
+        Some(1)
+    );
+    assert_eq!(query!("SELECT count(*) FROM finance_entries e JOIN client_fund_statement_items i ON i.firm_id=e.firm_id AND i.payout_entry_id=e.id WHERE i.firm_id={firm.id} AND i.receipt_id={receipt_id}").scalar::<i64>().await?,Some(1));
+    assert_eq!(client_funds::client_fund_balances(firm.id).await?.len(), 0);
     Ok(())
 }
 
@@ -574,6 +772,16 @@ async fn retained_expense_uses_its_reimbursement_title_once(app: Application) ->
             .scalar::<i64>().await?,
         Some(1)
     );
+    assert_eq!(query!("SELECT e.amount_cents FROM client_fund_statement_items i JOIN finance_entries e ON e.firm_id=i.firm_id AND e.id=i.expense_liability_entry_id WHERE i.firm_id={firm.id} AND i.statement_id={statement_id}")
+        .scalar::<i64>().await?, Some(2_500));
+    let printed_expense = client_funds::statement_expenses(firm.id, statement_id).await?.remove(0);
+    assert_eq!(printed_expense.description, "Despesa comprovada");
+    assert_eq!(printed_expense.incurred_on, "2027-05-01");
+    assert_eq!(printed_expense.proof_reference.as_deref(), Some("comprovante.pdf"));
+    let settlement_id = query!("SELECT id FROM finance_title_settlements WHERE firm_id={firm.id} AND title_id={title_id} AND reversed_by_entry_id IS NULL")
+        .scalar::<i64>().await?.unwrap();
+    let blocked_undo = finance::undo_title_settlement(firm.id, settlement_id, member_id, admin.id, "2027-05-19").await;
+    assert_eq!(blocked_undo.unwrap_err().status(), 422);
     let duplicate = client_funds::create_statement(
         firm.id,
         client_funds::NewStatement {
@@ -602,6 +810,293 @@ async fn retained_expense_uses_its_reimbursement_title_once(app: Application) ->
         .await?,
         Some(1)
     );
+    client_funds::reverse_statement(
+        firm.id,
+        statement_id,
+        client_funds::NewReversal {
+            reversed_on: "2027-05-20",
+            reason: "Corrigir prestação",
+            created_by: member_id,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    assert_eq!(query!("SELECT count(*) FROM finance_title_settlements WHERE firm_id={firm.id} AND id={settlement_id} AND reversed_by_entry_id IS NOT NULL").scalar::<i64>().await?,Some(1));
+    assert_eq!(
+        client_funds::client_fund_balances(firm.id).await?[0].balance_cents,
+        "11000"
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn retained_expense_deducts_only_the_unreimbursed_remainder(app: Application) -> laravel::Result<()> {
+    let (firm, admin, member_id) = setup(&app).await?;
+    let contact = client(firm.id, "Cliente reembolso parcial").await?;
+    let legal_case = create!(LegalCase::factory() { firm_id: firm.id, contact_id: Some(contact) }).await?;
+    let expense_id = case_expenses::create(
+        firm.id,
+        case_expenses::NewExpense {
+            legal_case_id: legal_case.id,
+            incurred_on: "2027-05-01",
+            amount_cents: 10_000,
+            category_id: category(firm.id, "custas_adiantadas").await?,
+            description: "Despesa parcial comprovada",
+            supplier: None,
+            reimbursable: true,
+            funding_state: "adiantada_escritorio_pendente",
+            paid_on: Some("2027-05-01"),
+            payment_account_id: None,
+            created_by: member_id,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    let encrypted_name = laravel::crypt::encrypt_string("recibo-custas.pdf")?;
+    let encrypted_key = laravel::crypt::encrypt_string("test-data-key")?;
+    query!("INSERT INTO case_expense_receipts(firm_id,expense_id,storage_key,sha256,size_bytes,mime_type,original_name_encrypted,data_key_encrypted)
+        VALUES({firm.id},{expense_id},'test/client-funds/partial.enc',repeat('b',64),1,'application/pdf',{encrypted_name},{encrypted_key})")
+        .insert().await?;
+    let bank = account(firm.id, &admin, "banco", "Conta da parte contrária").await?;
+    case_expenses::opponent_reimbursement(firm.id, expense_id, bank, 4_000, "2027-05-05", member_id, admin.id).await?;
+    let holding = account(firm.id, &admin, "transitoria_terceiros", "Custódia").await?;
+    let office = account(firm.id, &admin, "banco", "Sociedade").await?;
+    let receipt_id = receipt(
+        firm.id,
+        &admin,
+        member_id,
+        contact,
+        holding,
+        Some(legal_case.id),
+        "2027-05-10",
+        10_000,
+    )
+    .await?;
+    let statement_id = client_funds::create_statement(
+        firm.id,
+        client_funds::NewStatement {
+            receipt_ids: &[receipt_id],
+            fee_cents: 0,
+            authorization_id: None,
+            expense_ids: &[expense_id],
+            tax_cents: 0,
+            tax_description: None,
+            holding_account_id: holding,
+            firm_account_id: office,
+            destination_account_id: office,
+            transferred_on: "2027-05-18",
+            proof_reference: "TRF-partial-expense",
+            created_by: member_id,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    assert_eq!(
+        query!(
+            "SELECT expenses_cents,net_cents FROM client_fund_statements WHERE firm_id={firm.id} AND id={statement_id}"
+        )
+        .select_one_as::<(i64, i64)>()
+        .await?,
+        Some((6_000, 4_000))
+    );
+    assert_eq!(query!("SELECT amount_cents FROM client_fund_statement_expenses WHERE firm_id={firm.id} AND statement_id={statement_id} AND expense_id={expense_id}").scalar::<i64>().await?,Some(6_000));
+    client_funds::reverse_statement(
+        firm.id,
+        statement_id,
+        client_funds::NewReversal {
+            reversed_on: "2027-05-19",
+            reason: "Corrigir reembolso",
+            created_by: member_id,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    let expense = case_expenses::one(firm.id, expense_id).await?;
+    assert_eq!(expense.status, "registrada");
+    assert_eq!(expense.funding_state, "adiantada_escritorio_pendente");
+    assert_eq!(
+        client_funds::client_fund_balances(firm.id).await?[0].balance_cents,
+        "10000"
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn client_fund_statement_and_receipt_reversals_are_the_only_reversal_path(
+    app: Application,
+) -> laravel::Result<()> {
+    let (firm, admin, member_id) = setup(&app).await?;
+    let contact = client(firm.id, "Cliente com estorno dedicado").await?;
+    let holding = account(firm.id, &admin, "transitoria_terceiros", "Custódia").await?;
+    let office = account(firm.id, &admin, "banco", "Sociedade").await?;
+    let receipt_id = receipt(firm.id, &admin, member_id, contact, holding, None, "2027-05-10", 6_500).await?;
+    let statement_id = client_funds::create_statement(
+        firm.id,
+        client_funds::NewStatement {
+            receipt_ids: &[receipt_id],
+            fee_cents: 0,
+            authorization_id: None,
+            expense_ids: &[],
+            tax_cents: 0,
+            tax_description: None,
+            holding_account_id: holding,
+            firm_account_id: office,
+            destination_account_id: office,
+            transferred_on: "2027-05-18",
+            proof_reference: "TRF-reversal",
+            created_by: member_id,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    let payout_entry_id = query!("SELECT payout_entry_id FROM client_fund_statement_items WHERE firm_id={firm.id} AND statement_id={statement_id}")
+        .scalar::<i64>().await?.unwrap();
+    let generic_payout_reversal = finance::reverse_entry(
+        firm.id,
+        payout_entry_id,
+        "Tentativa genérica",
+        member_id,
+        admin.id,
+        "2027-05-19",
+    )
+    .await;
+    assert_eq!(generic_payout_reversal.unwrap_err().status(), 422);
+    let receipt_entry_id =
+        query!("SELECT entry_id FROM client_fund_receipts WHERE firm_id={firm.id} AND id={receipt_id}")
+            .scalar::<i64>()
+            .await?
+            .unwrap();
+    let generic_receipt_reversal = finance::reverse_entry(
+        firm.id,
+        receipt_entry_id,
+        "Tentativa genérica",
+        member_id,
+        admin.id,
+        "2027-05-19",
+    )
+    .await;
+    assert_eq!(generic_receipt_reversal.unwrap_err().status(), 422);
+
+    client_funds::reverse_statement(
+        firm.id,
+        statement_id,
+        client_funds::NewReversal {
+            reversed_on: "2027-05-19",
+            reason: "Corrigir transferência",
+            created_by: member_id,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    assert_eq!(
+        client_funds::client_fund_balances(firm.id).await?[0].balance_cents,
+        "6500"
+    );
+    assert_eq!(
+        query!("SELECT count(*) FROM finance_entries WHERE firm_id={firm.id} AND reverses_entry_id={payout_entry_id}")
+            .scalar::<i64>()
+            .await?,
+        Some(1)
+    );
+
+    client_funds::reverse_receipt(
+        firm.id,
+        receipt_id,
+        client_funds::NewReversal {
+            reversed_on: "2027-05-20",
+            reason: "Crédito cancelado",
+            created_by: member_id,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    assert!(client_funds::client_fund_balances(firm.id).await?.is_empty());
+    assert_eq!(
+        query!(
+            "SELECT count(*) FROM client_fund_receipt_reversals WHERE firm_id={firm.id} AND receipt_id={receipt_id}"
+        )
+        .scalar::<i64>()
+        .await?,
+        Some(1)
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn direct_sql_cannot_overallocate_a_client_fund_receipt(app: Application) -> laravel::Result<()> {
+    let (firm, admin, member_id) = setup(&app).await?;
+    let contact = client(firm.id, "Cliente sem saldo negativo").await?;
+    let holding = account(firm.id, &admin, "transitoria_terceiros", "Custódia").await?;
+    let receipt_id = receipt(firm.id, &admin, member_id, contact, holding, None, "2027-05-10", 1_000).await?;
+    let statement_id = query!("INSERT INTO client_fund_statements(firm_id,contact_id,year,number,gross_cents,fees_cents,expenses_cents,tax_cents,net_cents,holding_account_id,destination_account_id,transferred_on,proof_reference,created_by)
+        VALUES({firm.id},{contact},2027,98,1001,0,0,0,1001,{holding},{holding},'2027-05-18','DB-overalloc',{member_id}) RETURNING id")
+        .scalar::<i64>().await?.unwrap();
+    let receipt_entry_id =
+        query!("SELECT entry_id FROM client_fund_receipts WHERE firm_id={firm.id} AND id={receipt_id}")
+            .scalar::<i64>()
+            .await?
+            .unwrap();
+    let payout_entry_id = finance::create_entry(
+        firm.id,
+        finance::NewEntry {
+            account_id: holding,
+            category_id: category(firm.id, "valores_terceiros").await?,
+            amount_cents: 1_000,
+            direction: "saida",
+            occurred_on: "2027-05-18",
+            competence_month: "2027-05-01",
+            description: "Repasse de valores ao cliente",
+            contact_id: Some(contact),
+            legal_case_id: None,
+            created_by: member_id,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    let overallocated = query!("INSERT INTO client_fund_statement_items(firm_id,statement_id,receipt_id,origin,cleared_on,gross_cents,fee_cents,expense_cents,tax_cents,net_cents,payout_entry_id)
+        VALUES({firm.id},{statement_id},{receipt_id},'outro','2027-05-10',1001,0,0,0,1001,{receipt_entry_id})")
+        .insert().await;
+    assert!(overallocated.is_err());
+    query!("INSERT INTO client_fund_statement_items(firm_id,statement_id,receipt_id,origin,cleared_on,gross_cents,fee_cents,expense_cents,tax_cents,net_cents,payout_entry_id)
+        VALUES({firm.id},{statement_id},{receipt_id},'outro','2027-05-10',1000,0,0,0,1000,{payout_entry_id})")
+        .insert().await?;
+    let reason = laravel::crypt::encrypt_string("Não pode estornar com alocação ativa")?;
+    let receipt_reversal = query!("INSERT INTO client_fund_receipt_reversals(firm_id,receipt_id,reversal_entry_id,reversed_on,reason_encrypted,created_by)
+        VALUES({firm.id},{receipt_id},{receipt_entry_id},'2027-05-19',{reason},{member_id})")
+        .insert().await;
+    assert!(receipt_reversal.is_err());
+    Ok(())
+}
+
+#[laravel::test]
+async fn cash_forecast_excludes_client_liability_and_transit_account_balance(app: Application) -> laravel::Result<()> {
+    let (firm, admin, member_id) = setup(&app).await?;
+    let contact = client(firm.id, "Cliente fora do caixa disponível").await?;
+    let bank = account(firm.id, &admin, "banco", "Conta bancária").await?;
+    let transit = account(firm.id, &admin, "transitoria_terceiros", "Custódia").await?;
+    receipt(firm.id, &admin, member_id, contact, bank, None, "2027-05-10", 10_000).await?;
+    receipt(firm.id, &admin, member_id, contact, transit, None, "2027-05-10", 5_000).await?;
+    finance::create_entry(
+        firm.id,
+        finance::NewEntry {
+            account_id: bank,
+            category_id: category(firm.id, "honorarios_contratuais").await?,
+            amount_cents: 1_000,
+            direction: "entrada",
+            occurred_on: "2027-05-18",
+            competence_month: "2027-05-01",
+            description: "Honorário recebido",
+            contact_id: None,
+            legal_case_id: None,
+            created_by: member_id,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    let rows = finance_collection::cash_flow(firm.id, "2027-05-01", "2027-05-31", "month", None).await?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].realized_in_cents, "1000");
+    assert_eq!(rows[0].running_balance_cents, "1000");
     Ok(())
 }
 
@@ -700,6 +1195,40 @@ async fn sealed_case_fund_rows_are_masked_or_hidden_without_case_access(app: App
         .assert_status(404);
     let csv = app.get(format!("{PATH}/prestacoes.csv")).acting_as(&viewer).await;
     assert!(!csv.text().contains("SEGREDO-TESTE"));
+    Ok(())
+}
+
+#[laravel::test]
+async fn revoking_a_sealed_case_authorization_requires_case_visibility(app: Application) -> laravel::Result<()> {
+    let (firm, admin, member_id) = setup(&app).await?;
+    let viewer = user("supervisionado").await?;
+    grant(firm.id, viewer.id, "finance.view").await?;
+    grant(firm.id, viewer.id, "finance.manage").await?;
+    let contact = client(firm.id, "Cliente autorização restrita").await?;
+    let mut legal_case = create!(LegalCase::factory() { firm_id: firm.id, contact_id: Some(contact) }).await?;
+    legal_case.seal(admin.id).await?;
+    let authorization_id = client_funds::create_fee_authorization(
+        firm.id,
+        contact,
+        Some(legal_case.id),
+        "clausula_contratual",
+        "Contrato reservado",
+        Some("Cláusula restrita"),
+        None,
+        member_id,
+        admin.id,
+    )
+    .await?;
+    app.post(format!("{PATH}/autorizacoes/{authorization_id}/revogar"))
+        .acting_as(&viewer)
+        .await
+        .assert_status(404);
+    assert_eq!(
+        query!("SELECT revoked_at FROM fee_retention_authorizations WHERE firm_id={firm.id} AND id={authorization_id}")
+            .scalar::<Option<String>>()
+            .await?,
+        Some(None)
+    );
     Ok(())
 }
 
@@ -1157,12 +1686,12 @@ async fn client_anonymization_keeps_client_fund_records(app: Application) -> lar
     )
     .update()
     .await?;
-    assert_eq!(crm_retention::sweep_firm(firm.id, date("2025-01-02")).await?, 1);
+    assert_eq!(crm_retention::sweep_firm(firm.id, date("2035-01-02")).await?, 0);
     assert_eq!(
         query!("SELECT name FROM contacts WHERE firm_id={firm.id} AND id={contact}")
             .scalar::<String>()
             .await?,
-        Some("Cliente anonimizado".to_owned())
+        Some("Cliente com saldo".to_owned())
     );
     assert_eq!(
         query!("SELECT count(*) FROM client_fund_receipts WHERE firm_id={firm.id} AND id={receipt_id} AND contact_id={contact}")

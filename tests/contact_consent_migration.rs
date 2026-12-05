@@ -43,6 +43,8 @@ async fn upgrades_legacy_contacts_across_firms(app: Application) -> laravel::Res
             // Client funds and payment contacts use the contacts composite key but are outside this legacy fixture.
             "DROP TABLE client_fund_critical_tasks",
             "DROP TABLE client_fund_bank_details",
+            "DROP TABLE client_fund_receipt_reversals",
+            "DROP TABLE client_fund_statement_reversals",
             "DROP TABLE client_fund_statement_expenses",
             "DROP TABLE client_fund_receipt_reversals",
             "DROP TABLE client_fund_statement_reversals",
