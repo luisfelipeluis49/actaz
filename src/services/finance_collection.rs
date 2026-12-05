@@ -9,6 +9,7 @@ use laravel::time::{Dates, ToSpan};
 use serde::Serialize;
 use serde_json::json;
 
+use crate::services::finance::FinanceTitle;
 use crate::services::finance::parse_brl_cents;
 use crate::support::deadlines::{CourtRef, NationalCalendar, NonWorkingDays, NonWorkingKind};
 
@@ -93,6 +94,25 @@ pub struct ChargeBreakdown {
     pub total_cents: i64,
 }
 
+#[derive(Debug, Serialize)]
+pub struct ChargePreview {
+    pub title_id: i64,
+    pub principal_cents: String,
+    pub correction_cents: String,
+    pub interest_cents: String,
+    pub multa_cents: String,
+    pub extra_cents: String,
+    pub error: Option<String>,
+}
+
+#[derive(FromRow, Serialize)]
+pub struct ChargeConfig {
+    pub title_id: i64,
+    pub multa_bps: i32,
+    pub encargos_mode: String,
+    pub contratual_monthly_bps: Option<i32>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MultaBand {
     Allowed,
@@ -136,7 +156,6 @@ pub struct ReminderRow {
 struct ContactChannel {
     email: Option<String>,
     phone: Option<String>,
-    timezone: String,
 }
 
 #[derive(FromRow)]
@@ -152,6 +171,14 @@ struct TaskTarget {
     contact_id: Option<i64>,
     title_id: i64,
     firm_id: i64,
+}
+
+#[derive(FromRow)]
+struct StoredChargeConfig {
+    title_id: i64,
+    multa_bps: i32,
+    encargos_mode: String,
+    contratual_monthly_bps: Option<i32>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -344,12 +371,17 @@ pub async fn cash_flow(
     grouping: &str,
     account_id: Option<i64>,
 ) -> laravel::Result<Vec<CashFlowRow>> {
+    let personal_allowed = db::query!("SELECT legal_form='autonomo_pf' FROM firms WHERE id={firm_id}")
+        .scalar::<bool>()
+        .await?
+        .unwrap_or(false);
     let entries = db::query!(
         "SELECT e.amount_cents, e.direction, e.occurred_on::text AS occurred_on,c.nature
         FROM finance_entries e JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id
         WHERE e.firm_id={firm_id} AND e.occurred_on BETWEEN {from}::date AND {until}::date
           AND ({account_id}::bigint IS NULL OR e.account_id={account_id})
-          AND c.nature NOT IN ('transferencia','passivo_terceiros')"
+          AND c.nature NOT IN ('transferencia','passivo_terceiros')
+          AND (c.nature <> 'despesa_pessoal' OR {personal_allowed})"
     )
     .select_as::<FlowEntry>()
     .await?;
@@ -372,10 +404,6 @@ pub async fn cash_flow(
     .unwrap_or_else(|| "0".into())
     .parse::<i128>()
     .unwrap_or(0);
-    let personal_allowed = db::query!("SELECT legal_form='autonomo_pf' FROM firms WHERE id={firm_id}")
-        .scalar::<bool>()
-        .await?
-        .unwrap_or(false);
     let mut grouped: BTreeMap<(String, String), FlowTotals> = BTreeMap::new();
     for entry in entries {
         let date = Date::from_str(&entry.occurred_on).map_err(|_| laravel::abort(500))?;
@@ -566,11 +594,124 @@ pub async fn title_reminders(firm_id: i64, title_id: i64) -> laravel::Result<Vec
         .select_as::<ReminderRow>().await
 }
 
+pub async fn reminders_for_titles(firm_id: i64) -> laravel::Result<Vec<ReminderRow>> {
+    db::query!("SELECT id,title_id,offset_days,channel,timezone,scheduled_at::text AS scheduled_at FROM collection_reminders WHERE firm_id={firm_id} ORDER BY title_id,offset_days,channel")
+        .select_as::<ReminderRow>().await
+}
+
+pub async fn charge_settings(firm_id: i64) -> laravel::Result<Vec<ChargeConfig>> {
+    db::query!("SELECT title_id,multa_bps,encargos_mode,contratual_monthly_bps FROM finance_title_charges WHERE firm_id={firm_id}")
+        .select_as::<ChargeConfig>().await
+}
+
+pub async fn charge_previews(
+    firm_id: i64,
+    titles: &[FinanceTitle],
+    paid_on: Date,
+) -> laravel::Result<Vec<ChargePreview>> {
+    let configs = db::query!("SELECT title_id,multa_bps,encargos_mode,contratual_monthly_bps FROM finance_title_charges WHERE firm_id={firm_id}")
+        .select_as::<StoredChargeConfig>().await?;
+    let first_due = titles
+        .iter()
+        .filter_map(|title| Date::from_str(&title.due_on).ok())
+        .min();
+    let indices = if let Some(first_due) = first_due {
+        let first = Date::new(first_due.year(), first_due.month(), 1).map_err(|_| laravel::abort(500))?;
+        let last = Date::new(paid_on.year(), paid_on.month(), 1).map_err(|_| laravel::abort(500))?;
+        db::query!("SELECT series,month,rate_ppm FROM economic_indices WHERE firm_id={firm_id} AND month BETWEEN {first} AND {last}")
+            .select_as::<IndexRate>().await?
+    } else {
+        Vec::new()
+    };
+    Ok(titles
+        .iter()
+        .map(|title| {
+            let principal = title.outstanding_cents.parse::<i64>().unwrap_or(0);
+            let due = Date::from_str(&title.due_on).unwrap_or(paid_on);
+            let settings = configs.iter().find(|config| config.title_id == title.id);
+            let multa_bps = settings.map_or(0, |config| config.multa_bps);
+            let mode = match settings.map_or("legal", |config| config.encargos_mode.as_str()) {
+                "contratual" => EncargosMode::Contractual,
+                "nenhum" => EncargosMode::None,
+                _ => EncargosMode::Legal,
+            };
+            let monthly = settings.and_then(|config| config.contratual_monthly_bps);
+            match compute_charges(principal, due, paid_on, multa_bps, mode, monthly, &indices) {
+                Ok(breakdown) => ChargePreview {
+                    title_id: title.id,
+                    principal_cents: breakdown.principal_cents.to_string(),
+                    correction_cents: breakdown.correction_cents.to_string(),
+                    interest_cents: breakdown.interest_cents.to_string(),
+                    multa_cents: breakdown.multa_cents.to_string(),
+                    extra_cents: (breakdown.total_cents - breakdown.principal_cents).to_string(),
+                    error: None,
+                },
+                Err(error) => ChargePreview {
+                    title_id: title.id,
+                    principal_cents: principal.to_string(),
+                    correction_cents: "0".into(),
+                    interest_cents: "0".into(),
+                    multa_cents: "0".into(),
+                    extra_cents: "0".into(),
+                    error: Some(error),
+                },
+            }
+        })
+        .collect())
+}
+
+pub async fn charge_preview_for_title(
+    firm_id: i64,
+    title_id: i64,
+    principal_cents: i64,
+    paid_on: Date,
+) -> laravel::Result<ChargePreview> {
+    let title = db::query!("SELECT t.due_on::text,t.amount_cents-COALESCE(sum(s.principal_cents) FILTER (WHERE s.reversed_by_entry_id IS NULL),0)::bigint AS outstanding
+        FROM finance_titles t LEFT JOIN finance_title_settlements s ON s.firm_id=t.firm_id AND s.title_id=t.id
+        WHERE t.firm_id={firm_id} AND t.id={title_id} AND t.kind='receber' AND t.status IN ('aberto','parcial')
+        GROUP BY t.id").select_one_as::<(String,i64)>().await?.ok_or_else(||laravel::abort(404))?;
+    if principal_cents <= 0 || principal_cents > title.1 {
+        return Err(laravel::validation::InvalidInput::new().into());
+    }
+    let due = Date::from_str(&title.0).map_err(|_| laravel::abort(500))?;
+    let config = db::query!("SELECT multa_bps,encargos_mode,contratual_monthly_bps FROM finance_title_charges WHERE firm_id={firm_id} AND title_id={title_id}")
+        .select_one_as::<(i32,String,Option<i32>)>().await?;
+    let (multa, mode, monthly) = config.unwrap_or((0, "legal".into(), None));
+    let mode = match mode.as_str() {
+        "contratual" => EncargosMode::Contractual,
+        "nenhum" => EncargosMode::None,
+        _ => EncargosMode::Legal,
+    };
+    let indices = title_indices(firm_id, due, paid_on).await?;
+    let result = compute_charges(principal_cents, due, paid_on, multa, mode, monthly, &indices);
+    Ok(match result {
+        Ok(breakdown) => ChargePreview {
+            title_id,
+            principal_cents: breakdown.principal_cents.to_string(),
+            correction_cents: breakdown.correction_cents.to_string(),
+            interest_cents: breakdown.interest_cents.to_string(),
+            multa_cents: breakdown.multa_cents.to_string(),
+            extra_cents: (breakdown.total_cents - breakdown.principal_cents).to_string(),
+            error: None,
+        },
+        Err(error) => ChargePreview {
+            title_id,
+            principal_cents: principal_cents.to_string(),
+            correction_cents: "0".into(),
+            interest_cents: "0".into(),
+            multa_cents: "0".into(),
+            extra_cents: "0".into(),
+            error: Some(error),
+        },
+    })
+}
+
 pub async fn save_reminders(
     firm_id: i64,
     title_id: i64,
     offsets: &[i16],
     channels: &[String],
+    client_timezone: &str,
     user_id: i64,
 ) -> laravel::Result<()> {
     let title = db::query!("SELECT t.due_on::text,l.contact_id FROM finance_titles t LEFT JOIN finance_title_links l ON l.firm_id=t.firm_id AND l.title_id=t.id
@@ -581,25 +722,22 @@ pub async fn save_reminders(
     if offsets.len() > 5
         || offsets.iter().any(|d| !(-30..=30).contains(d))
         || offsets.iter().collect::<std::collections::BTreeSet<_>>().len() != offsets.len()
-        || channels.is_empty()
         || channels.iter().any(|c| !matches!(c.as_str(), "email" | "whatsapp"))
     {
         return Err(laravel::validation::InvalidInput::new().into());
     }
     let due = Date::from_str(&due_text).map_err(|_| laravel::abort(500))?;
-    let contact = db::query!("SELECT email,phone,timezone FROM contacts WHERE firm_id={firm_id} AND id={contact_id}")
+    let contact = db::query!("SELECT email,phone FROM contacts WHERE firm_id={firm_id} AND id={contact_id}")
         .select_one_as::<ContactChannel>()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
-    let timezone_valid = db::query!("SELECT EXISTS(SELECT 1 FROM pg_timezone_names WHERE name={contact.timezone})")
+    let timezone_valid = db::query!("SELECT EXISTS(SELECT 1 FROM pg_timezone_names WHERE name={client_timezone})")
         .scalar::<bool>()
         .await?
         .unwrap_or(false);
-    let timezone = if timezone_valid {
-        contact.timezone.as_str()
-    } else {
-        "America/Sao_Paulo"
-    };
+    if !timezone_valid || (!channels.is_empty() && offsets.is_empty()) {
+        return Err(laravel::validation::InvalidInput::new().into());
+    }
     for channel in channels {
         if (channel == "email" && contact.email.is_none()) || (channel == "whatsapp" && contact.phone.is_none()) {
             return Err(laravel::validation::InvalidInput::new().into());
@@ -607,6 +745,7 @@ pub async fn save_reminders(
     }
     db::transaction(async |tx| {
         tx.query("SELECT id FROM finance_titles WHERE firm_id=$1 AND id=$2 FOR UPDATE").bind(firm_id).bind(title_id).select_as::<(i64,)>().await?;
+        tx.query("UPDATE contacts SET timezone=$1 WHERE firm_id=$2 AND id=$3").bind(client_timezone).bind(firm_id).bind(contact_id).update().await?;
         tx.query("UPDATE collection_outbox SET status='cancelado' WHERE firm_id=$1 AND title_id=$2 AND status='pendente'")
             .bind(firm_id).bind(title_id).update().await?;
         tx.query("DELETE FROM collection_reminders r WHERE r.firm_id=$1 AND r.title_id=$2 AND NOT EXISTS
@@ -618,7 +757,7 @@ pub async fn save_reminders(
                 tx.query("INSERT INTO collection_reminders(firm_id,title_id,offset_days,channel,timezone,scheduled_at)
                     VALUES($1,$2,$3,$4,$5,(($6::date + time '09:00') AT TIME ZONE $5))
                     ON CONFLICT(firm_id,title_id,offset_days,channel) DO UPDATE SET timezone=EXCLUDED.timezone,scheduled_at=EXCLUDED.scheduled_at")
-                    .bind(firm_id).bind(title_id).bind(*offset).bind(channel).bind(timezone).bind(date.to_string()).insert().await?;
+                    .bind(firm_id).bind(title_id).bind(*offset).bind(channel).bind(client_timezone).bind(date.to_string()).insert().await?;
             }
         }
         tx.query("INSERT INTO activity_log(firm_id,user_id,action,subject_type,subject_id,metadata,created_at) VALUES($1,$2,'finance.collection_reminders.saved','FinanceTitle',$3,$4,now())")

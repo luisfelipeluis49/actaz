@@ -965,6 +965,8 @@ pub struct FinanceTitle {
     #[serde(skip)]
     pub contact_id: Option<i64>,
     pub contact_name: Option<String>,
+    pub contact_email_available: bool,
+    pub contact_phone_available: bool,
     #[serde(skip)]
     pub legal_case_id: Option<i64>,
     pub case_reference: Option<String>,
@@ -990,6 +992,8 @@ struct StoredFinanceTitle {
     installment_total: Option<i16>,
     contact_id: Option<i64>,
     contact_name: Option<String>,
+    contact_email_available: bool,
+    contact_phone_available: bool,
     legal_case_id: Option<i64>,
     case_reference: Option<String>,
 }
@@ -1394,14 +1398,15 @@ pub async fn titles(firm_id: i64, kind: &str) -> laravel::Result<Vec<FinanceTitl
          t.competence_month::text AS competence_month, t.amount_cents,
          COALESCE(sum(s.principal_cents) FILTER (WHERE s.reversed_by_entry_id IS NULL), 0)::bigint AS paid_cents,
          t.status, (t.due_on < {today}::date AND t.status NOT IN ('quitado','cancelado')) AS overdue,
-         t.installment_index, t.installment_total, l.contact_id, ct.name AS contact_name, l.legal_case_id,
+         t.installment_index, t.installment_total, l.contact_id, ct.name AS contact_name,
+         (ct.email IS NOT NULL) AS contact_email_available,(ct.phone IS NOT NULL) AS contact_phone_available,l.legal_case_id,
          NULL::text AS case_reference
          FROM finance_titles t JOIN finance_categories c ON c.firm_id=t.firm_id AND c.id=t.category_id
          LEFT JOIN finance_title_links l ON l.firm_id=t.firm_id AND l.title_id=t.id
          LEFT JOIN contacts ct ON ct.firm_id=l.firm_id AND ct.id=l.contact_id
          LEFT JOIN finance_title_settlements s ON s.firm_id=t.firm_id AND s.title_id=t.id
          WHERE t.firm_id={firm_id} AND t.kind={kind}
-         GROUP BY t.id,c.name,l.contact_id,ct.name,l.legal_case_id
+         GROUP BY t.id,c.name,l.contact_id,ct.name,ct.email,ct.phone,l.legal_case_id
          ORDER BY t.due_on,t.id"
     )
     .select_as::<StoredFinanceTitle>()
@@ -1432,6 +1437,8 @@ pub async fn titles(firm_id: i64, kind: &str) -> laravel::Result<Vec<FinanceTitl
                 installment_total: row.installment_total,
                 contact_id: row.contact_id,
                 contact_name: row.contact_name,
+                contact_email_available: row.contact_email_available,
+                contact_phone_available: row.contact_phone_available,
                 legal_case_id: row.legal_case_id,
                 case_reference: row.case_reference,
             })

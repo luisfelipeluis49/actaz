@@ -11,6 +11,7 @@ import {
 import ErpLayout from '../../../layouts/ErpLayout';
 import { financeText as text } from '../../../i18n/finance';
 import { formatFinanceCents } from '../../../i18n/finance-money';
+import { collectionText } from '../../../i18n/finance-collection';
 
 type Account = {
     id: number;
@@ -246,6 +247,15 @@ export default function FinanceIndex({ firm, accounts, categories, entries, fisc
                 <div className="flex flex-wrap gap-3">
                     <Link className={button} href="/erp/financeiro/titulos">
                         Contas a pagar e a receber
+                    </Link>
+                    <Link className={button} href="/erp/financeiro/fluxo-de-caixa">
+                        {collectionText.cashFlow}
+                    </Link>
+                    <Link className={button} href="/erp/financeiro/inadimplencia">
+                        {collectionText.aging}
+                    </Link>
+                    <Link className={button} href="/erp/financeiro/indices">
+                        {collectionText.indices}
                     </Link>
                     <Link
                         className="inline-flex min-h-11 items-center rounded-md border border-slate-300 px-4 text-sm font-semibold hover:bg-slate-100"

@@ -6,6 +6,7 @@ import { ptBR } from '../i18n/pt-BR';
 import { siteIdentityText } from '../i18n/siteIdentity';
 import { financeText } from '../i18n/finance';
 import { invoicingText } from '../i18n/invoicing';
+import { collectionText } from '../i18n/finance-collection';
 
 interface NavSection {
     title: string;
@@ -25,6 +26,9 @@ const NAV_SECTIONS: NavSection[] = [
         items: [
             { label: financeText.title, href: '/erp/financeiro', permission: 'finance.view' },
             { label: invoicingText.title, href: '/erp/financeiro/faturamento', permission: 'finance.view' },
+            { label: collectionText.cashFlow, href: '/erp/financeiro/fluxo-de-caixa', permission: 'finance.view' },
+            { label: collectionText.aging, href: '/erp/financeiro/inadimplencia', permission: 'finance.view' },
+            { label: collectionText.indices, href: '/erp/financeiro/indices', permission: 'finance.view' },
         ],
     },
     {
