@@ -1,8 +1,8 @@
 use app::models::legal_case::LegalCase;
 use app::models::sealed_case_view::SURFACE_TIMESHEET;
-use app::models::{CaseMember, Firm, User};
+use app::models::{CaseMember, Contact, Firm, User};
 use app::seeders;
-use app::services::timesheets;
+use app::services::{invoicing, timesheets};
 use laravel::crypt::{Cipher, Encrypted, Encrypter};
 use laravel::db::{self, query};
 use laravel::model::create;
@@ -653,6 +653,10 @@ async fn only_author_edits_or_deletes_draft_and_sent_entries_and_approval_is_sco
 #[laravel::test]
 async fn faturado_rows_reject_sql_update_and_delete(app: Application) -> laravel::Result<()> {
     let f = setup(&app).await?;
+    let client = create!(Contact::factory() { firm_id: f.firm.id, contact_type: "client", status: "active" }).await?;
+    query!("UPDATE legal_cases SET contact_id={client.id} WHERE firm_id={f.firm.id} AND id={f.legal_case.id}")
+        .update()
+        .await?;
     let membership = member_id(f.firm.id, f.collaborator.id).await?;
     let band = "associado_pleno";
     let id = direct_entry(
@@ -667,9 +671,14 @@ async fn faturado_rows_reject_sql_update_and_delete(app: Application) -> laravel
         Some(band),
     )
     .await?;
-    query!("UPDATE time_entries SET status = 'faturado' WHERE firm_id = {f.firm.id} AND id = {id}")
-        .update()
-        .await?;
+    let draft =
+        invoicing::create_draft(f.firm.id, client.id, &[id], "2026-12-01", false, None, None, f.admin.id).await?;
+    let category =
+        query!("SELECT id FROM finance_categories WHERE firm_id={f.firm.id} AND code='honorarios_contratuais'")
+            .scalar::<i64>()
+            .await?
+            .unwrap();
+    invoicing::emit(f.firm.id, draft, category, "2026-12-31", DAY, f.admin.id).await?;
     let rotated_description = timesheets::encrypt_description("Ciphertext rotated")?;
     db::transaction(async |tx| {
         tx.query("SET LOCAL actaz.timesheets_key_rotation = 'on'")

@@ -50,13 +50,15 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             description TEXT NOT NULL,
             quantity_minutes INTEGER CHECK (quantity_minutes IS NULL OR quantity_minutes BETWEEN 1 AND 1440),
             amount_cents BIGINT NOT NULL CHECK (amount_cents >= 0),
+            billing_mode_snapshot TEXT NOT NULL DEFAULT 'por_hora' CHECK (billing_mode_snapshot IN ('por_hora','fixo','mensal','blended')),
+            mask_rates_snapshot BOOLEAN NOT NULL DEFAULT FALSE,
             reservation_active BOOLEAN NOT NULL DEFAULT FALSE,
             created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
             UNIQUE (firm_id, id),
             FOREIGN KEY (firm_id, invoice_id) REFERENCES invoices(firm_id, id) ON DELETE RESTRICT,
             FOREIGN KEY (firm_id, time_entry_id) REFERENCES time_entries(firm_id, id) ON DELETE RESTRICT,
             CHECK ((kind = 'tempo' AND time_entry_id IS NOT NULL AND quantity_minutes IS NOT NULL) OR
-                   (kind = 'manual' AND time_entry_id IS NULL AND quantity_minutes IS NULL AND reservation_active = FALSE))
+                   (kind = 'manual' AND time_entry_id IS NULL AND quantity_minutes IS NULL AND reservation_active = FALSE AND amount_cents > 0))
         )",
         "CREATE UNIQUE INDEX invoice_items_reserved_time ON invoice_items (firm_id, time_entry_id) WHERE reservation_active AND time_entry_id IS NOT NULL",
         "ALTER TABLE time_entries ADD CONSTRAINT time_entries_invoice_fk FOREIGN KEY (firm_id, invoice_id) REFERENCES invoices(firm_id, id) ON DELETE RESTRICT",
@@ -69,21 +71,34 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
                     RETURN OLD;
                 END IF;
                 SELECT status INTO invoice_status FROM invoices WHERE firm_id = NEW.firm_id AND id = NEW.invoice_id FOR UPDATE;
-                IF NEW.reservation_active AND (NEW.kind <> 'tempo' OR NOT EXISTS (
+                IF NEW.reservation_active AND (TG_OP <> 'UPDATE' OR NOT OLD.reservation_active OR OLD.time_entry_id IS DISTINCT FROM NEW.time_entry_id)
+                   AND (NEW.kind <> 'tempo' OR NOT EXISTS (
                     SELECT 1 FROM time_entries te JOIN legal_cases lc ON lc.firm_id=te.firm_id AND lc.id=te.legal_case_id
                     WHERE te.firm_id=NEW.firm_id AND te.id=NEW.time_entry_id AND te.status='aprovado' AND te.billable
                       AND te.invoice_id IS NULL AND lc.contact_id=(SELECT client_contact_id FROM invoices WHERE firm_id=NEW.firm_id AND id=NEW.invoice_id)
+                      AND NEW.quantity_minutes=te.minutes
+                      AND NEW.amount_cents=trunc((te.rate_cents_snapshot::numeric * te.minutes + 30) / 60)::bigint
                 )) THEN RAISE EXCEPTION 'invoice item must reserve an approved billable entry for the invoice client'; END IF;
+                IF NEW.reservation_active AND TG_OP='UPDATE' AND OLD.reservation_active AND
+                   NOT EXISTS (SELECT 1 FROM time_entries te JOIN legal_cases lc ON lc.firm_id=te.firm_id AND lc.id=te.legal_case_id
+                       WHERE te.firm_id=NEW.firm_id AND te.id=NEW.time_entry_id AND te.status='aprovado' AND te.billable
+                         AND te.invoice_id=NEW.invoice_id AND lc.contact_id=(SELECT client_contact_id FROM invoices WHERE firm_id=NEW.firm_id AND id=NEW.invoice_id)
+                         AND NEW.quantity_minutes=te.minutes
+                         AND NEW.amount_cents=trunc((te.rate_cents_snapshot::numeric * te.minutes + 30) / 60)::bigint)
+                THEN RAISE EXCEPTION 'reserved invoice items must match the linked approved time snapshot'; END IF;
                 IF invoice_status <> 'rascunho' AND current_setting('actaz.invoice_cancel', true) IS DISTINCT FROM 'on' THEN
                     RAISE EXCEPTION 'issued invoice items are immutable';
                 END IF;
+                IF TG_OP = 'UPDATE' AND OLD.reservation_active IS DISTINCT FROM NEW.reservation_active AND
+                   NOT (invoice_status = 'cancelada' AND current_setting('actaz.invoice_cancel',true)='on' AND NEW.reservation_active=FALSE)
+                THEN RAISE EXCEPTION 'invoice reservations can only be released during cancellation'; END IF;
                 IF TG_OP = 'UPDATE' AND invoice_status <> 'rascunho' AND
-                   ROW(NEW.id,NEW.firm_id,NEW.invoice_id,NEW.kind,NEW.time_entry_id,NEW.description,NEW.quantity_minutes,NEW.amount_cents,NEW.created_at)
-                   IS DISTINCT FROM ROW(OLD.id,OLD.firm_id,OLD.invoice_id,OLD.kind,OLD.time_entry_id,OLD.description,OLD.quantity_minutes,OLD.amount_cents,OLD.created_at)
+                   ROW(NEW.id,NEW.firm_id,NEW.invoice_id,NEW.kind,NEW.time_entry_id,NEW.description,NEW.quantity_minutes,NEW.amount_cents,NEW.billing_mode_snapshot,NEW.mask_rates_snapshot,NEW.created_at)
+                   IS DISTINCT FROM ROW(OLD.id,OLD.firm_id,OLD.invoice_id,OLD.kind,OLD.time_entry_id,OLD.description,OLD.quantity_minutes,OLD.amount_cents,OLD.billing_mode_snapshot,OLD.mask_rates_snapshot,OLD.created_at)
                 THEN
                     IF current_setting('actaz.invoice_key_rotation',true) IS DISTINCT FROM 'on' OR
-                       ROW(NEW.id,NEW.firm_id,NEW.invoice_id,NEW.kind,NEW.time_entry_id,NEW.quantity_minutes,NEW.amount_cents,NEW.reservation_active,NEW.created_at)
-                       IS DISTINCT FROM ROW(OLD.id,OLD.firm_id,OLD.invoice_id,OLD.kind,OLD.time_entry_id,OLD.quantity_minutes,OLD.amount_cents,OLD.reservation_active,OLD.created_at)
+                       ROW(NEW.id,NEW.firm_id,NEW.invoice_id,NEW.kind,NEW.time_entry_id,NEW.quantity_minutes,NEW.amount_cents,NEW.billing_mode_snapshot,NEW.mask_rates_snapshot,NEW.reservation_active,NEW.created_at)
+                       IS DISTINCT FROM ROW(OLD.id,OLD.firm_id,OLD.invoice_id,OLD.kind,OLD.time_entry_id,OLD.quantity_minutes,OLD.amount_cents,OLD.billing_mode_snapshot,OLD.mask_rates_snapshot,OLD.reservation_active,OLD.created_at)
                     THEN RAISE EXCEPTION 'issued invoice item data is immutable'; END IF;
                 END IF;
                 RETURN NEW;
@@ -97,12 +112,15 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
                 END IF;
                 IF TG_OP = 'UPDATE' AND OLD.status = 'rascunho' AND NEW.status = 'rascunho' THEN RETURN NEW; END IF;
                 IF TG_OP = 'UPDATE' AND OLD.status = 'rascunho' AND NEW.status = 'emitida' THEN
+                    IF current_setting('actaz.invoice_emit', true) IS DISTINCT FROM 'on' THEN
+                        RAISE EXCEPTION 'invoice emission requires the invoicing service transaction';
+                    END IF;
                     IF ROW(NEW.id,NEW.firm_id,NEW.client_contact_id,NEW.competence_month,NEW.created_by,NEW.created_at)
                        IS DISTINCT FROM ROW(OLD.id,OLD.firm_id,OLD.client_contact_id,OLD.competence_month,OLD.created_by,OLD.created_at)
                     THEN RAISE EXCEPTION 'invoice identity is immutable'; END IF;
                     RETURN NEW;
                 END IF;
-                IF TG_OP = 'UPDATE' AND OLD.status = 'emitida' AND NEW.status = 'emitida' AND
+                IF TG_OP = 'UPDATE' AND OLD.status IN ('emitida','cancelada') AND NEW.status=OLD.status AND
                    ROW(NEW.nsfe_number,NEW.nsfe_issued_on) IS DISTINCT FROM ROW(OLD.nsfe_number,OLD.nsfe_issued_on) THEN
                     IF ROW(NEW.id,NEW.firm_id,NEW.client_contact_id,NEW.status,NEW.invoice_number,NEW.issued_on,NEW.due_on,NEW.competence_month,
                         NEW.service_description,NEW.free_text_encrypted,NEW.public_body_payer,NEW.gross_cents,NEW.irrf_cents,NEW.csrf_cents,
@@ -146,12 +164,14 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
                     IF NEW.invoice_id IS NOT NULL THEN
                         SELECT * INTO target FROM invoices WHERE firm_id=NEW.firm_id AND id=NEW.invoice_id;
                         IF target.status <> 'rascunho' THEN RAISE EXCEPTION 'time entry reservation requires draft'; END IF;
+                        IF NEW.status <> 'aprovado' THEN RAISE EXCEPTION 'reserved time entries must stay approved'; END IF;
                         IF NOT EXISTS (SELECT 1 FROM invoice_items WHERE firm_id=NEW.firm_id AND invoice_id=NEW.invoice_id
                             AND time_entry_id=NEW.id AND reservation_active) THEN RAISE EXCEPTION 'invoice link requires an active item reservation'; END IF;
                     ELSIF OLD.invoice_id IS NOT NULL THEN
                         SELECT * INTO target FROM invoices WHERE firm_id=OLD.firm_id AND id=OLD.invoice_id;
-                        IF current_setting('actaz.invoice_cancel', true) IS DISTINCT FROM 'on' OR target.status NOT IN ('cancelada','rascunho')
-                        THEN RAISE EXCEPTION 'time entry invoice link can only clear during invoice cancellation'; END IF;
+                        IF NOT ((target.status='cancelada' AND current_setting('actaz.invoice_cancel', true)='on') OR
+                                (target.status='rascunho' AND current_setting('actaz.invoice_draft_release', true)='on'))
+                        THEN RAISE EXCEPTION 'time entry invoice link can only clear while releasing a draft or cancelling its invoice'; END IF;
                     END IF;
                 END IF;
                 RETURN NEW;
@@ -161,13 +181,22 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             BEGIN
                 IF OLD.status = 'faturado' THEN
                     IF TG_OP = 'DELETE' OR NOT (
-                        current_setting('actaz.invoice_cancel', true) = 'on' AND NEW.status = 'aprovado'
-                        AND NEW.invoice_id IS NULL AND OLD.invoice_id IS NOT NULL
-                        AND EXISTS (SELECT 1 FROM invoices WHERE firm_id=OLD.firm_id AND id=OLD.invoice_id AND status='cancelada')
-                        AND ROW(NEW.id,NEW.firm_id,NEW.membership_id,NEW.legal_case_id,NEW.worked_on,NEW.minutes,NEW.description,NEW.billable,
-                            NEW.rate_cents_snapshot,NEW.band_code_snapshot,NEW.created_at,NEW.updated_at)
-                            IS NOT DISTINCT FROM ROW(OLD.id,OLD.firm_id,OLD.membership_id,OLD.legal_case_id,OLD.worked_on,OLD.minutes,OLD.description,OLD.billable,
-                            OLD.rate_cents_snapshot,OLD.band_code_snapshot,OLD.created_at,OLD.updated_at)
+                        (
+                            current_setting('actaz.invoice_cancel', true) = 'on' AND NEW.status = 'aprovado'
+                            AND NEW.invoice_id IS NULL AND OLD.invoice_id IS NOT NULL
+                            AND EXISTS (SELECT 1 FROM invoices WHERE firm_id=OLD.firm_id AND id=OLD.invoice_id AND status='cancelada')
+                            AND ROW(NEW.id,NEW.firm_id,NEW.membership_id,NEW.legal_case_id,NEW.worked_on,NEW.minutes,NEW.description,NEW.billable,
+                                NEW.rate_cents_snapshot,NEW.band_code_snapshot,NEW.created_at,NEW.updated_at)
+                                IS NOT DISTINCT FROM ROW(OLD.id,OLD.firm_id,OLD.membership_id,OLD.legal_case_id,OLD.worked_on,OLD.minutes,OLD.description,OLD.billable,
+                                OLD.rate_cents_snapshot,OLD.band_code_snapshot,OLD.created_at,OLD.updated_at)
+                        ) OR (
+                            current_setting('actaz.timesheets_key_rotation',true) = 'on'
+                            AND NEW.description IS DISTINCT FROM OLD.description
+                            AND ROW(NEW.id,NEW.firm_id,NEW.membership_id,NEW.legal_case_id,NEW.worked_on,NEW.minutes,NEW.billable,NEW.status,
+                                NEW.rate_cents_snapshot,NEW.band_code_snapshot,NEW.invoice_id,NEW.created_at,NEW.updated_at)
+                                IS NOT DISTINCT FROM ROW(OLD.id,OLD.firm_id,OLD.membership_id,OLD.legal_case_id,OLD.worked_on,OLD.minutes,OLD.billable,OLD.status,
+                                OLD.rate_cents_snapshot,OLD.band_code_snapshot,OLD.invoice_id,OLD.created_at,OLD.updated_at)
+                        )
                     ) THEN RAISE EXCEPTION 'billed time entries are immutable'; END IF;
                 END IF;
                 IF TG_OP = 'DELETE' AND OLD.status NOT IN ('rascunho','enviado') THEN RAISE EXCEPTION 'only draft or submitted time entries may be deleted'; END IF;
@@ -181,17 +210,27 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
                     (OLD.status='aprovado' AND NEW.status='enviado') OR (OLD.status='aprovado' AND NEW.status='faturado') OR
                     (OLD.status='faturado' AND NEW.status='aprovado' AND current_setting('actaz.invoice_cancel',true)='on')
                 ) THEN RAISE EXCEPTION 'invalid time entry status transition'; END IF;
+                IF OLD.invoice_id IS NOT NULL AND OLD.status='aprovado' AND NEW.status IS DISTINCT FROM OLD.status AND NEW.status <> 'faturado'
+                THEN RAISE EXCEPTION 'reserved time entries cannot leave approved status'; END IF;
                 IF OLD.status = 'aprovado' AND NEW.status = 'faturado' AND NOT EXISTS (
                     SELECT 1 FROM invoices i JOIN invoice_items ii ON ii.firm_id=i.firm_id AND ii.invoice_id=i.id
                     WHERE i.firm_id=NEW.firm_id AND i.id=NEW.invoice_id AND i.status='emitida'
                       AND ii.time_entry_id=NEW.id AND ii.reservation_active
                 ) THEN RAISE EXCEPTION 'billing requires an emitted invoice item'; END IF;
                 IF OLD.status IN ('aprovado','faturado') AND
+                   NOT (current_setting('actaz.timesheets_key_rotation',true) = 'on' AND
+                       ROW(NEW.id,NEW.firm_id,NEW.membership_id,NEW.legal_case_id,NEW.worked_on,NEW.minutes,NEW.billable,NEW.status,
+                           NEW.rate_cents_snapshot,NEW.band_code_snapshot,NEW.invoice_id,NEW.created_at,NEW.updated_at)
+                           IS NOT DISTINCT FROM ROW(OLD.id,OLD.firm_id,OLD.membership_id,OLD.legal_case_id,OLD.worked_on,OLD.minutes,OLD.billable,OLD.status,
+                           OLD.rate_cents_snapshot,OLD.band_code_snapshot,OLD.invoice_id,OLD.created_at,OLD.updated_at))
+                   AND
                    (NEW.minutes IS DISTINCT FROM OLD.minutes OR NEW.worked_on IS DISTINCT FROM OLD.worked_on OR NEW.description IS DISTINCT FROM OLD.description OR
                     NEW.billable IS DISTINCT FROM OLD.billable OR NEW.legal_case_id IS DISTINCT FROM OLD.legal_case_id OR NEW.membership_id IS DISTINCT FROM OLD.membership_id)
                 THEN RAISE EXCEPTION 'approved time entries are immutable'; END IF;
                 IF OLD.status IN ('aprovado','faturado') AND
                    (NEW.rate_cents_snapshot IS DISTINCT FROM OLD.rate_cents_snapshot OR NEW.band_code_snapshot IS DISTINCT FROM OLD.band_code_snapshot)
+                   AND NOT (OLD.status='aprovado' AND NEW.status='enviado' AND NEW.rate_cents_snapshot IS NULL
+                       AND NEW.band_code_snapshot IS NULL AND OLD.invoice_id IS NULL AND NEW.invoice_id IS NULL)
                 THEN RAISE EXCEPTION 'approved rate snapshots are immutable'; END IF;
                 RETURN NEW;
             END; $$",
