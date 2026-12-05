@@ -270,20 +270,19 @@ pub async fn add_case_expense(
         let client_id = tx.query("SELECT client_contact_id FROM invoices WHERE firm_id=$1 AND id=$2 AND status='rascunho' FOR UPDATE")
             .bind(firm_id).bind(invoice_id).scalar::<i64>().await?.ok_or_else(|| laravel::abort(404))?;
         let expense = tx.query("SELECT e.legal_case_id,lc.contact_id,e.incurred_on::text,
-            e.amount_cents-COALESCE((SELECT sum(op.firm_cents) FROM case_expense_opponent_reimbursements op
-                WHERE op.firm_id=e.firm_id AND op.expense_id=e.id AND op.firm_entry_id IS NOT NULL
-                  AND NOT EXISTS(SELECT 1 FROM finance_entries rev WHERE rev.firm_id=op.firm_id AND rev.reverses_entry_id=op.firm_entry_id)),0)::bigint,
+            case_expense_outstanding_cents(e.firm_id,e.id),
             e.invoice_id,e.status,e.funding_state,e.reimbursable,
             EXISTS(SELECT 1 FROM case_expense_receipts r WHERE r.firm_id=e.firm_id AND r.expense_id=e.id),
-            EXISTS(SELECT 1 FROM case_expense_title_links l WHERE l.firm_id=e.firm_id AND l.expense_id=e.id AND l.active)
+            EXISTS(SELECT 1 FROM case_expense_title_links l WHERE l.firm_id=e.firm_id AND l.expense_id=e.id AND l.active),
+            e.client_fund_statement_id IS NOT NULL
             FROM case_expenses e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
             WHERE e.firm_id=$1 AND e.id=$2 FOR UPDATE OF e")
             .bind(firm_id).bind(expense_id)
-            .select_one_as::<(i64,Option<i64>,String,i64,Option<i64>,String,String,bool,bool,bool)>()
+            .select_one_as::<(i64,Option<i64>,String,i64,Option<i64>,String,String,bool,bool,bool,bool)>()
             .await?.ok_or_else(|| laravel::abort(404))?;
         if expense.1 != Some(client_id) { return Err(laravel::abort(404)); }
         if expense.4.is_some() || expense.5 != "registrada" || expense.6 != "adiantada_escritorio_pendente"
-            || !expense.7 || !expense.8 || expense.9 || expense.3 <= 0 {
+            || !expense.7 || !expense.8 || expense.9 || expense.10 || expense.3 <= 0 {
             return Err(field_error("expense_id", "Selecione uma despesa reembolsável com comprovante disponível."));
         }
         tx.query("SELECT set_config('actaz.case_expense_invoice','on',true)").statement().await?;
@@ -316,23 +315,22 @@ pub async fn refresh_case_expense_item(
         let expense_id = tx.query("SELECT case_expense_id FROM invoice_items WHERE firm_id=$1 AND invoice_id=$2 AND id=$3 AND kind='despesa'")
             .bind(firm_id).bind(invoice_id).bind(item_id).scalar::<i64>().await?.ok_or_else(|| laravel::abort(404))?;
         let expense = tx.query("SELECT e.legal_case_id,lc.contact_id,
-                e.amount_cents-COALESCE((SELECT sum(op.firm_cents) FROM case_expense_opponent_reimbursements op
-                    WHERE op.firm_id=e.firm_id AND op.expense_id=e.id AND op.firm_entry_id IS NOT NULL
-                      AND NOT EXISTS(SELECT 1 FROM finance_entries rev WHERE rev.firm_id=op.firm_id AND rev.reverses_entry_id=op.firm_entry_id)),0)::bigint,
+                case_expense_outstanding_cents(e.firm_id,e.id),
                 e.status,e.funding_state,e.reimbursable,
                 EXISTS(SELECT 1 FROM case_expense_receipts r WHERE r.firm_id=e.firm_id AND r.expense_id=e.id),
-                EXISTS(SELECT 1 FROM case_expense_title_links l WHERE l.firm_id=e.firm_id AND l.expense_id=e.id AND l.active)
+                EXISTS(SELECT 1 FROM case_expense_title_links l WHERE l.firm_id=e.firm_id AND l.expense_id=e.id AND l.active),
+                e.client_fund_statement_id IS NOT NULL
             FROM case_expenses e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
             WHERE e.firm_id=$1 AND e.id=$2 FOR UPDATE OF e")
             .bind(firm_id).bind(expense_id)
-            .select_one_as::<(i64,Option<i64>,i64,String,String,bool,bool,bool)>().await?.ok_or_else(||laravel::abort(404))?;
+            .select_one_as::<(i64,Option<i64>,i64,String,String,bool,bool,bool,bool)>().await?.ok_or_else(||laravel::abort(404))?;
         if expense.1 != Some(client_id) || !case_visible_to_tx(tx, firm_id, user_id, expense.0).await? {
             return Err(laravel::abort(404));
         }
         if !expense.6 {
             return Err(field_error("expense_ids", "Cada despesa reembolsável precisa de ao menos um comprovante."));
         }
-        if expense.3 != "registrada" || expense.4 != "adiantada_escritorio_pendente" || !expense.5 || expense.7 || expense.2 <= 0 {
+        if expense.3 != "registrada" || expense.4 != "adiantada_escritorio_pendente" || !expense.5 || expense.7 || expense.8 || expense.2 <= 0 {
             return Err(field_error("expense_ids", "O valor a reembolsar da despesa mudou; atualize o rascunho"));
         }
         tx.query("SELECT id FROM invoice_items WHERE firm_id=$1 AND invoice_id=$2 AND id=$3 AND kind='despesa' FOR UPDATE")
@@ -538,20 +536,19 @@ pub async fn create_draft_with_expenses(
         }
         for expense_id in expense_ids {
             let expense = tx.query("SELECT e.legal_case_id,lc.contact_id,
-                e.amount_cents-COALESCE((SELECT sum(op.firm_cents) FROM case_expense_opponent_reimbursements op
-                    WHERE op.firm_id=e.firm_id AND op.expense_id=e.id AND op.firm_entry_id IS NOT NULL
-                      AND NOT EXISTS(SELECT 1 FROM finance_entries rev WHERE rev.firm_id=op.firm_id AND rev.reverses_entry_id=op.firm_entry_id)),0)::bigint,
+                case_expense_outstanding_cents(e.firm_id,e.id),
                 e.invoice_id,e.status,e.funding_state,e.reimbursable,
                 EXISTS(SELECT 1 FROM case_expense_receipts r WHERE r.firm_id=e.firm_id AND r.expense_id=e.id),
-                EXISTS(SELECT 1 FROM case_expense_title_links l WHERE l.firm_id=e.firm_id AND l.expense_id=e.id AND l.active)
+                EXISTS(SELECT 1 FROM case_expense_title_links l WHERE l.firm_id=e.firm_id AND l.expense_id=e.id AND l.active),
+                e.client_fund_statement_id IS NOT NULL
                 FROM case_expenses e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
                 WHERE e.firm_id=$1 AND e.id=$2 FOR UPDATE OF e")
                 .bind(firm_id).bind(expense_id)
-                .select_one_as::<(i64,Option<i64>,i64,Option<i64>,String,String,bool,bool,bool)>()
+                .select_one_as::<(i64,Option<i64>,i64,Option<i64>,String,String,bool,bool,bool,bool)>()
                 .await?.ok_or_else(|| laravel::abort(404))?;
             if expense.1 != Some(client_id) { return Err(laravel::abort(404)); }
             if expense.3.is_some() || expense.4 != "registrada" || expense.5 != "adiantada_escritorio_pendente"
-                || !expense.6 || !expense.7 || expense.8 || expense.2 <= 0 {
+                || !expense.6 || !expense.7 || expense.8 || expense.9 || expense.2 <= 0 {
                 return Err(field_error("expense_ids", "Selecione despesas reembolsáveis com comprovante disponível."));
             }
             tx.query("SELECT set_config('actaz.case_expense_invoice','on',true)").statement().await?;
@@ -661,13 +658,18 @@ pub async fn emit_in_transaction(
             "Cada despesa reembolsável precisa de ao menos um comprovante.",
         ));
     }
-    let changed_expense_amount = tx.query("SELECT EXISTS(SELECT 1 FROM invoice_items ii
+    let changed_expense_amount = tx
+        .query(
+            "SELECT EXISTS(SELECT 1 FROM invoice_items ii
             JOIN case_expenses e ON e.firm_id=ii.firm_id AND e.id=ii.case_expense_id
             WHERE ii.firm_id=$1 AND ii.invoice_id=$2 AND ii.kind='despesa'
-              AND ii.amount_cents > e.amount_cents-COALESCE((SELECT sum(op.firm_cents) FROM case_expense_opponent_reimbursements op
-                WHERE op.firm_id=e.firm_id AND op.expense_id=e.id AND op.firm_entry_id IS NOT NULL
-                  AND NOT EXISTS(SELECT 1 FROM finance_entries rev WHERE rev.firm_id=op.firm_id AND rev.reverses_entry_id=op.firm_entry_id)),0))")
-            .bind(firm_id).bind(invoice_id).scalar::<bool>().await?.unwrap_or(true);
+              AND ii.amount_cents > case_expense_outstanding_cents(e.firm_id,e.id))",
+        )
+        .bind(firm_id)
+        .bind(invoice_id)
+        .scalar::<bool>()
+        .await?
+        .unwrap_or(true);
     if changed_expense_amount {
         return Err(field_error(
             "expense_ids",
@@ -689,7 +691,8 @@ pub async fn emit_in_transaction(
             WHERE ii.firm_id=$1 AND ii.invoice_id=$2 AND ii.kind='despesa'
               AND (e.invoice_id IS DISTINCT FROM ii.invoice_id OR e.status<>'registrada' OR NOT e.reimbursable
                 OR e.funding_state<>'adiantada_escritorio_pendente' OR lc.contact_id IS DISTINCT FROM $3
-                OR EXISTS(SELECT 1 FROM case_expense_title_links l WHERE l.firm_id=e.firm_id AND l.expense_id=e.id AND l.active)))")
+                OR EXISTS(SELECT 1 FROM case_expense_title_links l WHERE l.firm_id=e.firm_id AND l.expense_id=e.id AND l.active)
+                OR e.client_fund_statement_id IS NOT NULL))")
             .bind(firm_id).bind(invoice_id).bind(invoice.0).scalar::<bool>().await?.unwrap_or(true);
     if expense_reservation_mismatch {
         return Err(laravel::abort(404));

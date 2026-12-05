@@ -947,9 +947,7 @@ pub async fn list_unbilled_reimbursable(firm_id: i64, contact_id: i64) -> larave
     let rows = db::query!(
         "SELECT e.id,e.legal_case_id,CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE COALESCE(lc.case_number,lc.title) END AS case_reference,
             lc.contact_id,c.name AS contact_name,e.incurred_on::text AS incurred_on,
-            e.amount_cents - COALESCE((SELECT sum(op.firm_cents) FROM case_expense_opponent_reimbursements op
-                WHERE op.firm_id=e.firm_id AND op.expense_id=e.id AND op.firm_entry_id IS NOT NULL
-                  AND NOT EXISTS(SELECT 1 FROM finance_entries rev WHERE rev.firm_id=op.firm_id AND rev.reverses_entry_id=op.firm_entry_id)),0)::bigint AS amount_cents,
+            case_expense_outstanding_cents(e.firm_id,e.id) AS amount_cents,
             (SELECT COALESCE(sum(op.firm_cents),0)::bigint FROM case_expense_opponent_reimbursements op
                 WHERE op.firm_id=e.firm_id AND op.expense_id=e.id
                   AND op.firm_entry_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM finance_entries rev WHERE rev.firm_id=op.firm_id AND rev.reverses_entry_id=op.firm_entry_id)) AS opponent_reimbursed_cents,
@@ -962,11 +960,10 @@ pub async fn list_unbilled_reimbursable(firm_id: i64, contact_id: i64) -> larave
          JOIN finance_categories fc ON fc.firm_id=e.firm_id AND fc.id=e.category_id
          WHERE e.firm_id={firm_id} AND lc.contact_id={contact_id} AND e.status='registrada' AND e.invoice_id IS NULL
            AND e.funding_state='adiantada_escritorio_pendente' AND e.reimbursable
+           AND e.client_fund_statement_id IS NULL
            AND EXISTS(SELECT 1 FROM case_expense_receipts r WHERE r.firm_id=e.firm_id AND r.expense_id=e.id)
            AND NOT EXISTS(SELECT 1 FROM case_expense_title_links l WHERE l.firm_id=e.firm_id AND l.expense_id=e.id AND l.active)
-           AND e.amount_cents > COALESCE((SELECT sum(op.firm_cents) FROM case_expense_opponent_reimbursements op
-                WHERE op.firm_id=e.firm_id AND op.expense_id=e.id AND op.firm_entry_id IS NOT NULL
-                  AND NOT EXISTS(SELECT 1 FROM finance_entries rev WHERE rev.firm_id=op.firm_id AND rev.reverses_entry_id=op.firm_entry_id)),0)
+           AND case_expense_outstanding_cents(e.firm_id,e.id)>0
          ORDER BY e.incurred_on,e.id"
     )
     .select_as::<StoredExpense>()

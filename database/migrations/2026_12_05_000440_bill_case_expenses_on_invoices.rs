@@ -61,9 +61,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
                     WHERE e.firm_id=NEW.firm_id AND e.id=NEW.case_expense_id AND e.invoice_id=NEW.invoice_id
                       AND e.status='registrada' AND e.reimbursable AND e.funding_state='adiantada_escritorio_pendente'
                       AND lc.contact_id=(SELECT client_contact_id FROM invoices WHERE firm_id=NEW.firm_id AND id=NEW.invoice_id)
-                      AND NEW.amount_cents=e.amount_cents-COALESCE((SELECT sum(op.firm_cents) FROM case_expense_opponent_reimbursements op
-                        WHERE op.firm_id=e.firm_id AND op.expense_id=e.id AND op.firm_entry_id IS NOT NULL
-                          AND NOT EXISTS(SELECT 1 FROM finance_entries rev WHERE rev.firm_id=op.firm_id AND rev.reverses_entry_id=op.firm_entry_id)),0)
+                      AND NEW.amount_cents=case_expense_outstanding_cents(e.firm_id,e.id)
                       AND EXISTS (SELECT 1 FROM case_expense_receipts r WHERE r.firm_id=e.firm_id AND r.expense_id=e.id)
                       AND NOT EXISTS (SELECT 1 FROM case_expense_title_links l WHERE l.firm_id=e.firm_id AND l.expense_id=e.id AND l.active)) THEN
                     RAISE EXCEPTION 'invoice expense item must match an eligible reimbursable expense';
@@ -134,13 +132,22 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         "CREATE CONSTRAINT TRIGGER invoice_item_reservation_agreement AFTER INSERT OR UPDATE OR DELETE ON invoice_items
             DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION check_case_expense_reservation_from_item()",
         "CREATE OR REPLACE FUNCTION case_expense_receipts_guard() RETURNS trigger LANGUAGE plpgsql AS $$
-            DECLARE current_status TEXT; invoice_id BIGINT;
+            DECLARE current_status TEXT; invoice_id BIGINT; paid_on_value DATE; proceeding_open BOOLEAN; fresh_correction BOOLEAN; retention_elapsed BOOLEAN;
             BEGIN
                 IF TG_OP = 'DELETE' THEN
-                    SELECT status,case_expenses.invoice_id INTO current_status,invoice_id FROM case_expenses
+                    SELECT status,case_expenses.invoice_id,paid_on INTO current_status,invoice_id,paid_on_value FROM case_expenses
                     WHERE firm_id = OLD.firm_id AND id = OLD.expense_id;
-                    IF current_status IS DISTINCT FROM 'registrada' OR invoice_id IS NOT NULL THEN
-                        RAISE EXCEPTION 'receipts can only be deleted while an expense is not reserved';
+                    SELECT finance_tax_proceeding_open INTO proceeding_open FROM firms WHERE id=OLD.firm_id FOR SHARE;
+                    fresh_correction := current_status='registrada' AND invoice_id IS NULL AND paid_on_value IS NULL
+                       AND (OLD.created_at AT TIME ZONE 'America/Sao_Paulo') > (now() AT TIME ZONE 'America/Sao_Paulo')-interval '24 hours'
+                       AND NOT EXISTS (SELECT 1 FROM case_expense_payment_links WHERE firm_id=OLD.firm_id AND expense_id=OLD.expense_id)
+                       AND NOT EXISTS (SELECT 1 FROM case_expense_title_links WHERE firm_id=OLD.firm_id AND expense_id=OLD.expense_id)
+                       AND NOT EXISTS (SELECT 1 FROM case_expense_opponent_reimbursements WHERE firm_id=OLD.firm_id AND expense_id=OLD.expense_id)
+                       AND NOT EXISTS (SELECT 1 FROM case_expense_settlement_allocations WHERE firm_id=OLD.firm_id AND expense_id=OLD.expense_id);
+                    retention_elapsed := (now() AT TIME ZONE 'America/Sao_Paulo')::date >
+                        (make_date(EXTRACT(YEAR FROM (OLD.created_at AT TIME ZONE 'America/Sao_Paulo'))::int+6,1,1)-1);
+                    IF invoice_id IS NOT NULL OR proceeding_open IS TRUE OR NOT (fresh_correction OR retention_elapsed) THEN
+                        RAISE EXCEPTION 'receipt is protected by its retention period or an invoice reservation';
                     END IF;
                     RETURN OLD;
                 END IF;

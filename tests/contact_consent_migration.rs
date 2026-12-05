@@ -33,6 +33,9 @@ async fn upgrades_legacy_contacts_across_firms(app: Application) -> laravel::Res
             "DROP FUNCTION reject_contact_consent_mutation()",
             // The legacy fixture predates invoicing and must remove its contact and time-entry links first.
             "DROP TRIGGER case_expense_reservation_agreement ON case_expenses",
+            "DROP TRIGGER case_expense_client_fund_invoice_guard ON case_expenses",
+            "DROP TRIGGER case_expense_client_fund_pointer_guard ON case_expenses",
+            "DROP TRIGGER case_expense_client_fund_reservation_agreement ON case_expenses",
             "DROP TABLE invoice_items",
             "DROP FUNCTION check_case_expense_reservation_from_item()",
             "DROP FUNCTION check_case_expense_reservation_from_expense()",
@@ -49,6 +52,7 @@ async fn upgrades_legacy_contacts_across_firms(app: Application) -> laravel::Res
             "DROP TABLE client_fund_critical_tasks",
             "DROP TABLE client_fund_bank_details",
             "DROP TABLE client_fund_receipt_reversals",
+            "ALTER TABLE case_expenses DROP CONSTRAINT case_expenses_client_fund_statement_fk, DROP COLUMN client_fund_statement_id",
             "DROP TABLE client_fund_statement_reversals",
             "DROP TABLE client_fund_statement_expenses",
             "DROP TABLE client_fund_statement_items",

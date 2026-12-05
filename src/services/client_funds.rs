@@ -527,27 +527,14 @@ pub async fn create_statement(firm_id: i64, input: NewStatement<'_>) -> laravel:
         let mut expenses = Vec::new();
         for expense_id in &expense_ids {
             let row = tx.query("SELECT e.id,e.legal_case_id,l.title_id,
-                CASE WHEN l.title_id IS NOT NULL THEN
-                    CASE WHEN t.status IN ('aberto','parcial') THEN GREATEST(l.allocation_cents-COALESCE((
-                        SELECT sum(a.amount_cents) FROM case_expense_settlement_allocations a
-                        JOIN finance_title_settlements s ON s.firm_id=a.firm_id AND s.id=a.settlement_id
-                        WHERE a.firm_id=e.firm_id AND a.title_id=l.title_id AND a.expense_id=e.id AND s.reversed_by_entry_id IS NULL),0),0)
-                    ELSE 0 END
-                ELSE GREATEST(e.amount_cents-COALESCE((SELECT sum(op.firm_cents) FROM case_expense_opponent_reimbursements op
-                    WHERE op.firm_id=e.firm_id AND op.expense_id=e.id AND op.firm_entry_id IS NOT NULL AND NOT EXISTS(
-                        SELECT 1 FROM finance_entries rev WHERE rev.firm_id=op.firm_id AND rev.reverses_entry_id=op.firm_entry_id)),0),0)
-                END::bigint AS amount_cents,date_trunc('month',e.incurred_on)::date::text AS competence_month,
+                case_expense_outstanding_cents(e.firm_id,e.id) AS amount_cents,
+                date_trunc('month',e.incurred_on)::date::text AS competence_month,
                 e.status,e.funding_state
                 FROM case_expenses e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
                 LEFT JOIN case_expense_title_links l ON l.firm_id=e.firm_id AND l.expense_id=e.id AND l.active
-                LEFT JOIN finance_titles t ON t.firm_id=l.firm_id AND t.id=l.title_id
                 WHERE e.firm_id=$1 AND e.id=$2 AND lc.contact_id=$3 AND e.funding_state='adiantada_escritorio_pendente'
-                  AND e.status IN ('registrada','em_reembolso') AND e.reimbursable
+                  AND e.invoice_id IS NULL AND e.client_fund_statement_id IS NULL AND e.status IN ('registrada','em_reembolso') AND e.reimbursable
                   AND EXISTS(SELECT 1 FROM case_expense_receipts r WHERE r.firm_id=e.firm_id AND r.expense_id=e.id)
-                  AND NOT EXISTS(SELECT 1 FROM client_fund_statement_expenses se
-                    JOIN client_fund_statements ss ON ss.firm_id=se.firm_id AND ss.id=se.statement_id
-                    WHERE se.firm_id=e.firm_id AND se.expense_id=e.id
-                      AND NOT EXISTS(SELECT 1 FROM client_fund_statement_reversals sr WHERE sr.firm_id=ss.firm_id AND sr.statement_id=ss.id))
                 FOR UPDATE OF e")
                 .bind(firm_id).bind(expense_id).bind(contact_id).select_one_as::<ExpenseSnapshot>().await?.ok_or_else(|| laravel::abort(404))?;
             if row.amount_cents <= 0 {
