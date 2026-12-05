@@ -75,6 +75,23 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             END; $$",
         "CREATE TRIGGER firms_finance_tax_proceeding_guard BEFORE INSERT OR UPDATE OF finance_tax_proceeding_open, finance_tax_proceeding_note_encrypted
             ON firms FOR EACH ROW EXECUTE FUNCTION finance_tax_proceeding_note_guard()",
+        "CREATE FUNCTION finance_tax_proceeding_invoice_delete_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF OLD.status='rascunho' AND EXISTS (SELECT 1 FROM firms WHERE id=OLD.firm_id AND finance_tax_proceeding_open)
+                THEN RAISE EXCEPTION 'invoice deletion is suspended during tax proceeding'; END IF;
+                RETURN OLD;
+            END; $$",
+        "CREATE TRIGGER finance_tax_proceeding_invoice_delete_guard BEFORE DELETE ON invoices
+            FOR EACH ROW EXECUTE FUNCTION finance_tax_proceeding_invoice_delete_guard()",
+        "CREATE FUNCTION finance_tax_proceeding_invoice_item_delete_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF EXISTS (SELECT 1 FROM invoices i JOIN firms f ON f.id=i.firm_id
+                    WHERE i.firm_id=OLD.firm_id AND i.id=OLD.invoice_id AND i.status='rascunho' AND f.finance_tax_proceeding_open)
+                THEN RAISE EXCEPTION 'invoice item deletion is suspended during tax proceeding'; END IF;
+                RETURN OLD;
+            END; $$",
+        "CREATE TRIGGER finance_tax_proceeding_invoice_item_delete_guard BEFORE DELETE ON invoice_items
+            FOR EACH ROW EXECUTE FUNCTION finance_tax_proceeding_invoice_item_delete_guard()",
     ] {
         tx.query(sql).statement().await?;
     }

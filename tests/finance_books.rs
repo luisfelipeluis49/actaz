@@ -65,6 +65,7 @@ async fn account(firm_id: i64, admin: &User, name: &str) -> laravel::Result<i64>
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn entry(
     firm_id: i64,
     admin: &User,
@@ -634,6 +635,18 @@ async fn tax_proceeding_blocks_receipt_deletion_and_fresh_unreferenced_receipt_c
             .await?;
     let legal_case =
         create!(LegalCase::factory() { firm_id:firm.id,contact_id:Some(client.id),title:"Despesa" }).await?;
+    let time_entry = approved_time_entry(firm.id, &admin, legal_case.id, 10_000).await?;
+    let invoice_draft = invoicing::create_draft(
+        firm.id,
+        client.id,
+        &[time_entry],
+        "2027-04-01",
+        false,
+        None,
+        None,
+        admin.id,
+    )
+    .await?;
     let expense = case_expenses::create(
         firm.id,
         case_expenses::NewExpense {
@@ -658,6 +671,7 @@ async fn tax_proceeding_blocks_receipt_deletion_and_fresh_unreferenced_receipt_c
     finance_books::set_tax_proceeding(firm.id, true, Some("Fiscalização em curso"), admin.id).await?;
     assert!(case_expenses::delete_receipt(firm.id, fresh, admin.id).await.is_err());
     assert!(case_expenses::delete_receipt(firm.id, expired, admin.id).await.is_err());
+    assert!(invoicing::delete_draft(firm.id, invoice_draft, admin.id).await.is_err());
     let open_audit = query!("SELECT metadata FROM activity_log WHERE firm_id={firm.id} AND action='finance.retention.tax_proceeding_updated' ORDER BY id DESC LIMIT 1")
         .scalar::<serde_json::Value>().await?.unwrap();
     assert_eq!(
@@ -672,6 +686,7 @@ async fn tax_proceeding_blocks_receipt_deletion_and_fresh_unreferenced_receipt_c
     finance_books::rotate_encrypted_fields().await?;
     finance_books::set_tax_proceeding(firm.id, false, None, admin.id).await?;
     assert!(case_expenses::delete_receipt(firm.id, old, admin.id).await.is_err());
+    invoicing::delete_draft(firm.id, invoice_draft, admin.id).await?;
     case_expenses::delete_receipt(firm.id, fresh, admin.id).await?;
     case_expenses::delete_receipt(firm.id, expired, admin.id).await?;
     assert_eq!(

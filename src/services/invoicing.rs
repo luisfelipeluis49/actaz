@@ -497,6 +497,15 @@ pub async fn delete_draft(firm_id: i64, invoice_id: i64, audit_user_id: i64) -> 
         if status.0 != "rascunho" {
             return Err(laravel::abort(404));
         }
+        let tax_proceeding_open = tx
+            .query("SELECT finance_tax_proceeding_open FROM firms WHERE id=$1")
+            .bind(firm_id)
+            .scalar::<bool>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+        if tax_proceeding_open {
+            return Err(laravel::abort(422));
+        }
         tx.query("SELECT set_config('actaz.invoice_draft_release','on',true)")
             .statement()
             .await?;

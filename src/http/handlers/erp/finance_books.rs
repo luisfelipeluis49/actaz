@@ -110,7 +110,7 @@ async fn budget_index(Authenticated(user): Authenticated<User>, request: Request
     let year = selected_budget_year.or(query.year).unwrap_or_else(|| {
         laravel::now()
             .in_tz("America/Sao_Paulo")
-            .map(|d| d.date().year() as i16)
+            .map(|d| d.date().year())
             .unwrap_or(2026)
     });
     let lines = finance_books::budget_lines(ctx.firm.id, year).await?;
