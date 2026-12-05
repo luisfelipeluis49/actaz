@@ -1,0 +1,45 @@
+# ADR 0042: Boleto and Pix charges with automatic write-off
+
+- Status: Accepted (Asaas implemented; boleto go-live gated)
+- Date: 2026-12-05
+- Issue: #46
+- Related: [ADR 0034](0034-payment-provider-selection.md), [ADR 0035](0035-finance-core.md), [ADR 0037](0037-finance-payables-receivables.md), [finance legal rules 13, 15, and 17](../domain/finance-legal-rules.md)
+
+## Decision
+
+Implement provider charges on open or partial `receber` titles through a firm-owned Asaas connection. Use the #47 settlement service when verified provider receipts arrive. Boleto production remains blocked by the firm-level evidence gate in ADR 0034. Efí is represented by the provider trait and stored connection shape, but creating an Efí connection returns “em breve” until its adapter and callback verification are implemented.
+
+## Storage and tenancy
+
+- `payment_provider_connections` has one firm-scoped connection, provider/environment, encrypted credentials, encrypted random webhook token, validated provider-account identity, a required firm-scoped bank settlement account, status, and creator membership. Provider credentials and tokens are write-only; they never enter page props, session, or flashed old input. A token reveal is encrypted in `payment_secret_reveals`, bound to its actor, expires in ten minutes, and is consumed once by a GET. Credential rotation replaces the token too. A different provider account identity is rejected while non-final charges exist; an allowed account change resets the boleto gate. `sealed:rotate-keys` re-encrypts these values.
+- `finance_contact_documents` keeps the payer CPF/CNPJ encrypted and firm-scoped because the contact model has no tax-document field. CPF, legacy numeric CNPJ, and current alphanumeric CNPJ check digits are validated; charge creation requires a client contact with a document and returns 422 when it is missing. Alphanumeric CNPJ validation follows the [Receita Federal/SERPRO calculation manual](https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/documentos-tecnicos/cnpj/manual-dv-cnpj.pdf).
+- `finance_charges` links one charge to its firm, provider connection, receivable title, and optional CRM contact. It stores an external reference, an immutable #48 `multa_bps`/encargos snapshot, and encrypted payer, boleto line/URL, and Pix instruction snapshots. Its partial unique index permits one non-final charge per title, including retryable creation errors and pending cancellations. Contact merge moves the FK; erasure nulls it and wipes payer snapshots while preserving provider and ledger amounts.
+- `payment_webhook_inbox` stores encrypted callback bodies before returning HTTP 200, deduplicated by firm/provider/event ID, and claims rows with `FOR UPDATE SKIP LOCKED`. The public callback is outside auth and CSRF, caps bodies at 256 KiB, compares the random callback token in constant time, and throttles 120 requests per minute per connection public ID. Worker settlement, fee, charge state, and inbox state commit in one transaction.
+- `payment_event_tasks` makes refund/chargeback and reconciliation tasks idempotent by firm/provider/payment/kind. A received payment for a cancelled/fully-paid title or for more than its remaining principal is marked `requer_conciliacao`, with no ledger entry and one administrator task. Provider cancellation after manual full settlement/title cancellation is queued and retried by a worker.
+- `finance_charge_settlements` enforces one receipt and one fee entry per `(firm_id, provider, provider_payment_id, kind)`.
+
+All charge/account/title IDs are resolved inside the current firm. Foreign-firm records return 404. Connection and go-live settings require an administrator with `finance.manage`; charge operations and payer-document maintenance require `finance.manage`. Audit records contain entity IDs and event kinds only, not credentials, callback tokens, payer documents, webhook payloads, or payment instructions.
+
+## Provider and charge behavior
+
+`PaymentProvider` exposes validate, create, get, and cancel operations. The production Asaas adapter uses the HTTPS v3 API, chooses the sandbox or production host from the firm connection, and applies a 15-second timeout. Local development and tests select `FakeProvider`; neither makes provider network calls.
+
+Connection validation calls `GET /myAccount/status/` and stores the provider account identity. Charge creation first posts a customer with `name`, `cpfCnpj`, and `notificationDisabled: true`, then posts `/payments` with `billingType`, `value` (BRL), `dueDate`, the generic `description`, and an internal `externalReference`. It snapshots the title's #48 `multa_bps`, `encargos_mode`, and contractual monthly rate on the local charge. Asaas documents `fine` percentage values and payment-level interest/fine fields in its [payment creation reference](https://docs.asaas.com/reference/create-new-payment) and [boleto guide](https://docs.asaas.com/docs/payments-via-bank-slip). Asaas receives `fine: { value: multa_bps / 100, type: "PERCENTAGE" }`; monthly `interest.value` is `contratual_monthly_bps / 100` only for `encargos_mode = contratual`. For `legal`, ActaZ's IPCA plus legal-rate calculation cannot be represented as a fixed Asaas rate, so `interest.value` is explicitly zero and ActaZ continues calculating those charges itself. `nenhum` also sends zero interest. This avoids provider defaults changing the title terms. Pix copy-and-paste text comes from `/payments/{id}/pixQrCode`; boleto stores `identificationField` as the encrypted payment line and its URL separately. Cancellation uses `DELETE /payments/{id}`.
+
+The payment request does not send a protest or credit-bureau suppression field. **No verified Asaas suppression field name is currently available; the API field(s) and account settings that prevent protest and Serasa reporting are to confirm with the provider.** This is an open launch blocker, not an assumption that omission disables those actions. No legal-fee boleto can be created in `producao` until an administrator records all four dated references: provider written confirmation; API/charge settings with protest and negativação disabled; protest-dashboard feature disabled/unavailable; and Serasa/negativação disabled/unavailable. Sandbox callbacks may only update charge/inbox state and never touch receivable titles or the ledger. Sandbox boletos show a test-environment banner; Pix is allowed in production while the boleto gate is closed.
+
+The payer-document validator supports Receita Federal's alphanumeric CNPJ format. Asaas acceptance of alphanumeric CNPJ values in `cpfCnpj` is **to confirm with the provider** before using such records in production.
+
+The third-party description is generated server-side as `Honorários advocatícios — Título nº {id} — Ref. MM/AAAA`; no title description, case number, parties, or free text reaches the provider. Charge value defaults to the title’s remaining principal or accepts a positive partial amount no larger than that balance. Provider payment URLs and Pix payloads are encrypted.
+
+## Webhook processing and write-off
+
+The scheduled inbox worker processes Asaas callbacks. `PAYMENT_CONFIRMED` updates charge status only; `PAYMENT_RECEIVED_IN_CASH` is ignored even when no matching charge exists; only `PAYMENT_RECEIVED` can settle. Before booking, the worker re-fetches the charge from Asaas and verifies provider charge ID, gross amount, BRL, received status, payment date, and the original firm/connection. Retryable errors use exponential backoff starting at 30 seconds and capped at one hour; after eight failures, the inbox row becomes `erro`.
+
+The worker calls the #47 title settlement service for the gross principal on the connection’s required configured bank account using the provider payment date. When Asaas net value is lower than gross, it records the difference as a separate `saida` in `Tarifas bancárias`; the category is seeded for existing firms and created for future firms. Unique receipt/fee markers and the ledger writes share one database transaction, so duplicate callbacks and retries do not book twice. After eight attempts, an inbox row becomes `erro` and appears in the administrator view. Refunds and chargebacks mark the charge and create an administrator task for manual review; they do not reverse the ledger automatically.
+
+## Open confirmations
+
+- **Boleto go-live stays BLOCKED** until Asaas confirms in writing that protest and credit-bureau reporting can be prevented and the firm demonstrates the relevant API, charge, and dashboard settings. The API suppression field name(s) and dashboard control(s) are **to confirm with the provider**; none is guessed or sent by this implementation.
+- Asaas accepts `fine` as a percentage and monthly `interest` as a fixed percentage for the request. The implementation maps #48's contract snapshot to those fields; `legal` interest stays zero at Asaas because IPCA plus the legal rate varies over time and remains computed in ActaZ.
+- Automated refund/chargeback reversal is not implemented; the admin task requires manual review.

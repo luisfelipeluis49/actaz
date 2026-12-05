@@ -1,6 +1,6 @@
 # ADR 0034: Payment provider selection for boleto and Pix
 
-- Status: Proposed
+- Status: Accepted (Asaas implemented; boleto go-live gated)
 - Date: 2026-12-04
 - Issue: [#10 — Spike: Boleto / PIX provider selection](https://github.com/luisfelipeluis49/actaz/issues/10)
 
@@ -9,6 +9,8 @@
 ActaZ needs boleto and Pix collections for law-firm fees. Each firm is the provider account holder, completes its own KYC, and receives its collections directly into that account. ActaZ never holds, guarantees, sweeps, or moves firm funds. Provider credentials are tenant-scoped secrets, encrypted at rest and rotated/revoked per firm.
 
 Legal-fee boleto go-live for issue #46 has a strict gate described below. The provider comparison and checked-date source list are in [payment-providers.md](../research/payment-providers.md).
+
+Implementation note (#46): ActaZ now supports a firm-owned Asaas connection, encrypted per-firm credentials, boleto/Pix creation, and an idempotent webhook-to-ledger flow. Efí remains deferred. Production boleto remains blocked per firm until the written confirmation and dashboard/API demonstration below are recorded. No unverified protest or credit-bureau suppression field is sent; see [ADR 0042](0042-boleto-pix-charges.md) for the implemented request fields and open provider confirmations.
 
 ## Decision
 
@@ -24,7 +26,7 @@ Reject Asaas BaaS/subaccounts for now. Asaas terms §§5.1.5–5.1.7 make the pa
 4. The firm may disconnect or rotate credentials. Revoke old credentials at the provider, rotate encrypted values, and retain only the minimum provider identifiers and event history needed for reconciliation and audit. Never log credentials or expose one firm’s credentials to another tenant.
 5. Existing charges remain attached to the provider account that created them. A provider switch applies only to new charges; reconcile and resolve existing charges through their original provider.
 
-The owner does not need to create a platform provider account or add provider API keys to the shared `.env`. If webhook-token derivation uses an application-wide salt, the only proposed shared environment variable is `PAYMENT_WEBHOOK_SECRET_SALT`; otherwise generate a random per-firm webhook token and store it encrypted with that firm’s connection. Names only; the owner supplies any value.
+The owner does not need to create a platform provider account or add provider API keys to the shared `.env`. Webhook callback tokens are random, generated per firm, and stored encrypted with that firm’s connection. No shared payment secret or provider-key environment variable is used.
 
 ## Webhook and ledger flow
 
@@ -39,7 +41,9 @@ The owner does not need to create a platform provider account or add provider AP
 
 ### Issue #46 go-live gate: BLOCKED
 
-**Boleto go-live for legal fees is BLOCKED** until the selected provider confirms in writing, and ActaZ demonstrates, that each legal-fee charge cannot be protested or reported to a credit bureau. The demonstration must include every applicable provider dashboard action as well as the API and charge settings. “Not automatic” is insufficient: Asaas documents a dashboard protest notice and a separate Serasa negativação feature; Efí’s terms assign protest actions to the account holder. If the selected provider cannot establish the prohibition across these paths, legal-fee boletos remain disabled. [A7, A17, E19, E20]
+**Boleto go-live for legal fees is BLOCKED** until an administrator records all four dated, referenced attestations for the selected provider: (a) written provider confirmation; (b) charge/API settings verified with protest and Serasa negativação disabled; (c) the dashboard protest feature demonstrated disabled or unavailable; and (d) Serasa/negativação demonstrated disabled or unavailable. Each document reference is limited to 120 characters. The demonstration must include every applicable provider dashboard action as well as the API and charge settings. “Not automatic” is insufficient: Asaas documents a dashboard protest notice and a separate Serasa negativação feature; Efí’s terms assign protest actions to the account holder. If the selected provider cannot establish the prohibition across these paths, legal-fee boletos remain disabled. [A7, A17, E19, E20]
+
+For the Asaas adapter, the API field(s) and account settings that disable protest and Serasa reporting are **to confirm with the provider**. The integration does not send a guessed suppression parameter, and the per-firm gate remains closed until all four attestations are recorded and the settings are demonstrated end to end.
 
 Use a registered cobrança boleto for legal fees, never a DM/duplicata or another mercantile title. CED art. 52 bars duplicatas and other mercantile titles for lawyer fees and says an invoice issued at the client’s request cannot be protested. It does not establish ActaZ’s separate ban on credit reporting; that prohibition is ActaZ’s `finance-legal-rules.md` rule 15. [A18]
 
@@ -53,7 +57,7 @@ Use a registered cobrança boleto for legal fees, never a DM/duplicata or anothe
 
 - Each firm creates and verifies its own Asaas or Efí account and connects its own credentials through the firm’s ActaZ profile. No platform account is required.
 - Keep each firm’s API key, OAuth client secret, Pix certificate, and webhook token in the encrypted per-firm credential store; enable rotation and revocation. The owner adds no provider credentials to shared `.env`.
-- If webhook secret derivation requires one shared salt, the proposed variable name is `PAYMENT_WEBHOOK_SECRET_SALT`. Otherwise no payment-provider environment variable is required. Never put a value in docs or source control.
+- No payment-provider environment variable is required. Never put provider credentials or webhook tokens in docs or source control.
 - Configure the ActaZ TLS callback endpoint. For Efí inbound Pix webhooks, configure mTLS trust and the firm-specific callback; for boleto notifications, implement token lookup against Efí’s API.
 - Before #46 go-live, obtain and retain the written provider confirmation and demonstration required above, including dashboard controls and the registered boleto type. Approve the firm-level DPA/processor roles, subprocessors, data location/retention, fee schedule, credential rotation/revocation, and refund/reversal handling.
 

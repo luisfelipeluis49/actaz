@@ -15,6 +15,7 @@ mod funnel_stages;
 pub mod intake_checklists;
 pub mod invoicing;
 mod opportunity_conflicts;
+pub mod payment_charges;
 mod proposal_settings;
 pub mod proposals;
 pub mod timesheets;

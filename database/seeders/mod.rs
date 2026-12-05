@@ -13,6 +13,9 @@ pub async fn database() -> laravel::Result<()> {
     query!("SELECT seed_finance_categories(id) FROM firms")
         .statement()
         .await?;
+    query!("INSERT INTO finance_categories(firm_id,code,name,nature) SELECT id,'tarifas_bancarias','Tarifas bancárias','despesa' FROM firms ON CONFLICT(firm_id,code) DO NOTHING")
+        .statement()
+        .await?;
     let profiles = seed_profiles().await?;
     let permissions = seed_permissions().await?;
     seed_profile_permissions(&profiles, &permissions).await?;

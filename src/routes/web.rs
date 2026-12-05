@@ -59,6 +59,7 @@ pub fn routes(route: &mut Router) {
         erp::finance::routes(route);
         erp::invoicing::routes(route);
         erp::expenses::routes(route);
+        erp::payment_charges::routes(route);
         route.get("/erp/crm/captura", |u: Authenticated<User>| async move {
             erp::module_placeholder(
                 u,

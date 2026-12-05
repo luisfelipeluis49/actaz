@@ -28,6 +28,7 @@ pub mod intake_checklist_template;
 pub mod legal_case;
 pub mod member_oab_registration;
 pub mod opportunity;
+pub mod payment;
 pub mod profile;
 pub mod proposal;
 pub mod proposal_template;
@@ -62,6 +63,10 @@ pub use follow_up::{FollowUp, FollowUpPolicy};
 pub use hearing::{Hearing, HearingFactory, HearingPolicy};
 pub use legal_case::{LegalCase, LegalCaseFactory, LegalCasePolicy};
 pub use member_oab_registration::{MemberOabRegistration, MemberOabRegistrationFactory, MemberOabRegistrationPolicy};
+pub use payment::{
+    FinanceCharge, FinanceChargePolicy, PaymentProviderConnection, PaymentProviderConnectionPolicy,
+    PaymentWebhookInbox, PaymentWebhookInboxPolicy,
+};
 pub use profile::{FirmUser, FirmUserPolicy, Permission, Profile, ProfileFactory, ProfilePermission};
 pub use publication::{
     Publication, PublicationDeadline, PublicationFactory, PublicationImportRun, PublicationPolicy, PublicationRevision,

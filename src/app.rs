@@ -18,6 +18,7 @@ pub fn configure() -> ApplicationBuilder {
             routing
                 .web(routes::web::routes)
                 .api(routes::api::routes)
+                .routes(routes::webhooks::routes)
                 .channels(routes::channels::routes)
                 .health("/up");
         })
@@ -49,6 +50,11 @@ pub fn configure() -> ApplicationBuilder {
                 "terms",
                 "pricing",
                 "minimum_cents",
+                // Payment provider credentials and payer documents.
+                "api_key",
+                "client_secret",
+                "webhook_token",
+                "document",
             ]);
         })
         .with_middleware(|middleware, _| {
