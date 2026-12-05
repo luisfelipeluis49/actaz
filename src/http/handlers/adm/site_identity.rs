@@ -3,7 +3,7 @@ use laravel::db;
 use laravel::inertia::{self, Page, props};
 use laravel::model::update;
 use laravel::prelude::*;
-use laravel::validation::{InvalidInput, Rule, Rules, ValidatesRequest};
+use laravel::validation::{InvalidInput, Rule, Rules, Sometimes, ValidatesRequest};
 use serde_json::json;
 
 use crate::http::middleware::resolve_firm::FirmContext;
@@ -27,7 +27,7 @@ struct SiteIdentityInput {
     revocation_email: Option<String>,
     revocation_phone: Option<String>,
     transfer_mechanism: Option<String>,
-    transfer_destination_countries: Option<String>,
+    transfer_destination_countries: Sometimes<Option<String>>,
 }
 
 impl ValidatesRequest for SiteIdentityInput {
@@ -79,6 +79,7 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
         "transfer_basis_confirmed_on": identity.transfer_basis_confirmed_on,
         "transfer_mechanism": identity.transfer_mechanism.map(WebsiteTransferMechanism::key),
         "transfer_destination_countries": identity.transfer_destination_countries.unwrap_or_else(|| DEFAULT_WEBSITE_TRANSFER_DESTINATION.to_owned()),
+        "transfer_settings_revision": identity.transfer_settings_revision,
     });
     Ok(inertia::render(
         "Erp/Adm/SiteIdentity",
@@ -124,18 +125,23 @@ pub async fn save(
             .ok_or_else(|| laravel::abort(404))?;
         let previous_identity = firm.public_site_identity.clone().unwrap_or_default();
         let next_transfer_mechanism = transfer_mechanism.or(previous_identity.transfer_mechanism);
-        let next_transfer_destination_countries = transfer_destination_countries
-            .map(|value| nonblank(Some(value)))
-            .unwrap_or_else(|| previous_identity.transfer_destination_countries.clone());
-        if previous_identity.website_assistant_enabled
-            && (next_transfer_mechanism != previous_identity.transfer_mechanism
-                || next_transfer_destination_countries != previous_identity.transfer_destination_countries)
-        {
+        let next_transfer_destination_countries = match transfer_destination_countries {
+            Sometimes::Missing => previous_identity.transfer_destination_countries.clone(),
+            Sometimes::Present(value) => nonblank(value),
+        };
+        let transfer_settings_changed = next_transfer_mechanism != previous_identity.transfer_mechanism
+            || next_transfer_destination_countries != previous_identity.transfer_destination_countries;
+        if previous_identity.website_assistant_enabled && transfer_settings_changed {
             return Err(invalid(
                 "transfer_destination_countries",
                 SITE_IDENTITY_ASSISTANT_DISABLE_BEFORE_TRANSFER_CHANGE_PT_BR,
             ));
         }
+        let transfer_settings_revision = if transfer_settings_changed {
+            previous_identity.transfer_settings_revision.saturating_add(1)
+        } else {
+            previous_identity.transfer_settings_revision
+        };
         let identity = PublicSiteIdentity {
             responsible_name,
             registrations,
@@ -147,6 +153,7 @@ pub async fn save(
             transfer_basis_confirmed_by: previous_identity.transfer_basis_confirmed_by,
             transfer_mechanism: next_transfer_mechanism,
             transfer_destination_countries: next_transfer_destination_countries,
+            transfer_settings_revision,
         };
         let published = identity.missing().is_empty();
         if identity.revocation_email.is_none()
@@ -183,6 +190,7 @@ pub async fn save(
 #[serde(deny_unknown_fields)]
 struct WebsiteAssistantInput {
     action: String,
+    transfer_settings_revision: Option<u64>,
 }
 
 impl ValidatesRequest for WebsiteAssistantInput {
@@ -238,6 +246,12 @@ pub async fn set_website_assistant(
                 return Err(invalid(
                     "transfer_destination_countries",
                     SITE_IDENTITY_ASSISTANT_TRANSFER_REQUIRED_PT_BR,
+                ));
+            }
+            if input.transfer_settings_revision != Some(identity.transfer_settings_revision) {
+                return Err(invalid(
+                    "transfer_destination_countries",
+                    SITE_IDENTITY_ASSISTANT_TRANSFER_STALE_PT_BR,
                 ));
             }
             identity.website_assistant_enabled = true;

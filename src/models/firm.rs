@@ -29,6 +29,7 @@ pub struct PublicSiteIdentity {
     pub transfer_basis_confirmed_by: Option<i64>,
     pub transfer_mechanism: Option<WebsiteTransferMechanism>,
     pub transfer_destination_countries: Option<String>,
+    pub transfer_settings_revision: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

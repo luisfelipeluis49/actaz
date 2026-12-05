@@ -75,7 +75,7 @@ async fn enable_website_assistant(app: &Application) -> laravel::Result<()> {
         .assert_redirect();
     app.post(format!("/adm/site-identity/{}/website-assistant", firm.id))
         .acting_as(&admin)
-        .form([("action", "enable")])
+        .form([("action", "enable"), ("transfer_settings_revision", "1")])
         .await
         .assert_redirect();
     Ok(())

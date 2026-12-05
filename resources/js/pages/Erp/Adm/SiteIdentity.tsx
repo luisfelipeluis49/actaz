@@ -16,6 +16,7 @@ interface Props {
         transfer_basis_confirmed_on: string | null;
         transfer_mechanism: string | null;
         transfer_destination_countries: string | null;
+        transfer_settings_revision: number;
     };
 }
 
@@ -199,6 +200,11 @@ export default function SiteIdentity({ firm_id, firm_name, identity }: Props) {
                             type="hidden"
                             name="action"
                             value={identity.website_assistant_enabled ? 'disable' : 'enable'}
+                        />
+                        <input
+                            type="hidden"
+                            name="transfer_settings_revision"
+                            value={String(identity.transfer_settings_revision)}
                         />
                         <button
                             type="submit"

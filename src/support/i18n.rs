@@ -30,6 +30,7 @@ pub const SITE_IDENTITY_PHONE_PT_BR: &str = "Informe um telefone válido com DDD
 pub const SITE_IDENTITY_ASSISTANT_ACTION_PT_BR: &str = "Escolha ativar ou desativar o assistente.";
 pub const SITE_IDENTITY_ASSISTANT_TRANSFER_REQUIRED_PT_BR: &str =
     "Preencha e salve o mecanismo e os países de destino antes de ativar o assistente.";
+pub const SITE_IDENTITY_ASSISTANT_TRANSFER_STALE_PT_BR: &str = "Os dados de transferência internacional foram alterados por outro usuário. Recarregue a página e confirme novamente.";
 pub const SITE_IDENTITY_TRANSFER_MECHANISM_PT_BR: &str = "Selecione um mecanismo de transferência válido.";
 pub const SITE_IDENTITY_TRANSFER_DESTINATION_LENGTH_PT_BR: &str =
     "Use no máximo 300 caracteres para os países de destino.";

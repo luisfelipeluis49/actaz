@@ -189,9 +189,15 @@ async fn website_assistant_transfer_confirmation_is_firm_scoped_and_audited(app:
         ])
         .await
         .assert_redirect();
+    app.get(SETTINGS)
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("identity.transfer_settings_revision", 1);
     app.post(format!("{target}/website-assistant"))
         .acting_as(&admin)
-        .form([("action", "enable")])
+        .form([("action", "enable"), ("transfer_settings_revision", "1")])
         .await
         .assert_redirect();
 
@@ -316,7 +322,7 @@ async fn stale_identity_save_cannot_reenable_assistant_after_another_admin_disab
     let assistant_path = format!("{target}/website-assistant");
     app.post(&assistant_path)
         .acting_as(&admin_a)
-        .form([("action", "enable")])
+        .form([("action", "enable"), ("transfer_settings_revision", "1")])
         .await
         .assert_redirect();
     let before_disable = Firm::find_or_fail(firm.id).await?.public_site_identity.unwrap();
@@ -407,6 +413,7 @@ async fn only_current_firm_administrators_can_view_and_save_identity(app: Applic
         .assert_inertia()
         .component("Erp/Adm/SiteIdentity")
         .equals("identity.website_assistant_enabled", false)
+        .equals("identity.transfer_settings_revision", 0)
         .equals(
             "identity.transfer_destination_countries",
             app::models::firm::DEFAULT_WEBSITE_TRANSFER_DESTINATION,
@@ -742,6 +749,214 @@ async fn settings_cannot_remove_the_last_revocation_channel_for_existing_consent
         .assert_inertia()
         .equals("controller.phone", "+551132345678")
         .equals("publicIdentity", serde_json::Value::Null);
+    Ok(())
+}
+
+#[laravel::test(app = app_with_gemini)]
+async fn stale_transfer_revision_rejects_assistant_enable_without_recording_or_sending(
+    app: Application,
+) -> laravel::Result<()> {
+    app.seed(seeders::database).await;
+    let firm = demo_firm().await?;
+    let admin_a = demo_admin().await?;
+    let admin_b = create!(User::factory() {
+        email: "stale-transfer-admin-b@example.test",
+    })
+    .await?;
+    let administrator = Profile::query()
+        .filter(Profile::name.eq("Administrator"))
+        .first_or_fail()
+        .await?;
+    create!(FirmUser {
+        firm_id: firm.id,
+        user_id: admin_b.id,
+        profile_id: administrator.id,
+        active: true,
+    })
+    .await?;
+
+    let target = format!("{SETTINGS}/{}", firm.id);
+    app.patch(&target)
+        .acting_as(&admin_a)
+        .json(settings())
+        .await
+        .assert_redirect();
+
+    // Admin A loads the settings page and sees revision 1.
+    app.get(SETTINGS)
+        .acting_as(&admin_a)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("identity.transfer_settings_revision", 1);
+
+    // Admin B changes the destination countries before Admin A confirms, bumping revision to 2.
+    let mut updated = settings();
+    updated["transfer_destination_countries"] = json!("Estados Unidos e União Europeia");
+    app.patch(&target)
+        .acting_as(&admin_b)
+        .json(updated)
+        .await
+        .assert_redirect();
+
+    let transport = gemini_transport::FakeGeminiTransport::install(&app, []);
+
+    // Admin A submits the stale enable with revision 1.
+    app.post(format!("{target}/website-assistant"))
+        .acting_as(&admin_a)
+        .json(json!({ "action": "enable", "transfer_settings_revision": 1 }))
+        .await
+        .assert_status(422)
+        .assert_invalid_messages(&[(
+            "transfer_destination_countries",
+            "Os dados de transferência internacional foram alterados por outro usuário. Recarregue a página e confirme novamente.",
+        )]);
+
+    let identity = Firm::find_or_fail(firm.id).await?.public_site_identity.unwrap();
+    assert!(!identity.website_assistant_enabled);
+    assert!(identity.transfer_basis_confirmed_on.is_none());
+    assert!(identity.transfer_basis_confirmed_by.is_none());
+    assert_eq!(identity.transfer_settings_revision, 2);
+    assert_eq!(
+        identity.transfer_destination_countries.as_deref(),
+        Some("Estados Unidos e União Europeia")
+    );
+    app.assert_database_missing(
+        "activity_log",
+        json!({
+            "firm_id": firm.id,
+            "action": "firm.website_assistant_enabled",
+        }),
+    )
+    .await;
+
+    app.post("/chatbot/messages")
+        .json(json!({ "message": "Olá" }))
+        .await
+        .assert_status(503);
+    assert!(transport.requests().is_empty());
+    Ok(())
+}
+
+#[laravel::test]
+async fn clearing_transfer_destination_clears_privacy_disclosure_and_blocks_enable(
+    app: Application,
+) -> laravel::Result<()> {
+    app.seed(seeders::database).await;
+    let firm = demo_firm().await?;
+    let admin = demo_admin().await?;
+    let target = format!("{SETTINGS}/{}", firm.id);
+
+    app.patch(&target)
+        .acting_as(&admin)
+        .json(settings())
+        .await
+        .assert_redirect();
+
+    // Omitting transfer_destination_countries preserves the saved value.
+    app.patch(&target)
+        .acting_as(&admin)
+        .json(json!({
+            "responsible_name": "Sociedade Exemplo",
+            "registrations": "SP 1234",
+            "revocation_email": "privacidade@example.test",
+        }))
+        .await
+        .assert_redirect();
+    assert_eq!(
+        Firm::find_or_fail(firm.id)
+            .await?
+            .public_site_identity
+            .unwrap()
+            .transfer_destination_countries
+            .as_deref(),
+        Some("Estados Unidos e demais países onde o Google mantém infraestrutura")
+    );
+
+    // Explicitly clearing transfer_destination_countries clears it and stops /privacidade disclosure.
+    app.patch(&target)
+        .acting_as(&admin)
+        .form([
+            ("responsible_name", "Sociedade Exemplo"),
+            ("registrations", "SP 1234"),
+            ("revocation_email", "privacidade@example.test"),
+            ("transfer_mechanism", "anpd_standard_contractual_clauses"),
+            ("transfer_destination_countries", ""),
+        ])
+        .await
+        .assert_redirect();
+
+    let cleared = Firm::find_or_fail(firm.id).await?.public_site_identity.unwrap();
+    assert!(cleared.transfer_destination_countries.is_none());
+    assert_eq!(cleared.transfer_settings_revision, 2);
+
+    app.get("/privacidade")
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("assistantEnabled", false)
+        .equals("assistantTransfer.destination_countries", serde_json::Value::Null);
+
+    app.post(format!("{target}/website-assistant"))
+        .acting_as(&admin)
+        .json(json!({ "action": "enable", "transfer_settings_revision": 2 }))
+        .await
+        .assert_status(422)
+        .assert_invalid_messages(&[(
+            "transfer_destination_countries",
+            "Preencha e salve o mecanismo e os países de destino antes de ativar o assistente.",
+        )]);
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_current_firm_administrators_can_toggle_website_assistant(app: Application) -> laravel::Result<()> {
+    app.seed(seeders::database).await;
+    let firm = demo_firm().await?;
+    let mut other = second_firm().await?;
+    let admin = demo_admin().await?;
+    let lawyer = User::query()
+        .filter(User::email.eq("autonomo@gammarogoncalves.com.br"))
+        .first_or_fail()
+        .await?;
+
+    let target = format!("{SETTINGS}/{}", firm.id);
+    app.patch(&target)
+        .acting_as(&admin)
+        .json(settings())
+        .await
+        .assert_redirect();
+    update!(other {
+        public_site_identity: Firm::find_or_fail(firm.id).await?.public_site_identity,
+    })
+    .await?;
+
+    let payload = [("action", "enable"), ("transfer_settings_revision", "1")];
+    app.post(format!("{target}/website-assistant"))
+        .form(payload)
+        .await
+        .assert_redirect();
+    app.post(format!("{target}/website-assistant"))
+        .acting_as(&lawyer)
+        .form(payload)
+        .await
+        .assert_forbidden();
+    app.post(format!("{SETTINGS}/{}/website-assistant", other.id))
+        .acting_as(&admin)
+        .form(payload)
+        .await
+        .assert_status(404);
+
+    for checked_firm_id in [firm.id, other.id] {
+        let identity = Firm::find_or_fail(checked_firm_id).await?.public_site_identity.unwrap();
+        assert!(!identity.website_assistant_enabled);
+        assert!(identity.transfer_basis_confirmed_on.is_none());
+        assert!(identity.transfer_basis_confirmed_by.is_none());
+    }
+    app.assert_database_missing("activity_log", json!({ "action": "firm.website_assistant_enabled" }))
+        .await;
+    app.assert_database_missing("activity_log", json!({ "action": "firm.website_assistant_disabled" }))
+        .await;
     Ok(())
 }
 
