@@ -51,13 +51,16 @@ pub async fn rotate_keys(console: &mut Console) -> laravel::Result<()> {
 
     let (proposal_count, template_count) = rotate_proposals().await?;
     let conflict_record_count = rotate_conflict_records().await?;
+    let (finance_account_count, finance_description_count) =
+        crate::services::finance::rotate_encrypted_fields().await?;
 
     console.success(format!(
         "{case_count} processos reindexados/recriptografados, {credential_count} credenciais recriptografadas, \
          {domicilio_count} registros do Domicílio atualizados, {contact_count} contatos e \
          {consent_count} registros de consentimento e {interaction_count} interações recriptografados. \
          {opposing_party_count} documentos de partes contrárias e {clearance_count} justificativas recriptografados. \
-         {proposal_count} propostas, {template_count} modelos e {conflict_record_count} registros de conflito recriptografados."
+         {proposal_count} propostas, {template_count} modelos, {conflict_record_count} registros de conflito e \
+         {finance_account_count} contas financeiras e {finance_description_count} descrições financeiras recriptografadas."
     ));
     Ok(())
 }

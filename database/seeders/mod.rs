@@ -10,6 +10,9 @@ use crate::models::{FaqItem, Firm, FirmUser, Permission, Profile, ProfilePermiss
 #[seeder(default, without_events)]
 pub async fn database() -> laravel::Result<()> {
     let firm = seed_firm().await?;
+    query!("SELECT seed_finance_categories(id) FROM firms")
+        .statement()
+        .await?;
     let profiles = seed_profiles().await?;
     let permissions = seed_permissions().await?;
     seed_profile_permissions(&profiles, &permissions).await?;
@@ -115,6 +118,12 @@ async fn seed_permissions() -> laravel::Result<Vec<Permission>> {
         ("law.documents.manage", "law", "Gerenciar contratos e GED"),
         ("law.billing.manage", "law", "Gerenciar honorários e faturamento"),
         ("adm.finances.manage", "adm", "Gerenciar contas a pagar e receber"),
+        ("finance.view", "finance", "Visualizar contas e lançamentos financeiros"),
+        (
+            "finance.manage",
+            "finance",
+            "Gerenciar contas e lançamentos financeiros",
+        ),
         ("adm.users.manage", "adm", "Gerenciar usuários e perfis de acesso"),
         ("adm.reports.view", "adm", "Visualizar relatórios gerenciais"),
         ("agenda.view", "shared", "Visualizar agenda e quadro de tarefas"),

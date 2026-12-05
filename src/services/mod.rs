@@ -17,5 +17,6 @@ pub mod crm_proposals;
 pub mod crm_reports;
 pub mod crm_retention;
 pub mod domicilio;
+pub mod finance;
 // Follow-ups (#36)
 pub mod follow_ups;
