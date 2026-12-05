@@ -91,10 +91,7 @@ pub trait PaymentProvider: Send + Sync {
         credentials: &'a Credentials,
         environment: &'a str,
     ) -> BoxFuture<'a, laravel::Result<bool>>;
-    fn account_identity<'a>(
-        &'a self,
-        credentials: &'a Credentials,
-    ) -> BoxFuture<'a, laravel::Result<String>>;
+    fn account_identity<'a>(&'a self, credentials: &'a Credentials) -> BoxFuture<'a, laravel::Result<String>>;
 }
 
 #[derive(Clone, Default)]
@@ -129,14 +126,15 @@ impl PaymentProvider for FakeProvider {
             if let Some(index) = existing {
                 return Ok(guard[index].clone());
             }
+            let id = format!("fake-{}", guard.len() + 1);
             let result = ProviderCharge {
-                id: format!("fake-{}", guard.len() + 1),
+                id: id.clone(),
                 external_reference: Some(charge.external_reference.clone()),
                 status: "PENDING".into(),
                 currency: "BRL".into(),
                 amount_cents: charge.amount_cents,
                 net_cents: None,
-                payment_id: Some(format!("fake-payment-{}", guard.len() + 1)),
+                payment_id: Some(id),
                 paid_on: None,
                 payment_payload: None,
                 payment_line: None,
@@ -168,7 +166,9 @@ impl PaymentProvider for FakeProvider {
                 .expect("payment fake requests mutex poisoned")
                 .iter()
                 .position(|request| request.local_charge_id == local_id)
-            else { return Ok(None) };
+            else {
+                return Ok(None);
+            };
             Ok(charges.lock().expect("payment fake mutex poisoned").get(index).cloned())
         })
     }
@@ -258,14 +258,15 @@ impl PaymentProvider for FakeProvider {
         Box::pin(async { Ok(true) })
     }
 
-    fn account_identity<'a>(
-        &'a self,
-        _credentials: &'a Credentials,
-    ) -> BoxFuture<'a, laravel::Result<String>> {
+    fn account_identity<'a>(&'a self, _credentials: &'a Credentials) -> BoxFuture<'a, laravel::Result<String>> {
         let identity = Arc::clone(&self.account_identity);
         Box::pin(async move {
             let value = identity.lock().expect("payment fake identity mutex poisoned");
-            Ok(if value.is_empty() { "fake-account".to_owned() } else { value.clone() })
+            Ok(if value.is_empty() {
+                "fake-account".to_owned()
+            } else {
+                value.clone()
+            })
         })
     }
 }
@@ -338,16 +339,20 @@ impl PaymentProvider for AsaasProvider {
     ) -> BoxFuture<'a, laravel::Result<Option<ProviderCharge>>> {
         Box::pin(async move {
             let response = client::get(format!("{}/payments", base_url(&credentials.environment)))
-            .header("access_token", &credentials.api_key)
+                .header("access_token", &credentials.api_key)
                 .query(json!({"externalReference": external_reference, "limit": 1}))
-            .timeout(15.seconds())
-            .await
-            .map_err(|_| laravel::abort(502))?;
+                .timeout(15.seconds())
+                .await
+                .map_err(|_| laravel::abort(502))?;
             if !response.successful() {
                 return Err(laravel::abort(502));
             }
             let body: Value = response.json().map_err(|_| laravel::abort(502))?;
-            let Some(item) = body.get("data").and_then(Value::as_array).and_then(|items| items.first()) else {
+            let Some(item) = body
+                .get("data")
+                .and_then(Value::as_array)
+                .and_then(|items| items.first())
+            else {
                 return Ok(None);
             };
             Ok(Some(provider_charge(item).map_err(|_| laravel::abort(502))?))
@@ -372,10 +377,7 @@ impl PaymentProvider for AsaasProvider {
                     return Err(laravel::abort(502));
                 }
                 let body: Value = response.json().map_err(|_| laravel::abort(502))?;
-                return Ok((
-                    body.get("payload").and_then(Value::as_str).map(str::to_owned),
-                    None,
-                ));
+                return Ok((body.get("payload").and_then(Value::as_str).map(str::to_owned), None));
             }
             let payment = client::get(format!("{base}/payments/{charge_id}"))
                 .header("access_token", &credentials.api_key)
@@ -401,7 +403,9 @@ impl PaymentProvider for AsaasProvider {
                     .and_then(Value::as_str)
                     .or_else(|| payment.get("invoiceUrl").and_then(Value::as_str))
                     .map(str::to_owned),
-                line.get("identificationField").and_then(Value::as_str).map(str::to_owned),
+                line.get("identificationField")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
             ))
         })
     }
@@ -440,10 +444,7 @@ impl PaymentProvider for AsaasProvider {
         })
     }
 
-    fn account_identity<'a>(
-        &'a self,
-        credentials: &'a Credentials,
-    ) -> BoxFuture<'a, laravel::Result<String>> {
+    fn account_identity<'a>(&'a self, credentials: &'a Credentials) -> BoxFuture<'a, laravel::Result<String>> {
         Box::pin(async move {
             let response = client::get(format!("{}/wallets/", base_url(&credentials.environment)))
                 .header("access_token", &credentials.api_key)
@@ -507,7 +508,10 @@ fn provider_charge(value: &Value) -> laravel::Result<ProviderCharge> {
     let net_cents = value.get("netValue").and_then(value_cents);
     Ok(ProviderCharge {
         id: id.to_owned(),
-        external_reference: value.get("externalReference").and_then(Value::as_str).map(str::to_owned),
+        external_reference: value
+            .get("externalReference")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
         status: value
             .get("status")
             .and_then(Value::as_str)
@@ -683,7 +687,23 @@ pub async fn create_charge<P: PaymentProvider>(
     let result = if let Some(provider_charge_id) = provider_charge_id.as_deref() {
         provider.get_charge(&credentials, provider_charge_id).await?
     } else {
-        let found = provider.find_charge_by_reference(&credentials, &external_reference).await?;
+        let claimed = db::transaction(async |tx| {
+            tx.query("UPDATE finance_charges SET status='criando',last_error_code=NULL,provider_creation_lease_until=now()+interval '2 minutes',updated_at=now() WHERE firm_id=$1 AND id=$2 AND provider_charge_id IS NULL AND status IN ('criando','erro') AND (provider_creation_lease_until IS NULL OR provider_creation_lease_until<=now()) RETURNING id")
+                .bind(firm_id).bind(charge_id).select_one_as::<(i64,)>().await
+        }).await?.is_some();
+        if !claimed {
+            return Ok(charge_id);
+        }
+        let found = match provider
+            .find_charge_by_reference(&credentials, &external_reference)
+            .await
+        {
+            Ok(found) => found,
+            Err(error) => {
+                set_charge_failed(firm_id, charge_id, "provider_lookup_error").await?;
+                return Err(error);
+            }
+        };
         match found {
             Some(found) => found,
             None => match provider.create_charge(&credentials, &input).await {
@@ -698,18 +718,26 @@ pub async fn create_charge<P: PaymentProvider>(
     if result.id.is_empty()
         || result.amount_cents != input.amount_cents
         || result.currency != "BRL"
-        || result.external_reference.as_deref().is_some_and(|value| value != external_reference)
+        || result
+            .external_reference
+            .as_deref()
+            .is_some_and(|value| value != external_reference)
     {
         set_charge_failed(firm_id, charge_id, "provider_mismatch").await?;
-        return validation_error("charge", "O provedor retornou dados incompatíveis com a cobrança solicitada.");
+        return validation_error(
+            "charge",
+            "O provedor retornou dados incompatíveis com a cobrança solicitada.",
+        );
     }
     // The provider ID is committed before the retryable instruction fetch, so a timeout never creates a second charge.
     db::transaction(async |tx| {
-        tx.query("UPDATE finance_charges SET provider_charge_id=$1,status=CASE WHEN status IN ('recebido','pago_simulado','cancelado','refundado','requer_conciliacao','cancelamento_pendente') THEN status ELSE 'aguardando_dados' END,updated_at=now() WHERE firm_id=$2 AND id=$3")
+        tx.query("UPDATE finance_charges SET provider_charge_id=$1,provider_creation_lease_until=NULL,status=CASE WHEN status IN ('recebido','pago_simulado','cancelado','refundado','requer_conciliacao','cancelamento_pendente') THEN status ELSE 'aguardando_dados' END,updated_at=now() WHERE firm_id=$2 AND id=$3")
             .bind(&result.id).bind(firm_id).bind(charge_id).update().await?;
         Ok(())
     }).await?;
-    let (payment_payload, payment_line) = provider.payment_instructions(&credentials, &result.id, &input.kind).await?;
+    let (payment_payload, payment_line) = provider
+        .payment_instructions(&credentials, &result.id, &input.kind)
+        .await?;
     if (input.kind == "pix" && payment_payload.is_none()) || (input.kind == "boleto" && payment_line.is_none()) {
         return Err(laravel::abort(502));
     }
@@ -717,7 +745,7 @@ pub async fn create_charge<P: PaymentProvider>(
     let encrypted_line = payment_line.as_deref().map(crypt::encrypt_string).transpose()?;
     let status = map_charge_status(&result.status);
     db::transaction(async |tx| {
-        tx.query("UPDATE finance_charges SET status=CASE WHEN status IN ('recebido','pago_simulado','cancelado','refundado','requer_conciliacao','cancelamento_pendente') THEN status WHEN $1='recebido' THEN 'recebido' WHEN $1='confirmado' THEN 'confirmado' ELSE 'pendente' END,payment_payload_encrypted=$2,payment_line_encrypted=$3,updated_at=now() WHERE firm_id=$4 AND id=$5")
+        tx.query("UPDATE finance_charges SET status=CASE WHEN status IN ('recebido','pago_simulado','cancelado','refundado','requer_conciliacao','cancelamento_pendente') THEN status WHEN status='confirmado' AND $1='pendente' THEN status WHEN $1='recebido' THEN 'recebido' WHEN $1='confirmado' THEN 'confirmado' ELSE 'pendente' END,payment_payload_encrypted=$2,payment_line_encrypted=$3,updated_at=now() WHERE firm_id=$4 AND id=$5")
             .bind(status).bind(encrypted_payload.as_deref()).bind(encrypted_line.as_deref()).bind(firm_id).bind(charge_id).update().await?;
         Ok(())
     }).await?;
@@ -986,12 +1014,22 @@ pub async fn record_boleto_attestations(
         ("dashboard_reference", attestations.dashboard_reference),
         ("serasa_reference", attestations.serasa_reference),
     ];
-    if !attestations.provider_confirmed || !attestations.settings_verified || !attestations.dashboard_verified || !attestations.serasa_verified {
-        return validation_error("attestations", "Confirme as quatro verificações antes de liberar boletos em produção.");
+    if !attestations.provider_confirmed
+        || !attestations.settings_verified
+        || !attestations.dashboard_verified
+        || !attestations.serasa_verified
+    {
+        return validation_error(
+            "attestations",
+            "Confirme as quatro verificações antes de liberar boletos em produção.",
+        );
     }
     for (field, reference) in references {
         if reference.trim().is_empty() || reference.chars().count() > 120 {
-            return validation_error(field, "Informe uma referência de até 120 caracteres para cada verificação.");
+            return validation_error(
+                field,
+                "Informe uma referência de até 120 caracteres para cada verificação.",
+            );
         }
     }
     db::transaction(async |tx| {
@@ -1160,18 +1198,21 @@ pub async fn receive_webhook(connection: &Connection, payload: Value) -> laravel
 
 pub async fn process_webhook_inbox<P: PaymentProvider>(provider: &P, limit: i64) -> laravel::Result<usize> {
     let ids = db::transaction(async |tx| {
-            tx.query("WITH picked AS (
+        tx.query(
+            "WITH picked AS (
               SELECT id FROM payment_webhook_inbox
               WHERE (status='pendente' AND next_attempt_at<=now())
                  OR (status='processando' AND processing_lease_until<=now())
               ORDER BY received_at,id LIMIT $1 FOR UPDATE SKIP LOCKED
             )
             UPDATE payment_webhook_inbox i SET status='processando',processing_lease_until=now()+interval '5 minutes'
-            FROM picked WHERE i.id=picked.id RETURNING i.id")
-            .bind(limit)
-            .select_as::<(i64,)>()
-            .await
-    }).await?;
+            FROM picked WHERE i.id=picked.id RETURNING i.id",
+        )
+        .bind(limit)
+        .select_as::<(i64,)>()
+        .await
+    })
+    .await?;
     let mut processed = 0;
     for (id,) in ids {
         match process_webhook(id, provider).await {
@@ -1190,22 +1231,31 @@ pub async fn process_webhook_inbox<P: PaymentProvider>(provider: &P, limit: i64)
 
 pub async fn process_pending_cancellations<P: PaymentProvider>(provider: &P, limit: i64) -> laravel::Result<usize> {
     let ids = db::transaction(async |tx| {
-        tx.query("WITH picked AS (
+        tx.query(
+            "WITH picked AS (
                 SELECT id FROM finance_charges
                 WHERE status='cancelamento_pendente' AND cancellation_next_attempt_at<=now()
                   AND (cancellation_lease_until IS NULL OR cancellation_lease_until<=now())
                 ORDER BY cancellation_next_attempt_at,id LIMIT $1 FOR UPDATE SKIP LOCKED
             )
             UPDATE finance_charges c SET cancellation_lease_until=now()+interval '5 minutes',updated_at=now()
-            FROM picked WHERE c.id=picked.id RETURNING c.id")
-            .bind(limit).select_as::<(i64,)>().await
-    }).await?;
+            FROM picked WHERE c.id=picked.id RETURNING c.id",
+        )
+        .bind(limit)
+        .select_as::<(i64,)>()
+        .await
+    })
+    .await?;
     let mut processed = 0;
     for (charge_id,) in ids {
         let charge = db::query!("SELECT firm_id,connection_id,provider_charge_id,external_reference,status FROM finance_charges WHERE id={charge_id}")
             .select_one_as::<(i64,i64,Option<String>,Option<String>,String)>().await?;
-        let Some((firm_id, connection_id, provider_charge_id, external_reference, status)) = charge else { continue };
-        if status != "cancelamento_pendente" { continue; }
+        let Some((firm_id, connection_id, provider_charge_id, external_reference, status)) = charge else {
+            continue;
+        };
+        if status != "cancelamento_pendente" {
+            continue;
+        }
         let connection = db::query!("SELECT id,public_id::text AS public_id,firm_id,provider,environment,credentials_encrypted,webhook_token_encrypted,settlement_account_id,provider_account_id,status FROM payment_provider_connections WHERE firm_id={firm_id} AND id={connection_id}")
             .select_one_as::<Connection>().await?;
         let Some(connection) = connection else {
@@ -1280,7 +1330,9 @@ async fn process_webhook<P: PaymentProvider>(inbox_id: i64, provider: &P) -> Res
     }
     let charge = db::query!("SELECT id,title_id,amount_cents,kind,status,external_reference,provider_charge_id FROM finance_charges WHERE firm_id={firm_id} AND connection_id={connection_id} AND provider={provider_name} AND (({event_charge_id}::text IS NOT NULL AND provider_charge_id={event_charge_id}) OR ({external_reference}::text IS NOT NULL AND external_reference={external_reference})) ORDER BY id DESC LIMIT 1")
         .select_one_as::<(i64,i64,i64,String,String,Option<String>,Option<String>)>().await.map_err(|_| "database_error".to_owned())?;
-    let Some((charge_id, title_id, amount_cents, kind, _charge_status, saved_external_reference, saved_provider_id)) = charge else {
+    let Some((charge_id, title_id, amount_cents, kind, _charge_status, saved_external_reference, saved_provider_id)) =
+        charge
+    else {
         return Err("wrong_firm".to_owned());
     };
     let connection = db::query!("SELECT id,public_id::text AS public_id,firm_id,provider,environment,credentials_encrypted,webhook_token_encrypted,settlement_account_id,provider_account_id,status FROM payment_provider_connections WHERE firm_id={firm_id} AND id={connection_id} AND provider={provider_name}")
@@ -1292,15 +1344,20 @@ async fn process_webhook<P: PaymentProvider>(inbox_id: i64, provider: &P) -> Res
         let sandbox_status = match event {
             "PAYMENT_RECEIVED" => Some("pago_simulado"),
             "PAYMENT_CONFIRMED" => Some("confirmado"),
-            "PAYMENT_REFUNDED" | "PAYMENT_PARTIALLY_REFUNDED" | "PAYMENT_REFUND_IN_PROGRESS"
-            | "PAYMENT_REFUND_DENIED" | "PAYMENT_RECEIVED_IN_CASH_UNDONE" | "PAYMENT_CHARGEBACK_REQUESTED" | "PAYMENT_CHARGEBACK_DISPUTE"
+            "PAYMENT_REFUNDED"
+            | "PAYMENT_PARTIALLY_REFUNDED"
+            | "PAYMENT_REFUND_IN_PROGRESS"
+            | "PAYMENT_REFUND_DENIED"
+            | "PAYMENT_RECEIVED_IN_CASH_UNDONE"
+            | "PAYMENT_CHARGEBACK_REQUESTED"
+            | "PAYMENT_CHARGEBACK_DISPUTE"
             | "PAYMENT_AWAITING_CHARGEBACK_REVERSAL" => Some("refundado"),
             "PAYMENT_DELETED" => Some("cancelado"),
             _ => None,
         };
         db::transaction(async |tx| {
             if let Some(status) = sandbox_status {
-                tx.query("UPDATE finance_charges SET status=$1,updated_at=now() WHERE firm_id=$2 AND id=$3 AND status NOT IN ('recebido','cancelado','refundado','requer_conciliacao')")
+                tx.query("UPDATE finance_charges SET status=CASE WHEN status IN ('recebido','cancelamento_pendente','cancelado','refundado','requer_conciliacao') THEN status WHEN status='pago_simulado' AND $1 IN ('confirmado','pendente','cancelado') THEN status WHEN status='confirmado' AND $1='pendente' THEN status ELSE $1 END,updated_at=now() WHERE firm_id=$2 AND id=$3")
                     .bind(status).bind(firm_id).bind(charge_id).update().await?;
             }
             tx.query("UPDATE payment_webhook_inbox SET status=$1,charge_id=$2,attempts=attempts+1,processed_at=now(),processing_lease_until=NULL,last_error_code=NULL WHERE id=$3")
@@ -1321,10 +1378,18 @@ async fn process_webhook<P: PaymentProvider>(inbox_id: i64, provider: &P) -> Res
             }).await.map_err(|_| "database_error".to_owned())?;
             return Ok(());
         }
-        "PAYMENT_REFUNDED" | "PAYMENT_PARTIALLY_REFUNDED" | "PAYMENT_REFUND_IN_PROGRESS"
-        | "PAYMENT_REFUND_DENIED" | "PAYMENT_RECEIVED_IN_CASH_UNDONE" | "PAYMENT_CHARGEBACK_REQUESTED" | "PAYMENT_CHARGEBACK_DISPUTE"
+        "PAYMENT_REFUNDED"
+        | "PAYMENT_PARTIALLY_REFUNDED"
+        | "PAYMENT_REFUND_IN_PROGRESS"
+        | "PAYMENT_REFUND_DENIED"
+        | "PAYMENT_RECEIVED_IN_CASH_UNDONE"
+        | "PAYMENT_CHARGEBACK_REQUESTED"
+        | "PAYMENT_CHARGEBACK_DISPUTE"
         | "PAYMENT_AWAITING_CHARGEBACK_REVERSAL" => {
-            let provider_payment_id = event_charge_id.or(saved_provider_id.as_deref()).or(external_reference).unwrap_or_default();
+            let provider_payment_id = event_charge_id
+                .or(saved_provider_id.as_deref())
+                .or(external_reference)
+                .unwrap_or_default();
             create_refund_review_task(firm_id, connection_id, charge_id, inbox_id, provider_payment_id)
                 .await
                 .map_err(|_| "database_error".to_owned())?;
@@ -1339,12 +1404,92 @@ async fn process_webhook<P: PaymentProvider>(inbox_id: i64, provider: &P) -> Res
         }
     }
 
+    // A settled or cancelled title cannot receive a ledger posting. If the signed event amount
+    // matches our charge, route it to manual reconciliation before a provider cancellation can
+    // make the re-fetched status look like a transient failure.
+    if payment.get("value").and_then(value_cents) != Some(amount_cents) {
+        return Err("amount_mismatch".to_owned());
+    }
+    if payment
+        .get("currency")
+        .and_then(Value::as_str)
+        .is_some_and(|currency| currency != "BRL")
+    {
+        return Err("currency_mismatch".to_owned());
+    }
+    if let Some(provider_payment_id) = event_charge_id.or(saved_provider_id.as_deref()) {
+        let already_booked = db::query!("SELECT EXISTS(SELECT 1 FROM finance_charge_settlements WHERE firm_id={firm_id} AND provider={provider_name} AND provider_payment_id={provider_payment_id} AND kind='receipt')")
+            .scalar::<bool>()
+            .await
+            .map_err(|_| "database_error".to_owned())?
+            .unwrap_or(false);
+        if already_booked {
+            db::transaction(async |tx| {
+                tx.query("UPDATE finance_charges SET status=CASE WHEN status IN ('pago_simulado','cancelamento_pendente','cancelado','refundado','requer_conciliacao') THEN status ELSE 'recebido' END,provider_charge_id=COALESCE(provider_charge_id,$1),updated_at=now() WHERE firm_id=$2 AND id=$3")
+                    .bind(provider_payment_id).bind(firm_id).bind(charge_id).update().await?;
+                tx.query("UPDATE payment_webhook_inbox SET status='processado',charge_id=$1,attempts=attempts+1,processed_at=now(),processing_lease_until=NULL,last_error_code=NULL WHERE id=$2")
+                    .bind(charge_id).bind(inbox_id).update().await?;
+                Ok(())
+            })
+            .await
+            .map_err(|_| "database_error".to_owned())?;
+            return Ok(());
+        }
+    }
+    let reconciliation_payment_id = event_charge_id
+        .or(saved_provider_id.as_deref())
+        .or(external_reference)
+        .unwrap_or_default();
+    let requires_reconciliation = db::transaction(async |tx| {
+        let title = tx
+            .query("SELECT amount_cents,status FROM finance_titles WHERE firm_id=$1 AND id=$2 FOR UPDATE")
+            .bind(firm_id)
+            .bind(title_id)
+            .select_one_as::<(i64, String)>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+        let paid = tx
+            .query("SELECT COALESCE(sum(principal_cents),0)::bigint FROM finance_title_settlements WHERE firm_id=$1 AND title_id=$2 AND reversed_by_entry_id IS NULL")
+            .bind(firm_id)
+            .bind(title_id)
+            .scalar::<i64>()
+            .await?
+            .unwrap_or(0);
+        let remaining = title.0.checked_sub(paid).unwrap_or(0);
+        if title.1 == "cancelado"
+            || !matches!(title.1.as_str(), "aberto" | "parcial")
+            || amount_cents > remaining
+        {
+            create_reconciliation_task_tx(
+                tx,
+                firm_id,
+                connection_id,
+                charge_id,
+                inbox_id,
+                reconciliation_payment_id,
+                &provider_name,
+            )
+            .await?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    })
+    .await
+    .map_err(|_| "database_error".to_owned())?;
+    if requires_reconciliation {
+        return Ok(());
+    }
+
     let credentials = credentials(&connection).map_err(|_| "credential_error".to_owned())?;
     let resolved_charge_id = match event_charge_id.or(saved_provider_id.as_deref()) {
         Some(id) => id.to_owned(),
         None => match saved_external_reference.as_deref() {
-            Some(reference) => provider.find_charge_by_reference(&credentials, reference).await
-                .map_err(|_| "provider_unavailable".to_owned())?.map(|charge| charge.id)
+            Some(reference) => provider
+                .find_charge_by_reference(&credentials, reference)
+                .await
+                .map_err(|_| "provider_unavailable".to_owned())?
+                .map(|charge| charge.id)
                 .ok_or_else(|| "missing_charge".to_owned())?,
             None => return Err("missing_charge".to_owned()),
         },
@@ -1357,7 +1502,7 @@ async fn process_webhook<P: PaymentProvider>(inbox_id: i64, provider: &P) -> Res
     if checked.id != provider_charge_id || checked.amount_cents != amount_cents {
         return Err("amount_mismatch".into());
     }
-    if checked.external_reference.as_deref().is_some_and(|reference| Some(reference) != saved_external_reference.as_deref()) {
+    if checked.external_reference.as_deref() != saved_external_reference.as_deref() {
         return Err("amount_mismatch".into());
     }
     if saved_provider_id.as_deref().is_some_and(|id| id != provider_charge_id) {
@@ -1391,7 +1536,7 @@ async fn process_webhook<P: PaymentProvider>(inbox_id: i64, provider: &P) -> Res
     let account_id = connection
         .settlement_account_id
         .ok_or_else(|| "missing_account".to_owned())?;
-    let (_created_by, user_id) = db::query!("SELECT created_by,user_id FROM payment_provider_connections p JOIN firm_user fu ON fu.firm_id=p.firm_id AND fu.id=p.created_by WHERE p.firm_id={firm_id} AND p.id={connection_id}")
+    let (created_by, user_id) = db::query!("SELECT created_by,user_id FROM payment_provider_connections p JOIN firm_user fu ON fu.firm_id=p.firm_id AND fu.id=p.created_by WHERE p.firm_id={firm_id} AND p.id={connection_id}")
         .select_one_as::<(i64,i64)>().await.map_err(|_| "database_error".to_owned())?
         .ok_or_else(|| "wrong_firm".to_owned())?;
     db::transaction(async |tx| {
@@ -1427,7 +1572,7 @@ async fn process_webhook<P: PaymentProvider>(inbox_id: i64, provider: &P) -> Res
                 acrescimo_cents: 0,
                 desconto_cents: 0,
                 paid_on,
-                created_by: user_id,
+                created_by,
                 audit_user_id: user_id,
             },
             finance::ProviderSettlement { provider: &provider_name, provider_payment_id: payment_id, charge_id, net_cents },
@@ -1523,6 +1668,7 @@ async fn payment_task_actor(tx: &mut AnyTransaction<'_>, firm_id: i64, connectio
         .bind(firm_id).bind(connection_id).scalar::<i64>().await?.ok_or_else(|| laravel::abort(404))
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn create_idempotent_payment_task(
     tx: &mut AnyTransaction<'_>,
     firm_id: i64,
@@ -1534,14 +1680,23 @@ async fn create_idempotent_payment_task(
     title: &str,
     description: &str,
 ) -> laravel::Result<()> {
-    let provider = tx.query("SELECT provider FROM payment_provider_connections WHERE firm_id=$1 AND id=$2")
-        .bind(firm_id).bind(connection_id).scalar::<String>().await?.ok_or_else(|| laravel::abort(404))?;
+    let provider = tx
+        .query("SELECT provider FROM payment_provider_connections WHERE firm_id=$1 AND id=$2")
+        .bind(firm_id)
+        .bind(connection_id)
+        .scalar::<String>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
     let task_id = tx.query("INSERT INTO tasks(firm_id,area,title,description,status,priority,created_by_id,created_at,updated_at) VALUES($1,'adm',$2,$3,'todo','high',$4,now(),now()) RETURNING id")
         .bind(firm_id).bind(title).bind(description).bind(actor_id).insert_returning_id().await?.ok_or_else(|| laravel::abort(500))?;
     let linked_task = tx.query("INSERT INTO payment_event_tasks(firm_id,provider,provider_payment_id,task_kind,task_id,charge_id) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(firm_id,provider,provider_payment_id,task_kind) DO NOTHING RETURNING task_id")
         .bind(firm_id).bind(provider.as_str()).bind(provider_payment_id).bind(task_kind).bind(task_id).bind(charge_id).select_one_as::<(i64,)>().await?;
     if linked_task.is_none() {
-        tx.query("DELETE FROM tasks WHERE firm_id=$1 AND id=$2").bind(firm_id).bind(task_id).delete().await?;
+        tx.query("DELETE FROM tasks WHERE firm_id=$1 AND id=$2")
+            .bind(firm_id)
+            .bind(task_id)
+            .delete()
+            .await?;
     }
     Ok(())
 }
@@ -1556,13 +1711,35 @@ async fn create_reconciliation_task_tx(
     provider: &str,
 ) -> laravel::Result<()> {
     let actor_id = payment_task_actor(tx, firm_id, connection_id).await?;
-    create_idempotent_payment_task(tx, firm_id, connection_id, charge_id, provider_payment_id, "reconcile_unmatched_receipt", actor_id,
-        "Pagamento recebido sem título em aberto — conciliar", "O provedor informou um recebimento sem título em aberto. Concilie manualmente; nenhum lançamento foi criado.").await?;
+    create_idempotent_payment_task(
+        tx,
+        firm_id,
+        connection_id,
+        charge_id,
+        provider_payment_id,
+        "reconcile_unmatched_receipt",
+        actor_id,
+        "Pagamento recebido sem título em aberto — conciliar",
+        "O provedor informou um recebimento sem título em aberto. Concilie manualmente; nenhum lançamento foi criado.",
+    )
+    .await?;
     tx.query("UPDATE finance_charges SET status='requer_conciliacao',updated_at=now() WHERE firm_id=$1 AND id=$2")
-        .bind(firm_id).bind(charge_id).update().await?;
+        .bind(firm_id)
+        .bind(charge_id)
+        .update()
+        .await?;
     tx.query("UPDATE payment_webhook_inbox SET status='requer_conciliacao',charge_id=$1,attempts=attempts+1,processed_at=now(),processing_lease_until=NULL,last_error_code=NULL WHERE id=$2")
         .bind(charge_id).bind(inbox_id).update().await?;
-    audit(tx, firm_id, actor_id, "finance.charge.reconciliation_required", "FinanceCharge", charge_id, json!({"kind": "received_without_open_title", "provider": provider})).await?;
+    audit(
+        tx,
+        firm_id,
+        actor_id,
+        "finance.charge.reconciliation_required",
+        "FinanceCharge",
+        charge_id,
+        json!({"kind": "received_without_open_title", "provider": provider}),
+    )
+    .await?;
     Ok(())
 }
 
@@ -1587,7 +1764,7 @@ fn map_charge_status(status: &str) -> &'static str {
 
 async fn set_charge_failed(firm_id: i64, charge_id: i64, _error_code: &str) -> laravel::Result<()> {
     let error_code = _error_code;
-    db::query!("UPDATE finance_charges SET status='erro',last_error_code={error_code},updated_at=now() WHERE firm_id={firm_id} AND id={charge_id}")
+    db::query!("UPDATE finance_charges SET status='erro',last_error_code={error_code},provider_creation_lease_until=NULL,updated_at=now() WHERE firm_id={firm_id} AND id={charge_id}")
         .update()
         .await?;
     Ok(())

@@ -160,11 +160,14 @@ async fn index(
     let accounts = finance::accounts(ctx.firm.id).await?;
     let receivables = finance::titles(ctx.firm.id, "receber").await?;
     let mut titles = Vec::new();
-    for title in receivables.into_iter().filter(|title| matches!(title.status.as_str(), "aberto" | "parcial")) {
-        if let Some(case_id) = title.legal_case_id {
-            if !case_visible(&user, ctx.firm.id, case_id, "finance_title").await? {
-                continue;
-            }
+    for title in receivables
+        .into_iter()
+        .filter(|title| matches!(title.status.as_str(), "aberto" | "parcial"))
+    {
+        if let Some(case_id) = title.legal_case_id
+            && !case_visible(&user, ctx.firm.id, case_id, "finance_title").await?
+        {
+            continue;
         }
         titles.push(ChargeableTitle {
             id: title.id,
@@ -188,10 +191,10 @@ async fn index(
     };
     let mut charges = Vec::new();
     for charge in payments::charges(ctx.firm.id).await? {
-        if let Some(case_id) = charge.legal_case_id {
-            if !case_visible(&user, ctx.firm.id, case_id, "finance_charge").await? {
-                continue;
-            }
+        if let Some(case_id) = charge.legal_case_id
+            && !case_visible(&user, ctx.firm.id, case_id, "finance_charge").await?
+        {
+            continue;
         }
         charges.push(charge);
     }
@@ -366,7 +369,8 @@ async fn record_boleto_confirmation(
             serasa_reference: &input.serasa_reference,
         },
         user.id,
-    ).await?;
+    )
+    .await?;
     Ok(Redirect::to(PATH))
 }
 
@@ -403,7 +407,10 @@ async fn create_charge(
     ensure_exists(ctx.firm.id, "finance_titles", title_id).await?;
     ensure_title_case_visible(&user, ctx.firm.id, title_id).await?;
     let input: RawChargeInput = request.parse()?;
-    let kind = input.kind.as_deref().filter(|value| matches!(*value, "boleto" | "pix"))
+    let kind = input
+        .kind
+        .as_deref()
+        .filter(|value| matches!(*value, "boleto" | "pix"))
         .ok_or_else(|| field_error("kind", "Selecione boleto ou PIX."))?;
     let amount_cents = match input.amount_brl.as_deref().filter(|value| !value.trim().is_empty()) {
         Some(value) => Some(
@@ -412,8 +419,12 @@ async fn create_charge(
         ),
         None => None,
     };
-    let due_on = input.due_on.as_deref().and_then(|value| value.parse::<Date>().ok())
-        .ok_or_else(|| field_error("due_on", "Informe uma data válida."))?.to_string();
+    let due_on = input
+        .due_on
+        .as_deref()
+        .and_then(|value| value.parse::<Date>().ok())
+        .ok_or_else(|| field_error("due_on", "Informe uma data válida."))?
+        .to_string();
     if config.uses_fake_payment_provider() {
         payments::create_charge(
             ctx.firm.id,
@@ -448,7 +459,9 @@ async fn cancel_charge(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
     let title_id = db::query!("SELECT title_id FROM finance_charges WHERE firm_id={ctx.firm.id} AND id={id}")
-        .scalar::<i64>().await?.ok_or_else(|| laravel::abort(404))?;
+        .scalar::<i64>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
     ensure_title_case_visible(&user, ctx.firm.id, title_id).await?;
     if config.uses_fake_payment_provider() {
         payments::cancel_charge(ctx.firm.id, id, payments::configured_test_provider(), user.id).await?;
@@ -473,21 +486,32 @@ async fn show_secret_reveal(
             token => token,
             webhook_url => format!("{}/webhooks/pagamentos/asaas/{public_id}", request.origin()),
         },
-    ).without_ssr().encrypt_history(true).with_header("cache-control", "private, no-store"))
+    )
+    .without_ssr()
+    .encrypt_history(true)
+    .with_header("cache-control", "private, no-store"))
 }
 
 async fn ensure_exists(firm_id: i64, table: &str, id: i64) -> laravel::Result<()> {
     let exists = match table {
-        "finance_titles" => db::query!("SELECT id FROM finance_titles WHERE firm_id={firm_id} AND id={id}").select_as::<(i64,)>().await?.first().is_some(),
+        "finance_titles" => !db::query!("SELECT id FROM finance_titles WHERE firm_id={firm_id} AND id={id}")
+            .select_as::<(i64,)>()
+            .await?
+            .is_empty(),
         _ => false,
     };
     if exists { Ok(()) } else { Err(laravel::abort(404)) }
 }
 
 async fn ensure_title_case_visible(user: &User, firm_id: i64, title_id: i64) -> laravel::Result<()> {
-    let case_id = db::query!("SELECT legal_case_id FROM finance_title_links WHERE firm_id={firm_id} AND title_id={title_id}")
-        .scalar::<Option<i64>>().await?.flatten();
-    if let Some(case_id) = case_id && !case_visible(user, firm_id, case_id, "finance_charge").await? {
+    let case_id =
+        db::query!("SELECT legal_case_id FROM finance_title_links WHERE firm_id={firm_id} AND title_id={title_id}")
+            .scalar::<Option<i64>>()
+            .await?
+            .flatten();
+    if let Some(case_id) = case_id
+        && !case_visible(user, firm_id, case_id, "finance_charge").await?
+    {
         return Err(laravel::abort(404));
     }
     Ok(())
@@ -497,7 +521,10 @@ async fn case_visible(user: &User, firm_id: i64, case_id: i64, surface: &'static
     if !LegalCase::can_view_id(user.id, firm_id, Some(case_id)).await? {
         return Ok(false);
     }
-    let legal_case = LegalCase::query().filter(LegalCase::firm_id.eq(firm_id) & LegalCase::id.eq(case_id)).first().await?;
+    let legal_case = LegalCase::query()
+        .filter(LegalCase::firm_id.eq(firm_id) & LegalCase::id.eq(case_id))
+        .first()
+        .await?;
     if let Some(legal_case) = legal_case {
         SealedCaseView::record(user.id, &legal_case, surface).await?;
         Ok(true)

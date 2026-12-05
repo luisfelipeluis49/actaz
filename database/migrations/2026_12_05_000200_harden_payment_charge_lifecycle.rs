@@ -34,6 +34,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             ADD COLUMN cancellation_next_attempt_at TIMESTAMPTZ,
             ADD COLUMN cancellation_error_code TEXT,
             ADD COLUMN cancellation_lease_until TIMESTAMPTZ,
+            ADD COLUMN provider_creation_lease_until TIMESTAMPTZ,
             ADD COLUMN last_error_code TEXT,
             ADD CONSTRAINT finance_charges_status_check CHECK
               (status IN ('criando','aguardando_dados','pendente','confirmado','recebido','pago_simulado','cancelamento_pendente','cancelado','refundado','requer_conciliacao','erro')),

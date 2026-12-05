@@ -1560,10 +1560,8 @@ pub async fn settle_provider_charge(
     input: NewSettlement<'_>,
     provider: ProviderSettlement<'_>,
 ) -> laravel::Result<i64> {
-    db::transaction(async |tx| {
-        settle_title_tx_source(tx, firm_id, title_id, input, "client", Some(provider)).await
-    })
-    .await
+    db::transaction(async |tx| settle_title_tx_source(tx, firm_id, title_id, input, "client", Some(provider)).await)
+        .await
 }
 
 /// Books a provider receipt inside the caller's transaction so the receipt, fee, charge, and inbox commit together.
@@ -1690,9 +1688,7 @@ async fn settle_title_tx_source(
         return Err(errors.into());
     }
     if provider.is_some()
-        && (title.2 != "receber"
-            || !matches!(title.1.as_str(), "aberto" | "parcial")
-            || account.0 != "banco")
+        && (title.2 != "receber" || !matches!(title.1.as_str(), "aberto" | "parcial") || account.0 != "banco")
     {
         let mut errors = InvalidInput::new();
         errors.add("title_id", "Este título não pode receber baixa do provedor.");
@@ -1806,11 +1802,13 @@ async fn settle_title_tx_source(
         }
     }
     if paid.checked_add(input.principal_cents) == Some(title.0) {
-        tx.query("UPDATE collection_outbox SET status='cancelado' WHERE firm_id=$1 AND title_id=$2 AND status='pendente'")
-            .bind(firm_id)
-            .bind(title_id)
-            .update()
-            .await?;
+        tx.query(
+            "UPDATE collection_outbox SET status='cancelado' WHERE firm_id=$1 AND title_id=$2 AND status='pendente'",
+        )
+        .bind(firm_id)
+        .bind(title_id)
+        .update()
+        .await?;
         tx.query("UPDATE collection_reminders SET active=false WHERE firm_id=$1 AND title_id=$2 AND active=true")
             .bind(firm_id)
             .bind(title_id)

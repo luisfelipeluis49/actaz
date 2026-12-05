@@ -40,6 +40,9 @@ async fn upgrades_legacy_contacts_across_firms(app: Application) -> laravel::Res
             "DROP TABLE invoices",
             // The collection outbox has a firm-scoped contact foreign key that also depends on this key.
             "DROP TABLE collection_outbox",
+            // Payment contacts were added after the legacy contact schema represented below.
+            "DROP TABLE finance_contact_documents",
+            "ALTER TABLE finance_charges DROP CONSTRAINT finance_charges_contact_firm_fk",
             // This legacy-migration fixture removes the contacts composite key below. Finance
             // links depend on that key in the current schema and are unrelated to this test.
             "DROP TABLE finance_title_links",

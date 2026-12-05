@@ -73,7 +73,9 @@ function CopyValue({ label, value }: { label: string; value: string }) {
             <button type="button" className={buttonClass} onClick={copy}>
                 {copied ? t.copied : label}
             </button>
-            <span aria-live="polite" className="sr-only">{copied ? t.copied : ''}</span>
+            <span aria-live="polite" className="sr-only">
+                {copied ? t.copied : ''}
+            </span>
         </div>
     );
 }
@@ -217,12 +219,21 @@ export default function PaymentCharges({
     const rotate = useForm({ api_key: '' });
     const settlementAccount = useForm({ settlement_account_id: String(connection?.account_id ?? '') });
     const attestation = useForm({
-        provider_confirmed: false, provider_on: '', provider_reference: '',
-        settings_verified: false, settings_on: '', settings_reference: '',
-        dashboard_verified: false, dashboard_on: '', dashboard_reference: '',
-        serasa_verified: false, serasa_on: '', serasa_reference: '',
+        provider_confirmed: false,
+        provider_on: '',
+        provider_reference: '',
+        settings_verified: false,
+        settings_on: '',
+        settings_reference: '',
+        dashboard_verified: false,
+        dashboard_on: '',
+        dashboard_reference: '',
+        serasa_verified: false,
+        serasa_on: '',
+        serasa_reference: '',
     });
     const connectErrors = connect.errors as unknown as Record<string, string | undefined>;
+    const attestationErrors = attestation.errors as unknown as Record<string, string | undefined>;
 
     function submitConnect(event: FormEvent) {
         event.preventDefault();
@@ -376,13 +387,13 @@ export default function PaymentCharges({
                             </form>
                         )}
 
-                {connection && (
+                        {connection && (
                             <div className="grid gap-4">
                                 <p className="text-sm">
                                     {t.credentials} {datePtBr(connection.configured_at)}. {t.credentialsHidden}
                                 </p>
                                 <p className="break-all text-sm">
-                                {t.webhookUrl}: <code className="break-all">{webhook_url}</code>
+                                    {t.webhookUrl}: <code className="break-all">{webhook_url}</code>
                                 </p>
                                 <div className="flex flex-wrap gap-2">
                                     <button
@@ -469,7 +480,7 @@ export default function PaymentCharges({
                             {t.boletoRelease}
                         </h2>
                         <p className="text-sm text-slate-700">
-                                {connection.boleto_liberado
+                            {connection.boleto_liberado
                                 ? `${t.confirmationRegistered} ${connection.boleto_confirmed_on ? datePtBr(connection.boleto_confirmed_on) : ''}.`
                                 : t.boletoBlocked}
                         </p>
@@ -480,28 +491,53 @@ export default function PaymentCharges({
                                         className="mt-1 size-5"
                                         type="checkbox"
                                         checked={attestation.data.provider_confirmed}
-                                        onChange={(event) => attestation.setData('provider_confirmed', event.target.checked)}
+                                        onChange={(event) =>
+                                            attestation.setData('provider_confirmed', event.target.checked)
+                                        }
                                     />
                                     <span>{t.writtenConfirmation}</span>
                                 </label>
-                                {([
-                                    ['provider', t.providerEvidence, 'provider_on', 'provider_reference'],
-                                    ['settings', t.apiEvidence, 'settings_on', 'settings_reference'],
-                                    ['dashboard', t.dashboardEvidence, 'dashboard_on', 'dashboard_reference'],
-                                    ['serasa', t.serasaEvidence, 'serasa_on', 'serasa_reference'],
-                                ] as const).map(([key, label, dateField, referenceField]) => (
-                                    <fieldset key={key} className="grid gap-2 rounded-md border p-3 sm:col-span-2 sm:grid-cols-2">
+                                {(
+                                    [
+                                        ['provider', t.providerEvidence, 'provider_on', 'provider_reference'],
+                                        ['settings', t.apiEvidence, 'settings_on', 'settings_reference'],
+                                        ['dashboard', t.dashboardEvidence, 'dashboard_on', 'dashboard_reference'],
+                                        ['serasa', t.serasaEvidence, 'serasa_on', 'serasa_reference'],
+                                    ] as const
+                                ).map(([key, label, dateField, referenceField]) => (
+                                    <fieldset
+                                        key={key}
+                                        className="grid gap-2 rounded-md border p-3 sm:col-span-2 sm:grid-cols-2"
+                                    >
                                         <legend className="px-1 text-sm font-semibold">{label}</legend>
                                         {key !== 'provider' && (
                                             <label className="flex items-start gap-2 text-sm sm:col-span-2">
                                                 <input
                                                     className="mt-1 size-5"
                                                     type="checkbox"
-                                                    checked={key === 'settings' ? attestation.data.settings_verified : key === 'dashboard' ? attestation.data.dashboard_verified : attestation.data.serasa_verified}
+                                                    checked={
+                                                        key === 'settings'
+                                                            ? attestation.data.settings_verified
+                                                            : key === 'dashboard'
+                                                              ? attestation.data.dashboard_verified
+                                                              : attestation.data.serasa_verified
+                                                    }
                                                     onChange={(event) => {
-                                                        if (key === 'settings') attestation.setData('settings_verified', event.target.checked);
-                                                        if (key === 'dashboard') attestation.setData('dashboard_verified', event.target.checked);
-                                                        if (key === 'serasa') attestation.setData('serasa_verified', event.target.checked);
+                                                        if (key === 'settings')
+                                                            attestation.setData(
+                                                                'settings_verified',
+                                                                event.target.checked,
+                                                            );
+                                                        if (key === 'dashboard')
+                                                            attestation.setData(
+                                                                'dashboard_verified',
+                                                                event.target.checked,
+                                                            );
+                                                        if (key === 'serasa')
+                                                            attestation.setData(
+                                                                'serasa_verified',
+                                                                event.target.checked,
+                                                            );
                                                     }}
                                                 />
                                                 <span>{t.demonstratedDisabled}</span>
@@ -509,16 +545,40 @@ export default function PaymentCharges({
                                         )}
                                         <label className="grid gap-1 text-sm font-medium">
                                             {t.confirmationDate}
-                                            <input className={inputClass} type="date" value={attestation.data[dateField]} onChange={(event) => attestation.setData(dateField, event.target.value)} required />
+                                            <input
+                                                className={inputClass}
+                                                type="date"
+                                                value={attestation.data[dateField]}
+                                                onChange={(event) => attestation.setData(dateField, event.target.value)}
+                                                required
+                                            />
                                         </label>
                                         <label className="grid gap-1 text-sm font-medium">
                                             {t.documentReference}
-                                            <input className={inputClass} maxLength={120} value={attestation.data[referenceField]} onChange={(event) => attestation.setData(referenceField, event.target.value)} required />
+                                            <input
+                                                className={inputClass}
+                                                maxLength={120}
+                                                value={attestation.data[referenceField]}
+                                                onChange={(event) =>
+                                                    attestation.setData(referenceField, event.target.value)
+                                                }
+                                                required
+                                            />
                                         </label>
                                     </fieldset>
                                 ))}
-                                {attestation.errors.attestations && <p role="alert" className="text-red-700 sm:col-span-2">{attestation.errors.attestations}</p>}
-                                {Object.entries(attestation.errors).filter(([key]) => key.endsWith('_reference')).map(([key, error]) => <p key={key} role="alert" className="text-red-700 sm:col-span-2">{error}</p>)}
+                                {attestationErrors.attestations && (
+                                    <p role="alert" className="text-red-700 sm:col-span-2">
+                                        {attestationErrors.attestations}
+                                    </p>
+                                )}
+                                {Object.entries(attestation.errors)
+                                    .filter(([key]) => key.endsWith('_reference'))
+                                    .map(([key, error]) => (
+                                        <p key={key} role="alert" className="text-red-700 sm:col-span-2">
+                                            {error}
+                                        </p>
+                                    ))}
                                 <button className={buttonClass} disabled={attestation.processing}>
                                     {t.recordConfirmation}
                                 </button>
@@ -546,7 +606,15 @@ export default function PaymentCharges({
                                     const currentCharge = charges.find(
                                         (charge) =>
                                             charge.title_id === title.id &&
-                                            ['criando', 'aguardando_dados', 'pendente', 'confirmado', 'cancelamento_pendente', 'requer_conciliacao', 'erro'].includes(charge.status),
+                                            [
+                                                'criando',
+                                                'aguardando_dados',
+                                                'pendente',
+                                                'confirmado',
+                                                'cancelamento_pendente',
+                                                'requer_conciliacao',
+                                                'erro',
+                                            ].includes(charge.status),
                                     );
                                     return (
                                         <article
@@ -648,7 +716,9 @@ export default function PaymentCharges({
                                         <td className="p-2">{datePtBr(charge.due_on)}</td>
                                         <td className="p-2">{t.statusLabels[charge.status] ?? charge.status}</td>
                                         <td className="max-w-xs p-2">
-                                            {charge.payment_payload && charge.kind === 'pix' && <CopyValue label={t.copyPix} value={charge.payment_payload} />}
+                                            {charge.payment_payload && charge.kind === 'pix' && (
+                                                <CopyValue label={t.copyPix} value={charge.payment_payload} />
+                                            )}
                                             {charge.payment_payload && charge.kind === 'boleto' && (
                                                 <a
                                                     className="underline"
@@ -659,21 +729,30 @@ export default function PaymentCharges({
                                                     {t.openBoleto}
                                                 </a>
                                             )}
-                                            {charge.payment_line && charge.kind === 'boleto' && <CopyValue label={t.copyBoletoLine} value={charge.payment_line} />}
+                                            {charge.payment_line && charge.kind === 'boleto' && (
+                                                <CopyValue label={t.copyBoletoLine} value={charge.payment_line} />
+                                            )}
                                         </td>
                                         <td className="p-2">
-                                            {canManage && ['criando', 'aguardando_dados', 'pendente', 'confirmado', 'erro'].includes(charge.status) && (
-                                                <button
-                                                    className={buttonClass}
-                                                    onClick={() =>
-                                                        router.post(
-                                                            `/erp/financeiro/cobrancas/${charge.id}/cancelamento`,
-                                                        )
-                                                    }
-                                                >
-                                                    {t.cancel}
-                                                </button>
-                                            )}
+                                            {canManage &&
+                                                [
+                                                    'criando',
+                                                    'aguardando_dados',
+                                                    'pendente',
+                                                    'confirmado',
+                                                    'erro',
+                                                ].includes(charge.status) && (
+                                                    <button
+                                                        className={buttonClass}
+                                                        onClick={() =>
+                                                            router.post(
+                                                                `/erp/financeiro/cobrancas/${charge.id}/cancelamento`,
+                                                            )
+                                                        }
+                                                    >
+                                                        {t.cancel}
+                                                    </button>
+                                                )}
                                         </td>
                                     </tr>
                                 ))}
