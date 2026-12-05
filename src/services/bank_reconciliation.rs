@@ -12,6 +12,9 @@ use crate::services::finance::{self, NewEntry};
 pub const MAX_FILE_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_STATEMENT_LINES: usize = 5_000;
 
+#[derive(Clone, Copy, Debug)]
+pub struct StatementParseError;
+
 #[derive(Clone, Debug)]
 pub struct StatementLine {
     pub posted_on: String,
@@ -103,13 +106,13 @@ pub struct ReconciliationEntry {
 }
 
 /// Accepts strict OFX 1.x SGML / 2.x XML or the documented three-column pt-BR CSV layout.
-pub fn parse_statement(bytes: &[u8]) -> Result<ParsedStatement, ()> {
+pub fn parse_statement(bytes: &[u8]) -> Result<ParsedStatement, StatementParseError> {
     if bytes.is_empty() || bytes.len() > MAX_FILE_BYTES {
-        return Err(());
+        return Err(StatementParseError);
     }
-    let text = std::str::from_utf8(bytes).map_err(|_| ())?;
+    let text = std::str::from_utf8(bytes).map_err(|_| StatementParseError)?;
     if text.lines().count() > MAX_STATEMENT_LINES + 2 {
-        return Err(());
+        return Err(StatementParseError);
     }
     let trimmed = text.trim_start_matches('\u{feff}').trim_start();
     if trimmed.starts_with("OFXHEADER:") || trimmed.starts_with("<?xml") || trimmed.starts_with("<OFX") {
@@ -119,9 +122,9 @@ pub fn parse_statement(bytes: &[u8]) -> Result<ParsedStatement, ()> {
     }
 }
 
-fn parse_ofx(text: &str) -> Result<ParsedStatement, ()> {
+fn parse_ofx(text: &str) -> Result<ParsedStatement, StatementParseError> {
     if !text.to_ascii_uppercase().contains("<OFX") {
-        return Err(());
+        return Err(StatementParseError);
     }
     let upper = text.to_ascii_uppercase();
     let file_kind = if upper.starts_with("<?XML") {
@@ -131,18 +134,20 @@ fn parse_ofx(text: &str) -> Result<ParsedStatement, ()> {
     };
     let blocks = extract_blocks(text, "STMTTRN")?;
     if blocks.is_empty() || blocks.len() > MAX_STATEMENT_LINES {
-        return Err(());
+        return Err(StatementParseError);
     }
     let mut lines = Vec::with_capacity(blocks.len());
     for (index, block) in blocks.iter().enumerate() {
-        let posted_on = parse_ofx_date(&tag_value(block, "DTPOSTED").ok_or(())?).ok_or(())?;
-        let amount_cents = parse_ofx_amount(&tag_value(block, "TRNAMT").ok_or(())?).ok_or(())?;
+        let posted_on =
+            parse_ofx_date(&tag_value(block, "DTPOSTED").ok_or(StatementParseError)?).ok_or(StatementParseError)?;
+        let amount_cents =
+            parse_ofx_amount(&tag_value(block, "TRNAMT").ok_or(StatementParseError)?).ok_or(StatementParseError)?;
         if amount_cents == 0 {
-            return Err(());
+            return Err(StatementParseError);
         }
-        let bank_txn_id = tag_value(block, "FITID").ok_or(())?.trim().to_owned();
+        let bank_txn_id = tag_value(block, "FITID").ok_or(StatementParseError)?.trim().to_owned();
         if bank_txn_id.is_empty() || bank_txn_id.len() > 255 {
-            return Err(());
+            return Err(StatementParseError);
         }
         let memo = ["MEMO", "NAME", "PAYEE"]
             .iter()
@@ -161,7 +166,7 @@ fn parse_ofx(text: &str) -> Result<ParsedStatement, ()> {
         .and_then(|block| tag_value(block, "BALAMT"))
         .and_then(|value| parse_ofx_amount(&value));
     if ledger.is_some() && closing_balance_cents.is_none() {
-        return Err(());
+        return Err(StatementParseError);
     }
     let (period_from, period_to) = period(&lines)?;
     Ok(ParsedStatement {
@@ -173,26 +178,26 @@ fn parse_ofx(text: &str) -> Result<ParsedStatement, ()> {
     })
 }
 
-fn parse_csv(text: &str) -> Result<ParsedStatement, ()> {
+fn parse_csv(text: &str) -> Result<ParsedStatement, StatementParseError> {
     let mut rows = text.lines();
-    if rows.next().ok_or(())? != "data;descricao;valor" {
-        return Err(());
+    if rows.next().ok_or(StatementParseError)? != "data;descricao;valor" {
+        return Err(StatementParseError);
     }
     let mut lines = Vec::new();
     let mut occurrences = std::collections::HashMap::<(String, i64, String), usize>::new();
     for row in rows {
         if row.is_empty() || lines.len() >= MAX_STATEMENT_LINES {
-            return Err(());
+            return Err(StatementParseError);
         }
         let fields = parse_semicolon_row(row)?;
         if fields.len() != 3 {
-            return Err(());
+            return Err(StatementParseError);
         }
-        let posted_on = parse_pt_date(&fields[0]).ok_or(())?;
+        let posted_on = parse_pt_date(&fields[0]).ok_or(StatementParseError)?;
         let description = truncate_chars(fields[1].trim(), 255);
-        let amount_cents = parse_signed_brl(&fields[2]).ok_or(())?;
+        let amount_cents = parse_signed_brl(&fields[2]).ok_or(StatementParseError)?;
         if amount_cents == 0 {
-            return Err(());
+            return Err(StatementParseError);
         }
         let key = (posted_on.clone(), amount_cents, description.clone());
         let occurrence = occurrences.entry(key.clone()).or_default();
@@ -213,7 +218,7 @@ fn parse_csv(text: &str) -> Result<ParsedStatement, ()> {
         });
     }
     if lines.is_empty() || lines.len() > MAX_STATEMENT_LINES {
-        return Err(());
+        return Err(StatementParseError);
     }
     let (period_from, period_to) = period(&lines)?;
     Ok(ParsedStatement {
@@ -225,7 +230,7 @@ fn parse_csv(text: &str) -> Result<ParsedStatement, ()> {
     })
 }
 
-fn parse_semicolon_row(row: &str) -> Result<Vec<String>, ()> {
+fn parse_semicolon_row(row: &str) -> Result<Vec<String>, StatementParseError> {
     let mut fields = Vec::new();
     let mut field = String::new();
     let mut chars = row.chars().peekable();
@@ -250,13 +255,13 @@ fn parse_semicolon_row(row: &str) -> Result<Vec<String>, ()> {
         } else if ch == '"' && field.is_empty() && !closed_quote {
             quoted = true;
         } else if closed_quote {
-            return Err(());
+            return Err(StatementParseError);
         } else {
             field.push(ch);
         }
     }
     if quoted {
-        return Err(());
+        return Err(StatementParseError);
     }
     fields.push(field);
     Ok(fields)
@@ -336,7 +341,7 @@ fn valid_iso_date(value: &str) -> bool {
     (1..=max_day).contains(&day)
 }
 
-fn extract_blocks<'a>(text: &'a str, name: &str) -> Result<Vec<&'a str>, ()> {
+fn extract_blocks<'a>(text: &'a str, name: &str) -> Result<Vec<&'a str>, StatementParseError> {
     let upper = text.to_ascii_uppercase();
     let start_tag = format!("<{name}");
     let end_tag = format!("</{name}>");
@@ -344,13 +349,17 @@ fn extract_blocks<'a>(text: &'a str, name: &str) -> Result<Vec<&'a str>, ()> {
     let mut offset = 0;
     while let Some(relative_start) = upper[offset..].find(&start_tag) {
         let start = offset + relative_start;
-        let boundary = upper.as_bytes().get(start + start_tag.len()).copied().ok_or(())?;
+        let boundary = upper
+            .as_bytes()
+            .get(start + start_tag.len())
+            .copied()
+            .ok_or(StatementParseError)?;
         if boundary != b'>' && !boundary.is_ascii_whitespace() {
             offset = start + start_tag.len();
             continue;
         }
-        let content_start = upper[start..].find('>').ok_or(())? + start + 1;
-        let relative_end = upper[content_start..].find(&end_tag).ok_or(())?;
+        let content_start = upper[start..].find('>').ok_or(StatementParseError)? + start + 1;
+        let relative_end = upper[content_start..].find(&end_tag).ok_or(StatementParseError)?;
         let end = content_start + relative_end;
         blocks.push(&text[content_start..end]);
         offset = end + end_tag.len();
@@ -375,9 +384,17 @@ fn truncate_chars(value: &str, max: usize) -> String {
     value.chars().take(max).collect()
 }
 
-fn period(lines: &[StatementLine]) -> Result<(String, String), ()> {
-    let min = lines.iter().map(|line| line.posted_on.as_str()).min().ok_or(())?;
-    let max = lines.iter().map(|line| line.posted_on.as_str()).max().ok_or(())?;
+fn period(lines: &[StatementLine]) -> Result<(String, String), StatementParseError> {
+    let min = lines
+        .iter()
+        .map(|line| line.posted_on.as_str())
+        .min()
+        .ok_or(StatementParseError)?;
+    let max = lines
+        .iter()
+        .map(|line| line.posted_on.as_str())
+        .max()
+        .ok_or(StatementParseError)?;
     Ok((min.to_owned(), max.to_owned()))
 }
 

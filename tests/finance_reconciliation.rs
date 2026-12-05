@@ -112,6 +112,7 @@ async fn category(firm_id: i64, code: &str) -> laravel::Result<i64> {
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn entry(
     firm_id: i64,
     account_id: i64,
