@@ -48,6 +48,14 @@ type Authorization = {
     signed_on: string | null;
     revoked: boolean;
 };
+type RetentionAgreement = {
+    id: number;
+    legal_case_id: number;
+    contact_id: number;
+    version: number;
+    case_reference: string;
+    reference: string;
+};
 type Client = { id: number; name: string };
 type Case = { id: number; contact_id: number | null; reference: string };
 type Account = { id: number; name: string; kind: string; active: boolean };
@@ -58,6 +66,7 @@ type Props = {
     balances: Balance[];
     statements: Statement[];
     authorizations: Authorization[];
+    retention_agreements: RetentionAgreement[];
     clients: Client[];
     cases: Case[];
     accounts: Account[];
@@ -124,6 +133,7 @@ export default function ClientFundsPage(props: Props) {
     const statementForm = useForm({
         receipt_ids: [] as number[],
         authorization_id: '',
+        case_fee_agreement_id: '',
         fee_brl: '0,00',
         expense_ids: [] as number[],
         tax_brl: '0,00',
@@ -144,6 +154,12 @@ export default function ClientFundsPage(props: Props) {
         picked.length && picked.every((receipt) => receipt.contact_id === picked[0].contact_id)
             ? picked[0].contact_id
             : null;
+    const pickedCaseId =
+        picked.length &&
+        picked[0].legal_case_id !== null &&
+        picked.every((receipt) => receipt.legal_case_id === picked[0].legal_case_id)
+            ? picked[0].legal_case_id
+            : null;
     const eligibleExpenses = props.expenses.filter((expense) => expense.contact_id === pickedClient);
     const gross = picked.reduce((sum, receipt) => sum + BigInt(receipt.balance_cents), 0n);
     const expenses = eligibleExpenses
@@ -152,8 +168,13 @@ export default function ClientFundsPage(props: Props) {
     const fees = BigInt(centsFromBrl(statementForm.data.fee_brl));
     const tax = BigInt(centsFromBrl(statementForm.data.tax_brl));
     const net = gross - fees - expenses - tax;
+    const retentionBasisMissing =
+        fees > 0n && !statementForm.data.authorization_id && !statementForm.data.case_fee_agreement_id;
     const authorizationsForClient = props.authorizations.filter(
         (authorization) => authorization.contact_id === pickedClient && !authorization.revoked,
+    );
+    const retentionAgreementsForSelection = props.retention_agreements.filter(
+        (agreement) => agreement.contact_id === pickedClient && agreement.legal_case_id === pickedCaseId,
     );
 
     function submitReceipt(event: FormEvent) {
@@ -192,6 +213,7 @@ export default function ClientFundsPage(props: Props) {
             fee_cents: centsFromBrl(data.fee_brl),
             tax_cents: centsFromBrl(data.tax_brl),
             authorization_id: data.authorization_id ? Number(data.authorization_id) : null,
+            case_fee_agreement_id: data.case_fee_agreement_id ? Number(data.case_fee_agreement_id) : null,
             receipt_ids: selectedReceipts,
             expense_ids: selectedExpenses,
         }));
@@ -202,6 +224,8 @@ export default function ClientFundsPage(props: Props) {
         setSelectedReceipts(next);
         setSelectedExpenses([]);
         statementForm.setData('receipt_ids', next);
+        statementForm.setData('authorization_id', '');
+        statementForm.setData('case_fee_agreement_id', '');
     }
     function toggleExpense(id: number, checked: boolean) {
         const next = checked ? [...selectedExpenses, id] : selectedExpenses.filter((item) => item !== id);
@@ -675,8 +699,12 @@ export default function ClientFundsPage(props: Props) {
                                 {text.authorizationUsed}
                                 <select
                                     className={control}
+                                    required={retentionBasisMissing}
                                     value={statementForm.data.authorization_id}
-                                    onChange={(event) => statementForm.setData('authorization_id', event.target.value)}
+                                    onChange={(event) => {
+                                        statementForm.setData('authorization_id', event.target.value);
+                                        if (event.target.value) statementForm.setData('case_fee_agreement_id', '');
+                                    }}
                                 >
                                     <option value="">{text.selectIfRetained}</option>
                                     {authorizationsForClient.map((authorization) => (
@@ -691,6 +719,32 @@ export default function ClientFundsPage(props: Props) {
                                     ))}
                                 </select>
                             </label>
+                            {retentionAgreementsForSelection.length > 0 && (
+                                <label className={field}>
+                                    {text.caseFeeAgreementUsed}
+                                    <select
+                                        className={control}
+                                        required={retentionBasisMissing}
+                                        aria-describedby="case-fee-retention-help"
+                                        value={statementForm.data.case_fee_agreement_id}
+                                        onChange={(event) => {
+                                            statementForm.setData('case_fee_agreement_id', event.target.value);
+                                            if (event.target.value) statementForm.setData('authorization_id', '');
+                                        }}
+                                    >
+                                        <option value="">{text.selectIfRetained}</option>
+                                        {retentionAgreementsForSelection.map((agreement) => (
+                                            <option key={agreement.id} value={agreement.id}>
+                                                {agreement.reference} · v{agreement.version} ·{' '}
+                                                {agreement.case_reference}
+                                            </option>
+                                        ))}
+                                    </select>
+                                    <span id="case-fee-retention-help" className="font-normal text-slate-600">
+                                        {text.caseFeeAgreementExplanation}
+                                    </span>
+                                </label>
+                            )}
                             <label className={field}>
                                 {text.taxRetained}
                                 <input

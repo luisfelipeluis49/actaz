@@ -1,6 +1,6 @@
 use app::models::{Contact, Firm, LegalCase, ProfilePermission, User};
 use app::seeders;
-use app::services::{case_expenses, client_funds, crm_retention, finance, finance_collection, invoicing};
+use app::services::{case_expenses, case_fees, client_funds, crm_retention, finance, finance_collection, invoicing};
 use laravel::crypt::{Cipher, Encrypted, Encrypter};
 use laravel::db::{self, query};
 use laravel::model::create;
@@ -487,6 +487,185 @@ async fn fee_retention_requires_a_live_authorization_and_statement_closes_balanc
             .delete()
             .await
             .is_err()
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn case_fee_retention_clause_is_an_immutable_client_fund_authorization_basis(
+    app: Application,
+) -> laravel::Result<()> {
+    let (firm, admin, member_id) = setup(&app).await?;
+    let contact = client(firm.id, "Cliente com acordo de honorários").await?;
+    let legal_case = create!(LegalCase::factory() {
+        firm_id: firm.id,
+        contact_id: Some(contact),
+    })
+    .await?;
+    let holding = account(firm.id, &admin, "transitoria_terceiros", "Custódia honorários").await?;
+    let office = account(firm.id, &admin, "banco", "Conta do escritório").await?;
+    let destination = account(firm.id, &admin, "banco", "Conta do cliente").await?;
+    let agreement_id = case_fees::create_agreement(
+        firm.id,
+        case_fees::NewAgreement {
+            case_id: legal_case.id,
+            client_contact_id: Some(contact),
+            fee_kind: "contratual_fixo",
+            amount_cents: Some(1_000),
+            success_bps: None,
+            minimum_cents: None,
+            hourly_config_id: None,
+            contract_reference: Some("Contrato de honorários 42"),
+            contract_reference_date: Some("2027-05-01"),
+            contract_filed_on: Some("2027-05-02"),
+            retention_clause: Some("O cliente autoriza a retenção dos honorários previstos neste acordo."),
+            effective_on: "2027-05-01",
+            membership_id: member_id,
+            actor_id: admin.id,
+        },
+    )
+    .await?;
+    case_fees::create_agreement(
+        firm.id,
+        case_fees::NewAgreement {
+            case_id: legal_case.id,
+            client_contact_id: Some(contact),
+            fee_kind: "contratual_fixo",
+            amount_cents: Some(1_200),
+            success_bps: None,
+            minimum_cents: None,
+            hourly_config_id: None,
+            contract_reference: Some("Aditivo de honorários 42"),
+            contract_reference_date: Some("2027-05-19"),
+            contract_filed_on: Some("2027-05-20"),
+            retention_clause: Some("O aditivo autoriza a retenção dos honorários atualizados."),
+            effective_on: "2027-05-19",
+            membership_id: member_id,
+            actor_id: admin.id,
+        },
+    )
+    .await?;
+    let unrelated_case = create!(LegalCase::factory() {
+        firm_id: firm.id,
+        contact_id: Some(contact),
+    })
+    .await?;
+    let unrelated_receipt = receipt(
+        firm.id,
+        &admin,
+        member_id,
+        contact,
+        holding,
+        Some(unrelated_case.id),
+        "2027-05-10",
+        10_000,
+    )
+    .await?;
+    let mismatched = client_funds::create_statement_with_case_fee_agreement(
+        firm.id,
+        agreement_id,
+        client_funds::NewStatement {
+            receipt_ids: &[unrelated_receipt],
+            fee_cents: 1_000,
+            authorization_id: None,
+            expense_ids: &[],
+            tax_cents: 0,
+            tax_description: None,
+            holding_account_id: holding,
+            firm_account_id: office,
+            destination_account_id: destination,
+            transferred_on: "2027-05-18",
+            proof_reference: "TRF-case-fee-mismatch",
+            created_by: member_id,
+            audit_user_id: admin.id,
+        },
+    )
+    .await;
+    assert!(mismatched.is_err());
+
+    let receipt_id = receipt(
+        firm.id,
+        &admin,
+        member_id,
+        contact,
+        holding,
+        Some(legal_case.id),
+        "2027-05-11",
+        10_000,
+    )
+    .await?;
+    let superseded = client_funds::create_statement_with_case_fee_agreement(
+        firm.id,
+        agreement_id,
+        client_funds::NewStatement {
+            receipt_ids: &[receipt_id],
+            fee_cents: 1_000,
+            authorization_id: None,
+            expense_ids: &[],
+            tax_cents: 0,
+            tax_description: None,
+            holding_account_id: holding,
+            firm_account_id: office,
+            destination_account_id: destination,
+            transferred_on: "2027-05-20",
+            proof_reference: "TRF-case-fee-superseded",
+            created_by: member_id,
+            audit_user_id: admin.id,
+        },
+    )
+    .await;
+    assert!(superseded.is_err());
+    let statement_id = client_funds::create_statement_with_case_fee_agreement(
+        firm.id,
+        agreement_id,
+        client_funds::NewStatement {
+            receipt_ids: &[receipt_id],
+            fee_cents: 1_000,
+            authorization_id: None,
+            expense_ids: &[],
+            tax_cents: 0,
+            tax_description: None,
+            holding_account_id: holding,
+            firm_account_id: office,
+            destination_account_id: destination,
+            transferred_on: "2027-05-18",
+            proof_reference: "TRF-case-fee",
+            created_by: member_id,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    let item = client_funds::statement_items(firm.id, statement_id).await?.remove(0);
+    assert_eq!(item.authorization_kind.as_deref(), Some("case_fee_agreement"));
+    assert_eq!(
+        item.authorization_reference.as_deref(),
+        Some("Contrato de honorários 42")
+    );
+    assert_eq!(
+        item.authorization_clause.as_deref(),
+        Some("O cliente autoriza a retenção dos honorários previstos neste acordo.")
+    );
+    assert_eq!(item.authorization_signed_on.as_deref(), Some("2027-05-01"));
+    assert_eq!(
+        query!("SELECT authorization_id,case_fee_agreement_id FROM client_fund_statement_items WHERE firm_id={firm.id} AND statement_id={statement_id}")
+            .select_one_as::<(Option<i64>,Option<i64>)>().await?.unwrap(),
+        (None, Some(agreement_id))
+    );
+    assert_eq!(
+        query!("SELECT COALESCE(sum(e.amount_cents),0)::bigint FROM finance_entries e JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id WHERE e.firm_id={firm.id} AND c.code='honorarios_contratuais' AND e.direction='entrada'")
+            .scalar::<i64>().await?,
+        Some(1_000)
+    );
+    assert_eq!(
+        query!("SELECT metadata FROM activity_log WHERE firm_id={firm.id} AND action='finance.client_fund.statement.created' AND subject_id={statement_id}")
+            .scalar::<serde_json::Value>().await?,
+        Some(json!({
+            "kind":"prestacao_contas",
+            "receipt_ids":[receipt_id],
+            "expense_ids":[],
+            "fee_basis_kind":"case_fee_agreement",
+            "case_fee_agreement_id":agreement_id
+        }))
     );
     Ok(())
 }
@@ -1459,6 +1638,26 @@ async fn sealed_case_fund_rows_are_masked_or_hidden_without_case_access(app: App
     })
     .await?;
     legal_case.seal(admin.id).await?;
+    let agreement_id = case_fees::create_agreement(
+        firm.id,
+        case_fees::NewAgreement {
+            case_id: legal_case.id,
+            client_contact_id: Some(contact),
+            fee_kind: "contratual_fixo",
+            amount_cents: Some(1_000),
+            success_bps: None,
+            minimum_cents: None,
+            hourly_config_id: None,
+            contract_reference: Some("Contrato restrito"),
+            contract_reference_date: Some("2027-05-01"),
+            contract_filed_on: Some("2027-05-02"),
+            retention_clause: Some("Cláusula restrita de retenção"),
+            effective_on: "2027-05-01",
+            membership_id: member_id,
+            actor_id: admin.id,
+        },
+    )
+    .await?;
     let holding = account(firm.id, &admin, "transitoria_terceiros", "Custódia").await?;
     let office = account(firm.id, &admin, "banco", "Sociedade").await?;
     let receipt_id = receipt(
@@ -1508,6 +1707,15 @@ async fn sealed_case_fund_rows_are_masked_or_hidden_without_case_access(app: App
             "receipt_ids": [receipt_id], "authorization_id": null, "expense_ids": [],
             "holding_account_id": holding, "firm_account_id": office, "destination_account_id": office,
             "fee_cents": "0", "tax_cents": "0", "transferred_on": "2027-05-18", "proof_reference": "oculto"
+        }))
+        .await
+        .assert_status(404);
+    app.post(format!("{PATH}/prestacoes"))
+        .acting_as(&viewer)
+        .json(json!({
+            "receipt_ids": [receipt_id], "authorization_id": null,
+            "case_fee_agreement_id": agreement_id, "fee_cents": "not validated", "expense_ids": [],
+            "holding_account_id": holding, "firm_account_id": office, "destination_account_id": office
         }))
         .await
         .assert_status(404);
@@ -1590,6 +1798,26 @@ async fn cross_firm_contact_case_receipt_authorization_statement_expense_and_acc
     .await?;
     let foreign_client = client(other.id, "Cliente de outra firma").await?;
     let foreign_case = create!(LegalCase::factory() { firm_id: other.id, contact_id: Some(foreign_client) }).await?;
+    let foreign_fee_agreement = case_fees::create_agreement(
+        other.id,
+        case_fees::NewAgreement {
+            case_id: foreign_case.id,
+            client_contact_id: Some(foreign_client),
+            fee_kind: "contratual_fixo",
+            amount_cents: Some(1_000),
+            success_bps: None,
+            minimum_cents: None,
+            hourly_config_id: None,
+            contract_reference: Some("Contrato de outra firma"),
+            contract_reference_date: Some("2027-05-01"),
+            contract_filed_on: Some("2027-05-02"),
+            retention_clause: Some("Cláusula estrangeira"),
+            effective_on: "2027-05-01",
+            membership_id: other_member,
+            actor_id: admin.id,
+        },
+    )
+    .await?;
     let foreign_holding = account(other.id, &admin, "transitoria_terceiros", "Custódia estrangeira").await?;
     let foreign_receipt = receipt(
         other.id,
@@ -1682,6 +1910,15 @@ async fn cross_firm_contact_case_receipt_authorization_statement_expense_and_acc
         .acting_as(&actor)
         .json(json!({
             "receipt_ids": [foreign_receipt], "authorization_id": null, "expense_ids": [],
+            "holding_account_id": local_holding, "firm_account_id": local_office, "destination_account_id": local_office
+        }))
+        .await
+        .assert_status(404);
+    app.post(format!("{PATH}/prestacoes"))
+        .acting_as(&actor)
+        .json(json!({
+            "receipt_ids": [local_receipt], "authorization_id": null,
+            "case_fee_agreement_id": foreign_fee_agreement, "fee_cents": "not validated", "expense_ids": [],
             "holding_account_id": local_holding, "firm_account_id": local_office, "destination_account_id": local_office
         }))
         .await

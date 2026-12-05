@@ -6,7 +6,7 @@ use laravel::time::civil::{Date, Weekday};
 use serde::Serialize;
 use serde_json::json;
 
-use crate::services::{case_expenses, finance};
+use crate::services::{case_expenses, case_fees, finance};
 use crate::support::deadlines::{CourtRef, NationalCalendar, NonWorkingDays, NonWorkingKind};
 
 #[derive(Debug, Serialize, FromRow)]
@@ -463,6 +463,37 @@ pub async fn revoke_fee_authorization(firm_id: i64, id: i64, audit_user_id: i64)
 }
 
 pub async fn create_statement(firm_id: i64, input: NewStatement<'_>) -> laravel::Result<i64> {
+    create_statement_with_basis(firm_id, input, None).await
+}
+
+pub async fn create_statement_with_case_fee_agreement(
+    firm_id: i64,
+    agreement_id: i64,
+    input: NewStatement<'_>,
+) -> laravel::Result<i64> {
+    let has_clause = case_fees::retention_clause(firm_id, agreement_id)
+        .await?
+        .is_some_and(|clause| !clause.trim().is_empty());
+    if !has_clause {
+        return Err(field_error(
+            "case_fee_agreement_id",
+            "O acordo não contém uma cláusula de retenção válida.",
+        ));
+    }
+    create_statement_with_basis(firm_id, input, Some(agreement_id)).await
+}
+
+async fn create_statement_with_basis(
+    firm_id: i64,
+    input: NewStatement<'_>,
+    retention_agreement_id: Option<i64>,
+) -> laravel::Result<i64> {
+    if input.authorization_id.is_some() && retention_agreement_id.is_some() {
+        return Err(field_error(
+            "authorization_id",
+            "Escolha uma única base para a retenção de honorários.",
+        ));
+    }
     if input.receipt_ids.is_empty()
         || input.receipt_ids.len() > 250
         || input.fee_cents < 0
@@ -554,18 +585,58 @@ pub async fn create_statement(firm_id: i64, input: NewStatement<'_>) -> laravel:
         let net_cents = gross_cents.checked_sub(input.fee_cents).and_then(|n| n.checked_sub(expenses_cents)).and_then(|n| n.checked_sub(input.tax_cents)).filter(|n| *n >= 0)
             .ok_or_else(|| field_error("net_cents", "O valor líquido não pode ser negativo."))?;
         if input.fee_cents > 0 {
-            let authorization_id = input.authorization_id.ok_or_else(|| field_error("authorization_id", "Registre uma autorização válida para reter honorários."))?;
-            let authorization = tx.query("SELECT contact_id,legal_case_id,
-                    (revoked_at IS NOT NULL AND (revoked_at AT TIME ZONE 'America/Sao_Paulo')::date <= $3::date),kind,signed_on::text
-                FROM fee_retention_authorizations WHERE firm_id=$1 AND id=$2 FOR SHARE")
-                .bind(firm_id).bind(authorization_id).bind(input.transferred_on)
-                .select_one_as::<(i64,Option<i64>,bool,String,Option<String>)>().await?.ok_or_else(|| laravel::abort(404))?;
-            let signed_after_transfer = authorization.3 == "autorizacao_especial"
-                && authorization.4.as_deref().is_some_and(|signed_on| signed_on > input.transferred_on);
-            if authorization.0 != contact_id || authorization.2 || signed_after_transfer || receipts.iter().any(|r| authorization.1.is_some_and(|case_id| r.legal_case_id != Some(case_id))) {
-                return Err(field_error("authorization_id", "A autorização está revogada ou não corresponde ao cliente e processo."));
+            match (input.authorization_id, retention_agreement_id) {
+                (Some(authorization_id), None) => {
+                    let authorization = tx.query("SELECT contact_id,legal_case_id,
+                            (revoked_at IS NOT NULL AND (revoked_at AT TIME ZONE 'America/Sao_Paulo')::date <= $3::date),kind,signed_on::text
+                        FROM fee_retention_authorizations WHERE firm_id=$1 AND id=$2 FOR SHARE")
+                        .bind(firm_id).bind(authorization_id).bind(input.transferred_on)
+                        .select_one_as::<(i64,Option<i64>,bool,String,Option<String>)>().await?.ok_or_else(|| laravel::abort(404))?;
+                    let signed_after_transfer = authorization.3 == "autorizacao_especial"
+                        && authorization.4.as_deref().is_some_and(|signed_on| signed_on > input.transferred_on);
+                    if authorization.0 != contact_id || authorization.2 || signed_after_transfer || receipts.iter().any(|r| authorization.1.is_some_and(|case_id| r.legal_case_id != Some(case_id))) {
+                        return Err(field_error("authorization_id", "A autorização está revogada ou não corresponde ao cliente e processo."));
+                    }
+                }
+                (None, Some(agreement_id)) => {
+                    let agreement = tx.query("SELECT a.legal_case_id,COALESCE(a.client_contact_id,lc.contact_id),a.retention_clause_encrypted IS NOT NULL,
+                            a.effective_on <= $3::date AND NOT EXISTS(SELECT 1 FROM case_fee_agreements newer
+                                WHERE newer.firm_id=a.firm_id AND newer.legal_case_id=a.legal_case_id
+                                  AND newer.version>a.version AND newer.effective_on <= $3::date)
+                        FROM case_fee_agreements a JOIN legal_cases lc ON lc.firm_id=a.firm_id AND lc.id=a.legal_case_id
+                        WHERE a.firm_id=$1 AND a.id=$2 FOR SHARE OF a")
+                        .bind(firm_id).bind(agreement_id).bind(input.transferred_on)
+                        .select_one_as::<(i64,Option<i64>,bool,bool)>().await?
+                        .ok_or_else(|| laravel::abort(404))?;
+                    if agreement.1 != Some(contact_id)
+                        || !agreement.2
+                        || !agreement.3
+                        || receipts.iter().any(|receipt| receipt.legal_case_id != Some(agreement.0))
+                    {
+                        return Err(field_error(
+                            "case_fee_agreement_id",
+                            "O acordo ou os recibos não correspondem ao cliente e processo selecionados.",
+                        ));
+                    }
+                }
+                _ => {
+                    return Err(field_error(
+                        "authorization_id",
+                        "Registre uma autorização ou selecione um acordo com cláusula de retenção.",
+                    ));
+                }
             }
         }
+        let statement_authorization_id = if input.fee_cents > 0 && retention_agreement_id.is_some() {
+            None
+        } else {
+            input.authorization_id
+        };
+        let statement_fee_agreement_id = if input.fee_cents > 0 {
+            retention_agreement_id
+        } else {
+            None
+        };
         let year: i16 = input.transferred_on[..4].parse().map_err(|_| field_error("transferred_on", "Informe uma data válida."))?;
         let categories = tx.query("SELECT id,code FROM finance_categories WHERE firm_id=$1 AND code IN ('valores_terceiros','honorarios_contratuais','reembolso_despesas') AND active ORDER BY id FOR SHARE")
             .bind(firm_id).select_as::<(i64,String)>().await?;
@@ -615,10 +686,10 @@ pub async fn create_statement(firm_id: i64, input: NewStatement<'_>) -> laravel:
             let fee_liability_entry_id=if fee>0 { Some(finance::create_entry_tx(tx,firm_id,finance::NewEntry{account_id:receipt.account_id,category_id:liability,amount_cents:fee,direction:"saida",occurred_on:input.transferred_on,competence_month:&competence,description:"Retenção autorizada de honorários",contact_id:Some(contact_id),legal_case_id:None,created_by:input.created_by,audit_user_id:input.audit_user_id}).await?) } else { None };
             let expense_liability_entry_id=if expense>0 { Some(finance::create_entry_tx(tx,firm_id,finance::NewEntry{account_id:receipt.account_id,category_id:liability,amount_cents:expense,direction:"saida",occurred_on:input.transferred_on,competence_month:&competence,description:"Retenção de reembolso de despesas",contact_id:Some(contact_id),legal_case_id:None,created_by:input.created_by,audit_user_id:input.audit_user_id}).await?) } else { None };
             let tax_liability_entry_id=if tax>0 { Some(finance::create_entry_tx(tx,firm_id,finance::NewEntry{account_id:receipt.account_id,category_id:liability,amount_cents:tax,direction:"saida",occurred_on:input.transferred_on,competence_month:&competence,description:"Tributo retido na prestação de contas",contact_id:Some(contact_id),legal_case_id:None,created_by:input.created_by,audit_user_id:input.audit_user_id}).await?) } else { None };
-            tx.query("INSERT INTO client_fund_statement_items(firm_id,statement_id,receipt_id,legal_case_id,origin,cleared_on,gross_cents,fee_cents,expense_cents,tax_cents,net_cents,authorization_id,fee_entry_id,payout_entry_id,fee_liability_entry_id,expense_liability_entry_id,tax_liability_entry_id)
-                VALUES($1,$2,$3,$4,$5,$6::date,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)")
+            tx.query("INSERT INTO client_fund_statement_items(firm_id,statement_id,receipt_id,legal_case_id,origin,cleared_on,gross_cents,fee_cents,expense_cents,tax_cents,net_cents,authorization_id,case_fee_agreement_id,fee_entry_id,payout_entry_id,fee_liability_entry_id,expense_liability_entry_id,tax_liability_entry_id)
+                VALUES($1,$2,$3,$4,$5,$6::date,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)")
                 .bind(firm_id).bind(statement_id).bind(receipt.id).bind(receipt.legal_case_id).bind(&receipt.origin).bind(&receipt.cleared_on).bind(gross).bind(fee).bind(expense).bind(tax).bind(net)
-                .bind(input.authorization_id).bind(fee_entry_id).bind(payout_entry_id).bind(fee_liability_entry_id).bind(expense_liability_entry_id).bind(tax_liability_entry_id).insert().await?;
+                .bind(statement_authorization_id).bind(statement_fee_agreement_id).bind(fee_entry_id).bind(payout_entry_id).bind(fee_liability_entry_id).bind(expense_liability_entry_id).bind(tax_liability_entry_id).insert().await?;
         }
         for (expense_id,amount,entry_id) in &expense_entries {
             let expense = expenses.iter().find(|expense| expense.id == *expense_id).ok_or_else(||laravel::abort(500))?;
@@ -630,7 +701,12 @@ pub async fn create_statement(firm_id: i64, input: NewStatement<'_>) -> laravel:
         let remaining=tx.query("SELECT COALESCE(sum(r.gross_cents),0)-COALESCE(sum(x.used_cents),0) FROM client_fund_receipts r LEFT JOIN LATERAL (SELECT sum(i.gross_cents) used_cents FROM client_fund_statement_items i JOIN client_fund_statements s ON s.firm_id=i.firm_id AND s.id=i.statement_id WHERE i.firm_id=r.firm_id AND i.receipt_id=r.id AND NOT EXISTS(SELECT 1 FROM client_fund_statement_reversals sr WHERE sr.firm_id=s.firm_id AND sr.statement_id=s.id)) x ON TRUE WHERE r.firm_id=$1 AND r.contact_id=$2 AND NOT EXISTS(SELECT 1 FROM client_fund_receipt_reversals rr WHERE rr.firm_id=r.firm_id AND rr.receipt_id=r.id)")
             .bind(firm_id).bind(contact_id).scalar::<i64>().await?.unwrap_or(0);
         if remaining == 0 { tx.query("DELETE FROM client_fund_bank_details WHERE firm_id=$1 AND contact_id=$2").bind(firm_id).bind(contact_id).delete().await?; }
-        audit(tx,firm_id,input.audit_user_id,"finance.client_fund.statement.created","ClientFundStatement",statement_id,json!({"kind":"prestacao_contas","receipt_ids":receipt_ids,"expense_ids":expense_ids})).await?;
+        let metadata = if let Some(agreement_id) = statement_fee_agreement_id {
+            json!({"kind":"prestacao_contas","receipt_ids":receipt_ids,"expense_ids":expense_ids,"fee_basis_kind":"case_fee_agreement","case_fee_agreement_id":agreement_id})
+        } else {
+            json!({"kind":"prestacao_contas","receipt_ids":receipt_ids,"expense_ids":expense_ids})
+        };
+        audit(tx,firm_id,input.audit_user_id,"finance.client_fund.statement.created","ClientFundStatement",statement_id,metadata).await?;
         Ok(statement_id)
     }).await
 }
@@ -810,16 +886,17 @@ pub async fn statement_items(firm_id: i64, statement_id: i64) -> laravel::Result
         expense_cents: String,
         tax_cents: String,
         net_cents: String,
+        case_fee_agreement_id: Option<i64>,
         authorization_kind: Option<String>,
         authorization_reference: Option<String>,
         authorization_clause: Option<Encrypted<String>>,
         authorization_signed_on: Option<String>,
     }
-    db::query!(
+    let rows = db::query!(
         "SELECT i.receipt_id,i.origin,i.cleared_on::text AS cleared_on,i.legal_case_id,
         CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE lc.case_number END AS case_reference,
         i.gross_cents::text AS gross_cents,i.fee_cents::text AS fee_cents,i.expense_cents::text AS expense_cents,
-        i.tax_cents::text AS tax_cents,i.net_cents::text AS net_cents,
+        i.tax_cents::text AS tax_cents,i.net_cents::text AS net_cents,i.case_fee_agreement_id,
         a.kind AS authorization_kind,a.document_reference AS authorization_reference,
         a.clause_encrypted AS authorization_clause,a.signed_on::text AS authorization_signed_on
         FROM client_fund_statement_items i LEFT JOIN legal_cases lc ON lc.firm_id=i.firm_id AND lc.id=i.legal_case_id
@@ -828,9 +905,28 @@ pub async fn statement_items(firm_id: i64, statement_id: i64) -> laravel::Result
     )
     .select_as::<StoredItem>()
     .await?
-    .into_iter()
-    .map(|row| {
-        Ok(StatementItemRow {
+    .into_iter();
+    let mut items = Vec::new();
+    for row in rows {
+        let (authorization_kind, authorization_reference, authorization_clause, authorization_signed_on) =
+            if let Some(agreement_id) = row.case_fee_agreement_id {
+                let agreement = case_fees::agreement(firm_id, agreement_id).await?;
+                let clause = case_fees::retention_clause(firm_id, agreement_id).await?;
+                (
+                    Some("case_fee_agreement".to_owned()),
+                    agreement.contract_reference,
+                    clause,
+                    agreement.contract_reference_date,
+                )
+            } else {
+                (
+                    row.authorization_kind,
+                    row.authorization_reference,
+                    row.authorization_clause.map(|value| value.as_str().to_owned()),
+                    row.authorization_signed_on,
+                )
+            };
+        items.push(StatementItemRow {
             receipt_id: row.receipt_id,
             origin: row.origin,
             cleared_on: row.cleared_on,
@@ -841,13 +937,13 @@ pub async fn statement_items(firm_id: i64, statement_id: i64) -> laravel::Result
             expense_cents: row.expense_cents,
             tax_cents: row.tax_cents,
             net_cents: row.net_cents,
-            authorization_kind: row.authorization_kind,
-            authorization_reference: row.authorization_reference,
-            authorization_clause: row.authorization_clause.map(|value| value.as_str().to_owned()),
-            authorization_signed_on: row.authorization_signed_on,
-        })
-    })
-    .collect()
+            authorization_kind,
+            authorization_reference,
+            authorization_clause,
+            authorization_signed_on,
+        });
+    }
+    Ok(items)
 }
 
 pub async fn statement_expenses(firm_id: i64, statement_id: i64) -> laravel::Result<Vec<StatementExpenseRow>> {

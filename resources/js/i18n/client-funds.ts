@@ -14,7 +14,7 @@ export const clientFundsText = {
     transitAccountWarning:
         'A conta transitória de terceiros é recomendada; será solicitada confirmação antes do registro.',
     statementExplanation:
-        'Selecione recibos de um único cliente. As despesas precisam estar pendentes de reembolso e ter comprovante. A confirmação cria o snapshot imutável e seus lançamentos em uma transação.',
+        'Selecione recibos de um único cliente. As despesas precisam estar pendentes de reembolso e ter comprovante. Para reter honorários, use uma autorização válida ou a cláusula de retenção de um acordo do mesmo processo. A confirmação cria o snapshot imutável e seus lançamentos em uma transação.',
     bankDetailsExplanation:
         'Os dados bancários e chaves PIX ficam criptografados e são apagados quando o saldo do cliente chega a zero. Também podem ser removidos manualmente.',
     noMembers: 'Documento destinado ao cliente.',
@@ -89,7 +89,9 @@ export const clientFundsText = {
     noEligibleExpenses: 'Nenhuma despesa elegível com comprovante.',
     expenseLabel: 'Despesa',
     feeRetained: 'Honorários retidos (R$)',
-    authorizationUsed: 'Autorização usada',
+    authorizationUsed: 'Autorização registrada (alternativa)',
+    caseFeeAgreementUsed: 'Acordo com cláusula de retenção (alternativa)',
+    caseFeeAgreementExplanation: 'A cláusula de retenção do acordo escolhido será registrada como base da retenção.',
     selectIfRetained: 'Selecione se houver retenção',
     taxRetained: 'Tributo retido (R$)',
     taxDescription: 'Descrição do tributo (opcional)',

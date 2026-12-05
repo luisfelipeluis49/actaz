@@ -3,6 +3,7 @@ pub mod appointment;
 pub mod caderno_run;
 pub mod calendar_entry;
 pub mod case_expense;
+pub mod case_fee;
 pub mod case_member;
 pub mod contact;
 pub mod contact_consent;
@@ -48,6 +49,10 @@ pub use appointment::{Appointment, AppointmentFactory, AppointmentPolicy};
 pub use caderno_run::{CadernoRun, CadernoRunPolicy};
 pub use calendar_entry::{CalendarEntry, CalendarEntryFactory, CalendarEntryPolicy};
 pub use case_expense::{CaseExpense, CaseExpensePolicy, CaseExpenseReceipt, CaseExpenseReceiptPolicy};
+pub use case_fee::{
+    CaseFeeAgreement, CaseFeeAgreementPolicy, CaseFeeEvent, CaseFeeEventPolicy, SucumbenciaSplitAgreement,
+    SucumbenciaSplitAgreementPolicy,
+};
 pub use case_member::{CaseMember, CaseMemberPolicy};
 pub use contact::{Contact, ContactFactory, ContactPolicy};
 pub use court::{Court, CourtCalendarYear, CourtPolicy, CourtUnit};

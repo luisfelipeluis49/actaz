@@ -1157,6 +1157,15 @@ pub async fn create_titles(firm_id: i64, input: NewTitle<'_>) -> laravel::Result
     db::transaction(async |tx| create_titles_tx(tx, firm_id, input).await).await
 }
 
+fn expected_title_nature(kind: &str, category_code: &str) -> Option<&'static str> {
+    match (kind, category_code) {
+        (_, "sucumbencia_devida_advogado" | "sucumbencia_pendente_rateio") => Some("passivo_terceiros"),
+        ("pagar", _) => Some("despesa"),
+        ("receber", _) => Some("receita"),
+        _ => None,
+    }
+}
+
 pub(crate) async fn create_titles_tx(
     tx: &mut AnyTransaction<'_>,
     firm_id: i64,
@@ -1210,15 +1219,15 @@ pub(crate) async fn create_titles_tx(
         .await?
         .first()
         .ok_or_else(|| laravel::abort(404))?;
-    let nature = tx
-        .query("SELECT nature FROM finance_categories WHERE firm_id = $1 AND id = $2 AND active FOR SHARE")
+    let (nature, category_code) = tx
+        .query("SELECT nature,code FROM finance_categories WHERE firm_id = $1 AND id = $2 AND active FOR SHARE")
         .bind(firm_id)
         .bind(input.category_id)
-        .scalar::<String>()
+        .select_one_as::<(String, String)>()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
-    let expected = if input.kind == "receber" { "receita" } else { "despesa" };
-    if !["pagar", "receber"].contains(&input.kind) || nature != expected {
+    let expected = expected_title_nature(input.kind, &category_code);
+    if expected.is_none_or(|expected| nature != expected) {
         let mut errors = InvalidInput::new();
         errors.add(
             "category_id",
@@ -1428,11 +1437,9 @@ pub async fn create_title_in_transaction(
     if competence.day() != 1 {
         return Err(laravel::abort(422));
     }
-    let expected_nature = match input.kind {
-        "pagar" => "despesa",
-        "receber" => "receita",
-        _ => return Err(laravel::abort(422)),
-    };
+    if !["pagar", "receber"].contains(&input.kind) {
+        return Err(laravel::abort(422));
+    }
     let encrypted = crypt::encrypt_string(input.description)?;
     tx.query("SELECT id FROM firms WHERE id=$1 FOR UPDATE")
         .bind(firm_id)
@@ -1440,14 +1447,14 @@ pub async fn create_title_in_transaction(
         .await?
         .first()
         .ok_or_else(|| laravel::abort(404))?;
-    let nature = tx
-        .query("SELECT nature FROM finance_categories WHERE firm_id=$1 AND id=$2 AND active FOR SHARE")
+    let (nature, category_code) = tx
+        .query("SELECT nature,code FROM finance_categories WHERE firm_id=$1 AND id=$2 AND active FOR SHARE")
         .bind(firm_id)
         .bind(input.category_id)
-        .scalar::<String>()
+        .select_one_as::<(String, String)>()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
-    if nature != expected_nature {
+    if expected_title_nature(input.kind, &category_code).is_none_or(|expected| nature != expected) {
         return Err(laravel::abort(422));
     }
     if let Some(account_id) = input.default_account_id {
@@ -1704,10 +1711,10 @@ async fn settle_title_tx_source(
         .first()
         .ok_or_else(|| laravel::abort(404))?;
     let category = tx
-        .query("SELECT nature,active FROM finance_categories WHERE firm_id=$1 AND id=$2 FOR SHARE")
+        .query("SELECT nature,code,active FROM finance_categories WHERE firm_id=$1 AND id=$2 FOR SHARE")
         .bind(firm_id)
         .bind(snapshot.0)
-        .select_one_as::<(String, bool)>()
+        .select_one_as::<(String, String, bool)>()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
     let account = tx
@@ -1717,7 +1724,7 @@ async fn settle_title_tx_source(
         .select_one_as::<(String, bool)>()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
-    if !account.1 || !category.1 {
+    if !account.1 || !category.2 {
         let mut errors = InvalidInput::new();
         errors.add("account_id", "Selecione uma conta e categoria ativas.");
         return Err(errors.into());
@@ -1730,6 +1737,22 @@ async fn settle_title_tx_source(
         .await?
         .ok_or_else(|| laravel::abort(404))?;
     crate::services::case_expenses::lock_title_expenses_tx(tx, firm_id, title_id).await?;
+    let sucumbencia_title = tx
+        .query("SELECT EXISTS(SELECT 1 FROM case_fee_event_titles ft JOIN case_fee_events e ON e.firm_id=ft.firm_id AND e.id=ft.event_id
+            WHERE ft.firm_id=$1 AND ft.finance_title_id=$2 AND e.event_kind='sucumbencia')")
+        .bind(firm_id)
+        .bind(title_id)
+        .scalar::<bool>()
+        .await?
+        .unwrap_or(false);
+    if sucumbencia_title && input.desconto_cents > 0 {
+        let mut errors = InvalidInput::new();
+        errors.add(
+            "desconto_brl",
+            "Não aplique descontos em honorários de sucumbência; os valores recíprocos devem permanecer independentes.",
+        );
+        return Err(errors.into());
+    }
     let provider_charge_status = if let Some(provider) = provider.as_ref() {
         Some(
             tx.query("SELECT status FROM finance_charges WHERE firm_id=$1 AND id=$2 AND title_id=$3 FOR UPDATE")
@@ -1772,12 +1795,10 @@ async fn settle_title_tx_source(
             late_after_cancellation: false,
         });
     }
-    let expected = if title.2 == "pagar" {
-        ("saida", "despesa")
-    } else {
-        ("entrada", "receita")
-    };
-    if category.0 != expected.1 {
+    let expected_direction = if title.2 == "pagar" { "saida" } else { "entrada" };
+    if title.1 == "cancelado"
+        || expected_title_nature(&title.2, &category.1).is_none_or(|expected| category.0 != expected)
+    {
         let mut errors = InvalidInput::new();
         errors.add("title_id", "Este título não pode receber baixa.");
         return Err(errors.into());
@@ -1829,7 +1850,7 @@ async fn settle_title_tx_source(
         .bind(input.account_id)
         .bind(title.3)
         .bind(amount)
-        .bind(expected.0)
+        .bind(expected_direction)
         .bind(input.paid_on)
         .bind(&title.4)
         .bind(&encrypted)
@@ -1869,6 +1890,15 @@ async fn settle_title_tx_source(
     )
     .await?;
     crate::services::case_expenses::sync_title_lifecycle_tx(tx, firm_id, title_id).await?;
+    crate::services::case_fees::sync_event_after_title_settlement_tx(
+        tx,
+        firm_id,
+        title_id,
+        input.paid_on,
+        input.created_by,
+        input.audit_user_id,
+    )
+    .await?;
     if let Some(provider) = provider.as_ref() {
         tx.query("INSERT INTO finance_charge_settlements(firm_id,charge_id,provider,provider_payment_id,kind,entry_id) VALUES($1,$2,$3,$4,'receipt',$5)")
             .bind(firm_id)
@@ -1944,33 +1974,16 @@ async fn settle_title_tx_source(
 }
 
 pub async fn cancel_title(firm_id: i64, title_id: i64, reason: &str, audit_user_id: i64) -> laravel::Result<()> {
-    if reason.trim().is_empty() || reason.chars().count() > 160 {
-        let mut errors = InvalidInput::new();
-        errors.add("reason", "Informe o motivo do cancelamento (até 160 caracteres).");
-        return Err(errors.into());
-    }
     db::transaction(async |tx| {
-        tx.query("SELECT id FROM firms WHERE id=$1 FOR UPDATE").bind(firm_id).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
-        let row = tx.query("SELECT kind,status FROM finance_titles WHERE firm_id=$1 AND id=$2 FOR UPDATE").bind(firm_id).bind(title_id).select_one_as::<(String,String)>().await?.ok_or_else(|| laravel::abort(404))?;
-        if tx.query("SELECT EXISTS(SELECT 1 FROM invoices WHERE firm_id=$1 AND (receivable_title_id=$2 OR expense_receivable_title_id=$2))")
-            .bind(firm_id).bind(title_id).scalar::<bool>().await?.unwrap_or(false) {
-            let mut errors = InvalidInput::new();
-            errors.add("reason", "Título vinculado à fatura; cancele pela fatura.");
-            return Err(errors.into());
-        }
-        let active = tx.query("SELECT EXISTS(SELECT 1 FROM finance_title_settlements WHERE firm_id=$1 AND title_id=$2 AND reversed_by_entry_id IS NULL)").bind(firm_id).bind(title_id).scalar::<bool>().await?.unwrap_or(false);
-        if active || row.1 == "cancelado" { let mut errors=InvalidInput::new(); errors.add("reason", "Só é possível cancelar títulos sem baixas ativas."); return Err(errors.into()); }
-        tx.query("UPDATE finance_titles SET status='cancelado',cancellation_reason=$1 WHERE firm_id=$2 AND id=$3").bind(reason).bind(firm_id).bind(title_id).update().await?;
-        tx.query("UPDATE collection_outbox SET status='cancelado' WHERE firm_id=$1 AND title_id=$2 AND status='pendente'")
-            .bind(firm_id).bind(title_id).update().await?;
-        tx.query("UPDATE collection_reminders SET active=false WHERE firm_id=$1 AND title_id=$2 AND active=true")
-            .bind(firm_id).bind(title_id).update().await?;
-        crate::services::case_expenses::sync_title_lifecycle_tx(tx, firm_id, title_id).await?;
-        crate::services::payments::cancel_title_charges_tx(tx, firm_id, title_id).await?;
-        audit_tx(tx, AuditEvent { firm_id, user_id: audit_user_id, action: "finance.title.cancelled", subject_type: "FinanceTitle",
-            subject_id: Some(title_id), subject_key: None, metadata: json!({"kind": row.0}) }).await?;
-        Ok(())
-    }).await
+        tx.query("SELECT id FROM firms WHERE id=$1 FOR UPDATE")
+            .bind(firm_id)
+            .select_as::<(i64,)>()
+            .await?
+            .first()
+            .ok_or_else(|| laravel::abort(404))?;
+        cancel_title_in_transaction(tx, firm_id, title_id, reason, audit_user_id).await
+    })
+    .await
 }
 
 /// Cancel a title inside a caller-owned transaction (used by atomic invoice cancellation).
@@ -1981,11 +1994,6 @@ pub async fn cancel_title_in_transaction(
     reason: &str,
     audit_user_id: i64,
 ) -> laravel::Result<()> {
-    if reason.trim().is_empty() || reason.chars().count() > 160 {
-        let mut errors = InvalidInput::new();
-        errors.add("reason", "Informe o motivo do cancelamento (até 160 caracteres).");
-        return Err(errors.into());
-    }
     let row = tx
         .query("SELECT kind,status FROM finance_titles WHERE firm_id=$1 AND id=$2 FOR UPDATE")
         .bind(firm_id)
@@ -1993,6 +2001,28 @@ pub async fn cancel_title_in_transaction(
         .select_one_as::<(String, String)>()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
+    let fee_linked = tx
+        .query("SELECT EXISTS(SELECT 1 FROM case_fee_event_titles WHERE firm_id=$1 AND finance_title_id=$2)")
+        .bind(firm_id)
+        .bind(title_id)
+        .scalar::<bool>()
+        .await?
+        .unwrap_or(false);
+    let fee_event_cancel_in_progress = tx
+        .query("SELECT COALESCE(current_setting('actaz.case_fee_title_cancel',true),'')='on'")
+        .scalar::<bool>()
+        .await?
+        .unwrap_or(false);
+    if fee_linked && !fee_event_cancel_in_progress {
+        let mut errors = InvalidInput::new();
+        errors.add("reason", "Use o cancelamento do evento de honorários");
+        return Err(errors.into());
+    }
+    if reason.trim().is_empty() || reason.chars().count() > 160 {
+        let mut errors = InvalidInput::new();
+        errors.add("reason", "Informe o motivo do cancelamento (até 160 caracteres).");
+        return Err(errors.into());
+    }
     let invoice_linked = tx
         .query("SELECT EXISTS(SELECT 1 FROM invoices WHERE firm_id=$1 AND (receivable_title_id=$2 OR expense_receivable_title_id=$2))")
         .bind(firm_id)
@@ -2193,6 +2223,15 @@ pub(crate) async fn undo_title_settlement_tx(
                 AND NOT EXISTS (SELECT 1 FROM collection_outbox o WHERE o.firm_id=r.firm_id AND o.reminder_id=r.id AND o.status='enviado')")
             .bind(firm_id).bind(snapshot.0).bind(now).update().await?;
     crate::services::case_expenses::sync_title_lifecycle_tx(tx, firm_id, snapshot.0).await?;
+    crate::services::case_fees::sync_event_after_title_reversal_tx(
+        tx,
+        firm_id,
+        snapshot.0,
+        reversed_on,
+        created_by,
+        audit_user_id,
+    )
+    .await?;
     audit_tx(
         tx,
         AuditEvent {

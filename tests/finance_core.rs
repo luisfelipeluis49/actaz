@@ -1034,8 +1034,20 @@ async fn rule_20_new_firms_seed_categories_by_firm(_app: Application) -> laravel
         .scalar::<i64>()
         .await?
         .unwrap();
-    assert_eq!(count, 16);
-    assert_eq!(other_count, 16);
+    assert_eq!(count, 18);
+    assert_eq!(other_count, 18);
+    for code in ["sucumbencia_pendente_rateio", "sucumbencia_devida_advogado"] {
+        assert_eq!(
+            query!("SELECT count(*) FROM finance_categories WHERE firm_id={one.id} AND code={code} AND nature='passivo_terceiros'")
+                .scalar::<i64>().await?,
+            Some(1)
+        );
+        assert_eq!(
+            query!("SELECT count(*) FROM finance_categories WHERE firm_id={two.id} AND code={code} AND nature='passivo_terceiros'")
+                .scalar::<i64>().await?,
+            Some(1)
+        );
+    }
     Ok(())
 }
 

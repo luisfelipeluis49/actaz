@@ -75,6 +75,7 @@ interface Props {
     firm: { id: number; name: string };
     can_manage: boolean;
     can_log_expenses: boolean;
+    can_view_fees: boolean;
     practice_areas: { value: string; label: string }[];
     legal_case: CaseView;
     client: { id: number; name: string; email: string | null; phone: string | null } | null;
@@ -119,6 +120,7 @@ export default function Show({
     firm,
     can_manage,
     can_log_expenses,
+    can_view_fees,
     practice_areas,
     legal_case,
     client,
@@ -185,6 +187,14 @@ export default function Show({
                         className="whitespace-nowrap border-b-2 border-transparent px-4 py-3 text-sm text-slate-600 hover:border-slate-300"
                     >
                         Despesas
+                    </Link>
+                )}
+                {can_view_fees && (
+                    <Link
+                        href={`/erp/juridico/cases/${legal_case.id}/honorarios`}
+                        className="whitespace-nowrap border-b-2 border-transparent px-4 py-3 text-sm text-slate-600 hover:border-slate-300"
+                    >
+                        Honorários
                     </Link>
                 )}
             </nav>

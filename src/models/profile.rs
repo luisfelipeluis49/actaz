@@ -53,6 +53,9 @@ pub struct FirmUser {
     pub profile_id: i64,
     #[default]
     pub active: bool,
+    #[default]
+    /// Legal relationship to the firm, used for sucumbência ownership and splits.
+    pub vinculo: String,
     /// Removed from the firm (#105): a soft delete, never reactivated. `active` is then `false`.
     pub removed_at: Option<Timestamp>,
     pub supervision_kind: Option<String>,

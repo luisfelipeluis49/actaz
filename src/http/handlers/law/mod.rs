@@ -1,3 +1,4 @@
+pub mod case_fees;
 pub mod case_members;
 pub mod cases;
 // Court calendar (#25)

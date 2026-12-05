@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{FinancePolicy, LegalCase, SealedCaseView, User};
-use crate::services::{client_funds, crm_funnel::field_error, finance};
+use crate::services::{case_fees, client_funds, crm_funnel::field_error, finance};
 
 const PATH: &str = "/erp/financeiro/valores-de-terceiros";
 
@@ -55,6 +55,16 @@ struct ClientChoice {
 struct CaseChoice {
     id: i64,
     contact_id: Option<i64>,
+    reference: String,
+}
+
+#[derive(Serialize)]
+struct RetentionAgreementChoice {
+    id: i64,
+    legal_case_id: i64,
+    contact_id: i64,
+    version: i32,
+    case_reference: String,
     reference: String,
 }
 
@@ -139,6 +149,7 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
         .get()
         .await?;
     let mut case_options = Vec::new();
+    let mut retention_agreements = Vec::new();
     for case in cases {
         let reference = case
             .text()
@@ -146,6 +157,22 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
             .unwrap_or_else(|| "Processo restrito".to_owned());
         if case.is_sealed {
             SealedCaseView::record(user.id, &case, "client_fund_case_option").await?;
+        }
+        for agreement in case_fees::agreements(ctx.firm.id, case.id).await? {
+            if agreement.has_retention_clause
+                && let Some(contact_id) = agreement.client_contact_id
+            {
+                retention_agreements.push(RetentionAgreementChoice {
+                    id: agreement.id,
+                    legal_case_id: agreement.legal_case_id,
+                    contact_id,
+                    version: agreement.version,
+                    case_reference: reference.clone(),
+                    reference: agreement
+                        .contract_reference
+                        .unwrap_or_else(|| format!("Acordo v{}", agreement.version)),
+                });
+            }
         }
         case_options.push(CaseChoice {
             id: case.id,
@@ -200,7 +227,7 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
         Vec::new()
     };
     Ok(inertia::render("Erp/Finance/ClientFunds",props!{firm=>ctx.firm,receipts=>receipts,balances=>balances,statements=>statements,
-        authorizations=>authorizations,cases=>case_options,clients=>clients,accounts=>accounts,expenses=>expense_options,bank_details=>bank_details,can_manage=>can_manage})
+        authorizations=>authorizations,retention_agreements=>retention_agreements,cases=>case_options,clients=>clients,accounts=>accounts,expenses=>expense_options,bank_details=>bank_details,can_manage=>can_manage})
         .without_ssr().encrypt_history(true).with_header("cache-control","private, no-store"))
 }
 
@@ -428,6 +455,7 @@ async fn reverse_receipt(
 struct StatementTargets {
     receipt_ids: Vec<Value>,
     authorization_id: Option<Value>,
+    case_fee_agreement_id: Option<Value>,
     expense_ids: Vec<Value>,
     holding_account_id: Option<Value>,
     firm_account_id: Option<Value>,
@@ -438,6 +466,7 @@ struct StatementTargets {
 struct StatementInput {
     receipt_ids: Vec<i64>,
     authorization_id: Option<i64>,
+    case_fee_agreement_id: Option<i64>,
     fee_cents: String,
     expense_ids: Vec<i64>,
     tax_cents: String,
@@ -473,6 +502,19 @@ async fn store_statement(Authenticated(user): Authenticated<User>, request: Requ
             if case.is_sealed {
                 SealedCaseView::record(user.id, &case, "client_fund_statement").await?;
             }
+        }
+    }
+    let case_fee_agreement_id = target_id(targets.case_fee_agreement_id.as_ref());
+    if let Some(id) = case_fee_agreement_id {
+        ensure_exists(ctx.firm.id, "case_fee_agreements", id).await?;
+        let firm_id = ctx.firm.id;
+        let case_id = db::query!("SELECT legal_case_id FROM case_fee_agreements WHERE firm_id={firm_id} AND id={id}")
+            .scalar::<i64>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+        let case = LegalCase::find_visible(user.id, firm_id, case_id).await?;
+        if case.is_sealed {
+            SealedCaseView::record(user.id, &case, "client_fund_statement").await?;
         }
     }
     let expense_ids = target_ids(&targets.expense_ids)?;
@@ -512,6 +554,8 @@ async fn store_statement(Authenticated(user): Authenticated<User>, request: Requ
     }
     let input: StatementInput = request.validate().await?;
     if input.receipt_ids != receipt_ids
+        || input.authorization_id != target_id(targets.authorization_id.as_ref())
+        || input.case_fee_agreement_id != case_fee_agreement_id
         || input.expense_ids != expense_ids
         || input.holding_account_id != holding
         || input.firm_account_id != firm_account
@@ -531,25 +575,32 @@ async fn store_statement(Authenticated(user): Authenticated<User>, request: Requ
         .ok()
         .filter(|n| *n >= 0)
         .ok_or_else(|| field_error("tax_cents", "Informe um valor válido."))?;
-    let id = client_funds::create_statement(
-        ctx.firm.id,
-        client_funds::NewStatement {
-            receipt_ids: &receipt_ids,
-            fee_cents: fee,
-            authorization_id: input.authorization_id,
-            expense_ids: &expense_ids,
-            tax_cents: tax,
-            tax_description: input.tax_description.as_deref(),
-            holding_account_id: holding,
-            firm_account_id: firm_account,
-            destination_account_id: destination,
-            transferred_on: &input.transferred_on,
-            proof_reference: &input.proof_reference,
-            created_by: ctx.membership.id,
-            audit_user_id: user.id,
-        },
-    )
-    .await?;
+    if input.authorization_id.is_some() && case_fee_agreement_id.is_some() {
+        return Err(field_error(
+            "authorization_id",
+            "Escolha uma única base para a retenção de honorários.",
+        ));
+    }
+    let statement = client_funds::NewStatement {
+        receipt_ids: &receipt_ids,
+        fee_cents: fee,
+        authorization_id: input.authorization_id,
+        expense_ids: &expense_ids,
+        tax_cents: tax,
+        tax_description: input.tax_description.as_deref(),
+        holding_account_id: holding,
+        firm_account_id: firm_account,
+        destination_account_id: destination,
+        transferred_on: &input.transferred_on,
+        proof_reference: &input.proof_reference,
+        created_by: ctx.membership.id,
+        audit_user_id: user.id,
+    };
+    let id = if let Some(agreement_id) = case_fee_agreement_id {
+        client_funds::create_statement_with_case_fee_agreement(ctx.firm.id, agreement_id, statement).await?
+    } else {
+        client_funds::create_statement(ctx.firm.id, statement).await?
+    };
     Ok(Redirect::to(format!("{PATH}/prestacoes/{id}")))
 }
 

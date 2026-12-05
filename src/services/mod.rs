@@ -11,6 +11,7 @@ pub mod retention;
 // Domicílio Judicial Eletrônico for client companies (#82)
 pub mod bank_reconciliation;
 pub mod case_expenses;
+pub mod case_fees;
 pub mod client_funds;
 pub mod contact_intake;
 pub mod contact_merge;
