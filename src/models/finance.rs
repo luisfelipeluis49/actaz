@@ -35,6 +35,61 @@ pub struct BankStatementLine {
     pub created_at: Timestamp,
 }
 
+#[model]
+pub struct ClientFundReceipt {
+    pub id: i64,
+    pub firm_id: i64,
+    pub contact_id: i64,
+    pub legal_case_id: Option<i64>,
+    pub origin: String,
+    pub gross_cents: i64,
+    pub cleared_on: Date,
+    #[serde(skip)]
+    pub description_encrypted: String,
+    pub account_id: i64,
+    pub entry_id: i64,
+    pub created_by: i64,
+    pub created_at: Timestamp,
+}
+
+#[model]
+pub struct FeeRetentionAuthorization {
+    pub id: i64,
+    pub firm_id: i64,
+    pub contact_id: i64,
+    pub legal_case_id: Option<i64>,
+    pub kind: String,
+    pub document_reference: String,
+    #[serde(skip)]
+    pub clause_encrypted: Option<String>,
+    pub signed_on: Option<Date>,
+    pub revoked_at: Option<Timestamp>,
+    pub created_by: i64,
+    pub created_at: Timestamp,
+}
+
+#[model]
+pub struct ClientFundStatement {
+    pub id: i64,
+    pub firm_id: i64,
+    pub contact_id: i64,
+    pub year: i16,
+    pub number: i64,
+    pub gross_cents: i64,
+    pub fees_cents: i64,
+    pub expenses_cents: i64,
+    pub tax_cents: i64,
+    pub net_cents: i64,
+    pub holding_account_id: i64,
+    pub destination_account_id: i64,
+    pub transferred_on: Date,
+    pub proof_reference: String,
+    #[serde(skip)]
+    pub tax_description_encrypted: Option<String>,
+    pub created_by: i64,
+    pub created_at: Timestamp,
+}
+
 pub struct FinancePolicy;
 
 #[policy]
