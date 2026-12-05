@@ -14,7 +14,7 @@ use crate::services::vault::{self, NewDocument};
 /// Idempotently move existing filing-proof objects into encrypted Vault storage.
 #[command("vault:migrate-filing-proofs")]
 pub async fn migrate_filing_proofs(console: &mut Console) -> laravel::Result<()> {
-    let proofs = db::query!("SELECT firm_id,id FROM filing_proofs ORDER BY firm_id,id")
+    let proofs = db::query!("SELECT firm_id,id FROM filing_proofs WHERE erased_at IS NULL ORDER BY firm_id,id")
         .select_as::<(i64, i64)>()
         .await?;
     let mut moved = 0;
@@ -74,6 +74,9 @@ pub async fn migrate_one(firm_id: i64, proof_id: i64) -> laravel::Result<bool> {
             .into_iter()
             .next()
             .ok_or_else(|| laravel::abort(404))?;
+        if proof.erased_at.is_some() {
+            return Ok(false);
+        }
 
         let existing = vault::by_filing_proof(firm_id, proof_id).await?;
         if let Some(document) = existing {

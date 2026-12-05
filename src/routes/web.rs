@@ -93,7 +93,8 @@ pub fn routes(route: &mut Router) {
         route.post("/erp/juridico/prazos/{id}/inicio", law::deadline_starts::store);
         route
             .post("/erp/juridico/prazos/{id}/protocolo", law::deadline_filings::store)
-            .middleware(LimitUploads::megabytes(6));
+            .middleware(LimitUploads::megabytes(6))
+            .middleware(crate::http::middleware::secure_upload_csrf);
         route.post("/erp/juridico/prazos/{id}/conclusao", deadline_completions::store);
         route.post("/erp/juridico/prazos/{id}/devolucao", law::deadline_returns::store);
         route.get(

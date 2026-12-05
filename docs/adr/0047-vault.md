@@ -33,10 +33,12 @@ the established AES-256-GCM per-file encryption pattern.
    removal sets `deleted_at`; it hides the record from normal lists and downloads while retaining both row and object.
    Filing proofs, receipts, and any document marked with a retention obligation cannot be removed this way. Case-linked
    Vault documents become eligible for erasure through the existing case erasure request after the case's five-year
-   retention period ends. That workflow destroys the wrapped key and personal metadata and unlinks the object in the
-   same retention transaction, then attempts object deletion. The daily orphan sweep removes any object left behind
-   by a storage outage. Id-only access logs remain append-only. No file is erased before the existing retention
-   decision permits it.
+   retention period ends. That workflow finishes pending legacy-source cleanup, then marks linked filing proofs erased
+   and destroys wrapped keys and personal metadata in the same retention transaction. It unlinks the object and attempts
+   deletion after commit. Pending cleanup or an in-flight migration/reseal keeps the Vault link intact for a retry.
+   Erased proofs remain as tombstones: readers return a pt-BR `410 Documento eliminado` response, migration skips them,
+   and key rotation excludes erased Vault rows. The daily orphan sweep removes any object left behind by a storage
+   outage. Id-only access logs remain append-only. No file is erased before the existing retention decision permits it.
 4. **Authorization and confidentiality.** `law.vault.view` and `law.vault.manage` use the existing profile-permission
    system. Related case ids must resolve through `LegalCase::find_visible` and `LegalCasePolicy`; hidden or cross-firm
    ids return 404 on direct actions. For strict-secrecy cases, documents outside the allow-list are filtered in SQL
@@ -56,7 +58,7 @@ the established AES-256-GCM per-file encryption pattern.
    protocol numbers and return reasons remain encrypted and continue to follow case sealing. Vault file ciphertext
    does not change when a case is sealed or unsealed.
 7. **Key rotation.** `sealed:rotate-keys` re-wraps each Vault data key after `APP_KEY` rotation. File ciphertext is
-   unchanged, and old keys in `APP_PREVIOUS_KEYS` allow rotation to resume safely.
+   unchanged, erased rows are excluded, and old keys in `APP_PREVIOUS_KEYS` allow rotation to resume safely.
 
 ## Consequences
 

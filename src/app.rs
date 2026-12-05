@@ -1,5 +1,6 @@
 use laravel::foundation::ApplicationBuilder;
 use laravel::http::layer;
+use laravel::http::middleware::PreventRequestForgery;
 use laravel::{Application, inertia, model};
 use tower_http::compression::CompressionLayer;
 
@@ -61,6 +62,9 @@ pub fn configure() -> ApplicationBuilder {
             middleware
                 .append(cache_build_assets)
                 .append(layer(CompressionLayer::new()));
+            middleware.replace(
+                PreventRequestForgery::new().except(["/erp/juridico/documentos", "/erp/juridico/prazos/*/protocolo"]),
+            );
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests))
                     .append(example_middleware);

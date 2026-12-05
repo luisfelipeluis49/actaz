@@ -361,7 +361,7 @@ async fn record_access_in(
 pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
     Box::pin(db::transaction(async |tx| {
         let rows = tx
-            .query("SELECT id,firm_id,data_key_encrypted FROM vault_documents ORDER BY firm_id,id FOR UPDATE")
+            .query("SELECT id,firm_id,data_key_encrypted FROM vault_documents WHERE erased_at IS NULL ORDER BY firm_id,id FOR UPDATE")
             .select_as::<StoredKey>()
             .await?;
         let mut rotated = 0;

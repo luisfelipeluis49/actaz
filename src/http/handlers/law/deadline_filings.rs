@@ -35,7 +35,7 @@ pub async fn store(
     let filed_at =
         parse_local_timestamp(filed_at_input).ok_or_else(|| invalid("filed_at", "Informe uma data e hora válidas."))?;
 
-    let filing = file(
+    let filing = Box::pin(file(
         deadline,
         &legal_case,
         &user,
@@ -44,7 +44,7 @@ pub async fn store(
             protocol_number: protocol_number.to_string(),
             filed_at,
         },
-    )
+    ))
     .await?;
 
     let redirect = Redirect::to(format!("/erp/juridico/prazos/{}", filing.deadline.id));

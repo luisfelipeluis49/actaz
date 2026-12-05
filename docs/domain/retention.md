@@ -54,7 +54,7 @@ date.
 | Domicílio communications with no case (#82, J6) | 5 years after the client contract ended (`domicilio_clients.contract_ended_on`) | Daily job, the same way. |
 | Domicílio API credentials (#82, J6) | none | Hard delete on revocation and when the contract end date is recorded; monitoring stops. |
 | Domicílio administrative log (`activity_log`, `domicilio.admin.*`) | 5 years after each operation | Daily job deletes those rows only. |
-| Case-linked Vault documents (#59, ADR 0047) | 5 years after the case's final archiving | The daily job and accepted case-erasure request destroy wrapped keys and Vault metadata, unlink object paths, then delete the ciphertext. The id-only Vault access log remains append-only; the daily Vault orphan sweep retries object deletion after storage outages. |
+| Case-linked Vault documents and filing proofs (#59, ADR 0047) | 5 years after the case's final archiving | The daily job and accepted case-erasure request finish pending legacy-source cleanup, then destroy wrapped keys and Vault metadata and mark linked filing proofs erased in the same transaction. Proof readers return `410 Documento eliminado`; migration and key rotation skip tombstones. The object is unlinked, then deleted; the daily orphan sweep retries a storage deletion that failed. A proof with pending migration cleanup remains linked for the next run. |
 
 Not covered by #81 F5, so kept for now: the rest of the activity log, case dossiers, deadlines, hearings, contacts.
 

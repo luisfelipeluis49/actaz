@@ -7,6 +7,7 @@ import { siteIdentityText } from '../i18n/siteIdentity';
 import { financeText } from '../i18n/finance';
 import { invoicingText } from '../i18n/invoicing';
 import { collectionText } from '../i18n/finance-collection';
+import { vaultPtBR } from '../i18n/vault';
 
 interface NavSection {
     title: string;
@@ -103,7 +104,7 @@ const NAV_SECTIONS: NavSection[] = [
                 href: '/erp/juridico/domicilio',
                 permission: 'law.domicilio.view',
             },
-            { label: 'Cofre de documentos', href: '/erp/juridico/documentos', permission: 'law.vault.view' },
+            { label: vaultPtBR.pageTitle, href: '/erp/juridico/documentos', permission: 'law.vault.view' },
             { label: 'Finanças & Faturamento', href: '/erp/juridico/faturamento' },
             { label: 'Agentes de IA', href: '/erp/juridico/agentes' },
             {

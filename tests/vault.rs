@@ -1,6 +1,8 @@
 use app::config::filesystems::{FILING_PROOFS_DISK, VAULT_DISK};
+use app::models::filing_proof::NewFilingProof;
 use app::models::{
-    Contact, Deadline, FilingProof, Firm, FirmUser, LegalCase, Profile, User, VaultAccessLog, VaultDocument,
+    Contact, Deadline, FilingProof, Firm, FirmUser, LegalCase, Profile, SealedCaseView, User, VaultAccessLog,
+    VaultDocument,
 };
 use app::seeders;
 use app::services::vault::{self, NewDocument};
@@ -10,6 +12,8 @@ use laravel::model::create;
 use laravel::storage;
 use laravel::testing::prelude::*;
 use sha2::Digest;
+use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 const PDF: &[u8] = b"%PDF-1.7\nprivate vault document\n%%EOF";
 
@@ -63,6 +67,19 @@ async fn user(email: &str) -> laravel::Result<User> {
     User::query().filter(User::email.eq(email)).first_or_fail().await
 }
 
+fn staged_uploads() -> BTreeSet<PathBuf> {
+    std::fs::read_dir(std::env::temp_dir())
+        .expect("read temporary directory")
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("laravel-upload-"))
+        })
+        .collect()
+}
+
 fn new_document(title: &str, user_id: i64) -> NewDocument<'_> {
     NewDocument {
         title,
@@ -74,6 +91,57 @@ fn new_document(title: &str, user_id: i64) -> NewDocument<'_> {
         source_filing_proof_id: None,
         record_upload: false,
     }
+}
+
+#[laravel::test]
+async fn secure_upload_csrf_rejects_before_framework_temp_staging(app: Application) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    let _disk = storage::fake(VAULT_DISK)?;
+    let case = create!(LegalCase::factory() { firm_id: f.firm.id }).await?;
+    let deadline = create!(Deadline::factory() {
+        firm_id: f.firm.id,
+        legal_case_id: case.id,
+        title: "Prazo para teste CSRF",
+    })
+    .await?;
+
+    let before = staged_uploads();
+    app.post("/erp/juridico/documentos")
+        .acting_as(&f.admin)
+        .header("sec-fetch-site", "cross-site")
+        .form([("title", "Documento"), ("kind", "other")])
+        .attach("file", Attachment::from_data(PDF.to_vec(), "prova.pdf"))
+        .await
+        .assert_status(419);
+    assert_eq!(staged_uploads(), before);
+
+    app.post(format!("/erp/juridico/prazos/{}/protocolo", deadline.id))
+        .acting_as(&f.admin)
+        .header("sec-fetch-site", "")
+        .form([("protocol_number", "PJE-TEST"), ("filed_at", "2026-01-10T10:30")])
+        .attach("proof", Attachment::from_data(PDF.to_vec(), "prova.pdf"))
+        .await
+        .assert_status(419);
+    assert_eq!(staged_uploads(), before);
+    Ok(())
+}
+
+#[laravel::test]
+async fn secure_upload_accepts_a_header_token_without_a_valid_fetch_site(app: Application) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    let _disk = storage::fake(VAULT_DISK)?;
+    let token = "secure-upload-csrf-token";
+    app.post("/erp/juridico/documentos")
+        .acting_as(&f.admin)
+        .with_session(serde_json::json!({ "_token": token }))
+        .header("sec-fetch-site", "")
+        .header("x-csrf-token", token)
+        .form([("title", "Documento protegido"), ("kind", "other")])
+        .attach("file", Attachment::from_data(PDF.to_vec(), "prova.pdf"))
+        .await
+        .assert_redirect();
+
+    Ok(())
 }
 
 #[laravel::test]
@@ -169,6 +237,66 @@ async fn uploads_encrypt_files_and_log_access_without_leaking_plaintext(app: App
         .acting_as(&f.admin)
         .await
         .assert_not_found();
+    Ok(())
+}
+
+#[laravel::test]
+async fn sealed_case_views_are_logged_once_for_listing_and_successful_download_only(
+    app: Application,
+) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    let _disk = storage::fake(VAULT_DISK)?;
+    let mut legal_case = create!(LegalCase::factory() { firm_id: f.firm.id }).await?;
+    legal_case.seal(f.admin.id).await?;
+    let document = vault::store_bytes(
+        f.firm.id,
+        NewDocument {
+            title: "Documento do processo sigiloso",
+            kind: "evidence",
+            legal_case_id: Some(legal_case.id),
+            contact_id: None,
+            uploaded_by_id: Some(f.admin.id),
+            retention_obligation: false,
+            source_filing_proof_id: None,
+            record_upload: true,
+        },
+        PDF.to_vec(),
+    )
+    .await?;
+
+    app.get("/erp/juridico/documentos")
+        .acting_as(&f.admin)
+        .await
+        .assert_ok();
+    assert_eq!(
+        SealedCaseView::query()
+            .filter(SealedCaseView::firm_id.eq(f.firm.id) & SealedCaseView::legal_case_id.eq(legal_case.id))
+            .count()
+            .await?,
+        1
+    );
+    app.get(format!("/erp/juridico/documentos/arquivos/{}", document.id))
+        .acting_as(&f.admin)
+        .await
+        .assert_ok();
+    assert_eq!(
+        SealedCaseView::query()
+            .filter(SealedCaseView::firm_id.eq(f.firm.id) & SealedCaseView::legal_case_id.eq(legal_case.id))
+            .count()
+            .await?,
+        2
+    );
+    app.delete(format!("/erp/juridico/documentos/{}", document.id))
+        .acting_as(&f.admin)
+        .await
+        .assert_redirect();
+    assert_eq!(
+        SealedCaseView::query()
+            .filter(SealedCaseView::firm_id.eq(f.firm.id) & SealedCaseView::legal_case_id.eq(legal_case.id))
+            .count()
+            .await?,
+        2
+    );
     Ok(())
 }
 
@@ -397,6 +525,144 @@ async fn eligible_case_erasure_destroys_vault_keys_and_preserves_id_only_access_
         .pluck(VaultAccessLog::action)
         .await?;
     assert_eq!(logs, vec!["upload".to_string()]);
+    Ok(())
+}
+
+#[laravel::test]
+async fn filing_proof_erasure_is_a_safe_tombstone_and_finishes_pending_source_cleanup(
+    app: Application,
+) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    let vault_disk = storage::fake(VAULT_DISK)?;
+    let source_disk = storage::fake(FILING_PROOFS_DISK)?;
+    let legal_case = create!(LegalCase::factory() {
+        firm_id: f.firm.id,
+        title: "Processo com comprovante eliminado",
+    })
+    .await?;
+    let deadline = create!(Deadline::factory() {
+        firm_id: f.firm.id,
+        legal_case_id: legal_case.id,
+        title: "Prazo com comprovante",
+    })
+    .await?;
+    let proof = FilingProof::store(
+        &deadline,
+        &legal_case,
+        &f.admin,
+        NewFilingProof {
+            bytes: PDF.to_vec(),
+            protocol_number: "PROTOCOLO-RETENCAO".to_string(),
+            filed_at: laravel::now().timestamp(),
+        },
+    )
+    .await?;
+    let document = vault::by_filing_proof(f.firm.id, proof.id).await?.expect("Vault link");
+    let source_path = format!("firms/{}/deadlines/{}/pending-legacy.pdf", f.firm.id, deadline.id);
+    source_disk.put(&source_path, PDF.to_vec()).await?;
+    let source_disk_name = FILING_PROOFS_DISK;
+    let proof_id = proof.id;
+    let firm_id = f.firm.id;
+    db::query!(
+        "UPDATE filing_proofs SET source_cleanup_pending=TRUE,source_cleanup_disk={source_disk_name},
+            source_cleanup_path={source_path} WHERE firm_id={firm_id} AND id={proof_id}"
+    )
+    .update()
+    .await?;
+    let case_id = legal_case.id;
+    db::query!(
+        "UPDATE legal_cases SET status='closed',closed_on='2020-01-01' WHERE firm_id={firm_id} AND id={case_id}"
+    )
+    .update()
+    .await?;
+
+    let report = app::services::retention::purge_case(app::services::retention::today()?, &legal_case).await?;
+    assert_eq!(report.vault_documents_erased, 1);
+    source_disk.assert_missing(&source_path).await;
+    vault_disk.assert_missing(&document.storage_path).await;
+    assert!(vault::by_filing_proof(f.firm.id, proof.id).await?.is_none());
+
+    let erased = FilingProof::find_or_fail(proof.id).await?;
+    assert!(erased.erased_at.is_some());
+    assert_eq!(erased.protocol_number_text()?, "Documento eliminado");
+    assert!(erased.return_reason_text()?.is_none());
+    let error = erased.contents().await.expect_err("erased proof has no readable bytes");
+    assert_eq!(error.status().as_u16(), 410);
+    assert!(error.to_string().contains("Documento eliminado"));
+    app.get(format!(
+        "/erp/juridico/prazos/{}/comprovantes/{}",
+        deadline.id, proof.id
+    ))
+    .acting_as(&f.admin)
+    .await
+    .assert_status(410);
+    assert!(!app::console::vault::migrate_one(f.firm.id, proof.id).await?);
+    assert_eq!(vault::rotate_encrypted_fields().await?, 0);
+    Ok(())
+}
+
+#[laravel::test]
+async fn migration_and_case_resealing_serialize_for_a_linked_legacy_proof(app: Application) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    let source_disk = storage::fake(FILING_PROOFS_DISK)?;
+    let _target_disk = storage::fake(VAULT_DISK)?;
+    let legal_case = create!(LegalCase::factory() { firm_id: f.firm.id }).await?;
+    let deadline = create!(Deadline::factory() {
+        firm_id: f.firm.id,
+        legal_case_id: legal_case.id,
+        title: "Prazo da prova em migração",
+    })
+    .await?;
+    let source_path = format!("firms/{}/deadlines/{}/race.pdf", f.firm.id, deadline.id);
+    source_disk.put(&source_path, PDF.to_vec()).await?;
+    let proof = create!(FilingProof {
+        firm_id: f.firm.id,
+        deadline_id: deadline.id,
+        uploaded_by_id: Some(f.admin.id),
+        protocol_number: "PROTOCOLO-RACE",
+        filed_at: laravel::now().timestamp(),
+        disk: FILING_PROOFS_DISK,
+        storage_path: source_path.clone(),
+        size: PDF.len() as i64,
+        mime: "application/pdf",
+        sha256: hex::encode(sha2::Sha256::digest(PDF)),
+        is_encrypted: false,
+    })
+    .await?;
+    let document = vault::store_bytes(
+        f.firm.id,
+        NewDocument {
+            title: "Comprovante de protocolo",
+            kind: "receipt",
+            legal_case_id: Some(legal_case.id),
+            contact_id: None,
+            uploaded_by_id: Some(f.admin.id),
+            retention_obligation: true,
+            source_filing_proof_id: Some(proof.id),
+            record_upload: false,
+        },
+        PDF.to_vec(),
+    )
+    .await?;
+
+    let firm_id = f.firm.id;
+    let proof_id = proof.id;
+    let mut case_for_reseal = LegalCase::find_or_fail(legal_case.id).await?;
+    let (migration, reseal) = tokio::join!(
+        app::console::vault::migrate_one(firm_id, proof_id),
+        case_for_reseal.seal(f.admin.id),
+    );
+    migration?;
+    reseal?;
+
+    let resealed = FilingProof::find_or_fail(proof.id).await?;
+    assert!(resealed.is_encrypted);
+    assert!(!resealed.source_cleanup_pending);
+    assert_eq!(resealed.disk, document.disk);
+    assert_eq!(resealed.storage_path, document.storage_path);
+    assert_eq!(resealed.protocol_number_text()?, "PROTOCOLO-RACE");
+    assert_eq!(resealed.contents().await?, PDF);
+    source_disk.assert_missing(&source_path).await;
     Ok(())
 }
 

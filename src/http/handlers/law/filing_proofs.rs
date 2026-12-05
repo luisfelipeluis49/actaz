@@ -18,9 +18,8 @@ pub async fn show(
     let (deadline, legal_case) = find_visible(&user, ctx.firm.id, deadline_id).await?;
     let proof = FilingProof::find_for_deadline(&deadline, proof_id).await?;
     user.authorize(FilingProofPolicy::view, &proof).await?;
-    SealedCaseView::record(user.id, &legal_case, SURFACE_FILING_PROOF).await?;
-
     let contents = proof.contents().await?;
+    SealedCaseView::record(user.id, &legal_case, SURFACE_FILING_PROOF).await?;
     if let Some(document) = crate::services::vault::by_filing_proof(proof.firm_id, proof.id).await? {
         crate::services::vault::record_download(user.id, &document).await?;
     }

@@ -34,13 +34,22 @@ const inputClass =
 const buttonClass =
     'rounded-lg bg-indigo-700 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-700 disabled:cursor-not-allowed disabled:opacity-60';
 
+function xsrfToken() {
+    const cookie = document.cookie.split('; ').find((item) => item.startsWith('XSRF-TOKEN='));
+    return cookie ? decodeURIComponent(cookie.slice('XSRF-TOKEN='.length)) : '';
+}
+
 export default function Vault({ firm, documents, cases, contacts, kinds, can_manage }: Props) {
     const { status } = usePage<{ status?: string }>().props;
     const form = useForm({ title: '', kind: 'other', legal_case_id: '', contact_id: '', file: null as File | null });
 
     const submit = (event: FormEvent) => {
         event.preventDefault();
-        form.post('/erp/juridico/documentos', { forceFormData: true, onSuccess: () => form.reset() });
+        form.post('/erp/juridico/documentos', {
+            forceFormData: true,
+            headers: { 'X-XSRF-TOKEN': xsrfToken() },
+            onSuccess: () => form.reset(),
+        });
     };
 
     const update = (key: 'kind' | 'legal_case_id' | 'contact_id') => (event: ChangeEvent<HTMLSelectElement>) =>
