@@ -8,7 +8,6 @@ type QueueItem = {
     time_entry_id: number;
     client_id: number;
     client_name: string;
-    legal_case_id: number;
     case_label: string;
     minutes: number;
     band_code: string;
@@ -18,7 +17,6 @@ type ExpenseQueueItem = {
     expense_id: number;
     client_id: number;
     client_name: string;
-    legal_case_id: number;
     case_label: string;
     incurred_on: string;
     amount_cents: string;
@@ -231,8 +229,8 @@ export default function InvoicingPage(props: Props) {
                         {clientIds.map((clientId) => {
                             const rows = queueByClient[Number(clientId)] ?? [];
                             const expenseRows = expensesByClient[Number(clientId)] ?? [];
-                            const cases = rows.reduce<Record<number, QueueItem[]>>((groups, row) => {
-                                (groups[row.legal_case_id] ??= []).push(row);
+                            const cases = rows.reduce<Record<string, QueueItem[]>>((groups, row) => {
+                                (groups[row.case_label] ??= []).push(row);
                                 return groups;
                             }, {});
                             const selectedTotal =
@@ -252,12 +250,12 @@ export default function InvoicingPage(props: Props) {
                                             {text.clientSelectedTotal(money(selectedTotal.toString()))}
                                         </p>
                                     </div>
-                                    {Object.entries(cases).map(([caseId, caseRows]) => {
+                                    {Object.entries(cases).map(([caseLabel, caseRows]) => {
                                         const caseTotal = caseRows
                                             .filter((row) => selected.includes(row.time_entry_id))
                                             .reduce((sum, row) => sum + BigInt(row.amount_cents), 0n);
                                         return (
-                                            <div key={caseId} className="grid gap-2">
+                                            <div key={caseLabel} className="grid gap-2">
                                                 <h4 className="text-sm font-semibold">
                                                     {text.caseSelectedTotal(
                                                         caseRows[0]?.case_label ?? '',
@@ -669,7 +667,12 @@ function EmitForm({
                 >
                     <option value="">{text.select}</option>
                     {categories
-                        .filter((category) => category.active && category.nature === 'receita')
+                        .filter(
+                            (category) =>
+                                category.active &&
+                                category.nature === 'receita' &&
+                                category.code !== 'reembolso_despesas',
+                        )
                         .map((category) => (
                             <option key={category.id} value={category.id}>
                                 {category.name}
@@ -815,6 +818,7 @@ function DraftEditor({
     const addTime = useForm({ time_entry_id: '' });
     const addExpense = useForm({ expense_id: '' });
     const manual = useForm({ description: '', amount_brl: '' });
+    const refreshExpense = useForm({ expense_ids: [] as number[] });
     const total = items.reduce((sum, item) => sum + BigInt(item.amount_cents), 0n);
     return (
         <section className="grid gap-3 rounded-md bg-slate-50 p-3" aria-label={text.draftEditor(invoice.id)}>
@@ -844,24 +848,46 @@ function DraftEditor({
                                     </span>
                                 )}
                             </span>
-                            <button
-                                className={button}
-                                type="button"
-                                aria-label={
-                                    item.kind === 'manual'
-                                        ? text.removeManualItem(item.description)
-                                        : item.kind === 'despesa'
-                                          ? text.removeExpense
-                                          : text.removeTimeItem
-                                }
-                                onClick={() =>
-                                    router.delete(`/erp/financeiro/faturamento/${invoice.id}/itens/${item.id}`, {
-                                        preserveScroll: true,
-                                    })
-                                }
-                            >
-                                {text.remove}
-                            </button>
+                            <div className="flex flex-wrap gap-2">
+                                {item.kind === 'despesa' && (
+                                    <button
+                                        className={button}
+                                        type="button"
+                                        disabled={refreshExpense.processing}
+                                        onClick={() =>
+                                            refreshExpense.patch(
+                                                `/erp/financeiro/faturamento/${invoice.id}/itens/${item.id}/despesa`,
+                                                { preserveScroll: true },
+                                            )
+                                        }
+                                    >
+                                        {text.refreshExpenseAmount}
+                                    </button>
+                                )}
+                                <button
+                                    className={button}
+                                    type="button"
+                                    aria-label={
+                                        item.kind === 'manual'
+                                            ? text.removeManualItem(item.description)
+                                            : item.kind === 'despesa'
+                                              ? text.removeExpense
+                                              : text.removeTimeItem
+                                    }
+                                    onClick={() =>
+                                        router.delete(`/erp/financeiro/faturamento/${invoice.id}/itens/${item.id}`, {
+                                            preserveScroll: true,
+                                        })
+                                    }
+                                >
+                                    {text.remove}
+                                </button>
+                            </div>
+                            {refreshExpense.errors.expense_ids && item.kind === 'despesa' && (
+                                <p role="alert" className="w-full text-sm text-red-700">
+                                    {refreshExpense.errors.expense_ids}
+                                </p>
+                            )}
                         </li>
                     ))}
                 </ul>

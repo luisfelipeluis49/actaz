@@ -23,6 +23,10 @@ pub fn routes(route: &mut Router) {
     route.post("/erp/financeiro/faturamento/{id}/itens/despesas", add_expense_item);
     route.post("/erp/financeiro/faturamento/{id}/itens/manuais", add_manual_item);
     route.delete("/erp/financeiro/faturamento/{id}/itens/{item_id}", remove_draft_item);
+    route.patch(
+        "/erp/financeiro/faturamento/{id}/itens/{item_id}/despesa",
+        refresh_expense_item,
+    );
     route.post("/erp/financeiro/faturamento/{id}/emissao", emit);
     route.post("/erp/financeiro/faturamento/{id}/cancelamentos", cancel);
     route.patch("/erp/financeiro/faturamento/{id}/nsfe", update_nsfe);
@@ -90,9 +94,11 @@ async fn index(Authenticated(user): Authenticated<User>, request: Request) -> la
             if case.is_sealed {
                 SealedCaseView::record(user.id, &case, "invoice_queue").await?;
             }
-            queue_visible.push(json!({"time_entry_id":row.time_entry_id,"client_id":row.client_id,"client_name":row.client_name,
-                "legal_case_id":row.legal_case_id,"case_label":row.case_label,"minutes":row.minutes,"band_code":row.band_code,
-                "amount_cents":row.amount_cents}));
+            queue_visible.push(
+                json!({"time_entry_id":row.time_entry_id,"client_id":row.client_id,"client_name":row.client_name,
+                "case_label":row.case_label,"minutes":row.minutes,"band_code":row.band_code,
+                "amount_cents":row.amount_cents}),
+            );
         } else {
             let amount = row.amount_cents.parse::<i128>().unwrap_or_default();
             let entry = restricted.entry(row.client_id).or_insert((row.client_name, 0, 0));
@@ -120,9 +126,11 @@ async fn index(Authenticated(user): Authenticated<User>, request: Request) -> la
             if case.is_sealed {
                 SealedCaseView::record(user.id, &case, "invoice_queue").await?;
             }
-            expense_queue.push(json!({"expense_id":row.expense_id,"client_id":row.client_id,"client_name":row.client_name,
-                "legal_case_id":row.legal_case_id,"case_label":if case.is_sealed {"Processo restrito"} else {row.case_label.as_str()},
-                "incurred_on":row.incurred_on,"amount_cents":row.amount_cents}));
+            expense_queue.push(
+                json!({"expense_id":row.expense_id,"client_id":row.client_id,"client_name":row.client_name,
+                "case_label":if case.is_sealed {"Processo restrito"} else {row.case_label.as_str()},
+                "incurred_on":row.incurred_on,"amount_cents":row.amount_cents}),
+            );
         }
     }
     let restricted_expenses = restricted_expenses
@@ -384,57 +392,11 @@ async fn emit(
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
-    if !db::query!("SELECT id FROM invoices WHERE firm_id={ctx.firm.id} AND id={id}")
-        .scalar::<i64>()
-        .await?
-        .is_some()
-    {
-        return Err(laravel::abort(404));
-    }
-    // Parse generic JSON first so a foreign category or hidden case is resolved before malformed dates.
     let input: Value = request.parse()?;
-    let case_ids = db::query!("SELECT legal_case_id FROM (
-            SELECT te.legal_case_id FROM invoice_items ii JOIN time_entries te ON te.firm_id=ii.firm_id AND te.id=ii.time_entry_id
-                WHERE ii.firm_id={ctx.firm.id} AND ii.invoice_id={id} AND ii.kind='tempo'
-            UNION SELECT case_expense_id_case.legal_case_id FROM invoice_items ii
-                JOIN case_expenses case_expense_id_case ON case_expense_id_case.firm_id=ii.firm_id AND case_expense_id_case.id=ii.case_expense_id
-                WHERE ii.firm_id={ctx.firm.id} AND ii.invoice_id={id} AND ii.kind='despesa'
-        ) linked_cases ORDER BY legal_case_id")
-        .select_as::<(i64,)>().await?.into_iter().map(|row| row.0).collect::<Vec<_>>();
-    for case_id in case_ids {
-        if !LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await? {
-            return Err(laravel::abort_with(
-                403,
-                "A fatura contém itens de processo restrito ao seu acesso",
-            ));
-        }
-    }
-    let category_id = input
-        .get("category_id")
-        .and_then(value_i64)
-        .ok_or_else(|| field_error("category_id", "Selecione uma categoria de receita."))?;
-    if !db::query!("SELECT id FROM finance_categories WHERE firm_id={ctx.firm.id} AND id={category_id}")
-        .scalar::<i64>()
-        .await?
-        .is_some()
-    {
-        return Err(laravel::abort(404));
-    }
-    let due_on = input
-        .get("due_on")
-        .and_then(Value::as_str)
-        .ok_or_else(|| field_error("due_on", "Informe uma data de vencimento válida."))?;
+    let category_id = input.get("category_id").and_then(value_i64);
+    let due_on = input.get("due_on").and_then(Value::as_str);
     let issued_on = input.get("issued_on").and_then(Value::as_str);
-    let today = laravel::now().in_tz("America/Sao_Paulo")?.date().to_string();
-    invoicing::emit(
-        ctx.firm.id,
-        id,
-        category_id,
-        due_on,
-        issued_on.unwrap_or(&today),
-        user.id,
-    )
-    .await?;
+    invoicing::emit_with_input(ctx.firm.id, id, category_id, due_on, issued_on, user.id).await?;
     Ok(Redirect::to(PATH))
 }
 
@@ -555,6 +517,16 @@ async fn remove_draft_item(
         user.authorize(FinancePolicy::administer_accounts, ctx.firm.id).await?;
     }
     invoicing::remove_draft_item(ctx.firm.id, id, item_id, user.id).await?;
+    Ok(Redirect::to(PATH))
+}
+
+async fn refresh_expense_item(
+    Authenticated(user): Authenticated<User>,
+    Params((id, item_id)): Params<(i64, i64)>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    invoicing::refresh_case_expense_item(ctx.firm.id, id, item_id, user.id).await?;
     Ok(Redirect::to(PATH))
 }
 

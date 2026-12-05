@@ -32,11 +32,16 @@ async fn upgrades_legacy_contacts_across_firms(app: Application) -> laravel::Res
             "DROP TABLE contact_consents",
             "DROP FUNCTION reject_contact_consent_mutation()",
             // The legacy fixture predates invoicing and must remove its contact and time-entry links first.
+            "DROP TRIGGER case_expense_reservation_agreement ON case_expenses",
             "DROP TABLE invoice_items",
+            "DROP FUNCTION check_case_expense_reservation_from_item()",
+            "DROP FUNCTION check_case_expense_reservation_from_expense()",
+            "DROP FUNCTION assert_case_expense_invoice_reservation(BIGINT,BIGINT)",
             "DROP TRIGGER time_entries_invoice_guard ON time_entries",
             "DROP FUNCTION guard_invoice_time_entry()",
             "ALTER TABLE time_entries DROP CONSTRAINT time_entries_invoice_fk",
             "ALTER TABLE time_entries DROP COLUMN invoice_id",
+            "ALTER TABLE case_expenses DROP CONSTRAINT case_expenses_invoice_fk, DROP COLUMN invoice_id",
             "DROP TABLE invoices",
             // The collection outbox has a firm-scoped contact foreign key that also depends on this key.
             "DROP TABLE collection_outbox",

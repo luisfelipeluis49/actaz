@@ -730,7 +730,23 @@ pub async fn request_reimbursement(
     }).await
 }
 
-/// Allocate each #47 settlement against the active reimbursement title's expense shares, oldest expense first.
+pub(crate) async fn lock_title_expenses_tx(
+    tx: &mut AnyTransaction<'_>,
+    firm_id: i64,
+    title_id: i64,
+) -> laravel::Result<()> {
+    tx.query(
+        "SELECT e.id FROM case_expense_title_links l JOIN case_expenses e ON e.firm_id=l.firm_id AND e.id=l.expense_id
+        WHERE l.firm_id=$1 AND l.title_id=$2 AND l.active ORDER BY e.id FOR UPDATE OF e",
+    )
+    .bind(firm_id)
+    .bind(title_id)
+    .select_as::<(i64,)>()
+    .await?;
+    Ok(())
+}
+
+/// Client settlements allocate oldest first; opposing-party receipts stay with their recorded expense.
 pub(crate) async fn allocate_settlement_tx(
     tx: &mut AnyTransaction<'_>,
     firm_id: i64,
@@ -738,6 +754,7 @@ pub(crate) async fn allocate_settlement_tx(
     settlement_id: i64,
     principal_cents: i64,
     source: &str,
+    opposing_expense_id: Option<i64>,
 ) -> laravel::Result<()> {
     let shares = tx
         .query(
@@ -750,6 +767,45 @@ pub(crate) async fn allocate_settlement_tx(
         .select_as::<(i64, i64, String)>()
         .await?;
     if shares.is_empty() {
+        return Ok(());
+    }
+    if source == "opposing_party" {
+        let expense_id = opposing_expense_id.ok_or_else(|| laravel::abort(500))?;
+        let allocation_cents = shares
+            .iter()
+            .find(|share| share.0 == expense_id)
+            .map(|share| share.1)
+            .ok_or_else(|| field_error("expense_id", "A despesa não pertence ao título de reembolso."))?;
+        let allocated = tx
+            .query(
+                "SELECT COALESCE(sum(a.amount_cents),0)::bigint
+                FROM case_expense_settlement_allocations a
+                JOIN finance_title_settlements s ON s.firm_id=a.firm_id AND s.id=a.settlement_id
+                WHERE a.firm_id=$1 AND a.title_id=$2 AND a.expense_id=$3 AND s.reversed_by_entry_id IS NULL",
+            )
+            .bind(firm_id)
+            .bind(title_id)
+            .bind(expense_id)
+            .scalar::<i64>()
+            .await?
+            .unwrap_or(0);
+        let remaining = allocation_cents.saturating_sub(allocated);
+        if principal_cents > remaining {
+            return Err(field_error(
+                "principal_brl",
+                "A baixa excede o saldo da despesa vinculada.",
+            ));
+        }
+        tx.query("INSERT INTO case_expense_settlement_allocations(firm_id,settlement_id,expense_id,title_id,amount_cents,source)
+            VALUES($1,$2,$3,$4,$5,$6)")
+            .bind(firm_id)
+            .bind(settlement_id)
+            .bind(expense_id)
+            .bind(title_id)
+            .bind(principal_cents)
+            .bind(source)
+            .insert()
+            .await?;
         return Ok(());
     }
     let mut remaining = principal_cents;
@@ -935,12 +991,9 @@ pub async fn opponent_reimbursement(
     }
     db::transaction(async |tx| {
         tx.query("SELECT id FROM firms WHERE id=$1 FOR UPDATE").bind(firm_id).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
-        let expense = tx.query("SELECT amount_cents,funding_state,status,legal_case_id,incurred_on::text FROM case_expenses WHERE firm_id=$1 AND id=$2 FOR UPDATE")
-            .bind(firm_id).bind(expense_id).select_one_as::<(i64,String,String,i64,String)>().await?.ok_or_else(|| laravel::abort(404))?;
         if !user_can_manage_tx(tx, firm_id, audit_user_id).await? { return Err(laravel::abort(403)); }
-        if expense.2 == "cancelada" {
-            return Err(field_error("expense_id", "Não é possível registrar reembolso para uma despesa cancelada."));
-        }
+        tx.query("SELECT id FROM case_expenses WHERE firm_id=$1 AND id=$2")
+            .bind(firm_id).bind(expense_id).scalar::<i64>().await?.ok_or_else(|| laravel::abort(404))?;
         let categories = tx.query("SELECT id,code,nature,active FROM finance_categories WHERE firm_id=$1 AND code IN ('reembolso_despesas','valores_terceiros') ORDER BY id FOR SHARE")
             .bind(firm_id).select_as::<(i64,String,String,bool)>().await?;
         let active = tx.query("SELECT active FROM finance_accounts WHERE firm_id=$1 AND id=$2 FOR SHARE")
@@ -953,6 +1006,14 @@ pub async fn opponent_reimbursement(
                 .bind(firm_id).bind(title_id).select_one_as::<(i64,i64,String,i64,String)>().await?.ok_or_else(|| laravel::abort(404))?;
             Some((title.0,share,title.1,title.2,title.3,title.4))
         } else { None };
+        if let Some((title_id,_,_,_,_,_)) = linked_title.as_ref() {
+            lock_title_expenses_tx(tx, firm_id, *title_id).await?;
+        }
+        let expense = tx.query("SELECT amount_cents,funding_state,status,legal_case_id,incurred_on::text FROM case_expenses WHERE firm_id=$1 AND id=$2 FOR UPDATE")
+            .bind(firm_id).bind(expense_id).select_one_as::<(i64,String,String,i64,String)>().await?.ok_or_else(|| laravel::abort(404))?;
+        if expense.2 == "cancelada" {
+            return Err(field_error("expense_id", "Não é possível registrar reembolso para uma despesa cancelada."));
+        }
         let pending_advance = expense.1 == "adiantada_escritorio_pendente";
         let income_category = categories.iter().find(|row| row.1 == "reembolso_despesas" && row.2 == "receita" && row.3).map(|row| row.0);
         let mut firm_share = 0_i64;
@@ -979,7 +1040,7 @@ pub async fn opponent_reimbursement(
                 return Err(field_error("expense_id", "A categoria do título não é compatível com o reembolso."));
             }
             if firm_cents > 0 {
-                firm_entry_id = Some(finance::settle_title_from_opponent_tx(tx, firm_id, *title_id, finance::NewSettlement {
+                firm_entry_id = Some(finance::settle_title_from_opponent_tx(tx, firm_id, *title_id, expense_id, finance::NewSettlement {
                     account_id, principal_cents: firm_cents, acrescimo_cents: 0, desconto_cents: 0,
                     paid_on: received_on, created_by, audit_user_id,
                 }).await?);

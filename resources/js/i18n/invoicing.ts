@@ -76,6 +76,7 @@ export const invoicingText = {
     removeManualItem: (description: string) => `Remover ${description}`,
     removeTimeItem: 'Remover atividade faturável',
     removeExpense: 'Remover despesa reembolsável',
+    refreshExpenseAmount: 'Atualizar valor a reembolsar',
     addApprovedTime: 'Adicionar atividade aprovada',
     selectActivity: 'Selecione uma atividade',
     addHour: 'Adicionar hora',

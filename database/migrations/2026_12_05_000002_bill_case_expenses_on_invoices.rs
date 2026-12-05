@@ -94,6 +94,45 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             END; $$",
         "CREATE TRIGGER invoice_item_delete_releases_case_expense AFTER DELETE ON invoice_items
             FOR EACH ROW EXECUTE FUNCTION release_case_expense_invoice_item()",
+        "CREATE FUNCTION assert_case_expense_invoice_reservation(p_firm_id BIGINT,p_expense_id BIGINT) RETURNS void LANGUAGE plpgsql AS $$
+            DECLARE reserved_invoice_id BIGINT; live_line_count BIGINT; live_invoice_id BIGINT;
+            BEGIN
+                SELECT invoice_id INTO reserved_invoice_id FROM case_expenses WHERE firm_id=p_firm_id AND id=p_expense_id;
+                IF NOT FOUND THEN RETURN; END IF;
+                SELECT count(*),min(ii.invoice_id) INTO live_line_count,live_invoice_id
+                    FROM invoice_items ii JOIN invoices i ON i.firm_id=ii.firm_id AND i.id=ii.invoice_id
+                    WHERE ii.firm_id=p_firm_id AND ii.case_expense_id=p_expense_id
+                      AND ii.kind='despesa' AND i.status IN ('rascunho','emitida');
+                IF (reserved_invoice_id IS NULL AND live_line_count<>0)
+                   OR (reserved_invoice_id IS NOT NULL AND (live_line_count<>1 OR live_invoice_id IS DISTINCT FROM reserved_invoice_id)) THEN
+                    RAISE EXCEPTION 'invoice expense reservation and live line must agree';
+                END IF;
+            END; $$",
+        "CREATE FUNCTION check_case_expense_reservation_from_expense() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                PERFORM assert_case_expense_invoice_reservation(NEW.firm_id,NEW.id);
+                RETURN NULL;
+            END; $$",
+        "CREATE CONSTRAINT TRIGGER case_expense_reservation_agreement AFTER INSERT OR UPDATE ON case_expenses
+            DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION check_case_expense_reservation_from_expense()",
+        "CREATE FUNCTION check_case_expense_reservation_from_item() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF TG_OP='DELETE' THEN
+                    IF OLD.case_expense_id IS NOT NULL THEN
+                        PERFORM assert_case_expense_invoice_reservation(OLD.firm_id,OLD.case_expense_id);
+                    END IF;
+                    RETURN NULL;
+                END IF;
+                IF TG_OP='UPDATE' AND OLD.case_expense_id IS NOT NULL THEN
+                    PERFORM assert_case_expense_invoice_reservation(OLD.firm_id,OLD.case_expense_id);
+                END IF;
+                IF NEW.case_expense_id IS NOT NULL AND (TG_OP='INSERT' OR NEW.case_expense_id IS DISTINCT FROM OLD.case_expense_id OR NEW.invoice_id IS DISTINCT FROM OLD.invoice_id) THEN
+                    PERFORM assert_case_expense_invoice_reservation(NEW.firm_id,NEW.case_expense_id);
+                END IF;
+                RETURN NULL;
+            END; $$",
+        "CREATE CONSTRAINT TRIGGER invoice_item_reservation_agreement AFTER INSERT OR UPDATE OR DELETE ON invoice_items
+            DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION check_case_expense_reservation_from_item()",
         "CREATE OR REPLACE FUNCTION case_expense_receipts_guard() RETURNS trigger LANGUAGE plpgsql AS $$
             DECLARE current_status TEXT; invoice_id BIGINT;
             BEGIN
@@ -123,6 +162,9 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
                 IF current_setting('actaz.case_expense_invoice',true)='on'
                    AND NEW.invoice_id IS DISTINCT FROM OLD.invoice_id
                    AND (to_jsonb(NEW) - 'invoice_id')=(to_jsonb(OLD) - 'invoice_id') THEN
+                    IF OLD.invoice_id IS NOT NULL AND NEW.invoice_id IS NOT NULL THEN
+                        RAISE EXCEPTION 'invoice expense reservations cannot move between invoices';
+                    END IF;
                     IF NEW.invoice_id IS NOT NULL AND NOT EXISTS (
                         SELECT 1 FROM invoices i JOIN case_expenses e ON e.firm_id=i.firm_id
                         JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
