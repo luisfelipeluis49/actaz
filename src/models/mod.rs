@@ -63,7 +63,10 @@ pub use follow_up::{FollowUp, FollowUpPolicy};
 pub use hearing::{Hearing, HearingFactory, HearingPolicy};
 pub use legal_case::{LegalCase, LegalCaseFactory, LegalCasePolicy};
 pub use member_oab_registration::{MemberOabRegistration, MemberOabRegistrationFactory, MemberOabRegistrationPolicy};
-pub use payment::{FinanceCharge, PaymentProviderConnection, PaymentWebhookInbox};
+pub use payment::{
+    FinanceCharge, FinanceChargePolicy, PaymentProviderConnection, PaymentProviderConnectionPolicy,
+    PaymentWebhookInbox, PaymentWebhookInboxPolicy,
+};
 pub use profile::{FirmUser, FirmUserPolicy, Permission, Profile, ProfileFactory, ProfilePermission};
 pub use publication::{
     Publication, PublicationDeadline, PublicationFactory, PublicationImportRun, PublicationPolicy, PublicationRevision,

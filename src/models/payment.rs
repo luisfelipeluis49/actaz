@@ -1,6 +1,9 @@
+use laravel::auth::policy;
 use laravel::crypt::Encrypted;
 use laravel::model::model;
 use laravel::time::Timestamp;
+
+use crate::models::{FinancePolicy, User};
 
 #[model(table = "payment_provider_connections")]
 pub struct PaymentProviderConnection {
@@ -13,7 +16,7 @@ pub struct PaymentProviderConnection {
     pub credentials_encrypted: Encrypted<String>,
     #[serde(skip)]
     pub webhook_token_encrypted: Encrypted<String>,
-    pub settlement_account_id: Option<i64>,
+    pub settlement_account_id: i64,
     pub status: String,
     pub created_by: i64,
     pub created_at: Timestamp,
@@ -27,7 +30,7 @@ pub struct FinanceCharge {
     pub connection_id: i64,
     pub title_id: i64,
     pub provider: String,
-    pub provider_charge_id: String,
+    pub provider_charge_id: Option<String>,
     pub kind: String,
     pub amount_cents: i64,
     pub due_on: String,
@@ -53,4 +56,41 @@ pub struct PaymentWebhookInbox {
     pub last_error_code: Option<String>,
     pub received_at: Timestamp,
     pub processed_at: Option<Timestamp>,
+}
+
+pub struct PaymentProviderConnectionPolicy;
+
+#[policy]
+impl PaymentProviderConnectionPolicy {
+    pub async fn view(user: &User, connection: &PaymentProviderConnection) -> bool {
+        FinancePolicy::manage(user, connection.firm_id).await
+    }
+
+    pub async fn manage(user: &User, connection: &PaymentProviderConnection) -> bool {
+        FinancePolicy::manage(user, connection.firm_id).await
+            && FinancePolicy::administer_accounts(user, connection.firm_id).await
+    }
+}
+
+pub struct FinanceChargePolicy;
+
+#[policy]
+impl FinanceChargePolicy {
+    pub async fn view(user: &User, charge: &FinanceCharge) -> bool {
+        FinancePolicy::view(user, charge.firm_id).await
+    }
+
+    pub async fn manage(user: &User, charge: &FinanceCharge) -> bool {
+        FinancePolicy::manage(user, charge.firm_id).await
+    }
+}
+
+pub struct PaymentWebhookInboxPolicy;
+
+#[policy]
+impl PaymentWebhookInboxPolicy {
+    pub async fn view(user: &User, inbox: &PaymentWebhookInbox) -> bool {
+        FinancePolicy::manage(user, inbox.firm_id).await
+            && FinancePolicy::administer_accounts(user, inbox.firm_id).await
+    }
 }
