@@ -17,6 +17,8 @@ pub fn msg_invalid_credentials_pt_br() -> &'static str {
 }
 
 pub const SITE_INTAKE_UNAVAILABLE_PT_BR: &str = "O atendimento on-line está indisponível no momento.";
+pub const SITE_CHATBOT_NOT_CONFIGURED_PT_BR: &str =
+    "O assistente não está configurado. Fale com a nossa equipe pelo botão \"Prefiro falar com a equipe\".";
 pub const SITE_IDENTITY_SAVED_PT_BR: &str = "Identificação pública salva.";
 pub const SITE_IDENTITY_NAME_LENGTH_PT_BR: &str = "Use no máximo 160 caracteres no nome.";
 pub const SITE_IDENTITY_OAB_LENGTH_PT_BR: &str = "Use no máximo 300 caracteres para as inscrições.";
@@ -25,6 +27,14 @@ pub const SITE_IDENTITY_OAB_FORMAT_PT_BR: &str =
 pub const SITE_IDENTITY_OAB_LIMIT_PT_BR: &str = "Informe até 10 inscrições.";
 pub const SITE_IDENTITY_EMAIL_PT_BR: &str = "Informe um e-mail válido com até 254 caracteres.";
 pub const SITE_IDENTITY_PHONE_PT_BR: &str = "Informe um telefone válido com DDD.";
+pub const SITE_IDENTITY_ASSISTANT_ACTION_PT_BR: &str = "Escolha ativar ou desativar o assistente.";
+pub const SITE_IDENTITY_ASSISTANT_TRANSFER_REQUIRED_PT_BR: &str =
+    "Preencha e salve o mecanismo e os países de destino antes de ativar o assistente.";
+pub const SITE_IDENTITY_TRANSFER_MECHANISM_PT_BR: &str = "Selecione um mecanismo de transferência válido.";
+pub const SITE_IDENTITY_TRANSFER_DESTINATION_LENGTH_PT_BR: &str =
+    "Use no máximo 300 caracteres para os países de destino.";
+pub const SITE_IDENTITY_ASSISTANT_DISABLE_BEFORE_TRANSFER_CHANGE_PT_BR: &str =
+    "Desative o assistente antes de alterar os dados de transferência internacional.";
 
 pub const SITE_IDENTITY_REVOCATION_REQUIRED_PT_BR: &str =
     "Mantenha um e-mail ou telefone para pedidos de revogação de consentimento.";

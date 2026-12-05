@@ -1,6 +1,8 @@
 use app::models::{Contact, Firm, FirmUser, LegalCase, Profile, User};
 use app::seeders;
-use app::services::agents::{AgentMessage, FakeLlmProvider, LlmProvider, ModelTier};
+use app::services::agents::{
+    AgentMessage, AgentTurn, CompletionRequest, FakeLlmProvider, LlmProvider, MessageRole, ModelTier,
+};
 use app::services::whatsapp::{FakeWhatsappClient, WhatsappClient};
 use app::support::money::Money;
 use laravel::model::{create, update};
@@ -222,14 +224,14 @@ async fn login_dispatches_activity_log_event(app: Application) -> laravel::Resul
 async fn fake_services_and_money_formatting_work(_app: Application) -> laravel::Result<()> {
     let llm = FakeLlmProvider;
     let completion = llm
-        .complete(
-            ModelTier::Fast,
-            &[AgentMessage {
-                role: "user".into(),
-                content: "Olá".into(),
-            }],
-        )
-        .await?;
+        .complete(&CompletionRequest {
+            tier: ModelTier::Fast,
+            turns: vec![AgentTurn::Message(AgentMessage::text(MessageRole::User, "Olá"))],
+            tools: Vec::new(),
+            options: Default::default(),
+        })
+        .await
+        .map_err(|error| laravel::Error::msg(error.to_string()))?;
     assert_eq!(completion.model, "fake-fast-v1");
     assert!(completion.content.contains("Olá"));
 

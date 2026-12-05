@@ -1,10 +1,13 @@
 use app::models::firm::PublicSiteIdentity;
-use app::models::{Contact, Firm, contact_consent::ConsentPurpose};
+use app::models::{Contact, Firm, User, contact_consent::ConsentPurpose};
 use app::seeders;
 use app::services::contact_intake::current_consent;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use sha2::{Digest, Sha256};
+
+#[path = "common/gemini_transport.rs"]
+mod gemini_transport;
 
 const PAGES: &[(&str, &str)] = &[
     ("/", "Site/Home"),
@@ -47,6 +50,34 @@ async fn privacy_page_uses_the_resolved_firms_revocation_channel(app: Applicatio
         .equals("controller.name", "Segundo Escritório")
         .equals("controller.email", serde_json::Value::Null)
         .equals("controller.phone", "+5511999876543");
+    Ok(())
+}
+
+async fn enable_website_assistant(app: &Application) -> laravel::Result<()> {
+    let firm = Firm::query()
+        .filter(Firm::slug.eq("gammaro-goncalves"))
+        .first_or_fail()
+        .await?;
+    let admin = User::query()
+        .filter(User::email.eq("admin@gammarogoncalves.com.br"))
+        .first_or_fail()
+        .await?;
+    app.patch(format!("/adm/site-identity/{}", firm.id))
+        .acting_as(&admin)
+        .json(json!({
+            "responsible_name": "Sociedade Gammaro",
+            "registrations": "SP 12345",
+            "revocation_email": "privacidade@example.test",
+            "transfer_mechanism": "anpd_standard_contractual_clauses",
+            "transfer_destination_countries": "Estados Unidos e demais países onde o Google mantém infraestrutura",
+        }))
+        .await
+        .assert_redirect();
+    app.post(format!("/adm/site-identity/{}/website-assistant", firm.id))
+        .acting_as(&admin)
+        .form([("action", "enable")])
+        .await
+        .assert_redirect();
     Ok(())
 }
 
@@ -374,19 +405,34 @@ async fn website_form_errors_are_in_brazilian_portuguese(app: Application) -> la
 fn app_with_gemini() -> Application {
     app::testing::configure()
         .with_env("GEMINI_API_KEY", "test-token")
+        .with_env("GEMINI_PAID_SERVICES", "true")
+        .with_env("GEMINI_FAST_MODEL", "model-a")
         .with_env("GEMINI_CHAT_MODELS", "model-a,model-b")
+        .create()
+}
+
+fn app_with_unpaid_gemini() -> Application {
+    app::testing::configure()
+        .with_env("GEMINI_API_KEY", "test-token")
+        .with_env("GEMINI_PAID_SERVICES", "false")
         .create()
 }
 
 #[laravel::test(app = app_with_gemini)]
 async fn chatbot_answers_from_site_content_and_logs_the_exchange(app: Application) -> laravel::Result<()> {
     app.seed(seeders::database).await;
-    let http = laravel::http::client::fake()
-        .with(
-            "generativelanguage.googleapis.com/*",
-            json!({ "choices": [{ "message": { "content": "Atendemos de segunda a sexta, das 09:00 às 18:00." } }] }),
-        )
-        .prevent_stray_requests();
+    enable_website_assistant(&app).await?;
+    let transport = gemini_transport::FakeGeminiTransport::install(
+        &app,
+        [gemini_transport::response(
+            200,
+            gemini_transport::interaction_reply(
+                "interaction-1",
+                "model-a",
+                "Atendemos de segunda a sexta, das 09:00 às 18:00.",
+            ),
+        )],
+    );
 
     app.post("/chatbot/messages")
         .json(json!({
@@ -399,38 +445,58 @@ async fn chatbot_answers_from_site_content_and_logs_the_exchange(app: Applicatio
         .assert_ok()
         .assert_json(json!({ "reply": "Atendemos de segunda a sexta, das 09:00 às 18:00." }));
 
-    http.assert_sent(|request| {
-        let body = request.data();
-        let system = body["messages"][0]["content"].as_str().unwrap_or_default();
-        request.has_header("authorization", "Bearer test-token")
-            && body["model"] == "model-a"
-            && body["reasoning_effort"] == "minimal"
-            && system.contains("Não dê aconselhamento jurídico")
-            && system.contains("Direito Tributário")
-            && system.contains("Av. Ibirapuera, 2907")
-            && system.contains("Como acompanhar meu processo?")
-            && body["messages"][1]["role"] == "assistant"
-            && body["messages"][2]["content"] == "Qual o horário de atendimento?"
-    });
+    let requests = transport.requests();
+    assert_eq!(requests.len(), 1);
+    let request = &requests[0];
+    let body = &request.body;
+    let system = body["system_instruction"].as_str().unwrap_or_default();
+    assert!(request.url.ends_with("/v1beta/interactions"));
+    assert_eq!(request.headers.get("x-goog-api-key").unwrap(), "test-token");
+    assert!(!request.url.contains("test-token"));
+    assert_eq!(body["model"], "model-a");
+    assert_eq!(body["store"], false);
+    assert_eq!(body["generation_config"]["thinking_level"], "low");
+    assert!(system.contains("Não dê aconselhamento jurídico"));
+    assert!(system.contains("Direito Tributário"));
+    assert!(system.contains("Av. Ibirapuera, 2907"));
+    assert!(system.contains("Como acompanhar meu processo?"));
+    assert_eq!(body["input"][0]["type"], "model_output");
+    assert_eq!(body["input"][0]["content"][0]["text"], "Olá! Como posso ajudar?");
+    assert_eq!(body["input"][1]["type"], "user_input");
+    assert_eq!(body["input"][1]["content"][0]["text"], "Qual o horário de atendimento?");
     app.assert_database_has(
         "activity_log",
         json!({ "action": "website_chatbot.reply", "subject_type": null }),
     )
     .await;
+    let audit = laravel::db::query!(
+        "SELECT metadata FROM activity_log WHERE action = 'website_chatbot.reply' ORDER BY id DESC LIMIT 1"
+    )
+    .scalar::<serde_json::Value>()
+    .await?
+    .unwrap();
+    assert_eq!(audit["model"], "model-a");
+    assert_eq!(audit["request_id"], "interaction-1");
+    assert!(audit.get("usage").is_some());
+    assert!(!audit.to_string().contains("Qual o horário de atendimento?"));
+    assert!(!audit.to_string().contains("Atendemos de segunda a sexta"));
     Ok(())
 }
 
 #[laravel::test(app = app_with_gemini)]
 async fn chatbot_falls_back_to_the_next_model(app: Application) -> laravel::Result<()> {
     app.seed(seeders::database).await;
-    let http = laravel::http::client::fake()
-        .with(
-            "generativelanguage.googleapis.com/*",
-            laravel::http::client::sequence()
-                .push(503)
-                .push(json!({ "choices": [{ "message": { "content": "Resposta do segundo modelo." } }] })),
-        )
-        .prevent_stray_requests();
+    enable_website_assistant(&app).await?;
+    let transport = gemini_transport::FakeGeminiTransport::install(
+        &app,
+        [
+            gemini_transport::response(503, json!({ "error": { "status": "UNAVAILABLE" } })),
+            gemini_transport::response(
+                200,
+                gemini_transport::interaction_reply("fallback-1", "model-b", "Resposta do segundo modelo."),
+            ),
+        ],
+    );
 
     app.post("/chatbot/messages")
         .json(json!({ "message": "Quais áreas vocês atendem?" }))
@@ -438,12 +504,15 @@ async fn chatbot_falls_back_to_the_next_model(app: Application) -> laravel::Resu
         .assert_ok()
         .assert_json(json!({ "reply": "Resposta do segundo modelo." }));
 
-    http.assert_sent(|request| request.data()["model"] == "model-b");
+    let requests = transport.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].body["model"], "model-a");
+    assert_eq!(requests[1].body["model"], "model-b");
     Ok(())
 }
 
 #[laravel::test]
-async fn chatbot_without_a_token_offers_the_team_instead(app: Application) -> laravel::Result<()> {
+async fn chatbot_without_a_token_reports_not_configured_and_offers_the_team(app: Application) -> laravel::Result<()> {
     app.seed(seeders::database).await;
     let http = laravel::http::client::fake();
 
@@ -451,15 +520,33 @@ async fn chatbot_without_a_token_offers_the_team_instead(app: Application) -> la
         .json(json!({ "message": "Olá" }))
         .await
         .assert_status(503)
-        .assert_json(json!({ "unavailable": true }));
+        .assert_json(json!({
+            "unavailable": true,
+            "reply": "O assistente não está configurado. Fale com a nossa equipe pelo botão \"Prefiro falar com a equipe\"."
+        }));
 
     http.assert_nothing_sent();
+    Ok(())
+}
+
+#[laravel::test(app = app_with_unpaid_gemini)]
+async fn chatbot_with_key_but_without_paid_services_reports_not_configured(app: Application) -> laravel::Result<()> {
+    app.seed(seeders::database).await;
+    app.post("/chatbot/messages")
+        .json(json!({ "message": "Olá" }))
+        .await
+        .assert_status(503)
+        .assert_json(json!({
+            "unavailable": true,
+            "reply": "O assistente não está configurado. Fale com a nossa equipe pelo botão \"Prefiro falar com a equipe\"."
+        }));
     Ok(())
 }
 
 #[laravel::test(app = app_with_gemini)]
 async fn chatbot_rejects_empty_and_tampered_messages(app: Application) -> laravel::Result<()> {
     app.seed(seeders::database).await;
+    enable_website_assistant(&app).await?;
     let http = laravel::http::client::fake();
 
     app.post("/chatbot/messages")

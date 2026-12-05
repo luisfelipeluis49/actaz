@@ -54,6 +54,7 @@ async fn seed_firm() -> laravel::Result<Firm> {
         }],
         revocation_email: Some("privacidade@example.test".to_owned()),
         revocation_phone: None,
+        ..Default::default()
     });
 
     create!(Firm {

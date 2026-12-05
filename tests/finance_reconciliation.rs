@@ -1410,6 +1410,8 @@ async fn encrypted_memos_rotate_to_the_current_key(app: Application) -> laravel:
     let database = laravel::db::manager();
     let current_only = app::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_env("GEMINI_API_KEY", "")
+        .with_env("GEMINI_PAID_SERVICES", "false")
         .with_services(move |services| {
             services.instance_as::<laravel::db::DatabaseManager>(database.into());
         })

@@ -1,7 +1,12 @@
-use app::models::{Firm, User};
+use app::models::firm::WebsiteTransferMechanism;
+use app::models::{ActivityLog, Firm, FirmUser, Profile, User};
 use app::seeders;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
+use serde_json::json;
+
+#[path = "common/gemini_transport.rs"]
+mod gemini_transport;
 
 const SETTINGS: &str = "/adm/site-identity";
 const HOST: &str = "second.example.test";
@@ -34,6 +39,8 @@ fn settings() -> serde_json::Value {
         "registrations": "sp 001.234\nRJ 5678B",
         "revocation_email": "privacidade@example.test",
         "revocation_phone": "+55 (11) 99987-6543",
+        "transfer_mechanism": "anpd_standard_contractual_clauses",
+        "transfer_destination_countries": "Estados Unidos e demais países onde o Google mantém infraestrutura",
     })
 }
 
@@ -42,6 +49,7 @@ fn settings() -> serde_json::Value {
 fn app_with_gemini() -> Application {
     app::testing::configure()
         .with_env("GEMINI_API_KEY", "test-token")
+        .with_env("GEMINI_PAID_SERVICES", "true")
         .create()
 }
 
@@ -84,12 +92,7 @@ async fn unconfigured_firm_blocks_all_site_intake_before_processing(app: Applica
         ),
         ("/chatbot/messages", json!({ "message": "Olá" })),
     ];
-    let http = laravel::http::client::fake()
-        .with(
-            "generativelanguage.googleapis.com/*",
-            json!({ "choices": [{ "message": { "content": "Olá, como posso ajudar?" } }] }),
-        )
-        .prevent_stray_requests();
+    let http = laravel::http::client::fake().prevent_stray_requests();
 
     for (path, payload) in &submissions {
         let limit = if *path == "/chatbot/messages" { 20 } else { 5 };
@@ -109,11 +112,25 @@ async fn unconfigured_firm_blocks_all_site_intake_before_processing(app: Applica
     app.assert_database_missing("contact_consents", json!({ "firm_id": firm.id }))
         .await;
 
-    let identity = demo_firm().await?.public_site_identity;
+    let mut identity = demo_firm().await?.public_site_identity.unwrap_or_default();
+    let admin = demo_admin().await?;
+    identity.website_assistant_enabled = true;
+    identity.transfer_basis_confirmed_on = Some("2026-12-05".to_owned());
+    identity.transfer_basis_confirmed_by = Some(admin.id);
+    identity.transfer_mechanism = Some(WebsiteTransferMechanism::AnpdStandardContractualClauses);
+    identity.transfer_destination_countries =
+        Some("Estados Unidos e demais países onde o Google mantém infraestrutura".to_owned());
     update!(firm {
-        public_site_identity: identity
+        public_site_identity: Some(identity)
     })
     .await?;
+    let transport = gemini_transport::FakeGeminiTransport::install(
+        &app,
+        [gemini_transport::response(
+            200,
+            gemini_transport::interaction_reply("identity-chat-1", "gemini-3.5-flash-lite", "Olá, como posso ajudar?"),
+        )],
+    );
     for (path, payload) in submissions {
         let response = app.post(path).from(path).header("Host", HOST).json(payload).await;
         if path == "/chatbot/messages" {
@@ -122,7 +139,225 @@ async fn unconfigured_firm_blocks_all_site_intake_before_processing(app: Applica
             response.assert_redirect_back_without_errors();
         }
     }
+    assert_eq!(transport.requests().len(), 1);
     app.assert_database_count("contacts", 3).await;
+    Ok(())
+}
+
+#[laravel::test(app = app_with_gemini)]
+async fn website_assistant_transfer_confirmation_is_firm_scoped_and_audited(app: Application) -> laravel::Result<()> {
+    app.seed(seeders::database).await;
+    let mut firm_a = demo_firm().await?;
+    let mut firm_b = second_firm().await?;
+    let admin = demo_admin().await?;
+    let target = format!("{SETTINGS}/{}", firm_a.id);
+
+    update!(firm_b {
+        public_site_identity: Some(app::models::firm::PublicSiteIdentity {
+            responsible_name: Some("Segundo Escritório".to_owned()),
+            registrations: vec![app::models::firm::PublicOabRegistration {
+                number: "12345".to_owned(),
+                state: "SP".to_owned(),
+            }],
+            revocation_email: Some("privacidade@segundo.example.test".to_owned()),
+            ..Default::default()
+        })
+    })
+    .await?;
+
+    app.post(format!("{target}/website-assistant"))
+        .acting_as(&admin)
+        .json(json!({ "action": "enable" }))
+        .await
+        .assert_status(422)
+        .assert_invalid_messages(&[(
+            "transfer_destination_countries",
+            "Preencha e salve o mecanismo e os países de destino antes de ativar o assistente.",
+        )]);
+
+    app.patch(&target)
+        .acting_as(&admin)
+        .form([
+            ("responsible_name", "Sociedade Exemplo"),
+            ("registrations", "SP 1234"),
+            ("revocation_email", "privacidade@example.test"),
+            ("transfer_mechanism", "anpd_standard_contractual_clauses"),
+            (
+                "transfer_destination_countries",
+                "Estados Unidos e demais países onde o Google mantém infraestrutura",
+            ),
+        ])
+        .await
+        .assert_redirect();
+    app.post(format!("{target}/website-assistant"))
+        .acting_as(&admin)
+        .form([("action", "enable")])
+        .await
+        .assert_redirect();
+
+    let enabled = Firm::find_or_fail(firm_a.id).await?.public_site_identity.unwrap();
+    assert!(enabled.website_assistant_is_enabled());
+    assert!(enabled.transfer_basis_confirmed_on.is_some());
+    assert_eq!(enabled.transfer_basis_confirmed_by, Some(admin.id));
+    let confirmed_on = enabled.transfer_basis_confirmed_on.clone();
+    let mut changed_transfer = settings();
+    changed_transfer["transfer_destination_countries"] = json!("Canadá");
+    app.patch(&target)
+        .acting_as(&admin)
+        .json(changed_transfer)
+        .await
+        .assert_status(422)
+        .assert_invalid_messages(&[(
+            "transfer_destination_countries",
+            "Desative o assistente antes de alterar os dados de transferência internacional.",
+        )]);
+    let after_rejected_edit = Firm::find_or_fail(firm_a.id).await?.public_site_identity.unwrap();
+    assert!(after_rejected_edit.website_assistant_enabled);
+    assert_eq!(after_rejected_edit.transfer_basis_confirmed_on, confirmed_on);
+    app.assert_database_has(
+        "activity_log",
+        json!({
+            "firm_id": firm_a.id,
+            "user_id": admin.id,
+            "action": "firm.website_assistant_enabled",
+            "subject_type": "Firm",
+            "subject_id": firm_a.id,
+            "metadata": { "kind": "website_assistant_enabled" },
+        }),
+    )
+    .await;
+
+    let transport = gemini_transport::FakeGeminiTransport::install(
+        &app,
+        [gemini_transport::response(
+            200,
+            gemini_transport::interaction_reply("firm-a-chat", "gemini-3.5-flash-lite", "Olá!"),
+        )],
+    );
+    app.post("/chatbot/messages")
+        .json(json!({ "message": "Olá" }))
+        .await
+        .assert_ok()
+        .assert_json(json!({ "reply": "Olá!" }));
+    app.post("/chatbot/messages")
+        .header("Host", HOST)
+        .json(json!({ "message": "Olá" }))
+        .await
+        .assert_status(503)
+        .assert_json(json!({
+            "unavailable": true,
+            "reply": "O assistente não está configurado. Fale com a nossa equipe pelo botão \"Prefiro falar com a equipe\"."
+        }));
+    assert_eq!(transport.requests().len(), 1);
+
+    app.get("/privacidade")
+        .await
+        .assert_inertia()
+        .equals("assistantEnabled", true)
+        .equals(
+            "assistantTransfer.destination_countries",
+            "Estados Unidos e demais países onde o Google mantém infraestrutura",
+        )
+        .equals("assistantTransfer.mechanism", "anpd_standard_contractual_clauses");
+    app.get("/privacidade")
+        .header("Host", HOST)
+        .await
+        .assert_inertia()
+        .equals("assistantEnabled", false);
+
+    let mut identity = Firm::find_or_fail(firm_a.id).await?.public_site_identity.unwrap();
+    identity.revocation_email = None;
+    identity.revocation_phone = None;
+    update!(firm_a {
+        public_site_identity: Some(identity)
+    })
+    .await?;
+    app.get("/privacidade")
+        .await
+        .assert_inertia()
+        .equals("assistantEnabled", false);
+    app.post("/chatbot/messages")
+        .json(json!({ "message": "Olá" }))
+        .await
+        .assert_forbidden();
+    assert_eq!(transport.requests().len(), 1);
+    Ok(())
+}
+
+#[laravel::test]
+async fn stale_identity_save_cannot_reenable_assistant_after_another_admin_disables_it(
+    app: Application,
+) -> laravel::Result<()> {
+    app.seed(seeders::database).await;
+    let firm = demo_firm().await?;
+    let admin_a = demo_admin().await?;
+    let admin_b = create!(User::factory() {
+        email: "assistant-admin-b@example.test",
+    })
+    .await?;
+    let administrator = Profile::query()
+        .filter(Profile::name.eq("Administrator"))
+        .first_or_fail()
+        .await?;
+    create!(FirmUser {
+        firm_id: firm.id,
+        user_id: admin_b.id,
+        profile_id: administrator.id,
+        active: true,
+    })
+    .await?;
+
+    let target = format!("{SETTINGS}/{}", firm.id);
+    app.patch(&target)
+        .acting_as(&admin_a)
+        .json(settings())
+        .await
+        .assert_redirect();
+    let assistant_path = format!("{target}/website-assistant");
+    app.post(&assistant_path)
+        .acting_as(&admin_a)
+        .form([("action", "enable")])
+        .await
+        .assert_redirect();
+    let before_disable = Firm::find_or_fail(firm.id).await?.public_site_identity.unwrap();
+    let confirmation_date = before_disable.transfer_basis_confirmed_on.clone();
+    let confirmer = before_disable.transfer_basis_confirmed_by;
+    assert!(before_disable.website_assistant_enabled);
+
+    app.post(&assistant_path)
+        .acting_as(&admin_b)
+        .form([("action", "disable")])
+        .await
+        .assert_redirect();
+
+    // This is Admin A's still-open identity form. It contains no assistant opt-in controls.
+    app.patch(&target)
+        .acting_as(&admin_a)
+        .json(settings())
+        .await
+        .assert_redirect();
+
+    let after_stale_save = Firm::find_or_fail(firm.id).await?.public_site_identity.unwrap();
+    assert!(!after_stale_save.website_assistant_enabled);
+    assert_eq!(after_stale_save.transfer_basis_confirmed_on, confirmation_date);
+    assert_eq!(after_stale_save.transfer_basis_confirmed_by, confirmer);
+
+    let enabled_events = ActivityLog::query()
+        .filter(ActivityLog::action.eq("firm.website_assistant_enabled"))
+        .get()
+        .await?;
+    let disabled_events = ActivityLog::query()
+        .filter(ActivityLog::action.eq("firm.website_assistant_disabled"))
+        .get()
+        .await?;
+    assert_eq!(enabled_events.len(), 1);
+    assert_eq!(disabled_events.len(), 1);
+    assert_eq!(enabled_events[0].user_id, Some(admin_a.id));
+    assert_eq!(disabled_events[0].user_id, Some(admin_b.id));
+    assert_eq!(
+        disabled_events[0].metadata,
+        json!({ "kind": "website_assistant_disabled" })
+    );
     Ok(())
 }
 
@@ -170,7 +405,12 @@ async fn only_current_firm_administrators_can_view_and_save_identity(app: Applic
         .await
         .assert_ok()
         .assert_inertia()
-        .component("Erp/Adm/SiteIdentity");
+        .component("Erp/Adm/SiteIdentity")
+        .equals("identity.website_assistant_enabled", false)
+        .equals(
+            "identity.transfer_destination_countries",
+            app::models::firm::DEFAULT_WEBSITE_TRANSFER_DESTINATION,
+        );
     app.patch(&target)
         .acting_as(&admin)
         .json(settings())
@@ -193,6 +433,7 @@ async fn only_current_firm_administrators_can_view_and_save_identity(app: Applic
     app.get("/privacidade")
         .await
         .assert_inertia()
+        .equals("assistantEnabled", false)
         .equals("controller.email", "privacidade@example.test")
         .equals("controller.phone", "+5511999876543");
     app.assert_database_has(
