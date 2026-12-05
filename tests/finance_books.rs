@@ -1,7 +1,7 @@
 use app::config::filesystems::CASE_EXPENSE_RECEIPTS_DISK;
 use app::models::{Contact, Firm, LegalCase, User};
 use app::seeders;
-use app::services::{case_expenses, finance, finance_books, invoicing, timesheets};
+use app::services::{case_expenses, client_funds, finance, finance_books, invoicing, timesheets};
 use laravel::crypt::{Cipher, Encrypter};
 use laravel::db::query;
 use laravel::model::create;
@@ -659,7 +659,7 @@ async fn withholding_report_matches_issued_invoice_and_omits_cancelled_invoice(
     )
     .await?;
     invoicing::cancel(firm.id, cancelled, "Cancelada em teste", admin.id).await?;
-    let report = finance_books::books_report(firm.id, "2027-03", "2027-03").await?;
+    let report = finance_books::books_report(firm.id, admin.id, "2027-03", "2027-03").await?;
     assert_eq!(report.withholding.len(), 2);
     assert_eq!(report.withholding_totals.len(), 1);
     let invoice = query!("SELECT invoice_number,irrf_cents+csrf_cents+iss_cents AS total FROM invoices WHERE firm_id={firm.id} AND id={first}")
@@ -722,7 +722,7 @@ async fn accrual_books_include_unpaid_invoices_and_payables_without_settlement_m
     )
     .await?
     .remove(0);
-    let before = finance_books::books_report(firm.id, "2027-02", "2027-02").await?;
+    let before = finance_books::books_report(firm.id, admin.id, "2027-02", "2027-02").await?;
     assert!(before.cash_basis.is_empty());
     assert_eq!(
         before
@@ -765,7 +765,7 @@ async fn accrual_books_include_unpaid_invoices_and_payables_without_settlement_m
         },
     )
     .await?;
-    let after = finance_books::books_report(firm.id, "2027-02", "2027-02").await?;
+    let after = finance_books::books_report(firm.id, admin.id, "2027-02", "2027-02").await?;
     assert_eq!(
         before
             .accrual_basis
@@ -779,7 +779,7 @@ async fn accrual_books_include_unpaid_invoices_and_payables_without_settlement_m
             .collect::<Vec<_>>()
     );
     assert!(
-        finance_books::books_report(firm.id, "2027-03", "2027-03")
+        finance_books::books_report(firm.id, admin.id, "2027-03", "2027-03")
             .await?
             .cash_basis
             .iter()
@@ -912,7 +912,7 @@ async fn autonomo_book_splits_pf_pj_and_excludes_personal_spending(app: Applicat
         "2027-04-11",
     )
     .await?;
-    let report = finance_books::books_report(firm.id, "2027-04", "2027-04").await?;
+    let report = finance_books::books_report(firm.id, admin.id, "2027-04", "2027-04").await?;
     assert_eq!(report.recognition, "caixa");
     assert!(report.cash_basis.is_empty());
     assert!(report.accrual_basis.is_empty());
@@ -1515,5 +1515,95 @@ async fn budget_ids_are_firm_scoped_and_finance_permissions_are_enforced(app: Ap
         .json(json!({"from_year":2027,"to_year":2028,"adjustment_bps":0}))
         .await
         .assert_forbidden();
+    Ok(())
+}
+
+#[laravel::test]
+async fn client_funds_are_a_separate_liability_and_masked_in_books_and_accountant_csv(
+    app: Application,
+) -> laravel::Result<()> {
+    let (firm, admin, collaborator) = setup(&app).await?;
+    let client =
+        create!(Contact::factory() { firm_id:firm.id,contact_type:"client",status:"active",name:"Cliente subledger" })
+            .await?;
+    let legal_case =
+        create!(LegalCase::factory() { firm_id:firm.id,contact_id:Some(client.id),title:"Caso subledger" }).await?;
+    query!("UPDATE legal_cases SET is_sealed=true,strict_seal=true,case_number='0001234-56.2027.8.26.0000' WHERE firm_id={firm.id} AND id={legal_case.id}")
+        .update()
+        .await?;
+    let account_id = finance::create_account(
+        firm.id,
+        finance::NewAccount {
+            kind: "transitoria_terceiros",
+            name: "Transitória de clientes",
+            bank_code: None,
+            branch: None,
+            account_number: None,
+            opening_balance_cents: 0,
+            opened_on: "2027-01-01",
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    client_funds::create_receipt(
+        firm.id,
+        client_funds::NewReceipt {
+            contact_id: client.id,
+            legal_case_id: Some(legal_case.id),
+            origin: "levantamento",
+            gross_cents: 27_500,
+            cleared_on: "2027-05-10",
+            description: "Crédito de cliente",
+            account_id,
+            created_by: member_id(firm.id, admin.id).await?,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+
+    let report = finance_books::books_report(firm.id, collaborator.id, "2027-05", "2027-05").await?;
+    assert_eq!(report.third_party_subledger.len(), 1);
+    let liability = &report.third_party_subledger[0];
+    assert_eq!(liability.client_name, "Processo restrito");
+    assert_eq!(liability.case_reference.as_deref(), Some("Processo restrito"));
+    assert_eq!(liability.receipt_count, 1);
+    assert_eq!(liability.balance_cents, "27500");
+    assert!(
+        report
+            .cash_book
+            .iter()
+            .all(|row| row.category_code != "valores_terceiros")
+    );
+    assert!(report.cash_basis.is_empty());
+    assert!(report.accrual_basis.is_empty());
+    assert!(report.autonomo.is_empty());
+
+    query!("UPDATE firms SET legal_form='autonomo_pf',tax_regime='carne_leao',revenue_recognition='caixa' WHERE id={firm.id}")
+        .update()
+        .await?;
+    let tax_report = finance_books::books_report(firm.id, collaborator.id, "2027-05", "2027-05").await?;
+    assert!(tax_report.autonomo.iter().all(|row| row.total_cents != "27500"));
+    assert!(
+        tax_report
+            .autonomo_year_summary
+            .iter()
+            .all(|row| row.total_cents != "27500")
+    );
+
+    let restricted_csv =
+        finance_books::accountant_csv(firm.id, collaborator.id, "third_party_subledger", "2027-05", "2027-05").await?;
+    assert!(restricted_csv.starts_with("natureza,categoria,cliente,processo,recebimentos_abertos,saldo_centavos\r\n"));
+    assert!(
+        restricted_csv
+            .contains("passivo_terceiros,valores_terceiros,\"Processo restrito\",\"Processo restrito\",1,27500"),
+        "{restricted_csv}"
+    );
+    assert!(!restricted_csv.contains("Cliente subledger"));
+    assert!(!restricted_csv.contains("0001234-56"));
+
+    let admin_csv =
+        finance_books::accountant_csv(firm.id, admin.id, "third_party_subledger", "2027-05", "2027-05").await?;
+    assert!(admin_csv.contains("\"Cliente subledger\",\"Processo restrito\",1,27500"));
+    assert!(!admin_csv.contains("0001234-56"));
     Ok(())
 }

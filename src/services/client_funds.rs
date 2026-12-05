@@ -34,6 +34,21 @@ pub struct ClientFundBalance {
     pub receipt_count: i64,
 }
 
+/// Open client-fund liability split by client and case for bookkeeping views.
+#[derive(Debug, Serialize, FromRow)]
+pub struct ClientFundSubledgerBalance {
+    #[serde(skip_serializing)]
+    pub contact_id: Option<i64>,
+    pub client_name: String,
+    #[serde(skip_serializing)]
+    pub legal_case_id: Option<i64>,
+    #[serde(skip_serializing)]
+    pub sealed: bool,
+    pub case_reference: Option<String>,
+    pub receipt_count: i64,
+    pub balance_cents: String,
+}
+
 #[derive(Debug, Serialize, FromRow)]
 pub struct ClientFundStatementRow {
     pub id: i64,
@@ -365,6 +380,32 @@ pub async fn client_fund_balances(firm_id: i64) -> laravel::Result<Vec<ClientFun
          HAVING COALESCE(sum(CASE WHEN rr.receipt_id IS NULL THEN r.gross_cents ELSE 0 END),0)-COALESCE(sum(x.consumed_cents),0) <> 0 ORDER BY c.name,c.id"
     )
     .select_as::<ClientFundBalance>()
+    .await
+}
+
+/// Current open liability grouped by client and linked case. Reversed receipts and statements do not contribute.
+pub async fn client_fund_subledger(firm_id: i64) -> laravel::Result<Vec<ClientFundSubledgerBalance>> {
+    db::query!(
+        "SELECT c.id AS contact_id,c.name AS client_name,r.legal_case_id,COALESCE(lc.is_sealed,false) AS sealed,
+            CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE COALESCE(lc.case_number,lc.title) END AS case_reference,
+            count(DISTINCT r.id) FILTER (WHERE rr.receipt_id IS NULL AND r.gross_cents-COALESCE(x.consumed_cents,0)>0)::bigint AS receipt_count,
+            sum(CASE WHEN rr.receipt_id IS NULL THEN r.gross_cents-COALESCE(x.consumed_cents,0) ELSE 0 END)::text AS balance_cents
+         FROM client_fund_receipts r
+         JOIN contacts c ON c.firm_id=r.firm_id AND c.id=r.contact_id
+         LEFT JOIN legal_cases lc ON lc.firm_id=r.firm_id AND lc.id=r.legal_case_id
+         LEFT JOIN client_fund_receipt_reversals rr ON rr.firm_id=r.firm_id AND rr.receipt_id=r.id
+         LEFT JOIN LATERAL (
+            SELECT sum(i.gross_cents) AS consumed_cents FROM client_fund_statement_items i
+            JOIN client_fund_statements s ON s.firm_id=i.firm_id AND s.id=i.statement_id
+            WHERE i.firm_id=r.firm_id AND i.receipt_id=r.id
+              AND NOT EXISTS(SELECT 1 FROM client_fund_statement_reversals sr WHERE sr.firm_id=s.firm_id AND sr.statement_id=s.id)
+         ) x ON TRUE
+         WHERE r.firm_id={firm_id}
+         GROUP BY c.id,c.name,r.legal_case_id,lc.is_sealed,lc.case_number,lc.title
+         HAVING sum(CASE WHEN rr.receipt_id IS NULL THEN r.gross_cents-COALESCE(x.consumed_cents,0) ELSE 0 END)<>0
+         ORDER BY c.name,c.id,r.legal_case_id"
+    )
+    .select_as::<ClientFundSubledgerBalance>()
     .await
 }
 
