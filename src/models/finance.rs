@@ -24,4 +24,11 @@ impl FinancePolicy {
         };
         matches!(Profile::find(member.profile_id).await, Ok(Some(profile)) if profile.name == "Administrator")
     }
+
+    pub async fn administer_accounts(user: &User, firm_id: i64) -> bool {
+        let Ok(Some(member)) = FirmUser::active_in_firm(user.id, firm_id).await else {
+            return false;
+        };
+        matches!(Profile::find(member.profile_id).await, Ok(Some(profile)) if profile.name == "Administrator")
+    }
 }

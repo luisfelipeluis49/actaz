@@ -66,6 +66,9 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
                 ) THEN
                     RAISE EXCEPTION 'default finance category codes are immutable';
                 END IF;
+                -- Application mutations lock finance settings before category, account(s), then entries.
+                -- A direct SQL UPDATE may already hold this category row before this trigger requests the
+                -- firm row; PostgreSQL aborts a deadlock participant, so no conflicting write can commit.
                 IF NEW.nature IS DISTINCT FROM OLD.nature THEN
                     PERFORM id FROM firms WHERE id = OLD.firm_id FOR UPDATE;
                     PERFORM id FROM finance_categories WHERE firm_id = OLD.firm_id AND id = OLD.id FOR UPDATE;
@@ -130,9 +133,14 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             FOREIGN KEY (firm_id, reverses_entry_id) REFERENCES finance_entries(firm_id, id) ON DELETE RESTRICT,
             FOREIGN KEY (firm_id, created_by) REFERENCES firm_user(firm_id, id) ON DELETE RESTRICT,
             CHECK ((reverses_entry_id IS NULL) = (reversal_reason IS NULL)),
-            CHECK (reversal_reason IS NULL OR length(btrim(reversal_reason)) BETWEEN 1 AND 160),
-            UNIQUE (firm_id, reverses_entry_id)
+            CHECK (reversal_reason IS NULL OR length(btrim(reversal_reason)) BETWEEN 1 AND 160)
         )",
+        "CREATE UNIQUE INDEX finance_entries_transfer_leg_unique
+            ON finance_entries (firm_id, transfer_group_id, direction)
+            WHERE transfer_group_id IS NOT NULL",
+        "CREATE UNIQUE INDEX finance_entries_reversal_original_unique
+            ON finance_entries (firm_id, reverses_entry_id)
+            WHERE reverses_entry_id IS NOT NULL",
         "CREATE INDEX finance_entries_firm_occurred ON finance_entries (firm_id, occurred_on, id)",
         "CREATE INDEX finance_entries_account_date ON finance_entries (firm_id, account_id, occurred_on)",
         "CREATE INDEX finance_entries_category_date ON finance_entries (firm_id, category_id, occurred_on)",
@@ -170,9 +178,10 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
                     WHERE firm_id = NEW.firm_id AND id = NEW.category_id FOR SHARE;
                 SELECT active INTO account_active FROM finance_accounts
                     WHERE firm_id = NEW.firm_id AND id = NEW.account_id FOR SHARE;
-                IF firm_form IS NULL OR entry_nature IS NULL OR account_active IS DISTINCT FROM TRUE
-                   OR category_active IS DISTINCT FROM TRUE THEN
-                    RAISE EXCEPTION 'finance entry requires active same-firm settings, category and account';
+                IF firm_form IS NULL OR entry_nature IS NULL OR account_active IS NULL OR category_active IS NULL
+                   OR (NEW.reverses_entry_id IS NULL AND
+                       (account_active IS DISTINCT FROM TRUE OR category_active IS DISTINCT FROM TRUE)) THEN
+                    RAISE EXCEPTION 'finance entry requires same-firm settings, category and an active account';
                 END IF;
                 IF (entry_nature = 'transferencia') <> (NEW.transfer_group_id IS NOT NULL) THEN
                     RAISE EXCEPTION 'transfer entries require the reserved transfer group';
@@ -223,26 +232,43 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         $$",
         "CREATE CONSTRAINT TRIGGER finance_transfer_group_check AFTER INSERT ON finance_entries
             DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION validate_finance_transfer_group()",
-        "CREATE FUNCTION validate_finance_reversal() RETURNS trigger LANGUAGE plpgsql AS $$
-            DECLARE original_group UUID; reversed_legs BIGINT;
+        "CREATE FUNCTION validate_finance_reversal_group() RETURNS trigger LANGUAGE plpgsql AS $$
+            DECLARE original_group UUID; original_legs BIGINT; reversal_legs BIGINT;
+                    linked_reversals BIGINT; distinct_originals BIGINT; distinct_original_groups BIGINT;
             BEGIN
                 IF NEW.reverses_entry_id IS NOT NULL THEN
                     SELECT transfer_group_id INTO original_group FROM finance_entries
                     WHERE firm_id = NEW.firm_id AND id = NEW.reverses_entry_id;
-                    IF original_group IS NOT NULL THEN
-                        SELECT count(*) INTO reversed_legs FROM finance_entries r
-                        JOIN finance_entries o ON o.firm_id = r.firm_id AND o.id = r.reverses_entry_id
-                        WHERE o.firm_id = NEW.firm_id AND o.transfer_group_id = original_group;
-                        IF reversed_legs <> 2 THEN
-                            RAISE EXCEPTION 'both transfer legs must be reversed in the same transaction';
-                        END IF;
+                    IF original_group IS NOT NULL AND NEW.transfer_group_id IS NULL THEN
+                        RAISE EXCEPTION 'reversed transfer legs must share a reversal group';
                     END IF;
+                END IF;
+                IF NEW.transfer_group_id IS NULL OR NOT EXISTS (
+                    SELECT 1 FROM finance_entries r WHERE r.firm_id = NEW.firm_id
+                        AND r.transfer_group_id = NEW.transfer_group_id AND r.reverses_entry_id IS NOT NULL
+                ) THEN
+                    RETURN NULL;
+                END IF;
+                SELECT count(*), count(r.reverses_entry_id), count(DISTINCT r.reverses_entry_id),
+                    count(DISTINCT o.transfer_group_id), min(o.transfer_group_id::text)::uuid
+                INTO reversal_legs, linked_reversals, distinct_originals, distinct_original_groups, original_group
+                FROM finance_entries r
+                LEFT JOIN finance_entries o ON o.firm_id = r.firm_id AND o.id = r.reverses_entry_id
+                WHERE r.firm_id = NEW.firm_id AND r.transfer_group_id = NEW.transfer_group_id;
+                IF reversal_legs <> 2 OR linked_reversals <> 2 OR distinct_originals <> 2
+                   OR distinct_original_groups <> 1 OR original_group IS NULL THEN
+                    RAISE EXCEPTION 'a reversal group must contain exactly both legs of one original transfer';
+                END IF;
+                SELECT count(*) INTO original_legs FROM finance_entries
+                WHERE firm_id = NEW.firm_id AND transfer_group_id = original_group;
+                IF original_legs <> 2 THEN
+                    RAISE EXCEPTION 'a reversal group must mirror exactly one original transfer';
                 END IF;
                 RETURN NULL;
             END;
         $$",
         "CREATE CONSTRAINT TRIGGER finance_reversal_check AFTER INSERT ON finance_entries
-            DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION validate_finance_reversal()",
+            DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION validate_finance_reversal_group()",
         "CREATE FUNCTION finance_accounts_no_delete() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN RAISE EXCEPTION 'finance accounts must be deactivated, not deleted'; END;
         $$",

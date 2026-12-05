@@ -381,6 +381,17 @@ export default function FinanceIndex({ firm, accounts, categories, entries, fisc
                                                     {text.deactivate}
                                                 </button>
                                             )}
+                                            {isAdministrator && !account.active && (
+                                                <button
+                                                    type="button"
+                                                    className={secondary}
+                                                    onClick={() =>
+                                                        router.post(`/erp/financeiro/contas/${account.id}/reativar`)
+                                                    }
+                                                >
+                                                    {text.activate}
+                                                </button>
+                                            )}
                                         </td>
                                     </tr>
                                 ))}

@@ -8,7 +8,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::{FinancePolicy, LegalCase, LegalCasePolicy, SealedCaseView, User, record_activity};
+use crate::models::{FinancePolicy, LegalCase, LegalCasePolicy, SealedCaseView, User};
 use crate::services::{crm_funnel::field_error, finance};
 
 const PATH: &str = "/erp/financeiro";
@@ -17,6 +17,7 @@ pub fn routes(route: &mut Router) {
     route.get(PATH, index);
     route.post("/erp/financeiro/contas", create_account);
     route.patch("/erp/financeiro/contas/{id}", deactivate_account);
+    route.post("/erp/financeiro/contas/{id}/reativar", reactivate_account);
     route.post("/erp/financeiro/categorias", create_category);
     route.patch("/erp/financeiro/categorias/{id}", update_category);
     route.post("/erp/financeiro/lancamentos", create_entry);
@@ -47,6 +48,7 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
         };
         if !LegalCase::can_view_id(user.id, firm_id, Some(case_id)).await? {
             entry.case_reference = Some("Processo restrito".to_owned());
+            entry.description = "Processo restrito".to_owned();
             continue;
         }
         let legal_case = LegalCase::query()
@@ -55,6 +57,7 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
             .await?;
         let Some(legal_case) = legal_case else {
             entry.case_reference = Some("Processo restrito".to_owned());
+            entry.description = "Processo restrito".to_owned();
             continue;
         };
         if LegalCasePolicy::view(&user, &legal_case).await {
@@ -63,6 +66,7 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
             entry.case_reference = Some(text.case_number.unwrap_or(text.title));
         } else {
             entry.case_reference = Some("Processo restrito".to_owned());
+            entry.description = "Processo restrito".to_owned();
         }
     }
     let fiscal = db::query!("SELECT legal_form, tax_regime, revenue_recognition FROM firms WHERE id = {firm_id}")
@@ -122,7 +126,7 @@ async fn create_account(Authenticated(user): Authenticated<User>, request: Reque
             "Confira os dados da conta e informe o saldo no formato brasileiro.",
         ));
     }
-    let id = finance::create_account(
+    finance::create_account(
         ctx.firm.id,
         finance::NewAccount {
             kind: &input.kind,
@@ -132,16 +136,8 @@ async fn create_account(Authenticated(user): Authenticated<User>, request: Reque
             account_number,
             opening_balance_cents: opening_balance_cents.expect("balance validated above"),
             opened_on: &input.opened_on,
+            audit_user_id: user.id,
         },
-    )
-    .await?;
-    record_activity(
-        Some(ctx.firm.id),
-        Some(user.id),
-        "finance.account.created",
-        Some("FinanceAccount"),
-        Some(id),
-        json!({"kind": input.kind}),
     )
     .await?;
     Ok(Redirect::to(PATH))
@@ -154,16 +150,18 @@ async fn deactivate_account(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
     ensure_exists(ctx.firm.id, "finance_accounts", id).await?;
-    finance::deactivate_account(ctx.firm.id, id).await?;
-    record_activity(
-        Some(ctx.firm.id),
-        Some(user.id),
-        "finance.account.deactivated",
-        Some("FinanceAccount"),
-        Some(id),
-        json!({}),
-    )
-    .await?;
+    finance::deactivate_account(ctx.firm.id, id, user.id).await?;
+    Ok(Redirect::to(PATH))
+}
+
+async fn reactivate_account(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::administer_accounts, ctx.firm.id).await?;
+    ensure_exists(ctx.firm.id, "finance_accounts", id).await?;
+    finance::reactivate_account(ctx.firm.id, id, user.id).await?;
     Ok(Redirect::to(PATH))
 }
 
@@ -200,16 +198,7 @@ async fn create_category(Authenticated(user): Authenticated<User>, request: Requ
             "Selecione uma natureza e um código estável válido.",
         ));
     }
-    finance::create_category(ctx.firm.id, &input.code, input.name.trim(), &input.nature).await?;
-    record_activity(
-        Some(ctx.firm.id),
-        Some(user.id),
-        "finance.category.created",
-        Some("FinanceCategory"),
-        None,
-        json!({"nature": input.nature}),
-    )
-    .await?;
+    finance::create_category(ctx.firm.id, &input.code, input.name.trim(), &input.nature, user.id).await?;
     Ok(Redirect::to(PATH))
 }
 
@@ -243,16 +232,7 @@ async fn update_category(
     {
         return Err(field_error("nature", "Selecione uma natureza válida."));
     }
-    finance::update_category(ctx.firm.id, id, input.name.trim(), input.active, &input.nature).await?;
-    record_activity(
-        Some(ctx.firm.id),
-        Some(user.id),
-        "finance.category.updated",
-        Some("FinanceCategory"),
-        Some(id),
-        json!({}),
-    )
-    .await?;
+    finance::update_category(ctx.firm.id, id, input.name.trim(), input.active, &input.nature, user.id).await?;
     Ok(Redirect::to(PATH))
 }
 
@@ -300,9 +280,15 @@ async fn create_entry(Authenticated(user): Authenticated<User>, request: Request
     if let Some(id) = target_id(contact_id.as_ref()) {
         ensure_exists(firm_id, "contacts", id).await?;
     }
-    if let Some(id) = target_id(legal_case_id.as_ref()) {
-        ensure_exists(firm_id, "legal_cases", id).await?;
-    }
+    let visible_case = if let Some(id) = target_id(legal_case_id.as_ref()) {
+        let legal_case = LegalCase::find_visible(user.id, firm_id, id).await?;
+        if !LegalCasePolicy::view(&user, &legal_case).await {
+            return Err(laravel::abort(404));
+        }
+        Some(legal_case)
+    } else {
+        None
+    };
     let input: EntryInput = request.validate().await?;
     let amount_cents = finance::parse_brl_cents(&input.amount_brl).filter(|amount| *amount > 0);
     if amount_cents.is_none()
@@ -315,11 +301,7 @@ async fn create_entry(Authenticated(user): Authenticated<User>, request: Request
             "Informe um valor em reais no formato brasileiro e datas válidas.",
         ));
     }
-    if let Some(case_id) = input.legal_case_id {
-        let legal_case = LegalCase::find_visible(user.id, firm_id, case_id).await?;
-        if !LegalCasePolicy::view(&user, &legal_case).await {
-            return Err(laravel::abort(404));
-        }
+    if let Some(legal_case) = visible_case {
         SealedCaseView::record(user.id, &legal_case, "finance_entry_link").await?;
     }
     finance::create_entry(
@@ -485,34 +467,13 @@ async fn update_fiscal_profile(
         ));
     }
     let firm_id = ctx.firm.id;
-    db::transaction(async |tx| {
-        tx.query("SELECT id FROM firms WHERE id = $1 FOR UPDATE")
-            .bind(firm_id)
-            .select_as::<(i64,)>()
-            .await?;
-        if explicit_recognition_override {
-            tx.query("SET LOCAL actaz.finance_recognition_override = 'on'")
-                .statement()
-                .await?;
-        }
-        db::query!(
-            tx,
-            "UPDATE firms SET legal_form = {input.legal_form}, tax_regime = {input.tax_regime},
-                revenue_recognition = {revenue_recognition}, updated_at = now()
-            WHERE id = {firm_id}"
-        )
-        .update()
-        .await?;
-        Ok(())
-    })
-    .await?;
-    record_activity(
-        Some(firm_id),
-        Some(user.id),
-        "finance.fiscal_profile.updated",
-        Some("Firm"),
-        Some(firm_id),
-        json!({"kind": input.tax_regime}),
+    finance::update_fiscal_profile(
+        firm_id,
+        &input.legal_form,
+        &input.tax_regime,
+        revenue_recognition,
+        explicit_recognition_override,
+        user.id,
     )
     .await?;
     Ok(Redirect::to(PATH))

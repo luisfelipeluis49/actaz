@@ -15,6 +15,7 @@ export const financeText = {
         'Despesas pessoais não podem ser lançadas nos livros da sociedade. Registre pró-labore, distribuição de lucros ou adiantamento de distribuição de lucros.',
     save: 'Salvar',
     deactivate: 'Desativar',
+    activate: 'Reativar',
     reverse: 'Estornar',
     exportCsv: 'Exportar CSV',
     empty: 'Nenhum registro encontrado.',

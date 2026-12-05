@@ -58,6 +58,7 @@ async fn grant_permission(firm_id: i64, user_id: i64, key: &str) -> laravel::Res
 }
 
 async fn account(firm_id: i64, label: &str, opening: i64) -> laravel::Result<i64> {
+    let admin = seeded_user("admin").await?;
     finance::create_account(
         firm_id,
         finance::NewAccount {
@@ -68,6 +69,7 @@ async fn account(firm_id: i64, label: &str, opening: i64) -> laravel::Result<i64
             account_number: None,
             opening_balance_cents: opening,
             opened_on: "2027-04-01",
+            audit_user_id: admin.id,
         },
     )
     .await
@@ -98,6 +100,27 @@ async fn direct_transfer_pair(
         .scalar::<String>()
         .await?
         .unwrap();
+    direct_transfer_pair_with_group(
+        firm_id,
+        accounts,
+        category_id,
+        member_id,
+        amounts,
+        second_direction,
+        &group_id,
+    )
+    .await
+}
+
+async fn direct_transfer_pair_with_group(
+    firm_id: i64,
+    accounts: [i64; 2],
+    category_id: i64,
+    member_id: i64,
+    amounts: [i64; 2],
+    second_direction: &str,
+    group_id: &str,
+) -> laravel::Result<()> {
     db::transaction(async |tx| {
         for (account, amount, direction) in [
             (accounts[0], amounts[0], "saida"),
@@ -114,7 +137,7 @@ async fn direct_transfer_pair(
             .bind(amount)
             .bind(direction)
             .bind(member_id)
-            .bind(&group_id)
+            .bind(group_id)
             .insert()
             .await?;
         }
@@ -241,6 +264,7 @@ async fn rule_20_account_number_is_masked_and_rotated(app: Application) -> larav
             account_number: Some("12345"),
             opening_balance_cents: 0,
             opened_on: "2027-04-01",
+            audit_user_id: admin.id,
         },
     )
     .await?;
@@ -887,6 +911,116 @@ async fn rule_22_activity_metadata_excludes_money_and_descriptions(app: Applicat
     Ok(())
 }
 
+/// Rule 22: failed finance audit inserts roll back account, category and fiscal-profile writes.
+#[laravel::test]
+async fn rule_22_finance_settings_roll_back_when_audit_fails(app: Application) -> laravel::Result<()> {
+    let (firm, _admin, _, _, _) = setup(&app).await?;
+    let invalid_actor = i64::MAX;
+    let initial_accounts = query!("SELECT count(*) FROM finance_accounts WHERE firm_id = {firm.id}")
+        .scalar::<i64>()
+        .await?
+        .unwrap();
+    assert!(
+        finance::create_account(
+            firm.id,
+            finance::NewAccount {
+                kind: "banco",
+                name: "Não deve persistir",
+                bank_code: None,
+                branch: None,
+                account_number: None,
+                opening_balance_cents: 0,
+                opened_on: "2027-04-01",
+                audit_user_id: invalid_actor,
+            }
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(
+        query!("SELECT count(*) FROM finance_accounts WHERE firm_id = {firm.id}")
+            .scalar::<i64>()
+            .await?
+            .unwrap(),
+        initial_accounts
+    );
+
+    assert!(
+        finance::create_category(
+            firm.id,
+            "rollback_category",
+            "Não deve persistir",
+            "despesa",
+            invalid_actor
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        !query!(
+            "SELECT EXISTS (SELECT 1 FROM finance_categories WHERE firm_id = {firm.id} AND code = 'rollback_category')"
+        )
+        .scalar::<bool>()
+        .await?
+        .unwrap()
+    );
+
+    let category = category_id(firm.id, "honorarios_contratuais").await?;
+    assert!(
+        finance::update_category(
+            firm.id,
+            category,
+            "Nome não deve persistir",
+            true,
+            "receita",
+            invalid_actor
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(
+        query!("SELECT name FROM finance_categories WHERE firm_id = {firm.id} AND id = {category}")
+            .scalar::<String>()
+            .await?
+            .unwrap(),
+        "Honorários contratuais"
+    );
+
+    assert!(
+        finance::update_fiscal_profile(
+            firm.id,
+            "sociedade_unipessoal",
+            "simples_nacional",
+            "caixa",
+            false,
+            invalid_actor,
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(
+        query!("SELECT legal_form FROM firms WHERE id = {firm.id}")
+            .scalar::<String>()
+            .await?
+            .unwrap(),
+        "sociedade"
+    );
+
+    let account_id = account(firm.id, "Conta com auditoria", 0).await?;
+    assert!(
+        finance::deactivate_account(firm.id, account_id, invalid_actor)
+            .await
+            .is_err()
+    );
+    assert!(
+        query!("SELECT active FROM finance_accounts WHERE firm_id = {firm.id} AND id = {account_id}")
+            .scalar::<bool>()
+            .await?
+            .unwrap()
+    );
+    Ok(())
+}
+
 /// Rule 20 model: each newly created firm receives its own stable set of finance categories.
 #[laravel::test]
 async fn rule_20_new_firms_seed_categories_by_firm(_app: Application) -> laravel::Result<()> {
@@ -983,7 +1117,7 @@ async fn rule_20_csv_formula_prefixes_are_neutralized(app: Application) -> larav
     let (firm, admin, _, _, _) = setup(&app).await?;
     let account_id = account(firm.id, "Conta CSV", 0).await?;
     let member = member_id(firm.id, admin.id).await?;
-    let category_id = finance::create_category(firm.id, "formula", "=2+2", "receita").await?;
+    let category_id = finance::create_category(firm.id, "formula", "=2+2", "receita", admin.id).await?;
     entry(
         firm.id,
         finance::NewEntry {
@@ -1012,12 +1146,30 @@ async fn rule_20_csv_formula_prefixes_are_neutralized(app: Application) -> larav
 /// Rules 20 and 22: inactive accounts cannot receive entries or participate in transfers, even through SQL.
 #[laravel::test]
 async fn rule_20_inactive_accounts_reject_entry_and_transfer(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _, _) = setup(&app).await?;
+    let (firm, admin, _, supervised, _) = setup(&app).await?;
     let inactive = account(firm.id, "Inativa", 0).await?;
     let active = account(firm.id, "Ativa", 0).await?;
     let category = category_id(firm.id, "honorarios_contratuais").await?;
     let member = member_id(firm.id, admin.id).await?;
-    finance::deactivate_account(firm.id, inactive).await?;
+    let original = entry(
+        firm.id,
+        finance::NewEntry {
+            account_id: inactive,
+            category_id: category,
+            amount_cents: 100,
+            direction: "entrada",
+            occurred_on: "2027-04-01",
+            competence_month: "2027-04-01",
+            description: "Antes da desativação",
+            contact_id: None,
+            legal_case_id: None,
+            created_by: member,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    finance::deactivate_account(firm.id, inactive, admin.id).await?;
+    finance::update_category(firm.id, category, "Honorários contratuais", false, "receita", admin.id).await?;
     assert!(
         finance::create_entry(
             firm.id,
@@ -1038,6 +1190,15 @@ async fn rule_20_inactive_accounts_reject_entry_and_transfer(app: Application) -
         .await
         .is_err()
     );
+    finance::reverse_entry(
+        firm.id,
+        original,
+        "Ajuste após desativação",
+        member,
+        admin.id,
+        "2027-04-02",
+    )
+    .await?;
     assert!(
         finance::transfer(
             firm.id,
@@ -1055,6 +1216,28 @@ async fn rule_20_inactive_accounts_reject_entry_and_transfer(app: Application) -
         .await
         .is_err()
     );
+    let denied = app
+        .post(&format!("/erp/financeiro/contas/{inactive}/reativar"))
+        .acting_as(&supervised)
+        .await;
+    denied.assert_forbidden();
+    let reactivated = app
+        .post(&format!("/erp/financeiro/contas/{inactive}/reativar"))
+        .acting_as(&admin)
+        .await;
+    reactivated.assert_redirect();
+    assert!(
+        query!("SELECT active FROM finance_accounts WHERE firm_id = {firm.id} AND id = {inactive}")
+            .scalar::<bool>()
+            .await?
+            .unwrap()
+    );
+    let reactivation_audit = query!("SELECT action, metadata FROM activity_log WHERE firm_id = {firm.id} AND subject_type = 'FinanceAccount' AND subject_id = {inactive} ORDER BY id DESC LIMIT 1")
+        .select_one_as::<(String, serde_json::Value)>()
+        .await?
+        .unwrap();
+    assert_eq!(reactivation_audit.0, "finance.account.reactivated");
+    assert_eq!(reactivation_audit.1, json!({}));
     assert!(
         query!(
             "INSERT INTO finance_entries (firm_id, account_id, category_id, amount_cents, direction,
@@ -1229,13 +1412,22 @@ async fn rule_7_finance_links_obey_sealed_case_visibility(app: Application) -> l
             "direction": "entrada",
             "occurred_on": "2027-04-01",
             "competence_month": "2027-04-01",
-            "description": "Referência protegida",
+            "description": "Caso 3000001-22.2027.8.26.0100",
             "legal_case_id": legal_case.id
         }))
         .await;
     created.assert_redirect();
     assert_eq!(query!("SELECT count(*) FROM sealed_case_views WHERE firm_id = {firm.id} AND legal_case_id = {legal_case.id} AND user_id = {admin.id} AND surface = 'finance_entry_link'")
         .scalar::<i64>().await?.unwrap(), 1);
+
+    // Make this administrator finance-only for the read assertion: no allow-list or global case visibility.
+    query!("DELETE FROM case_members WHERE firm_id = {firm.id} AND legal_case_id = {legal_case.id} AND user_id = {admin.id}")
+        .delete()
+        .await?;
+    query!("DELETE FROM profile_permission WHERE profile_id = (SELECT profile_id FROM firm_user WHERE firm_id = {firm.id} AND user_id = {admin.id})
+        AND permission_id = (SELECT id FROM permissions WHERE key = 'law.cases.all.view')")
+        .delete()
+        .await?;
 
     let denied_link = app
         .post("/erp/financeiro/lancamentos")
@@ -1253,13 +1445,39 @@ async fn rule_7_finance_links_obey_sealed_case_visibility(app: Application) -> l
         .await;
     denied_link.assert_status(404);
 
-    let page = app.get(PATH).acting_as(&supervised).await;
+    for case_id in [legal_case.id, i64::MAX] {
+        let malformed_payload = app
+            .post("/erp/financeiro/lancamentos")
+            .acting_as(&supervised)
+            .json(json!({
+                "account_id": account_id,
+                "category_id": category,
+                "amount_brl": "not money",
+                "direction": "invalid",
+                "occurred_on": "bad",
+                "competence_month": "bad",
+                "description": "",
+                "legal_case_id": case_id
+            }))
+            .await;
+        malformed_payload.assert_status(404);
+    }
+
+    let page = app.get(PATH).acting_as(&admin).await;
     page.assert_ok()
         .assert_inertia()
         .equals("entries.0.case_reference", "Processo restrito")
+        .equals("entries.0.description", "Processo restrito")
         .missing("entries.0.legal_case_id");
     assert!(!page.text().contains("3000001-22.2027.8.26.0100"));
     assert!(!page.text().contains("Título sigiloso de teste"));
+    let csv = app
+        .get("/erp/financeiro/livro-caixa.csv?from=2027-04&until=2027-04")
+        .acting_as(&admin)
+        .await;
+    csv.assert_ok();
+    assert!(!csv.text().contains("3000001-22.2027.8.26.0100"));
+    assert!(!csv.text().contains("Caso 3000001-22.2027.8.26.0100"));
     Ok(())
 }
 
@@ -1318,6 +1536,47 @@ async fn rule_22_database_rejects_invalid_transfer_groups(app: Application) -> l
     .scalar::<i64>()
     .await?
     .unwrap();
+    let mixed_group = query!("SELECT gen_random_uuid()::text")
+        .scalar::<String>()
+        .await?
+        .unwrap();
+    assert!(
+        db::transaction(async |tx| {
+            tx.query(
+                "INSERT INTO finance_entries (firm_id, account_id, category_id, amount_cents,
+                direction, occurred_on, competence_month, description, created_by,
+                reverses_entry_id, reversal_reason, transfer_group_id)
+                VALUES ($1, $2, $3, 100, 'entrada', '2027-04-02', '2027-04-01', 'plain', $4,
+                    $5, 'Estorno parcial', $6::uuid)",
+            )
+            .bind(firm.id)
+            .bind(from)
+            .bind(transfer_category)
+            .bind(member)
+            .bind(original_leg)
+            .bind(&mixed_group)
+            .insert()
+            .await?;
+            tx.query(
+                "INSERT INTO finance_entries (firm_id, account_id, category_id, amount_cents,
+                direction, occurred_on, competence_month, description, created_by, transfer_group_id)
+                VALUES ($1, $2, $3, 100, 'saida', '2027-04-02', '2027-04-01', 'unrelated', $4, $5::uuid)",
+            )
+            .bind(firm.id)
+            .bind(to)
+            .bind(transfer_category)
+            .bind(member)
+            .bind(&mixed_group)
+            .insert()
+            .await?;
+            tx.query("SET CONSTRAINTS finance_transfer_group_check, finance_reversal_check IMMEDIATE")
+                .statement()
+                .await?;
+            Ok(())
+        })
+        .await
+        .is_err()
+    );
     assert!(
         db::transaction(async |tx| {
             tx.query(
@@ -1342,6 +1601,41 @@ async fn rule_22_database_rejects_invalid_transfer_groups(app: Application) -> l
         .await
         .is_err()
     );
+    Ok(())
+}
+
+/// Rules 20 and 22: the unique transfer-leg constraint prevents concurrent reuse of a group UUID.
+#[laravel::test]
+async fn rule_22_concurrent_transfer_group_reuse_has_one_winner(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _, _) = setup(&app).await?;
+    let from = account(firm.id, "Origem concorrente", 0).await?;
+    let to = account(firm.id, "Destino concorrente", 0).await?;
+    let member = member_id(firm.id, admin.id).await?;
+    let category = category_id(firm.id, "transferencia_contas").await?;
+    let group = query!("SELECT gen_random_uuid()::text")
+        .scalar::<String>()
+        .await?
+        .unwrap();
+    let first = Box::pin(direct_transfer_pair_with_group(
+        firm.id,
+        [from, to],
+        category,
+        member,
+        [250, 250],
+        "entrada",
+        &group,
+    ));
+    let second = Box::pin(direct_transfer_pair_with_group(
+        firm.id,
+        [from, to],
+        category,
+        member,
+        [250, 250],
+        "entrada",
+        &group,
+    ));
+    let (one, two) = tokio::join!(first, second);
+    assert_eq!(usize::from(one.is_ok()) + usize::from(two.is_ok()), 1);
     Ok(())
 }
 
@@ -1460,7 +1754,8 @@ async fn rule_8_category_change_and_entry_race_is_serialized(app: Application) -
     let (firm, admin, _, _, _) = setup(&app).await?;
     let account_id = account(firm.id, "Conta concorrência", 0).await?;
     let member = member_id(firm.id, admin.id).await?;
-    let category_id = finance::create_category(firm.id, "race_category", "Categoria corrida", "despesa").await?;
+    let category_id =
+        finance::create_category(firm.id, "race_category", "Categoria corrida", "despesa", admin.id).await?;
     let insert = Box::pin(finance::create_entry(
         firm.id,
         finance::NewEntry {
@@ -1483,6 +1778,7 @@ async fn rule_8_category_change_and_entry_race_is_serialized(app: Application) -
         "Despesa pessoal",
         true,
         "despesa_pessoal",
+        admin.id,
     ));
     let (inserted, changed) = tokio::join!(insert, change);
     assert!(!inserted.is_ok() || !changed.is_ok());
