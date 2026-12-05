@@ -1378,19 +1378,61 @@ pub(crate) async fn sync_event_after_title_reversal_tx(
     membership_id: i64,
     actor_id: i64,
 ) -> laravel::Result<()> {
-    let Some((event_id, stage, kind)) = tx
+    let Some((event_id, stage, kind, owner)) = tx
         .query(
-            "SELECT e.id,e.stage,e.event_kind
+            "SELECT e.id,e.stage,e.event_kind,ft.owner_kind
         FROM case_fee_event_titles ft JOIN case_fee_events e ON e.firm_id=ft.firm_id AND e.id=ft.event_id
         WHERE ft.firm_id=$1 AND ft.finance_title_id=$2 FOR UPDATE OF e",
         )
         .bind(firm_id)
         .bind(title_id)
-        .select_one_as::<(i64, String, String)>()
+        .select_one_as::<(i64, String, String, String)>()
         .await?
     else {
         return Ok(());
     };
+    if owner == "lawyer"
+        && tx
+            .query("SELECT EXISTS(SELECT 1 FROM finance_titles WHERE firm_id=$1 AND id=$2 AND status<>'quitado')")
+            .bind(firm_id)
+            .bind(title_id)
+            .scalar::<bool>()
+            .await?
+            .unwrap_or(false)
+        && let Some(payable_id) = tx
+            .query(
+                "SELECT d.finance_title_id FROM case_fee_distributions d
+                JOIN finance_titles t ON t.firm_id=d.firm_id AND t.id=d.finance_title_id
+                WHERE d.firm_id=$1 AND d.event_id=$2 AND d.owner_kind='lawyer' AND t.status<>'cancelado'
+                ORDER BY d.id DESC LIMIT 1",
+            )
+            .bind(firm_id)
+            .bind(event_id)
+            .scalar::<i64>()
+            .await?
+    {
+        let payout_settled = tx
+            .query("SELECT EXISTS(SELECT 1 FROM finance_title_settlements WHERE firm_id=$1 AND title_id=$2 AND reversed_by_entry_id IS NULL)")
+            .bind(firm_id)
+            .bind(payable_id)
+            .scalar::<bool>()
+            .await?
+            .unwrap_or(false);
+        if payout_settled {
+            return Err(field_error(
+                "settlement_id",
+                "Estorne primeiro o pagamento ao advogado antes de estornar o recebimento da sucumbência.",
+            ));
+        }
+        finance::cancel_title_in_transaction(
+            tx,
+            firm_id,
+            payable_id,
+            "Estorno de recebimento de sucumbência",
+            actor_id,
+        )
+        .await?;
+    }
     if stage != "receita_realizada" {
         return Ok(());
     }

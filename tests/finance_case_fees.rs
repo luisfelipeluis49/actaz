@@ -1213,6 +1213,105 @@ async fn split_sucumbencia_receives_by_title_and_realizes_only_after_all_titles_
     assert_eq!(query!("SELECT t.status FROM case_fee_distributions d JOIN finance_titles t ON t.firm_id=d.firm_id AND t.id=d.finance_title_id
         WHERE d.firm_id={firm.id} AND d.event_id={event_id} AND d.owner_kind='lawyer' ORDER BY d.id DESC LIMIT 1")
         .scalar::<String>().await?.as_deref(),Some("aberto"));
+
+    let lawyer_receipt_settlement = query!("SELECT id FROM finance_title_settlements WHERE firm_id={firm.id} AND title_id={second.0} AND reversed_by_entry_id IS NULL")
+        .scalar::<i64>().await?.expect("lawyer receipt settlement");
+    finance::undo_title_settlement(firm.id, lawyer_receipt_settlement, admin_member, admin.id, "2027-03-21").await?;
+    assert_eq!(query!("SELECT t.status FROM case_fee_distributions d JOIN finance_titles t ON t.firm_id=d.firm_id AND t.id=d.finance_title_id
+        WHERE d.firm_id={firm.id} AND d.event_id={event_id} AND d.owner_kind='lawyer' ORDER BY d.id DESC LIMIT 1")
+        .scalar::<String>().await?.as_deref(),Some("cancelado"));
+
+    finance::settle_title(
+        firm.id,
+        second.0,
+        finance::NewSettlement {
+            account_id,
+            principal_cents: second.1,
+            acrescimo_cents: 0,
+            desconto_cents: 0,
+            paid_on: "2027-03-22",
+            created_by: admin_member,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    assert_eq!(
+        case_fees::events(firm.id, legal_case.id)
+            .await?
+            .into_iter()
+            .find(|row| row.id == event_id)
+            .expect("still partial")
+            .stage,
+        "a_receber"
+    );
+    finance::settle_title(
+        firm.id,
+        first.0,
+        finance::NewSettlement {
+            account_id,
+            principal_cents: first.1,
+            acrescimo_cents: 0,
+            desconto_cents: 0,
+            paid_on: "2027-03-22",
+            created_by: admin_member,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    assert_eq!(
+        case_fees::events(firm.id, legal_case.id)
+            .await?
+            .into_iter()
+            .find(|row| row.id == event_id)
+            .expect("realized again")
+            .stage,
+        "receita_realizada"
+    );
+    let replacement_payable = query!("SELECT t.id,t.status FROM case_fee_distributions d JOIN finance_titles t ON t.firm_id=d.firm_id AND t.id=d.finance_title_id
+        WHERE d.firm_id={firm.id} AND d.event_id={event_id} AND d.owner_kind='lawyer' ORDER BY d.id DESC LIMIT 1")
+        .select_one_as::<(i64,String)>().await?.expect("replacement lawyer payable");
+    assert_ne!(replacement_payable.1, "cancelado");
+    finance::settle_title(
+        firm.id,
+        replacement_payable.0,
+        finance::NewSettlement {
+            account_id,
+            principal_cents: 600_000,
+            acrescimo_cents: 0,
+            desconto_cents: 0,
+            paid_on: "2027-03-23",
+            created_by: admin_member,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    let active_lawyer_receipt = query!("SELECT id FROM finance_title_settlements WHERE firm_id={firm.id} AND title_id={second.0} AND reversed_by_entry_id IS NULL")
+        .scalar::<i64>().await?.expect("active lawyer receipt");
+    assert!(
+        finance::undo_title_settlement(firm.id, active_lawyer_receipt, admin_member, admin.id, "2027-03-24")
+            .await
+            .is_err()
+    );
+    let payout_settlement = query!("SELECT id FROM finance_title_settlements WHERE firm_id={firm.id} AND title_id={replacement_payable.0} AND reversed_by_entry_id IS NULL")
+        .scalar::<i64>().await?.expect("active lawyer payout");
+    finance::undo_title_settlement(firm.id, payout_settlement, admin_member, admin.id, "2027-03-25").await?;
+    finance::undo_title_settlement(firm.id, active_lawyer_receipt, admin_member, admin.id, "2027-03-26").await?;
+    assert_eq!(
+        case_fees::events(firm.id, legal_case.id)
+            .await?
+            .into_iter()
+            .find(|row| row.id == event_id)
+            .expect("event after lawyer reversal")
+            .stage,
+        "a_receber"
+    );
+    assert_eq!(
+        query!("SELECT t.status FROM finance_titles t WHERE t.firm_id={firm.id} AND t.id={replacement_payable.0}")
+            .scalar::<String>()
+            .await?
+            .as_deref(),
+        Some("cancelado")
+    );
     Ok(())
 }
 
