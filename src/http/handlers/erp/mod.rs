@@ -9,6 +9,7 @@ pub mod crm_reports;
 mod crm_retention;
 pub mod expenses;
 pub mod finance;
+pub mod finance_books;
 pub mod follow_ups;
 pub mod funnel;
 mod funnel_stages;
