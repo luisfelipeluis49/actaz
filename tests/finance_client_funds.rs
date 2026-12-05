@@ -404,7 +404,7 @@ async fn fee_retention_requires_a_live_authorization_and_statement_closes_balanc
         admin.id,
     )
     .await?;
-    let statement_id = client_funds::create_statement(
+    let statement_id = client_funds::create_statement_confirmed_free_standing(
         firm.id,
         client_funds::NewStatement {
             receipt_ids: &[receipt_id],
@@ -420,7 +420,7 @@ async fn fee_retention_requires_a_live_authorization_and_statement_closes_balanc
             proof_reference: "TRF-18",
             created_by: member_id,
             audit_user_id: admin.id,
-        },
+        }, true,
     )
     .await?;
     let statement=query!("SELECT number,gross_cents,fees_cents,expenses_cents,tax_cents,net_cents FROM client_fund_statements WHERE firm_id={firm.id} AND id={statement_id}").select_one_as::<(i64,i64,i64,i64,i64,i64)>().await?.unwrap();
@@ -449,7 +449,7 @@ async fn fee_retention_requires_a_live_authorization_and_statement_closes_balanc
         admin.id,
     )
     .await?;
-    let clause_statement = client_funds::create_statement(
+    let clause_statement = client_funds::create_statement_confirmed_free_standing(
         firm.id,
         client_funds::NewStatement {
             receipt_ids: &[clause_receipt],
@@ -465,7 +465,7 @@ async fn fee_retention_requires_a_live_authorization_and_statement_closes_balanc
             proof_reference: "TRF-clausula",
             created_by: member_id,
             audit_user_id: admin.id,
-        },
+        }, true,
     )
     .await?;
     assert_eq!(
@@ -488,6 +488,60 @@ async fn fee_retention_requires_a_live_authorization_and_statement_closes_balanc
             .await
             .is_err()
     );
+    Ok(())
+}
+
+#[laravel::test]
+async fn statement_fee_retention_settles_selected_case_fee_title_and_reversal_reopens_event(
+    app: Application,
+) -> laravel::Result<()> {
+    let (firm, admin, member_id) = setup(&app).await?;
+    let contact = client(firm.id, "Cliente honorários vinculados").await?;
+    let legal_case = create!(LegalCase::factory() { firm_id: firm.id, contact_id: Some(contact) }).await?;
+    let event_id = case_fees::create_event(firm.id, case_fees::NewFeeEvent {
+        case_id: legal_case.id,
+        agreement_id: None,
+        kind: "contratual",
+        amount_cents: 1_000,
+        recognition_on: "2027-05-01",
+        client_contact_id: Some(contact),
+        opposing_contact_id: None,
+        responsible_membership_id: None,
+        evidence_reference: Some("Referência de reconhecimento"),
+        membership_id: member_id,
+        actor_id: admin.id,
+    }).await?;
+    case_fees::transition_event(
+        firm.id, event_id, "a_receber", "2027-05-02", "Título reconhecido", None, member_id, admin.id,
+    ).await?;
+    let title_id = query!("SELECT finance_title_id FROM case_fee_event_titles WHERE firm_id={firm.id} AND event_id={event_id}")
+        .scalar::<i64>().await?.unwrap();
+    let holding = account(firm.id, &admin, "transitoria_terceiros", "Custódia de teste").await?;
+    let office = account(firm.id, &admin, "banco", "Conta da sociedade").await?;
+    let destination = account(firm.id, &admin, "banco", "Conta do cliente").await?;
+    let receipt_id = receipt(firm.id, &admin, member_id, contact, holding, Some(legal_case.id), "2027-05-03", 5_000).await?;
+    let authorization_id = client_funds::create_fee_authorization(
+        firm.id, contact, Some(legal_case.id), "clausula_contratual", "Contrato com retenção",
+        Some("Autoriza retenção de honorários"), None, member_id, admin.id,
+    ).await?;
+    let receipt_ids = [receipt_id];
+    let input = |fee_cents| client_funds::NewStatement {
+        receipt_ids: &receipt_ids, fee_cents, authorization_id: Some(authorization_id), expense_ids: &[],
+        tax_cents: 0, tax_description: None, holding_account_id: holding, firm_account_id: office,
+        destination_account_id: destination, transferred_on: "2027-05-04", proof_reference: "TRF fee title",
+        created_by: member_id, audit_user_id: admin.id,
+    };
+    let over_balance = client_funds::create_statement_with_fee_titles(firm.id, input(1_001), &[title_id]).await;
+    assert_eq!(over_balance.unwrap_err().status(), 422);
+    let statement_id = client_funds::create_statement_with_fee_titles(firm.id, input(1_000), &[title_id]).await?;
+    assert_eq!(query!("SELECT status FROM finance_titles WHERE firm_id={firm.id} AND id={title_id}").scalar::<String>().await?.as_deref(), Some("quitado"));
+    assert_eq!(query!("SELECT stage FROM case_fee_events WHERE firm_id={firm.id} AND id={event_id}").scalar::<String>().await?.as_deref(), Some("receita_realizada"));
+    assert_eq!(query!("SELECT count(*) FROM client_fund_statement_fee_settlements WHERE firm_id={firm.id} AND statement_id={statement_id} AND title_id={title_id}").scalar::<i64>().await?, Some(1));
+    client_funds::reverse_statement(firm.id, statement_id, client_funds::NewReversal {
+        reversed_on: "2027-05-05", reason: "Estorno da prestação", created_by: member_id, audit_user_id: admin.id,
+    }).await?;
+    assert_eq!(query!("SELECT status FROM finance_titles WHERE firm_id={firm.id} AND id={title_id}").scalar::<String>().await?.as_deref(), Some("aberto"));
+    assert_eq!(query!("SELECT stage FROM case_fee_events WHERE firm_id={firm.id} AND id={event_id}").scalar::<String>().await?.as_deref(), Some("a_receber"));
     Ok(())
 }
 
@@ -615,7 +669,7 @@ async fn case_fee_retention_clause_is_an_immutable_client_fund_authorization_bas
     )
     .await;
     assert!(superseded.is_err());
-    let statement_id = client_funds::create_statement_with_case_fee_agreement(
+    let statement_id = client_funds::create_statement_with_case_fee_agreement_and_titles(
         firm.id,
         agreement_id,
         client_funds::NewStatement {
@@ -633,6 +687,8 @@ async fn case_fee_retention_clause_is_an_immutable_client_fund_authorization_bas
             created_by: member_id,
             audit_user_id: admin.id,
         },
+        &[],
+        true,
     )
     .await?;
     let item = client_funds::statement_items(firm.id, statement_id).await?.remove(0);

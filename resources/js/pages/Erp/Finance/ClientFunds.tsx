@@ -60,6 +60,7 @@ type Client = { id: number; name: string };
 type Case = { id: number; contact_id: number | null; reference: string };
 type Account = { id: number; name: string; kind: string; active: boolean };
 type Expense = { id: number; contact_id: number; client_name: string; amount_cents: string };
+type FeeTitle = { id: number; contact_id: number; legal_case_id: number | null; outstanding_cents: string };
 type Props = {
     firm: { name: string };
     receipts: Receipt[];
@@ -67,6 +68,7 @@ type Props = {
     statements: Statement[];
     authorizations: Authorization[];
     retention_agreements: RetentionAgreement[];
+    fee_titles: FeeTitle[];
     clients: Client[];
     cases: Case[];
     accounts: Account[];
@@ -136,6 +138,8 @@ export default function ClientFundsPage(props: Props) {
         case_fee_agreement_id: '',
         fee_brl: '0,00',
         expense_ids: [] as number[],
+        fee_title_ids: [] as number[],
+        confirm_free_standing_fee_retention: false,
         tax_brl: '0,00',
         tax_description: '',
         holding_account_id: '',
@@ -176,6 +180,10 @@ export default function ClientFundsPage(props: Props) {
     const retentionAgreementsForSelection = props.retention_agreements.filter(
         (agreement) => agreement.contact_id === pickedClient && agreement.legal_case_id === pickedCaseId,
     );
+    const pickedSameCase = picked.length > 0 && picked.every((receipt) => receipt.legal_case_id === picked[0].legal_case_id);
+    const feeTitlesForSelection = props.fee_titles.filter(
+        (title) => pickedSameCase && title.contact_id === pickedClient && title.legal_case_id === picked[0]?.legal_case_id,
+    );
 
     function submitReceipt(event: FormEvent) {
         event.preventDefault();
@@ -214,6 +222,8 @@ export default function ClientFundsPage(props: Props) {
             tax_cents: centsFromBrl(data.tax_brl),
             authorization_id: data.authorization_id ? Number(data.authorization_id) : null,
             case_fee_agreement_id: data.case_fee_agreement_id ? Number(data.case_fee_agreement_id) : null,
+            fee_title_ids: statementForm.data.fee_title_ids,
+            confirm_free_standing_fee_retention: data.confirm_free_standing_fee_retention,
             receipt_ids: selectedReceipts,
             expense_ids: selectedExpenses,
         }));
@@ -226,6 +236,8 @@ export default function ClientFundsPage(props: Props) {
         statementForm.setData('receipt_ids', next);
         statementForm.setData('authorization_id', '');
         statementForm.setData('case_fee_agreement_id', '');
+        statementForm.setData('fee_title_ids', []);
+        statementForm.setData('confirm_free_standing_fee_retention', false);
     }
     function toggleExpense(id: number, checked: boolean) {
         const next = checked ? [...selectedExpenses, id] : selectedExpenses.filter((item) => item !== id);
@@ -317,6 +329,37 @@ export default function ClientFundsPage(props: Props) {
                                     ))}
                                 </select>
                             </label>
+                            {fees > 0n && feeTitlesForSelection.length > 0 && (
+                                <fieldset className="grid gap-2 sm:col-span-2">
+                                    <legend className="text-sm font-medium">{text.retentionTitles}</legend>
+                                    {feeTitlesForSelection.map((title) => (
+                                        <label key={title.id} className="flex items-center gap-2 text-sm">
+                                            <input
+                                                type="checkbox"
+                                                checked={statementForm.data.fee_title_ids.includes(title.id)}
+                                                onChange={(event) => {
+                                                    const next = event.target.checked
+                                                        ? [...statementForm.data.fee_title_ids, title.id]
+                                                        : statementForm.data.fee_title_ids.filter((id) => id !== title.id);
+                                                    statementForm.setData('fee_title_ids', next);
+                                                    if (next.length) statementForm.setData('confirm_free_standing_fee_retention', false);
+                                                }}
+                                            />
+                                            {text.feeTitleLabel(title.id)} · {money(title.outstanding_cents)}
+                                        </label>
+                                    ))}
+                                </fieldset>
+                            )}
+                            {fees > 0n && feeTitlesForSelection.length === 0 && (
+                                <label className="flex items-start gap-2 text-sm sm:col-span-2">
+                                    <input
+                                        type="checkbox"
+                                        checked={statementForm.data.confirm_free_standing_fee_retention}
+                                        onChange={(event) => statementForm.setData('confirm_free_standing_fee_retention', event.target.checked)}
+                                    />
+                                    <span>{text.confirmFreeStanding}</span>
+                                </label>
+                            )}
                             <label className={field}>
                                 {text.caseOptional}
                                 <select

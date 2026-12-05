@@ -179,6 +179,20 @@ struct ExpenseSnapshot {
     funding_state: String,
 }
 
+#[derive(FromRow)]
+struct FeeTitleSnapshot {
+    id: i64,
+    outstanding_cents: i64,
+}
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct FeeRetentionTitleChoice {
+    pub id: i64,
+    pub contact_id: i64,
+    pub legal_case_id: Option<i64>,
+    pub outstanding_cents: String,
+}
+
 /// The first two and fifth business days after client money clears (rule 6).
 pub fn pass_on_deadline(cleared_on: Date) -> PassOnDeadline {
     PassOnDeadline {
@@ -383,6 +397,18 @@ pub async fn client_fund_balances(firm_id: i64) -> laravel::Result<Vec<ClientFun
     .await
 }
 
+pub async fn open_fee_retention_titles(firm_id: i64) -> laravel::Result<Vec<FeeRetentionTitleChoice>> {
+    db::query!("SELECT t.id,l.contact_id,l.legal_case_id,
+        (t.amount_cents-COALESCE((SELECT sum(s.principal_cents) FROM finance_title_settlements s
+            WHERE s.firm_id=t.firm_id AND s.title_id=t.id AND s.reversed_by_entry_id IS NULL),0))::text AS outstanding_cents
+        FROM finance_titles t JOIN finance_title_links l ON l.firm_id=t.firm_id AND l.title_id=t.id
+        WHERE t.firm_id={firm_id} AND t.kind='receber' AND t.status IN ('aberto','parcial')
+          AND (EXISTS(SELECT 1 FROM invoices i WHERE i.firm_id=t.firm_id AND i.receivable_title_id=t.id AND i.status='emitida')
+               OR EXISTS(SELECT 1 FROM case_fee_event_titles ft WHERE ft.firm_id=t.firm_id AND ft.finance_title_id=t.id))
+        ORDER BY t.id")
+        .select_as::<FeeRetentionTitleChoice>().await
+}
+
 /// Current open liability grouped by client and linked case. Reversed receipts and statements do not contribute.
 pub async fn client_fund_subledger(firm_id: i64) -> laravel::Result<Vec<ClientFundSubledgerBalance>> {
     db::query!(
@@ -463,13 +489,39 @@ pub async fn revoke_fee_authorization(firm_id: i64, id: i64, audit_user_id: i64)
 }
 
 pub async fn create_statement(firm_id: i64, input: NewStatement<'_>) -> laravel::Result<i64> {
-    create_statement_with_basis(firm_id, input, None).await
+    create_statement_with_basis(firm_id, input, None, &[], false).await
+}
+
+pub async fn create_statement_with_fee_titles(
+    firm_id: i64,
+    input: NewStatement<'_>,
+    fee_title_ids: &[i64],
+) -> laravel::Result<i64> {
+    create_statement_with_basis(firm_id, input, None, fee_title_ids, false).await
+}
+
+pub async fn create_statement_confirmed_free_standing(
+    firm_id: i64,
+    input: NewStatement<'_>,
+    confirmed: bool,
+) -> laravel::Result<i64> {
+    create_statement_with_basis(firm_id, input, None, &[], confirmed).await
 }
 
 pub async fn create_statement_with_case_fee_agreement(
     firm_id: i64,
     agreement_id: i64,
     input: NewStatement<'_>,
+) -> laravel::Result<i64> {
+    create_statement_with_case_fee_agreement_and_titles(firm_id, agreement_id, input, &[], false).await
+}
+
+pub async fn create_statement_with_case_fee_agreement_and_titles(
+    firm_id: i64,
+    agreement_id: i64,
+    input: NewStatement<'_>,
+    fee_title_ids: &[i64],
+    confirm_free_standing_fee_retention: bool,
 ) -> laravel::Result<i64> {
     let has_clause = case_fees::retention_clause(firm_id, agreement_id)
         .await?
@@ -480,13 +532,22 @@ pub async fn create_statement_with_case_fee_agreement(
             "O acordo não contém uma cláusula de retenção válida.",
         ));
     }
-    create_statement_with_basis(firm_id, input, Some(agreement_id)).await
+    create_statement_with_basis(
+        firm_id,
+        input,
+        Some(agreement_id),
+        fee_title_ids,
+        confirm_free_standing_fee_retention,
+    )
+    .await
 }
 
 async fn create_statement_with_basis(
     firm_id: i64,
     input: NewStatement<'_>,
     retention_agreement_id: Option<i64>,
+    fee_title_ids: &[i64],
+    confirm_free_standing_fee_retention: bool,
 ) -> laravel::Result<i64> {
     if input.authorization_id.is_some() && retention_agreement_id.is_some() {
         return Err(field_error(
@@ -524,6 +585,13 @@ async fn create_statement_with_basis(
             "expense_ids",
             "Não repita despesas na mesma prestação de contas.",
         ));
+    }
+    let fee_title_ids_len = fee_title_ids.len();
+    let mut fee_title_ids = fee_title_ids.to_vec();
+    fee_title_ids.sort_unstable();
+    fee_title_ids.dedup();
+    if fee_title_ids.len() != fee_title_ids_len {
+        return Err(field_error("fee_title_ids", "Não repita títulos na retenção."));
     }
     let tax_description = input
         .tax_description
@@ -584,6 +652,56 @@ async fn create_statement_with_basis(
         let expenses_cents = expenses.iter().try_fold(0_i64, |total,e| total.checked_add(e.amount_cents)).ok_or_else(|| field_error("expense_ids", "O total excede o limite permitido."))?;
         let net_cents = gross_cents.checked_sub(input.fee_cents).and_then(|n| n.checked_sub(expenses_cents)).and_then(|n| n.checked_sub(input.tax_cents)).filter(|n| *n >= 0)
             .ok_or_else(|| field_error("net_cents", "O valor líquido não pode ser negativo."))?;
+        let fee_titles = if input.fee_cents > 0 {
+            let legal_case_id = receipts[0].legal_case_id;
+            if receipts.iter().any(|receipt| receipt.legal_case_id != legal_case_id) {
+                return Err(field_error("fee_title_ids", "A retenção de honorários exige recibos do mesmo processo."));
+            }
+            if fee_title_ids.is_empty() {
+                let has_open_fee_title = tx.query("SELECT EXISTS(
+                    SELECT 1 FROM finance_titles t JOIN finance_title_links l ON l.firm_id=t.firm_id AND l.title_id=t.id
+                    WHERE t.firm_id=$1 AND l.contact_id=$2 AND l.legal_case_id IS NOT DISTINCT FROM $3
+                      AND t.kind='receber' AND t.status IN ('aberto','parcial')
+                      AND (EXISTS(SELECT 1 FROM invoices i WHERE i.firm_id=t.firm_id AND i.receivable_title_id=t.id AND i.status='emitida')
+                           OR EXISTS(SELECT 1 FROM case_fee_event_titles ft WHERE ft.firm_id=t.firm_id AND ft.finance_title_id=t.id)))")
+                    .bind(firm_id).bind(contact_id).bind(legal_case_id).scalar::<bool>().await?.unwrap_or(false);
+                if has_open_fee_title {
+                    return Err(field_error("fee_title_ids", "Selecione os títulos de honorários em aberto para esta retenção."));
+                }
+                if !confirm_free_standing_fee_retention {
+                    return Err(field_error("confirm_free_standing_fee_retention", "Confirme a retenção sem título em aberto."));
+                }
+                Vec::new()
+            } else {
+                let mut titles = Vec::new();
+                for title_id in &fee_title_ids {
+                    let title = tx.query("SELECT t.id,(t.amount_cents-COALESCE((SELECT sum(s.principal_cents) FROM finance_title_settlements s
+                            WHERE s.firm_id=t.firm_id AND s.title_id=t.id AND s.reversed_by_entry_id IS NULL),0))::bigint AS outstanding_cents
+                        FROM finance_titles t JOIN finance_title_links l ON l.firm_id=t.firm_id AND l.title_id=t.id
+                        WHERE t.firm_id=$1 AND t.id=$2 AND l.contact_id=$3 AND l.legal_case_id IS NOT DISTINCT FROM $4
+                          AND t.kind='receber' AND t.status IN ('aberto','parcial')
+                          AND (EXISTS(SELECT 1 FROM invoices i WHERE i.firm_id=t.firm_id AND i.receivable_title_id=t.id AND i.status='emitida')
+                               OR EXISTS(SELECT 1 FROM case_fee_event_titles ft WHERE ft.firm_id=t.firm_id AND ft.finance_title_id=t.id))")
+                        .bind(firm_id).bind(title_id).bind(contact_id).bind(legal_case_id)
+                        .select_one_as::<FeeTitleSnapshot>().await?.ok_or_else(|| laravel::abort(404))?;
+                    if title.outstanding_cents <= 0 {
+                        return Err(field_error("fee_title_ids", "Selecione títulos com saldo em aberto."));
+                    }
+                    titles.push(title);
+                }
+                let selected_balance = titles.iter().try_fold(0_i64, |total, title| total.checked_add(title.outstanding_cents))
+                    .ok_or_else(|| field_error("fee_title_ids", "O saldo dos títulos excede o limite permitido."))?;
+                if input.fee_cents > selected_balance {
+                    return Err(field_error("fee_cents", "A retenção não pode exceder o saldo aberto dos títulos selecionados."));
+                }
+                titles
+            }
+        } else {
+            if !fee_title_ids.is_empty() {
+                return Err(field_error("fee_title_ids", "Selecione títulos somente quando houver retenção de honorários."));
+            }
+            Vec::new()
+        };
         if input.fee_cents > 0 {
             match (input.authorization_id, retention_agreement_id) {
                 (Some(authorization_id), None) => {
@@ -660,20 +778,45 @@ async fn create_statement_with_basis(
         let competence=format!("{}-01",&input.transferred_on[..7]);
         let mut fee_entry_id=None;
         let mut expense_entries=Vec::new();
-        if input.fee_cents > 0 {
+        if input.fee_cents > 0 && fee_titles.is_empty() {
             fee_entry_id=Some(finance::create_entry_tx(tx,firm_id,finance::NewEntry{account_id:input.firm_account_id,category_id:fees,amount_cents:input.fee_cents,direction:"entrada",occurred_on:input.transferred_on,competence_month:&competence,description:"Honorários retidos conforme prestação de contas",contact_id:Some(contact_id),legal_case_id:None,created_by:input.created_by,audit_user_id:input.audit_user_id}).await?);
         }
+        let mut settlement_plan = Vec::new();
+        let mut fee_cents_left = input.fee_cents;
+        for title in &fee_titles {
+            if fee_cents_left == 0 { break; }
+            let amount = title.outstanding_cents.min(fee_cents_left);
+            settlement_plan.push((title.id, amount, None));
+            fee_cents_left -= amount;
+        }
         for expense in &expenses {
-            let title_id=expense.title_id;
-            let entry_id=if let Some(title_id)=title_id {
-                finance::settle_title_tx(tx,firm_id,title_id,finance::NewSettlement{account_id:input.firm_account_id,principal_cents:expense.amount_cents,acrescimo_cents:0,desconto_cents:0,paid_on:input.transferred_on,created_by:input.created_by,audit_user_id:input.audit_user_id}).await?
-            } else {
-                finance::create_entry_tx(tx,firm_id,finance::NewEntry{account_id:input.firm_account_id,category_id:reimbursements,amount_cents:expense.amount_cents,direction:"entrada",occurred_on:input.transferred_on,competence_month:&expense.competence_month,description:"Reembolso de despesa retido em prestação de contas",contact_id:Some(contact_id),legal_case_id:Some(expense.legal_case_id),created_by:input.created_by,audit_user_id:input.audit_user_id}).await?
-            };
-            if title_id.is_none() {
-                case_expenses::settle_client_fund_expense_tx(tx,firm_id,expense.id).await?;
+            if let Some(title_id) = expense.title_id {
+                settlement_plan.push((title_id, expense.amount_cents, Some(expense.id)));
             }
-            expense_entries.push((expense.id,expense.amount_cents,entry_id));
+        }
+        settlement_plan.sort_by_key(|(title_id, _, expense_id)| (*title_id, expense_id.unwrap_or_default()));
+        let mut expense_entries = Vec::new();
+        for (title_id, amount, expense_id) in settlement_plan {
+            let entry_id = finance::settle_title_tx(tx, firm_id, title_id, finance::NewSettlement {
+                account_id: input.firm_account_id, principal_cents: amount, acrescimo_cents: 0,
+                desconto_cents: 0, paid_on: input.transferred_on, created_by: input.created_by,
+                audit_user_id: input.audit_user_id,
+            }).await?;
+            if let Some(expense_id) = expense_id {
+                expense_entries.push((expense_id, amount, entry_id));
+            } else {
+                let settlement_id = tx.query("SELECT id FROM finance_title_settlements WHERE firm_id=$1 AND entry_id=$2")
+                    .bind(firm_id).bind(entry_id).scalar::<i64>().await?.ok_or_else(||laravel::abort(500))?;
+                tx.query("INSERT INTO client_fund_statement_fee_settlements(firm_id,statement_id,title_id,settlement_id,amount_cents) VALUES($1,$2,$3,$4,$5)")
+                    .bind(firm_id).bind(statement_id).bind(title_id).bind(settlement_id).bind(amount).insert().await?;
+            }
+        }
+        for expense in &expenses {
+            if expense.title_id.is_none() {
+                let entry_id = finance::create_entry_tx(tx,firm_id,finance::NewEntry{account_id:input.firm_account_id,category_id:reimbursements,amount_cents:expense.amount_cents,direction:"entrada",occurred_on:input.transferred_on,competence_month:&expense.competence_month,description:"Reembolso de despesa retido em prestação de contas",contact_id:Some(contact_id),legal_case_id:Some(expense.legal_case_id),created_by:input.created_by,audit_user_id:input.audit_user_id}).await?;
+                case_expenses::settle_client_fund_expense_tx(tx,firm_id,expense.id).await?;
+                expense_entries.push((expense.id, expense.amount_cents, entry_id));
+            }
         }
         let mut fees_left=input.fee_cents; let mut expenses_left=expenses_cents; let mut tax_left=input.tax_cents;
         for receipt in &receipts {
@@ -736,7 +879,10 @@ pub async fn reverse_statement(firm_id: i64, statement_id: i64, input: NewRevers
             .insert_returning_id().await?.ok_or_else(|| laravel::abort(500))?;
         let title_settlements = tx.query("SELECT DISTINCT s.id FROM finance_title_settlements s
             JOIN client_fund_statement_expenses e ON e.firm_id=s.firm_id AND e.entry_id=s.entry_id
-            WHERE s.firm_id=$1 AND e.statement_id=$2 AND s.reversed_by_entry_id IS NULL ORDER BY s.id")
+            WHERE s.firm_id=$1 AND e.statement_id=$2 AND s.reversed_by_entry_id IS NULL
+            UNION SELECT s.id FROM finance_title_settlements s JOIN client_fund_statement_fee_settlements f
+              ON f.firm_id=s.firm_id AND f.settlement_id=s.id
+            WHERE s.firm_id=$1 AND f.statement_id=$2 AND s.reversed_by_entry_id IS NULL ORDER BY id")
             .bind(firm_id).bind(statement_id).select_as::<(i64,)>().await?.into_iter().map(|row| row.0).collect::<Vec<_>>();
         let mut entry_ids = tx.query("SELECT payout_entry_id FROM client_fund_statement_items WHERE firm_id=$1 AND statement_id=$2 AND payout_entry_id IS NOT NULL
             UNION SELECT fee_entry_id FROM client_fund_statement_items WHERE firm_id=$1 AND statement_id=$2 AND fee_entry_id IS NOT NULL
