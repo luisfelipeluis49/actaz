@@ -1697,18 +1697,18 @@ async fn settle_title_tx_source(
         return Err(errors.into());
     }
     let encrypted = crypt::encrypt_string("Baixa de título")?;
+    tx.query("SELECT id FROM firms WHERE id=$1 FOR UPDATE")
+        .bind(firm_id)
+        .select_as::<(i64,)>()
+        .await?
+        .first()
+        .ok_or_else(|| laravel::abort(404))?;
     let snapshot = tx
         .query("SELECT category_id, kind, competence_month::text FROM finance_titles WHERE firm_id=$1 AND id=$2")
         .bind(firm_id)
         .bind(title_id)
         .select_one_as::<(i64, String, String)>()
         .await?
-        .ok_or_else(|| laravel::abort(404))?;
-    tx.query("SELECT id FROM firms WHERE id=$1 FOR SHARE")
-        .bind(firm_id)
-        .select_as::<(i64,)>()
-        .await?
-        .first()
         .ok_or_else(|| laravel::abort(404))?;
     let category = tx
         .query("SELECT nature,code,active FROM finance_categories WHERE firm_id=$1 AND id=$2 FOR SHARE")
@@ -2106,6 +2106,12 @@ pub(crate) async fn undo_title_settlement_tx(
 ) -> laravel::Result<i64> {
     let encrypted = crypt::encrypt_string("Estorno de baixa")?;
     let now = laravel::now().timestamp();
+    tx.query("SELECT id FROM firms WHERE id=$1 FOR UPDATE")
+        .bind(firm_id)
+        .select_as::<(i64,)>()
+        .await?
+        .first()
+        .ok_or_else(|| laravel::abort(404))?;
     let snapshot = tx
         .query(
             "SELECT s.title_id,s.entry_id,t.category_id,t.kind,e.account_id,e.amount_cents,e.direction
@@ -2132,12 +2138,6 @@ pub(crate) async fn undo_title_settlement_tx(
         );
         return Err(errors.into());
     }
-    tx.query("SELECT id FROM firms WHERE id=$1 FOR SHARE")
-        .bind(firm_id)
-        .select_as::<(i64,)>()
-        .await?
-        .first()
-        .ok_or_else(|| laravel::abort(404))?;
     tx.query("SELECT id FROM finance_categories WHERE firm_id=$1 AND id=$2 FOR SHARE")
         .bind(firm_id)
         .bind(snapshot.2)

@@ -1581,7 +1581,7 @@ async fn process_webhook<P: PaymentProvider>(inbox_id: i64, claim_token: &str, p
         .or(external_reference)
         .unwrap_or_default();
     let requires_reconciliation = db::transaction(async |tx| {
-        tx.query("SELECT id FROM firms WHERE id=$1 FOR SHARE")
+        tx.query("SELECT id FROM firms WHERE id=$1 FOR UPDATE")
             .bind(firm_id)
             .select_as::<(i64,)>()
             .await?
@@ -1699,7 +1699,7 @@ async fn process_webhook<P: PaymentProvider>(inbox_id: i64, claim_token: &str, p
         .select_one_as::<(i64,i64)>().await.map_err(|_| "database_error".to_owned())?
         .ok_or_else(|| "wrong_firm".to_owned())?;
     db::transaction(async |tx| {
-        tx.query("SELECT id FROM firms WHERE id=$1 FOR SHARE")
+        tx.query("SELECT id FROM firms WHERE id=$1 FOR UPDATE")
             .bind(firm_id)
             .select_as::<(i64,)>()
             .await?

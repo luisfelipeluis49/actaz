@@ -401,6 +401,31 @@ async fn over_settlement_is_rejected_even_when_requests_race(app: Application) -
 }
 
 #[laravel::test]
+async fn concurrent_firm_title_settlements_do_not_upgrade_shared_firm_locks(
+    app: Application,
+) -> laravel::Result<()> {
+    let (firm, admin, _) = setup(&app).await?;
+    let account_id = account(firm.id, &admin, "Firm lock order").await?;
+    let category_id = category(firm.id, "aluguel").await?;
+    let first = title(firm.id, &admin, "pagar", category_id, 5_000, "2027-03-01", 1, None, None).await?[0];
+    let second = title(firm.id, &admin, "pagar", category_id, 7_000, "2027-03-01", 1, None, None).await?[0];
+    let (first_result, second_result) = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        async {
+            tokio::join!(
+                settle(firm.id, first, &admin, account_id, 5_000, 0, 0, "2027-03-02"),
+                settle(firm.id, second, &admin, account_id, 7_000, 0, 0, "2027-03-02"),
+            )
+        },
+    )
+    .await
+    .expect("firm-first settlement locks must not deadlock");
+    assert!(first_result.is_ok());
+    assert!(second_result.is_ok());
+    Ok(())
+}
+
+#[laravel::test]
 async fn database_triggers_reject_non_open_titles_truncate_and_direct_over_settlement(
     app: Application,
 ) -> laravel::Result<()> {
