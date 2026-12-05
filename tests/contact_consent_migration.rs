@@ -46,8 +46,6 @@ async fn upgrades_legacy_contacts_across_firms(app: Application) -> laravel::Res
             "DROP TABLE client_fund_receipt_reversals",
             "DROP TABLE client_fund_statement_reversals",
             "DROP TABLE client_fund_statement_expenses",
-            "DROP TABLE client_fund_receipt_reversals",
-            "DROP TABLE client_fund_statement_reversals",
             "DROP TABLE client_fund_statement_items",
             "DROP TABLE client_fund_statements",
             "DROP TABLE client_fund_statement_counters",
