@@ -4,7 +4,7 @@ use laravel::db::AnyTransaction;
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     for sql in [
         "ALTER TABLE firms ADD COLUMN finance_tax_proceeding_open BOOLEAN NOT NULL DEFAULT FALSE",
-        "ALTER TABLE firms ADD COLUMN finance_tax_proceeding_note VARCHAR(240)",
+        "ALTER TABLE firms ADD COLUMN finance_tax_proceeding_note_encrypted TEXT",
         "ALTER TABLE firms ADD COLUMN finance_tax_proceeding_updated_by BIGINT REFERENCES users(id) ON DELETE SET NULL",
         "ALTER TABLE contacts ADD COLUMN contract_mandate_ended_on DATE",
         "CREATE TABLE finance_budgets (
@@ -47,16 +47,17 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         "CREATE TRIGGER finance_budget_lines_no_truncate BEFORE TRUNCATE ON finance_budget_lines
             FOR EACH STATEMENT EXECUTE FUNCTION finance_budget_no_truncate()",
         "CREATE OR REPLACE FUNCTION case_expense_receipts_guard() RETURNS trigger LANGUAGE plpgsql AS $$
-            DECLARE current_status TEXT; proceeding_open BOOLEAN;
+            DECLARE current_status TEXT; proceeding_open BOOLEAN; fresh_correction BOOLEAN; retention_elapsed BOOLEAN;
             BEGIN
                 IF TG_OP = 'DELETE' THEN
                     SELECT status INTO current_status FROM case_expenses WHERE firm_id=OLD.firm_id AND id=OLD.expense_id;
                     SELECT finance_tax_proceeding_open INTO proceeding_open FROM firms WHERE id=OLD.firm_id;
-                    IF current_status IS DISTINCT FROM 'registrada' OR proceeding_open IS TRUE
-                       OR OLD.created_at < now() - interval '24 hours'
-                       OR EXISTS (SELECT 1 FROM case_expense_title_links WHERE firm_id=OLD.firm_id AND expense_id=OLD.expense_id)
-                       OR EXISTS (SELECT 1 FROM case_expense_opponent_reimbursements WHERE firm_id=OLD.firm_id AND expense_id=OLD.expense_id)
-                    THEN RAISE EXCEPTION 'receipt deletion is outside the 24-hour unreferenced window'; END IF;
+                    fresh_correction := current_status='registrada' AND OLD.created_at >= now()-interval '24 hours'
+                       AND NOT EXISTS (SELECT 1 FROM case_expense_title_links WHERE firm_id=OLD.firm_id AND expense_id=OLD.expense_id)
+                       AND NOT EXISTS (SELECT 1 FROM case_expense_opponent_reimbursements WHERE firm_id=OLD.firm_id AND expense_id=OLD.expense_id);
+                    retention_elapsed := current_date > (make_date(EXTRACT(YEAR FROM (OLD.created_at AT TIME ZONE 'America/Sao_Paulo'))::int+6,1,1)-1);
+                    IF proceeding_open IS TRUE OR NOT (fresh_correction OR retention_elapsed)
+                    THEN RAISE EXCEPTION 'receipt is protected by its retention period'; END IF;
                     RETURN OLD;
                 END IF;
                 IF current_setting('actaz.case_expense_key_rotation', true) = 'on'
@@ -67,12 +68,12 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         $$",
         "CREATE OR REPLACE FUNCTION finance_tax_proceeding_note_guard() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN
-                IF NEW.finance_tax_proceeding_open AND length(btrim(COALESCE(NEW.finance_tax_proceeding_note,''))) = 0
+                IF NEW.finance_tax_proceeding_open AND length(btrim(COALESCE(NEW.finance_tax_proceeding_note_encrypted,''))) = 0
                 THEN RAISE EXCEPTION 'an open tax proceeding requires a note'; END IF;
-                IF NOT NEW.finance_tax_proceeding_open THEN NEW.finance_tax_proceeding_note := NULL; END IF;
+                IF NOT NEW.finance_tax_proceeding_open THEN NEW.finance_tax_proceeding_note_encrypted := NULL; END IF;
                 RETURN NEW;
             END; $$",
-        "CREATE TRIGGER firms_finance_tax_proceeding_guard BEFORE INSERT OR UPDATE OF finance_tax_proceeding_open, finance_tax_proceeding_note
+        "CREATE TRIGGER firms_finance_tax_proceeding_guard BEFORE INSERT OR UPDATE OF finance_tax_proceeding_open, finance_tax_proceeding_note_encrypted
             ON firms FOR EACH ROW EXECUTE FUNCTION finance_tax_proceeding_note_guard()",
     ] {
         tx.query(sql).statement().await?;

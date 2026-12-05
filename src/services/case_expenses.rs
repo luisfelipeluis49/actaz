@@ -538,14 +538,16 @@ pub async fn download_receipt(firm_id: i64, receipt_id: i64) -> laravel::Result<
     Ok((bytes, row.mime_type, row.original_name.as_str().to_owned()))
 }
 
-/// Removes a newly attached receipt only during the unreferenced 24-hour correction window.
+/// Removes a receipt in the correction window or after retention, unless a tax proceeding is open.
 pub async fn delete_receipt(firm_id: i64, receipt_id: i64, audit_user_id: i64) -> laravel::Result<()> {
     let key = db::transaction(async |tx| {
         let row = tx.query("SELECT r.storage_key,r.expense_id,
-            (e.status='registrada' AND r.created_at >= now()-interval '24 hours'
-             AND NOT f.finance_tax_proceeding_open
-             AND NOT EXISTS(SELECT 1 FROM case_expense_title_links l WHERE l.firm_id=r.firm_id AND l.expense_id=r.expense_id)
-             AND NOT EXISTS(SELECT 1 FROM case_expense_opponent_reimbursements o WHERE o.firm_id=r.firm_id AND o.expense_id=r.expense_id)) AS can_delete
+            (NOT f.finance_tax_proceeding_open AND (
+              (e.status='registrada' AND r.created_at >= now()-interval '24 hours'
+               AND NOT EXISTS(SELECT 1 FROM case_expense_title_links l WHERE l.firm_id=r.firm_id AND l.expense_id=r.expense_id)
+               AND NOT EXISTS(SELECT 1 FROM case_expense_opponent_reimbursements o WHERE o.firm_id=r.firm_id AND o.expense_id=r.expense_id))
+              OR current_date > (make_date(EXTRACT(YEAR FROM (r.created_at AT TIME ZONE 'America/Sao_Paulo'))::int+6,1,1)-1)
+            )) AS can_delete
             FROM case_expense_receipts r JOIN case_expenses e ON e.firm_id=r.firm_id AND e.id=r.expense_id
             JOIN firms f ON f.id=r.firm_id WHERE r.firm_id=$1 AND r.id=$2 FOR UPDATE OF r,e")
             .bind(firm_id).bind(receipt_id).select_one_as::<(String,i64,bool)>().await?
@@ -558,7 +560,7 @@ pub async fn delete_receipt(firm_id: i64, receipt_id: i64, audit_user_id: i64) -
         Ok(row.0)
     }).await?;
     let disk = storage::disk(CASE_EXPENSE_RECEIPTS_DISK)?;
-    let _ = disk.delete(&key).await;
+    disk.delete(&key).await?;
     Ok(())
 }
 

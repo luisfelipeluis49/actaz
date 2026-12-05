@@ -66,6 +66,7 @@ struct BudgetTargets {
 struct BudgetLineTargets {
     line_id: Option<Value>,
     category_id: Option<Value>,
+    month: Option<Value>,
 }
 
 #[laravel::query]
@@ -116,9 +117,15 @@ async fn budget_index(Authenticated(user): Authenticated<User>, request: Request
     let budgets = finance_books::budgets(ctx.firm.id).await?;
     let categories = finance::categories(ctx.firm.id).await?;
     let can_manage = FinancePolicy::manage(&user, ctx.firm.id).await;
+    let fiscal = db::query!("SELECT legal_form,revenue_recognition FROM firms WHERE id={ctx.firm.id}")
+        .select_one_as::<(String, String)>()
+        .await?
+        .unwrap_or_else(|| ("sociedade".to_owned(), "caixa".to_owned()));
+    let personal_expenses = finance_books::personal_expenses(ctx.firm.id, year).await?;
     Ok(inertia::render(
         "Erp/Finance/Budget",
-        props! { firm => ctx.firm, year, lines, budgets, categories, can_manage },
+        props! { firm => ctx.firm, year, lines, budgets, categories, can_manage,
+        legal_form => fiscal.0, recognition => fiscal.1, personal_expenses },
     )
     .without_ssr()
     .encrypt_history(true)
@@ -130,14 +137,16 @@ async fn budget_save(Authenticated(user): Authenticated<User>, request: Request)
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
     let targets: BudgetTargets = request.parse()?;
     let lines = targets.lines.unwrap_or_default();
-    if let Some(id) = target_id(targets.budget_id.as_ref()) {
+    let budget_target = optional_target_id(targets.budget_id.as_ref())?;
+    if let Some(id) = budget_target {
         ensure_budget(ctx.firm.id, id).await?;
     }
     for line in &lines {
-        if let Some(id) = target_id(line.line_id.as_ref()) {
-            ensure_budget_line(ctx.firm.id, id).await?;
+        if let Some(id) = optional_target_id(line.line_id.as_ref())? {
+            let budget_id = budget_target.ok_or_else(|| laravel::abort(422))?;
+            ensure_budget_line(ctx.firm.id, budget_id, id).await?;
         }
-        if let Some(id) = target_id(line.category_id.as_ref()) {
+        if let Some(id) = optional_target_id(line.category_id.as_ref())? {
             ensure_category(ctx.firm.id, id).await?;
         }
     }
@@ -156,9 +165,11 @@ async fn budget_save(Authenticated(user): Authenticated<User>, request: Request)
         if let Some(line_id) = line.line_id {
             let target = lines
                 .iter()
-                .find(|target| target_id(target.line_id.as_ref()) == Some(line_id))
+                .find(|target| optional_target_id(target.line_id.as_ref()).ok().flatten() == Some(line_id))
                 .ok_or_else(|| laravel::abort(404))?;
-            if target_id(target.category_id.as_ref()) != Some(line.category_id) {
+            if optional_target_id(target.category_id.as_ref())? != Some(line.category_id)
+                || optional_target_id(target.month.as_ref())? != Some(i64::from(line.month))
+            {
                 return Err(laravel::abort(404));
             }
         }
@@ -220,7 +231,11 @@ async fn export_index(Authenticated(user): Authenticated<User>, request: Request
     let from = filters.from.unwrap_or_else(|| default_month.clone());
     let until = filters.until.unwrap_or(default_month);
     validate_period(&from, &until)?;
-    Ok(inertia::render("Erp/Finance/Export", props! { firm => ctx.firm, from, until,
+    let recognition = db::query!("SELECT revenue_recognition FROM firms WHERE id={ctx.firm.id}")
+        .scalar::<String>()
+        .await?
+        .unwrap_or_else(|| "caixa".to_owned());
+    Ok(inertia::render("Erp/Finance/Export", props! { firm => ctx.firm, from, until, recognition,
         zip_available => false, formats => ["ledger","accounts","categories","titles","settlements","invoices","withholding","expenses","budget_actual","third_party_subledger","readme"] })
         .without_ssr().encrypt_history(true).with_header("cache-control", "private, no-store"))
 }
@@ -314,8 +329,8 @@ async fn ensure_budget(firm_id: i64, id: i64) -> laravel::Result<i16> {
         .ok_or_else(|| laravel::abort(404))
 }
 
-async fn ensure_budget_line(firm_id: i64, id: i64) -> laravel::Result<()> {
-    db::query!("SELECT id FROM finance_budget_lines WHERE firm_id={firm_id} AND id={id}")
+async fn ensure_budget_line(firm_id: i64, budget_id: i64, id: i64) -> laravel::Result<()> {
+    db::query!("SELECT id FROM finance_budget_lines WHERE firm_id={firm_id} AND budget_id={budget_id} AND id={id}")
         .scalar::<i64>()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
@@ -324,6 +339,13 @@ async fn ensure_budget_line(firm_id: i64, id: i64) -> laravel::Result<()> {
 
 fn target_id(value: Option<&Value>) -> Option<i64> {
     value.and_then(|value| value.as_i64().or_else(|| value.as_str()?.parse().ok()))
+}
+
+fn optional_target_id(value: Option<&Value>) -> laravel::Result<Option<i64>> {
+    match value {
+        Some(value) => target_id(Some(value)).map(Some).ok_or_else(|| laravel::abort(404)),
+        None => Ok(None),
+    }
 }
 
 async fn member_id(firm_id: i64, user_id: i64) -> laravel::Result<i64> {

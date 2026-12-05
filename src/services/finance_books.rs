@@ -1,5 +1,5 @@
 //! Budgeting, legal books, accountant exports and tax-document retention (#50).
-use laravel::crypt::Encrypted;
+use laravel::crypt::{self, Encrypted};
 use laravel::db::{self, AnyTransaction, FromRow};
 use laravel::time::civil::Date;
 use serde::Serialize;
@@ -115,7 +115,10 @@ pub async fn budget_lines(firm_id: i64, year: i16) -> laravel::Result<Vec<Budget
          ), actuals AS (
             SELECT c.id AS category_id,
                    EXTRACT(MONTH FROM CASE WHEN f.revenue_recognition='caixa' THEN e.occurred_on ELSE e.competence_month END)::smallint AS month,
-                   COALESCE(sum(CASE WHEN e.direction='entrada' THEN e.amount_cents ELSE -e.amount_cents END),0)::bigint AS actual
+                   COALESCE(sum(CASE
+                     WHEN c.nature IN ('despesa','retirada_socio') THEN CASE WHEN e.direction='saida' THEN e.amount_cents ELSE -e.amount_cents END
+                     ELSE CASE WHEN e.direction='entrada' THEN e.amount_cents ELSE -e.amount_cents END
+                   END),0)::bigint AS actual
             FROM finance_entries e JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id
             JOIN firms f ON f.id=e.firm_id
             WHERE e.firm_id={firm_id}
@@ -136,6 +139,17 @@ pub async fn budget_lines(firm_id: i64, year: i16) -> laravel::Result<Vec<Budget
     )
     .select_as::<BudgetLine>()
     .await
+}
+
+pub async fn personal_expenses(firm_id: i64, year: i16) -> laravel::Result<String> {
+    db::query!(
+        "SELECT COALESCE(sum(e.amount_cents),0)::text FROM finance_entries e
+         JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id
+         JOIN firms f ON f.id=e.firm_id
+         WHERE e.firm_id={firm_id} AND c.nature='despesa_pessoal'
+          AND (CASE WHEN f.revenue_recognition='caixa' THEN e.occurred_on ELSE e.competence_month END) >= make_date({year}::int,1,1)
+          AND (CASE WHEN f.revenue_recognition='caixa' THEN e.occurred_on ELSE e.competence_month END) < make_date({year}::int+1,1,1)"
+    ).scalar::<String>().await.map(|value|value.unwrap_or_else(||"0".to_owned()))
 }
 
 pub async fn save_budget(
@@ -215,7 +229,11 @@ pub async fn copy_budget(
     created_by: i64,
     audit_user_id: i64,
 ) -> laravel::Result<i64> {
-    if from_year == to_year || !(1900..=2200).contains(&to_year) || !(-10_000..=100_000).contains(&adjustment_bps) {
+    if from_year.checked_add(1) != Some(to_year)
+        || !(1900..=2200).contains(&from_year)
+        || !(1900..=2200).contains(&to_year)
+        || !(-10_000..=100_000).contains(&adjustment_bps)
+    {
         return Err(laravel::abort(422));
     }
     db::transaction(async |tx| {
@@ -246,15 +264,21 @@ pub async fn books_report(firm_id: i64, from: &str, until: &str) -> laravel::Res
         .await?
         .ok_or_else(|| laravel::abort(404))?;
     let cash_book = crate::services::finance::book(firm_id, from, until).await?;
-    let cash_basis = basis_rows(firm_id, from, until, "cash").await?;
-    let accrual_basis = basis_rows(firm_id, from, until, "accrual").await?;
+    let (cash_basis, accrual_basis) = if fiscal.0 == "autonomo_pf" {
+        (Vec::new(), Vec::new())
+    } else {
+        (
+            basis_rows(firm_id, from, until, "cash").await?,
+            basis_rows(firm_id, from, until, "accrual").await?,
+        )
+    };
     let withholding = db::query!(
-        "SELECT to_char(i.competence_month,'YYYY-MM') AS month,c.name AS payer,COALESCE(i.invoice_number,'') AS invoice_number,
+            "SELECT to_char(i.issued_on,'YYYY-MM') AS month,c.name AS payer,COALESCE(i.invoice_number,'') AS invoice_number,
          i.irrf_cents::text AS irrf_cents,i.csrf_cents::text AS csrf_cents,i.iss_cents::text AS iss_cents,
          (i.irrf_cents+i.csrf_cents+i.iss_cents)::text AS total_cents
          FROM invoices i JOIN contacts c ON c.firm_id=i.firm_id AND c.id=i.client_contact_id
-         WHERE i.firm_id={firm_id} AND i.status='emitida' AND i.competence_month >= ({from}||'-01')::date
-          AND i.competence_month < (({until}||'-01')::date + interval '1 month')
+         WHERE i.firm_id={firm_id} AND i.status='emitida' AND i.issued_on >= ({from}||'-01')::date
+          AND i.issued_on < (({until}||'-01')::date + interval '1 month')
           AND (i.irrf_cents+i.csrf_cents+i.iss_cents)>0 ORDER BY i.competence_month,c.name,i.invoice_number"
     ).select_as::<WithholdingRow>().await?;
     let autonomo = if fiscal.0 == "autonomo_pf" {
@@ -313,7 +337,7 @@ async fn autonomo_rows(firm_id: i64, from: &str, until: &str) -> laravel::Result
          LEFT JOIN finance_entry_links l ON l.firm_id=e.firm_id AND l.entry_id=e.id
          LEFT JOIN contacts c ON c.firm_id=l.firm_id AND c.id=l.contact_id
          WHERE e.firm_id={firm_id} AND e.occurred_on >= ({from}||'-01')::date AND e.occurred_on < (({until}||'-01')::date + interval '1 month')
-           AND fc.nature NOT IN ('transferencia','passivo_terceiros','despesa_pessoal')
+           AND ((e.direction='entrada' AND fc.nature='receita') OR (e.direction='saida' AND fc.nature='despesa'))
          GROUP BY 1,2,3 ORDER BY 1,2,3"
     ).select_as::<AutonomoRow>().await
 }
@@ -379,10 +403,14 @@ pub async fn accountant_csv(firm_id: i64, kind: &str, from: &str, until: &str) -
             }
         }
         "accounts" => {
-            csv.push_str("id,tipo,nome,ativa\r\n");
-            let rows = db::query!("SELECT id,kind,name,active FROM finance_accounts WHERE firm_id={firm_id} ORDER BY id")
-                .select_as::<(i64,String,String,bool)>().await?;
-            for (id,kind,name,active) in rows { csv.push_str(&format!("{},{},{},{}\r\n",id,csv_text(&kind),csv_text(&name),active)); }
+            csv.push_str("id,tipo,nome,aberta_em,saldo_inicial_centavos,saldo_atual_centavos,ativa\r\n");
+            let rows = db::query!("SELECT a.id,a.kind,a.name,a.opened_on::text,a.opening_balance_cents,b.balance_cents,a.active
+                FROM finance_accounts a JOIN finance_account_balances b ON b.firm_id=a.firm_id AND b.account_id=a.id
+                WHERE a.firm_id={firm_id} ORDER BY a.id")
+                .select_as::<(i64,String,String,String,i64,i64,bool)>().await?;
+            for (id,kind,name,opened,opening,balance,active) in rows {
+                csv.push_str(&format!("{},{},{},{},{},{},{}\r\n",id,csv_text(&kind),csv_text(&name),opened,opening,balance,active));
+            }
         }
         "categories" => {
             csv.push_str("id,codigo,nome,natureza,ativa\r\n");
@@ -421,12 +449,14 @@ pub async fn accountant_csv(firm_id: i64, kind: &str, from: &str, until: &str) -
         }
         "invoices" | "withholding" => {
             csv.push_str("id,numero,status,cliente,emissao,competencia,bruto_centavos,irrf_centavos,csrf_centavos,iss_centavos,liquido_centavos\r\n");
+            let withholding_only=kind=="withholding";
             let rows = db::query!(
                 "SELECT i.id,COALESCE(i.invoice_number,''),i.status,c.name,i.issued_on::text AS issued_on,i.competence_month::text AS competence,
                  i.gross_cents,i.irrf_cents,i.csrf_cents,i.iss_cents,i.net_cents FROM invoices i
                  JOIN contacts c ON c.firm_id=i.firm_id AND c.id=i.client_contact_id
-                 WHERE i.firm_id={firm_id} AND i.status='emitida' AND i.issued_on >= ({from}||'-01')::date
-                  AND i.issued_on < (({until}||'-01')::date+interval '1 month') ORDER BY i.issued_on,i.id"
+                 WHERE i.firm_id={firm_id} AND i.status IN ('emitida','cancelada') AND i.issued_on >= ({from}||'-01')::date
+                  AND i.issued_on < (({until}||'-01')::date+interval '1 month')
+                  AND (NOT {withholding_only} OR (i.status='emitida' AND i.irrf_cents+i.csrf_cents+i.iss_cents>0)) ORDER BY i.issued_on,i.id"
             ).select_as::<(i64,String,String,String,Option<String>,String,i64,i64,i64,i64,i64)>().await?;
             for r in rows { csv.push_str(&format!("{},{},{},{},{},{},{},{},{},{},{}\r\n",r.0,csv_text(&r.1),csv_text(&r.2),csv_text(&r.3),
                 r.4.unwrap_or_default(),r.5,r.6,r.7,r.8,r.9,r.10)); }
@@ -444,19 +474,21 @@ pub async fn accountant_csv(firm_id: i64, kind: &str, from: &str, until: &str) -
             for r in rows { csv.push_str(&format!("{},{},{},{},{},{}\r\n",r.0,r.1,csv_text(&r.2),r.3,csv_text(&r.4),csv_text(&format!("case_expense_receipts:{}",r.5)))); }
         }
         "budget_actual" => {
-            csv.push_str("ano,categoria,mes,planejado_centavos,realizado_centavos,variacao_centavos,variacao_bps\r\n");
+            csv.push_str("ano,base_reconhecimento,categoria,mes,planejado_centavos,realizado_centavos,variacao_centavos,variacao_bps\r\n");
             let year = from.get(..4).and_then(|y| y.parse::<i16>().ok()).ok_or_else(|| laravel::abort(422))?;
+            let recognition = db::query!("SELECT revenue_recognition FROM firms WHERE id={firm_id}")
+                .scalar::<String>().await?.ok_or_else(|| laravel::abort(404))?;
             for row in budget_lines(firm_id,year).await? {
                 if row.month.to_string().parse::<u8>().is_ok_and(|month| {
                     let m=format!("{year:04}-{month:02}"); m.as_str()>=from && m.as_str()<=until
                 }) {
-                    csv.push_str(&format!("{year},{},{},{},{},{},{}\r\n",csv_text(&row.category_name),row.month,
+                    csv.push_str(&format!("{year},{},{},{},{},{},{},{}\r\n",csv_text(&recognition),csv_text(&row.category_name),row.month,
                         row.planned_cents,row.actual_cents,row.variance_cents,row.variance_bps.unwrap_or_default()));
                 }
             }
         }
         "third_party_subledger" => csv.push_str("conta,observacao\r\n,TODO(#134): seção pendente de client_fund_balances\r\n"),
-        "readme" => return Ok("Exportação contábil ActaZ\r\n\r\nTodos os valores monetários são inteiros em centavos de BRL. Datas usam ISO 8601 (AAAA-MM-DD) e competências usam AAAA-MM. Campos textuais são escapados para CSV e protegidos contra fórmulas de planilhas.\r\nArquivos: ledger, accounts, categories, titles, settlements, invoices, expenses, budget_actual e third_party_subledger.\r\nDescrições vinculadas a processos sigilosos são substituídas por Processo restrito. Arquivos de comprovantes não são incluídos; somente a referência e a contagem são exportadas.\r\n".to_owned()),
+        "readme" => return Ok("Exportação contábil ActaZ\r\n\r\nFormato: CSV UTF-8, separador vírgula e final de linha CRLF. Valores monetários são inteiros em centavos de BRL, sem separadores decimais. Datas usam ISO 8601 (AAAA-MM-DD); competências usam AAAA-MM. Campos textuais usam escape CSV e apóstrofo inicial para proteção contra fórmulas.\r\n\r\nledger.csv: id,data_movimento,competencia,direcao,valor_centavos,categoria,processo,descricao.\r\naccounts.csv: id,tipo,nome,aberta_em,saldo_inicial_centavos,saldo_atual_centavos,ativa.\r\ncategories.csv: id,codigo,nome,natureza,ativa.\r\ntitles.csv: id,tipo,categoria,numero_documento,emissao,vencimento,competencia,valor_centavos,liquidado_centavos,status,descricao.\r\nsettlements.csv: id,titulo_id,entrada_livro_id,data_pagamento,principal_centavos,acrescimo_centavos,desconto_centavos,estornada.\r\ninvoices.csv e withholding.csv: id,numero,status,cliente,emissao,competencia,bruto_centavos,irrf_centavos,csrf_centavos,iss_centavos,liquido_centavos. withholding.csv exclui notas canceladas e sem retenção.\r\nexpenses.csv: id,data,categoria,valor_centavos,status,referencia_comprovantes. Arquivos de comprovantes não são incluídos; exportamos somente referência e contagem.\r\nbudget_actual.csv: ano,base_reconhecimento,categoria,mes,planejado_centavos,realizado_centavos,variacao_centavos,variacao_bps. base_reconhecimento informa caixa ou competência conforme a configuração fiscal ativa.\r\nthird_party_subledger.csv: conta,observacao. Seção vazia até #134 disponibilizar client_fund_balances.\r\nDescrições vinculadas a processos sigilosos são substituídas por Processo restrito.\r\n".to_owned()),
         _ => return Err(laravel::abort(404)),
     }
     Ok(csv)
@@ -480,24 +512,32 @@ pub async fn audit_export(firm_id: i64, kind: &str, from: &str, until: &str, use
 }
 
 pub async fn tax_proceeding(firm_id: i64) -> laravel::Result<(bool, Option<String>)> {
-    db::query!("SELECT finance_tax_proceeding_open,finance_tax_proceeding_note FROM firms WHERE id={firm_id}")
-        .select_one_as::<(bool, Option<String>)>()
-        .await?
-        .ok_or_else(|| laravel::abort(404))
+    let (open, note) = db::query!(
+        "SELECT finance_tax_proceeding_open,finance_tax_proceeding_note_encrypted FROM firms WHERE id={firm_id}"
+    )
+    .select_one_as::<(bool, Option<Encrypted<String>>)>()
+    .await?
+    .ok_or_else(|| laravel::abort(404))?;
+    Ok((open, note.map(|value| value.as_str().to_owned())))
 }
 
 pub async fn set_tax_proceeding(firm_id: i64, open: bool, note: Option<&str>, user_id: i64) -> laravel::Result<()> {
     if open && note.is_none_or(|value| value.trim().is_empty() || value.chars().count() > 240) {
         return Err(laravel::abort(422));
     }
+    let encrypted_note = if open {
+        Some(crypt::encrypt_string(note.unwrap_or_default().trim())?)
+    } else {
+        None
+    };
     db::transaction(async |tx| {
         lock_firm(tx, firm_id).await?;
         tx.query(
-            "UPDATE firms SET finance_tax_proceeding_open=$1,finance_tax_proceeding_note=$2,
+            "UPDATE firms SET finance_tax_proceeding_open=$1,finance_tax_proceeding_note_encrypted=$2,
           finance_tax_proceeding_updated_by=$3,updated_at=now() WHERE id=$4",
         )
         .bind(open)
-        .bind(if open { note.map(str::trim) } else { None })
+        .bind(encrypted_note)
         .bind(user_id)
         .bind(firm_id)
         .update()
@@ -509,9 +549,32 @@ pub async fn set_tax_proceeding(firm_id: i64, open: bool, note: Option<&str>, us
             "finance.retention.tax_proceeding_updated",
             "Firm",
             firm_id,
-            json!({"kind":"tax_proceeding","open":open}),
+            json!({"kind":"tax_proceeding","open":open,"note_recorded":open}),
         )
         .await
+    })
+    .await
+}
+
+pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
+    db::transaction(async |tx| {
+        let rows = tx
+            .query("SELECT id,finance_tax_proceeding_note_encrypted FROM firms WHERE finance_tax_proceeding_note_encrypted IS NOT NULL ORDER BY id FOR UPDATE")
+            .select_as::<(i64, Encrypted<String>)>()
+            .await?;
+        let mut count = 0;
+        for (firm_id, note) in rows {
+            if note.uses_previous_key() {
+                let encrypted = crypt::encrypt_string(note.as_str())?;
+                tx.query("UPDATE firms SET finance_tax_proceeding_note_encrypted=$1 WHERE id=$2")
+                    .bind(encrypted)
+                    .bind(firm_id)
+                    .update()
+                    .await?;
+                count += 1;
+            }
+        }
+        Ok(count)
     })
     .await
 }

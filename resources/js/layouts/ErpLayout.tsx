@@ -29,6 +29,10 @@ const NAV_SECTIONS: NavSection[] = [
             { label: collectionText.cashFlow, href: '/erp/financeiro/fluxo-de-caixa', permission: 'finance.view' },
             { label: collectionText.aging, href: '/erp/financeiro/inadimplencia', permission: 'finance.view' },
             { label: collectionText.indices, href: '/erp/financeiro/indices', permission: 'finance.view' },
+            { label: 'Livros e relatórios', href: '/erp/financeiro/livros-e-relatorios', permission: 'finance.view' },
+            { label: 'Orçamento e realizado', href: '/erp/financeiro/orcamento', permission: 'finance.view' },
+            { label: 'Retenção documental', href: '/erp/financeiro/retencao', permission: 'finance.view' },
+            { label: 'Exportação contábil', href: '/erp/financeiro/exportacao', administratorOnly: true },
         ],
     },
     {
