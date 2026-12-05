@@ -197,7 +197,7 @@ async fn erasure_retains_conflict_evidence_and_purges_on_due_date(app: Applicati
 }
 
 #[laravel::test]
-async fn erasing_a_lead_cancels_its_collection_schedule_and_outbox(app: Application) -> laravel::Result<()> {
+async fn erasing_a_lead_cancels_its_collection_schedule_without_queuing(app: Application) -> laravel::Result<()> {
     let firm_id = seed(&app).await?;
     let actor = member("admin").await?;
     let (contact_id, _) = contact(firm_id, "open").await?;
@@ -238,11 +238,21 @@ async fn erasing_a_lead_cancels_its_collection_schedule_and_outbox(app: Applicat
     .ok_or_else(|| laravel::abort(500))?;
     app.travel_to("2027-03-10T15:00:00Z".parse::<Timestamp>()?);
     finance_collection::sweep(laravel::now().into()).await?;
-    assert!(
+    // Reminders go only to client contacts, so a lead's schedule is held without a recipient.
+    assert_eq!(
         query!("SELECT count(*) FROM collection_outbox WHERE firm_id={firm_id} AND contact_id={contact_id}")
             .scalar::<i64>()
             .await?
-            .unwrap()
+            .unwrap(),
+        0
+    );
+    assert!(
+        query!(
+            "SELECT count(*) FROM collection_reminders WHERE firm_id={firm_id} AND title_id={title_id} AND status='sem_destinatario'"
+        )
+        .scalar::<i64>()
+        .await?
+        .unwrap()
             > 0
     );
     assert!(request_erasure(firm_id, contact_id, actor.id).await?);
@@ -273,7 +283,8 @@ async fn erasing_a_lead_cancels_its_collection_schedule_and_outbox(app: Applicat
     );
 
     let (client_id, _) = contact(firm_id, "won").await?;
-    query!("UPDATE contacts SET email='collection-client@example.test' WHERE firm_id={firm_id} AND id={client_id}")
+    // Winning converts the lead into a client, as crm_funnel does.
+    query!("UPDATE contacts SET email='collection-client@example.test', contact_type='client', status='converted' WHERE firm_id={firm_id} AND id={client_id}")
         .update()
         .await?;
     let legal_case = create!(LegalCase::factory() { firm_id: firm_id, contact_id: Some(client_id) }).await?;
