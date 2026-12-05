@@ -6,7 +6,7 @@
 //! is not named in the procuração may be walled off: a strict case is visible to its allow-list only, partners
 //! included. Every view of a sealed case's own pages is logged, with ids only.
 
-use app::config::filesystems::FILING_PROOFS_DISK;
+use app::config::filesystems::VAULT_DISK;
 use app::models::deadline_workflow::WorkflowStatus;
 use app::models::legal_case::{ALL_CASES_PERMISSION, CaseText, SEALED_TITLE};
 use app::models::{
@@ -229,7 +229,7 @@ async fn visible(user: &User, firm_id: i64, case_id: i64) -> laravel::Result<boo
 #[laravel::test]
 async fn a_partner_off_the_list_gets_404_everywhere_on_a_strict_case(app: Application) -> laravel::Result<()> {
     let mut f = fixture(&app).await?;
-    storage::fake(FILING_PROOFS_DISK)?;
+    storage::fake(VAULT_DISK)?;
     let (deadline, proof) = deadline_with_proof(&app, &f, &f.partner_in).await?;
     let publication = linked_publication(&app, &f).await?;
 
@@ -570,7 +570,7 @@ async fn opening_a_sealed_dossier_logs_one_view_with_ids_only(app: Application) 
 #[laravel::test]
 async fn the_deadline_proof_and_publication_pages_log_their_surface(app: Application) -> laravel::Result<()> {
     let f = fixture(&app).await?;
-    storage::fake(FILING_PROOFS_DISK)?;
+    storage::fake(VAULT_DISK)?;
     let (deadline, proof) = deadline_with_proof(&app, &f, &f.partner_in).await?;
     let publication = linked_publication(&app, &f).await?;
     let before = views_of(f.sealed.id).await?.len();

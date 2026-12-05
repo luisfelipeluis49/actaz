@@ -148,7 +148,7 @@ pub async fn open(
     )
     .await?;
 
-    let applied = outcomes::apply(client, communication, Some(user.id)).await?;
+    let applied = Box::pin(outcomes::apply(client, communication, Some(user.id))).await?;
     Ok(Ok(if already {
         Opened::Before(applied)
     } else {

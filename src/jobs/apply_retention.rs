@@ -21,6 +21,7 @@ impl ApplyRetention {
             domicilio_communications_deleted = report.domicilio_communications_deleted,
             domicilio_openings_deleted = report.domicilio_openings_deleted,
             domicilio_admin_logs_deleted = report.domicilio_admin_logs_deleted,
+            vault_documents_erased = report.vault_documents_erased,
             "retention run finished"
         );
 

@@ -27,5 +27,6 @@ pub mod finance_collection;
 pub mod invoicing;
 pub mod payments;
 pub mod timesheets;
+pub mod vault;
 // Follow-ups (#36)
 pub mod follow_ups;

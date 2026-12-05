@@ -54,6 +54,7 @@ date.
 | Domicílio communications with no case (#82, J6) | 5 years after the client contract ended (`domicilio_clients.contract_ended_on`) | Daily job, the same way. |
 | Domicílio API credentials (#82, J6) | none | Hard delete on revocation and when the contract end date is recorded; monitoring stops. |
 | Domicílio administrative log (`activity_log`, `domicilio.admin.*`) | 5 years after each operation | Daily job deletes those rows only. |
+| Case-linked Vault documents and filing proofs (#59, ADR 0047) | 5 years after the case's final archiving | The daily job and accepted case-erasure request finish pending legacy-source cleanup, then destroy wrapped keys and Vault metadata and mark linked filing proofs erased in the same transaction. Proof readers return `410 Documento eliminado`; migration and key rotation skip tombstones. The object is unlinked, then deleted; the daily orphan sweep retries a storage deletion that failed. A proof with pending migration cleanup remains linked for the next run. |
 
 Not covered by #81 F5, so kept for now: the rest of the activity log, case dossiers, deadlines, hearings, contacts.
 
@@ -69,8 +70,9 @@ F5; it goes to the next AI review round.
 `ApplyRetention` (`retention.apply`), daily at 08:00 UTC (05:00 in São Paulo), `on_one_runner`, without overlapping.
 It calls `services::retention::purge(today)`, which runs in **one transaction** with `set_config('actaz.erasure', 'on',
 true)` (transaction-local), and logs its counts through `tracing` (`publications_scrubbed`, `revisions_deleted`,
-`reveal_logs_deleted`, `views_deleted`, and the Domicílio's `domicilio_communications_deleted`,
-`domicilio_openings_deleted`, `domicilio_admin_logs_deleted`). Never content, sealed or not, and nothing in the activity log. It is
+`reveal_logs_deleted`, `views_deleted`, the Domicílio's `domicilio_communications_deleted`,
+`domicilio_openings_deleted`, `domicilio_admin_logs_deleted`, and `vault_documents_erased`). Never content, sealed or
+not, and nothing in the activity log. It is
 idempotent: a second run on the same day purges nothing.
 
 ## 4. Removing a member (soft delete and pseudonymization, F5 item 7, I11)
