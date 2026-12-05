@@ -59,6 +59,7 @@ const NAV_SECTIONS: NavSection[] = [
         items: [
             { label: 'Agenda & Tarefas', href: '/erp/juridico/agenda' },
             { label: 'Processos & Prazos', href: '/erp/juridico/processos' },
+            { label: 'Horas', href: '/erp/horas', permission: 'timesheet.log' },
             { label: 'Prazos', href: '/erp/juridico/prazos' },
             {
                 label: 'Processos parados',

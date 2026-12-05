@@ -53,6 +53,7 @@ pub async fn rotate_keys(console: &mut Console) -> laravel::Result<()> {
     let conflict_record_count = rotate_conflict_records().await?;
     let (finance_account_count, finance_description_count) =
         crate::services::finance::rotate_encrypted_fields().await?;
+    let time_entry_count = crate::services::timesheets::rotate_descriptions().await?;
 
     console.success(format!(
         "{case_count} processos reindexados/recriptografados, {credential_count} credenciais recriptografadas, \
@@ -60,7 +61,8 @@ pub async fn rotate_keys(console: &mut Console) -> laravel::Result<()> {
          {consent_count} registros de consentimento e {interaction_count} interações recriptografados. \
          {opposing_party_count} documentos de partes contrárias e {clearance_count} justificativas recriptografados. \
          {proposal_count} propostas, {template_count} modelos, {conflict_record_count} registros de conflito e \
-         {finance_account_count} contas financeiras e {finance_description_count} descrições financeiras recriptografadas."
+         {finance_account_count} contas financeiras e {finance_description_count} descrições financeiras recriptografadas, \
+         {time_entry_count} lançamentos de horas recriptografados."
     ));
     Ok(())
 }

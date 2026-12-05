@@ -44,6 +44,8 @@ pub const SURFACE_PUBLICATION_REVIEW: &str = "publication_review";
 
 /// Conflict-screening results that disclose details from a sealed case.
 pub const SURFACE_CRM_CONFLICTS: &str = "crm_conflicts";
+/// Time entry pages and reports that disclose an authorized sealed case.
+pub const SURFACE_TIMESHEET: &str = "timesheet";
 
 /// How many of the latest views the confidentiality panel shows.
 pub const PANEL_LIMIT: u64 = 50;

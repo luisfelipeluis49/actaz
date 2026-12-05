@@ -117,6 +117,8 @@ async fn seed_permissions() -> laravel::Result<Vec<Permission>> {
         ("law.cases.manage", "law", "Criar e editar processos e prazos"),
         ("law.documents.manage", "law", "Gerenciar contratos e GED"),
         ("law.billing.manage", "law", "Gerenciar honorários e faturamento"),
+        ("timesheet.log", "law", "Lançar horas em processos que pode visualizar"),
+        ("timesheet.approve", "law", "Aprovar horas registradas"),
         ("adm.finances.manage", "adm", "Gerenciar contas a pagar e receber"),
         ("finance.view", "finance", "Visualizar contas e lançamentos financeiros"),
         (
@@ -266,6 +268,7 @@ async fn seed_profile_permissions(profiles: &[Profile], permissions: &[Permissio
             "law.cases.manage",
             "law.documents.manage",
             "law.billing.manage",
+            "timesheet.log",
             "agenda.view",
             "agenda.manage",
             "law.calendar.view",
@@ -288,6 +291,7 @@ async fn seed_profile_permissions(profiles: &[Profile], permissions: &[Permissio
         &[
             "crm.contacts.view",
             "law.cases.view",
+            "timesheet.log",
             "law.cases.manage",
             "law.documents.manage",
             "agenda.view",
@@ -308,6 +312,7 @@ async fn seed_profile_permissions(profiles: &[Profile], permissions: &[Permissio
             "crm.contacts.view",
             "crm.contacts.manage",
             "law.cases.view",
+            "timesheet.log",
             "agenda.view",
             "agenda.manage",
             "law.publications.view",

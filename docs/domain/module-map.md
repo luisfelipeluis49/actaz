@@ -24,6 +24,7 @@
 - **Agenda & Tasks** (shared board)
 - **Cases & Deadlines**: judicial/extrajudicial dossier; automated capture from DJEN, state DJEs, Domicílio Judicial Eletrônico; sealed cases (`segredo de justiça`, Art. 189 CPC); deterministic procedural (Art. 219 CPC) and substantive deadline engine; triage → assignment → double-check with mandatory filing proof; hearings & expert examinations (*perícias*); stagnation alerts
 - **Contracts & Documents (GED)**: full lifecycle (request → draft → review → approval → signature → archive → retention → disposal) per Law 12.682/2012, Decree 10.278/2020, LGPD; templates & clause libraries; versioning & audit trail; ICP-Brasil A1/A3 & electronic signatures; expiration/obligation alerts
+- **Timesheets** ([ADR 0035](../adr/0035-timesheets-with-rate-masking.md)): firm-scoped encrypted time entries, member day limits, approval snapshots, optional client-rate masking, and masked client report exports. Invoicing transitions to `faturado` belong to #45.
 - **Finances & Billing**: case-linked fees (contracted, court-assessed, succumbing — Art. 22, Law 8.906/1994), timesheets (with optional rate masking), expenses & reimbursements, consolidated invoicing queues, boleto & PIX with automatic write-off
 - **LLM Agents**: scheduled work, parallel specialized agents, multimodal input, plan review/edit/approve, automatic model routing, full auditability & citations, RAG + firm memory, external connectors (Microsoft, DMS)
 - **Vault**, **Legal Calculators**, **Public Data Extraction / Monitoring**, **Analytics & Jurimetrics**, **Taxes**

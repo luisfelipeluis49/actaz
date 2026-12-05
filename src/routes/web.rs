@@ -52,6 +52,7 @@ pub fn routes(route: &mut Router) {
         erp::funnel::routes(route);
         erp::intake_checklists::routes(route);
         erp::proposals::routes(route);
+        erp::timesheets::routes(route);
         erp::contacts::routes(route);
         erp::follow_ups::routes(route);
         erp::crm_reports::routes(route);
