@@ -483,14 +483,15 @@ pub(crate) async fn ensure_manual_entry_category_allowed(
     firm_id: i64,
     category_id: i64,
 ) -> laravel::Result<()> {
-    let code = tx
-        .query("SELECT code FROM finance_categories WHERE firm_id=$1 AND id=$2")
+    let (code, nature) = tx
+        .query("SELECT code,nature FROM finance_categories WHERE firm_id=$1 AND id=$2")
         .bind(firm_id)
         .bind(category_id)
-        .scalar::<String>()
+        .select_one_as::<(String, String)>()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
-    if code == "valores_terceiros"
+    if nature == "passivo_terceiros"
+        || code == "valores_terceiros"
         || code == "honorarios_sucumbencia"
         || code == "passivo_fundos_clientes"
         || code.starts_with("sucumbencia_")

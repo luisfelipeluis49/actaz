@@ -681,6 +681,24 @@ async fn agreement_versions_are_append_only_and_retention_is_decryptable(app: Ap
 }
 
 #[laravel::test]
+async fn case_fee_pages_encrypt_browser_history(app: Application) -> laravel::Result<()> {
+    let (_, admin, legal_case, _, _) = setup(&app).await?;
+    for path in [
+        format!("/erp/juridico/cases/{}/honorarios", legal_case.id),
+        "/erp/financeiro/honorarios-sucumbencia".to_owned(),
+        "/erp/financeiro/honorarios-sucumbencia/rateios".to_owned(),
+    ] {
+        let response = app.get(&path).acting_as(&admin).await;
+        response.assert_ok();
+        assert!(
+            response.assert_inertia().page().encrypt_history,
+            "history encryption for {path}"
+        );
+    }
+    Ok(())
+}
+
+#[laravel::test]
 async fn conditional_events_create_no_forecast_title_and_receivables_are_unique_and_generic(
     app: Application,
 ) -> laravel::Result<()> {

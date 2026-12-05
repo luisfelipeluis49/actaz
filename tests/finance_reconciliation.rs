@@ -753,6 +753,12 @@ async fn entry_creation_reuses_finance_rules_and_matches_atomically(app: Applica
         .unwrap_err();
         assert_eq!(error.status(), 422, "reserved category: {code}");
     }
+    let custom_liability = query!("INSERT INTO finance_categories(firm_id,code,name,nature) VALUES ({firm.id},'custom_reconciliation_client_fund_liability','Passivo personalizado de terceiros','passivo_terceiros') RETURNING id")
+        .scalar::<i64>().await?.unwrap();
+    let error = reconciliation::create_from_line(firm.id, restricted_line, custom_liability, member, admin.id)
+        .await
+        .unwrap_err();
+    assert_eq!(error.status(), 422, "custom third-party liability category");
     assert_eq!(
         query!("SELECT status FROM bank_statement_lines WHERE id = {restricted_line}")
             .scalar::<String>()

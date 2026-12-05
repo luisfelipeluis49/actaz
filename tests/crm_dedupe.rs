@@ -1,5 +1,6 @@
 use app::models::contact_consent::{ConsentPurpose, active_grant_for};
-use app::models::{Contact, Firm, User};
+use app::models::{Contact, Firm, LegalCase, User};
+use app::services::case_fees;
 use laravel::db::query;
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -389,6 +390,55 @@ async fn merge_refuses_finance_records_and_names_the_blocking_kind(app: Applicat
     let response = merge(&app, &admin, source, target).await;
     response.assert_status(422);
     assert!(response.text().contains("faturas"));
+    app.assert_database_has("contacts", json!({ "firm_id": firm_id, "id": source }))
+        .await;
+    Ok(())
+}
+
+#[laravel::test]
+async fn merge_refuses_case_fee_agreements_and_names_the_blocking_kind(app: Application) -> laravel::Result<()> {
+    let firm_id = seed(&app).await?;
+    let admin = member("admin").await?;
+    let source = create!(Contact::factory() { firm_id, contact_type: "client", name: "Contato com acordo" })
+        .await?
+        .id;
+    let target = create!(Contact::factory() { firm_id, contact_type: "client", name: "Cliente destino do acordo" })
+        .await?
+        .id;
+    let legal_case = create!(LegalCase::factory() {
+        firm_id,
+        contact_id: Some(source),
+        title: "Caso com acordo de honorários",
+    })
+    .await?;
+    let membership_id = query!("SELECT id FROM firm_user WHERE firm_id={firm_id} AND user_id={admin.id}")
+        .scalar::<i64>()
+        .await?
+        .unwrap();
+    case_fees::create_agreement(
+        firm_id,
+        case_fees::NewAgreement {
+            case_id: legal_case.id,
+            client_contact_id: Some(source),
+            fee_kind: "contratual_fixo",
+            amount_cents: Some(100_000),
+            success_bps: None,
+            minimum_cents: None,
+            hourly_config_id: None,
+            contract_reference: Some("Contrato teste de honorários"),
+            contract_reference_date: Some("2027-01-10"),
+            contract_filed_on: Some("2027-01-15"),
+            retention_clause: None,
+            effective_on: "2027-01-10",
+            membership_id,
+            actor_id: admin.id,
+        },
+    )
+    .await?;
+
+    let response = merge(&app, &admin, source, target).await;
+    response.assert_status(422);
+    assert!(response.text().contains("acordos de honorários"));
     app.assert_database_has("contacts", json!({ "firm_id": firm_id, "id": source }))
         .await;
     Ok(())

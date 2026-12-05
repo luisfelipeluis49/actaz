@@ -1568,6 +1568,27 @@ async fn reserved_client_and_sucumbencia_liabilities_reject_manual_entries(app: 
         .unwrap_err();
         assert_eq!(error.status(), 422, "reserved category: {code}");
     }
+    let custom_liability = query!("INSERT INTO finance_categories(firm_id,code,name,nature) VALUES ({firm.id},'custom_client_fund_liability','Passivo personalizado de terceiros','passivo_terceiros') RETURNING id")
+        .scalar::<i64>().await?.unwrap();
+    let error = finance::create_entry(
+        firm.id,
+        finance::NewEntry {
+            account_id,
+            category_id: custom_liability,
+            amount_cents: 100,
+            direction: "saida",
+            occurred_on: "2027-04-01",
+            competence_month: "2027-04-01",
+            description: "Passivo de terceiros bloqueado",
+            contact_id: None,
+            legal_case_id: None,
+            created_by: member,
+            audit_user_id: admin.id,
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.status(), 422, "custom third-party liability category");
     Ok(())
 }
 
