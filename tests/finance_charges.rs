@@ -166,14 +166,11 @@ async fn boleto_gate_pix_and_sandbox_charges_use_generic_copy_and_enforce_one_ac
         saved.0,
         format!("Honorários advocatícios — Título nº {title_id} — Ref. 01/2027")
     );
-    let sent = fake.charges.lock().unwrap();
-    assert_eq!(sent.len(), 1);
-    drop(sent);
-    let request = fake.requests.lock().unwrap();
-    assert_eq!(request[0].description, saved.0);
-    assert!(!request[0].description.contains("descrição interna"));
-    assert_eq!(request[0].payer.document, "52998224725");
-    drop(request);
+    assert_eq!(fake.charges.lock().unwrap().len(), 1);
+    let request = fake.requests.lock().unwrap()[0].clone();
+    assert_eq!(request.description, saved.0);
+    assert!(!request.description.contains("descrição interna"));
+    assert_eq!(request.payer.document, "52998224725");
 
     payments::cancel_charge(firm.id, boleto, &fake, admin.id).await?;
     query!(
@@ -255,6 +252,51 @@ async fn payer_without_document_is_rejected_and_webhook_authentication_is_consta
         .json(oversized)
         .await
         .assert_status(413);
+    Ok(())
+}
+
+#[laravel::test]
+async fn alphanumeric_cnpj_is_validated_and_sent_to_the_fake_provider(app: Application) -> laravel::Result<()> {
+    let (firm, admin, membership_id) = setup(&app).await?;
+    let account_id = bank_account(firm.id, &admin).await?;
+    let contact = payer(firm.id).await?;
+    document(firm.id, contact.id, &admin, membership_id).await?;
+    assert!(
+        payments::save_payer_document(
+            firm.id,
+            contact.id,
+            "cnpj",
+            "00.000.000/E08G-12",
+            membership_id,
+            admin.id,
+        )
+        .await
+        .is_ok()
+    );
+    assert!(
+        payments::save_payer_document(
+            firm.id,
+            contact.id,
+            "cnpj",
+            "00.000.000/E08G-13",
+            membership_id,
+            admin.id,
+        )
+        .await
+        .is_err()
+    );
+    let title_id = receivable(firm.id, &admin, membership_id, contact.id, None, 10_000).await?;
+    connect(firm.id, &admin, membership_id, account_id).await?;
+    let fake = payments::FakeProvider::default();
+    payments::create_charge(firm.id, title_id, "pix", None, "2027-02-01", &fake, admin.id).await?;
+    assert_eq!(fake.requests.lock().unwrap()[0].payer.document, "00000000E08G12");
+    let stored = query!(
+        "SELECT document_encrypted FROM finance_contact_documents WHERE firm_id={firm.id} AND contact_id={contact.id}"
+    )
+    .scalar::<Encrypted<String>>()
+    .await?
+    .unwrap();
+    assert_eq!(stored.as_str(), "00000000E08G12");
     Ok(())
 }
 

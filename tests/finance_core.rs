@@ -1034,8 +1034,8 @@ async fn rule_20_new_firms_seed_categories_by_firm(_app: Application) -> laravel
         .scalar::<i64>()
         .await?
         .unwrap();
-    assert_eq!(count, 15);
-    assert_eq!(other_count, 15);
+    assert_eq!(count, 16);
+    assert_eq!(other_count, 16);
     Ok(())
 }
 

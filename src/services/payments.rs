@@ -672,11 +672,15 @@ pub async fn save_payer_document(
     updated_by: i64,
     audit_user_id: i64,
 ) -> laravel::Result<()> {
-    let digits: String = document.chars().filter(char::is_ascii_digit).collect();
-    if !valid_brazilian_document(kind, &digits) {
+    let normalized: String = document
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|character| character.to_ascii_uppercase())
+        .collect();
+    if !valid_brazilian_document(kind, &normalized) {
         return validation_error("document", "Informe um CPF ou CNPJ válido.");
     }
-    let encrypted = crypt::encrypt_string(&digits)?;
+    let encrypted = crypt::encrypt_string(&normalized)?;
     db::transaction(async |tx| {
         tx.query("SELECT id FROM contacts WHERE firm_id=$1 AND id=$2 FOR SHARE").bind(firm_id).bind(contact_id).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
         tx.query("INSERT INTO finance_contact_documents(firm_id,contact_id,document_kind,document_encrypted,updated_by) VALUES($1,$2,$3,$4,$5) ON CONFLICT(firm_id,contact_id) DO UPDATE SET document_kind=EXCLUDED.document_kind,document_encrypted=EXCLUDED.document_encrypted,updated_by=EXCLUDED.updated_by,updated_at=now()")
@@ -686,7 +690,7 @@ pub async fn save_payer_document(
 }
 
 fn valid_brazilian_document(kind: &str, digits: &str) -> bool {
-    if kind == "cpf" && digits.len() == 11 {
+    if kind == "cpf" && digits.len() == 11 && digits.bytes().all(|digit| digit.is_ascii_digit()) {
         if digits.bytes().all(|digit| digit == digits.as_bytes()[0]) {
             return false;
         }
@@ -698,23 +702,37 @@ fn valid_brazilian_document(kind: &str, digits: &str) -> bool {
         return numbers[9] == first && numbers[10] == second;
     }
     if kind == "cnpj" && digits.len() == 14 {
-        if digits.bytes().all(|digit| digit == digits.as_bytes()[0]) {
+        let bytes = digits.as_bytes();
+        if !bytes[..12].iter().all(u8::is_ascii_alphanumeric) || !bytes[12..].iter().all(u8::is_ascii_digit) {
             return false;
         }
-        let numbers = digits.bytes().map(|digit| i32::from(digit - b'0')).collect::<Vec<_>>();
-        let check_digit = |length: usize| {
-            let weights: &[i32] = if length == 12 {
-                &[5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
-            } else {
-                &[6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
+        if bytes.iter().all(|byte| byte == &bytes[0]) {
+            return false;
+        }
+        let check_digit = |body: &[u8]| -> Option<u8> {
+            let weights: &[i32] = match body.len() {
+                12 => &[5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2],
+                13 => &[6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2],
+                _ => return None,
             };
-            let sum = (0..length).map(|index| numbers[index] * weights[index]).sum::<i32>();
+            let sum = body.iter().zip(weights).try_fold(0_i32, |sum, (byte, weight)| {
+                let value = match byte {
+                    b'0'..=b'9' => i32::from(*byte - b'0'),
+                    b'A'..=b'Z' => i32::from(*byte - b'0'),
+                    _ => return None,
+                };
+                sum.checked_add(value * weight)
+            })?;
             let remainder = sum % 11;
-            if remainder < 2 { 0 } else { 11 - remainder }
+            Some(if remainder < 2 { 0 } else { (11 - remainder) as u8 })
         };
-        let first = check_digit(12);
-        let second = check_digit(13);
-        return numbers[12] == first && numbers[13] == second;
+        let Some(first) = check_digit(&bytes[..12]) else {
+            return false;
+        };
+        let Some(second) = check_digit(&bytes[..13]) else {
+            return false;
+        };
+        return bytes[12] == b'0' + first && bytes[13] == b'0' + second;
     }
     false
 }

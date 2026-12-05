@@ -248,13 +248,15 @@ export const paymentChargeText = {
     saveAccount: 'Salvar conta',
     boletoRelease: 'Liberação de boleto em produção',
     confirmationRegistered: 'Confirmação registrada em',
-    boletoBlocked: 'Bloqueado até o provedor confirmar por escrito que as cobranças não podem ser protestadas nem negativadas, inclusive no painel.',
+    boletoBlocked:
+        'Bloqueado até o provedor confirmar por escrito que as cobranças não podem ser protestadas nem negativadas, inclusive no painel.',
     writtenConfirmation: 'Registrei a confirmação escrita do provedor de que não haverá protesto nem negativação.',
     confirmationDate: 'Data da confirmação',
     documentReference: 'Referência do documento (até 120 caracteres)',
     recordConfirmation: 'Registrar confirmação',
     createCharge: 'Gerar boleto ou PIX',
-    genericDescriptionNotice: 'As instruções e descrições são genéricas. Complete o documento do pagador quando solicitado.',
+    genericDescriptionNotice:
+        'As instruções e descrições são genéricas. Complete o documento do pagador quando solicitado.',
     noReceivables: 'Nenhum título a receber está em aberto ou parcial.',
     titleNumber: 'Título nº',
     unnamedContact: 'Contato sem nome',
@@ -282,7 +284,8 @@ export const paymentChargeText = {
     noWebhookErrors: 'Nenhum webhook com erro.',
     testBanner: 'Ambiente de testes: as cobranças criadas aqui não são cobranças de produção.',
     tokenTitle: 'Token do webhook — copie agora',
-    tokenNotice: 'Este token aparece somente nesta confirmação. Configure-o no painel do Asaas como `asaas-access-token`.',
+    tokenNotice:
+        'Este token aparece somente nesta confirmação. Configure-o no painel do Asaas como `asaas-access-token`.',
     notificationUrl: 'URL de notificação',
     token: 'Token',
     connectionStatus: 'Conexão validada com o Asaas.',
