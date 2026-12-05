@@ -26,6 +26,17 @@ type Event = {
         case_reference: string;
         receivable_title_id: number | null;
         settlement_id: number | null;
+        titles: {
+            id: number;
+            finance_title_id: number;
+            owner_kind: string;
+            category_code: string;
+            amount_cents: string;
+            status: string;
+            paid_cents: string;
+            supersedes_id: number | null;
+            is_current: boolean;
+        }[];
     };
     history: {
         id: number;
@@ -114,7 +125,6 @@ export default function Fees({
     reciprocal,
     destaque_requests,
     members,
-    accounts,
     can_manage,
     can_cancel,
 }: Props) {
@@ -350,22 +360,131 @@ export default function Fees({
                                             </li>
                                         ))}
                                     </ol>
+                                    {event.titles.length > 0 && (
+                                        <TableRegion title={`Títulos do evento ${event.id}`}>
+                                            <table className="w-full min-w-[42rem] text-left text-sm">
+                                                <caption className="sr-only">
+                                                    Títulos vinculados ao evento de honorários {event.id}
+                                                </caption>
+                                                <thead className="bg-slate-50 text-xs uppercase text-slate-600">
+                                                    <tr>
+                                                        <th scope="col" className="px-3 py-2">
+                                                            Título
+                                                        </th>
+                                                        <th scope="col" className="px-3 py-2">
+                                                            Destinação
+                                                        </th>
+                                                        <th scope="col" className="px-3 py-2">
+                                                            Valor
+                                                        </th>
+                                                        <th scope="col" className="px-3 py-2">
+                                                            Recebido
+                                                        </th>
+                                                        <th scope="col" className="px-3 py-2">
+                                                            Situação
+                                                        </th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    {event.titles
+                                                        .filter((title) => title.is_current)
+                                                        .map((title) => (
+                                                            <tr key={title.id} className="border-t border-slate-200">
+                                                                <td className="px-3 py-2">
+                                                                    <Link
+                                                                        className="font-medium underline"
+                                                                        href="/erp/financeiro/titulos?kind=receber"
+                                                                    >
+                                                                        {title.finance_title_id}
+                                                                    </Link>
+                                                                </td>
+                                                                <td className="px-3 py-2">
+                                                                    {title.category_code === 'honorarios_sucumbencia'
+                                                                        ? 'Receita do escritório'
+                                                                        : title.category_code ===
+                                                                            'sucumbencia_devida_advogado'
+                                                                          ? 'Devido ao advogado'
+                                                                          : title.category_code ===
+                                                                              'sucumbencia_pendente_rateio'
+                                                                            ? 'Pendente de rateio'
+                                                                            : title.category_code === 'honorarios_exito'
+                                                                              ? 'Honorários de êxito'
+                                                                              : 'Honorários contratuais'}
+                                                                </td>
+                                                                <td className="px-3 py-2">
+                                                                    <Money cents={title.amount_cents} />
+                                                                </td>
+                                                                <td className="px-3 py-2">
+                                                                    <Money cents={title.paid_cents} />
+                                                                </td>
+                                                                <td className="px-3 py-2">
+                                                                    {title.status === 'quitado'
+                                                                        ? 'Quitado'
+                                                                        : title.status === 'parcial'
+                                                                          ? 'Parcial'
+                                                                          : title.status === 'cancelado'
+                                                                            ? 'Cancelado'
+                                                                            : 'Em aberto'}
+                                                                </td>
+                                                            </tr>
+                                                        ))}
+                                                </tbody>
+                                            </table>
+                                        </TableRegion>
+                                    )}
+                                    {event.stage === 'a_receber' && (
+                                        <p className="mt-3 text-sm text-slate-600">
+                                            Baixe cada título em{' '}
+                                            <Link
+                                                className="font-medium underline"
+                                                href="/erp/financeiro/titulos?kind=receber"
+                                            >
+                                                Financeiro · Títulos a receber
+                                            </Link>
+                                            . O evento será realizado quando todos estiverem quitados.
+                                        </p>
+                                    )}
                                     {can_manage && event.stage === 'previsao_condicional' && (
-                                        <TransitionForm
-                                            caseId={legal_case.id}
-                                            eventId={event.id}
-                                            stage="a_receber"
-                                            accounts={accounts}
-                                        />
+                                        <TransitionForm caseId={legal_case.id} eventId={event.id} stage="a_receber" />
                                     )}
-                                    {can_manage && event.stage === 'a_receber' && (
-                                        <TransitionForm
-                                            caseId={legal_case.id}
-                                            eventId={event.id}
-                                            stage="receita_realizada"
-                                            accounts={accounts}
-                                        />
-                                    )}
+                                    {can_manage &&
+                                        event.stage === 'receita_realizada' &&
+                                        event.titles.some(
+                                            (title) =>
+                                                title.is_current &&
+                                                title.category_code === 'sucumbencia_pendente_rateio' &&
+                                                title.status === 'quitado',
+                                        ) && (
+                                            <Form
+                                                action={`/erp/juridico/cases/${legal_case.id}/honorarios/eventos/${event.id}/reclassificacao`}
+                                                method="post"
+                                                className="mt-4 rounded-md border border-amber-300 bg-amber-50 p-3"
+                                            >
+                                                {({ errors, processing }) => (
+                                                    <>
+                                                        <p className="mb-2 text-sm text-amber-950">
+                                                            Há um valor quitado pendente de rateio. Tente a
+                                                            reclassificação após registrar o acordo.
+                                                        </p>
+                                                        {Object.entries(errors).map(([key, value]) => (
+                                                            <p
+                                                                key={key}
+                                                                role="alert"
+                                                                className="mb-2 text-sm text-red-700"
+                                                            >
+                                                                {value}
+                                                            </p>
+                                                        ))}
+                                                        <button
+                                                            disabled={processing}
+                                                            className="min-h-11 rounded-md border border-amber-700 px-3 py-2 text-sm font-semibold"
+                                                        >
+                                                            Reclassificar sucumbência
+                                                        </button>
+                                                    </>
+                                                )}
+                                            </Form>
+                                        )}
                                     {can_cancel && ['previsao_condicional', 'a_receber'].includes(event.stage) && (
                                         <CancelEventForm caseId={legal_case.id} eventId={event.id} />
                                     )}
@@ -692,17 +811,7 @@ export default function Fees({
     );
 }
 
-function TransitionForm({
-    caseId,
-    eventId,
-    stage,
-    accounts,
-}: {
-    caseId: number;
-    eventId: number;
-    stage: 'a_receber' | 'receita_realizada';
-    accounts: Props['accounts'];
-}) {
+function TransitionForm({ caseId, eventId, stage }: { caseId: number; eventId: number; stage: 'a_receber' }) {
     return (
         <Form
             action={`/erp/juridico/cases/${caseId}/honorarios/eventos/${eventId}/transicoes`}
@@ -713,28 +822,13 @@ function TransitionForm({
                 <>
                     <input type="hidden" name="stage" value={stage} />
                     <label className="grid gap-1 text-sm font-medium">
-                        {stage === 'a_receber' ? 'Data da expedição / liquidação' : 'Data do recebimento'}
+                        Data da expedição / liquidação
                         <input name="transitioned_on" type="date" required className={input} />
                     </label>
                     <label className="grid gap-1 text-sm font-medium">
                         Referência da evidência
                         <input name="evidence_reference" maxLength={120} className={input} />
                     </label>
-                    {stage === 'receita_realizada' && (
-                        <label className="grid gap-1 text-sm font-medium">
-                            Conta de recebimento
-                            <select name="account_id" required className={input}>
-                                <option value="">Selecione</option>
-                                {accounts
-                                    .filter((account) => account.active)
-                                    .map((account) => (
-                                        <option key={account.id} value={account.id}>
-                                            {account.name}
-                                        </option>
-                                    ))}
-                            </select>
-                        </label>
-                    )}
                     {Object.entries(errors).map(([key, value]) => (
                         <p key={key} role="alert" className="text-sm text-red-700 sm:col-span-2">
                             {value}

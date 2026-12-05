@@ -22,6 +22,10 @@ pub fn routes(route: &mut Router) {
         transition_event,
     );
     route.post(
+        "/erp/juridico/cases/{id}/honorarios/eventos/{event_id}/reclassificacao",
+        reclassify_pending_event,
+    );
+    route.post(
         "/erp/juridico/cases/{id}/honorarios/sucumbencia-reciproca",
         create_reciprocal,
     );
@@ -85,13 +89,6 @@ struct TransitionInput {
     transitioned_on: String,
     evidence_reference: String,
     cancel_reason: Option<String>,
-    account_id: Option<i64>,
-}
-
-#[laravel::input]
-#[validate(authenticated)]
-struct TransitionTargets {
-    account_id: Option<i64>,
 }
 
 #[laravel::input]
@@ -336,15 +333,6 @@ async fn transition_event(
     {
         return Err(laravel::abort(404));
     }
-    let targets: TransitionTargets = request.parse()?;
-    let firm_id = ctx.firm.id;
-    if let Some(account_id) = targets.account_id {
-        db::query!("SELECT id FROM finance_accounts WHERE firm_id={firm_id} AND id={account_id} AND active")
-            .select_as::<(i64,)>()
-            .await?
-            .first()
-            .ok_or_else(|| laravel::abort(404))?;
-    }
     let input: TransitionInput = request.parse()?;
     if input.stage == "cancelado" {
         user.authorize(FinancePolicy::administer_accounts, ctx.firm.id).await?;
@@ -359,12 +347,30 @@ async fn transition_event(
         &input.transitioned_on,
         &input.evidence_reference,
         input.cancel_reason.as_deref(),
-        input.account_id,
         member.id,
         user.id,
     )
     .await?;
     Ok(Redirect::to(case_fees_path(case_id)).with("status", "Etapa do honorário atualizada."))
+}
+
+async fn reclassify_pending_event(
+    Authenticated(user): Authenticated<User>,
+    Params((case_id, event_id)): Params<(i64, i64)>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
+    user.authorize(LegalCasePolicy::view, &legal_case).await?;
+    if !case_fees::events(ctx.firm.id, case_id)
+        .await?
+        .iter()
+        .any(|event| event.id == event_id)
+    {
+        return Err(laravel::abort(404));
+    }
+    case_fees::reclassify_paid_pending_event(ctx.firm.id, event_id).await?;
+    Ok(Redirect::to(case_fees_path(case_id)).with("status", "Reclassificação registrada."))
 }
 
 async fn create_reciprocal(

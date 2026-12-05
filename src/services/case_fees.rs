@@ -5,7 +5,7 @@ use laravel::validation::InvalidInput;
 use serde::Serialize;
 use serde_json::json;
 
-use super::finance::{self, NewSettlement, NewTitle};
+use super::finance::{self, NewTitle};
 
 #[derive(Debug, Serialize)]
 pub struct FeeAgreement {
@@ -43,7 +43,7 @@ struct StoredAgreement {
     supersedes_id: Option<i64>,
 }
 
-#[derive(Debug, Serialize, FromRow)]
+#[derive(Debug, Serialize)]
 pub struct FeeEvent {
     pub id: i64,
     pub legal_case_id: i64,
@@ -58,6 +58,37 @@ pub struct FeeEvent {
     pub responsible_membership_id: Option<i64>,
     pub receivable_title_id: Option<i64>,
     pub settlement_id: Option<i64>,
+    pub titles: Vec<FeeEventTitle>,
+}
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct FeeEventTitle {
+    pub id: i64,
+    pub finance_title_id: i64,
+    pub owner_kind: String,
+    pub category_code: String,
+    pub amount_cents: String,
+    pub status: String,
+    pub paid_cents: String,
+    pub supersedes_id: Option<i64>,
+    pub is_current: bool,
+}
+
+#[derive(FromRow)]
+struct StoredFeeEvent {
+    id: i64,
+    legal_case_id: i64,
+    case_reference: String,
+    agreement_id: Option<i64>,
+    event_kind: String,
+    amount_cents: String,
+    stage: String,
+    recognition_on: String,
+    client_contact_id: Option<i64>,
+    opposing_contact_id: Option<i64>,
+    responsible_membership_id: Option<i64>,
+    receivable_title_id: Option<i64>,
+    settlement_id: Option<i64>,
 }
 
 #[derive(Debug, Serialize, FromRow)]
@@ -331,13 +362,50 @@ pub async fn create_agreement(firm_id: i64, input: NewAgreement<'_>) -> laravel:
 }
 
 pub async fn events(firm_id: i64, case_id: i64) -> laravel::Result<Vec<FeeEvent>> {
-    db::query!(
+    let rows = db::query!(
         "SELECT e.id,e.legal_case_id,CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE COALESCE(lc.case_number,lc.title) END AS case_reference,
             e.agreement_id,e.event_kind,e.amount_cents::text AS amount_cents,e.stage,e.recognition_on::text AS recognition_on,
             e.client_contact_id,e.opposing_contact_id,e.responsible_membership_id,e.receivable_title_id,e.settlement_id
          FROM case_fee_events e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
          WHERE e.firm_id={firm_id} AND e.legal_case_id={case_id} ORDER BY e.recognition_on,e.id"
-    ).select_as::<FeeEvent>().await
+    ).select_as::<StoredFeeEvent>().await?;
+    attach_titles(firm_id, rows).await
+}
+
+async fn attach_titles(firm_id: i64, rows: Vec<StoredFeeEvent>) -> laravel::Result<Vec<FeeEvent>> {
+    let mut events = Vec::with_capacity(rows.len());
+    for row in rows {
+        events.push(FeeEvent {
+            id: row.id,
+            legal_case_id: row.legal_case_id,
+            case_reference: row.case_reference,
+            agreement_id: row.agreement_id,
+            event_kind: row.event_kind,
+            amount_cents: row.amount_cents,
+            stage: row.stage,
+            recognition_on: row.recognition_on,
+            client_contact_id: row.client_contact_id,
+            opposing_contact_id: row.opposing_contact_id,
+            responsible_membership_id: row.responsible_membership_id,
+            receivable_title_id: row.receivable_title_id,
+            settlement_id: row.settlement_id,
+            titles: event_titles(firm_id, row.id).await?,
+        });
+    }
+    Ok(events)
+}
+
+async fn event_titles(firm_id: i64, event_id: i64) -> laravel::Result<Vec<FeeEventTitle>> {
+    db::query!("SELECT ft.id,ft.finance_title_id,ft.owner_kind,ft.category_code,ft.amount_cents::text AS amount_cents,
+            t.status,COALESCE(sum(s.principal_cents) FILTER (WHERE s.reversed_by_entry_id IS NULL),0)::text AS paid_cents,
+            ft.supersedes_id,(t.status<>'cancelado' AND NOT EXISTS(
+                SELECT 1 FROM case_fee_event_titles child WHERE child.firm_id=ft.firm_id AND child.supersedes_id=ft.id
+            )) AS is_current
+        FROM case_fee_event_titles ft JOIN finance_titles t ON t.firm_id=ft.firm_id AND t.id=ft.finance_title_id
+        LEFT JOIN finance_title_settlements s ON s.firm_id=t.firm_id AND s.title_id=t.id
+        WHERE ft.firm_id={firm_id} AND ft.event_id={event_id}
+        GROUP BY ft.id,t.id ORDER BY ft.id")
+        .select_as::<FeeEventTitle>().await
 }
 
 pub async fn reciprocal_obligations(firm_id: i64, case_id: i64) -> laravel::Result<Vec<serde_json::Value>> {
@@ -542,6 +610,9 @@ pub async fn create_event(firm_id: i64, input: NewFeeEvent<'_>) -> laravel::Resu
         if input.kind == "sucumbencia" && input.client_contact_id.is_some() {
             return Err(field_error("client_contact_id", "A sucumbência é vinculada à parte devedora."));
         }
+        if input.kind == "sucumbencia" && input.opposing_contact_id.is_none() {
+            return Err(field_error("opposing_contact_id", "Vincule a parte devedora da sucumbência."));
+        }
         if let Some(member)=input.responsible_membership_id { require_member(tx,firm_id,member).await?; }
         let id = tx.query("INSERT INTO case_fee_events(firm_id,legal_case_id,agreement_id,event_kind,amount_cents,recognition_on,client_contact_id,opposing_contact_id,responsible_membership_id,evidence_reference_encrypted,created_by)
             VALUES($1,$2,$3,$4,$5,$6::date,$7,$8,$9,$10,$11) RETURNING id")
@@ -555,7 +626,7 @@ pub async fn create_event(firm_id: i64, input: NewFeeEvent<'_>) -> laravel::Resu
     }).await
 }
 
-/// Advance a recognition event. The conditional stage never creates a title; `a_receber` creates exactly one.
+/// Conditional recognition creates no title. A sucumbência split creates separate receivable titles.
 #[allow(clippy::too_many_arguments)]
 pub async fn transition_event(
     firm_id: i64,
@@ -564,7 +635,6 @@ pub async fn transition_event(
     transitioned_on: &str,
     evidence_reference: &str,
     cancel_reason: Option<&str>,
-    payment_account_id: Option<i64>,
     membership_id: i64,
     actor_id: i64,
 ) -> laravel::Result<Option<i64>> {
@@ -577,6 +647,12 @@ pub async fn transition_event(
             "Informe uma etapa válida e uma referência com até 120 caracteres.",
         ));
     }
+    if to_stage == "receita_realizada" {
+        return Err(field_error(
+            "stage",
+            "Registre a baixa de cada título pelo Financeiro; o evento será realizado quando todos estiverem quitados.",
+        ));
+    }
     if to_stage == "cancelado"
         && cancel_reason.is_none_or(|reason| reason.trim().is_empty() || reason.chars().count() > 160)
     {
@@ -587,59 +663,233 @@ pub async fn transition_event(
     }
     let cancellation = cancel_reason.map(str::trim).map(crypt::encrypt_string).transpose()?;
     db::transaction(async |tx| {
-        lock_firm(tx,firm_id).await?;
-        let case_id=tx.query("SELECT legal_case_id FROM case_fee_events WHERE firm_id=$1 AND id=$2")
-            .bind(firm_id).bind(event_id).scalar::<i64>().await?.ok_or_else(||laravel::abort(404))?;
+        lock_firm(tx, firm_id).await?;
+        let case_id = tx.query("SELECT legal_case_id FROM case_fee_events WHERE firm_id=$1 AND id=$2")
+            .bind(firm_id).bind(event_id).scalar::<i64>().await?.ok_or_else(|| laravel::abort(404))?;
         tx.query("SELECT id FROM legal_cases WHERE firm_id=$1 AND id=$2 FOR UPDATE")
-            .bind(firm_id).bind(case_id).select_as::<(i64,)>().await?.first().ok_or_else(||laravel::abort(404))?;
-        require_member(tx,firm_id,membership_id).await?;
-        let row=tx.query("SELECT legal_case_id,agreement_id,event_kind,amount_cents,stage,client_contact_id,opposing_contact_id,responsible_membership_id,receivable_title_id,settlement_id
-            FROM case_fee_events WHERE firm_id=$1 AND id=$2 FOR UPDATE").bind(firm_id).bind(event_id)
-            .select_one_as::<(i64,Option<i64>,String,i64,String,Option<i64>,Option<i64>,Option<i64>,Option<i64>,Option<i64>)>().await?.ok_or_else(||laravel::abort(404))?;
-        let (case_id,agreement_id,kind,amount,from,client,opposing,responsible,existing_title,existing_settlement)=row;
-        let title_id = match (from.as_str(),to_stage) {
-            ("previsao_condicional","a_receber") => {
-                let (category_code, due_month)=match kind.as_str(){"contratual"=>("honorarios_contratuais",transitioned_on),"exito"=>("honorarios_exito",transitioned_on),"sucumbencia"=>("honorarios_sucumbencia",transitioned_on),_=>return Err(laravel::abort(422))};
-                let category_id=tx.query("SELECT id FROM finance_categories WHERE firm_id=$1 AND code=$2 AND active AND nature='receita'")
-                    .bind(firm_id).bind(category_code).scalar::<i64>().await?.ok_or_else(||laravel::abort(422))?;
-                let competence=format!("{}-01",&due_month[..7]);
-                let description=format!("Honorários advocatícios — Processo/Título nº 0 — Ref. {}/{}",&due_month[5..7],&due_month[..4]);
-                let title=finance::create_title_in_transaction(tx,firm_id,NewTitle{kind:"receber",category_id,default_account_id:None,
-                    contact_id:if kind=="sucumbencia"{opposing}else{client},legal_case_id:Some(case_id),description:&description,document_number:None,
-                    issued_on:transitioned_on,due_on:transitioned_on,competence_month:&competence,amount_cents:amount,installments:1,
-                    created_by:membership_id,audit_user_id:actor_id}).await?;
-                let final_description=crypt::encrypt_string(&format!("Honorários advocatícios — Processo/Título nº {title} — Ref. {}/{}",&due_month[5..7],&due_month[..4]))?;
-                tx.query("UPDATE finance_titles SET description=$1 WHERE firm_id=$2 AND id=$3").bind(final_description).bind(firm_id).bind(title).update().await?;
-                Some(title)
-            }
-            ("a_receber","receita_realizada") => {
-                let title=existing_title.ok_or_else(||laravel::abort(422))?;
-                let (account_id_from_title,paid_on)=tx.query("SELECT default_account_id, due_on::text FROM finance_titles WHERE firm_id=$1 AND id=$2")
-                    .bind(firm_id).bind(title).select_one_as::<(Option<i64>,String)>().await?.ok_or_else(||laravel::abort(404))?;
-                let account_id=payment_account_id.or(account_id_from_title).ok_or_else(||field_error("account_id","Selecione uma conta para registrar o recebimento."))?;
-                let _=paid_on;
-                let entry_id=finance::settle_title_tx(tx,firm_id,title,NewSettlement{account_id,principal_cents:amount,acrescimo_cents:0,desconto_cents:0,paid_on:transitioned_on,created_by:membership_id,audit_user_id:actor_id}).await?;
-                let settlement=tx.query("SELECT id FROM finance_title_settlements WHERE firm_id=$1 AND entry_id=$2")
-                    .bind(firm_id).bind(entry_id).scalar::<i64>().await?.ok_or_else(||laravel::abort(500))?;
-                Some(settlement)
-            }
-            ("previsao_condicional","cancelado")|("a_receber","cancelado") => {
-                if let Some(title_id)=existing_title {
-                    finance::cancel_title_in_transaction(tx,firm_id,title_id,cancel_reason.unwrap_or("Cancelamento administrativo"),actor_id).await?;
+            .bind(firm_id).bind(case_id).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
+        require_member(tx, firm_id, membership_id).await?;
+        let row = tx.query("SELECT event_kind,amount_cents,stage,client_contact_id,opposing_contact_id,responsible_membership_id
+            FROM case_fee_events WHERE firm_id=$1 AND id=$2 FOR UPDATE")
+            .bind(firm_id).bind(event_id)
+            .select_one_as::<(String,i64,String,Option<i64>,Option<i64>,Option<i64>)>().await?.ok_or_else(|| laravel::abort(404))?;
+        let (kind, amount, from, client, opposing, responsible) = row;
+        let primary_title = match (from.as_str(), to_stage) {
+            ("previsao_condicional", "a_receber") => {
+                let specs = title_specs(tx, firm_id, &kind, amount, responsible, transitioned_on).await?;
+                let mut first = None;
+                for spec in specs {
+                    let id = create_event_receivable_title(tx, firm_id, event_id, case_id, spec,
+                        if kind == "sucumbencia" { opposing } else { client }, transitioned_on,
+                        membership_id, actor_id, None).await?;
+                    if first.is_none() || spec.owner == "firm" { first = Some(id); }
                 }
+                let primary = first.ok_or_else(|| laravel::abort(500))?;
+                tx.query("UPDATE case_fee_events SET stage='a_receber',receivable_title_id=$1,settlement_id=NULL,updated_at=now() WHERE firm_id=$2 AND id=$3")
+                    .bind(primary).bind(firm_id).bind(event_id).update().await?;
+                Some(primary)
+            }
+            ("previsao_condicional", "cancelado") | ("a_receber", "cancelado") => {
+                if from == "a_receber" {
+                    let titles = current_event_title_ids(tx, firm_id, event_id).await?;
+                    if titles.is_empty() { return Err(laravel::abort(422)); }
+                    for title_id in titles {
+                        finance::cancel_title_in_transaction(tx, firm_id, title_id,
+                            cancel_reason.unwrap_or("Cancelamento administrativo"), actor_id).await?;
+                    }
+                }
+                tx.query("UPDATE case_fee_events SET stage='cancelado',cancel_reason_encrypted=$1,updated_at=now() WHERE firm_id=$2 AND id=$3")
+                    .bind(cancellation).bind(firm_id).bind(event_id).update().await?;
                 None
-            },
-            _=>return Err(field_error("stage","Essa transição não é permitida.")),
+            }
+            _ => return Err(field_error("stage", "Essa transição não é permitida.")),
         };
-        if to_stage=="receita_realizada" && kind=="sucumbencia" { distribute_sucumbencia(tx,firm_id,event_id,case_id,amount,responsible,transitioned_on,membership_id,actor_id).await?; }
-        tx.query("UPDATE case_fee_events SET stage=$1,receivable_title_id=COALESCE($2,receivable_title_id),settlement_id=COALESCE($3,settlement_id),cancel_reason_encrypted=$4,updated_at=now() WHERE firm_id=$5 AND id=$6")
-            .bind(to_stage).bind(if to_stage=="a_receber" {title_id} else {existing_title}).bind(if to_stage=="receita_realizada" {title_id} else {existing_settlement})
-            .bind(cancellation).bind(firm_id).bind(event_id).update().await?;
-        record_transition(tx,firm_id,event_id,Some(&from),to_stage,transitioned_on,evidence_reference.into(),membership_id).await?;
-        audit_tx(tx,firm_id,actor_id,"finance.case_fee_event.transitioned","CaseFeeEvent",event_id,json!({"kind":kind,"from":from,"to":to_stage})).await?;
-        let _=agreement_id;
-        Ok(if to_stage=="a_receber" {title_id} else {None})
+        record_transition(tx, firm_id, event_id, Some(&from), to_stage, transitioned_on, Some(evidence_reference), membership_id).await?;
+        audit_tx(tx, firm_id, actor_id, "finance.case_fee_event.transitioned", "CaseFeeEvent", event_id,
+            json!({"kind":kind,"from":from,"to":to_stage})).await?;
+        Ok(primary_title)
     }).await
+}
+
+#[derive(Clone, Copy)]
+struct EventTitleSpec {
+    owner: &'static str,
+    member_id: Option<i64>,
+    category: &'static str,
+    amount_cents: i64,
+}
+
+async fn title_specs(
+    tx: &mut AnyTransaction<'_>,
+    firm_id: i64,
+    kind: &str,
+    amount_cents: i64,
+    responsible: Option<i64>,
+    as_of: &str,
+) -> laravel::Result<Vec<EventTitleSpec>> {
+    if kind != "sucumbencia" {
+        let category = match kind {
+            "contratual" => "honorarios_contratuais",
+            "exito" => "honorarios_exito",
+            _ => return Err(laravel::abort(422)),
+        };
+        return Ok(vec![EventTitleSpec {
+            owner: "firm",
+            member_id: None,
+            category,
+            amount_cents,
+        }]);
+    }
+    let Some(member_id) = responsible else {
+        return Ok(vec![EventTitleSpec {
+            owner: "holding",
+            member_id: None,
+            category: "sucumbencia_pendente_rateio",
+            amount_cents,
+        }]);
+    };
+    let (vinculo, legal_form) = tx.query("SELECT fu.vinculo,f.legal_form FROM firm_user fu JOIN firms f ON f.id=fu.firm_id WHERE fu.firm_id=$1 AND fu.id=$2 AND fu.active FOR SHARE OF fu")
+        .bind(firm_id).bind(member_id).select_one_as::<(String,String)>().await?.ok_or_else(|| laravel::abort(404))?;
+    match (vinculo.as_str(), legal_form.as_str()) {
+        ("autonomo", "autonomo_pf") => Ok(vec![EventTitleSpec {
+            owner: "lawyer",
+            member_id: Some(member_id),
+            category: "sucumbencia_devida_advogado",
+            amount_cents,
+        }]),
+        ("socio", _) => Ok(vec![EventTitleSpec {
+            owner: "firm",
+            member_id: None,
+            category: "honorarios_sucumbencia",
+            amount_cents,
+        }]),
+        ("autonomo", _) => Ok(vec![EventTitleSpec {
+            owner: "holding",
+            member_id: Some(member_id),
+            category: "sucumbencia_pendente_rateio",
+            amount_cents,
+        }]),
+        ("empregado" | "associado", _) => {
+            let agreement = tx.query("SELECT lawyer_bps FROM sucumbencia_split_agreements WHERE firm_id=$1 AND member_id=$2 AND valid_from<=$3::date AND (valid_until IS NULL OR valid_until>=$3::date) ORDER BY valid_from DESC,id DESC LIMIT 1")
+                .bind(firm_id).bind(member_id).bind(as_of).scalar::<i32>().await?;
+            let Some(lawyer_bps) = agreement else {
+                return Ok(vec![EventTitleSpec {
+                    owner: "holding",
+                    member_id: Some(member_id),
+                    category: "sucumbencia_pendente_rateio",
+                    amount_cents,
+                }]);
+            };
+            let lawyer_amount = ((i128::from(amount_cents) * i128::from(lawyer_bps)) / 10000) as i64;
+            let firm_amount = amount_cents - lawyer_amount;
+            if lawyer_amount <= 0 || firm_amount <= 0 {
+                return Err(field_error(
+                    "amount_brl",
+                    "O valor é insuficiente para criar os dois títulos do rateio.",
+                ));
+            }
+            Ok(vec![
+                EventTitleSpec {
+                    owner: "firm",
+                    member_id: None,
+                    category: "honorarios_sucumbencia",
+                    amount_cents: firm_amount,
+                },
+                EventTitleSpec {
+                    owner: "lawyer",
+                    member_id: Some(member_id),
+                    category: "sucumbencia_devida_advogado",
+                    amount_cents: lawyer_amount,
+                },
+            ])
+        }
+        _ => Err(laravel::abort(422)),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn create_event_receivable_title(
+    tx: &mut AnyTransaction<'_>,
+    firm_id: i64,
+    event_id: i64,
+    case_id: i64,
+    spec: EventTitleSpec,
+    contact_id: Option<i64>,
+    due_on: &str,
+    membership_id: i64,
+    actor_id: i64,
+    supersedes_id: Option<i64>,
+) -> laravel::Result<i64> {
+    let nature = if matches!(
+        spec.category,
+        "sucumbencia_devida_advogado" | "sucumbencia_pendente_rateio"
+    ) {
+        "passivo_terceiros"
+    } else {
+        "receita"
+    };
+    let category_id = tx
+        .query("SELECT id FROM finance_categories WHERE firm_id=$1 AND code=$2 AND active AND nature=$3")
+        .bind(firm_id)
+        .bind(spec.category)
+        .bind(nature)
+        .scalar::<i64>()
+        .await?
+        .ok_or_else(|| laravel::abort(422))?;
+    let competence = format!("{}-01", &due_on[..7]);
+    let placeholder = format!(
+        "Honorários advocatícios — Processo/Título nº 0 — Ref. {}/{}",
+        &due_on[5..7],
+        &due_on[..4]
+    );
+    let title_id = finance::create_title_in_transaction(
+        tx,
+        firm_id,
+        NewTitle {
+            kind: "receber",
+            category_id,
+            default_account_id: None,
+            contact_id,
+            legal_case_id: Some(case_id),
+            description: &placeholder,
+            document_number: None,
+            issued_on: due_on,
+            due_on,
+            competence_month: &competence,
+            amount_cents: spec.amount_cents,
+            installments: 1,
+            created_by: membership_id,
+            audit_user_id: actor_id,
+        },
+    )
+    .await?;
+    let description = crypt::encrypt_string(&format!(
+        "Honorários advocatícios — Processo/Título nº {title_id} — Ref. {}/{}",
+        &due_on[5..7],
+        &due_on[..4]
+    ))?;
+    tx.query("UPDATE finance_titles SET description=$1 WHERE firm_id=$2 AND id=$3")
+        .bind(description)
+        .bind(firm_id)
+        .bind(title_id)
+        .update()
+        .await?;
+    tx.query("INSERT INTO case_fee_event_titles(firm_id,event_id,finance_title_id,owner_kind,member_id,category_code,amount_cents,supersedes_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)")
+        .bind(firm_id).bind(event_id).bind(title_id).bind(spec.owner).bind(spec.member_id).bind(spec.category).bind(spec.amount_cents).bind(supersedes_id).insert().await?;
+    Ok(title_id)
+}
+
+async fn current_event_title_ids(
+    tx: &mut AnyTransaction<'_>,
+    firm_id: i64,
+    event_id: i64,
+) -> laravel::Result<Vec<i64>> {
+    let rows = tx.query("SELECT ft.finance_title_id FROM case_fee_event_titles ft JOIN finance_titles t ON t.firm_id=ft.firm_id AND t.id=ft.finance_title_id
+        WHERE ft.firm_id=$1 AND ft.event_id=$2 AND t.status<>'cancelado'
+        AND NOT EXISTS(SELECT 1 FROM case_fee_event_titles child WHERE child.firm_id=ft.firm_id AND child.supersedes_id=ft.id)
+        ORDER BY ft.id FOR UPDATE OF ft,t")
+        .bind(firm_id).bind(event_id).select_as::<(i64,)>().await?;
+    Ok(rows.into_iter().map(|row| row.0).collect())
 }
 
 pub async fn split_agreements(firm_id: i64) -> laravel::Result<Vec<SplitAgreement>> {
@@ -684,12 +934,18 @@ pub async fn split_agreement(firm_id: i64, agreement_id: i64) -> laravel::Result
 }
 
 pub async fn sucumbencia_summary(firm_id: i64, user_id: i64) -> laravel::Result<Vec<DistributionSummary>> {
-    db::query!("SELECT d.event_id,e.legal_case_id,CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE COALESCE(lc.case_number,lc.title) END AS case_reference,
-        e.event_kind,e.stage,d.owner_kind,d.category_code,d.finance_title_id,d.amount_cents::text AS amount_cents,u.name AS member_name
-        FROM case_fee_distributions d JOIN case_fee_events e ON e.firm_id=d.firm_id AND e.id=d.event_id
+    db::query!("SELECT e.id AS event_id,e.legal_case_id,CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE COALESCE(lc.case_number,lc.title) END AS case_reference,
+        e.event_kind,e.stage,ft.owner_kind,ft.category_code,payout.finance_title_id,ft.amount_cents::text AS amount_cents,u.name AS member_name
+        FROM case_fee_event_titles ft
+        JOIN case_fee_events e ON e.firm_id=ft.firm_id AND e.id=ft.event_id
+        JOIN finance_titles t ON t.firm_id=ft.firm_id AND t.id=ft.finance_title_id
         JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
-        LEFT JOIN firm_user fu ON fu.firm_id=d.firm_id AND fu.id=d.member_id LEFT JOIN users u ON u.id=fu.user_id
-        WHERE d.firm_id={firm_id} AND e.event_kind='sucumbencia' AND lc.id IN (
+        LEFT JOIN firm_user fu ON fu.firm_id=ft.firm_id AND fu.id=ft.member_id LEFT JOIN users u ON u.id=fu.user_id
+        LEFT JOIN LATERAL (SELECT d.finance_title_id FROM case_fee_distributions d JOIN finance_titles pt ON pt.firm_id=d.firm_id AND pt.id=d.finance_title_id
+            WHERE d.firm_id=ft.firm_id AND d.event_id=ft.event_id AND d.owner_kind='lawyer' AND pt.status<>'cancelado' ORDER BY d.id DESC LIMIT 1) payout ON ft.owner_kind='lawyer'
+        WHERE ft.firm_id={firm_id} AND e.event_kind='sucumbencia' AND t.status<>'cancelado'
+          AND NOT EXISTS(SELECT 1 FROM case_fee_event_titles child WHERE child.firm_id=ft.firm_id AND child.supersedes_id=ft.id)
+          AND lc.id IN (
             SELECT visible.id FROM legal_cases visible WHERE visible.firm_id={firm_id}
             AND EXISTS(SELECT 1 FROM firm_user fu JOIN profile_permission pp ON pp.profile_id=fu.profile_id JOIN permissions p ON p.id=pp.permission_id
                 WHERE fu.firm_id=visible.firm_id AND fu.user_id={user_id} AND fu.active AND p.key='law.cases.view')
@@ -698,13 +954,13 @@ pub async fn sucumbencia_summary(firm_id: i64, user_id: i64) -> laravel::Result<
                     WHERE fu.firm_id=visible.firm_id AND fu.user_id={user_id} AND fu.active AND p.key='law.cases.all.view')
                  OR (NOT visible.strict_seal AND EXISTS(SELECT 1 FROM firm_user fu JOIN profile_permission pp ON pp.profile_id=fu.profile_id JOIN permissions p ON p.id=pp.permission_id
                     WHERE fu.firm_id=visible.firm_id AND fu.user_id={user_id} AND fu.active AND p.key='law.cases.sealed.manage')))
-        ) ORDER BY e.recognition_on DESC,e.id DESC,d.id")
+        ) ORDER BY e.recognition_on DESC,e.id DESC,ft.id")
         .select_as::<DistributionSummary>().await
 }
 
 /// All fee recognition events visible to a finance user, including conditional forecasts without titles.
 pub async fn firm_events(firm_id: i64, user_id: i64) -> laravel::Result<Vec<FeeEvent>> {
-    db::query!(
+    let rows = db::query!(
         "SELECT e.id,e.legal_case_id,CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE COALESCE(lc.case_number,lc.title) END AS case_reference,
             e.agreement_id,e.event_kind,e.amount_cents::text AS amount_cents,e.stage,e.recognition_on::text AS recognition_on,
             e.client_contact_id,e.opposing_contact_id,e.responsible_membership_id,e.receivable_title_id,e.settlement_id
@@ -719,13 +975,14 @@ pub async fn firm_events(firm_id: i64, user_id: i64) -> laravel::Result<Vec<FeeE
                WHERE fu.firm_id=lc.firm_id AND fu.user_id={user_id} AND fu.active AND p.key='law.cases.sealed.manage')))
          ORDER BY e.recognition_on DESC,e.id DESC"
     )
-    .select_as::<FeeEvent>()
-    .await
+    .select_as::<StoredFeeEvent>()
+    .await?;
+    attach_titles(firm_id, rows).await
 }
 
 pub async fn create_split_agreement(firm_id: i64, input: NewSplitAgreement<'_>) -> laravel::Result<i64> {
-    if input.firm_bps < 0
-        || input.lawyer_bps < 0
+    if !(1..=9999).contains(&input.firm_bps)
+        || !(1..=9999).contains(&input.lawyer_bps)
         || input.firm_bps + input.lawyer_bps != 10000
         || input.signed_reference.trim().is_empty()
         || input.signed_reference.chars().count() > 120
@@ -747,9 +1004,173 @@ pub async fn create_split_agreement(firm_id: i64, input: NewSplitAgreement<'_>) 
         let id=tx.query("INSERT INTO sucumbencia_split_agreements(firm_id,member_id,firm_bps,lawyer_bps,signed_reference_encrypted,valid_from,valid_until,created_by)
             VALUES($1,$2,$3,$4,$5,$6::date,$7::date,$8) RETURNING id").bind(firm_id).bind(input.member_id).bind(input.firm_bps).bind(input.lawyer_bps).bind(reference)
             .bind(input.valid_from).bind(input.valid_until).bind(input.membership_id).scalar::<i64>().await?.ok_or_else(||laravel::abort(500))?;
+        reissue_unpaid_holding_events(tx,firm_id,input.member_id,input.membership_id,input.actor_id).await?;
         audit_tx(tx,firm_id,input.actor_id,"finance.sucumbencia_split.created","SucumbenciaSplitAgreement",id,json!({"member_id":input.member_id})).await?;
         Ok(id)
     }).await
+}
+
+/// Paid holding balances cannot be safely reclassified with the current #47 entry/undo model.
+/// Keep them in the liability category until a dedicated append-only movement is available.
+pub async fn reclassify_paid_pending_event(firm_id: i64, event_id: i64) -> laravel::Result<()> {
+    db::transaction(async |tx| {
+        lock_firm(tx, firm_id).await?;
+        let case_id = tx.query("SELECT legal_case_id FROM case_fee_events WHERE firm_id=$1 AND id=$2")
+            .bind(firm_id).bind(event_id).scalar::<i64>().await?.ok_or_else(||laravel::abort(404))?;
+        tx.query("SELECT id FROM legal_cases WHERE firm_id=$1 AND id=$2 FOR UPDATE")
+            .bind(firm_id).bind(case_id).select_as::<(i64,)>().await?.first().ok_or_else(||laravel::abort(404))?;
+        let event = tx.query("SELECT event_kind,stage,responsible_membership_id FROM case_fee_events WHERE firm_id=$1 AND id=$2 FOR UPDATE")
+            .bind(firm_id).bind(event_id).select_one_as::<(String,String,Option<i64>)>().await?.ok_or_else(||laravel::abort(404))?;
+        if event.0 != "sucumbencia" || event.1 != "receita_realizada" || event.2.is_none() {
+            return Err(field_error("event_id", "O evento não possui sucumbência pendente quitada para reclassificar."));
+        }
+        let member_id = event.2.ok_or_else(||laravel::abort(422))?;
+        let paid_holding = tx.query("SELECT EXISTS(SELECT 1 FROM case_fee_event_titles ft JOIN finance_titles t ON t.firm_id=ft.firm_id AND t.id=ft.finance_title_id
+            WHERE ft.firm_id=$1 AND ft.event_id=$2 AND ft.owner_kind='holding' AND t.status='quitado'
+              AND NOT EXISTS(SELECT 1 FROM case_fee_event_titles child WHERE child.firm_id=ft.firm_id AND child.supersedes_id=ft.id))")
+            .bind(firm_id).bind(event_id).scalar::<bool>().await?.unwrap_or(false);
+        if !paid_holding {
+            return Err(field_error("event_id", "A sucumbência pendente ainda não foi quitada."));
+        }
+        let recognition_date = tx.query("SELECT transitioned_on::text FROM case_fee_event_transitions
+            WHERE firm_id=$1 AND event_id=$2 AND to_stage='a_receber' ORDER BY id DESC LIMIT 1")
+            .bind(firm_id).bind(event_id).scalar::<String>().await?.ok_or_else(||laravel::abort(422))?;
+        let has_applicable_agreement = tx.query("SELECT EXISTS(SELECT 1 FROM sucumbencia_split_agreements
+            WHERE firm_id=$1 AND member_id=$2 AND valid_from<=$3::date AND (valid_until IS NULL OR valid_until>=$3::date))")
+            .bind(firm_id).bind(member_id).bind(&recognition_date)
+            .scalar::<bool>().await?.unwrap_or(false);
+        if !has_applicable_agreement {
+            return Err(field_error("event_id", "Registre um acordo de rateio vigente na data da expedição antes de reclassificar."));
+        }
+        Err(field_error("event_id", "A reclassificação foi bloqueada: o Financeiro ainda não oferece movimento contábil append-only com estorno integrado. O valor permanece em Sucumbência pendente de rateio."))
+    }).await
+}
+
+async fn reissue_unpaid_holding_events(
+    tx: &mut AnyTransaction<'_>,
+    firm_id: i64,
+    member_id: i64,
+    membership_id: i64,
+    actor_id: i64,
+) -> laravel::Result<()> {
+    let candidates = tx.query("SELECT e.id,e.legal_case_id,e.amount_cents,e.opposing_contact_id,stage.transitioned_on::text,ft.id,ft.finance_title_id
+        FROM case_fee_events e
+        JOIN LATERAL (SELECT transitioned_on FROM case_fee_event_transitions tr WHERE tr.firm_id=e.firm_id AND tr.event_id=e.id AND tr.to_stage='a_receber' ORDER BY tr.id DESC LIMIT 1) stage ON true
+        JOIN case_fee_event_titles ft ON ft.firm_id=e.firm_id AND ft.event_id=e.id AND ft.owner_kind='holding' AND ft.category_code='sucumbencia_pendente_rateio'
+        JOIN finance_titles t ON t.firm_id=ft.firm_id AND t.id=ft.finance_title_id
+        WHERE e.firm_id=$1 AND e.event_kind='sucumbencia' AND e.stage='a_receber' AND e.responsible_membership_id=$2
+          AND t.status='aberto'
+          AND NOT EXISTS(SELECT 1 FROM case_fee_event_titles child WHERE child.firm_id=ft.firm_id AND child.supersedes_id=ft.id)
+          AND NOT EXISTS(SELECT 1 FROM finance_title_settlements s WHERE s.firm_id=t.firm_id AND s.title_id=t.id)
+        ORDER BY e.legal_case_id,e.id")
+        .bind(firm_id).bind(member_id)
+        .select_as::<(i64,i64,i64,Option<i64>,String,i64,i64)>().await?;
+    let mut case_ids = candidates.iter().map(|row| row.1).collect::<Vec<_>>();
+    case_ids.sort_unstable();
+    case_ids.dedup();
+    for case_id in case_ids {
+        tx.query("SELECT id FROM legal_cases WHERE firm_id=$1 AND id=$2 FOR UPDATE")
+            .bind(firm_id)
+            .bind(case_id)
+            .select_as::<(i64,)>()
+            .await?
+            .first()
+            .ok_or_else(|| laravel::abort(404))?;
+    }
+    for (event_id, case_id, amount, opposing, as_of, relation_id, old_title_id) in candidates {
+        let row = tx
+            .query(
+                "SELECT e.event_kind,e.amount_cents,e.stage,e.opposing_contact_id,e.responsible_membership_id
+            FROM case_fee_events e WHERE e.firm_id=$1 AND e.id=$2 FOR UPDATE",
+            )
+            .bind(firm_id)
+            .bind(event_id)
+            .select_one_as::<(String, i64, String, Option<i64>, Option<i64>)>()
+            .await?;
+        let Some((kind, current_amount, stage, current_opposing, responsible)) = row else {
+            continue;
+        };
+        if kind != "sucumbencia"
+            || stage != "a_receber"
+            || current_amount != amount
+            || responsible != Some(member_id)
+            || current_opposing != opposing
+        {
+            continue;
+        }
+        let old_status = tx
+            .query(
+                "SELECT t.status,ft.owner_kind,ft.category_code FROM case_fee_event_titles ft
+            JOIN finance_titles t ON t.firm_id=ft.firm_id AND t.id=ft.finance_title_id
+            WHERE ft.firm_id=$1 AND ft.event_id=$2 AND ft.id=$3 AND ft.finance_title_id=$4 FOR UPDATE OF ft,t",
+            )
+            .bind(firm_id)
+            .bind(event_id)
+            .bind(relation_id)
+            .bind(old_title_id)
+            .select_one_as::<(String, String, String)>()
+            .await?;
+        if old_status
+            .as_ref()
+            .is_none_or(|row| row.0 != "aberto" || row.1 != "holding" || row.2 != "sucumbencia_pendente_rateio")
+        {
+            continue;
+        }
+        let specs = title_specs(tx, firm_id, "sucumbencia", amount, Some(member_id), &as_of).await?;
+        if specs.len() != 2 {
+            continue;
+        }
+        finance::cancel_title_in_transaction(tx, firm_id, old_title_id, "Reemissão após acordo de rateio", actor_id)
+            .await?;
+        let mut primary = None;
+        for spec in specs {
+            let title_id = create_event_receivable_title(
+                tx,
+                firm_id,
+                event_id,
+                case_id,
+                spec,
+                opposing,
+                &as_of,
+                membership_id,
+                actor_id,
+                Some(relation_id),
+            )
+            .await?;
+            if primary.is_none() || spec.owner == "firm" {
+                primary = Some(title_id);
+            }
+        }
+        let primary = primary.ok_or_else(|| laravel::abort(500))?;
+        tx.query("UPDATE case_fee_events SET receivable_title_id=$1,updated_at=now() WHERE firm_id=$2 AND id=$3")
+            .bind(primary)
+            .bind(firm_id)
+            .bind(event_id)
+            .update()
+            .await?;
+        record_transition(
+            tx,
+            firm_id,
+            event_id,
+            Some("a_receber"),
+            "a_receber",
+            &as_of,
+            Some("Títulos reemitidos após acordo de rateio"),
+            membership_id,
+        )
+        .await?;
+        audit_tx(
+            tx,
+            firm_id,
+            actor_id,
+            "finance.case_fee_event.titles_reissued",
+            "CaseFeeEvent",
+            event_id,
+            json!({"kind":"sucumbencia","reason":"split_agreement_reissue"}),
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 pub async fn update_member_vinculo(firm_id: i64, member_id: i64, vinculo: &str, actor_id: i64) -> laravel::Result<()> {
@@ -786,148 +1207,225 @@ pub async fn update_member_vinculo(firm_id: i64, member_id: i64, vinculo: &str, 
     .await
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn distribute_sucumbencia(
+pub(crate) async fn sync_event_after_title_settlement_tx(
     tx: &mut AnyTransaction<'_>,
     firm_id: i64,
-    event_id: i64,
-    case_id: i64,
-    amount: i64,
-    responsible: Option<i64>,
+    title_id: i64,
     paid_on: &str,
     membership_id: i64,
     actor_id: i64,
 ) -> laravel::Result<()> {
-    let Some(member_id) = responsible else {
+    let Some((event_id, stage, kind, case_id)) = tx
+        .query(
+            "SELECT e.id,e.stage,e.event_kind,e.legal_case_id
+        FROM case_fee_event_titles ft JOIN case_fee_events e ON e.firm_id=ft.firm_id AND e.id=ft.event_id
+        WHERE ft.firm_id=$1 AND ft.finance_title_id=$2 FOR UPDATE OF e",
+        )
+        .bind(firm_id)
+        .bind(title_id)
+        .select_one_as::<(i64, String, String, i64)>()
+        .await?
+    else {
+        return Ok(());
+    };
+    if stage != "a_receber" {
+        return Ok(());
+    }
+    let counts = tx.query("SELECT count(*)::bigint,count(*) FILTER (WHERE t.status<>'quitado')::bigint
+        FROM case_fee_event_titles ft JOIN finance_titles t ON t.firm_id=ft.firm_id AND t.id=ft.finance_title_id
+        WHERE ft.firm_id=$1 AND ft.event_id=$2
+          AND NOT EXISTS(SELECT 1 FROM case_fee_event_titles child WHERE child.firm_id=ft.firm_id AND child.supersedes_id=ft.id)")
+        .bind(firm_id).bind(event_id).select_one_as::<(i64,i64)>().await?.ok_or_else(||laravel::abort(500))?;
+    if counts.0 == 0 || counts.1 != 0 {
+        return Ok(());
+    }
+    let settlement_id = tx
+        .query(
+            "SELECT s.id FROM case_fee_event_titles ft JOIN finance_title_settlements s
+        ON s.firm_id=ft.firm_id AND s.title_id=ft.finance_title_id AND s.reversed_by_entry_id IS NULL
+        WHERE ft.firm_id=$1 AND ft.event_id=$2 ORDER BY s.id DESC LIMIT 1",
+        )
+        .bind(firm_id)
+        .bind(event_id)
+        .scalar::<i64>()
+        .await?
+        .ok_or_else(|| laravel::abort(500))?;
+    tx.query("SELECT set_config('actaz.case_fee_lifecycle_sync','on',true)")
+        .statement()
+        .await?;
+    tx.query("UPDATE case_fee_events SET stage='receita_realizada',settlement_id=$1,updated_at=now() WHERE firm_id=$2 AND id=$3")
+        .bind(settlement_id).bind(firm_id).bind(event_id).update().await?;
+    tx.query("SELECT set_config('actaz.case_fee_lifecycle_sync','off',true)")
+        .statement()
+        .await?;
+    record_transition(
+        tx,
+        firm_id,
+        event_id,
+        Some("a_receber"),
+        "receita_realizada",
+        paid_on,
+        Some("Todos os títulos do evento foram quitados"),
+        membership_id,
+    )
+    .await?;
+    audit_tx(
+        tx,
+        firm_id,
+        actor_id,
+        "finance.case_fee_event.realized",
+        "CaseFeeEvent",
+        event_id,
+        json!({"kind":kind,"to":"receita_realizada"}),
+    )
+    .await?;
+    if kind == "sucumbencia" {
+        distribute_realized_sucumbencia(tx, firm_id, event_id, case_id, paid_on, membership_id, actor_id).await?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn before_title_settlement_reversal_tx(
+    tx: &mut AnyTransaction<'_>,
+    firm_id: i64,
+    title_id: i64,
+) -> laravel::Result<()> {
+    let Some(event_id) = tx.query("SELECT e.id FROM case_fee_event_titles ft JOIN case_fee_events e ON e.firm_id=ft.firm_id AND e.id=ft.event_id
+        WHERE ft.firm_id=$1 AND ft.finance_title_id=$2 AND e.stage='receita_realizada'")
+        .bind(firm_id).bind(title_id).scalar::<i64>().await? else { return Ok(()); };
+    let unpaid_or_paid_payable = tx
+        .query(
+            "SELECT d.finance_title_id FROM case_fee_distributions d
+        WHERE d.firm_id=$1 AND d.event_id=$2 AND d.owner_kind='lawyer' AND d.finance_title_id IS NOT NULL
+        ORDER BY d.id DESC LIMIT 1",
+        )
+        .bind(firm_id)
+        .bind(event_id)
+        .scalar::<i64>()
+        .await?;
+    if let Some(payable_id) = unpaid_or_paid_payable {
+        let paid = tx.query("SELECT EXISTS(SELECT 1 FROM finance_title_settlements WHERE firm_id=$1 AND title_id=$2 AND reversed_by_entry_id IS NULL)")
+            .bind(firm_id).bind(payable_id).scalar::<bool>().await?.unwrap_or(false);
+        if paid {
+            return Err(field_error(
+                "settlement_id",
+                "Estorne primeiro a baixa do pagamento ao advogado para reverter a sucumbência recebida.",
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) async fn sync_event_after_title_reversal_tx(
+    tx: &mut AnyTransaction<'_>,
+    firm_id: i64,
+    title_id: i64,
+    reversed_on: &str,
+    membership_id: i64,
+    actor_id: i64,
+) -> laravel::Result<()> {
+    let Some((event_id, stage, kind)) = tx
+        .query(
+            "SELECT e.id,e.stage,e.event_kind
+        FROM case_fee_event_titles ft JOIN case_fee_events e ON e.firm_id=ft.firm_id AND e.id=ft.event_id
+        WHERE ft.firm_id=$1 AND ft.finance_title_id=$2 FOR UPDATE OF e",
+        )
+        .bind(firm_id)
+        .bind(title_id)
+        .select_one_as::<(i64, String, String)>()
+        .await?
+    else {
+        return Ok(());
+    };
+    if stage != "receita_realizada" {
+        return Ok(());
+    }
+    let unsettled = tx.query("SELECT EXISTS(SELECT 1 FROM case_fee_event_titles ft JOIN finance_titles t ON t.firm_id=ft.firm_id AND t.id=ft.finance_title_id
+        WHERE ft.firm_id=$1 AND ft.event_id=$2 AND t.status<>'quitado'
+          AND NOT EXISTS(SELECT 1 FROM case_fee_event_titles child WHERE child.firm_id=ft.firm_id AND child.supersedes_id=ft.id))")
+        .bind(firm_id).bind(event_id).scalar::<bool>().await?.unwrap_or(false);
+    if !unsettled {
+        return Ok(());
+    }
+    if kind == "sucumbencia"
+        && let Some(payable_id) = tx.query("SELECT d.finance_title_id FROM case_fee_distributions d WHERE d.firm_id=$1 AND d.event_id=$2 AND d.owner_kind='lawyer' AND d.finance_title_id IS NOT NULL ORDER BY d.id DESC LIMIT 1")
+            .bind(firm_id).bind(event_id).scalar::<i64>().await? {
+            finance::cancel_title_in_transaction(tx, firm_id, payable_id, "Estorno da sucumbência recebida", actor_id).await?;
+    }
+    tx.query("SELECT set_config('actaz.case_fee_lifecycle_sync','on',true)")
+        .statement()
+        .await?;
+    tx.query(
+        "UPDATE case_fee_events SET stage='a_receber',settlement_id=NULL,updated_at=now() WHERE firm_id=$1 AND id=$2",
+    )
+    .bind(firm_id)
+    .bind(event_id)
+    .update()
+    .await?;
+    tx.query("SELECT set_config('actaz.case_fee_lifecycle_sync','off',true)")
+        .statement()
+        .await?;
+    record_transition(
+        tx,
+        firm_id,
+        event_id,
+        Some("receita_realizada"),
+        "a_receber",
+        reversed_on,
+        Some("Estorno de baixa; evento parcialmente recebido"),
+        membership_id,
+    )
+    .await?;
+    audit_tx(
+        tx,
+        firm_id,
+        actor_id,
+        "finance.case_fee_event.reopened",
+        "CaseFeeEvent",
+        event_id,
+        json!({"kind":kind,"from":"receita_realizada","to":"a_receber"}),
+    )
+    .await?;
+    Ok(())
+}
+
+async fn distribute_realized_sucumbencia(
+    tx: &mut AnyTransaction<'_>,
+    firm_id: i64,
+    event_id: i64,
+    case_id: i64,
+    paid_on: &str,
+    membership_id: i64,
+    actor_id: i64,
+) -> laravel::Result<()> {
+    let rows = tx.query("SELECT ft.owner_kind,ft.member_id,ft.category_code,ft.amount_cents
+        FROM case_fee_event_titles ft JOIN finance_titles t ON t.firm_id=ft.firm_id AND t.id=ft.finance_title_id
+        WHERE ft.firm_id=$1 AND ft.event_id=$2 AND t.status<>'cancelado'
+          AND NOT EXISTS(SELECT 1 FROM case_fee_event_titles child WHERE child.firm_id=ft.firm_id AND child.supersedes_id=ft.id)
+        ORDER BY ft.id")
+        .bind(firm_id).bind(event_id).select_as::<(String,Option<i64>,String,i64)>().await?;
+    for (owner, member_id, category, amount) in rows {
+        let payable = if owner == "lawyer" {
+            Some(
+                create_sucumbencia_payable_title(tx, firm_id, case_id, amount, paid_on, membership_id, actor_id)
+                    .await?,
+            )
+        } else {
+            None
+        };
         record_distribution(
             tx,
             firm_id,
             event_id,
             DistributionDetails {
-                member_id: None,
-                owner: "holding",
+                member_id,
+                owner: &owner,
                 amount_cents: amount,
-                category: "sucumbencia_pendente_rateio",
-                finance_title_id: None,
+                category: &category,
+                finance_title_id: payable,
             },
         )
         .await?;
-        return Ok(());
-    };
-    let (vinculo, legal_form) = tx
-        .query("SELECT fu.vinculo,f.legal_form FROM firm_user fu JOIN firms f ON f.id=fu.firm_id WHERE fu.firm_id=$1 AND fu.id=$2 AND fu.active FOR SHARE OF fu")
-        .bind(firm_id)
-        .bind(member_id)
-        .select_one_as::<(String, String)>()
-        .await?
-        .ok_or_else(|| laravel::abort(404))?;
-    match (vinculo.as_str(), legal_form.as_str()) {
-        ("autonomo", "autonomo_pf") => {
-            record_distribution(
-                tx,
-                firm_id,
-                event_id,
-                DistributionDetails {
-                    member_id: Some(member_id),
-                    owner: "lawyer",
-                    amount_cents: amount,
-                    category: "honorarios_sucumbencia",
-                    finance_title_id: None,
-                },
-            )
-            .await?
-        }
-        ("autonomo", _) => {
-            record_distribution(
-                tx,
-                firm_id,
-                event_id,
-                DistributionDetails {
-                    member_id: Some(member_id),
-                    owner: "holding",
-                    amount_cents: amount,
-                    category: "sucumbencia_pendente_rateio",
-                    finance_title_id: None,
-                },
-            )
-            .await?
-        }
-        ("socio", _) => {
-            record_distribution(
-                tx,
-                firm_id,
-                event_id,
-                DistributionDetails {
-                    member_id: None,
-                    owner: "firm",
-                    amount_cents: amount,
-                    category: "honorarios_sucumbencia",
-                    finance_title_id: None,
-                },
-            )
-            .await?
-        }
-        ("empregado" | "associado", _) => {
-            let agreement=tx.query("SELECT firm_bps,lawyer_bps FROM sucumbencia_split_agreements WHERE firm_id=$1 AND member_id=$2 AND valid_from<=$3::date AND (valid_until IS NULL OR valid_until>=$3::date) ORDER BY valid_from DESC,id DESC LIMIT 1")
-                .bind(firm_id).bind(member_id).bind(paid_on).select_one_as::<(i32,i32)>().await?;
-            if let Some((firm_bps, _lawyer_bps)) = agreement {
-                let firm_amount = ((i128::from(amount) * i128::from(firm_bps) + 5000) / 10000) as i64;
-                let lawyer_amount = amount - firm_amount;
-                record_distribution(
-                    tx,
-                    firm_id,
-                    event_id,
-                    DistributionDetails {
-                        member_id: None,
-                        owner: "firm",
-                        amount_cents: firm_amount,
-                        category: "honorarios_sucumbencia",
-                        finance_title_id: None,
-                    },
-                )
-                .await?;
-                if lawyer_amount > 0 {
-                    let payable_title_id = create_sucumbencia_payable_title(
-                        tx,
-                        firm_id,
-                        case_id,
-                        lawyer_amount,
-                        paid_on,
-                        membership_id,
-                        actor_id,
-                    )
-                    .await?;
-                    record_distribution(
-                        tx,
-                        firm_id,
-                        event_id,
-                        DistributionDetails {
-                            member_id: Some(member_id),
-                            owner: "lawyer",
-                            amount_cents: lawyer_amount,
-                            category: "sucumbencia_devida_advogado",
-                            finance_title_id: Some(payable_title_id),
-                        },
-                    )
-                    .await?;
-                }
-            } else {
-                record_distribution(
-                    tx,
-                    firm_id,
-                    event_id,
-                    DistributionDetails {
-                        member_id: Some(member_id),
-                        owner: "holding",
-                        amount_cents: amount,
-                        category: "sucumbencia_pendente_rateio",
-                        finance_title_id: None,
-                    },
-                )
-                .await?;
-            }
-        }
-        _ => return Err(laravel::abort(422)),
     }
     audit_tx(
         tx,
@@ -939,7 +1437,6 @@ async fn distribute_sucumbencia(
         json!({"kind":"sucumbencia"}),
     )
     .await?;
-    let _ = membership_id;
     Ok(())
 }
 

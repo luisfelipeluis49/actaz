@@ -1,6 +1,6 @@
 use app::models::{Contact, Firm, LegalCase, User};
 use app::seeders;
-use app::services::{case_fees, finance, finance_collection};
+use app::services::{case_fees, finance, finance_books, finance_collection};
 use laravel::crypt::{Cipher, Encrypted, Encrypter};
 use laravel::db::{self, query};
 use laravel::model::create;
@@ -137,22 +137,62 @@ async fn advance(
     stage: &str,
     account_id: Option<i64>,
 ) -> laravel::Result<Option<i64>> {
+    if stage == "receita_realizada" {
+        let account_id = account_id.ok_or_else(|| laravel::abort(422))?;
+        let title_rows = query!("SELECT ft.finance_title_id,t.amount_cents FROM case_fee_event_titles ft
+            JOIN finance_titles t ON t.firm_id=ft.firm_id AND t.id=ft.finance_title_id
+            WHERE ft.firm_id={firm_id} AND ft.event_id={event_id} AND t.status<>'cancelado'
+              AND NOT EXISTS(SELECT 1 FROM case_fee_event_titles child WHERE child.firm_id=ft.firm_id AND child.supersedes_id=ft.id)
+            ORDER BY ft.id")
+            .select_as::<(i64,i64)>().await?;
+        let membership_id = member(firm_id, actor.id).await?;
+        for (title_id, amount_cents) in title_rows {
+            finance::settle_title(
+                firm_id,
+                title_id,
+                finance::NewSettlement {
+                    account_id,
+                    principal_cents: amount_cents,
+                    acrescimo_cents: 0,
+                    desconto_cents: 0,
+                    paid_on: "2027-03-12",
+                    created_by: membership_id,
+                    audit_user_id: actor.id,
+                },
+            )
+            .await?;
+        }
+        return Ok(None);
+    }
     case_fees::transition_event(
         firm_id,
         event_id,
         stage,
-        if stage == "receita_realizada" {
-            "2027-03-12"
-        } else {
-            "2027-03-01"
-        },
+        "2027-03-01",
         "Mandado / liquidação 123",
         (stage == "cancelado").then_some("Erro de lançamento"),
-        account_id,
         member(firm_id, actor.id).await?,
         actor.id,
     )
     .await
+}
+
+async fn event_ledger(firm_id: i64, event_id: i64) -> laravel::Result<Vec<(String, String, i64)>> {
+    query!("SELECT c.code,e.direction,sum(e.amount_cents)::bigint FROM case_fee_event_titles ft
+        JOIN finance_title_settlements s ON s.firm_id=ft.firm_id AND s.title_id=ft.finance_title_id AND s.reversed_by_entry_id IS NULL
+        JOIN finance_entries e ON e.firm_id=s.firm_id AND e.id=s.entry_id
+        JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id
+        WHERE ft.firm_id={firm_id} AND ft.event_id={event_id} GROUP BY c.code,e.direction ORDER BY c.code,e.direction")
+        .select_as::<(String,String,i64)>().await
+}
+
+fn reported_revenue_cents(report: &finance_books::BooksReport) -> i64 {
+    report
+        .cash_basis
+        .iter()
+        .filter(|row| row.direction == "entrada")
+        .map(|row| row.total_cents.parse::<i64>().unwrap_or_default())
+        .sum()
 }
 
 #[laravel::test]
@@ -271,6 +311,20 @@ async fn conditional_events_create_no_forecast_title_and_receivables_are_unique_
     );
     let projected = finance_collection::cash_flow(firm.id, "2027-03-01", "2027-03-31", "day", None).await?;
     assert!(projected.iter().any(|row| row.projected_in_cents == "12000"));
+    assert!(
+        case_fees::transition_event(
+            firm.id,
+            conditional,
+            "receita_realizada",
+            "2027-03-12",
+            "Recebimento",
+            None,
+            member(firm.id, admin.id).await?,
+            admin.id
+        )
+        .await
+        .is_err()
+    );
     let description = query!("SELECT description FROM finance_titles WHERE firm_id={firm.id} AND id={title_id}")
         .scalar::<Encrypted<String>>()
         .await?
@@ -323,13 +377,36 @@ async fn sucumbencia_ownership_uses_relationship_and_agreed_bps(app: Application
     )
     .await?;
     advance(firm.id, &admin, autonomous, "a_receber", None).await?;
+    let autonomous_title = query!(
+        "SELECT ft.finance_title_id,c.code,t.kind,t.amount_cents FROM case_fee_event_titles ft
+        JOIN finance_titles t ON t.firm_id=ft.firm_id AND t.id=ft.finance_title_id
+        JOIN finance_categories c ON c.firm_id=t.firm_id AND c.id=t.category_id
+        WHERE ft.firm_id={firm.id} AND ft.event_id={autonomous} AND t.status<>'cancelado'"
+    )
+    .select_one_as::<(i64, String, String, i64)>()
+    .await?
+    .expect("autonomous receivable title");
+    assert_eq!(
+        (
+            autonomous_title.1.as_str(),
+            autonomous_title.2.as_str(),
+            autonomous_title.3
+        ),
+        ("sucumbencia_devida_advogado", "receber", 2_000_000)
+    );
     advance(firm.id, &admin, autonomous, "receita_realizada", Some(account_id)).await?;
     let autonomous_split = query!("SELECT owner_kind,amount_cents,category_code FROM case_fee_distributions WHERE firm_id={firm.id} AND event_id={autonomous}")
         .select_one_as::<(String,i64,String)>().await?.expect("autonomous distribution");
     assert_eq!(
         autonomous_split,
-        ("lawyer".into(), 2_000_000, "honorarios_sucumbencia".into())
+        ("lawyer".into(), 2_000_000, "sucumbencia_devida_advogado".into())
     );
+    assert_eq!(
+        event_ledger(firm.id, autonomous).await?,
+        vec![("sucumbencia_devida_advogado".into(), "entrada".into(), 2_000_000)]
+    );
+    let autonomous_books = finance_books::books_report(firm.id, "2027-03", "2027-03").await?;
+    assert_eq!(reported_revenue_cents(&autonomous_books), 0);
 
     query!("UPDATE firms SET legal_form='sociedade',tax_regime='lucro_presumido',revenue_recognition='caixa' WHERE id={firm.id}")
         .update().await?;
@@ -355,6 +432,12 @@ async fn sucumbencia_ownership_uses_relationship_and_agreed_bps(app: Application
         partner_split,
         ("firm".into(), 2_000_000, "honorarios_sucumbencia".into())
     );
+    assert_eq!(
+        event_ledger(firm.id, partner).await?,
+        vec![("honorarios_sucumbencia".into(), "entrada".into(), 2_000_000)]
+    );
+    let partner_books = finance_books::books_report(firm.id, "2027-03", "2027-03").await?;
+    assert_eq!(reported_revenue_cents(&partner_books), 2_000_000);
 
     query!("UPDATE firm_user SET vinculo='empregado' WHERE firm_id={firm.id} AND id={admin_member}")
         .update()
@@ -378,6 +461,12 @@ async fn sucumbencia_ownership_uses_relationship_and_agreed_bps(app: Application
         holding,
         ("holding".into(), 2_000_000, "sucumbencia_pendente_rateio".into())
     );
+    assert_eq!(
+        event_ledger(firm.id, pending).await?,
+        vec![("sucumbencia_pendente_rateio".into(), "entrada".into(), 2_000_000)]
+    );
+    let pending_books = finance_books::books_report(firm.id, "2027-03", "2027-03").await?;
+    assert_eq!(reported_revenue_cents(&pending_books), 2_000_000);
 
     query!("UPDATE firm_user SET vinculo='associado' WHERE firm_id={firm.id} AND id={admin_member}")
         .update()
@@ -394,23 +483,12 @@ async fn sucumbencia_ownership_uses_relationship_and_agreed_bps(app: Application
     )
     .await?;
     advance(firm.id, &admin, associate_pending, "a_receber", None).await?;
-    advance(
-        firm.id,
-        &admin,
-        associate_pending,
-        "receita_realizada",
-        Some(account_id),
+    let pending_title_id = query!(
+        "SELECT finance_title_id FROM case_fee_event_titles WHERE firm_id={firm.id} AND event_id={associate_pending}"
     )
-    .await?;
-    assert_eq!(
-        query!(
-            "SELECT category_code FROM case_fee_distributions WHERE firm_id={firm.id} AND event_id={associate_pending}"
-        )
-        .scalar::<String>()
-        .await?
-        .as_deref(),
-        Some("sucumbencia_pendente_rateio")
-    );
+    .scalar::<i64>()
+    .await?
+    .expect("holding title before agreement");
 
     case_fees::create_split_agreement(
         firm.id,
@@ -426,6 +504,49 @@ async fn sucumbencia_ownership_uses_relationship_and_agreed_bps(app: Application
         },
     )
     .await?;
+    let old_pending_status =
+        query!("SELECT status FROM finance_titles WHERE firm_id={firm.id} AND id={pending_title_id}")
+            .scalar::<String>()
+            .await?
+            .expect("superseded holding title");
+    assert_eq!(old_pending_status, "cancelado");
+    let reissued = query!("SELECT c.code,t.kind,t.amount_cents FROM case_fee_event_titles ft
+        JOIN finance_titles t ON t.firm_id=ft.firm_id AND t.id=ft.finance_title_id
+        JOIN finance_categories c ON c.firm_id=t.firm_id AND c.id=t.category_id
+        WHERE ft.firm_id={firm.id} AND ft.event_id={associate_pending} AND t.status<>'cancelado'
+          AND NOT EXISTS(SELECT 1 FROM case_fee_event_titles child WHERE child.firm_id=ft.firm_id AND child.supersedes_id=ft.id)
+        ORDER BY ft.category_code")
+        .select_as::<(String,String,i64)>().await?;
+    assert_eq!(
+        reissued,
+        vec![
+            ("honorarios_sucumbencia".into(), "receber".into(), 1_400_000),
+            ("sucumbencia_devida_advogado".into(), "receber".into(), 600_000),
+        ]
+    );
+    assert!(
+        case_fees::reclassify_paid_pending_event(firm.id, pending)
+            .await
+            .is_err()
+    );
+    assert_eq!(query!("SELECT count(*) FROM case_fee_event_titles ft JOIN finance_categories c ON c.firm_id=ft.firm_id AND c.code=ft.category_code
+        WHERE ft.firm_id={firm.id} AND ft.event_id={pending} AND ft.category_code='sucumbencia_pendente_rateio' AND ft.amount_cents=2000000")
+        .scalar::<i64>().await?,Some(1));
+    advance(
+        firm.id,
+        &admin,
+        associate_pending,
+        "receita_realizada",
+        Some(account_id),
+    )
+    .await?;
+    assert_eq!(
+        event_ledger(firm.id, associate_pending).await?,
+        vec![
+            ("honorarios_sucumbencia".into(), "entrada".into(), 1_400_000),
+            ("sucumbencia_devida_advogado".into(), "entrada".into(), 600_000),
+        ]
+    );
     let split = event(
         firm.id,
         &admin,
@@ -438,7 +559,41 @@ async fn sucumbencia_ownership_uses_relationship_and_agreed_bps(app: Application
     )
     .await?;
     advance(firm.id, &admin, split, "a_receber", None).await?;
+    let split_receivable_titles = query!("SELECT c.code,t.kind,t.amount_cents,coalesce(l.contact_id,0) FROM case_fee_event_titles ft
+        JOIN finance_titles t ON t.firm_id=ft.firm_id AND t.id=ft.finance_title_id
+        JOIN finance_categories c ON c.firm_id=t.firm_id AND c.id=t.category_id
+        LEFT JOIN finance_title_links l ON l.firm_id=t.firm_id AND l.title_id=t.id
+        WHERE ft.firm_id={firm.id} AND ft.event_id={split} AND t.status<>'cancelado'
+          AND NOT EXISTS(SELECT 1 FROM case_fee_event_titles child WHERE child.firm_id=ft.firm_id AND child.supersedes_id=ft.id)
+        ORDER BY c.code")
+        .select_as::<(String,String,i64,i64)>().await?;
+    assert_eq!(
+        split_receivable_titles,
+        vec![
+            (
+                "honorarios_sucumbencia".into(),
+                "receber".into(),
+                1_400_000,
+                opposing_id
+            ),
+            (
+                "sucumbencia_devida_advogado".into(),
+                "receber".into(),
+                600_000,
+                opposing_id
+            ),
+        ]
+    );
     advance(firm.id, &admin, split, "receita_realizada", Some(account_id)).await?;
+    assert_eq!(
+        event_ledger(firm.id, split).await?,
+        vec![
+            ("honorarios_sucumbencia".into(), "entrada".into(), 1_400_000),
+            ("sucumbencia_devida_advogado".into(), "entrada".into(), 600_000),
+        ]
+    );
+    let split_books = finance_books::books_report(firm.id, "2027-03", "2027-03").await?;
+    assert_eq!(reported_revenue_cents(&split_books), 4_800_000);
     let rows = query!("SELECT owner_kind,amount_cents,category_code FROM case_fee_distributions WHERE firm_id={firm.id} AND event_id={split} ORDER BY owner_kind")
         .select_as::<(String,i64,String)>().await?;
     assert_eq!(
@@ -482,6 +637,173 @@ async fn sucumbencia_ownership_uses_relationship_and_agreed_bps(app: Application
     let metadata=query!("SELECT metadata FROM activity_log WHERE firm_id={firm.id} AND subject_type='CaseFeeEvent' AND subject_id={split} AND action='finance.sucumbencia.distributed'")
         .scalar::<serde_json::Value>().await?.expect("distribution audit");
     assert_eq!(metadata, json!({"kind":"sucumbencia"}));
+    Ok(())
+}
+
+#[laravel::test]
+async fn split_sucumbencia_receives_by_title_and_realizes_only_after_all_titles_settle(
+    app: Application,
+) -> laravel::Result<()> {
+    let (firm, admin, legal_case, _, opposing_id) = setup(&app).await?;
+    let account_id = account(firm.id, &admin).await?;
+    let admin_member = member(firm.id, admin.id).await?;
+    query!("UPDATE firms SET legal_form='sociedade',tax_regime='lucro_presumido',revenue_recognition='caixa' WHERE id={firm.id}").update().await?;
+    query!("UPDATE firm_user SET vinculo='empregado' WHERE firm_id={firm.id} AND id={admin_member}")
+        .update()
+        .await?;
+    case_fees::create_split_agreement(
+        firm.id,
+        case_fees::NewSplitAgreement {
+            member_id: admin_member,
+            firm_bps: 7_000,
+            lawyer_bps: 3_000,
+            signed_reference: "Acordo 70/30",
+            valid_from: "2027-01-01",
+            valid_until: None,
+            membership_id: admin_member,
+            actor_id: admin.id,
+        },
+    )
+    .await?;
+    let event_id = event(
+        firm.id,
+        &admin,
+        legal_case.id,
+        None,
+        Some(opposing_id),
+        Some(admin_member),
+        "sucumbencia",
+        2_000_000,
+    )
+    .await?;
+    advance(firm.id, &admin, event_id, "a_receber", None).await?;
+    let title_rows = query!(
+        "SELECT ft.finance_title_id,ft.amount_cents,c.code,t.kind,t.description FROM case_fee_event_titles ft
+        JOIN finance_titles t ON t.firm_id=ft.firm_id AND t.id=ft.finance_title_id
+        JOIN finance_categories c ON c.firm_id=t.firm_id AND c.id=t.category_id
+        WHERE ft.firm_id={firm.id} AND ft.event_id={event_id} ORDER BY c.code"
+    )
+    .select_as::<(i64, i64, String, String, Encrypted<String>)>()
+    .await?;
+    assert_eq!(
+        title_rows
+            .iter()
+            .map(|row| (row.2.as_str(), row.3.as_str(), row.1))
+            .collect::<Vec<_>>(),
+        vec![
+            ("honorarios_sucumbencia", "receber", 1_400_000),
+            ("sucumbencia_devida_advogado", "receber", 600_000),
+        ]
+    );
+    for row in &title_rows {
+        assert_eq!(
+            row.4.as_str(),
+            format!("Honorários advocatícios — Processo/Título nº {} — Ref. 03/2027", row.0)
+        );
+    }
+    let first = &title_rows[0];
+    finance::settle_title(
+        firm.id,
+        first.0,
+        finance::NewSettlement {
+            account_id,
+            principal_cents: first.1,
+            acrescimo_cents: 0,
+            desconto_cents: 0,
+            paid_on: "2027-03-12",
+            created_by: admin_member,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    let partial = case_fees::events(firm.id, legal_case.id)
+        .await?
+        .into_iter()
+        .find(|row| row.id == event_id)
+        .expect("fee event");
+    assert_eq!(partial.stage, "a_receber");
+    assert_eq!(
+        partial
+            .titles
+            .iter()
+            .filter(|title| title.is_current && title.status == "quitado")
+            .count(),
+        1
+    );
+    assert_eq!(
+        partial
+            .titles
+            .iter()
+            .filter(|title| title.is_current && title.status == "aberto")
+            .count(),
+        1
+    );
+    assert_eq!(
+        query!("SELECT count(*) FROM case_fee_distributions WHERE firm_id={firm.id} AND event_id={event_id}")
+            .scalar::<i64>()
+            .await?,
+        Some(0)
+    );
+    let second = &title_rows[1];
+    finance::settle_title(
+        firm.id,
+        second.0,
+        finance::NewSettlement {
+            account_id,
+            principal_cents: second.1,
+            acrescimo_cents: 0,
+            desconto_cents: 0,
+            paid_on: "2027-03-12",
+            created_by: admin_member,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    let realized = case_fees::events(firm.id, legal_case.id)
+        .await?
+        .into_iter()
+        .find(|row| row.id == event_id)
+        .expect("fee event");
+    assert_eq!(realized.stage, "receita_realizada");
+    assert_eq!(
+        event_ledger(firm.id, event_id).await?,
+        vec![
+            ("honorarios_sucumbencia".into(), "entrada".into(), 1_400_000),
+            ("sucumbencia_devida_advogado".into(), "entrada".into(), 600_000),
+        ]
+    );
+    let books = finance_books::books_report(firm.id, "2027-03", "2027-03").await?;
+    assert_eq!(reported_revenue_cents(&books), 1_400_000);
+    assert_eq!(
+        books
+            .cash_book
+            .iter()
+            .filter(|row| row.direction == "entrada" && row.category_code == "honorarios_sucumbencia")
+            .map(|row| row.total_cents.parse::<i64>().unwrap_or_default())
+            .sum::<i64>(),
+        1_400_000
+    );
+    assert_eq!(
+        books
+            .cash_book
+            .iter()
+            .filter(|row| row.category_code == "sucumbencia_devida_advogado")
+            .map(|row| row.total_cents.parse::<i64>().unwrap_or_default())
+            .sum::<i64>(),
+        0
+    );
+    let settlement_id = query!("SELECT id FROM finance_title_settlements WHERE firm_id={firm.id} AND title_id={first.0} AND reversed_by_entry_id IS NULL")
+        .scalar::<i64>().await?.expect("firm title settlement");
+    finance::undo_title_settlement(firm.id, settlement_id, admin_member, admin.id, "2027-03-20").await?;
+    let reopened = case_fees::events(firm.id, legal_case.id)
+        .await?
+        .into_iter()
+        .find(|row| row.id == event_id)
+        .expect("fee event after reversal");
+    assert_eq!(reopened.stage, "a_receber");
+    assert_eq!(query!("SELECT t.status FROM case_fee_distributions d JOIN finance_titles t ON t.firm_id=d.firm_id AND t.id=d.finance_title_id
+        WHERE d.firm_id={firm.id} AND d.event_id={event_id} AND d.owner_kind='lawyer' ORDER BY d.id DESC LIMIT 1")
+        .scalar::<String>().await?.as_deref(),Some("cancelado"));
     Ok(())
 }
 

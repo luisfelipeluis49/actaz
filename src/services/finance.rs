@@ -1159,7 +1159,7 @@ pub async fn create_titles(firm_id: i64, input: NewTitle<'_>) -> laravel::Result
 
 fn expected_title_nature(kind: &str, category_code: &str) -> Option<&'static str> {
     match (kind, category_code) {
-        ("pagar", "sucumbencia_devida_advogado") => Some("passivo_terceiros"),
+        (_, "sucumbencia_devida_advogado" | "sucumbencia_pendente_rateio") => Some("passivo_terceiros"),
         ("pagar", _) => Some("despesa"),
         ("receber", _) => Some("receita"),
         _ => None,
@@ -1874,6 +1874,15 @@ async fn settle_title_tx_source(
     )
     .await?;
     crate::services::case_expenses::sync_title_lifecycle_tx(tx, firm_id, title_id).await?;
+    crate::services::case_fees::sync_event_after_title_settlement_tx(
+        tx,
+        firm_id,
+        title_id,
+        input.paid_on,
+        input.created_by,
+        input.audit_user_id,
+    )
+    .await?;
     if let Some(provider) = provider.as_ref() {
         tx.query("INSERT INTO finance_charge_settlements(firm_id,charge_id,provider,provider_payment_id,kind,entry_id) VALUES($1,$2,$3,$4,'receipt',$5)")
             .bind(firm_id)
@@ -2137,6 +2146,7 @@ pub(crate) async fn undo_title_settlement_tx(
         .await?
         .first()
         .ok_or_else(|| laravel::abort(404))?;
+    crate::services::case_fees::before_title_settlement_reversal_tx(tx, firm_id, snapshot.0).await?;
     tx.query("SELECT id FROM finance_title_settlements WHERE firm_id=$1 AND id=$2 FOR UPDATE")
         .bind(firm_id)
         .bind(settlement_id)
@@ -2198,6 +2208,15 @@ pub(crate) async fn undo_title_settlement_tx(
                 AND NOT EXISTS (SELECT 1 FROM collection_outbox o WHERE o.firm_id=r.firm_id AND o.reminder_id=r.id AND o.status='enviado')")
             .bind(firm_id).bind(snapshot.0).bind(now).update().await?;
     crate::services::case_expenses::sync_title_lifecycle_tx(tx, firm_id, snapshot.0).await?;
+    crate::services::case_fees::sync_event_after_title_reversal_tx(
+        tx,
+        firm_id,
+        snapshot.0,
+        reversed_on,
+        created_by,
+        audit_user_id,
+    )
+    .await?;
     audit_tx(
         tx,
         AuditEvent {

@@ -71,6 +71,25 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             CHECK ((stage='cancelado') = (cancel_reason_encrypted IS NOT NULL))
         )",
         "CREATE INDEX case_fee_events_case ON case_fee_events(firm_id,legal_case_id,recognition_on,id)",
+        "CREATE TABLE case_fee_event_titles (
+            id BIGSERIAL PRIMARY KEY, firm_id BIGINT NOT NULL, event_id BIGINT NOT NULL,
+            finance_title_id BIGINT NOT NULL, owner_kind TEXT NOT NULL CHECK(owner_kind IN ('firm','lawyer','holding')),
+            member_id BIGINT, category_code TEXT NOT NULL,
+            amount_cents BIGINT NOT NULL CHECK(amount_cents > 0), supersedes_id BIGINT,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(), UNIQUE(firm_id,id), UNIQUE(firm_id,finance_title_id),
+            FOREIGN KEY(firm_id,event_id) REFERENCES case_fee_events(firm_id,id) ON DELETE RESTRICT,
+            FOREIGN KEY(firm_id,finance_title_id) REFERENCES finance_titles(firm_id,id) ON DELETE RESTRICT,
+            FOREIGN KEY(firm_id,member_id) REFERENCES firm_user(firm_id,id) ON DELETE RESTRICT,
+            FOREIGN KEY(firm_id,supersedes_id) REFERENCES case_fee_event_titles(firm_id,id) ON DELETE RESTRICT,
+            CHECK ((owner_kind='firm' AND member_id IS NULL AND category_code IN ('honorarios_sucumbencia','honorarios_contratuais','honorarios_exito'))
+                OR (owner_kind='lawyer' AND member_id IS NOT NULL AND category_code='sucumbencia_devida_advogado')
+                OR (owner_kind='holding' AND category_code='sucumbencia_pendente_rateio'))
+        )",
+        "CREATE INDEX case_fee_event_titles_event ON case_fee_event_titles(firm_id,event_id,id)",
+        "CREATE FUNCTION case_fee_event_title_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION 'case fee event titles are append only'; END; $$",
+        "CREATE TRIGGER case_fee_event_title_immutable BEFORE UPDATE OR DELETE ON case_fee_event_titles
+            FOR EACH ROW EXECUTE FUNCTION case_fee_event_title_immutable()",
         "CREATE TABLE case_fee_event_transitions (
             id BIGSERIAL PRIMARY KEY, firm_id BIGINT NOT NULL, event_id BIGINT NOT NULL,
             from_stage TEXT, to_stage TEXT NOT NULL, transitioned_on DATE NOT NULL,
@@ -89,7 +108,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             FOREIGN KEY(firm_id,finance_title_id) REFERENCES finance_titles(firm_id,id) ON DELETE RESTRICT,
             UNIQUE(firm_id,finance_title_id),
             CHECK ((owner_kind='firm' AND category_code='honorarios_sucumbencia' AND member_id IS NULL)
-                OR (owner_kind='lawyer' AND member_id IS NOT NULL AND category_code IN ('honorarios_sucumbencia','sucumbencia_devida_advogado'))
+                OR (owner_kind='lawyer' AND member_id IS NOT NULL AND category_code='sucumbencia_devida_advogado')
                 OR (owner_kind='holding' AND category_code='sucumbencia_pendente_rateio')),
             CHECK (finance_title_id IS NULL OR (owner_kind='lawyer' AND category_code='sucumbencia_devida_advogado'))
         )",
@@ -105,6 +124,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             created_by BIGINT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), UNIQUE(firm_id,id),
             FOREIGN KEY(firm_id,member_id) REFERENCES firm_user(firm_id,id) ON DELETE RESTRICT,
             FOREIGN KEY(firm_id,created_by) REFERENCES firm_user(firm_id,id) ON DELETE RESTRICT,
+            CHECK(firm_bps BETWEEN 1 AND 9999), CHECK(lawyer_bps BETWEEN 1 AND 9999),
             CHECK(firm_bps + lawyer_bps = 10000), CHECK(valid_until IS NULL OR valid_until >= valid_from)
         )",
         "CREATE INDEX sucumbencia_split_active ON sucumbencia_split_agreements(firm_id,member_id,valid_from DESC,id DESC)",
@@ -156,7 +176,9 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
                        (to_jsonb(OLD)-'evidence_reference_encrypted'-'cancel_reason_encrypted') THEN RETURN NEW; END IF;
                 IF NEW.stage IS DISTINCT FROM OLD.stage AND NOT (
                     (OLD.stage='previsao_condicional' AND NEW.stage IN ('a_receber','cancelado')) OR
-                    (OLD.stage='a_receber' AND NEW.stage IN ('receita_realizada','cancelado'))
+                    (OLD.stage='a_receber' AND NEW.stage='cancelado') OR
+                    (OLD.stage='a_receber' AND NEW.stage='receita_realizada' AND current_setting('actaz.case_fee_lifecycle_sync',true)='on') OR
+                    (OLD.stage='receita_realizada' AND NEW.stage='a_receber' AND current_setting('actaz.case_fee_lifecycle_sync',true)='on')
                 ) THEN RAISE EXCEPTION 'invalid case fee event transition'; END IF;
                 IF NEW.event_kind IS DISTINCT FROM OLD.event_kind OR NEW.amount_cents IS DISTINCT FROM OLD.amount_cents
                    OR NEW.legal_case_id IS DISTINCT FROM OLD.legal_case_id OR NEW.firm_id IS DISTINCT FROM OLD.firm_id THEN
@@ -223,7 +245,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
                 IF TG_OP = 'INSERT' THEN
                     SELECT c.nature,c.code,c.active INTO nature,category_code,category_active FROM finance_categories c
                         WHERE c.firm_id=NEW.firm_id AND c.id=NEW.category_id;
-                    expected_nature := CASE WHEN NEW.kind='pagar' AND category_code='sucumbencia_devida_advogado' THEN 'passivo_terceiros'
+                    expected_nature := CASE WHEN category_code IN ('sucumbencia_devida_advogado','sucumbencia_pendente_rateio') THEN 'passivo_terceiros'
                         ELSE CASE NEW.kind WHEN 'pagar' THEN 'despesa' WHEN 'receber' THEN 'receita' ELSE '' END END;
                     IF NOT FOUND OR category_active IS DISTINCT FROM TRUE OR nature <> expected_nature THEN
                         RAISE EXCEPTION 'finance title requires an active compatible category';
@@ -236,7 +258,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
                 IF TG_OP = 'UPDATE' AND (NEW.kind IS DISTINCT FROM OLD.kind OR NEW.category_id IS DISTINCT FROM OLD.category_id) THEN
                     SELECT c.nature,c.code,c.active INTO nature,category_code,category_active FROM finance_categories c
                         WHERE c.firm_id=NEW.firm_id AND c.id=NEW.category_id;
-                    expected_nature := CASE WHEN NEW.kind='pagar' AND category_code='sucumbencia_devida_advogado' THEN 'passivo_terceiros'
+                    expected_nature := CASE WHEN category_code IN ('sucumbencia_devida_advogado','sucumbencia_pendente_rateio') THEN 'passivo_terceiros'
                         ELSE CASE NEW.kind WHEN 'pagar' THEN 'despesa' WHEN 'receber' THEN 'receita' ELSE '' END END;
                     IF NOT FOUND OR category_active IS DISTINCT FROM TRUE OR nature <> expected_nature THEN
                         RAISE EXCEPTION 'finance title requires an active compatible category';
