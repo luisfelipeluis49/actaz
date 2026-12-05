@@ -94,11 +94,17 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
         let items = client_funds::statement_items(ctx.firm.id, statement.id).await?;
         let mut can_view = true;
         for item in items {
-            if let Some(case_id) = item.legal_case_id {
-                if !LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await? {
-                    can_view = false;
-                    break;
-                }
+            if let Some(case_id) = item.legal_case_id
+                && !LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await?
+            {
+                can_view = false;
+                break;
+            }
+        }
+        for expense in client_funds::statement_expenses(ctx.firm.id, statement.id).await? {
+            if !LegalCase::can_view_id(user.id, ctx.firm.id, Some(expense.legal_case_id)).await? {
+                can_view = false;
+                break;
             }
         }
         if can_view {
@@ -358,10 +364,32 @@ async fn store_statement(Authenticated(user): Authenticated<User>, request: Requ
     }
     if let Some(id) = target_id(targets.authorization_id.as_ref()) {
         ensure_exists(ctx.firm.id, "fee_retention_authorizations", id).await?;
+        let firm_id = ctx.firm.id;
+        let legal_case_id =
+            db::query!("SELECT legal_case_id FROM fee_retention_authorizations WHERE firm_id={firm_id} AND id={id}")
+                .scalar::<Option<i64>>()
+                .await?
+                .flatten();
+        if let Some(case_id) = legal_case_id {
+            let case = LegalCase::find_visible(user.id, firm_id, case_id).await?;
+            if case.is_sealed {
+                SealedCaseView::record(user.id, &case, "client_fund_statement").await?;
+            }
+        }
     }
     let expense_ids = target_ids(&targets.expense_ids)?;
     for id in &expense_ids {
         ensure_exists(ctx.firm.id, "case_expenses", *id).await?;
+        let firm_id = ctx.firm.id;
+        let expense_id = *id;
+        let case_id = db::query!("SELECT legal_case_id FROM case_expenses WHERE firm_id={firm_id} AND id={expense_id}")
+            .scalar::<i64>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+        let legal_case = LegalCase::find_visible(user.id, firm_id, case_id).await?;
+        if legal_case.is_sealed {
+            SealedCaseView::record(user.id, &legal_case, "client_fund_statement").await?;
+        }
     }
     let holding = target_id(targets.holding_account_id.as_ref()).ok_or_else(|| laravel::abort(404))?;
     ensure_exists(ctx.firm.id, "finance_accounts", holding).await?;
@@ -454,44 +482,142 @@ async fn render_statement(user: User, id: i64, component: &str) -> laravel::Resu
             item.case_reference = case.text().case_number.or(Some("Processo restrito".to_owned()));
         }
     }
-    Ok(
-        inertia::render(component, props! {firm=>ctx.firm,statement=>statement,items=>items})
-            .without_ssr()
-            .encrypt_history(true)
-            .with_header("cache-control", "private, no-store"),
+    let mut expenses = client_funds::statement_expenses(ctx.firm.id, id).await?;
+    for expense in &mut expenses {
+        if !LegalCase::can_view_id(user.id, ctx.firm.id, Some(expense.legal_case_id)).await? {
+            return Err(laravel::abort(404));
+        }
+        let case = LegalCase::find_visible(user.id, ctx.firm.id, expense.legal_case_id).await?;
+        if case.is_sealed {
+            SealedCaseView::record(user.id, &case, "client_fund_statement").await?;
+        }
+        expense.case_reference = case.text().case_number.or(Some("Processo restrito".to_owned()));
+    }
+    Ok(inertia::render(
+        component,
+        props! {firm=>ctx.firm,statement=>statement,items=>items,expenses=>expenses},
     )
+    .without_ssr()
+    .encrypt_history(true)
+    .with_header("cache-control", "private, no-store"))
 }
 
 async fn export_statements(Authenticated(user): Authenticated<User>) -> laravel::Result<Response> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::view, ctx.firm.id).await?;
-    let rows = client_funds::statements(ctx.firm.id).await?;
-    let mut csv = format!(
-        "{},{},{},{},{},{},{},{},{}\r\n",
-        client_funds::csv_cell("numero"),
-        client_funds::csv_cell("cliente"),
-        client_funds::csv_cell("transferido_em"),
-        client_funds::csv_cell("bruto_centavos"),
-        client_funds::csv_cell("honorarios_centavos"),
-        client_funds::csv_cell("despesas_centavos"),
-        client_funds::csv_cell("tributos_centavos"),
-        client_funds::csv_cell("liquido_centavos"),
-        client_funds::csv_cell("comprovante")
-    );
-    for row in rows {
-        csv.push_str(&format!(
-            "{}/{:04},{},{},{},{},{},{},{},{}\r\n",
-            row.year,
-            row.number,
-            client_funds::csv_cell(&row.client_name),
-            client_funds::csv_cell(&row.transferred_on),
-            row.gross_cents,
-            row.fees_cents,
-            row.expenses_cents,
-            row.tax_cents,
-            row.net_cents,
-            client_funds::csv_cell(&row.proof_reference)
-        ));
+    let mut rows = Vec::new();
+    for row in client_funds::statements(ctx.firm.id).await? {
+        let items = client_funds::statement_items(ctx.firm.id, row.id).await?;
+        let expenses = client_funds::statement_expenses(ctx.firm.id, row.id).await?;
+        let mut can_view = true;
+        for item in &items {
+            if let Some(case_id) = item.legal_case_id {
+                if !LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await? {
+                    can_view = false;
+                    break;
+                }
+                let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
+                if case.is_sealed {
+                    SealedCaseView::record(user.id, &case, "client_fund_statement_csv").await?;
+                }
+            }
+        }
+        for expense in &expenses {
+            if !LegalCase::can_view_id(user.id, ctx.firm.id, Some(expense.legal_case_id)).await? {
+                can_view = false;
+                break;
+            }
+            let case = LegalCase::find_visible(user.id, ctx.firm.id, expense.legal_case_id).await?;
+            if case.is_sealed {
+                SealedCaseView::record(user.id, &case, "client_fund_statement_csv").await?;
+            }
+        }
+        if can_view {
+            rows.push((row, items, expenses));
+        }
+    }
+    let mut csv = csv_row(&[
+        "tipo",
+        "prestacao",
+        "cliente",
+        "recibo",
+        "origem",
+        "credito_em",
+        "processo",
+        "bruto_centavos",
+        "honorarios_centavos",
+        "autorizacao",
+        "despesa_id",
+        "despesa_centavos",
+        "tributos_centavos",
+        "liquido_centavos",
+        "transferido_em",
+        "comprovante",
+    ]);
+    for (row, items, expenses) in rows {
+        let reference = format!("{}/{:04}", row.year, row.number);
+        let authorization = items
+            .iter()
+            .find_map(|item| item.authorization_reference.clone())
+            .unwrap_or_default();
+        csv.push_str(&csv_row(&[
+            "prestacao".to_owned(),
+            reference.clone(),
+            row.client_name.clone(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            row.gross_cents.clone(),
+            row.fees_cents.clone(),
+            authorization.clone(),
+            String::new(),
+            row.expenses_cents.clone(),
+            row.tax_cents.clone(),
+            row.net_cents.clone(),
+            row.transferred_on.clone(),
+            row.proof_reference.clone(),
+        ]));
+        for item in items {
+            csv.push_str(&csv_row(&[
+                "recibo".to_owned(),
+                reference.clone(),
+                row.client_name.clone(),
+                item.receipt_id.to_string(),
+                item.origin,
+                item.cleared_on,
+                item.case_reference.unwrap_or_default(),
+                item.gross_cents,
+                item.fee_cents,
+                item.authorization_reference.unwrap_or_default(),
+                String::new(),
+                item.expense_cents,
+                item.tax_cents,
+                item.net_cents,
+                row.transferred_on.clone(),
+                row.proof_reference.clone(),
+            ]));
+        }
+        for expense in expenses {
+            csv.push_str(&csv_row(&[
+                "despesa".to_owned(),
+                reference.clone(),
+                row.client_name.clone(),
+                String::new(),
+                expense.category_name,
+                String::new(),
+                expense.case_reference.unwrap_or_default(),
+                String::new(),
+                String::new(),
+                String::new(),
+                expense.expense_id.to_string(),
+                expense.amount_cents,
+                String::new(),
+                String::new(),
+                row.transferred_on.clone(),
+                row.proof_reference.clone(),
+            ]));
+        }
     }
     Ok(Download::new("prestacoes-de-contas.csv", csv.into_bytes())
         .content_type("text/csv; charset=utf-8")
@@ -500,6 +626,16 @@ async fn export_statements(Authenticated(user): Authenticated<User>) -> laravel:
             ("x-content-type-options", "nosniff"),
         ])
         .into_response())
+}
+
+fn csv_row(values: &[impl AsRef<str>]) -> String {
+    let mut line = values
+        .iter()
+        .map(|value| client_funds::csv_cell(value.as_ref()))
+        .collect::<Vec<_>>()
+        .join(",");
+    line.push_str("\r\n");
+    line
 }
 
 #[laravel::input]
@@ -545,44 +681,39 @@ fn target_ids(values: &[Value]) -> laravel::Result<Vec<i64>> {
 }
 async fn ensure_exists(firm_id: i64, table: &'static str, id: i64) -> laravel::Result<()> {
     let found = match table {
-        "contacts" => db::query!("SELECT id FROM contacts WHERE firm_id={firm_id} AND id={id}")
+        "contacts" => !db::query!("SELECT id FROM contacts WHERE firm_id={firm_id} AND id={id}")
             .select_as::<(i64,)>()
             .await?
-            .first()
-            .is_some(),
-        "legal_cases" => db::query!("SELECT id FROM legal_cases WHERE firm_id={firm_id} AND id={id}")
+            .is_empty(),
+        "legal_cases" => !db::query!("SELECT id FROM legal_cases WHERE firm_id={firm_id} AND id={id}")
             .select_as::<(i64,)>()
             .await?
-            .first()
-            .is_some(),
-        "finance_accounts" => db::query!("SELECT id FROM finance_accounts WHERE firm_id={firm_id} AND id={id}")
+            .is_empty(),
+        "finance_accounts" => !db::query!("SELECT id FROM finance_accounts WHERE firm_id={firm_id} AND id={id}")
             .select_as::<(i64,)>()
             .await?
-            .first()
-            .is_some(),
-        "client_fund_receipts" => db::query!("SELECT id FROM client_fund_receipts WHERE firm_id={firm_id} AND id={id}")
-            .select_as::<(i64,)>()
-            .await?
-            .first()
-            .is_some(),
-        "fee_retention_authorizations" => {
-            db::query!("SELECT id FROM fee_retention_authorizations WHERE firm_id={firm_id} AND id={id}")
+            .is_empty(),
+        "client_fund_receipts" => {
+            !db::query!("SELECT id FROM client_fund_receipts WHERE firm_id={firm_id} AND id={id}")
                 .select_as::<(i64,)>()
                 .await?
-                .first()
-                .is_some()
+                .is_empty()
         }
-        "case_expenses" => db::query!("SELECT id FROM case_expenses WHERE firm_id={firm_id} AND id={id}")
-            .select_as::<(i64,)>()
-            .await?
-            .first()
-            .is_some(),
-        "client_fund_statements" => {
-            db::query!("SELECT id FROM client_fund_statements WHERE firm_id={firm_id} AND id={id}")
+        "fee_retention_authorizations" => {
+            !db::query!("SELECT id FROM fee_retention_authorizations WHERE firm_id={firm_id} AND id={id}")
                 .select_as::<(i64,)>()
                 .await?
-                .first()
-                .is_some()
+                .is_empty()
+        }
+        "case_expenses" => !db::query!("SELECT id FROM case_expenses WHERE firm_id={firm_id} AND id={id}")
+            .select_as::<(i64,)>()
+            .await?
+            .is_empty(),
+        "client_fund_statements" => {
+            !db::query!("SELECT id FROM client_fund_statements WHERE firm_id={firm_id} AND id={id}")
+                .select_as::<(i64,)>()
+                .await?
+                .is_empty()
         }
         _ => false,
     };

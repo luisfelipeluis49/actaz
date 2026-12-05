@@ -142,6 +142,56 @@ pub async fn merge(user: &User, firm_id: i64, source_id: i64, target_id: i64) ->
             .update()
             .await?;
         moved.insert("finance_entry_links".into(), json!(finance_links));
+        let fund_receipts = tx
+            .query("UPDATE client_fund_receipts SET contact_id=$3 WHERE firm_id=$1 AND contact_id=$2")
+            .bind(firm_id)
+            .bind(source_id)
+            .bind(target_id)
+            .update()
+            .await?;
+        moved.insert("client_fund_receipts".into(), json!(fund_receipts));
+        let fund_authorizations = tx
+            .query("UPDATE fee_retention_authorizations SET contact_id=$3 WHERE firm_id=$1 AND contact_id=$2")
+            .bind(firm_id)
+            .bind(source_id)
+            .bind(target_id)
+            .update()
+            .await?;
+        moved.insert("fee_retention_authorizations".into(), json!(fund_authorizations));
+        let fund_statements = tx
+            .query("UPDATE client_fund_statements SET contact_id=$3 WHERE firm_id=$1 AND contact_id=$2")
+            .bind(firm_id)
+            .bind(source_id)
+            .bind(target_id)
+            .update()
+            .await?;
+        moved.insert("client_fund_statements".into(), json!(fund_statements));
+        let fund_bank_detail_moved = tx
+            .query("SELECT EXISTS(SELECT 1 FROM client_fund_bank_details WHERE firm_id=$1 AND contact_id=$2)")
+            .bind(firm_id)
+            .bind(source_id)
+            .scalar::<bool>()
+            .await?
+            .unwrap_or(false);
+        tx.query(
+            "INSERT INTO client_fund_bank_details(firm_id,contact_id,details_encrypted,updated_at)
+            SELECT firm_id,$3,details_encrypted,now() FROM client_fund_bank_details WHERE firm_id=$1 AND contact_id=$2
+            ON CONFLICT(firm_id,contact_id) DO NOTHING",
+        )
+        .bind(firm_id)
+        .bind(source_id)
+        .bind(target_id)
+        .insert()
+        .await?;
+        tx.query("DELETE FROM client_fund_bank_details WHERE firm_id=$1 AND contact_id=$2")
+            .bind(firm_id)
+            .bind(source_id)
+            .delete()
+            .await?;
+        moved.insert(
+            "client_fund_bank_details".into(),
+            json!(i64::from(fund_bank_detail_moved)),
+        );
         let title_links = tx
             .query("UPDATE finance_title_links SET contact_id = $3 WHERE firm_id = $1 AND contact_id = $2")
             .bind(firm_id)

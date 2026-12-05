@@ -153,7 +153,15 @@ function ErrorFor({ id, error }: { id: string; error?: string }) {
     ) : null;
 }
 
-export default function FinanceIndex({ firm, accounts, categories, entries, fiscal, personal_expense_warning, client_fund_overdue_count }: Props) {
+export default function FinanceIndex({
+    firm,
+    accounts,
+    categories,
+    entries,
+    fiscal,
+    personal_expense_warning,
+    client_fund_overdue_count,
+}: Props) {
     const page = usePage<{ auth?: { permissions?: string[]; is_administrator?: boolean } }>();
     const canManage = page.props.auth?.permissions?.includes('finance.manage') ?? false;
     const isAdministrator = page.props.auth?.is_administrator ?? false;
@@ -248,7 +256,14 @@ export default function FinanceIndex({ firm, accounts, categories, entries, fisc
                 <div className="flex flex-wrap gap-3">
                     <Link className={button} href="/erp/financeiro/valores-de-terceiros">
                         Valores de terceiros
-                        {client_fund_overdue_count > 0 && <span className="ml-2 rounded-full bg-red-100 px-2 py-0.5 text-xs text-red-800" aria-label={`${client_fund_overdue_count} recebimentos exigem atenção`}>{client_fund_overdue_count}</span>}
+                        {client_fund_overdue_count > 0 && (
+                            <span
+                                className="ml-2 rounded-full bg-red-100 px-2 py-0.5 text-xs text-red-800"
+                                aria-label={`${client_fund_overdue_count} recebimentos exigem atenção`}
+                            >
+                                {client_fund_overdue_count}
+                            </span>
+                        )}
                     </Link>
                     <Link className={button} href="/erp/financeiro/despesas">
                         Despesas de processos
