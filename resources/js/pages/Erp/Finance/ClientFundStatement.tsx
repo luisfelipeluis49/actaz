@@ -1,6 +1,7 @@
-import { Head, Link } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import ErpLayout from '../../../layouts/ErpLayout';
 import { formatFinanceCents } from '../../../i18n/finance-money.js';
+import { formatIsoDateBR } from '../../../i18n/cases';
 import { clientFundsText as text } from '../../../i18n/client-funds';
 
 type Statement = {
@@ -17,6 +18,7 @@ type Statement = {
     transferred_on: string;
     proof_reference: string;
     tax_description: string | null;
+    reversed: boolean;
 };
 type Item = {
     receipt_id: number;
@@ -31,6 +33,8 @@ type Item = {
     net_cents: string;
     authorization_kind: string | null;
     authorization_reference: string | null;
+    authorization_clause: string | null;
+    authorization_signed_on: string | null;
 };
 type Expense = {
     expense_id: number;
@@ -38,11 +42,14 @@ type Expense = {
     legal_case_id: number;
     case_reference: string | null;
     category_name: string;
+    description: string;
+    incurred_on: string;
+    proof_reference: string | null;
 };
-type Props = { firm: { name: string }; statement: Statement; items: Item[]; expenses: Expense[] };
+type Props = { firm: { name: string }; statement: Statement; items: Item[]; expenses: Expense[]; can_manage: boolean };
 const money = formatFinanceCents;
 
-export default function ClientFundStatementPage({ firm, statement, items, expenses }: Props) {
+export default function ClientFundStatementPage({ firm, statement, items, expenses, can_manage }: Props) {
     return (
         <ErpLayout firmName={firm.name} title={text.statement} compact>
             <Head title={`Prestação ${statement.year}/${String(statement.number).padStart(4, '0')} · ActaZ`} />
@@ -63,10 +70,59 @@ export default function ClientFundStatementPage({ firm, statement, items, expens
                         {text.client}: {statement.client_name}
                     </p>
                     <p>
-                        {text.transferDate} {statement.transferred_on} · {text.transferProof}:{' '}
+                        {text.transferDate} {formatIsoDateBR(statement.transferred_on)} · {text.transferProof}:{' '}
                         {statement.proof_reference}
                     </p>
+                    {statement.reversed ? (
+                        <p role="status" className="font-semibold text-rose-700">
+                            {text.statementReversed}
+                        </p>
+                    ) : null}
                 </header>
+                {can_manage && !statement.reversed ? (
+                    <form
+                        className="space-y-3 rounded-lg border border-rose-200 p-4"
+                        onSubmit={(event) => {
+                            event.preventDefault();
+                            if (!window.confirm(text.confirmStatementReversal)) return;
+                            const formData = new FormData(event.currentTarget);
+                            const reversedOn = formData.get('reversed_on');
+                            const reason = formData.get('reason');
+                            router.post(`/erp/financeiro/valores-de-terceiros/prestacoes/${statement.id}/estornar`, {
+                                reversed_on: typeof reversedOn === 'string' ? reversedOn : '',
+                                reason: typeof reason === 'string' ? reason : '',
+                            });
+                        }}
+                    >
+                        <h2 className="font-semibold">{text.reverseStatement}</h2>
+                        <label className="block text-sm font-medium" htmlFor="fund-statement-reversal-date">
+                            {text.reversalDate}
+                        </label>
+                        <input
+                            id="fund-statement-reversal-date"
+                            name="reversed_on"
+                            type="date"
+                            required
+                            className="min-h-11 rounded border px-3"
+                        />
+                        <label className="block text-sm font-medium" htmlFor="fund-statement-reversal-reason">
+                            {text.reversalReason}
+                        </label>
+                        <textarea
+                            id="fund-statement-reversal-reason"
+                            name="reason"
+                            required
+                            maxLength={240}
+                            className="min-h-20 w-full rounded border p-3"
+                        />
+                        <button
+                            type="submit"
+                            className="min-h-11 rounded bg-rose-700 px-4 py-2 font-semibold text-white"
+                        >
+                            {text.reverseStatement}
+                        </button>
+                    </form>
+                ) : null}
                 <section
                     aria-labelledby="totals-title"
                     className="grid gap-3 rounded-xl border border-slate-200 bg-white p-5 sm:grid-cols-2 lg:grid-cols-3"
@@ -127,14 +183,15 @@ export default function ClientFundStatementPage({ firm, statement, items, expens
                                             {text.originLabels[item.origin as keyof typeof text.originLabels] ??
                                                 item.origin.replaceAll('_', ' ')}
                                         </td>
-                                        <td className="p-3">{item.cleared_on}</td>
+                                        <td className="p-3">{formatIsoDateBR(item.cleared_on)}</td>
                                         <td className="p-3">{item.case_reference ?? '—'}</td>
                                         <td className="p-3">{money(item.gross_cents)}</td>
                                         <td className="p-3">{money(item.fee_cents)}</td>
                                         <td className="p-3">
-                                            {item.authorization_reference
-                                                ? `${item.authorization_reference} · ${text.authorizationKinds[item.authorization_kind as keyof typeof text.authorizationKinds]}`
-                                                : '—'}
+                                            {item.authorization_clause ??
+                                                (item.authorization_reference
+                                                    ? `${item.authorization_reference}${item.authorization_signed_on ? ` · ${item.authorization_signed_on}` : ''}`
+                                                    : '—')}
                                         </td>
                                         <td className="p-3">{money(item.expense_cents)}</td>
                                         <td className="p-3">{money(item.tax_cents)}</td>
@@ -160,9 +217,11 @@ export default function ClientFundStatementPage({ firm, statement, items, expens
                                 <caption className="sr-only">{text.reimbursedExpensesCaption}</caption>
                                 <thead>
                                     <tr>
-                                        <th className="p-3">{text.expenseNumber}</th>
+                                        <th className="p-3">{text.expenseDescription}</th>
+                                        <th className="p-3">{text.expenseDate}</th>
                                         <th className="p-3">{text.category}</th>
                                         <th className="p-3">{text.tableLabels.case}</th>
+                                        <th className="p-3">{text.expenseProof}</th>
                                         <th className="p-3">{text.value}</th>
                                     </tr>
                                 </thead>
@@ -170,10 +229,12 @@ export default function ClientFundStatementPage({ firm, statement, items, expens
                                     {expenses.map((expense) => (
                                         <tr key={expense.expense_id} className="border-t">
                                             <th scope="row" className="p-3">
-                                                #{expense.expense_id}
+                                                {expense.description}
                                             </th>
+                                            <td className="p-3">{formatIsoDateBR(expense.incurred_on)}</td>
                                             <td className="p-3">{expense.category_name}</td>
                                             <td className="p-3">{expense.case_reference ?? '—'}</td>
+                                            <td className="p-3">{expense.proof_reference ?? '—'}</td>
                                             <td className="p-3">{money(expense.amount_cents)}</td>
                                         </tr>
                                     ))}

@@ -35,6 +35,7 @@ type Statement = {
     transferred_on: string;
     proof_reference: string;
     tax_description: string | null;
+    reversed: boolean;
 };
 type Authorization = {
     id: number;

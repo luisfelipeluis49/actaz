@@ -116,6 +116,9 @@ export const clientFundsText = {
     noRetainedExpenses: 'Nenhuma despesa reembolsada nesta prestação.',
     receiptNumber: 'Recibo',
     expenseNumber: 'Despesa',
+    expenseDescription: 'Descrição da despesa',
+    expenseDate: 'Data da despesa',
+    expenseProof: 'Comprovante da despesa',
     category: 'Categoria',
     value: 'Valor',
     backToClientFunds: 'Voltar a valores de terceiros',
@@ -132,6 +135,12 @@ export const clientFundsText = {
     printVersion: 'Abrir versão para impressão',
     print: 'Imprimir',
     clientDocument: 'Documento destinado ao cliente.',
+    reverseStatement: 'Estornar prestação de contas',
+    reversalDate: 'Data do estorno',
+    reversalReason: 'Justificativa (até 240 caracteres)',
+    statementReversed: 'Esta prestação de contas foi estornada; o saldo e os lançamentos vinculados foram restaurados.',
+    confirmStatementReversal:
+        'Confirma o estorno? Ele reabre o saldo do cliente e reverte os lançamentos e reembolsos vinculados.',
     authorizationKinds: {
         clausula_contratual: 'cláusula contratual',
         autorizacao_especial: 'autorização especial',
