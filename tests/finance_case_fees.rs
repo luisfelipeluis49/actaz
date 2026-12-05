@@ -405,7 +405,7 @@ async fn sucumbencia_ownership_uses_relationship_and_agreed_bps(app: Application
         event_ledger(firm.id, autonomous).await?,
         vec![("sucumbencia_devida_advogado".into(), "entrada".into(), 2_000_000)]
     );
-    let autonomous_books = finance_books::books_report(firm.id, "2027-03", "2027-03").await?;
+    let autonomous_books = finance_books::books_report(firm.id, admin.id, "2027-03", "2027-03").await?;
     assert_eq!(reported_revenue_cents(&autonomous_books), 0);
 
     query!("UPDATE firms SET legal_form='sociedade',tax_regime='lucro_presumido',revenue_recognition='caixa' WHERE id={firm.id}")
@@ -436,7 +436,7 @@ async fn sucumbencia_ownership_uses_relationship_and_agreed_bps(app: Application
         event_ledger(firm.id, partner).await?,
         vec![("honorarios_sucumbencia".into(), "entrada".into(), 2_000_000)]
     );
-    let partner_books = finance_books::books_report(firm.id, "2027-03", "2027-03").await?;
+    let partner_books = finance_books::books_report(firm.id, admin.id, "2027-03", "2027-03").await?;
     assert_eq!(reported_revenue_cents(&partner_books), 2_000_000);
 
     query!("UPDATE firm_user SET vinculo='empregado' WHERE firm_id={firm.id} AND id={admin_member}")
@@ -465,7 +465,7 @@ async fn sucumbencia_ownership_uses_relationship_and_agreed_bps(app: Application
         event_ledger(firm.id, pending).await?,
         vec![("sucumbencia_pendente_rateio".into(), "entrada".into(), 2_000_000)]
     );
-    let pending_books = finance_books::books_report(firm.id, "2027-03", "2027-03").await?;
+    let pending_books = finance_books::books_report(firm.id, admin.id, "2027-03", "2027-03").await?;
     assert_eq!(reported_revenue_cents(&pending_books), 2_000_000);
 
     query!("UPDATE firm_user SET vinculo='associado' WHERE firm_id={firm.id} AND id={admin_member}")
@@ -592,7 +592,7 @@ async fn sucumbencia_ownership_uses_relationship_and_agreed_bps(app: Application
             ("sucumbencia_devida_advogado".into(), "entrada".into(), 600_000),
         ]
     );
-    let split_books = finance_books::books_report(firm.id, "2027-03", "2027-03").await?;
+    let split_books = finance_books::books_report(firm.id, admin.id, "2027-03", "2027-03").await?;
     assert_eq!(reported_revenue_cents(&split_books), 4_800_000);
     let rows = query!("SELECT owner_kind,amount_cents,category_code FROM case_fee_distributions WHERE firm_id={firm.id} AND event_id={split} ORDER BY owner_kind")
         .select_as::<(String,i64,String)>().await?;
@@ -772,7 +772,7 @@ async fn split_sucumbencia_receives_by_title_and_realizes_only_after_all_titles_
             ("sucumbencia_devida_advogado".into(), "entrada".into(), 600_000),
         ]
     );
-    let books = finance_books::books_report(firm.id, "2027-03", "2027-03").await?;
+    let books = finance_books::books_report(firm.id, admin.id, "2027-03", "2027-03").await?;
     assert_eq!(reported_revenue_cents(&books), 1_400_000);
     assert_eq!(
         books
