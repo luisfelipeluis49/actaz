@@ -728,8 +728,8 @@ export default function Fees({
                                         <>
                                             {request.ended_mandate && (
                                                 <div className="w-full rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
-                                                    O mandato tem data de encerramento registrada ou o processo está encerrado. Uma medida autônoma
-                                                    pode ser necessária.
+                                                    O mandato tem data de encerramento registrada ou o processo está
+                                                    encerrado. Uma medida autônoma pode ser necessária.
                                                 </div>
                                             )}
                                             {request.issuance_already_recorded && (
@@ -775,8 +775,8 @@ export default function Fees({
                                         <div className="grid gap-3">
                                             {request.ended_mandate && (
                                                 <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
-                                                    O mandato tem data de encerramento registrada ou o processo está encerrado. Confirme antes de
-                                                    registrar o protocolo.
+                                                    O mandato tem data de encerramento registrada ou o processo está
+                                                    encerrado. Confirme antes de registrar o protocolo.
                                                 </div>
                                             )}
                                             {request.issuance_already_recorded && (
