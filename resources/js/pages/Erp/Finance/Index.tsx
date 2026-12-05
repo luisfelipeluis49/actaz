@@ -247,7 +247,10 @@ export default function FinanceIndex({ firm, accounts, categories, entries, fisc
                     <Link className={button} href="/erp/financeiro/titulos">
                         Contas a pagar e a receber
                     </Link>
-                    <Link className="inline-flex min-h-11 items-center rounded-md border border-slate-300 px-4 text-sm font-semibold hover:bg-slate-100" href="/erp/financeiro/conciliacao">
+                    <Link
+                        className="inline-flex min-h-11 items-center rounded-md border border-slate-300 px-4 text-sm font-semibold hover:bg-slate-100"
+                        href="/erp/financeiro/conciliacao"
+                    >
                         {text.reconciliation}
                     </Link>
                 </div>
