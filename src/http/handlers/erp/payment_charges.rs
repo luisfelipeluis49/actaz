@@ -67,9 +67,8 @@ struct ConnectionInput {
 
 #[laravel::input]
 #[validate(authenticated)]
-struct AccountInput {
-    #[validate(min_value(1))]
-    settlement_account_id: i64,
+struct RawAccountInput {
+    settlement_account_id: Option<serde_json::Value>,
 }
 
 #[laravel::input]
@@ -117,18 +116,15 @@ struct RawChargeInput {
 
 #[laravel::input]
 #[validate(authenticated)]
-struct PayerDocumentInput {
-    #[validate(required)]
-    document_kind: String,
-    #[validate(required)]
-    document: String,
+struct RawPayerDocumentInput {
+    document_kind: Option<String>,
+    document: Option<String>,
 }
 
 #[laravel::input]
 #[validate(authenticated)]
-struct ApiKeyInput {
-    #[validate(required)]
-    api_key: String,
+struct RawApiKeyInput {
+    api_key: Option<String>,
 }
 
 pub fn routes(route: &mut Router) {
@@ -279,19 +275,23 @@ async fn rotate_credentials(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<i64>,
     config: Section<Site>,
-    input: ValidRequest<ApiKeyInput>,
+    request: Request,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::administer_accounts, ctx.firm.id).await?;
     ensure_connection(ctx.firm.id, id).await?;
-    let (input, request) = input.into_parts();
+    let input: RawApiKeyInput = request.parse()?;
+    let api_key = input
+        .api_key
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| field_error("api_key", "Informe a chave do Asaas."))?;
     let environment =
         db::query!("SELECT environment FROM payment_provider_connections WHERE firm_id={ctx.firm.id} AND id={id}")
             .scalar::<String>()
             .await?
             .ok_or_else(|| laravel::abort(404))?;
     let credentials = payments::Credentials {
-        api_key: input.api_key,
+        api_key,
         environment: environment.clone(),
     };
     let valid = if config.uses_fake_payment_provider() {
@@ -311,7 +311,6 @@ async fn rotate_credentials(
         payments::PaymentProvider::account_identity(&payments::AsaasProvider, &credentials).await?
     };
     let reveal_id = payments::rotate_connection_credentials(ctx.firm.id, id, credentials, &identity, user.id).await?;
-    let _ = request;
     Ok(Redirect::to(format!("{PATH}/segredo/{reveal_id}")))
 }
 
@@ -337,11 +336,24 @@ async fn disconnect(Authenticated(user): Authenticated<User>, Params(id): Params
 async fn update_account(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<i64>,
-    Valid(input): Valid<AccountInput>,
+    request: Request,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::administer_accounts, ctx.firm.id).await?;
-    payments::update_settlement_account(ctx.firm.id, id, input.settlement_account_id, user.id).await?;
+    ensure_connection(ctx.firm.id, id).await?;
+    let input: RawAccountInput = request.parse()?;
+    let value = input.settlement_account_id.and_then(|value| match value {
+        serde_json::Value::String(value) => Some(value),
+        serde_json::Value::Number(value) => Some(value.to_string()),
+        _ => None,
+    });
+    let account_id = value
+        .as_deref()
+        .and_then(|value| value.parse::<i64>().ok())
+        .filter(|value| *value > 0)
+        .ok_or_else(|| field_error("settlement_account_id", "Selecione uma conta bancária válida."))?;
+    payments::ensure_settlement_account_exists(ctx.firm.id, account_id).await?;
+    payments::update_settlement_account(ctx.firm.id, id, account_id, user.id).await?;
     Ok(Redirect::to(PATH))
 }
 
@@ -377,18 +389,28 @@ async fn record_boleto_confirmation(
 async fn store_payer_document(
     Authenticated(user): Authenticated<User>,
     Params(contact_id): Params<i64>,
-    Valid(input): Valid<PayerDocumentInput>,
+    request: Request,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    ensure_exists(ctx.firm.id, "contacts", contact_id).await?;
+    let input: RawPayerDocumentInput = request.parse()?;
+    let document_kind = input
+        .document_kind
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| field_error("document_kind", "Informe o tipo de documento."))?;
+    let document = input
+        .document
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| field_error("document", "Informe o CPF ou CNPJ."))?;
     let membership = FirmUser::active_in_firm(user.id, ctx.firm.id)
         .await?
         .ok_or_else(|| laravel::abort(404))?;
     payments::save_payer_document(
         ctx.firm.id,
         contact_id,
-        &input.document_kind,
-        &input.document,
+        &document_kind,
+        &document,
         membership.id,
         user.id,
     )
@@ -495,6 +517,10 @@ async fn show_secret_reveal(
 async fn ensure_exists(firm_id: i64, table: &str, id: i64) -> laravel::Result<()> {
     let exists = match table {
         "finance_titles" => !db::query!("SELECT id FROM finance_titles WHERE firm_id={firm_id} AND id={id}")
+            .select_as::<(i64,)>()
+            .await?
+            .is_empty(),
+        "contacts" => !db::query!("SELECT id FROM contacts WHERE firm_id={firm_id} AND id={id}")
             .select_as::<(i64,)>()
             .await?
             .is_empty(),

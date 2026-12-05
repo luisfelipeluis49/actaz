@@ -1554,14 +1554,28 @@ pub struct ProviderSettlement<'a> {
     pub net_cents: i64,
 }
 
+pub enum ProviderSettlementOutcome {
+    Settled(i64),
+    RequiresReconciliation { late_after_cancellation: bool },
+}
+
 pub async fn settle_provider_charge(
     firm_id: i64,
     title_id: i64,
     input: NewSettlement<'_>,
     provider: ProviderSettlement<'_>,
 ) -> laravel::Result<i64> {
-    db::transaction(async |tx| settle_title_tx_source(tx, firm_id, title_id, input, "client", Some(provider)).await)
-        .await
+    db::transaction(async |tx| {
+        match settle_title_tx_source(tx, firm_id, title_id, input, "client", Some(provider)).await? {
+            ProviderSettlementOutcome::Settled(entry_id) => Ok(entry_id),
+            ProviderSettlementOutcome::RequiresReconciliation { .. } => {
+                let mut errors = InvalidInput::new();
+                errors.add("title_id", "Este recebimento exige conciliação manual.");
+                Err(errors.into())
+            }
+        }
+    })
+    .await
 }
 
 /// Books a provider receipt inside the caller's transaction so the receipt, fee, charge, and inbox commit together.
@@ -1571,7 +1585,7 @@ pub async fn settle_provider_charge_in_transaction(
     title_id: i64,
     input: NewSettlement<'_>,
     provider: ProviderSettlement<'_>,
-) -> laravel::Result<i64> {
+) -> laravel::Result<ProviderSettlementOutcome> {
     settle_title_tx_source(tx, firm_id, title_id, input, "client", Some(provider)).await
 }
 
@@ -1581,7 +1595,7 @@ pub(crate) async fn settle_title_tx(
     title_id: i64,
     input: NewSettlement<'_>,
 ) -> laravel::Result<i64> {
-    settle_title_tx_source(tx, firm_id, title_id, input, "client", None).await
+    settlement_entry_id(settle_title_tx_source(tx, firm_id, title_id, input, "client", None).await?)
 }
 
 pub(crate) async fn settle_title_from_opponent_tx(
@@ -1590,7 +1604,18 @@ pub(crate) async fn settle_title_from_opponent_tx(
     title_id: i64,
     input: NewSettlement<'_>,
 ) -> laravel::Result<i64> {
-    settle_title_tx_source(tx, firm_id, title_id, input, "opposing_party", None).await
+    settlement_entry_id(settle_title_tx_source(tx, firm_id, title_id, input, "opposing_party", None).await?)
+}
+
+fn settlement_entry_id(outcome: ProviderSettlementOutcome) -> laravel::Result<i64> {
+    match outcome {
+        ProviderSettlementOutcome::Settled(entry_id) => Ok(entry_id),
+        ProviderSettlementOutcome::RequiresReconciliation { .. } => {
+            let mut errors = InvalidInput::new();
+            errors.add("title_id", "Este título não pode receber baixa.");
+            Err(errors.into())
+        }
+    }
 }
 
 async fn settle_title_tx_source(
@@ -1600,7 +1625,7 @@ async fn settle_title_tx_source(
     input: NewSettlement<'_>,
     source: &str,
     provider: Option<ProviderSettlement<'_>>,
-) -> laravel::Result<i64> {
+) -> laravel::Result<ProviderSettlementOutcome> {
     if input.principal_cents <= 0 || input.acrescimo_cents < 0 || input.desconto_cents < 0 {
         let mut errors = InvalidInput::new();
         errors.add(
@@ -1620,7 +1645,7 @@ async fn settle_title_tx_source(
         return Err(errors.into());
     };
     if let Some(provider) = provider.as_ref()
-        && (provider.net_cents < 0 || provider.net_cents > input.principal_cents)
+        && (provider.net_cents < 0 || provider.net_cents > amount)
     {
         let mut errors = InvalidInput::new();
         errors.add("principal_brl", "O valor líquido informado pelo provedor é inválido.");
@@ -1666,6 +1691,19 @@ async fn settle_title_tx_source(
         .select_one_as::<(i64, String, String, i64, String)>()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
+    let provider_charge_status = if let Some(provider) = provider.as_ref() {
+        Some(
+            tx.query("SELECT status FROM finance_charges WHERE firm_id=$1 AND id=$2 AND title_id=$3 FOR UPDATE")
+                .bind(firm_id)
+                .bind(provider.charge_id)
+                .bind(title_id)
+                .scalar::<String>()
+                .await?
+                .ok_or_else(|| laravel::abort(404))?,
+        )
+    } else {
+        None
+    };
     if let Some(provider) = provider.as_ref()
         && let Some(entry_id) = tx
             .query("SELECT entry_id FROM finance_charge_settlements WHERE firm_id=$1 AND provider=$2 AND provider_payment_id=$3 AND kind='receipt'")
@@ -1675,23 +1713,49 @@ async fn settle_title_tx_source(
             .scalar::<i64>()
             .await?
     {
-        return Ok(entry_id);
+        return Ok(ProviderSettlementOutcome::Settled(entry_id));
+    }
+    let late_after_cancellation = provider_charge_status
+        .as_deref()
+        .is_some_and(|status| matches!(status, "cancelado" | "cancelamento_pendente" | "pago_apos_cancelamento"));
+    if late_after_cancellation {
+        return Ok(ProviderSettlementOutcome::RequiresReconciliation {
+            late_after_cancellation: true,
+        });
+    }
+    if provider_charge_status.as_deref().is_some_and(|status| {
+        matches!(
+            status,
+            "recebido" | "pago_simulado" | "refundado" | "requer_conciliacao"
+        )
+    }) {
+        return Ok(ProviderSettlementOutcome::RequiresReconciliation {
+            late_after_cancellation: false,
+        });
     }
     let expected = if title.2 == "pagar" {
         ("saida", "despesa")
     } else {
         ("entrada", "receita")
     };
-    if title.1 == "cancelado" || category.0 != expected.1 {
+    if category.0 != expected.1 {
         let mut errors = InvalidInput::new();
         errors.add("title_id", "Este título não pode receber baixa.");
         return Err(errors.into());
     }
-    if provider.is_some()
-        && (title.2 != "receber" || !matches!(title.1.as_str(), "aberto" | "parcial") || account.0 != "banco")
-    {
+    if provider.is_some() && (title.2 != "receber" || !matches!(title.1.as_str(), "aberto" | "parcial")) {
+        return Ok(ProviderSettlementOutcome::RequiresReconciliation {
+            late_after_cancellation: false,
+        });
+    }
+    if provider.is_some() && account.0 != "banco" {
         let mut errors = InvalidInput::new();
-        errors.add("title_id", "Este título não pode receber baixa do provedor.");
+        errors.add("account_id", "Selecione uma conta bancária ativa.");
+        return Err(errors.into());
+    }
+    if title.1 == "cancelado" {
+        let mut errors = InvalidInput::new();
+        errors.add("title_id", "Este título não pode receber baixa.");
         return Err(errors.into());
     }
     let paid = tx
@@ -1705,6 +1769,11 @@ async fn settle_title_tx_source(
         .checked_add(input.principal_cents)
         .is_none_or(|total| total > title.0)
     {
+        if provider.is_some() {
+            return Ok(ProviderSettlementOutcome::RequiresReconciliation {
+                late_after_cancellation: false,
+            });
+        }
         let mut errors = InvalidInput::new();
         errors.add("principal_brl", "A baixa excede o saldo do título.");
         return Err(errors.into());
@@ -1769,7 +1838,7 @@ async fn settle_title_tx_source(
             .bind(entry_id)
             .insert()
             .await?;
-        let fee_cents = input.principal_cents - provider.net_cents;
+        let fee_cents = amount - provider.net_cents;
         if fee_cents > 0 {
             let fee_category_id = tx
                 .query("SELECT id FROM finance_categories WHERE firm_id=$1 AND code='tarifas_bancarias' AND nature='despesa' AND active=TRUE")
@@ -1815,11 +1884,7 @@ async fn settle_title_tx_source(
             .update()
             .await?;
         if provider.is_none() {
-            tx.query("UPDATE finance_charges SET status='cancelamento_pendente',cancellation_attempts=0,cancellation_next_attempt_at=now(),cancellation_error_code=NULL,updated_at=now() WHERE firm_id=$1 AND title_id=$2 AND status IN ('criando','aguardando_dados','pendente','confirmado','erro')")
-                .bind(firm_id)
-                .bind(title_id)
-                .update()
-                .await?;
+            crate::services::payments::cancel_title_charges_tx(tx, firm_id, title_id).await?;
         }
     }
     audit_tx(
@@ -1835,7 +1900,7 @@ async fn settle_title_tx_source(
         },
     )
     .await?;
-    Ok(entry_id)
+    Ok(ProviderSettlementOutcome::Settled(entry_id))
 }
 
 pub async fn cancel_title(firm_id: i64, title_id: i64, reason: &str, audit_user_id: i64) -> laravel::Result<()> {
@@ -1861,8 +1926,7 @@ pub async fn cancel_title(firm_id: i64, title_id: i64, reason: &str, audit_user_
         tx.query("UPDATE collection_reminders SET active=false WHERE firm_id=$1 AND title_id=$2 AND active=true")
             .bind(firm_id).bind(title_id).update().await?;
         crate::services::case_expenses::sync_title_lifecycle_tx(tx, firm_id, title_id).await?;
-        tx.query("UPDATE finance_charges SET status='cancelamento_pendente',cancellation_attempts=0,cancellation_next_attempt_at=now(),cancellation_error_code=NULL,updated_at=now() WHERE firm_id=$1 AND title_id=$2 AND status IN ('criando','aguardando_dados','pendente','confirmado','erro')")
-            .bind(firm_id).bind(title_id).update().await?;
+        crate::services::payments::cancel_title_charges_tx(tx, firm_id, title_id).await?;
         audit_tx(tx, AuditEvent { firm_id, user_id: audit_user_id, action: "finance.title.cancelled", subject_type: "FinanceTitle",
             subject_id: Some(title_id), subject_key: None, metadata: json!({"kind": row.0}) }).await?;
         Ok(())
@@ -1933,11 +1997,7 @@ pub async fn cancel_title_in_transaction(
         .update()
         .await?;
     crate::services::case_expenses::sync_title_lifecycle_tx(tx, firm_id, title_id).await?;
-    tx.query("UPDATE finance_charges SET status='cancelamento_pendente',cancellation_attempts=0,cancellation_next_attempt_at=now(),cancellation_error_code=NULL,updated_at=now() WHERE firm_id=$1 AND title_id=$2 AND status IN ('criando','aguardando_dados','pendente','confirmado','erro')")
-        .bind(firm_id)
-        .bind(title_id)
-        .update()
-        .await?;
+    crate::services::payments::cancel_title_charges_tx(tx, firm_id, title_id).await?;
     audit_tx(
         tx,
         AuditEvent {

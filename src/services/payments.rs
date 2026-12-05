@@ -2,6 +2,7 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use hmac::{Hmac, KeyInit, Mac};
@@ -13,6 +14,7 @@ use laravel::validation::InvalidInput;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::Sha256;
+use tokio::sync::Notify;
 
 use crate::services::finance;
 
@@ -101,6 +103,13 @@ pub struct FakeProvider {
     pub get_failures_remaining: Arc<Mutex<u8>>,
     pub cancel_failures_remaining: Arc<Mutex<u8>>,
     pub account_identity: Arc<Mutex<String>>,
+    pub block_create: Arc<AtomicBool>,
+    pub create_started: Arc<Notify>,
+    pub release_create: Arc<Notify>,
+    pub block_get: Arc<AtomicBool>,
+    pub get_started: Arc<Notify>,
+    pub release_get: Arc<Notify>,
+    pub cancelled_ids: Arc<Mutex<Vec<String>>>,
 }
 
 pub fn configured_test_provider() -> &'static FakeProvider {
@@ -116,34 +125,44 @@ impl PaymentProvider for FakeProvider {
     ) -> BoxFuture<'a, laravel::Result<ProviderCharge>> {
         let charges = Arc::clone(&self.charges);
         let requests = Arc::clone(&self.requests);
+        let block_create = Arc::clone(&self.block_create);
+        let create_started = Arc::clone(&self.create_started);
+        let release_create = Arc::clone(&self.release_create);
         Box::pin(async move {
-            let mut guard = charges.lock().expect("payment fake mutex poisoned");
-            let existing = requests
-                .lock()
-                .expect("payment fake requests mutex poisoned")
-                .iter()
-                .position(|request| request.local_charge_id == charge.local_charge_id);
-            if let Some(index) = existing {
-                return Ok(guard[index].clone());
-            }
-            let id = format!("fake-{}", guard.len() + 1);
-            let result = ProviderCharge {
-                id: id.clone(),
-                external_reference: Some(charge.external_reference.clone()),
-                status: "PENDING".into(),
-                currency: "BRL".into(),
-                amount_cents: charge.amount_cents,
-                net_cents: None,
-                payment_id: Some(id),
-                paid_on: None,
-                payment_payload: None,
-                payment_line: None,
+            let result = {
+                let mut guard = charges.lock().expect("payment fake mutex poisoned");
+                let existing = requests
+                    .lock()
+                    .expect("payment fake requests mutex poisoned")
+                    .iter()
+                    .position(|request| request.local_charge_id == charge.local_charge_id);
+                if let Some(index) = existing {
+                    return Ok(guard[index].clone());
+                }
+                let id = format!("fake-{}", guard.len() + 1);
+                let result = ProviderCharge {
+                    id: id.clone(),
+                    external_reference: Some(charge.external_reference.clone()),
+                    status: "PENDING".into(),
+                    currency: "BRL".into(),
+                    amount_cents: charge.amount_cents,
+                    net_cents: None,
+                    payment_id: Some(id),
+                    paid_on: None,
+                    payment_payload: None,
+                    payment_line: None,
+                };
+                requests
+                    .lock()
+                    .expect("payment fake requests mutex poisoned")
+                    .push(charge.clone());
+                guard.push(result.clone());
+                result
             };
-            requests
-                .lock()
-                .expect("payment fake requests mutex poisoned")
-                .push(charge.clone());
-            guard.push(result.clone());
+            if block_create.load(Ordering::SeqCst) {
+                create_started.notify_one();
+                release_create.notified().await;
+            }
             Ok(result)
         })
     }
@@ -205,7 +224,14 @@ impl PaymentProvider for FakeProvider {
     ) -> BoxFuture<'a, laravel::Result<ProviderCharge>> {
         let charges = Arc::clone(&self.charges);
         let failures = Arc::clone(&self.get_failures_remaining);
+        let block_get = Arc::clone(&self.block_get);
+        let get_started = Arc::clone(&self.get_started);
+        let release_get = Arc::clone(&self.release_get);
         Box::pin(async move {
+            if block_get.load(Ordering::SeqCst) {
+                get_started.notify_one();
+                release_get.notified().await;
+            }
             let mut remaining = failures.lock().expect("payment fake failures mutex poisoned");
             if *remaining > 0 {
                 *remaining -= 1;
@@ -229,6 +255,7 @@ impl PaymentProvider for FakeProvider {
     ) -> BoxFuture<'a, laravel::Result<()>> {
         let charges = Arc::clone(&self.charges);
         let failures = Arc::clone(&self.cancel_failures_remaining);
+        let cancelled_ids = Arc::clone(&self.cancelled_ids);
         Box::pin(async move {
             let mut remaining = failures.lock().expect("payment fake cancellation mutex poisoned");
             if *remaining > 0 {
@@ -243,6 +270,10 @@ impl PaymentProvider for FakeProvider {
                 .find(|charge| charge.id == charge_id)
             {
                 charge.status = "CANCELED".into();
+                cancelled_ids
+                    .lock()
+                    .expect("payment fake cancellations mutex poisoned")
+                    .push(charge_id.to_owned());
                 Ok(())
             } else {
                 Err(laravel::abort(404))
@@ -542,6 +573,7 @@ pub struct Connection {
     pub webhook_token_encrypted: Encrypted<String>,
     pub settlement_account_id: Option<i64>,
     pub provider_account_id: Option<String>,
+    pub credential_version: i64,
     pub status: String,
 }
 
@@ -575,7 +607,7 @@ struct StoredCharge {
 }
 
 pub async fn connection(firm_id: i64) -> laravel::Result<Option<Connection>> {
-    db::query!("SELECT id, public_id::text AS public_id, firm_id, provider, environment, credentials_encrypted, webhook_token_encrypted, settlement_account_id, provider_account_id, status FROM payment_provider_connections WHERE firm_id={firm_id} AND status='active'")
+    db::query!("SELECT id, public_id::text AS public_id, firm_id, provider, environment, credentials_encrypted, webhook_token_encrypted, settlement_account_id, provider_account_id, credential_version, status FROM payment_provider_connections WHERE firm_id={firm_id} AND status='active'")
         .select_one_as::<Connection>().await
 }
 
@@ -612,9 +644,16 @@ pub async fn create_charge<P: PaymentProvider>(
     if !matches!(kind, "boleto" | "pix") {
         return validation_error("kind", "Selecione boleto ou PIX.");
     }
-    let connection = connection(firm_id).await?.ok_or_else(|| laravel::abort(404))?;
-    let credentials = credentials(&connection)?;
-    let (charge_id, external_reference, provider_charge_id, input) = db::transaction(async |tx| {
+    let (connection, credentials, charge_id, external_reference, provider_charge_id, status, cancellation_error, input) = db::transaction(async |tx| {
+        tx.query("SELECT id FROM firms WHERE id=$1 FOR SHARE")
+            .bind(firm_id)
+            .select_as::<(i64,)>()
+            .await?
+            .first()
+            .ok_or_else(|| laravel::abort(404))?;
+        let connection = tx.query("SELECT id,public_id::text AS public_id,firm_id,provider,environment,credentials_encrypted,webhook_token_encrypted,settlement_account_id,provider_account_id,credential_version,status FROM payment_provider_connections WHERE firm_id=$1 AND status='active' FOR SHARE")
+            .bind(firm_id).select_one_as::<Connection>().await?.ok_or_else(|| laravel::abort(404))?;
+        let credentials = credentials(&connection)?;
         let title = tx.query("SELECT t.amount_cents,t.status,t.kind,t.due_on::text,t.competence_month::text,l.contact_id,c.name,c.contact_type FROM finance_titles t LEFT JOIN finance_title_links l ON l.firm_id=t.firm_id AND l.title_id=t.id LEFT JOIN contacts c ON c.firm_id=l.firm_id AND c.id=l.contact_id WHERE t.firm_id=$1 AND t.id=$2 FOR UPDATE OF t")
             .bind(firm_id).bind(title_id).select_one_as::<(i64,String,String,String,String,Option<i64>,Option<String>,Option<String>)>().await?.ok_or_else(|| laravel::abort(404))?;
         if title.2 != "receber" || !matches!(title.1.as_str(), "aberto" | "parcial") {
@@ -642,13 +681,10 @@ pub async fn create_charge<P: PaymentProvider>(
             .bind(firm_id).bind(title_id).select_one_as::<(i32,String,Option<i32>)>().await?;
         let (multa_bps, encargos_mode, monthly_bps) = title_snapshot.unwrap_or((0, "legal".to_owned(), None));
         let interest_monthly_bps = if encargos_mode == "contratual" { monthly_bps.unwrap_or(0) } else { 0 };
-        let existing = tx.query("SELECT id,external_reference,provider_charge_id,status,kind,amount_cents,due_on::text,payer_name_encrypted,payer_document_encrypted,multa_bps_snapshot,encargos_mode_snapshot,interest_monthly_bps_snapshot FROM finance_charges WHERE firm_id=$1 AND connection_id=$2 AND title_id=$3 AND status IN ('criando','aguardando_dados','pendente','confirmado','cancelamento_pendente','requer_conciliacao','erro') ORDER BY id DESC LIMIT 1 FOR UPDATE")
+        let existing = tx.query("SELECT id,external_reference,provider_charge_id,status,kind,amount_cents,due_on::text,payer_name_encrypted,payer_document_encrypted,multa_bps_snapshot,encargos_mode_snapshot,interest_monthly_bps_snapshot,cancellation_error_code FROM finance_charges WHERE firm_id=$1 AND connection_id=$2 AND title_id=$3 AND status IN ('criando','aguardando_dados','pendente','confirmado','cancelamento_pendente','requer_conciliacao','erro') ORDER BY id DESC LIMIT 1 FOR UPDATE")
             .bind(firm_id).bind(connection.id).bind(title_id)
-            .select_one_as::<(i64,Option<String>,Option<String>,String,String,i64,String,Option<Encrypted<String>>,Option<Encrypted<String>>,i32,String,i32)>().await?;
-        let (charge_id, provider_charge_id, external_reference, payer, multa_bps, interest_monthly_bps) = if let Some((id, saved_reference, provider_id, saved_status, saved_kind, saved_amount, saved_due, saved_name, saved_document, saved_multa_bps, _saved_mode, saved_interest_bps)) = existing {
-            if saved_status == "requer_conciliacao" || saved_status == "cancelamento_pendente" {
-                return validation_error("title_id", "Este título possui uma cobrança que precisa de conciliação ou cancelamento.");
-            }
+            .select_one_as::<(i64,Option<String>,Option<String>,String,String,i64,String,Option<Encrypted<String>>,Option<Encrypted<String>>,i32,String,i32,Option<String>)>().await?;
+        let (charge_id, provider_charge_id, external_reference, saved_status, cancellation_error, payer, multa_bps, interest_monthly_bps) = if let Some((id, saved_reference, provider_id, saved_status, saved_kind, saved_amount, saved_due, saved_name, saved_document, saved_multa_bps, _saved_mode, saved_interest_bps, cancellation_error)) = existing {
             if saved_status == "erro" && provider_id.is_some() {
                 return validation_error("title_id", "Esta cobrança exige revisão administrativa antes de uma nova tentativa.");
             }
@@ -658,18 +694,18 @@ pub async fn create_charge<P: PaymentProvider>(
             let external_reference = saved_reference.unwrap_or_else(|| format!("actaz-finance-charge-{id}"));
             let name = saved_name.map(|value| value.as_str().to_owned()).unwrap_or(name);
             let document = saved_document.map(|value| value.as_str().to_owned()).unwrap_or_else(|| document.as_str().to_owned());
-            (id, provider_id, external_reference, Payer { name, document }, saved_multa_bps, saved_interest_bps)
+            (id, provider_id, external_reference, saved_status, cancellation_error, Payer { name, document }, saved_multa_bps, saved_interest_bps)
         } else {
             let name_encrypted = crypt::encrypt_string(&name)?;
             let document_encrypted = crypt::encrypt_string(document.as_str())?;
-            let charge_id = tx.query("INSERT INTO finance_charges(firm_id,connection_id,title_id,provider,kind,amount_cents,due_on,status,payment_payload_encrypted,generic_description,contact_id,payer_name_encrypted,payer_document_encrypted,multa_bps_snapshot,encargos_mode_snapshot,interest_monthly_bps_snapshot) VALUES($1,$2,$3,$4,$5,$6,$7::date,'criando',NULL,$8,$9,$10,$11,$12,$13,$14) RETURNING id")
-                .bind(firm_id).bind(connection.id).bind(title_id).bind(connection.provider.as_str()).bind(kind).bind(amount_cents).bind(due_on).bind(description.as_str()).bind(contact_id).bind(name_encrypted.as_str()).bind(document_encrypted.as_str()).bind(multa_bps).bind(encargos_mode.as_str()).bind(interest_monthly_bps)
+            let charge_id = tx.query("INSERT INTO finance_charges(firm_id,connection_id,title_id,provider,kind,amount_cents,due_on,status,payment_payload_encrypted,generic_description,contact_id,payer_name_encrypted,payer_document_encrypted,multa_bps_snapshot,encargos_mode_snapshot,interest_monthly_bps_snapshot,credential_version_snapshot) VALUES($1,$2,$3,$4,$5,$6,$7::date,'criando',NULL,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id")
+                .bind(firm_id).bind(connection.id).bind(title_id).bind(connection.provider.as_str()).bind(kind).bind(amount_cents).bind(due_on).bind(description.as_str()).bind(contact_id).bind(name_encrypted.as_str()).bind(document_encrypted.as_str()).bind(multa_bps).bind(encargos_mode.as_str()).bind(interest_monthly_bps).bind(connection.credential_version)
                 .insert_returning_id().await?.ok_or_else(|| laravel::abort(500))?;
             let external_reference = format!("actaz-finance-charge-{charge_id}");
             tx.query("UPDATE finance_charges SET external_reference=$1 WHERE firm_id=$2 AND id=$3")
                 .bind(external_reference.as_str()).bind(firm_id).bind(charge_id).update().await?;
             audit(tx, firm_id, audit_user_id, "finance.charge.created", "FinanceCharge", charge_id, json!({"kind": kind})).await?;
-            (charge_id, None, external_reference, Payer { name, document: document.as_str().to_owned() }, multa_bps, interest_monthly_bps)
+            (charge_id, None, external_reference, "criando".to_owned(), None, Payer { name, document: document.as_str().to_owned() }, multa_bps, interest_monthly_bps)
         };
         let saved_name = crypt::encrypt_string(&payer.name)?;
         let saved_document = crypt::encrypt_string(&payer.document)?;
@@ -681,15 +717,18 @@ pub async fn create_charge<P: PaymentProvider>(
             multa_bps, interest_monthly_bps,
             payer,
         };
-        Ok((charge_id, external_reference, provider_charge_id, provider_input))
+        Ok((connection, credentials, charge_id, external_reference, provider_charge_id, saved_status, cancellation_error, provider_input))
     }).await?;
 
+    if matches!(status.as_str(), "cancelamento_pendente" | "requer_conciliacao") && provider_charge_id.is_some() {
+        return Ok(charge_id);
+    }
     let result = if let Some(provider_charge_id) = provider_charge_id.as_deref() {
         provider.get_charge(&credentials, provider_charge_id).await?
     } else {
         let claimed = db::transaction(async |tx| {
-            tx.query("UPDATE finance_charges SET status='criando',last_error_code=NULL,provider_creation_lease_until=now()+interval '2 minutes',updated_at=now() WHERE firm_id=$1 AND id=$2 AND provider_charge_id IS NULL AND status IN ('criando','erro') AND (provider_creation_lease_until IS NULL OR provider_creation_lease_until<=now()) RETURNING id")
-                .bind(firm_id).bind(charge_id).select_one_as::<(i64,)>().await
+            tx.query("UPDATE finance_charges SET provider_creation_lease_until=now()+interval '10 minutes',credential_version_snapshot=$1,updated_at=now() WHERE firm_id=$2 AND id=$3 AND provider_charge_id IS NULL AND status NOT IN ('recebido','pago_simulado','cancelado','pago_apos_cancelamento','refundado') AND (provider_creation_lease_until IS NULL OR provider_creation_lease_until<=now()) RETURNING id")
+                .bind(connection.credential_version).bind(firm_id).bind(charge_id).select_one_as::<(i64,)>().await
         }).await?.is_some();
         if !claimed {
             return Ok(charge_id);
@@ -706,13 +745,24 @@ pub async fn create_charge<P: PaymentProvider>(
         };
         match found {
             Some(found) => found,
-            None => match provider.create_charge(&credentials, &input).await {
-                Ok(created) => created,
-                Err(error) => {
-                    set_charge_failed(firm_id, charge_id, "provider_error").await?;
-                    return Err(error);
+            None => {
+                if !matches!(
+                    status.as_str(),
+                    "criando" | "aguardando_dados" | "pendente" | "confirmado" | "erro"
+                ) || cancellation_error.is_some()
+                {
+                    db::query!("UPDATE finance_charges SET provider_creation_lease_until=NULL WHERE firm_id={firm_id} AND id={charge_id}")
+                        .update().await?;
+                    return Ok(charge_id);
                 }
-            },
+                match provider.create_charge(&credentials, &input).await {
+                    Ok(created) => created,
+                    Err(error) => {
+                        set_charge_failed(firm_id, charge_id, "provider_error").await?;
+                        return Err(error);
+                    }
+                }
+            }
         }
     };
     if result.id.is_empty()
@@ -729,12 +779,38 @@ pub async fn create_charge<P: PaymentProvider>(
             "O provedor retornou dados incompatíveis com a cobrança solicitada.",
         );
     }
-    // The provider ID is committed before the retryable instruction fetch, so a timeout never creates a second charge.
-    db::transaction(async |tx| {
-        tx.query("UPDATE finance_charges SET provider_charge_id=$1,provider_creation_lease_until=NULL,status=CASE WHEN status IN ('recebido','pago_simulado','cancelado','refundado','requer_conciliacao','cancelamento_pendente') THEN status ELSE 'aguardando_dados' END,updated_at=now() WHERE firm_id=$2 AND id=$3")
-            .bind(&result.id).bind(firm_id).bind(charge_id).update().await?;
-        Ok(())
-    }).await?;
+    // Save the remote ID before retryable instruction retrieval; the credential version guards in-flight rotations.
+    let creation_status = if result.status == "RECEIVED" {
+        "confirmado"
+    } else {
+        map_charge_status(&result.status)
+    };
+    let instruction_status = "aguardando_dados";
+    if provider_charge_id.is_none()
+        && !persist_provider_charge_id(
+            firm_id,
+            connection.id,
+            charge_id,
+            connection.credential_version,
+            &result,
+            instruction_status,
+            provider,
+            &credentials,
+        )
+        .await?
+    {
+        return validation_error(
+            "api_key",
+            "A chave do provedor mudou durante a criação; a cobrança foi cancelada.",
+        );
+    }
+    if provider_charge_id.is_some() {
+        db::transaction(async |tx| {
+            transition_charge_status_tx(tx, firm_id, charge_id, instruction_status, Some(&result.id), None).await?;
+            Ok(())
+        })
+        .await?;
+    }
     let (payment_payload, payment_line) = provider
         .payment_instructions(&credentials, &result.id, &input.kind)
         .await?;
@@ -743,10 +819,10 @@ pub async fn create_charge<P: PaymentProvider>(
     }
     let encrypted_payload = payment_payload.as_deref().map(crypt::encrypt_string).transpose()?;
     let encrypted_line = payment_line.as_deref().map(crypt::encrypt_string).transpose()?;
-    let status = map_charge_status(&result.status);
     db::transaction(async |tx| {
-        tx.query("UPDATE finance_charges SET status=CASE WHEN status IN ('recebido','pago_simulado','cancelado','refundado','requer_conciliacao','cancelamento_pendente') THEN status WHEN status='confirmado' AND $1='pendente' THEN status WHEN $1='recebido' THEN 'recebido' WHEN $1='confirmado' THEN 'confirmado' ELSE 'pendente' END,payment_payload_encrypted=$2,payment_line_encrypted=$3,updated_at=now() WHERE firm_id=$4 AND id=$5")
-            .bind(status).bind(encrypted_payload.as_deref()).bind(encrypted_line.as_deref()).bind(firm_id).bind(charge_id).update().await?;
+        let next_status = transition_charge_status_tx(tx, firm_id, charge_id, creation_status, Some(&result.id), None).await?;
+        tx.query("UPDATE finance_charges SET status=$1,payment_payload_encrypted=$2,payment_line_encrypted=$3,updated_at=now() WHERE firm_id=$4 AND id=$5")
+            .bind(next_status).bind(encrypted_payload.as_deref()).bind(encrypted_line.as_deref()).bind(firm_id).bind(charge_id).update().await?;
         Ok(())
     }).await?;
     Ok(charge_id)
@@ -764,7 +840,8 @@ pub async fn cancel_charge<P: PaymentProvider>(
         if !matches!(row.2.as_str(), "criando" | "aguardando_dados" | "pendente" | "confirmado" | "erro") {
             return validation_error("charge", "Esta cobrança não pode ser cancelada.");
         }
-        tx.query("UPDATE finance_charges SET status='cancelamento_pendente',cancellation_attempts=0,cancellation_next_attempt_at=now(),cancellation_error_code=NULL,updated_at=now() WHERE firm_id=$1 AND id=$2")
+        transition_charge_status_tx(tx, firm_id, charge_id, "cancelamento_pendente", None, None).await?;
+        tx.query("UPDATE finance_charges SET cancellation_attempts=0,cancellation_next_attempt_at=now(),cancellation_error_code=NULL,updated_at=now() WHERE firm_id=$1 AND id=$2")
             .bind(firm_id)
             .bind(charge_id)
             .update()
@@ -788,7 +865,7 @@ pub async fn validate_connection<P: PaymentProvider>(
     connection_id: i64,
     provider: &P,
 ) -> laravel::Result<bool> {
-    let connection = db::query!("SELECT id,public_id::text AS public_id,firm_id,provider,environment,credentials_encrypted,webhook_token_encrypted,settlement_account_id,provider_account_id,status FROM payment_provider_connections WHERE firm_id={firm_id} AND id={connection_id} AND status='active'")
+    let connection = db::query!("SELECT id,public_id::text AS public_id,firm_id,provider,environment,credentials_encrypted,webhook_token_encrypted,settlement_account_id,provider_account_id,credential_version,status FROM payment_provider_connections WHERE firm_id={firm_id} AND id={connection_id} AND status='active'")
         .select_one_as::<Connection>().await?.ok_or_else(|| laravel::abort(404))?;
     let credentials = credentials(&connection)?;
     if !provider.validate(&credentials, &connection.environment).await? {
@@ -850,6 +927,20 @@ pub async fn update_settlement_account(
     }).await
 }
 
+pub async fn ensure_settlement_account_exists(firm_id: i64, account_id: i64) -> laravel::Result<()> {
+    let account = db::query!("SELECT kind,active FROM finance_accounts WHERE firm_id={firm_id} AND id={account_id}")
+        .select_one_as::<(String, bool)>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    if account.0 != "banco" || !account.1 {
+        return validation_error(
+            "settlement_account_id",
+            "Selecione uma conta bancária ativa para os recebimentos.",
+        );
+    }
+    Ok(())
+}
+
 pub async fn rotate_connection_credentials(
     firm_id: i64,
     connection_id: i64,
@@ -857,7 +948,7 @@ pub async fn rotate_connection_credentials(
     provider_account_id: &str,
     user_id: i64,
 ) -> laravel::Result<String> {
-    let connection = db::query!("SELECT id,public_id::text AS public_id,firm_id,provider,environment,credentials_encrypted,webhook_token_encrypted,settlement_account_id,provider_account_id,status FROM payment_provider_connections WHERE firm_id={firm_id} AND id={connection_id}")
+    let connection = db::query!("SELECT id,public_id::text AS public_id,firm_id,provider,environment,credentials_encrypted,webhook_token_encrypted,settlement_account_id,provider_account_id,credential_version,status FROM payment_provider_connections WHERE firm_id={firm_id} AND id={connection_id}")
         .select_one_as::<Connection>().await?.ok_or_else(|| laravel::abort(404))?;
     if connection.provider != "asaas" {
         return validation_error("provider", "A integração Efí estará disponível em breve.");
@@ -867,11 +958,17 @@ pub async fn rotate_connection_credentials(
     let token = uuid::Uuid::new_v4().to_string();
     let encrypted_token = crypt::encrypt_string(&token)?;
     let reveal_id = db::transaction(async |tx| {
+        tx.query("SELECT id FROM firms WHERE id=$1 FOR UPDATE")
+            .bind(firm_id)
+            .select_as::<(i64,)>()
+            .await?
+            .first()
+            .ok_or_else(|| laravel::abort(404))?;
         let old_identity = tx.query("SELECT provider_account_id FROM payment_provider_connections WHERE firm_id=$1 AND id=$2 FOR UPDATE")
             .bind(firm_id).bind(connection_id).scalar::<Option<String>>().await?.flatten().ok_or_else(|| laravel::abort(404))?;
         let account_changed = old_identity != provider_account_id;
         if account_changed {
-            let has_nonfinal = tx.query("SELECT EXISTS(SELECT 1 FROM finance_charges WHERE firm_id=$1 AND connection_id=$2 AND status NOT IN ('recebido','pago_simulado','cancelado','refundado'))")
+            let has_nonfinal = tx.query("SELECT EXISTS(SELECT 1 FROM finance_charges WHERE firm_id=$1 AND connection_id=$2 AND status NOT IN ('recebido','pago_simulado','cancelado','pago_apos_cancelamento','refundado'))")
                 .bind(firm_id).bind(connection_id).scalar::<bool>().await?.unwrap_or(false);
             if has_nonfinal {
                 return validation_error("api_key", "A nova chave pertence a outra conta e há cobranças ainda não finalizadas.");
@@ -879,7 +976,7 @@ pub async fn rotate_connection_credentials(
             tx.query("UPDATE firms SET boleto_liberado=FALSE,boleto_confirmed_on=NULL,boleto_confirmation_reference=NULL,boleto_settings_verified_on=NULL,boleto_settings_reference=NULL,boleto_dashboard_verified_on=NULL,boleto_dashboard_reference=NULL,boleto_serasa_verified_on=NULL,boleto_serasa_reference=NULL WHERE id=$1")
                 .bind(firm_id).update().await?;
         }
-        tx.query("UPDATE payment_provider_connections SET credentials_encrypted=$1,webhook_token_encrypted=$2,provider_account_id=$3,status='active',credentials_updated_at=now(),updated_at=now() WHERE firm_id=$4 AND id=$5")
+        tx.query("UPDATE payment_provider_connections SET credentials_encrypted=$1,webhook_token_encrypted=$2,provider_account_id=$3,credential_version=credential_version+1,status='active',credentials_updated_at=now(),updated_at=now() WHERE firm_id=$4 AND id=$5")
             .bind(encrypted_credentials).bind(encrypted_token).bind(provider_account_id).bind(firm_id).bind(connection_id).update().await?;
         audit(tx, firm_id, user_id, "finance.payment_connection.rotated", "PaymentProviderConnection", connection_id, json!({"provider": "asaas", "account_changed": account_changed})).await?;
         store_secret_reveal_tx(tx, firm_id, connection_id, user_id, &token).await
@@ -1179,7 +1276,7 @@ pub async fn submit_webhook(public_id: &str, token: &str, payload: Value) -> lar
 }
 
 pub async fn authenticate_webhook(public_id: &str, token: &str) -> laravel::Result<Connection> {
-    let connection = db::query!("SELECT id,public_id::text AS public_id,firm_id,provider,environment,credentials_encrypted,webhook_token_encrypted,settlement_account_id,provider_account_id,status FROM payment_provider_connections WHERE public_id::text={public_id}")
+    let connection = db::query!("SELECT id,public_id::text AS public_id,firm_id,provider,environment,credentials_encrypted,webhook_token_encrypted,settlement_account_id,provider_account_id,credential_version,status FROM payment_provider_connections WHERE public_id::text={public_id}")
         .select_one_as::<Connection>().await?.ok_or_else(|| laravel::abort(401))?;
     if connection.provider != "asaas" || !constant_time_token_eq(connection.webhook_token_encrypted.as_str(), token) {
         return Err(laravel::abort(401));
@@ -1205,24 +1302,24 @@ pub async fn process_webhook_inbox<P: PaymentProvider>(provider: &P, limit: i64)
                  OR (status='processando' AND processing_lease_until<=now())
               ORDER BY received_at,id LIMIT $1 FOR UPDATE SKIP LOCKED
             )
-            UPDATE payment_webhook_inbox i SET status='processando',processing_lease_until=now()+interval '5 minutes'
-            FROM picked WHERE i.id=picked.id RETURNING i.id",
+            UPDATE payment_webhook_inbox i SET status='processando',claim_token=gen_random_uuid(),processing_lease_until=now()+interval '5 minutes'
+            FROM picked WHERE i.id=picked.id RETURNING i.id,i.claim_token::text",
         )
         .bind(limit)
-        .select_as::<(i64,)>()
+        .select_as::<(i64, String)>()
         .await
     })
     .await?;
     let mut processed = 0;
-    for (id,) in ids {
-        match process_webhook(id, provider).await {
+    for (id, claim_token) in ids {
+        match process_webhook(id, &claim_token, provider).await {
             Ok(()) => processed += 1,
             Err(code) => {
                 let terminal = matches!(
                     code.as_str(),
                     "wrong_firm" | "amount_mismatch" | "currency_mismatch" | "missing_charge"
                 );
-                record_webhook_failure(id, &code, terminal).await?;
+                record_webhook_failure(id, &claim_token, &code, terminal).await?;
             }
         }
     }
@@ -1236,18 +1333,19 @@ pub async fn process_pending_cancellations<P: PaymentProvider>(provider: &P, lim
                 SELECT id FROM finance_charges
                 WHERE status='cancelamento_pendente' AND cancellation_next_attempt_at<=now()
                   AND (cancellation_lease_until IS NULL OR cancellation_lease_until<=now())
+                  AND (provider_creation_lease_until IS NULL OR provider_creation_lease_until<=now())
                 ORDER BY cancellation_next_attempt_at,id LIMIT $1 FOR UPDATE SKIP LOCKED
             )
-            UPDATE finance_charges c SET cancellation_lease_until=now()+interval '5 minutes',updated_at=now()
-            FROM picked WHERE c.id=picked.id RETURNING c.id",
+            UPDATE finance_charges c SET cancellation_lease_until=now()+interval '5 minutes',cancellation_claim_token=gen_random_uuid(),updated_at=now()
+            FROM picked WHERE c.id=picked.id RETURNING c.id,c.cancellation_claim_token::text",
         )
         .bind(limit)
-        .select_as::<(i64,)>()
+        .select_as::<(i64,String)>()
         .await
     })
     .await?;
     let mut processed = 0;
-    for (charge_id,) in ids {
+    for (charge_id, claim_token) in ids {
         let charge = db::query!("SELECT firm_id,connection_id,provider_charge_id,external_reference,status FROM finance_charges WHERE id={charge_id}")
             .select_one_as::<(i64,i64,Option<String>,Option<String>,String)>().await?;
         let Some((firm_id, connection_id, provider_charge_id, external_reference, status)) = charge else {
@@ -1256,16 +1354,16 @@ pub async fn process_pending_cancellations<P: PaymentProvider>(provider: &P, lim
         if status != "cancelamento_pendente" {
             continue;
         }
-        let connection = db::query!("SELECT id,public_id::text AS public_id,firm_id,provider,environment,credentials_encrypted,webhook_token_encrypted,settlement_account_id,provider_account_id,status FROM payment_provider_connections WHERE firm_id={firm_id} AND id={connection_id}")
+        let connection = db::query!("SELECT id,public_id::text AS public_id,firm_id,provider,environment,credentials_encrypted,webhook_token_encrypted,settlement_account_id,provider_account_id,credential_version,status FROM payment_provider_connections WHERE firm_id={firm_id} AND id={connection_id}")
             .select_one_as::<Connection>().await?;
         let Some(connection) = connection else {
-            record_cancellation_failure(firm_id, charge_id, "connection_missing").await?;
+            record_cancellation_failure(firm_id, charge_id, &claim_token, "connection_missing").await?;
             continue;
         };
         let credentials = match credentials(&connection) {
             Ok(credentials) => credentials,
             Err(_) => {
-                record_cancellation_failure(firm_id, charge_id, "credential_error").await?;
+                record_cancellation_failure(firm_id, charge_id, &claim_token, "credential_error").await?;
                 continue;
             }
         };
@@ -1275,7 +1373,7 @@ pub async fn process_pending_cancellations<P: PaymentProvider>(provider: &P, lim
                 Some(reference) => match provider.find_charge_by_reference(&credentials, reference).await {
                     Ok(found) => found.map(|charge| charge.id),
                     Err(_) => {
-                        record_cancellation_failure(firm_id, charge_id, "lookup_error").await?;
+                        record_cancellation_failure(firm_id, charge_id, &claim_token, "lookup_error").await?;
                         continue;
                     }
                 },
@@ -1283,28 +1381,52 @@ pub async fn process_pending_cancellations<P: PaymentProvider>(provider: &P, lim
             },
         };
         if let Some(provider_charge_id) = provider_charge_id.as_deref() {
-            db::query!("UPDATE finance_charges SET provider_charge_id=COALESCE(provider_charge_id,{provider_charge_id}) WHERE firm_id={firm_id} AND id={charge_id}")
+            db::query!("UPDATE finance_charges SET provider_charge_id=COALESCE(provider_charge_id,{provider_charge_id}) WHERE firm_id={firm_id} AND id={charge_id} AND cancellation_claim_token={claim_token}::uuid AND status='cancelamento_pendente'")
                 .update().await?;
             if provider.cancel_charge(&credentials, provider_charge_id).await.is_err() {
-                record_cancellation_failure(firm_id, charge_id, "provider_cancel_error").await?;
+                record_cancellation_failure(firm_id, charge_id, &claim_token, "provider_cancel_error").await?;
                 continue;
             }
         }
-        db::query!("UPDATE finance_charges SET status='cancelado',cancellation_lease_until=NULL,cancellation_error_code=NULL,updated_at=now() WHERE firm_id={firm_id} AND id={charge_id} AND status='cancelamento_pendente'")
-            .update().await?;
-        processed += 1;
+        if complete_cancellation(firm_id, charge_id, &claim_token).await? {
+            processed += 1;
+        }
     }
     Ok(processed)
 }
 
-async fn record_cancellation_failure(firm_id: i64, charge_id: i64, code: &str) -> laravel::Result<()> {
-    db::query!("UPDATE finance_charges SET cancellation_attempts=LEAST(cancellation_attempts+1,8),status=CASE WHEN cancellation_attempts>=7 THEN 'erro' ELSE 'cancelamento_pendente' END,cancellation_error_code={code},cancellation_lease_until=NULL,cancellation_next_attempt_at=now()+make_interval(secs => LEAST(3600,30*power(2,LEAST(cancellation_attempts,7)))::int),updated_at=now() WHERE firm_id={firm_id} AND id={charge_id} AND status='cancelamento_pendente'")
-        .update().await?;
-    Ok(())
+async fn record_cancellation_failure(
+    firm_id: i64,
+    charge_id: i64,
+    claim_token: &str,
+    code: &str,
+) -> laravel::Result<()> {
+    db::transaction(async |tx| {
+        let attempts = tx.query("SELECT cancellation_attempts FROM finance_charges WHERE firm_id=$1 AND id=$2 AND status='cancelamento_pendente' AND cancellation_claim_token=$3::uuid FOR UPDATE")
+            .bind(firm_id).bind(charge_id).bind(claim_token).scalar::<i16>().await?;
+        let Some(attempts) = attempts else { return Ok(()) };
+        let next = if attempts >= 7 { "erro" } else { "cancelamento_pendente" };
+        transition_charge_status_tx(tx, firm_id, charge_id, next, None, Some(code)).await?;
+        tx.query("UPDATE finance_charges SET cancellation_attempts=LEAST(cancellation_attempts+1,8),cancellation_error_code=$1,cancellation_lease_until=NULL,cancellation_claim_token=NULL,cancellation_next_attempt_at=now()+make_interval(secs => LEAST(3600,30*power(2,LEAST(cancellation_attempts,7)))::int),updated_at=now() WHERE firm_id=$2 AND id=$3 AND cancellation_claim_token=$4::uuid AND status=$5")
+            .bind(code).bind(firm_id).bind(charge_id).bind(claim_token).bind(next).update().await?;
+        Ok(())
+    }).await
 }
 
-async fn process_webhook<P: PaymentProvider>(inbox_id: i64, provider: &P) -> Result<(), String> {
-    let inbox = db::query!("SELECT id,firm_id,connection_id,provider,provider_event_id,payload_encrypted FROM payment_webhook_inbox WHERE id={inbox_id} AND status='processando'")
+async fn complete_cancellation(firm_id: i64, charge_id: i64, claim_token: &str) -> laravel::Result<bool> {
+    db::transaction(async |tx| {
+        let claimed = !tx.query("SELECT id FROM finance_charges WHERE firm_id=$1 AND id=$2 AND cancellation_claim_token=$3::uuid AND status='cancelamento_pendente' AND cancellation_lease_until>now() FOR UPDATE")
+            .bind(firm_id).bind(charge_id).bind(claim_token).select_as::<(i64,)>().await?.is_empty();
+        if !claimed { return Ok(false); }
+        transition_charge_status_tx(tx, firm_id, charge_id, "cancelado", None, None).await?;
+        tx.query("UPDATE finance_charges SET cancellation_lease_until=NULL,cancellation_claim_token=NULL,cancellation_error_code=NULL,updated_at=now() WHERE firm_id=$1 AND id=$2 AND cancellation_claim_token=$3::uuid AND status='cancelado'")
+            .bind(firm_id).bind(charge_id).bind(claim_token).update().await?;
+        Ok(true)
+    }).await
+}
+
+async fn process_webhook<P: PaymentProvider>(inbox_id: i64, claim_token: &str, provider: &P) -> Result<(), String> {
+    let inbox = db::query!("SELECT id,firm_id,connection_id,provider,provider_event_id,payload_encrypted FROM payment_webhook_inbox WHERE id={inbox_id} AND status='processando' AND claim_token={claim_token}::uuid AND processing_lease_until>now()")
         .select_one_as::<(i64,i64,i64,String,String,Encrypted<String>)>().await
         .map_err(|_| "database_error".to_owned())?;
     let Some((_, firm_id, connection_id, provider_name, _, encrypted_payload)) = inbox else {
@@ -1315,7 +1437,7 @@ async fn process_webhook<P: PaymentProvider>(inbox_id: i64, provider: &P) -> Res
     let payment = payload.get("payment").cloned().unwrap_or(Value::Null);
     let billing_type = payment.get("billingType").and_then(Value::as_str).unwrap_or_default();
     if event == "PAYMENT_RECEIVED_IN_CASH" || (event == "PAYMENT_RECEIVED" && billing_type == "RECEIVED_IN_CASH") {
-        record_webhook_result(inbox_id, "ignorado", None)
+        record_webhook_result(inbox_id, claim_token, "ignorado", None)
             .await
             .map_err(|_| "database_error".to_owned())?;
         return Ok(());
@@ -1323,19 +1445,19 @@ async fn process_webhook<P: PaymentProvider>(inbox_id: i64, provider: &P) -> Res
     let event_charge_id = payment.get("id").and_then(Value::as_str);
     let external_reference = payment.get("externalReference").and_then(Value::as_str);
     if event_charge_id.is_none() && external_reference.is_none() {
-        record_webhook_result(inbox_id, "ignorado", None)
+        record_webhook_result(inbox_id, claim_token, "ignorado", None)
             .await
             .map_err(|_| "database_error".to_owned())?;
         return Ok(());
     }
     let charge = db::query!("SELECT id,title_id,amount_cents,kind,status,external_reference,provider_charge_id FROM finance_charges WHERE firm_id={firm_id} AND connection_id={connection_id} AND provider={provider_name} AND (({event_charge_id}::text IS NOT NULL AND provider_charge_id={event_charge_id}) OR ({external_reference}::text IS NOT NULL AND external_reference={external_reference})) ORDER BY id DESC LIMIT 1")
         .select_one_as::<(i64,i64,i64,String,String,Option<String>,Option<String>)>().await.map_err(|_| "database_error".to_owned())?;
-    let Some((charge_id, title_id, amount_cents, kind, _charge_status, saved_external_reference, saved_provider_id)) =
+    let Some((charge_id, title_id, amount_cents, kind, charge_status, saved_external_reference, saved_provider_id)) =
         charge
     else {
         return Err("wrong_firm".to_owned());
     };
-    let connection = db::query!("SELECT id,public_id::text AS public_id,firm_id,provider,environment,credentials_encrypted,webhook_token_encrypted,settlement_account_id,provider_account_id,status FROM payment_provider_connections WHERE firm_id={firm_id} AND id={connection_id} AND provider={provider_name}")
+    let connection = db::query!("SELECT id,public_id::text AS public_id,firm_id,provider,environment,credentials_encrypted,webhook_token_encrypted,settlement_account_id,provider_account_id,credential_version,status FROM payment_provider_connections WHERE firm_id={firm_id} AND id={connection_id} AND provider={provider_name}")
         .select_one_as::<Connection>().await.map_err(|_| "database_error".to_owned())?
         .ok_or_else(|| "wrong_firm".to_owned())?;
 
@@ -1356,12 +1478,14 @@ async fn process_webhook<P: PaymentProvider>(inbox_id: i64, provider: &P) -> Res
             _ => None,
         };
         db::transaction(async |tx| {
+            tx.query("SELECT id FROM firms WHERE id=$1 FOR SHARE")
+                .bind(firm_id).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
+            require_webhook_claim_tx(tx, inbox_id, claim_token).await?;
             if let Some(status) = sandbox_status {
-                tx.query("UPDATE finance_charges SET status=CASE WHEN status IN ('recebido','cancelamento_pendente','cancelado','refundado','requer_conciliacao') THEN status WHEN status='pago_simulado' AND $1 IN ('confirmado','pendente','cancelado') THEN status WHEN status='confirmado' AND $1='pendente' THEN status ELSE $1 END,updated_at=now() WHERE firm_id=$2 AND id=$3")
-                    .bind(status).bind(firm_id).bind(charge_id).update().await?;
+                transition_charge_status_tx(tx, firm_id, charge_id, status, event_charge_id, None).await?;
             }
-            tx.query("UPDATE payment_webhook_inbox SET status=$1,charge_id=$2,attempts=attempts+1,processed_at=now(),processing_lease_until=NULL,last_error_code=NULL WHERE id=$3")
-                .bind(if sandbox_status.is_some() { "processado" } else { "ignorado" }).bind(charge_id).bind(inbox_id).update().await?;
+            tx.query("UPDATE payment_webhook_inbox SET status=$1,charge_id=$2,attempts=attempts+1,processed_at=now(),processing_lease_until=NULL,claim_token=NULL,last_error_code=NULL WHERE id=$3 AND claim_token=$4::uuid AND status='processando' AND processing_lease_until>now()")
+                .bind(if sandbox_status.is_some() { "processado" } else { "ignorado" }).bind(charge_id).bind(inbox_id).bind(claim_token).update().await?;
             Ok(())
         }).await.map_err(|_| "database_error".to_owned())?;
         return Ok(());
@@ -1370,10 +1494,12 @@ async fn process_webhook<P: PaymentProvider>(inbox_id: i64, provider: &P) -> Res
     match event {
         "PAYMENT_CONFIRMED" => {
             db::transaction(async |tx| {
-                tx.query("UPDATE finance_charges SET status=CASE WHEN status IN ('recebido','pago_simulado','cancelamento_pendente','cancelado','refundado','requer_conciliacao') THEN status ELSE 'confirmado' END,updated_at=now() WHERE firm_id=$1 AND id=$2")
-                    .bind(firm_id).bind(charge_id).update().await?;
-                tx.query("UPDATE payment_webhook_inbox SET status='processado',charge_id=$1,attempts=attempts+1,processed_at=now(),processing_lease_until=NULL,last_error_code=NULL WHERE id=$2")
-                    .bind(charge_id).bind(inbox_id).update().await?;
+                tx.query("SELECT id FROM firms WHERE id=$1 FOR SHARE")
+                    .bind(firm_id).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
+                require_webhook_claim_tx(tx, inbox_id, claim_token).await?;
+                transition_charge_status_tx(tx, firm_id, charge_id, "confirmado", event_charge_id, None).await?;
+                tx.query("UPDATE payment_webhook_inbox SET status='processado',charge_id=$1,attempts=attempts+1,processed_at=now(),processing_lease_until=NULL,claim_token=NULL,last_error_code=NULL WHERE id=$2 AND claim_token=$3::uuid AND status='processando' AND processing_lease_until>now()")
+                    .bind(charge_id).bind(inbox_id).bind(claim_token).update().await?;
                 Ok(())
             }).await.map_err(|_| "database_error".to_owned())?;
             return Ok(());
@@ -1390,14 +1516,22 @@ async fn process_webhook<P: PaymentProvider>(inbox_id: i64, provider: &P) -> Res
                 .or(saved_provider_id.as_deref())
                 .or(external_reference)
                 .unwrap_or_default();
-            create_refund_review_task(firm_id, connection_id, charge_id, inbox_id, provider_payment_id)
-                .await
-                .map_err(|_| "database_error".to_owned())?;
+            create_refund_review_task(
+                firm_id,
+                connection_id,
+                charge_id,
+                inbox_id,
+                claim_token,
+                provider_payment_id,
+                event,
+            )
+            .await
+            .map_err(|_| "database_error".to_owned())?;
             return Ok(());
         }
         "PAYMENT_RECEIVED" => {}
         _ => {
-            record_webhook_result(inbox_id, "ignorado", None)
+            record_webhook_result(inbox_id, claim_token, "ignorado", None)
                 .await
                 .map_err(|_| "database_error".to_owned())?;
             return Ok(());
@@ -1407,7 +1541,11 @@ async fn process_webhook<P: PaymentProvider>(inbox_id: i64, provider: &P) -> Res
     // A settled or cancelled title cannot receive a ledger posting. If the signed event amount
     // matches our charge, route it to manual reconciliation before a provider cancellation can
     // make the re-fetched status look like a transient failure.
-    if payment.get("value").and_then(value_cents) != Some(amount_cents) {
+    let paid_gross_cents = payment
+        .get("value")
+        .and_then(value_cents)
+        .ok_or_else(|| "amount_mismatch".to_owned())?;
+    if paid_gross_cents < amount_cents {
         return Err("amount_mismatch".to_owned());
     }
     if payment
@@ -1425,10 +1563,12 @@ async fn process_webhook<P: PaymentProvider>(inbox_id: i64, provider: &P) -> Res
             .unwrap_or(false);
         if already_booked {
             db::transaction(async |tx| {
-                tx.query("UPDATE finance_charges SET status=CASE WHEN status IN ('pago_simulado','cancelamento_pendente','cancelado','refundado','requer_conciliacao') THEN status ELSE 'recebido' END,provider_charge_id=COALESCE(provider_charge_id,$1),updated_at=now() WHERE firm_id=$2 AND id=$3")
-                    .bind(provider_payment_id).bind(firm_id).bind(charge_id).update().await?;
-                tx.query("UPDATE payment_webhook_inbox SET status='processado',charge_id=$1,attempts=attempts+1,processed_at=now(),processing_lease_until=NULL,last_error_code=NULL WHERE id=$2")
-                    .bind(charge_id).bind(inbox_id).update().await?;
+                require_webhook_claim_tx(tx, inbox_id, claim_token).await?;
+                tx.query("SELECT id FROM firms WHERE id=$1 FOR SHARE")
+                    .bind(firm_id).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
+                transition_charge_status_tx(tx, firm_id, charge_id, "recebido", Some(provider_payment_id), None).await?;
+                tx.query("UPDATE payment_webhook_inbox SET status='processado',charge_id=$1,attempts=attempts+1,processed_at=now(),processing_lease_until=NULL,claim_token=NULL,last_error_code=NULL WHERE id=$2 AND claim_token=$3::uuid AND status='processando' AND processing_lease_until>now()")
+                    .bind(charge_id).bind(inbox_id).bind(claim_token).update().await?;
                 Ok(())
             })
             .await
@@ -1441,6 +1581,13 @@ async fn process_webhook<P: PaymentProvider>(inbox_id: i64, provider: &P) -> Res
         .or(external_reference)
         .unwrap_or_default();
     let requires_reconciliation = db::transaction(async |tx| {
+        tx.query("SELECT id FROM firms WHERE id=$1 FOR SHARE")
+            .bind(firm_id)
+            .select_as::<(i64,)>()
+            .await?
+            .first()
+            .ok_or_else(|| laravel::abort(404))?;
+        require_webhook_claim_tx(tx, inbox_id, claim_token).await?;
         let title = tx
             .query("SELECT amount_cents,status FROM finance_titles WHERE firm_id=$1 AND id=$2 FOR UPDATE")
             .bind(firm_id)
@@ -1456,9 +1603,18 @@ async fn process_webhook<P: PaymentProvider>(inbox_id: i64, provider: &P) -> Res
             .await?
             .unwrap_or(0);
         let remaining = title.0.checked_sub(paid).unwrap_or(0);
+        tx.query("SELECT id FROM finance_charges WHERE firm_id=$1 AND id=$2 FOR UPDATE")
+            .bind(firm_id)
+            .bind(charge_id)
+            .select_as::<(i64,)>()
+            .await?
+            .first()
+            .ok_or_else(|| laravel::abort(404))?;
+        let late_after_cancellation = matches!(charge_status.as_str(), "cancelado" | "cancelamento_pendente" | "pago_apos_cancelamento");
         if title.1 == "cancelado"
             || !matches!(title.1.as_str(), "aberto" | "parcial")
             || amount_cents > remaining
+            || late_after_cancellation
         {
             create_reconciliation_task_tx(
                 tx,
@@ -1466,8 +1622,11 @@ async fn process_webhook<P: PaymentProvider>(inbox_id: i64, provider: &P) -> Res
                 connection_id,
                 charge_id,
                 inbox_id,
+                claim_token,
                 reconciliation_payment_id,
                 &provider_name,
+                "reconcile_unmatched_receipt",
+                late_after_cancellation,
             )
             .await?;
             Ok(true)
@@ -1519,7 +1678,7 @@ async fn process_webhook<P: PaymentProvider>(inbox_id: i64, provider: &P) -> Res
     if checked.status != "RECEIVED" {
         return Err("provider_not_received".into());
     }
-    if payment.get("value").and_then(value_cents) != Some(amount_cents) {
+    if payment.get("value").and_then(value_cents) != Some(paid_gross_cents) {
         return Err("amount_mismatch".into());
     }
     let payment_id = checked
@@ -1540,47 +1699,51 @@ async fn process_webhook<P: PaymentProvider>(inbox_id: i64, provider: &P) -> Res
         .select_one_as::<(i64,i64)>().await.map_err(|_| "database_error".to_owned())?
         .ok_or_else(|| "wrong_firm".to_owned())?;
     db::transaction(async |tx| {
-        // Match the finance service lock order (title, then charge) so a manual title settlement cannot race a receipt.
-        let title = tx.query("SELECT amount_cents,status FROM finance_titles WHERE firm_id=$1 AND id=$2 FOR UPDATE")
-            .bind(firm_id).bind(title_id).select_one_as::<(i64,String)>().await?.ok_or_else(|| laravel::abort(404))?;
-        tx.query("SELECT id FROM finance_charges WHERE firm_id=$1 AND id=$2 FOR UPDATE")
-            .bind(firm_id).bind(charge_id).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
-        let existing_receipt = tx.query("SELECT entry_id FROM finance_charge_settlements WHERE firm_id=$1 AND provider=$2 AND provider_payment_id=$3 AND kind='receipt'")
-            .bind(firm_id).bind(provider_name.as_str()).bind(payment_id).scalar::<i64>().await?;
-        if existing_receipt.is_some() {
-            tx.query("UPDATE finance_charges SET status=CASE WHEN status IN ('cancelado','refundado','requer_conciliacao') THEN status ELSE 'recebido' END,provider_charge_id=COALESCE(provider_charge_id,$1),updated_at=now() WHERE firm_id=$2 AND id=$3")
-                .bind(provider_charge_id).bind(firm_id).bind(charge_id).update().await?;
-            tx.query("UPDATE payment_webhook_inbox SET status='processado',charge_id=$1,attempts=attempts+1,processed_at=now(),processing_lease_until=NULL,last_error_code=NULL WHERE id=$2")
-                .bind(charge_id).bind(inbox_id).update().await?;
-            return Ok(());
-        }
-        let paid = tx.query("SELECT COALESCE(sum(principal_cents),0)::bigint FROM finance_title_settlements WHERE firm_id=$1 AND title_id=$2 AND reversed_by_entry_id IS NULL")
-            .bind(firm_id).bind(title_id).scalar::<i64>().await?.unwrap_or(0);
-        let remaining = title.0.checked_sub(paid).unwrap_or(0);
-        if title.1 == "cancelado" || !matches!(title.1.as_str(), "aberto" | "parcial") || amount_cents > remaining {
-            create_reconciliation_task_tx(tx, firm_id, connection_id, charge_id, inbox_id, payment_id, &provider_name)
-                .await?;
-            return Ok(());
-        }
-        finance::settle_provider_charge_in_transaction(
+        tx.query("SELECT id FROM firms WHERE id=$1 FOR SHARE")
+            .bind(firm_id)
+            .select_as::<(i64,)>()
+            .await?
+            .first()
+            .ok_or_else(|| laravel::abort(404))?;
+        require_webhook_claim_tx(tx, inbox_id, claim_token).await?;
+        let settlement = finance::settle_provider_charge_in_transaction(
             tx,
             firm_id,
             title_id,
             finance::NewSettlement {
                 account_id,
                 principal_cents: amount_cents,
-                acrescimo_cents: 0,
+                acrescimo_cents: paid_gross_cents - amount_cents,
                 desconto_cents: 0,
                 paid_on,
                 created_by,
                 audit_user_id: user_id,
             },
             finance::ProviderSettlement { provider: &provider_name, provider_payment_id: payment_id, charge_id, net_cents },
-        ).await?;
-        tx.query("UPDATE finance_charges SET status='recebido',provider_charge_id=COALESCE(provider_charge_id,$1),updated_at=now() WHERE firm_id=$2 AND id=$3 AND status NOT IN ('cancelado','refundado','requer_conciliacao')")
-            .bind(provider_charge_id).bind(firm_id).bind(charge_id).update().await?;
-        tx.query("UPDATE payment_webhook_inbox SET status='processado',charge_id=$1,attempts=attempts+1,processed_at=now(),processing_lease_until=NULL,last_error_code=NULL WHERE id=$2")
-            .bind(charge_id).bind(inbox_id).update().await?;
+        )
+        .await?;
+        if let finance::ProviderSettlementOutcome::RequiresReconciliation {
+            late_after_cancellation,
+        } = settlement
+        {
+            create_reconciliation_task_tx(
+                tx,
+                firm_id,
+                connection_id,
+                charge_id,
+                inbox_id,
+                claim_token,
+                payment_id,
+                &provider_name,
+                "reconcile_unmatched_receipt",
+                late_after_cancellation,
+            )
+            .await?;
+            return Ok(());
+        }
+        transition_charge_status_tx(tx, firm_id, charge_id, "recebido", Some(provider_charge_id), None).await?;
+        tx.query("UPDATE payment_webhook_inbox SET status='processado',charge_id=$1,attempts=attempts+1,processed_at=now(),processing_lease_until=NULL,claim_token=NULL,last_error_code=NULL WHERE id=$2 AND claim_token=$3::uuid AND status='processando' AND processing_lease_until>now()")
+            .bind(charge_id).bind(inbox_id).bind(claim_token).update().await?;
         Ok(())
     }).await.map_err(|_| "database_error".to_owned())?;
     let _ = kind;
@@ -1633,13 +1796,35 @@ fn decimal_json_cents(value: &str) -> Option<i64> {
     scaled.parse::<i64>().ok()
 }
 
-async fn record_webhook_result(inbox_id: i64, status: &str, code: Option<&str>) -> laravel::Result<()> {
-    db::query!("UPDATE payment_webhook_inbox SET status={status},attempts=attempts+1,processed_at=now(),processing_lease_until=NULL,last_error_code={code} WHERE id={inbox_id}").update().await?;
+async fn record_webhook_result(
+    inbox_id: i64,
+    claim_token: &str,
+    status: &str,
+    code: Option<&str>,
+) -> laravel::Result<()> {
+    db::query!("UPDATE payment_webhook_inbox SET status={status},attempts=attempts+1,processed_at=now(),processing_lease_until=NULL,claim_token=NULL,last_error_code={code} WHERE id={inbox_id} AND status='processando' AND claim_token={claim_token}::uuid AND processing_lease_until>now()")
+        .update().await?;
     Ok(())
 }
 
-async fn record_webhook_failure(inbox_id: i64, code: &str, terminal: bool) -> laravel::Result<()> {
-    db::query!("UPDATE payment_webhook_inbox SET attempts=LEAST(attempts+1,8),status=CASE WHEN {terminal} OR attempts>=7 THEN 'erro' ELSE 'pendente' END,last_error_code={code},processing_lease_until=NULL,next_attempt_at=now()+make_interval(secs => LEAST(3600,30*power(2,LEAST(attempts,7)))::int) WHERE id={inbox_id}").update().await?;
+async fn record_webhook_failure(inbox_id: i64, claim_token: &str, code: &str, terminal: bool) -> laravel::Result<()> {
+    db::query!("UPDATE payment_webhook_inbox SET attempts=LEAST(attempts+1,8),status=CASE WHEN {terminal} OR attempts>=7 THEN 'erro' ELSE 'pendente' END,last_error_code={code},processing_lease_until=NULL,claim_token=NULL,next_attempt_at=now()+make_interval(secs => LEAST(3600,30*power(2,LEAST(attempts,7)))::int) WHERE id={inbox_id} AND status='processando' AND claim_token={claim_token}::uuid AND processing_lease_until>now()")
+        .update().await?;
+    Ok(())
+}
+
+async fn require_webhook_claim_tx(
+    tx: &mut AnyTransaction<'_>,
+    inbox_id: i64,
+    claim_token: &str,
+) -> laravel::Result<()> {
+    tx.query("SELECT id FROM payment_webhook_inbox WHERE id=$1 AND status='processando' AND claim_token=$2::uuid AND processing_lease_until>now() FOR UPDATE")
+        .bind(inbox_id)
+        .bind(claim_token)
+        .select_as::<(i64,)>()
+        .await?
+        .first()
+        .ok_or_else(|| laravel::abort(409))?;
     Ok(())
 }
 
@@ -1648,17 +1833,21 @@ async fn create_refund_review_task(
     connection_id: i64,
     charge_id: i64,
     inbox_id: i64,
+    claim_token: &str,
     provider_payment_id: &str,
+    event_kind: &str,
 ) -> laravel::Result<()> {
     db::transaction(async |tx| {
+        tx.query("SELECT id FROM firms WHERE id=$1 FOR SHARE")
+            .bind(firm_id).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
+        require_webhook_claim_tx(tx, inbox_id, claim_token).await?;
         let user_id = payment_task_actor(tx, firm_id, connection_id).await?;
-        create_idempotent_payment_task(tx, firm_id, connection_id, charge_id, provider_payment_id, "refund_review", user_id,
+        create_idempotent_payment_task(tx, firm_id, connection_id, charge_id, provider_payment_id, event_kind, user_id,
             "Revisar estorno de cobrança recebida", "Estorno, estorno parcial ou contestação do provedor: revisar manualmente a baixa financeira.").await?;
-        tx.query("UPDATE finance_charges SET status=CASE WHEN status IN ('cancelado','requer_conciliacao') THEN status ELSE 'refundado' END,updated_at=now() WHERE firm_id=$1 AND id=$2")
-            .bind(firm_id).bind(charge_id).update().await?;
+        transition_charge_status_tx(tx, firm_id, charge_id, "refundado", None, None).await?;
         audit(tx, firm_id, user_id, "finance.charge.refund_received", "FinanceCharge", charge_id, json!({"kind": "refund"})).await?;
-        tx.query("UPDATE payment_webhook_inbox SET status='processado',charge_id=$1,attempts=attempts+1,processed_at=now(),processing_lease_until=NULL,last_error_code=NULL WHERE id=$2")
-            .bind(charge_id).bind(inbox_id).update().await?;
+        tx.query("UPDATE payment_webhook_inbox SET status='processado',charge_id=$1,attempts=attempts+1,processed_at=now(),processing_lease_until=NULL,claim_token=NULL,last_error_code=NULL WHERE id=$2 AND claim_token=$3::uuid AND status='processando' AND processing_lease_until>now()")
+            .bind(charge_id).bind(inbox_id).bind(claim_token).update().await?;
         Ok(())
     }).await
 }
@@ -1689,7 +1878,7 @@ async fn create_idempotent_payment_task(
         .ok_or_else(|| laravel::abort(404))?;
     let task_id = tx.query("INSERT INTO tasks(firm_id,area,title,description,status,priority,created_by_id,created_at,updated_at) VALUES($1,'adm',$2,$3,'todo','high',$4,now(),now()) RETURNING id")
         .bind(firm_id).bind(title).bind(description).bind(actor_id).insert_returning_id().await?.ok_or_else(|| laravel::abort(500))?;
-    let linked_task = tx.query("INSERT INTO payment_event_tasks(firm_id,provider,provider_payment_id,task_kind,task_id,charge_id) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(firm_id,provider,provider_payment_id,task_kind) DO NOTHING RETURNING task_id")
+    let linked_task = tx.query("INSERT INTO payment_event_tasks(firm_id,provider,provider_payment_id,task_kind,task_id,charge_id) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(firm_id,charge_id,task_kind) DO NOTHING RETURNING task_id")
         .bind(firm_id).bind(provider.as_str()).bind(provider_payment_id).bind(task_kind).bind(task_id).bind(charge_id).select_one_as::<(i64,)>().await?;
     if linked_task.is_none() {
         tx.query("DELETE FROM tasks WHERE firm_id=$1 AND id=$2")
@@ -1701,15 +1890,20 @@ async fn create_idempotent_payment_task(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn create_reconciliation_task_tx(
     tx: &mut AnyTransaction<'_>,
     firm_id: i64,
     connection_id: i64,
     charge_id: i64,
     inbox_id: i64,
+    claim_token: &str,
     provider_payment_id: &str,
     provider: &str,
+    event_kind: &str,
+    late_after_cancellation: bool,
 ) -> laravel::Result<()> {
+    require_webhook_claim_tx(tx, inbox_id, claim_token).await?;
     let actor_id = payment_task_actor(tx, firm_id, connection_id).await?;
     create_idempotent_payment_task(
         tx,
@@ -1717,19 +1911,27 @@ async fn create_reconciliation_task_tx(
         connection_id,
         charge_id,
         provider_payment_id,
-        "reconcile_unmatched_receipt",
+        event_kind,
         actor_id,
         "Pagamento recebido sem título em aberto — conciliar",
         "O provedor informou um recebimento sem título em aberto. Concilie manualmente; nenhum lançamento foi criado.",
     )
     .await?;
-    tx.query("UPDATE finance_charges SET status='requer_conciliacao',updated_at=now() WHERE firm_id=$1 AND id=$2")
-        .bind(firm_id)
-        .bind(charge_id)
-        .update()
-        .await?;
-    tx.query("UPDATE payment_webhook_inbox SET status='requer_conciliacao',charge_id=$1,attempts=attempts+1,processed_at=now(),processing_lease_until=NULL,last_error_code=NULL WHERE id=$2")
-        .bind(charge_id).bind(inbox_id).update().await?;
+    transition_charge_status_tx(
+        tx,
+        firm_id,
+        charge_id,
+        if late_after_cancellation {
+            "pago_apos_cancelamento"
+        } else {
+            "requer_conciliacao"
+        },
+        None,
+        None,
+    )
+    .await?;
+    tx.query("UPDATE payment_webhook_inbox SET status='requer_conciliacao',charge_id=$1,attempts=attempts+1,processed_at=now(),processing_lease_until=NULL,claim_token=NULL,last_error_code=NULL WHERE id=$2 AND claim_token=$3::uuid AND status='processando' AND processing_lease_until>now()")
+        .bind(charge_id).bind(inbox_id).bind(claim_token).update().await?;
     audit(
         tx,
         firm_id,
@@ -1762,11 +1964,170 @@ fn map_charge_status(status: &str) -> &'static str {
     }
 }
 
-async fn set_charge_failed(firm_id: i64, charge_id: i64, _error_code: &str) -> laravel::Result<()> {
-    let error_code = _error_code;
-    db::query!("UPDATE finance_charges SET status='erro',last_error_code={error_code},provider_creation_lease_until=NULL,updated_at=now() WHERE firm_id={firm_id} AND id={charge_id}")
+fn next_charge_status(current: &str, proposed: &str) -> String {
+    match current {
+        "recebido" => {
+            if proposed == "refundado" {
+                "refundado".to_owned()
+            } else {
+                "recebido".to_owned()
+            }
+        }
+        "pago_simulado" => "pago_simulado".to_owned(),
+        "pago_apos_cancelamento" => "pago_apos_cancelamento".to_owned(),
+        "refundado" => "refundado".to_owned(),
+        "requer_conciliacao" => "requer_conciliacao".to_owned(),
+        "cancelado" => {
+            if proposed == "recebido" || proposed == "pago_apos_cancelamento" {
+                "pago_apos_cancelamento".to_owned()
+            } else {
+                "cancelado".to_owned()
+            }
+        }
+        "cancelamento_pendente" => match proposed {
+            "cancelado" => "cancelado".to_owned(),
+            "erro" => "erro".to_owned(),
+            "recebido" | "pago_apos_cancelamento" => "pago_apos_cancelamento".to_owned(),
+            _ => "cancelamento_pendente".to_owned(),
+        },
+        "confirmado" => match proposed {
+            "criando" | "aguardando_dados" | "pendente" | "erro" => "confirmado".to_owned(),
+            _ => proposed.to_owned(),
+        },
+        "pendente" => match proposed {
+            "criando" | "aguardando_dados" | "erro" => "pendente".to_owned(),
+            _ => proposed.to_owned(),
+        },
+        "aguardando_dados" => match proposed {
+            "criando" | "erro" => "aguardando_dados".to_owned(),
+            _ => proposed.to_owned(),
+        },
+        _ => proposed.to_owned(),
+    }
+}
+
+pub(crate) async fn transition_charge_status_tx(
+    tx: &mut AnyTransaction<'_>,
+    firm_id: i64,
+    charge_id: i64,
+    proposed: &str,
+    provider_charge_id: Option<&str>,
+    error_code: Option<&str>,
+) -> laravel::Result<String> {
+    let current = tx
+        .query("SELECT status,provider_charge_id FROM finance_charges WHERE firm_id=$1 AND id=$2 FOR UPDATE")
+        .bind(firm_id)
+        .bind(charge_id)
+        .select_one_as::<(String, Option<String>)>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    if let (Some(saved), Some(received)) = (current.1.as_deref(), provider_charge_id)
+        && saved != received
+    {
+        return Err(laravel::abort(409));
+    }
+    let next = next_charge_status(&current.0, proposed);
+    tx.query("UPDATE finance_charges SET status=$1,provider_charge_id=COALESCE(provider_charge_id,$2),last_error_code=COALESCE($3,last_error_code),updated_at=now() WHERE firm_id=$4 AND id=$5")
+        .bind(&next)
+        .bind(provider_charge_id)
+        .bind(error_code)
+        .bind(firm_id)
+        .bind(charge_id)
         .update()
         .await?;
+    Ok(next)
+}
+
+pub(crate) async fn cancel_title_charges_tx(
+    tx: &mut AnyTransaction<'_>,
+    firm_id: i64,
+    title_id: i64,
+) -> laravel::Result<()> {
+    let charge_ids = tx.query("SELECT id FROM finance_charges WHERE firm_id=$1 AND title_id=$2 AND status IN ('criando','aguardando_dados','pendente','confirmado','erro') ORDER BY id FOR UPDATE")
+        .bind(firm_id).bind(title_id).select_as::<(i64,)>().await?;
+    for (charge_id,) in charge_ids {
+        transition_charge_status_tx(tx, firm_id, charge_id, "cancelamento_pendente", None, None).await?;
+        tx.query("UPDATE finance_charges SET cancellation_attempts=0,cancellation_next_attempt_at=now(),cancellation_error_code=NULL,updated_at=now() WHERE firm_id=$1 AND id=$2 AND status='cancelamento_pendente'")
+            .bind(firm_id).bind(charge_id).update().await?;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn persist_provider_charge_id<P: PaymentProvider>(
+    firm_id: i64,
+    connection_id: i64,
+    charge_id: i64,
+    credential_version: i64,
+    provider_charge: &ProviderCharge,
+    proposed_status: &str,
+    provider: &P,
+    credentials: &Credentials,
+) -> laravel::Result<bool> {
+    let version_matches = db::transaction(async |tx| {
+        tx.query("SELECT id FROM firms WHERE id=$1 FOR SHARE")
+            .bind(firm_id)
+            .select_as::<(i64,)>()
+            .await?
+            .first()
+            .ok_or_else(|| laravel::abort(404))?;
+        let current_version = tx
+            .query("SELECT credential_version FROM payment_provider_connections WHERE firm_id=$1 AND id=$2 FOR SHARE")
+            .bind(firm_id)
+            .bind(connection_id)
+            .scalar::<i64>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+        let charge_version = tx
+            .query("SELECT credential_version_snapshot FROM finance_charges WHERE firm_id=$1 AND id=$2 FOR UPDATE")
+            .bind(firm_id)
+            .bind(charge_id)
+            .scalar::<i64>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+        let version_matches = current_version == credential_version && charge_version == credential_version;
+        let proposed = if version_matches {
+            proposed_status
+        } else {
+            "erro"
+        };
+        transition_charge_status_tx(
+            tx,
+            firm_id,
+            charge_id,
+            proposed,
+            Some(&provider_charge.id),
+            (!version_matches).then_some("credentials_rotated_during_creation"),
+        )
+        .await?;
+        tx.query("UPDATE finance_charges SET provider_creation_lease_until=NULL,credential_version_snapshot=CASE WHEN $1 THEN $2 ELSE credential_version_snapshot END WHERE firm_id=$3 AND id=$4")
+            .bind(version_matches)
+            .bind(credential_version)
+            .bind(firm_id)
+            .bind(charge_id)
+            .update()
+            .await?;
+        Ok(version_matches)
+    })
+    .await?;
+    if !version_matches {
+        let _ = provider.cancel_charge(credentials, &provider_charge.id).await;
+    }
+    Ok(version_matches)
+}
+
+async fn set_charge_failed(firm_id: i64, charge_id: i64, _error_code: &str) -> laravel::Result<()> {
+    let error_code = _error_code;
+    db::transaction(async |tx| {
+        transition_charge_status_tx(tx, firm_id, charge_id, "erro", None, Some(error_code)).await?;
+        tx.query("UPDATE finance_charges SET provider_creation_lease_until=NULL WHERE firm_id=$1 AND id=$2")
+            .bind(firm_id)
+            .bind(charge_id)
+            .update()
+            .await?;
+        Ok(())
+    })
+    .await?;
     Ok(())
 }
 

@@ -419,6 +419,50 @@ async fn foreign_title_connection_charge_and_account_ids_are_not_resolved_across
         .json(json!({"kind":"pix","amount_brl":"not money","due_on":"not a date"}))
         .await
         .assert_status(403);
+    app.put(format!("/erp/financeiro/cobrancas/conexao/{connection_id}/conta"))
+        .acting_as(&collaborator)
+        .json(json!({"settlement_account_id":"malformed"}))
+        .await
+        .assert_status(403);
+    app.put(format!("/erp/financeiro/cobrancas/conexao/{connection_id}/conta"))
+        .acting_as(&admin)
+        .json(json!({"settlement_account_id":"malformed"}))
+        .await
+        .assert_status(422);
+    app.put(format!(
+        "/erp/financeiro/cobrancas/conexao/{foreign_connection_id}/conta"
+    ))
+    .acting_as(&admin)
+    .json(json!({"settlement_account_id":"malformed"}))
+    .await
+    .assert_status(404);
+    app.put(format!("/erp/financeiro/cobrancas/conexao/{connection_id}/credenciais"))
+        .acting_as(&collaborator)
+        .json(json!({"api_key":""}))
+        .await
+        .assert_status(403);
+    app.put(format!(
+        "/erp/financeiro/cobrancas/conexao/{foreign_connection_id}/credenciais"
+    ))
+    .acting_as(&admin)
+    .json(json!({"api_key":""}))
+    .await
+    .assert_status(404);
+    app.post(format!("/erp/financeiro/cobrancas/documentos/{}", contact.id))
+        .acting_as(&collaborator)
+        .json(json!({"document_kind":"","document":null}))
+        .await
+        .assert_status(403);
+    app.post(format!("/erp/financeiro/cobrancas/documentos/{}", foreign_contact.id))
+        .acting_as(&admin)
+        .json(json!({"document_kind":"","document":null}))
+        .await
+        .assert_status(404);
+    app.post(format!("/erp/financeiro/cobrancas/documentos/{}", contact.id))
+        .acting_as(&admin)
+        .json(json!({"document_kind":"","document":null}))
+        .await
+        .assert_status(422);
     app.post(format!(
         "/erp/financeiro/cobrancas/conexao/{foreign_connection_id}/desconexao"
     ))
@@ -711,8 +755,16 @@ async fn received_cash_is_ignored_amount_mismatch_becomes_error_and_refund_creat
         .await?;
         payments::process_webhook_inbox(&fake, 50).await?;
     }
-    assert_eq!(query!("SELECT count(*)::bigint FROM payment_event_tasks WHERE firm_id={firm.id} AND provider_payment_id={provider_charge_id} AND task_kind='refund_review'").scalar::<i64>().await?, Some(1));
-    assert_eq!(query!("SELECT count(*)::bigint FROM tasks WHERE firm_id={firm.id} AND title='Revisar estorno de cobrança recebida'").scalar::<i64>().await?, Some(1));
+    payments::receive_webhook(&connection, json!({"id":"evt-partial-refund-duplicate","event":"PAYMENT_PARTIALLY_REFUNDED","payment":{"id":provider_charge_id}})).await?;
+    payments::process_webhook_inbox(&fake, 50).await?;
+    assert_eq!(
+        query!("SELECT count(*)::bigint FROM payment_event_tasks WHERE firm_id={firm.id} AND charge_id={charge_id}")
+            .scalar::<i64>()
+            .await?,
+        Some(4)
+    );
+    assert_eq!(query!("SELECT count(*)::bigint FROM tasks WHERE firm_id={firm.id} AND title='Revisar estorno de cobrança recebida'").scalar::<i64>().await?, Some(4));
+    assert_eq!(query!("SELECT count(*)::bigint FROM payment_event_tasks WHERE firm_id={firm.id} AND charge_id={charge_id} AND task_kind='PAYMENT_PARTIALLY_REFUNDED'").scalar::<i64>().await?, Some(1));
     Ok(())
 }
 
@@ -969,7 +1021,7 @@ async fn provider_creation_recovers_after_qr_timeout_and_webhook_matches_externa
         charges[0].paid_on = Some("2027-01-20".into());
     }
     // Simulate the callback arriving before the create worker's provider-id commit.
-    query!("UPDATE finance_charges SET provider_charge_id=NULL WHERE firm_id={firm.id} AND id={charge_id}")
+    query!("UPDATE finance_charges SET provider_charge_id=NULL,status='criando',provider_creation_lease_until=now()+interval '10 minutes' WHERE firm_id={firm.id} AND id={charge_id}")
         .update()
         .await?;
     let public_id = query!(
@@ -979,6 +1031,44 @@ async fn provider_creation_recovers_after_qr_timeout_and_webhook_matches_externa
     .await?
     .unwrap();
     let connection = payments::authenticate_webhook(&public_id, &token).await?;
+    payments::receive_webhook(
+        &connection,
+        json!({
+            "id":"evt-confirmed-before-provider-id","event":"PAYMENT_CONFIRMED",
+            "payment":{"id":provider_charge_id,"externalReference":row.3}
+        }),
+    )
+    .await?;
+    payments::process_webhook_inbox(&fake, 50).await?;
+    assert_eq!(
+        query!("SELECT provider_charge_id FROM finance_charges WHERE firm_id={firm.id} AND id={charge_id}")
+            .scalar::<String>()
+            .await?
+            .as_deref(),
+        Some(provider_charge_id.as_str()),
+        "a confirmed callback persists the provider id before the create worker retries"
+    );
+    assert_eq!(query!("SELECT count(*)::bigint FROM finance_title_settlements WHERE firm_id={firm.id} AND title_id={title_id} AND reversed_by_entry_id IS NULL").scalar::<i64>().await?, Some(0));
+    assert_eq!(
+        payments::create_charge(firm.id, title_id, "pix", None, "2027-02-01", &fake, admin.id).await?,
+        charge_id
+    );
+    assert_eq!(
+        fake.charges.lock().unwrap().len(),
+        1,
+        "retry after a pre-commit webhook reuses the remote charge"
+    );
+    assert_eq!(
+        query!("SELECT status FROM finance_charges WHERE firm_id={firm.id} AND id={charge_id}")
+            .scalar::<String>()
+            .await?
+            .as_deref(),
+        Some("confirmado"),
+        "a retry must not downgrade a confirmed callback"
+    );
+    query!("UPDATE finance_charges SET provider_charge_id=NULL WHERE firm_id={firm.id} AND id={charge_id}")
+        .update()
+        .await?;
     payments::receive_webhook(
         &connection,
         json!({
@@ -1029,7 +1119,262 @@ async fn provider_creation_recovers_after_qr_timeout_and_webhook_matches_externa
         Some("recebido")
     );
     assert_eq!(query!("SELECT count(*)::bigint FROM finance_charge_settlements WHERE firm_id={firm.id} AND provider_payment_id={provider_charge_id} AND kind='receipt'").scalar::<i64>().await?, Some(1));
-    assert_eq!(query!("SELECT count(*)::bigint FROM payment_webhook_inbox WHERE firm_id={firm.id} AND status='processado' AND charge_id={charge_id}").scalar::<i64>().await?, Some(3));
+    assert_eq!(query!("SELECT count(*)::bigint FROM payment_webhook_inbox WHERE firm_id={firm.id} AND status='processado' AND charge_id={charge_id}").scalar::<i64>().await?, Some(4));
+    Ok(())
+}
+
+#[laravel::test]
+async fn credential_rotation_during_remote_create_cancels_the_remote_charge_and_marks_local_error(
+    app: Application,
+) -> laravel::Result<()> {
+    let (firm, admin, membership_id) = setup(&app).await?;
+    let account_id = bank_account(firm.id, &admin).await?;
+    let contact = payer(firm.id).await?;
+    document(firm.id, contact.id, &admin, membership_id).await?;
+    let title_id = receivable(firm.id, &admin, membership_id, contact.id, None, 10_000).await?;
+    let (connection_id, _) = connect(firm.id, &admin, membership_id, account_id).await?;
+    let fake = payments::FakeProvider::default();
+    *fake.account_identity.lock().unwrap() = "wallet-stable".into();
+    payments::validate_connection(firm.id, connection_id, &fake).await?;
+    fake.block_create.store(true, std::sync::atomic::Ordering::SeqCst);
+
+    let create = payments::create_charge(firm.id, title_id, "pix", None, "2027-02-01", &fake, admin.id);
+    let rotate = async {
+        fake.create_started.notified().await;
+        let (charge_id, version_snapshot) = query!(
+            "SELECT id,credential_version_snapshot FROM finance_charges WHERE firm_id={firm.id} AND title_id={title_id}"
+        )
+        .select_one_as::<(i64, i64)>()
+        .await?
+        .unwrap();
+        let rotated = payments::Credentials {
+            api_key: "test-rotated-same-account-key".into(),
+            environment: "sandbox".into(),
+        };
+        payments::rotate_connection_credentials(firm.id, connection_id, rotated, "wallet-stable", admin.id).await?;
+        assert_eq!(
+            query!(
+                "SELECT credential_version FROM payment_provider_connections WHERE firm_id={firm.id} AND id={connection_id}"
+            )
+            .scalar::<i64>()
+            .await?,
+            Some(version_snapshot + 1)
+        );
+        fake.release_create.notify_one();
+        Ok::<i64, laravel::Error>(charge_id)
+    };
+    let (created, charge_id) = tokio::join!(create, rotate);
+    let charge_id = charge_id?;
+    assert!(created.is_err());
+
+    let saved = query!("SELECT status,provider_charge_id,last_error_code FROM finance_charges WHERE firm_id={firm.id} AND id={charge_id}")
+        .select_one_as::<(String,Option<String>,Option<String>)>().await?.unwrap();
+    assert_eq!(saved.0, "erro");
+    assert_eq!(saved.2.as_deref(), Some("credentials_rotated_during_creation"));
+    assert!(
+        saved.1.is_some(),
+        "persist the remote id before reporting the credential race"
+    );
+    assert_eq!(fake.cancelled_ids.lock().unwrap().as_slice(), &[saved.1.unwrap()]);
+    Ok(())
+}
+
+#[laravel::test]
+async fn cancellation_waits_for_creation_lease_then_finds_and_cancels_late_charge_without_unique_index_conflict(
+    app: Application,
+) -> laravel::Result<()> {
+    let (firm, admin, membership_id) = setup(&app).await?;
+    let account_id = bank_account(firm.id, &admin).await?;
+    let contact = payer(firm.id).await?;
+    document(firm.id, contact.id, &admin, membership_id).await?;
+    let title_id = receivable(firm.id, &admin, membership_id, contact.id, None, 10_000).await?;
+    let (connection_id, token) = connect(firm.id, &admin, membership_id, account_id).await?;
+    query!(
+        "UPDATE payment_provider_connections SET environment='producao' WHERE firm_id={firm.id} AND id={connection_id}"
+    )
+    .update()
+    .await?;
+    let fake = payments::FakeProvider::default();
+    fake.block_create.store(true, std::sync::atomic::Ordering::SeqCst);
+    let create = payments::create_charge(firm.id, title_id, "pix", None, "2027-02-01", &fake, admin.id);
+    let cancel_during_create = async {
+        fake.create_started.notified().await;
+        let charge_id = query!("SELECT id FROM finance_charges WHERE firm_id={firm.id} AND title_id={title_id}")
+            .scalar::<i64>()
+            .await?
+            .unwrap();
+        payments::cancel_charge(firm.id, charge_id, &fake, admin.id).await?;
+        assert_eq!(
+            payments::process_pending_cancellations(&fake, 50).await?,
+            0,
+            "a live provider create lease protects the in-flight remote request"
+        );
+        fake.release_create.notify_one();
+        Ok::<i64, laravel::Error>(charge_id)
+    };
+    let (created, cancelled) = tokio::join!(create, cancel_during_create);
+    let charge_id = cancelled?;
+    assert_eq!(created?, charge_id);
+    fake.block_create.store(false, std::sync::atomic::Ordering::SeqCst);
+    query!("UPDATE finance_charges SET provider_creation_lease_until=now()-interval '1 second',cancellation_next_attempt_at=now() WHERE firm_id={firm.id} AND id={charge_id}").update().await?;
+    assert_eq!(payments::process_pending_cancellations(&fake, 50).await?, 1);
+    assert_eq!(
+        query!("SELECT status FROM finance_charges WHERE firm_id={firm.id} AND id={charge_id}")
+            .scalar::<String>()
+            .await?
+            .as_deref(),
+        Some("cancelado")
+    );
+
+    let public_id = query!(
+        "SELECT public_id::text FROM payment_provider_connections WHERE firm_id={firm.id} AND id={connection_id}"
+    )
+    .scalar::<String>()
+    .await?
+    .unwrap();
+    let connection = payments::authenticate_webhook(&public_id, &token).await?;
+    let provider_id =
+        query!("SELECT provider_charge_id FROM finance_charges WHERE firm_id={firm.id} AND id={charge_id}")
+            .scalar::<String>()
+            .await?
+            .unwrap();
+    payments::receive_webhook(&connection, json!({"id":"evt-late-after-cancel","event":"PAYMENT_RECEIVED","payment":{"id":provider_id,"value":100.00,"currency":"BRL"}})).await?;
+    payments::process_webhook_inbox(&fake, 50).await?;
+    assert_eq!(
+        query!("SELECT status FROM finance_charges WHERE firm_id={firm.id} AND id={charge_id}")
+            .scalar::<String>()
+            .await?
+            .as_deref(),
+        Some("pago_apos_cancelamento")
+    );
+    assert_eq!(query!("SELECT status FROM payment_webhook_inbox WHERE firm_id={firm.id} AND provider_event_id='evt-late-after-cancel'").scalar::<String>().await?.as_deref(), Some("requer_conciliacao"));
+    assert_eq!(query!("SELECT count(*)::bigint FROM finance_charge_settlements WHERE firm_id={firm.id} AND charge_id={charge_id} AND kind='receipt'").scalar::<i64>().await?, Some(0));
+    assert_eq!(query!("SELECT count(*)::bigint FROM tasks WHERE firm_id={firm.id} AND title='Pagamento recebido sem título em aberto — conciliar'").scalar::<i64>().await?, Some(1));
+    let replacement = payments::create_charge(firm.id, title_id, "pix", None, "2027-02-01", &fake, admin.id).await?;
+    assert_ne!(
+        replacement, charge_id,
+        "late receipt status is excluded from the one-active-charge index"
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn expired_webhook_worker_cannot_commit_after_a_new_claim_replaces_its_token(
+    app: Application,
+) -> laravel::Result<()> {
+    let (firm, admin, membership_id) = setup(&app).await?;
+    let account_id = bank_account(firm.id, &admin).await?;
+    let contact = payer(firm.id).await?;
+    document(firm.id, contact.id, &admin, membership_id).await?;
+    let title_id = receivable(firm.id, &admin, membership_id, contact.id, None, 10_000).await?;
+    let (connection_id, token) = connect(firm.id, &admin, membership_id, account_id).await?;
+    query!(
+        "UPDATE payment_provider_connections SET environment='producao' WHERE firm_id={firm.id} AND id={connection_id}"
+    )
+    .update()
+    .await?;
+    let fake = payments::FakeProvider::default();
+    let charge_id = payments::create_charge(firm.id, title_id, "pix", None, "2027-02-01", &fake, admin.id).await?;
+    let provider_id =
+        query!("SELECT provider_charge_id FROM finance_charges WHERE firm_id={firm.id} AND id={charge_id}")
+            .scalar::<String>()
+            .await?
+            .unwrap();
+    mark_provider_paid(&fake, &provider_id, "provider-payment-stale-worker", 9_900);
+    let public_id = query!(
+        "SELECT public_id::text FROM payment_provider_connections WHERE firm_id={firm.id} AND id={connection_id}"
+    )
+    .scalar::<String>()
+    .await?
+    .unwrap();
+    let connection = payments::authenticate_webhook(&public_id, &token).await?;
+    payments::receive_webhook(&connection, json!({"id":"evt-stale-worker","event":"PAYMENT_RECEIVED","payment":{"id":provider_id,"value":100.00,"currency":"BRL"}})).await?;
+    fake.block_get.store(true, std::sync::atomic::Ordering::SeqCst);
+    let worker = payments::process_webhook_inbox(&fake, 50);
+    let reclaim = async {
+        fake.get_started.notified().await;
+        query!("UPDATE payment_webhook_inbox SET claim_token=gen_random_uuid(),processing_lease_until=now()+interval '5 minutes' WHERE firm_id={firm.id} AND provider_event_id='evt-stale-worker'").update().await?;
+        fake.release_get.notify_one();
+        Ok::<(), laravel::Error>(())
+    };
+    let (worker_result, reclaimed) = tokio::join!(worker, reclaim);
+    reclaimed?;
+    assert_eq!(worker_result?, 0);
+    assert_eq!(query!("SELECT count(*)::bigint FROM finance_title_settlements WHERE firm_id={firm.id} AND title_id={title_id} AND reversed_by_entry_id IS NULL").scalar::<i64>().await?, Some(0));
+    assert_eq!(
+        query!("SELECT status FROM finance_charges WHERE firm_id={firm.id} AND id={charge_id}")
+            .scalar::<String>()
+            .await?
+            .as_deref(),
+        Some("pendente")
+    );
+
+    fake.block_get.store(false, std::sync::atomic::Ordering::SeqCst);
+    query!("UPDATE payment_webhook_inbox SET status='pendente',claim_token=NULL,processing_lease_until=NULL,next_attempt_at=now() WHERE firm_id={firm.id} AND provider_event_id='evt-stale-worker'").update().await?;
+    assert_eq!(payments::process_webhook_inbox(&fake, 50).await?, 1);
+    assert_eq!(query!("SELECT count(*)::bigint FROM finance_title_settlements WHERE firm_id={firm.id} AND title_id={title_id} AND reversed_by_entry_id IS NULL").scalar::<i64>().await?, Some(1));
+    Ok(())
+}
+
+#[laravel::test]
+async fn concurrent_provider_receipt_and_title_cancellation_finish_without_deadlock_or_double_booking(
+    app: Application,
+) -> laravel::Result<()> {
+    let (firm, admin, membership_id) = setup(&app).await?;
+    let account_id = bank_account(firm.id, &admin).await?;
+    let contact = payer(firm.id).await?;
+    document(firm.id, contact.id, &admin, membership_id).await?;
+    let title_id = receivable(firm.id, &admin, membership_id, contact.id, None, 10_000).await?;
+    let (connection_id, token) = connect(firm.id, &admin, membership_id, account_id).await?;
+    query!(
+        "UPDATE payment_provider_connections SET environment='producao' WHERE firm_id={firm.id} AND id={connection_id}"
+    )
+    .update()
+    .await?;
+    let fake = payments::FakeProvider::default();
+    let charge_id = payments::create_charge(firm.id, title_id, "pix", None, "2027-02-01", &fake, admin.id).await?;
+    let provider_id =
+        query!("SELECT provider_charge_id FROM finance_charges WHERE firm_id={firm.id} AND id={charge_id}")
+            .scalar::<String>()
+            .await?
+            .unwrap();
+    mark_provider_paid(&fake, &provider_id, "provider-payment-cancel-race", 9_900);
+    let public_id = query!(
+        "SELECT public_id::text FROM payment_provider_connections WHERE firm_id={firm.id} AND id={connection_id}"
+    )
+    .scalar::<String>()
+    .await?
+    .unwrap();
+    let connection = payments::authenticate_webhook(&public_id, &token).await?;
+    payments::receive_webhook(&connection, json!({"id":"evt-cancel-race","event":"PAYMENT_RECEIVED","payment":{"id":provider_id,"value":100.00,"currency":"BRL"}})).await?;
+
+    let (cancel, worker) = tokio::join!(
+        finance::cancel_title(firm.id, title_id, "Corrida de cancelamento", admin.id),
+        payments::process_webhook_inbox(&fake, 50),
+    );
+    worker?;
+    let receipts = query!("SELECT count(*)::bigint FROM finance_charge_settlements WHERE firm_id={firm.id} AND charge_id={charge_id} AND kind='receipt'").scalar::<i64>().await?.unwrap_or(0);
+    if cancel.is_ok() {
+        assert_eq!(receipts, 0);
+        assert_eq!(
+            query!("SELECT status FROM finance_charges WHERE firm_id={firm.id} AND id={charge_id}")
+                .scalar::<String>()
+                .await?
+                .as_deref(),
+            Some("pago_apos_cancelamento")
+        );
+        assert_eq!(query!("SELECT count(*)::bigint FROM payment_event_tasks WHERE firm_id={firm.id} AND charge_id={charge_id} AND task_kind='reconcile_unmatched_receipt'").scalar::<i64>().await?, Some(1));
+    } else {
+        assert_eq!(receipts, 1);
+        assert_eq!(
+            query!("SELECT status FROM finance_charges WHERE firm_id={firm.id} AND id={charge_id}")
+                .scalar::<String>()
+                .await?
+                .as_deref(),
+            Some("recebido")
+        );
+    }
+    assert!(receipts <= 1);
     Ok(())
 }
 
@@ -1426,14 +1771,14 @@ async fn partial_receipts_use_title_fee_snapshots_and_zero_fee_creates_no_fee_en
     let account_id = bank_account(firm.id, &admin).await?;
     let contact = payer(firm.id).await?;
     document(firm.id, contact.id, &admin, membership_id).await?;
-    let partial_title = receivable(firm.id, &admin, membership_id, contact.id, None, 20_000).await?;
+    let partial_title = receivable(firm.id, &admin, membership_id, contact.id, None, 30_000).await?;
     query!("UPDATE finance_title_charges SET multa_bps=250,encargos_mode='contratual',contratual_monthly_bps=125 WHERE firm_id={firm.id} AND title_id={partial_title}").update().await?;
     finance::settle_title(
         firm.id,
         partial_title,
         finance::NewSettlement {
             account_id,
-            principal_cents: 5_000,
+            principal_cents: 10_000,
             acrescimo_cents: 0,
             desconto_cents: 0,
             paid_on: "2027-01-10",
@@ -1455,7 +1800,7 @@ async fn partial_receipts_use_title_fee_snapshots_and_zero_fee_creates_no_fee_en
         firm.id,
         partial_title,
         "pix",
-        Some(5_000),
+        Some(10_000),
         "2027-02-01",
         &fake,
         admin.id,
@@ -1481,7 +1826,7 @@ async fn partial_receipts_use_title_fee_snapshots_and_zero_fee_creates_no_fee_en
             .scalar::<String>()
             .await?
             .unwrap();
-    mark_provider_paid(&fake, &partial_provider_id, "provider-payment-partial", 4_950);
+    mark_provider_paid(&fake, &partial_provider_id, "provider-payment-partial", 10_400);
     mark_provider_paid(&fake, &zero_fee_provider_id, "provider-payment-zero-fee", 10_000);
     let public_id = query!(
         "SELECT public_id::text FROM payment_provider_connections WHERE firm_id={firm.id} AND id={connection_id}"
@@ -1491,21 +1836,22 @@ async fn partial_receipts_use_title_fee_snapshots_and_zero_fee_creates_no_fee_en
     .unwrap();
     let connection = payments::authenticate_webhook(&public_id, &token).await?;
     for (event_id, provider_id, cents) in [
-        ("evt-partial-fee", partial_provider_id.as_str(), 50.00),
+        ("evt-partial-fee", partial_provider_id.as_str(), 105.00),
         ("evt-zero-fee", zero_fee_provider_id.as_str(), 100.00),
     ] {
         payments::receive_webhook(&connection, json!({"id":event_id,"event":"PAYMENT_RECEIVED","payment":{"id":provider_id,"value":cents,"currency":"BRL"}})).await?;
     }
     payments::process_webhook_inbox(&fake, 50).await?;
-    assert_eq!(query!("SELECT amount_cents FROM finance_entries e JOIN finance_charge_settlements s ON s.firm_id=e.firm_id AND s.entry_id=e.id WHERE s.firm_id={firm.id} AND s.charge_id={partial_charge} AND s.kind='receipt'").scalar::<i64>().await?, Some(5_000));
-    assert_eq!(query!("SELECT amount_cents FROM finance_entries e JOIN finance_charge_settlements s ON s.firm_id=e.firm_id AND s.entry_id=e.id WHERE s.firm_id={firm.id} AND s.charge_id={partial_charge} AND s.kind='fee'").scalar::<i64>().await?, Some(50));
+    assert_eq!(query!("SELECT amount_cents FROM finance_entries e JOIN finance_charge_settlements s ON s.firm_id=e.firm_id AND s.entry_id=e.id WHERE s.firm_id={firm.id} AND s.charge_id={partial_charge} AND s.kind='receipt'").scalar::<i64>().await?, Some(10_500));
+    assert_eq!(query!("SELECT amount_cents FROM finance_entries e JOIN finance_charge_settlements s ON s.firm_id=e.firm_id AND s.entry_id=e.id WHERE s.firm_id={firm.id} AND s.charge_id={partial_charge} AND s.kind='fee'").scalar::<i64>().await?, Some(100));
+    assert_eq!(query!("SELECT principal_cents,acrescimo_cents FROM finance_title_settlements WHERE firm_id={firm.id} AND title_id={partial_title} AND reversed_by_entry_id IS NULL ORDER BY id DESC LIMIT 1").select_one_as::<(i64,i64)>().await?, Some((10_000,500)));
     assert_eq!(query!("SELECT amount_cents FROM finance_entries e JOIN finance_charge_settlements s ON s.firm_id=e.firm_id AND s.entry_id=e.id WHERE s.firm_id={firm.id} AND s.charge_id={zero_fee_charge} AND s.kind='receipt'").scalar::<i64>().await?, Some(10_000));
     assert_eq!(query!("SELECT count(*)::bigint FROM finance_charge_settlements WHERE firm_id={firm.id} AND charge_id={zero_fee_charge} AND kind='fee'").scalar::<i64>().await?, Some(0));
     assert_eq!(
         query!("SELECT amount_cents FROM finance_titles WHERE firm_id={firm.id} AND id={partial_title}")
             .scalar::<i64>()
             .await?,
-        Some(20_000)
+        Some(30_000)
     );
     assert_eq!(query!("SELECT amount_cents-COALESCE((SELECT sum(principal_cents) FROM finance_title_settlements WHERE firm_id={firm.id} AND title_id={partial_title} AND reversed_by_entry_id IS NULL),0) FROM finance_titles WHERE firm_id={firm.id} AND id={partial_title}").scalar::<i64>().await?, Some(10_000));
     Ok(())
@@ -1621,7 +1967,14 @@ async fn title_lifecycle_cancels_provider_charge_and_unmatched_received_payments
     }
     payments::process_webhook_inbox(&fake, 50).await?;
     assert_eq!(query!("SELECT count(*)::bigint FROM payment_webhook_inbox WHERE firm_id={firm.id} AND provider_event_id IN ('evt-title-cancelled','evt-title-fully-paid','evt-title-over-remaining') AND status='requer_conciliacao'").scalar::<i64>().await?, Some(3));
-    assert_eq!(query!("SELECT count(*)::bigint FROM finance_charges WHERE firm_id={firm.id} AND id IN ({cancelled_charge},{paid_charge},{partial_charge}) AND status='requer_conciliacao'").scalar::<i64>().await?, Some(3));
+    assert_eq!(query!("SELECT count(*)::bigint FROM finance_charges WHERE firm_id={firm.id} AND id IN ({cancelled_charge},{paid_charge}) AND status='pago_apos_cancelamento'").scalar::<i64>().await?, Some(2));
+    assert_eq!(
+        query!("SELECT status FROM finance_charges WHERE firm_id={firm.id} AND id={partial_charge}")
+            .scalar::<String>()
+            .await?
+            .as_deref(),
+        Some("requer_conciliacao")
+    );
     assert_eq!(query!("SELECT count(*)::bigint FROM payment_event_tasks WHERE firm_id={firm.id} AND task_kind='reconcile_unmatched_receipt' AND charge_id IN ({cancelled_charge},{paid_charge},{partial_charge})").scalar::<i64>().await?, Some(3));
     assert_eq!(query!("SELECT count(*)::bigint FROM finance_charge_settlements WHERE firm_id={firm.id} AND charge_id IN ({cancelled_charge},{paid_charge},{partial_charge}) AND kind='receipt'").scalar::<i64>().await?, Some(0));
     payments::receive_webhook(&connection, json!({"id":"evt-title-cancelled-duplicate","event":"PAYMENT_RECEIVED","payment":{"id":cancelled_provider_id,"value":100.00,"currency":"BRL"}})).await?;
