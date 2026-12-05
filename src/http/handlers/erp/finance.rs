@@ -331,6 +331,9 @@ async fn aging_index(Authenticated(user): Authenticated<User>) -> laravel::Resul
                 row.description = "Processo restrito".into();
                 row.case_reference = Some("Processo restrito".into());
                 row.client_name = Some("Processo restrito".into());
+                row.title_id = None;
+                row.contact_id = None;
+                row.legal_case_id = None;
             }
         }
     }
@@ -350,7 +353,7 @@ async fn aging_index(Authenticated(user): Authenticated<User>) -> laravel::Resul
 async fn economic_indices_index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::view, ctx.firm.id).await?;
-    let can_manage = FinancePolicy::manage(&user, ctx.firm.id).await;
+    let can_manage = FinancePolicy::administer_accounts(&user, ctx.firm.id).await;
     let indices = finance_collection::indices(ctx.firm.id).await?;
     Ok(inertia::render(
         "Erp/Finance/Indices",
@@ -364,7 +367,7 @@ async fn economic_indices_index(Authenticated(user): Authenticated<User>) -> lar
 
 async fn save_economic_index(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
-    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    user.authorize(FinancePolicy::administer_accounts, ctx.firm.id).await?;
     let target: EconomicIndexTarget = request.parse()?;
     if let Some(id) = target_id(target.id.as_ref()) {
         ensure_exists(ctx.firm.id, "economic_indices", id).await?;

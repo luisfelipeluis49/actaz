@@ -1,9 +1,14 @@
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
-import { cloneElement, isValidElement, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { cloneElement, isValidElement, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import ErpLayout from '../../../layouts/ErpLayout';
 import { financeText, financeTitleText as titlesText } from '../../../i18n/finance';
 import { formatFinanceCents } from '../../../i18n/finance-money';
 import { collectionText as collection } from '../../../i18n/finance-collection';
+import {
+    canSubmitSettlement,
+    pendingSettlementPreview,
+    settlePreviewResult,
+} from '../../../lib/settlement-preview-state.js';
 
 type Account = { id: number; name: string; active: boolean };
 type Category = { id: number; name: string; nature: string; active: boolean };
@@ -43,6 +48,7 @@ type Reminder = {
     channel: string;
     timezone: string;
     scheduled_at: string;
+    status: string;
 };
 type ChargePreview = {
     title_id: number;
@@ -165,7 +171,9 @@ function SettlementActions({
         paid_on: previewDate,
     });
     const [preview, setPreview] = useState<ChargePreview | undefined>(chargePreview);
-    const [extraEdited, setExtraEdited] = useState(false);
+    const [previewPending, setPreviewPending] = useState(canManage && title.kind === 'receber');
+    const [previewError, setPreviewError] = useState<string | null>(chargePreview?.error ?? null);
+    const manualExtraOverride = useRef(false);
     const cancel = useForm({ reason: '' });
     const existingReminders = reminders.filter((reminder) => reminder.title_id === title.id);
     const reminderOffsets = [...new Set(existingReminders.map((reminder) => reminder.offset_days))].sort(
@@ -177,10 +185,11 @@ function SettlementActions({
         timezone: existingReminders[0]?.timezone ?? 'America/Sao_Paulo',
         channels: reminderChannels.length
             ? reminderChannels
-            : [
-                  ...(title.contact_email_available ? ['email'] : []),
-                  ...(title.contact_phone_available ? ['whatsapp'] : []),
-              ],
+            : title.contact_email_available
+              ? ['email']
+              : title.contact_phone_available
+                ? ['whatsapp']
+                : ['email'],
     });
     const chargesForm = useForm({
         multa_bps: String(chargeConfig?.multa_bps ?? 0),
@@ -194,8 +203,19 @@ function SettlementActions({
     useEffect(() => {
         if (!canManage || title.kind !== 'receber') return;
         const principal = parseBrlCents(settle.data.principal_brl);
-        if (!principal || !settle.data.paid_on) return;
+        if (!principal || !settle.data.paid_on) {
+            setPreview(undefined);
+            setPreviewError(null);
+            setPreviewPending(false);
+            return;
+        }
         const controller = new AbortController();
+        const pending = pendingSettlementPreview();
+        manualExtraOverride.current = false;
+        setPreview(undefined);
+        setPreviewPending(pending.pending);
+        setPreviewError(pending.error);
+        settle.setData('acrescimo_brl', pending.extraBrl);
         fetch(
             `/erp/financeiro/titulos/${title.id}/encargos?principal_cents=${principal}&paid_on=${encodeURIComponent(settle.data.paid_on)}`,
             {
@@ -205,20 +225,47 @@ function SettlementActions({
             },
         )
             .then(async (response) => {
-                if (!response.ok) return;
+                if (!response.ok) throw new Error('preview');
                 const calculated = (await response.json()) as ChargePreview;
                 setPreview(calculated);
-                if (!extraEdited && !calculated.error)
-                    settle.setData('acrescimo_brl', centsInput(calculated.extra_cents));
+                const result = settlePreviewResult({
+                    currentExtraBrl: settle.data.acrescimo_brl,
+                    previewExtraBrl: calculated.error ? '' : centsInput(calculated.extra_cents),
+                    previewError: calculated.error,
+                    manualOverride: manualExtraOverride.current,
+                });
+                settle.setData('acrescimo_brl', result.extraBrl);
+                setPreviewError(result.error);
+                setPreviewPending(result.pending);
             })
             .catch((error: unknown) => {
                 if (error instanceof DOMException && error.name === 'AbortError') return;
+                const result = settlePreviewResult({
+                    currentExtraBrl: '',
+                    previewExtraBrl: '',
+                    previewError: 'Não foi possível calcular os encargos.',
+                    manualOverride: false,
+                });
+                setPreview(undefined);
+                settle.setData('acrescimo_brl', result.extraBrl);
+                setPreviewError(result.error);
+                setPreviewPending(result.pending);
             });
         return () => controller.abort();
-    }, [canManage, title.id, title.kind, settle.data.principal_brl, settle.data.paid_on, extraEdited]);
+    }, [canManage, title.id, title.kind, settle.data.principal_brl, settle.data.paid_on]);
+    function changePreviewInput(field: 'principal_brl' | 'paid_on', value: string) {
+        const pending = pendingSettlementPreview();
+        manualExtraOverride.current = false;
+        setPreview(undefined);
+        setPreviewPending(pending.pending);
+        setPreviewError(pending.error);
+        settle.setData('acrescimo_brl', pending.extraBrl);
+        settle.setData(field, value);
+    }
     const hasActiveSettlement = current.some((item) => !item.reversed);
     function submitSettlement(event: FormEvent) {
         event.preventDefault();
+        if (!canSubmitSettlement(settle.processing, previewPending)) return;
         settle.post(`/erp/financeiro/titulos/${title.id}/baixas`);
     }
     function submitCancel(event: FormEvent) {
@@ -294,7 +341,7 @@ function SettlementActions({
                         className={inputClass}
                         inputMode="decimal"
                         value={settle.data.principal_brl}
-                        onChange={(e) => settle.setData('principal_brl', e.target.value)}
+                        onChange={(e) => changePreviewInput('principal_brl', e.target.value)}
                         required
                         aria-describedby={settle.errors.principal_brl ? `principal-error-${title.id}` : undefined}
                     />
@@ -311,29 +358,32 @@ function SettlementActions({
                         className={inputClass}
                         inputMode="decimal"
                         value={settle.data.acrescimo_brl}
+                        disabled={previewPending}
                         onChange={(e) => {
-                            setExtraEdited(true);
+                            manualExtraOverride.current = true;
                             settle.setData('acrescimo_brl', e.target.value);
                         }}
                     />
-                    {title.kind === 'receber' && preview && (
+                    {title.kind === 'receber' && (previewPending || previewError || preview) && (
                         <div className="rounded-md bg-slate-50 p-3 text-xs" aria-live="polite">
                             <p className="font-semibold">{collection.calculated}</p>
-                            {preview.error ? (
+                            {previewPending ? (
+                                <p className="mt-1">{collection.previewPending}</p>
+                            ) : previewError ? (
                                 <>
-                                    <p className="mt-1 text-amber-800">{preview.error}</p>
+                                    <p className="mt-1 text-amber-800">{previewError}</p>
                                     <p className="mt-1">{collection.missingChargeEstimate}</p>
                                 </>
                             ) : (
                                 <>
                                     <p className="mt-1">
-                                        {collection.correction}: {money(preview.correction_cents)} ·{' '}
-                                        {collection.interest}: {money(preview.interest_cents)} · {collection.multa}:{' '}
-                                        {money(preview.multa_cents)}
+                                        {collection.correction}: {money(preview?.correction_cents ?? '0')} ·{' '}
+                                        {collection.interest}: {money(preview?.interest_cents ?? '0')} ·{' '}
+                                        {collection.multa}: {money(preview?.multa_cents ?? '0')}
                                     </p>
                                     <p className="mt-1">
-                                        {collection.suggestedExtra}: {money(preview.extra_cents)}. Edite ou informe zero
-                                        se decidir não cobrar.
+                                        {collection.suggestedExtra}: {money(preview?.extra_cents ?? '0')}. Edite ou
+                                        informe zero se decidir não cobrar.
                                     </p>
                                 </>
                             )}
@@ -357,12 +407,15 @@ function SettlementActions({
                         type="date"
                         className={inputClass}
                         value={settle.data.paid_on}
-                        onChange={(e) => settle.setData('paid_on', e.target.value)}
+                        onChange={(e) => changePreviewInput('paid_on', e.target.value)}
                         required
                     />
                     <button
                         className={buttonClass}
-                        disabled={settle.processing || !accounts.some((account) => account.active)}
+                        disabled={
+                            !canSubmitSettlement(settle.processing, previewPending) ||
+                            !accounts.some((account) => account.active)
+                        }
                     >
                         {titlesText.registerSettlement}
                     </button>
@@ -481,52 +534,36 @@ function SettlementActions({
                         <p id={`reminder-help-${title.id}`} className="text-xs text-slate-600">
                             Até cinco datas, no fuso do cliente. O envio será preparado para 09:00 em dia útil nacional.
                         </p>
-                        {title.contact_email_available && (
-                            <label className="flex items-start gap-2 text-xs">
+                        {(['email', 'whatsapp'] as const).map((channel) => (
+                            <label className="flex items-start gap-2 text-xs" key={channel}>
                                 <input
                                     type="checkbox"
-                                    checked={reminderForm.data.channels.includes('email')}
+                                    checked={reminderForm.data.channels.includes(channel)}
                                     onChange={(e) =>
                                         reminderForm.setData(
                                             'channels',
                                             e.target.checked
-                                                ? [...new Set([...reminderForm.data.channels, 'email'])]
-                                                : reminderForm.data.channels.filter((channel) => channel !== 'email'),
+                                                ? [...new Set([...reminderForm.data.channels, channel])]
+                                                : reminderForm.data.channels.filter((value) => value !== channel),
                                         )
                                     }
                                 />
-                                <span>{collection.email}</span>
+                                <span>{channel === 'email' ? collection.email : collection.whatsapp}</span>
                             </label>
-                        )}
-                        {title.contact_phone_available && (
-                            <label className="flex items-start gap-2 text-xs">
-                                <input
-                                    type="checkbox"
-                                    checked={reminderForm.data.channels.includes('whatsapp')}
-                                    onChange={(e) =>
-                                        reminderForm.setData(
-                                            'channels',
-                                            e.target.checked
-                                                ? [...new Set([...reminderForm.data.channels, 'whatsapp'])]
-                                                : reminderForm.data.channels.filter(
-                                                      (channel) => channel !== 'whatsapp',
-                                                  ),
-                                        )
-                                    }
-                                />
-                                <span>{collection.whatsapp}</span>
-                            </label>
-                        )}
+                        ))}
                         {!title.contact_email_available && !title.contact_phone_available && (
                             <p className="text-xs text-amber-900">{collection.noContactChannel}</p>
                         )}
-                        <button
-                            className={buttonClass}
-                            disabled={
-                                reminderForm.processing ||
-                                (!title.contact_email_available && !title.contact_phone_available)
-                            }
-                        >
+                        {existingReminders.some((reminder) => reminder.status === 'sem_destinatario') && (
+                            <p className="text-xs text-amber-900" role="status">
+                                {collection.noRecipient}:{' '}
+                                {existingReminders
+                                    .filter((reminder) => reminder.status === 'sem_destinatario')
+                                    .map((reminder) => `${reminder.offset_days}d ${reminder.channel}`)
+                                    .join(', ')}
+                            </p>
+                        )}
+                        <button className={buttonClass} disabled={reminderForm.processing}>
                             {collection.saveReminders}
                         </button>
                     </form>

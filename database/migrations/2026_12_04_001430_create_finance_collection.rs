@@ -37,6 +37,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             channel TEXT NOT NULL CHECK (channel IN ('email','whatsapp')),
             timezone TEXT NOT NULL DEFAULT 'America/Sao_Paulo',
             scheduled_at TIMESTAMPTZ NOT NULL,
+            status TEXT NOT NULL DEFAULT 'agendada' CHECK (status IN ('agendada','sem_destinatario','enfileirada')),
             active BOOLEAN NOT NULL DEFAULT true,
             created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
             UNIQUE (firm_id, id),

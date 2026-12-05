@@ -1608,6 +1608,7 @@ pub async fn undo_title_settlement(
     reversed_on: &str,
 ) -> laravel::Result<i64> {
     let encrypted = crypt::encrypt_string("Estorno de baixa")?;
+    let now = laravel::now().timestamp();
     db::transaction(async |tx| {
         let snapshot = tx.query("SELECT s.title_id,s.entry_id,t.category_id,t.kind,e.account_id,e.amount_cents,e.direction
             FROM finance_title_settlements s JOIN finance_titles t ON t.firm_id=s.firm_id AND t.id=s.title_id
@@ -1641,6 +1642,15 @@ pub async fn undo_title_settlement(
         }
         tx.query("UPDATE finance_title_settlements SET reversed_by_entry_id=$1 WHERE firm_id=$2 AND id=$3")
             .bind(reversal_id).bind(firm_id).bind(settlement_id).update().await?;
+        tx.query("UPDATE collection_reminders r SET active=true,status=CASE WHEN EXISTS (
+                SELECT 1 FROM finance_title_links l JOIN contacts c ON c.firm_id=l.firm_id AND c.id=l.contact_id
+                WHERE l.firm_id=r.firm_id AND l.title_id=r.title_id AND c.contact_type='client'
+                    AND ((r.channel='email' AND c.email IS NOT NULL) OR (r.channel='whatsapp' AND c.phone IS NOT NULL))
+            ) THEN 'agendada' ELSE 'sem_destinatario' END
+            FROM finance_titles t WHERE r.firm_id=$1 AND r.title_id=$2 AND r.active=false
+                AND r.scheduled_at > $3 AND t.firm_id=r.firm_id AND t.id=r.title_id AND t.status IN ('aberto','parcial')
+                AND NOT EXISTS (SELECT 1 FROM collection_outbox o WHERE o.firm_id=r.firm_id AND o.reminder_id=r.id AND o.status='enviado')")
+            .bind(firm_id).bind(snapshot.0).bind(now).update().await?;
         audit_tx(tx, AuditEvent { firm_id, user_id:audit_user_id, action:"finance.title.settlement_reversed",
             subject_type:"FinanceTitle", subject_id:Some(snapshot.0), subject_key:None,
             metadata:json!({"kind":snapshot.3,"settlement_id":settlement_id,"reversal_entry_id":reversal_id}) }).await?;
