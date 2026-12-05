@@ -292,6 +292,19 @@ async fn process(
     query!("UPDATE finance_entry_links SET contact_id = NULL WHERE firm_id = {firm_id} AND contact_id = {contact_id}")
         .update()
         .await?;
+    query!(
+        "UPDATE collection_outbox SET status = 'cancelado'
+        WHERE firm_id = {firm_id} AND contact_id = {contact_id} AND status = 'pendente'"
+    )
+    .update()
+    .await?;
+    query!(
+        "UPDATE collection_reminders r SET active = false FROM finance_title_links l
+        WHERE r.firm_id = l.firm_id AND r.title_id = l.title_id
+          AND l.firm_id = {firm_id} AND l.contact_id = {contact_id} AND r.active = true"
+    )
+    .update()
+    .await?;
     query!("DELETE FROM finance_title_links WHERE firm_id = {firm_id} AND contact_id = {contact_id} AND legal_case_id IS NULL")
         .delete()
         .await?;

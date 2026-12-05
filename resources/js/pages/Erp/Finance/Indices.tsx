@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import ErpLayout from '../../../layouts/ErpLayout';
 import { collectionText as text } from '../../../i18n/finance-collection';
 
-type IndexRow = { id: number; series: 'ipca' | 'taxa_legal'; month: string; rate_ppm: number };
+type IndexRow = { id: number; series: 'ipca' | 'taxa_legal'; month: string; rate_ppm: string };
 type Props = { firm: { name: string }; indices: IndexRow[]; can_manage: boolean; bacen_notice: string };
 const input = 'min-h-12 rounded-md border border-slate-300 bg-white px-3 py-2 text-base';
 const button =
@@ -23,7 +23,7 @@ export default function Indices({ firm, indices, can_manage, bacen_notice }: Pro
     });
     function submit(event: FormEvent) {
         event.preventDefault();
-        form.transform((data) => ({ ...data, rate_ppm: Number(data.rate_ppm), month: `${data.month}-01` }));
+        form.transform((data) => ({ ...data, month: `${data.month}-01` }));
         form.post('/erp/financeiro/indices');
     }
     return (
@@ -166,7 +166,7 @@ export default function Indices({ firm, indices, can_manage, bacen_notice }: Pro
                                                             id: row.id,
                                                             series: row.series,
                                                             month: row.month.slice(0, 7),
-                                                            rate_ppm: String(row.rate_ppm),
+                                                            rate_ppm: row.rate_ppm,
                                                         })
                                                     }
                                                 >

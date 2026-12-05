@@ -37,11 +37,12 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             channel TEXT NOT NULL CHECK (channel IN ('email','whatsapp')),
             timezone TEXT NOT NULL DEFAULT 'America/Sao_Paulo',
             scheduled_at TIMESTAMPTZ NOT NULL,
+            active BOOLEAN NOT NULL DEFAULT true,
             created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
             UNIQUE (firm_id, id),
-            UNIQUE (firm_id, title_id, offset_days, channel),
             FOREIGN KEY (firm_id, title_id) REFERENCES finance_titles(firm_id, id) ON DELETE RESTRICT
         )",
+        "CREATE UNIQUE INDEX collection_reminders_active_unique ON collection_reminders (firm_id, title_id, offset_days, channel) WHERE active",
         "CREATE INDEX collection_reminders_due ON collection_reminders (scheduled_at, id)",
         "CREATE TABLE collection_outbox (
             id BIGSERIAL PRIMARY KEY,
@@ -57,7 +58,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             UNIQUE (firm_id, reminder_id),
             FOREIGN KEY (firm_id, reminder_id) REFERENCES collection_reminders(firm_id, id) ON DELETE RESTRICT,
             FOREIGN KEY (firm_id, title_id) REFERENCES finance_titles(firm_id, id) ON DELETE RESTRICT,
-            FOREIGN KEY (firm_id, contact_id) REFERENCES contacts(firm_id, id) ON DELETE RESTRICT
+            FOREIGN KEY (firm_id, contact_id) REFERENCES contacts(firm_id, id) ON DELETE CASCADE
         )",
         "ALTER TABLE tasks ADD COLUMN collection_title_id BIGINT",
         "ALTER TABLE tasks ADD CONSTRAINT tasks_collection_title_fk FOREIGN KEY (firm_id, collection_title_id) REFERENCES finance_titles(firm_id, id) ON DELETE RESTRICT",

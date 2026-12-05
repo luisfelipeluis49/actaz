@@ -34,6 +34,7 @@ pub struct CollectionReminder {
     pub channel: String,
     pub timezone: String,
     pub scheduled_at: Timestamp,
+    pub active: bool,
     pub created_at: Timestamp,
 }
 

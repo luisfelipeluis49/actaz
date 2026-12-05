@@ -14,7 +14,7 @@ use crate::services::finance::parse_brl_cents;
 use crate::support::deadlines::{CourtRef, NationalCalendar, NonWorkingDays, NonWorkingKind};
 
 pub const DEFAULT_REMINDER_OFFSETS: [i16; 5] = [-2, 3, 7, 15, 30];
-const SCALE: i128 = 1_000_000_000_000;
+const SCALE: i128 = 1_000_000_000_000_000_000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct CashFlowRow {
@@ -139,7 +139,7 @@ pub struct EconomicIndexRow {
     pub id: i64,
     pub series: String,
     pub month: String,
-    pub rate_ppm: i64,
+    pub rate_ppm: String,
 }
 
 #[derive(FromRow, Serialize)]
@@ -168,7 +168,6 @@ struct ReminderDue {
 struct TaskTarget {
     case_id: Option<i64>,
     assignee_id: Option<i64>,
-    contact_id: Option<i64>,
     title_id: i64,
     firm_id: i64,
 }
@@ -238,9 +237,17 @@ pub fn compute_charges(
             if ppm <= -1_000_000 {
                 return Err("Taxa IPCA inválida.".into());
             }
-            let prorated_rate = i128::from(ppm) * days * SCALE / (1_000_000 * days_in_month);
+            let prorated_rate = i128::from(ppm)
+                .checked_mul(days)
+                .and_then(|value| value.checked_mul(SCALE))
+                .and_then(|value| value.checked_div(1_000_000 * days_in_month))
+                .ok_or_else(|| "Cálculo dos encargos excedeu o limite.".to_owned())?;
             factor = factor
-                .checked_mul(SCALE + prorated_rate)
+                .checked_mul(
+                    SCALE
+                        .checked_add(prorated_rate)
+                        .ok_or_else(|| "Cálculo dos encargos excedeu o limite.".to_owned())?,
+                )
                 .and_then(|value| value.checked_div(SCALE))
                 .ok_or_else(|| "Cálculo dos encargos excedeu o limite.".to_owned())?;
         }
@@ -252,11 +259,26 @@ pub fn compute_charges(
                     .ok_or_else(|| format!("índice de {:02}/{:04} não cadastrado", month.month(), month.year()))?
                     .rate_ppm
                     .max(0);
-                legal_interest += i128::from(rate) * days * SCALE / (1_000_000 * days_in_month);
+                let period_interest = i128::from(rate)
+                    .checked_mul(days)
+                    .and_then(|value| value.checked_mul(SCALE))
+                    .and_then(|value| value.checked_div(1_000_000 * days_in_month))
+                    .ok_or_else(|| "Cálculo dos encargos excedeu o limite.".to_owned())?;
+                legal_interest = legal_interest
+                    .checked_add(period_interest)
+                    .ok_or_else(|| "Cálculo dos encargos excedeu o limite.".to_owned())?;
             }
             EncargosMode::Contractual => {
                 let bps = contractual_monthly_bps.ok_or_else(|| "Informe a taxa mensal contratual.".to_owned())?;
-                contractual_interest += i128::from(bps) * 100 * days * SCALE / (1_000_000 * days_in_month);
+                let period_interest = i128::from(bps)
+                    .checked_mul(100)
+                    .and_then(|value| value.checked_mul(days))
+                    .and_then(|value| value.checked_mul(SCALE))
+                    .and_then(|value| value.checked_div(1_000_000 * days_in_month))
+                    .ok_or_else(|| "Cálculo dos encargos excedeu o limite.".to_owned())?;
+                contractual_interest = contractual_interest
+                    .checked_add(period_interest)
+                    .ok_or_else(|| "Cálculo dos encargos excedeu o limite.".to_owned())?;
             }
             EncargosMode::None => {}
         }
@@ -371,15 +393,19 @@ pub fn reminder_content(
 }
 
 fn looks_like_cnj(value: &str) -> bool {
-    let digits = value.chars().filter(char::is_ascii_digit).count();
-    digits == 20
-        && value
-            .chars()
-            .all(|c| c.is_ascii_digit() || matches!(c, '-' | '.' | '/'))
+    let bytes = value.as_bytes();
+    bytes.len() == 25
+        && [7, 10, 15, 17, 20]
+            .into_iter()
+            .all(|index| bytes[index] == if index == 7 { b'-' } else { b'.' })
+        && bytes
+            .iter()
+            .enumerate()
+            .all(|(index, byte)| [7, 10, 15, 17, 20].contains(&index) || byte.is_ascii_digit())
 }
 
 fn format_cents(cents: i64) -> String {
-    format!("{},{}", cents / 100, format!("{:02}", cents.abs() % 100))
+    format!("{},{:02}", cents / 100, cents.unsigned_abs() % 100)
 }
 
 pub async fn cash_flow(
@@ -544,7 +570,7 @@ pub async fn aging(firm_id: i64, today: Date) -> laravel::Result<Vec<AgingRow>> 
 }
 
 pub async fn indices(firm_id: i64) -> laravel::Result<Vec<EconomicIndexRow>> {
-    db::query!("SELECT id,series,month::text AS month,rate_ppm FROM economic_indices WHERE firm_id={firm_id} ORDER BY month DESC,series,id DESC")
+    db::query!("SELECT id,series,month::text AS month,rate_ppm::text AS rate_ppm FROM economic_indices WHERE firm_id={firm_id} ORDER BY month DESC,series,id DESC")
         .select_as::<EconomicIndexRow>().await
 }
 
@@ -561,6 +587,12 @@ pub async fn save_index(
         return Err(laravel::validation::InvalidInput::new().into());
     }
     db::transaction(async |tx| {
+        tx.query("SELECT id FROM firms WHERE id=$1 FOR SHARE")
+            .bind(firm_id)
+            .select_as::<(i64,)>()
+            .await?
+            .first()
+            .ok_or_else(|| laravel::abort(404))?;
         let id = if let Some(index_id) = index_id {
             tx.query("UPDATE economic_indices SET series=$1,month=$2,rate_ppm=$3,updated_at=now() WHERE firm_id=$4 AND id=$5 RETURNING id")
                 .bind(series).bind(month_date).bind(rate_ppm).bind(firm_id).bind(index_id).scalar::<i64>().await?.ok_or_else(||laravel::abort(404))?
@@ -591,22 +623,31 @@ pub async fn save_charges(
     confirm_warning: bool,
     user_id: i64,
 ) -> laravel::Result<()> {
-    let exists =
-        db::query!("SELECT id FROM finance_titles WHERE firm_id={firm_id} AND id={title_id} AND kind='receber'")
-            .scalar::<i64>()
-            .await?;
-    if exists.is_none() {
-        return Err(laravel::abort(404));
-    }
     match multa_band(multa_bps) {
         MultaBand::Blocked => return Err(laravel::validation::InvalidInput::new().into()),
         MultaBand::Warning if !confirm_warning => return Err(laravel::validation::InvalidInput::new().into()),
         _ => {}
     }
-    if !matches!(mode, "legal" | "contratual" | "nenhum") || (mode == "contratual") != monthly_bps.is_some() {
+    if !matches!(mode, "legal" | "contratual" | "nenhum")
+        || (mode == "contratual") != monthly_bps.is_some()
+        || monthly_bps.is_some_and(|rate| !(0..=10_000).contains(&rate))
+    {
         return Err(laravel::validation::InvalidInput::new().into());
     }
     db::transaction(async |tx| {
+        tx.query("SELECT id FROM firms WHERE id=$1 FOR SHARE")
+            .bind(firm_id)
+            .select_as::<(i64,)>()
+            .await?
+            .first()
+            .ok_or_else(|| laravel::abort(404))?;
+        tx.query("SELECT id FROM finance_titles WHERE firm_id=$1 AND id=$2 AND kind='receber' FOR UPDATE")
+            .bind(firm_id)
+            .bind(title_id)
+            .select_as::<(i64,)>()
+            .await?
+            .first()
+            .ok_or_else(|| laravel::abort(404))?;
         tx.query("INSERT INTO finance_title_charges(firm_id,title_id,multa_bps,encargos_mode,contratual_monthly_bps) VALUES($1,$2,$3,$4,$5)
             ON CONFLICT(firm_id,title_id) DO UPDATE SET multa_bps=EXCLUDED.multa_bps,encargos_mode=EXCLUDED.encargos_mode,contratual_monthly_bps=EXCLUDED.contratual_monthly_bps,updated_at=now()")
             .bind(firm_id).bind(title_id).bind(multa_bps).bind(mode).bind(monthly_bps).insert().await?;
@@ -617,12 +658,12 @@ pub async fn save_charges(
 }
 
 pub async fn title_reminders(firm_id: i64, title_id: i64) -> laravel::Result<Vec<ReminderRow>> {
-    db::query!("SELECT id,title_id,offset_days,channel,timezone,scheduled_at::text AS scheduled_at FROM collection_reminders WHERE firm_id={firm_id} AND title_id={title_id} ORDER BY offset_days,channel")
+    db::query!("SELECT id,title_id,offset_days,channel,timezone,scheduled_at::text AS scheduled_at FROM collection_reminders WHERE firm_id={firm_id} AND title_id={title_id} AND active=true ORDER BY offset_days,channel")
         .select_as::<ReminderRow>().await
 }
 
 pub async fn reminders_for_titles(firm_id: i64) -> laravel::Result<Vec<ReminderRow>> {
-    db::query!("SELECT id,title_id,offset_days,channel,timezone,scheduled_at::text AS scheduled_at FROM collection_reminders WHERE firm_id={firm_id} ORDER BY title_id,offset_days,channel")
+    db::query!("SELECT id,title_id,offset_days,channel,timezone,scheduled_at::text AS scheduled_at FROM collection_reminders WHERE firm_id={firm_id} AND active=true ORDER BY title_id,offset_days,channel")
         .select_as::<ReminderRow>().await
 }
 
@@ -750,6 +791,7 @@ pub async fn save_reminders(
         || offsets.iter().any(|d| !(-30..=30).contains(d))
         || offsets.iter().collect::<std::collections::BTreeSet<_>>().len() != offsets.len()
         || channels.iter().any(|c| !matches!(c.as_str(), "email" | "whatsapp"))
+        || channels.iter().collect::<std::collections::BTreeSet<_>>().len() != channels.len()
     {
         return Err(laravel::validation::InvalidInput::new().into());
     }
@@ -771,9 +813,21 @@ pub async fn save_reminders(
         }
     }
     db::transaction(async |tx| {
-        tx.query("SELECT id FROM finance_titles WHERE firm_id=$1 AND id=$2 FOR UPDATE").bind(firm_id).bind(title_id).select_as::<(i64,)>().await?;
+        tx.query("SELECT id FROM firms WHERE id=$1 FOR SHARE")
+            .bind(firm_id)
+            .select_as::<(i64,)>()
+            .await?
+            .first()
+            .ok_or_else(|| laravel::abort(404))?;
+        let status = tx.query("SELECT status FROM finance_titles WHERE firm_id=$1 AND id=$2 AND kind='receber' FOR UPDATE")
+            .bind(firm_id).bind(title_id).scalar::<String>().await?.ok_or_else(||laravel::abort(404))?;
+        if !matches!(status.as_str(), "aberto" | "parcial") {
+            return Err(laravel::validation::InvalidInput::new().into());
+        }
         tx.query("UPDATE contacts SET timezone=$1 WHERE firm_id=$2 AND id=$3").bind(client_timezone).bind(firm_id).bind(contact_id).update().await?;
         tx.query("UPDATE collection_outbox SET status='cancelado' WHERE firm_id=$1 AND title_id=$2 AND status='pendente'")
+            .bind(firm_id).bind(title_id).update().await?;
+        tx.query("UPDATE collection_reminders SET active=false WHERE firm_id=$1 AND title_id=$2 AND active=true")
             .bind(firm_id).bind(title_id).update().await?;
         tx.query("DELETE FROM collection_reminders r WHERE r.firm_id=$1 AND r.title_id=$2 AND NOT EXISTS
             (SELECT 1 FROM collection_outbox o WHERE o.firm_id=r.firm_id AND o.reminder_id=r.id)")
@@ -782,8 +836,7 @@ pub async fn save_reminders(
             let date = next_send_slot(due.checked_add(i64::from(*offset).days()).map_err(|_|laravel::abort(500))?, 9, 0).0;
             for channel in channels {
                 tx.query("INSERT INTO collection_reminders(firm_id,title_id,offset_days,channel,timezone,scheduled_at)
-                    VALUES($1,$2,$3,$4,$5,(($6::date + time '09:00') AT TIME ZONE $5))
-                    ON CONFLICT(firm_id,title_id,offset_days,channel) DO UPDATE SET timezone=EXCLUDED.timezone,scheduled_at=EXCLUDED.scheduled_at")
+                    VALUES($1,$2,$3,$4,$5,(($6::date + time '09:00') AT TIME ZONE $5))")
                     .bind(firm_id).bind(title_id).bind(*offset).bind(channel).bind(client_timezone).bind(date.to_string()).insert().await?;
             }
         }
@@ -800,10 +853,16 @@ pub async fn sweep(now: laravel::time::Timestamp) -> laravel::Result<SweepReport
     )
     .update()
     .await?;
+    db::query!(
+        "UPDATE collection_reminders r SET active=false FROM finance_titles t
+        WHERE r.firm_id=t.firm_id AND r.title_id=t.id AND t.status IN ('quitado','cancelado') AND r.active=true"
+    )
+    .update()
+    .await?;
     let due = db::query!(
         "SELECT r.id,r.firm_id FROM collection_reminders r
         JOIN finance_titles t ON t.firm_id=r.firm_id AND t.id=r.title_id
-        WHERE r.scheduled_at <= {now} AND t.status IN ('aberto','parcial') ORDER BY r.scheduled_at,r.id"
+        WHERE r.active=true AND r.scheduled_at <= {now} AND t.status IN ('aberto','parcial') ORDER BY r.scheduled_at,r.id"
     )
     .select_as::<ReminderDue>()
     .await?;
@@ -812,39 +871,78 @@ pub async fn sweep(now: laravel::time::Timestamp) -> laravel::Result<SweepReport
         ..SweepReport::default()
     };
     for reminder in due {
-        let inserted = !db::query!("INSERT INTO collection_outbox(firm_id,reminder_id,title_id,contact_id,channel,subject,body)
-            SELECT r.firm_id,r.id,t.id,l.contact_id,r.channel,
-            'Honorários advocatícios — Fatura/Título nº ' || CASE WHEN COALESCE(t.document_number,'') ~ '^[0-9.-]{{20,25}}$' THEN t.id::text ELSE COALESCE(t.document_number,t.id::text) END || ' — Ref. ' || to_char(t.due_on,'MM/YYYY'),
-                'Honorários advocatícios. Valor: R$ ' || replace(to_char(t.amount_cents/100.0,'FM999999999990D00'),'.',',') || ', vencimento em ' || to_char(t.due_on,'DD/MM/YYYY') || '.\n' || f.name || ' — ' || COALESCE(f.phone,'')
-            FROM collection_reminders r JOIN finance_titles t ON t.firm_id=r.firm_id AND t.id=r.title_id
-            JOIN finance_title_links l ON l.firm_id=t.firm_id AND l.title_id=t.id JOIN contacts c ON c.firm_id=l.firm_id AND c.id=l.contact_id
-            JOIN firms f ON f.id=t.firm_id WHERE r.firm_id={reminder.firm_id} AND r.id={reminder.id} AND t.status IN ('aberto','parcial')
-                AND ((r.channel='email' AND c.email IS NOT NULL) OR (r.channel='whatsapp' AND c.phone IS NOT NULL))
-            ON CONFLICT(firm_id,reminder_id) DO NOTHING RETURNING id").select_as::<(i64,)>().await?.is_empty();
+        let inserted = db::transaction(async |tx| {
+            tx.query("SELECT id FROM firms WHERE id=$1 FOR SHARE")
+                .bind(reminder.firm_id)
+                .select_as::<(i64,)>()
+                .await?
+                .first()
+                .ok_or_else(|| laravel::abort(404))?;
+            let Some((title_id, status)) = tx.query("SELECT t.id,t.status FROM collection_reminders r JOIN finance_titles t ON t.firm_id=r.firm_id AND t.id=r.title_id
+                WHERE r.firm_id=$1 AND r.id=$2 AND r.active=true FOR UPDATE OF t")
+                .bind(reminder.firm_id).bind(reminder.id).select_one_as::<(i64,String)>().await? else {
+                return Ok(false);
+            };
+            if !matches!(status.as_str(), "aberto" | "parcial") {
+                return Ok(false);
+            }
+            let inserted = tx.query("INSERT INTO collection_outbox(firm_id,reminder_id,title_id,contact_id,channel,subject,body)
+                SELECT r.firm_id,r.id,t.id,l.contact_id,r.channel,
+                'Honorários advocatícios — Fatura/Título nº ' || CASE WHEN COALESCE(t.document_number,'') ~ '^[0-9]{7}-[0-9]{2}[.][0-9]{4}[.][0-9][.][0-9]{2}[.][0-9]{4}$'
+                    THEN t.id::text ELSE COALESCE(t.document_number,t.id::text) END || ' — Ref. ' || to_char(t.due_on,'MM/YYYY'),
+                    'Honorários advocatícios. Valor: R$ ' || replace(to_char((t.amount_cents-COALESCE((SELECT sum(s.principal_cents) FROM finance_title_settlements s WHERE s.firm_id=t.firm_id AND s.title_id=t.id AND s.reversed_by_entry_id IS NULL),0))/100.0,'FM999999999990D00'),'.',',') || ', vencimento em ' || to_char(t.due_on,'DD/MM/YYYY') || '.\n' || f.name || ' — ' || COALESCE(f.phone,'')
+                FROM collection_reminders r JOIN finance_titles t ON t.firm_id=r.firm_id AND t.id=r.title_id
+                JOIN finance_title_links l ON l.firm_id=t.firm_id AND l.title_id=t.id JOIN contacts c ON c.firm_id=l.firm_id AND c.id=l.contact_id
+                JOIN firms f ON f.id=t.firm_id WHERE r.firm_id=$1 AND r.id=$2 AND t.id=$3 AND r.active=true AND t.status IN ('aberto','parcial')
+                    AND ((r.channel='email' AND c.email IS NOT NULL) OR (r.channel='whatsapp' AND c.phone IS NOT NULL))
+                ON CONFLICT(firm_id,reminder_id) DO NOTHING RETURNING id")
+                .bind(reminder.firm_id).bind(reminder.id).bind(title_id).scalar::<i64>().await?.is_some();
+            Ok(inserted)
+        }).await?;
         report.queued += u32::from(inserted);
     }
     let targets = db::query!("SELECT t.id AS title_id,t.firm_id,l.legal_case_id AS case_id,
-        COALESCE(lc.responsible_user_id,admin_member.user_id) AS assignee_id, l.contact_id
-        FROM finance_titles t JOIN finance_title_links l ON l.firm_id=t.firm_id AND l.title_id=t.id
+        COALESCE(lc.responsible_user_id,admin_member.user_id) AS assignee_id
+        FROM finance_titles t LEFT JOIN finance_title_links l ON l.firm_id=t.firm_id AND l.title_id=t.id
         LEFT JOIN legal_cases lc ON lc.firm_id=l.firm_id AND lc.id=l.legal_case_id
         LEFT JOIN LATERAL (SELECT fu.user_id FROM firm_user fu JOIN profiles p ON p.id=fu.profile_id
             WHERE fu.firm_id=t.firm_id AND fu.active=true AND p.name='Administrator' ORDER BY fu.id LIMIT 1) admin_member ON true
         LEFT JOIN finance_title_charges ch ON ch.firm_id=t.firm_id AND ch.title_id=t.id
-        WHERE t.kind='receber' AND t.status IN ('aberto','parcial') AND t.due_on <= ({now}::timestamptz AT TIME ZONE 'America/Sao_Paulo')::date - 30
+        WHERE t.kind='receber' AND t.status IN ('aberto','parcial')
+          AND COALESCE((SELECT max(r.scheduled_at) FROM collection_reminders r
+              WHERE r.firm_id=t.firm_id AND r.title_id=t.id AND r.active=true),
+              ((t.due_on + 30) + time '09:00') AT TIME ZONE 'America/Sao_Paulo') <= {now}
           AND COALESCE(ch.collection_task_created_at IS NULL,true)")
         .select_as::<TaskTarget>().await?;
     for target in targets {
-        db::transaction(async |tx| {
+        let created = db::transaction(async |tx| {
+            tx.query("SELECT id FROM firms WHERE id=$1 FOR SHARE")
+                .bind(target.firm_id)
+                .select_as::<(i64,)>()
+                .await?
+                .first()
+                .ok_or_else(|| laravel::abort(404))?;
+            let Some((status, ready)) = tx.query("SELECT status,COALESCE((SELECT max(r.scheduled_at) FROM collection_reminders r
+                WHERE r.firm_id=t.firm_id AND r.title_id=t.id AND r.active=true),
+                ((t.due_on + 30) + time '09:00') AT TIME ZONE 'America/Sao_Paulo') <= $2
+                FROM finance_titles t WHERE t.firm_id=$1 AND t.id=$3 FOR UPDATE")
+                .bind(target.firm_id).bind(now).bind(target.title_id).select_one_as::<(String,bool)>().await? else {
+                return Ok(false);
+            };
+            if !matches!(status.as_str(), "aberto" | "parcial") || !ready {
+                return Ok(false);
+            }
             let made = tx.query("INSERT INTO tasks(firm_id,legal_case_id,assignee_id,area,title,description,status,due_on,priority,collection_title_id,created_at,updated_at)
-                VALUES($1,$2,$3,'adm','Cobrança: título vencido há 30 dias',NULL,'todo',CURRENT_DATE,'normal',$4,now(),now())
+                VALUES($1,$2,$3,'adm','Cobrança: título vencido há 30 dias',NULL,'todo',($5::timestamptz AT TIME ZONE 'America/Sao_Paulo')::date,'normal',$4,now(),now())
                 ON CONFLICT(firm_id,collection_title_id) WHERE collection_title_id IS NOT NULL DO NOTHING RETURNING id")
-                .bind(target.firm_id).bind(target.case_id).bind(target.assignee_id).bind(target.title_id).scalar::<i64>().await?.is_some();
+                .bind(target.firm_id).bind(target.case_id).bind(target.assignee_id).bind(target.title_id).bind(now).scalar::<i64>().await?.is_some();
             tx.query("INSERT INTO finance_title_charges(firm_id,title_id) VALUES($1,$2) ON CONFLICT(firm_id,title_id) DO UPDATE SET collection_task_created_at=now(),updated_at=now()")
                 .bind(target.firm_id).bind(target.title_id).insert().await?;
-            if made { report.tasks_created += 1; }
-            Ok(())
+            Ok(made)
         }).await?;
-        let _ = target.contact_id;
+        if created {
+            report.tasks_created += 1;
+        }
     }
     Ok(report)
 }

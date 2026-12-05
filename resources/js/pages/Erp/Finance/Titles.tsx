@@ -517,7 +517,16 @@ function SettlementActions({
                                 <span>{collection.whatsapp}</span>
                             </label>
                         )}
-                        <button className={buttonClass} disabled={reminderForm.processing}>
+                        {!title.contact_email_available && !title.contact_phone_available && (
+                            <p className="text-xs text-amber-900">{collection.noContactChannel}</p>
+                        )}
+                        <button
+                            className={buttonClass}
+                            disabled={
+                                reminderForm.processing ||
+                                (!title.contact_email_available && !title.contact_phone_available)
+                            }
+                        >
                             {collection.saveReminders}
                         </button>
                     </form>

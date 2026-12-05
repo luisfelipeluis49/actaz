@@ -150,7 +150,7 @@ struct EconomicIndexInput {
     id: Option<i64>,
     series: String,
     month: String,
-    rate_ppm: i64,
+    rate_ppm: String,
 }
 
 #[laravel::input]
@@ -330,6 +330,7 @@ async fn aging_index(Authenticated(user): Authenticated<User>) -> laravel::Resul
             } else {
                 row.description = "Processo restrito".into();
                 row.case_reference = Some("Processo restrito".into());
+                row.client_name = Some("Processo restrito".into());
             }
         }
     }
@@ -369,15 +370,11 @@ async fn save_economic_index(Authenticated(user): Authenticated<User>, request: 
         ensure_exists(ctx.firm.id, "economic_indices", id).await?;
     }
     let input: EconomicIndexInput = request.parse()?;
-    finance_collection::save_index(
-        ctx.firm.id,
-        input.id,
-        &input.series,
-        &input.month,
-        input.rate_ppm,
-        user.id,
-    )
-    .await?;
+    let rate_ppm = input
+        .rate_ppm
+        .parse::<i64>()
+        .map_err(|_| field_error("rate_ppm", "Informe uma taxa inteira válida."))?;
+    finance_collection::save_index(ctx.firm.id, input.id, &input.series, &input.month, rate_ppm, user.id).await?;
     Ok(Redirect::to("/erp/financeiro/indices"))
 }
 

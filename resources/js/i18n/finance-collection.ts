@@ -66,6 +66,7 @@ export const collectionText = {
     offsets: 'Dias relativos ao vencimento (até 5, de -30 a +30)',
     email: 'E-mail do cliente',
     whatsapp: 'WhatsApp do cliente',
+    noContactChannel: 'Associe um contato com e-mail ou telefone para configurar lembretes.',
     saveReminders: 'Salvar lembretes',
     calculated: 'Encargos calculados para a data de pagamento',
     correction: 'Correção IPCA',

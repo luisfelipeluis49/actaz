@@ -1,8 +1,12 @@
 use app::models::legal_case::CaseText;
 use app::models::opportunity::Opportunity;
 use app::models::{Contact, Firm, LegalCase, User};
-use app::services::crm_retention::{request_erasure, sweep_firm};
+use app::services::{
+    crm_retention::{request_erasure, sweep_firm},
+    finance, finance_collection,
+};
 use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
 use laravel::time::civil::{Date, date};
 use laravel::{db::query, model::create};
 
@@ -189,6 +193,146 @@ async fn erasure_retains_conflict_evidence_and_purges_on_due_date(app: Applicati
     sweep_firm(firm_id, purge).await?;
     app.assert_database_missing("crm_conflict_records", json!({"firm_id": firm_id, "purge_on": purge}))
         .await;
+    Ok(())
+}
+
+#[laravel::test]
+async fn erasing_a_lead_cancels_its_collection_schedule_and_outbox(app: Application) -> laravel::Result<()> {
+    let firm_id = seed(&app).await?;
+    let actor = member("admin").await?;
+    let (contact_id, _) = contact(firm_id, "open").await?;
+    query!("UPDATE contacts SET email='collection-erasure@example.test' WHERE firm_id={firm_id} AND id={contact_id}")
+        .update()
+        .await?;
+    let category_id =
+        query!("SELECT id FROM finance_categories WHERE firm_id={firm_id} AND code='honorarios_contratuais'")
+            .scalar::<i64>()
+            .await?
+            .unwrap();
+    let created_by = query!("SELECT id FROM firm_user WHERE firm_id={firm_id} AND user_id={actor.id}")
+        .scalar::<i64>()
+        .await?
+        .unwrap();
+    let title_id = finance::create_titles(
+        firm_id,
+        finance::NewTitle {
+            kind: "receber",
+            category_id,
+            default_account_id: None,
+            contact_id: Some(contact_id),
+            legal_case_id: None,
+            description: "Honorários vencidos",
+            document_number: Some("DOC-ERASURE"),
+            issued_on: "2027-02-01",
+            due_on: "2027-02-08",
+            competence_month: "2027-02-01",
+            amount_cents: 10_000,
+            installments: 1,
+            created_by,
+            audit_user_id: actor.id,
+        },
+    )
+    .await?
+    .first()
+    .copied()
+    .ok_or_else(|| laravel::abort(500))?;
+    app.travel_to("2027-03-10T15:00:00Z".parse::<Timestamp>()?);
+    finance_collection::sweep(laravel::now().into()).await?;
+    assert!(
+        query!("SELECT count(*) FROM collection_outbox WHERE firm_id={firm_id} AND contact_id={contact_id}")
+            .scalar::<i64>()
+            .await?
+            .unwrap()
+            > 0
+    );
+    assert!(request_erasure(firm_id, contact_id, actor.id).await?);
+    assert_eq!(
+        query!(
+            "SELECT count(*) FROM collection_reminders WHERE firm_id={firm_id} AND title_id={title_id} AND active=true"
+        )
+        .scalar::<i64>()
+        .await?
+        .unwrap(),
+        0
+    );
+    assert!(
+        query!(
+            "SELECT count(*) FROM collection_reminders WHERE firm_id={firm_id} AND title_id={title_id} AND active=false"
+        )
+        .scalar::<i64>()
+        .await?
+        .unwrap()
+            > 0
+    );
+    assert_eq!(
+        query!("SELECT count(*) FROM collection_outbox WHERE firm_id={firm_id} AND contact_id={contact_id}")
+            .scalar::<i64>()
+            .await?
+            .unwrap(),
+        0
+    );
+
+    let (client_id, _) = contact(firm_id, "won").await?;
+    query!("UPDATE contacts SET email='collection-client@example.test' WHERE firm_id={firm_id} AND id={client_id}")
+        .update()
+        .await?;
+    let legal_case = create!(LegalCase::factory() { firm_id: firm_id, contact_id: Some(client_id) }).await?;
+    query!(
+        "UPDATE legal_cases SET status='closed',closed_on='2027-03-10' WHERE firm_id={firm_id} AND id={legal_case.id}"
+    )
+    .update()
+    .await?;
+    let client_title = finance::create_titles(
+        firm_id,
+        finance::NewTitle {
+            kind: "receber",
+            category_id,
+            default_account_id: None,
+            contact_id: Some(client_id),
+            legal_case_id: Some(legal_case.id),
+            description: "Honorários de cliente",
+            document_number: Some("DOC-CLIENTE"),
+            issued_on: "2027-02-01",
+            due_on: "2027-02-08",
+            competence_month: "2027-02-01",
+            amount_cents: 20_000,
+            installments: 1,
+            created_by,
+            audit_user_id: actor.id,
+        },
+    )
+    .await?
+    .first()
+    .copied()
+    .ok_or_else(|| laravel::abort(500))?;
+    finance_collection::sweep(laravel::now().into()).await?;
+    assert_eq!(
+        query!("SELECT count(*) FROM collection_outbox WHERE firm_id={firm_id} AND contact_id={client_id} AND status='pendente'")
+            .scalar::<i64>()
+            .await?
+            .unwrap(),
+        5
+    );
+    assert_eq!(sweep_firm(firm_id, date(2032, 3, 10)).await?, 1);
+    assert_eq!(
+        query!("SELECT count(*) FROM collection_outbox WHERE firm_id={firm_id} AND contact_id={client_id} AND status='cancelado'")
+            .scalar::<i64>()
+            .await?
+            .unwrap(),
+        5
+    );
+    assert_eq!(
+        query!("SELECT count(*) FROM collection_reminders WHERE firm_id={firm_id} AND title_id={client_title} AND active=true")
+            .scalar::<i64>()
+            .await?
+            .unwrap(),
+        0
+    );
+    app.assert_database_has(
+        "contacts",
+        json!({"firm_id": firm_id, "id": client_id, "name": "Cliente anonimizado"}),
+    )
+    .await;
     Ok(())
 }
 

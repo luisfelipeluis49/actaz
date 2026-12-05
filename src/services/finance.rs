@@ -1492,6 +1492,12 @@ pub async fn settle_title(firm_id: i64, title_id: i64, input: NewSettlement<'_>)
             .bind(firm_id).bind(entry_id).bind(contact_id).bind(legal_case_id).insert().await?; }
         tx.query("INSERT INTO finance_title_settlements(firm_id,title_id,entry_id,principal_cents,acrescimo_cents,desconto_cents,paid_on) VALUES($1,$2,$3,$4,$5,$6,$7::date)")
             .bind(firm_id).bind(title_id).bind(entry_id).bind(input.principal_cents).bind(input.acrescimo_cents).bind(input.desconto_cents).bind(input.paid_on).insert().await?;
+        if paid + input.principal_cents == title.0 {
+            tx.query("UPDATE collection_outbox SET status='cancelado' WHERE firm_id=$1 AND title_id=$2 AND status='pendente'")
+                .bind(firm_id).bind(title_id).update().await?;
+            tx.query("UPDATE collection_reminders SET active=false WHERE firm_id=$1 AND title_id=$2 AND active=true")
+                .bind(firm_id).bind(title_id).update().await?;
+        }
         audit_tx(tx, AuditEvent { firm_id, user_id: input.audit_user_id, action: "finance.title.settled", subject_type: "FinanceTitle",
             subject_id: Some(title_id), subject_key: None, metadata: json!({"kind": title.2}) }).await?;
         Ok(entry_id)
@@ -1516,6 +1522,10 @@ pub async fn cancel_title(firm_id: i64, title_id: i64, reason: &str, audit_user_
         let active = tx.query("SELECT EXISTS(SELECT 1 FROM finance_title_settlements WHERE firm_id=$1 AND title_id=$2 AND reversed_by_entry_id IS NULL)").bind(firm_id).bind(title_id).scalar::<bool>().await?.unwrap_or(false);
         if active || row.1 == "cancelado" { let mut errors=InvalidInput::new(); errors.add("reason", "Só é possível cancelar títulos sem baixas ativas."); return Err(errors.into()); }
         tx.query("UPDATE finance_titles SET status='cancelado',cancellation_reason=$1 WHERE firm_id=$2 AND id=$3").bind(reason).bind(firm_id).bind(title_id).update().await?;
+        tx.query("UPDATE collection_outbox SET status='cancelado' WHERE firm_id=$1 AND title_id=$2 AND status='pendente'")
+            .bind(firm_id).bind(title_id).update().await?;
+        tx.query("UPDATE collection_reminders SET active=false WHERE firm_id=$1 AND title_id=$2 AND active=true")
+            .bind(firm_id).bind(title_id).update().await?;
         audit_tx(tx, AuditEvent { firm_id, user_id: audit_user_id, action: "finance.title.cancelled", subject_type: "FinanceTitle",
             subject_id: Some(title_id), subject_key: None, metadata: json!({"kind": row.0}) }).await?;
         Ok(())

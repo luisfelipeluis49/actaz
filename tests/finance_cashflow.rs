@@ -25,6 +25,7 @@ fn charges_round_components_and_handle_multa_bands() {
     assert_eq!(finance_collection::multa_band(1_000), MultaBand::Allowed);
     assert_eq!(finance_collection::multa_band(1_001), MultaBand::Warning);
     assert_eq!(finance_collection::multa_band(2_000), MultaBand::Warning);
+    assert_eq!(finance_collection::multa_band(2_001), MultaBand::Warning);
     assert_eq!(finance_collection::multa_band(10_000), MultaBand::Warning);
     assert_eq!(finance_collection::multa_band(10_001), MultaBand::Blocked);
 
@@ -142,6 +143,9 @@ fn reminder_slots_content_and_csv_are_safe() {
     assert!(subject.contains("Título nº 42"));
     assert!(subject.contains("Ref. 03/2027"));
     assert!(!subject.contains(cnj));
+    let (plain_subject, _) =
+        finance_collection::reminder_content(42, Some("12345678901234567890"), date("2027-03-01"), 12_300);
+    assert!(plain_subject.contains("12345678901234567890"));
     assert!(body.contains("R$ 123,00"));
     assert!(!body.contains(cnj));
     assert_eq!(csv_text_cell("=SUM(A1)"), "\"'=SUM(A1)\"");
@@ -537,6 +541,7 @@ async fn aging_uses_sao_paulo_date_buckets_and_masks_sealed_cases(app: Applicati
     })
     .await?;
     hidden.seal(admin.id).await?;
+    let hidden_contact = contact(firm.id, "Cliente Confidencial", true, false).await?;
     let hidden_id = title(
         firm.id,
         &admin,
@@ -544,7 +549,7 @@ async fn aging_uses_sao_paulo_date_buckets_and_masks_sealed_cases(app: Applicati
         fees,
         500,
         "2027-03-01",
-        Some(contact_id),
+        Some(hidden_contact),
         Some(hidden.id),
         "Descrição sigilosa",
         Some(case_number),
@@ -572,6 +577,7 @@ async fn aging_uses_sao_paulo_date_buckets_and_masks_sealed_cases(app: Applicati
     assert!(restricted.text().contains("Processo restrito"));
     assert!(!restricted.text().contains(case_number));
     assert!(!restricted.text().contains("Parte contrária sigilosa"));
+    assert!(!restricted.text().contains("Cliente Confidencial"));
     assert!(
         finance_collection::aging(firm.id, date("2027-03-10"))
             .await?
@@ -610,6 +616,11 @@ async fn charge_configuration_preview_and_audit_metadata_are_enforced(app: Appli
     ] {
         finance_collection::save_index(firm.id, None, series, month, rate, admin.id).await?;
     }
+    app.post("/erp/financeiro/indices")
+        .acting_as(&admin)
+        .json(json!({"series":"taxa_legal","month":"2027-04-01","rate_ppm":"-123"}))
+        .await
+        .assert_redirect();
     app.post(format!("{TITLES}/{title_id}/encargos"))
         .acting_as(&admin)
         .json(json!({"multa_bps":1001,"encargos_mode":"legal","contratual_monthly_bps":null,"confirm_warning":false}))
@@ -636,6 +647,11 @@ async fn charge_configuration_preview_and_audit_metadata_are_enforced(app: Appli
     preview.assert_ok();
     assert!(preview.text().contains("\"extra_cents\":\"30216\""));
     let titles_page = app.get(format!("{TITLES}?kind=receber")).acting_as(&admin).await;
+    assert!(
+        titles_page
+            .text()
+            .contains("Protesto de faturas, duplicatas e inscrição em cadastros de inadimplentes são vedados")
+    );
     let page = titles_page.assert_ok().assert_inertia();
     assert!(page.prop("charge_previews.0.extra_cents").is_some());
 
@@ -673,6 +689,59 @@ async fn reminders_schedule_slots_create_safe_outbox_and_idempotent_tasks(app: A
         "Fatura de honorários",
         Some("DOC-48"),
         None,
+    )
+    .await?;
+    let settlement_account = account(firm.id, &admin, "Conta cobrança parcial").await?;
+    finance::settle_title(
+        firm.id,
+        title_id,
+        finance::NewSettlement {
+            account_id: settlement_account,
+            principal_cents: 10_000,
+            acrescimo_cents: 0,
+            desconto_cents: 0,
+            paid_on: "2027-02-09",
+            created_by: member_id(firm.id, admin.id).await?,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    let no_contact_title = title(
+        firm.id,
+        &admin,
+        "receber",
+        fees,
+        12_000,
+        "2027-02-08",
+        None,
+        None,
+        "Sem contato associado",
+        None,
+        None,
+    )
+    .await?;
+    let custom_schedule_contact = contact(firm.id, "Cliente Agenda Customizada", true, false).await?;
+    let custom_schedule_title = title(
+        firm.id,
+        &admin,
+        "receber",
+        fees,
+        12_000,
+        "2027-03-10",
+        Some(custom_schedule_contact),
+        None,
+        "Agenda customizada",
+        None,
+        None,
+    )
+    .await?;
+    finance_collection::save_reminders(
+        firm.id,
+        custom_schedule_title,
+        &[7],
+        &["email".to_owned()],
+        "America/Sao_Paulo",
+        admin.id,
     )
     .await?;
     let defaults = query!("SELECT count(*) FROM collection_reminders WHERE firm_id={firm.id} AND title_id={title_id}")
@@ -775,6 +844,13 @@ async fn reminders_schedule_slots_create_safe_outbox_and_idempotent_tasks(app: A
 
     app.job(SweepCollectionReminders).await.assert_succeeded();
     app.job(SweepCollectionReminders).await.assert_succeeded();
+    assert_eq!(
+        query!("SELECT count(*) FROM tasks WHERE firm_id={firm.id} AND collection_title_id={custom_schedule_title}")
+            .scalar::<i64>()
+            .await?
+            .unwrap(),
+        0
+    );
     let outbox = query!("SELECT title_id,contact_id,channel,subject,body,status FROM collection_outbox WHERE firm_id={firm.id} AND title_id={case_title}")
         .select_one_as::<(i64,i64,String,String,String,String)>()
         .await?
@@ -789,6 +865,12 @@ async fn reminders_schedule_slots_create_safe_outbox_and_idempotent_tasks(app: A
     assert!(!outbox.3.contains(case_number) && !outbox.4.contains(case_number));
     assert!(!outbox.4.contains("Objeto que não pode ser enviado"));
     assert!(!outbox.4.contains("Parte contrária confidencial"));
+    let partial_body =
+        query!("SELECT body FROM collection_outbox WHERE firm_id={firm.id} AND title_id={title_id} LIMIT 1")
+            .scalar::<String>()
+            .await?
+            .unwrap();
+    assert!(partial_body.contains("R$ 400,00"));
     assert_eq!(
         query!("SELECT count(*) FROM collection_outbox WHERE firm_id={firm.id} AND title_id={title_id}")
             .scalar::<i64>()
@@ -796,14 +878,42 @@ async fn reminders_schedule_slots_create_safe_outbox_and_idempotent_tasks(app: A
             .unwrap(),
         5
     );
+    let old_reminder = query!("SELECT id FROM collection_reminders WHERE firm_id={firm.id} AND title_id={title_id} AND active=true ORDER BY id LIMIT 1")
+        .scalar::<i64>().await?.unwrap();
+    finance_collection::save_reminders(firm.id, title_id, &offsets, &channels, "America/Sao_Paulo", admin.id).await?;
+    assert_eq!(
+        query!("SELECT active FROM collection_reminders WHERE firm_id={firm.id} AND id={old_reminder}")
+            .scalar::<bool>()
+            .await?,
+        Some(false)
+    );
     assert_eq!(
         query!(
-            "SELECT count(*) FROM tasks WHERE firm_id={firm.id} AND collection_title_id IN ({title_id},{case_title})"
+            "SELECT count(*) FROM collection_reminders WHERE firm_id={firm.id} AND title_id={title_id} AND active=true"
         )
         .scalar::<i64>()
         .await?
         .unwrap(),
-        2
+        5
+    );
+    app.job(SweepCollectionReminders).await.assert_succeeded();
+    app.job(SweepCollectionReminders).await.assert_succeeded();
+    assert_eq!(
+        query!("SELECT count(*) FROM collection_outbox WHERE firm_id={firm.id} AND title_id={title_id}")
+            .scalar::<i64>()
+            .await?
+            .unwrap(),
+        10
+    );
+    assert_eq!(query!("SELECT count(*) FROM collection_outbox WHERE firm_id={firm.id} AND title_id={title_id} AND status='pendente'").scalar::<i64>().await?.unwrap(), 5);
+    assert_eq!(
+        query!(
+            "SELECT count(*) FROM tasks WHERE firm_id={firm.id} AND collection_title_id IN ({title_id},{case_title},{no_contact_title})"
+        )
+        .scalar::<i64>()
+        .await?
+        .unwrap(),
+        3
     );
     let admin_assignee =
         query!("SELECT assignee_id FROM tasks WHERE firm_id={firm.id} AND collection_title_id={title_id}")
@@ -816,12 +926,28 @@ async fn reminders_schedule_slots_create_safe_outbox_and_idempotent_tasks(app: A
             .await?
             .unwrap();
     assert!(admin_assignee.is_some());
+    let no_contact_assignee =
+        query!("SELECT assignee_id FROM tasks WHERE firm_id={firm.id} AND collection_title_id={no_contact_title}")
+            .scalar::<Option<i64>>()
+            .await?
+            .unwrap();
+    assert!(no_contact_assignee.is_some());
     assert_eq!(lawyer_assignee, Some(supervised.id));
     assert_eq!(
         Task::query()
             .filter(Task::collection_title_id.eq(case_title))
             .count()
             .await?,
+        1
+    );
+    app.travel_to("2027-03-17T12:01:00Z".parse::<Timestamp>()?);
+    app.job(SweepCollectionReminders).await.assert_succeeded();
+    app.job(SweepCollectionReminders).await.assert_succeeded();
+    assert_eq!(
+        query!("SELECT count(*) FROM tasks WHERE firm_id={firm.id} AND collection_title_id={custom_schedule_title}")
+            .scalar::<i64>()
+            .await?
+            .unwrap(),
         1
     );
     Ok(())
@@ -872,6 +998,13 @@ async fn paid_and_cancelled_titles_stop_reminders_and_cancel_queued_outbox(app: 
         },
     )
     .await?;
+    assert_eq!(
+        query!("SELECT status FROM collection_outbox WHERE firm_id={firm.id} AND title_id={paid}")
+            .scalar::<String>()
+            .await?
+            .as_deref(),
+        Some("cancelado")
+    );
 
     let contact_cancelled = contact(firm.id, "Cliente Cancelado", true, false).await?;
     let cancelled = title(
@@ -889,7 +1022,22 @@ async fn paid_and_cancelled_titles_stop_reminders_and_cancel_queued_outbox(app: 
     )
     .await?;
     finance_collection::save_reminders(firm.id, cancelled, &[0], &channels, "America/Sao_Paulo", admin.id).await?;
+    app.job(SweepCollectionReminders).await.assert_succeeded();
+    assert_eq!(
+        query!("SELECT status FROM collection_outbox WHERE firm_id={firm.id} AND title_id={cancelled}")
+            .scalar::<String>()
+            .await?
+            .as_deref(),
+        Some("pendente")
+    );
     finance::cancel_title(firm.id, cancelled, "Cancelamento de teste", admin.id).await?;
+    assert_eq!(
+        query!("SELECT status FROM collection_outbox WHERE firm_id={firm.id} AND title_id={cancelled}")
+            .scalar::<String>()
+            .await?
+            .as_deref(),
+        Some("cancelado")
+    );
     app.job(SweepCollectionReminders).await.assert_succeeded();
     assert_eq!(
         query!("SELECT status FROM collection_outbox WHERE firm_id={firm.id} AND title_id={paid}")
@@ -903,7 +1051,7 @@ async fn paid_and_cancelled_titles_stop_reminders_and_cancel_queued_outbox(app: 
             .scalar::<i64>()
             .await?
             .unwrap(),
-        0
+        1
     );
     assert_eq!(
         query!("SELECT status FROM finance_titles WHERE firm_id={firm.id} AND id={paid}")
