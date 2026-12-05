@@ -443,7 +443,7 @@ async fn chatbot_falls_back_to_the_next_model(app: Application) -> laravel::Resu
 }
 
 #[laravel::test]
-async fn chatbot_without_a_token_offers_the_team_instead(app: Application) -> laravel::Result<()> {
+async fn chatbot_without_a_token_reports_not_configured_and_offers_the_team(app: Application) -> laravel::Result<()> {
     app.seed(seeders::database).await;
     let http = laravel::http::client::fake();
 
@@ -451,7 +451,10 @@ async fn chatbot_without_a_token_offers_the_team_instead(app: Application) -> la
         .json(json!({ "message": "Olá" }))
         .await
         .assert_status(503)
-        .assert_json(json!({ "unavailable": true }));
+        .assert_json(json!({
+            "unavailable": true,
+            "reply": "O assistente não está configurado. Fale com a nossa equipe pelo botão \"Prefiro falar com a equipe\"."
+        }));
 
     http.assert_nothing_sent();
     Ok(())

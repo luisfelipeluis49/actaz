@@ -277,6 +277,16 @@ fn is_public_phone(value: &str) -> bool {
 /// Return only the resolved firm's public FAQ entries for browser-side semantic matching.
 const CHATBOT_UNAVAILABLE: &str =
     "O assistente não está disponível agora. Fale com a nossa equipe pelo botão \"Prefiro falar com a equipe\".";
+const CHATBOT_NOT_CONFIGURED: &str =
+    "O assistente não está configurado. Fale com a nossa equipe pelo botão \"Prefiro falar com a equipe\".";
+
+fn chatbot_not_configured() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(json!({ "unavailable": true, "reply": CHATBOT_NOT_CONFIGURED })),
+    )
+        .into_response()
+}
 
 /// One earlier turn of the website assistant conversation.
 #[laravel::input]
@@ -312,10 +322,10 @@ pub async fn store_chatbot_message(gemini: Section<Gemini>, request: Request) ->
     let firm = intake_firm(&request)?;
     let form: ChatbotMessageForm = request.validate().await?;
     let Some(api_key) = gemini.api_key.clone().filter(|key| !key.trim().is_empty()) else {
-        return Ok(chatbot_unavailable());
+        return Ok(chatbot_not_configured());
     };
 
-    let provider = GeminiProvider::new(api_key, gemini.models());
+    let provider = GeminiProvider::with_embedding_model(api_key, gemini.models(), gemini.embedding_model());
     let faq: Vec<FaqItem> = serde_json::from_value(firm.faq_items.clone()).unwrap_or_default();
     let history: Vec<Turn> = form
         .history

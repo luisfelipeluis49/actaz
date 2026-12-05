@@ -13,8 +13,16 @@ pub struct AgentMessage {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ToolCall {
+    pub id: Option<String>,
     pub name: String,
     pub arguments: serde_json::Value,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ToolDefinition {
+    pub name: String,
+    pub description: String,
+    pub parameters: serde_json::Value,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -41,6 +49,19 @@ pub trait LlmProvider: Send + Sync {
         tier: ModelTier,
         messages: &'a [AgentMessage],
     ) -> BoxFuture<'a, laravel::Result<AgentCompletion>>;
+
+    fn complete_with_tools<'a>(
+        &'a self,
+        tier: ModelTier,
+        messages: &'a [AgentMessage],
+        tools: &'a [ToolDefinition],
+    ) -> BoxFuture<'a, laravel::Result<AgentCompletion>> {
+        if tools.is_empty() {
+            self.complete(tier, messages)
+        } else {
+            Box::pin(async { Err(laravel::Error::msg("tool calling is not supported by this provider")) })
+        }
+    }
 
     fn embed<'a>(&'a self, text: &'a str) -> BoxFuture<'a, laravel::Result<Vec<f32>>>;
 }

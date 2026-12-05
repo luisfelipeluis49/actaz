@@ -17,11 +17,15 @@ pub struct Gemini {
     /// Chat models to try in order, comma-separated. Defaults to `DEFAULT_CHAT_MODELS`.
     #[env("GEMINI_CHAT_MODELS", separator = ",")]
     pub chat_models: Option<Vec<String>>,
+
+    /// Text embedding model for future pgvector RAG use.
+    #[env("GEMINI_EMBEDDING_MODEL")]
+    pub embedding_model: Option<String>,
 }
 
 impl Gemini {
     /// Models tried in order when `GEMINI_CHAT_MODELS` is not set.
-    pub const DEFAULT_CHAT_MODELS: &[&str] = &["gemini-3.5-flash-lite", "gemini-3.5-flash"];
+    pub const DEFAULT_CHAT_MODELS: &[&str] = &["gemini-3.5-flash-lite", "gemini-3.6-flash"];
 
     pub fn models(&self) -> Vec<String> {
         let models: Vec<String> = self
@@ -36,6 +40,19 @@ impl Gemini {
         } else {
             models
         }
+    }
+
+    pub fn embedding_model(&self) -> String {
+        self.embedding_model
+            .as_deref()
+            .map(str::trim)
+            .filter(|model| !model.is_empty())
+            .unwrap_or(crate::services::agents::gemini::DEFAULT_EMBEDDING_MODEL)
+            .to_string()
+    }
+
+    pub fn is_configured(&self) -> bool {
+        self.api_key.as_deref().is_some_and(|key| !key.trim().is_empty())
     }
 }
 
