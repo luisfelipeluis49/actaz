@@ -10,6 +10,7 @@ pub struct Contact {
     pub id: i64,
     pub firm_id: i64,
     pub contact_type: String,
+    pub is_company: bool,
     pub status: String,
     pub source: String,
     pub name: String,
@@ -63,6 +64,7 @@ impl ContactFactory {
         create!(Contact {
             firm_id: 1,
             contact_type: "lead",
+            is_company: false,
             status: "new",
             source: "manual",
             name: fake.name(),

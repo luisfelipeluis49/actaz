@@ -192,6 +192,7 @@ pub async fn record(firm_id: i64, channel: IntakeChannel, intake: LeadIntake) ->
             let contact = create!(Contact {
                 firm_id: firm_id,
                 contact_type: "lead",
+                is_company: false,
                 status: "new",
                 source: source,
                 name: intake.name,

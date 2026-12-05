@@ -5,6 +5,7 @@ import { checklistText, crm, followUpText, funnelText, reportText, retentionText
 import { ptBR } from '../i18n/pt-BR';
 import { siteIdentityText } from '../i18n/siteIdentity';
 import { financeText } from '../i18n/finance';
+import { invoicingText } from '../i18n/invoicing';
 
 interface NavSection {
     title: string;
@@ -21,7 +22,10 @@ interface NavSection {
 const NAV_SECTIONS: NavSection[] = [
     {
         title: financeText.title,
-        items: [{ label: financeText.title, href: '/erp/financeiro', permission: 'finance.view' }],
+        items: [
+            { label: financeText.title, href: '/erp/financeiro', permission: 'finance.view' },
+            { label: invoicingText.title, href: '/erp/financeiro/faturamento', permission: 'finance.view' },
+        ],
     },
     {
         title: ptBR.areas.crm,

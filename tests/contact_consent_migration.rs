@@ -31,6 +31,13 @@ async fn upgrades_legacy_contacts_across_firms(app: Application) -> laravel::Res
             "DROP FUNCTION reject_contact_interaction_mutation()",
             "DROP TABLE contact_consents",
             "DROP FUNCTION reject_contact_consent_mutation()",
+            // The legacy fixture predates invoicing and must remove its contact and time-entry links first.
+            "DROP TABLE invoice_items",
+            "DROP TRIGGER time_entries_invoice_guard ON time_entries",
+            "DROP FUNCTION guard_invoice_time_entry()",
+            "ALTER TABLE time_entries DROP CONSTRAINT time_entries_invoice_fk",
+            "ALTER TABLE time_entries DROP COLUMN invoice_id",
+            "DROP TABLE invoices",
             // This legacy-migration fixture removes the contacts composite key below. Finance
             // links depend on that key in the current schema and are unrelated to this test.
             "DROP TABLE finance_title_links",

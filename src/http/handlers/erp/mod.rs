@@ -12,6 +12,7 @@ pub mod follow_ups;
 pub mod funnel;
 mod funnel_stages;
 pub mod intake_checklists;
+pub mod invoicing;
 mod opportunity_conflicts;
 mod proposal_settings;
 pub mod proposals;
