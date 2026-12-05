@@ -815,6 +815,12 @@ async fn process_webhook<P: PaymentProvider>(inbox_id: i64, provider: &P) -> Res
     };
     let payload: Value = serde_json::from_str(encrypted_payload.as_str()).map_err(|_| "invalid_payload".to_owned())?;
     let event = payload.get("event").and_then(Value::as_str).unwrap_or_default();
+    if event == "PAYMENT_RECEIVED_IN_CASH" {
+        record_webhook_result(inbox_id, "ignorado", None)
+            .await
+            .map_err(|_| "database_error".to_owned())?;
+        return Ok(());
+    }
     let payment = payload.get("payment").cloned().unwrap_or(Value::Null);
     let Some(provider_charge_id) = payment.get("id").and_then(Value::as_str) else {
         record_webhook_result(inbox_id, "ignorado", None)
@@ -832,12 +838,6 @@ async fn process_webhook<P: PaymentProvider>(inbox_id: i64, provider: &P) -> Res
             db::query!("UPDATE finance_charges SET status='confirmado',updated_at=now() WHERE firm_id={firm_id} AND id={charge_id}")
                 .update().await.map_err(|_| "database_error".to_owned())?;
             record_webhook_result(inbox_id, "processado", None)
-                .await
-                .map_err(|_| "database_error".to_owned())?;
-            return Ok(());
-        }
-        "PAYMENT_RECEIVED_IN_CASH" => {
-            record_webhook_result(inbox_id, "ignorado", None)
                 .await
                 .map_err(|_| "database_error".to_owned())?;
             return Ok(());
