@@ -93,11 +93,15 @@ async fn state(firm_id: i64, contact_id: i64) -> laravel::Result<Option<State>> 
                           AND NOT EXISTS(SELECT 1 FROM client_fund_statement_reversals sr WHERE sr.firm_id=s.firm_id AND sr.statement_id=s.id)),0)
                 ) <> 0 AS client_fund_balance_outstanding,
                 (EXISTS(SELECT 1 FROM finance_titles t JOIN finance_title_links tl ON tl.firm_id=t.firm_id AND tl.title_id=t.id
-                    WHERE tl.firm_id=c.firm_id AND tl.contact_id=c.id AND t.status IN ('aberto','parcial'))
+                    LEFT JOIN legal_cases title_case ON title_case.firm_id=tl.firm_id AND title_case.id=tl.legal_case_id
+                    WHERE tl.firm_id=c.firm_id AND (tl.contact_id=c.id OR title_case.contact_id=c.id)
+                      AND t.status IN ('aberto','parcial'))
                  OR EXISTS(SELECT 1 FROM finance_charges ch JOIN finance_title_links tl ON tl.firm_id=ch.firm_id AND tl.title_id=ch.title_id
-                    WHERE tl.firm_id=c.firm_id AND tl.contact_id=c.id AND ch.status NOT IN ('recebido','cancelado','refundado','pago_apos_cancelamento','pago_simulado'))
+                    LEFT JOIN legal_cases charge_case ON charge_case.firm_id=tl.firm_id AND charge_case.id=tl.legal_case_id
+                    WHERE tl.firm_id=c.firm_id AND (tl.contact_id=c.id OR charge_case.contact_id=c.id)
+                      AND ch.status NOT IN ('recebido','cancelado','refundado','pago_apos_cancelamento','pago_simulado'))
                  OR EXISTS(SELECT 1 FROM case_fee_events e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
-                    WHERE e.firm_id=c.firm_id AND (e.client_contact_id=c.id OR lc.contact_id=c.id)
+                    WHERE e.firm_id=c.firm_id AND (e.client_contact_id=c.id OR lc.contact_id=c.id OR e.opposing_contact_id=c.id)
                       AND e.stage NOT IN ('receita_realizada','cancelado'))) AS finance_obligation_live,
                 finance_document_retention_until(c.firm_id,c.id,NULL) AS finance_retention_until
          FROM contacts c
