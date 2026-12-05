@@ -450,12 +450,19 @@ fn valid_ofx_timezone(value: &str) -> bool {
         return true;
     }
     let value = value.strip_prefix(['+', '-']).unwrap_or("");
-    let (hours, zone) = value.split_once(':').unwrap_or((value, ""));
+    let (hours, zone_valid) = if let Some((hours, zone)) = value.split_once(':') {
+        (
+            hours,
+            !zone.is_empty() && zone.bytes().all(|byte| byte.is_ascii_alphanumeric()),
+        )
+    } else {
+        (value, true)
+    };
     !hours.is_empty()
         && hours.len() <= 2
         && hours.bytes().all(|b| b.is_ascii_digit())
         && hours.parse::<u32>().is_ok_and(|hour| hour <= 14)
-        && (zone.is_empty() || zone.bytes().all(|b| b.is_ascii_alphanumeric()))
+        && zone_valid
 }
 
 fn decode_windows_1252(bytes: &[u8]) -> String {

@@ -68,6 +68,7 @@ fn parser_enforces_ofx_structure_and_strict_dates_and_decodes_entities() {
         source.replace("<OFX>", "<OFX><STMTRS>"),
         source.replace("<TRNAMT>1234.56", "<TRNAMT>92233720368547758.08"),
         source.replace("<TRNAMT>1234.56", "<TRNAMT>1.234,56"),
+        source.replace("<DTPOSTED>20270403120000[-3:BRT]", "<DTPOSTED>20270403120000[-3:]"),
         source
             .replace("<TRNAMT>1234.56", "<TRNAMT>+1234,56")
             .replace("<MEMO>Contrato de demonstracao", "<MEMO>A &amp; B &#x26; C"),
@@ -79,15 +80,19 @@ fn parser_enforces_ofx_structure_and_strict_dates_and_decodes_entities() {
             .replace("<BANKTRANLIST>", "<IGNORED>")
             .replace("</BANKTRANLIST>", "</IGNORED>"),
     ];
-    for invalid in malformed.iter().take(6) {
+    for invalid in malformed.iter().take(7) {
         assert!(
             reconciliation::parse_statement(invalid.as_bytes()).is_err(),
             "accepted: {invalid}"
         );
     }
-    assert!(reconciliation::parse_statement(malformed[7].as_bytes()).is_err());
     assert!(reconciliation::parse_statement(malformed[8].as_bytes()).is_err());
     assert!(reconciliation::parse_statement(malformed[9].as_bytes()).is_err());
+    assert!(reconciliation::parse_statement(malformed[10].as_bytes()).is_err());
+    let xml_without_close = std::str::from_utf8(include_bytes!("fixtures/ofx/statement-2x.ofx"))
+        .unwrap()
+        .replace("</OFX>", "");
+    assert!(reconciliation::parse_statement(xml_without_close.as_bytes()).is_err());
     let valid = source.replace("<TRNAMT>1234.56", "<TRNAMT>+1234,56").replace(
         "<MEMO>Contrato de demonstracao",
         "<MEMO>A &amp; B &#x26; C &lt;D&gt; &quot;E&quot; &apos;F&apos;",
