@@ -71,13 +71,18 @@ fn schedule(schedule: &mut Schedule) {
         .hourly()
         .on_one_runner()
         .without_overlapping_for(laravel::time::ToSpan::minutes(55));
-
     schedule
         .job(crate::jobs::SweepCollectionReminders)
         .name("finance.collection_reminders.sweep")
         .hourly()
         .on_one_runner()
         .without_overlapping_for(laravel::time::ToSpan::minutes(55));
+    schedule
+        .job(crate::jobs::ProcessPaymentWebhooks)
+        .name("payments.webhooks.process")
+        .every_minute()
+        .on_one_runner()
+        .without_overlapping_for(laravel::time::ToSpan::minutes(1));
 }
 
 async fn publication_import_due(config: Section<Djen>) -> laravel::Result<bool> {

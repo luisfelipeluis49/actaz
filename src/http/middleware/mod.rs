@@ -1,10 +1,12 @@
 mod handle_inertia_requests;
+mod payment_webhook_throttle;
 pub mod resolve_firm;
 
 use laravel::http::{Next, middleware};
 use laravel::prelude::*;
 
 pub use handle_inertia_requests::HandleInertiaRequests;
+pub use payment_webhook_throttle::throttle_payment_webhook;
 
 #[middleware]
 pub async fn example_middleware(request: Request, next: Next) -> Response {

@@ -18,9 +18,10 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             environment TEXT NOT NULL CHECK (environment IN ('sandbox','producao')),
             credentials_encrypted TEXT NOT NULL,
             webhook_token_encrypted TEXT NOT NULL,
-            settlement_account_id BIGINT,
+            settlement_account_id BIGINT NOT NULL,
             status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','disconnected')),
             created_by BIGINT NOT NULL,
+            credentials_updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
             created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
             updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
             UNIQUE (firm_id,id),
@@ -69,6 +70,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             status TEXT NOT NULL DEFAULT 'pendente' CHECK (status IN ('pendente','processado','ignorado','erro')),
             attempts SMALLINT NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 8),
             last_error_code TEXT,
+            next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now(),
             received_at TIMESTAMPTZ NOT NULL DEFAULT now(),
             processed_at TIMESTAMPTZ,
             UNIQUE (firm_id,provider,provider_event_id),
@@ -91,6 +93,16 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         "INSERT INTO finance_categories(firm_id,code,name,nature)
             SELECT id,'tarifas_bancarias','Tarifas bancárias','despesa' FROM firms
             ON CONFLICT(firm_id,code) DO NOTHING",
+        "CREATE FUNCTION seed_payment_fee_category() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                INSERT INTO finance_categories(firm_id,code,name,nature)
+                VALUES(NEW.id,'tarifas_bancarias','Tarifas bancárias','despesa')
+                ON CONFLICT(firm_id,code) DO NOTHING;
+                RETURN NEW;
+            END;
+        $$",
+        "CREATE TRIGGER firms_seed_payment_fee_category AFTER INSERT ON firms
+            FOR EACH ROW EXECUTE FUNCTION seed_payment_fee_category()",
     ] {
         tx.query(sql).statement().await?;
     }

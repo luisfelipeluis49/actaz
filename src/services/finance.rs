@@ -1547,13 +1547,32 @@ pub async fn settle_title(firm_id: i64, title_id: i64, input: NewSettlement<'_>)
     db::transaction(async |tx| settle_title_tx(tx, firm_id, title_id, input).await).await
 }
 
+pub struct ProviderSettlement<'a> {
+    pub provider: &'a str,
+    pub provider_payment_id: &'a str,
+    pub charge_id: i64,
+    pub net_cents: i64,
+}
+
+pub async fn settle_provider_charge(
+    firm_id: i64,
+    title_id: i64,
+    input: NewSettlement<'_>,
+    provider: ProviderSettlement<'_>,
+) -> laravel::Result<i64> {
+    db::transaction(async |tx| {
+        settle_title_tx_source(tx, firm_id, title_id, input, "client", Some(provider)).await
+    })
+    .await
+}
+
 pub(crate) async fn settle_title_tx(
     tx: &mut AnyTransaction<'_>,
     firm_id: i64,
     title_id: i64,
     input: NewSettlement<'_>,
 ) -> laravel::Result<i64> {
-    settle_title_tx_source(tx, firm_id, title_id, input, "client").await
+    settle_title_tx_source(tx, firm_id, title_id, input, "client", None).await
 }
 
 pub(crate) async fn settle_title_from_opponent_tx(
@@ -1562,7 +1581,7 @@ pub(crate) async fn settle_title_from_opponent_tx(
     title_id: i64,
     input: NewSettlement<'_>,
 ) -> laravel::Result<i64> {
-    settle_title_tx_source(tx, firm_id, title_id, input, "opposing_party").await
+    settle_title_tx_source(tx, firm_id, title_id, input, "opposing_party", None).await
 }
 
 async fn settle_title_tx_source(
@@ -1571,6 +1590,7 @@ async fn settle_title_tx_source(
     title_id: i64,
     input: NewSettlement<'_>,
     source: &str,
+    provider: Option<ProviderSettlement<'_>>,
 ) -> laravel::Result<i64> {
     if input.principal_cents <= 0 || input.acrescimo_cents < 0 || input.desconto_cents < 0 {
         let mut errors = InvalidInput::new();
@@ -1590,6 +1610,13 @@ async fn settle_title_tx_source(
         errors.add("principal_brl", "O valor líquido da baixa deve ser maior que zero.");
         return Err(errors.into());
     };
+    if let Some(provider) = provider.as_ref()
+        && (provider.net_cents <= 0 || provider.net_cents > input.principal_cents)
+    {
+        let mut errors = InvalidInput::new();
+        errors.add("principal_brl", "O valor líquido informado pelo provedor é inválido.");
+        return Err(errors.into());
+    }
     let encrypted = crypt::encrypt_string("Baixa de título")?;
     let snapshot = tx.query("SELECT category_id, kind, competence_month::text, description FROM finance_titles WHERE firm_id=$1 AND id=$2")
             .bind(firm_id).bind(title_id).select_one_as::<(i64,String,String,Encrypted<String>)>().await?.ok_or_else(|| laravel::abort(404))?;
@@ -1620,6 +1647,17 @@ async fn settle_title_tx_source(
     }
     let title = tx.query("SELECT amount_cents,status,kind,category_id,competence_month::text FROM finance_titles WHERE firm_id=$1 AND id=$2 FOR UPDATE")
             .bind(firm_id).bind(title_id).select_one_as::<(i64,String,String,i64,String)>().await?.ok_or_else(|| laravel::abort(404))?;
+    if let Some(provider) = provider.as_ref()
+        && let Some(entry_id) = tx
+            .query("SELECT entry_id FROM finance_charge_settlements WHERE firm_id=$1 AND provider=$2 AND provider_payment_id=$3 AND kind='receipt'")
+            .bind(firm_id)
+            .bind(provider.provider)
+            .bind(provider.provider_payment_id)
+            .scalar::<i64>()
+            .await?
+    {
+        return Ok(entry_id);
+    }
     let expected = if title.2 == "pagar" {
         ("saida", "despesa")
     } else {
@@ -1671,6 +1709,46 @@ async fn settle_title_tx_source(
     )
     .await?;
     crate::services::case_expenses::sync_title_lifecycle_tx(tx, firm_id, title_id).await?;
+    if let Some(provider) = provider.as_ref() {
+        tx.query("INSERT INTO finance_charge_settlements(firm_id,charge_id,provider,provider_payment_id,kind,entry_id) VALUES($1,$2,$3,$4,'receipt',$5)")
+            .bind(firm_id)
+            .bind(provider.charge_id)
+            .bind(provider.provider)
+            .bind(provider.provider_payment_id)
+            .bind(entry_id)
+            .insert()
+            .await?;
+        let fee_cents = input.principal_cents - provider.net_cents;
+        if fee_cents > 0 {
+            let fee_category_id = tx
+                .query("SELECT id FROM finance_categories WHERE firm_id=$1 AND code='tarifas_bancarias' AND active=TRUE")
+                .bind(firm_id)
+                .scalar::<i64>()
+                .await?
+                .ok_or_else(|| laravel::abort(500))?;
+            let fee_description = crypt::encrypt_string("Tarifa bancária — cobrança via provedor")?;
+            let fee_entry_id = tx.query("INSERT INTO finance_entries(firm_id,account_id,category_id,amount_cents,direction,occurred_on,competence_month,description,created_by) VALUES($1,$2,$3,$4,'saida',$5::date,$6::date,$7,$8) RETURNING id")
+                .bind(firm_id)
+                .bind(input.account_id)
+                .bind(fee_category_id)
+                .bind(fee_cents)
+                .bind(input.paid_on)
+                .bind(&title.4)
+                .bind(fee_description)
+                .bind(input.created_by)
+                .insert_returning_id()
+                .await?
+                .ok_or_else(|| laravel::abort(500))?;
+            tx.query("INSERT INTO finance_charge_settlements(firm_id,charge_id,provider,provider_payment_id,kind,entry_id) VALUES($1,$2,$3,$4,'fee',$5)")
+                .bind(firm_id)
+                .bind(provider.charge_id)
+                .bind(provider.provider)
+                .bind(provider.provider_payment_id)
+                .bind(fee_entry_id)
+                .insert()
+                .await?;
+        }
+    }
     if paid + input.principal_cents == title.0 {
         tx.query(
             "UPDATE collection_outbox SET status='cancelado' WHERE firm_id=$1 AND title_id=$2 AND status='pendente'",
