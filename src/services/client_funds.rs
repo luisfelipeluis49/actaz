@@ -662,7 +662,13 @@ async fn create_statement_with_basis(
             if fee_title_ids.is_empty() {
                 let has_open_fee_title = tx.query("SELECT EXISTS(
                     SELECT 1 FROM finance_titles t JOIN finance_title_links l ON l.firm_id=t.firm_id AND l.title_id=t.id
-                    WHERE t.firm_id=$1 AND l.contact_id=$2 AND l.legal_case_id IS NOT DISTINCT FROM $3
+                    WHERE t.firm_id=$1 AND l.contact_id=$2
+                      AND (l.legal_case_id IS NOT DISTINCT FROM $3 OR (l.legal_case_id IS NULL AND $3 IS NOT NULL AND EXISTS(
+                            SELECT 1 FROM invoices i JOIN invoice_items ii ON ii.firm_id=i.firm_id AND ii.invoice_id=i.id
+                            LEFT JOIN time_entries te ON te.firm_id=ii.firm_id AND te.id=ii.time_entry_id
+                            LEFT JOIN case_expenses ce ON ce.firm_id=ii.firm_id AND ce.id=ii.case_expense_id
+                            WHERE i.firm_id=t.firm_id AND i.receivable_title_id=t.id AND i.client_contact_id=$2 AND i.status='emitida'
+                              AND (te.legal_case_id=$3 OR ce.legal_case_id=$3))))
                       AND t.kind='receber' AND t.status IN ('aberto','parcial')
                       AND (EXISTS(SELECT 1 FROM invoices i WHERE i.firm_id=t.firm_id AND i.receivable_title_id=t.id AND i.status='emitida')
                            OR EXISTS(SELECT 1 FROM case_fee_event_titles ft WHERE ft.firm_id=t.firm_id AND ft.finance_title_id=t.id)))")
@@ -680,7 +686,13 @@ async fn create_statement_with_basis(
                     let title = tx.query("SELECT t.id,(t.amount_cents-COALESCE((SELECT sum(s.principal_cents) FROM finance_title_settlements s
                             WHERE s.firm_id=t.firm_id AND s.title_id=t.id AND s.reversed_by_entry_id IS NULL),0))::bigint AS outstanding_cents
                         FROM finance_titles t JOIN finance_title_links l ON l.firm_id=t.firm_id AND l.title_id=t.id
-                        WHERE t.firm_id=$1 AND t.id=$2 AND l.contact_id=$3 AND l.legal_case_id IS NOT DISTINCT FROM $4
+                        WHERE t.firm_id=$1 AND t.id=$2 AND l.contact_id=$3
+                          AND (l.legal_case_id IS NOT DISTINCT FROM $4 OR (l.legal_case_id IS NULL AND $4 IS NOT NULL AND EXISTS(
+                                SELECT 1 FROM invoices i JOIN invoice_items ii ON ii.firm_id=i.firm_id AND ii.invoice_id=i.id
+                                LEFT JOIN time_entries te ON te.firm_id=ii.firm_id AND te.id=ii.time_entry_id
+                                LEFT JOIN case_expenses ce ON ce.firm_id=ii.firm_id AND ce.id=ii.case_expense_id
+                                WHERE i.firm_id=t.firm_id AND i.receivable_title_id=t.id AND i.client_contact_id=$3 AND i.status='emitida'
+                                  AND (te.legal_case_id=$4 OR ce.legal_case_id=$4))))
                           AND t.kind='receber' AND t.status IN ('aberto','parcial')
                           AND (EXISTS(SELECT 1 FROM invoices i WHERE i.firm_id=t.firm_id AND i.receivable_title_id=t.id AND i.status='emitida')
                                OR EXISTS(SELECT 1 FROM case_fee_event_titles ft WHERE ft.firm_id=t.firm_id AND ft.finance_title_id=t.id))")
@@ -798,6 +810,9 @@ async fn create_statement_with_basis(
         settlement_plan.sort_by_key(|(title_id, _, expense_id)| (*title_id, expense_id.unwrap_or_default()));
         let mut expense_entries = Vec::new();
         for (title_id, amount, expense_id) in settlement_plan {
+            // Statement retention may only partially settle an invoice-backed title. Queue any
+            // provider charge cancellation in this transaction so a late payment is reconciled.
+            crate::services::payments::cancel_title_charges_tx(tx, firm_id, title_id).await?;
             let entry_id = finance::settle_title_tx(tx, firm_id, title_id, finance::NewSettlement {
                 account_id: input.firm_account_id, principal_cents: amount, acrescimo_cents: 0,
                 desconto_cents: 0, paid_on: input.transferred_on, created_by: input.created_by,

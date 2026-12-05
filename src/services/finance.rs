@@ -2226,17 +2226,23 @@ pub(crate) async fn undo_title_settlement_tx(
         );
         return Err(errors.into());
     }
-    let is_unreversed_client_fund_entry = tx.query("SELECT EXISTS(
+    let is_active_client_fund_statement_settlement = tx.query("SELECT EXISTS(
+            SELECT 1 FROM client_fund_statement_fee_settlements f
+            JOIN client_fund_statements s ON s.firm_id=f.firm_id AND s.id=f.statement_id
+            WHERE f.firm_id=$1 AND f.settlement_id=$2
+              AND NOT EXISTS(SELECT 1 FROM client_fund_statement_reversals r WHERE r.firm_id=s.firm_id AND r.statement_id=s.id)
+            UNION ALL
             SELECT 1 FROM client_fund_statement_expenses e
             JOIN client_fund_statements s ON s.firm_id=e.firm_id AND s.id=e.statement_id
-            WHERE e.firm_id=$1 AND e.entry_id=$2
+            JOIN finance_title_settlements ts ON ts.firm_id=e.firm_id AND ts.entry_id=e.entry_id
+            WHERE e.firm_id=$1 AND ts.id=$2
               AND NOT EXISTS(SELECT 1 FROM client_fund_statement_reversals r WHERE r.firm_id=s.firm_id AND r.statement_id=s.id))")
-            .bind(firm_id).bind(snapshot.1).scalar::<bool>().await?.unwrap_or(false);
-    if is_unreversed_client_fund_entry {
+            .bind(firm_id).bind(settlement_id).scalar::<bool>().await?.unwrap_or(false);
+    if is_active_client_fund_statement_settlement {
         let mut errors = InvalidInput::new();
         errors.add(
             "settlement_id",
-            "Estorne primeiro a prestação de contas que financiou esta baixa.",
+            "Estorne primeiro a prestação de contas que produziu esta baixa.",
         );
         return Err(errors.into());
     }
