@@ -14,6 +14,7 @@ type Expense = {
     contact_name: string | null;
     incurred_on: string;
     amount_cents: string;
+    opponent_reimbursed_cents: string;
     category_id: number;
     category_name: string;
     description: string;
@@ -574,6 +575,9 @@ export default function Expenses({
                         <div className="mt-3 grid gap-2">
                             {filteredEligible.map((expense) => {
                                 const checked = selected.includes(expense.id);
+                                const netCents = (
+                                    BigInt(expense.amount_cents) - BigInt(expense.opponent_reimbursed_cents)
+                                ).toString();
                                 return (
                                     <label key={expense.id} className="flex min-h-11 items-center gap-3">
                                         <input
@@ -591,7 +595,7 @@ export default function Expenses({
                                             }}
                                         />
                                         {expense.case_reference} · {expense.contact_name ?? 'Cliente não informado'} ·{' '}
-                                        {expense.description} · {money(expense.amount_cents)} ·{' '}
+                                        {expense.description} · {money(netCents)} ·{' '}
                                         {expense.receipt_count > 0 ? 'com comprovante' : 'sem comprovante'}
                                     </label>
                                 );

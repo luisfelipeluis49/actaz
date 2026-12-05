@@ -261,6 +261,9 @@ async fn update(
         existing.legal_case_id.ok_or_else(|| laravel::abort(404))?,
     )
     .await?;
+    if case_expenses::has_active_payment_entry(ctx.firm.id, id).await? {
+        user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    }
     let targets: ExpenseTargets = request.parse()?;
     let case_id = target_id(targets.legal_case_id.as_ref()).ok_or_else(|| laravel::abort(404))?;
     visible_case(&user, ctx.firm.id, case_id).await?;
@@ -268,6 +271,7 @@ async fn update(
         ensure_exists(ctx.firm.id, "finance_categories", id).await?;
     }
     if let Some(id) = target_id(targets.payment_account_id.as_ref()) {
+        user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
         ensure_exists(ctx.firm.id, "finance_accounts", id).await?;
     }
     let input: ExpenseInput = request.parse()?;
@@ -292,7 +296,7 @@ async fn update(
             reimbursable: input.reimbursable,
             funding_state: &input.funding_state,
             paid_on: input.paid_on.as_deref(),
-            payment_account_id: None,
+            payment_account_id: input.payment_account_id,
             created_by: membership.id,
             audit_user_id: user.id,
         },
@@ -318,8 +322,14 @@ async fn cancel(
         existing.legal_case_id.ok_or_else(|| laravel::abort(404))?,
     )
     .await?;
+    if case_expenses::has_active_payment_entry(ctx.firm.id, id).await? {
+        user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    }
     let input: CancelExpense = request.parse()?;
-    case_expenses::cancel(ctx.firm.id, id, &input.reason, user.id).await?;
+    let membership = FirmUser::active_in_firm(user.id, ctx.firm.id)
+        .await?
+        .ok_or_else(|| laravel::abort(403))?;
+    case_expenses::cancel(ctx.firm.id, id, &input.reason, membership.id, user.id).await?;
     Ok(Redirect::to(format!(
         "/erp/juridico/cases/{}/despesas",
         existing.legal_case_id.ok_or_else(|| laravel::abort(404))?

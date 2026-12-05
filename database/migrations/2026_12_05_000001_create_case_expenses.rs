@@ -27,6 +27,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             FOREIGN KEY (firm_id, created_by) REFERENCES firm_user(firm_id, id) ON DELETE RESTRICT,
             CHECK ((status = 'cancelada') = (cancellation_reason IS NOT NULL)),
             CHECK (status <> 'em_reembolso' OR reimbursable),
+            CHECK (status <> 'em_reembolso' OR funding_state = 'adiantada_escritorio_pendente'),
             CHECK (funding_state = 'paga_pelo_cliente' OR paid_on IS NOT NULL)
         )",
         "CREATE INDEX case_expenses_case ON case_expenses (firm_id, legal_case_id, incurred_on DESC, id DESC)",
@@ -45,6 +46,22 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             UNIQUE (firm_id, storage_key),
             FOREIGN KEY (firm_id, expense_id) REFERENCES case_expenses(firm_id, id) ON DELETE RESTRICT
         )",
+        "CREATE TABLE case_expense_payment_links (
+            firm_id BIGINT NOT NULL,
+            expense_id BIGINT NOT NULL,
+            entry_id BIGINT NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            PRIMARY KEY (firm_id, entry_id),
+            UNIQUE (firm_id, expense_id, entry_id),
+            FOREIGN KEY (firm_id, expense_id) REFERENCES case_expenses(firm_id, id) ON DELETE RESTRICT,
+            FOREIGN KEY (firm_id, entry_id) REFERENCES finance_entries(firm_id, id) ON DELETE RESTRICT
+        )",
+        "CREATE INDEX case_expense_payment_links_expense ON case_expense_payment_links (firm_id, expense_id, entry_id)",
+        "CREATE FUNCTION case_expense_payment_links_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION 'expense payment links are immutable'; END;
+        $$",
+        "CREATE TRIGGER case_expense_payment_links_guard BEFORE UPDATE OR DELETE ON case_expense_payment_links
+            FOR EACH ROW EXECUTE FUNCTION case_expense_payment_links_guard()",
         "CREATE INDEX case_expense_receipts_expense ON case_expense_receipts (firm_id, expense_id, id)",
         "CREATE TABLE case_expense_title_links (
             firm_id BIGINT NOT NULL,
@@ -71,6 +88,12 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             FOREIGN KEY (firm_id, created_by) REFERENCES firm_user(firm_id, id) ON DELETE RESTRICT
         )",
         "CREATE INDEX case_expense_opponent_expense ON case_expense_opponent_reimbursements (firm_id, expense_id)",
+        "CREATE FUNCTION case_expense_opponent_reimbursements_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION 'opposing-party reimbursement records are immutable'; END;
+        $$",
+        "CREATE TRIGGER case_expense_opponent_reimbursements_guard
+            BEFORE UPDATE OR DELETE ON case_expense_opponent_reimbursements
+            FOR EACH ROW EXECUTE FUNCTION case_expense_opponent_reimbursements_guard()",
         "CREATE FUNCTION case_expenses_guard() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN
                 IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'case expenses cannot be deleted'; END IF;
@@ -79,8 +102,10 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
                        (to_jsonb(OLD) - 'description_encrypted' - 'supplier_encrypted' - 'updated_at') THEN
                     RETURN NEW;
                 END IF;
-                IF OLD.status <> 'registrada' AND current_setting('actaz.case_expense_state', true) IS DISTINCT FROM 'on' THEN
-                    RAISE EXCEPTION 'only registered case expenses can be edited';
+                IF current_setting('actaz.case_expense_state', true) IS DISTINCT FROM 'on'
+                   AND (OLD.status <> 'registrada' OR NEW.status IS DISTINCT FROM OLD.status
+                        OR NEW.funding_state IS DISTINCT FROM OLD.funding_state) THEN
+                    RAISE EXCEPTION 'case expense state changes require the expense service';
                 END IF;
                 IF NEW.firm_id IS DISTINCT FROM OLD.firm_id OR NEW.legal_case_id IS DISTINCT FROM OLD.legal_case_id
                    OR NEW.created_by IS DISTINCT FROM OLD.created_by OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
