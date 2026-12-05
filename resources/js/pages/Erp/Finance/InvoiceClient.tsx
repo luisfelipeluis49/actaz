@@ -22,21 +22,24 @@ type Invoice = {
     public_body_payer: boolean;
     autonomous: boolean;
     simples_nacional: boolean;
+    total_minutes: number;
 };
 type Item = {
     kind: string;
     description: string;
     minutes: number | null;
+    worked_on: string | null;
     amount_cents: string | null;
     case_label: string | null;
     masked: boolean;
     band_code: string | null;
     rate_cents: string | null;
-    member_name: string | null;
+    member_name?: string | null;
 };
 
 const money = (value: string) => formatFinanceCents(value);
 const date = (value: string | null) => (value ? value.split('-').reverse().join('/') : '—');
+const hours = (minutes: number) => `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`;
 const styles: CSSProperties = {
     maxWidth: 860,
     margin: '32px auto',
@@ -50,12 +53,22 @@ export default function InvoiceClientPage({ invoice, items }: { invoice: Invoice
     return (
         <main style={styles} className="invoice-print">
             <Head title={`${documentLabel} ${invoice.number ?? ''}`} />
-            <style>{`@media print{body{background:#fff!important}.invoice-print{max-width:none!important;margin:0!important;padding:0!important}.print-hide{display:none!important}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}`}</style>
+            <style>{`@media print{body{background:#fff!important}.invoice-print{max-width:none!important;margin:0!important;padding:0!important}.print-hide{display:none!important}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}.cancel-watermark{position:fixed;inset:0;display:grid;place-items:center;pointer-events:none;z-index:10;color:#b91c1c;opacity:.14;font-size:clamp(4rem,18vw,12rem);font-weight:900;transform:rotate(-24deg)}`}</style>
+            {invoice.status === 'cancelada' && (
+                <div className="cancel-watermark" aria-hidden="true">
+                    {text.invoiceCanceled}
+                </div>
+            )}
             <header style={{ borderBottom: '2px solid #1e293b', paddingBottom: 20, marginBottom: 24 }}>
                 <p>{text.clientDocument}</p>
                 <h1 style={{ fontSize: 28, margin: '8px 0' }}>
                     {documentLabel} {invoice.number}
                 </h1>
+                {invoice.status === 'cancelada' && (
+                    <p role="status" style={{ color: '#b91c1c', fontWeight: 800 }}>
+                        {text.invoiceCanceled}
+                    </p>
+                )}
                 <p>{invoice.description}</p>
                 <p>
                     {text.issue}: {date(invoice.issued_on)} · {text.due}: {date(invoice.due_on)}
@@ -87,10 +100,14 @@ export default function InvoiceClientPage({ invoice, items }: { invoice: Invoice
                 <h2 id="services-title" style={{ fontSize: 18 }}>
                     {text.services}
                 </h2>
+                <p>{text.totalHours(hours(invoice.total_minutes))}</p>
                 <div style={{ overflowX: 'auto' }} role="region" aria-label={text.services} tabIndex={0}>
                     <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                         <thead>
                             <tr>
+                                <th scope="col" style={th}>
+                                    {text.workedOn}
+                                </th>
                                 <th scope="col" style={th}>
                                     {text.description}
                                 </th>
@@ -114,6 +131,7 @@ export default function InvoiceClientPage({ invoice, items }: { invoice: Invoice
                         <tbody>
                             {items.map((item, index) => (
                                 <tr key={index}>
+                                    <td style={td}>{date(item.worked_on)}</td>
                                     <td style={td}>
                                         {item.kind === 'subtotal'
                                             ? text.subtotalByBand
@@ -154,7 +172,11 @@ export default function InvoiceClientPage({ invoice, items }: { invoice: Invoice
                     <Row label={text.csrfMonthly} value={money(invoice.csrf_cumulative_cents)} />
                     <Row label={text.csrfThisInvoice} value={`− ${money(invoice.csrf_cents)}`} />
                     <Row label={text.issWithheld} value={`− ${money(invoice.iss_cents)}`} />
-                    <Row label={text.netAmount} value={money(invoice.net_cents)} strong />
+                    {invoice.status === 'cancelada' ? (
+                        <Row label={text.noAmountDue} value="R$ 0,00" strong />
+                    ) : (
+                        <Row label={text.netAmount} value={money(invoice.net_cents)} strong />
+                    )}
                 </dl>
             </section>
 

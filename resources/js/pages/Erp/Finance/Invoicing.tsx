@@ -30,6 +30,7 @@ type Invoice = {
     net_cents: string;
     nsfe_number: string | null;
     nsfe_issued_on: string | null;
+    has_nsfe_xml: boolean;
     has_free_text: boolean;
 };
 type DraftItem = {
@@ -587,45 +588,74 @@ function EmitForm({
 }
 
 function IssuedActions({ invoice, autonomous }: { invoice: Invoice; autonomous: boolean }) {
-    const nsfe = useForm({ nsfe_number: invoice.nsfe_number ?? '', nsfe_issued_on: invoice.nsfe_issued_on ?? '' });
+    const nsfe = useForm({
+        nsfe_number: invoice.nsfe_number ?? '',
+        nsfe_issued_on: invoice.nsfe_issued_on ?? '',
+        nsfe_xml: null as File | null,
+    });
     const cancel = useForm({ reason: '' });
+    const nsfeRecorded = Boolean(invoice.nsfe_number || invoice.nsfe_issued_on || invoice.has_nsfe_xml);
     return (
         <>
             {autonomous ? (
                 <p className="text-sm text-slate-600">{text.receiptDocument}</p>
             ) : (
-                <form
-                    className="grid gap-2"
-                    onSubmit={(event) => {
-                        event.preventDefault();
-                        nsfe.transform((data) => ({
-                            nsfe_number: data.nsfe_number || null,
-                            nsfe_issued_on: data.nsfe_issued_on || null,
-                        }));
-                        nsfe.patch(`/erp/financeiro/faturamento/${invoice.id}/nsfe`, { preserveScroll: true });
-                    }}
-                >
-                    <label className="grid gap-1">
-                        {text.nsfeNumber}
-                        <input
-                            className={field}
-                            value={nsfe.data.nsfe_number}
-                            onChange={(event) => nsfe.setData('nsfe_number', event.target.value)}
-                        />
-                    </label>
-                    <label className="grid gap-1">
-                        {text.nsfeDate}
-                        <input
-                            className={field}
-                            type="date"
-                            value={nsfe.data.nsfe_issued_on}
-                            onChange={(event) => nsfe.setData('nsfe_issued_on', event.target.value)}
-                        />
-                    </label>
-                    <button className={button} disabled={nsfe.processing}>
-                        {text.recordNsfe}
-                    </button>
-                </form>
+                <>
+                    {nsfeRecorded ? (
+                        <p role="status" className="text-sm text-slate-600">
+                            {text.nsfeImmutable}
+                        </p>
+                    ) : (
+                        <form
+                            className="grid gap-2"
+                            encType="multipart/form-data"
+                            onSubmit={(event) => {
+                                event.preventDefault();
+                                nsfe.transform((data) => ({
+                                    nsfe_number: data.nsfe_number || null,
+                                    nsfe_issued_on: data.nsfe_issued_on || null,
+                                    nsfe_xml: data.nsfe_xml,
+                                }));
+                                nsfe.patch(`/erp/financeiro/faturamento/${invoice.id}/nsfe`, { preserveScroll: true });
+                            }}
+                        >
+                            <label className="grid gap-1">
+                                {text.nsfeNumber}
+                                <input
+                                    className={field}
+                                    value={nsfe.data.nsfe_number}
+                                    onChange={(event) => nsfe.setData('nsfe_number', event.target.value)}
+                                />
+                            </label>
+                            <label className="grid gap-1">
+                                {text.nsfeDate}
+                                <input
+                                    className={field}
+                                    type="date"
+                                    value={nsfe.data.nsfe_issued_on}
+                                    onChange={(event) => nsfe.setData('nsfe_issued_on', event.target.value)}
+                                />
+                            </label>
+                            <label className="grid gap-1">
+                                {text.nsfeXml}
+                                <input
+                                    className={field}
+                                    type="file"
+                                    accept=".xml,application/xml,text/xml"
+                                    onChange={(event) => nsfe.setData('nsfe_xml', event.target.files?.[0] ?? null)}
+                                />
+                            </label>
+                            <button className={button} disabled={nsfe.processing}>
+                                {text.recordNsfe}
+                            </button>
+                        </form>
+                    )}
+                    {invoice.has_nsfe_xml && (
+                        <a className={button} href={`/erp/financeiro/faturamento/${invoice.id}/nsfe.xml`}>
+                            {text.downloadNsfeXml}
+                        </a>
+                    )}
+                </>
             )}
             <form
                 className="grid gap-2"
@@ -685,6 +715,11 @@ function DraftEditor({
                                     ? item.description
                                     : `${text.legalServices} · ${hours(item.quantity_minutes ?? 0)}`}{' '}
                                 — {money(item.amount_cents)}
+                                {item.kind === 'manual' && (
+                                    <span role="status" className="mt-1 block text-xs text-amber-800">
+                                        {text.manualFreeTextWarning}
+                                    </span>
+                                )}
                             </span>
                             <button
                                 className={button}

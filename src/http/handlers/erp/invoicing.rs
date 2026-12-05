@@ -2,7 +2,7 @@
 use laravel::auth::Authenticated;
 use laravel::crypt::Encrypted;
 use laravel::db;
-use laravel::http::Download;
+use laravel::http::{Download, UploadedFile};
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde_json::{Value, json};
@@ -25,19 +25,10 @@ pub fn routes(route: &mut Router) {
     route.post("/erp/financeiro/faturamento/{id}/emissao", emit);
     route.post("/erp/financeiro/faturamento/{id}/cancelamentos", cancel);
     route.patch("/erp/financeiro/faturamento/{id}/nsfe", update_nsfe);
+    route.get("/erp/financeiro/faturamento/{id}/nsfe.xml", download_nsfe_xml);
     route.get("/erp/financeiro/faturamento/{id}/cliente", client_view);
 }
 
-#[laravel::input]
-#[validate(authenticated)]
-struct DraftInput {
-    client_id: Option<Value>,
-    time_entry_ids: Option<Vec<Value>>,
-    competence_month: Option<String>,
-    public_body_payer: Option<bool>,
-    client_is_company: Option<bool>,
-    free_text: Option<String>,
-}
 #[laravel::input]
 #[validate(authenticated)]
 struct TimeItemInput {
@@ -51,16 +42,11 @@ struct ManualItemInput {
 }
 #[laravel::input]
 #[validate(authenticated)]
-struct EmitInput {
-    category_id: Option<Value>,
-    due_on: String,
-    issued_on: Option<String>,
-}
-#[laravel::input]
-#[validate(authenticated)]
 struct NsfeInput {
     nsfe_number: Option<String>,
     nsfe_issued_on: Option<String>,
+    #[validate(extensions("xml").message("Anexe um XML de NFS-e válido."), max_kilobytes(1024).message("O XML deve ter no máximo 1 MB."))]
+    nsfe_xml: Option<UploadedFile>,
 }
 #[laravel::input]
 #[validate(authenticated)]
@@ -223,54 +209,95 @@ async fn filtered_invoices(firm_id: i64, request: &Request) -> laravel::Result<(
 async fn store_draft(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
-    let input: DraftInput = request.parse()?;
-    if input.client_is_company.is_some() {
+    let input: Value = request.parse()?;
+    if input.get("client_is_company").is_some_and(|value| !value.is_null()) {
         user.authorize(FinancePolicy::administer_accounts, ctx.firm.id).await?;
     }
-    let client_id = input
-        .client_id
-        .as_ref()
-        .and_then(value_i64)
-        .ok_or_else(|| field_error("client_id", "Selecione o cliente."))?;
-    let client = db::query!("SELECT contact_type FROM contacts WHERE firm_id={ctx.firm.id} AND id={client_id}")
-        .scalar::<String>()
-        .await?
-        .ok_or_else(|| laravel::abort(404))?;
-    if client != "client" {
-        return Err(laravel::abort(404));
-    }
-    let ids = input
-        .time_entry_ids
-        .ok_or_else(|| field_error("time_entry_ids", "Selecione ao menos uma atividade."))?;
-    let mut parsed = Vec::new();
-    for raw in ids {
-        let id =
-            value_i64(&raw).ok_or_else(|| field_error("time_entry_ids", "Identificador de atividade inválido."))?;
-        let row=db::query!("SELECT te.legal_case_id,lc.contact_id FROM time_entries te JOIN legal_cases lc ON lc.firm_id=te.firm_id AND lc.id=te.legal_case_id
-            WHERE te.firm_id={ctx.firm.id} AND te.id={id}").select_one_as::<(i64,Option<i64>)>().await?.ok_or_else(||laravel::abort(404))?;
-        if row.1 != Some(client_id) {
+    let parsed_client_id = input.get("client_id").and_then(value_i64);
+    let client_id = if let Some(client_id) = parsed_client_id {
+        let client = db::query!("SELECT contact_type FROM contacts WHERE firm_id={ctx.firm.id} AND id={client_id}")
+            .scalar::<String>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+        if client != "client" {
             return Err(laravel::abort(404));
         }
-        let case = LegalCase::find_visible(user.id, ctx.firm.id, row.0).await?;
+        Some(client_id)
+    } else {
+        None
+    };
+    let raw_ids = input.get("time_entry_ids").and_then(Value::as_array);
+    let mut resolved = std::collections::BTreeMap::<i64, i64>::new();
+    if let Some(raw_ids) = raw_ids {
+        for raw in raw_ids {
+            let Some(entry_id) = value_i64(raw) else { continue };
+            let row=db::query!("SELECT te.legal_case_id,lc.contact_id FROM time_entries te JOIN legal_cases lc ON lc.firm_id=te.firm_id AND lc.id=te.legal_case_id
+                WHERE te.firm_id={ctx.firm.id} AND te.id={entry_id}").select_one_as::<(i64,Option<i64>)>().await?.ok_or_else(||laravel::abort(404))?;
+            if client_id.is_some_and(|client_id| row.1 != Some(client_id)) {
+                return Err(laravel::abort(404));
+            }
+            if !LegalCase::can_view_id(user.id, ctx.firm.id, Some(row.0)).await? {
+                return Err(laravel::abort(404));
+            }
+            resolved.insert(entry_id, row.0);
+        }
+    }
+    let client_id = client_id.ok_or_else(|| field_error("client_id", "Selecione o cliente."))?;
+    let ids = raw_ids.ok_or_else(|| field_error("time_entry_ids", "Selecione ao menos uma atividade."))?;
+    let mut parsed = Vec::with_capacity(ids.len());
+    for raw in ids {
+        let id = value_i64(raw).ok_or_else(|| field_error("time_entry_ids", "Identificador de atividade inválido."))?;
+        let case_id = *resolved.get(&id).ok_or_else(|| laravel::abort(404))?;
+        let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
         if case.is_sealed {
             SealedCaseView::record(user.id, &case, "invoice_queue").await?;
         }
         parsed.push(id);
     }
-    let month = input.competence_month.unwrap_or_else(|| {
-        laravel::now()
-            .in_tz("America/Sao_Paulo")
-            .map(|d| format!("{}-01", &d.date().to_string()[..7]))
-            .unwrap_or_default()
-    });
+    let client_is_company = match input.get("client_is_company") {
+        None | Some(Value::Null) => None,
+        Some(Value::Bool(value)) => Some(*value),
+        Some(_) => return Err(field_error("client_is_company", "Informe pessoa física ou jurídica.")),
+    };
+    let public_body_payer = input.get("public_body_payer").and_then(Value::as_bool).unwrap_or(false);
+    if input
+        .get("public_body_payer")
+        .is_some_and(|value| !value.is_null() && !value.is_boolean())
+    {
+        return Err(field_error(
+            "public_body_payer",
+            "Informe se o pagador é órgão público.",
+        ));
+    }
+    let free_text = match input.get("free_text") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(value)) => Some(value.as_str()),
+        Some(_) => return Err(field_error("free_text", "Informe um texto adicional válido.")),
+    };
+    let month = input
+        .get("competence_month")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            laravel::now()
+                .in_tz("America/Sao_Paulo")
+                .map(|d| format!("{}-01", &d.date().to_string()[..7]))
+                .unwrap_or_default()
+        });
+    if input
+        .get("competence_month")
+        .is_some_and(|value| !value.is_null() && !value.is_string())
+    {
+        return Err(field_error("competence_month", "Informe uma competência válida."));
+    }
     let _ = invoicing::create_draft(
         ctx.firm.id,
         client_id,
         &parsed,
         &month,
-        input.public_body_payer.unwrap_or(false),
-        input.client_is_company,
-        input.free_text.as_deref().filter(|text| !text.trim().is_empty()),
+        public_body_payer,
+        client_is_company,
+        free_text.filter(|text| !text.trim().is_empty()),
         user.id,
     )
     .await?;
@@ -291,10 +318,21 @@ async fn emit(
     {
         return Err(laravel::abort(404));
     }
-    let input: EmitInput = request.parse()?;
+    // Parse generic JSON first so a foreign category or hidden case is resolved before malformed dates.
+    let input: Value = request.parse()?;
+    let case_ids = db::query!("SELECT DISTINCT te.legal_case_id FROM invoice_items ii JOIN time_entries te ON te.firm_id=ii.firm_id AND te.id=ii.time_entry_id
+        WHERE ii.firm_id={ctx.firm.id} AND ii.invoice_id={id} AND ii.kind='tempo' ORDER BY te.legal_case_id")
+        .select_as::<(i64,)>().await?.into_iter().map(|row| row.0).collect::<Vec<_>>();
+    for case_id in case_ids {
+        if !LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await? {
+            return Err(laravel::abort_with(
+                403,
+                "A fatura contém itens de processo restrito ao seu acesso",
+            ));
+        }
+    }
     let category_id = input
-        .category_id
-        .as_ref()
+        .get("category_id")
         .and_then(value_i64)
         .ok_or_else(|| field_error("category_id", "Selecione uma categoria de receita."))?;
     if !db::query!("SELECT id FROM finance_categories WHERE firm_id={ctx.firm.id} AND id={category_id}")
@@ -304,13 +342,18 @@ async fn emit(
     {
         return Err(laravel::abort(404));
     }
+    let due_on = input
+        .get("due_on")
+        .and_then(Value::as_str)
+        .ok_or_else(|| field_error("due_on", "Informe uma data de vencimento válida."))?;
+    let issued_on = input.get("issued_on").and_then(Value::as_str);
     let today = laravel::now().in_tz("America/Sao_Paulo")?.date().to_string();
     invoicing::emit(
         ctx.firm.id,
         id,
         category_id,
-        &input.due_on,
-        input.issued_on.as_deref().unwrap_or(&today),
+        due_on,
+        issued_on.unwrap_or(&today),
         user.id,
     )
     .await?;
@@ -384,12 +427,16 @@ async fn remove_draft_item(
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
-    if !db::query!("SELECT id FROM invoices WHERE firm_id={ctx.firm.id} AND id={id}")
-        .scalar::<i64>()
-        .await?
-        .is_some()
-    {
-        return Err(laravel::abort(404));
+    let item = db::query!("SELECT ii.kind,te.legal_case_id FROM invoice_items ii LEFT JOIN time_entries te ON te.firm_id=ii.firm_id AND te.id=ii.time_entry_id
+        WHERE ii.firm_id={ctx.firm.id} AND ii.invoice_id={id} AND ii.id={item_id}")
+        .select_one_as::<(String,Option<i64>)>().await?.ok_or_else(||laravel::abort(404))?;
+    if item.0 == "tempo" {
+        let case_id = item.1.ok_or_else(|| laravel::abort(404))?;
+        if !LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await? {
+            return Err(laravel::abort(404));
+        }
+    } else {
+        user.authorize(FinancePolicy::administer_accounts, ctx.firm.id).await?;
     }
     invoicing::remove_draft_item(ctx.firm.id, id, item_id, user.id).await?;
     Ok(Redirect::to(PATH))
@@ -418,7 +465,7 @@ async fn update_nsfe(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<i64>,
     request: Request,
-) -> laravel::Result<Redirect> {
+) -> laravel::Result<Response> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
     if !db::query!("SELECT id FROM invoices WHERE firm_id={ctx.firm.id} AND id={id}")
@@ -428,16 +475,53 @@ async fn update_nsfe(
     {
         return Err(laravel::abort(404));
     }
-    let input: NsfeInput = request.parse()?;
-    invoicing::update_nsfe(
+    let input: NsfeInput = request.validate().await?;
+    let xml = if let Some(file) = input.nsfe_xml.as_ref() {
+        if file.size() > 1_048_576 {
+            return Err(field_error("nsfe_xml", "O XML deve ter no máximo 1 MB."));
+        }
+        let bytes = file.bytes().await?;
+        Some(
+            String::from_utf8(bytes)
+                .map_err(|_| field_error("nsfe_xml", "O XML deve estar em UTF-8 e ser bem formado."))?,
+        )
+    } else {
+        None
+    };
+    let changed = invoicing::update_nsfe(
         ctx.firm.id,
         id,
         input.nsfe_number.as_deref(),
         input.nsfe_issued_on.as_deref(),
+        xml.as_deref(),
         user.id,
     )
     .await?;
-    Ok(Redirect::to(PATH))
+    if !changed {
+        if request.header("x-inertia").is_some() {
+            return Ok(index(Authenticated(user), request).await?.into_response());
+        }
+        return Ok((StatusCode::OK, Json(json!({"unchanged":true}))).with_header("cache-control", "private, no-store"));
+    }
+    Ok(Redirect::to(PATH).into_response())
+}
+
+async fn download_nsfe_xml(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+) -> laravel::Result<Response> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::view, ctx.firm.id).await?;
+    let xml = invoicing::nsfe_xml(ctx.firm.id, id)
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    Ok(Download::new(format!("fatura-{id}-nsfe.xml"), xml.into_bytes())
+        .content_type("application/xml; charset=utf-8")
+        .with_headers([
+            ("cache-control", "private, no-store"),
+            ("x-content-type-options", "nosniff"),
+        ])
+        .into_response())
 }
 
 async fn update_iss_settings(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Redirect> {
@@ -463,26 +547,25 @@ async fn client_view(Authenticated(user): Authenticated<User>, Params(id): Param
         (SELECT tax_regime FROM firms WHERE id=invoices.firm_id)='simples_nacional' AS simples_nacional
         FROM invoices WHERE firm_id={ctx.firm.id} AND id={id} AND status IN ('emitida','cancelada')").select_as::<ClientInvoice>().await?.into_iter().next().ok_or_else(||laravel::abort(404))?;
     let items = db::query!(
-        "SELECT ii.id,ii.kind,ii.description,ii.quantity_minutes,ii.amount_cents,
-        te.legal_case_id,ii.billing_mode_snapshot,ii.mask_rates_snapshot,
-        te.band_code_snapshot,te.rate_cents_snapshot::text,member_user.name AS member_name
-        FROM invoice_items ii LEFT JOIN time_entries te ON te.firm_id=ii.firm_id AND te.id=ii.time_entry_id
-        LEFT JOIN firm_user member ON member.firm_id=te.firm_id AND member.id=te.membership_id
-        LEFT JOIN users member_user ON member_user.id=member.user_id
-        WHERE ii.firm_id={ctx.firm.id} AND ii.invoice_id={id} ORDER BY ii.id"
+        "SELECT ii.id,ii.kind,ii.description,ii.amount_cents,ii.legal_case_id_snapshot,ii.case_number_snapshot,
+          ii.billing_mode_snapshot,ii.mask_rates_snapshot,ii.minutes_snapshot,ii.worked_on_snapshot::text,
+          ii.band_code_snapshot,ii.rate_cents_snapshot::text,ii.member_name_snapshot
+         FROM invoice_items ii WHERE ii.firm_id={ctx.firm.id} AND ii.invoice_id={id} ORDER BY ii.id"
     )
     .select_as::<(
         i64,
         String,
         Encrypted<String>,
-        Option<i32>,
         i64,
         Option<i64>,
+        Option<String>,
         String,
         bool,
+        Option<i32>,
         Option<String>,
         Option<String>,
         Option<String>,
+        Option<Encrypted<String>>,
     )>()
     .await?;
     let reference = invoice
@@ -495,12 +578,9 @@ async fn client_view(Authenticated(user): Authenticated<User>, Params(id): Param
         "Honorários advocatícios — Fatura nº {} — Ref. {reference}",
         invoice.invoice_number.as_deref().unwrap_or("")
     );
-    let data = json!({"id":invoice.id,"status":invoice.status,"number":invoice.invoice_number,"issued_on":invoice.issued_on,"due_on":invoice.due_on,
-        "competence_month":invoice.competence_month,"description":description,"gross_cents":invoice.gross_cents,"irrf_cents":invoice.irrf_cents,"csrf_cents":invoice.csrf_cents,
-        "csrf_cumulative_cents":invoice.csrf_cumulative_cents,"iss_cents":invoice.iss_cents,"net_cents":invoice.net_cents,"nsfe_number":invoice.nsfe_number,"nsfe_issued_on":invoice.nsfe_issued_on,
-        "public_body_payer":invoice.public_body_payer,"autonomous":invoice.autonomous,"simples_nacional":invoice.simples_nacional});
     let mut lines = Vec::<(i64, Value)>::new();
     let mut cases = std::collections::BTreeMap::<i64, ClientCaseItems>::new();
+    let mut total_minutes = 0_i64;
     for item in items {
         if item.1 == "manual" {
             lines.push((
@@ -509,7 +589,8 @@ async fn client_view(Authenticated(user): Authenticated<User>, Params(id): Param
                     "kind":"manual",
                     "description":item.2.as_str(),
                     "minutes":null,
-                    "amount_cents":item.4.to_string(),
+                    "worked_on":null,
+                    "amount_cents":item.3.to_string(),
                     "case_label":null,
                     "masked":false,
                     "band_code":null,
@@ -519,70 +600,71 @@ async fn client_view(Authenticated(user): Authenticated<User>, Params(id): Param
             ));
             continue;
         }
-        let (case_label, is_visible) = if let Some(case_id) = item.5 {
-            let visible = LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await?;
-            if visible {
+        let (case_label, visible) = if let Some(case_id) = item.4 {
+            if LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await? {
                 let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
                 if case.is_sealed {
                     SealedCaseView::record(user.id, &case, "invoice_client_view").await?;
                 }
-                (Some(case.case_number.unwrap_or(case.title)), true)
+                (item.5.clone(), true)
             } else {
                 (Some("Processo restrito".to_owned()), false)
             }
         } else {
-            (None, true)
+            (item.5.clone(), true)
         };
-        if let Some(case_id) = item.5 {
+        let minutes = item.8.unwrap_or_default();
+        if visible {
+            total_minutes += i64::from(minutes);
+        }
+        let member_name = item.12.as_ref().map(|value| value.as_str().to_owned());
+        if let Some(case_id) = item.4 {
             let group = cases.entry(case_id).or_insert_with(|| ClientCaseItems {
                 case_label: case_label.clone(),
-                visible: is_visible,
+                visible,
                 masked: item.7,
                 billing_mode: item.6.clone(),
                 lines: Vec::new(),
             });
             group.lines.push(ClientTimeItem {
                 item_id: item.0,
-                minutes: item.3.unwrap_or_default(),
-                amount_cents: item.4,
-                band_code: item.8.clone(),
-                rate_cents: item.9.clone(),
-                member_name: item.10.clone(),
+                minutes,
+                worked_on: item.9.clone(),
+                amount_cents: item.3,
+                band_code: item.10.clone(),
+                rate_cents: item.11.clone(),
+                member_name,
             });
         } else {
-            lines.push((
-                item.0,
-                json!({
-                    "kind":"tempo",
-                    "description":"Serviços advocatícios",
-                    "minutes":item.3,
-                    "amount_cents":item.4.to_string(),
-                    "case_label":case_label,
-                    "masked":false,
-                    "band_code":item.8,
-                    "rate_cents":item.9,
-                    "member_name":item.10
-                }),
-            ));
+            let mut line = json!({"kind":"tempo","description":"Serviços advocatícios","minutes":minutes,
+                "worked_on":item.9,"amount_cents":item.3.to_string(),"case_label":case_label,"masked":false,
+                "band_code":item.10,"rate_cents":item.11});
+            line.as_object_mut().expect("item object").insert(
+                "member_name".to_owned(),
+                member_name.map(Value::String).unwrap_or(Value::Null),
+            );
+            lines.push((item.0, line));
         }
     }
     for (_, group) in cases {
         if !group.masked && group.visible {
             for line in group.lines {
-                lines.push((
-                    line.item_id,
-                    json!({
-                        "kind":"tempo",
-                        "description":"Serviços advocatícios",
-                        "minutes":line.minutes,
-                        "amount_cents":line.amount_cents.to_string(),
-                        "case_label":group.case_label,
-                        "masked":false,
-                        "band_code":line.band_code,
-                        "rate_cents":line.rate_cents,
-                        "member_name":line.member_name
-                    }),
-                ));
+                let mut item = json!({
+                    "kind":"tempo",
+                    "description":"Serviços advocatícios",
+                    "minutes":line.minutes,
+                    "worked_on":line.worked_on,
+                    "amount_cents":line.amount_cents.to_string(),
+                    "case_label":group.case_label,
+                    "masked":false,
+                    "band_code":line.band_code,
+                    "rate_cents":line.rate_cents
+                });
+                item.as_object_mut().expect("item object").insert(
+                    "member_name".to_owned(),
+                    line.member_name.map(Value::String).unwrap_or(Value::Null),
+                );
+                lines.push((line.item_id, item));
             }
         } else if group.visible && group.masked && group.billing_mode == "por_hora" {
             let distinct_rates = group
@@ -610,12 +692,12 @@ async fn client_view(Authenticated(user): Authenticated<User>, Params(id): Param
                             "kind":"subtotal",
                             "description":"Subtotal por faixa",
                             "minutes":minutes,
+                            "worked_on":null,
                             "amount_cents":amount.to_string(),
                             "case_label":group.case_label,
                             "masked":true,
                             "band_code":band,
-                            "rate_cents":rate.to_string(),
-                            "member_name":null
+                            "rate_cents":rate.to_string()
                         }),
                     ));
                 }
@@ -624,20 +706,25 @@ async fn client_view(Authenticated(user): Authenticated<User>, Params(id): Param
             let minutes = group.lines.iter().map(|line| i64::from(line.minutes)).sum::<i64>();
             let item_id = group.lines.first().map(|line| line.item_id).unwrap_or_default();
             lines.push((item_id, json!({"kind":"tempo","description":"Serviços advocatícios","minutes":minutes,
-                "amount_cents":null,"case_label":group.case_label,"masked":true,"band_code":null,"rate_cents":null,"member_name":null})));
+                "worked_on":null,"amount_cents":null,"case_label":group.case_label,"masked":true,"band_code":null,"rate_cents":null})));
         } else {
             let minutes = group.lines.iter().map(|line| i64::from(line.minutes)).sum::<i64>();
             let item_id = group.lines.first().map(|line| line.item_id).unwrap_or_default();
             lines.push((
                 item_id,
                 json!({"kind":"tempo","description":"Serviços advocatícios",
-                "minutes":if group.visible { Value::from(minutes) } else { Value::Null },"amount_cents":null,
-                "case_label":group.case_label,"masked":true,"band_code":null,"rate_cents":null,"member_name":null}),
+                "minutes":if group.visible { Value::from(minutes) } else { Value::Null },"worked_on":null,"amount_cents":null,
+                "case_label":group.case_label,"masked":true,"band_code":null,"rate_cents":null}),
             ));
         }
     }
     lines.sort_by_key(|line| line.0);
     let lines = lines.into_iter().map(|line| line.1).collect::<Vec<_>>();
+    let data = json!({"id":invoice.id,"status":invoice.status,"number":invoice.invoice_number,"issued_on":invoice.issued_on,"due_on":invoice.due_on,
+        "competence_month":invoice.competence_month,"description":description,"gross_cents":invoice.gross_cents,"irrf_cents":invoice.irrf_cents,"csrf_cents":invoice.csrf_cents,
+        "csrf_cumulative_cents":invoice.csrf_cumulative_cents,"iss_cents":invoice.iss_cents,"net_cents":invoice.net_cents,"nsfe_number":invoice.nsfe_number,"nsfe_issued_on":invoice.nsfe_issued_on,
+        "public_body_payer":invoice.public_body_payer,"autonomous":invoice.autonomous,"simples_nacional":invoice.simples_nacional,
+        "total_minutes":total_minutes,"has_free_text":lines.iter().any(|item| item["kind"] == "manual")});
     Ok(
         inertia::render("Erp/Finance/InvoiceClient", props! {invoice=>data,items=>lines})
             .without_ssr()
@@ -713,6 +800,7 @@ struct ClientCaseItems {
 struct ClientTimeItem {
     item_id: i64,
     minutes: i32,
+    worked_on: Option<String>,
     amount_cents: i64,
     band_code: Option<String>,
     rate_cents: Option<String>,

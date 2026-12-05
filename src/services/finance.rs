@@ -1241,6 +1241,133 @@ pub async fn create_titles(firm_id: i64, input: NewTitle<'_>) -> laravel::Result
     .await
 }
 
+/// Creates one receivable through the finance-title rules inside a caller-owned transaction.
+/// Invoice emission uses this so title creation, title audit, invoice linkage, and billing commit together.
+pub async fn create_title_in_transaction(
+    tx: &mut AnyTransaction<'_>,
+    firm_id: i64,
+    input: NewTitle<'_>,
+) -> laravel::Result<i64> {
+    if input.installments != 1
+        || input.amount_cents <= 0
+        || input.description.trim().is_empty()
+        || input.description.chars().count() > 140
+        || input
+            .document_number
+            .is_some_and(|value| value.trim().is_empty() || value.chars().count() > 40)
+    {
+        let mut errors = InvalidInput::new();
+        errors.add(
+            "description",
+            "Confira a descrição, o documento, o valor e o número de parcelas.",
+        );
+        return Err(errors.into());
+    }
+    let due = input
+        .due_on
+        .parse::<laravel::time::civil::Date>()
+        .map_err(|_| laravel::abort(422))?;
+    let issued = input
+        .issued_on
+        .parse::<laravel::time::civil::Date>()
+        .map_err(|_| laravel::abort(422))?;
+    let competence = input
+        .competence_month
+        .parse::<laravel::time::civil::Date>()
+        .map_err(|_| laravel::abort(422))?;
+    if competence.day() != 1 {
+        return Err(laravel::abort(422));
+    }
+    let expected_nature = match input.kind {
+        "pagar" => "despesa",
+        "receber" => "receita",
+        _ => return Err(laravel::abort(422)),
+    };
+    let encrypted = crypt::encrypt_string(input.description)?;
+    tx.query("SELECT id FROM firms WHERE id=$1 FOR UPDATE")
+        .bind(firm_id)
+        .select_as::<(i64,)>()
+        .await?
+        .first()
+        .ok_or_else(|| laravel::abort(404))?;
+    let nature = tx
+        .query("SELECT nature FROM finance_categories WHERE firm_id=$1 AND id=$2 AND active FOR SHARE")
+        .bind(firm_id)
+        .bind(input.category_id)
+        .scalar::<String>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    if nature != expected_nature {
+        return Err(laravel::abort(422));
+    }
+    if let Some(account_id) = input.default_account_id {
+        let active = tx
+            .query("SELECT active FROM finance_accounts WHERE firm_id=$1 AND id=$2 FOR SHARE")
+            .bind(firm_id)
+            .bind(account_id)
+            .scalar::<bool>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+        if !active {
+            return Err(laravel::abort(422));
+        }
+    }
+    for contact_id in [input.contact_id].into_iter().flatten() {
+        if !tx
+            .query("SELECT id FROM contacts WHERE firm_id=$1 AND id=$2")
+            .bind(firm_id)
+            .bind(contact_id)
+            .select_as::<(i64,)>()
+            .await?
+            .iter()
+            .any(|_| true)
+        {
+            return Err(laravel::abort(404));
+        }
+    }
+    for case_id in [input.legal_case_id].into_iter().flatten() {
+        if !tx
+            .query("SELECT id FROM legal_cases WHERE firm_id=$1 AND id=$2")
+            .bind(firm_id)
+            .bind(case_id)
+            .select_as::<(i64,)>()
+            .await?
+            .iter()
+            .any(|_| true)
+        {
+            return Err(laravel::abort(404));
+        }
+    }
+    let id = tx.query("INSERT INTO finance_titles(firm_id,kind,category_id,default_account_id,description,document_number,issued_on,due_on,competence_month,amount_cents,created_by)
+        VALUES($1,$2,$3,$4,$5,$6,$7::date,$8::date,$9::date,$10,$11) RETURNING id")
+        .bind(firm_id).bind(input.kind).bind(input.category_id).bind(input.default_account_id).bind(encrypted)
+        .bind(input.document_number).bind(issued.to_string()).bind(due.to_string()).bind(competence.to_string())
+        .bind(input.amount_cents).bind(input.created_by).scalar::<i64>().await?.ok_or_else(|| laravel::abort(500))?;
+    if input.contact_id.is_some() || input.legal_case_id.is_some() {
+        tx.query("INSERT INTO finance_title_links(firm_id,title_id,contact_id,legal_case_id) VALUES($1,$2,$3,$4)")
+            .bind(firm_id)
+            .bind(id)
+            .bind(input.contact_id)
+            .bind(input.legal_case_id)
+            .insert()
+            .await?;
+    }
+    audit_tx(
+        tx,
+        AuditEvent {
+            firm_id,
+            user_id: input.audit_user_id,
+            action: "finance.title.created",
+            subject_type: "FinanceTitle",
+            subject_id: Some(id),
+            subject_key: None,
+            metadata: json!({"kind": input.kind}),
+        },
+    )
+    .await?;
+    Ok(id)
+}
+
 pub async fn titles(firm_id: i64, kind: &str) -> laravel::Result<Vec<FinanceTitle>> {
     let today = laravel::now().in_tz("America/Sao_Paulo")?.date().to_string();
     let rows = db::query!(
@@ -1355,6 +1482,12 @@ pub async fn cancel_title(firm_id: i64, title_id: i64, reason: &str, audit_user_
     db::transaction(async |tx| {
         tx.query("SELECT id FROM firms WHERE id=$1 FOR UPDATE").bind(firm_id).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
         let row = tx.query("SELECT kind,status FROM finance_titles WHERE firm_id=$1 AND id=$2 FOR UPDATE").bind(firm_id).bind(title_id).select_one_as::<(String,String)>().await?.ok_or_else(|| laravel::abort(404))?;
+        if tx.query("SELECT EXISTS(SELECT 1 FROM invoices WHERE firm_id=$1 AND receivable_title_id=$2)")
+            .bind(firm_id).bind(title_id).scalar::<bool>().await?.unwrap_or(false) {
+            let mut errors = InvalidInput::new();
+            errors.add("reason", "Título vinculado à fatura; cancele pela fatura.");
+            return Err(errors.into());
+        }
         let active = tx.query("SELECT EXISTS(SELECT 1 FROM finance_title_settlements WHERE firm_id=$1 AND title_id=$2 AND reversed_by_entry_id IS NULL)").bind(firm_id).bind(title_id).scalar::<bool>().await?.unwrap_or(false);
         if active || row.1 == "cancelado" { let mut errors=InvalidInput::new(); errors.add("reason", "Só é possível cancelar títulos sem baixas ativas."); return Err(errors.into()); }
         tx.query("UPDATE finance_titles SET status='cancelado',cancellation_reason=$1 WHERE firm_id=$2 AND id=$3").bind(reason).bind(firm_id).bind(title_id).update().await?;
@@ -1384,6 +1517,23 @@ pub async fn cancel_title_in_transaction(
         .select_one_as::<(String, String)>()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
+    let invoice_linked = tx
+        .query("SELECT EXISTS(SELECT 1 FROM invoices WHERE firm_id=$1 AND receivable_title_id=$2)")
+        .bind(firm_id)
+        .bind(title_id)
+        .scalar::<bool>()
+        .await?
+        .unwrap_or(false);
+    let invoice_cancel_in_progress = tx
+        .query("SELECT COALESCE(current_setting('actaz.invoice_cancel',true),'')='on'")
+        .scalar::<bool>()
+        .await?
+        .unwrap_or(false);
+    if invoice_linked && !invoice_cancel_in_progress {
+        let mut errors = InvalidInput::new();
+        errors.add("reason", "Título vinculado à fatura; cancele pela fatura.");
+        return Err(errors.into());
+    }
     let active = tx.query("SELECT EXISTS(SELECT 1 FROM finance_title_settlements WHERE firm_id=$1 AND title_id=$2 AND reversed_by_entry_id IS NULL)")
         .bind(firm_id).bind(title_id).scalar::<bool>().await?.unwrap_or(false);
     if active || row.1 == "cancelado" {

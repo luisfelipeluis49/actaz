@@ -37,6 +37,7 @@ pub struct InvoiceRow {
     pub net_cents: String,
     pub nsfe_number: Option<String>,
     pub nsfe_issued_on: Option<String>,
+    pub has_nsfe_xml: bool,
     pub has_free_text: bool,
 }
 
@@ -87,6 +88,7 @@ pub fn calculate_withholding(
     iss_retention_bps: i32,
     iss_fixo: bool,
 ) -> Withholding {
+    // TODO(#50): autonomous-lawyer IRPF/INSS calculations remain with the tomador and RPA workflow.
     if gross_cents <= 0 || legal_form == "autonomo_pf" || tax_regime == "simples_nacional" || !client_is_company {
         return Withholding {
             irrf_cents: 0,
@@ -99,7 +101,7 @@ pub fn calculate_withholding(
     let irrf_cents = if irrf > 1_000 { irrf } else { 0 };
     let cumulative = round_bps(previous_month_gross_cents.saturating_add(gross_cents), 465);
     let csrf_cents = if cumulative > 1_000 {
-        cumulative.saturating_sub(previous_month_csrf_cents)
+        cumulative.saturating_sub(previous_month_csrf_cents).max(0)
     } else {
         0
     };
@@ -121,6 +123,8 @@ fn round_bps(cents: i64, basis_points: i32) -> i64 {
 }
 
 pub async fn queue(firm_id: i64) -> laravel::Result<Vec<QueueRow>> {
+    // TODO(#44): add approved reimbursable expenses after their receipt workflow is available.
+    // TODO(#42): add case-fee milestones after their approval workflow is available.
     let rows = db::query!(
         "SELECT te.id AS time_entry_id, c.id AS client_id, c.name AS client_name, lc.id AS legal_case_id,
            COALESCE(lc.case_number, lc.title) AS case_label,
@@ -139,8 +143,10 @@ pub async fn invoices(firm_id: i64) -> laravel::Result<Vec<InvoiceRow>> {
         "SELECT i.id,i.client_contact_id,c.name AS client_name,i.status,i.invoice_number,i.issued_on::text AS issued_on,
          i.due_on::text AS due_on,i.competence_month::text AS competence_month,i.gross_cents::text AS gross_cents,
          i.irrf_cents::text AS irrf_cents,i.csrf_cents::text AS csrf_cents,i.iss_cents::text AS iss_cents,
-         i.net_cents::text AS net_cents,i.nsfe_number,i.nsfe_issued_on::text AS nsfe_issued_on
-         ,i.free_text_encrypted IS NOT NULL AS has_free_text
+         i.net_cents::text AS net_cents,i.nsfe_number,i.nsfe_issued_on::text AS nsfe_issued_on,i.nsfe_xml_encrypted IS NOT NULL AS has_nsfe_xml
+         ,(i.free_text_encrypted IS NOT NULL OR EXISTS (
+             SELECT 1 FROM invoice_items ii WHERE ii.firm_id=i.firm_id AND ii.invoice_id=i.id AND ii.kind='manual'
+           )) AS has_free_text
          FROM invoices i JOIN contacts c ON c.firm_id=i.firm_id AND c.id=i.client_contact_id
          WHERE i.firm_id={firm_id} ORDER BY i.created_at DESC,i.id DESC"
     )
@@ -373,16 +379,33 @@ pub async fn emit(
             .bind(firm_id).bind(invoice_id).select_as::<(Option<i64>,i64)>().await?;
         let gross=items.iter().try_fold(0_i64,|sum,item| sum.checked_add(item.1)).ok_or_else(|| laravel::abort(422))?;
         if gross <= 0 { return Err(field_error("time_entry_ids", "A fatura deve ter valor positivo.")); }
-        tx.query("UPDATE invoice_items ii SET billing_mode_snapshot=COALESCE(cfg.billing_mode,'por_hora'),mask_rates_snapshot=COALESCE(cfg.mask_rates,false)
-            FROM time_entries te LEFT JOIN case_billing_configs cfg ON cfg.firm_id=te.firm_id AND cfg.legal_case_id=te.legal_case_id
+        tx.query("UPDATE invoice_items ii SET billing_mode_snapshot=COALESCE(cfg.billing_mode,'por_hora'),mask_rates_snapshot=COALESCE(cfg.mask_rates,false),
+            legal_case_id_snapshot=te.legal_case_id,case_number_snapshot=lc.case_number,minutes_snapshot=te.minutes,
+            worked_on_snapshot=te.worked_on,rate_cents_snapshot=te.rate_cents_snapshot,band_code_snapshot=te.band_code_snapshot
+            FROM time_entries te JOIN legal_cases lc ON lc.firm_id=te.firm_id AND lc.id=te.legal_case_id
+            LEFT JOIN case_billing_configs cfg ON cfg.firm_id=te.firm_id AND cfg.legal_case_id=te.legal_case_id
             WHERE ii.firm_id=$1 AND ii.invoice_id=$2 AND ii.kind='tempo' AND ii.time_entry_id=te.id AND te.firm_id=ii.firm_id")
             .bind(firm_id).bind(invoice_id).update().await?;
+        let member_names=tx.query("SELECT ii.id,u.name FROM invoice_items ii JOIN time_entries te ON te.firm_id=ii.firm_id AND te.id=ii.time_entry_id
+            JOIN firm_user fu ON fu.firm_id=te.firm_id AND fu.id=te.membership_id JOIN users u ON u.id=fu.user_id
+            WHERE ii.firm_id=$1 AND ii.invoice_id=$2 AND ii.kind='tempo' AND NOT ii.mask_rates_snapshot ORDER BY ii.id")
+            .bind(firm_id).bind(invoice_id).select_as::<(i64,String)>().await?;
+        for (item_id,name) in member_names {
+            let encrypted=crypt::encrypt_string(&name)?;
+            tx.query("UPDATE invoice_items SET member_name_snapshot=$1 WHERE firm_id=$2 AND id=$3")
+                .bind(encrypted).bind(firm_id).bind(item_id).update().await?;
+        }
         let fiscal=tx.query("SELECT legal_form,tax_regime,iss_retention_bps,iss_fixo FROM firms WHERE id=$1")
             .bind(firm_id).select_one_as::<(String,String,i32,bool)>().await?.ok_or_else(||laravel::abort(404))?;
         let is_company=tx.query("SELECT is_company FROM contacts WHERE firm_id=$1 AND id=$2")
             .bind(firm_id).bind(invoice.0).scalar::<bool>().await?.unwrap_or(false);
-        let month_prior=tx.query("SELECT COALESCE(sum(gross_cents),0)::bigint,COALESCE(sum(csrf_cents),0)::bigint FROM invoices
-            WHERE firm_id=$1 AND client_contact_id=$2 AND status='emitida' AND issued_on >= date_trunc('month',$3::date) AND issued_on < date_trunc('month',$3::date)+interval '1 month'")
+        tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
+            .bind(format!("actaz.invoice.csrf:{firm_id}:{}:{}", invoice.0, &issued_on[..7]))
+            .statement().await?;
+        let month_prior=tx.query("SELECT COALESCE(sum(gross_cents) FILTER (WHERE status='emitida'),0)::bigint,
+            COALESCE(sum(csrf_cents),0)::bigint FROM invoices
+            WHERE firm_id=$1 AND client_contact_id=$2 AND status IN ('emitida','cancelada')
+              AND issued_on >= date_trunc('month',$3::date) AND issued_on < date_trunc('month',$3::date)+interval '1 month'")
             .bind(firm_id).bind(invoice.0).bind(issued_on).select_one_as::<(i64,i64)>().await?.unwrap_or((0,0));
         let tax=calculate_withholding(gross,month_prior.0,month_prior.1,&fiscal.0,&fiscal.1,is_company,fiscal.2,fiscal.3);
         let withheld=tax.irrf_cents.saturating_add(tax.csrf_cents).saturating_add(tax.iss_cents);
@@ -393,21 +416,19 @@ pub async fn emit(
             .bind(firm_id).bind(format!("{year}/%")).scalar::<i64>().await?.unwrap_or(0)+1;
         let number=format!("{year}/{count:06}");
         let description=format!("Honorários advocatícios — Fatura nº {number} — Ref. {}",month_ref(&invoice.1));
+        let member=member_id(tx,firm_id,created_by).await?;
+        let title_id=finance::create_title_in_transaction(tx,firm_id,finance::NewTitle {
+            kind:"receber",category_id,default_account_id:None,contact_id:Some(invoice.0),legal_case_id:None,
+            description:&description,document_number:Some(&number),issued_on,due_on,competence_month:&invoice.1,
+            amount_cents:net,installments:1,created_by:member,audit_user_id:created_by
+        }).await?;
         let enc=crypt::encrypt_string(&description)?;
         tx.query("SELECT set_config('actaz.invoice_emit','on',true)").statement().await?;
         tx.query("UPDATE invoices SET status='emitida',invoice_number=$1,issued_on=$2::date,due_on=$3::date,service_description=$4,
-            gross_cents=$5,irrf_cents=$6,csrf_cents=$7,iss_cents=$8,net_cents=$9,csrf_cumulative_cents=$10
-            WHERE firm_id=$11 AND id=$12")
+            gross_cents=$5,irrf_cents=$6,csrf_cents=$7,iss_cents=$8,net_cents=$9,csrf_cumulative_cents=$10,receivable_title_id=$11
+            WHERE firm_id=$12 AND id=$13")
             .bind(&number).bind(issued_on).bind(due_on).bind(enc).bind(gross).bind(tax.irrf_cents).bind(tax.csrf_cents).bind(tax.iss_cents)
-            .bind(net).bind(tax.csrf_cumulative_cents).bind(firm_id).bind(invoice_id).update().await?;
-        let title_desc=crypt::encrypt_string(&description)?;
-        let member=member_id(tx,firm_id,created_by).await?;
-        let title_id=tx.query("INSERT INTO finance_titles (firm_id,kind,category_id,description,document_number,issued_on,due_on,competence_month,amount_cents,created_by)
-            VALUES ($1,'receber',$2,$3,$4,$5::date,$6::date,$7::date,$8,$9) RETURNING id")
-            .bind(firm_id).bind(category_id).bind(title_desc).bind(&number).bind(issued_on).bind(due_on).bind(&invoice.1).bind(net).bind(member)
-            .scalar::<i64>().await?.ok_or_else(||laravel::abort(500))?;
-        tx.query("INSERT INTO finance_title_links (firm_id,title_id,contact_id) VALUES ($1,$2,$3)")
-            .bind(firm_id).bind(title_id).bind(invoice.0).insert().await?;
+            .bind(net).bind(tax.csrf_cumulative_cents).bind(title_id).bind(firm_id).bind(invoice_id).update().await?;
         for item in &items {
             let Some(entry_id)=item.0 else { continue; };
             tx.query("UPDATE time_entries SET status='faturado' WHERE firm_id=$1 AND id=$2 AND invoice_id=$3 AND status='aprovado'")
@@ -427,23 +448,40 @@ pub async fn cancel(firm_id: i64, invoice_id: i64, reason: &str, audit_user_id: 
         ));
     }
     db::transaction(async |tx| {
-        lock_firm(tx,firm_id).await?;
-        let title=tx.query("SELECT id FROM finance_titles WHERE firm_id=$1 AND document_number=(SELECT invoice_number FROM invoices WHERE firm_id=$1 AND id=$2) FOR UPDATE")
-            .bind(firm_id).bind(invoice_id).scalar::<i64>().await?.ok_or_else(||laravel::abort(404))?;
-        let invoice=tx.query("SELECT status FROM invoices WHERE firm_id=$1 AND id=$2 FOR UPDATE").bind(firm_id).bind(invoice_id)
-            .select_one_as::<(String,)>().await?.ok_or_else(||laravel::abort(404))?;
-        if invoice.0 != "emitida" { return Err(laravel::abort(404)); }
-        tx.query("SELECT set_config('actaz.invoice_cancel','on',true)").statement().await?;
-        finance::cancel_title_in_transaction(tx,firm_id,title,reason,audit_user_id).await?;
+        lock_firm(tx, firm_id).await?;
+        let invoice = tx
+            .query("SELECT status,receivable_title_id FROM invoices WHERE firm_id=$1 AND id=$2 FOR UPDATE")
+            .bind(firm_id)
+            .bind(invoice_id)
+            .select_one_as::<(String, Option<i64>)>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+        if invoice.0 != "emitida" {
+            return Err(laravel::abort(404));
+        }
+        let title = invoice.1.ok_or_else(|| laravel::abort(404))?;
+        tx.query("SELECT set_config('actaz.invoice_cancel','on',true)")
+            .statement()
+            .await?;
+        finance::cancel_title_in_transaction(tx, firm_id, title, reason, audit_user_id).await?;
         tx.query("UPDATE invoices SET status='cancelada',cancellation_reason=$1 WHERE firm_id=$2 AND id=$3")
-            .bind(reason).bind(firm_id).bind(invoice_id).update().await?;
-        tx.query("UPDATE invoice_items SET reservation_active=false WHERE firm_id=$1 AND invoice_id=$2")
-            .bind(firm_id).bind(invoice_id).update().await?;
-        tx.query("UPDATE time_entries SET status='aprovado',invoice_id=NULL WHERE firm_id=$1 AND invoice_id=$2 AND status='faturado'")
-            .bind(firm_id).bind(invoice_id).update().await?;
-        audit_tx(tx,firm_id,audit_user_id,"finance.invoice.cancelled",invoice_id,json!({"kind":"invoice"})).await?;
+            .bind(reason)
+            .bind(firm_id)
+            .bind(invoice_id)
+            .update()
+            .await?;
+        audit_tx(
+            tx,
+            firm_id,
+            audit_user_id,
+            "finance.invoice.cancelled",
+            invoice_id,
+            json!({"kind":"invoice"}),
+        )
+        .await?;
         Ok(())
-    }).await
+    })
+    .await
 }
 
 pub async fn delete_draft(firm_id: i64, invoice_id: i64, audit_user_id: i64) -> laravel::Result<()> {
@@ -498,25 +536,42 @@ pub async fn update_nsfe(
     invoice_id: i64,
     number: Option<&str>,
     issued_on: Option<&str>,
+    xml: Option<&str>,
     audit_user_id: i64,
-) -> laravel::Result<()> {
+) -> laravel::Result<bool> {
     if number.is_some() != issued_on.is_some()
         || number.is_some_and(|v| v.trim().is_empty() || v.len() > 80)
         || issued_on.is_some_and(|v| !valid_date(v))
+        || (number.is_none() && issued_on.is_some())
+        || xml.is_some_and(|value| value.len() > 1_048_576 || !is_well_formed_xml(value))
     {
         return Err(field_error("nsfe_number", "Informe os dados da NFS-e válidos."));
     }
     db::transaction(async |tx| {
-        tx.query("SELECT id FROM invoices WHERE firm_id=$1 AND id=$2 AND status='emitida' FOR UPDATE")
+        let current = tx.query("SELECT status,nsfe_number,nsfe_issued_on::text,nsfe_xml_encrypted FROM invoices WHERE firm_id=$1 AND id=$2 FOR UPDATE")
             .bind(firm_id)
             .bind(invoice_id)
-            .select_as::<(i64,)>()
+            .select_one_as::<(String,Option<String>,Option<String>,Option<Encrypted<String>>)>()
             .await?
-            .first()
             .ok_or_else(|| laravel::abort(404))?;
-        tx.query("UPDATE invoices SET nsfe_number=$1,nsfe_issued_on=$2::date WHERE firm_id=$3 AND id=$4")
+        if !matches!(current.0.as_str(), "emitida" | "cancelada") { return Err(laravel::abort(404)); }
+        let submitted_xml = xml.map(str::to_owned).or_else(|| current.3.as_ref().map(|value| value.as_str().to_owned()));
+        let current_xml = current.3.as_ref().map(|value| value.as_str());
+        if current.1.as_deref() == number && current.2.as_deref() == issued_on && current_xml == submitted_xml.as_deref() {
+            return Ok(false);
+        }
+        if current.1.is_some() || current.2.is_some() || current.3.is_some() {
+            return Err(field_error("nsfe_number", "Os dados da NFS-e já foram registrados e não podem ser alterados."));
+        }
+        if number.is_none() && submitted_xml.is_none() {
+            return Err(field_error("nsfe_number", "Informe os dados da NFS-e ou anexe o XML."));
+        }
+        let encrypted_xml = submitted_xml.as_deref().map(crypt::encrypt_string).transpose()?;
+        tx.query("SELECT set_config('actaz.invoice_nsfe_write','on',true)").statement().await?;
+        tx.query("UPDATE invoices SET nsfe_number=$1,nsfe_issued_on=$2::date,nsfe_xml_encrypted=$3 WHERE firm_id=$4 AND id=$5")
             .bind(number)
             .bind(issued_on)
+            .bind(encrypted_xml)
             .bind(firm_id)
             .bind(invoice_id)
             .update()
@@ -529,9 +584,83 @@ pub async fn update_nsfe(
             invoice_id,
             json!({"kind":"invoice"}),
         )
-        .await
+        .await?;
+        Ok(true)
     })
     .await
+}
+
+pub fn is_well_formed_xml(value: &str) -> bool {
+    use xmlparser::{ElementEnd, Token, Tokenizer};
+
+    let mut stack = Vec::<String>::new();
+    let mut pending_name: Option<String> = None;
+    let mut attributes = std::collections::BTreeSet::<String>::new();
+    let mut root_count = 0usize;
+    for token in Tokenizer::from(value) {
+        let Ok(token) = token else { return false };
+        match token {
+            Token::DtdStart { .. } | Token::EmptyDtd { .. } | Token::EntityDeclaration { .. } => return false,
+            Token::ElementStart { prefix, local, .. } => {
+                let name = if prefix.as_str().is_empty() {
+                    local.as_str().to_owned()
+                } else {
+                    format!("{}:{}", prefix.as_str(), local.as_str())
+                };
+                pending_name = Some(name);
+                attributes.clear();
+            }
+            Token::Attribute { prefix, local, .. } => {
+                let name = if prefix.as_str().is_empty() {
+                    local.as_str().to_owned()
+                } else {
+                    format!("{}:{}", prefix.as_str(), local.as_str())
+                };
+                if !attributes.insert(name) {
+                    return false;
+                }
+            }
+            Token::ElementEnd { end, .. } => match end {
+                ElementEnd::Open => {
+                    let Some(name) = pending_name.take() else { return false };
+                    if stack.is_empty() {
+                        root_count += 1;
+                    }
+                    stack.push(name);
+                }
+                ElementEnd::Empty => {
+                    let Some(_) = pending_name.take() else { return false };
+                    if stack.is_empty() {
+                        root_count += 1;
+                    }
+                }
+                ElementEnd::Close(prefix, local) => {
+                    if pending_name.is_some() {
+                        return false;
+                    }
+                    let name = if prefix.as_str().is_empty() {
+                        local.as_str().to_owned()
+                    } else {
+                        format!("{}:{}", prefix.as_str(), local.as_str())
+                    };
+                    if stack.pop().as_deref() != Some(name.as_str()) {
+                        return false;
+                    }
+                }
+            },
+            Token::Text { text } if stack.is_empty() && !text.as_str().trim().is_empty() => return false,
+            Token::Cdata { .. } if stack.is_empty() => return false,
+            _ => {}
+        }
+    }
+    root_count == 1 && stack.is_empty() && pending_name.is_none()
+}
+
+pub async fn nsfe_xml(firm_id: i64, invoice_id: i64) -> laravel::Result<Option<String>> {
+    // TODO(#59): move encrypted tax XML into the document vault.
+    let value = db::query!("SELECT nsfe_xml_encrypted FROM invoices WHERE firm_id={firm_id} AND id={invoice_id} AND status IN ('emitida','cancelada')")
+        .scalar::<Option<Encrypted<String>>>().await?.flatten();
+    Ok(value.map(|value| value.as_str().to_owned()))
 }
 
 pub async fn update_iss_settings(
@@ -590,12 +719,32 @@ pub async fn rotate_encrypted_text() -> laravel::Result<u64> {
                 changed+=1;
             }
         }
+        let member_names=tx.query("SELECT id,firm_id,member_name_snapshot FROM invoice_items WHERE member_name_snapshot IS NOT NULL ORDER BY id FOR UPDATE")
+            .select_as::<(i64,i64,Encrypted<String>)>().await?;
+        for (item_id,item_firm_id,name) in member_names {
+            if name.uses_previous_key() {
+                let encrypted=crypt::encrypt_string(name.as_str())?;
+                tx.query("UPDATE invoice_items SET member_name_snapshot=$1 WHERE firm_id=$2 AND id=$3")
+                    .bind(encrypted).bind(item_firm_id).bind(item_id).update().await?;
+                changed+=1;
+            }
+        }
         let descriptions=tx.query("SELECT id,firm_id,service_description FROM invoices WHERE service_description IS NOT NULL ORDER BY id FOR UPDATE")
             .select_as::<(i64,i64,Encrypted<String>)>().await?;
         for (invoice_id,invoice_firm_id,description) in descriptions {
             if description.uses_previous_key() {
                 let encrypted=crypt::encrypt_string(description.as_str())?;
                 tx.query("UPDATE invoices SET service_description=$1 WHERE firm_id=$2 AND id=$3")
+                    .bind(encrypted).bind(invoice_firm_id).bind(invoice_id).update().await?;
+                changed+=1;
+            }
+        }
+        let xmls=tx.query("SELECT id,firm_id,nsfe_xml_encrypted FROM invoices WHERE nsfe_xml_encrypted IS NOT NULL ORDER BY id FOR UPDATE")
+            .select_as::<(i64,i64,Encrypted<String>)>().await?;
+        for (invoice_id,invoice_firm_id,xml) in xmls {
+            if xml.uses_previous_key() {
+                let encrypted=crypt::encrypt_string(xml.as_str())?;
+                tx.query("UPDATE invoices SET nsfe_xml_encrypted=$1 WHERE firm_id=$2 AND id=$3")
                     .bind(encrypted).bind(invoice_firm_id).bind(invoice_id).update().await?;
                 changed+=1;
             }
