@@ -1,0 +1,533 @@
+use laravel::auth::Authenticated;
+use laravel::db::{self, FromRow};
+use laravel::http::{Download, Request, Response};
+use laravel::inertia::{self, Page, props};
+use laravel::prelude::*;
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::http::middleware::resolve_firm::FirmContext;
+use crate::models::{FinancePolicy, LegalCase, SealedCaseView, User};
+use crate::services::{client_funds, crm_funnel::field_error, finance};
+
+const PATH: &str = "/erp/financeiro/valores-de-terceiros";
+
+pub fn routes(route: &mut Router) {
+    route.get(PATH, index);
+    route.post("/erp/financeiro/valores-de-terceiros/recebimentos", store_receipt);
+    route.post("/erp/financeiro/valores-de-terceiros/autorizacoes", store_authorization);
+    route.post(
+        "/erp/financeiro/valores-de-terceiros/autorizacoes/{id}/revogar",
+        revoke_authorization,
+    );
+    route.post("/erp/financeiro/valores-de-terceiros/prestacoes", store_statement);
+    route.get("/erp/financeiro/valores-de-terceiros/prestacoes.csv", export_statements);
+    route.get("/erp/financeiro/valores-de-terceiros/prestacoes/{id}", show_statement);
+    route.get(
+        "/erp/financeiro/valores-de-terceiros/prestacoes/{id}/imprimir",
+        print_statement,
+    );
+    route.post(
+        "/erp/financeiro/valores-de-terceiros/clientes/{id}/dados-bancarios",
+        save_bank_details,
+    );
+    route.delete(
+        "/erp/financeiro/valores-de-terceiros/clientes/{id}/dados-bancarios",
+        delete_bank_details,
+    );
+}
+
+#[derive(Serialize, FromRow)]
+struct ClientChoice {
+    id: i64,
+    name: String,
+}
+
+#[derive(Serialize)]
+struct ExpenseChoice {
+    id: i64,
+    contact_id: i64,
+    client_name: String,
+    amount_cents: String,
+}
+
+#[derive(Serialize)]
+struct AccountChoice {
+    id: i64,
+    name: String,
+    kind: String,
+    active: bool,
+}
+
+async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::view, ctx.firm.id).await?;
+    let mut receipts = client_funds::receipts(ctx.firm.id).await?;
+    for row in &mut receipts {
+        if let Some(case_id) = row.legal_case_id {
+            if LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await? {
+                let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
+                if case.is_sealed {
+                    SealedCaseView::record(user.id, &case, "client_fund_receipt").await?;
+                }
+            } else {
+                row.legal_case_id = None;
+                row.case_reference = Some("Processo restrito".to_owned());
+                row.description = "Processo restrito".to_owned();
+            }
+        }
+    }
+    let balances = client_funds::client_fund_balances(ctx.firm.id).await?;
+    let statements = client_funds::statements(ctx.firm.id).await?;
+    let authorizations = client_funds::fee_authorizations(ctx.firm.id).await?;
+    let firm_id = ctx.firm.id;
+    let clients =
+        db::query!("SELECT id,name FROM contacts WHERE firm_id={firm_id} AND contact_type='client' ORDER BY name,id")
+            .select_as::<ClientChoice>()
+            .await?;
+    let accounts = finance::accounts(ctx.firm.id)
+        .await?
+        .into_iter()
+        .map(|a| AccountChoice {
+            id: a.id,
+            name: a.name,
+            kind: a.kind,
+            active: a.active,
+        })
+        .collect::<Vec<_>>();
+    let expenses=db::query!("SELECT e.id,lc.contact_id,c.name AS client_name,e.amount_cents::text AS amount_cents,e.legal_case_id
+        FROM case_expenses e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
+        JOIN contacts c ON c.firm_id=lc.firm_id AND c.id=lc.contact_id
+        WHERE e.firm_id={firm_id} AND e.funding_state='adiantada_escritorio_pendente' AND e.status IN ('registrada','em_reembolso')
+          AND e.reimbursable AND EXISTS(SELECT 1 FROM case_expense_receipts r WHERE r.firm_id=e.firm_id AND r.expense_id=e.id)
+          AND NOT EXISTS(SELECT 1 FROM client_fund_statement_expenses s WHERE s.firm_id=e.firm_id AND s.expense_id=e.id)
+        ORDER BY e.id")
+        .select_as::<(i64,i64,String,String,i64)>().await?;
+    let mut expense_options = Vec::new();
+    for (id, contact_id, client_name, amount_cents, case_id) in expenses {
+        if LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await? {
+            expense_options.push(ExpenseChoice {
+                id,
+                contact_id,
+                client_name,
+                amount_cents,
+            });
+        }
+    }
+    let can_manage = FinancePolicy::manage(&user, ctx.firm.id).await;
+    let bank_details = if can_manage {
+        let mut details = Vec::new();
+        for client in &clients {
+            if let Some(value) = client_funds::bank_details(ctx.firm.id, client.id).await? {
+                details.push((client.id, value));
+            }
+        }
+        details
+    } else {
+        Vec::new()
+    };
+    Ok(inertia::render("Erp/Finance/ClientFunds",props!{firm=>ctx.firm,receipts=>receipts,balances=>balances,statements=>statements,
+        authorizations=>authorizations,clients=>clients,accounts=>accounts,expenses=>expense_options,bank_details=>bank_details,can_manage=>can_manage})
+        .without_ssr().encrypt_history(true).with_header("cache-control","private, no-store"))
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+struct ReceiptTargets {
+    contact_id: Option<Value>,
+    legal_case_id: Option<Value>,
+    account_id: Option<Value>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+struct ReceiptInput {
+    contact_id: i64,
+    legal_case_id: Option<i64>,
+    account_id: i64,
+    origin: String,
+    gross_cents: String,
+    cleared_on: String,
+    description: String,
+}
+
+async fn store_receipt(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    let targets: ReceiptTargets = request.parse()?;
+    let contact_id = target_id(targets.contact_id.as_ref()).ok_or_else(|| laravel::abort(404))?;
+    ensure_exists(ctx.firm.id, "contacts", contact_id).await?;
+    let case_id = target_id(targets.legal_case_id.as_ref());
+    if let Some(case_id) = case_id {
+        let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
+        if legal_case.contact_id != Some(contact_id) {
+            return Err(laravel::abort(404));
+        }
+        if legal_case.is_sealed {
+            SealedCaseView::record(user.id, &legal_case, "client_fund_receipt").await?;
+        }
+    }
+    let account_id = target_id(targets.account_id.as_ref()).ok_or_else(|| laravel::abort(404))?;
+    ensure_exists(ctx.firm.id, "finance_accounts", account_id).await?;
+    let input: ReceiptInput = request.validate().await?;
+    if input.contact_id != contact_id || input.legal_case_id != case_id || input.account_id != account_id {
+        return Err(laravel::abort(404));
+    }
+    let cents = input
+        .gross_cents
+        .parse::<i64>()
+        .ok()
+        .filter(|c| *c > 0)
+        .ok_or_else(|| field_error("gross_cents", "Informe o valor em centavos."))?;
+    client_funds::create_receipt(
+        ctx.firm.id,
+        client_funds::NewReceipt {
+            contact_id,
+            legal_case_id: case_id,
+            origin: &input.origin,
+            gross_cents: cents,
+            cleared_on: &input.cleared_on,
+            description: &input.description,
+            account_id,
+            created_by: ctx.membership.id,
+            audit_user_id: user.id,
+        },
+    )
+    .await?;
+    Ok(Redirect::to(PATH))
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+struct AuthorizationTargets {
+    contact_id: Option<Value>,
+    legal_case_id: Option<Value>,
+}
+#[laravel::input]
+#[validate(authenticated)]
+struct AuthorizationInput {
+    contact_id: i64,
+    legal_case_id: Option<i64>,
+    kind: String,
+    document_reference: String,
+    clause: Option<String>,
+    signed_on: Option<String>,
+}
+
+async fn store_authorization(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    let targets: AuthorizationTargets = request.parse()?;
+    let contact_id = target_id(targets.contact_id.as_ref()).ok_or_else(|| laravel::abort(404))?;
+    ensure_exists(ctx.firm.id, "contacts", contact_id).await?;
+    let case_id = target_id(targets.legal_case_id.as_ref());
+    if let Some(case_id) = case_id {
+        let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
+        if case.contact_id != Some(contact_id) {
+            return Err(laravel::abort(404));
+        }
+        if case.is_sealed {
+            SealedCaseView::record(user.id, &case, "client_fund_authorization").await?;
+        }
+    }
+    let input: AuthorizationInput = request.validate().await?;
+    if input.contact_id != contact_id || input.legal_case_id != case_id {
+        return Err(laravel::abort(404));
+    }
+    client_funds::create_fee_authorization(
+        ctx.firm.id,
+        contact_id,
+        case_id,
+        &input.kind,
+        &input.document_reference,
+        input.clause.as_deref(),
+        input.signed_on.as_deref(),
+        ctx.membership.id,
+        user.id,
+    )
+    .await?;
+    Ok(Redirect::to(PATH))
+}
+
+async fn revoke_authorization(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    ensure_exists(ctx.firm.id, "fee_retention_authorizations", id).await?;
+    client_funds::revoke_fee_authorization(ctx.firm.id, id, user.id).await?;
+    Ok(Redirect::to(PATH))
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+struct StatementTargets {
+    receipt_ids: Vec<Value>,
+    authorization_id: Option<Value>,
+    expense_ids: Vec<Value>,
+    holding_account_id: Option<Value>,
+    firm_account_id: Option<Value>,
+    destination_account_id: Option<Value>,
+}
+#[laravel::input]
+#[validate(authenticated)]
+struct StatementInput {
+    receipt_ids: Vec<i64>,
+    authorization_id: Option<i64>,
+    fee_cents: String,
+    expense_ids: Vec<i64>,
+    tax_cents: String,
+    tax_description: Option<String>,
+    holding_account_id: i64,
+    firm_account_id: i64,
+    destination_account_id: i64,
+    transferred_on: String,
+    proof_reference: String,
+}
+
+async fn store_statement(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    let targets: StatementTargets = request.parse()?;
+    let receipt_ids = target_ids(&targets.receipt_ids)?;
+    if receipt_ids.is_empty() {
+        return Err(field_error("receipt_ids", "Selecione recibos."));
+    }
+    for id in &receipt_ids {
+        ensure_exists(ctx.firm.id, "client_fund_receipts", *id).await?;
+    }
+    if let Some(id) = target_id(targets.authorization_id.as_ref()) {
+        ensure_exists(ctx.firm.id, "fee_retention_authorizations", id).await?;
+    }
+    let expense_ids = target_ids(&targets.expense_ids)?;
+    for id in &expense_ids {
+        ensure_exists(ctx.firm.id, "case_expenses", *id).await?;
+    }
+    let holding = target_id(targets.holding_account_id.as_ref()).ok_or_else(|| laravel::abort(404))?;
+    ensure_exists(ctx.firm.id, "finance_accounts", holding).await?;
+    let firm_account = target_id(targets.firm_account_id.as_ref()).ok_or_else(|| laravel::abort(404))?;
+    ensure_exists(ctx.firm.id, "finance_accounts", firm_account).await?;
+    let destination = target_id(targets.destination_account_id.as_ref()).ok_or_else(|| laravel::abort(404))?;
+    ensure_exists(ctx.firm.id, "finance_accounts", destination).await?;
+    for id in &receipt_ids {
+        let firm_id = ctx.firm.id;
+        let receipt_id = *id;
+        let case_id =
+            db::query!("SELECT legal_case_id FROM client_fund_receipts WHERE firm_id={firm_id} AND id={receipt_id}")
+                .scalar::<Option<i64>>()
+                .await?
+                .flatten();
+        if let Some(case_id) = case_id {
+            let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
+            if case.is_sealed {
+                SealedCaseView::record(user.id, &case, "client_fund_statement").await?;
+            }
+        }
+    }
+    let input: StatementInput = request.validate().await?;
+    if input.receipt_ids != receipt_ids
+        || input.expense_ids != expense_ids
+        || input.holding_account_id != holding
+        || input.firm_account_id != firm_account
+        || input.destination_account_id != destination
+    {
+        return Err(laravel::abort(404));
+    }
+    let fee = input
+        .fee_cents
+        .parse::<i64>()
+        .ok()
+        .filter(|n| *n >= 0)
+        .ok_or_else(|| field_error("fee_cents", "Informe um valor válido."))?;
+    let tax = input
+        .tax_cents
+        .parse::<i64>()
+        .ok()
+        .filter(|n| *n >= 0)
+        .ok_or_else(|| field_error("tax_cents", "Informe um valor válido."))?;
+    let id = client_funds::create_statement(
+        ctx.firm.id,
+        client_funds::NewStatement {
+            receipt_ids: &receipt_ids,
+            fee_cents: fee,
+            authorization_id: input.authorization_id,
+            expense_ids: &expense_ids,
+            tax_cents: tax,
+            tax_description: input.tax_description.as_deref(),
+            holding_account_id: holding,
+            firm_account_id: firm_account,
+            destination_account_id: destination,
+            transferred_on: &input.transferred_on,
+            proof_reference: &input.proof_reference,
+            created_by: ctx.membership.id,
+            audit_user_id: user.id,
+        },
+    )
+    .await?;
+    Ok(Redirect::to(format!("{PATH}/prestacoes/{id}")))
+}
+
+async fn show_statement(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Page> {
+    render_statement(user, id, "Erp/Finance/ClientFundStatement").await
+}
+async fn print_statement(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Page> {
+    render_statement(user, id, "Erp/Finance/ClientFundPrint").await
+}
+
+async fn render_statement(user: User, id: i64, component: &str) -> laravel::Result<Page> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::view, ctx.firm.id).await?;
+    ensure_exists(ctx.firm.id, "client_fund_statements", id).await?;
+    let statement = client_funds::statement(ctx.firm.id, id)
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    let mut items = client_funds::statement_items(ctx.firm.id, id).await?;
+    for item in &mut items {
+        if let Some(case_id) = item.legal_case_id {
+            if !LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await? {
+                return Err(laravel::abort(404));
+            }
+            let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
+            if case.is_sealed {
+                SealedCaseView::record(user.id, &case, "client_fund_statement").await?;
+            }
+        }
+    }
+    Ok(
+        inertia::render(component, props! {firm=>ctx.firm,statement=>statement,items=>items})
+            .without_ssr()
+            .encrypt_history(true)
+            .with_header("cache-control", "private, no-store"),
+    )
+}
+
+async fn export_statements(Authenticated(user): Authenticated<User>) -> laravel::Result<Response> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::view, ctx.firm.id).await?;
+    let rows = client_funds::statements(ctx.firm.id).await?;
+    let mut csv = format!(
+        "{},{},{},{},{},{},{},{},{}\r\n",
+        client_funds::csv_cell("numero"),
+        client_funds::csv_cell("cliente"),
+        client_funds::csv_cell("transferido_em"),
+        client_funds::csv_cell("bruto_centavos"),
+        client_funds::csv_cell("honorarios_centavos"),
+        client_funds::csv_cell("despesas_centavos"),
+        client_funds::csv_cell("tributos_centavos"),
+        client_funds::csv_cell("liquido_centavos"),
+        client_funds::csv_cell("comprovante")
+    );
+    for row in rows {
+        csv.push_str(&format!(
+            "{}/{:04},{},{},{},{},{},{},{},{}\r\n",
+            row.year,
+            row.number,
+            client_funds::csv_cell(&row.client_name),
+            client_funds::csv_cell(&row.transferred_on),
+            row.gross_cents,
+            row.fees_cents,
+            row.expenses_cents,
+            row.tax_cents,
+            row.net_cents,
+            client_funds::csv_cell(&row.proof_reference)
+        ));
+    }
+    Ok(Download::new("prestacoes-de-contas.csv", csv.into_bytes())
+        .content_type("text/csv; charset=utf-8")
+        .with_headers([
+            ("cache-control", "private, no-store"),
+            ("x-content-type-options", "nosniff"),
+        ])
+        .into_response())
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+struct BankDetailsInput {
+    details: String,
+}
+async fn save_bank_details(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    request: Request,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    ensure_exists(ctx.firm.id, "contacts", id).await?;
+    let input: BankDetailsInput = request.validate().await?;
+    client_funds::set_bank_details(ctx.firm.id, id, &input.details, user.id).await?;
+    Ok(Redirect::to(PATH))
+}
+async fn delete_bank_details(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    ensure_exists(ctx.firm.id, "contacts", id).await?;
+    client_funds::delete_bank_details(ctx.firm.id, id, user.id).await?;
+    Ok(Redirect::to(PATH))
+}
+
+fn target_id(value: Option<&Value>) -> Option<i64> {
+    match value? {
+        Value::Number(number) => number.as_i64(),
+        Value::String(id) => id.parse().ok(),
+        _ => None,
+    }
+}
+fn target_ids(values: &[Value]) -> laravel::Result<Vec<i64>> {
+    values
+        .iter()
+        .map(|value| target_id(Some(value)).ok_or_else(|| laravel::abort(404)))
+        .collect()
+}
+async fn ensure_exists(firm_id: i64, table: &'static str, id: i64) -> laravel::Result<()> {
+    let found = match table {
+        "contacts" => db::query!("SELECT id FROM contacts WHERE firm_id={firm_id} AND id={id}")
+            .select_as::<(i64,)>()
+            .await?
+            .first()
+            .is_some(),
+        "legal_cases" => db::query!("SELECT id FROM legal_cases WHERE firm_id={firm_id} AND id={id}")
+            .select_as::<(i64,)>()
+            .await?
+            .first()
+            .is_some(),
+        "finance_accounts" => db::query!("SELECT id FROM finance_accounts WHERE firm_id={firm_id} AND id={id}")
+            .select_as::<(i64,)>()
+            .await?
+            .first()
+            .is_some(),
+        "client_fund_receipts" => db::query!("SELECT id FROM client_fund_receipts WHERE firm_id={firm_id} AND id={id}")
+            .select_as::<(i64,)>()
+            .await?
+            .first()
+            .is_some(),
+        "fee_retention_authorizations" => {
+            db::query!("SELECT id FROM fee_retention_authorizations WHERE firm_id={firm_id} AND id={id}")
+                .select_as::<(i64,)>()
+                .await?
+                .first()
+                .is_some()
+        }
+        "case_expenses" => db::query!("SELECT id FROM case_expenses WHERE firm_id={firm_id} AND id={id}")
+            .select_as::<(i64,)>()
+            .await?
+            .first()
+            .is_some(),
+        "client_fund_statements" => {
+            db::query!("SELECT id FROM client_fund_statements WHERE firm_id={firm_id} AND id={id}")
+                .select_as::<(i64,)>()
+                .await?
+                .first()
+                .is_some()
+        }
+        _ => false,
+    };
+    if !found {
+        return Err(laravel::abort(404));
+    }
+    Ok(())
+}

@@ -48,6 +48,40 @@ pub struct ClientFundStatementRow {
     pub net_cents: String,
     pub transferred_on: String,
     pub proof_reference: String,
+    pub tax_description: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ClientFundStatementDetail {
+    pub statement: ClientFundStatementRow,
+    pub items: Vec<StatementItemRow>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct FeeAuthorizationRow {
+    pub id: i64,
+    pub contact_id: i64,
+    pub client_name: String,
+    pub legal_case_id: Option<i64>,
+    pub kind: String,
+    pub document_reference: String,
+    pub clause: Option<String>,
+    pub signed_on: Option<String>,
+    pub revoked: bool,
+}
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct StatementItemRow {
+    pub receipt_id: i64,
+    pub origin: String,
+    pub cleared_on: String,
+    pub legal_case_id: Option<i64>,
+    pub case_reference: Option<String>,
+    pub gross_cents: String,
+    pub fee_cents: String,
+    pub expense_cents: String,
+    pub tax_cents: String,
+    pub net_cents: String,
 }
 
 pub struct NewReceipt<'a> {
@@ -492,8 +526,80 @@ pub async fn create_statement(firm_id: i64, input: NewStatement<'_>) -> laravel:
 }
 
 pub async fn statements(firm_id: i64) -> laravel::Result<Vec<ClientFundStatementRow>> {
-    db::query!("SELECT s.id,s.year,s.number,s.contact_id,c.name AS client_name,s.gross_cents::text AS gross_cents,s.fees_cents::text AS fees_cents,s.expenses_cents::text AS expenses_cents,s.tax_cents::text AS tax_cents,s.net_cents::text AS net_cents,s.transferred_on::text AS transferred_on,s.proof_reference FROM client_fund_statements s JOIN contacts c ON c.firm_id=s.firm_id AND c.id=s.contact_id WHERE s.firm_id={firm_id} ORDER BY s.year DESC,s.number DESC")
-        .select_as::<ClientFundStatementRow>().await
+    #[derive(FromRow)]
+    struct StoredStatement {
+        id: i64,
+        year: i16,
+        number: i64,
+        contact_id: i64,
+        client_name: String,
+        gross_cents: String,
+        fees_cents: String,
+        expenses_cents: String,
+        tax_cents: String,
+        net_cents: String,
+        transferred_on: String,
+        proof_reference: String,
+        tax_description: Option<Encrypted<String>>,
+    }
+    db::query!("SELECT s.id,s.year,s.number,s.contact_id,c.name AS client_name,s.gross_cents::text AS gross_cents,s.fees_cents::text AS fees_cents,s.expenses_cents::text AS expenses_cents,s.tax_cents::text AS tax_cents,s.net_cents::text AS net_cents,s.transferred_on::text AS transferred_on,s.proof_reference,s.tax_description_encrypted AS tax_description FROM client_fund_statements s JOIN contacts c ON c.firm_id=s.firm_id AND c.id=s.contact_id WHERE s.firm_id={firm_id} ORDER BY s.year DESC,s.number DESC")
+        .select_as::<StoredStatement>().await?.into_iter().map(|row|Ok(ClientFundStatementRow {
+            id:row.id,year:row.year,number:row.number,contact_id:row.contact_id,client_name:row.client_name,
+            gross_cents:row.gross_cents,fees_cents:row.fees_cents,expenses_cents:row.expenses_cents,
+            tax_cents:row.tax_cents,net_cents:row.net_cents,transferred_on:row.transferred_on,
+            proof_reference:row.proof_reference,tax_description:row.tax_description.map(|value|value.as_str().to_owned()),
+        })).collect::<laravel::Result<Vec<_>>>()
+}
+
+pub async fn statement(firm_id: i64, statement_id: i64) -> laravel::Result<Option<ClientFundStatementRow>> {
+    Ok(statements(firm_id)
+        .await?
+        .into_iter()
+        .find(|row| row.id == statement_id))
+}
+
+pub async fn fee_authorizations(firm_id: i64) -> laravel::Result<Vec<FeeAuthorizationRow>> {
+    #[derive(FromRow)]
+    struct StoredAuthorization {
+        id: i64,
+        contact_id: i64,
+        client_name: String,
+        legal_case_id: Option<i64>,
+        kind: String,
+        document_reference: String,
+        clause: Option<Encrypted<String>>,
+        signed_on: Option<String>,
+        revoked_at: Option<String>,
+    }
+    db::query!("SELECT a.id,a.contact_id,c.name AS client_name,a.legal_case_id,a.kind,a.document_reference,a.clause_encrypted AS clause,a.signed_on::text AS signed_on,a.revoked_at::text AS revoked_at
+        FROM fee_retention_authorizations a JOIN contacts c ON c.firm_id=a.firm_id AND c.id=a.contact_id WHERE a.firm_id={firm_id} ORDER BY a.created_at DESC,a.id DESC")
+        .select_as::<StoredAuthorization>().await?.into_iter().map(|row| Ok(FeeAuthorizationRow {
+            id:row.id,contact_id:row.contact_id,client_name:row.client_name,legal_case_id:row.legal_case_id,
+            kind:row.kind,document_reference:row.document_reference,
+            clause:row.clause.map(|value|value.as_str().to_owned()),signed_on:row.signed_on,revoked:row.revoked_at.is_some(),
+        })).collect()
+}
+
+pub async fn statement_items(firm_id: i64, statement_id: i64) -> laravel::Result<Vec<StatementItemRow>> {
+    db::query!(
+        "SELECT i.receipt_id,i.origin,i.cleared_on::text AS cleared_on,i.legal_case_id,
+        CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE lc.case_number END AS case_reference,
+        i.gross_cents::text AS gross_cents,i.fee_cents::text AS fee_cents,i.expense_cents::text AS expense_cents,
+        i.tax_cents::text AS tax_cents,i.net_cents::text AS net_cents
+        FROM client_fund_statement_items i LEFT JOIN legal_cases lc ON lc.firm_id=i.firm_id AND lc.id=i.legal_case_id
+        WHERE i.firm_id={firm_id} AND i.statement_id={statement_id} ORDER BY i.receipt_id"
+    )
+    .select_as::<StatementItemRow>()
+    .await
+}
+
+pub async fn bank_details(firm_id: i64, contact_id: i64) -> laravel::Result<Option<String>> {
+    let value = db::query!(
+        "SELECT details_encrypted FROM client_fund_bank_details WHERE firm_id={firm_id} AND contact_id={contact_id}"
+    )
+    .scalar::<Encrypted<String>>()
+    .await?;
+    Ok(value.map(|details| details.as_str().to_owned()))
 }
 
 pub async fn set_bank_details(firm_id: i64, contact_id: i64, details: &str, audit_user_id: i64) -> laravel::Result<()> {
