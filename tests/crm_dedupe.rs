@@ -315,6 +315,10 @@ async fn merge_moves_evidence_preserves_target_and_keeps_oldest_series(app: Appl
                 "finance_title_links": 0,
                 "finance_contact_documents": 0,
                 "finance_charges": 0,
+                "client_fund_receipts": 0,
+                "fee_retention_authorizations": 0,
+                "client_fund_statements": 0,
+                "client_fund_bank_details": 0,
                 "collection_outbox": 0,
                 "legal_cases": 0, "domicilio_clients": 0 } } }),
     )

@@ -20,7 +20,7 @@ const labels: Record<string, string> = {
     withholding: 'Retenções de notas',
     expenses: 'Despesas (referências de comprovantes)',
     budget_actual: 'Orçado e realizado',
-    third_party_subledger: 'Subledger de terceiros (TODO #134)',
+    third_party_subledger: 'Subledger de valores de terceiros',
     readme: 'README de colunas',
 };
 
@@ -92,7 +92,8 @@ export default function FinanceExport({ firm, from, until, zip_available, recogn
                 {!zip_available && (
                     <p className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm">
                         O repositório não inclui biblioteca ZIP; os arquivos são baixados individualmente. O subledger
-                        de terceiros terá dados após #134 disponibilizar client_fund_balances.
+                        apresenta os saldos atuais da obrigação de valores de terceiros, fora das receitas e do
+                        Carnê-Leão.
                     </p>
                 )}
                 <ul className="grid gap-3 sm:grid-cols-2">

@@ -6,7 +6,8 @@ use serde::Serialize;
 use serde_json::json;
 use std::str::FromStr;
 
-use crate::models::LegalCase;
+use crate::models::{LegalCase, SealedCaseView};
+use crate::services::client_funds::ClientFundSubledgerBalance;
 
 #[derive(Debug, Serialize, FromRow)]
 pub struct BudgetSummary {
@@ -128,7 +129,7 @@ pub struct BooksReport {
     pub autonomo: Vec<AutonomoRow>,
     pub autonomo_year_summary: Vec<AutonomoRow>,
     pub personal_expenses_cents: String,
-    pub third_party_subledger_note: &'static str,
+    pub third_party_subledger: Vec<ClientFundSubledgerBalance>,
 }
 
 pub async fn budgets(firm_id: i64) -> laravel::Result<Vec<BudgetSummary>> {
@@ -307,7 +308,7 @@ pub async fn copy_budget(
     }).await
 }
 
-pub async fn books_report(firm_id: i64, from: &str, until: &str) -> laravel::Result<BooksReport> {
+pub async fn books_report(firm_id: i64, user_id: i64, from: &str, until: &str) -> laravel::Result<BooksReport> {
     let fiscal = db::query!("SELECT legal_form,revenue_recognition FROM firms WHERE id={firm_id}")
         .select_one_as::<(String, String)>()
         .await?
@@ -356,6 +357,7 @@ pub async fn books_report(firm_id: i64, from: &str, until: &str) -> laravel::Res
         WHERE e.firm_id={firm_id} AND c.nature='despesa_pessoal' AND e.occurred_on >= ({from}||'-01')::date
           AND e.occurred_on < (({until}||'-01')::date + interval '1 month')"
     ).scalar::<String>().await?.unwrap_or_else(|| "0".to_owned());
+    let third_party_subledger = visible_client_fund_subledger(firm_id, user_id).await?;
     Ok(BooksReport {
         legal_form: fiscal.0,
         recognition: fiscal.1,
@@ -367,8 +369,43 @@ pub async fn books_report(firm_id: i64, from: &str, until: &str) -> laravel::Res
         autonomo,
         autonomo_year_summary,
         personal_expenses_cents,
-        third_party_subledger_note: "TODO(#134): subledger de valores de terceiros será alimentado por client_fund_balances.",
+        third_party_subledger,
     })
+}
+
+/// Keep the liability subledger case-aware for the books page and accountant export.
+/// Inaccessible case balances are combined so their clients, case count and individual amounts stay hidden.
+async fn visible_client_fund_subledger(firm_id: i64, user_id: i64) -> laravel::Result<Vec<ClientFundSubledgerBalance>> {
+    let mut visible = Vec::new();
+    let mut restricted_balance = 0_i128;
+    let mut restricted_receipt_count = 0_i64;
+    for mut row in crate::services::client_funds::client_fund_subledger(firm_id).await? {
+        if let Some(case_id) = row.legal_case_id {
+            if !LegalCase::can_view_id(user_id, firm_id, Some(case_id)).await? {
+                restricted_balance += row.balance_cents.parse::<i128>().map_err(|_| laravel::abort(500))?;
+                restricted_receipt_count += row.receipt_count;
+                continue;
+            }
+            if row.sealed {
+                let case = LegalCase::find_visible(user_id, firm_id, case_id).await?;
+                SealedCaseView::record(user_id, &case, "finance_books_client_fund_subledger").await?;
+                row.case_reference = Some("Processo restrito".to_owned());
+            }
+        }
+        visible.push(row);
+    }
+    if restricted_balance != 0 {
+        visible.push(ClientFundSubledgerBalance {
+            contact_id: None,
+            client_name: "Processo restrito".to_owned(),
+            legal_case_id: None,
+            sealed: true,
+            case_reference: Some("Processo restrito".to_owned()),
+            receipt_count: restricted_receipt_count,
+            balance_cents: restricted_balance.to_string(),
+        });
+    }
+    Ok(visible)
 }
 
 async fn basis_rows(firm_id: i64, from: &str, until: &str, basis: &str) -> laravel::Result<Vec<BasisRow>> {
@@ -653,8 +690,19 @@ pub async fn accountant_csv(
                 }
             }
         }
-        "third_party_subledger" => csv.push_str("conta,observacao\r\n,TODO(#134): seção pendente de client_fund_balances\r\n"),
-        "readme" => return Ok("Exportação contábil ActaZ\r\n\r\nFormato: CSV UTF-8, separador vírgula e final de linha CRLF. Valores monetários são inteiros em centavos de BRL, sem separadores decimais. Datas usam ISO 8601 (AAAA-MM-DD); competências usam AAAA-MM. Campos textuais usam escape CSV e apóstrofo inicial para proteção contra fórmulas. Arquivos representam somente o período escolhido, exceto saldos iniciais e atuais das contas.\r\n\r\nledger.csv: id,conta_id,estorna_lancamento_id,data_movimento,competencia,direcao,valor_centavos,categoria,processo,descricao.\r\naccounts.csv: id,tipo,nome,aberta_em,saldo_inicial_centavos,saldo_atual_centavos,ativa,entradas_periodo_centavos,saidas_periodo_centavos. saldo_atual = saldo_inicial + entradas históricas - saídas históricas; os campos de período conciliam as linhas de ledger.csv pela conta.\r\ncategories.csv: id,codigo,nome,natureza,ativa.\r\ntitles.csv: id,tipo,categoria,numero_documento,emissao,vencimento,competencia,valor_centavos,liquidado_centavos,status,descricao.\r\nsettlements.csv: id,titulo_id,entrada_livro_id,data_pagamento,principal_centavos,acrescimo_centavos,desconto_centavos,estornada.\r\ninvoices.csv e withholding.csv: id,numero,status,cliente,emissao,competencia,bruto_centavos,irrf_centavos,csrf_centavos,iss_centavos,liquido_centavos. withholding.csv exclui notas canceladas e sem retenção.\r\nexpenses.csv: id,data,categoria,valor_centavos,status,referencia_comprovantes. Arquivos de comprovantes não são incluídos; exportamos somente referência e contagem.\r\nbudget_actual.csv: ano,base_reconhecimento,categoria,mes,planejado_centavos,realizado_centavos,variacao_centavos,variacao_bps. base_reconhecimento informa caixa ou competência conforme a configuração fiscal ativa.\r\nthird_party_subledger.csv: conta,observacao. Seção vazia até #134 disponibilizar client_fund_balances.\r\nDescrições vinculadas a processos sigilosos são substituídas por Processo restrito.\r\n".to_owned()),
+        "third_party_subledger" => {
+            csv.push_str("natureza,categoria,cliente,processo,recebimentos_abertos,saldo_centavos\r\n");
+            for row in visible_client_fund_subledger(firm_id, user_id).await? {
+                csv.push_str(&format!(
+                    "passivo_terceiros,valores_terceiros,{},{},{},{}\r\n",
+                    csv_text(&row.client_name),
+                    csv_text(row.case_reference.as_deref().unwrap_or("")),
+                    row.receipt_count,
+                    row.balance_cents
+                ));
+            }
+        }
+        "readme" => return Ok("Exportação contábil ActaZ\r\n\r\nFormato: CSV UTF-8, separador vírgula e final de linha CRLF. Valores monetários são inteiros em centavos de BRL, sem separadores decimais. Datas usam ISO 8601 (AAAA-MM-DD); competências usam AAAA-MM. Campos textuais usam escape CSV e apóstrofo inicial para proteção contra fórmulas. Arquivos representam somente o período escolhido, exceto saldos iniciais e atuais das contas.\r\n\r\nledger.csv: id,conta_id,estorna_lancamento_id,data_movimento,competencia,direcao,valor_centavos,categoria,processo,descricao.\r\naccounts.csv: id,tipo,nome,aberta_em,saldo_inicial_centavos,saldo_atual_centavos,ativa,entradas_periodo_centavos,saidas_periodo_centavos. saldo_atual = saldo_inicial + entradas históricas - saídas históricas; os campos de período conciliam as linhas de ledger.csv pela conta.\r\ncategories.csv: id,codigo,nome,natureza,ativa.\r\ntitles.csv: id,tipo,categoria,numero_documento,emissao,vencimento,competencia,valor_centavos,liquidado_centavos,status,descricao.\r\nsettlements.csv: id,titulo_id,entrada_livro_id,data_pagamento,principal_centavos,acrescimo_centavos,desconto_centavos,estornada.\r\ninvoices.csv e withholding.csv: id,numero,status,cliente,emissao,competencia,bruto_centavos,irrf_centavos,csrf_centavos,iss_centavos,liquido_centavos. withholding.csv exclui notas canceladas e sem retenção.\r\nexpenses.csv: id,data,categoria,valor_centavos,status,referencia_comprovantes. Arquivos de comprovantes não são incluídos; exportamos somente referência e contagem.\r\nbudget_actual.csv: ano,base_reconhecimento,categoria,mes,planejado_centavos,realizado_centavos,variacao_centavos,variacao_bps. base_reconhecimento informa caixa ou competência conforme a configuração fiscal ativa.\r\nthird_party_subledger.csv: natureza,categoria,cliente,processo,recebimentos_abertos,saldo_centavos. Representa o saldo atual da obrigação em passivo_terceiros, independentemente do período selecionado; não é receita nem integra o Carnê-Leão.\r\nDescrições vinculadas a processos sigilosos são substituídas por Processo restrito.\r\n".to_owned()),
         _ => return Err(laravel::abort(404)),
     }
     Ok(csv)

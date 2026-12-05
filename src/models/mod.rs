@@ -57,7 +57,10 @@ pub use deadline_review::{DeadlineReview, DeadlineReviewPolicy};
 pub use djen_tribunal::{DjenTribunal, DjenTribunalPolicy};
 pub use expert_examination::{ExpertExamination, ExpertExaminationFactory, ExpertExaminationPolicy};
 pub use filing_proof::{FilingProof, FilingProofPolicy};
-pub use finance::{BankStatementImport, BankStatementLine, FinancePolicy};
+pub use finance::{
+    BankStatementImport, BankStatementLine, ClientFundReceipt, ClientFundStatement, FeeRetentionAuthorization,
+    FinancePolicy,
+};
 pub use finance_budget::{FinanceBudget, FinanceBudgetLine, FinanceBudgetLinePolicy, FinanceBudgetPolicy};
 pub use finance_collection::{CollectionOutbox, CollectionReminder, EconomicIndex, FinanceTitleCharge};
 pub use firm::{FaqItem, Firm, FirmFactory, FirmPolicy};

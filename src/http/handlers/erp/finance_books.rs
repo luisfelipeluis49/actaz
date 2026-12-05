@@ -223,7 +223,7 @@ async fn books_index(Authenticated(user): Authenticated<User>, request: Request)
     let from = filters.from.unwrap_or_else(|| default_month.clone());
     let until = filters.until.unwrap_or(default_month);
     validate_period(&from, &until)?;
-    let report = finance_books::books_report(ctx.firm.id, &from, &until).await?;
+    let report = finance_books::books_report(ctx.firm.id, user.id, &from, &until).await?;
     Ok(inertia::render("Erp/Finance/Books", props! { firm => ctx.firm, from, until, report,
         legal_note => "Sociedades simples não se sujeitam literalmente ao art. 1.179 do Código Civil; a escrituração é necessária na prática tributária." })
         .without_ssr().encrypt_history(true).with_header("cache-control", "private, no-store"))

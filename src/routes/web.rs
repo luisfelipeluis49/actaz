@@ -58,6 +58,7 @@ pub fn routes(route: &mut Router) {
         erp::crm_reports::routes(route);
         erp::finance::routes(route);
         erp::finance_books::routes(route);
+        erp::client_funds::routes(route);
         erp::invoicing::routes(route);
         erp::expenses::routes(route);
         erp::payment_charges::routes(route);

@@ -53,6 +53,7 @@ pub async fn rotate_keys(console: &mut Console) -> laravel::Result<()> {
     let conflict_record_count = rotate_conflict_records().await?;
     let (finance_account_count, finance_description_count, bank_memo_count) =
         crate::services::finance::rotate_encrypted_fields().await?;
+    let client_fund_count = crate::services::client_funds::rotate_encrypted_fields().await?;
     let time_entry_count = crate::services::timesheets::rotate_descriptions().await?;
     let invoice_text_count = crate::services::invoicing::rotate_encrypted_text().await?;
     let (case_expense_count, case_expense_receipt_count) =
@@ -67,8 +68,9 @@ pub async fn rotate_keys(console: &mut Console) -> laravel::Result<()> {
          {opposing_party_count} documentos de partes contrárias e {clearance_count} justificativas recriptografados. \
          {proposal_count} propostas, {template_count} modelos, {conflict_record_count} registros de conflito e \
          {finance_account_count} contas financeiras, {finance_description_count} descrições e {bank_memo_count} históricos bancários recriptografados, \
-         {time_entry_count} lançamentos de horas, {invoice_text_count} textos de faturamento, {case_expense_count} despesas, {case_expense_receipt_count} comprovantes e \
-         {payment_count} dados de cobrança, {tax_proceeding_note_count} notas de processo fiscal e documentos fiscais de clientes recriptografados."
+         {time_entry_count} lançamentos de horas, {invoice_text_count} textos de faturamento, {case_expense_count} despesas, \
+         {case_expense_receipt_count} comprovantes, {client_fund_count} registros de valores de terceiros, {payment_count} dados de cobrança, \
+         {tax_proceeding_note_count} notas de processo fiscal e documentos fiscais de clientes recriptografados."
     ));
     Ok(())
 }

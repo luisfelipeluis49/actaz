@@ -610,6 +610,40 @@ pub(crate) async fn reverse_entry_tx_with_text(
         .select_one_as::<(i64, i64, Option<String>)>()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
+    let client_fund_entry = tx
+        .query(
+            "SELECT EXISTS(
+                SELECT 1 FROM finance_entries target WHERE target.firm_id=$1 AND target.id=$2 AND (
+                    target.id IN (
+                        SELECT r.entry_id FROM client_fund_receipts r WHERE r.firm_id=$1
+                        UNION SELECT i.payout_entry_id FROM client_fund_statement_items i WHERE i.firm_id=$1
+                        UNION SELECT i.fee_entry_id FROM client_fund_statement_items i WHERE i.firm_id=$1 AND i.fee_entry_id IS NOT NULL
+                        UNION SELECT i.fee_liability_entry_id FROM client_fund_statement_items i WHERE i.firm_id=$1 AND i.fee_liability_entry_id IS NOT NULL
+                        UNION SELECT i.expense_liability_entry_id FROM client_fund_statement_items i WHERE i.firm_id=$1 AND i.expense_liability_entry_id IS NOT NULL
+                        UNION SELECT i.tax_liability_entry_id FROM client_fund_statement_items i WHERE i.firm_id=$1 AND i.tax_liability_entry_id IS NOT NULL
+                        UNION SELECT e.entry_id FROM client_fund_statement_expenses e WHERE e.firm_id=$1
+                    ) OR target.reverses_entry_id IN (
+                        SELECT r.entry_id FROM client_fund_receipts r WHERE r.firm_id=$1
+                        UNION SELECT i.payout_entry_id FROM client_fund_statement_items i WHERE i.firm_id=$1
+                        UNION SELECT i.fee_entry_id FROM client_fund_statement_items i WHERE i.firm_id=$1 AND i.fee_entry_id IS NOT NULL
+                        UNION SELECT i.fee_liability_entry_id FROM client_fund_statement_items i WHERE i.firm_id=$1 AND i.fee_liability_entry_id IS NOT NULL
+                        UNION SELECT i.expense_liability_entry_id FROM client_fund_statement_items i WHERE i.firm_id=$1 AND i.expense_liability_entry_id IS NOT NULL
+                        UNION SELECT i.tax_liability_entry_id FROM client_fund_statement_items i WHERE i.firm_id=$1 AND i.tax_liability_entry_id IS NOT NULL
+                        UNION SELECT e.entry_id FROM client_fund_statement_expenses e WHERE e.firm_id=$1
+                    )
+                )
+            ) AND current_setting('actaz.client_fund_reversal',true) IS DISTINCT FROM 'on'",
+        )
+        .bind(firm_id)
+        .bind(id)
+        .scalar::<bool>()
+        .await?
+        .unwrap_or(false);
+    if client_fund_entry {
+        let mut errors = InvalidInput::new();
+        errors.add("reason", "Lançamentos de valores de terceiros só podem ser estornados pela reversão do recibo ou da prestação de contas.");
+        return Err(errors.into());
+    }
     tx.query("SELECT legal_form FROM firms WHERE id = $1 FOR SHARE")
         .bind(firm_id)
         .scalar::<String>()
@@ -2020,42 +2054,130 @@ pub async fn undo_title_settlement(
     audit_user_id: i64,
     reversed_on: &str,
 ) -> laravel::Result<i64> {
+    db::transaction(async |tx| {
+        undo_title_settlement_tx(tx, firm_id, settlement_id, created_by, audit_user_id, reversed_on).await
+    })
+    .await
+}
+
+pub(crate) async fn undo_title_settlement_tx(
+    tx: &mut AnyTransaction<'_>,
+    firm_id: i64,
+    settlement_id: i64,
+    created_by: i64,
+    audit_user_id: i64,
+    reversed_on: &str,
+) -> laravel::Result<i64> {
     let encrypted = crypt::encrypt_string("Estorno de baixa")?;
     let now = laravel::now().timestamp();
-    db::transaction(async |tx| {
-        let snapshot = tx.query("SELECT s.title_id,s.entry_id,t.category_id,t.kind,e.account_id,e.amount_cents,e.direction
+    let snapshot = tx
+        .query(
+            "SELECT s.title_id,s.entry_id,t.category_id,t.kind,e.account_id,e.amount_cents,e.direction
             FROM finance_title_settlements s JOIN finance_titles t ON t.firm_id=s.firm_id AND t.id=s.title_id
             JOIN finance_entries e ON e.firm_id=s.firm_id AND e.id=s.entry_id
-            WHERE s.firm_id=$1 AND s.id=$2")
-            .bind(firm_id).bind(settlement_id)
-            .select_one_as::<(i64,i64,i64,String,i64,i64,String)>().await?.ok_or_else(|| laravel::abort(404))?;
-        tx.query("SELECT id FROM firms WHERE id=$1 FOR SHARE").bind(firm_id).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
-        tx.query("SELECT id FROM finance_categories WHERE firm_id=$1 AND id=$2 FOR SHARE").bind(firm_id).bind(snapshot.2).select_as::<(i64,)>().await?;
-        tx.query("SELECT id FROM finance_accounts WHERE firm_id=$1 AND id=$2 FOR SHARE").bind(firm_id).bind(snapshot.4).select_as::<(i64,)>().await?;
-        tx.query("SELECT id FROM finance_entries WHERE firm_id=$1 AND id=$2 FOR UPDATE")
-            .bind(firm_id).bind(snapshot.1).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
-        tx.query("SELECT id FROM finance_titles WHERE firm_id=$1 AND id=$2 FOR UPDATE").bind(firm_id).bind(snapshot.0).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
-        tx.query("SELECT id FROM finance_title_settlements WHERE firm_id=$1 AND id=$2 FOR UPDATE")
-            .bind(firm_id).bind(settlement_id).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
-        if tx.query("SELECT EXISTS(SELECT 1 FROM finance_entries WHERE firm_id=$1 AND reverses_entry_id=$2)")
-            .bind(firm_id).bind(snapshot.1).scalar::<bool>().await?.unwrap_or(false) {
-            let mut errors=InvalidInput::new(); errors.add("settlement_id", "Esta baixa já foi estornada."); return Err(errors.into());
-        }
-        let reverse_direction=if snapshot.6=="entrada" { "saida" } else { "entrada" };
-        tx.query("SET LOCAL actaz.finance_title_settlement_undo = 'on'").statement().await?;
-        let reversal_id=tx.query("INSERT INTO finance_entries(firm_id,account_id,category_id,amount_cents,direction,occurred_on,competence_month,description,created_by,reverses_entry_id,reversal_reason)
+            WHERE s.firm_id=$1 AND s.id=$2",
+        )
+        .bind(firm_id)
+        .bind(settlement_id)
+        .select_one_as::<(i64, i64, i64, String, i64, i64, String)>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    let is_unreversed_client_fund_entry = tx.query("SELECT EXISTS(
+            SELECT 1 FROM client_fund_statement_expenses e
+            JOIN client_fund_statements s ON s.firm_id=e.firm_id AND s.id=e.statement_id
+            WHERE e.firm_id=$1 AND e.entry_id=$2
+              AND NOT EXISTS(SELECT 1 FROM client_fund_statement_reversals r WHERE r.firm_id=s.firm_id AND r.statement_id=s.id))")
+            .bind(firm_id).bind(snapshot.1).scalar::<bool>().await?.unwrap_or(false);
+    if is_unreversed_client_fund_entry {
+        let mut errors = InvalidInput::new();
+        errors.add(
+            "settlement_id",
+            "Estorne primeiro a prestação de contas que financiou esta baixa.",
+        );
+        return Err(errors.into());
+    }
+    tx.query("SELECT id FROM firms WHERE id=$1 FOR SHARE")
+        .bind(firm_id)
+        .select_as::<(i64,)>()
+        .await?
+        .first()
+        .ok_or_else(|| laravel::abort(404))?;
+    tx.query("SELECT id FROM finance_categories WHERE firm_id=$1 AND id=$2 FOR SHARE")
+        .bind(firm_id)
+        .bind(snapshot.2)
+        .select_as::<(i64,)>()
+        .await?;
+    tx.query("SELECT id FROM finance_accounts WHERE firm_id=$1 AND id=$2 FOR SHARE")
+        .bind(firm_id)
+        .bind(snapshot.4)
+        .select_as::<(i64,)>()
+        .await?;
+    tx.query("SELECT id FROM finance_entries WHERE firm_id=$1 AND id=$2 FOR UPDATE")
+        .bind(firm_id)
+        .bind(snapshot.1)
+        .select_as::<(i64,)>()
+        .await?
+        .first()
+        .ok_or_else(|| laravel::abort(404))?;
+    tx.query("SELECT id FROM finance_titles WHERE firm_id=$1 AND id=$2 FOR UPDATE")
+        .bind(firm_id)
+        .bind(snapshot.0)
+        .select_as::<(i64,)>()
+        .await?
+        .first()
+        .ok_or_else(|| laravel::abort(404))?;
+    tx.query("SELECT id FROM finance_title_settlements WHERE firm_id=$1 AND id=$2 FOR UPDATE")
+        .bind(firm_id)
+        .bind(settlement_id)
+        .select_as::<(i64,)>()
+        .await?
+        .first()
+        .ok_or_else(|| laravel::abort(404))?;
+    if tx
+        .query("SELECT EXISTS(SELECT 1 FROM finance_entries WHERE firm_id=$1 AND reverses_entry_id=$2)")
+        .bind(firm_id)
+        .bind(snapshot.1)
+        .scalar::<bool>()
+        .await?
+        .unwrap_or(false)
+    {
+        let mut errors = InvalidInput::new();
+        errors.add("settlement_id", "Esta baixa já foi estornada.");
+        return Err(errors.into());
+    }
+    let reverse_direction = if snapshot.6 == "entrada" { "saida" } else { "entrada" };
+    tx.query("SET LOCAL actaz.finance_title_settlement_undo = 'on'")
+        .statement()
+        .await?;
+    let reversal_id=tx.query("INSERT INTO finance_entries(firm_id,account_id,category_id,amount_cents,direction,occurred_on,competence_month,description,created_by,reverses_entry_id,reversal_reason)
             VALUES($1,$2,$3,$4,$5,$6::date,date_trunc('month',$6::date)::date,$7,$8,$9,'Estorno de baixa') RETURNING id")
             .bind(firm_id).bind(snapshot.4).bind(snapshot.2).bind(snapshot.5).bind(reverse_direction).bind(reversed_on)
             .bind(&encrypted).bind(created_by).bind(snapshot.1).insert_returning_id().await?.ok_or_else(|| laravel::abort(500))?;
-        tx.query("SET LOCAL actaz.finance_title_settlement_undo = 'off'").statement().await?;
-        if let Some((contact_id,legal_case_id))=tx.query("SELECT contact_id,legal_case_id FROM finance_entry_links WHERE firm_id=$1 AND entry_id=$2")
-            .bind(firm_id).bind(snapshot.1).select_one_as::<(Option<i64>,Option<i64>)>().await? {
-            tx.query("INSERT INTO finance_entry_links(firm_id,entry_id,contact_id,legal_case_id) VALUES($1,$2,$3,$4)")
-                .bind(firm_id).bind(reversal_id).bind(contact_id).bind(legal_case_id).insert().await?;
-        }
-        tx.query("UPDATE finance_title_settlements SET reversed_by_entry_id=$1 WHERE firm_id=$2 AND id=$3")
-            .bind(reversal_id).bind(firm_id).bind(settlement_id).update().await?;
-        tx.query("UPDATE collection_reminders r SET active=true,status=CASE WHEN EXISTS (
+    tx.query("SET LOCAL actaz.finance_title_settlement_undo = 'off'")
+        .statement()
+        .await?;
+    if let Some((contact_id, legal_case_id)) = tx
+        .query("SELECT contact_id,legal_case_id FROM finance_entry_links WHERE firm_id=$1 AND entry_id=$2")
+        .bind(firm_id)
+        .bind(snapshot.1)
+        .select_one_as::<(Option<i64>, Option<i64>)>()
+        .await?
+    {
+        tx.query("INSERT INTO finance_entry_links(firm_id,entry_id,contact_id,legal_case_id) VALUES($1,$2,$3,$4)")
+            .bind(firm_id)
+            .bind(reversal_id)
+            .bind(contact_id)
+            .bind(legal_case_id)
+            .insert()
+            .await?;
+    }
+    tx.query("UPDATE finance_title_settlements SET reversed_by_entry_id=$1 WHERE firm_id=$2 AND id=$3")
+        .bind(reversal_id)
+        .bind(firm_id)
+        .bind(settlement_id)
+        .update()
+        .await?;
+    tx.query("UPDATE collection_reminders r SET active=true,status=CASE WHEN EXISTS (
                 SELECT 1 FROM finance_title_links l JOIN contacts c ON c.firm_id=l.firm_id AND c.id=l.contact_id
                 WHERE l.firm_id=r.firm_id AND l.title_id=r.title_id AND c.contact_type='client'
                     AND ((r.channel='email' AND c.email IS NOT NULL) OR (r.channel='whatsapp' AND c.phone IS NOT NULL))
@@ -2064,12 +2186,21 @@ pub async fn undo_title_settlement(
                 AND r.scheduled_at > $3 AND t.firm_id=r.firm_id AND t.id=r.title_id AND t.status IN ('aberto','parcial')
                 AND NOT EXISTS (SELECT 1 FROM collection_outbox o WHERE o.firm_id=r.firm_id AND o.reminder_id=r.id AND o.status='enviado')")
             .bind(firm_id).bind(snapshot.0).bind(now).update().await?;
-        crate::services::case_expenses::sync_title_lifecycle_tx(tx, firm_id, snapshot.0).await?;
-        audit_tx(tx, AuditEvent { firm_id, user_id:audit_user_id, action:"finance.title.settlement_reversed",
-            subject_type:"FinanceTitle", subject_id:Some(snapshot.0), subject_key:None,
-            metadata:json!({"kind":snapshot.3,"settlement_id":settlement_id,"reversal_entry_id":reversal_id}) }).await?;
-        Ok(reversal_id)
-    }).await
+    crate::services::case_expenses::sync_title_lifecycle_tx(tx, firm_id, snapshot.0).await?;
+    audit_tx(
+        tx,
+        AuditEvent {
+            firm_id,
+            user_id: audit_user_id,
+            action: "finance.title.settlement_reversed",
+            subject_type: "FinanceTitle",
+            subject_id: Some(snapshot.0),
+            subject_key: None,
+            metadata: json!({"kind":snapshot.3,"settlement_id":settlement_id,"reversal_entry_id":reversal_id}),
+        },
+    )
+    .await?;
+    Ok(reversal_id)
 }
 
 struct AuditEvent<'a> {

@@ -24,6 +24,12 @@ type WithholdingTotal = {
 };
 type Autonomo = { month: string; payer_type: string; direction: string; total_cents: string };
 type Book = { category_code: string; category_name: string; direction: string; total_cents: string };
+type ThirdPartySubledgerRow = {
+    client_name: string;
+    case_reference: string | null;
+    receipt_count: number;
+    balance_cents: string;
+};
 type Report = {
     legal_form: string;
     recognition: string;
@@ -35,7 +41,7 @@ type Report = {
     autonomo: Autonomo[];
     autonomo_year_summary: Autonomo[];
     personal_expenses_cents: string;
-    third_party_subledger_note: string;
+    third_party_subledger: ThirdPartySubledgerRow[];
 };
 type Props = { firm: { name: string }; from: string; until: string; report: Report; legal_note: string };
 const cents = formatFinanceCents;
@@ -372,7 +378,53 @@ export default function FinanceBooks({ firm, from, until, report, legal_note }: 
                     <h2 id="third-party-heading" className="text-lg font-semibold">
                         Subledger de valores de terceiros
                     </h2>
-                    <p className="mt-1 text-sm text-slate-700">{report.third_party_subledger_note}</p>
+                    <p className="mt-1 text-sm text-slate-700">
+                        Saldo atual do passivo de valores de terceiros. Esses valores não são receita e não integram o
+                        Carnê-Leão.
+                    </p>
+                    <div
+                        tabIndex={0}
+                        role="region"
+                        aria-label="Saldos de valores de terceiros por cliente e processo"
+                        className="mt-3 overflow-x-auto rounded border border-slate-200"
+                    >
+                        <table className={table}>
+                            <caption className="sr-only">Saldo atual da obrigação de valores de terceiros</caption>
+                            <thead className="bg-slate-50">
+                                <tr>
+                                    <th scope="col" className="p-3">
+                                        Cliente
+                                    </th>
+                                    <th scope="col" className="p-3">
+                                        Processo
+                                    </th>
+                                    <th scope="col" className="p-3">
+                                        Recebimentos abertos
+                                    </th>
+                                    <th scope="col" className="p-3">
+                                        Saldo da obrigação
+                                    </th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {report.third_party_subledger.map((row, index) => (
+                                    <tr key={`${row.client_name}-${index}`} className="border-t">
+                                        <td className="p-3">{row.client_name}</td>
+                                        <td className="p-3">{row.case_reference ?? '—'}</td>
+                                        <td className="p-3">{row.receipt_count}</td>
+                                        <td className="p-3 font-medium">{cents(row.balance_cents)}</td>
+                                    </tr>
+                                ))}
+                                {report.third_party_subledger.length === 0 && (
+                                    <tr>
+                                        <td className="p-3 text-slate-600" colSpan={4}>
+                                            Não há valores de terceiros pendentes.
+                                        </td>
+                                    </tr>
+                                )}
+                            </tbody>
+                        </table>
+                    </div>
                 </section>
                 {report.legal_form === 'autonomo_pf' && (
                     <p className="text-sm text-slate-600">

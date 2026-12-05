@@ -24,11 +24,11 @@ An `autonomo_pf` firm has cash recognition locked by ADR 0035. Its monthly Carn�
 
 The interface includes this informational note: sociedades simples are not literally subject to Civil Code art. 1.179, while bookkeeping remains necessary in tax practice under rule 20.
 
-The third-party subledger section and export are intentionally empty and marked `TODO(#134)`. They will use the `client_fund_balances` source introduced by #134; this ADR does not create another subledger.
+The books page and `third_party_subledger.csv` use the open client-funds balances from #134 as a separate `passivo_terceiros` liability. The projection is grouped by client and case, masks sealed references, and combines balances for cases the viewer cannot access. These balances are not revenue and never enter the Carnê-Leão. This ADR does not create another ledger or subledger.
 
 ### Accountant export
 
-The export page is administrator-only and accepts a month range. There is no ZIP library in the existing `Cargo.lock`, so CSVs and the pt-BR `README.txt` are downloaded individually, with no dependency added. The file set is ledger entries, accounts, categories, titles, settlements, invoices, withholding, expenses, budget-versus-actual, and a third-party-subledger placeholder.
+The export page is administrator-only and accepts a month range. There is no ZIP library in the existing `Cargo.lock`, so CSVs and the pt-BR `README.txt` are downloaded individually, with no dependency added. The file set is ledger entries, accounts, categories, titles, settlements, invoices, withholding, expenses, budget-versus-actual, and the current open third-party liability subledger.
 
 CSV text fields are quoted and formula-prefixed with an apostrophe when needed. Monetary values are integer cents and the README documents every column. Sealed-case ledger and title descriptions and references are replaced with `Processo restrito`. Expense exports carry only a receipt reference and count; receipt bytes are never exported. Each export download is audited in its own transaction with the file kind and selected period only. Downloads use `private, no-store`.
 
@@ -49,7 +49,7 @@ For each client, the retention page displays the later of (a) 31 December of the
 ## Consequences
 
 - Books and budgets are projections of existing records; there is no parallel accounting ledger.
-- The accountant receives formula-safe CSVs individually until a ZIP dependency is adopted.
+- The accountant receives formula-safe CSVs individually until a ZIP dependency is adopted. The client-funds CSV reports the current liability balance independently of the selected book period.
 - Receipt correction is available only in a short, unreferenced window; later removal follows rule 22 and is suspended during a recorded tax proceeding.
 - Client-funds reporting stays with #134, and client-record purge automation stays with M7.
 

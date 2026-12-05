@@ -860,6 +860,11 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
         .next()
         .ok_or_else(|| laravel::abort(404))?;
     let personal_expense_warning = fiscal.legal_form == "autonomo_pf";
+    let client_fund_overdue_count = crate::services::client_funds::receipts(firm_id)
+        .await?
+        .iter()
+        .filter(|receipt| matches!(receipt.deadline_status.as_str(), "atencao" | "critico"))
+        .count();
     Ok(inertia::render(
         "Erp/Finance/Index",
         props! {
@@ -869,6 +874,7 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
             entries => entries,
             fiscal => fiscal,
             personal_expense_warning => personal_expense_warning,
+            client_fund_overdue_count => client_fund_overdue_count,
         },
     )
     .without_ssr()
