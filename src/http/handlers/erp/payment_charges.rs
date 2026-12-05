@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use crate::config::site::Site;
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::{FinancePolicy, FirmUser, User};
+use crate::models::{FinancePolicy, FirmUser, LegalCase, SealedCaseView, User};
 use crate::services::{finance, payments};
 
 const PATH: &str = "/erp/financeiro/cobrancas";
@@ -41,6 +41,7 @@ struct ChargeableTitle {
 #[derive(Serialize, FromRow)]
 struct InboxError {
     id: i64,
+    kind: String,
     error_code: Option<String>,
     attempts: i16,
     received_at: String,
@@ -74,12 +75,26 @@ struct AccountInput {
 #[laravel::input]
 #[validate(authenticated)]
 struct BoletoConfirmationInput {
-    #[serde(default)]
-    confirmed: bool,
+    provider_confirmed: bool,
     #[validate(required)]
-    confirmed_on: Date,
+    provider_on: Date,
     #[validate(required, max_length(120))]
-    document_reference: String,
+    provider_reference: String,
+    settings_verified: bool,
+    #[validate(required)]
+    settings_on: Date,
+    #[validate(required, max_length(120))]
+    settings_reference: String,
+    dashboard_verified: bool,
+    #[validate(required)]
+    dashboard_on: Date,
+    #[validate(required, max_length(120))]
+    dashboard_reference: String,
+    serasa_verified: bool,
+    #[validate(required)]
+    serasa_on: Date,
+    #[validate(required, max_length(120))]
+    serasa_reference: String,
 }
 
 #[laravel::input]
@@ -90,6 +105,14 @@ struct ChargeInput {
     amount_brl: Option<String>,
     #[validate(required)]
     due_on: Date,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+struct RawChargeInput {
+    kind: Option<String>,
+    amount_brl: Option<String>,
+    due_on: Option<String>,
 }
 
 #[laravel::input]
@@ -117,6 +140,7 @@ pub fn routes(route: &mut Router) {
     route.post("/erp/financeiro/cobrancas/conexao/{id}/desconexao", disconnect);
     route.put("/erp/financeiro/cobrancas/conexao/{id}/conta", update_account);
     route.post("/erp/financeiro/cobrancas/liberacao-boleto", record_boleto_confirmation);
+    route.get("/erp/financeiro/cobrancas/segredo/{id}", show_secret_reveal);
     route.post(
         "/erp/financeiro/cobrancas/documentos/{contact_id}",
         store_payer_document,
@@ -135,27 +159,42 @@ async fn index(
     let administrator = FinancePolicy::administer_accounts(&user, ctx.firm.id).await;
     let accounts = finance::accounts(ctx.firm.id).await?;
     let receivables = finance::titles(ctx.firm.id, "receber").await?;
-    let titles: Vec<ChargeableTitle> = receivables
-        .into_iter()
-        .filter(|title| matches!(title.status.as_str(), "aberto" | "parcial"))
-        .map(|title| ChargeableTitle {
+    let mut titles = Vec::new();
+    for title in receivables.into_iter().filter(|title| matches!(title.status.as_str(), "aberto" | "parcial")) {
+        if let Some(case_id) = title.legal_case_id {
+            if !case_visible(&user, ctx.firm.id, case_id, "finance_title").await? {
+                continue;
+            }
+        }
+        titles.push(ChargeableTitle {
             id: title.id,
             due_on: title.due_on,
             outstanding_cents: title.outstanding_cents,
             status: title.status,
             contact_id: title.contact_id,
             contact_name: title.contact_name,
-        })
-        .collect();
+        });
+    }
     let connection = db::query!("SELECT p.id,p.public_id::text AS public_id,p.provider,p.environment,p.status,p.settlement_account_id AS account_id,p.credentials_updated_at::text AS configured_at,f.boleto_liberado,f.boleto_confirmed_on::text AS boleto_confirmed_on,f.boleto_confirmation_reference FROM payment_provider_connections p JOIN firms f ON f.id=p.firm_id WHERE p.firm_id={ctx.firm.id} ORDER BY p.id DESC LIMIT 1")
         .select_one_as::<ConnectionView>().await?;
     let inbox_errors = if administrator {
-        db::query!("SELECT id,last_error_code AS error_code,attempts,received_at::text AS received_at FROM payment_webhook_inbox WHERE firm_id={ctx.firm.id} AND status='erro' ORDER BY received_at DESC,id DESC LIMIT 100")
+        db::query!("SELECT id,'webhook'::text AS kind,last_error_code AS error_code,attempts,received_at::text AS received_at FROM payment_webhook_inbox WHERE firm_id={ctx.firm.id} AND status='erro'
+            UNION ALL
+            SELECT id,'cancelamento'::text AS kind,cancellation_error_code AS error_code,cancellation_attempts AS attempts,created_at::text AS received_at FROM finance_charges WHERE firm_id={ctx.firm.id} AND status='erro' AND cancellation_attempts>=8
+            ORDER BY received_at DESC,id DESC LIMIT 100")
             .select_as::<InboxError>().await?
     } else {
         Vec::new()
     };
-    let charges = payments::charges(ctx.firm.id).await?;
+    let mut charges = Vec::new();
+    for charge in payments::charges(ctx.firm.id).await? {
+        if let Some(case_id) = charge.legal_case_id {
+            if !case_visible(&user, ctx.firm.id, case_id, "finance_charge").await? {
+                continue;
+            }
+        }
+        charges.push(charge);
+    }
     let webhook_url = connection.as_ref().map(|connection| {
         format!(
             "{}/webhooks/pagamentos/asaas/{}",
@@ -192,7 +231,7 @@ async fn connect(
     let membership = FirmUser::active_in_firm(user.id, ctx.firm.id)
         .await?
         .ok_or_else(|| laravel::abort(404))?;
-    let (connection_id, token) = payments::create_connection(
+    let (_connection_id, reveal_id) = payments::create_connection(
         ctx.firm.id,
         &input.provider,
         &input.environment,
@@ -205,16 +244,8 @@ async fn connect(
         user.id,
     )
     .await?;
-    let public_id = db::query!(
-        "SELECT public_id::text FROM payment_provider_connections WHERE firm_id={ctx.firm.id} AND id={connection_id}"
-    )
-    .scalar::<String>()
-    .await?
-    .ok_or_else(|| laravel::abort(500))?;
-    let webhook_url = format!("{}/webhooks/pagamentos/asaas/{public_id}", request.origin());
-    inertia::flash("webhook_token", token)?;
-    inertia::flash("webhook_url", webhook_url)?;
-    Ok(Redirect::to(PATH))
+    let _ = request;
+    Ok(Redirect::to(format!("{PATH}/segredo/{reveal_id}")))
 }
 
 async fn validate_connection(
@@ -226,9 +257,9 @@ async fn validate_connection(
     user.authorize(FinancePolicy::administer_accounts, ctx.firm.id).await?;
     ensure_connection(ctx.firm.id, id).await?;
     let valid = if config.uses_fake_payment_provider() {
-        payments::validate_connection(ctx.firm.id, payments::configured_test_provider()).await?
+        payments::validate_connection(ctx.firm.id, id, payments::configured_test_provider()).await?
     } else {
-        payments::validate_connection(ctx.firm.id, &payments::AsaasProvider).await?
+        payments::validate_connection(ctx.firm.id, id, &payments::AsaasProvider).await?
     };
     if valid {
         inertia::flash("toast", "Conexão validada com o Asaas.")?;
@@ -271,18 +302,14 @@ async fn rotate_credentials(
             "Não foi possível validar a nova chave do Asaas.",
         ));
     }
-    let token = payments::rotate_connection_credentials(ctx.firm.id, id, credentials, user.id).await?;
-    let connection =
-        db::query!("SELECT public_id::text FROM payment_provider_connections WHERE firm_id={ctx.firm.id} AND id={id}")
-            .scalar::<String>()
-            .await?
-            .ok_or_else(|| laravel::abort(404))?;
-    inertia::flash("webhook_token", token)?;
-    inertia::flash(
-        "webhook_url",
-        format!("{}/webhooks/pagamentos/asaas/{connection}", request.origin()),
-    )?;
-    Ok(Redirect::to(PATH))
+    let identity = if config.uses_fake_payment_provider() {
+        payments::PaymentProvider::account_identity(payments::configured_test_provider(), &credentials).await?
+    } else {
+        payments::PaymentProvider::account_identity(&payments::AsaasProvider, &credentials).await?
+    };
+    let reveal_id = payments::rotate_connection_credentials(ctx.firm.id, id, credentials, &identity, user.id).await?;
+    let _ = request;
+    Ok(Redirect::to(format!("{PATH}/segredo/{reveal_id}")))
 }
 
 async fn regenerate_webhook_token(
@@ -292,18 +319,9 @@ async fn regenerate_webhook_token(
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::administer_accounts, ctx.firm.id).await?;
-    let token = payments::regenerate_webhook_token(ctx.firm.id, id, user.id).await?;
-    let public_id =
-        db::query!("SELECT public_id::text FROM payment_provider_connections WHERE firm_id={ctx.firm.id} AND id={id}")
-            .scalar::<String>()
-            .await?
-            .ok_or_else(|| laravel::abort(404))?;
-    inertia::flash("webhook_token", token)?;
-    inertia::flash(
-        "webhook_url",
-        format!("{}/webhooks/pagamentos/asaas/{public_id}", request.origin()),
-    )?;
-    Ok(Redirect::to(PATH))
+    let reveal_id = payments::regenerate_webhook_token(ctx.firm.id, id, user.id).await?;
+    let _ = request;
+    Ok(Redirect::to(format!("{PATH}/segredo/{reveal_id}")))
 }
 
 async fn disconnect(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
@@ -326,18 +344,29 @@ async fn update_account(
 
 async fn record_boleto_confirmation(
     Authenticated(user): Authenticated<User>,
-    Valid(input): Valid<BoletoConfirmationInput>,
+    input: ValidRequest<BoletoConfirmationInput>,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::administer_accounts, ctx.firm.id).await?;
-    if !input.confirmed {
-        return Err(field_error(
-            "confirmed",
-            "Confirme que o provedor enviou a confirmação por escrito.",
-        ));
-    }
-    let confirmed_on = input.confirmed_on.to_string();
-    payments::record_boleto_confirmation(ctx.firm.id, &confirmed_on, &input.document_reference, user.id).await?;
+    let (input, _) = input.into_parts();
+    payments::record_boleto_attestations(
+        ctx.firm.id,
+        payments::BoletoAttestations {
+            provider_confirmed: input.provider_confirmed,
+            provider_on: &input.provider_on.to_string(),
+            provider_reference: &input.provider_reference,
+            settings_verified: input.settings_verified,
+            settings_on: &input.settings_on.to_string(),
+            settings_reference: &input.settings_reference,
+            dashboard_verified: input.dashboard_verified,
+            dashboard_on: &input.dashboard_on.to_string(),
+            dashboard_reference: &input.dashboard_reference,
+            serasa_verified: input.serasa_verified,
+            serasa_on: &input.serasa_on.to_string(),
+            serasa_reference: &input.serasa_reference,
+        },
+        user.id,
+    ).await?;
     Ok(Redirect::to(PATH))
 }
 
@@ -367,10 +396,15 @@ async fn create_charge(
     Authenticated(user): Authenticated<User>,
     Params(title_id): Params<i64>,
     config: Section<Site>,
-    Valid(input): Valid<ChargeInput>,
+    request: Request,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    ensure_exists(ctx.firm.id, "finance_titles", title_id).await?;
+    ensure_title_case_visible(&user, ctx.firm.id, title_id).await?;
+    let input: RawChargeInput = request.parse()?;
+    let kind = input.kind.as_deref().filter(|value| matches!(*value, "boleto" | "pix"))
+        .ok_or_else(|| field_error("kind", "Selecione boleto ou PIX."))?;
     let amount_cents = match input.amount_brl.as_deref().filter(|value| !value.trim().is_empty()) {
         Some(value) => Some(
             finance::parse_brl_cents(value)
@@ -378,12 +412,13 @@ async fn create_charge(
         ),
         None => None,
     };
-    let due_on = input.due_on.to_string();
+    let due_on = input.due_on.as_deref().and_then(|value| value.parse::<Date>().ok())
+        .ok_or_else(|| field_error("due_on", "Informe uma data válida."))?.to_string();
     if config.uses_fake_payment_provider() {
         payments::create_charge(
             ctx.firm.id,
             title_id,
-            &input.kind,
+            kind,
             amount_cents,
             &due_on,
             payments::configured_test_provider(),
@@ -394,7 +429,7 @@ async fn create_charge(
         payments::create_charge(
             ctx.firm.id,
             title_id,
-            &input.kind,
+            kind,
             amount_cents,
             &due_on,
             &payments::AsaasProvider,
@@ -412,12 +447,63 @@ async fn cancel_charge(
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    let title_id = db::query!("SELECT title_id FROM finance_charges WHERE firm_id={ctx.firm.id} AND id={id}")
+        .scalar::<i64>().await?.ok_or_else(|| laravel::abort(404))?;
+    ensure_title_case_visible(&user, ctx.firm.id, title_id).await?;
     if config.uses_fake_payment_provider() {
         payments::cancel_charge(ctx.firm.id, id, payments::configured_test_provider(), user.id).await?;
     } else {
         payments::cancel_charge(ctx.firm.id, id, &payments::AsaasProvider, user.id).await?;
     }
     Ok(Redirect::to(PATH))
+}
+
+async fn show_secret_reveal(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<String>,
+    request: Request,
+) -> laravel::Result<Page> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    let (token, public_id) = payments::consume_secret_reveal(ctx.firm.id, user.id, &id).await?;
+    Ok(inertia::render(
+        "Erp/Finance/WebhookToken",
+        props! {
+            firm => ctx.firm,
+            token => token,
+            webhook_url => format!("{}/webhooks/pagamentos/asaas/{public_id}", request.origin()),
+        },
+    ).without_ssr().encrypt_history(true).with_header("cache-control", "private, no-store"))
+}
+
+async fn ensure_exists(firm_id: i64, table: &str, id: i64) -> laravel::Result<()> {
+    let exists = match table {
+        "finance_titles" => db::query!("SELECT id FROM finance_titles WHERE firm_id={firm_id} AND id={id}").select_as::<(i64,)>().await?.first().is_some(),
+        _ => false,
+    };
+    if exists { Ok(()) } else { Err(laravel::abort(404)) }
+}
+
+async fn ensure_title_case_visible(user: &User, firm_id: i64, title_id: i64) -> laravel::Result<()> {
+    let case_id = db::query!("SELECT legal_case_id FROM finance_title_links WHERE firm_id={firm_id} AND title_id={title_id}")
+        .scalar::<Option<i64>>().await?.flatten();
+    if let Some(case_id) = case_id && !case_visible(user, firm_id, case_id, "finance_charge").await? {
+        return Err(laravel::abort(404));
+    }
+    Ok(())
+}
+
+async fn case_visible(user: &User, firm_id: i64, case_id: i64, surface: &'static str) -> laravel::Result<bool> {
+    if !LegalCase::can_view_id(user.id, firm_id, Some(case_id)).await? {
+        return Ok(false);
+    }
+    let legal_case = LegalCase::query().filter(LegalCase::firm_id.eq(firm_id) & LegalCase::id.eq(case_id)).first().await?;
+    if let Some(legal_case) = legal_case {
+        SealedCaseView::record(user.id, &legal_case, surface).await?;
+        Ok(true)
+    } else {
+        Ok(false)
+    }
 }
 
 async fn ensure_connection(firm_id: i64, id: i64) -> laravel::Result<()> {

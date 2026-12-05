@@ -1,6 +1,6 @@
 use app::models::{Contact, Firm, FirmUser, LegalCase, User};
 use app::seeders;
-use app::services::{finance, payments};
+use app::services::{contact_merge, crm_retention, finance, payments};
 use laravel::crypt::{Cipher, Encrypted, Encrypter};
 use laravel::db::query;
 use laravel::model::create;
@@ -93,7 +93,7 @@ async fn receivable(
 }
 
 async fn connect(firm_id: i64, user: &User, membership_id: i64, account_id: i64) -> laravel::Result<(i64, String)> {
-    payments::create_connection(
+    let (connection_id, reveal_id) = payments::create_connection(
         firm_id,
         "asaas",
         "sandbox",
@@ -105,7 +105,9 @@ async fn connect(firm_id: i64, user: &User, membership_id: i64, account_id: i64)
         membership_id,
         user.id,
     )
-    .await
+    .await?;
+    let (token, _) = payments::consume_secret_reveal(firm_id, user.id, &reveal_id).await?;
+    Ok((connection_id, token))
 }
 
 async fn document(firm_id: i64, contact_id: i64, user: &User, membership_id: i64) -> laravel::Result<()> {
@@ -129,7 +131,8 @@ async fn boleto_gate_pix_and_sandbox_charges_use_generic_copy_and_enforce_one_ac
     document(firm.id, contact.id, &admin, membership_id).await?;
     let title_id = receivable(firm.id, &admin, membership_id, contact.id, None, 10_000).await?;
     let (connection_id, first_token) = connect(firm.id, &admin, membership_id, account_id).await?;
-    let rotated_token = payments::regenerate_webhook_token(firm.id, connection_id, admin.id).await?;
+    let reveal_id = payments::regenerate_webhook_token(firm.id, connection_id, admin.id).await?;
+    let (rotated_token, _) = payments::consume_secret_reveal(firm.id, admin.id, &reveal_id).await?;
     assert_ne!(first_token, rotated_token);
     let public_id = query!(
         "SELECT public_id::text FROM payment_provider_connections WHERE firm_id={firm.id} AND id={connection_id}"
@@ -173,6 +176,7 @@ async fn boleto_gate_pix_and_sandbox_charges_use_generic_copy_and_enforce_one_ac
     assert_eq!(request.payer.document, "52998224725");
 
     payments::cancel_charge(firm.id, boleto, &fake, admin.id).await?;
+    assert_eq!(payments::process_pending_cancellations(&fake, 50).await?, 1);
     query!(
         "UPDATE payment_provider_connections SET environment='producao' WHERE firm_id={firm.id} AND id={connection_id}"
     )
@@ -185,9 +189,15 @@ async fn boleto_gate_pix_and_sandbox_charges_use_generic_copy_and_enforce_one_ac
         .assert_status(422);
     let pix = payments::create_charge(firm.id, title_id, "pix", None, "2027-02-01", &fake, admin.id).await?;
     payments::cancel_charge(firm.id, pix, &fake, admin.id).await?;
+    assert_eq!(payments::process_pending_cancellations(&fake, 50).await?, 1);
     app.post("/erp/financeiro/cobrancas/liberacao-boleto")
         .acting_as(&admin)
-        .json(json!({"confirmed":true,"confirmed_on":"2027-01-15","document_reference":"Provider letter #42"}))
+        .json(json!({
+            "provider_confirmed":true,"provider_on":"2027-01-15","provider_reference":"Provider letter #42",
+            "settings_verified":true,"settings_on":"2027-01-15","settings_reference":"API settings evidence #43",
+            "dashboard_verified":true,"dashboard_on":"2027-01-15","dashboard_reference":"Dashboard evidence #44",
+            "serasa_verified":true,"serasa_on":"2027-01-15","serasa_reference":"Serasa evidence #45"
+        }))
         .await
         .assert_redirect();
     let released =
@@ -200,7 +210,7 @@ async fn boleto_gate_pix_and_sandbox_charges_use_generic_copy_and_enforce_one_ac
     );
     assert_eq!(query!("SELECT metadata FROM activity_log WHERE firm_id={firm.id} AND action='finance.charge.created' AND subject_id={released}").scalar::<serde_json::Value>().await?, Some(json!({"kind":"boleto"})));
     assert_eq!(query!("SELECT metadata FROM activity_log WHERE firm_id={firm.id} AND action='finance.payment_connection.created' AND subject_id={connection_id}").scalar::<serde_json::Value>().await?, Some(json!({"kind":"asaas"})));
-    assert_eq!(query!("SELECT metadata FROM activity_log WHERE firm_id={firm.id} AND action='finance.payment_boleto.released' AND subject_id={firm.id}").scalar::<serde_json::Value>().await?, Some(json!({"kind":"written_confirmation"})));
+    assert_eq!(query!("SELECT metadata FROM activity_log WHERE firm_id={firm.id} AND action='finance.payment_boleto.released' AND subject_id={firm.id}").scalar::<serde_json::Value>().await?, Some(json!({"kind":"full_provider_safety_attestation"})));
     Ok(())
 }
 
@@ -394,6 +404,7 @@ async fn received_payment_settles_once_with_a_separate_bank_fee_and_confirmed_is
     document(firm.id, contact.id, &admin, membership_id).await?;
     let title_id = receivable(firm.id, &admin, membership_id, contact.id, None, 10_000).await?;
     let (connection_id, token) = connect(firm.id, &admin, membership_id, account_id).await?;
+    query!("UPDATE payment_provider_connections SET environment='producao' WHERE firm_id={firm.id} AND id={connection_id}").update().await?;
     let fake = payments::FakeProvider::default();
     let charge_id = payments::create_charge(firm.id, title_id, "pix", None, "2027-02-01", &fake, admin.id).await?;
     let provider_charge_id =
@@ -507,6 +518,7 @@ async fn received_cash_is_ignored_amount_mismatch_becomes_error_and_refund_creat
         Some("ignorado")
     );
 
+    query!("UPDATE payment_provider_connections SET environment='producao' WHERE firm_id={firm.id} AND id={connection_id}").update().await?;
     fake.charges.lock().unwrap()[0].status = "RECEIVED".into();
     fake.charges.lock().unwrap()[0].amount_cents = 10_000;
     fake.charges.lock().unwrap()[0].net_cents = Some(10_000);
@@ -588,6 +600,7 @@ async fn retryable_provider_errors_stop_after_eight_attempts_and_charge_props_ne
     document(firm.id, contact.id, &admin, membership_id).await?;
     let title_id = receivable(firm.id, &admin, membership_id, contact.id, None, 10_000).await?;
     let (connection_id, _) = connect(firm.id, &admin, membership_id, account_id).await?;
+    query!("UPDATE payment_provider_connections SET environment='producao' WHERE firm_id={firm.id} AND id={connection_id}").update().await?;
     let fake = payments::FakeProvider::default();
     let charge_id = payments::create_charge(firm.id, title_id, "pix", None, "2027-02-01", &fake, admin.id).await?;
     let provider_charge_id =

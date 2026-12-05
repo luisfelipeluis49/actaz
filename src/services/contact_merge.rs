@@ -122,6 +122,18 @@ pub async fn merge(user: &User, firm_id: i64, source_id: i64, target_id: i64) ->
         move_rows!("intake_checklists", "checklists");
         move_rows!("legal_cases", "legal_cases");
         move_rows!("domicilio_clients", "domicilio_clients");
+        let finance_documents = tx.query("SELECT count(*) FROM finance_contact_documents WHERE firm_id=$1 AND contact_id=$2")
+            .bind(firm_id).bind(source_id).scalar::<i64>().await?.unwrap_or(0);
+        tx.query("INSERT INTO finance_contact_documents(firm_id,contact_id,document_kind,document_encrypted,updated_by,updated_at)
+            SELECT firm_id,$3,document_kind,document_encrypted,updated_by,now() FROM finance_contact_documents
+            WHERE firm_id=$1 AND contact_id=$2 ON CONFLICT(firm_id,contact_id) DO NOTHING")
+            .bind(firm_id).bind(source_id).bind(target_id).insert().await?;
+        tx.query("DELETE FROM finance_contact_documents WHERE firm_id=$1 AND contact_id=$2")
+            .bind(firm_id).bind(source_id).delete().await?;
+        moved.insert("finance_contact_documents".into(), json!(finance_documents));
+        let finance_charges = tx.query("UPDATE finance_charges SET contact_id=$3 WHERE firm_id=$1 AND contact_id=$2")
+            .bind(firm_id).bind(source_id).bind(target_id).update().await?;
+        moved.insert("finance_charges".into(), json!(finance_charges));
         let finance_links = tx
             .query("UPDATE finance_entry_links SET contact_id = $3 WHERE firm_id = $1 AND contact_id = $2")
             .bind(firm_id)

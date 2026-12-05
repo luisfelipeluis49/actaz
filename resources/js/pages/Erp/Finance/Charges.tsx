@@ -1,5 +1,5 @@
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
-import { type FormEvent } from 'react';
+import { type FormEvent, useState } from 'react';
 import ErpLayout from '../../../layouts/ErpLayout';
 import { formatFinanceCents } from '../../../i18n/finance-money';
 import { paymentChargeText as t } from '../../../i18n/finance';
@@ -16,6 +16,9 @@ type Connection = {
     boleto_liberado: boolean;
     boleto_confirmed_on: string | null;
     boleto_confirmation_reference: string | null;
+    boleto_settings_verified_on?: string | null;
+    boleto_dashboard_verified_on?: string | null;
+    boleto_serasa_verified_on?: string | null;
 };
 type ChargeableTitle = {
     id: number;
@@ -34,8 +37,9 @@ type Charge = {
     status: string;
     generic_description: string;
     payment_payload: string | null;
+    payment_line: string | null;
 };
-type InboxError = { id: number; error_code: string | null; attempts: number; received_at: string };
+type InboxError = { id: number; kind: string; error_code: string | null; attempts: number; received_at: string };
 type Props = {
     firm: { name: string };
     administrator: boolean;
@@ -55,6 +59,24 @@ const datePtBr = (value: string) => {
     const [year, month, day] = value.slice(0, 10).split('-');
     return `${day}/${month}/${year}`;
 };
+
+function CopyValue({ label, value }: { label: string; value: string }) {
+    const [copied, setCopied] = useState(false);
+    async function copy() {
+        if (!navigator.clipboard) return;
+        await navigator.clipboard.writeText(value);
+        setCopied(true);
+    }
+    return (
+        <div className="grid gap-2">
+            <code className="break-all">{value}</code>
+            <button type="button" className={buttonClass} onClick={copy}>
+                {copied ? t.copied : label}
+            </button>
+            <span aria-live="polite" className="sr-only">{copied ? t.copied : ''}</span>
+        </div>
+    );
+}
 
 function ChargeForm({ title, connection }: { title: ChargeableTitle; connection: Connection | null }) {
     const form = useForm({ kind: 'pix', amount_brl: '', due_on: title.due_on });
@@ -176,8 +198,6 @@ export default function PaymentCharges({
     const flash = props.flash;
     const canManage = props.auth?.permissions?.includes('finance.manage') ?? false;
     const flashToast = typeof flash?.toast === 'string' ? flash.toast : null;
-    const flashToken = typeof flash?.webhook_token === 'string' ? flash.webhook_token : null;
-    const flashUrl = typeof flash?.webhook_url === 'string' ? flash.webhook_url : webhook_url;
     const activeBankAccounts = accounts.filter((account) => account.active && account.kind === 'banco');
     const contactTitles = new Map<number, string>();
 
@@ -196,7 +216,12 @@ export default function PaymentCharges({
     });
     const rotate = useForm({ api_key: '' });
     const settlementAccount = useForm({ settlement_account_id: String(connection?.account_id ?? '') });
-    const attestation = useForm({ confirmed: false, confirmed_on: '', document_reference: '' });
+    const attestation = useForm({
+        provider_confirmed: false, provider_on: '', provider_reference: '',
+        settings_verified: false, settings_on: '', settings_reference: '',
+        dashboard_verified: false, dashboard_on: '', dashboard_reference: '',
+        serasa_verified: false, serasa_on: '', serasa_reference: '',
+    });
     const connectErrors = connect.errors as unknown as Record<string, string | undefined>;
 
     function submitConnect(event: FormEvent) {
@@ -257,26 +282,6 @@ export default function PaymentCharges({
                         {t.testBanner}
                     </p>
                 )}
-                {flashToken && (
-                    <section
-                        aria-labelledby="webhook-token-title"
-                        className="grid gap-2 rounded-lg border border-amber-400 bg-amber-50 p-4"
-                    >
-                        <h2 id="webhook-token-title" className="font-semibold">
-                            {t.tokenTitle}
-                        </h2>
-                        <p>{t.tokenNotice}</p>
-                        <label className="grid gap-1 text-sm font-medium">
-                            {t.notificationUrl}
-                            <code className="break-all rounded bg-white p-2 font-normal">{flashUrl}</code>
-                        </label>
-                        <label className="grid gap-1 text-sm font-medium">
-                            {t.token}
-                            <code className="break-all rounded bg-white p-2 font-normal">{flashToken}</code>
-                        </label>
-                    </section>
-                )}
-
                 {administrator && (
                     <section
                         aria-labelledby="connection-heading"
@@ -371,13 +376,13 @@ export default function PaymentCharges({
                             </form>
                         )}
 
-                        {connection && (
+                {connection && (
                             <div className="grid gap-4">
                                 <p className="text-sm">
                                     {t.credentials} {datePtBr(connection.configured_at)}. {t.credentialsHidden}
                                 </p>
                                 <p className="break-all text-sm">
-                                    {t.webhookUrl}: <code>{webhook_url}</code>
+                                {t.webhookUrl}: <code className="break-all">{webhook_url}</code>
                                 </p>
                                 <div className="flex flex-wrap gap-2">
                                     <button
@@ -464,7 +469,7 @@ export default function PaymentCharges({
                             {t.boletoRelease}
                         </h2>
                         <p className="text-sm text-slate-700">
-                            {connection.boleto_liberado
+                                {connection.boleto_liberado
                                 ? `${t.confirmationRegistered} ${connection.boleto_confirmed_on ? datePtBr(connection.boleto_confirmed_on) : ''}.`
                                 : t.boletoBlocked}
                         </p>
@@ -474,38 +479,46 @@ export default function PaymentCharges({
                                     <input
                                         className="mt-1 size-5"
                                         type="checkbox"
-                                        checked={attestation.data.confirmed}
-                                        onChange={(event) => attestation.setData('confirmed', event.target.checked)}
+                                        checked={attestation.data.provider_confirmed}
+                                        onChange={(event) => attestation.setData('provider_confirmed', event.target.checked)}
                                     />
                                     <span>{t.writtenConfirmation}</span>
                                 </label>
-                                <label className="grid gap-1 text-sm font-medium">
-                                    {t.confirmationDate}
-                                    <input
-                                        className={inputClass}
-                                        type="date"
-                                        value={attestation.data.confirmed_on}
-                                        onChange={(event) => attestation.setData('confirmed_on', event.target.value)}
-                                        required
-                                    />
-                                </label>
-                                <label className="grid gap-1 text-sm font-medium">
-                                    {t.documentReference}
-                                    <input
-                                        className={inputClass}
-                                        maxLength={120}
-                                        value={attestation.data.document_reference}
-                                        onChange={(event) =>
-                                            attestation.setData('document_reference', event.target.value)
-                                        }
-                                        required
-                                    />
-                                </label>
-                                {attestation.errors.confirmed && (
-                                    <p role="alert" className="text-red-700 sm:col-span-2">
-                                        {attestation.errors.confirmed}
-                                    </p>
-                                )}
+                                {([
+                                    ['provider', t.providerEvidence, 'provider_on', 'provider_reference'],
+                                    ['settings', t.apiEvidence, 'settings_on', 'settings_reference'],
+                                    ['dashboard', t.dashboardEvidence, 'dashboard_on', 'dashboard_reference'],
+                                    ['serasa', t.serasaEvidence, 'serasa_on', 'serasa_reference'],
+                                ] as const).map(([key, label, dateField, referenceField]) => (
+                                    <fieldset key={key} className="grid gap-2 rounded-md border p-3 sm:col-span-2 sm:grid-cols-2">
+                                        <legend className="px-1 text-sm font-semibold">{label}</legend>
+                                        {key !== 'provider' && (
+                                            <label className="flex items-start gap-2 text-sm sm:col-span-2">
+                                                <input
+                                                    className="mt-1 size-5"
+                                                    type="checkbox"
+                                                    checked={key === 'settings' ? attestation.data.settings_verified : key === 'dashboard' ? attestation.data.dashboard_verified : attestation.data.serasa_verified}
+                                                    onChange={(event) => {
+                                                        if (key === 'settings') attestation.setData('settings_verified', event.target.checked);
+                                                        if (key === 'dashboard') attestation.setData('dashboard_verified', event.target.checked);
+                                                        if (key === 'serasa') attestation.setData('serasa_verified', event.target.checked);
+                                                    }}
+                                                />
+                                                <span>{t.demonstratedDisabled}</span>
+                                            </label>
+                                        )}
+                                        <label className="grid gap-1 text-sm font-medium">
+                                            {t.confirmationDate}
+                                            <input className={inputClass} type="date" value={attestation.data[dateField]} onChange={(event) => attestation.setData(dateField, event.target.value)} required />
+                                        </label>
+                                        <label className="grid gap-1 text-sm font-medium">
+                                            {t.documentReference}
+                                            <input className={inputClass} maxLength={120} value={attestation.data[referenceField]} onChange={(event) => attestation.setData(referenceField, event.target.value)} required />
+                                        </label>
+                                    </fieldset>
+                                ))}
+                                {attestation.errors.attestations && <p role="alert" className="text-red-700 sm:col-span-2">{attestation.errors.attestations}</p>}
+                                {Object.entries(attestation.errors).filter(([key]) => key.endsWith('_reference')).map(([key, error]) => <p key={key} role="alert" className="text-red-700 sm:col-span-2">{error}</p>)}
                                 <button className={buttonClass} disabled={attestation.processing}>
                                     {t.recordConfirmation}
                                 </button>
@@ -533,7 +546,7 @@ export default function PaymentCharges({
                                     const currentCharge = charges.find(
                                         (charge) =>
                                             charge.title_id === title.id &&
-                                            ['criando', 'pendente', 'confirmado'].includes(charge.status),
+                                            ['criando', 'aguardando_dados', 'pendente', 'confirmado', 'cancelamento_pendente', 'requer_conciliacao', 'erro'].includes(charge.status),
                                     );
                                     return (
                                         <article
@@ -635,9 +648,7 @@ export default function PaymentCharges({
                                         <td className="p-2">{datePtBr(charge.due_on)}</td>
                                         <td className="p-2">{t.statusLabels[charge.status] ?? charge.status}</td>
                                         <td className="max-w-xs p-2">
-                                            {charge.payment_payload && charge.kind === 'pix' && (
-                                                <code className="break-all">{charge.payment_payload}</code>
-                                            )}
+                                            {charge.payment_payload && charge.kind === 'pix' && <CopyValue label={t.copyPix} value={charge.payment_payload} />}
                                             {charge.payment_payload && charge.kind === 'boleto' && (
                                                 <a
                                                     className="underline"
@@ -648,9 +659,10 @@ export default function PaymentCharges({
                                                     {t.openBoleto}
                                                 </a>
                                             )}
+                                            {charge.payment_line && charge.kind === 'boleto' && <CopyValue label={t.copyBoletoLine} value={charge.payment_line} />}
                                         </td>
                                         <td className="p-2">
-                                            {canManage && ['pendente', 'confirmado'].includes(charge.status) && (
+                                            {canManage && ['criando', 'aguardando_dados', 'pendente', 'confirmado', 'erro'].includes(charge.status) && (
                                                 <button
                                                     className={buttonClass}
                                                     onClick={() =>
@@ -713,7 +725,7 @@ export default function PaymentCharges({
                                     {inbox_errors.map((item) => (
                                         <tr key={item.id} className="border-b">
                                             <th scope="row" className="p-2">
-                                                #{item.id}
+                                                {item.kind === 'webhook' ? t.event : t.charge} #{item.id}
                                             </th>
                                             <td className="p-2">{item.error_code ?? 'erro'}</td>
                                             <td className="p-2">{item.attempts}/8</td>

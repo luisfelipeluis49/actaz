@@ -311,6 +311,12 @@ async fn process(
     query!("UPDATE finance_title_links SET contact_id = NULL WHERE firm_id = {firm_id} AND contact_id = {contact_id}")
         .update()
         .await?;
+    query!("UPDATE finance_charges SET contact_id=NULL,payer_name_encrypted=NULL,payer_document_encrypted=NULL,updated_at=now() WHERE firm_id={firm_id} AND contact_id={contact_id}")
+        .update()
+        .await?;
+    query!("DELETE FROM finance_contact_documents WHERE firm_id={firm_id} AND contact_id={contact_id}")
+        .delete()
+        .await?;
     query!("DELETE FROM contact_consents WHERE firm_id = {firm_id} AND contact_id = {contact_id}")
         .delete()
         .await?;
