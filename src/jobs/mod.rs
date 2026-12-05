@@ -36,3 +36,8 @@ pub use sweep_follow_ups::SweepFollowUps;
 mod apply_crm_retention;
 
 pub use apply_crm_retention::ApplyCrmRetention;
+
+// Collection reminders (#48)
+mod sweep_collection_reminders;
+
+pub use sweep_collection_reminders::SweepCollectionReminders;

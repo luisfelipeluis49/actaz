@@ -1,6 +1,7 @@
 //! Finance operations for rules 8, 20 (data model), 21 and 22.
 use laravel::crypt::{self, Encrypted};
 use laravel::db::{self, AnyTransaction, FromRow};
+use laravel::time::ToSpan;
 use laravel::validation::InvalidInput;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -1220,6 +1221,23 @@ pub async fn create_titles(firm_id: i64, input: NewTitle<'_>) -> laravel::Result
                 .bind(input.legal_case_id)
                 .insert()
                 .await?;
+            }
+            if input.kind == "receber" && let Some(contact_id) = input.contact_id {
+                let channels = tx.query("SELECT email,phone,timezone FROM contacts WHERE firm_id=$1 AND id=$2")
+                    .bind(firm_id).bind(contact_id).select_one_as::<(Option<String>,Option<String>,String)>().await?;
+                if let Some((email,phone,timezone)) = channels {
+                    let destinations = [("email",email.is_some()),("whatsapp",phone.is_some())];
+                    for offset in crate::services::finance_collection::DEFAULT_REMINDER_OFFSETS {
+                        let reminder_date = crate::services::finance_collection::next_reminder_date(
+                            due.checked_add(i64::from(offset).days()).map_err(|_|laravel::abort(500))?);
+                        for (channel,available) in destinations {
+                            if !available { continue; }
+                            tx.query("INSERT INTO collection_reminders(firm_id,title_id,offset_days,channel,timezone,scheduled_at)
+                                VALUES($1,$2,$3,$4,$5,(($6::date + time '09:00') AT TIME ZONE $5))")
+                                .bind(firm_id).bind(id).bind(offset).bind(channel).bind(&timezone).bind(reminder_date.to_string()).insert().await?;
+                        }
+                    }
+                }
             }
             audit_tx(
                 tx,

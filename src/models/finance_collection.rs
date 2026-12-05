@@ -3,6 +3,7 @@ use laravel::time::{Timestamp, civil::Date};
 
 #[model(table = "finance_title_charges")]
 pub struct FinanceTitleCharge {
+    pub id: i64,
     pub firm_id: i64,
     pub title_id: i64,
     pub multa_bps: i32,

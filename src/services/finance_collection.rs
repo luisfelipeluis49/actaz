@@ -2,13 +2,13 @@
 use std::collections::BTreeMap;
 use std::str::FromStr;
 
+use laravel::crypt::Encrypted;
 use laravel::db::{self, FromRow};
 use laravel::time::civil::{Date, Weekday};
 use laravel::time::{Dates, ToSpan};
 use serde::Serialize;
 use serde_json::json;
 
-use crate::models::record_activity;
 use crate::services::finance::parse_brl_cents;
 use crate::support::deadlines::{CourtRef, NationalCalendar, NonWorkingDays, NonWorkingKind};
 
@@ -23,6 +23,7 @@ pub struct CashFlowRow {
     pub realized_out_cents: String,
     pub projected_in_cents: String,
     pub projected_out_cents: String,
+    pub personal_expense_cents: String,
     pub running_balance_cents: String,
 }
 
@@ -32,6 +33,7 @@ struct FlowTotals {
     realized_out: i128,
     projected_in: i128,
     projected_out: i128,
+    personal_expense: i128,
 }
 
 #[derive(FromRow)]
@@ -39,6 +41,7 @@ struct FlowEntry {
     amount_cents: i64,
     direction: String,
     occurred_on: String,
+    nature: String,
 }
 
 #[derive(FromRow)]
@@ -64,7 +67,21 @@ pub struct AgingRow {
     pub outstanding_cents: String,
     pub description: String,
     pub case_reference: Option<String>,
+    #[serde(skip_serializing)]
     pub legal_case_id: Option<i64>,
+}
+
+#[derive(FromRow)]
+struct StoredAgingRow {
+    title_id: i64,
+    contact_id: Option<i64>,
+    client_name: Option<String>,
+    due_on: String,
+    overdue_days: i64,
+    bucket: String,
+    outstanding_cents: String,
+    description: Encrypted<String>,
+    legal_case_id: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,7 +143,6 @@ struct ContactChannel {
 struct ReminderDue {
     id: i64,
     firm_id: i64,
-    title_id: i64,
 }
 
 #[derive(FromRow)]
@@ -329,11 +345,11 @@ pub async fn cash_flow(
     account_id: Option<i64>,
 ) -> laravel::Result<Vec<CashFlowRow>> {
     let entries = db::query!(
-        "SELECT e.amount_cents, e.direction, e.occurred_on::text AS occurred_on
+        "SELECT e.amount_cents, e.direction, e.occurred_on::text AS occurred_on,c.nature
         FROM finance_entries e JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id
         WHERE e.firm_id={firm_id} AND e.occurred_on BETWEEN {from}::date AND {until}::date
           AND ({account_id}::bigint IS NULL OR e.account_id={account_id})
-          AND c.code <> 'transferencia' AND c.nature NOT IN ('terceiros','despesa_pessoal')"
+          AND c.nature NOT IN ('transferencia','passivo_terceiros')"
     )
     .select_as::<FlowEntry>()
     .await?;
@@ -343,7 +359,7 @@ pub async fn cash_flow(
         LEFT JOIN finance_title_settlements s ON s.firm_id=t.firm_id AND s.title_id=t.id
         WHERE t.firm_id={firm_id} AND t.due_on BETWEEN {from}::date AND {until}::date
           AND ({account_id}::bigint IS NULL OR t.default_account_id={account_id})
-          AND c.code <> 'transferencia' AND c.nature NOT IN ('terceiros','despesa_pessoal')
+          AND c.nature NOT IN ('transferencia','passivo_terceiros')
         GROUP BY t.id,c.nature,c.code ORDER BY t.due_on,t.id")
         .select_as::<FlowTitle>().await?;
     let current = db::query!(
@@ -356,12 +372,21 @@ pub async fn cash_flow(
     .unwrap_or_else(|| "0".into())
     .parse::<i128>()
     .unwrap_or(0);
+    let personal_allowed = db::query!("SELECT legal_form='autonomo_pf' FROM firms WHERE id={firm_id}")
+        .scalar::<bool>()
+        .await?
+        .unwrap_or(false);
     let mut grouped: BTreeMap<(String, String), FlowTotals> = BTreeMap::new();
     for entry in entries {
         let date = Date::from_str(&entry.occurred_on).map_err(|_| laravel::abort(500))?;
         let key = period_key(date, grouping);
-        let slot = grouped.entry((key, "Realizado".into())).or_default();
-        if entry.direction == "entrada" {
+        let personal = personal_allowed && entry.nature == "despesa_pessoal";
+        let slot = grouped
+            .entry((key, if personal { "Pessoal" } else { "Realizado" }.into()))
+            .or_default();
+        if personal {
+            slot.personal_expense += i128::from(entry.amount_cents);
+        } else if entry.direction == "entrada" {
             slot.realized_in += i128::from(entry.amount_cents);
         } else {
             slot.realized_out += i128::from(entry.amount_cents);
@@ -403,6 +428,7 @@ pub async fn cash_flow(
                 realized_out_cents: row.realized_out.to_string(),
                 projected_in_cents: row.projected_in.to_string(),
                 projected_out_cents: row.projected_out.to_string(),
+                personal_expense_cents: row.personal_expense.to_string(),
                 running_balance_cents: balance.to_string(),
             }
         })
@@ -432,19 +458,34 @@ fn period_key(date: Date, grouping: &str) -> String {
 }
 
 pub async fn aging(firm_id: i64, today: Date) -> laravel::Result<Vec<AgingRow>> {
-    db::query!("SELECT t.id AS title_id,l.contact_id,c.name AS client_name,t.due_on::text AS due_on,
+    let rows = db::query!("SELECT t.id AS title_id,l.contact_id,c.name AS client_name,t.due_on::text AS due_on,
         ({today}::date-t.due_on)::bigint AS overdue_days,
         CASE WHEN ({today}::date-t.due_on) <= 30 THEN '1–30' WHEN ({today}::date-t.due_on) <= 60 THEN '31–60'
              WHEN ({today}::date-t.due_on) <= 90 THEN '61–90' ELSE '>90' END AS bucket,
         (t.amount_cents-COALESCE(sum(s.principal_cents) FILTER (WHERE s.reversed_by_entry_id IS NULL),0))::text AS outstanding_cents,
-        t.description,t.legal_case_id,lc.case_number AS case_reference
+        t.description,t.legal_case_id
         FROM finance_titles t JOIN finance_title_links l ON l.firm_id=t.firm_id AND l.title_id=t.id
         LEFT JOIN contacts c ON c.firm_id=l.firm_id AND c.id=l.contact_id
         LEFT JOIN legal_cases lc ON lc.firm_id=l.firm_id AND lc.id=l.legal_case_id
         LEFT JOIN finance_title_settlements s ON s.firm_id=t.firm_id AND s.title_id=t.id
         WHERE t.firm_id={firm_id} AND t.kind='receber' AND t.status IN ('aberto','parcial') AND t.due_on<{today}::date
         GROUP BY t.id,l.contact_id,c.name,lc.case_number ORDER BY c.name,t.due_on,t.id")
-        .select_as::<AgingRow>().await
+        .select_as::<StoredAgingRow>().await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| AgingRow {
+            title_id: row.title_id,
+            contact_id: row.contact_id,
+            client_name: row.client_name,
+            due_on: row.due_on,
+            overdue_days: row.overdue_days,
+            bucket: row.bucket,
+            outstanding_cents: row.outstanding_cents,
+            description: row.description.as_str().to_owned(),
+            case_reference: None,
+            legal_case_id: row.legal_case_id,
+        })
+        .collect())
 }
 
 pub async fn indices(firm_id: i64) -> laravel::Result<Vec<EconomicIndexRow>> {
@@ -452,28 +493,31 @@ pub async fn indices(firm_id: i64) -> laravel::Result<Vec<EconomicIndexRow>> {
         .select_as::<EconomicIndexRow>().await
 }
 
-pub async fn save_index(firm_id: i64, series: &str, month: &str, rate_ppm: i64, user_id: i64) -> laravel::Result<i64> {
+pub async fn save_index(
+    firm_id: i64,
+    index_id: Option<i64>,
+    series: &str,
+    month: &str,
+    rate_ppm: i64,
+    user_id: i64,
+) -> laravel::Result<i64> {
     let month_date = Date::from_str(month).map_err(|_| laravel::abort(404))?;
     if !matches!(series, "ipca" | "taxa_legal") || month_date.day() != 1 {
         return Err(laravel::validation::InvalidInput::new().into());
     }
-    let id = db::query!(
-        "INSERT INTO economic_indices(firm_id,series,month,rate_ppm) VALUES({firm_id},{series},{month_date},{rate_ppm})
-        ON CONFLICT(firm_id,series,month) DO UPDATE SET rate_ppm=EXCLUDED.rate_ppm,updated_at=now() RETURNING id"
-    )
-    .scalar::<i64>()
-    .await?
-    .ok_or_else(|| laravel::abort(500))?;
-    record_activity(
-        Some(firm_id),
-        Some(user_id),
-        "finance.economic_index.saved",
-        Some("EconomicIndex"),
-        Some(id),
-        json!({"series":series}),
-    )
-    .await?;
-    Ok(id)
+    db::transaction(async |tx| {
+        let id = if let Some(index_id) = index_id {
+            tx.query("UPDATE economic_indices SET series=$1,month=$2,rate_ppm=$3,updated_at=now() WHERE firm_id=$4 AND id=$5 RETURNING id")
+                .bind(series).bind(month_date).bind(rate_ppm).bind(firm_id).bind(index_id).scalar::<i64>().await?.ok_or_else(||laravel::abort(404))?
+        } else {
+            tx.query("INSERT INTO economic_indices(firm_id,series,month,rate_ppm) VALUES($1,$2,$3,$4)
+                ON CONFLICT(firm_id,series,month) DO UPDATE SET rate_ppm=EXCLUDED.rate_ppm,updated_at=now() RETURNING id")
+                .bind(firm_id).bind(series).bind(month_date).bind(rate_ppm).scalar::<i64>().await?.ok_or_else(||laravel::abort(500))?
+        };
+        tx.query("INSERT INTO activity_log(firm_id,user_id,action,subject_type,subject_id,metadata,created_at) VALUES($1,$2,'finance.economic_index.saved','EconomicIndex',$3,$4,now())")
+            .bind(firm_id).bind(user_id).bind(id).bind(json!({"kind":series})).insert().await?;
+        Ok(id)
+    }).await
 }
 
 pub async fn title_indices(firm_id: i64, due_on: Date, through: Date) -> laravel::Result<Vec<IndexRate>> {
@@ -512,7 +556,7 @@ pub async fn save_charges(
             ON CONFLICT(firm_id,title_id) DO UPDATE SET multa_bps=EXCLUDED.multa_bps,encargos_mode=EXCLUDED.encargos_mode,contratual_monthly_bps=EXCLUDED.contratual_monthly_bps,updated_at=now()")
             .bind(firm_id).bind(title_id).bind(multa_bps).bind(mode).bind(monthly_bps).insert().await?;
         tx.query("INSERT INTO activity_log(firm_id,user_id,action,subject_type,subject_id,metadata,created_at) VALUES($1,$2,'finance.title.charges_saved','FinanceTitle',$3,$4,now())")
-            .bind(firm_id).bind(user_id).bind(title_id).bind(json!({"kind":"receber","encargos_mode":mode})).insert().await?;
+            .bind(firm_id).bind(user_id).bind(title_id).bind(json!({"kind":"receber"})).insert().await?;
         Ok(())
     }).await
 }
@@ -547,36 +591,60 @@ pub async fn save_reminders(
         .select_one_as::<ContactChannel>()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
+    let timezone_valid = db::query!("SELECT EXISTS(SELECT 1 FROM pg_timezone_names WHERE name={contact.timezone})")
+        .scalar::<bool>()
+        .await?
+        .unwrap_or(false);
+    let timezone = if timezone_valid {
+        contact.timezone.as_str()
+    } else {
+        "America/Sao_Paulo"
+    };
     for channel in channels {
         if (channel == "email" && contact.email.is_none()) || (channel == "whatsapp" && contact.phone.is_none()) {
             return Err(laravel::validation::InvalidInput::new().into());
         }
     }
     db::transaction(async |tx| {
-        tx.query("DELETE FROM collection_reminders WHERE firm_id=$1 AND title_id=$2").bind(firm_id).bind(title_id).delete().await?;
+        tx.query("SELECT id FROM finance_titles WHERE firm_id=$1 AND id=$2 FOR UPDATE").bind(firm_id).bind(title_id).select_as::<(i64,)>().await?;
+        tx.query("UPDATE collection_outbox SET status='cancelado' WHERE firm_id=$1 AND title_id=$2 AND status='pendente'")
+            .bind(firm_id).bind(title_id).update().await?;
+        tx.query("DELETE FROM collection_reminders r WHERE r.firm_id=$1 AND r.title_id=$2 AND NOT EXISTS
+            (SELECT 1 FROM collection_outbox o WHERE o.firm_id=r.firm_id AND o.reminder_id=r.id)")
+            .bind(firm_id).bind(title_id).delete().await?;
         for offset in offsets {
             let date = next_reminder_date(due.checked_add(i64::from(*offset).days()).map_err(|_|laravel::abort(500))?);
             for channel in channels {
                 tx.query("INSERT INTO collection_reminders(firm_id,title_id,offset_days,channel,timezone,scheduled_at)
-                    VALUES($1,$2,$3,$4,$5,(($6::date + time '09:00') AT TIME ZONE $5))")
-                    .bind(firm_id).bind(title_id).bind(*offset).bind(channel).bind(&contact.timezone).bind(date.to_string()).insert().await?;
+                    VALUES($1,$2,$3,$4,$5,(($6::date + time '09:00') AT TIME ZONE $5))
+                    ON CONFLICT(firm_id,title_id,offset_days,channel) DO UPDATE SET timezone=EXCLUDED.timezone,scheduled_at=EXCLUDED.scheduled_at")
+                    .bind(firm_id).bind(title_id).bind(*offset).bind(channel).bind(timezone).bind(date.to_string()).insert().await?;
             }
         }
         tx.query("INSERT INTO activity_log(firm_id,user_id,action,subject_type,subject_id,metadata,created_at) VALUES($1,$2,'finance.collection_reminders.saved','FinanceTitle',$3,$4,now())")
-            .bind(firm_id).bind(user_id).bind(title_id).bind(json!({"count":offsets.len(),"channels":channels})).insert().await?;
+            .bind(firm_id).bind(user_id).bind(title_id).bind(json!({"kind":"receber"})).insert().await?;
         Ok(())
     }).await
 }
 
 pub async fn sweep(now: laravel::time::Timestamp) -> laravel::Result<SweepReport> {
+    let cancelled = db::query!(
+        "UPDATE collection_outbox o SET status='cancelado' FROM finance_titles t
+        WHERE o.firm_id=t.firm_id AND o.title_id=t.id AND t.status IN ('quitado','cancelado') AND o.status='pendente'"
+    )
+    .update()
+    .await?;
     let due = db::query!(
-        "SELECT r.id,r.firm_id,r.title_id FROM collection_reminders r
+        "SELECT r.id,r.firm_id FROM collection_reminders r
         JOIN finance_titles t ON t.firm_id=r.firm_id AND t.id=r.title_id
         WHERE r.scheduled_at <= {now} AND t.status IN ('aberto','parcial') ORDER BY r.scheduled_at,r.id"
     )
     .select_as::<ReminderDue>()
     .await?;
-    let mut report = SweepReport::default();
+    let mut report = SweepReport {
+        cancelled: cancelled as u32,
+        ..SweepReport::default()
+    };
     for reminder in due {
         let inserted = !db::query!("INSERT INTO collection_outbox(firm_id,reminder_id,title_id,contact_id,channel,subject,body)
             SELECT r.firm_id,r.id,t.id,l.contact_id,r.channel,
@@ -588,10 +656,6 @@ pub async fn sweep(now: laravel::time::Timestamp) -> laravel::Result<SweepReport
                 AND ((r.channel='email' AND c.email IS NOT NULL) OR (r.channel='whatsapp' AND c.phone IS NOT NULL))
             ON CONFLICT(firm_id,reminder_id) DO NOTHING RETURNING id").select_as::<(i64,)>().await?.is_empty();
         report.queued += u32::from(inserted);
-        let cancelled = db::query!("UPDATE collection_outbox o SET status='cancelado' FROM finance_titles t
-            WHERE o.firm_id=t.firm_id AND o.title_id=t.id AND o.firm_id={reminder.firm_id} AND o.title_id={reminder.title_id}
-              AND t.status IN ('quitado','cancelado') AND o.status='pendente'").update().await?;
-        report.cancelled += cancelled as u32;
     }
     let targets = db::query!("SELECT t.id AS title_id,t.firm_id,l.legal_case_id AS case_id,
         COALESCE(lc.responsible_user_id,admin_member.user_id) AS assignee_id, l.contact_id
