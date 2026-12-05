@@ -9,7 +9,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             kind TEXT NOT NULL CHECK (kind IN ('pagar','receber')),
             category_id BIGINT NOT NULL,
             default_account_id BIGINT,
-            description TEXT NOT NULL CHECK (length(description) <= 140),
+            description TEXT NOT NULL,
             document_number VARCHAR(40),
             issued_on DATE NOT NULL,
             due_on DATE NOT NULL,
@@ -33,6 +33,15 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             CHECK (document_number IS NULL OR length(btrim(document_number)) BETWEEN 1 AND 40)
         )",
         "CREATE INDEX finance_titles_firm_due ON finance_titles (firm_id, kind, due_on, status)",
+        "CREATE FUNCTION finance_title_category_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF NEW.nature IS DISTINCT FROM OLD.nature AND EXISTS (
+                    SELECT 1 FROM finance_titles WHERE firm_id=OLD.firm_id AND category_id=OLD.id
+                ) THEN RAISE EXCEPTION 'category nature cannot change after use by a finance title'; END IF;
+                RETURN NEW;
+            END; $$",
+        "CREATE TRIGGER finance_title_categories_guard BEFORE UPDATE OF nature ON finance_categories
+            FOR EACH ROW EXECUTE FUNCTION finance_title_category_guard()",
         "CREATE TABLE finance_title_links (
             firm_id BIGINT NOT NULL,
             title_id BIGINT NOT NULL,
@@ -66,21 +75,53 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         )",
         "CREATE INDEX finance_title_settlements_active ON finance_title_settlements (firm_id, title_id) WHERE reversed_by_entry_id IS NULL",
         "CREATE FUNCTION finance_title_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+            DECLARE nature TEXT; expected_nature TEXT; category_active BOOLEAN; account_active BOOLEAN;
             BEGIN
                 IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'finance titles are retained'; END IF;
-                IF (NEW.amount_cents, NEW.kind, NEW.firm_id) IS DISTINCT FROM (OLD.amount_cents, OLD.kind, OLD.firm_id)
+                IF TG_OP = 'UPDATE' AND current_setting('actaz.finance_title_description_rotation', true) = 'on'
+                   AND NEW.description IS DISTINCT FROM OLD.description
+                   AND (to_jsonb(NEW) - 'description') = (to_jsonb(OLD) - 'description') THEN
+                    RETURN NEW;
+                END IF;
+                IF TG_OP = 'INSERT' THEN
+                    SELECT c.nature,c.active INTO nature,category_active FROM finance_categories c
+                        WHERE c.firm_id=NEW.firm_id AND c.id=NEW.category_id;
+                    expected_nature := CASE NEW.kind WHEN 'pagar' THEN 'despesa' WHEN 'receber' THEN 'receita' ELSE '' END;
+                    IF NOT FOUND OR category_active IS DISTINCT FROM TRUE OR nature <> expected_nature THEN
+                        RAISE EXCEPTION 'finance title requires an active compatible category';
+                    END IF;
+                    IF NEW.default_account_id IS NOT NULL THEN
+                        SELECT active INTO account_active FROM finance_accounts WHERE firm_id=NEW.firm_id AND id=NEW.default_account_id;
+                        IF account_active IS DISTINCT FROM TRUE THEN RAISE EXCEPTION 'default account must be active'; END IF;
+                    END IF;
+                END IF;
+                IF TG_OP = 'UPDATE' AND (NEW.kind IS DISTINCT FROM OLD.kind OR NEW.category_id IS DISTINCT FROM OLD.category_id) THEN
+                    SELECT c.nature,c.active INTO nature,category_active FROM finance_categories c
+                        WHERE c.firm_id=NEW.firm_id AND c.id=NEW.category_id;
+                    expected_nature := CASE NEW.kind WHEN 'pagar' THEN 'despesa' WHEN 'receber' THEN 'receita' ELSE '' END;
+                    IF NOT FOUND OR category_active IS DISTINCT FROM TRUE OR nature <> expected_nature THEN
+                        RAISE EXCEPTION 'finance title requires an active compatible category';
+                    END IF;
+                END IF;
+                IF TG_OP = 'UPDATE' AND (NEW.amount_cents, NEW.kind, NEW.firm_id, NEW.category_id)
+                   IS DISTINCT FROM (OLD.amount_cents, OLD.kind, OLD.firm_id, OLD.category_id)
                    AND EXISTS (SELECT 1 FROM finance_title_settlements WHERE firm_id = OLD.firm_id AND title_id = OLD.id) THEN
                     RAISE EXCEPTION 'settled title fields are immutable';
+                END IF;
+                IF TG_OP = 'UPDATE' AND NEW.status IS DISTINCT FROM OLD.status
+                   AND current_setting('actaz.finance_title_status', true) IS DISTINCT FROM 'on'
+                   AND NEW.status <> 'cancelado' THEN
+                    RAISE EXCEPTION 'title status is derived from settlements';
                 END IF;
                 IF NEW.status = 'cancelado' AND OLD.status <> 'cancelado'
                    AND EXISTS (SELECT 1 FROM finance_title_settlements WHERE firm_id = OLD.firm_id AND title_id = OLD.id AND reversed_by_entry_id IS NULL) THEN
                     RAISE EXCEPTION 'titles with active settlements cannot be cancelled';
                 END IF;
                 RETURN NEW;
-            END $$",
-        "CREATE TRIGGER finance_title_guard BEFORE UPDATE OR DELETE ON finance_titles FOR EACH ROW EXECUTE FUNCTION finance_title_guard()",
+            END; $$",
+        "CREATE TRIGGER finance_title_guard BEFORE INSERT OR UPDATE OR DELETE ON finance_titles FOR EACH ROW EXECUTE FUNCTION finance_title_guard()",
         "CREATE FUNCTION finance_title_settlement_guard() RETURNS trigger LANGUAGE plpgsql AS $$
-            DECLARE title finance_titles%ROWTYPE; active_principal BIGINT;
+            DECLARE title finance_titles%ROWTYPE; active_principal BIGINT; expected_direction TEXT;
                     entry finance_entries%ROWTYPE; reverse finance_entries%ROWTYPE;
             BEGIN
                 IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'finance title settlements are append-only'; END IF;
@@ -106,14 +147,15 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
                     RAISE EXCEPTION 'settlement principal exceeds title balance';
                 END IF;
                 SELECT * INTO entry FROM finance_entries WHERE firm_id = NEW.firm_id AND id = NEW.entry_id;
-                IF NOT FOUND OR entry.direction <> CASE title.kind WHEN 'pagar' THEN 'saida' ELSE 'entrada' END
+                expected_direction := CASE title.kind WHEN 'pagar' THEN 'saida' ELSE 'entrada' END;
+                IF NOT FOUND OR entry.direction <> expected_direction
                     OR entry.category_id <> title.category_id
                     OR entry.amount_cents <> NEW.principal_cents + NEW.acrescimo_cents - NEW.desconto_cents
                     OR entry.occurred_on <> NEW.paid_on OR entry.competence_month <> title.competence_month THEN
                     RAISE EXCEPTION 'settlement ledger entry does not match title';
                 END IF;
                 RETURN NEW;
-            END $$",
+            END; $$",
         "CREATE TRIGGER finance_title_settlement_guard BEFORE INSERT OR UPDATE OR DELETE ON finance_title_settlements
             FOR EACH ROW EXECUTE FUNCTION finance_title_settlement_guard()",
         "CREATE FUNCTION finance_title_settlement_status() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -125,12 +167,14 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
                 IF current_status <> 'cancelado' THEN
                     SELECT COALESCE(sum(principal_cents), 0) INTO paid FROM finance_title_settlements
                         WHERE firm_id = target_firm AND title_id = target_title AND reversed_by_entry_id IS NULL;
+                    PERFORM set_config('actaz.finance_title_status', 'on', true);
                     UPDATE finance_titles SET status = CASE WHEN paid = 0 THEN 'aberto'
                         WHEN paid >= original THEN 'quitado' ELSE 'parcial' END
                         WHERE firm_id = target_firm AND id = target_title;
+                    PERFORM set_config('actaz.finance_title_status', 'off', true);
                 END IF;
                 RETURN NULL;
-            END $$",
+            END; $$",
         "CREATE TRIGGER finance_title_settlement_status AFTER INSERT OR UPDATE ON finance_title_settlements
             FOR EACH ROW EXECUTE FUNCTION finance_title_settlement_status()",
     ] {
