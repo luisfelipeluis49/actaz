@@ -516,8 +516,9 @@ pub async fn store_receipt(
             json!({"kind":"receipt","expense_id":expense_id})).await?;
         Ok(id)
     }).await;
-    if result.is_err() {
-        let _ = disk.delete(&key).await;
+    if result.is_err() && disk.delete(&key).await.is_err() {
+        let _ = db::query!("INSERT INTO case_expense_receipt_deletion_outbox(firm_id,storage_key) VALUES ({firm_id},{key}) ON CONFLICT (firm_id,storage_key) DO NOTHING")
+            .insert().await;
     }
     result
 }
@@ -536,6 +537,75 @@ pub async fn download_receipt(firm_id: i64, receipt_id: i64) -> laravel::Result<
         return Err(laravel::abort(500));
     }
     Ok((bytes, row.mime_type, row.original_name.as_str().to_owned()))
+}
+
+/// Removes a receipt in the correction window or after retention, unless a tax proceeding is open.
+pub async fn delete_receipt(firm_id: i64, receipt_id: i64, audit_user_id: i64) -> laravel::Result<()> {
+    db::transaction(async |tx| {
+        tx.query("SELECT id FROM firms WHERE id=$1 FOR SHARE")
+            .bind(firm_id)
+            .select_as::<(i64,)>()
+            .await?
+            .first()
+            .ok_or_else(|| laravel::abort(404))?;
+        tx.query("SELECT e.id FROM case_expenses e JOIN case_expense_receipts r ON r.firm_id=e.firm_id AND r.expense_id=e.id WHERE e.firm_id=$1 AND r.id=$2 FOR UPDATE OF e")
+            .bind(firm_id).bind(receipt_id).scalar::<i64>().await?
+            .ok_or_else(|| laravel::abort(404))?;
+        let row = tx.query("SELECT r.storage_key,r.expense_id,
+            (NOT f.finance_tax_proceeding_open AND (
+              (e.status='registrada' AND e.paid_on IS NULL
+               AND (r.created_at AT TIME ZONE 'America/Sao_Paulo') > (now() AT TIME ZONE 'America/Sao_Paulo')-interval '24 hours'
+               AND NOT EXISTS(SELECT 1 FROM case_expense_payment_links p WHERE p.firm_id=r.firm_id AND p.expense_id=r.expense_id)
+               AND NOT EXISTS(SELECT 1 FROM case_expense_title_links l WHERE l.firm_id=r.firm_id AND l.expense_id=r.expense_id)
+               AND NOT EXISTS(SELECT 1 FROM case_expense_opponent_reimbursements o WHERE o.firm_id=r.firm_id AND o.expense_id=r.expense_id)
+               AND NOT EXISTS(SELECT 1 FROM case_expense_settlement_allocations a WHERE a.firm_id=r.firm_id AND a.expense_id=r.expense_id))
+              OR (now() AT TIME ZONE 'America/Sao_Paulo')::date >
+                 (make_date(EXTRACT(YEAR FROM (r.created_at AT TIME ZONE 'America/Sao_Paulo'))::int+6,1,1)-1)
+            )) AS can_delete
+            FROM case_expense_receipts r JOIN case_expenses e ON e.firm_id=r.firm_id AND e.id=r.expense_id
+            JOIN firms f ON f.id=r.firm_id WHERE r.firm_id=$1 AND r.id=$2 FOR UPDATE OF r,e")
+            .bind(firm_id).bind(receipt_id).select_one_as::<(String,i64,bool)>().await?
+            .ok_or_else(||laravel::abort(404))?;
+        if !row.2 { return Err(laravel::abort(422)); }
+        tx.query("INSERT INTO case_expense_receipt_deletion_outbox(firm_id,storage_key) VALUES($1,$2) ON CONFLICT (firm_id,storage_key) DO NOTHING")
+            .bind(firm_id).bind(&row.0).insert().await?;
+        tx.query("DELETE FROM case_expense_receipts WHERE firm_id=$1 AND id=$2")
+            .bind(firm_id).bind(receipt_id).delete().await?;
+        audit(tx,firm_id,audit_user_id,"finance.expense.receipt_deleted","CaseExpenseReceipt",receipt_id,
+            json!({"kind":"receipt","expense_id":row.1})).await?;
+        Ok(())
+    }).await?;
+    let _ = retry_receipt_storage_deletions().await;
+    Ok(())
+}
+
+pub async fn retry_receipt_storage_deletions() -> laravel::Result<u64> {
+    let claimed = db::transaction(async |tx| {
+        tx.query(
+            "WITH pending AS (
+            SELECT id FROM case_expense_receipt_deletion_outbox
+            WHERE available_at <= now() AND (locked_until IS NULL OR locked_until < now())
+            ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 50
+         ) UPDATE case_expense_receipt_deletion_outbox d SET locked_until=now()+interval '5 minutes'
+           FROM pending p WHERE d.id=p.id RETURNING d.id,d.firm_id,d.storage_key",
+        )
+        .select_as::<(i64, i64, String)>()
+        .await
+    })
+    .await?;
+    let disk = storage::disk(CASE_EXPENSE_RECEIPTS_DISK)?;
+    let mut deleted = 0;
+    for (id, firm_id, key) in claimed {
+        if disk.delete(&key).await.is_ok() {
+            db::query!("DELETE FROM case_expense_receipt_deletion_outbox WHERE firm_id={firm_id} AND id={id}")
+                .delete()
+                .await?;
+            deleted += 1;
+        } else {
+            db::query!("UPDATE case_expense_receipt_deletion_outbox SET attempts=attempts+1,available_at=now()+LEAST(interval '1 day',interval '1 minute' * power(2,LEAST(attempts,10))),locked_until=NULL WHERE firm_id={firm_id} AND id={id}").update().await?;
+        }
+    }
+    Ok(deleted)
 }
 
 pub async fn rotate_encrypted_fields() -> laravel::Result<(u64, u64)> {

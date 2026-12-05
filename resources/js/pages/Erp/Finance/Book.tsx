@@ -7,6 +7,7 @@ import { formatFinanceCents } from '../../../i18n/finance-money';
 type BookRow = { category_code: string; category_name: string; direction: string; total_cents: string };
 type Props = {
     firm: { name: string };
+    recognition: string;
     filters: { from: string; until: string };
     rows: BookRow[];
     receipts_total: string;
@@ -18,7 +19,7 @@ const input = 'min-h-10 rounded-md border border-slate-300 bg-white px-3 py-2 te
 const button =
     'inline-flex min-h-10 items-center rounded-md bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-700';
 
-export default function FinanceBook({ firm, filters, rows, receipts_total, payments_total }: Props) {
+export default function FinanceBook({ firm, recognition, filters, rows, receipts_total, payments_total }: Props) {
     function blockInvalid(event: FormEvent<HTMLFormElement>) {
         const from = event.currentTarget.elements.namedItem('from') as HTMLInputElement;
         const until = event.currentTarget.elements.namedItem('until') as HTMLInputElement;
@@ -35,6 +36,9 @@ export default function FinanceBook({ firm, filters, rows, receipts_total, payme
         <ErpLayout firmName={firm.name} title={text.book} compact>
             <Head title={`${text.book} · ActaZ`} />
             <main className="mx-auto max-w-5xl space-y-6">
+                <p className="text-sm font-medium text-slate-700">
+                    Base de reconhecimento ativa: {recognition === 'caixa' ? 'Caixa' : 'Competência'}.
+                </p>
                 <p className="text-sm text-slate-700">{text.ui.bookDescription}</p>
                 <form
                     action="/erp/financeiro/livro-caixa"
