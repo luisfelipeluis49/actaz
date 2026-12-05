@@ -14,6 +14,10 @@ pub struct Gemini {
     #[env("GEMINI_API_KEY")]
     pub api_key: Option<String>,
 
+    /// Explicitly confirms the paid Gemini API terms are enabled for provider processing.
+    #[env("GEMINI_PAID_SERVICES", default = false)]
+    pub paid_services: bool,
+
     /// Optional chat fallback models to try after the selected tier model, comma-separated.
     #[env("GEMINI_CHAT_MODELS", separator = ",")]
     pub chat_models: Option<Vec<String>>,
@@ -83,7 +87,7 @@ impl Gemini {
     }
 
     pub fn is_configured(&self) -> bool {
-        self.api_key.as_deref().is_some_and(|key| !key.trim().is_empty())
+        self.paid_services && self.api_key.as_deref().is_some_and(|key| !key.trim().is_empty())
     }
 }
 

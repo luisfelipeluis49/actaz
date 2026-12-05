@@ -2,6 +2,10 @@ use app::models::{Firm, User};
 use app::seeders;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
+use serde_json::json;
+
+#[path = "common/gemini_transport.rs"]
+mod gemini_transport;
 
 const SETTINGS: &str = "/adm/site-identity";
 const HOST: &str = "second.example.test";
@@ -42,6 +46,7 @@ fn settings() -> serde_json::Value {
 fn app_with_gemini() -> Application {
     app::testing::configure()
         .with_env("GEMINI_API_KEY", "test-token")
+        .with_env("GEMINI_PAID_SERVICES", "true")
         .create()
 }
 
@@ -84,12 +89,7 @@ async fn unconfigured_firm_blocks_all_site_intake_before_processing(app: Applica
         ),
         ("/chatbot/messages", json!({ "message": "Olá" })),
     ];
-    let http = laravel::http::client::fake()
-        .with(
-            "generativelanguage.googleapis.com/*",
-            json!({ "choices": [{ "message": { "content": "Olá, como posso ajudar?" } }] }),
-        )
-        .prevent_stray_requests();
+    let http = laravel::http::client::fake().prevent_stray_requests();
 
     for (path, payload) in &submissions {
         let limit = if *path == "/chatbot/messages" { 20 } else { 5 };
@@ -114,6 +114,13 @@ async fn unconfigured_firm_blocks_all_site_intake_before_processing(app: Applica
         public_site_identity: identity
     })
     .await?;
+    let transport = gemini_transport::FakeGeminiTransport::install(
+        &app,
+        [gemini_transport::response(
+            200,
+            gemini_transport::interaction_reply("identity-chat-1", "gemini-3.5-flash-lite", "Olá, como posso ajudar?"),
+        )],
+    );
     for (path, payload) in submissions {
         let response = app.post(path).from(path).header("Host", HOST).json(payload).await;
         if path == "/chatbot/messages" {
@@ -122,6 +129,7 @@ async fn unconfigured_firm_blocks_all_site_intake_before_processing(app: Applica
             response.assert_redirect_back_without_errors();
         }
     }
+    assert_eq!(transport.requests().len(), 1);
     app.assert_database_count("contacts", 3).await;
     Ok(())
 }

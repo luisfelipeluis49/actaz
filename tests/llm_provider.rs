@@ -220,6 +220,42 @@ async fn gemini_rejects_malformed_tool_call_batches(_app: Application) -> larave
 }
 
 #[laravel::test]
+async fn gemini_rejects_duplicate_and_undeclared_tool_calls(_app: Application) -> laravel::Result<()> {
+    let declared = ToolDefinition {
+        name: "lookup".into(),
+        description: "Lookup a record".into(),
+        parameters: json!({ "type": "object" }),
+    };
+    for (calls, tools) in [
+        (
+            json!([
+                { "type": "function_call", "id": "duplicate", "name": "lookup", "arguments": {} },
+                { "type": "function_call", "id": "duplicate", "name": "lookup", "arguments": {} }
+            ]),
+            vec![declared.clone()],
+        ),
+        (
+            json!([{ "type": "function_call", "id": "unknown", "name": "undeclared", "arguments": {} }]),
+            vec![declared.clone()],
+        ),
+    ] {
+        let transport = Arc::new(FakeTransport::new([fake_response(200, json!({ "steps": calls }))]));
+        let provider = configured_provider(transport, vec![]);
+        let error = provider
+            .complete(&CompletionRequest {
+                tier: ModelTier::Fast,
+                turns: vec![AgentTurn::Message(AgentMessage::text(MessageRole::User, "call tool"))],
+                tools,
+                options: CompletionOptions::default(),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error, LlmError::InvalidToolCalls);
+    }
+    Ok(())
+}
+
+#[laravel::test]
 async fn gemini_auth_errors_stop_fallback_and_embedding_errors_are_typed(_app: Application) -> laravel::Result<()> {
     let transport = Arc::new(FakeTransport::new([fake_response(
         401,
@@ -258,6 +294,68 @@ async fn gemini_auth_errors_stop_fallback_and_embedding_errors_are_typed(_app: A
         }
     );
     assert_eq!(embedding_transport.requests().len(), 1);
+    Ok(())
+}
+
+#[laravel::test]
+async fn gemini_model_missing_falls_back_but_billing_and_quota_fail_closed(_app: Application) -> laravel::Result<()> {
+    let model_transport = Arc::new(FakeTransport::new([
+        fake_response(
+            404,
+            json!({ "error": { "code": "model_not_found", "status": "NOT_FOUND", "message": "not found" } }),
+        ),
+        fake_response(
+            200,
+            json!({ "model": "fallback-model-test", "status": "completed", "steps": [{ "type": "model_output", "content": "ok" }] }),
+        ),
+    ]));
+    let provider = configured_provider(model_transport.clone(), vec!["fallback-model-test".into()]);
+    let request = CompletionRequest {
+        tier: ModelTier::Fast,
+        turns: vec![AgentTurn::Message(AgentMessage::text(MessageRole::User, "hello"))],
+        tools: vec![],
+        options: CompletionOptions::default(),
+    };
+    assert_eq!(provider.complete(&request).await.unwrap().model, "fallback-model-test");
+    assert_eq!(model_transport.requests().len(), 2);
+
+    for (response, expected) in [
+        (
+            fake_response(402, json!({ "error": { "code": 402, "status": "PAYMENT_REQUIRED" } })),
+            LlmError::BillingRequired,
+        ),
+        (
+            fake_response(
+                429,
+                json!({
+                    "error": {
+                        "code": 429,
+                        "status": "RESOURCE_EXHAUSTED",
+                        "details": [{ "retryDelay": "23s" }]
+                    }
+                }),
+            ),
+            LlmError::QuotaExhausted {
+                retry_after_secs: Some(23),
+            },
+        ),
+    ] {
+        let transport = Arc::new(FakeTransport::new([response.clone()]));
+        let provider = configured_provider(transport.clone(), vec!["fallback-model-test".into()]);
+        assert_eq!(provider.complete(&request).await.unwrap_err(), expected);
+        assert_eq!(transport.requests().len(), 1, "provider-wide errors stop fallback");
+
+        let embedding_transport = Arc::new(FakeTransport::new([response]));
+        let embedding_provider = configured_provider(embedding_transport.clone(), vec![]);
+        assert_eq!(
+            embedding_provider
+                .embed(&EmbeddingRequest::query("text"))
+                .await
+                .unwrap_err(),
+            expected,
+        );
+        assert_eq!(embedding_transport.requests().len(), 1);
+    }
     Ok(())
 }
 

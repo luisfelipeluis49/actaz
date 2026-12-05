@@ -36,22 +36,21 @@ export default function Privacy({ controller }: { controller: Controller | null 
                             lead. Os dados da triagem não são enviados ao provedor do modelo de linguagem.
                         </p>
                         <p className="mt-4">
-                            Para responder às perguntas, o servidor do escritório envia a pergunta e as últimas
-                            mensagens da conversa ao Gemini, modelo de linguagem do Google, junto com as informações
-                            públicas deste site. Na configuração de produção, o escritório usa a API paga do Gemini com
-                            faturamento ativo. Nesse serviço, o Google não usa perguntas e respostas para melhorar seus
-                            produtos, mas pode conservá-las por 55 dias para prevenção de abuso e exigências legais. Se
-                            um conteúdo for sinalizado por esses controles, profissionais autorizados do Google podem
-                            analisá-lo. O conteúdo pode ser processado ou armazenado temporariamente em países onde o
-                            Google ou seus agentes operam, inclusive fora do Brasil. O escritório adota os termos de
-                            processamento de dados do Google e as cláusulas-padrão brasileiras aplicáveis à
-                            transferência internacional, conforme a LGPD e a Resolução CD/ANPD nº 19/2024. Para o Google
-                            Cloud Brasil, isso inclui as cláusulas-padrão para transferências do Google a
-                            subprocessadores; se o contrato identificar uma entidade Google estrangeira como
-                            destinatária, aplica-se a cláusula controlador-operador correspondente. O escritório
-                            registra cada pergunta, resposta e modelo para controle de qualidade e auditoria. Não
-                            escreva dados pessoais, informações sigilosas ou detalhes de processo no assistente; para
-                            isso, use o botão “Prefiro falar com a equipe”.
+                            O assistente só envia mensagens ao Gemini, serviço do Google, quando a chave do serviço e a
+                            confirmação de uso da API paga estão ativadas pelo escritório. Se essa configuração estiver
+                            desligada, nenhuma mensagem é enviada ao Google e o site orienta você a falar com a equipe.
+                            Quando ativado, o servidor envia sua pergunta, as últimas mensagens da conversa e as
+                            informações públicas deste site. No serviço pago, o Google pode conservar esse conteúdo por
+                            55 dias para monitoramento de abuso e divulgações legais ou regulatórias obrigatórias.
+                            Conteúdo sinalizado pode ser analisado por profissionais autorizados do Google. O
+                            processamento e o armazenamento temporário podem ocorrer em países onde o Google ou seus
+                            agentes operam, inclusive fora do Brasil. A base para essa transferência internacional é o
+                            art. 33, II, “b”, da LGPD, com as cláusulas contratuais-padrão da Resolução CD/ANPD nº
+                            19/2024 incorporadas aos termos de proteção de dados do Google, conforme a entidade
+                            contratante e o fluxo de transferência aplicável. Registramos apenas metadados da chamada,
+                            como modelo, uso, status e identificador técnico, sem guardar o texto da pergunta ou da
+                            resposta na auditoria. Não cole detalhes de processos, senhas ou credenciais judiciais. Para
+                            tratar de uma situação específica, use o botão “Prefiro falar com a equipe”.
                         </p>
                     </section>
                     <section className="mb-10">
@@ -104,6 +103,33 @@ export default function Privacy({ controller }: { controller: Controller | null 
                             )}
                             {!email && !phone && <> {siteIdentityText.fallbackRevocation}</>}
                         </p>
+                    </section>
+                    <section className="mb-10">
+                        <h2 className={cx(type.h5, 'mb-4 text-ink-strong')}>Seus direitos</h2>
+                        <p>
+                            Você pode exercer os direitos previstos nos arts. 17 e 18 da LGPD por estes canais de
+                            privacidade:
+                        </p>
+                        <ul className="mt-3 list-disc pl-6">
+                            {email && (
+                                <li>
+                                    <a
+                                        className="underline [overflow-wrap:anywhere]"
+                                        href={`mailto:${email.split('@').map(encodeURIComponent).join('@')}`}
+                                    >
+                                        {email}
+                                    </a>
+                                </li>
+                            )}
+                            {phone && (
+                                <li>
+                                    <a className="underline" href={`tel:${phone}`}>
+                                        {phone}
+                                    </a>
+                                </li>
+                            )}
+                            {!email && !phone && <li>{siteIdentityText.fallbackRevocation}</li>}
+                        </ul>
                     </section>
                     <section className="mb-10">
                         <h2 className={cx(type.h5, 'mb-4 text-ink-strong')}>Mapa e conteúdo externo</h2>

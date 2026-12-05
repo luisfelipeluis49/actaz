@@ -68,7 +68,7 @@ pub trait GeminiTransport: Send + Sync {
 }
 
 #[derive(Clone, Default)]
-pub struct ReqwestGeminiTransport;
+pub(crate) struct ReqwestGeminiTransport;
 
 impl GeminiTransport for ReqwestGeminiTransport {
     fn send<'a>(&'a self, request: ProviderHttpRequest) -> GeminiTransportFuture<'a> {
@@ -109,6 +109,16 @@ impl GeminiTransport for ReqwestGeminiTransport {
     }
 }
 
+/// Panics if a test tries to make a live provider call without installing an explicit fake.
+#[derive(Clone, Default)]
+pub(crate) struct NoNetworkGeminiTransport;
+
+impl GeminiTransport for NoNetworkGeminiTransport {
+    fn send<'a>(&'a self, _request: ProviderHttpRequest) -> GeminiTransportFuture<'a> {
+        Box::pin(async { panic!("unexpected Gemini request in test; install an explicit fake transport") })
+    }
+}
+
 #[derive(Clone)]
 pub struct GeminiProvider {
     api_key: String,
@@ -119,51 +129,8 @@ pub struct GeminiProvider {
 }
 
 impl GeminiProvider {
-    /// Uses the first model for Fast and the next configured models for Balanced/Reasoning.
-    /// Callers needing explicit tier routing should use `with_tier_models`.
-    pub fn new(api_key: impl Into<String>, models: Vec<String>) -> Self {
-        Self::with_tier_models(
-            api_key,
-            models.first().cloned().unwrap_or_else(|| DEFAULT_FAST_MODEL.into()),
-            models.get(1).cloned().unwrap_or_else(|| DEFAULT_BALANCED_MODEL.into()),
-            models.get(2).cloned().unwrap_or_else(|| DEFAULT_REASONING_MODEL.into()),
-            models,
-            DEFAULT_EMBEDDING_MODEL,
-        )
-    }
-
-    pub fn with_embedding_model(
-        api_key: impl Into<String>,
-        models: Vec<String>,
-        embedding_model: impl Into<String>,
-    ) -> Self {
-        Self::with_tier_models(
-            api_key,
-            models.first().cloned().unwrap_or_else(|| DEFAULT_FAST_MODEL.into()),
-            models.get(1).cloned().unwrap_or_else(|| DEFAULT_BALANCED_MODEL.into()),
-            models.get(2).cloned().unwrap_or_else(|| DEFAULT_REASONING_MODEL.into()),
-            models,
-            embedding_model,
-        )
-    }
-
-    pub fn with_tier_models(
-        api_key: impl Into<String>,
-        fast_model: impl Into<String>,
-        balanced_model: impl Into<String>,
-        reasoning_model: impl Into<String>,
-        fallback_models: Vec<String>,
-        embedding_model: impl Into<String>,
-    ) -> Self {
-        Self::with_transport(
-            api_key,
-            [fast_model.into(), balanced_model.into(), reasoning_model.into()],
-            fallback_models,
-            embedding_model.into(),
-            Arc::new(ReqwestGeminiTransport),
-        )
-    }
-
+    /// A transport must always be supplied explicitly; the live HTTP transport is only bound by
+    /// application configuration and test apps replace it with a fail-closed fake.
     pub fn with_transport(
         api_key: impl Into<String>,
         tier_models: [String; 3],
@@ -220,11 +187,11 @@ impl GeminiProvider {
     async fn send(
         &self,
         request: ProviderHttpRequest,
-        deadline: tokio::time::Instant,
+        expires_at: tokio::time::Instant,
     ) -> Result<ProviderHttpResponse, LlmError> {
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let remaining = expires_at.saturating_duration_since(tokio::time::Instant::now());
         if remaining.is_zero() {
-            return Err(LlmError::DeadlineExceeded);
+            return Err(LlmError::CallBudgetExceeded);
         }
         match tokio::time::timeout(remaining, self.transport.send(request)).await {
             Ok(Ok(response)) => Ok(response),
@@ -237,7 +204,7 @@ impl GeminiProvider {
         &self,
         model: &str,
         request: &CompletionRequest,
-        deadline: tokio::time::Instant,
+        expires_at: tokio::time::Instant,
     ) -> Result<AgentCompletion, LlmError> {
         let (input, system_instruction) = interaction_input(&request.turns)?;
         let thinking_level = request.options.thinking_level.as_deref().unwrap_or(match request.tier {
@@ -284,11 +251,11 @@ impl GeminiProvider {
             );
         }
 
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let remaining = expires_at.saturating_duration_since(tokio::time::Instant::now());
         let request = self.request(INTERACTIONS_URL.to_string(), body, remaining)?;
-        let response = self.send(request, deadline).await?;
+        let response = self.send(request, expires_at).await?;
         if !(200..300).contains(&response.status) {
-            return Err(error_for_status(response.status, response.headers.get(RETRY_AFTER)));
+            return Err(classify_provider_error(&response));
         }
         let response_id = response
             .headers
@@ -308,18 +275,21 @@ impl GeminiProvider {
             Some(model) => vec![model],
             None => self.model_candidates(request.tier),
         };
-        let deadline = tokio::time::Instant::now() + super::PROVIDER_DEADLINE;
+        let expires_at = tokio::time::Instant::now() + super::PROVIDER_CALL_BUDGET;
         let mut last_error = None;
         for model in models {
-            match self.interaction(&model, request, deadline).await {
-                Ok(completion) => return Ok(completion),
-                Err(error) if error.may_fallback() && tokio::time::Instant::now() < deadline => {
+            match self.interaction(&model, request, expires_at).await {
+                Ok(completion) => {
+                    validate_tool_call_batch(&completion.tool_calls, &request.tools)?;
+                    return Ok(completion);
+                }
+                Err(error) if error.may_fallback() && tokio::time::Instant::now() < expires_at => {
                     last_error = Some(error);
                 }
                 Err(error) => return Err(error),
             }
         }
-        Err(last_error.unwrap_or(LlmError::DeadlineExceeded))
+        Err(last_error.unwrap_or(LlmError::CallBudgetExceeded))
     }
 
     async fn embed_request(&self, request: &EmbeddingRequest) -> Result<Embedding, LlmError> {
@@ -340,11 +310,11 @@ impl GeminiProvider {
             "taskType": task_type,
             "outputDimensionality": request.output_dimensions,
         });
-        let deadline = tokio::time::Instant::now() + super::PROVIDER_DEADLINE;
-        let http_request = self.request(url, body, super::PROVIDER_DEADLINE)?;
-        let response = self.send(http_request, deadline).await?;
+        let expires_at = tokio::time::Instant::now() + super::PROVIDER_CALL_BUDGET;
+        let http_request = self.request(url, body, super::PROVIDER_CALL_BUDGET)?;
+        let response = self.send(http_request, expires_at).await?;
         if !(200..300).contains(&response.status) {
-            return Err(error_for_status(response.status, response.headers.get(RETRY_AFTER)));
+            return Err(classify_provider_error(&response));
         }
         let payload: Value = serde_json::from_slice(&response.body).map_err(|_| LlmError::InvalidResponse)?;
         let values = payload
@@ -571,6 +541,20 @@ fn parse_completion(
     })
 }
 
+fn validate_tool_call_batch(calls: &[ToolCall], definitions: &[super::ToolDefinition]) -> Result<(), LlmError> {
+    let declared_names = definitions
+        .iter()
+        .map(|tool| tool.name.as_str())
+        .collect::<HashSet<_>>();
+    let mut call_ids = HashSet::new();
+    if calls.iter().any(|call| {
+        call.id.trim().is_empty() || !call_ids.insert(call.id.as_str()) || !declared_names.contains(call.name.as_str())
+    }) {
+        return Err(LlmError::InvalidToolCalls);
+    }
+    Ok(())
+}
+
 fn parse_usage(value: &Value) -> TokenUsage {
     let get = |names: &[&str]| names.iter().find_map(|name| value.get(*name).and_then(Value::as_u64));
     TokenUsage {
@@ -589,15 +573,67 @@ fn nonempty_string(value: Option<&Value>) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn error_for_status(status: u16, retry_after: Option<&HeaderValue>) -> LlmError {
-    match status {
+fn classify_provider_error(response: &ProviderHttpResponse) -> LlmError {
+    let payload = serde_json::from_slice::<Value>(&response.body).unwrap_or(Value::Null);
+    let error = payload.get("error").unwrap_or(&Value::Null);
+    let code = error
+        .get("code")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let provider_status = error
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let retry_after_secs = response
+        .headers
+        .get(RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().parse().ok())
+        .or_else(|| retry_delay(error));
+
+    // Gemini Interactions codes are allowlisted. Provider messages are deliberately ignored because
+    // they can contain request content or other unsafe diagnostics.
+    match (code.as_str(), provider_status.as_str()) {
+        (_, "model_not_found") | ("model_not_found", _) => return LlmError::ModelUnavailable,
+        (_, "payment_required" | "failed_precondition") | ("payment_required" | "failed_precondition", _) => {
+            return LlmError::BillingRequired;
+        }
+        (_, "resource_exhausted" | "quota_exceeded") | ("resource_exhausted" | "quota_exceeded", _) => {
+            return LlmError::QuotaExhausted { retry_after_secs };
+        }
+        (_, "rate_limit_exceeded" | "too_many_requests") | ("rate_limit_exceeded" | "too_many_requests", _) => {
+            return LlmError::RateLimited { retry_after_secs };
+        }
+        (_, "authentication" | "unauthenticated" | "permission_denied")
+        | ("authentication" | "unauthenticated" | "permission_denied", _) => return LlmError::Authentication,
+        (_, "invalid_request" | "invalid_argument" | "not_found")
+        | ("invalid_request" | "invalid_argument" | "not_found", _) => return LlmError::RequestInvalid,
+        (_, "deadline_exceeded") | ("deadline_exceeded", _) => return LlmError::Timeout,
+        (_, "api_error" | "internal" | "service_unavailable" | "unavailable")
+        | ("api_error" | "internal" | "service_unavailable" | "unavailable", _) => return LlmError::Transport,
+        _ => {}
+    }
+
+    match response.status {
         401 | 403 => LlmError::Authentication,
-        429 => LlmError::RateLimited {
-            retry_after_secs: retry_after.and_then(|value| value.to_str().ok()?.trim().parse().ok()),
-        },
+        402 => LlmError::BillingRequired,
+        429 if provider_status == "resource_exhausted" => LlmError::QuotaExhausted { retry_after_secs },
+        429 => LlmError::RateLimited { retry_after_secs },
         408 | 504 => LlmError::Timeout,
         400 | 404 | 413 | 422 => LlmError::RequestInvalid,
         500..=599 => LlmError::Transport,
         _ => LlmError::InvalidResponse,
     }
+}
+
+fn retry_delay(error: &Value) -> Option<u64> {
+    let delay = error
+        .get("details")?
+        .as_array()?
+        .iter()
+        .find_map(|detail| detail.get("retryDelay").and_then(Value::as_str))?;
+    let seconds = delay.trim().strip_suffix('s')?.parse::<f64>().ok()?;
+    (seconds.is_finite() && seconds >= 0.0).then(|| seconds.ceil() as u64)
 }

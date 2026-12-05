@@ -15,6 +15,7 @@ use crate::http::middleware::resolve_firm::{intake_firm, resolve_public_firm};
 use crate::models::firm::LegacyRevocationContact;
 use crate::models::{FaqItem, Firm, record_activity};
 use crate::services::agents::gemini::GeminiProvider;
+use crate::services::agents::gemini::GeminiTransport;
 use crate::services::contact_intake::{self, ConsentChoices, IntakeChannel, LeadIntake};
 use crate::services::site_assistant::{self, Turn};
 use crate::support::br_phone::normalize_phone;
@@ -315,21 +316,27 @@ pub struct ChatbotMessageForm {
 }
 
 /// Website assistant (ADR 0010): answers from the site's content through Gemini and logs each
-/// exchange in `activity_log` (AGENTS.md rule 6). Without a token it answers 503 so the page offers the team.
-pub async fn store_chatbot_message(gemini: Section<Gemini>, request: Request) -> laravel::Result<Response> {
+/// exchange metadata in `activity_log` (AGENTS.md rule 6). Without the paid-service opt-in and key it answers 503.
+pub async fn store_chatbot_message(
+    gemini: Section<Gemini>,
+    transport: Inject<dyn GeminiTransport>,
+    request: Request,
+) -> laravel::Result<Response> {
     let firm = intake_firm(&request)?;
     let form: ChatbotMessageForm = request.validate().await?;
-    let Some(api_key) = gemini.api_key.clone().filter(|key| !key.trim().is_empty()) else {
+    if !gemini.is_configured() {
+        return Ok(chatbot_not_configured());
+    }
+    let Some(api_key) = gemini.api_key.clone() else {
         return Ok(chatbot_not_configured());
     };
 
-    let provider = GeminiProvider::with_tier_models(
+    let provider = GeminiProvider::with_transport(
         api_key,
-        gemini.fast_model(),
-        gemini.balanced_model(),
-        gemini.reasoning_model(),
+        [gemini.fast_model(), gemini.balanced_model(), gemini.reasoning_model()],
         gemini.fallback_models(),
         gemini.embedding_model(),
+        transport.into(),
     );
     let faq: Vec<FaqItem> = serde_json::from_value(firm.faq_items.clone()).unwrap_or_default();
     let history: Vec<Turn> = form
@@ -340,7 +347,6 @@ pub async fn store_chatbot_message(gemini: Section<Gemini>, request: Request) ->
             content: turn.content.clone(),
         })
         .collect();
-    let started = std::time::Instant::now();
     let completion = match site_assistant::reply(
         &provider,
         site_assistant::system_prompt(PRACTICE_AREAS, &faq),
@@ -363,11 +369,12 @@ pub async fn store_chatbot_message(gemini: Section<Gemini>, request: Request) ->
         None,
         None,
         json!({
+            "kind": "assistant_reply",
+            "provider": completion.provider,
             "model": completion.model,
-            "question": form.message,
-            "reply": completion.content,
-            "history_turns": history.len().min(site_assistant::MAX_HISTORY),
-            "latency_ms": started.elapsed().as_millis() as u64,
+            "finish_reason": completion.finish_reason,
+            "usage": completion.usage,
+            "request_id": completion.request_id,
         }),
     )
     .await?;

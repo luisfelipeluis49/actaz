@@ -141,8 +141,16 @@ pub enum LlmError {
     RateLimited { retry_after_secs: Option<u64> },
     #[error("LLM provider request timed out")]
     Timeout,
+    #[error("LLM model is not available")]
+    ModelUnavailable,
+    #[error("LLM provider billing is unavailable")]
+    BillingRequired,
+    #[error("LLM provider quota is exhausted (retry after {retry_after_secs:?} seconds)")]
+    QuotaExhausted { retry_after_secs: Option<u64> },
     #[error("LLM provider rejected the request")]
     RequestInvalid,
+    #[error("LLM provider returned invalid tool calls")]
+    InvalidToolCalls,
     #[error("LLM provider returned an invalid response")]
     InvalidResponse,
     #[error("LLM provider transport failed")]
@@ -151,15 +159,15 @@ pub enum LlmError {
     ContinuationMismatch,
     #[error("LLM provider returned an invalid embedding")]
     InvalidEmbedding,
-    #[error("LLM request deadline expired")]
-    DeadlineExceeded,
+    #[error("LLM request time budget expired")]
+    CallBudgetExceeded,
 }
 
 impl LlmError {
     pub(crate) fn may_fallback(&self) -> bool {
         matches!(
             self,
-            Self::RateLimited { .. } | Self::Timeout | Self::Transport | Self::InvalidResponse
+            Self::ModelUnavailable | Self::RateLimited { .. } | Self::Timeout | Self::Transport | Self::InvalidResponse
         )
     }
 }
@@ -270,4 +278,4 @@ impl LlmProvider for FakeLlmProvider {
 }
 
 /// A common wall-clock budget covers every configured chat-model fallback attempt.
-pub(crate) const PROVIDER_DEADLINE: Duration = Duration::from_secs(25);
+pub(crate) const PROVIDER_CALL_BUDGET: Duration = Duration::from_secs(25);

@@ -2,7 +2,7 @@ export const siteIdentityText = {
     unavailable: 'O atendimento on-line está indisponível no momento.',
     responsible: 'Responsável',
     chatbotNotice:
-        'Este assistente serve apenas para triagem e agendamento e não substitui a consulta com um advogado.',
+        'Este assistente serve apenas para triagem e agendamento. Não cole detalhes de processos, senhas ou credenciais judiciais.',
     settings: 'Identificação pública do site',
     missingTitle: 'O atendimento on-line do site está indisponível.',
     missing: {
