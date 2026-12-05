@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{FinancePolicy, LegalCase, SealedCaseView, User};
-use crate::services::{finance, invoicing};
+use crate::services::{case_expenses, finance, invoicing};
 
 const PATH: &str = "/erp/financeiro/faturamento";
 
@@ -20,6 +20,7 @@ pub fn routes(route: &mut Router) {
     route.post(PATH, store_draft);
     route.delete("/erp/financeiro/faturamento/{id}", destroy_draft);
     route.post("/erp/financeiro/faturamento/{id}/itens/tempo", add_time_item);
+    route.post("/erp/financeiro/faturamento/{id}/itens/despesas", add_expense_item);
     route.post("/erp/financeiro/faturamento/{id}/itens/manuais", add_manual_item);
     route.delete("/erp/financeiro/faturamento/{id}/itens/{item_id}", remove_draft_item);
     route.post("/erp/financeiro/faturamento/{id}/emissao", emit);
@@ -33,6 +34,11 @@ pub fn routes(route: &mut Router) {
 #[validate(authenticated)]
 struct TimeItemInput {
     time_entry_id: Option<Value>,
+}
+#[laravel::input]
+#[validate(authenticated)]
+struct ExpenseItemInput {
+    expense_id: Option<Value>,
 }
 #[laravel::input]
 #[validate(authenticated)]
@@ -97,6 +103,36 @@ async fn index(Authenticated(user): Authenticated<User>, request: Request) -> la
     let restricted=restricted.into_iter().map(|(client_id,(client_name,count,amount))| json!({
         "client_id":client_id,"client_name":client_name,"case_label":"Processo restrito","count":count,"amount_cents":amount.to_string()
     })).collect::<Vec<_>>();
+    let mut expense_queue = Vec::new();
+    let mut restricted_expenses = std::collections::BTreeMap::<i64, (String, usize, i128)>::new();
+    if can_manage {
+        for row in invoicing::expense_queue(ctx.firm.id).await? {
+            if !LegalCase::can_view_id(user.id, ctx.firm.id, Some(row.legal_case_id)).await? {
+                let amount = row.amount_cents.parse::<i128>().unwrap_or_default();
+                let group = restricted_expenses
+                    .entry(row.client_id)
+                    .or_insert((row.client_name, 0, 0));
+                group.1 += 1;
+                group.2 += amount;
+                continue;
+            }
+            let case = LegalCase::find_visible(user.id, ctx.firm.id, row.legal_case_id).await?;
+            if case.is_sealed {
+                SealedCaseView::record(user.id, &case, "invoice_queue").await?;
+            }
+            expense_queue.push(json!({"expense_id":row.expense_id,"client_id":row.client_id,"client_name":row.client_name,
+                "legal_case_id":row.legal_case_id,"case_label":if case.is_sealed {"Processo restrito"} else {row.case_label.as_str()},
+                "incurred_on":row.incurred_on,"amount_cents":row.amount_cents}));
+        }
+    }
+    let restricted_expenses = restricted_expenses
+        .into_iter()
+        .map(|(client_id, (client_name, count, amount))| {
+            json!({
+                "client_id":client_id,"client_name":client_name,"count":count,"amount_cents":amount.to_string()
+            })
+        })
+        .collect::<Vec<_>>();
     let (invoices, filters) = filtered_invoices(ctx.firm.id, &request).await?;
     let mut drafts = std::collections::BTreeMap::<i64, Vec<invoicing::InvoiceItemRow>>::new();
     for invoice in invoices.iter().filter(|invoice| invoice.status == "rascunho") {
@@ -113,7 +149,7 @@ async fn index(Authenticated(user): Authenticated<User>, request: Request) -> la
     let month = format!("{}-01", &now[..7]);
     Ok(inertia::render(
         "Erp/Finance/Invoicing",
-        props! {firm=>ctx.firm,queue=>queue_visible,restricted=>restricted,
+        props! {firm=>ctx.firm,queue=>queue_visible,restricted=>restricted,expense_queue=>expense_queue,restricted_expenses=>restricted_expenses,
         invoices=>invoices,drafts=>drafts,categories=>categories,can_manage=>can_manage,can_add_manual=>can_add_manual,month=>month,filters=>filters,
         today=>now,legal_form=>fiscal.0,tax_regime=>fiscal.1,iss_retention_bps=>fiscal.2,iss_fixo=>fiscal.3},
     )
@@ -126,10 +162,10 @@ async fn export_csv(Authenticated(user): Authenticated<User>, request: Request) 
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::view, ctx.firm.id).await?;
     let (invoices, _) = filtered_invoices(ctx.firm.id, &request).await?;
-    let mut csv=vec!["numero,cliente,status,emissao,vencimento,competencia,bruto_centavos,irrf_centavos,csrf_centavos,iss_centavos,liquido_centavos,nsfe".to_owned()];
+    let mut csv=vec!["numero,cliente,status,emissao,vencimento,competencia,bruto_honorarios_centavos,reembolsos_centavos,irrf_centavos,csrf_centavos,iss_centavos,total_a_receber_centavos,nsfe".to_owned()];
     for invoice in invoices {
         csv.push(format!(
-            "{},{},{},{},{},{},{},{},{},{},{},{}",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{}",
             crate::services::timesheets::csv_cell(invoice.invoice_number.as_deref().unwrap_or("Rascunho")),
             crate::services::timesheets::csv_cell(&invoice.client_name),
             crate::services::timesheets::csv_cell(&invoice.status),
@@ -137,6 +173,7 @@ async fn export_csv(Authenticated(user): Authenticated<User>, request: Request) 
             invoice.due_on.as_deref().unwrap_or(""),
             invoice.competence_month,
             invoice.gross_cents,
+            invoice.expense_cents,
             invoice.irrf_cents,
             invoice.csrf_cents,
             invoice.iss_cents,
@@ -227,6 +264,7 @@ async fn store_draft(Authenticated(user): Authenticated<User>, request: Request)
         None
     };
     let raw_ids = input.get("time_entry_ids").and_then(Value::as_array);
+    let raw_expense_ids = input.get("expense_ids").and_then(Value::as_array);
     let mut resolved = std::collections::BTreeMap::<i64, i64>::new();
     if let Some(raw_ids) = raw_ids {
         for raw in raw_ids {
@@ -242,17 +280,51 @@ async fn store_draft(Authenticated(user): Authenticated<User>, request: Request)
             resolved.insert(entry_id, row.0);
         }
     }
-    let client_id = client_id.ok_or_else(|| field_error("client_id", "Selecione o cliente."))?;
-    let ids = raw_ids.ok_or_else(|| field_error("time_entry_ids", "Selecione ao menos uma atividade."))?;
-    let mut parsed = Vec::with_capacity(ids.len());
-    for raw in ids {
-        let id = value_i64(raw).ok_or_else(|| field_error("time_entry_ids", "Identificador de atividade inválido."))?;
-        let case_id = *resolved.get(&id).ok_or_else(|| laravel::abort(404))?;
-        let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
-        if case.is_sealed {
-            SealedCaseView::record(user.id, &case, "invoice_queue").await?;
+    let mut resolved_expenses = std::collections::BTreeMap::<i64, i64>::new();
+    if let Some(raw_expense_ids) = raw_expense_ids {
+        for raw in raw_expense_ids {
+            let Some(expense_id) = value_i64(raw) else { continue };
+            let expense = case_expenses::one(ctx.firm.id, expense_id).await?;
+            let case_id = expense.legal_case_id.ok_or_else(|| laravel::abort(404))?;
+            if client_id.is_some_and(|client_id| expense.contact_id != Some(client_id))
+                || !LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await?
+            {
+                return Err(laravel::abort(404));
+            }
+            resolved_expenses.insert(expense_id, case_id);
         }
-        parsed.push(id);
+    }
+    let client_id = client_id.ok_or_else(|| field_error("client_id", "Selecione o cliente."))?;
+    let mut parsed = Vec::with_capacity(raw_ids.map_or(0, Vec::len));
+    if let Some(ids) = raw_ids {
+        for raw in ids {
+            let id =
+                value_i64(raw).ok_or_else(|| field_error("time_entry_ids", "Identificador de atividade inválido."))?;
+            let case_id = *resolved.get(&id).ok_or_else(|| laravel::abort(404))?;
+            let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
+            if case.is_sealed {
+                SealedCaseView::record(user.id, &case, "invoice_queue").await?;
+            }
+            parsed.push(id);
+        }
+    }
+    let mut parsed_expenses = Vec::with_capacity(raw_expense_ids.map_or(0, Vec::len));
+    if let Some(ids) = raw_expense_ids {
+        for raw in ids {
+            let id = value_i64(raw).ok_or_else(|| field_error("expense_ids", "Identificador de despesa inválido."))?;
+            let case_id = *resolved_expenses.get(&id).ok_or_else(|| laravel::abort(404))?;
+            let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
+            if case.is_sealed {
+                SealedCaseView::record(user.id, &case, "invoice_queue").await?;
+            }
+            parsed_expenses.push(id);
+        }
+    }
+    if parsed.is_empty() && parsed_expenses.is_empty() {
+        return Err(field_error(
+            "time_entry_ids",
+            "Selecione atividades ou despesas para faturar.",
+        ));
     }
     let client_is_company = match input.get("client_is_company") {
         None | Some(Value::Null) => None,
@@ -290,10 +362,11 @@ async fn store_draft(Authenticated(user): Authenticated<User>, request: Request)
     {
         return Err(field_error("competence_month", "Informe uma competência válida."));
     }
-    let _ = invoicing::create_draft(
+    let _ = invoicing::create_draft_with_expenses(
         ctx.firm.id,
         client_id,
         &parsed,
+        &parsed_expenses,
         &month,
         public_body_payer,
         client_is_company,
@@ -320,8 +393,13 @@ async fn emit(
     }
     // Parse generic JSON first so a foreign category or hidden case is resolved before malformed dates.
     let input: Value = request.parse()?;
-    let case_ids = db::query!("SELECT DISTINCT te.legal_case_id FROM invoice_items ii JOIN time_entries te ON te.firm_id=ii.firm_id AND te.id=ii.time_entry_id
-        WHERE ii.firm_id={ctx.firm.id} AND ii.invoice_id={id} AND ii.kind='tempo' ORDER BY te.legal_case_id")
+    let case_ids = db::query!("SELECT legal_case_id FROM (
+            SELECT te.legal_case_id FROM invoice_items ii JOIN time_entries te ON te.firm_id=ii.firm_id AND te.id=ii.time_entry_id
+                WHERE ii.firm_id={ctx.firm.id} AND ii.invoice_id={id} AND ii.kind='tempo'
+            UNION SELECT case_expense_id_case.legal_case_id FROM invoice_items ii
+                JOIN case_expenses case_expense_id_case ON case_expense_id_case.firm_id=ii.firm_id AND case_expense_id_case.id=ii.case_expense_id
+                WHERE ii.firm_id={ctx.firm.id} AND ii.invoice_id={id} AND ii.kind='despesa'
+        ) linked_cases ORDER BY legal_case_id")
         .select_as::<(i64,)>().await?.into_iter().map(|row| row.0).collect::<Vec<_>>();
     for case_id in case_ids {
         if !LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await? {
@@ -401,6 +479,38 @@ async fn add_time_item(
     Ok(Redirect::to(PATH))
 }
 
+async fn add_expense_item(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    request: Request,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    let client_id = db::query!(
+        "SELECT client_contact_id FROM invoices WHERE firm_id={ctx.firm.id} AND id={id} AND status='rascunho'"
+    )
+    .scalar::<i64>()
+    .await?
+    .ok_or_else(|| laravel::abort(404))?;
+    let input: ExpenseItemInput = request.parse()?;
+    let expense_id = input
+        .expense_id
+        .as_ref()
+        .and_then(value_i64)
+        .ok_or_else(|| field_error("expense_id", "Selecione uma despesa reembolsável."))?;
+    let expense = case_expenses::one(ctx.firm.id, expense_id).await?;
+    let case_id = expense.legal_case_id.ok_or_else(|| laravel::abort(404))?;
+    if expense.contact_id != Some(client_id) || !LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await? {
+        return Err(laravel::abort(404));
+    }
+    let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
+    if case.is_sealed {
+        SealedCaseView::record(user.id, &case, "invoice_draft_item").await?;
+    }
+    invoicing::add_case_expense(ctx.firm.id, id, expense_id, user.id).await?;
+    Ok(Redirect::to(PATH))
+}
+
 async fn add_manual_item(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<i64>,
@@ -427,10 +537,16 @@ async fn remove_draft_item(
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
-    let item = db::query!("SELECT ii.kind,te.legal_case_id FROM invoice_items ii LEFT JOIN time_entries te ON te.firm_id=ii.firm_id AND te.id=ii.time_entry_id
-        WHERE ii.firm_id={ctx.firm.id} AND ii.invoice_id={id} AND ii.id={item_id}")
-        .select_one_as::<(String,Option<i64>)>().await?.ok_or_else(||laravel::abort(404))?;
-    if item.0 == "tempo" {
+    let item = db::query!(
+        "SELECT ii.kind,COALESCE(te.legal_case_id,ii.legal_case_id_snapshot,e.legal_case_id) FROM invoice_items ii
+        LEFT JOIN time_entries te ON te.firm_id=ii.firm_id AND te.id=ii.time_entry_id
+        LEFT JOIN case_expenses e ON e.firm_id=ii.firm_id AND e.id=ii.case_expense_id
+        WHERE ii.firm_id={ctx.firm.id} AND ii.invoice_id={id} AND ii.id={item_id}"
+    )
+    .select_one_as::<(String, Option<i64>)>()
+    .await?
+    .ok_or_else(|| laravel::abort(404))?;
+    if item.0 == "tempo" || item.0 == "despesa" {
         let case_id = item.1.ok_or_else(|| laravel::abort(404))?;
         if !LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await? {
             return Err(laravel::abort(404));
@@ -542,7 +658,7 @@ async fn client_view(Authenticated(user): Authenticated<User>, Params(id): Param
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::view, ctx.firm.id).await?;
     let invoice=db::query!("SELECT id,status,invoice_number,issued_on::text AS issued_on,due_on::text AS due_on,competence_month::text AS competence_month,
-        gross_cents::text,irrf_cents::text,csrf_cents::text,csrf_cumulative_cents::text,iss_cents::text,net_cents::text,nsfe_number,nsfe_issued_on::text,
+        gross_cents::text,expense_cents::text,irrf_cents::text,csrf_cents::text,csrf_cumulative_cents::text,iss_cents::text,net_cents::text,nsfe_number,nsfe_issued_on::text,
         public_body_payer, (SELECT legal_form FROM firms WHERE id=invoices.firm_id)='autonomo_pf' AS autonomous,
         (SELECT tax_regime FROM firms WHERE id=invoices.firm_id)='simples_nacional' AS simples_nacional
         FROM invoices WHERE firm_id={ctx.firm.id} AND id={id} AND status IN ('emitida','cancelada')").select_as::<ClientInvoice>().await?.into_iter().next().ok_or_else(||laravel::abort(404))?;
@@ -596,6 +712,30 @@ async fn client_view(Authenticated(user): Authenticated<User>, Params(id): Param
                     "band_code":null,
                     "rate_cents":null,
                     "member_name":null
+                }),
+            ));
+            continue;
+        }
+        if item.1 == "despesa" {
+            let case_id = item.4.ok_or_else(|| laravel::abort(404))?;
+            let can_view = LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await?;
+            let sealed = if can_view {
+                let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
+                if case.is_sealed {
+                    SealedCaseView::record(user.id, &case, "invoice_client_view").await?;
+                }
+                case.is_sealed
+            } else {
+                false
+            };
+            let masked = !can_view || sealed;
+            lines.push((
+                item.0,
+                json!({
+                    "kind":"despesa","description":"Reembolso de despesas","minutes":null,"worked_on":null,
+                    "amount_cents":if masked { Value::Null } else { Value::String(item.3.to_string()) },
+                    "case_label":if masked { Some("Processo restrito") } else { item.5.as_deref() },"masked":masked,
+                    "band_code":null,"rate_cents":null
                 }),
             ));
             continue;
@@ -721,7 +861,7 @@ async fn client_view(Authenticated(user): Authenticated<User>, Params(id): Param
     lines.sort_by_key(|line| line.0);
     let lines = lines.into_iter().map(|line| line.1).collect::<Vec<_>>();
     let data = json!({"id":invoice.id,"status":invoice.status,"number":invoice.invoice_number,"issued_on":invoice.issued_on,"due_on":invoice.due_on,
-        "competence_month":invoice.competence_month,"description":description,"gross_cents":invoice.gross_cents,"irrf_cents":invoice.irrf_cents,"csrf_cents":invoice.csrf_cents,
+        "competence_month":invoice.competence_month,"description":description,"gross_cents":invoice.gross_cents,"expense_cents":invoice.expense_cents,"irrf_cents":invoice.irrf_cents,"csrf_cents":invoice.csrf_cents,
         "csrf_cumulative_cents":invoice.csrf_cumulative_cents,"iss_cents":invoice.iss_cents,"net_cents":invoice.net_cents,"nsfe_number":invoice.nsfe_number,"nsfe_issued_on":invoice.nsfe_issued_on,
         "public_body_payer":invoice.public_body_payer,"autonomous":invoice.autonomous,"simples_nacional":invoice.simples_nacional,
         "total_minutes":total_minutes,"has_free_text":lines.iter().any(|item| item["kind"] == "manual")});
@@ -777,6 +917,7 @@ struct ClientInvoice {
     due_on: Option<String>,
     competence_month: String,
     gross_cents: String,
+    expense_cents: String,
     irrf_cents: String,
     csrf_cents: String,
     csrf_cumulative_cents: String,

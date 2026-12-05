@@ -294,9 +294,10 @@ pub async fn update(firm_id: i64, expense_id: i64, input: NewExpense<'_>) -> lar
     let supplier = input.supplier.map(str::trim).map(crypt::encrypt_string).transpose()?;
     db::transaction(async |tx| {
         tx.query("SELECT id FROM firms WHERE id=$1 FOR UPDATE").bind(firm_id).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
-        let status = tx.query("SELECT status FROM case_expenses WHERE firm_id=$1 AND id=$2 FOR UPDATE")
-            .bind(firm_id).bind(expense_id).scalar::<String>().await?.ok_or_else(|| laravel::abort(404))?;
-        if status != "registrada" { return Err(field_error("expense", "Só é possível editar despesas registradas.")); }
+        let expense = tx.query("SELECT status,invoice_id FROM case_expenses WHERE firm_id=$1 AND id=$2 FOR UPDATE")
+            .bind(firm_id).bind(expense_id).select_one_as::<(String,Option<i64>)>().await?.ok_or_else(|| laravel::abort(404))?;
+        if expense.0 != "registrada" { return Err(field_error("expense", "Só é possível editar despesas registradas.")); }
+        if expense.1.is_some() { return Err(field_error("expense", "A despesa está reservada em uma fatura.")); }
         let current_payment = active_payment_entry(tx, firm_id, expense_id).await?;
         if current_payment.is_some() && !user_can_manage_tx(tx, firm_id, input.audit_user_id).await? {
             return Err(laravel::abort(403));
@@ -424,8 +425,9 @@ pub async fn cancel(
     let encrypted_reason = crypt::encrypt_string(reason.trim())?;
     db::transaction(async |tx| {
         tx.query("SELECT id FROM firms WHERE id=$1 FOR UPDATE").bind(firm_id).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
-        tx.query("SELECT id FROM case_expenses WHERE firm_id=$1 AND id=$2 AND status='registrada' FOR UPDATE")
-            .bind(firm_id).bind(expense_id).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
+        let expense = tx.query("SELECT id,invoice_id FROM case_expenses WHERE firm_id=$1 AND id=$2 AND status='registrada' FOR UPDATE")
+            .bind(firm_id).bind(expense_id).select_one_as::<(i64,Option<i64>)>().await?.ok_or_else(|| laravel::abort(404))?;
+        if expense.1.is_some() { return Err(field_error("expense", "A despesa está reservada em uma fatura.")); }
         let payment = active_payment_entry(tx, firm_id, expense_id).await?;
         if payment.is_some() && !user_can_manage_tx(tx, firm_id, audit_user_id).await? {
             return Err(laravel::abort(403));
@@ -664,16 +666,16 @@ pub async fn request_reimbursement(
             .bind(firm_id).scalar::<i64>().await?.ok_or_else(|| laravel::abort(404))?;
         let mut selected = Vec::new();
         for expense_id in &ids {
-            let row = tx.query("SELECT e.amount_cents,e.funding_state,e.status,e.reimbursable,e.incurred_on::text,lc.contact_id FROM case_expenses e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id WHERE e.firm_id=$1 AND e.id=$2 FOR UPDATE OF e")
-                .bind(firm_id).bind(expense_id).select_one_as::<(i64,String,String,bool,String,Option<i64>)>().await?.ok_or_else(|| laravel::abort(404))?;
+            let row = tx.query("SELECT e.amount_cents,e.funding_state,e.status,e.reimbursable,e.incurred_on::text,lc.contact_id,e.invoice_id FROM case_expenses e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id WHERE e.firm_id=$1 AND e.id=$2 FOR UPDATE OF e")
+                .bind(firm_id).bind(expense_id).select_one_as::<(i64,String,String,bool,String,Option<i64>,Option<i64>)>().await?.ok_or_else(|| laravel::abort(404))?;
             let already_received = tx.query("SELECT COALESCE(sum(op.firm_cents) FILTER (WHERE op.firm_entry_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM finance_entries rev WHERE rev.firm_id=op.firm_id AND rev.reverses_entry_id=op.firm_entry_id)),0)::bigint FROM case_expense_opponent_reimbursements op WHERE op.firm_id=$1 AND op.expense_id=$2")
                 .bind(firm_id).bind(expense_id).scalar::<i64>().await?.unwrap_or(0);
             let receipt = tx.query("SELECT EXISTS(SELECT 1 FROM case_expense_receipts WHERE firm_id=$1 AND expense_id=$2)").bind(firm_id).bind(expense_id).scalar::<bool>().await?.unwrap_or(false);
             let active_title = tx.query("SELECT EXISTS(SELECT 1 FROM case_expense_title_links WHERE firm_id=$1 AND expense_id=$2 AND active)")
                 .bind(firm_id).bind(expense_id).scalar::<bool>().await?.unwrap_or(false);
-            selected.push((*expense_id,row.0.saturating_sub(already_received),row.1,row.2,row.3,row.4,row.5,receipt,active_title));
+            selected.push((*expense_id,row.0.saturating_sub(already_received),row.1,row.2,row.3,row.4,row.5,receipt,active_title,row.6));
         }
-        let eligible = selected.iter().all(|row| row.2 == "adiantada_escritorio_pendente" && row.3 == "registrada" && row.4 && row.1 > 0 && !row.8);
+        let eligible = selected.iter().all(|row| row.2 == "adiantada_escritorio_pendente" && row.3 == "registrada" && row.4 && row.1 > 0 && !row.8 && row.9.is_none());
         if !eligible { return Err(field_error("expense_ids", "Selecione despesas adiantadas pelo escritório ainda não reembolsadas.")); }
         let missing = selected.iter().filter(|row| !row.7).map(|row| row.0.to_string()).collect::<Vec<_>>();
         if !missing.is_empty() { return Err(field_error("missing_receipts", &format!("Inclua ao menos um comprovante nas despesas: {}.", missing.join(", ")))); }
@@ -885,8 +887,7 @@ pub(crate) async fn restore_client_fund_expense_tx(
 }
 
 pub async fn list_unbilled_reimbursable(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<Expense>> {
-    // TODO(#45): use this per-client queue when assembling invoices. Eligibility is applied in
-    // SQL before any page/limit so older valid expenses cannot disappear behind ineligible rows.
+    // Eligibility is applied in SQL before ordering so older valid expenses are never hidden behind ineligible rows.
     let rows = db::query!(
         "SELECT e.id,e.legal_case_id,CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE COALESCE(lc.case_number,lc.title) END AS case_reference,
             lc.contact_id,c.name AS contact_name,e.incurred_on::text AS incurred_on,
@@ -903,7 +904,7 @@ pub async fn list_unbilled_reimbursable(firm_id: i64, contact_id: i64) -> larave
          FROM case_expenses e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
          LEFT JOIN contacts c ON c.firm_id=lc.firm_id AND c.id=lc.contact_id
          JOIN finance_categories fc ON fc.firm_id=e.firm_id AND fc.id=e.category_id
-         WHERE e.firm_id={firm_id} AND lc.contact_id={contact_id} AND e.status='registrada'
+         WHERE e.firm_id={firm_id} AND lc.contact_id={contact_id} AND e.status='registrada' AND e.invoice_id IS NULL
            AND e.funding_state='adiantada_escritorio_pendente' AND e.reimbursable
            AND EXISTS(SELECT 1 FROM case_expense_receipts r WHERE r.firm_id=e.firm_id AND r.expense_id=e.id)
            AND NOT EXISTS(SELECT 1 FROM case_expense_title_links l WHERE l.firm_id=e.firm_id AND l.expense_id=e.id AND l.active)

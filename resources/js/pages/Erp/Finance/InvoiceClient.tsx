@@ -12,6 +12,7 @@ type Invoice = {
     competence_month: string;
     description: string;
     gross_cents: string;
+    expense_cents: string;
     irrf_cents: string;
     csrf_cents: string;
     csrf_cumulative_cents: string;
@@ -167,11 +168,12 @@ export default function InvoiceClientPage({ invoice, items }: { invoice: Invoice
                     {text.taxSummary}
                 </h2>
                 <dl>
-                    <Row label={text.grossAmount} value={money(invoice.gross_cents)} />
+                    <Row label={text.feeGrossAmount} value={money(invoice.gross_cents)} />
                     <Row label={text.irrfWithheld} value={`− ${money(invoice.irrf_cents)}`} />
                     <Row label={text.csrfMonthly} value={money(invoice.csrf_cumulative_cents)} />
                     <Row label={text.csrfThisInvoice} value={`− ${money(invoice.csrf_cents)}`} />
                     <Row label={text.issWithheld} value={`− ${money(invoice.iss_cents)}`} />
+                    <Row label={text.reimbursementSubtotalAmount} value={money(invoice.expense_cents)} />
                     {invoice.status === 'cancelada' ? (
                         <Row label={text.noAmountDue} value="R$ 0,00" strong />
                     ) : (

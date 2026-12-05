@@ -1946,7 +1946,7 @@ pub async fn cancel_title(firm_id: i64, title_id: i64, reason: &str, audit_user_
     db::transaction(async |tx| {
         tx.query("SELECT id FROM firms WHERE id=$1 FOR UPDATE").bind(firm_id).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
         let row = tx.query("SELECT kind,status FROM finance_titles WHERE firm_id=$1 AND id=$2 FOR UPDATE").bind(firm_id).bind(title_id).select_one_as::<(String,String)>().await?.ok_or_else(|| laravel::abort(404))?;
-        if tx.query("SELECT EXISTS(SELECT 1 FROM invoices WHERE firm_id=$1 AND receivable_title_id=$2)")
+        if tx.query("SELECT EXISTS(SELECT 1 FROM invoices WHERE firm_id=$1 AND (receivable_title_id=$2 OR expense_receivable_title_id=$2))")
             .bind(firm_id).bind(title_id).scalar::<bool>().await?.unwrap_or(false) {
             let mut errors = InvalidInput::new();
             errors.add("reason", "Título vinculado à fatura; cancele pela fatura.");
@@ -1988,7 +1988,7 @@ pub async fn cancel_title_in_transaction(
         .await?
         .ok_or_else(|| laravel::abort(404))?;
     let invoice_linked = tx
-        .query("SELECT EXISTS(SELECT 1 FROM invoices WHERE firm_id=$1 AND receivable_title_id=$2)")
+        .query("SELECT EXISTS(SELECT 1 FROM invoices WHERE firm_id=$1 AND (receivable_title_id=$2 OR expense_receivable_title_id=$2))")
         .bind(firm_id)
         .bind(title_id)
         .scalar::<bool>()
