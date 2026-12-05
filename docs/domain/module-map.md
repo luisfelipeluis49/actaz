@@ -31,6 +31,6 @@
 
 ## 4. ERP – ADM / Administrativo (`adm`)
 - **Agenda & Tasks** (shared board)
-- **Finances**: [firm-scoped accounts, append-only ledger, CRM links, fiscal settings, personal-spending separation and the minimum Livro-Caixa page/export](../adr/0035-finance-core.md); [accounts payable and receivable titles, installments, settlement ledger entries, reversals, and CSV export](../adr/0037-finance-payables-receivables.md). Interest/reminders wait for #48, boleto/PIX for #46, and third-party subledger rules for #134.
+- **Finances**: [firm-scoped accounts, append-only ledger, CRM links, fiscal settings, personal-spending separation and the minimum Livro-Caixa page/export](../adr/0035-finance-core.md); [OFX/CSV statement import, encrypted bank memos, one-to-one ledger matching, unmatch history and cutoff-date summaries](../adr/0038-bank-reconciliation.md); [accounts payable and receivable titles, installments, settlement ledger entries, reversals, and CSV export](../adr/0037-finance-payables-receivables.md). Interest/reminders wait for #48, boleto/PIX for #46, and third-party subledger rules for #134.
 - **Roles & Permissions**: two-tier RBAC (Profiles + Permissions), scoping by practice area/client/case value/module, LGPD/EOAB confidentiality controls, user lifecycle & instant revocation, segregation of duties, audit log
 - **Reports**: conversion, losses, KPIs, finances, win-rate, tasks
