@@ -33,11 +33,11 @@ struct State {
     open: bool,
     lost_on: Option<Date>,
     last_activity: Option<Date>,
-    closed_on: Option<Date>,
     linked: bool,
     anonymized: bool,
     client_fund_balance_outstanding: bool,
-    client_fund_activity_on: Option<Date>,
+    finance_obligation_live: bool,
+    finance_retention_until: Option<Date>,
 }
 
 #[derive(serde::Serialize)]
@@ -48,17 +48,14 @@ pub struct Due {
 
 impl State {
     fn due(&self) -> Option<Due> {
-        let (basis, on) = if self.anonymized {
+        if self.anonymized || self.finance_obligation_live || self.client_fund_balance_outstanding {
             return None;
-        } else if self.client {
-            if self.open || self.client_fund_balance_outstanding {
+        }
+        let (basis, default_on) = if self.client {
+            if self.open {
                 return None;
             }
-            let mut on = add_years_cc132(self.closed_on?, 5);
-            if let Some(activity_on) = self.client_fund_activity_on {
-                on = on.max(add_years_cc132(activity_on, 5));
-            }
-            (Basis::ClientClosed, on)
+            (Basis::ClientClosed, self.finance_retention_until?)
         } else if self.linked {
             // A lead linked to Law or Domicílio cannot be deleted without modifying M1 records.
             return None;
@@ -67,6 +64,7 @@ impl State {
         } else {
             (Basis::LostLead, add_months_cc132(self.lost_on?, 6))
         };
+        let on = self.finance_retention_until.map_or(default_on, |date| date.max(default_on));
         Some(Due { basis, on })
     }
 }
@@ -78,7 +76,7 @@ async fn state(firm_id: i64, contact_id: i64) -> laravel::Result<Option<State>> 
                 (c.contact_type = 'client' OR COALESCE(o.won, false)) AS client,
                 COALESCE(o.open, false) AS open, o.lost_on,
                 GREATEST((c.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date,
-                         i.last_on) AS last_activity, l.closed_on,
+                         i.last_on) AS last_activity,
                 (l.linked OR EXISTS (SELECT 1 FROM domicilio_clients d
                     WHERE d.firm_id = c.firm_id AND d.contact_id = c.id)) AS linked
                 ,(
@@ -90,14 +88,14 @@ async fn state(firm_id: i64, contact_id: i64) -> laravel::Result<Option<State>> 
                         WHERE s.firm_id=c.firm_id AND s.contact_id=c.id
                           AND NOT EXISTS(SELECT 1 FROM client_fund_statement_reversals sr WHERE sr.firm_id=s.firm_id AND sr.statement_id=s.id)),0)
                 ) <> 0 AS client_fund_balance_outstanding,
-                (SELECT max(activity_on) FROM (
-                    SELECT r.cleared_on AS activity_on FROM client_fund_receipts r WHERE r.firm_id=c.firm_id AND r.contact_id=c.id
-                    UNION ALL SELECT s.transferred_on FROM client_fund_statements s WHERE s.firm_id=c.firm_id AND s.contact_id=c.id
-                    UNION ALL SELECT sr.reversed_on FROM client_fund_statement_reversals sr JOIN client_fund_statements s ON s.firm_id=sr.firm_id AND s.id=sr.statement_id WHERE s.firm_id=c.firm_id AND s.contact_id=c.id
-                    UNION ALL SELECT rr.reversed_on FROM client_fund_receipt_reversals rr JOIN client_fund_receipts r ON r.firm_id=rr.firm_id AND r.id=rr.receipt_id WHERE r.firm_id=c.firm_id AND r.contact_id=c.id
-                    UNION ALL SELECT a.created_at::date FROM fee_retention_authorizations a WHERE a.firm_id=c.firm_id AND a.contact_id=c.id
-                    UNION ALL SELECT a.revoked_at::date FROM fee_retention_authorizations a WHERE a.firm_id=c.firm_id AND a.contact_id=c.id AND a.revoked_at IS NOT NULL
-                ) fund_activity) AS client_fund_activity_on
+                (EXISTS(SELECT 1 FROM finance_titles t JOIN finance_title_links tl ON tl.firm_id=t.firm_id AND tl.title_id=t.id
+                    WHERE tl.firm_id=c.firm_id AND tl.contact_id=c.id AND t.status IN ('aberto','parcial'))
+                 OR EXISTS(SELECT 1 FROM finance_charges ch JOIN finance_title_links tl ON tl.firm_id=ch.firm_id AND tl.title_id=ch.title_id
+                    WHERE tl.firm_id=c.firm_id AND tl.contact_id=c.id AND ch.status NOT IN ('recebido','cancelado','refundado','pago_apos_cancelamento','pago_simulado'))
+                 OR EXISTS(SELECT 1 FROM case_fee_events e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
+                    WHERE e.firm_id=c.firm_id AND (e.client_contact_id=c.id OR lc.contact_id=c.id)
+                      AND e.stage NOT IN ('receita_realizada','cancelado'))) AS finance_obligation_live,
+                finance_document_retention_until(c.firm_id,c.id,NULL) AS finance_retention_until
          FROM contacts c
          CROSS JOIN LATERAL (
              SELECT bool_or(status = 'won') AS won, bool_or(status = 'open') AS open,
@@ -135,7 +133,13 @@ pub async fn request_erasure(firm_id: i64, contact_id: i64, actor_id: i64) -> la
             return Err(laravel::abort(404));
         }
         let state = state(firm_id, contact_id).await?.ok_or_else(|| laravel::abort(404))?;
-        if state.client || state.linked || state.anonymized {
+        if state.client
+            || state.linked
+            || state.anonymized
+            || state.finance_obligation_live
+            || state.client_fund_balance_outstanding
+            || state.finance_retention_until.is_some_and(|date| today < date)
+        {
             audit(
                 firm_id,
                 contact_id,

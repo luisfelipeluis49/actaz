@@ -2315,3 +2315,26 @@ async fn client_anonymization_keeps_client_fund_records(app: Application) -> lar
     );
     Ok(())
 }
+
+#[laravel::test]
+async fn client_fund_statement_starts_the_shared_financial_retention_window(app: Application) -> laravel::Result<()> {
+    let (firm, admin, member_id) = setup(&app).await?;
+    let contact = client(firm.id, "Cliente com prestação encerrada").await?;
+    query!("UPDATE contacts SET contract_mandate_ended_on='2020-01-01' WHERE firm_id={firm.id} AND id={contact}")
+        .update()
+        .await?;
+    let holding = account(firm.id, &admin, "transitoria_terceiros", "Custódia de retenção").await?;
+    let office = account(firm.id, &admin, "banco", "Conta da sociedade").await?;
+    let destination = account(firm.id, &admin, "banco", "Conta de transferência").await?;
+    let receipt_id = receipt(firm.id, &admin, member_id, contact, holding, None, "2027-05-10", 2_500).await?;
+    client_funds::create_statement(firm.id, client_funds::NewStatement {
+        receipt_ids: &[receipt_id], fee_cents: 0, authorization_id: None, expense_ids: &[],
+        tax_cents: 0, tax_description: None, holding_account_id: holding, firm_account_id: office,
+        destination_account_id: destination, transferred_on: "2027-05-11", proof_reference: "TRF retenção",
+        created_by: member_id, audit_user_id: admin.id,
+    }).await?;
+    assert_eq!(client_funds::client_fund_balances(firm.id).await?[0].balance_cents, "0");
+    assert_eq!(crm_retention::sweep_firm(firm.id, date("2032-12-31")).await?, 0);
+    assert_eq!(crm_retention::sweep_firm(firm.id, date("2033-01-01")).await?, 1);
+    Ok(())
+}

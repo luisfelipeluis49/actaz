@@ -554,17 +554,14 @@ pub async fn delete_receipt(firm_id: i64, receipt_id: i64, audit_user_id: i64) -
             .bind(firm_id).bind(receipt_id).scalar::<i64>().await?
             .ok_or_else(|| laravel::abort(404))?;
         let row = tx.query("SELECT r.storage_key,r.expense_id,
-            (NOT f.finance_tax_proceeding_open AND (
-              (e.status='registrada' AND e.paid_on IS NULL
-               AND (r.created_at AT TIME ZONE 'America/Sao_Paulo') > (now() AT TIME ZONE 'America/Sao_Paulo')-interval '24 hours'
-               AND NOT EXISTS(SELECT 1 FROM case_expense_payment_links p WHERE p.firm_id=r.firm_id AND p.expense_id=r.expense_id)
-               AND NOT EXISTS(SELECT 1 FROM case_expense_title_links l WHERE l.firm_id=r.firm_id AND l.expense_id=r.expense_id)
-               AND NOT EXISTS(SELECT 1 FROM case_expense_opponent_reimbursements o WHERE o.firm_id=r.firm_id AND o.expense_id=r.expense_id)
-               AND NOT EXISTS(SELECT 1 FROM case_expense_settlement_allocations a WHERE a.firm_id=r.firm_id AND a.expense_id=r.expense_id))
-              OR (now() AT TIME ZONE 'America/Sao_Paulo')::date >
-                 (make_date(EXTRACT(YEAR FROM (r.created_at AT TIME ZONE 'America/Sao_Paulo'))::int+6,1,1)-1)
-            )) AS can_delete
+            (NOT f.finance_tax_proceeding_open AND (now() AT TIME ZONE 'America/Sao_Paulo')::date >=
+                finance_document_retention_until(r.firm_id,lc.contact_id,GREATEST(
+                    (r.created_at AT TIME ZONE 'America/Sao_Paulo')::date,e.paid_on,
+                    (SELECT max(o.received_on) FROM case_expense_opponent_reimbursements o WHERE o.firm_id=e.firm_id AND o.expense_id=e.id),
+                    (SELECT max(s.paid_on) FROM case_expense_settlement_allocations a JOIN finance_title_settlements s ON s.firm_id=a.firm_id AND s.id=a.settlement_id WHERE a.firm_id=e.firm_id AND a.expense_id=e.id),
+                    (SELECT max(i.issued_on) FROM invoices i WHERE i.firm_id=e.firm_id AND i.id=e.invoice_id))) AS can_delete
             FROM case_expense_receipts r JOIN case_expenses e ON e.firm_id=r.firm_id AND e.id=r.expense_id
+            JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
             JOIN firms f ON f.id=r.firm_id WHERE r.firm_id=$1 AND r.id=$2 FOR UPDATE OF r,e")
             .bind(firm_id).bind(receipt_id).select_one_as::<(String,i64,bool)>().await?
             .ok_or_else(||laravel::abort(404))?;
