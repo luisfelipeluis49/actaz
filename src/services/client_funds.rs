@@ -445,6 +445,13 @@ pub async fn create_statement(firm_id: i64, input: NewStatement<'_>) -> laravel:
                   AND NOT EXISTS(SELECT 1 FROM client_fund_statement_expenses s WHERE s.firm_id=e.firm_id AND s.expense_id=e.id)
                 FOR UPDATE OF e")
                 .bind(firm_id).bind(expense_id).bind(contact_id).select_one_as::<ExpenseSnapshot>().await?.ok_or_else(|| laravel::abort(404))?;
+            if let Some(title_id) = row.title_id {
+                let linked = tx.query("SELECT expense_id FROM case_expense_title_links WHERE firm_id=$1 AND title_id=$2 AND active ORDER BY expense_id")
+                    .bind(firm_id).bind(title_id).select_as::<(i64,)>().await?;
+                if linked.iter().any(|row| !expense_ids.contains(&row.0)) {
+                    return Err(field_error("expense_ids", "Selecione todas as despesas vinculadas ao mesmo título de reembolso."));
+                }
+            }
             expenses.push(row);
         }
         let gross_cents = receipts.iter().try_fold(0_i64, |total,r| total.checked_add(r.remaining_cents)).ok_or_else(|| field_error("receipt_ids", "O saldo excede o limite permitido."))?;

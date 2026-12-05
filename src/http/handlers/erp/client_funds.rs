@@ -44,6 +44,13 @@ struct ClientChoice {
 }
 
 #[derive(Serialize)]
+struct CaseChoice {
+    id: i64,
+    contact_id: Option<i64>,
+    reference: String,
+}
+
+#[derive(Serialize)]
 struct ExpenseChoice {
     id: i64,
     contact_id: i64,
@@ -69,6 +76,9 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
                 let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
                 if case.is_sealed {
                     SealedCaseView::record(user.id, &case, "client_fund_receipt").await?;
+                    row.case_reference = case.text().case_number.or(Some("Processo restrito".to_owned()));
+                } else {
+                    row.case_reference = case.case_number;
                 }
             } else {
                 row.legal_case_id = None;
@@ -78,8 +88,57 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
         }
     }
     let balances = client_funds::client_fund_balances(ctx.firm.id).await?;
-    let statements = client_funds::statements(ctx.firm.id).await?;
-    let authorizations = client_funds::fee_authorizations(ctx.firm.id).await?;
+    let mut statements = client_funds::statements(ctx.firm.id).await?;
+    let mut visible_statements = Vec::new();
+    for statement in statements {
+        let items = client_funds::statement_items(ctx.firm.id, statement.id).await?;
+        let mut can_view = true;
+        for item in items {
+            if let Some(case_id) = item.legal_case_id {
+                if !LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await? {
+                    can_view = false;
+                    break;
+                }
+            }
+        }
+        if can_view {
+            visible_statements.push(statement);
+        }
+    }
+    statements = visible_statements;
+    let mut visible_authorizations = Vec::new();
+    for authorization in client_funds::fee_authorizations(ctx.firm.id).await? {
+        if let Some(case_id) = authorization.legal_case_id {
+            if !LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await? {
+                continue;
+            }
+            let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
+            if case.is_sealed {
+                SealedCaseView::record(user.id, &case, "client_fund_authorization").await?;
+            }
+        }
+        visible_authorizations.push(authorization);
+    }
+    let authorizations = visible_authorizations;
+    let cases = LegalCase::query()
+        .filter(LegalCase::visible_to(user.id, ctx.firm.id))
+        .get()
+        .await?;
+    let mut case_options = Vec::new();
+    for case in cases {
+        let reference = case
+            .text()
+            .case_number
+            .unwrap_or_else(|| "Processo restrito".to_owned());
+        if case.is_sealed {
+            SealedCaseView::record(user.id, &case, "client_fund_case_option").await?;
+        }
+        case_options.push(CaseChoice {
+            id: case.id,
+            contact_id: case.contact_id,
+            reference,
+        });
+    }
     let firm_id = ctx.firm.id;
     let clients =
         db::query!("SELECT id,name FROM contacts WHERE firm_id={firm_id} AND contact_type='client' ORDER BY name,id")
@@ -127,7 +186,7 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
         Vec::new()
     };
     Ok(inertia::render("Erp/Finance/ClientFunds",props!{firm=>ctx.firm,receipts=>receipts,balances=>balances,statements=>statements,
-        authorizations=>authorizations,clients=>clients,accounts=>accounts,expenses=>expense_options,bank_details=>bank_details,can_manage=>can_manage})
+        authorizations=>authorizations,cases=>case_options,clients=>clients,accounts=>accounts,expenses=>expense_options,bank_details=>bank_details,can_manage=>can_manage})
         .without_ssr().encrypt_history(true).with_header("cache-control","private, no-store"))
 }
 
@@ -392,6 +451,7 @@ async fn render_statement(user: User, id: i64, component: &str) -> laravel::Resu
             if case.is_sealed {
                 SealedCaseView::record(user.id, &case, "client_fund_statement").await?;
             }
+            item.case_reference = case.text().case_number.or(Some("Processo restrito".to_owned()));
         }
     }
     Ok(
