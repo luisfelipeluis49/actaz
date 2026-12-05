@@ -8,7 +8,9 @@ use serde_json::json;
 
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::contact_consent::ContactConsent;
-use crate::models::firm::{PublicOabRegistration, PublicSiteIdentity};
+use crate::models::firm::{
+    DEFAULT_WEBSITE_TRANSFER_DESTINATION, PublicOabRegistration, PublicSiteIdentity, WebsiteTransferMechanism,
+};
 use crate::models::{FirmPolicy, User, record_activity};
 use crate::services::crm_funnel;
 use crate::support::br_phone::normalize_phone;
@@ -24,8 +26,8 @@ struct SiteIdentityInput {
     registrations: Option<String>,
     revocation_email: Option<String>,
     revocation_phone: Option<String>,
-    #[serde(default)]
-    website_assistant_enabled: bool,
+    transfer_mechanism: Option<String>,
+    transfer_destination_countries: Option<String>,
 }
 
 impl ValidatesRequest for SiteIdentityInput {
@@ -56,6 +58,10 @@ impl ValidatesRequest for SiteIdentityInput {
             .field(
                 "revocation_phone",
                 [Rule::max_length(30).message(SITE_IDENTITY_PHONE_PT_BR)],
+            )
+            .field(
+                "transfer_destination_countries",
+                [Rule::max_length(300).message(SITE_IDENTITY_TRANSFER_DESTINATION_LENGTH_PT_BR)],
             ))
     }
 }
@@ -71,6 +77,8 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
         "revocation_phone": identity.revocation_phone,
         "website_assistant_enabled": identity.website_assistant_enabled,
         "transfer_basis_confirmed_on": identity.transfer_basis_confirmed_on,
+        "transfer_mechanism": identity.transfer_mechanism.map(WebsiteTransferMechanism::key),
+        "transfer_destination_countries": identity.transfer_destination_countries.unwrap_or_else(|| DEFAULT_WEBSITE_TRANSFER_DESTINATION.to_owned()),
     });
     Ok(inertia::render(
         "Erp/Adm/SiteIdentity",
@@ -84,42 +92,63 @@ pub async fn save(
     Params(firm_id): Params<i64>,
     request: Request,
 ) -> laravel::Result<Redirect> {
-    let mut firm = FirmContext::resolve_for_user(&user).await?.firm;
+    let firm = FirmContext::resolve_for_user(&user).await?.firm;
     if firm.id != firm_id {
         return Err(laravel::abort(404));
     }
     user.authorize(FirmPolicy::manage_site_identity, &firm).await?;
 
     let input: SiteIdentityInput = request.validate().await?;
-    let previous_identity = firm.public_site_identity.clone().unwrap_or_default();
-    let confirmed_on = input
-        .website_assistant_enabled
-        .then(|| crate::services::retention::today().map(|date| date.to_string()))
+    let responsible_name = nonblank(input.responsible_name);
+    let registrations = parse_registrations(input.registrations.as_deref().unwrap_or_default())?;
+    let revocation_email = nonblank(input.revocation_email);
+    let revocation_phone = nonblank(input.revocation_phone)
+        .map(|number| normalize_phone(&number).ok_or_else(|| invalid("revocation_phone", SITE_IDENTITY_PHONE_PT_BR)))
         .transpose()?;
-    let assistant_was_enabled = previous_identity.website_assistant_is_enabled();
-    let identity = PublicSiteIdentity {
-        responsible_name: nonblank(input.responsible_name),
-        registrations: parse_registrations(input.registrations.as_deref().unwrap_or_default())?,
-        revocation_email: nonblank(input.revocation_email),
-        revocation_phone: nonblank(input.revocation_phone)
-            .map(|number| {
-                normalize_phone(&number).ok_or_else(|| invalid("revocation_phone", SITE_IDENTITY_PHONE_PT_BR))
-            })
-            .transpose()?,
-        website_assistant_enabled: input.website_assistant_enabled,
-        transfer_basis_confirmed_on: confirmed_on.or_else(|| previous_identity.transfer_basis_confirmed_on.clone()),
-        transfer_basis_confirmed_by: if input.website_assistant_enabled {
-            Some(user.id)
-        } else {
-            previous_identity.transfer_basis_confirmed_by
-        },
+    let transfer_mechanism = match input.transfer_mechanism.as_deref() {
+        Some("anpd_standard_contractual_clauses") => Some(WebsiteTransferMechanism::AnpdStandardContractualClauses),
+        Some(value) if !value.trim().is_empty() => {
+            return Err(invalid("transfer_mechanism", SITE_IDENTITY_TRANSFER_MECHANISM_PT_BR));
+        }
+        _ => None,
     };
+    let transfer_destination_countries = input.transfer_destination_countries;
 
-    let published = identity.missing().is_empty();
-    let assistant_is_enabled = identity.website_assistant_is_enabled();
     db::transaction(async |tx| {
-        // Contact intake takes this same firm lock before it can record consent.
         crm_funnel::lock_funnel(tx, firm_id).await?;
+        let mut firm = tx
+            .query("SELECT * FROM firms WHERE id = $1")
+            .bind(firm_id)
+            .select_one_as::<crate::models::Firm>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+        let previous_identity = firm.public_site_identity.clone().unwrap_or_default();
+        let next_transfer_mechanism = transfer_mechanism.or(previous_identity.transfer_mechanism);
+        let next_transfer_destination_countries = transfer_destination_countries
+            .map(|value| nonblank(Some(value)))
+            .unwrap_or_else(|| previous_identity.transfer_destination_countries.clone());
+        if previous_identity.website_assistant_enabled
+            && (next_transfer_mechanism != previous_identity.transfer_mechanism
+                || next_transfer_destination_countries != previous_identity.transfer_destination_countries)
+        {
+            return Err(invalid(
+                "transfer_destination_countries",
+                SITE_IDENTITY_ASSISTANT_DISABLE_BEFORE_TRANSFER_CHANGE_PT_BR,
+            ));
+        }
+        let identity = PublicSiteIdentity {
+            responsible_name,
+            registrations,
+            revocation_email,
+            revocation_phone,
+            // Assistant opt-in is changed only by the explicit assistant action endpoint.
+            website_assistant_enabled: previous_identity.website_assistant_enabled,
+            transfer_basis_confirmed_on: previous_identity.transfer_basis_confirmed_on,
+            transfer_basis_confirmed_by: previous_identity.transfer_basis_confirmed_by,
+            transfer_mechanism: next_transfer_mechanism,
+            transfer_destination_countries: next_transfer_destination_countries,
+        };
+        let published = identity.missing().is_empty();
         if identity.revocation_email.is_none()
             && identity.revocation_phone.is_none()
             && firm.legacy_revocation_contact().is_none()
@@ -143,27 +172,106 @@ pub async fn save(
             json!({ "published": published }),
         )
         .await?;
-        if assistant_is_enabled {
-            record_activity(
-                Some(firm_id),
-                Some(user.id),
-                "firm.website_assistant_transfer_basis_confirmed",
-                Some("Firm"),
-                Some(firm_id),
-                json!({ "kind": "transfer_basis_confirmed" }),
-            )
-            .await?;
-        } else if assistant_was_enabled {
-            record_activity(
-                Some(firm_id),
-                Some(user.id),
-                "firm.website_assistant_disabled",
-                Some("Firm"),
-                Some(firm_id),
-                json!({ "kind": "website_assistant_disabled" }),
-            )
-            .await?;
+        Ok(())
+    })
+    .await?;
+
+    Ok(Redirect::to(SETTINGS_PATH).with("status", SITE_IDENTITY_SAVED_PT_BR))
+}
+
+#[laravel::input]
+#[serde(deny_unknown_fields)]
+struct WebsiteAssistantInput {
+    action: String,
+}
+
+impl ValidatesRequest for WebsiteAssistantInput {
+    async fn authorize(request: &Request) -> laravel::Result<bool> {
+        Ok(request.user::<User>().await?.is_some())
+    }
+
+    async fn rules(&self, _request: &Request, rules: Rules) -> laravel::Result<Rules> {
+        Ok(rules.field(
+            "action",
+            [Rule::required().message(SITE_IDENTITY_ASSISTANT_ACTION_PT_BR)],
+        ))
+    }
+}
+
+pub async fn set_website_assistant(
+    Authenticated(user): Authenticated<User>,
+    Params(firm_id): Params<i64>,
+    request: Request,
+) -> laravel::Result<Redirect> {
+    let firm = FirmContext::resolve_for_user(&user).await?.firm;
+    if firm.id != firm_id {
+        return Err(laravel::abort(404));
+    }
+    user.authorize(FirmPolicy::manage_site_identity, &firm).await?;
+
+    let input: WebsiteAssistantInput = request.validate().await?;
+    let enable = match input.action.as_str() {
+        "enable" => true,
+        "disable" => false,
+        _ => return Err(invalid("action", SITE_IDENTITY_ASSISTANT_ACTION_PT_BR)),
+    };
+
+    db::transaction(async |tx| {
+        crm_funnel::lock_funnel(tx, firm_id).await?;
+        let mut firm = tx
+            .query("SELECT * FROM firms WHERE id = $1")
+            .bind(firm_id)
+            .select_one_as::<crate::models::Firm>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+        let mut identity = firm.public_site_identity.clone().unwrap_or_default();
+        let was_enabled = identity.website_assistant_enabled;
+
+        if enable && !was_enabled {
+            if firm.published_site_identity().is_none()
+                || identity.transfer_mechanism.is_none()
+                || identity
+                    .transfer_destination_countries
+                    .as_deref()
+                    .is_none_or(|countries| countries.trim().is_empty())
+            {
+                return Err(invalid(
+                    "transfer_destination_countries",
+                    SITE_IDENTITY_ASSISTANT_TRANSFER_REQUIRED_PT_BR,
+                ));
+            }
+            identity.website_assistant_enabled = true;
+            identity.transfer_basis_confirmed_on = Some(crate::services::retention::today()?.to_string());
+            identity.transfer_basis_confirmed_by = Some(user.id);
+        } else if !enable && was_enabled {
+            identity.website_assistant_enabled = false;
+        } else {
+            return Ok(());
         }
+
+        let action = if enable {
+            "firm.website_assistant_enabled"
+        } else {
+            "firm.website_assistant_disabled"
+        };
+        let kind = if enable {
+            "website_assistant_enabled"
+        } else {
+            "website_assistant_disabled"
+        };
+        update!(firm {
+            public_site_identity: Some(identity)
+        })
+        .await?;
+        record_activity(
+            Some(firm_id),
+            Some(user.id),
+            action,
+            Some("Firm"),
+            Some(firm_id),
+            json!({ "kind": kind }),
+        )
+        .await?;
         Ok(())
     })
     .await?;

@@ -5,19 +5,31 @@ export const siteIdentityText = {
         'Este assistente serve apenas para triagem e agendamento. Não cole detalhes de processos, senhas ou credenciais judiciais.',
     assistantSettings: {
         title: 'Assistente do site com Gemini',
-        enable: 'Ativar o assistente do site e confirmar a base para transferência internacional',
+        mechanismLabel: 'Mecanismo de transferência internacional',
+        mechanismOption:
+            'Cláusulas-padrão contratuais da ANPD (Res. 19/2024), incorporadas aos termos de processamento de dados do Google',
+        destinationLabel: 'Países de destino informados pelo escritório',
+        destinationHelp:
+            'A API do Gemini não publica o país usado para cada solicitação. Informe os destinos previstos e consulte os locais públicos de data centers do Google.',
         details:
-            'Antes de enviar dados pessoais, o escritório precisa verificar e documentar a base legal e o mecanismo de transferência aplicáveis. Para transferências pelo art. 33, II, “b”, da LGPD, o Anexo 3C do DPA do Google prevê as cláusulas-padrão brasileiras da Resolução CD/ANPD nº 19/2024 conforme a entidade contratante e a rota de transferência.',
-        sources: 'Consulte os termos aplicáveis antes de confirmar:',
+            'Antes de ativar, o administrador deve preencher e salvar o mecanismo e os destinos. A confirmação de ativação registra a data e o usuário responsável.',
+        sources: 'Consulte as fontes antes de confirmar:',
         gates: 'O envio só ocorre se a chave do Gemini e a confirmação de serviços pagos estiverem ativas na hospedagem e esta opção estiver ligada para o escritório.',
-        confirmed: 'Base de transferência confirmada em',
+        enableAction: 'Confirmar e ativar o assistente',
+        disableAction: 'Desativar o assistente',
+        enabledStatus: 'Opt-in do escritório ativo.',
+        disabledStatus: 'Opt-in do escritório inativo.',
+        confirmed: 'Confirmação de transferência registrada em',
         notConfirmed: 'A confirmação da base de transferência ainda não foi registrada.',
+        processorTermsLink: 'Termos de processamento de dados do Google',
+        destinationLocationsLink: 'Localizações de data centers do Google',
+        anpdResolutionLink: 'Resolução CD/ANPD nº 19/2024',
     },
     assistantPrivacy: {
         enabled:
-            'O assistente está habilitado para este site. Ele só envia conteúdo ao Google quando também estão ativas a chave de API e a confirmação de uso pago na hospedagem.',
+            'O assistente está habilitado para este site e a configuração da hospedagem permite o envio ao Google.',
         disabled:
-            'No momento, o assistente não está habilitado para este site e nenhuma mensagem é enviada ao Google. O envio só ocorre após habilitação pelo administrador do escritório e se a chave de API e a confirmação de uso pago estiverem ativas na hospedagem.',
+            'No momento, o assistente não está habilitado para este site e nenhuma mensagem é enviada ao Google. O envio depende do opt-in do administrador, dos dados de transferência completos e da configuração paga da hospedagem.',
         content:
             'Quando ativo, o servidor envia ao Google sua pergunta, as mensagens recentes da conversa e as informações públicas deste site. Dados informados no formulário de contato não são enviados ao assistente.',
         disclosureLead:
@@ -25,14 +37,23 @@ export const siteIdentityText = {
         processor:
             'O Google atua como operador do conteúdo enviado nos serviços pagos do Gemini. Segundo os termos pagos, o Google não usa perguntas e respostas para melhorar produtos, mas registra o conteúdo por até 55 dias para monitoramento de abuso, segurança e divulgações legais ou regulatórias obrigatórias. Conteúdo sinalizado pode ser analisado por profissionais autorizados.',
         destination:
-            'O processamento pode ocorrer fora do Brasil. Os termos não enumeram países específicos: permitem processamento ou armazenamento temporário em qualquer país onde o Google ou seus agentes mantenham instalações. A API por chave não garante uma região brasileira de processamento.',
+            'O processamento pode ocorrer fora do Brasil. Os termos não indicam o destino usado por solicitação nem garantem uma região brasileira; permitem processamento ou armazenamento temporário em qualquer país onde o Google ou seus agentes mantenham instalações.',
+        destinationConfigured: 'Destinos informados pelo escritório:',
+        destinationMissing: 'Os países de destino ainda não foram configurados pelo escritório.',
         transfer:
-            'A transferência internacional é baseada no art. 33, II, “b”, da LGPD e nas cláusulas-padrão contratuais brasileiras aprovadas pela Resolução CD/ANPD nº 19/2024 quando aplicáveis. O Anexo 3C do aditivo de proteção de dados do Google define a aplicação conforme o endereço das partes e a solução de transferência disponível; o administrador do escritório registra que verificou e documentou a base e o mecanismo aplicáveis ao contrato do escritório.',
+            'Mecanismo de transferência informado pelo escritório, conforme o art. 33, II, “b”, da LGPD e os termos de processamento do Google:',
+        transferMissing: 'O mecanismo de transferência ainda não foi configurado pelo escritório.',
         audit: 'A auditoria do escritório guarda somente metadados técnicos da chamada, como provedor, modelo, resultado, uso e identificador da solicitação; não guarda a pergunta ou a resposta.',
+        warning:
+            'Não cole detalhes de processos, senhas ou credenciais judiciais. Para tratar de uma situação específica, use o botão “Prefiro falar com a equipe”.',
         petition:
             'Além dos canais do escritório, você pode peticionar contra o controlador perante a Autoridade Nacional de Proteção de Dados (ANPD).',
         sources:
             'Fontes: termos pagos do Gemini, aditivo de proteção de dados do Google e Resolução CD/ANPD nº 19/2024.',
+        paidTermsLink: 'Termos pagos do Gemini',
+        processorTermsLink: 'Termos de processamento de dados do Google',
+        destinationLocationsLink: 'Localizações de data centers do Google',
+        anpdResolutionLink: 'Resolução CD/ANPD nº 19/2024',
     },
     settings: 'Identificação pública do site',
     missingTitle: 'O atendimento on-line do site está indisponível.',

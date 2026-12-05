@@ -130,6 +130,10 @@ async fn gemini_file_parts_use_interactions_content_types_and_reject_unsupported
                 uri: "gs://bucket/recording.mp3".into(),
                 mime_type: Some("audio/mp3".into()),
             },
+            ContentPart::File {
+                uri: "https://generativelanguage.googleapis.com/v1beta/files/testvideo0001".into(),
+                mime_type: Some("video/mp4".into()),
+            },
         ],
     };
     provider
@@ -150,6 +154,7 @@ async fn gemini_file_parts_use_interactions_content_types_and_reject_unsupported
             { "type": "document", "uri": "gs://bucket/report.pdf", "mime_type": "application/pdf" },
             { "type": "image", "uri": "gs://bucket/photo.jpg", "mime_type": "image/jpeg" },
             { "type": "audio", "uri": "gs://bucket/recording.mp3", "mime_type": "audio/mp3" },
+            { "type": "video", "uri": "https://generativelanguage.googleapis.com/v1beta/files/testvideo0001", "mime_type": "video/mp4" },
         ])
     );
 

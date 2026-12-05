@@ -3,13 +3,23 @@
 //! The assistant gives institutional information only. It never gives legal advice or analyzes a case;
 //! for anything specific it points the visitor to the team (lead form, contact page, or booking).
 
-use crate::models::FaqItem;
+use crate::config::services::Gemini;
+use crate::models::{FaqItem, Firm};
 use crate::services::agents::{
     AgentCompletion, AgentMessage, AgentTurn, CompletionRequest, LlmError, LlmProvider, MessageRole, ModelTier,
 };
 
 /// Turns of earlier conversation sent with each question.
 pub const MAX_HISTORY: usize = 10;
+
+/// One effective gate shared by the privacy disclosure and public chat endpoint.
+pub fn effective_website_assistant_enabled(gemini: &Gemini, firm: Option<&Firm>) -> bool {
+    gemini.is_configured()
+        && firm.is_some_and(|firm| {
+            firm.published_site_identity()
+                .is_some_and(|identity| identity.website_assistant_is_enabled())
+        })
+}
 
 /// Public website content the assistant may use, in pt-BR. Keep in sync with
 /// `resources/js/components/site/content.ts` and the site pages.

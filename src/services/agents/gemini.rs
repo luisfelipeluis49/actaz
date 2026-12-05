@@ -470,6 +470,8 @@ fn content_kind(mime_type: &str) -> Option<&'static str> {
         Some("image")
     } else if supported_audio_mime(&mime_type) {
         Some("audio")
+    } else if supported_video_mime(&mime_type) {
+        Some("video")
     } else {
         None
     }
@@ -498,6 +500,21 @@ fn supported_audio_mime(mime_type: &str) -> bool {
             | "audio/alaw"
             | "audio/mulaw"
             | "audio/webm"
+    )
+}
+
+fn supported_video_mime(mime_type: &str) -> bool {
+    matches!(
+        mime_type.trim().to_ascii_lowercase().as_str(),
+        "video/mp4"
+            | "video/mpeg"
+            | "video/mov"
+            | "video/avi"
+            | "video/x-flv"
+            | "video/mpg"
+            | "video/webm"
+            | "video/wmv"
+            | "video/3gpp"
     )
 }
 

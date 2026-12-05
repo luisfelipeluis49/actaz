@@ -11,12 +11,19 @@ interface Controller {
     uses_institutional_email: boolean;
 }
 
+interface AssistantTransfer {
+    mechanism: string | null;
+    destination_countries: string | null;
+}
+
 export default function Privacy({
     controller,
     assistantEnabled,
+    assistantTransfer,
 }: {
     controller: Controller | null;
     assistantEnabled: boolean;
+    assistantTransfer: AssistantTransfer | null;
 }) {
     const email = controller?.uses_institutional_email ? firm.email : controller?.email;
     const phone = controller?.phone;
@@ -44,26 +51,39 @@ export default function Privacy({
                         <p className="mt-4">
                             {siteIdentityText.assistantPrivacy.disclosureLead}{' '}
                             {siteIdentityText.assistantPrivacy.content} {siteIdentityText.assistantPrivacy.processor}{' '}
-                            {siteIdentityText.assistantPrivacy.destination} {siteIdentityText.assistantPrivacy.transfer}{' '}
-                            {siteIdentityText.assistantPrivacy.audit} Não cole detalhes de processos, senhas ou
-                            credenciais judiciais. Para tratar de uma situação específica, use o botão “Prefiro falar
-                            com a equipe”.
+                            {siteIdentityText.assistantPrivacy.destination}{' '}
+                            {assistantTransfer?.destination_countries
+                                ? siteIdentityText.assistantPrivacy.destinationConfigured +
+                                  ' ' +
+                                  assistantTransfer.destination_countries +
+                                  '.'
+                                : siteIdentityText.assistantPrivacy.destinationMissing}{' '}
+                            {assistantTransfer?.mechanism
+                                ? siteIdentityText.assistantPrivacy.transfer +
+                                  ' ' +
+                                  siteIdentityText.assistantSettings.mechanismOption
+                                : siteIdentityText.assistantPrivacy.transferMissing}{' '}
+                            {siteIdentityText.assistantPrivacy.audit} {siteIdentityText.assistantPrivacy.warning}
                         </p>
                         <p className="mt-4 text-sm">
                             {siteIdentityText.assistantPrivacy.sources}{' '}
                             <a className="underline" href="https://ai.google.dev/gemini-api/terms">
-                                Termos pagos do Gemini
+                                {siteIdentityText.assistantPrivacy.paidTermsLink}
                             </a>
                             {' · '}
                             <a className="underline" href="https://business.safety.google/processorterms/">
-                                Aditivo de proteção de dados do Google
+                                {siteIdentityText.assistantPrivacy.processorTermsLink}
+                            </a>
+                            {' · '}
+                            <a className="underline" href="https://datacenters.google/locations/">
+                                {siteIdentityText.assistantPrivacy.destinationLocationsLink}
                             </a>
                             {' · '}
                             <a
                                 className="underline"
                                 href="https://www.gov.br/anpd/pt-br/acesso-a-informacao/institucional/atos-normativos/regulamentacoes_anpd/resolucao-cd-anpd-no-19-de-23-de-agosto-de-2024"
                             >
-                                Resolução CD/ANPD nº 19/2024
+                                {siteIdentityText.assistantPrivacy.anpdResolutionLink}
                             </a>
                         </p>
                     </section>

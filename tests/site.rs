@@ -68,8 +68,14 @@ async fn enable_website_assistant(app: &Application) -> laravel::Result<()> {
             "responsible_name": "Sociedade Gammaro",
             "registrations": "SP 12345",
             "revocation_email": "privacidade@example.test",
-            "website_assistant_enabled": true,
+            "transfer_mechanism": "anpd_standard_contractual_clauses",
+            "transfer_destination_countries": "Estados Unidos e demais países onde o Google mantém infraestrutura",
         }))
+        .await
+        .assert_redirect();
+    app.post(format!("/adm/site-identity/{}/website-assistant", firm.id))
+        .acting_as(&admin)
+        .form([("action", "enable")])
         .await
         .assert_redirect();
     Ok(())

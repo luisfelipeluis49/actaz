@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 use crate::models::{FirmUser, Profile, User};
 use crate::support::br_phone::normalize_phone;
 
+pub const DEFAULT_WEBSITE_TRANSFER_DESTINATION: &str =
+    "Estados Unidos e demais países onde o Google mantém infraestrutura";
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, db::Json)]
 pub struct FaqItem {
     pub question: String,
@@ -24,12 +27,28 @@ pub struct PublicSiteIdentity {
     pub website_assistant_enabled: bool,
     pub transfer_basis_confirmed_on: Option<String>,
     pub transfer_basis_confirmed_by: Option<i64>,
+    pub transfer_mechanism: Option<WebsiteTransferMechanism>,
+    pub transfer_destination_countries: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PublicOabRegistration {
     pub number: String,
     pub state: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WebsiteTransferMechanism {
+    AnpdStandardContractualClauses,
+}
+
+impl WebsiteTransferMechanism {
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::AnpdStandardContractualClauses => "anpd_standard_contractual_clauses",
+        }
+    }
 }
 
 impl PublicSiteIdentity {
@@ -40,6 +59,11 @@ impl PublicSiteIdentity {
                 .as_deref()
                 .is_some_and(|date| !date.trim().is_empty())
             && self.transfer_basis_confirmed_by.is_some_and(|user_id| user_id > 0)
+            && self.transfer_mechanism.is_some()
+            && self
+                .transfer_destination_countries
+                .as_deref()
+                .is_some_and(|countries| !countries.trim().is_empty())
     }
 
     pub fn missing(&self) -> Vec<&'static str> {
