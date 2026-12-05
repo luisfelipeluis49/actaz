@@ -1,6 +1,6 @@
 use laravel::auth::Authenticated;
 use laravel::db;
-use laravel::http::{Download, UploadedFile};
+use laravel::http::{Download, Request, UploadedFile};
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde_json::Value;
@@ -27,11 +27,11 @@ pub fn routes(route: &mut Router) {
 }
 
 #[laravel::query]
-struct ExpenseFilters {
-    case_id: Option<i64>,
-    contact_id: Option<i64>,
-    status: Option<String>,
-    funding_state: Option<String>,
+struct ExpenseFilterTargets {
+    case_id: Option<Value>,
+    contact_id: Option<Value>,
+    status: Option<Value>,
+    funding_state: Option<Value>,
 }
 
 #[laravel::input]
@@ -91,37 +91,32 @@ struct OpponentInput {
     received_on: String,
 }
 
-async fn index(
-    Authenticated(user): Authenticated<User>,
-    Query(filters): Query<ExpenseFilters>,
-) -> laravel::Result<Page> {
+async fn index(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
-    if let Some(case_id) = filters.case_id {
+    user.authorize(FinancePolicy::view, ctx.firm.id).await?;
+    let raw: ExpenseFilterTargets = request.query().await?;
+    let case_id = target_id(raw.case_id.as_ref());
+    if raw_target_is_present(raw.case_id.as_ref()) && case_id.is_none() {
+        return Err(field_error("case_id", "Informe um processo válido."));
+    }
+    if let Some(case_id) = case_id {
         user.authorize(CaseExpensePolicy::log, ctx.firm.id).await?;
         let legal_case = visible_case(&user, ctx.firm.id, case_id).await?;
+        let contact_id = resolve_contact_filter(&raw, ctx.firm.id).await?;
+        let (status, funding) = validate_filters(&raw)?;
         return render(
             &user,
             &ctx,
             Some(legal_case.id),
-            filters.contact_id,
-            filters.status.as_deref(),
-            filters.funding_state.as_deref(),
+            contact_id,
+            status.as_deref(),
+            funding.as_deref(),
         )
         .await;
     }
-    user.authorize(FinancePolicy::view, ctx.firm.id).await?;
-    if let Some(contact_id) = filters.contact_id {
-        ensure_exists(ctx.firm.id, "contacts", contact_id).await?;
-    }
-    render(
-        &user,
-        &ctx,
-        None,
-        filters.contact_id,
-        filters.status.as_deref(),
-        filters.funding_state.as_deref(),
-    )
-    .await
+    let contact_id = resolve_contact_filter(&raw, ctx.firm.id).await?;
+    let (status, funding) = validate_filters(&raw)?;
+    render(&user, &ctx, None, contact_id, status.as_deref(), funding.as_deref()).await
 }
 
 async fn case_index(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Page> {
@@ -152,6 +147,8 @@ async fn render(
             };
         if !visible {
             expense.legal_case_id = None;
+            expense.contact_id = None;
+            expense.contact_name = None;
             expense.case_reference = "Processo restrito".to_owned();
             expense.description = "Processo restrito".to_owned();
             expense.supplier = None;
@@ -160,6 +157,7 @@ async fn render(
         }
     }
     let can_manage = FinancePolicy::manage(user, ctx.firm.id).await;
+    let can_log = CaseExpensePolicy::log(user, ctx.firm.id).await;
     let accounts = if can_manage {
         finance::accounts(ctx.firm.id).await?
     } else {
@@ -168,7 +166,7 @@ async fn render(
     let categories = finance::categories(ctx.firm.id)
         .await?
         .into_iter()
-        .filter(|category| category.nature == "despesa")
+        .filter(|category| category.nature == "despesa" && category.active)
         .collect::<Vec<_>>();
     Ok(inertia::render(
         "Erp/Finance/Expenses",
@@ -180,6 +178,7 @@ async fn render(
             case_id => case_id,
             contact_id => contact_id,
             can_manage => can_manage,
+            can_log => can_log,
             is_case_context => case_id.is_some(),
         },
     )
@@ -337,7 +336,7 @@ struct CancelExpense {
 async fn upload_receipt(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<i64>,
-    Valid(input): Valid<ReceiptInput>,
+    request: Request,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(CaseExpensePolicy::log, ctx.firm.id).await?;
@@ -348,6 +347,7 @@ async fn upload_receipt(
         expense.legal_case_id.ok_or_else(|| laravel::abort(404))?,
     )
     .await?;
+    let input: ReceiptInput = request.validate().await?;
     case_expenses::store_receipt(ctx.firm.id, id, &input.receipt, user.id).await?;
     Ok(Redirect::to(format!(
         "/erp/juridico/cases/{}/despesas",
@@ -481,6 +481,56 @@ async fn ensure_exists(firm_id: i64, table: &str, id: i64) -> laravel::Result<()
     }
     .unwrap_or(false);
     if exists { Ok(()) } else { Err(laravel::abort(404)) }
+}
+
+async fn resolve_contact_filter(raw: &ExpenseFilterTargets, firm_id: i64) -> laravel::Result<Option<i64>> {
+    let contact_id = target_id(raw.contact_id.as_ref());
+    if raw_target_is_present(raw.contact_id.as_ref()) && contact_id.is_none() {
+        return Err(field_error("contact_id", "Informe um cliente válido."));
+    }
+    if let Some(contact_id) = contact_id {
+        ensure_exists(firm_id, "contacts", contact_id).await?;
+    }
+    Ok(contact_id)
+}
+
+fn validate_filters(raw: &ExpenseFilterTargets) -> laravel::Result<(Option<String>, Option<String>)> {
+    let status = filter_text(raw.status.as_ref(), "status")?;
+    let funding = filter_text(raw.funding_state.as_ref(), "funding_state")?;
+    if status
+        .as_deref()
+        .is_some_and(|value| !["registrada", "em_reembolso", "reembolsada", "cancelada"].contains(&value))
+    {
+        return Err(field_error("status", "Selecione uma situação válida."));
+    }
+    if funding.as_deref().is_some_and(|value| {
+        ![
+            "paga_pelo_cliente",
+            "adiantada_escritorio_pendente",
+            "adiantada_escritorio_ja_reembolsada",
+        ]
+        .contains(&value)
+    }) {
+        return Err(field_error("funding_state", "Selecione um custeio válido."));
+    }
+    Ok((status, funding))
+}
+
+fn filter_text(value: Option<&Value>, field: &str) -> laravel::Result<Option<String>> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) if value.is_empty() => Ok(None),
+        Some(Value::String(value)) => Ok(Some(value.clone())),
+        _ => Err(field_error(field, "Informe um filtro válido.")),
+    }
+}
+
+fn raw_target_is_present(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => false,
+        Some(Value::String(value)) => !value.is_empty(),
+        Some(_) => true,
+    }
 }
 
 fn target_id(value: Option<&Value>) -> Option<i64> {
