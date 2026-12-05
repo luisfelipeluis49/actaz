@@ -947,6 +947,26 @@ async fn finance_pages_mask_hidden_case_and_enforce_tenant_ids_and_permissions(
     assert!(!csv.text().contains("DOC-47"));
     assert!(!csv.text().contains("4000001-11.2027.8.26.0100"));
     assert!(!csv.text().contains("Cliente confidencial"));
+    let filtered_list = app
+        .get(format!("{TITLES}?kind=receber&contact_id={}", hidden_contact.id))
+        .acting_as(&supervised)
+        .await;
+    filtered_list.assert_ok().assert_inertia();
+    assert!(filtered_list.assert_inertia().prop("titles.0.id").is_none());
+    let filtered_csv = app
+        .get(format!(
+            "/erp/financeiro/titulos.csv?kind=receber&contact_id={}",
+            hidden_contact.id
+        ))
+        .acting_as(&supervised)
+        .await;
+    assert!(
+        filtered_csv
+            .assert_ok()
+            .text()
+            .lines()
+            .all(|line| !line.starts_with(&format!("{hidden_id},")))
+    );
     for (key, value) in [
         ("category_id", other_category),
         ("default_account_id", other_account),

@@ -12,6 +12,25 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         "ALTER TABLE invoices DISABLE TRIGGER USER",
         "ALTER TABLE fee_retention_authorizations DISABLE TRIGGER USER",
         "ALTER TABLE client_fund_statements DISABLE TRIGGER USER",
+        r#"DO $$
+            DECLARE constraint_row RECORD;
+            BEGIN
+                FOR constraint_row IN
+                    SELECT conrelid::regclass AS table_name, conname
+                    FROM pg_constraint
+                    WHERE contype='c' AND (
+                        (conrelid='finance_titles'::regclass AND pg_get_constraintdef(oid) ~ '(^|[^[:alnum:]_])cancellation_reason([^[:alnum:]_]|$)') OR
+                        (conrelid='finance_entries'::regclass AND pg_get_constraintdef(oid) ~ '(^|[^[:alnum:]_])reversal_reason([^[:alnum:]_]|$)') OR
+                        (conrelid='invoices'::regclass AND pg_get_constraintdef(oid) ~ '(^|[^[:alnum:]_])cancellation_reason([^[:alnum:]_]|$)') OR
+                        (conrelid='fee_retention_authorizations'::regclass AND pg_get_constraintdef(oid) ~ '(^|[^[:alnum:]_])document_reference([^[:alnum:]_]|$)') OR
+                        (conrelid='client_fund_statements'::regclass AND pg_get_constraintdef(oid) ~ '(^|[^[:alnum:]_])proof_reference([^[:alnum:]_]|$)')
+                    )
+                LOOP
+                    EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', constraint_row.table_name, constraint_row.conname);
+                END LOOP;
+            END $$"#,
+        "ALTER TABLE fee_retention_authorizations ALTER COLUMN document_reference DROP NOT NULL",
+        "ALTER TABLE client_fund_statements ALTER COLUMN proof_reference DROP NOT NULL",
     ] {
         tx.query(sql).statement().await?;
     }
@@ -19,31 +38,51 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     let rows = tx.query("SELECT id,firm_id,cancellation_reason FROM finance_titles WHERE cancellation_reason IS NOT NULL ORDER BY id")
         .select_as::<(i64, i64, String)>().await?;
     for (id, firm_id, reason) in rows {
-        tx.query("UPDATE finance_titles SET cancellation_reason_encrypted=$1 WHERE firm_id=$2 AND id=$3")
+        tx.query("UPDATE finance_titles SET cancellation_reason_encrypted=$1,cancellation_reason=NULL WHERE firm_id=$2 AND id=$3")
             .bind(crypt::encrypt_string(&reason)?).bind(firm_id).bind(id).update().await?;
     }
-    let rows = tx.query("SELECT id,firm_id,reversal_reason FROM finance_entries WHERE reversal_reason IS NOT NULL ORDER BY id")
-        .select_as::<(i64, i64, String)>().await?;
+    let rows = tx
+        .query("SELECT id,firm_id,reversal_reason FROM finance_entries WHERE reversal_reason IS NOT NULL ORDER BY id")
+        .select_as::<(i64, i64, String)>()
+        .await?;
     for (id, firm_id, reason) in rows {
-        tx.query("UPDATE finance_entries SET reversal_reason_encrypted=$1 WHERE firm_id=$2 AND id=$3")
-            .bind(crypt::encrypt_string(&reason)?).bind(firm_id).bind(id).update().await?;
+        tx.query(
+            "UPDATE finance_entries SET reversal_reason_encrypted=$1,reversal_reason=NULL WHERE firm_id=$2 AND id=$3",
+        )
+        .bind(crypt::encrypt_string(&reason)?)
+        .bind(firm_id)
+        .bind(id)
+        .update()
+        .await?;
     }
-    let rows = tx.query("SELECT id,firm_id,cancellation_reason FROM invoices WHERE cancellation_reason IS NOT NULL ORDER BY id")
-        .select_as::<(i64, i64, String)>().await?;
+    let rows = tx
+        .query("SELECT id,firm_id,cancellation_reason FROM invoices WHERE cancellation_reason IS NOT NULL ORDER BY id")
+        .select_as::<(i64, i64, String)>()
+        .await?;
     for (id, firm_id, reason) in rows {
-        tx.query("UPDATE invoices SET cancellation_reason_encrypted=$1 WHERE firm_id=$2 AND id=$3")
-            .bind(crypt::encrypt_string(&reason)?).bind(firm_id).bind(id).update().await?;
+        tx.query(
+            "UPDATE invoices SET cancellation_reason_encrypted=$1,cancellation_reason=NULL WHERE firm_id=$2 AND id=$3",
+        )
+        .bind(crypt::encrypt_string(&reason)?)
+        .bind(firm_id)
+        .bind(id)
+        .update()
+        .await?;
     }
-    let rows = tx.query("SELECT id,firm_id,document_reference FROM fee_retention_authorizations ORDER BY id")
-        .select_as::<(i64, i64, String)>().await?;
+    let rows = tx
+        .query("SELECT id,firm_id,document_reference FROM fee_retention_authorizations ORDER BY id")
+        .select_as::<(i64, i64, String)>()
+        .await?;
     for (id, firm_id, reference) in rows {
-        tx.query("UPDATE fee_retention_authorizations SET document_reference_encrypted=$1 WHERE firm_id=$2 AND id=$3")
+        tx.query("UPDATE fee_retention_authorizations SET document_reference_encrypted=$1,document_reference=NULL WHERE firm_id=$2 AND id=$3")
             .bind(crypt::encrypt_string(&reference)?).bind(firm_id).bind(id).update().await?;
     }
-    let rows = tx.query("SELECT id,firm_id,proof_reference FROM client_fund_statements ORDER BY id")
-        .select_as::<(i64, i64, String)>().await?;
+    let rows = tx
+        .query("SELECT id,firm_id,proof_reference FROM client_fund_statements ORDER BY id")
+        .select_as::<(i64, i64, String)>()
+        .await?;
     for (id, firm_id, reference) in rows {
-        tx.query("UPDATE client_fund_statements SET proof_reference_encrypted=$1 WHERE firm_id=$2 AND id=$3")
+        tx.query("UPDATE client_fund_statements SET proof_reference_encrypted=$1,proof_reference=NULL WHERE firm_id=$2 AND id=$3")
             .bind(crypt::encrypt_string(&reference)?).bind(firm_id).bind(id).update().await?;
     }
 
@@ -142,11 +181,24 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
                     expected_nature:=CASE WHEN category_code IN ('sucumbencia_devida_advogado','sucumbencia_pendente_rateio') THEN 'passivo_terceiros'
                         ELSE CASE NEW.kind WHEN 'pagar' THEN 'despesa' WHEN 'receber' THEN 'receita' ELSE '' END END;
                     IF NOT FOUND OR category_active IS DISTINCT FROM TRUE OR nature<>expected_nature THEN RAISE EXCEPTION 'finance title requires an active compatible category'; END IF;
+                    IF NEW.default_account_id IS NOT NULL THEN
+                        SELECT active INTO account_active FROM finance_accounts WHERE firm_id=NEW.firm_id AND id=NEW.default_account_id;
+                        IF account_active IS DISTINCT FROM TRUE THEN RAISE EXCEPTION 'default account must be active'; END IF;
+                    END IF;
+                END IF;
+                IF TG_OP='UPDATE' AND (NEW.kind IS DISTINCT FROM OLD.kind OR NEW.category_id IS DISTINCT FROM OLD.category_id) THEN
+                    SELECT c.nature,c.code,c.active INTO nature,category_code,category_active FROM finance_categories c
+                        WHERE c.firm_id=NEW.firm_id AND c.id=NEW.category_id;
+                    expected_nature:=CASE WHEN category_code IN ('sucumbencia_devida_advogado','sucumbencia_pendente_rateio')
+                        THEN 'passivo_terceiros' ELSE CASE NEW.kind WHEN 'pagar' THEN 'despesa' WHEN 'receber' THEN 'receita' ELSE '' END END;
+                    IF NOT FOUND OR category_active IS DISTINCT FROM TRUE OR nature<>expected_nature THEN
+                        RAISE EXCEPTION 'finance title requires an active compatible category';
+                    END IF;
                 END IF;
                 IF TG_OP='UPDATE' AND NEW.status IS DISTINCT FROM OLD.status
                    AND COALESCE(current_setting('actaz.finance_title_status',true),'') <> 'on' AND NEW.status <> 'cancelado'
                 THEN RAISE EXCEPTION 'title status is derived from settlements'; END IF;
-                IF NEW.status='cancelado' AND OLD.status<>'cancelado' THEN
+                IF NEW.status='cancelado' AND OLD.status IS DISTINCT FROM 'cancelado' THEN
                     IF EXISTS (SELECT 1 FROM invoices i WHERE i.firm_id=OLD.firm_id AND (i.receivable_title_id=OLD.id OR i.expense_receivable_title_id=OLD.id) AND i.status<>'cancelada')
                        AND COALESCE(current_setting('actaz.invoice_cancel',true),'') <> 'on'
                     THEN RAISE EXCEPTION 'cancele pela fatura'; END IF;

@@ -692,6 +692,7 @@ async fn masked_titles(user: &User, firm_id: i64, kind: &str) -> laravel::Result
             title.case_reference = Some("Processo restrito".to_owned());
             title.description = "Processo restrito".to_owned();
             title.contact_name = Some("Processo restrito".to_owned());
+            title.contact_id = None;
             title.document_number = None;
             continue;
         }
@@ -708,12 +709,14 @@ async fn masked_titles(user: &User, firm_id: i64, kind: &str) -> laravel::Result
                 title.case_reference = Some("Processo restrito".to_owned());
                 title.description = "Processo restrito".to_owned();
                 title.contact_name = Some("Processo restrito".to_owned());
+                title.contact_id = None;
                 title.document_number = None;
             }
         } else {
             title.case_reference = Some("Processo restrito".to_owned());
             title.description = "Processo restrito".to_owned();
             title.contact_name = Some("Processo restrito".to_owned());
+            title.contact_id = None;
             title.document_number = None;
         }
     }
