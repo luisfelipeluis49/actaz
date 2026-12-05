@@ -6,7 +6,7 @@ use laravel::prelude::*;
 use serde_json::Value;
 
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::{CaseExpensePolicy, FinancePolicy, FirmUser, LegalCase, LegalCasePolicy, User};
+use crate::models::{CaseExpensePolicy, FinancePolicy, FirmUser, LegalCase, LegalCasePolicy, SealedCaseView, User};
 use crate::services::{case_expenses, finance};
 
 const PATH: &str = "/erp/financeiro/despesas";
@@ -32,6 +32,7 @@ struct ExpenseFilterTargets {
     contact_id: Option<Value>,
     status: Option<Value>,
     funding_state: Option<Value>,
+    page: Option<Value>,
 }
 
 #[laravel::input]
@@ -99,6 +100,10 @@ async fn index(Authenticated(user): Authenticated<User>, request: Request) -> la
     if raw_target_is_present(raw.case_id.as_ref()) && case_id.is_none() {
         return Err(field_error("case_id", "Informe um processo válido."));
     }
+    let page = target_id(raw.page.as_ref()).unwrap_or(1).clamp(1, i64::from(u32::MAX)) as u32;
+    if raw_target_is_present(raw.page.as_ref()) && target_id(raw.page.as_ref()).is_none() {
+        return Err(field_error("page", "Informe uma página válida."));
+    }
     if let Some(case_id) = case_id {
         user.authorize(CaseExpensePolicy::log, ctx.firm.id).await?;
         let legal_case = visible_case(&user, ctx.firm.id, case_id).await?;
@@ -111,19 +116,29 @@ async fn index(Authenticated(user): Authenticated<User>, request: Request) -> la
             contact_id,
             status.as_deref(),
             funding.as_deref(),
+            page,
         )
         .await;
     }
     let contact_id = resolve_contact_filter(&raw, ctx.firm.id).await?;
     let (status, funding) = validate_filters(&raw)?;
-    render(&user, &ctx, None, contact_id, status.as_deref(), funding.as_deref()).await
+    render(
+        &user,
+        &ctx,
+        None,
+        contact_id,
+        status.as_deref(),
+        funding.as_deref(),
+        page,
+    )
+    .await
 }
 
 async fn case_index(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(CaseExpensePolicy::log, ctx.firm.id).await?;
     let legal_case = visible_case(&user, ctx.firm.id, id).await?;
-    render(&user, &ctx, Some(legal_case.id), None, None, None).await
+    render(&user, &ctx, Some(legal_case.id), None, None, None, 1).await
 }
 
 async fn render(
@@ -133,28 +148,12 @@ async fn render(
     contact_id: Option<i64>,
     status: Option<&str>,
     funding_state: Option<&str>,
+    page: u32,
 ) -> laravel::Result<Page> {
-    let mut expenses = case_expenses::list(ctx.firm.id, case_id, contact_id, status, funding_state).await?;
-    for expense in &mut expenses {
-        let visible =
-            match LegalCase::find_visible(user.id, ctx.firm.id, expense.legal_case_id.unwrap_or_default()).await {
-                Ok(legal_case) if LegalCasePolicy::view(user, &legal_case).await => {
-                    let text = legal_case.text();
-                    expense.case_reference = text.case_number.unwrap_or(text.title);
-                    true
-                }
-                _ => false,
-            };
-        if !visible {
-            expense.legal_case_id = None;
-            expense.contact_id = None;
-            expense.contact_name = None;
-            expense.case_reference = "Processo restrito".to_owned();
-            expense.description = "Processo restrito".to_owned();
-            expense.supplier = None;
-        } else {
-            expense.receipts = case_expenses::receipts(ctx.firm.id, expense.id).await?;
-        }
+    let mut expense_page =
+        case_expenses::list(ctx.firm.id, user.id, case_id, contact_id, status, funding_state, page).await?;
+    for expense in &mut expense_page.items {
+        expense.receipts = case_expenses::receipts(ctx.firm.id, expense.id).await?;
     }
     let can_manage = FinancePolicy::manage(user, ctx.firm.id).await;
     let can_log = CaseExpensePolicy::log(user, ctx.firm.id).await;
@@ -172,7 +171,11 @@ async fn render(
         "Erp/Finance/Expenses",
         props! {
             firm => ctx.firm.clone(),
-            expenses => expenses,
+            expenses => expense_page.items,
+            page => expense_page.page,
+            per_page => expense_page.per_page,
+            total => expense_page.total,
+            total_cents => expense_page.total_cents,
             accounts => accounts,
             categories => categories,
             case_id => case_id,
@@ -377,19 +380,26 @@ async fn download_receipt(
         .await?
         .ok_or_else(|| laravel::abort(404))?;
     let expense = case_expenses::one(ctx.firm.id, expense_id).await?;
-    visible_case(
+    let legal_case = visible_case(
         &user,
         ctx.firm.id,
         expense.legal_case_id.ok_or_else(|| laravel::abort(404))?,
     )
     .await?;
-    let (bytes, mime, _name) = case_expenses::download_receipt(ctx.firm.id, id).await?;
+    SealedCaseView::record(
+        user.id,
+        &legal_case,
+        crate::models::sealed_case_view::SURFACE_CASE_EXPENSE_RECEIPT,
+    )
+    .await?;
+    let (bytes, mime, name) = case_expenses::download_receipt(ctx.firm.id, id).await?;
+    let disposition = case_expenses::receipt_content_disposition(&name, &mime);
     Ok(Download::new("comprovante", bytes)
         .content_type(&mime)
         .with_headers([
-            ("content-disposition", "attachment; filename=\"comprovante\""),
-            ("x-content-type-options", "nosniff"),
-            ("cache-control", "private, no-store"),
+            ("content-disposition", disposition),
+            ("x-content-type-options", "nosniff".to_owned()),
+            ("cache-control", "private, no-store".to_owned()),
         ])
         .into_response())
 }

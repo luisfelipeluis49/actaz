@@ -20,7 +20,8 @@ pub struct CaseExpense {
     pub funding_state: String,
     pub status: String,
     pub paid_on: Option<civil::Date>,
-    pub cancellation_reason: Option<String>,
+    #[serde(skip)]
+    pub cancellation_reason_encrypted: Option<String>,
     pub created_by: i64,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
@@ -38,6 +39,8 @@ pub struct CaseExpenseReceipt {
     pub mime_type: String,
     #[serde(skip)]
     pub original_name_encrypted: String,
+    #[serde(skip)]
+    pub data_key_encrypted: String,
     pub created_at: Timestamp,
 }
 

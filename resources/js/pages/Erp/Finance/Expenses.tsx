@@ -30,6 +30,10 @@ type Expense = {
 type Props = {
     firm: { name: string };
     expenses: Expense[];
+    page: number;
+    per_page: number;
+    total: number;
+    total_cents: string;
     accounts: Account[];
     categories: Category[];
     case_id: number | null;
@@ -256,57 +260,55 @@ function ExpenseRow({
                         </form>
                     </details>
                 )}
-                {canManage &&
-                    expense.funding_state === 'adiantada_escritorio_pendente' &&
-                    expense.status !== 'cancelada' && (
-                        <form
-                            className="mt-3 grid gap-2"
-                            onSubmit={(event) => {
-                                event.preventDefault();
-                                opponentForm.transform((data) => ({ ...data, account_id: Number(data.account_id) }));
-                                opponentForm.post(`${url}/reembolso-parte-contraria`);
-                            }}
+                {canManage && expense.status !== 'cancelada' && (
+                    <form
+                        className="mt-3 grid gap-2"
+                        onSubmit={(event) => {
+                            event.preventDefault();
+                            opponentForm.transform((data) => ({ ...data, account_id: Number(data.account_id) }));
+                            opponentForm.post(`${url}/reembolso-parte-contraria`);
+                        }}
+                    >
+                        <p className="text-sm font-medium">Reembolso pela parte contrária</p>
+                        <label htmlFor={`opp-account-${expense.id}`}>Conta de entrada</label>
+                        <select
+                            id={`opp-account-${expense.id}`}
+                            className={inputClass}
+                            value={opponentForm.data.account_id}
+                            onChange={(event) => opponentForm.setData('account_id', event.target.value)}
                         >
-                            <p className="text-sm font-medium">Reembolso pela parte contrária</p>
-                            <label htmlFor={`opp-account-${expense.id}`}>Conta de entrada</label>
-                            <select
-                                id={`opp-account-${expense.id}`}
-                                className={inputClass}
-                                value={opponentForm.data.account_id}
-                                onChange={(event) => opponentForm.setData('account_id', event.target.value)}
-                            >
-                                {accounts
-                                    .filter((account) => account.active)
-                                    .map((account) => (
-                                        <option key={account.id} value={account.id}>
-                                            {account.name}
-                                        </option>
-                                    ))}
-                            </select>
-                            <label htmlFor={`opp-amount-${expense.id}`}>Valor (R$)</label>
-                            <input
-                                id={`opp-amount-${expense.id}`}
-                                className={inputClass}
-                                inputMode="decimal"
-                                value={opponentForm.data.amount_brl}
-                                onChange={(event) => opponentForm.setData('amount_brl', event.target.value)}
-                                required
-                            />
-                            <label htmlFor={`opp-date-${expense.id}`}>Data recebida</label>
-                            <input
-                                id={`opp-date-${expense.id}`}
-                                className={inputClass}
-                                type="date"
-                                value={opponentForm.data.received_on}
-                                onChange={(event) => opponentForm.setData('received_on', event.target.value)}
-                                required
-                            />
-                            <button className={buttonClass} disabled={opponentForm.processing}>
-                                Registrar recebimento
-                            </button>
-                            <ErrorMessages errors={opponentForm.errors} />
-                        </form>
-                    )}
+                            {accounts
+                                .filter((account) => account.active)
+                                .map((account) => (
+                                    <option key={account.id} value={account.id}>
+                                        {account.name}
+                                    </option>
+                                ))}
+                        </select>
+                        <label htmlFor={`opp-amount-${expense.id}`}>Valor (R$)</label>
+                        <input
+                            id={`opp-amount-${expense.id}`}
+                            className={inputClass}
+                            inputMode="decimal"
+                            value={opponentForm.data.amount_brl}
+                            onChange={(event) => opponentForm.setData('amount_brl', event.target.value)}
+                            required
+                        />
+                        <label htmlFor={`opp-date-${expense.id}`}>Data recebida</label>
+                        <input
+                            id={`opp-date-${expense.id}`}
+                            className={inputClass}
+                            type="date"
+                            value={opponentForm.data.received_on}
+                            onChange={(event) => opponentForm.setData('received_on', event.target.value)}
+                            required
+                        />
+                        <button className={buttonClass} disabled={opponentForm.processing}>
+                            Registrar recebimento
+                        </button>
+                        <ErrorMessages errors={opponentForm.errors} />
+                    </form>
+                )}
             </td>
         </tr>
     );
@@ -315,6 +317,10 @@ function ExpenseRow({
 export default function Expenses({
     firm,
     expenses,
+    page: currentPage,
+    per_page: perPage,
+    total: filteredTotal,
+    total_cents: totalCents,
     accounts,
     categories,
     case_id,
@@ -350,7 +356,6 @@ export default function Expenses({
             ),
         [expenses],
     );
-    const total = expenses.reduce((sum, expense) => sum + BigInt(expense.amount_cents), 0n).toString();
     const selectedClientId =
         selected.length > 0 ? filteredEligible.find((expense) => expense.id === selected[0])?.contact_id : null;
     const submitCreate = (event: FormEvent) => {
@@ -596,7 +601,9 @@ export default function Expenses({
                                         />
                                         {expense.case_reference} · {expense.contact_name ?? 'Cliente não informado'} ·{' '}
                                         {expense.description} · {money(netCents)} ·{' '}
-                                        {expense.receipt_count > 0 ? 'com comprovante' : 'sem comprovante'}
+                                        {expense.receipt_count > 0
+                                            ? 'com comprovante'
+                                            : `sem comprovante (despesa ${expense.id})`}
                                     </label>
                                 );
                             })}
@@ -628,7 +635,7 @@ export default function Expenses({
                                 Despesas registradas
                             </h2>
                             <p className="text-sm text-slate-600">
-                                {expenses.length} registros · total {money(total)}
+                                {filteredTotal} registros · total {money(totalCents)} · página {currentPage}
                             </p>
                         </div>
                         {!is_case_context && (
@@ -734,8 +741,36 @@ export default function Expenses({
                             Nenhuma despesa encontrada.
                         </p>
                     )}
+                    {filteredTotal > perPage && (
+                        <nav className="flex items-center justify-between gap-3" aria-label="Paginação de despesas">
+                            <a
+                                className={`${buttonClass} ${currentPage <= 1 ? 'pointer-events-none opacity-50' : ''}`}
+                                aria-disabled={currentPage <= 1}
+                                href={pageHref(currentPage - 1)}
+                            >
+                                Página anterior
+                            </a>
+                            <p className="text-sm text-slate-600">
+                                {Math.min((currentPage - 1) * perPage + 1, filteredTotal)}–
+                                {Math.min(currentPage * perPage, filteredTotal)} de {filteredTotal}
+                            </p>
+                            <a
+                                className={`${buttonClass} ${currentPage * perPage >= filteredTotal ? 'pointer-events-none opacity-50' : ''}`}
+                                aria-disabled={currentPage * perPage >= filteredTotal}
+                                href={pageHref(currentPage + 1)}
+                            >
+                                Próxima página
+                            </a>
+                        </nav>
+                    )}
                 </section>
             </main>
         </ErpLayout>
     );
+}
+
+function pageHref(page: number) {
+    const params = new URLSearchParams(window.location.search);
+    params.set('page', String(page));
+    return `${window.location.pathname}?${params.toString()}`;
 }
