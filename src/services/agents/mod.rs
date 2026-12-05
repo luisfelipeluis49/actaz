@@ -149,6 +149,8 @@ pub enum LlmError {
     QuotaExhausted { retry_after_secs: Option<u64> },
     #[error("LLM provider rejected the request")]
     RequestInvalid,
+    #[error("LLM provider does not support this content type")]
+    UnsupportedContentType,
     #[error("LLM provider returned invalid tool calls")]
     InvalidToolCalls,
     #[error("LLM provider returned an invalid response")]

@@ -103,6 +103,79 @@ async fn gemini_embedding_marks_the_key_sensitive_and_uses_retrieval_options(_ap
 }
 
 #[laravel::test]
+async fn gemini_file_parts_use_interactions_content_types_and_reject_unsupported_mime(_app: Application) {
+    let transport = Arc::new(FakeTransport::new([fake_response(
+        200,
+        json!({
+            "id": "file-content-1",
+            "model": "fast-model-test",
+            "status": "completed",
+            "steps": [{ "type": "model_output", "content": [{ "type": "text", "text": "ok" }] }]
+        }),
+    )]));
+    let provider = configured_provider(transport.clone(), vec![]);
+    let message = AgentMessage {
+        role: MessageRole::User,
+        content: String::new(),
+        parts: vec![
+            ContentPart::File {
+                uri: "gs://bucket/report.pdf".into(),
+                mime_type: Some("application/pdf".into()),
+            },
+            ContentPart::File {
+                uri: "gs://bucket/photo.jpg".into(),
+                mime_type: Some("image/jpeg".into()),
+            },
+            ContentPart::File {
+                uri: "gs://bucket/recording.mp3".into(),
+                mime_type: Some("audio/mp3".into()),
+            },
+        ],
+    };
+    provider
+        .complete(&CompletionRequest {
+            tier: ModelTier::Fast,
+            turns: vec![AgentTurn::Message(message)],
+            tools: vec![],
+            options: CompletionOptions::default(),
+        })
+        .await
+        .unwrap();
+
+    let requests = transport.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0].body["input"][0]["content"],
+        json!([
+            { "type": "document", "uri": "gs://bucket/report.pdf", "mime_type": "application/pdf" },
+            { "type": "image", "uri": "gs://bucket/photo.jpg", "mime_type": "image/jpeg" },
+            { "type": "audio", "uri": "gs://bucket/recording.mp3", "mime_type": "audio/mp3" },
+        ])
+    );
+
+    let transport = Arc::new(FakeTransport::default());
+    let provider = configured_provider(transport.clone(), vec![]);
+    let error = provider
+        .complete(&CompletionRequest {
+            tier: ModelTier::Fast,
+            turns: vec![AgentTurn::Message(AgentMessage {
+                role: MessageRole::User,
+                content: String::new(),
+                parts: vec![ContentPart::File {
+                    uri: "gs://bucket/archive.zip".into(),
+                    mime_type: Some("application/zip".into()),
+                }],
+            })],
+            tools: vec![],
+            options: CompletionOptions::default(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error, LlmError::UnsupportedContentType);
+    assert!(transport.requests().is_empty());
+}
+
+#[laravel::test]
 async fn gemini_tool_calls_round_trip_with_call_id_and_opaque_continuation(_app: Application) -> laravel::Result<()> {
     let transport = Arc::new(FakeTransport::new([
         fake_response(

@@ -67,11 +67,12 @@ pub async fn contact(request: Request) -> laravel::Result<Page> {
     render_site_page(&request, "Site/Contact", "/contato", "Contato").await
 }
 
-pub async fn privacy(request: Request) -> laravel::Result<Page> {
+pub async fn privacy(gemini: Section<Gemini>, request: Request) -> laravel::Result<Page> {
     let firm = resolve_public_firm(&request).await?;
     let seo = site_seo(firm.as_ref(), "/privacidade")?;
     merge_site_title(firm.as_ref(), "Política de Privacidade");
     let public_identity = public_identity(firm.as_ref());
+    let assistant_enabled = website_assistant_enabled(&gemini, firm.as_ref());
     let controller = firm.map(|firm| {
         let legacy_contact = firm.legacy_revocation_contact();
         let identity = firm.public_site_identity.unwrap_or_default();
@@ -94,7 +95,7 @@ pub async fn privacy(request: Request) -> laravel::Result<Page> {
     });
     Ok(inertia::render(
         "Site/Privacy",
-        props! { seo, controller, publicIdentity => public_identity },
+        props! { seo, controller, publicIdentity => public_identity, assistantEnabled => assistant_enabled },
     ))
 }
 
@@ -323,10 +324,10 @@ pub async fn store_chatbot_message(
     request: Request,
 ) -> laravel::Result<Response> {
     let firm = intake_firm(&request)?;
-    let form: ChatbotMessageForm = request.validate().await?;
-    if !gemini.is_configured() {
+    if !website_assistant_enabled(&gemini, Some(firm)) {
         return Ok(chatbot_not_configured());
     }
+    let form: ChatbotMessageForm = request.validate().await?;
     let Some(api_key) = gemini.api_key.clone() else {
         return Ok(chatbot_not_configured());
     };
@@ -388,6 +389,15 @@ fn chatbot_unavailable() -> Response {
         Json(json!({ "unavailable": true, "reply": CHATBOT_UNAVAILABLE })),
     )
         .into_response()
+}
+
+fn website_assistant_enabled(gemini: &Gemini, firm: Option<&Firm>) -> bool {
+    gemini.is_configured()
+        && firm.is_some_and(|firm| {
+            firm.public_site_identity
+                .as_ref()
+                .is_some_and(crate::models::firm::PublicSiteIdentity::website_assistant_is_enabled)
+        })
 }
 
 #[laravel::input]

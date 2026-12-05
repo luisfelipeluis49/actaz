@@ -15,11 +15,15 @@ pub struct FaqItem {
 
 /// Explicitly published settings, independent of the firm's legacy metadata and member records.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, db::Json)]
+#[serde(default)]
 pub struct PublicSiteIdentity {
     pub responsible_name: Option<String>,
     pub registrations: Vec<PublicOabRegistration>,
     pub revocation_email: Option<String>,
     pub revocation_phone: Option<String>,
+    pub website_assistant_enabled: bool,
+    pub transfer_basis_confirmed_on: Option<String>,
+    pub transfer_basis_confirmed_by: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,6 +33,15 @@ pub struct PublicOabRegistration {
 }
 
 impl PublicSiteIdentity {
+    pub fn website_assistant_is_enabled(&self) -> bool {
+        self.website_assistant_enabled
+            && self
+                .transfer_basis_confirmed_on
+                .as_deref()
+                .is_some_and(|date| !date.trim().is_empty())
+            && self.transfer_basis_confirmed_by.is_some_and(|user_id| user_id > 0)
+    }
+
     pub fn missing(&self) -> Vec<&'static str> {
         let mut missing = Vec::new();
         if self.responsible_name.as_deref().is_none_or(str::is_empty) {

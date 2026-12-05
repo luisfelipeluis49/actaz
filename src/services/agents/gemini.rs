@@ -368,7 +368,7 @@ fn interaction_input(turns: &[AgentTurn]) -> Result<(Vec<Value>, Option<String>)
             AgentTurn::Message(message) => {
                 input.push(json!({
                     "type": match message.role { MessageRole::User => "user_input", MessageRole::Assistant => "model_output", MessageRole::System => unreachable!() },
-                    "content": message_content(message),
+                    "content": message_content(message)?,
                 }));
             }
             AgentTurn::AssistantToolCalls {
@@ -428,7 +428,7 @@ fn interaction_input(turns: &[AgentTurn]) -> Result<(Vec<Value>, Option<String>)
     Ok((input, system_instruction))
 }
 
-fn message_content(message: &super::AgentMessage) -> Value {
+fn message_content(message: &super::AgentMessage) -> Result<Value, LlmError> {
     let parts = if message.parts.is_empty() {
         vec![json!({ "type": "text", "text": message.content })]
     } else {
@@ -436,17 +436,69 @@ fn message_content(message: &super::AgentMessage) -> Value {
             .parts
             .iter()
             .map(|part| match part {
-                ContentPart::Text { text } => json!({ "type": "text", "text": text }),
+                ContentPart::Text { text } => Ok(json!({ "type": "text", "text": text })),
                 ContentPart::Image { mime_type, data } => {
-                    json!({ "type": "image", "mime_type": mime_type, "data": data })
+                    let mime_type = mime_type.trim().to_ascii_lowercase();
+                    if !supported_image_mime(&mime_type) {
+                        return Err(LlmError::UnsupportedContentType);
+                    }
+                    Ok(json!({ "type": "image", "mime_type": mime_type, "data": data }))
                 }
-                ContentPart::File { uri, mime_type } => {
-                    json!({ "type": "file", "uri": uri, "mime_type": mime_type })
+                ContentPart::File {
+                    uri,
+                    mime_type: Some(mime_type),
+                } => {
+                    let mime_type = mime_type.trim().to_ascii_lowercase();
+                    let kind = match content_kind(&mime_type) {
+                        Some(kind) => kind,
+                        None => return Err(LlmError::UnsupportedContentType),
+                    };
+                    Ok(json!({ "type": kind, "uri": uri, "mime_type": mime_type }))
                 }
+                ContentPart::File { mime_type: None, .. } => Err(LlmError::UnsupportedContentType),
             })
-            .collect()
+            .collect::<Result<Vec<_>, _>>()?
     };
-    Value::Array(parts)
+    Ok(Value::Array(parts))
+}
+
+fn content_kind(mime_type: &str) -> Option<&'static str> {
+    let mime_type = mime_type.trim().to_ascii_lowercase();
+    if mime_type == "application/pdf" {
+        Some("document")
+    } else if supported_image_mime(&mime_type) {
+        Some("image")
+    } else if supported_audio_mime(&mime_type) {
+        Some("audio")
+    } else {
+        None
+    }
+}
+
+fn supported_image_mime(mime_type: &str) -> bool {
+    matches!(
+        mime_type.trim().to_ascii_lowercase().as_str(),
+        "image/png" | "image/jpeg" | "image/webp" | "image/heic" | "image/heif"
+    )
+}
+
+fn supported_audio_mime(mime_type: &str) -> bool {
+    matches!(
+        mime_type.trim().to_ascii_lowercase().as_str(),
+        "audio/wav"
+            | "audio/mp3"
+            | "audio/aiff"
+            | "audio/aac"
+            | "audio/ogg"
+            | "audio/flac"
+            | "audio/mpeg"
+            | "audio/m4a"
+            | "audio/l16"
+            | "audio/opus"
+            | "audio/alaw"
+            | "audio/mulaw"
+            | "audio/webm"
+    )
 }
 
 fn continuation_model(turns: &[AgentTurn]) -> Result<Option<String>, LlmError> {

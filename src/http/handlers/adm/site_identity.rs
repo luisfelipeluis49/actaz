@@ -24,6 +24,8 @@ struct SiteIdentityInput {
     registrations: Option<String>,
     revocation_email: Option<String>,
     revocation_phone: Option<String>,
+    #[serde(default)]
+    website_assistant_enabled: bool,
 }
 
 impl ValidatesRequest for SiteIdentityInput {
@@ -62,9 +64,17 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FirmPolicy::manage_site_identity, &ctx.firm).await?;
     let identity = ctx.firm.public_site_identity.unwrap_or_default();
+    let props_identity = json!({
+        "responsible_name": identity.responsible_name,
+        "registrations": identity.registrations,
+        "revocation_email": identity.revocation_email,
+        "revocation_phone": identity.revocation_phone,
+        "website_assistant_enabled": identity.website_assistant_enabled,
+        "transfer_basis_confirmed_on": identity.transfer_basis_confirmed_on,
+    });
     Ok(inertia::render(
         "Erp/Adm/SiteIdentity",
-        props! { firm_name => ctx.firm.name, firm_id => ctx.firm.id, identity },
+        props! { firm_name => ctx.firm.name, firm_id => ctx.firm.id, identity => props_identity },
     )
     .without_ssr())
 }
@@ -81,6 +91,12 @@ pub async fn save(
     user.authorize(FirmPolicy::manage_site_identity, &firm).await?;
 
     let input: SiteIdentityInput = request.validate().await?;
+    let previous_identity = firm.public_site_identity.clone().unwrap_or_default();
+    let confirmed_on = input
+        .website_assistant_enabled
+        .then(|| crate::services::retention::today().map(|date| date.to_string()))
+        .transpose()?;
+    let assistant_was_enabled = previous_identity.website_assistant_is_enabled();
     let identity = PublicSiteIdentity {
         responsible_name: nonblank(input.responsible_name),
         registrations: parse_registrations(input.registrations.as_deref().unwrap_or_default())?,
@@ -90,9 +106,17 @@ pub async fn save(
                 normalize_phone(&number).ok_or_else(|| invalid("revocation_phone", SITE_IDENTITY_PHONE_PT_BR))
             })
             .transpose()?,
+        website_assistant_enabled: input.website_assistant_enabled,
+        transfer_basis_confirmed_on: confirmed_on.or_else(|| previous_identity.transfer_basis_confirmed_on.clone()),
+        transfer_basis_confirmed_by: if input.website_assistant_enabled {
+            Some(user.id)
+        } else {
+            previous_identity.transfer_basis_confirmed_by
+        },
     };
 
     let published = identity.missing().is_empty();
+    let assistant_is_enabled = identity.website_assistant_is_enabled();
     db::transaction(async |tx| {
         // Contact intake takes this same firm lock before it can record consent.
         crm_funnel::lock_funnel(tx, firm_id).await?;
@@ -119,6 +143,27 @@ pub async fn save(
             json!({ "published": published }),
         )
         .await?;
+        if assistant_is_enabled {
+            record_activity(
+                Some(firm_id),
+                Some(user.id),
+                "firm.website_assistant_transfer_basis_confirmed",
+                Some("Firm"),
+                Some(firm_id),
+                json!({ "kind": "transfer_basis_confirmed" }),
+            )
+            .await?;
+        } else if assistant_was_enabled {
+            record_activity(
+                Some(firm_id),
+                Some(user.id),
+                "firm.website_assistant_disabled",
+                Some("Firm"),
+                Some(firm_id),
+                json!({ "kind": "website_assistant_disabled" }),
+            )
+            .await?;
+        }
         Ok(())
     })
     .await?;

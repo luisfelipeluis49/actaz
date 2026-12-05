@@ -11,6 +11,8 @@ interface Props {
         registrations: { state: string; number: string }[];
         revocation_email: string | null;
         revocation_phone: string | null;
+        website_assistant_enabled: boolean;
+        transfer_basis_confirmed_on: string | null;
     };
 }
 
@@ -89,6 +91,39 @@ export default function SiteIdentity({ firm_id, firm_name, identity }: Props) {
                                 defaultValue={identity.revocation_phone ?? ''}
                                 maxLength={30}
                             />
+                        </fieldset>
+                        <fieldset className="space-y-3 rounded-md border border-slate-300 p-4">
+                            <legend className="px-1 font-medium">{text.assistantSettings.title}</legend>
+                            <p className="text-sm text-slate-700">{text.assistantSettings.gates}</p>
+                            <p className="text-sm text-slate-700">{text.assistantSettings.details}</p>
+                            <p className="text-sm text-slate-700">
+                                {text.assistantSettings.sources}{' '}
+                                <a className="underline" href="https://business.safety.google/processorterms/">
+                                    DPA do Google
+                                </a>
+                                {' · '}
+                                <a
+                                    className="underline"
+                                    href="https://www.gov.br/anpd/pt-br/acesso-a-informacao/institucional/atos-normativos/regulamentacoes_anpd/resolucao-cd-anpd-no-19-de-23-de-agosto-de-2024"
+                                >
+                                    Resolução CD/ANPD nº 19/2024
+                                </a>
+                            </p>
+                            <label className="flex items-start gap-3">
+                                <input
+                                    type="checkbox"
+                                    name="website_assistant_enabled"
+                                    value="1"
+                                    defaultChecked={identity.website_assistant_enabled}
+                                    className="mt-1 size-4 accent-indigo-700"
+                                />
+                                <span className="font-medium">{text.assistantSettings.enable}</span>
+                            </label>
+                            <p className="text-sm text-slate-700">
+                                {identity.transfer_basis_confirmed_on
+                                    ? `${text.assistantSettings.confirmed} ${identity.transfer_basis_confirmed_on}.`
+                                    : text.assistantSettings.notConfirmed}
+                            </p>
                         </fieldset>
                         <button
                             type="submit"

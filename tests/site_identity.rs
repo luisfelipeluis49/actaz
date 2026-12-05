@@ -109,9 +109,13 @@ async fn unconfigured_firm_blocks_all_site_intake_before_processing(app: Applica
     app.assert_database_missing("contact_consents", json!({ "firm_id": firm.id }))
         .await;
 
-    let identity = demo_firm().await?.public_site_identity;
+    let mut identity = demo_firm().await?.public_site_identity.unwrap_or_default();
+    let admin = demo_admin().await?;
+    identity.website_assistant_enabled = true;
+    identity.transfer_basis_confirmed_on = Some("2026-12-05".to_owned());
+    identity.transfer_basis_confirmed_by = Some(admin.id);
     update!(firm {
-        public_site_identity: identity
+        public_site_identity: Some(identity)
     })
     .await?;
     let transport = gemini_transport::FakeGeminiTransport::install(
@@ -131,6 +135,90 @@ async fn unconfigured_firm_blocks_all_site_intake_before_processing(app: Applica
     }
     assert_eq!(transport.requests().len(), 1);
     app.assert_database_count("contacts", 3).await;
+    Ok(())
+}
+
+#[laravel::test(app = app_with_gemini)]
+async fn website_assistant_transfer_confirmation_is_firm_scoped_and_audited(app: Application) -> laravel::Result<()> {
+    app.seed(seeders::database).await;
+    let firm_a = demo_firm().await?;
+    let mut firm_b = second_firm().await?;
+    let admin = demo_admin().await?;
+    let target = format!("{SETTINGS}/{}", firm_a.id);
+
+    update!(firm_b {
+        public_site_identity: Some(app::models::firm::PublicSiteIdentity {
+            responsible_name: Some("Segundo Escritório".to_owned()),
+            registrations: vec![app::models::firm::PublicOabRegistration {
+                number: "12345".to_owned(),
+                state: "SP".to_owned(),
+            }],
+            revocation_email: Some("privacidade@segundo.example.test".to_owned()),
+            ..Default::default()
+        })
+    })
+    .await?;
+
+    app.patch(&target)
+        .acting_as(&admin)
+        .form([
+            ("responsible_name", "Sociedade Exemplo"),
+            ("registrations", "SP 1234"),
+            ("revocation_email", "privacidade@example.test"),
+            ("website_assistant_enabled", "1"),
+        ])
+        .await
+        .assert_redirect();
+
+    let enabled = Firm::find_or_fail(firm_a.id).await?.public_site_identity.unwrap();
+    assert!(enabled.website_assistant_is_enabled());
+    assert!(enabled.transfer_basis_confirmed_on.is_some());
+    assert_eq!(enabled.transfer_basis_confirmed_by, Some(admin.id));
+    app.assert_database_has(
+        "activity_log",
+        json!({
+            "firm_id": firm_a.id,
+            "user_id": admin.id,
+            "action": "firm.website_assistant_transfer_basis_confirmed",
+            "subject_type": "Firm",
+            "subject_id": firm_a.id,
+            "metadata": { "kind": "transfer_basis_confirmed" },
+        }),
+    )
+    .await;
+
+    let transport = gemini_transport::FakeGeminiTransport::install(
+        &app,
+        [gemini_transport::response(
+            200,
+            gemini_transport::interaction_reply("firm-a-chat", "gemini-3.5-flash-lite", "Olá!"),
+        )],
+    );
+    app.post("/chatbot/messages")
+        .json(json!({ "message": "Olá" }))
+        .await
+        .assert_ok()
+        .assert_json(json!({ "reply": "Olá!" }));
+    app.post("/chatbot/messages")
+        .header("Host", HOST)
+        .json(json!({ "message": "Olá" }))
+        .await
+        .assert_status(503)
+        .assert_json(json!({
+            "unavailable": true,
+            "reply": "O assistente não está configurado. Fale com a nossa equipe pelo botão \"Prefiro falar com a equipe\"."
+        }));
+    assert_eq!(transport.requests().len(), 1);
+
+    app.get("/privacidade")
+        .await
+        .assert_inertia()
+        .equals("assistantEnabled", true);
+    app.get("/privacidade")
+        .header("Host", HOST)
+        .await
+        .assert_inertia()
+        .equals("assistantEnabled", false);
     Ok(())
 }
 

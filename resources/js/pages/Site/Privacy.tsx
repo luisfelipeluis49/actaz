@@ -11,7 +11,13 @@ interface Controller {
     uses_institutional_email: boolean;
 }
 
-export default function Privacy({ controller }: { controller: Controller | null }) {
+export default function Privacy({
+    controller,
+    assistantEnabled,
+}: {
+    controller: Controller | null;
+    assistantEnabled: boolean;
+}) {
     const email = controller?.uses_institutional_email ? firm.email : controller?.email;
     const phone = controller?.phone;
     return (
@@ -31,26 +37,34 @@ export default function Privacy({ controller }: { controller: Controller | null 
                     <section className="mb-10">
                         <h2 className={cx(type.h5, 'mb-4 text-ink-strong')}>Assistente do site</h2>
                         <p>
-                            Se você concluir a triagem no assistente, ele envia nome, e-mail, assunto e descrição para
-                            que o escritório responda à solicitação. Esses dados são registrados como contato do tipo
-                            lead. Os dados da triagem não são enviados ao provedor do modelo de linguagem.
+                            {assistantEnabled
+                                ? siteIdentityText.assistantPrivacy.enabled
+                                : siteIdentityText.assistantPrivacy.disabled}
                         </p>
                         <p className="mt-4">
-                            O assistente só envia mensagens ao Gemini, serviço do Google, quando a chave do serviço e a
-                            confirmação de uso da API paga estão ativadas pelo escritório. Se essa configuração estiver
-                            desligada, nenhuma mensagem é enviada ao Google e o site orienta você a falar com a equipe.
-                            Quando ativado, o servidor envia sua pergunta, as últimas mensagens da conversa e as
-                            informações públicas deste site. No serviço pago, o Google pode conservar esse conteúdo por
-                            55 dias para monitoramento de abuso e divulgações legais ou regulatórias obrigatórias.
-                            Conteúdo sinalizado pode ser analisado por profissionais autorizados do Google. O
-                            processamento e o armazenamento temporário podem ocorrer em países onde o Google ou seus
-                            agentes operam, inclusive fora do Brasil. A base para essa transferência internacional é o
-                            art. 33, II, “b”, da LGPD, com as cláusulas contratuais-padrão da Resolução CD/ANPD nº
-                            19/2024 incorporadas aos termos de proteção de dados do Google, conforme a entidade
-                            contratante e o fluxo de transferência aplicável. Registramos apenas metadados da chamada,
-                            como modelo, uso, status e identificador técnico, sem guardar o texto da pergunta ou da
-                            resposta na auditoria. Não cole detalhes de processos, senhas ou credenciais judiciais. Para
-                            tratar de uma situação específica, use o botão “Prefiro falar com a equipe”.
+                            {siteIdentityText.assistantPrivacy.disclosureLead}{' '}
+                            {siteIdentityText.assistantPrivacy.content} {siteIdentityText.assistantPrivacy.processor}{' '}
+                            {siteIdentityText.assistantPrivacy.destination} {siteIdentityText.assistantPrivacy.transfer}{' '}
+                            {siteIdentityText.assistantPrivacy.audit} Não cole detalhes de processos, senhas ou
+                            credenciais judiciais. Para tratar de uma situação específica, use o botão “Prefiro falar
+                            com a equipe”.
+                        </p>
+                        <p className="mt-4 text-sm">
+                            {siteIdentityText.assistantPrivacy.sources}{' '}
+                            <a className="underline" href="https://ai.google.dev/gemini-api/terms">
+                                Termos pagos do Gemini
+                            </a>
+                            {' · '}
+                            <a className="underline" href="https://business.safety.google/processorterms/">
+                                Aditivo de proteção de dados do Google
+                            </a>
+                            {' · '}
+                            <a
+                                className="underline"
+                                href="https://www.gov.br/anpd/pt-br/acesso-a-informacao/institucional/atos-normativos/regulamentacoes_anpd/resolucao-cd-anpd-no-19-de-23-de-agosto-de-2024"
+                            >
+                                Resolução CD/ANPD nº 19/2024
+                            </a>
                         </p>
                     </section>
                     <section className="mb-10">
@@ -129,6 +143,7 @@ export default function Privacy({ controller }: { controller: Controller | null 
                                 </li>
                             )}
                             {!email && !phone && <li>{siteIdentityText.fallbackRevocation}</li>}
+                            <li>{siteIdentityText.assistantPrivacy.petition}</li>
                         </ul>
                     </section>
                     <section className="mb-10">

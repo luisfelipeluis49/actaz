@@ -1,5 +1,5 @@
 use app::models::firm::PublicSiteIdentity;
-use app::models::{Contact, Firm, contact_consent::ConsentPurpose};
+use app::models::{Contact, Firm, User, contact_consent::ConsentPurpose};
 use app::seeders;
 use app::services::contact_intake::current_consent;
 use laravel::model::create;
@@ -50,6 +50,28 @@ async fn privacy_page_uses_the_resolved_firms_revocation_channel(app: Applicatio
         .equals("controller.name", "Segundo Escritório")
         .equals("controller.email", serde_json::Value::Null)
         .equals("controller.phone", "+5511999876543");
+    Ok(())
+}
+
+async fn enable_website_assistant(app: &Application) -> laravel::Result<()> {
+    let firm = Firm::query()
+        .filter(Firm::slug.eq("gammaro-goncalves"))
+        .first_or_fail()
+        .await?;
+    let admin = User::query()
+        .filter(User::email.eq("admin@gammarogoncalves.com.br"))
+        .first_or_fail()
+        .await?;
+    app.patch(format!("/adm/site-identity/{}", firm.id))
+        .acting_as(&admin)
+        .json(json!({
+            "responsible_name": "Sociedade Gammaro",
+            "registrations": "SP 12345",
+            "revocation_email": "privacidade@example.test",
+            "website_assistant_enabled": true,
+        }))
+        .await
+        .assert_redirect();
     Ok(())
 }
 
@@ -393,6 +415,7 @@ fn app_with_unpaid_gemini() -> Application {
 #[laravel::test(app = app_with_gemini)]
 async fn chatbot_answers_from_site_content_and_logs_the_exchange(app: Application) -> laravel::Result<()> {
     app.seed(seeders::database).await;
+    enable_website_assistant(&app).await?;
     let transport = gemini_transport::FakeGeminiTransport::install(
         &app,
         [gemini_transport::response(
@@ -457,6 +480,7 @@ async fn chatbot_answers_from_site_content_and_logs_the_exchange(app: Applicatio
 #[laravel::test(app = app_with_gemini)]
 async fn chatbot_falls_back_to_the_next_model(app: Application) -> laravel::Result<()> {
     app.seed(seeders::database).await;
+    enable_website_assistant(&app).await?;
     let transport = gemini_transport::FakeGeminiTransport::install(
         &app,
         [
@@ -516,6 +540,7 @@ async fn chatbot_with_key_but_without_paid_services_reports_not_configured(app: 
 #[laravel::test(app = app_with_gemini)]
 async fn chatbot_rejects_empty_and_tampered_messages(app: Application) -> laravel::Result<()> {
     app.seed(seeders::database).await;
+    enable_website_assistant(&app).await?;
     let http = laravel::http::client::fake();
 
     app.post("/chatbot/messages")
