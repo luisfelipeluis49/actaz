@@ -252,7 +252,7 @@ async fn concurrent_receivable_transition_creates_one_title_transition_and_audit
 }
 
 #[laravel::test]
-async fn provider_settlement_uses_finance_lifecycle_and_realizes_fee_event(app: Application) -> laravel::Result<()> {
+async fn provider_settlement_uses_lifecycle_and_blocks_generic_undo(app: Application) -> laravel::Result<()> {
     let (firm, admin, legal_case, client_id, _) = setup(&app).await?;
     let account_id = account(firm.id, &admin).await?;
     let membership_id = member(firm.id, admin.id).await?;
@@ -324,7 +324,11 @@ async fn provider_settlement_uses_finance_lifecycle_and_realizes_fee_event(app: 
     assert_eq!(query!("SELECT count(*) FROM finance_title_settlements WHERE firm_id={firm.id} AND title_id={title_id} AND reversed_by_entry_id IS NULL").scalar::<i64>().await?, Some(1));
     assert_eq!(query!("SELECT count(*) FROM activity_log WHERE firm_id={firm.id} AND action='finance.case_fee_event.realized' AND subject_id={event_id}").scalar::<i64>().await?, Some(1));
     let settlement_id = query!("SELECT id FROM finance_title_settlements WHERE firm_id={firm.id} AND title_id={title_id} AND reversed_by_entry_id IS NULL").scalar::<i64>().await?.expect("provider settlement");
-    finance::undo_title_settlement(firm.id, settlement_id, membership_id, admin.id, "2027-03-11").await?;
+    assert!(
+        finance::undo_title_settlement(firm.id, settlement_id, membership_id, admin.id, "2027-03-11")
+            .await
+            .is_err()
+    );
     assert_eq!(
         case_fees::events(firm.id, legal_case.id)
             .await?
@@ -332,12 +336,9 @@ async fn provider_settlement_uses_finance_lifecycle_and_realizes_fee_event(app: 
             .find(|item| item.id == event_id)
             .unwrap()
             .stage,
-        "a_receber"
+        "receita_realizada"
     );
-    assert_eq!(
-        event_ledger(firm.id, event_id).await?,
-        Vec::<(String, String, i64)>::new()
-    );
+    assert!(!event_ledger(firm.id, event_id).await?.is_empty());
     assert!(
         case_fees::transition_event(
             firm.id,
@@ -402,9 +403,10 @@ async fn fee_event_stages_are_forward_only_and_cancellation_keeps_reason_encrypt
     )
     .await?;
     assert_eq!(
-        query!("SELECT cancellation_reason FROM finance_titles WHERE firm_id={firm.id} AND id={title_id}")
-            .scalar::<String>()
+        query!("SELECT cancellation_reason_encrypted FROM finance_titles WHERE firm_id={firm.id} AND id={title_id}")
+            .scalar::<Encrypted<String>>()
             .await?
+            .map(|value| value.as_str().to_owned())
             .as_deref(),
         Some(format!("Cancelado via evento de honorários #{cancellation}").as_str())
     );
@@ -675,6 +677,24 @@ async fn agreement_versions_are_append_only_and_retention_is_decryptable(app: Ap
             .scalar::<serde_json::Value>().await?.expect("agreement audit"),
         json!({"kind":"contratual_fixo","version":1})
     );
+    Ok(())
+}
+
+#[laravel::test]
+async fn case_fee_pages_encrypt_browser_history(app: Application) -> laravel::Result<()> {
+    let (_, admin, legal_case, _, _) = setup(&app).await?;
+    for path in [
+        format!("/erp/juridico/cases/{}/honorarios", legal_case.id),
+        "/erp/financeiro/honorarios-sucumbencia".to_owned(),
+        "/erp/financeiro/honorarios-sucumbencia/rateios".to_owned(),
+    ] {
+        let response = app.get(&path).acting_as(&admin).await;
+        response.assert_ok();
+        assert!(
+            response.assert_inertia().page().encrypt_history,
+            "history encryption for {path}"
+        );
+    }
     Ok(())
 }
 
@@ -1771,6 +1791,87 @@ async fn encrypted_case_fee_fields_rotate_from_previous_key(app: Application) ->
             .expect("rotated cancellation reason");
     assert!(!reason.uses_previous_key());
     assert_eq!(reason.as_str(), "Motivo antigo criptografado");
+    Ok(())
+}
+
+#[laravel::test]
+async fn concurrent_final_sucumbencia_settlements_create_one_lawyer_payable(app: Application) -> laravel::Result<()> {
+    let (firm, admin, legal_case, _, opposing_id) = setup(&app).await?;
+    let account_id = account(firm.id, &admin).await?;
+    let admin_member = member(firm.id, admin.id).await?;
+    query!("UPDATE firms SET legal_form='sociedade',tax_regime='lucro_presumido',revenue_recognition='caixa' WHERE id={firm.id}")
+        .update().await?;
+    query!("UPDATE firm_user SET vinculo='empregado' WHERE firm_id={firm.id} AND id={admin_member}")
+        .update()
+        .await?;
+    case_fees::create_split_agreement(
+        firm.id,
+        case_fees::NewSplitAgreement {
+            member_id: admin_member,
+            firm_bps: 7_000,
+            lawyer_bps: 3_000,
+            signed_reference: "Acordo concorrente 70/30",
+            valid_from: "2027-01-01",
+            valid_until: None,
+            membership_id: admin_member,
+            actor_id: admin.id,
+        },
+    )
+    .await?;
+    let event_id = event(
+        firm.id,
+        &admin,
+        legal_case.id,
+        None,
+        Some(opposing_id),
+        Some(admin_member),
+        "sucumbencia",
+        2_000_000,
+    )
+    .await?;
+    advance(firm.id, &admin, event_id, "a_receber", None).await?;
+    let title_ids = query!(
+        "SELECT ft.finance_title_id FROM case_fee_event_titles ft
+            JOIN finance_titles t ON t.firm_id=ft.firm_id AND t.id=ft.finance_title_id
+            WHERE ft.firm_id={firm.id} AND ft.event_id={event_id} AND t.status='aberto' ORDER BY ft.finance_title_id"
+    )
+    .select_as::<(i64,)>()
+    .await?;
+    assert_eq!(title_ids.len(), 2);
+    let settle = |title_id| {
+        finance::settle_title(
+            firm.id,
+            title_id,
+            finance::NewSettlement {
+                account_id,
+                principal_cents: if title_id == title_ids[0].0 { 1_400_000 } else { 600_000 },
+                acrescimo_cents: 0,
+                desconto_cents: 0,
+                paid_on: "2027-03-12",
+                created_by: admin_member,
+                audit_user_id: admin.id,
+            },
+        )
+    };
+    let concurrent = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(settle(title_ids[0].0), settle(title_ids[1].0))
+    })
+    .await
+    .expect("concurrent final settlements must not deadlock");
+    concurrent.0?;
+    concurrent.1?;
+    assert_eq!(
+        query!("SELECT stage FROM case_fee_events WHERE firm_id={firm.id} AND id={event_id}")
+            .scalar::<String>()
+            .await?
+            .as_deref(),
+        Some("receita_realizada")
+    );
+    assert_eq!(
+        query!("SELECT count(*) FROM case_fee_distributions d JOIN finance_titles t ON t.firm_id=d.firm_id AND t.id=d.finance_title_id WHERE d.firm_id={firm.id} AND d.event_id={event_id} AND d.owner_kind='lawyer' AND t.kind='pagar' AND t.status='aberto'")
+            .scalar::<i64>().await?,
+        Some(1)
+    );
     Ok(())
 }
 

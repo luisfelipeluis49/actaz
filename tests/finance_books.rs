@@ -7,10 +7,8 @@ use laravel::db::query;
 use laravel::model::create;
 use laravel::storage;
 use laravel::testing::prelude::*;
-use laravel::time::civil::Date;
 use serde_json::json;
 use sha2::Digest;
-use std::str::FromStr;
 
 async fn setup(app: &Application) -> laravel::Result<(Firm, User, User)> {
     app.seed(seeders::database).await;
@@ -169,17 +167,31 @@ async fn stored_receipt(firm_id: i64, expense_id: i64, age_hours: i64) -> larave
         .scalar::<i64>().await?.unwrap())
 }
 
-#[test]
-fn retention_until_uses_december_31_of_the_fifth_following_year() {
-    let issued_on = Date::from_str("2027-04-15").unwrap();
-    assert_eq!(
-        finance_books::retention_until(issued_on).unwrap().to_string(),
-        "2032-12-31"
-    );
+#[laravel::test]
+async fn shared_retention_date_uses_last_activity_and_the_later_mandate_date(app: Application) -> laravel::Result<()> {
+    let (firm, _, _) = setup(&app).await?;
+    let client =
+        create!(Contact::factory() { firm_id: firm.id, contact_type: "client", name: "Cliente retenção" }).await?;
+    let first = query!("SELECT finance_document_retention_until({firm.id},{client.id},DATE '2027-04-15')::text")
+        .scalar::<String>()
+        .await?
+        .unwrap();
+    assert_eq!(first, "2033-01-01");
+    query!("UPDATE contacts SET contract_mandate_ended_on='2031-01-01' WHERE firm_id={firm.id} AND id={client.id}")
+        .update()
+        .await?;
+    let mandate = query!("SELECT finance_document_retention_until({firm.id},{client.id},DATE '2027-04-15')::text")
+        .scalar::<String>()
+        .await?
+        .unwrap();
+    assert_eq!(mandate, "2036-01-01");
+    Ok(())
 }
 
 #[laravel::test]
-async fn receipt_retention_cutoff_is_december_31_in_sao_paulo(_app: Application) -> laravel::Result<()> {
+async fn receipt_retention_cutoff_is_first_day_after_year_plus_five_in_sao_paulo(
+    _app: Application,
+) -> laravel::Result<()> {
     let cutoff = query!("SELECT
         ((TIMESTAMPTZ '2033-01-01 02:59:59+00' AT TIME ZONE 'America/Sao_Paulo')::date >
           (make_date(EXTRACT(YEAR FROM (TIMESTAMPTZ '2027-04-15 12:00:00+00' AT TIME ZONE 'America/Sao_Paulo'))::int+6,1,1)-1)),
@@ -475,20 +487,11 @@ async fn budget_actual_follows_recognition_and_excludes_personal_transfers_and_t
         None,
     )
     .await?;
-    entry(
-        firm.id,
-        &admin,
-        bank,
-        third_party,
-        "entrada",
-        "2027-02-15",
-        "2027-01-01",
-        5_000,
-        "Passivo",
-        None,
-        None,
-    )
-    .await?;
+    let created_by = member_id(firm.id, admin.id).await?;
+    let passivo_description = laravel::crypt::encrypt_string("Passivo")?;
+    query!("INSERT INTO finance_entries(firm_id,account_id,category_id,amount_cents,direction,occurred_on,competence_month,description,created_by)
+        VALUES({firm.id},{bank},{third_party},5000,'entrada','2027-02-15','2027-01-01',{passivo_description},{created_by})")
+        .insert().await?;
     finance::transfer(
         firm.id,
         finance::NewTransfer {
@@ -1119,9 +1122,7 @@ async fn accountant_csvs_escape_text_mask_sealed_cases_and_require_admin(app: Ap
 }
 
 #[laravel::test]
-async fn tax_proceeding_blocks_receipt_deletion_and_fresh_unreferenced_receipt_can_be_removed(
-    app: Application,
-) -> laravel::Result<()> {
+async fn tax_proceeding_and_financial_retention_block_recent_receipt_deletion(app: Application) -> laravel::Result<()> {
     let (firm, admin, _) = setup(&app).await?;
     let _disk = storage::fake(CASE_EXPENSE_RECEIPTS_DISK)?;
     let client =
@@ -1193,15 +1194,15 @@ async fn tax_proceeding_blocks_receipt_deletion_and_fresh_unreferenced_receipt_c
     finance_books::set_tax_proceeding(firm.id, false, None, admin.id).await?;
     assert!(case_expenses::delete_receipt(firm.id, old, admin.id).await.is_err());
     invoicing::delete_draft(firm.id, invoice_draft, admin.id).await?;
-    case_expenses::delete_receipt(firm.id, fresh, admin.id).await?;
+    assert!(case_expenses::delete_receipt(firm.id, fresh, admin.id).await.is_err());
     case_expenses::delete_receipt(firm.id, expired, admin.id).await?;
     assert_eq!(
         query!("SELECT count(*) FROM case_expense_receipts WHERE firm_id={firm.id} AND expense_id={expense}")
             .scalar::<i64>()
             .await?,
-        Some(1)
+        Some(2)
     );
-    let receipt_audit = query!("SELECT metadata FROM activity_log WHERE firm_id={firm.id} AND action='finance.expense.receipt_deleted' AND subject_id={fresh}")
+    let receipt_audit = query!("SELECT metadata FROM activity_log WHERE firm_id={firm.id} AND action='finance.expense.receipt_deleted' AND subject_id={expired}")
         .scalar::<serde_json::Value>()
         .await?
         .unwrap();
@@ -1212,6 +1213,119 @@ async fn tax_proceeding_blocks_receipt_deletion_and_fresh_unreferenced_receipt_c
     assert_eq!(
         audit,
         json!({"kind":"tax_proceeding","open":false,"note_recorded":false})
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn reimbursement_and_billing_extend_receipt_deletion_cutoff(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup(&app).await?;
+    let _disk = storage::fake(CASE_EXPENSE_RECEIPTS_DISK)?;
+    let client = create!(Contact::factory() {
+        firm_id: firm.id,
+        contact_type: "client",
+        status: "active",
+        name: "Cliente com comprovantes retidos",
+    })
+    .await?;
+    let legal_case = create!(LegalCase::factory() {
+        firm_id: firm.id,
+        contact_id: Some(client.id),
+        title: "Caso com comprovantes retidos",
+    })
+    .await?;
+    let member_id = member_id(firm.id, admin.id).await?;
+    let expense_category = category(firm.id, "custas_adiantadas").await?;
+    let reimbursement_expense = case_expenses::create(
+        firm.id,
+        case_expenses::NewExpense {
+            legal_case_id: legal_case.id,
+            incurred_on: "2015-01-01",
+            amount_cents: 1000,
+            category_id: expense_category,
+            description: "Despesa reembolsada",
+            supplier: None,
+            reimbursable: false,
+            funding_state: "paga_pelo_cliente",
+            paid_on: None,
+            payment_account_id: None,
+            created_by: member_id,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    let reimbursement_receipt = stored_receipt(firm.id, reimbursement_expense, 100_000).await?;
+    let bank = account(firm.id, &admin, "Conta de reembolso-retencao").await?;
+    case_expenses::opponent_reimbursement(
+        firm.id,
+        reimbursement_expense,
+        bank,
+        1000,
+        "2027-05-01",
+        member_id,
+        admin.id,
+    )
+    .await?;
+    let reimbursement_error = case_expenses::delete_receipt(firm.id, reimbursement_receipt, admin.id)
+        .await
+        .unwrap_err();
+    assert_eq!(reimbursement_error.status(), 422);
+    assert_eq!(
+        query!("SELECT count(*) FROM case_expense_receipts WHERE firm_id={firm.id} AND id={reimbursement_receipt}")
+            .scalar::<i64>()
+            .await?,
+        Some(1)
+    );
+
+    let billing_expense = case_expenses::create(
+        firm.id,
+        case_expenses::NewExpense {
+            legal_case_id: legal_case.id,
+            incurred_on: "2015-01-02",
+            amount_cents: 2000,
+            category_id: expense_category,
+            description: "Despesa faturada",
+            supplier: None,
+            reimbursable: true,
+            funding_state: "adiantada_escritorio_pendente",
+            paid_on: Some("2015-01-02"),
+            payment_account_id: None,
+            created_by: member_id,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    let billing_receipt = stored_receipt(firm.id, billing_expense, 100_000).await?;
+    let draft = invoicing::create_draft_with_expenses(
+        firm.id,
+        client.id,
+        &[],
+        &[billing_expense],
+        "2027-05-01",
+        false,
+        None,
+        None,
+        admin.id,
+    )
+    .await?;
+    invoicing::emit(
+        firm.id,
+        draft,
+        category(firm.id, "honorarios_contratuais").await?,
+        "2027-12-31",
+        "2027-05-02",
+        admin.id,
+    )
+    .await?;
+    let billing_error = case_expenses::delete_receipt(firm.id, billing_receipt, admin.id)
+        .await
+        .unwrap_err();
+    assert_eq!(billing_error.status(), 422);
+    assert_eq!(
+        query!("SELECT count(*) FROM case_expense_receipts WHERE firm_id={firm.id} AND id={billing_receipt}")
+            .scalar::<i64>()
+            .await?,
+        Some(1)
     );
     Ok(())
 }
@@ -1241,7 +1355,7 @@ async fn concurrent_tax_hold_is_seen_before_receipt_deletion(app: Application) -
         },
     )
     .await?;
-    let receipt = stored_receipt(firm.id, expense, 0).await?;
+    let receipt = stored_receipt(firm.id, expense, 100_000).await?;
     let firm_id = firm.id;
     let user_id = admin.id;
     let hold = async move {
@@ -1422,10 +1536,21 @@ async fn client_retention_uses_the_later_basis_and_has_an_audited_write_path(app
         None,
     )
     .await?;
+    let invoice_case =
+        create!(LegalCase::factory() { firm_id:firm.id,contact_id:Some(first.id),title:"Fatura cancelada" }).await?;
+    let cancelled_invoice =
+        issue_invoice(firm.id, &admin, first.id, invoice_case.id, revenue, "2027-07-20", 1000).await?;
+    invoicing::cancel(
+        firm.id,
+        cancelled_invoice,
+        "Cancelamento para regra de retenção",
+        admin.id,
+    )
+    .await?;
     let clients = finance_books::retention_clients(firm.id).await?;
     let first_row = clients.iter().find(|client| client.contact_id == first.id).unwrap();
-    assert_eq!(first_row.last_billing_or_payment_on.as_deref(), Some("2026-07-20"));
-    assert_eq!(first_row.retention_ends_on.as_deref(), Some("2031-12-31"));
+    assert_eq!(first_row.last_billing_or_payment_on.as_deref(), Some("2027-07-20"));
+    assert_eq!(first_row.retention_ends_on.as_deref(), Some("2033-01-01"));
     assert_eq!(first_row.tax_document_masked.as_deref(), Some("••••8901"));
     let second_row = clients.iter().find(|client| client.contact_id == second.id).unwrap();
     assert_eq!(second_row.last_billing_or_payment_on.as_deref(), Some("2024-03-01"));

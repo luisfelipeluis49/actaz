@@ -1729,7 +1729,7 @@ async fn contact_merge_keeps_expense_and_reimbursement_title_links_consistent(ap
 }
 
 #[laravel::test]
-async fn client_erasure_retains_expense_and_reimbursement_title(app: Application) -> laravel::Result<()> {
+async fn client_erasure_defers_while_reimbursement_title_is_open(app: Application) -> laravel::Result<()> {
     let (firm, admin, _, legal_case, admin_member, client_id) = setup(&app).await?;
     query!(
         "UPDATE legal_cases SET status='closed',closed_on='2020-01-01' WHERE firm_id={firm.id} AND id={legal_case.id}"
@@ -1751,11 +1751,11 @@ async fn client_erasure_retains_expense_and_reimbursement_title(app: Application
 
     assert_eq!(
         app::services::crm_retention::sweep_firm(firm.id, date(2025, 1, 2)).await?,
-        1
+        0
     );
 
     assert!(
-        query!("SELECT anonymized_at IS NOT NULL FROM contacts WHERE firm_id={firm.id} AND id={client_id}")
+        !query!("SELECT anonymized_at IS NOT NULL FROM contacts WHERE firm_id={firm.id} AND id={client_id}")
             .scalar::<bool>()
             .await?
             .unwrap_or(false)
@@ -1768,7 +1768,7 @@ async fn client_erasure_retains_expense_and_reimbursement_title(app: Application
             .await?
             .unwrap_or(false)
     );
-    assert!(query!("SELECT NOT EXISTS(SELECT 1 FROM finance_title_links WHERE firm_id={firm.id} AND title_id={title_id} AND contact_id IS NOT NULL)")
+    assert!(query!("SELECT EXISTS(SELECT 1 FROM finance_title_links WHERE firm_id={firm.id} AND title_id={title_id} AND contact_id={client_id})")
         .scalar::<bool>().await?.unwrap_or(false));
     Ok(())
 }

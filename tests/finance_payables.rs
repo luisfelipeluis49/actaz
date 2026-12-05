@@ -238,7 +238,8 @@ async fn partial_full_settlement_status_extra_discount_and_undo_are_atomic(app: 
     let original = query!("SELECT account_id,category_id,amount_cents,direction,occurred_on::text,competence_month::text,created_by FROM finance_entries WHERE firm_id={firm.id} AND id={first}")
         .select_one_as::<(i64,i64,i64,String,String,String,i64)>().await?.unwrap();
     let reverse_direction = if original.3 == "entrada" { "saida" } else { "entrada" };
-    assert!(query!("INSERT INTO finance_entries (firm_id,account_id,category_id,amount_cents,direction,occurred_on,competence_month,description,created_by,reverses_entry_id,reversal_reason) VALUES ({firm.id},{original.0},{original.1},{original.2},{reverse_direction},{original.4},{original.5},'directo',{original.6},{first},'Ajuste')")
+    let reversal_reason = laravel::crypt::encrypt_string("Ajuste")?;
+    assert!(query!("INSERT INTO finance_entries (firm_id,account_id,category_id,amount_cents,direction,occurred_on,competence_month,description,created_by,reverses_entry_id,reversal_reason_encrypted) VALUES ({firm.id},{original.0},{original.1},{original.2},{reverse_direction},{original.4},{original.5},'directo',{original.6},{first},{reversal_reason})")
         .insert().await.is_err());
     let settlement_audit=query!("SELECT metadata FROM activity_log WHERE firm_id={firm.id} AND action='finance.title.settled' AND subject_id={id}").scalar::<serde_json::Value>().await?.unwrap();
     assert_eq!(settlement_audit, json!({"kind":"receber"}));
@@ -322,9 +323,10 @@ async fn partial_full_settlement_status_extra_discount_and_undo_are_atomic(app: 
         Some(json!({"kind":"receber"}))
     );
     assert_eq!(
-        query!("SELECT cancellation_reason FROM finance_titles WHERE firm_id={firm.id} AND id={id}")
-            .scalar::<String>()
+        query!("SELECT cancellation_reason_encrypted FROM finance_titles WHERE firm_id={firm.id} AND id={id}")
+            .scalar::<Encrypted<String>>()
             .await?
+            .map(|value| value.as_str().to_owned())
             .as_deref(),
         Some("Contrato encerrado")
     );
@@ -401,14 +403,59 @@ async fn over_settlement_is_rejected_even_when_requests_race(app: Application) -
 }
 
 #[laravel::test]
+async fn concurrent_firm_title_settlements_do_not_upgrade_shared_firm_locks(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup(&app).await?;
+    let account_id = account(firm.id, &admin, "Firm lock order").await?;
+    let category_id = category(firm.id, "aluguel").await?;
+    let first = title(
+        firm.id,
+        &admin,
+        "pagar",
+        category_id,
+        5_000,
+        "2027-03-01",
+        1,
+        None,
+        None,
+    )
+    .await?[0];
+    let second = title(
+        firm.id,
+        &admin,
+        "pagar",
+        category_id,
+        7_000,
+        "2027-03-01",
+        1,
+        None,
+        None,
+    )
+    .await?[0];
+    let (first_result, second_result) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(
+            settle(firm.id, first, &admin, account_id, 5_000, 0, 0, "2027-03-02"),
+            settle(firm.id, second, &admin, account_id, 7_000, 0, 0, "2027-03-02"),
+        )
+    })
+    .await
+    .expect("firm-first settlement locks must not deadlock");
+    assert!(first_result.is_ok());
+    assert!(second_result.is_ok());
+    Ok(())
+}
+
+#[laravel::test]
 async fn database_triggers_reject_non_open_titles_truncate_and_direct_over_settlement(
     app: Application,
 ) -> laravel::Result<()> {
     let (firm, admin, _) = setup(&app).await?;
     let category_id = category(firm.id, "aluguel").await?;
     let member_id = member(firm.id, admin.id).await?;
-    for (status, reason) in [("quitado", None), ("cancelado", Some("Cancelado"))] {
-        assert!(query!("INSERT INTO finance_titles (firm_id,kind,category_id,description,issued_on,due_on,competence_month,amount_cents,created_by,status,cancellation_reason) VALUES ({firm.id},'pagar',{category_id},'invalid status','2027-01-01','2027-02-01','2027-01-01',100,{member_id},{status},{reason})")
+    for (status, reason) in [
+        ("quitado", None),
+        ("cancelado", Some(laravel::crypt::encrypt_string("Cancelado")?)),
+    ] {
+        assert!(query!("INSERT INTO finance_titles (firm_id,kind,category_id,description,issued_on,due_on,competence_month,amount_cents,created_by,status,cancellation_reason_encrypted) VALUES ({firm.id},'pagar',{category_id},'invalid status','2027-01-01','2027-02-01','2027-01-01',100,{member_id},{status},{reason})")
             .insert().await.is_err());
     }
     assert!(query!("TRUNCATE finance_titles").statement().await.is_err());
@@ -791,6 +838,8 @@ async fn title_links_move_on_merge_and_disappear_on_erasure(app: Application) ->
         Some(retained_case.id),
     )
     .await?[0];
+    assert!(!crm_retention::request_erasure(firm.id, erase.id, admin.id).await?);
+    finance::cancel_title(firm.id, erased, "Contrato encerrado", admin.id).await?;
     assert!(crm_retention::request_erasure(firm.id, erase.id, admin.id).await?);
     assert_eq!(
         query!(
@@ -828,7 +877,8 @@ async fn finance_pages_mask_hidden_case_and_enforce_tenant_ids_and_permissions(
     let other_case = create!(LegalCase::factory(){firm_id:other.id,title:"Processo estrangeiro"}).await?;
     let local_account = account(firm.id, &admin, "Conta local").await?;
     let local_category = category(firm.id, "honorarios_contratuais").await?;
-    let mut case=create!(LegalCase::factory(){firm_id:firm.id,title:"Caso confidencial",case_number:"4000001-11.2027.8.26.0100"}).await?;
+    let hidden_contact = create!(Contact::factory(){firm_id:firm.id,name:"Cliente confidencial"}).await?;
+    let mut case=create!(LegalCase::factory(){firm_id:firm.id,contact_id:Some(hidden_contact.id),title:"Caso confidencial",case_number:"4000001-11.2027.8.26.0100"}).await?;
     case.seal(admin.id).await?;
     let hidden_id = title(
         firm.id,
@@ -838,10 +888,24 @@ async fn finance_pages_mask_hidden_case_and_enforce_tenant_ids_and_permissions(
         1_000,
         "2027-03-01",
         1,
-        None,
+        Some(hidden_contact.id),
         Some(case.id),
     )
     .await?[0];
+    let settled_entry_id = settle(firm.id, hidden_id, &admin, local_account, 1_000, 0, 0, "2027-02-01").await?;
+    let settlement_id =
+        query!("SELECT id FROM finance_title_settlements WHERE firm_id={firm.id} AND entry_id={settled_entry_id}")
+            .scalar::<i64>()
+            .await?
+            .unwrap();
+    finance::undo_title_settlement(
+        firm.id,
+        settlement_id,
+        member(firm.id, admin.id).await?,
+        admin.id,
+        "2027-02-02",
+    )
+    .await?;
     query!("DELETE FROM case_members WHERE firm_id={firm.id} AND legal_case_id={case.id} AND user_id={supervised.id}")
         .delete()
         .await?;
@@ -856,7 +920,8 @@ async fn finance_pages_mask_hidden_case_and_enforce_tenant_ids_and_permissions(
     let list_view = list.assert_ok().assert_inertia();
     list_view
         .equals("titles.0.description", "Processo restrito")
-        .equals("titles.0.case_reference", "Processo restrito");
+        .equals("titles.0.case_reference", "Processo restrito")
+        .equals("titles.0.contact_name", "Processo restrito");
     assert!(list_view.prop("titles.0.legal_case_id").is_none());
     assert!(
         list_view
@@ -866,6 +931,14 @@ async fn finance_pages_mask_hidden_case_and_enforce_tenant_ids_and_permissions(
     assert!(list.text().contains("Processo restrito"));
     assert!(!list.text().contains("DOC-47"));
     assert!(!list.text().contains("4000001-11.2027.8.26.0100"));
+    assert!(!list.text().contains("Cliente confidencial"));
+    let ledger = app.get("/erp/financeiro").acting_as(&supervised).await;
+    ledger
+        .assert_ok()
+        .assert_inertia()
+        .equals("entries.0.reversal_reason", "Processo restrito");
+    assert!(!ledger.text().contains("Estorno de baixa"));
+    assert!(!ledger.text().contains("Cliente confidencial"));
     let csv = app
         .get("/erp/financeiro/titulos.csv?kind=receber")
         .acting_as(&supervised)
@@ -873,6 +946,27 @@ async fn finance_pages_mask_hidden_case_and_enforce_tenant_ids_and_permissions(
     assert!(csv.text().contains("Processo restrito"));
     assert!(!csv.text().contains("DOC-47"));
     assert!(!csv.text().contains("4000001-11.2027.8.26.0100"));
+    assert!(!csv.text().contains("Cliente confidencial"));
+    let filtered_list = app
+        .get(format!("{TITLES}?kind=receber&contact_id={}", hidden_contact.id))
+        .acting_as(&supervised)
+        .await;
+    filtered_list.assert_ok().assert_inertia();
+    assert!(filtered_list.assert_inertia().prop("titles.0.id").is_none());
+    let filtered_csv = app
+        .get(format!(
+            "/erp/financeiro/titulos.csv?kind=receber&contact_id={}",
+            hidden_contact.id
+        ))
+        .acting_as(&supervised)
+        .await;
+    assert!(
+        filtered_csv
+            .assert_ok()
+            .text()
+            .lines()
+            .all(|line| !line.starts_with(&format!("{hidden_id},")))
+    );
     for (key, value) in [
         ("category_id", other_category),
         ("default_account_id", other_account),
@@ -1078,10 +1172,26 @@ async fn title_descriptions_rotate_from_previous_app_key(app: Application) -> la
         None,
     )
     .await?[0];
-    let old = Encrypter::new(OLD_KEY, Cipher::Aes256Cbc)?.encrypt_string("Descrição da chave antiga")?;
-    query!("UPDATE finance_titles SET description={old} WHERE firm_id={firm.id} AND id={id}")
+    finance::cancel_title(firm.id, id, "Motivo de cancelamento antigo", admin.id).await?;
+    let old_key = Encrypter::new(OLD_KEY, Cipher::Aes256Cbc)?;
+    let old = old_key.encrypt_string("Descrição da chave antiga")?;
+    let old_reason = old_key.encrypt_string("Motivo de cancelamento antigo")?;
+    laravel::db::transaction(async |tx| {
+        tx.query("SET LOCAL actaz.finance_title_description_rotation='on'")
+            .statement()
+            .await?;
+        tx.query(
+            "UPDATE finance_titles SET description=$1,cancellation_reason_encrypted=$2 WHERE firm_id=$3 AND id=$4",
+        )
+        .bind(old)
+        .bind(old_reason)
+        .bind(firm.id)
+        .bind(id)
         .update()
         .await?;
+        Ok(())
+    })
+    .await?;
     app.command("sealed:rotate-keys").await.assert_successful();
     let value = query!("SELECT description FROM finance_titles WHERE firm_id={firm.id} AND id={id}")
         .scalar::<Encrypted<String>>()
@@ -1089,5 +1199,11 @@ async fn title_descriptions_rotate_from_previous_app_key(app: Application) -> la
         .unwrap();
     assert!(!value.uses_previous_key());
     assert_eq!(value.as_str(), "Descrição da chave antiga");
+    let reason = query!("SELECT cancellation_reason_encrypted FROM finance_titles WHERE firm_id={firm.id} AND id={id}")
+        .scalar::<Encrypted<String>>()
+        .await?
+        .unwrap();
+    assert!(!reason.uses_previous_key());
+    assert_eq!(reason.as_str(), "Motivo de cancelamento antigo");
     Ok(())
 }

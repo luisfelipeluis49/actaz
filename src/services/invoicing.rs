@@ -929,6 +929,7 @@ pub async fn cancel(firm_id: i64, invoice_id: i64, reason: &str, audit_user_id: 
             "Informe o motivo do cancelamento (até 160 caracteres).",
         ));
     }
+    let encrypted_reason = crypt::encrypt_string(reason.trim())?;
     db::transaction(async |tx| {
         lock_firm(tx, firm_id).await?;
         let invoice = tx
@@ -945,10 +946,12 @@ pub async fn cancel(firm_id: i64, invoice_id: i64, reason: &str, audit_user_id: 
             .statement()
             .await?;
         for title in [invoice.1,invoice.2].into_iter().flatten().collect::<Vec<_>>() {
-            finance::cancel_title_in_transaction(tx, firm_id, title, reason, audit_user_id).await?;
+            finance::cancel_title_in_transaction_with_encrypted_reason(
+                tx, firm_id, title, reason, &encrypted_reason, audit_user_id,
+            ).await?;
         }
-        tx.query("UPDATE invoices SET status='cancelada',cancellation_reason=$1 WHERE firm_id=$2 AND id=$3")
-            .bind(reason)
+        tx.query("UPDATE invoices SET status='cancelada',cancellation_reason_encrypted=$1 WHERE firm_id=$2 AND id=$3")
+            .bind(&encrypted_reason)
             .bind(firm_id)
             .bind(invoice_id)
             .update()
@@ -1198,6 +1201,16 @@ pub async fn rotate_encrypted_text() -> laravel::Result<u64> {
                 let encrypted=crypt::encrypt_string(value.as_str())?;
                 tx.query("UPDATE invoices SET free_text_encrypted=$1 WHERE firm_id=$2 AND id=$3")
                     .bind(encrypted).bind(row.firm_id).bind(row.id).update().await?;
+                changed+=1;
+            }
+        }
+        let cancellation_reasons=tx.query("SELECT id,firm_id,cancellation_reason_encrypted FROM invoices WHERE cancellation_reason_encrypted IS NOT NULL ORDER BY id FOR UPDATE")
+            .select_as::<(i64,i64,Encrypted<String>)>().await?;
+        for (invoice_id,invoice_firm_id,reason) in cancellation_reasons {
+            if reason.uses_previous_key() {
+                let encrypted=crypt::encrypt_string(reason.as_str())?;
+                tx.query("UPDATE invoices SET cancellation_reason_encrypted=$1 WHERE firm_id=$2 AND id=$3")
+                    .bind(encrypted).bind(invoice_firm_id).bind(invoice_id).update().await?;
                 changed+=1;
             }
         }

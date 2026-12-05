@@ -214,6 +214,20 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
             });
         }
     }
+    let mut fee_titles = Vec::new();
+    for title in client_funds::open_fee_retention_titles(ctx.firm.id).await? {
+        if let Some(case_id) = title.legal_case_id {
+            if LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await? {
+                let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
+                if case.is_sealed {
+                    SealedCaseView::record(user.id, &case, "client_fund_fee_title").await?;
+                }
+                fee_titles.push(title);
+            }
+        } else {
+            fee_titles.push(title);
+        }
+    }
     let can_manage = FinancePolicy::manage(&user, ctx.firm.id).await;
     let bank_details = if can_manage {
         let mut details = Vec::new();
@@ -227,7 +241,7 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
         Vec::new()
     };
     Ok(inertia::render("Erp/Finance/ClientFunds",props!{firm=>ctx.firm,receipts=>receipts,balances=>balances,statements=>statements,
-        authorizations=>authorizations,retention_agreements=>retention_agreements,cases=>case_options,clients=>clients,accounts=>accounts,expenses=>expense_options,bank_details=>bank_details,can_manage=>can_manage})
+        authorizations=>authorizations,retention_agreements=>retention_agreements,fee_titles=>fee_titles,cases=>case_options,clients=>clients,accounts=>accounts,expenses=>expense_options,bank_details=>bank_details,can_manage=>can_manage})
         .without_ssr().encrypt_history(true).with_header("cache-control","private, no-store"))
 }
 
@@ -457,6 +471,7 @@ struct StatementTargets {
     authorization_id: Option<Value>,
     case_fee_agreement_id: Option<Value>,
     expense_ids: Vec<Value>,
+    fee_title_ids: Option<Vec<Value>>,
     holding_account_id: Option<Value>,
     firm_account_id: Option<Value>,
     destination_account_id: Option<Value>,
@@ -469,6 +484,8 @@ struct StatementInput {
     case_fee_agreement_id: Option<i64>,
     fee_cents: String,
     expense_ids: Vec<i64>,
+    fee_title_ids: Option<Vec<i64>>,
+    confirm_free_standing_fee_retention: Option<bool>,
     tax_cents: String,
     tax_description: Option<String>,
     holding_account_id: i64,
@@ -531,6 +548,23 @@ async fn store_statement(Authenticated(user): Authenticated<User>, request: Requ
             SealedCaseView::record(user.id, &legal_case, "client_fund_statement").await?;
         }
     }
+    let fee_title_ids = target_ids(targets.fee_title_ids.as_deref().unwrap_or_default())?;
+    for id in &fee_title_ids {
+        ensure_exists(ctx.firm.id, "finance_titles", *id).await?;
+        let firm_id = ctx.firm.id;
+        let title_id = *id;
+        let case_id =
+            db::query!("SELECT legal_case_id FROM finance_title_links WHERE firm_id={firm_id} AND title_id={title_id}")
+                .scalar::<Option<i64>>()
+                .await?
+                .ok_or_else(|| laravel::abort(404))?;
+        if let Some(case_id) = case_id {
+            let case = LegalCase::find_visible(user.id, firm_id, case_id).await?;
+            if case.is_sealed {
+                SealedCaseView::record(user.id, &case, "client_fund_fee_title").await?;
+            }
+        }
+    }
     let holding = target_id(targets.holding_account_id.as_ref()).ok_or_else(|| laravel::abort(404))?;
     ensure_exists(ctx.firm.id, "finance_accounts", holding).await?;
     let firm_account = target_id(targets.firm_account_id.as_ref()).ok_or_else(|| laravel::abort(404))?;
@@ -557,6 +591,7 @@ async fn store_statement(Authenticated(user): Authenticated<User>, request: Requ
         || input.authorization_id != target_id(targets.authorization_id.as_ref())
         || input.case_fee_agreement_id != case_fee_agreement_id
         || input.expense_ids != expense_ids
+        || input.fee_title_ids.as_deref().unwrap_or_default() != fee_title_ids
         || input.holding_account_id != holding
         || input.firm_account_id != firm_account
         || input.destination_account_id != destination
@@ -596,10 +631,20 @@ async fn store_statement(Authenticated(user): Authenticated<User>, request: Requ
         created_by: ctx.membership.id,
         audit_user_id: user.id,
     };
+    let confirmed = input.confirm_free_standing_fee_retention.unwrap_or(false);
     let id = if let Some(agreement_id) = case_fee_agreement_id {
-        client_funds::create_statement_with_case_fee_agreement(ctx.firm.id, agreement_id, statement).await?
+        client_funds::create_statement_with_case_fee_agreement_and_titles(
+            ctx.firm.id,
+            agreement_id,
+            statement,
+            &fee_title_ids,
+            confirmed,
+        )
+        .await?
+    } else if fee_title_ids.is_empty() {
+        client_funds::create_statement_confirmed_free_standing(ctx.firm.id, statement, confirmed).await?
     } else {
-        client_funds::create_statement(ctx.firm.id, statement).await?
+        client_funds::create_statement_with_fee_titles(ctx.firm.id, statement, &fee_title_ids).await?
     };
     Ok(Redirect::to(format!("{PATH}/prestacoes/{id}")))
 }

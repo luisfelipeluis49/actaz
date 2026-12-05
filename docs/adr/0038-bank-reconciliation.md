@@ -22,7 +22,7 @@ Read-only suggestions use the same account, exact signed direction and amount, a
 
 An active match is one statement line to one finance entry. Partial unique indexes enforce one active match per line and entry; a database trigger enforces the same firm/account, exact amount and direction, a pending statement line, and an unreversed ledger entry. The match history is append-only: unmatching records who and when and returns the line to pending. Reversal is refused by the finance service and by a database trigger until the active match has been undone.
 
-Creating an entry from a line uses the existing finance entry service within the same transaction. It takes amount, direction, and movement date from the line, uses the memo as the default description, and requires a category. Thus the standard personal-expense block and finance-core database rules still apply. Ignore requires a reason of at most 160 characters and can be undone.
+Creating an entry from a line uses the existing finance entry service within the same transaction. It takes amount, direction, and movement date from the line, uses the memo as the default description, and requires a category. The service rejects third-party funds, sucumbência revenue and liability categories reserved for linked workflows with HTTP 422, alongside the standard personal-expense block and finance-core rules. Ignore requires a reason of at most 160 characters and can be undone.
 
 Confirm and create-from-line transactions follow the finance-core lock order: firm settings, category, account, ledger entries, then statement line. The unique indexes serialize competing confirmations.
 

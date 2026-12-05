@@ -2,8 +2,9 @@ use app::models::legal_case::CaseText;
 use app::models::opportunity::Opportunity;
 use app::models::{Contact, Firm, LegalCase, User};
 use app::services::{
+    case_fees,
     crm_retention::{request_erasure, sweep_firm},
-    finance, finance_collection,
+    finance, finance_collection, payments,
 };
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
@@ -42,6 +43,32 @@ async fn contact(firm_id: i64, status: &str) -> laravel::Result<(i64, i64)> {
          FROM funnel_stages WHERE firm_id = {firm_id} AND kind = {status} ORDER BY position LIMIT 1 RETURNING id"
     ).scalar::<i64>().await?.unwrap();
     Ok((id, opportunity))
+}
+
+async fn eligible_closed_client(firm_id: i64) -> laravel::Result<(i64, i64)> {
+    let (id, _) = contact(firm_id, "won").await?;
+    query!("UPDATE contacts SET contact_type='client',contract_mandate_ended_on='2019-01-01' WHERE firm_id={firm_id} AND id={id}")
+        .update().await?;
+    let case_id = create!(LegalCase::factory() { firm_id, contact_id: Some(id) })
+        .await?
+        .id;
+    query!("UPDATE legal_cases SET status='closed',opened_on='2010-01-01',closed_on='2019-01-01' WHERE firm_id={firm_id} AND id={case_id}")
+        .update().await?;
+    Ok((id, case_id))
+}
+
+async fn firm_member(firm_id: i64, user_id: i64) -> laravel::Result<i64> {
+    query!("SELECT id FROM firm_user WHERE firm_id={firm_id} AND user_id={user_id}")
+        .scalar::<i64>()
+        .await?
+        .ok_or_else(|| laravel::abort(500))
+}
+
+async fn finance_category(firm_id: i64, code: &str) -> laravel::Result<i64> {
+    query!("SELECT id FROM finance_categories WHERE firm_id={firm_id} AND code={code}")
+        .scalar::<i64>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))
 }
 
 fn erasure_path(id: i64) -> String {
@@ -255,6 +282,16 @@ async fn erasing_a_lead_cancels_its_collection_schedule_without_queuing(app: App
         .unwrap()
             > 0
     );
+    assert!(!request_erasure(firm_id, contact_id, actor.id).await?);
+    assert_activity(
+        firm_id,
+        contact_id,
+        "crm.contact.erasure_refused",
+        "erasure_request",
+        false,
+    )
+    .await?;
+    finance::cancel_title(firm_id, title_id, "Cobrança cancelada", actor.id).await?;
     assert!(request_erasure(firm_id, contact_id, actor.id).await?);
     assert_eq!(
         query!(
@@ -284,7 +321,7 @@ async fn erasing_a_lead_cancels_its_collection_schedule_without_queuing(app: App
 
     let (client_id, _) = contact(firm_id, "won").await?;
     // Winning converts the lead into a client, as crm_funnel does.
-    query!("UPDATE contacts SET email='collection-client@example.test', contact_type='client', status='converted' WHERE firm_id={firm_id} AND id={client_id}")
+    query!("UPDATE contacts SET email='collection-client@example.test', contact_type='client', status='converted', contract_mandate_ended_on='2027-03-10' WHERE firm_id={firm_id} AND id={client_id}")
         .update()
         .await?;
     let legal_case = create!(LegalCase::factory() { firm_id: firm_id, contact_id: Some(client_id) }).await?;
@@ -324,6 +361,10 @@ async fn erasing_a_lead_cancels_its_collection_schedule_without_queuing(app: App
             .unwrap(),
         5
     );
+    assert_eq!(sweep_firm(firm_id, date(2032, 3, 10)).await?, 0);
+    app.assert_database_has("contacts", json!({"firm_id": firm_id, "id": client_id}))
+        .await;
+    finance::cancel_title(firm_id, client_title, "Cobrança encerrada", actor.id).await?;
     assert_eq!(sweep_firm(firm_id, date(2032, 3, 10)).await?, 1);
     assert_eq!(
         query!("SELECT count(*) FROM collection_outbox WHERE firm_id={firm_id} AND contact_id={client_id} AND status='cancelado'")
@@ -353,6 +394,9 @@ async fn client_requires_closed_cases_and_is_anonymized_on_due_date(app: Applica
     let firm_id = seed(&app).await?;
     let admin = member("admin").await?;
     let (id, opportunity) = contact(firm_id, "won").await?;
+    query!("UPDATE contacts SET contract_mandate_ended_on='2027-05-20' WHERE firm_id={firm_id} AND id={id}")
+        .update()
+        .await?;
     let client_document = "12345678000195";
     let encrypted_document = laravel::crypt::encrypt_string(client_document)?;
     let document_index = app::services::crm_conflicts::document_index(firm_id, client_document)?;
@@ -473,6 +517,175 @@ async fn client_requires_closed_cases_and_is_anonymized_on_due_date(app: Applica
     Ok(())
 }
 
+#[laravel::test]
+async fn case_only_open_title_blocks_client_sweep(app: Application) -> laravel::Result<()> {
+    let firm_id = seed(&app).await?;
+    let actor = member("admin").await?;
+    let membership_id = firm_member(firm_id, actor.id).await?;
+    let (client_id, case_id) = eligible_closed_client(firm_id).await?;
+    let title_id = finance::create_titles(
+        firm_id,
+        finance::NewTitle {
+            kind: "receber",
+            category_id: finance_category(firm_id, "honorarios_contratuais").await?,
+            default_account_id: None,
+            contact_id: None,
+            legal_case_id: Some(case_id),
+            description: "Título vinculado somente ao processo",
+            document_number: None,
+            issued_on: "2019-01-01",
+            due_on: "2019-02-01",
+            competence_month: "2019-01-01",
+            amount_cents: 20_000,
+            installments: 1,
+            created_by: membership_id,
+            audit_user_id: actor.id,
+        },
+    )
+    .await?[0];
+    assert_eq!(
+        query!(
+            "SELECT contact_id,legal_case_id FROM finance_title_links WHERE firm_id={firm_id} AND title_id={title_id}"
+        )
+        .select_one_as::<(Option<i64>, Option<i64>)>()
+        .await?
+        .unwrap(),
+        (None, Some(case_id))
+    );
+    assert_eq!(sweep_firm(firm_id, date(2040, 1, 1)).await?, 0);
+    app.assert_database_has(
+        "contacts",
+        json!({"firm_id":firm_id,"id":client_id,"anonymized_at":null}),
+    )
+    .await;
+    Ok(())
+}
+
+#[laravel::test]
+async fn nonfinal_charge_on_a_settled_title_blocks_client_sweep(app: Application) -> laravel::Result<()> {
+    let firm_id = seed(&app).await?;
+    let actor = member("admin").await?;
+    let membership_id = firm_member(firm_id, actor.id).await?;
+    let (client_id, case_id) = eligible_closed_client(firm_id).await?;
+    let account_id = finance::create_account(
+        firm_id,
+        finance::NewAccount {
+            kind: "banco",
+            name: "Conta de teste de retenção",
+            bank_code: None,
+            branch: None,
+            account_number: None,
+            opening_balance_cents: 0,
+            opened_on: "2019-01-01",
+            audit_user_id: actor.id,
+        },
+    )
+    .await?;
+    payments::create_connection(
+        firm_id,
+        "asaas",
+        "sandbox",
+        payments::Credentials {
+            api_key: "retention-test-key-not-a-real-secret".into(),
+            environment: "sandbox".into(),
+        },
+        account_id,
+        membership_id,
+        actor.id,
+    )
+    .await?;
+    payments::save_payer_document(firm_id, client_id, "cpf", "529.982.247-25", membership_id, actor.id).await?;
+    let title_id = finance::create_titles(
+        firm_id,
+        finance::NewTitle {
+            kind: "receber",
+            category_id: finance_category(firm_id, "honorarios_contratuais").await?,
+            default_account_id: None,
+            contact_id: Some(client_id),
+            legal_case_id: Some(case_id),
+            description: "Título quitado com cobrança pendente",
+            document_number: None,
+            issued_on: "2019-01-01",
+            due_on: "2019-02-01",
+            competence_month: "2019-01-01",
+            amount_cents: 20_000,
+            installments: 1,
+            created_by: membership_id,
+            audit_user_id: actor.id,
+        },
+    )
+    .await?[0];
+    let provider = payments::FakeProvider::default();
+    let charge_id = payments::create_charge(firm_id, title_id, "pix", None, "2019-02-01", &provider, actor.id).await?;
+    finance::settle_title(
+        firm_id,
+        title_id,
+        finance::NewSettlement {
+            account_id,
+            principal_cents: 20_000,
+            acrescimo_cents: 0,
+            desconto_cents: 0,
+            paid_on: "2019-03-01",
+            created_by: membership_id,
+            audit_user_id: actor.id,
+        },
+    )
+    .await?;
+    assert_eq!(
+        query!("SELECT t.status,ch.status FROM finance_titles t JOIN finance_charges ch ON ch.firm_id=t.firm_id AND ch.title_id=t.id WHERE t.firm_id={firm_id} AND t.id={title_id} AND ch.id={charge_id}")
+            .select_one_as::<(String, String)>().await?.unwrap(),
+        ("quitado".into(), "cancelamento_pendente".into())
+    );
+    assert_eq!(sweep_firm(firm_id, date(2040, 1, 1)).await?, 0);
+    app.assert_database_has(
+        "contacts",
+        json!({"firm_id":firm_id,"id":client_id,"anonymized_at":null}),
+    )
+    .await;
+    Ok(())
+}
+
+#[laravel::test]
+async fn opposing_debtor_fee_event_blocks_client_sweep(app: Application) -> laravel::Result<()> {
+    let firm_id = seed(&app).await?;
+    let actor = member("admin").await?;
+    let membership_id = firm_member(firm_id, actor.id).await?;
+    let (opposing_id, _) = eligible_closed_client(firm_id).await?;
+    let case_owner =
+        create!(Contact::factory() { firm_id, contact_type: "client", name: "Cliente de outro processo" }).await?;
+    let fee_case = create!(LegalCase::factory() { firm_id, contact_id: Some(case_owner.id) }).await?;
+    let event_id = case_fees::create_event(
+        firm_id,
+        case_fees::NewFeeEvent {
+            case_id: fee_case.id,
+            agreement_id: None,
+            kind: "sucumbencia",
+            amount_cents: 10_000,
+            recognition_on: "2027-01-01",
+            client_contact_id: None,
+            opposing_contact_id: Some(opposing_id),
+            responsible_membership_id: None,
+            evidence_reference: Some("Evento de parte contrária"),
+            membership_id,
+            actor_id: actor.id,
+        },
+    )
+    .await?;
+    assert_eq!(
+        query!("SELECT opposing_contact_id FROM case_fee_events WHERE firm_id={firm_id} AND id={event_id}")
+            .scalar::<i64>()
+            .await?,
+        Some(opposing_id)
+    );
+    assert_eq!(sweep_firm(firm_id, date(2040, 1, 1)).await?, 0);
+    app.assert_database_has(
+        "contacts",
+        json!({"firm_id":firm_id,"id":opposing_id,"anonymized_at":null}),
+    )
+    .await;
+    Ok(())
+}
+
 /// CED arts. 19–21 and LGPD arts. 7º II and 16 I: no former-client record exists without a party or linked case.
 #[laravel::test]
 async fn client_without_conflict_evidence_creates_no_record(app: Application) -> laravel::Result<()> {
@@ -492,6 +705,9 @@ async fn sealed_case_counterparties_are_not_copied_into_the_client_registry(app:
     let firm_id = seed(&app).await?;
     let lawyer = member("autonomo").await?;
     let (client_id, _) = contact(firm_id, "won").await?;
+    query!("UPDATE contacts SET contract_mandate_ended_on='2027-05-20' WHERE firm_id={firm_id} AND id={client_id}")
+        .update()
+        .await?;
     let mut case = create!(LegalCase::factory() { firm_id: firm_id, contact_id: Some(client_id) }).await?;
     let secret_party = "Parte Reservada do Processo";
     case.write_text(
@@ -550,6 +766,9 @@ async fn sealed_case_counterparties_are_not_copied_into_the_client_registry(app:
 async fn engagement_years_include_the_closure_and_are_capped_at_it(app: Application) -> laravel::Result<()> {
     let firm_id = seed(&app).await?;
     let (client_id, _) = contact(firm_id, "won").await?;
+    query!("UPDATE contacts SET contract_mandate_ended_on='2020-03-15' WHERE firm_id={firm_id} AND id={client_id}")
+        .update()
+        .await?;
     let case_id = create!(LegalCase::factory() { firm_id: firm_id, contact_id: Some(client_id) })
         .await?
         .id;
@@ -847,6 +1066,9 @@ async fn client_type_takes_precedence_over_lead_outcomes(app: Application) -> la
     let case_id = create!(LegalCase::factory() { firm_id: firm_id, contact_id: Some(lost) })
         .await?
         .id;
+    query!("UPDATE contacts SET contract_mandate_ended_on='2027-05-20' WHERE firm_id={firm_id} AND id={lost}")
+        .update()
+        .await?;
     query!(
         "UPDATE legal_cases SET status = 'closed', closed_on = '2027-05-20'
             WHERE firm_id = {firm_id} AND id = {case_id}"
@@ -856,6 +1078,58 @@ async fn client_type_takes_precedence_over_lead_outcomes(app: Application) -> la
     assert_eq!(sweep_firm(firm_id, date(2032, 5, 19)).await?, 0);
     assert_eq!(sweep_firm(firm_id, date(2032, 5, 20)).await?, 1);
     assert_activity(firm_id, lost, "crm.contact.anonymized", "client_closed", true).await?;
+    Ok(())
+}
+
+#[laravel::test]
+async fn client_anonymization_waits_for_fee_events_and_rule_23_retention(app: Application) -> laravel::Result<()> {
+    let firm_id = seed(&app).await?;
+    let actor = member("admin").await?;
+    let (contact_id, _) = contact(firm_id, "won").await?;
+    query!("UPDATE contacts SET contact_type='client',contract_mandate_ended_on='2020-01-01' WHERE firm_id={firm_id} AND id={contact_id}")
+        .update()
+        .await?;
+    let legal_case = create!(LegalCase::factory() { firm_id: firm_id, contact_id: Some(contact_id) }).await?;
+    query!(
+        "UPDATE legal_cases SET status='closed',closed_on='2019-12-31' WHERE firm_id={firm_id} AND id={legal_case.id}"
+    )
+    .update()
+    .await?;
+    let membership_id = query!("SELECT id FROM firm_user WHERE firm_id={firm_id} AND user_id={actor.id}")
+        .scalar::<i64>()
+        .await?
+        .unwrap();
+    let event_id = case_fees::create_event(
+        firm_id,
+        case_fees::NewFeeEvent {
+            case_id: legal_case.id,
+            agreement_id: None,
+            kind: "contratual",
+            amount_cents: 10_000,
+            recognition_on: "2027-04-01",
+            client_contact_id: Some(contact_id),
+            opposing_contact_id: None,
+            responsible_membership_id: None,
+            evidence_reference: Some("Evento pendente"),
+            membership_id,
+            actor_id: actor.id,
+        },
+    )
+    .await?;
+    assert_eq!(sweep_firm(firm_id, date(2030, 1, 1)).await?, 0);
+    case_fees::transition_event(
+        firm_id,
+        event_id,
+        "cancelado",
+        "2027-04-02",
+        "Cancelamento registrado",
+        Some("Evento cancelado"),
+        membership_id,
+        actor.id,
+    )
+    .await?;
+    assert_eq!(sweep_firm(firm_id, date(2024, 12, 31)).await?, 0);
+    assert_eq!(sweep_firm(firm_id, date(2025, 1, 1)).await?, 1);
     Ok(())
 }
 

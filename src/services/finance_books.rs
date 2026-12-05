@@ -481,7 +481,7 @@ pub async fn retention_clients(firm_id: i64) -> laravel::Result<Vec<RetentionCli
     let rows = db::query!(
         "WITH activity AS (
             SELECT i.client_contact_id AS contact_id, max(i.issued_on) AS last_on FROM invoices i
-            WHERE i.firm_id={firm_id} AND i.status='emitida' GROUP BY i.client_contact_id
+            WHERE i.firm_id={firm_id} AND i.issued_on IS NOT NULL GROUP BY i.client_contact_id
             UNION ALL
             SELECT l.contact_id,max(s.paid_on) FROM finance_title_settlements s
             JOIN finance_title_links l ON l.firm_id=s.firm_id AND l.title_id=s.title_id
@@ -495,12 +495,13 @@ pub async fn retention_clients(firm_id: i64) -> laravel::Result<Vec<RetentionCli
          )
          SELECT c.id AS contact_id,c.name AS client_name,la.last_on::text AS last_billing_or_payment_on,
            c.contract_mandate_ended_on::text AS contract_mandate_ended_on,
-           GREATEST(CASE WHEN la.last_on IS NULL THEN NULL ELSE (make_date(extract(year from la.last_on)::int+6,1,1)-1)::date END,
-                    CASE WHEN c.contract_mandate_ended_on IS NULL THEN NULL ELSE (c.contract_mandate_ended_on+interval '5 years')::date END)::text AS retention_ends_on,
+           finance_document_retention_until(c.firm_id,c.id,NULL)::text AS retention_ends_on,
            c.tax_document_encrypted
          FROM contacts c LEFT JOIN last_activity la ON la.contact_id=c.id
          WHERE c.firm_id={firm_id} AND c.contact_type='client' ORDER BY c.name,c.id"
-    ).select_as::<RetentionClientData>().await?;
+    )
+    .select_as::<RetentionClientData>()
+    .await?;
     Ok(rows
         .into_iter()
         .map(|row| RetentionClientRow {
@@ -801,11 +802,6 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
         Ok(count + client_documents)
     })
     .await
-}
-
-pub fn retention_until(issued_on: Date) -> laravel::Result<Date> {
-    let year = issued_on.year().checked_add(5).ok_or_else(|| laravel::abort(422))?;
-    Date::from_str(&format!("{year:04}-12-31")).map_err(|_| laravel::abort(422))
 }
 
 pub fn csv_text(value: &str) -> String {

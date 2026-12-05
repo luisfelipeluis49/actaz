@@ -85,7 +85,7 @@ Kinds: **BLOCK** = the server refuses; **WARN** = a visible warning, needs confi
 22. **Keeping documents.** BLOCK deleting financial and tax documents until 5 years counted from 1 January of the following year (CTN arts. 173 I, 174 and 195 p.ú.; CC art. 1.194), or longer while a tax proceeding is open.
     - Example: issued 15/04/2027 → kept through 31/12/2032.
 23. **LGPD.**
-    - Invoices, receipts, accounting statements and payment proofs: keep for the longer of (5 years from 1 January of the year after the last billing or payment) and (5 years after the contract or mandate ends). Basis: LGPD arts. 7º II and VI and 16 I.
+    - Invoices, receipts, accounting statements and payment proofs: keep through the later of (1 January after the last invoice, payment, settlement or statement, plus 5 years) and (5 years after the contract or mandate ends). Basis: LGPD arts. 7º II and VI and 16 I.
     - Bank details and PIX keys kept only for future transfers: delete them when the final settlement is made.
 
 ## H. CRM carry-over (#113 follow-up)

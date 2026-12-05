@@ -447,7 +447,11 @@ async fn cash_flow_separates_realized_projected_overdue_and_excluded_entries(app
         "2027-03-04",
     )
     .await?;
-    entry(firm.id, &admin, account_a, third_party, 500, "entrada", "2027-03-05").await?;
+    let created_by = member_id(firm.id, admin.id).await?;
+    let passivo_description = laravel::crypt::encrypt_string("Passivo")?;
+    query!("INSERT INTO finance_entries(firm_id,account_id,category_id,amount_cents,direction,occurred_on,competence_month,description,created_by)
+        VALUES({firm.id},{account_a},{third_party},500,'entrada','2027-03-05','2027-03-01',{passivo_description},{created_by})")
+        .insert().await?;
     finance::transfer(
         firm.id,
         finance::NewTransfer {

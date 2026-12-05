@@ -736,6 +736,29 @@ async fn entry_creation_reuses_finance_rules_and_matches_atomically(app: Applica
         .await
         .is_err()
     );
+    for code in [
+        "valores_terceiros",
+        "honorarios_sucumbencia",
+        "sucumbencia_pendente_rateio",
+        "sucumbencia_devida_advogado",
+    ] {
+        let error = reconciliation::create_from_line(
+            firm.id,
+            restricted_line,
+            category(firm.id, code).await?,
+            member,
+            admin.id,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.status(), 422, "reserved category: {code}");
+    }
+    let custom_liability = query!("INSERT INTO finance_categories(firm_id,code,name,nature) VALUES ({firm.id},'custom_reconciliation_client_fund_liability','Passivo personalizado de terceiros','passivo_terceiros') RETURNING id")
+        .scalar::<i64>().await?.unwrap();
+    let error = reconciliation::create_from_line(firm.id, restricted_line, custom_liability, member, admin.id)
+        .await
+        .unwrap_err();
+    assert_eq!(error.status(), 422, "custom third-party liability category");
     assert_eq!(
         query!("SELECT status FROM bank_statement_lines WHERE id = {restricted_line}")
             .scalar::<String>()
@@ -792,7 +815,8 @@ async fn ignore_unignore_unmatch_history_and_reversal_guard_work(app: Applicatio
             .await
             .is_err()
     );
-    assert!(query!("INSERT INTO finance_entries (firm_id, account_id, category_id, amount_cents, direction, occurred_on, competence_month, description, created_by, reverses_entry_id, reversal_reason) SELECT {firm.id}, account_id, category_id, amount_cents, 'saida', '2027-04-05', '2027-04-01', 'plain', {member}, id, 'SQL direto' FROM finance_entries WHERE firm_id = {firm.id} AND id = {posted}")
+    let reversal_reason = laravel::crypt::encrypt_string("SQL direto")?;
+    assert!(query!("INSERT INTO finance_entries (firm_id, account_id, category_id, amount_cents, direction, occurred_on, competence_month, description, created_by, reverses_entry_id, reversal_reason_encrypted) SELECT {firm.id}, account_id, category_id, amount_cents, 'saida', '2027-04-05', '2027-04-01', 'plain', {member}, id, {reversal_reason} FROM finance_entries WHERE firm_id = {firm.id} AND id = {posted}")
         .insert().await.is_err());
     reconciliation::unmatch(firm.id, line_id, member, admin.id).await?;
     let first_match_id =

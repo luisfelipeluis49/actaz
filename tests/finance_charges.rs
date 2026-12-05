@@ -585,6 +585,22 @@ async fn received_payment_settles_once_with_a_separate_bank_fee_and_confirmed_is
     );
     assert_eq!(query!("SELECT amount_cents FROM finance_entries e JOIN finance_charge_settlements s ON s.firm_id=e.firm_id AND s.entry_id=e.id WHERE s.firm_id={firm.id} AND s.charge_id={charge_id} AND s.kind='fee'").scalar::<i64>().await?, Some(50));
     assert_eq!(query!("SELECT count(*)::bigint FROM payment_webhook_inbox WHERE firm_id={firm.id} AND provider_event_id='evt-received'").scalar::<i64>().await?, Some(1));
+    let settlement_id = query!("SELECT s.id FROM finance_title_settlements s JOIN finance_charge_settlements cs ON cs.firm_id=s.firm_id AND cs.entry_id=s.entry_id WHERE s.firm_id={firm.id} AND s.title_id={title_id} AND cs.kind='receipt'")
+        .scalar::<i64>().await?.expect("provider title settlement");
+    assert_eq!(
+        finance::undo_title_settlement(firm.id, settlement_id, membership_id, admin.id, "2027-01-21")
+            .await
+            .unwrap_err()
+            .status(),
+        422
+    );
+    assert_eq!(
+        query!("SELECT status FROM finance_titles WHERE firm_id={firm.id} AND id={title_id}")
+            .scalar::<String>()
+            .await?
+            .as_deref(),
+        Some("quitado")
+    );
     Ok(())
 }
 
