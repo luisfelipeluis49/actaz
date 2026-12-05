@@ -10,7 +10,7 @@ ActaZ needs boleto and Pix collections for law-firm fees. Each firm is the provi
 
 Legal-fee boleto go-live for issue #46 has a strict gate described below. The provider comparison and checked-date source list are in [payment-providers.md](../research/payment-providers.md).
 
-Implementation note (#46): ActaZ now supports a firm-owned Asaas connection, encrypted per-firm credentials, boleto/Pix creation, and an idempotent webhook-to-ledger flow. Efí remains deferred. Production boleto remains blocked per firm until the written confirmation and dashboard/API demonstration below are recorded. No unverified protest or credit-bureau suppression field is sent; see [ADR 0042](0042-boleto-pix-charges.md) for the implemented request fields and open provider confirmations.
+Implementation note (#46): ActaZ now supports a firm-owned Asaas connection, encrypted per-firm credentials, boleto/Pix creation, and an idempotent webhook-to-ledger flow. Efí remains deferred. Production boleto remains blocked per firm until the written confirmation and dashboard/API demonstration below are recorded. No unverified protest or credit-bureau suppression field is sent; see [ADR 0042](0042-boleto-pix-charges.md) for the implemented request fields and the provider confirmations (resolved 2026-12-05).
 
 ## Decision
 
@@ -43,7 +43,7 @@ The owner does not need to create a platform provider account or add provider AP
 
 **Boleto go-live for legal fees is BLOCKED** until an administrator records all four dated, referenced attestations for the selected provider: (a) written provider confirmation; (b) charge/API settings verified with protest and Serasa negativação disabled; (c) the dashboard protest feature demonstrated disabled or unavailable; and (d) Serasa/negativação demonstrated disabled or unavailable. Each document reference is limited to 120 characters. The demonstration must include every applicable provider dashboard action as well as the API and charge settings. “Not automatic” is insufficient: Asaas documents a dashboard protest notice and a separate Serasa negativação feature; Efí’s terms assign protest actions to the account holder. If the selected provider cannot establish the prohibition across these paths, legal-fee boletos remain disabled. [A7, A17, E19, E20]
 
-For the Asaas adapter, the API field(s) and account settings that disable protest and Serasa reporting are **to confirm with the provider**. The integration does not send a guessed suppression parameter, and the per-firm gate remains closed until all four attestations are recorded and the settings are demonstrated end to end.
+For the Asaas adapter, **confirmed with Asaas (owner, 2026-12-05): there is no automatic protest or credit-bureau reporting and no API suppression field**; protest and negativação are manual dashboard actions only. The integration sends no suppression parameter, and the per-firm gate remains closed until all four attestations are recorded, because the manual actions remain available. See [ADR 0042](0042-boleto-pix-charges.md).
 
 Use a registered cobrança boleto for legal fees, never a DM/duplicata or another mercantile title. CED art. 52 bars duplicatas and other mercantile titles for lawyer fees and says an invoice issued at the client’s request cannot be protested. It does not establish ActaZ’s separate ban on credit reporting; that prohibition is ActaZ’s `finance-legal-rules.md` rule 15. [A18]
 
@@ -63,7 +63,7 @@ Use a registered cobrança boleto for legal fees, never a DM/duplicata or anothe
 
 ## Risks and trade-offs
 
-- **Boleto prohibition is not yet proven.** Public documentation shows protest-related features or account-holder responsibilities for both candidates. This is a hard launch blocker until written confirmation and demonstration cover per-charge and dashboard paths.
+- **Boleto prohibition relies on the firm.** Asaas confirmed (2026-12-05) that it never protests or reports automatically; the remaining risk is a manual dashboard action, which the per-firm attestation gate covers.
 - **Credential operations move to every firm.** Each firm must maintain a provider account and authorize ActaZ’s connection. ActaZ must securely store, rotate, revoke, and scope each firm’s secrets and Efí certificates.
 - **No BaaS parent liability is accepted.** Asaas’s subaccount terms can expose the parent to subaccount deficits and transaction/account mandates. Revisit only under the signed direct-settlement/no-parent-guarantee condition above; regulatory and LGPD roles also need to be resolved.
 - **Efí sandbox limitation.** Its Pix homologation does not simulate successful payment/webhook for amounts over R$10, limiting realistic settlement testing. [E2, E3]
