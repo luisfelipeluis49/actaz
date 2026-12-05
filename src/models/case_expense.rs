@@ -57,3 +57,14 @@ impl CaseExpensePolicy {
             .unwrap_or(false)
     }
 }
+
+pub struct CaseExpenseReceiptPolicy;
+
+#[policy]
+impl CaseExpenseReceiptPolicy {
+    pub async fn view(user: &User, receipt: &CaseExpenseReceipt) -> bool {
+        FirmUser::user_has_permission(user.id, receipt.firm_id, "expense.log")
+            .await
+            .unwrap_or(false)
+    }
+}

@@ -357,12 +357,14 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(case_id): Par
 
     let court_events = super::court_events::dossier_section(&user, &legal_case).await?;
     let stall_periods = super::case_stall_periods::dossier_section(&user, &legal_case).await?;
+    let can_log_expenses = crate::models::CaseExpensePolicy::log(&user, ctx.firm.id).await;
     Ok(inertia::render(
         "Erp/Law/Cases/Show",
         props! {
             firm => ctx.firm,
             confidentiality => confidentiality,
             can_manage => LegalCasePolicy::update(&user, &legal_case).await,
+            can_log_expenses => can_log_expenses,
             practice_areas => practice_area_options(),
             legal_case => CaseView::from(legal_case),
             client => client,
