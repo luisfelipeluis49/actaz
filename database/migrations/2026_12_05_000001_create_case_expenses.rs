@@ -74,8 +74,12 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         "CREATE FUNCTION case_expenses_guard() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN
                 IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'case expenses cannot be deleted'; END IF;
-                IF OLD.status <> 'registrada' AND
-                   current_setting('actaz.case_expense_state', true) IS DISTINCT FROM 'on' THEN
+                IF current_setting('actaz.case_expense_key_rotation', true) = 'on'
+                   AND (to_jsonb(NEW) - 'description_encrypted' - 'supplier_encrypted' - 'updated_at') =
+                       (to_jsonb(OLD) - 'description_encrypted' - 'supplier_encrypted' - 'updated_at') THEN
+                    RETURN NEW;
+                END IF;
+                IF OLD.status <> 'registrada' AND current_setting('actaz.case_expense_state', true) IS DISTINCT FROM 'on' THEN
                     RAISE EXCEPTION 'only registered case expenses can be edited';
                 END IF;
                 IF NEW.firm_id IS DISTINCT FROM OLD.firm_id OR NEW.legal_case_id IS DISTINCT FROM OLD.legal_case_id
@@ -98,6 +102,10 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
                     END IF;
                     RETURN OLD;
                 END IF;
+                IF current_setting('actaz.case_expense_key_rotation', true) = 'on'
+                   AND (to_jsonb(NEW) - 'original_name_encrypted') = (to_jsonb(OLD) - 'original_name_encrypted') THEN
+                    RETURN NEW;
+                END IF;
                 RAISE EXCEPTION 'expense receipt metadata is immutable';
             END;
         $$",
@@ -107,7 +115,10 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             BEGIN
                 IF NEW.status = 'quitado' THEN
                     PERFORM set_config('actaz.case_expense_state', 'on', true);
-                    UPDATE case_expenses SET status = 'reembolsada', updated_at = now()
+                    UPDATE case_expenses SET status = 'reembolsada',
+                        funding_state = CASE WHEN funding_state = 'adiantada_escritorio_pendente'
+                            THEN 'adiantada_escritorio_ja_reembolsada' ELSE funding_state END,
+                        updated_at = now()
                     WHERE firm_id = NEW.firm_id AND id IN (
                         SELECT expense_id FROM case_expense_title_links
                         WHERE firm_id = NEW.firm_id AND title_id = NEW.id

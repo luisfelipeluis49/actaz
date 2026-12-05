@@ -45,7 +45,7 @@ pub use activity_log::{ActivityLog, record_activity};
 pub use appointment::{Appointment, AppointmentFactory, AppointmentPolicy};
 pub use caderno_run::{CadernoRun, CadernoRunPolicy};
 pub use calendar_entry::{CalendarEntry, CalendarEntryFactory, CalendarEntryPolicy};
-pub use case_expense::{CaseExpense, CaseExpenseReceipt};
+pub use case_expense::{CaseExpense, CaseExpensePolicy, CaseExpenseReceipt};
 pub use case_member::{CaseMember, CaseMemberPolicy};
 pub use contact::{Contact, ContactFactory, ContactPolicy};
 pub use court::{Court, CourtCalendarYear, CourtPolicy, CourtUnit};

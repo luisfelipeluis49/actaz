@@ -1,5 +1,8 @@
+use laravel::auth::policy;
 use laravel::model::model;
 use laravel::time::{Timestamp, civil};
+
+use crate::models::{FirmUser, User};
 
 #[model]
 pub struct CaseExpense {
@@ -36,4 +39,21 @@ pub struct CaseExpenseReceipt {
     #[serde(skip)]
     pub original_name_encrypted: String,
     pub created_at: Timestamp,
+}
+
+pub struct CaseExpensePolicy;
+
+#[policy]
+impl CaseExpensePolicy {
+    pub async fn view(user: &User, expense: &CaseExpense) -> bool {
+        FirmUser::user_has_permission(user.id, expense.firm_id, "expense.log")
+            .await
+            .unwrap_or(false)
+    }
+
+    pub async fn log(user: &User, firm_id: i64) -> bool {
+        FirmUser::user_has_permission(user.id, firm_id, "expense.log")
+            .await
+            .unwrap_or(false)
+    }
 }
