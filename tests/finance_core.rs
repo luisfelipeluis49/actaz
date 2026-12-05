@@ -1217,12 +1217,12 @@ async fn rule_20_inactive_accounts_reject_entry_and_transfer(app: Application) -
         .is_err()
     );
     let denied = app
-        .post(&format!("/erp/financeiro/contas/{inactive}/reativar"))
+        .post(format!("/erp/financeiro/contas/{inactive}/reativar"))
         .acting_as(&supervised)
         .await;
     denied.assert_forbidden();
     let reactivated = app
-        .post(&format!("/erp/financeiro/contas/{inactive}/reativar"))
+        .post(format!("/erp/financeiro/contas/{inactive}/reativar"))
         .acting_as(&admin)
         .await;
     reactivated.assert_redirect();
