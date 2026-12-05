@@ -1,14 +1,15 @@
 use app::models::legal_case::LegalCase;
 use app::models::sealed_case_view::SURFACE_TIMESHEET;
-use app::models::{Firm, User};
+use app::models::{CaseMember, Firm, User};
 use app::seeders;
 use app::services::timesheets;
 use laravel::crypt::{Cipher, Encrypted, Encrypter};
-use laravel::db::query;
+use laravel::db::{self, query};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::{Value, json};
+use std::time::Duration;
 
 const DAY: &str = "2026-12-04";
 const OLD_KEY: &str = "0123456789abcdef0123456789abcdef";
@@ -80,6 +81,29 @@ fn time_entry(case_id: i64, date: &str, duration: &str, description: &str) -> Va
     json!({"legal_case_id":case_id,"worked_on":date,"duration":duration,"description":description,"billable":true})
 }
 
+#[allow(clippy::too_many_arguments)]
+async fn direct_non_billable_entry(
+    firm_id: i64,
+    membership_id: i64,
+    case_id: i64,
+    date: &str,
+    minutes: i32,
+    status: &str,
+    rate: Option<i64>,
+    band: Option<&str>,
+) -> laravel::Result<i64> {
+    let encrypted = timesheets::encrypt_description("Internal non-billable work")?;
+    Ok(query!(
+        "INSERT INTO time_entries (firm_id, membership_id, legal_case_id, worked_on, minutes, description,
+            billable, status, rate_cents_snapshot, band_code_snapshot)
+         VALUES ({firm_id}, {membership_id}, {case_id}, {date}::date, {minutes}, {encrypted}, FALSE,
+            {status}, {rate}, {band}) RETURNING id"
+    )
+    .scalar::<i64>()
+    .await?
+    .expect("inserted non-billable time entry"))
+}
+
 async fn create_http_entry(
     app: &Application,
     user: &User,
@@ -124,6 +148,10 @@ fn duration_parser_and_half_up_amounts_are_exact() {
     assert_eq!(timesheets::parse_duration("1h3"), None);
     assert_eq!(timesheets::parse_duration("1.5"), None);
     assert_eq!(timesheets::parse_duration("1441"), None);
+    assert_eq!(timesheets::parse_duration("1:60"), None);
+    assert_eq!(timesheets::parse_duration("1h99"), None);
+    assert_eq!(timesheets::parse_duration("+1h"), None);
+    assert_eq!(timesheets::parse_duration("-30"), None);
     assert_eq!(timesheets::amount_cents(35_000, 50), Some(29_167));
     assert_eq!(timesheets::amount_cents(35_000, 1), Some(583));
 }
@@ -156,6 +184,11 @@ async fn duration_validation_and_daily_1440_minute_limit_are_enforced(app: Appli
     create_http_entry(&app, &f.collaborator, f.legal_case.id, "2026-12-03", "1h3")
         .await
         .assert_status(422);
+    for invalid in ["1:60", "1h99", "+1h", "-30"] {
+        create_http_entry(&app, &f.collaborator, f.legal_case.id, "2026-12-03", invalid)
+            .await
+            .assert_status(422);
+    }
     let total: i64 = query!("SELECT SUM(minutes) FROM time_entries WHERE firm_id = {f.firm.id} AND membership_id = (SELECT id FROM firm_user WHERE firm_id = {f.firm.id} AND user_id = {f.collaborator.id}) AND worked_on = {DAY}::date")
         .scalar().await?.unwrap_or_default();
     assert_eq!(total, 1440);
@@ -172,17 +205,19 @@ async fn concurrent_daily_inserts_cannot_exceed_1440_minutes(app: Application) -
         Box::pin(async { create_http_entry(&app, member, case_id, DAY, "800").await }),
     );
     let statuses = [first.status(), second.status()];
-    assert!(
-        statuses.iter().filter(|status| **status == 302).count() <= 1,
+    assert_eq!(
+        statuses.iter().filter(|status| **status == 302).count(),
+        1,
         "{statuses:?}"
     );
-    assert!(
-        statuses.iter().all(|status| *status == 302 || *status == 422),
+    assert_eq!(
+        statuses.iter().filter(|status| **status == 422).count(),
+        1,
         "{statuses:?}"
     );
     let total: i64 = query!("SELECT COALESCE(SUM(minutes), 0) FROM time_entries WHERE firm_id = {f.firm.id} AND membership_id = (SELECT id FROM firm_user WHERE firm_id = {f.firm.id} AND user_id = {member.id}) AND worked_on = {DAY}::date")
         .scalar().await?.unwrap_or_default();
-    assert!(total <= 1440);
+    assert_eq!(total, 800);
     Ok(())
 }
 
@@ -206,6 +241,17 @@ async fn approval_snapshots_rate_and_reopen_clears_the_snapshot(app: Application
         .acting_as(&f.autonomous)
         .await
         .assert_redirect();
+    app.post(format!("/erp/horas/{id}/aprovacao"))
+        .acting_as(&f.autonomous)
+        .await
+        .assert_status(409);
+    let approval_audits: i64 = query!(
+        "SELECT count(*) FROM activity_log WHERE firm_id = {f.firm.id} AND action = 'time_entry.approved' AND subject_id = {id}"
+    )
+    .scalar()
+    .await?
+    .unwrap_or_default();
+    assert_eq!(approval_audits, 1);
     let snapshot: i64 =
         query!("SELECT rate_cents_snapshot FROM time_entries WHERE firm_id = {f.firm.id} AND id = {id}")
             .scalar()
@@ -236,6 +282,309 @@ async fn approval_snapshots_rate_and_reopen_clears_the_snapshot(app: Application
         .acting_as(&f.admin)
         .await
         .assert_redirect();
+    Ok(())
+}
+
+#[laravel::test]
+async fn blended_rate_is_snapshotted_and_reports_ignore_later_config_changes(app: Application) -> laravel::Result<()> {
+    let f = setup(&app).await?;
+    set_rate(f.firm.id, f.collaborator.id, 35_000).await?;
+    query!(
+        "INSERT INTO case_billing_configs (firm_id, legal_case_id, billing_mode, blended_rate_cents, mask_rates)
+        VALUES ({f.firm.id}, {f.legal_case.id}, 'blended', 25000, false)"
+    )
+    .insert()
+    .await?;
+    create_http_entry(&app, &f.collaborator, f.legal_case.id, DAY, "60")
+        .await
+        .assert_redirect();
+    let id = query!("SELECT id FROM time_entries WHERE firm_id = {f.firm.id} ORDER BY id DESC LIMIT 1")
+        .scalar::<i64>()
+        .await?
+        .unwrap();
+    app.post(format!("/erp/horas/{id}/enviar"))
+        .acting_as(&f.collaborator)
+        .await
+        .assert_redirect();
+    app.post(format!("/erp/horas/{id}/aprovacao"))
+        .acting_as(&f.autonomous)
+        .await
+        .assert_redirect();
+    let snapshot: i64 =
+        query!("SELECT rate_cents_snapshot FROM time_entries WHERE firm_id = {f.firm.id} AND id = {id}")
+            .scalar()
+            .await?
+            .unwrap();
+    assert_eq!(snapshot, 25_000);
+
+    query!("UPDATE case_billing_configs SET blended_rate_cents = 30000 WHERE firm_id = {f.firm.id} AND legal_case_id = {f.legal_case.id}")
+        .update()
+        .await?;
+    let path = format!(
+        "/erp/horas/relatorio?case_id={}&from={DAY}&until={DAY}",
+        f.legal_case.id
+    );
+    let report = app.get(&path).acting_as(&f.admin).await.assert_ok().assert_inertia();
+    assert_eq!(report.prop("report.lines.0.rate_cents").unwrap(), "25000");
+    assert_eq!(report.prop("report.lines.0.amount_cents").unwrap(), "25000");
+    assert_eq!(report.prop("report.total_amount_cents").unwrap(), "25000");
+    let csv = app
+        .get(format!(
+            "/erp/horas/relatorio.csv?case_id={}&from={DAY}&until={DAY}",
+            f.legal_case.id
+        ))
+        .acting_as(&f.admin)
+        .await;
+    csv.assert_ok();
+    assert!(csv.text().contains("25000"));
+    assert!(!csv.text().contains("30000"));
+    Ok(())
+}
+
+#[laravel::test]
+async fn approval_prefers_the_case_rate_override_to_the_members_default(app: Application) -> laravel::Result<()> {
+    let f = setup(&app).await?;
+    set_rate(f.firm.id, f.collaborator.id, 35_000).await?;
+    let band = band_id(f.firm.id, "associado_pleno").await?;
+    query!(
+        "INSERT INTO case_billing_configs (firm_id, legal_case_id, billing_mode, mask_rates)
+        VALUES ({f.firm.id}, {f.legal_case.id}, 'por_hora', false)"
+    )
+    .insert()
+    .await?;
+    query!(
+        "INSERT INTO case_rate_overrides (firm_id, legal_case_id, rate_band_id, rate_cents)
+        VALUES ({f.firm.id}, {f.legal_case.id}, {band}, 42000)"
+    )
+    .insert()
+    .await?;
+    create_http_entry(&app, &f.collaborator, f.legal_case.id, DAY, "30")
+        .await
+        .assert_redirect();
+    let id = query!("SELECT id FROM time_entries WHERE firm_id = {f.firm.id} ORDER BY id DESC LIMIT 1")
+        .scalar::<i64>()
+        .await?
+        .unwrap();
+    app.post(format!("/erp/horas/{id}/enviar"))
+        .acting_as(&f.collaborator)
+        .await
+        .assert_redirect();
+    app.post(format!("/erp/horas/{id}/aprovacao"))
+        .acting_as(&f.autonomous)
+        .await
+        .assert_redirect();
+    let snapshot: i64 =
+        query!("SELECT rate_cents_snapshot FROM time_entries WHERE firm_id = {f.firm.id} AND id = {id}")
+            .scalar()
+            .await?
+            .unwrap();
+    assert_eq!(snapshot, 42_000);
+    Ok(())
+}
+
+#[laravel::test]
+async fn approval_waits_for_locked_case_and_rechecks_visibility_before_snapshotting(
+    app: Application,
+) -> laravel::Result<()> {
+    let f = setup(&app).await?;
+    set_rate(f.firm.id, f.collaborator.id, 25_000).await?;
+    create_http_entry(&app, &f.collaborator, f.legal_case.id, DAY, "60")
+        .await
+        .assert_redirect();
+    let id = query!("SELECT id FROM time_entries WHERE firm_id = {f.firm.id} ORDER BY id DESC LIMIT 1")
+        .scalar::<i64>()
+        .await?
+        .unwrap();
+    app.post(format!("/erp/horas/{id}/enviar"))
+        .acting_as(&f.collaborator)
+        .await
+        .assert_redirect();
+
+    let mut case_b = create!(LegalCase::factory() {
+        firm_id: f.firm.id,
+        responsible_user_id: None,
+    })
+    .await?;
+    case_b.seal(f.admin.id).await?;
+    CaseMember::add(f.firm.id, case_b.id, f.collaborator.id, Some(f.admin.id)).await?;
+
+    let (updated_tx, updated_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+    let firm_id = f.firm.id;
+    let destination_id = case_b.id;
+    let move_entry = laravel::task::spawn(async move {
+        db::transaction(async |tx| {
+            tx.query("UPDATE time_entries SET legal_case_id = $1 WHERE firm_id = $2 AND id = $3")
+                .bind(destination_id)
+                .bind(firm_id)
+                .bind(id)
+                .update()
+                .await?;
+            let _ = updated_tx.send(());
+            let _ = release_rx.await;
+            Ok(())
+        })
+        .await
+    });
+    updated_rx.await.expect("author moved entry within an open transaction");
+
+    let approval = async {
+        app.post(format!("/erp/horas/{id}/aprovacao"))
+            .acting_as(&f.autonomous)
+            .await
+    };
+    tokio::pin!(approval);
+    tokio::select! {
+        _ = &mut approval => panic!("approval must wait for the entry row lock"),
+        _ = tokio::time::sleep(Duration::from_millis(50)) => {}
+    }
+    release_tx.send(()).expect("release author transaction");
+    let response = approval.await;
+    response.assert_status(404);
+    move_entry.await.expect("entry move task joined")?;
+
+    let result: (i64, String) =
+        query!("SELECT legal_case_id, status FROM time_entries WHERE firm_id = {f.firm.id} AND id = {id}")
+            .select_as()
+            .await?
+            .into_iter()
+            .next()
+            .unwrap();
+    assert_eq!(result, (case_b.id, "enviado".to_string()));
+    let audits: i64 = query!(
+        "SELECT count(*) FROM activity_log WHERE firm_id = {f.firm.id} AND subject_id = {id} AND action = 'time_entry.approved'"
+    )
+    .scalar()
+    .await?
+    .unwrap_or_default();
+    assert_eq!(audits, 0);
+    Ok(())
+}
+
+#[laravel::test]
+async fn entry_mutations_require_visibility_to_current_and_destination_cases(app: Application) -> laravel::Result<()> {
+    let f = setup(&app).await?;
+    let membership = member_id(f.firm.id, f.collaborator.id).await?;
+    let mut hidden_for_author = create!(LegalCase::factory() {
+        firm_id: f.firm.id,
+        responsible_user_id: None,
+    })
+    .await?;
+    hidden_for_author.seal(f.autonomous.id).await?;
+    let mut hidden_for_approver = create!(LegalCase::factory() {
+        firm_id: f.firm.id,
+        responsible_user_id: None,
+    })
+    .await?;
+    hidden_for_approver.seal(f.collaborator.id).await?;
+
+    let edit_id = direct_entry(
+        f.firm.id,
+        membership,
+        hidden_for_author.id,
+        DAY,
+        20,
+        "entry hidden from author",
+        "rascunho",
+        None,
+        None,
+    )
+    .await?;
+    let delete_id = direct_entry(
+        f.firm.id,
+        membership,
+        hidden_for_author.id,
+        DAY,
+        20,
+        "entry hidden from author",
+        "rascunho",
+        None,
+        None,
+    )
+    .await?;
+    let submit_id = direct_entry(
+        f.firm.id,
+        membership,
+        hidden_for_author.id,
+        DAY,
+        20,
+        "entry hidden from author",
+        "rascunho",
+        None,
+        None,
+    )
+    .await?;
+    let reopen_id = direct_entry(
+        f.firm.id,
+        membership,
+        hidden_for_author.id,
+        DAY,
+        20,
+        "entry hidden from author",
+        "aprovado",
+        Some(25_000),
+        Some("associado_pleno"),
+    )
+    .await?;
+    let approve_id = direct_entry(
+        f.firm.id,
+        membership,
+        hidden_for_approver.id,
+        DAY,
+        20,
+        "entry hidden from approver",
+        "enviado",
+        None,
+        None,
+    )
+    .await?;
+    create_http_entry(&app, &f.collaborator, f.legal_case.id, DAY, "20")
+        .await
+        .assert_redirect();
+    let destination_id = query!("SELECT id FROM time_entries WHERE firm_id = {f.firm.id} AND legal_case_id = {f.legal_case.id} ORDER BY id DESC LIMIT 1")
+        .scalar::<i64>()
+        .await?
+        .unwrap();
+
+    query!(
+        "DELETE FROM profile_permission WHERE profile_id = (SELECT id FROM profiles WHERE name = 'Administrator')
+        AND permission_id = (SELECT id FROM permissions WHERE key = 'law.cases.all.view')"
+    )
+    .delete()
+    .await?;
+
+    app.put(format!("/erp/horas/{edit_id}"))
+        .acting_as(&f.collaborator)
+        .json(json!({"worked_on":DAY,"duration":"25","description":"Mudança"}))
+        .await
+        .assert_status(404);
+    app.delete(format!("/erp/horas/{delete_id}"))
+        .acting_as(&f.collaborator)
+        .await
+        .assert_status(404);
+    app.post(format!("/erp/horas/{submit_id}/enviar"))
+        .acting_as(&f.collaborator)
+        .await
+        .assert_status(404);
+    app.post(format!("/erp/horas/{approve_id}/aprovacao"))
+        .acting_as(&f.autonomous)
+        .await
+        .assert_status(404);
+    app.post(format!("/erp/horas/{reopen_id}/reabrir"))
+        .acting_as(&f.admin)
+        .await
+        .assert_status(404);
+    app.put(format!("/erp/horas/{destination_id}"))
+        .acting_as(&f.collaborator)
+        .json(json!({
+            "legal_case_id":hidden_for_author.id,
+            "worked_on":DAY,
+            "duration":"25",
+            "description":"Destino não visível",
+            "billable":true
+        }))
+        .await
+        .assert_status(404);
     Ok(())
 }
 
@@ -321,12 +670,38 @@ async fn faturado_rows_reject_sql_update_and_delete(app: Application) -> laravel
     query!("UPDATE time_entries SET status = 'faturado' WHERE firm_id = {f.firm.id} AND id = {id}")
         .update()
         .await?;
+    let rotated_description = timesheets::encrypt_description("Ciphertext rotated")?;
+    db::transaction(async |tx| {
+        tx.query("SET LOCAL actaz.timesheets_key_rotation = 'on'")
+            .statement()
+            .await?;
+        tx.query("UPDATE time_entries SET description = $1 WHERE firm_id = $2 AND id = $3")
+            .bind(rotated_description)
+            .bind(f.firm.id)
+            .bind(id)
+            .update()
+            .await?;
+        Ok(())
+    })
+    .await?;
     assert!(
         query!("UPDATE time_entries SET minutes = 21 WHERE firm_id = {f.firm.id} AND id = {id}")
             .update()
             .await
             .is_err()
     );
+    let rotation_mutation = db::transaction(async |tx| {
+        tx.query("SET LOCAL actaz.timesheets_key_rotation = 'on'")
+            .statement()
+            .await?;
+        tx.query("UPDATE time_entries SET minutes = 21 WHERE firm_id = $1 AND id = $2")
+            .bind(f.firm.id)
+            .bind(id)
+            .update()
+            .await
+    })
+    .await;
+    assert!(rotation_mutation.is_err(), "rotation must not change billed minutes");
     assert!(
         query!("DELETE FROM time_entries WHERE firm_id = {f.firm.id} AND id = {id}")
             .delete()
@@ -386,7 +761,7 @@ async fn cross_firm_case_entry_and_membership_ids_return_404_before_other_valida
     .await?;
     app.post("/erp/horas")
         .acting_as(&f.admin)
-        .json(json!({"legal_case_id":other_case.id,"duration":"invalid"}))
+        .json(json!({"legal_case_id":other_case.id,"duration":"invalid","billable":"not-a-bool"}))
         .await
         .assert_status(404);
     app.put(format!("/erp/horas/{other_entry}"))
@@ -399,6 +774,29 @@ async fn cross_firm_case_entry_and_membership_ids_return_404_before_other_valida
         .json(json!({"membership_id":other_member,"hourly_rate_cents":"bad"}))
         .await
         .assert_status(404);
+    Ok(())
+}
+
+#[laravel::test]
+async fn billable_false_survives_the_form_handler_round_trip(app: Application) -> laravel::Result<()> {
+    let f = setup(&app).await?;
+    app.post("/erp/horas")
+        .acting_as(&f.collaborator)
+        .form([
+            ("legal_case_id", f.legal_case.id.to_string()),
+            ("worked_on", DAY.to_string()),
+            ("duration", "45".to_string()),
+            ("description", "Atividade interna não faturável".to_string()),
+            ("billable", "false".to_string()),
+        ])
+        .await
+        .assert_redirect();
+    let billable: bool =
+        query!("SELECT billable FROM time_entries WHERE firm_id = {f.firm.id} ORDER BY id DESC LIMIT 1")
+            .scalar()
+            .await?
+            .expect("created time entry");
+    assert!(!billable);
     Ok(())
 }
 
@@ -538,7 +936,7 @@ async fn client_report_masks_rates_names_and_internal_descriptions_in_all_modes(
             assert_eq!(report.prop("report.total_amount_cents").unwrap(), "100000");
         }
         if mode == "blended" {
-            assert_eq!(report.prop("report.total_amount_cents").unwrap(), "50000");
+            assert_eq!(report.prop("report.total_amount_cents").unwrap(), "55000");
         }
     }
     query!("UPDATE case_billing_configs SET billing_mode = 'por_hora', blended_rate_cents = NULL, mask_rates = true WHERE firm_id = {f.firm.id} AND legal_case_id = {f.legal_case.id}").update().await?;
@@ -554,6 +952,13 @@ async fn client_report_masks_rates_names_and_internal_descriptions_in_all_modes(
         2
     );
     assert!(masked_hourly.prop("report.lines.0.member_name").unwrap().is_null());
+    let config = app
+        .get(format!("/erp/horas/processos/{}/configuracao", f.legal_case.id))
+        .acting_as(&f.admin)
+        .await
+        .assert_ok()
+        .assert_inertia();
+    assert_eq!(config.prop("warning").unwrap(), true);
     let csv = app
         .get(format!(
             "/erp/horas/relatorio.csv?case_id={}&from={DAY}&until={DAY}",
@@ -564,6 +969,73 @@ async fn client_report_masks_rates_names_and_internal_descriptions_in_all_modes(
     csv.assert_ok().assert_download("relatorio-horas.csv");
     assert!(!csv.text().contains("Administrador Demo"));
     assert!(!csv.text().contains("Sensitive internal detail"));
+    assert!(!csv.text().contains("Atenção"));
+    Ok(())
+}
+
+#[laravel::test]
+async fn non_billable_entries_keep_hours_but_have_zero_amount_and_do_not_enter_totals(
+    app: Application,
+) -> laravel::Result<()> {
+    let f = setup(&app).await?;
+    let member = member_id(f.firm.id, f.collaborator.id).await?;
+    direct_entry(
+        f.firm.id,
+        member,
+        f.legal_case.id,
+        DAY,
+        60,
+        "Billable work",
+        "aprovado",
+        Some(35_000),
+        Some("associado_pleno"),
+    )
+    .await?;
+    direct_non_billable_entry(
+        f.firm.id,
+        member,
+        f.legal_case.id,
+        DAY,
+        30,
+        "aprovado",
+        Some(35_000),
+        Some("associado_pleno"),
+    )
+    .await?;
+    direct_entry(
+        f.firm.id,
+        member,
+        f.legal_case.id,
+        DAY,
+        90,
+        "Submitted work",
+        "enviado",
+        None,
+        None,
+    )
+    .await?;
+    let path = format!(
+        "/erp/horas/relatorio?case_id={}&from={DAY}&until={DAY}",
+        f.legal_case.id
+    );
+    let report = app.get(&path).acting_as(&f.admin).await.assert_ok().assert_inertia();
+    assert_eq!(report.prop("report.total_hours").unwrap(), "1:30");
+    assert_eq!(report.prop("report.billable_hours").unwrap(), "1:00");
+    assert_eq!(report.prop("report.non_billable_hours").unwrap(), "0:30");
+    assert_eq!(report.prop("report.total_amount_cents").unwrap(), "35000");
+    assert_eq!(report.prop("report.lines.1.billable").unwrap(), false);
+    assert_eq!(report.prop("report.lines.1.amount_cents").unwrap(), "0");
+    assert_eq!(report.prop("report.lines").unwrap().as_array().unwrap().len(), 2);
+    let csv = app
+        .get(format!(
+            "/erp/horas/relatorio.csv?case_id={}&from={DAY}&until={DAY}",
+            f.legal_case.id
+        ))
+        .acting_as(&f.admin)
+        .await;
+    csv.assert_ok();
+    assert!(csv.text().contains("Não faturável"));
+    assert!(csv.text().contains("Horas não faturáveis"));
     Ok(())
 }
 

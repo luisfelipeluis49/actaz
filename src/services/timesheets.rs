@@ -19,13 +19,20 @@ pub fn parse_duration(value: &str) -> Option<i32> {
         {
             return None;
         }
+        let minute_component = minutes.parse::<i32>().ok()?;
+        if minute_component >= 60 {
+            return None;
+        }
         hours
             .parse::<i32>()
             .ok()?
             .checked_mul(60)?
-            .checked_add(minutes.parse::<i32>().ok()?)?
+            .checked_add(minute_component)?
     } else if let Some((hours, minutes)) = value.split_once('h') {
         if minutes.is_empty() {
+            if hours.is_empty() || !hours.bytes().all(|byte| byte.is_ascii_digit()) {
+                return None;
+            }
             hours.parse::<i32>().ok()?.checked_mul(60)?
         } else {
             if minutes.len() != 2
@@ -34,11 +41,15 @@ pub fn parse_duration(value: &str) -> Option<i32> {
             {
                 return None;
             }
+            let minute_component = minutes.parse::<i32>().ok()?;
+            if minute_component >= 60 {
+                return None;
+            }
             hours
                 .parse::<i32>()
                 .ok()?
                 .checked_mul(60)?
-                .checked_add(minutes.parse::<i32>().ok()?)?
+                .checked_add(minute_component)?
         }
     } else {
         if !value.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -168,6 +179,10 @@ mod tests {
         assert_eq!(parse_duration("1.5"), None);
         assert_eq!(parse_duration("0"), None);
         assert_eq!(parse_duration("24:01"), None);
+        assert_eq!(parse_duration("1:60"), None);
+        assert_eq!(parse_duration("1h99"), None);
+        assert_eq!(parse_duration("+1h"), None);
+        assert_eq!(parse_duration("-30"), None);
     }
 
     #[test]

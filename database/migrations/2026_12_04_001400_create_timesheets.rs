@@ -117,8 +117,18 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             ON time_entries FOR EACH ROW EXECUTE FUNCTION guard_time_entry_day_total()",
         "CREATE FUNCTION guard_billed_time_entry() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN
-                IF OLD.status = 'faturado' AND current_setting('actaz.timesheets_key_rotation', true) IS DISTINCT FROM 'on' THEN
-                    RAISE EXCEPTION 'billed time entries are immutable';
+                IF OLD.status = 'faturado' THEN
+                    IF TG_OP = 'DELETE' OR current_setting('actaz.timesheets_key_rotation', true) IS DISTINCT FROM 'on'
+                       OR ROW(NEW.id, NEW.firm_id, NEW.membership_id, NEW.legal_case_id, NEW.worked_on, NEW.minutes,
+                              NEW.billable, NEW.status, NEW.rate_cents_snapshot, NEW.band_code_snapshot,
+                              NEW.created_at, NEW.updated_at)
+                          IS DISTINCT FROM
+                          ROW(OLD.id, OLD.firm_id, OLD.membership_id, OLD.legal_case_id, OLD.worked_on, OLD.minutes,
+                              OLD.billable, OLD.status, OLD.rate_cents_snapshot, OLD.band_code_snapshot,
+                              OLD.created_at, OLD.updated_at)
+                    THEN
+                        RAISE EXCEPTION 'billed time entries are immutable';
+                    END IF;
                 END IF;
                 IF TG_OP = 'DELETE' AND OLD.status NOT IN ('rascunho','enviado') THEN
                     RAISE EXCEPTION 'only draft or submitted time entries may be deleted';
@@ -137,10 +147,18 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
                     (OLD.status = 'aprovado' AND NEW.status = 'enviado') OR
                     (OLD.status = 'aprovado' AND NEW.status = 'faturado')
                 ) THEN RAISE EXCEPTION 'invalid time entry status transition'; END IF;
-                IF TG_OP = 'UPDATE' AND OLD.status IN ('aprovado','faturado')
-                    AND current_setting('actaz.timesheets_key_rotation', true) IS DISTINCT FROM 'on' AND
-                    (NEW.minutes <> OLD.minutes OR NEW.worked_on <> OLD.worked_on OR NEW.description <> OLD.description
-                     OR NEW.billable <> OLD.billable OR NEW.legal_case_id <> OLD.legal_case_id OR NEW.membership_id <> OLD.membership_id)
+                IF TG_OP = 'UPDATE' AND OLD.status IN ('aprovado','faturado') AND
+                    NOT (current_setting('actaz.timesheets_key_rotation', true) IS NOT DISTINCT FROM 'on' AND
+                        ROW(NEW.id, NEW.firm_id, NEW.membership_id, NEW.legal_case_id, NEW.worked_on, NEW.minutes,
+                            NEW.billable, NEW.status, NEW.rate_cents_snapshot, NEW.band_code_snapshot,
+                            NEW.created_at, NEW.updated_at)
+                        IS NOT DISTINCT FROM
+                        ROW(OLD.id, OLD.firm_id, OLD.membership_id, OLD.legal_case_id, OLD.worked_on, OLD.minutes,
+                            OLD.billable, OLD.status, OLD.rate_cents_snapshot, OLD.band_code_snapshot,
+                            OLD.created_at, OLD.updated_at)) AND
+                    (NEW.minutes IS DISTINCT FROM OLD.minutes OR NEW.worked_on IS DISTINCT FROM OLD.worked_on
+                     OR NEW.description IS DISTINCT FROM OLD.description OR NEW.billable IS DISTINCT FROM OLD.billable
+                     OR NEW.legal_case_id IS DISTINCT FROM OLD.legal_case_id OR NEW.membership_id IS DISTINCT FROM OLD.membership_id)
                 THEN RAISE EXCEPTION 'approved time entries are immutable'; END IF;
                 IF TG_OP = 'UPDATE' AND OLD.status = 'aprovado' AND
                     (NEW.rate_cents_snapshot IS DISTINCT FROM OLD.rate_cents_snapshot OR NEW.band_code_snapshot IS DISTINCT FROM OLD.band_code_snapshot)

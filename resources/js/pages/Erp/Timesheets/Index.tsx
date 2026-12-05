@@ -3,6 +3,7 @@ import ErpLayout from '../../../layouts/ErpLayout';
 import { formatMoneyCents } from '../../../i18n/money';
 import { formatIsoDateBR } from '../../../i18n/cases';
 import { timeEntryStatusLabels } from '../../../i18n/timesheets';
+import { useState } from 'react';
 
 type CaseOption = { id: number; title: string };
 type Entry = {
@@ -21,6 +22,18 @@ type Props = { firm: { name: string }; cases: CaseOption[]; entries: Entry[]; is
 
 const panel = 'rounded-lg border border-slate-200 bg-white p-5 shadow-sm';
 const control = 'mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 text-sm';
+
+function BillableField({ initialValue }: { initialValue: boolean }) {
+    const [billable, setBillable] = useState(initialValue);
+
+    return (
+        <label className="flex items-center gap-2 text-sm">
+            <input type="hidden" name="billable" value={String(billable)} />
+            <input type="checkbox" checked={billable} onChange={(event) => setBillable(event.target.checked)} />
+            Faturável
+        </label>
+    );
+}
 
 export default function Index({ firm, cases, entries, is_admin }: Props) {
     return (
@@ -121,9 +134,9 @@ export default function Index({ firm, cases, entries, is_admin }: Props) {
                                 Informe horas e minutos ou o total em minutos.
                             </span>
                         </label>
-                        <label className="flex items-center gap-2 self-end pb-2 text-sm">
-                            <input type="checkbox" name="billable" value="true" defaultChecked /> Faturável
-                        </label>
+                        <div className="self-end pb-2">
+                            <BillableField initialValue />
+                        </div>
                         <label className="text-sm font-medium sm:col-span-2">
                             Descrição da atividade
                             <textarea
@@ -168,6 +181,9 @@ export default function Index({ firm, cases, entries, is_admin }: Props) {
                                         Duração
                                     </th>
                                     <th scope="col" className="p-3">
+                                        Tipo de hora
+                                    </th>
+                                    <th scope="col" className="p-3">
                                         Estado
                                     </th>
                                     {is_admin && (
@@ -190,6 +206,7 @@ export default function Index({ firm, cases, entries, is_admin }: Props) {
                                             {Math.floor(entry.minutes / 60)}h
                                             {String(entry.minutes % 60).padStart(2, '0')}
                                         </td>
+                                        <td className="p-3">{entry.billable ? 'Faturável' : 'Não faturável'}</td>
                                         <td className="p-3">{timeEntryStatusLabels[entry.status] ?? entry.status}</td>
                                         {is_admin && (
                                             <td className="p-3">
@@ -238,11 +255,7 @@ export default function Index({ firm, cases, entries, is_admin }: Props) {
                                                                 rows={3}
                                                             />
                                                         </label>
-                                                        <input
-                                                            type="hidden"
-                                                            name="billable"
-                                                            value={String(entry.billable)}
-                                                        />
+                                                        <BillableField initialValue={entry.billable} />
                                                         <button className="min-h-12 rounded bg-blue-700 px-3 py-2 font-medium text-white">
                                                             Salvar alterações
                                                         </button>
@@ -272,7 +285,7 @@ export default function Index({ firm, cases, entries, is_admin }: Props) {
                                 ))}
                                 {entries.length === 0 && (
                                     <tr>
-                                        <td className="p-4 text-slate-600" colSpan={is_admin ? 7 : 6}>
+                                        <td className="p-4 text-slate-600" colSpan={is_admin ? 8 : 7}>
                                             Nenhuma atividade nesta semana.
                                         </td>
                                     </tr>

@@ -139,11 +139,11 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
 #[laravel::input]
 #[validate(authenticated)]
 struct EntryPayload {
-    legal_case_id: Option<i64>,
-    worked_on: Option<String>,
-    duration: Option<String>,
-    description: Option<String>,
-    billable: Option<bool>,
+    legal_case_id: Option<Value>,
+    worked_on: Option<Value>,
+    duration: Option<Value>,
+    description: Option<Value>,
+    billable: Option<Value>,
 }
 
 pub async fn store(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Redirect> {
@@ -151,15 +151,14 @@ pub async fn store(Authenticated(user): Authenticated<User>, request: Request) -
     require_permission(&user, ctx.firm.id, "timesheet.log").await?;
     require_permission(&user, ctx.firm.id, "law.cases.view").await?;
     let payload: EntryPayload = request.parse()?;
-    let case_id = payload
-        .legal_case_id
+    let case_id = parse_optional_id(payload.legal_case_id.as_ref(), "legal_case_id")?
         .ok_or_else(|| field_error("legal_case_id", "Selecione um processo."))?;
     let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
     SealedCaseView::record(user.id, &legal_case, SURFACE_TIMESHEET).await?;
-    let worked_on = parse_date(payload.worked_on.as_deref(), "worked_on")?;
-    let minutes = parse_minutes(payload.duration.as_deref())?;
-    let description = parse_description(payload.description.as_deref())?;
-    let billable = payload.billable.unwrap_or(true);
+    let worked_on = parse_date(raw_text(payload.worked_on.as_ref()), "worked_on")?;
+    let minutes = parse_minutes(raw_text(payload.duration.as_ref()))?;
+    let description = parse_description(raw_text(payload.description.as_ref()))?;
+    let billable = parse_billable(payload.billable.as_ref(), true)?;
     let membership_id = membership_id(&user, ctx.firm.id).await?;
     let encrypted = timesheets::encrypt_description(&description)?;
     let firm_id = ctx.firm.id;
@@ -197,26 +196,33 @@ pub async fn update(
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     require_permission(&user, ctx.firm.id, "timesheet.log").await?;
-    let row = find_entry(ctx.firm.id, id).await?;
-    if row.member_id != user.id || !["rascunho", "enviado"].contains(&row.status.as_str()) {
-        return Err(laravel::abort(403));
-    }
-    let payload: EntryPayload = request.parse()?;
-    let case_id = payload.legal_case_id.unwrap_or(row.legal_case_id);
-    let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
-    SealedCaseView::record(user.id, &case, SURFACE_TIMESHEET).await?;
-    let worked_on = parse_date(payload.worked_on.as_deref(), "worked_on")?;
-    let minutes = parse_minutes(payload.duration.as_deref())?;
-    let description = parse_description(payload.description.as_deref())?;
-    let encrypted = timesheets::encrypt_description(&description)?;
-    let billable = payload.billable.unwrap_or(row.billable);
-    let membership_id = row.membership_id;
     let firm_id = ctx.firm.id;
     db::transaction(async |_| {
-        lock_member_days(firm_id, membership_id, &row.worked_on, &worked_on).await?;
+        let row = find_entry_for_update(firm_id, id).await?;
+        let current_case = LegalCase::find_visible(user.id, firm_id, row.legal_case_id).await?;
+        if row.member_id != user.id || !["rascunho", "enviado"].contains(&row.status.as_str()) {
+            return Err(laravel::abort(403));
+        }
+        let payload: EntryPayload = request.parse()?;
+        let case_id = parse_optional_id(payload.legal_case_id.as_ref(), "legal_case_id")?.unwrap_or(row.legal_case_id);
+        let destination_case = if case_id == row.legal_case_id {
+            current_case.clone()
+        } else {
+            LegalCase::find_visible(user.id, firm_id, case_id).await?
+        };
+        SealedCaseView::record(user.id, &current_case, SURFACE_TIMESHEET).await?;
+        if case_id != row.legal_case_id {
+            SealedCaseView::record(user.id, &destination_case, SURFACE_TIMESHEET).await?;
+        }
+        let worked_on = parse_date(raw_text(payload.worked_on.as_ref()), "worked_on")?;
+        let minutes = parse_minutes(raw_text(payload.duration.as_ref()))?;
+        let description = parse_description(raw_text(payload.description.as_ref()))?;
+        let encrypted = timesheets::encrypt_description(&description)?;
+        let billable = parse_billable(payload.billable.as_ref(), row.billable)?;
+        lock_member_days(firm_id, row.membership_id, &row.worked_on, &worked_on).await?;
         let current: i64 = query!(
             "SELECT COALESCE(SUM(minutes), 0) FROM time_entries
-             WHERE firm_id = {firm_id} AND membership_id = {membership_id} AND worked_on = {worked_on} AND id <> {id}"
+             WHERE firm_id = {firm_id} AND membership_id = {row.membership_id} AND worked_on = {worked_on} AND id <> {id}"
         )
         .scalar()
         .await?
@@ -224,13 +230,17 @@ pub async fn update(
         if current + i64::from(minutes) > 1440 {
             return Err(field_error("duration", "O total diário não pode ultrapassar 24 horas."));
         }
-        query!(
+        let changed = query!(
             "UPDATE time_entries SET legal_case_id = {case_id}, worked_on = {worked_on}, minutes = {minutes},
              description = {encrypted}, billable = {billable}, updated_at = now()
-             WHERE firm_id = {firm_id} AND id = {id} AND status IN ('rascunho','enviado')"
+             WHERE firm_id = {firm_id} AND id = {id} AND membership_id = {row.membership_id}
+               AND legal_case_id = {row.legal_case_id} AND status = {row.status} RETURNING id"
         )
-        .update()
+        .scalar::<i64>()
         .await?;
+        if changed.is_none() {
+            return Err(laravel::abort(409));
+        }
         log_activity(firm_id, user.id, "time_entry.updated", id, &row.status).await?;
         Ok(())
     })
@@ -241,15 +251,23 @@ pub async fn update(
 pub async fn destroy(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     require_permission(&user, ctx.firm.id, "timesheet.log").await?;
-    let row = find_entry(ctx.firm.id, id).await?;
-    if row.member_id != user.id || !["rascunho", "enviado"].contains(&row.status.as_str()) {
-        return Err(laravel::abort(403));
-    }
     let firm_id = ctx.firm.id;
     db::transaction(async |_| {
-        query!("DELETE FROM time_entries WHERE firm_id = {firm_id} AND id = {id} AND status IN ('rascunho','enviado')")
-            .delete()
-            .await?;
+        let row = find_entry_for_update(firm_id, id).await?;
+        let case = LegalCase::find_visible(user.id, firm_id, row.legal_case_id).await?;
+        if row.member_id != user.id || !["rascunho", "enviado"].contains(&row.status.as_str()) {
+            return Err(laravel::abort(403));
+        }
+        SealedCaseView::record(user.id, &case, SURFACE_TIMESHEET).await?;
+        let deleted = query!(
+            "DELETE FROM time_entries WHERE firm_id = {firm_id} AND id = {id}
+            AND legal_case_id = {row.legal_case_id} AND status = {row.status} RETURNING id"
+        )
+        .scalar::<i64>()
+        .await?;
+        if deleted.is_none() {
+            return Err(laravel::abort(409));
+        }
         log_activity(firm_id, user.id, "time_entry.deleted", id, &row.status).await?;
         Ok(())
     })
@@ -260,11 +278,27 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, Params(id): Param
 pub async fn submit(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     require_permission(&user, ctx.firm.id, "timesheet.log").await?;
-    let row = find_entry(ctx.firm.id, id).await?;
-    if row.member_id != user.id || row.status != "rascunho" {
-        return Err(laravel::abort(403));
-    }
-    change_status(ctx.firm.id, user.id, id, "rascunho", "enviado", "time_entry.submitted").await?;
+    let firm_id = ctx.firm.id;
+    db::transaction(async |_| {
+        let row = find_entry_for_update(firm_id, id).await?;
+        let case = LegalCase::find_visible(user.id, firm_id, row.legal_case_id).await?;
+        if row.member_id != user.id || row.status != "rascunho" {
+            return Err(laravel::abort(403));
+        }
+        SealedCaseView::record(user.id, &case, SURFACE_TIMESHEET).await?;
+        let changed = query!(
+            "UPDATE time_entries SET status = 'enviado', updated_at = now()
+            WHERE firm_id = {firm_id} AND id = {id} AND legal_case_id = {row.legal_case_id}
+              AND status = 'rascunho' RETURNING id"
+        )
+        .scalar::<i64>()
+        .await?;
+        if changed.is_none() {
+            return Err(laravel::abort(409));
+        }
+        log_activity(firm_id, user.id, "time_entry.submitted", id, "enviado").await
+    })
+    .await?;
     Ok(Redirect::to(INDEX))
 }
 
@@ -319,31 +353,35 @@ pub async fn approvals(Authenticated(user): Authenticated<User>) -> laravel::Res
 
 pub async fn approve(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
-    let row = find_entry(ctx.firm.id, id).await?;
-    let case = LegalCase::find_visible(user.id, ctx.firm.id, row.legal_case_id).await?;
-    let admin = is_admin(&user, ctx.firm.id).await?;
-    if !admin && case.responsible_user_id != Some(user.id) {
-        return Err(laravel::abort(403));
-    }
-    if row.status != "enviado" {
-        return Err(laravel::abort(422));
-    }
-    SealedCaseView::record(user.id, &case, SURFACE_TIMESHEET).await?;
-    let rate = timesheets::rate_for_entry(ctx.firm.id, row.legal_case_id, row.membership_id)
-        .await?
-        .ok_or_else(|| field_error("rate", "Cadastre uma tarifa para a faixa antes de aprovar."))?;
-    let band = timesheets::band_code_for_membership(ctx.firm.id, row.membership_id)
-        .await?
-        .ok_or_else(|| field_error("rate_band", "Cadastre uma faixa para o membro."))?;
     let firm_id = ctx.firm.id;
     db::transaction(async |_| {
-        query!(
+        let row = find_entry_for_update(firm_id, id).await?;
+        let case = LegalCase::find_visible(user.id, firm_id, row.legal_case_id).await?;
+        if row.status != "enviado" {
+            return Err(laravel::abort(409));
+        }
+        let admin = is_admin(&user, firm_id).await?;
+        if !admin && case.responsible_user_id != Some(user.id) {
+            return Err(laravel::abort(403));
+        }
+        SealedCaseView::record(user.id, &case, SURFACE_TIMESHEET).await?;
+        let rate = timesheets::rate_for_entry(firm_id, row.legal_case_id, row.membership_id)
+            .await?
+            .ok_or_else(|| field_error("rate", "Cadastre uma tarifa para a faixa antes de aprovar."))?;
+        let band = timesheets::band_code_for_membership(firm_id, row.membership_id)
+            .await?
+            .ok_or_else(|| field_error("rate_band", "Cadastre uma faixa para o membro."))?;
+        let changed = query!(
             "UPDATE time_entries SET status = 'aprovado', rate_cents_snapshot = {rate}, band_code_snapshot = {band}, updated_at = now()
-             WHERE firm_id = {firm_id} AND id = {id} AND status = 'enviado'"
-        ).update().await?;
+             WHERE firm_id = {firm_id} AND id = {id} AND legal_case_id = {row.legal_case_id} AND status = 'enviado' RETURNING id"
+        ).scalar::<i64>().await?;
+        if changed.is_none() {
+            return Err(laravel::abort(409));
+        }
         log_activity(firm_id, user.id, "time_entry.approved", id, "aprovado").await?;
         Ok(())
-    }).await?;
+    })
+    .await?;
     Ok(Redirect::to("/erp/horas/aprovacoes"))
 }
 
@@ -352,11 +390,28 @@ pub async fn reopen(Authenticated(user): Authenticated<User>, Params(id): Params
     if !is_admin(&user, ctx.firm.id).await? {
         return Err(laravel::abort(403));
     }
-    let row = find_entry(ctx.firm.id, id).await?;
-    if row.status != "aprovado" {
-        return Err(laravel::abort(422));
-    }
-    change_status(ctx.firm.id, user.id, id, "aprovado", "enviado", "time_entry.reopened").await?;
+    let firm_id = ctx.firm.id;
+    db::transaction(async |_| {
+        let row = find_entry_for_update(firm_id, id).await?;
+        let case = LegalCase::find_visible(user.id, firm_id, row.legal_case_id).await?;
+        if row.status != "aprovado" {
+            return Err(laravel::abort(409));
+        }
+        SealedCaseView::record(user.id, &case, SURFACE_TIMESHEET).await?;
+        let changed = query!(
+            "UPDATE time_entries SET status = 'enviado', rate_cents_snapshot = NULL,
+            band_code_snapshot = NULL, updated_at = now()
+            WHERE firm_id = {firm_id} AND id = {id} AND legal_case_id = {row.legal_case_id}
+              AND status = 'aprovado' RETURNING id"
+        )
+        .scalar::<i64>()
+        .await?;
+        if changed.is_none() {
+            return Err(laravel::abort(409));
+        }
+        log_activity(firm_id, user.id, "time_entry.reopened", id, "enviado").await
+    })
+    .await?;
     Ok(Redirect::to("/erp/horas/aprovacoes"))
 }
 
@@ -662,6 +717,7 @@ pub async fn report_csv(
 struct ReportRow {
     worked_on: Date,
     minutes: i32,
+    billable: bool,
     member_name: String,
     band_code: String,
     band_name: String,
@@ -673,6 +729,7 @@ struct ReportLine {
     date: Date,
     description: String,
     minutes: i32,
+    billable: bool,
     hours: String,
     band: String,
     member_name: Option<String>,
@@ -694,6 +751,8 @@ struct ReportView {
     subtotals: Vec<BandSubtotal>,
     total_minutes: i64,
     total_hours: String,
+    billable_hours: String,
+    non_billable_hours: String,
     total_amount_cents: String,
     masked: bool,
     warning: bool,
@@ -701,13 +760,12 @@ struct ReportView {
 
 async fn report_rows(firm_id: i64, case_id: i64, from: &str, until: &str) -> laravel::Result<Vec<ReportRow>> {
     query!(
-        "SELECT te.worked_on, te.minutes, u.name AS member_name,
+        "SELECT te.worked_on, te.minutes, te.billable, u.name AS member_name,
             COALESCE(te.band_code_snapshot, rb.code) AS band_code,
             COALESCE((SELECT snap.name FROM rate_bands snap WHERE snap.firm_id = te.firm_id AND snap.code = te.band_code_snapshot), rb.name) AS band_name,
-            COALESCE(te.rate_cents_snapshot, o.rate_cents, fu.default_hourly_rate_cents, 0)::bigint AS rate_cents
+            te.rate_cents_snapshot AS rate_cents
          FROM time_entries te JOIN firm_user fu ON fu.firm_id = te.firm_id AND fu.id = te.membership_id
          JOIN users u ON u.id = fu.user_id JOIN rate_bands rb ON rb.firm_id = fu.firm_id AND rb.id = fu.rate_band_id
-         LEFT JOIN case_rate_overrides o ON o.firm_id = te.firm_id AND o.legal_case_id = te.legal_case_id AND o.rate_band_id = fu.rate_band_id
          WHERE te.firm_id = {firm_id} AND te.legal_case_id = {case_id} AND te.status IN ('aprovado','faturado')
             AND te.worked_on BETWEEN {from}::date AND {until}::date ORDER BY te.worked_on, te.id"
     ).select_as::<ReportRow>().await
@@ -716,13 +774,12 @@ async fn report_rows(firm_id: i64, case_id: i64, from: &str, until: &str) -> lar
 #[derive(db::FromRow)]
 struct ReportConfig {
     billing_mode: String,
-    blended_rate_cents: Option<i64>,
     mask_rates: bool,
 }
 
 async fn report_config(firm_id: i64, case_id: i64) -> laravel::Result<ReportConfig> {
-    Ok(query!("SELECT billing_mode, blended_rate_cents, mask_rates FROM case_billing_configs WHERE firm_id = {firm_id} AND legal_case_id = {case_id}")
-        .select_as::<ReportConfig>().await?.into_iter().next().unwrap_or(ReportConfig { billing_mode: "por_hora".into(), blended_rate_cents: None, mask_rates: false }))
+    Ok(query!("SELECT billing_mode, mask_rates FROM case_billing_configs WHERE firm_id = {firm_id} AND legal_case_id = {case_id}")
+        .select_as::<ReportConfig>().await?.into_iter().next().unwrap_or(ReportConfig { billing_mode: "por_hora".into(), mask_rates: false }))
 }
 
 async fn make_report(
@@ -733,29 +790,39 @@ async fn make_report(
 ) -> laravel::Result<ReportView> {
     let mut lines = Vec::new();
     let mut total_minutes = 0_i64;
+    let mut billable_minutes = 0_i64;
+    let mut non_billable_minutes = 0_i64;
     let mut total_amount = 0_i64;
     let mut rate_set = std::collections::BTreeSet::new();
     let mut subtotal_map: std::collections::BTreeMap<(String, i64), (String, i64, i64)> = Default::default();
     for row in rows {
         total_minutes += i64::from(row.minutes);
-        let rate = if config.billing_mode == "blended" {
-            config.blended_rate_cents.unwrap_or(row.rate_cents)
+        if row.billable {
+            billable_minutes += i64::from(row.minutes);
         } else {
-            row.rate_cents
+            non_billable_minutes += i64::from(row.minutes);
+        }
+        let rate = row.rate_cents;
+        let amount = if row.billable {
+            timesheets::amount_cents(rate, row.minutes).ok_or_else(|| laravel::abort(422))?
+        } else {
+            0
         };
-        let amount = timesheets::amount_cents(rate, row.minutes).ok_or_else(|| laravel::abort(422))?;
-        total_amount += amount;
-        rate_set.insert(rate);
-        let subtotal = subtotal_map
-            .entry((row.band_code.clone(), rate))
-            .or_insert((row.band_name.clone(), 0, 0));
-        subtotal.1 += i64::from(row.minutes);
-        subtotal.2 += amount;
+        if row.billable {
+            total_amount += amount;
+            rate_set.insert(rate);
+            let subtotal = subtotal_map
+                .entry((row.band_code.clone(), rate))
+                .or_insert((row.band_name.clone(), 0, 0));
+            subtotal.1 += i64::from(row.minutes);
+            subtotal.2 += amount;
+        }
         lines.push(ReportLine {
             date: row.worked_on,
             // Rule 17: this print/CSV output is prepared for a third party, so internal work notes stay private.
             description: "Atividade jurídica".to_string(),
             minutes: row.minutes,
+            billable: row.billable,
             hours: timesheets::format_hours(i64::from(row.minutes)),
             band: if config.mask_rates {
                 String::new()
@@ -799,6 +866,8 @@ async fn make_report(
         subtotals: if warning { band_subtotals } else { Vec::new() },
         total_minutes,
         total_hours: timesheets::format_hours(total_minutes),
+        billable_hours: timesheets::format_hours(billable_minutes),
+        non_billable_hours: timesheets::format_hours(non_billable_minutes),
         total_amount_cents: total_amount.to_string(),
         masked: config.mask_rates,
         warning,
@@ -806,12 +875,17 @@ async fn make_report(
 }
 
 fn report_to_csv(report: &ReportView) -> String {
-    let mut rows = vec!["Data,Atividade,Faixa,Integrante,Horas,Valor por hora,Valor".to_string()];
+    let mut rows = vec!["Data,Atividade,Tipo de hora,Faixa,Integrante,Horas,Valor por hora,Valor".to_string()];
     for line in &report.lines {
         rows.push(
             [
                 line.date.to_string(),
                 line.description.clone(),
+                if line.billable {
+                    "Faturável".into()
+                } else {
+                    "Não faturável".into()
+                },
                 line.band.clone(),
                 line.member_name.clone().unwrap_or_default(),
                 line.hours.clone(),
@@ -830,6 +904,7 @@ fn report_to_csv(report: &ReportView) -> String {
                 [
                     "Subtotal por faixa".to_string(),
                     subtotal.band.clone(),
+                    String::new(),
                     subtotal.band.clone(),
                     String::new(),
                     subtotal.hours.clone(),
@@ -843,11 +918,70 @@ fn report_to_csv(report: &ReportView) -> String {
             );
         }
     }
-    rows.push(format!(
-        "Total,,,,{},,{}",
-        timesheets::csv_cell(&report.total_hours),
-        timesheets::csv_cell(&report.total_amount_cents)
-    ));
+    rows.push(
+        [
+            "Total de horas".to_string(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            report.total_hours.clone(),
+            String::new(),
+            String::new(),
+        ]
+        .iter()
+        .map(|cell| timesheets::csv_cell(cell))
+        .collect::<Vec<_>>()
+        .join(","),
+    );
+    rows.push(
+        [
+            "Horas faturáveis".to_string(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            report.billable_hours.clone(),
+            String::new(),
+            String::new(),
+        ]
+        .iter()
+        .map(|cell| timesheets::csv_cell(cell))
+        .collect::<Vec<_>>()
+        .join(","),
+    );
+    rows.push(
+        [
+            "Horas não faturáveis".to_string(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            report.non_billable_hours.clone(),
+            String::new(),
+            String::new(),
+        ]
+        .iter()
+        .map(|cell| timesheets::csv_cell(cell))
+        .collect::<Vec<_>>()
+        .join(","),
+    );
+    rows.push(
+        [
+            "Valor total".to_string(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            report.total_amount_cents.clone(),
+        ]
+        .iter()
+        .map(|cell| timesheets::csv_cell(cell))
+        .collect::<Vec<_>>()
+        .join(","),
+    );
     rows.join("\r\n")
 }
 
@@ -880,42 +1014,32 @@ fn entry_props(row: EntryRow, admin: bool) -> Value {
     if admin {
         props["member_name"] = json!(row.member_name);
         props["rate_cents"] = json!(row.rate_cents_snapshot.map(|rate| rate.to_string()));
-        props["amount_cents"] = json!(
+        props["amount_cents"] = json!(if !row.billable && row.rate_cents_snapshot.is_some() {
+            Some("0".to_string())
+        } else {
             row.rate_cents_snapshot
                 .and_then(|rate| timesheets::amount_cents(rate, row.minutes))
                 .map(|amount| amount.to_string())
-        );
+        });
         props["band_code"] = json!(row.band_code_snapshot);
     }
     props
 }
 
-async fn find_entry(firm_id: i64, id: i64) -> laravel::Result<EntryRow> {
+async fn find_entry_for_update(firm_id: i64, id: i64) -> laravel::Result<EntryRow> {
     query!(
         "SELECT te.id, te.legal_case_id, lc.title AS case_title, te.worked_on, te.minutes, te.description,
                 te.billable, te.status, fu.id AS membership_id, fu.user_id AS member_id, u.name AS member_name,
                 te.rate_cents_snapshot, te.band_code_snapshot
          FROM time_entries te JOIN legal_cases lc ON lc.firm_id = te.firm_id AND lc.id = te.legal_case_id
          JOIN firm_user fu ON fu.firm_id = te.firm_id AND fu.id = te.membership_id JOIN users u ON u.id = fu.user_id
-         WHERE te.firm_id = {firm_id} AND te.id = {id}"
+         WHERE te.firm_id = {firm_id} AND te.id = {id} FOR UPDATE OF te"
     )
     .select_as::<EntryRow>()
     .await?
     .into_iter()
     .next()
     .ok_or_else(|| laravel::abort(404))
-}
-
-async fn change_status(firm_id: i64, user_id: i64, id: i64, from: &str, to: &str, action: &str) -> laravel::Result<()> {
-    db::transaction(async |_| {
-        let changed = query!("UPDATE time_entries SET status = {to},
-            rate_cents_snapshot = CASE WHEN {from} = 'aprovado' AND {to} = 'enviado' THEN NULL ELSE rate_cents_snapshot END,
-            band_code_snapshot = CASE WHEN {from} = 'aprovado' AND {to} = 'enviado' THEN NULL ELSE band_code_snapshot END,
-            updated_at = now() WHERE firm_id = {firm_id} AND id = {id} AND status = {from} RETURNING id")
-            .scalar::<i64>().await?;
-        if changed.is_none() { return Err(laravel::abort(422)); }
-        log_activity(firm_id, user_id, action, id, to).await
-    }).await
 }
 
 async fn log_activity(firm_id: i64, user_id: i64, action: &str, entry_id: i64, status: &str) -> laravel::Result<()> {
@@ -993,6 +1117,34 @@ fn parse_minutes(value: Option<&str>) -> laravel::Result<i32> {
     value
         .and_then(timesheets::parse_duration)
         .ok_or_else(|| field_error("duration", "Use minutos, 1h30 ou 1:30, entre 1 minuto e 24 horas."))
+}
+
+fn raw_text(value: Option<&Value>) -> Option<&str> {
+    value.and_then(Value::as_str)
+}
+
+fn parse_optional_id(value: Option<&Value>, field: &str) -> laravel::Result<Option<i64>> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    if value.is_null() {
+        return Ok(None);
+    }
+    let parsed = value
+        .as_i64()
+        .or_else(|| value.as_str().and_then(|id| id.parse::<i64>().ok()))
+        .ok_or_else(|| field_error(field, "Identificador inválido."))?;
+    Ok(Some(parsed))
+}
+
+fn parse_billable(value: Option<&Value>, default: bool) -> laravel::Result<bool> {
+    match value {
+        None | Some(Value::Null) => Ok(default),
+        Some(Value::Bool(value)) => Ok(*value),
+        Some(Value::String(value)) if value == "true" => Ok(true),
+        Some(Value::String(value)) if value == "false" => Ok(false),
+        Some(_) => Err(field_error("billable", "Informe se a atividade é faturável.")),
+    }
 }
 
 fn parse_description(value: Option<&str>) -> laravel::Result<String> {

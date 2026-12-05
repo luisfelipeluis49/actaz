@@ -7,6 +7,7 @@ type Line = {
     date: string;
     description: string;
     minutes: number;
+    billable: boolean;
     hours: string;
     band: string;
     member_name: string | null;
@@ -19,6 +20,8 @@ type Report = {
     subtotals: Subtotal[];
     total_minutes: number;
     total_hours: string;
+    billable_hours: string;
+    non_billable_hours: string;
     total_amount_cents: string;
     masked: boolean;
     warning: boolean;
@@ -114,12 +117,15 @@ export default function Report({
                                 <th scope="col" className="p-3">
                                     Atividade
                                 </th>
+                                <th scope="col" className="p-3">
+                                    Tipo de hora
+                                </th>
                                 {!report.masked && (
                                     <>
                                         <th scope="col" className="p-3">
                                             Faixa
                                         </th>
-                                        <th scope="col" className="p-3">
+                                        <th scope="col" className="p-3 print:hidden">
                                             Integrante
                                         </th>
                                         <th scope="col" className="p-3">
@@ -140,10 +146,11 @@ export default function Report({
                                 <tr key={`${line.date}-${index}`} className="border-t">
                                     <td className="p-3">{formatIsoDateBR(line.date)}</td>
                                     <td className="p-3">{line.description}</td>
+                                    <td className="p-3">{line.billable ? 'Faturável' : 'Não faturável'}</td>
                                     {!report.masked && (
                                         <>
                                             <td className="p-3">{line.band}</td>
-                                            <td className="p-3">{line.member_name}</td>
+                                            <td className="p-3 print:hidden">{line.member_name}</td>
                                             <td className="p-3">
                                                 {line.rate_cents ? formatMoneyCents(line.rate_cents) : '—'}
                                             </td>
@@ -202,6 +209,14 @@ export default function Report({
                         <div>
                             <dt className="text-sm text-slate-600">Horas totais</dt>
                             <dd className="text-xl font-semibold">{report.total_hours}</dd>
+                        </div>
+                        <div>
+                            <dt className="text-sm text-slate-600">Horas faturáveis</dt>
+                            <dd className="text-xl font-semibold">{report.billable_hours}</dd>
+                        </div>
+                        <div>
+                            <dt className="text-sm text-slate-600">Horas não faturáveis</dt>
+                            <dd className="text-xl font-semibold">{report.non_billable_hours}</dd>
                         </div>
                         <div>
                             <dt className="text-sm text-slate-600">Valor total</dt>

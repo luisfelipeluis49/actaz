@@ -141,7 +141,7 @@ export default function ErpLayout({ firmName, title, children, compact = false }
                 <meta name="robots" content="noindex, nofollow" />
             </Head>
             <aside
-                className={`w-72 shrink-0 bg-slate-900 text-slate-100 flex-col border-r border-slate-800 ${compact ? 'hidden md:flex' : 'flex'}`}
+                className={`w-72 shrink-0 bg-slate-900 text-slate-100 flex-col border-r border-slate-800 print:hidden ${compact ? 'hidden md:flex' : 'flex'}`}
             >
                 <div className="px-5 py-4 border-b border-slate-800">
                     <Link href="/erp" className="text-lg font-semibold tracking-tight text-white">
@@ -192,7 +192,7 @@ export default function ErpLayout({ firmName, title, children, compact = false }
                     })}
                 </nav>
 
-                <div className="px-5 py-4 border-t border-slate-800 flex items-center justify-between gap-2">
+                <div className="px-5 py-4 border-t border-slate-800 flex items-center justify-between gap-2 print:hidden">
                     <div className="min-w-0">
                         <p className="text-sm font-medium text-white truncate">{user?.name ?? 'Usuário'}</p>
                         <p className="text-xs text-slate-400 truncate">{user?.email ?? ''}</p>
