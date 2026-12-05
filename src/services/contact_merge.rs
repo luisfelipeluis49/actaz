@@ -130,6 +130,14 @@ pub async fn merge(user: &User, firm_id: i64, source_id: i64, target_id: i64) ->
             .update()
             .await?;
         moved.insert("finance_entry_links".into(), json!(finance_links));
+        let title_links = tx
+            .query("UPDATE finance_title_links SET contact_id = $3 WHERE firm_id = $1 AND contact_id = $2")
+            .bind(firm_id)
+            .bind(source_id)
+            .bind(target_id)
+            .update()
+            .await?;
+        moved.insert("finance_title_links".into(), json!(title_links));
         tx.query("SET LOCAL actaz.crm_merge = 'off'").statement().await?;
         tx.query("SET CONSTRAINTS ALL IMMEDIATE").statement().await?;
 

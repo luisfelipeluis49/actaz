@@ -5,6 +5,8 @@ use laravel::validation::InvalidInput;
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::support::civil_periods::add_months_cc132;
+
 #[derive(Debug, Serialize, FromRow)]
 pub struct Account {
     pub id: i64,
@@ -49,6 +51,7 @@ pub struct Entry {
     pub case_reference: Option<String>,
     pub reverses_entry_id: Option<i64>,
     pub reversal_reason: Option<String>,
+    pub active_title_settlement_id: Option<i64>,
     pub transfer_group_id: Option<String>,
 }
 
@@ -77,6 +80,7 @@ struct StoredEntry {
     legal_case_id: Option<i64>,
     reverses_entry_id: Option<i64>,
     reversal_reason: Option<String>,
+    active_title_settlement_id: Option<i64>,
     transfer_group_id: Option<String>,
 }
 
@@ -144,10 +148,12 @@ pub async fn entries(firm_id: i64) -> laravel::Result<Vec<Entry>> {
         c.nature, e.amount_cents, e.direction, e.occurred_on::text AS occurred_on,
         e.competence_month::text AS competence_month, e.description,
         l.contact_id, l.legal_case_id, e.reverses_entry_id, e.reversal_reason,
-        e.transfer_group_id::text AS transfer_group_id
+        ts.id AS active_title_settlement_id, e.transfer_group_id::text AS transfer_group_id
         FROM finance_entries e JOIN finance_accounts a ON a.firm_id = e.firm_id AND a.id = e.account_id
         JOIN finance_categories c ON c.firm_id = e.firm_id AND c.id = e.category_id
         LEFT JOIN finance_entry_links l ON l.firm_id = e.firm_id AND l.entry_id = e.id
+        LEFT JOIN finance_title_settlements ts ON ts.firm_id = e.firm_id AND ts.entry_id = e.id
+            AND ts.reversed_by_entry_id IS NULL
         WHERE e.firm_id = {firm_id} ORDER BY e.occurred_on DESC, e.id DESC LIMIT 500"
     )
     .select_as::<StoredEntry>()
@@ -171,6 +177,7 @@ pub async fn entries(firm_id: i64) -> laravel::Result<Vec<Entry>> {
                 case_reference: None,
                 reverses_entry_id: row.reverses_entry_id,
                 reversal_reason: row.reversal_reason,
+                active_title_settlement_id: row.active_title_settlement_id,
                 transfer_group_id: row.transfer_group_id,
             })
         })
@@ -599,6 +606,20 @@ pub async fn reverse_entry(
         if originals.is_empty() || !originals.iter().any(|row| row.0 == id) {
             return Err(laravel::abort(404));
         }
+        for (original_id, ..) in &originals {
+            if tx
+                .query("SELECT EXISTS (SELECT 1 FROM finance_title_settlements WHERE firm_id = $1 AND entry_id = $2 AND reversed_by_entry_id IS NULL)")
+                .bind(firm_id)
+                .bind(original_id)
+                .scalar::<bool>()
+                .await?
+                .unwrap_or(false)
+            {
+                let mut errors = InvalidInput::new();
+                errors.add("reason", "Esta baixa deve ser estornada pela tela do título.");
+                return Err(errors.into());
+            }
+        }
         if originals.len() > 1 {
             originals.sort_by_key(|row| row.0);
         }
@@ -873,9 +894,500 @@ async fn rotate_descriptions() -> laravel::Result<u64> {
                 count += 1;
             }
         }
+        let titles = tx
+            .query("SELECT id, firm_id, description FROM finance_titles ORDER BY id FOR UPDATE")
+            .select_as::<(i64, i64, Encrypted<String>)>()
+            .await?;
+        let mut title_count = 0;
+        tx.query("SET LOCAL actaz.finance_title_description_rotation = 'on'")
+            .statement()
+            .await?;
+        for (id, firm_id, value) in titles {
+            if value.uses_previous_key() {
+                let encrypted = crypt::encrypt_string(value.as_str())?;
+                tx.query("UPDATE finance_titles SET description = $1 WHERE firm_id = $2 AND id = $3")
+                    .bind(encrypted)
+                    .bind(firm_id)
+                    .bind(id)
+                    .update()
+                    .await?;
+                title_count += 1;
+            }
+        }
+        count += title_count;
         Ok(count)
     })
     .await
+}
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct FinanceTitle {
+    pub id: i64,
+    pub kind: String,
+    pub category_id: i64,
+    pub category_name: String,
+    pub default_account_id: Option<i64>,
+    pub description: String,
+    pub document_number: Option<String>,
+    pub issued_on: String,
+    pub due_on: String,
+    pub competence_month: String,
+    pub amount_cents: String,
+    pub paid_cents: String,
+    pub outstanding_cents: String,
+    pub status: String,
+    pub overdue: bool,
+    pub installment_index: Option<i16>,
+    pub installment_total: Option<i16>,
+    #[serde(skip)]
+    pub contact_id: Option<i64>,
+    pub contact_name: Option<String>,
+    #[serde(skip)]
+    pub legal_case_id: Option<i64>,
+    pub case_reference: Option<String>,
+}
+
+#[derive(FromRow)]
+struct StoredFinanceTitle {
+    id: i64,
+    kind: String,
+    category_id: i64,
+    category_name: String,
+    default_account_id: Option<i64>,
+    description: Encrypted<String>,
+    document_number: Option<String>,
+    issued_on: String,
+    due_on: String,
+    competence_month: String,
+    amount_cents: i64,
+    paid_cents: i64,
+    status: String,
+    overdue: bool,
+    installment_index: Option<i16>,
+    installment_total: Option<i16>,
+    contact_id: Option<i64>,
+    contact_name: Option<String>,
+    legal_case_id: Option<i64>,
+    case_reference: Option<String>,
+}
+
+pub struct NewTitle<'a> {
+    pub kind: &'a str,
+    pub category_id: i64,
+    pub default_account_id: Option<i64>,
+    pub contact_id: Option<i64>,
+    pub legal_case_id: Option<i64>,
+    pub description: &'a str,
+    pub document_number: Option<&'a str>,
+    pub issued_on: &'a str,
+    pub due_on: &'a str,
+    pub competence_month: &'a str,
+    pub amount_cents: i64,
+    pub installments: u8,
+    pub created_by: i64,
+    pub audit_user_id: i64,
+}
+
+pub struct NewSettlement<'a> {
+    pub account_id: i64,
+    pub principal_cents: i64,
+    pub acrescimo_cents: i64,
+    pub desconto_cents: i64,
+    pub paid_on: &'a str,
+    pub created_by: i64,
+    pub audit_user_id: i64,
+}
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct TitleSettlement {
+    pub id: i64,
+    pub title_id: i64,
+    pub entry_id: i64,
+    pub principal_cents: String,
+    pub acrescimo_cents: String,
+    pub desconto_cents: String,
+    pub entry_amount_cents: String,
+    pub paid_on: String,
+    pub reversed: bool,
+}
+
+#[derive(FromRow)]
+struct StoredTitleSettlement {
+    id: i64,
+    title_id: i64,
+    entry_id: i64,
+    principal_cents: i64,
+    acrescimo_cents: i64,
+    desconto_cents: i64,
+    entry_amount_cents: i64,
+    paid_on: String,
+    reversed: bool,
+}
+
+pub async fn title_settlements(firm_id: i64, kind: &str) -> laravel::Result<Vec<TitleSettlement>> {
+    let rows = db::query!(
+        "SELECT s.id,s.title_id,s.entry_id,s.principal_cents,s.acrescimo_cents,s.desconto_cents,
+        e.amount_cents AS entry_amount_cents,s.paid_on::text AS paid_on,s.reversed_by_entry_id IS NOT NULL AS reversed
+        FROM finance_title_settlements s JOIN finance_entries e ON e.firm_id=s.firm_id AND e.id=s.entry_id
+        JOIN finance_titles t ON t.firm_id=s.firm_id AND t.id=s.title_id
+        WHERE s.firm_id={firm_id} AND t.kind={kind} ORDER BY s.paid_on DESC,s.id DESC"
+    )
+    .select_as::<StoredTitleSettlement>()
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| TitleSettlement {
+            id: row.id,
+            title_id: row.title_id,
+            entry_id: row.entry_id,
+            principal_cents: row.principal_cents.to_string(),
+            acrescimo_cents: row.acrescimo_cents.to_string(),
+            desconto_cents: row.desconto_cents.to_string(),
+            entry_amount_cents: row.entry_amount_cents.to_string(),
+            paid_on: row.paid_on,
+            reversed: row.reversed,
+        })
+        .collect())
+}
+
+pub async fn create_titles(firm_id: i64, input: NewTitle<'_>) -> laravel::Result<Vec<i64>> {
+    if input.installments == 0 || input.installments > 60 {
+        let mut errors = InvalidInput::new();
+        errors.add("installments", "Informe de 1 a 60 parcelas.");
+        return Err(errors.into());
+    }
+    if input.amount_cents < i64::from(input.installments) {
+        let mut errors = InvalidInput::new();
+        errors.add(
+            "installments",
+            "O valor total deve permitir pelo menos R$ 0,01 em cada parcela.",
+        );
+        return Err(errors.into());
+    }
+    if input.description.trim().is_empty()
+        || input.description.chars().count() > 140
+        || input.amount_cents <= 0
+        || input
+            .document_number
+            .is_some_and(|value| value.trim().is_empty() || value.chars().count() > 40)
+    {
+        let mut errors = InvalidInput::new();
+        errors.add(
+            "description",
+            "Confira a descrição, o documento, o valor e o número de parcelas.",
+        );
+        return Err(errors.into());
+    }
+    let encrypted = crypt::encrypt_string(input.description)?;
+    let due = input
+        .due_on
+        .parse::<laravel::time::civil::Date>()
+        .map_err(|_| laravel::abort(422))?;
+    let group_id = if input.installments > 1 {
+        Some(
+            db::query!("SELECT gen_random_uuid()::text")
+                .scalar::<String>()
+                .await?
+                .ok_or_else(|| laravel::abort(500))?,
+        )
+    } else {
+        None
+    };
+    db::transaction(async |tx| {
+        tx.query("SELECT id FROM firms WHERE id = $1 FOR UPDATE")
+            .bind(firm_id)
+            .select_as::<(i64,)>()
+            .await?
+            .first()
+            .ok_or_else(|| laravel::abort(404))?;
+        let nature = tx
+            .query("SELECT nature FROM finance_categories WHERE firm_id = $1 AND id = $2 AND active FOR SHARE")
+            .bind(firm_id)
+            .bind(input.category_id)
+            .scalar::<String>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+        let expected = if input.kind == "receber" { "receita" } else { "despesa" };
+        if !["pagar", "receber"].contains(&input.kind) || nature != expected {
+            let mut errors = InvalidInput::new();
+            errors.add(
+                "category_id",
+                "Selecione uma categoria ativa e compatível com o título.",
+            );
+            return Err(errors.into());
+        }
+        if let Some(account_id) = input.default_account_id {
+            let active = tx
+                .query("SELECT active FROM finance_accounts WHERE firm_id = $1 AND id = $2 FOR SHARE")
+                .bind(firm_id)
+                .bind(account_id)
+                .scalar::<bool>()
+                .await?
+                .ok_or_else(|| laravel::abort(404))?;
+            if !active {
+                let mut errors = InvalidInput::new();
+                errors.add("default_account_id", "Selecione uma conta ativa.");
+                return Err(errors.into());
+            }
+        }
+        for contact_id in [input.contact_id].into_iter().flatten() {
+            tx.query("SELECT id FROM contacts WHERE firm_id = $1 AND id = $2")
+                .bind(firm_id)
+                .bind(contact_id)
+                .select_as::<(i64,)>()
+                .await?
+                .first()
+                .ok_or_else(|| laravel::abort(404))?;
+        }
+        for legal_case_id in [input.legal_case_id].into_iter().flatten() {
+            tx.query("SELECT id FROM legal_cases WHERE firm_id = $1 AND id = $2")
+                .bind(firm_id)
+                .bind(legal_case_id)
+                .select_as::<(i64,)>()
+                .await?
+                .first()
+                .ok_or_else(|| laravel::abort(404))?;
+        }
+        let mut ids = Vec::with_capacity(usize::from(input.installments));
+        let base = input.amount_cents / i64::from(input.installments);
+        let remainder = input.amount_cents % i64::from(input.installments);
+        let mut installment_due = due;
+        for index in 0..input.installments {
+            let amount = base + if index == 0 { remainder } else { 0 };
+            let due_on = installment_due.to_string();
+            installment_due = add_months_cc132(installment_due, 1);
+            let id = tx
+                .query(
+                    "INSERT INTO finance_titles (firm_id, kind, category_id, default_account_id, description,
+                 document_number, issued_on, due_on, competence_month, amount_cents, installment_group_id,
+                 installment_index, installment_total, created_by)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7::date,$8::date,$9::date,$10,$11::uuid,$12,$13,$14) RETURNING id",
+                )
+                .bind(firm_id)
+                .bind(input.kind)
+                .bind(input.category_id)
+                .bind(input.default_account_id)
+                .bind(&encrypted)
+                .bind(input.document_number)
+                .bind(input.issued_on)
+                .bind(&due_on)
+                .bind(input.competence_month)
+                .bind(amount)
+                .bind(group_id.as_deref())
+                .bind(if input.installments > 1 {
+                    Some(i16::from(index + 1))
+                } else {
+                    None
+                })
+                .bind(if input.installments > 1 {
+                    Some(i16::from(input.installments))
+                } else {
+                    None
+                })
+                .bind(input.created_by)
+                .insert_returning_id()
+                .await?
+                .ok_or_else(|| laravel::abort(500))?;
+            if input.contact_id.is_some() || input.legal_case_id.is_some() {
+                tx.query(
+                    "INSERT INTO finance_title_links (firm_id,title_id,contact_id,legal_case_id) VALUES ($1,$2,$3,$4)",
+                )
+                .bind(firm_id)
+                .bind(id)
+                .bind(input.contact_id)
+                .bind(input.legal_case_id)
+                .insert()
+                .await?;
+            }
+            audit_tx(
+                tx,
+                AuditEvent {
+                    firm_id,
+                    user_id: input.audit_user_id,
+                    action: "finance.title.created",
+                    subject_type: "FinanceTitle",
+                    subject_id: Some(id),
+                    subject_key: None,
+                    metadata: json!({"kind": input.kind}),
+                },
+            )
+            .await?;
+            ids.push(id);
+        }
+        Ok(ids)
+    })
+    .await
+}
+
+pub async fn titles(firm_id: i64, kind: &str) -> laravel::Result<Vec<FinanceTitle>> {
+    let today = laravel::now().in_tz("America/Sao_Paulo")?.date().to_string();
+    let rows = db::query!(
+        "SELECT t.id, t.kind, t.category_id, c.name AS category_name, t.default_account_id, t.description,
+         t.document_number, t.issued_on::text AS issued_on, t.due_on::text AS due_on,
+         t.competence_month::text AS competence_month, t.amount_cents,
+         COALESCE(sum(s.principal_cents) FILTER (WHERE s.reversed_by_entry_id IS NULL), 0)::bigint AS paid_cents,
+         t.status, (t.due_on < {today}::date AND t.status NOT IN ('quitado','cancelado')) AS overdue,
+         t.installment_index, t.installment_total, l.contact_id, ct.name AS contact_name, l.legal_case_id,
+         NULL::text AS case_reference
+         FROM finance_titles t JOIN finance_categories c ON c.firm_id=t.firm_id AND c.id=t.category_id
+         LEFT JOIN finance_title_links l ON l.firm_id=t.firm_id AND l.title_id=t.id
+         LEFT JOIN contacts ct ON ct.firm_id=l.firm_id AND ct.id=l.contact_id
+         LEFT JOIN finance_title_settlements s ON s.firm_id=t.firm_id AND s.title_id=t.id
+         WHERE t.firm_id={firm_id} AND t.kind={kind}
+         GROUP BY t.id,c.name,l.contact_id,ct.name,l.legal_case_id
+         ORDER BY t.due_on,t.id"
+    )
+    .select_as::<StoredFinanceTitle>()
+    .await?;
+    rows.into_iter()
+        .map(|row| {
+            let outstanding = row
+                .amount_cents
+                .checked_sub(row.paid_cents)
+                .ok_or_else(|| laravel::abort(500))?;
+            Ok(FinanceTitle {
+                id: row.id,
+                kind: row.kind,
+                category_id: row.category_id,
+                category_name: row.category_name,
+                default_account_id: row.default_account_id,
+                description: row.description.as_str().to_owned(),
+                document_number: row.document_number,
+                issued_on: row.issued_on,
+                due_on: row.due_on,
+                competence_month: row.competence_month,
+                amount_cents: row.amount_cents.to_string(),
+                paid_cents: row.paid_cents.to_string(),
+                outstanding_cents: outstanding.to_string(),
+                status: row.status,
+                overdue: row.overdue,
+                installment_index: row.installment_index,
+                installment_total: row.installment_total,
+                contact_id: row.contact_id,
+                contact_name: row.contact_name,
+                legal_case_id: row.legal_case_id,
+                case_reference: row.case_reference,
+            })
+        })
+        .collect()
+}
+
+pub async fn settle_title(firm_id: i64, title_id: i64, input: NewSettlement<'_>) -> laravel::Result<i64> {
+    if input.principal_cents <= 0 || input.acrescimo_cents < 0 || input.desconto_cents < 0 {
+        let mut errors = InvalidInput::new();
+        errors.add(
+            "principal_brl",
+            "Informe valores positivos ou zero para acréscimos e descontos.",
+        );
+        return Err(errors.into());
+    }
+    let Some(amount) = input
+        .principal_cents
+        .checked_add(input.acrescimo_cents)
+        .and_then(|value| value.checked_sub(input.desconto_cents))
+        .filter(|value| *value > 0)
+    else {
+        let mut errors = InvalidInput::new();
+        errors.add("principal_brl", "O valor líquido da baixa deve ser maior que zero.");
+        return Err(errors.into());
+    };
+    let encrypted = crypt::encrypt_string("Baixa de título")?;
+    db::transaction(async |tx| {
+        let snapshot = tx.query("SELECT category_id, kind, competence_month::text, description FROM finance_titles WHERE firm_id=$1 AND id=$2")
+            .bind(firm_id).bind(title_id).select_one_as::<(i64,String,String,Encrypted<String>)>().await?.ok_or_else(|| laravel::abort(404))?;
+        tx.query("SELECT id FROM firms WHERE id=$1 FOR SHARE").bind(firm_id).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
+        let category = tx.query("SELECT nature,active FROM finance_categories WHERE firm_id=$1 AND id=$2 FOR SHARE")
+            .bind(firm_id).bind(snapshot.0).select_one_as::<(String,bool)>().await?.ok_or_else(|| laravel::abort(404))?;
+        let account_active = tx.query("SELECT active FROM finance_accounts WHERE firm_id=$1 AND id=$2 FOR SHARE")
+            .bind(firm_id).bind(input.account_id).scalar::<bool>().await?.ok_or_else(|| laravel::abort(404))?;
+        if !account_active || !category.1 { let mut errors=InvalidInput::new(); errors.add("account_id", "Selecione uma conta e categoria ativas."); return Err(errors.into()); }
+        let title = tx.query("SELECT amount_cents,status,kind,category_id,competence_month::text FROM finance_titles WHERE firm_id=$1 AND id=$2 FOR UPDATE")
+            .bind(firm_id).bind(title_id).select_one_as::<(i64,String,String,i64,String)>().await?.ok_or_else(|| laravel::abort(404))?;
+        let expected = if title.2 == "pagar" { ("saida", "despesa") } else { ("entrada", "receita") };
+        if title.1 == "cancelado" || category.0 != expected.1 { let mut errors=InvalidInput::new(); errors.add("title_id", "Este título não pode receber baixa."); return Err(errors.into()); }
+        let paid = tx.query("SELECT COALESCE(sum(principal_cents),0)::bigint FROM finance_title_settlements WHERE firm_id=$1 AND title_id=$2 AND reversed_by_entry_id IS NULL")
+            .bind(firm_id).bind(title_id).scalar::<i64>().await?.unwrap_or(0);
+        if paid.checked_add(input.principal_cents).is_none_or(|total| total > title.0) { let mut errors=InvalidInput::new(); errors.add("principal_brl", "A baixa excede o saldo do título."); return Err(errors.into()); }
+        let link = tx.query("SELECT contact_id,legal_case_id FROM finance_title_links WHERE firm_id=$1 AND title_id=$2")
+            .bind(firm_id).bind(title_id).select_one_as::<(Option<i64>,Option<i64>)>().await?;
+        let entry_id = tx.query("INSERT INTO finance_entries (firm_id,account_id,category_id,amount_cents,direction,occurred_on,competence_month,description,created_by)
+            VALUES ($1,$2,$3,$4,$5,$6::date,$7::date,$8,$9) RETURNING id")
+            .bind(firm_id).bind(input.account_id).bind(title.3).bind(amount).bind(expected.0).bind(input.paid_on).bind(&title.4)
+            .bind(&encrypted).bind(input.created_by).insert_returning_id().await?.ok_or_else(|| laravel::abort(500))?;
+        if let Some((contact_id,legal_case_id))=link { tx.query("INSERT INTO finance_entry_links(firm_id,entry_id,contact_id,legal_case_id) VALUES($1,$2,$3,$4)")
+            .bind(firm_id).bind(entry_id).bind(contact_id).bind(legal_case_id).insert().await?; }
+        tx.query("INSERT INTO finance_title_settlements(firm_id,title_id,entry_id,principal_cents,acrescimo_cents,desconto_cents,paid_on) VALUES($1,$2,$3,$4,$5,$6,$7::date)")
+            .bind(firm_id).bind(title_id).bind(entry_id).bind(input.principal_cents).bind(input.acrescimo_cents).bind(input.desconto_cents).bind(input.paid_on).insert().await?;
+        audit_tx(tx, AuditEvent { firm_id, user_id: input.audit_user_id, action: "finance.title.settled", subject_type: "FinanceTitle",
+            subject_id: Some(title_id), subject_key: None, metadata: json!({"kind": title.2}) }).await?;
+        Ok(entry_id)
+    }).await
+}
+
+pub async fn cancel_title(firm_id: i64, title_id: i64, reason: &str, audit_user_id: i64) -> laravel::Result<()> {
+    if reason.trim().is_empty() || reason.chars().count() > 160 {
+        let mut errors = InvalidInput::new();
+        errors.add("reason", "Informe o motivo do cancelamento (até 160 caracteres).");
+        return Err(errors.into());
+    }
+    db::transaction(async |tx| {
+        tx.query("SELECT id FROM firms WHERE id=$1 FOR UPDATE").bind(firm_id).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
+        let row = tx.query("SELECT kind,status FROM finance_titles WHERE firm_id=$1 AND id=$2 FOR UPDATE").bind(firm_id).bind(title_id).select_one_as::<(String,String)>().await?.ok_or_else(|| laravel::abort(404))?;
+        let active = tx.query("SELECT EXISTS(SELECT 1 FROM finance_title_settlements WHERE firm_id=$1 AND title_id=$2 AND reversed_by_entry_id IS NULL)").bind(firm_id).bind(title_id).scalar::<bool>().await?.unwrap_or(false);
+        if active || row.1 == "cancelado" { let mut errors=InvalidInput::new(); errors.add("reason", "Só é possível cancelar títulos sem baixas ativas."); return Err(errors.into()); }
+        tx.query("UPDATE finance_titles SET status='cancelado',cancellation_reason=$1 WHERE firm_id=$2 AND id=$3").bind(reason).bind(firm_id).bind(title_id).update().await?;
+        audit_tx(tx, AuditEvent { firm_id, user_id: audit_user_id, action: "finance.title.cancelled", subject_type: "FinanceTitle",
+            subject_id: Some(title_id), subject_key: None, metadata: json!({"kind": row.0}) }).await?;
+        Ok(())
+    }).await
+}
+
+pub async fn undo_title_settlement(
+    firm_id: i64,
+    settlement_id: i64,
+    created_by: i64,
+    audit_user_id: i64,
+    reversed_on: &str,
+) -> laravel::Result<i64> {
+    let encrypted = crypt::encrypt_string("Estorno de baixa")?;
+    db::transaction(async |tx| {
+        let snapshot = tx.query("SELECT s.title_id,s.entry_id,t.category_id,t.kind,e.account_id,e.amount_cents,e.direction
+            FROM finance_title_settlements s JOIN finance_titles t ON t.firm_id=s.firm_id AND t.id=s.title_id
+            JOIN finance_entries e ON e.firm_id=s.firm_id AND e.id=s.entry_id
+            WHERE s.firm_id=$1 AND s.id=$2")
+            .bind(firm_id).bind(settlement_id)
+            .select_one_as::<(i64,i64,i64,String,i64,i64,String)>().await?.ok_or_else(|| laravel::abort(404))?;
+        tx.query("SELECT id FROM firms WHERE id=$1 FOR SHARE").bind(firm_id).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
+        tx.query("SELECT id FROM finance_categories WHERE firm_id=$1 AND id=$2 FOR SHARE").bind(firm_id).bind(snapshot.2).select_as::<(i64,)>().await?;
+        tx.query("SELECT id FROM finance_accounts WHERE firm_id=$1 AND id=$2 FOR SHARE").bind(firm_id).bind(snapshot.4).select_as::<(i64,)>().await?;
+        tx.query("SELECT id FROM finance_entries WHERE firm_id=$1 AND id=$2 FOR UPDATE")
+            .bind(firm_id).bind(snapshot.1).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
+        tx.query("SELECT id FROM finance_titles WHERE firm_id=$1 AND id=$2 FOR UPDATE").bind(firm_id).bind(snapshot.0).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
+        tx.query("SELECT id FROM finance_title_settlements WHERE firm_id=$1 AND id=$2 FOR UPDATE")
+            .bind(firm_id).bind(settlement_id).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
+        if tx.query("SELECT EXISTS(SELECT 1 FROM finance_entries WHERE firm_id=$1 AND reverses_entry_id=$2)")
+            .bind(firm_id).bind(snapshot.1).scalar::<bool>().await?.unwrap_or(false) {
+            let mut errors=InvalidInput::new(); errors.add("settlement_id", "Esta baixa já foi estornada."); return Err(errors.into());
+        }
+        let reverse_direction=if snapshot.6=="entrada" { "saida" } else { "entrada" };
+        tx.query("SET LOCAL actaz.finance_title_settlement_undo = 'on'").statement().await?;
+        let reversal_id=tx.query("INSERT INTO finance_entries(firm_id,account_id,category_id,amount_cents,direction,occurred_on,competence_month,description,created_by,reverses_entry_id,reversal_reason)
+            VALUES($1,$2,$3,$4,$5,$6::date,date_trunc('month',$6::date)::date,$7,$8,$9,'Estorno de baixa') RETURNING id")
+            .bind(firm_id).bind(snapshot.4).bind(snapshot.2).bind(snapshot.5).bind(reverse_direction).bind(reversed_on)
+            .bind(&encrypted).bind(created_by).bind(snapshot.1).insert_returning_id().await?.ok_or_else(|| laravel::abort(500))?;
+        tx.query("SET LOCAL actaz.finance_title_settlement_undo = 'off'").statement().await?;
+        if let Some((contact_id,legal_case_id))=tx.query("SELECT contact_id,legal_case_id FROM finance_entry_links WHERE firm_id=$1 AND entry_id=$2")
+            .bind(firm_id).bind(snapshot.1).select_one_as::<(Option<i64>,Option<i64>)>().await? {
+            tx.query("INSERT INTO finance_entry_links(firm_id,entry_id,contact_id,legal_case_id) VALUES($1,$2,$3,$4)")
+                .bind(firm_id).bind(reversal_id).bind(contact_id).bind(legal_case_id).insert().await?;
+        }
+        tx.query("UPDATE finance_title_settlements SET reversed_by_entry_id=$1 WHERE firm_id=$2 AND id=$3")
+            .bind(reversal_id).bind(firm_id).bind(settlement_id).update().await?;
+        audit_tx(tx, AuditEvent { firm_id, user_id:audit_user_id, action:"finance.title.settlement_reversed",
+            subject_type:"FinanceTitle", subject_id:Some(snapshot.0), subject_key:None,
+            metadata:json!({"kind":snapshot.3,"settlement_id":settlement_id,"reversal_entry_id":reversal_id}) }).await?;
+        Ok(reversal_id)
+    }).await
 }
 
 struct AuditEvent<'a> {

@@ -292,6 +292,12 @@ async fn process(
     query!("UPDATE finance_entry_links SET contact_id = NULL WHERE firm_id = {firm_id} AND contact_id = {contact_id}")
         .update()
         .await?;
+    query!("DELETE FROM finance_title_links WHERE firm_id = {firm_id} AND contact_id = {contact_id} AND legal_case_id IS NULL")
+        .delete()
+        .await?;
+    query!("UPDATE finance_title_links SET contact_id = NULL WHERE firm_id = {firm_id} AND contact_id = {contact_id}")
+        .update()
+        .await?;
     query!("DELETE FROM contact_consents WHERE firm_id = {firm_id} AND contact_id = {contact_id}")
         .delete()
         .await?;

@@ -33,6 +33,7 @@ async fn upgrades_legacy_contacts_across_firms(app: Application) -> laravel::Res
             "DROP FUNCTION reject_contact_consent_mutation()",
             // This legacy-migration fixture removes the contacts composite key below. Finance
             // links depend on that key in the current schema and are unrelated to this test.
+            "DROP TABLE finance_title_links",
             "DROP TABLE finance_entry_links",
             "DROP INDEX contacts_firm_recent",
             "ALTER TABLE contacts DROP CONSTRAINT contacts_firm_id_id_key, DROP COLUMN legal_basis,
