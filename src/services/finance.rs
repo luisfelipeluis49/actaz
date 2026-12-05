@@ -1364,6 +1364,57 @@ pub async fn cancel_title(firm_id: i64, title_id: i64, reason: &str, audit_user_
     }).await
 }
 
+/// Cancel a title inside a caller-owned transaction (used by atomic invoice cancellation).
+pub async fn cancel_title_in_transaction(
+    tx: &mut AnyTransaction<'_>,
+    firm_id: i64,
+    title_id: i64,
+    reason: &str,
+    audit_user_id: i64,
+) -> laravel::Result<()> {
+    if reason.trim().is_empty() || reason.chars().count() > 160 {
+        let mut errors = InvalidInput::new();
+        errors.add("reason", "Informe o motivo do cancelamento (até 160 caracteres).");
+        return Err(errors.into());
+    }
+    let row = tx
+        .query("SELECT kind,status FROM finance_titles WHERE firm_id=$1 AND id=$2 FOR UPDATE")
+        .bind(firm_id)
+        .bind(title_id)
+        .select_one_as::<(String, String)>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    let active = tx.query("SELECT EXISTS(SELECT 1 FROM finance_title_settlements WHERE firm_id=$1 AND title_id=$2 AND reversed_by_entry_id IS NULL)")
+        .bind(firm_id).bind(title_id).scalar::<bool>().await?.unwrap_or(false);
+    if active || row.1 == "cancelado" {
+        let mut errors = InvalidInput::new();
+        errors.add("reason", "Só é possível cancelar títulos sem baixas ativas.");
+        return Err(errors.into());
+    }
+    tx.query("SELECT set_config('actaz.finance_title_status','on',true)")
+        .statement()
+        .await?;
+    tx.query("UPDATE finance_titles SET status='cancelado',cancellation_reason=$1 WHERE firm_id=$2 AND id=$3")
+        .bind(reason)
+        .bind(firm_id)
+        .bind(title_id)
+        .update()
+        .await?;
+    audit_tx(
+        tx,
+        AuditEvent {
+            firm_id,
+            user_id: audit_user_id,
+            action: "finance.title.cancelled",
+            subject_type: "FinanceTitle",
+            subject_id: Some(title_id),
+            subject_key: None,
+            metadata: json!({"kind":row.0}),
+        },
+    )
+    .await
+}
+
 pub async fn undo_title_settlement(
     firm_id: i64,
     settlement_id: i64,
