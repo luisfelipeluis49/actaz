@@ -49,6 +49,11 @@ pub fn configure() -> ApplicationBuilder {
                 "terms",
                 "pricing",
                 "minimum_cents",
+                // Payment provider credentials and payer documents.
+                "api_key",
+                "client_secret",
+                "webhook_token",
+                "document",
             ]);
         })
         .with_middleware(|middleware, _| {
