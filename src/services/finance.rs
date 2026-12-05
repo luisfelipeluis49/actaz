@@ -1,6 +1,7 @@
 //! Finance operations for rules 8, 20 (data model), 21 and 22.
 use laravel::crypt::{self, Encrypted};
 use laravel::db::{self, AnyTransaction, FromRow};
+use laravel::time::ToSpan;
 use laravel::validation::InvalidInput;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -964,6 +965,8 @@ pub struct FinanceTitle {
     #[serde(skip)]
     pub contact_id: Option<i64>,
     pub contact_name: Option<String>,
+    pub contact_email_available: bool,
+    pub contact_phone_available: bool,
     #[serde(skip)]
     pub legal_case_id: Option<i64>,
     pub case_reference: Option<String>,
@@ -989,6 +992,8 @@ struct StoredFinanceTitle {
     installment_total: Option<i16>,
     contact_id: Option<i64>,
     contact_name: Option<String>,
+    contact_email_available: bool,
+    contact_phone_available: bool,
     legal_case_id: Option<i64>,
     case_reference: Option<String>,
 }
@@ -1221,6 +1226,9 @@ pub async fn create_titles(firm_id: i64, input: NewTitle<'_>) -> laravel::Result
                 .insert()
                 .await?;
             }
+            if input.kind == "receber" {
+                initialize_receivable_collection(tx, firm_id, id, due, input.contact_id).await?;
+            }
             audit_tx(
                 tx,
                 AuditEvent {
@@ -1239,6 +1247,67 @@ pub async fn create_titles(firm_id: i64, input: NewTitle<'_>) -> laravel::Result
         Ok(ids)
     })
     .await
+}
+
+async fn initialize_receivable_collection(
+    tx: &mut AnyTransaction<'_>,
+    firm_id: i64,
+    title_id: i64,
+    due_on: laravel::time::civil::Date,
+    contact_id: Option<i64>,
+) -> laravel::Result<()> {
+    tx.query(
+        "INSERT INTO finance_title_charges(firm_id,title_id) VALUES($1,$2) ON CONFLICT (firm_id,title_id) DO NOTHING",
+    )
+    .bind(firm_id)
+    .bind(title_id)
+    .insert()
+    .await?;
+
+    let Some(contact_id) = contact_id else {
+        return Ok(());
+    };
+    let Some((contact_type, email, phone, timezone)) = tx
+        .query("SELECT contact_type,email,phone,timezone FROM contacts WHERE firm_id=$1 AND id=$2")
+        .bind(firm_id)
+        .bind(contact_id)
+        .select_one_as::<(String, Option<String>, Option<String>, String)>()
+        .await?
+    else {
+        return Err(laravel::abort(404));
+    };
+    let destinations = [("email", email.is_some()), ("whatsapp", phone.is_some())];
+    for offset in crate::services::finance_collection::DEFAULT_REMINDER_OFFSETS {
+        let reminder_date = crate::services::finance_collection::next_reminder_date(
+            due_on
+                .checked_add(i64::from(offset).days())
+                .map_err(|_| laravel::abort(500))?,
+        );
+        for (channel, available) in destinations {
+            if !available {
+                continue;
+            }
+            let status = if contact_type == "client" {
+                "agendada"
+            } else {
+                "sem_destinatario"
+            };
+            tx.query(
+                "INSERT INTO collection_reminders(firm_id,title_id,offset_days,channel,timezone,scheduled_at,status)
+                VALUES($1,$2,$3,$4,$5,(($6::date + time '09:00') AT TIME ZONE $5),$7)",
+            )
+            .bind(firm_id)
+            .bind(title_id)
+            .bind(offset)
+            .bind(channel)
+            .bind(&timezone)
+            .bind(reminder_date.to_string())
+            .bind(status)
+            .insert()
+            .await?;
+        }
+    }
+    Ok(())
 }
 
 /// Creates one receivable through the finance-title rules inside a caller-owned transaction.
@@ -1352,6 +1421,9 @@ pub async fn create_title_in_transaction(
             .insert()
             .await?;
     }
+    if input.kind == "receber" {
+        initialize_receivable_collection(tx, firm_id, id, due, input.contact_id).await?;
+    }
     audit_tx(
         tx,
         AuditEvent {
@@ -1376,14 +1448,15 @@ pub async fn titles(firm_id: i64, kind: &str) -> laravel::Result<Vec<FinanceTitl
          t.competence_month::text AS competence_month, t.amount_cents,
          COALESCE(sum(s.principal_cents) FILTER (WHERE s.reversed_by_entry_id IS NULL), 0)::bigint AS paid_cents,
          t.status, (t.due_on < {today}::date AND t.status NOT IN ('quitado','cancelado')) AS overdue,
-         t.installment_index, t.installment_total, l.contact_id, ct.name AS contact_name, l.legal_case_id,
+         t.installment_index, t.installment_total, l.contact_id, ct.name AS contact_name,
+         (ct.email IS NOT NULL) AS contact_email_available,(ct.phone IS NOT NULL) AS contact_phone_available,l.legal_case_id,
          NULL::text AS case_reference
          FROM finance_titles t JOIN finance_categories c ON c.firm_id=t.firm_id AND c.id=t.category_id
          LEFT JOIN finance_title_links l ON l.firm_id=t.firm_id AND l.title_id=t.id
          LEFT JOIN contacts ct ON ct.firm_id=l.firm_id AND ct.id=l.contact_id
          LEFT JOIN finance_title_settlements s ON s.firm_id=t.firm_id AND s.title_id=t.id
          WHERE t.firm_id={firm_id} AND t.kind={kind}
-         GROUP BY t.id,c.name,l.contact_id,ct.name,l.legal_case_id
+         GROUP BY t.id,c.name,l.contact_id,ct.name,ct.email,ct.phone,l.legal_case_id
          ORDER BY t.due_on,t.id"
     )
     .select_as::<StoredFinanceTitle>()
@@ -1414,6 +1487,8 @@ pub async fn titles(firm_id: i64, kind: &str) -> laravel::Result<Vec<FinanceTitl
                 installment_total: row.installment_total,
                 contact_id: row.contact_id,
                 contact_name: row.contact_name,
+                contact_email_available: row.contact_email_available,
+                contact_phone_available: row.contact_phone_available,
                 legal_case_id: row.legal_case_id,
                 case_reference: row.case_reference,
             })
@@ -1467,6 +1542,12 @@ pub async fn settle_title(firm_id: i64, title_id: i64, input: NewSettlement<'_>)
             .bind(firm_id).bind(entry_id).bind(contact_id).bind(legal_case_id).insert().await?; }
         tx.query("INSERT INTO finance_title_settlements(firm_id,title_id,entry_id,principal_cents,acrescimo_cents,desconto_cents,paid_on) VALUES($1,$2,$3,$4,$5,$6,$7::date)")
             .bind(firm_id).bind(title_id).bind(entry_id).bind(input.principal_cents).bind(input.acrescimo_cents).bind(input.desconto_cents).bind(input.paid_on).insert().await?;
+        if paid + input.principal_cents == title.0 {
+            tx.query("UPDATE collection_outbox SET status='cancelado' WHERE firm_id=$1 AND title_id=$2 AND status='pendente'")
+                .bind(firm_id).bind(title_id).update().await?;
+            tx.query("UPDATE collection_reminders SET active=false WHERE firm_id=$1 AND title_id=$2 AND active=true")
+                .bind(firm_id).bind(title_id).update().await?;
+        }
         audit_tx(tx, AuditEvent { firm_id, user_id: input.audit_user_id, action: "finance.title.settled", subject_type: "FinanceTitle",
             subject_id: Some(title_id), subject_key: None, metadata: json!({"kind": title.2}) }).await?;
         Ok(entry_id)
@@ -1491,6 +1572,10 @@ pub async fn cancel_title(firm_id: i64, title_id: i64, reason: &str, audit_user_
         let active = tx.query("SELECT EXISTS(SELECT 1 FROM finance_title_settlements WHERE firm_id=$1 AND title_id=$2 AND reversed_by_entry_id IS NULL)").bind(firm_id).bind(title_id).scalar::<bool>().await?.unwrap_or(false);
         if active || row.1 == "cancelado" { let mut errors=InvalidInput::new(); errors.add("reason", "Só é possível cancelar títulos sem baixas ativas."); return Err(errors.into()); }
         tx.query("UPDATE finance_titles SET status='cancelado',cancellation_reason=$1 WHERE firm_id=$2 AND id=$3").bind(reason).bind(firm_id).bind(title_id).update().await?;
+        tx.query("UPDATE collection_outbox SET status='cancelado' WHERE firm_id=$1 AND title_id=$2 AND status='pendente'")
+            .bind(firm_id).bind(title_id).update().await?;
+        tx.query("UPDATE collection_reminders SET active=false WHERE firm_id=$1 AND title_id=$2 AND active=true")
+            .bind(firm_id).bind(title_id).update().await?;
         audit_tx(tx, AuditEvent { firm_id, user_id: audit_user_id, action: "finance.title.cancelled", subject_type: "FinanceTitle",
             subject_id: Some(title_id), subject_key: None, metadata: json!({"kind": row.0}) }).await?;
         Ok(())
@@ -1573,6 +1658,7 @@ pub async fn undo_title_settlement(
     reversed_on: &str,
 ) -> laravel::Result<i64> {
     let encrypted = crypt::encrypt_string("Estorno de baixa")?;
+    let now = laravel::now().timestamp();
     db::transaction(async |tx| {
         let snapshot = tx.query("SELECT s.title_id,s.entry_id,t.category_id,t.kind,e.account_id,e.amount_cents,e.direction
             FROM finance_title_settlements s JOIN finance_titles t ON t.firm_id=s.firm_id AND t.id=s.title_id
@@ -1606,6 +1692,15 @@ pub async fn undo_title_settlement(
         }
         tx.query("UPDATE finance_title_settlements SET reversed_by_entry_id=$1 WHERE firm_id=$2 AND id=$3")
             .bind(reversal_id).bind(firm_id).bind(settlement_id).update().await?;
+        tx.query("UPDATE collection_reminders r SET active=true,status=CASE WHEN EXISTS (
+                SELECT 1 FROM finance_title_links l JOIN contacts c ON c.firm_id=l.firm_id AND c.id=l.contact_id
+                WHERE l.firm_id=r.firm_id AND l.title_id=r.title_id AND c.contact_type='client'
+                    AND ((r.channel='email' AND c.email IS NOT NULL) OR (r.channel='whatsapp' AND c.phone IS NOT NULL))
+            ) THEN 'agendada' ELSE 'sem_destinatario' END
+            FROM finance_titles t WHERE r.firm_id=$1 AND r.title_id=$2 AND r.active=false
+                AND r.scheduled_at > $3 AND t.firm_id=r.firm_id AND t.id=r.title_id AND t.status IN ('aberto','parcial')
+                AND NOT EXISTS (SELECT 1 FROM collection_outbox o WHERE o.firm_id=r.firm_id AND o.reminder_id=r.id AND o.status='enviado')")
+            .bind(firm_id).bind(snapshot.0).bind(now).update().await?;
         audit_tx(tx, AuditEvent { firm_id, user_id:audit_user_id, action:"finance.title.settlement_reversed",
             subject_type:"FinanceTitle", subject_id:Some(snapshot.0), subject_key:None,
             metadata:json!({"kind":snapshot.3,"settlement_id":settlement_id,"reversal_entry_id":reversal_id}) }).await?;

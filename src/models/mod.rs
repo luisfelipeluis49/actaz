@@ -16,6 +16,7 @@ pub mod djen_tribunal;
 pub mod expert_examination;
 pub mod filing_proof;
 pub mod finance;
+pub mod finance_collection;
 pub mod firm;
 // Follow-ups (#36)
 pub mod follow_up;
@@ -53,6 +54,7 @@ pub use djen_tribunal::{DjenTribunal, DjenTribunalPolicy};
 pub use expert_examination::{ExpertExamination, ExpertExaminationFactory, ExpertExaminationPolicy};
 pub use filing_proof::{FilingProof, FilingProofPolicy};
 pub use finance::{BankStatementImport, BankStatementLine, FinancePolicy};
+pub use finance_collection::{CollectionOutbox, CollectionReminder, EconomicIndex, FinanceTitleCharge};
 pub use firm::{FaqItem, Firm, FirmFactory, FirmPolicy};
 pub use follow_up::{FollowUp, FollowUpPolicy};
 pub use hearing::{Hearing, HearingFactory, HearingPolicy};

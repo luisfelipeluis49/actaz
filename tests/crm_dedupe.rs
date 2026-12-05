@@ -313,6 +313,7 @@ async fn merge_moves_evidence_preserves_target_and_keeps_oldest_series(app: Appl
                 "checklists": 0, "proposals": 0, "opposing_parties": 0, "conflict_clearances": 0,
                 "finance_entry_links": 0,
                 "finance_title_links": 0,
+                "collection_outbox": 0,
                 "legal_cases": 0, "domicilio_clients": 0 } } }),
     )
     .await;

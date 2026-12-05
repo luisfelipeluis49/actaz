@@ -1,3 +1,4 @@
+use app::jobs::SweepCollectionReminders;
 use app::models::{Contact, Firm, LegalCase, User};
 use app::seeders;
 use app::services::{finance, invoicing, timesheets};
@@ -6,6 +7,7 @@ use laravel::db::{self, query};
 use laravel::http::client::Attachment;
 use laravel::model::create;
 use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
 use serde_json::json;
 
 const OLD_KEY: &str = "0123456789abcdef0123456789abcdef";
@@ -1076,6 +1078,60 @@ async fn client_invoice_view_uses_snapshotted_masking_and_band_subtotals(app: Ap
             .await?
             .is_some()
     );
+    Ok(())
+}
+
+#[laravel::test]
+async fn issued_invoice_receivable_gets_collection_defaults_and_safe_reminder_content(
+    app: Application,
+) -> laravel::Result<()> {
+    let (firm, admin, client, case) = setup(&app).await?;
+    let category =
+        query!("SELECT id FROM finance_categories WHERE firm_id={firm.id} AND code='honorarios_contratuais'")
+            .scalar::<i64>()
+            .await?
+            .unwrap();
+    let (_, invoice_number) = issue_invoice(
+        firm.id,
+        admin.id,
+        client.id,
+        case.id,
+        category,
+        "2027-01-01",
+        "2027-01-15",
+        100_000,
+    )
+    .await?;
+    let title_id = title_id_for_number(firm.id, &invoice_number).await?;
+
+    assert_eq!(
+        query!(
+            "SELECT multa_bps,encargos_mode FROM finance_title_charges WHERE firm_id={firm.id} AND title_id={title_id}"
+        )
+        .select_one_as::<(i32, String)>()
+        .await?,
+        Some((0, "legal".into()))
+    );
+    assert_eq!(
+        query!("SELECT count(*) FROM collection_reminders WHERE firm_id={firm.id} AND title_id={title_id} AND active AND status='agendada' AND channel='email'")
+            .scalar::<i64>()
+            .await?
+            .unwrap(),
+        5
+    );
+
+    app.travel_to("2028-01-05T15:00:00Z".parse::<Timestamp>()?);
+    app.job(SweepCollectionReminders).await.assert_succeeded();
+    let messages = query!("SELECT subject,body FROM collection_outbox WHERE firm_id={firm.id} AND title_id={title_id}")
+        .select_as::<(String, String)>()
+        .await?;
+    assert!(!messages.is_empty());
+    for (subject, body) in messages {
+        assert!(subject.contains(&format!("Título nº {title_id}")));
+        assert!(body.contains(&format!("Título nº {title_id}")));
+        assert!(!subject.contains(&invoice_number));
+        assert!(!body.contains(&invoice_number));
+    }
     Ok(())
 }
 
