@@ -103,11 +103,11 @@ const NAV_SECTIONS: NavSection[] = [
                 href: '/erp/juridico/domicilio',
                 permission: 'law.domicilio.view',
             },
-            { label: 'Contratos & GED', href: '/erp/juridico/documentos' },
+            { label: 'Cofre de documentos', href: '/erp/juridico/documentos', permission: 'law.vault.view' },
             { label: 'Finanças & Faturamento', href: '/erp/juridico/faturamento' },
             { label: 'Agentes de IA', href: '/erp/juridico/agentes' },
             {
-                label: 'Cofre',
+                label: 'Credenciais de tribunais',
                 href: '/erp/juridico/cofre',
                 permission: 'law.credentials.view',
             },

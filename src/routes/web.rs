@@ -197,16 +197,7 @@ pub fn routes(route: &mut Router) {
             law::publication_reviews::decisions::store,
         );
         route.get("/erp/juridico/reconciliacao-cadernos", law::caderno_runs::index);
-        route.get("/erp/juridico/documentos", |u: Authenticated<User>| async move {
-            erp::module_placeholder(
-                u,
-                "law",
-                "documentos",
-                "Contratos & GED",
-                "Ciclo de vida completo (Lei 12.682/2012, Decreto 10.278/2020) e ICP-Brasil.",
-            )
-            .await
-        });
+        law::vault::routes(route);
         route.get("/erp/juridico/faturamento", |u: Authenticated<User>| async move {
             erp::module_placeholder(
                 u,

@@ -43,6 +43,7 @@ pub mod stagnation_alert;
 pub mod stagnation_rule;
 pub mod task;
 pub mod user;
+pub mod vault_document;
 
 pub use activity_log::{ActivityLog, record_activity};
 pub use appointment::{Appointment, AppointmentFactory, AppointmentPolicy};
@@ -88,6 +89,7 @@ pub use stagnation_alert::{StagnationAlert, StagnationAlertFactory, StagnationAl
 pub use stagnation_rule::{StagnationRule, StagnationRuleFactory, StagnationRulePolicy};
 pub use task::{Task, TaskFactory, TaskPolicy};
 pub use user::{User, UserFactory};
+pub use vault_document::{VaultAccessLog, VaultDocument, VaultDocumentPolicy};
 // Domicílio Judicial Eletrônico for client companies (#82)
 pub mod domicilio;
 pub use domicilio::{

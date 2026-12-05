@@ -21,6 +21,9 @@ pub async fn show(
     SealedCaseView::record(user.id, &legal_case, SURFACE_FILING_PROOF).await?;
 
     let contents = proof.contents().await?;
+    if let Some(document) = crate::services::vault::by_filing_proof(proof.firm_id, proof.id).await? {
+        crate::services::vault::record_download(user.id, &document).await?;
+    }
 
     Ok(Download::new(proof.download_name(), contents)
         .content_type(proof.mime.clone())

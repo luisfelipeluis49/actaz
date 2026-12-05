@@ -113,6 +113,7 @@ docs/
 | Arbitramento judicial | `CourtAssessedFee` | Fee set by the judge |
 | Perícia | `ExpertExamination` | Court-ordered technical examination |
 | GED | `DocumentManagement` | Gestão Eletrônica de Documentos (Law 12.682/2012, Decree 10.278/2020) |
+| Cofre | `VaultDocument` | Firm-scoped encrypted documents with case/contact links and an append-only access log |
 | Boleto / PIX | `Boleto` / `Pix` | Brazilian payment rails |
 | OAB / EOAB | `OabRegistration` | Ordem dos Advogados do Brasil / Estatuto da OAB (Law 8.906/1994) |
 | LGPD | `Lgpd` | Lei Geral de Proteção de Dados (Law 13.709/2018) |

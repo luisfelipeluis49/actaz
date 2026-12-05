@@ -1,6 +1,7 @@
 mod inspire;
 mod receipt_deletions;
 mod sealed_keys;
+mod vault;
 
 use laravel::config::Section;
 use laravel::schedule::{self, Schedule};

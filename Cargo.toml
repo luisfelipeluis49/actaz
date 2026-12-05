@@ -13,7 +13,7 @@ name = "app"
 flate2 = "1"
 hex = "0.4"
 hmac = "0.13"
-laravel-rust = { version = "=0.1.4", features = ["database-postgres", "redis", "sqs"] }
+laravel-rust = { version = "=0.1.4", features = ["database-postgres", "redis", "sqs", "s3"] }
 mimalloc = "0.1"
 num-bigint = "=0.4.8"
 num-integer = "=0.1.47"

@@ -41,3 +41,4 @@ pub mod case_releases;
 pub mod domicilio;
 pub mod erasure_requests;
 pub mod secrecy_liftings;
+pub mod vault;
