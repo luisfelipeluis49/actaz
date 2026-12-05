@@ -1,8 +1,11 @@
 use laravel::db::AnyTransaction;
 
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    tx.query("ALTER TABLE contacts ADD COLUMN timezone TEXT NOT NULL DEFAULT 'America/Sao_Paulo'")
+        .statement().await?;
     for sql in [
         "CREATE TABLE finance_title_charges (
+            id BIGSERIAL PRIMARY KEY,
             firm_id BIGINT NOT NULL,
             title_id BIGINT NOT NULL,
             multa_bps INTEGER NOT NULL DEFAULT 0 CHECK (multa_bps BETWEEN 0 AND 10000),
@@ -11,7 +14,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             collection_task_created_at TIMESTAMPTZ,
             created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
             updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-            PRIMARY KEY (firm_id, title_id),
+            UNIQUE (firm_id, title_id),
             FOREIGN KEY (firm_id, title_id) REFERENCES finance_titles(firm_id, id) ON DELETE RESTRICT,
             CHECK ((encargos_mode = 'contratual') = (contratual_monthly_bps IS NOT NULL))
         )",
@@ -60,7 +63,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         "ALTER TABLE tasks ADD CONSTRAINT tasks_collection_title_fk FOREIGN KEY (firm_id, collection_title_id) REFERENCES finance_titles(firm_id, id) ON DELETE RESTRICT",
         "CREATE UNIQUE INDEX tasks_collection_title_unique ON tasks (firm_id, collection_title_id) WHERE collection_title_id IS NOT NULL",
     ] {
-        tx.statement(sql).await?;
+        tx.query(sql).statement().await?;
     }
     Ok(())
 }

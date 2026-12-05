@@ -1,0 +1,624 @@
+//! Cash flow, delinquency, contract charges and collection reminders (#48).
+use std::collections::BTreeMap;
+use std::str::FromStr;
+
+use laravel::db::{self, FromRow};
+use laravel::time::civil::{Date, Weekday};
+use laravel::time::{Dates, ToSpan};
+use serde::Serialize;
+use serde_json::json;
+
+use crate::models::record_activity;
+use crate::services::finance::parse_brl_cents;
+use crate::support::deadlines::{CourtRef, NationalCalendar, NonWorkingDays, NonWorkingKind};
+
+pub const DEFAULT_REMINDER_OFFSETS: [i16; 5] = [-2, 3, 7, 15, 30];
+const SCALE: i128 = 1_000_000_000_000;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CashFlowRow {
+    pub period: String,
+    pub bucket: String,
+    pub realized_in_cents: String,
+    pub realized_out_cents: String,
+    pub projected_in_cents: String,
+    pub projected_out_cents: String,
+    pub running_balance_cents: String,
+}
+
+#[derive(Default)]
+struct FlowTotals {
+    realized_in: i128,
+    realized_out: i128,
+    projected_in: i128,
+    projected_out: i128,
+}
+
+#[derive(FromRow)]
+struct FlowEntry {
+    amount_cents: i64,
+    direction: String,
+    occurred_on: String,
+}
+
+#[derive(FromRow)]
+struct FlowTitle {
+    id: i64,
+    amount_cents: i64,
+    paid_cents: i64,
+    kind: String,
+    due_on: String,
+    status: String,
+    nature: String,
+    category_code: String,
+}
+
+#[derive(FromRow, Serialize)]
+pub struct AgingRow {
+    pub title_id: i64,
+    pub contact_id: Option<i64>,
+    pub client_name: Option<String>,
+    pub due_on: String,
+    pub overdue_days: i64,
+    pub bucket: String,
+    pub outstanding_cents: String,
+    pub description: String,
+    pub case_reference: Option<String>,
+    pub legal_case_id: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChargeBreakdown {
+    pub principal_cents: i64,
+    pub correction_cents: i64,
+    pub interest_cents: i64,
+    pub multa_cents: i64,
+    pub total_cents: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MultaBand {
+    Allowed,
+    Warning,
+    Blocked,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EncargosMode {
+    Legal,
+    Contractual,
+    None,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, FromRow)]
+pub struct IndexRate {
+    pub series: String,
+    pub month: Date,
+    pub rate_ppm: i64,
+}
+
+#[derive(FromRow, Serialize)]
+pub struct EconomicIndexRow {
+    pub id: i64,
+    pub series: String,
+    pub month: String,
+    pub rate_ppm: i64,
+}
+
+#[derive(FromRow, Serialize)]
+pub struct ReminderRow {
+    pub id: i64,
+    pub title_id: i64,
+    pub offset_days: i16,
+    pub channel: String,
+    pub timezone: String,
+    pub scheduled_at: String,
+}
+
+#[derive(FromRow)]
+struct ContactChannel {
+    email: Option<String>,
+    phone: Option<String>,
+    timezone: String,
+}
+
+#[derive(FromRow)]
+struct ReminderDue {
+    id: i64,
+    firm_id: i64,
+    title_id: i64,
+}
+
+#[derive(FromRow)]
+struct TaskTarget {
+    case_id: Option<i64>,
+    assignee_id: Option<i64>,
+    contact_id: Option<i64>,
+    title_id: i64,
+    firm_id: i64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SweepReport {
+    pub queued: u32,
+    pub cancelled: u32,
+    pub tasks_created: u32,
+}
+
+pub fn multa_band(multa_bps: i32) -> MultaBand {
+    match multa_bps {
+        0..=1000 => MultaBand::Allowed,
+        1001..=10000 => MultaBand::Warning,
+        _ => MultaBand::Blocked,
+    }
+}
+
+/// Computes late charges with integer arithmetic; index-month values are parts per million.
+pub fn compute_charges(
+    principal_cents: i64,
+    due_on: Date,
+    paid_on: Date,
+    multa_bps: i32,
+    mode: EncargosMode,
+    contractual_monthly_bps: Option<i32>,
+    indices: &[IndexRate],
+) -> Result<ChargeBreakdown, String> {
+    if principal_cents < 0 || !(0..=10000).contains(&multa_bps) {
+        return Err("Parâmetros de encargos inválidos.".into());
+    }
+    if paid_on <= due_on {
+        return Ok(ChargeBreakdown {
+            principal_cents,
+            correction_cents: 0,
+            interest_cents: 0,
+            multa_cents: 0,
+            total_cents: principal_cents,
+        });
+    }
+
+    let mut factor = SCALE;
+    let mut legal_interest = 0_i128;
+    let mut contractual_interest = 0_i128;
+    let mut day = due_on;
+    while day < paid_on {
+        let month = Date::new(day.year(), day.month(), 1).expect("valid month");
+        let next_month = month.checked_add(1.month()).map_err(|_| "Data inválida".to_owned())?;
+        let period_end = std::cmp::min(next_month, paid_on);
+        let days = i128::from((period_end - day).get_days());
+        let days_in_month = i128::from(month.days_in_month());
+        if mode == EncargosMode::Legal {
+            let ppm = indices
+                .iter()
+                .find(|rate| rate.month == month && rate.series == "ipca")
+                .ok_or_else(|| format!("índice de {:02}/{:04} não cadastrado", month.month(), month.year()))?
+                .rate_ppm;
+            if ppm <= -1_000_000 {
+                return Err("Taxa IPCA inválida.".into());
+            }
+            factor = factor
+                .checked_mul(SCALE + i128::from(ppm) * SCALE / 1_000_000)
+                .and_then(|value| value.checked_div(SCALE))
+                .ok_or_else(|| "Cálculo dos encargos excedeu o limite.".to_owned())?;
+        }
+        match mode {
+            EncargosMode::Legal => {
+                let rate = indices
+                    .iter()
+                    .find(|rate| rate.month == month && rate.series == "taxa_legal")
+                    .ok_or_else(|| format!("índice de {:02}/{:04} não cadastrado", month.month(), month.year()))?
+                    .rate_ppm
+                    .max(0);
+                legal_interest += i128::from(rate) * days * SCALE / (1_000_000 * days_in_month);
+            }
+            EncargosMode::Contractual => {
+                let bps = contractual_monthly_bps.ok_or_else(|| "Informe a taxa mensal contratual.".to_owned())?;
+                contractual_interest += i128::from(bps) * 100 * days * SCALE / (1_000_000 * days_in_month);
+            }
+            EncargosMode::None => {}
+        }
+        day = period_end;
+    }
+    let principal = i128::from(principal_cents);
+    let corrected_precise = principal
+        .checked_mul(factor)
+        .ok_or_else(|| "Cálculo dos encargos excedeu o limite.".to_owned())?;
+    let corrected = round_half_up(corrected_precise, SCALE)?;
+    let correction =
+        i64::try_from(corrected - principal).map_err(|_| "Cálculo dos encargos excedeu o limite.".to_owned())?;
+    let interest_rate = if mode == EncargosMode::Legal {
+        legal_interest
+    } else {
+        contractual_interest
+    };
+    let interest = round_half_up(
+        corrected
+            .checked_mul(interest_rate)
+            .ok_or_else(|| "Cálculo dos encargos excedeu o limite.".to_owned())?,
+        SCALE,
+    )?;
+    let multa = round_half_up(
+        principal
+            .checked_mul(i128::from(multa_bps))
+            .ok_or_else(|| "Cálculo dos encargos excedeu o limite.".to_owned())?,
+        10_000,
+    )?;
+    let total = principal
+        .checked_add(interest)
+        .and_then(|v| v.checked_add(multa))
+        .and_then(|v| v.checked_add(i128::from(correction)))
+        .ok_or_else(|| "Cálculo dos encargos excedeu o limite.".to_owned())?;
+    Ok(ChargeBreakdown {
+        principal_cents,
+        correction_cents: correction,
+        interest_cents: i64::try_from(interest).map_err(|_| "Cálculo dos encargos excedeu o limite.".to_owned())?,
+        multa_cents: i64::try_from(multa).map_err(|_| "Cálculo dos encargos excedeu o limite.".to_owned())?,
+        total_cents: i64::try_from(total).map_err(|_| "Cálculo dos encargos excedeu o limite.".to_owned())?,
+    })
+}
+
+fn round_half_up(value: i128, denominator: i128) -> Result<i128, String> {
+    if value < 0 || denominator <= 0 {
+        return Err("Cálculo dos encargos inválido.".into());
+    }
+    value
+        .checked_add(denominator / 2)
+        .and_then(|v| v.checked_div(denominator))
+        .ok_or_else(|| "Cálculo dos encargos excedeu o limite.".to_owned())
+}
+
+pub fn national_business_day(date: Date) -> bool {
+    !matches!(date.weekday(), Weekday::Saturday | Weekday::Sunday)
+        && !NationalCalendar
+            .non_working_reason(&CourtRef::unknown(), date)
+            .is_some_and(|reason| reason.kind == NonWorkingKind::Holiday)
+}
+
+pub fn next_reminder_date(mut date: Date) -> Date {
+    for _ in 0..14 {
+        if national_business_day(date) {
+            return date;
+        }
+        date = date.checked_add(1.day()).expect("reminder dates stay within calendar");
+    }
+    date
+}
+
+/// Fixed pt-BR collection content; CNJ-shaped document numbers are replaced with the title id.
+pub fn reminder_content(
+    title_id: i64,
+    document_number: Option<&str>,
+    due_on: Date,
+    amount_cents: i64,
+) -> (String, String) {
+    let title_reference = title_id.to_string();
+    let reference = document_number
+        .filter(|number| !looks_like_cnj(number))
+        .unwrap_or(&title_reference);
+    let subject = format!(
+        "Honorários advocatícios — Fatura/Título nº {reference} — Ref. {:02}/{:04}",
+        due_on.month(),
+        due_on.year()
+    );
+    let body = format!(
+        "Honorários advocatícios\nTítulo nº {reference}\nValor: R$ {}, vencimento em {:02}/{:02}/{:04}.\n{{nome e contato do escritório}}",
+        format_cents(amount_cents),
+        due_on.day(),
+        due_on.month(),
+        due_on.year()
+    );
+    (subject, body)
+}
+
+fn looks_like_cnj(value: &str) -> bool {
+    let digits = value.chars().filter(char::is_ascii_digit).count();
+    digits == 20
+        && value
+            .chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, '-' | '.' | '/'))
+}
+
+fn format_cents(cents: i64) -> String {
+    format!("{},{}", cents / 100, format!("{:02}", cents.abs() % 100))
+}
+
+pub async fn cash_flow(
+    firm_id: i64,
+    from: &str,
+    until: &str,
+    grouping: &str,
+    account_id: Option<i64>,
+) -> laravel::Result<Vec<CashFlowRow>> {
+    let entries = db::query!(
+        "SELECT e.amount_cents, e.direction, e.occurred_on::text AS occurred_on
+        FROM finance_entries e JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id
+        WHERE e.firm_id={firm_id} AND e.occurred_on BETWEEN {from}::date AND {until}::date
+          AND ({account_id}::bigint IS NULL OR e.account_id={account_id})
+          AND c.code <> 'transferencia' AND c.nature NOT IN ('terceiros','despesa_pessoal')"
+    )
+    .select_as::<FlowEntry>()
+    .await?;
+    let titles = db::query!("SELECT t.id,t.amount_cents,COALESCE(sum(s.principal_cents) FILTER (WHERE s.reversed_by_entry_id IS NULL),0)::bigint AS paid_cents,
+        t.kind,t.due_on::text AS due_on,t.status,c.nature,c.code AS category_code
+        FROM finance_titles t JOIN finance_categories c ON c.firm_id=t.firm_id AND c.id=t.category_id
+        LEFT JOIN finance_title_settlements s ON s.firm_id=t.firm_id AND s.title_id=t.id
+        WHERE t.firm_id={firm_id} AND t.due_on BETWEEN {from}::date AND {until}::date
+          AND ({account_id}::bigint IS NULL OR t.default_account_id={account_id})
+          AND c.code <> 'transferencia' AND c.nature NOT IN ('terceiros','despesa_pessoal')
+        GROUP BY t.id,c.nature,c.code ORDER BY t.due_on,t.id")
+        .select_as::<FlowTitle>().await?;
+    let current = db::query!(
+        "SELECT COALESCE(sum(b.balance_cents),0)::text
+        FROM finance_account_balances b
+        WHERE b.firm_id={firm_id} AND ({account_id}::bigint IS NULL OR b.account_id={account_id})"
+    )
+    .scalar::<String>()
+    .await?
+    .unwrap_or_else(|| "0".into())
+    .parse::<i128>()
+    .unwrap_or(0);
+    let mut grouped: BTreeMap<(String, String), FlowTotals> = BTreeMap::new();
+    for entry in entries {
+        let date = Date::from_str(&entry.occurred_on).map_err(|_| laravel::abort(500))?;
+        let key = period_key(date, grouping);
+        let slot = grouped.entry((key, "Realizado".into())).or_default();
+        if entry.direction == "entrada" {
+            slot.realized_in += i128::from(entry.amount_cents);
+        } else {
+            slot.realized_out += i128::from(entry.amount_cents);
+        }
+    }
+    let today = laravel::now().in_tz("America/Sao_Paulo")?.date();
+    for title in titles {
+        if !matches!(title.status.as_str(), "aberto" | "parcial") {
+            continue;
+        }
+        let due = Date::from_str(&title.due_on).map_err(|_| laravel::abort(500))?;
+        let outstanding = title.amount_cents.saturating_sub(title.paid_cents);
+        if outstanding <= 0 {
+            continue;
+        }
+        let bucket = if due < today { "Vencidos" } else { "Projetado" };
+        let key = if due < today {
+            "Vencidos".to_owned()
+        } else {
+            period_key(due, grouping)
+        };
+        let slot = grouped.entry((key, bucket.into())).or_default();
+        if title.kind == "receber" {
+            slot.projected_in += i128::from(outstanding);
+        } else {
+            slot.projected_out += i128::from(outstanding);
+        }
+        let _ = (title.id, title.nature, title.category_code);
+    }
+    let mut balance = current;
+    Ok(grouped
+        .into_iter()
+        .map(|((period, bucket), row)| {
+            balance += row.projected_in - row.projected_out;
+            CashFlowRow {
+                period,
+                bucket,
+                realized_in_cents: row.realized_in.to_string(),
+                realized_out_cents: row.realized_out.to_string(),
+                projected_in_cents: row.projected_in.to_string(),
+                projected_out_cents: row.projected_out.to_string(),
+                running_balance_cents: balance.to_string(),
+            }
+        })
+        .collect())
+}
+
+fn period_key(date: Date, grouping: &str) -> String {
+    match grouping {
+        "month" => format!("{:04}-{:02}", date.year(), date.month()),
+        "week" => {
+            let offset = match date.weekday() {
+                Weekday::Monday => 0,
+                Weekday::Tuesday => 1,
+                Weekday::Wednesday => 2,
+                Weekday::Thursday => 3,
+                Weekday::Friday => 4,
+                Weekday::Saturday => 5,
+                Weekday::Sunday => 6,
+            };
+            date.checked_sub(offset.days())
+                .unwrap_or(date)
+                .format("%Y-%m-%d")
+                .to_string()
+        }
+        _ => date.to_string(),
+    }
+}
+
+pub async fn aging(firm_id: i64, today: Date) -> laravel::Result<Vec<AgingRow>> {
+    db::query!("SELECT t.id AS title_id,l.contact_id,c.name AS client_name,t.due_on::text AS due_on,
+        ({today}::date-t.due_on)::bigint AS overdue_days,
+        CASE WHEN ({today}::date-t.due_on) <= 30 THEN '1–30' WHEN ({today}::date-t.due_on) <= 60 THEN '31–60'
+             WHEN ({today}::date-t.due_on) <= 90 THEN '61–90' ELSE '>90' END AS bucket,
+        (t.amount_cents-COALESCE(sum(s.principal_cents) FILTER (WHERE s.reversed_by_entry_id IS NULL),0))::text AS outstanding_cents,
+        t.description,t.legal_case_id,lc.case_number AS case_reference
+        FROM finance_titles t JOIN finance_title_links l ON l.firm_id=t.firm_id AND l.title_id=t.id
+        LEFT JOIN contacts c ON c.firm_id=l.firm_id AND c.id=l.contact_id
+        LEFT JOIN legal_cases lc ON lc.firm_id=l.firm_id AND lc.id=l.legal_case_id
+        LEFT JOIN finance_title_settlements s ON s.firm_id=t.firm_id AND s.title_id=t.id
+        WHERE t.firm_id={firm_id} AND t.kind='receber' AND t.status IN ('aberto','parcial') AND t.due_on<{today}::date
+        GROUP BY t.id,l.contact_id,c.name,lc.case_number ORDER BY c.name,t.due_on,t.id")
+        .select_as::<AgingRow>().await
+}
+
+pub async fn indices(firm_id: i64) -> laravel::Result<Vec<EconomicIndexRow>> {
+    db::query!("SELECT id,series,month::text AS month,rate_ppm FROM economic_indices WHERE firm_id={firm_id} ORDER BY month DESC,series,id DESC")
+        .select_as::<EconomicIndexRow>().await
+}
+
+pub async fn save_index(firm_id: i64, series: &str, month: &str, rate_ppm: i64, user_id: i64) -> laravel::Result<i64> {
+    let month_date = Date::from_str(month).map_err(|_| laravel::abort(404))?;
+    if !matches!(series, "ipca" | "taxa_legal") || month_date.day() != 1 {
+        return Err(laravel::validation::InvalidInput::new().into());
+    }
+    let id = db::query!(
+        "INSERT INTO economic_indices(firm_id,series,month,rate_ppm) VALUES({firm_id},{series},{month_date},{rate_ppm})
+        ON CONFLICT(firm_id,series,month) DO UPDATE SET rate_ppm=EXCLUDED.rate_ppm,updated_at=now() RETURNING id"
+    )
+    .scalar::<i64>()
+    .await?
+    .ok_or_else(|| laravel::abort(500))?;
+    record_activity(
+        Some(firm_id),
+        Some(user_id),
+        "finance.economic_index.saved",
+        Some("EconomicIndex"),
+        Some(id),
+        json!({"series":series}),
+    )
+    .await?;
+    Ok(id)
+}
+
+pub async fn title_indices(firm_id: i64, due_on: Date, through: Date) -> laravel::Result<Vec<IndexRate>> {
+    let first = Date::new(due_on.year(), due_on.month(), 1).map_err(|_| laravel::abort(500))?;
+    let last = Date::new(through.year(), through.month(), 1).map_err(|_| laravel::abort(500))?;
+    db::query!("SELECT series,month,rate_ppm FROM economic_indices WHERE firm_id={firm_id} AND month BETWEEN {first} AND {last}")
+        .select_as::<IndexRate>().await
+}
+
+pub async fn save_charges(
+    firm_id: i64,
+    title_id: i64,
+    multa_bps: i32,
+    mode: &str,
+    monthly_bps: Option<i32>,
+    confirm_warning: bool,
+    user_id: i64,
+) -> laravel::Result<()> {
+    let exists =
+        db::query!("SELECT id FROM finance_titles WHERE firm_id={firm_id} AND id={title_id} AND kind='receber'")
+            .scalar::<i64>()
+            .await?;
+    if exists.is_none() {
+        return Err(laravel::abort(404));
+    }
+    match multa_band(multa_bps) {
+        MultaBand::Blocked => return Err(laravel::validation::InvalidInput::new().into()),
+        MultaBand::Warning if !confirm_warning => return Err(laravel::validation::InvalidInput::new().into()),
+        _ => {}
+    }
+    if !matches!(mode, "legal" | "contratual" | "nenhum") || (mode == "contratual") != monthly_bps.is_some() {
+        return Err(laravel::validation::InvalidInput::new().into());
+    }
+    db::transaction(async |tx| {
+        tx.query("INSERT INTO finance_title_charges(firm_id,title_id,multa_bps,encargos_mode,contratual_monthly_bps) VALUES($1,$2,$3,$4,$5)
+            ON CONFLICT(firm_id,title_id) DO UPDATE SET multa_bps=EXCLUDED.multa_bps,encargos_mode=EXCLUDED.encargos_mode,contratual_monthly_bps=EXCLUDED.contratual_monthly_bps,updated_at=now()")
+            .bind(firm_id).bind(title_id).bind(multa_bps).bind(mode).bind(monthly_bps).insert().await?;
+        tx.query("INSERT INTO activity_log(firm_id,user_id,action,subject_type,subject_id,metadata,created_at) VALUES($1,$2,'finance.title.charges_saved','FinanceTitle',$3,$4,now())")
+            .bind(firm_id).bind(user_id).bind(title_id).bind(json!({"kind":"receber","encargos_mode":mode})).insert().await?;
+        Ok(())
+    }).await
+}
+
+pub async fn title_reminders(firm_id: i64, title_id: i64) -> laravel::Result<Vec<ReminderRow>> {
+    db::query!("SELECT id,title_id,offset_days,channel,timezone,scheduled_at::text AS scheduled_at FROM collection_reminders WHERE firm_id={firm_id} AND title_id={title_id} ORDER BY offset_days,channel")
+        .select_as::<ReminderRow>().await
+}
+
+pub async fn save_reminders(
+    firm_id: i64,
+    title_id: i64,
+    offsets: &[i16],
+    channels: &[String],
+    user_id: i64,
+) -> laravel::Result<()> {
+    let title = db::query!("SELECT t.due_on::text,l.contact_id FROM finance_titles t LEFT JOIN finance_title_links l ON l.firm_id=t.firm_id AND l.title_id=t.id
+        WHERE t.firm_id={firm_id} AND t.id={title_id} AND t.kind='receber'").select_one_as::<(String,Option<i64>)>().await?;
+    let Some((due_text, Some(contact_id))) = title else {
+        return Err(laravel::abort(404));
+    };
+    if offsets.len() > 5
+        || offsets.iter().any(|d| !(-30..=30).contains(d))
+        || offsets.iter().collect::<std::collections::BTreeSet<_>>().len() != offsets.len()
+        || channels.is_empty()
+        || channels.iter().any(|c| !matches!(c.as_str(), "email" | "whatsapp"))
+    {
+        return Err(laravel::validation::InvalidInput::new().into());
+    }
+    let due = Date::from_str(&due_text).map_err(|_| laravel::abort(500))?;
+    let contact = db::query!("SELECT email,phone,timezone FROM contacts WHERE firm_id={firm_id} AND id={contact_id}")
+        .select_one_as::<ContactChannel>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    for channel in channels {
+        if (channel == "email" && contact.email.is_none()) || (channel == "whatsapp" && contact.phone.is_none()) {
+            return Err(laravel::validation::InvalidInput::new().into());
+        }
+    }
+    db::transaction(async |tx| {
+        tx.query("DELETE FROM collection_reminders WHERE firm_id=$1 AND title_id=$2").bind(firm_id).bind(title_id).delete().await?;
+        for offset in offsets {
+            let date = next_reminder_date(due.checked_add(i64::from(*offset).days()).map_err(|_|laravel::abort(500))?);
+            for channel in channels {
+                tx.query("INSERT INTO collection_reminders(firm_id,title_id,offset_days,channel,timezone,scheduled_at)
+                    VALUES($1,$2,$3,$4,$5,(($6::date + time '09:00') AT TIME ZONE $5))")
+                    .bind(firm_id).bind(title_id).bind(*offset).bind(channel).bind(&contact.timezone).bind(date.to_string()).insert().await?;
+            }
+        }
+        tx.query("INSERT INTO activity_log(firm_id,user_id,action,subject_type,subject_id,metadata,created_at) VALUES($1,$2,'finance.collection_reminders.saved','FinanceTitle',$3,$4,now())")
+            .bind(firm_id).bind(user_id).bind(title_id).bind(json!({"count":offsets.len(),"channels":channels})).insert().await?;
+        Ok(())
+    }).await
+}
+
+pub async fn sweep(now: laravel::time::Timestamp) -> laravel::Result<SweepReport> {
+    let due = db::query!(
+        "SELECT r.id,r.firm_id,r.title_id FROM collection_reminders r
+        JOIN finance_titles t ON t.firm_id=r.firm_id AND t.id=r.title_id
+        WHERE r.scheduled_at <= {now} AND t.status IN ('aberto','parcial') ORDER BY r.scheduled_at,r.id"
+    )
+    .select_as::<ReminderDue>()
+    .await?;
+    let mut report = SweepReport::default();
+    for reminder in due {
+        let inserted = !db::query!("INSERT INTO collection_outbox(firm_id,reminder_id,title_id,contact_id,channel,subject,body)
+            SELECT r.firm_id,r.id,t.id,l.contact_id,r.channel,
+            'Honorários advocatícios — Fatura/Título nº ' || CASE WHEN COALESCE(t.document_number,'') ~ '^[0-9.-]{{20,25}}$' THEN t.id::text ELSE COALESCE(t.document_number,t.id::text) END || ' — Ref. ' || to_char(t.due_on,'MM/YYYY'),
+                'Honorários advocatícios. Valor: R$ ' || replace(to_char(t.amount_cents/100.0,'FM999999999990D00'),'.',',') || ', vencimento em ' || to_char(t.due_on,'DD/MM/YYYY') || '.\n' || f.name || ' — ' || COALESCE(f.phone,'')
+            FROM collection_reminders r JOIN finance_titles t ON t.firm_id=r.firm_id AND t.id=r.title_id
+            JOIN finance_title_links l ON l.firm_id=t.firm_id AND l.title_id=t.id JOIN contacts c ON c.firm_id=l.firm_id AND c.id=l.contact_id
+            JOIN firms f ON f.id=t.firm_id WHERE r.firm_id={reminder.firm_id} AND r.id={reminder.id} AND t.status IN ('aberto','parcial')
+                AND ((r.channel='email' AND c.email IS NOT NULL) OR (r.channel='whatsapp' AND c.phone IS NOT NULL))
+            ON CONFLICT(firm_id,reminder_id) DO NOTHING RETURNING id").select_as::<(i64,)>().await?.is_empty();
+        report.queued += u32::from(inserted);
+        let cancelled = db::query!("UPDATE collection_outbox o SET status='cancelado' FROM finance_titles t
+            WHERE o.firm_id=t.firm_id AND o.title_id=t.id AND o.firm_id={reminder.firm_id} AND o.title_id={reminder.title_id}
+              AND t.status IN ('quitado','cancelado') AND o.status='pendente'").update().await?;
+        report.cancelled += cancelled as u32;
+    }
+    let targets = db::query!("SELECT t.id AS title_id,t.firm_id,l.legal_case_id AS case_id,
+        COALESCE(lc.responsible_user_id,admin_member.user_id) AS assignee_id, l.contact_id
+        FROM finance_titles t JOIN finance_title_links l ON l.firm_id=t.firm_id AND l.title_id=t.id
+        LEFT JOIN legal_cases lc ON lc.firm_id=l.firm_id AND lc.id=l.legal_case_id
+        LEFT JOIN LATERAL (SELECT fu.user_id FROM firm_user fu JOIN profiles p ON p.id=fu.profile_id
+            WHERE fu.firm_id=t.firm_id AND fu.active=true AND p.name='Administrator' ORDER BY fu.id LIMIT 1) admin_member ON true
+        LEFT JOIN finance_title_charges ch ON ch.firm_id=t.firm_id AND ch.title_id=t.id
+        WHERE t.kind='receber' AND t.status IN ('aberto','parcial') AND t.due_on <= ({now}::timestamptz AT TIME ZONE 'America/Sao_Paulo')::date - 30
+          AND COALESCE(ch.collection_task_created_at IS NULL,true)")
+        .select_as::<TaskTarget>().await?;
+    for target in targets {
+        db::transaction(async |tx| {
+            let made = tx.query("INSERT INTO tasks(firm_id,legal_case_id,assignee_id,area,title,description,status,due_on,priority,collection_title_id,created_at,updated_at)
+                VALUES($1,$2,$3,'adm','Cobrança: título vencido há 30 dias',NULL,'todo',CURRENT_DATE,'normal',$4,now(),now())
+                ON CONFLICT(firm_id,collection_title_id) WHERE collection_title_id IS NOT NULL DO NOTHING RETURNING id")
+                .bind(target.firm_id).bind(target.case_id).bind(target.assignee_id).bind(target.title_id).scalar::<i64>().await?.is_some();
+            tx.query("INSERT INTO finance_title_charges(firm_id,title_id) VALUES($1,$2) ON CONFLICT(firm_id,title_id) DO UPDATE SET collection_task_created_at=now(),updated_at=now()")
+                .bind(target.firm_id).bind(target.title_id).insert().await?;
+            if made { report.tasks_created += 1; }
+            Ok(())
+        }).await?;
+        let _ = target.contact_id;
+    }
+    Ok(report)
+}
+
+pub fn billing_reference_cent(value: &str) -> Option<i64> {
+    parse_brl_cents(value)
+}
