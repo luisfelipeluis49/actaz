@@ -6,6 +6,7 @@ use laravel::validation::InvalidInput;
 use serde::Serialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
+use unicode_normalization::UnicodeNormalization;
 
 use crate::services::finance::{self, NewEntry};
 
@@ -29,6 +30,9 @@ pub struct ParsedStatement {
     pub period_from: String,
     pub period_to: String,
     pub closing_balance_cents: Option<i64>,
+    pub closing_balance_date: Option<String>,
+    pub currency: String,
+    pub bank_account_id: Option<String>,
     pub lines: Vec<StatementLine>,
 }
 
@@ -49,6 +53,16 @@ pub struct StatementLineView {
     pub ignored_reason: Option<String>,
     pub suggestions: Vec<Suggestion>,
     pub matched_entry_id: Option<i64>,
+    pub matched_entry_description: Option<String>,
+    pub matched_entry_case_reference: Option<String>,
+    pub matched_entry_legal_case_id: Option<i64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct StatementLinePage {
+    pub lines: Vec<StatementLineView>,
+    pub page: i64,
+    pub last_page: i64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -59,6 +73,8 @@ pub struct Suggestion {
     pub direction: String,
     pub description: String,
     pub date_distance: i32,
+    pub legal_case_id: Option<i64>,
+    pub case_reference: Option<String>,
 }
 
 #[derive(FromRow)]
@@ -69,6 +85,7 @@ struct StoredSuggestion {
     direction: String,
     description: Encrypted<String>,
     date_distance: i32,
+    legal_case_id: Option<i64>,
 }
 
 #[derive(FromRow)]
@@ -80,12 +97,16 @@ struct StoredStatementLine {
     status: String,
     ignored_reason: Option<String>,
     matched_entry_id: Option<i64>,
+    matched_description: Option<Encrypted<String>>,
+    matched_legal_case_id: Option<i64>,
 }
 
 #[derive(Debug, Serialize, FromRow)]
 pub struct Summary {
     pub ledger_balance_cents: String,
+    pub statement_ledger_balance_cents: Option<String>,
     pub statement_balance_cents: Option<String>,
+    pub statement_balance_date: Option<String>,
     pub difference_cents: Option<String>,
     pub pending_count: i64,
     pub reconciled_count: i64,
@@ -103,6 +124,8 @@ pub struct ReconciliationEntry {
     pub occurred_on: String,
     pub description: String,
     pub reverses_entry_id: Option<i64>,
+    pub legal_case_id: Option<i64>,
+    pub case_reference: Option<String>,
 }
 
 /// Accepts strict OFX 1.x SGML / 2.x XML or the documented three-column pt-BR CSV layout.
@@ -110,7 +133,13 @@ pub fn parse_statement(bytes: &[u8]) -> Result<ParsedStatement, StatementParseEr
     if bytes.is_empty() || bytes.len() > MAX_FILE_BYTES {
         return Err(StatementParseError);
     }
-    let text = std::str::from_utf8(bytes).map_err(|_| StatementParseError)?;
+    let header = String::from_utf8_lossy(&bytes[..bytes.len().min(1024)]).to_ascii_uppercase();
+    let text =
+        if header.starts_with("OFXHEADER:") && (header.contains("CHARSET:1252") || header.contains("CHARSET=1252")) {
+            decode_windows_1252(bytes)
+        } else {
+            std::str::from_utf8(bytes).map_err(|_| StatementParseError)?.to_owned()
+        };
     if text.lines().count() > MAX_STATEMENT_LINES + 2 {
         return Err(StatementParseError);
     }
@@ -122,17 +151,54 @@ pub fn parse_statement(bytes: &[u8]) -> Result<ParsedStatement, StatementParseEr
     }
 }
 
+pub fn has_multiple_statement_accounts(bytes: &[u8]) -> bool {
+    let upper = String::from_utf8_lossy(&bytes[..bytes.len().min(MAX_FILE_BYTES)]).to_ascii_uppercase();
+    count_aggregate_tags(&upper, "STMTRS") + count_aggregate_tags(&upper, "CCSTMTRS") > 1
+}
+
 fn parse_ofx(text: &str) -> Result<ParsedStatement, StatementParseError> {
-    if !text.to_ascii_uppercase().contains("<OFX") {
-        return Err(StatementParseError);
-    }
     let upper = text.to_ascii_uppercase();
     let file_kind = if upper.starts_with("<?XML") {
         "ofx_xml"
     } else {
         "ofx_sgml"
     };
-    let blocks = extract_blocks(text, "STMTTRN")?;
+    if count_aggregate_tags(&upper, "OFX") != 1 || (file_kind == "ofx_xml" && !has_aggregate_close(&upper, "OFX")) {
+        return Err(StatementParseError);
+    }
+    if file_kind == "ofx_xml" && extract_blocks(text, "OFX")?.len() != 1 {
+        return Err(StatementParseError);
+    }
+    let statement_count = count_aggregate_tags(&upper, "STMTRS") + count_aggregate_tags(&upper, "CCSTMTRS");
+    if statement_count != 1 {
+        return Err(StatementParseError);
+    }
+    let statement_block = if count_aggregate_tags(&upper, "STMTRS") == 1 {
+        find_block(text, "STMTRS")
+    } else {
+        find_block(text, "CCSTMTRS")
+    }
+    .ok_or(StatementParseError)?;
+    let currency = tag_value(text, "CURDEF")
+        .map(|value| decode_entities(&value))
+        .transpose()?
+        .unwrap_or_else(|| "BRL".to_owned());
+    if !currency.eq_ignore_ascii_case("BRL") {
+        return Err(StatementParseError);
+    }
+    if file_kind == "ofx_sgml" && !upper.starts_with("OFXHEADER:") {
+        return Err(StatementParseError);
+    }
+    let bank_account_id = find_block(text, "BANKACCTFROM")
+        .or_else(|| find_block(text, "CCACCTFROM"))
+        .and_then(|block| tag_value(block, "ACCTID"))
+        .map(|value| decode_entities(&value))
+        .transpose()?;
+    let list_blocks = extract_blocks(statement_block, "BANKTRANLIST")?;
+    let blocks = list_blocks
+        .iter()
+        .flat_map(|block| extract_blocks(block, "STMTTRN").unwrap_or_default())
+        .collect::<Vec<_>>();
     if blocks.is_empty() || blocks.len() > MAX_STATEMENT_LINES {
         return Err(StatementParseError);
     }
@@ -145,7 +211,9 @@ fn parse_ofx(text: &str) -> Result<ParsedStatement, StatementParseError> {
         if amount_cents == 0 {
             return Err(StatementParseError);
         }
-        let bank_txn_id = tag_value(block, "FITID").ok_or(StatementParseError)?.trim().to_owned();
+        let bank_txn_id = decode_entities(&tag_value(block, "FITID").ok_or(StatementParseError)?)?
+            .trim()
+            .to_owned();
         if bank_txn_id.is_empty() || bank_txn_id.len() > 255 {
             return Err(StatementParseError);
         }
@@ -153,6 +221,7 @@ fn parse_ofx(text: &str) -> Result<ParsedStatement, StatementParseError> {
             .iter()
             .find_map(|tag| tag_value(block, tag))
             .unwrap_or_default();
+        let memo = decode_entities(&memo)?;
         lines.push(StatementLine {
             posted_on,
             amount_cents,
@@ -168,12 +237,25 @@ fn parse_ofx(text: &str) -> Result<ParsedStatement, StatementParseError> {
     if ledger.is_some() && closing_balance_cents.is_none() {
         return Err(StatementParseError);
     }
+    let closing_balance_date = ledger
+        .and_then(|block| tag_value(block, "DTASOF"))
+        .map(|value| parse_ofx_date(&value).ok_or(StatementParseError))
+        .transpose()?;
+    if ledger.is_some() && closing_balance_date.is_none() {
+        return Err(StatementParseError);
+    }
+    if file_kind == "ofx_sgml" && (!has_aggregate_close(&upper, "OFX") || !has_aggregate_close(&upper, "STMTRS")) {
+        return Err(StatementParseError);
+    }
     let (period_from, period_to) = period(&lines)?;
     Ok(ParsedStatement {
         file_kind,
         period_from,
         period_to,
         closing_balance_cents,
+        closing_balance_date,
+        currency,
+        bank_account_id,
         lines,
     })
 }
@@ -194,12 +276,18 @@ fn parse_csv(text: &str) -> Result<ParsedStatement, StatementParseError> {
             return Err(StatementParseError);
         }
         let posted_on = parse_pt_date(&fields[0]).ok_or(StatementParseError)?;
-        let description = truncate_chars(fields[1].trim(), 255);
+        let normalized_description = decode_entities(&fields[1])?
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .nfc()
+            .collect::<String>();
+        let description = truncate_chars(&normalized_description, 255);
         let amount_cents = parse_signed_brl(&fields[2]).ok_or(StatementParseError)?;
         if amount_cents == 0 {
             return Err(StatementParseError);
         }
-        let key = (posted_on.clone(), amount_cents, description.clone());
+        let key = (posted_on.clone(), amount_cents, normalized_description.clone());
         let occurrence = occurrences.entry(key.clone()).or_default();
         let mut hash = Sha256::new();
         hash.update(key.0.as_bytes());
@@ -226,6 +314,9 @@ fn parse_csv(text: &str) -> Result<ParsedStatement, StatementParseError> {
         period_from,
         period_to,
         closing_balance_cents: None,
+        closing_balance_date: None,
+        currency: "BRL".to_owned(),
+        bank_account_id: None,
         lines,
     })
 }
@@ -270,6 +361,8 @@ fn parse_semicolon_row(row: &str) -> Result<Vec<String>, StatementParseError> {
 fn parse_signed_brl(value: &str) -> Option<i64> {
     if let Some(magnitude) = value.strip_prefix('-') {
         finance::parse_brl_cents(magnitude)?.checked_neg()
+    } else if let Some(magnitude) = value.strip_prefix('+') {
+        finance::parse_brl_cents(magnitude)
     } else {
         finance::parse_brl_cents(value)
     }
@@ -277,34 +370,158 @@ fn parse_signed_brl(value: &str) -> Option<i64> {
 
 fn parse_ofx_amount(value: &str) -> Option<i64> {
     let value = value.trim();
-    let (negative, magnitude) = if let Some(magnitude) = value.strip_prefix('-') {
-        (true, magnitude)
-    } else {
-        (false, value)
+    let (negative, magnitude) = match value.as_bytes().first()? {
+        b'-' => (true, &value[1..]),
+        b'+' => (false, &value[1..]),
+        _ => (false, value),
     };
-    if magnitude.contains(',') {
-        return None;
-    }
-    let normalized = if let Some((reais, cents)) = magnitude.split_once('.') {
+    let (reais, cents) = if let Some((reais, cents)) = magnitude.split_once(['.', ',']) {
         if cents.is_empty() || cents.len() > 2 || !cents.bytes().all(|byte| byte.is_ascii_digit()) {
             return None;
         }
-        format!("{reais},{cents}")
+        (
+            reais,
+            if cents.len() == 1 {
+                format!("{}0", cents)
+            } else {
+                cents.to_owned()
+            },
+        )
     } else {
-        magnitude.to_owned()
+        (magnitude, "00".to_owned())
     };
-    let cents = finance::parse_brl_cents(&normalized)?;
-    if negative { cents.checked_neg() } else { Some(cents) }
+    if reais.is_empty() || !reais.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let value = reais
+        .parse::<i128>()
+        .ok()?
+        .checked_mul(100)?
+        .checked_add(cents.parse::<i128>().ok()?)?;
+    let signed = if negative { -value } else { value };
+    i64::try_from(signed).ok()
 }
 
 fn parse_ofx_date(value: &str) -> Option<String> {
     let value = value.trim();
-    let date = value.get(..8)?;
+    let (date_time, suffix) = if let Some(open) = value.find('[') {
+        let inner = value.get(open + 1..)?.strip_suffix(']')?;
+        (&value[..open], inner)
+    } else {
+        let offset = value
+            .get(8..)?
+            .find(['+', '-'])
+            .map(|offset| offset + 8)
+            .unwrap_or(value.len());
+        (&value[..offset], &value[offset..])
+    };
+    if !valid_ofx_timezone(suffix) {
+        return None;
+    }
+    let date = date_time.get(..8)?;
     if !date.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
+    let rest = &date_time[8..];
+    if !rest.is_empty() {
+        let time = rest.get(..6)?;
+        if !time.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        let hour = time[..2].parse::<u32>().ok()?;
+        let minute = time[2..4].parse::<u32>().ok()?;
+        let second = time[4..6].parse::<u32>().ok()?;
+        if hour > 23 || minute > 59 || second > 60 {
+            return None;
+        }
+        if rest.len() > 6 {
+            let fraction = rest.strip_prefix(&rest[..6])?.strip_prefix('.')?;
+            if fraction.is_empty() || fraction.len() > 3 || !fraction.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+        }
+    }
     let result = format!("{}-{}-{}", &date[..4], &date[4..6], &date[6..8]);
     valid_iso_date(&result).then_some(result)
+}
+
+fn valid_ofx_timezone(value: &str) -> bool {
+    if value.is_empty() {
+        return true;
+    }
+    let value = value.strip_prefix(['+', '-']).unwrap_or("");
+    let (hours, zone) = value.split_once(':').unwrap_or((value, ""));
+    !hours.is_empty()
+        && hours.len() <= 2
+        && hours.bytes().all(|b| b.is_ascii_digit())
+        && hours.parse::<u32>().is_ok_and(|hour| hour <= 14)
+        && (zone.is_empty() || zone.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
+fn decode_windows_1252(bytes: &[u8]) -> String {
+    const C1: [char; 32] = [
+        '€', '\u{0081}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{008d}', 'Ž', '\u{008f}',
+        '\u{0090}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{009d}', 'ž', 'Ÿ',
+    ];
+    bytes
+        .iter()
+        .map(|byte| match byte {
+            0x80..=0x9f => C1[(byte - 0x80) as usize],
+            _ => char::from(*byte),
+        })
+        .collect()
+}
+
+fn decode_entities(value: &str) -> Result<String, StatementParseError> {
+    let mut decoded = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(start) = rest.find('&') {
+        decoded.push_str(&rest[..start]);
+        let entity_tail = &rest[start + 1..];
+        let end = entity_tail.find(';').ok_or(StatementParseError)?;
+        let entity = &entity_tail[..end];
+        let character = match entity {
+            "amp" => '&',
+            "lt" => '<',
+            "gt" => '>',
+            "quot" => '"',
+            "apos" => '\'',
+            numeric if numeric.starts_with("#x") || numeric.starts_with("#X") => {
+                char::from_u32(u32::from_str_radix(&numeric[2..], 16).map_err(|_| StatementParseError)?)
+                    .filter(|ch| *ch != '\0')
+                    .ok_or(StatementParseError)?
+            }
+            numeric if numeric.starts_with('#') => {
+                char::from_u32(numeric[1..].parse::<u32>().map_err(|_| StatementParseError)?)
+                    .filter(|ch| *ch != '\0')
+                    .ok_or(StatementParseError)?
+            }
+            _ => return Err(StatementParseError),
+        };
+        decoded.push(character);
+        rest = &entity_tail[end + 1..];
+    }
+    decoded.push_str(rest);
+    Ok(decoded)
+}
+
+fn count_aggregate_tags(upper: &str, name: &str) -> usize {
+    let mut count = 0;
+    let mut offset = 0;
+    let open = format!("<{name}");
+    while let Some(relative) = upper[offset..].find(&open) {
+        let start = offset + relative;
+        let boundary = upper.as_bytes().get(start + open.len()).copied();
+        if boundary.is_some_and(|byte| byte == b'>' || byte.is_ascii_whitespace()) {
+            count += 1;
+        }
+        offset = start + open.len();
+    }
+    count
+}
+
+fn has_aggregate_close(upper: &str, name: &str) -> bool {
+    upper.contains(&format!("</{name}>"))
 }
 
 fn parse_pt_date(value: &str) -> Option<String> {
@@ -418,21 +635,46 @@ pub async fn import_statement(
             .await?
             .first()
             .ok_or_else(|| laravel::abort(404))?;
-        let active = tx
-            .query("SELECT active FROM finance_accounts WHERE firm_id = $1 AND id = $2 FOR SHARE")
+        let account = tx
+            .query("SELECT active, account_number_last4 FROM finance_accounts WHERE firm_id = $1 AND id = $2 FOR SHARE")
             .bind(firm_id)
             .bind(account_id)
-            .scalar::<bool>()
+            .select_one_as::<(bool, Option<String>)>()
             .await?
             .ok_or_else(|| laravel::abort(404))?;
-        if !active {
+        if !account.0 {
             return Err(invalid("account_id", "Selecione uma conta bancária ativa."));
+        }
+        if !parsed.currency.eq_ignore_ascii_case("BRL") {
+            return Err(invalid("statement", "O arquivo deve estar em BRL."));
+        }
+        if let (Some(bank_id), Some(last4)) = (&parsed.bank_account_id, &account.1) {
+            let digits = bank_id
+                .chars()
+                .filter(|character| character.is_ascii_digit())
+                .collect::<String>();
+            if digits.len() < 4
+                || digits
+                    .chars()
+                    .rev()
+                    .take(4)
+                    .collect::<String>()
+                    .chars()
+                    .rev()
+                    .collect::<String>()
+                    != *last4
+            {
+                return Err(invalid(
+                    "statement",
+                    "A conta informada no arquivo não corresponde à conta selecionada.",
+                ));
+            }
         }
         let import_id = tx
             .query(
                 "INSERT INTO bank_statement_imports (firm_id, account_id, period_from, period_to,
-                 file_kind, line_count, closing_balance_cents, created_by)
-                 VALUES ($1, $2, $3::date, $4::date, $5, $6, $7, $8) RETURNING id",
+                 file_kind, line_count, closing_balance_cents, closing_balance_date, created_by)
+                 VALUES ($1, $2, $3::date, $4::date, $5, $6, $7, $8::date, $9) RETURNING id",
             )
             .bind(firm_id)
             .bind(account_id)
@@ -441,6 +683,7 @@ pub async fn import_statement(
             .bind(parsed.file_kind)
             .bind(line_count as i32)
             .bind(parsed.closing_balance_cents)
+            .bind(parsed.closing_balance_date.as_deref())
             .bind(created_by)
             .scalar::<i64>()
             .await?
@@ -486,13 +729,46 @@ pub async fn import_statement(
 }
 
 pub async fn statement_lines(firm_id: i64, account_id: i64, status: &str) -> laravel::Result<Vec<StatementLineView>> {
+    Ok(
+        statement_lines_page(firm_id, account_id, status, "0001-01", "9999-12", 1)
+            .await?
+            .lines,
+    )
+}
+
+pub async fn statement_lines_page(
+    firm_id: i64,
+    account_id: i64,
+    status: &str,
+    from: &str,
+    until: &str,
+    page: i64,
+) -> laravel::Result<StatementLinePage> {
+    const PAGE_SIZE: i64 = 100;
+    let requested_page = page.max(1);
+    let count = db::query!(
+        "SELECT count(*) FROM bank_statement_lines WHERE firm_id = {firm_id} AND account_id = {account_id}
+        AND status = {status} AND posted_on >= (({from} || '-01')::date)
+        AND posted_on < (({until} || '-01')::date + INTERVAL '1 month')"
+    )
+    .scalar::<i64>()
+    .await?
+    .unwrap_or(0);
+    let last_page = (count + PAGE_SIZE - 1) / PAGE_SIZE;
+    let page = requested_page.min(last_page.max(1));
+    let offset = (page - 1) * PAGE_SIZE;
     let rows = db::query!(
         "SELECT l.id, l.posted_on::text AS posted_on, l.amount_cents, l.memo_encrypted,
-        l.status, l.ignored_reason,
-        (SELECT m.entry_id FROM bank_reconciliation_matches m WHERE m.firm_id = l.firm_id
-         AND m.line_id = l.id AND m.unmatched_at IS NULL) AS matched_entry_id
-        FROM bank_statement_lines l WHERE l.firm_id = {firm_id} AND l.account_id = {account_id}
-        AND l.status = {status} ORDER BY l.posted_on DESC, l.id DESC LIMIT 500"
+        l.status, l.ignored_reason, m.entry_id AS matched_entry_id, e.description AS matched_description,
+        efl.legal_case_id AS matched_legal_case_id
+        FROM bank_statement_lines l
+        LEFT JOIN bank_reconciliation_matches m ON m.firm_id = l.firm_id AND m.line_id = l.id AND m.unmatched_at IS NULL
+        LEFT JOIN finance_entries e ON e.firm_id = m.firm_id AND e.id = m.entry_id
+        LEFT JOIN finance_entry_links efl ON efl.firm_id = e.firm_id AND efl.entry_id = e.id
+        WHERE l.firm_id = {firm_id} AND l.account_id = {account_id} AND l.status = {status}
+        AND l.posted_on >= (({from} || '-01')::date)
+        AND l.posted_on < (({until} || '-01')::date + INTERVAL '1 month')
+        ORDER BY l.posted_on DESC, l.id DESC LIMIT {PAGE_SIZE} OFFSET {offset}"
     )
     .select_as::<StoredStatementLine>()
     .await?;
@@ -512,19 +788,27 @@ pub async fn statement_lines(firm_id: i64, account_id: i64, status: &str) -> lar
             ignored_reason: row.ignored_reason,
             suggestions,
             matched_entry_id: row.matched_entry_id,
+            matched_entry_description: row.matched_description.map(|value| value.as_str().to_owned()),
+            matched_entry_case_reference: None,
+            matched_entry_legal_case_id: row.matched_legal_case_id,
         });
     }
-    Ok(result)
+    Ok(StatementLinePage {
+        lines: result,
+        page,
+        last_page: last_page.max(1),
+    })
 }
 
 async fn suggestions(firm_id: i64, line_id: i64) -> laravel::Result<Vec<Suggestion>> {
     let rows = db::query!(
         "SELECT e.id AS entry_id, e.occurred_on::text AS occurred_on, e.amount_cents::text AS amount_cents,
-        e.direction, e.description, abs(e.occurred_on - l.posted_on)::integer AS date_distance
+        e.direction, e.description, abs(e.occurred_on - l.posted_on)::integer AS date_distance, efl.legal_case_id
         FROM bank_statement_lines l JOIN finance_entries e ON e.firm_id = l.firm_id
         AND e.account_id = l.account_id AND e.amount_cents = abs(l.amount_cents)
         AND ((l.amount_cents > 0 AND e.direction = 'entrada') OR (l.amount_cents < 0 AND e.direction = 'saida'))
         AND e.occurred_on BETWEEN l.posted_on - 3 AND l.posted_on + 3
+        LEFT JOIN finance_entry_links efl ON efl.firm_id = e.firm_id AND efl.entry_id = e.id
         WHERE l.firm_id = {firm_id} AND l.id = {line_id} AND l.status = 'pendente'
         AND e.reverses_entry_id IS NULL
         AND NOT EXISTS (SELECT 1 FROM finance_entries r WHERE r.firm_id = e.firm_id AND r.reverses_entry_id = e.id)
@@ -543,15 +827,18 @@ async fn suggestions(firm_id: i64, line_id: i64) -> laravel::Result<Vec<Suggesti
             direction: row.direction,
             description: row.description.as_str().to_owned(),
             date_distance: row.date_distance,
+            legal_case_id: row.legal_case_id,
+            case_reference: None,
         })
         .collect())
 }
 
 pub async fn reconciliation_entry(firm_id: i64, entry_id: i64) -> laravel::Result<Option<ReconciliationEntry>> {
     let row = db::query!(
-        "SELECT id, account_id, category_id, amount_cents::text AS amount_cents, direction,
-        occurred_on::text AS occurred_on, description, reverses_entry_id
-        FROM finance_entries WHERE firm_id = {firm_id} AND id = {entry_id}"
+        "SELECT e.id, e.account_id, e.category_id, e.amount_cents::text AS amount_cents, e.direction,
+        e.occurred_on::text AS occurred_on, e.description, e.reverses_entry_id, efl.legal_case_id
+        FROM finance_entries e LEFT JOIN finance_entry_links efl ON efl.firm_id = e.firm_id AND efl.entry_id = e.id
+        WHERE e.firm_id = {firm_id} AND e.id = {entry_id}"
     )
     .select_as::<StoredReconciliationEntry>()
     .await?
@@ -566,6 +853,8 @@ pub async fn reconciliation_entry(firm_id: i64, entry_id: i64) -> laravel::Resul
         occurred_on: row.occurred_on,
         description: row.description.as_str().to_owned(),
         reverses_entry_id: row.reverses_entry_id,
+        legal_case_id: row.legal_case_id,
+        case_reference: None,
     }))
 }
 
@@ -579,6 +868,7 @@ struct StoredReconciliationEntry {
     occurred_on: String,
     description: Encrypted<String>,
     reverses_entry_id: Option<i64>,
+    legal_case_id: Option<i64>,
 }
 
 pub async fn confirm_match(
@@ -761,11 +1051,16 @@ pub async fn summary(firm_id: i64, account_id: i64, from: &str, until: &str) -> 
             FROM account a LEFT JOIN finance_entries e ON e.firm_id = {firm_id} AND e.account_id = {account_id}
                 AND e.occurred_on < (({until} || '-01')::date + INTERVAL '1 month') GROUP BY a.opening
         ), statement AS (
-            SELECT closing_balance_cents::text AS cents FROM bank_statement_imports WHERE firm_id = {firm_id}
+            SELECT closing_balance_cents::text AS cents, closing_balance_date::text AS balance_date FROM bank_statement_imports WHERE firm_id = {firm_id}
                 AND account_id = {account_id} AND closing_balance_cents IS NOT NULL
-                AND period_from < (({until} || '-01')::date + INTERVAL '1 month')
-                AND period_to >= (({from} || '-01')::date)
-            ORDER BY period_to DESC, id DESC LIMIT 1
+                AND closing_balance_date >= (({from} || '-01')::date)
+                AND closing_balance_date < (({until} || '-01')::date + INTERVAL '1 month')
+            ORDER BY closing_balance_date DESC, id DESC LIMIT 1
+        ), statement_ledger AS (
+            SELECT (a.opening + COALESCE(SUM(CASE e.direction WHEN 'entrada' THEN e.amount_cents ELSE -e.amount_cents END), 0))::text AS cents
+            FROM account a LEFT JOIN statement s ON TRUE LEFT JOIN finance_entries e ON e.firm_id = {firm_id}
+                AND e.account_id = {account_id} AND e.occurred_on <= s.balance_date::date
+            GROUP BY a.opening
         ), counts AS (
             SELECT count(*) FILTER (WHERE status = 'pendente') AS pending,
                 count(*) FILTER (WHERE status = 'conciliado') AS reconciled,
@@ -779,11 +1074,14 @@ pub async fn summary(firm_id: i64, account_id: i64, from: &str, until: &str) -> 
                 AND NOT EXISTS (SELECT 1 FROM finance_entries r WHERE r.firm_id = e.firm_id AND r.reverses_entry_id = e.id)
                 AND NOT EXISTS (SELECT 1 FROM bank_reconciliation_matches m WHERE m.firm_id = e.firm_id AND m.entry_id = e.id AND m.unmatched_at IS NULL)
         )
-        SELECT balance.cents AS ledger_balance_cents, statement.cents AS statement_balance_cents,
-            CASE WHEN statement.cents IS NULL THEN NULL ELSE (statement.cents::numeric - balance.cents::numeric)::text END AS difference_cents,
+        SELECT balance.cents AS ledger_balance_cents,
+            CASE WHEN statement.cents IS NULL THEN NULL ELSE statement_ledger.cents END AS statement_ledger_balance_cents,
+            statement.cents AS statement_balance_cents, statement.balance_date AS statement_balance_date,
+            CASE WHEN statement.cents IS NULL THEN NULL ELSE (statement.cents::numeric - statement_ledger.cents::numeric)::text END AS difference_cents,
             counts.pending AS pending_count, counts.reconciled AS reconciled_count, counts.ignored AS ignored_count,
             unmatched.amount AS unmatched_entry_count
-        FROM balance CROSS JOIN counts CROSS JOIN unmatched LEFT JOIN statement ON TRUE"
+        FROM balance CROSS JOIN counts CROSS JOIN unmatched LEFT JOIN statement ON TRUE
+        CROSS JOIN statement_ledger"
     )
     .select_one_as::<Summary>()
     .await?

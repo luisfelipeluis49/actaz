@@ -997,6 +997,57 @@ struct ReconciliationFilters {
     account_id: Option<i64>,
     from: Option<String>,
     until: Option<String>,
+    pending_page: Option<i64>,
+    reconciled_page: Option<i64>,
+    ignored_page: Option<i64>,
+}
+
+async fn visible_case_reference(user: &User, firm_id: i64, case_id: i64) -> laravel::Result<Option<String>> {
+    if !LegalCase::can_view_id(user.id, firm_id, Some(case_id)).await? {
+        return Ok(None);
+    }
+    let Some(legal_case) = LegalCase::query()
+        .filter(LegalCase::firm_id.eq(firm_id) & LegalCase::id.eq(case_id))
+        .first()
+        .await?
+    else {
+        return Ok(None);
+    };
+    if LegalCasePolicy::view(user, &legal_case).await {
+        SealedCaseView::record(user.id, &legal_case, "finance_entry").await?;
+        let text = legal_case.text();
+        Ok(Some(text.case_number.unwrap_or(text.title)))
+    } else {
+        Ok(None)
+    }
+}
+
+async fn redact_reconciliation_lines(
+    user: &User,
+    firm_id: i64,
+    lines: &mut [bank_reconciliation::StatementLineView],
+) -> laravel::Result<()> {
+    for line in lines {
+        for suggestion in &mut line.suggestions {
+            if let Some(case_id) = suggestion.legal_case_id {
+                if let Some(reference) = visible_case_reference(user, firm_id, case_id).await? {
+                    suggestion.case_reference = Some(reference);
+                } else {
+                    suggestion.description = "Processo restrito".to_owned();
+                    suggestion.case_reference = Some("Processo restrito".to_owned());
+                }
+            }
+        }
+        if let Some(case_id) = line.matched_entry_legal_case_id {
+            if let Some(reference) = visible_case_reference(user, firm_id, case_id).await? {
+                line.matched_entry_case_reference = Some(reference);
+            } else {
+                line.matched_entry_description = Some("Processo restrito".to_owned());
+                line.matched_entry_case_reference = Some("Processo restrito".to_owned());
+            }
+        }
+    }
+    Ok(())
 }
 
 async fn reconciliation_index(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Page> {
@@ -1020,17 +1071,52 @@ async fn reconciliation_index(Authenticated(user): Authenticated<User>, request:
         return Err(field_error("from", "Informe um intervalo mensal válido."));
     }
     let categories = finance::categories(ctx.firm.id).await?;
-    let (pending_lines, reconciled_lines, ignored_lines, summary) = if let Some(account_id) = selected_account_id {
+    let (pending, reconciled, ignored, summary) = if let Some(account_id) = selected_account_id {
         (
-            bank_reconciliation::statement_lines(ctx.firm.id, account_id, "pendente").await?,
-            bank_reconciliation::statement_lines(ctx.firm.id, account_id, "conciliado").await?,
-            bank_reconciliation::statement_lines(ctx.firm.id, account_id, "ignorado").await?,
+            bank_reconciliation::statement_lines_page(
+                ctx.firm.id,
+                account_id,
+                "pendente",
+                from,
+                until,
+                filters.pending_page.unwrap_or(1),
+            )
+            .await?,
+            bank_reconciliation::statement_lines_page(
+                ctx.firm.id,
+                account_id,
+                "conciliado",
+                from,
+                until,
+                filters.reconciled_page.unwrap_or(1),
+            )
+            .await?,
+            bank_reconciliation::statement_lines_page(
+                ctx.firm.id,
+                account_id,
+                "ignorado",
+                from,
+                until,
+                filters.ignored_page.unwrap_or(1),
+            )
+            .await?,
             Some(bank_reconciliation::summary(ctx.firm.id, account_id, from, until).await?),
         )
     } else {
-        (Vec::new(), Vec::new(), Vec::new(), None)
+        let empty = || bank_reconciliation::StatementLinePage {
+            lines: Vec::new(),
+            page: 1,
+            last_page: 1,
+        };
+        (empty(), empty(), empty(), None)
     };
     let can_manage = FinancePolicy::manage(&user, ctx.firm.id).await;
+    let mut pending_lines = pending.lines;
+    let mut reconciled_lines = reconciled.lines;
+    let mut ignored_lines = ignored.lines;
+    redact_reconciliation_lines(&user, ctx.firm.id, &mut pending_lines).await?;
+    redact_reconciliation_lines(&user, ctx.firm.id, &mut reconciled_lines).await?;
+    redact_reconciliation_lines(&user, ctx.firm.id, &mut ignored_lines).await?;
     Ok(inertia::render(
         "Erp/Finance/Reconciliation",
         props! {
@@ -1042,6 +1128,9 @@ async fn reconciliation_index(Authenticated(user): Authenticated<User>, request:
             pending_lines => pending_lines,
             reconciled_lines => reconciled_lines,
             ignored_lines => ignored_lines,
+            pending_pagination => json!({"page": pending.page, "last_page": pending.last_page}),
+            reconciled_pagination => json!({"page": reconciled.page, "last_page": reconciled.last_page}),
+            ignored_pagination => json!({"page": ignored.page, "last_page": ignored.last_page}),
             summary => summary,
             can_manage => can_manage,
         },
@@ -1081,6 +1170,9 @@ async fn import_statement(Authenticated(user): Authenticated<User>, request: Req
         return Err(field_error("statement", "O arquivo deve ter no máximo 2 MB."));
     }
     let bytes = input.statement.bytes().await?;
+    if bank_reconciliation::has_multiple_statement_accounts(&bytes) {
+        return Err(field_error("statement", "O arquivo contém mais de uma conta."));
+    }
     let parsed = bank_reconciliation::parse_statement(&bytes)
         .map_err(|_| field_error("statement", "O arquivo não segue o layout OFX ou CSV esperado."))?;
     let from = parsed.period_from[..7].to_owned();

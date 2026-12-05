@@ -12,12 +12,14 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             file_kind TEXT NOT NULL CHECK (file_kind IN ('ofx_sgml', 'ofx_xml', 'csv')),
             line_count INTEGER NOT NULL CHECK (line_count BETWEEN 1 AND 5000),
             closing_balance_cents BIGINT,
+            closing_balance_date DATE,
             created_by BIGINT NOT NULL,
             created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
             UNIQUE (firm_id, id),
             FOREIGN KEY (firm_id, account_id) REFERENCES finance_accounts(firm_id, id) ON DELETE RESTRICT,
             FOREIGN KEY (firm_id, created_by) REFERENCES firm_user(firm_id, id) ON DELETE RESTRICT,
-            CHECK (period_from <= period_to)
+            CHECK (period_from <= period_to),
+            CHECK ((closing_balance_cents IS NULL) = (closing_balance_date IS NULL))
         )",
         "CREATE INDEX bank_statement_imports_account_period
             ON bank_statement_imports (firm_id, account_id, period_from, period_to)",
@@ -142,6 +144,9 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             FOR EACH ROW EXECUTE FUNCTION bank_reconciliation_match_guard()",
         "CREATE FUNCTION bank_reconciliation_block_matched_reversal() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN
+                IF NEW.reverses_entry_id IS NOT NULL THEN
+                    PERFORM 1 FROM finance_entries WHERE firm_id = NEW.firm_id AND id = NEW.reverses_entry_id FOR UPDATE;
+                END IF;
                 IF NEW.reverses_entry_id IS NOT NULL AND EXISTS (
                     SELECT 1 FROM bank_reconciliation_matches WHERE firm_id = NEW.firm_id
                     AND entry_id = NEW.reverses_entry_id AND unmatched_at IS NULL

@@ -10,7 +10,8 @@ export const reconciliationText = {
     upload: 'Importar extrato',
     summary: 'Resumo do período',
     ledger: 'Saldo contábil no fim do período',
-    statement: 'Saldo final do extrato',
+    statement: 'Saldo do extrato',
+    statementLedger: 'Saldo contábil na data do extrato',
     difference: 'Diferença (extrato − contábil)',
     pendingCount: 'Linhas pendentes',
     reconciledCount: 'Linhas conciliadas',
@@ -38,4 +39,6 @@ export const reconciliationText = {
     importResult: 'Resultado da importação',
     entry: 'Lançamento',
     status: 'Situação',
+    previousPage: 'Página anterior',
+    nextPage: 'Próxima página',
 } as const;

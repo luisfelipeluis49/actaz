@@ -13,6 +13,7 @@ type Suggestion = {
     direction: string;
     description: string;
     date_distance: number;
+    case_reference: string | null;
 };
 type StatementLine = {
     id: number;
@@ -23,16 +24,21 @@ type StatementLine = {
     ignored_reason: string | null;
     suggestions: Suggestion[];
     matched_entry_id: number | null;
+    matched_entry_description: string | null;
+    matched_entry_case_reference: string | null;
 };
 type Summary = {
     ledger_balance_cents: string;
+    statement_ledger_balance_cents: string | null;
     statement_balance_cents: string | null;
+    statement_balance_date: string | null;
     difference_cents: string | null;
     pending_count: number;
     reconciled_count: number;
     ignored_count: number;
     unmatched_entry_count: number;
 };
+type Pagination = { page: number; last_page: number };
 type Props = {
     firm: { name: string };
     accounts: Account[];
@@ -42,6 +48,9 @@ type Props = {
     pending_lines: StatementLine[];
     reconciled_lines: StatementLine[];
     ignored_lines: StatementLine[];
+    pending_pagination: Pagination;
+    reconciled_pagination: Pagination;
+    ignored_pagination: Pagination;
     summary: Summary | null;
     can_manage: boolean;
 };
@@ -69,7 +78,15 @@ function ScrollTable({ children }: { children: ReactNode }) {
     return <table className="min-w-[760px] w-full divide-y divide-slate-200 text-left text-sm">{children}</table>;
 }
 
-function PendingRow({ line, categories }: { line: StatementLine; categories: Category[] }) {
+function PendingRow({
+    line,
+    categories,
+    canManage,
+}: {
+    line: StatementLine;
+    categories: Category[];
+    canManage: boolean;
+}) {
     const match = useForm({ entry_id: line.suggestions[0]?.entry_id ?? 0 });
     const create = useForm({ category_id: categories.find((category) => category.active)?.id ?? 0 });
     const ignore = useForm({ reason: '' });
@@ -94,7 +111,20 @@ function PendingRow({ line, categories }: { line: StatementLine; categories: Cat
             <td className="max-w-72 px-3 py-3">{line.memo || '—'}</td>
             <td className="whitespace-nowrap px-3 py-3">{formatFinanceCents(line.amount_cents)}</td>
             <td className="min-w-64 px-3 py-3">
-                {line.suggestions.length === 0 ? (
+                {!canManage ? (
+                    <ul className="space-y-2">
+                        {line.suggestions.map((suggestion) => (
+                            <li key={suggestion.entry_id}>
+                                <span className="font-medium">{suggestion.description}</span>
+                                {suggestion.case_reference && <span> · {suggestion.case_reference}</span>}
+                                <span>
+                                    {' '}
+                                    · #{suggestion.entry_id} · {suggestion.occurred_on.split('-').reverse().join('/')}
+                                </span>
+                            </li>
+                        ))}
+                    </ul>
+                ) : line.suggestions.length === 0 ? (
                     <p>{text.noSuggestions}</p>
                 ) : (
                     <form
@@ -126,56 +156,60 @@ function PendingRow({ line, categories }: { line: StatementLine; categories: Cat
                 )}
             </td>
             <td className="min-w-64 px-3 py-3">
-                <form
-                    aria-label={`${text.createEntry}: ${line.memo || line.id}`}
-                    onSubmit={createEntry}
-                    className="grid gap-2"
-                >
-                    <label htmlFor={`category-${line.id}`} className="font-medium">
-                        {text.category}
-                    </label>
-                    <select
-                        id={`category-${line.id}`}
-                        className={control}
-                        required
-                        value={create.data.category_id}
-                        onChange={(event) => create.setData('category_id', Number(event.target.value))}
-                    >
-                        {activeCategories.map((category) => (
-                            <option key={category.id} value={category.id}>
-                                {category.name}
-                            </option>
-                        ))}
-                    </select>
-                    <button className={secondary} disabled={create.processing || activeCategories.length === 0}>
-                        {text.createEntry}
-                    </button>
-                </form>
-                <form
-                    aria-label={`${text.ignore}: ${line.memo || line.id}`}
-                    onSubmit={ignoreLine}
-                    className="mt-3 grid gap-2"
-                >
-                    <label htmlFor={`reason-${line.id}`} className="font-medium">
-                        {text.ignoreReason}
-                    </label>
-                    <input
-                        id={`reason-${line.id}`}
-                        className={control}
-                        maxLength={160}
-                        required
-                        value={ignore.data.reason}
-                        onChange={(event) => ignore.setData('reason', event.target.value)}
-                    />
-                    {ignore.errors.reason && (
-                        <p role="alert" className="text-sm text-red-700">
-                            {ignore.errors.reason}
-                        </p>
-                    )}
-                    <button className={secondary} disabled={ignore.processing}>
-                        {text.ignore}
-                    </button>
-                </form>
+                {canManage && (
+                    <>
+                        <form
+                            aria-label={`${text.createEntry}: ${line.memo || line.id}`}
+                            onSubmit={createEntry}
+                            className="grid gap-2"
+                        >
+                            <label htmlFor={`category-${line.id}`} className="font-medium">
+                                {text.category}
+                            </label>
+                            <select
+                                id={`category-${line.id}`}
+                                className={control}
+                                required
+                                value={create.data.category_id}
+                                onChange={(event) => create.setData('category_id', Number(event.target.value))}
+                            >
+                                {activeCategories.map((category) => (
+                                    <option key={category.id} value={category.id}>
+                                        {category.name}
+                                    </option>
+                                ))}
+                            </select>
+                            <button className={secondary} disabled={create.processing || activeCategories.length === 0}>
+                                {text.createEntry}
+                            </button>
+                        </form>
+                        <form
+                            aria-label={`${text.ignore}: ${line.memo || line.id}`}
+                            onSubmit={ignoreLine}
+                            className="mt-3 grid gap-2"
+                        >
+                            <label htmlFor={`reason-${line.id}`} className="font-medium">
+                                {text.ignoreReason}
+                            </label>
+                            <input
+                                id={`reason-${line.id}`}
+                                className={control}
+                                maxLength={160}
+                                required
+                                value={ignore.data.reason}
+                                onChange={(event) => ignore.setData('reason', event.target.value)}
+                            />
+                            {ignore.errors.reason && (
+                                <p role="alert" className="text-sm text-red-700">
+                                    {ignore.errors.reason}
+                                </p>
+                            )}
+                            <button className={secondary} disabled={ignore.processing}>
+                                {text.ignore}
+                            </button>
+                        </form>
+                    </>
+                )}
             </td>
         </tr>
     );
@@ -201,7 +235,18 @@ function HistoryRows({ lines, ignored, canManage }: { lines: StatementLine[]; ig
                             )}
                         </td>
                         <td className="whitespace-nowrap px-3 py-3">{formatFinanceCents(line.amount_cents)}</td>
-                        <td className="px-3 py-3">{ignored ? text.ignored : `#${line.matched_entry_id ?? ''}`}</td>
+                        <td className="px-3 py-3">
+                            {ignored ? (
+                                text.ignored
+                            ) : (
+                                <>
+                                    {line.matched_entry_description || `#${line.matched_entry_id ?? ''}`}
+                                    {line.matched_entry_case_reference && (
+                                        <p className="text-xs text-slate-600">{line.matched_entry_case_reference}</p>
+                                    )}
+                                </>
+                            )}
+                        </td>
                         <td className="px-3 py-3">
                             {canManage && (
                                 <form
@@ -233,6 +278,9 @@ export default function FinanceReconciliation(props: Props) {
         pending_lines,
         reconciled_lines,
         ignored_lines,
+        pending_pagination,
+        reconciled_pagination,
+        ignored_pagination,
         summary,
         can_manage,
     } = props;
@@ -393,13 +441,19 @@ export default function FinanceReconciliation(props: Props) {
                         <dl className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                             <Metric label={text.ledger} value={formatFinanceCents(summary.ledger_balance_cents)} />
                             <Metric
-                                label={text.statement}
+                                label={`${text.statement}${summary.statement_balance_date ? ` em ${summary.statement_balance_date.split('-').reverse().join('/')}` : ''}`}
                                 value={
                                     summary.statement_balance_cents === null
                                         ? '—'
                                         : formatFinanceCents(summary.statement_balance_cents)
                                 }
                             />
+                            {summary.statement_balance_date && summary.statement_ledger_balance_cents !== null && (
+                                <Metric
+                                    label={`${text.statementLedger} · ${summary.statement_balance_date.split('-').reverse().join('/')}`}
+                                    value={formatFinanceCents(summary.statement_ledger_balance_cents)}
+                                />
+                            )}
                             <Metric
                                 label={text.difference}
                                 value={
@@ -442,12 +496,24 @@ export default function FinanceReconciliation(props: Props) {
                                     </tr>
                                 ) : (
                                     pending_lines.map((line) => (
-                                        <PendingRow key={line.id} line={line} categories={categories} />
+                                        <PendingRow
+                                            key={line.id}
+                                            line={line}
+                                            categories={categories}
+                                            canManage={can_manage}
+                                        />
                                     ))
                                 )}
                             </tbody>
                         </ScrollTable>
                     </TableRegion>
+                    <PaginationLinks
+                        pagination={pending_pagination}
+                        kind="pending_page"
+                        accountId={selected_account_id}
+                        from={filters.from}
+                        until={filters.until}
+                    />
                 </LineSection>
 
                 <LineSection title={text.reconciled} label={text.reconciled}>
@@ -466,6 +532,13 @@ export default function FinanceReconciliation(props: Props) {
                             <HistoryRows lines={reconciled_lines} ignored={false} canManage={can_manage} />
                         </ScrollTable>
                     </TableRegion>
+                    <PaginationLinks
+                        pagination={reconciled_pagination}
+                        kind="reconciled_page"
+                        accountId={selected_account_id}
+                        from={filters.from}
+                        until={filters.until}
+                    />
                 </LineSection>
 
                 <LineSection title={text.ignored} label={text.ignored}>
@@ -484,6 +557,13 @@ export default function FinanceReconciliation(props: Props) {
                             <HistoryRows lines={ignored_lines} ignored canManage={can_manage} />
                         </ScrollTable>
                     </TableRegion>
+                    <PaginationLinks
+                        pagination={ignored_pagination}
+                        kind="ignored_page"
+                        accountId={selected_account_id}
+                        from={filters.from}
+                        until={filters.until}
+                    />
                 </LineSection>
             </main>
         </ErpLayout>
@@ -507,5 +587,47 @@ function LineSection({ title, label, children }: { title: string; label: string;
             </h2>
             {children}
         </section>
+    );
+}
+
+function PaginationLinks({
+    pagination,
+    kind,
+    accountId,
+    from,
+    until,
+}: {
+    pagination: Pagination;
+    kind: 'pending_page' | 'reconciled_page' | 'ignored_page';
+    accountId: number | null;
+    from: string;
+    until: string;
+}) {
+    if (pagination.last_page < 2) return null;
+    const href = (page: number) =>
+        `/erp/financeiro/conciliacao?account_id=${accountId ?? ''}&from=${encodeURIComponent(from)}&until=${encodeURIComponent(until)}&${kind}=${page}`;
+    return (
+        <nav
+            aria-label={`${text.status} ${pagination.page} de ${pagination.last_page}`}
+            className="flex items-center justify-between py-3"
+        >
+            {pagination.page > 1 ? (
+                <Link className="underline" href={href(pagination.page - 1)}>
+                    {text.previousPage}
+                </Link>
+            ) : (
+                <span />
+            )}
+            <span aria-current="page">
+                {pagination.page} / {pagination.last_page}
+            </span>
+            {pagination.page < pagination.last_page ? (
+                <Link className="underline" href={href(pagination.page + 1)}>
+                    {text.nextPage}
+                </Link>
+            ) : (
+                <span />
+            )}
+        </nav>
     );
 }

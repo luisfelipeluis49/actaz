@@ -17,7 +17,7 @@ NEWFILEUID:NONE
 <TRNAMT>1234.56
 <FITID>fake-credit-001
 <NAME>Honorario ficticio
-<MEMO>Contrato de demonstração
+<MEMO>Contrato de demonstracao
 </STMTTRN>
 <STMTTRN>
 <TRNTYPE>DEBIT
