@@ -922,6 +922,19 @@ async fn shared_title_settlements_allocate_oldest_expense_first(app: Application
     let title_id =
         case_expenses::request_reimbursement(firm.id, &[newer, oldest], "2027-05-10", admin_member, admin.id).await?;
     let account_id = account(firm.id, &admin).await?;
+    let opponent_entry =
+        case_expenses::opponent_reimbursement(firm.id, newer, account_id, 3_000, "2027-05-10", admin_member, admin.id)
+            .await?;
+    let opponent_settlement =
+        query!("SELECT id FROM finance_title_settlements WHERE firm_id={firm.id} AND entry_id={opponent_entry}")
+            .scalar::<i64>()
+            .await?
+            .unwrap();
+    assert_eq!(
+        query!("SELECT expense_id,amount_cents,source FROM case_expense_settlement_allocations WHERE firm_id={firm.id} AND settlement_id={opponent_settlement}")
+            .select_one_as::<(i64,i64,String)>().await?,
+        Some((newer, 3_000, "opposing_party".to_owned())),
+    );
     finance::settle_title(
         firm.id,
         title_id,
@@ -936,14 +949,78 @@ async fn shared_title_settlements_allocate_oldest_expense_first(app: Application
         },
     )
     .await?;
-    let allocations = query!("SELECT expense_id,amount_cents FROM case_expense_settlement_allocations WHERE firm_id={firm.id} ORDER BY expense_id")
+    let allocations = query!("SELECT expense_id,sum(amount_cents)::bigint FROM case_expense_settlement_allocations WHERE firm_id={firm.id} GROUP BY expense_id ORDER BY expense_id")
         .select_as::<(i64,i64)>().await?;
-    assert_eq!(allocations, vec![(oldest, 10000), (newer, 5000)]);
+    assert_eq!(allocations, vec![(oldest, 10000), (newer, 8000)]);
     case_expenses::opponent_reimbursement(firm.id, newer, account_id, 7000, "2027-05-11", admin_member, admin.id)
         .await?;
-    assert_eq!(query!("SELECT firm_cents,client_cents FROM case_expense_opponent_reimbursements WHERE firm_id={firm.id} AND expense_id={newer}")
-        .select_one_as::<(i64,i64)>().await?,Some((5000,2000)));
+    assert_eq!(query!("SELECT firm_cents,client_cents FROM case_expense_opponent_reimbursements WHERE firm_id={firm.id} AND expense_id={newer} ORDER BY id DESC LIMIT 1")
+        .select_one_as::<(i64,i64)>().await?,Some((2000,5000)));
     assert_eq!(query!("SELECT sum(principal_cents) FROM finance_title_settlements WHERE firm_id={firm.id} AND title_id={title_id} AND reversed_by_entry_id IS NULL").scalar::<i64>().await?,Some(20000));
+    Ok(())
+}
+
+#[laravel::test]
+async fn client_and_opposing_settlements_on_one_title_commit_without_deadlock(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, legal_case, admin_member, _) = setup(&app).await?;
+    let category_id = category(firm.id, "custas_adiantadas").await?;
+    let account_id = account(firm.id, &admin).await?;
+    let expense_id = expense(
+        firm.id,
+        &admin,
+        legal_case.id,
+        category_id,
+        "adiantada_escritorio_pendente",
+        true,
+    )
+    .await?;
+    query!("UPDATE case_expenses SET amount_cents=10000 WHERE firm_id={firm.id} AND id={expense_id}")
+        .update()
+        .await?;
+    add_receipt(firm.id, expense_id).await?;
+    let title_id =
+        case_expenses::request_reimbursement(firm.id, &[expense_id], "2027-05-10", admin_member, admin.id).await?;
+    let client_settlement = finance::settle_title(
+        firm.id,
+        title_id,
+        finance::NewSettlement {
+            account_id,
+            principal_cents: 4_000,
+            acrescimo_cents: 0,
+            desconto_cents: 0,
+            paid_on: "2027-05-11",
+            created_by: admin_member,
+            audit_user_id: admin.id,
+        },
+    );
+    let opposing_settlement = case_expenses::opponent_reimbursement(
+        firm.id,
+        expense_id,
+        account_id,
+        4_000,
+        "2027-05-11",
+        admin_member,
+        admin.id,
+    );
+    let (client_result, opposing_result) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(client_settlement, opposing_settlement)
+    })
+    .await
+    .expect("client and opposing settlements must not deadlock");
+    assert!(client_result.is_ok(), "client settlement failed: {client_result:?}");
+    assert!(
+        opposing_result.is_ok(),
+        "opposing settlement failed: {opposing_result:?}"
+    );
+    assert_eq!(
+        query!("SELECT sum(principal_cents) FROM finance_title_settlements WHERE firm_id={firm.id} AND title_id={title_id} AND reversed_by_entry_id IS NULL")
+            .scalar::<i64>().await?, Some(8_000),
+    );
+    assert_eq!(
+        query!("SELECT source,sum(amount_cents)::bigint FROM case_expense_settlement_allocations WHERE firm_id={firm.id} AND title_id={title_id} GROUP BY source ORDER BY source")
+            .select_as::<(String,i64)>().await?,
+        vec![("client".to_owned(), 4_000), ("opposing_party".to_owned(), 4_000)],
+    );
     Ok(())
 }
 

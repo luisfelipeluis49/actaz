@@ -1600,7 +1600,7 @@ pub async fn settle_provider_charge(
     provider: ProviderSettlement<'_>,
 ) -> laravel::Result<i64> {
     db::transaction(async |tx| {
-        match settle_title_tx_source(tx, firm_id, title_id, input, "client", Some(provider)).await? {
+        match settle_title_tx_source(tx, firm_id, title_id, input, "client", None, Some(provider)).await? {
             ProviderSettlementOutcome::Settled(entry_id) => Ok(entry_id),
             ProviderSettlementOutcome::RequiresReconciliation { .. } => {
                 let mut errors = InvalidInput::new();
@@ -1620,7 +1620,7 @@ pub async fn settle_provider_charge_in_transaction(
     input: NewSettlement<'_>,
     provider: ProviderSettlement<'_>,
 ) -> laravel::Result<ProviderSettlementOutcome> {
-    settle_title_tx_source(tx, firm_id, title_id, input, "client", Some(provider)).await
+    settle_title_tx_source(tx, firm_id, title_id, input, "client", None, Some(provider)).await
 }
 
 pub(crate) async fn settle_title_tx(
@@ -1629,16 +1629,19 @@ pub(crate) async fn settle_title_tx(
     title_id: i64,
     input: NewSettlement<'_>,
 ) -> laravel::Result<i64> {
-    settlement_entry_id(settle_title_tx_source(tx, firm_id, title_id, input, "client", None).await?)
+    settlement_entry_id(settle_title_tx_source(tx, firm_id, title_id, input, "client", None, None).await?)
 }
 
 pub(crate) async fn settle_title_from_opponent_tx(
     tx: &mut AnyTransaction<'_>,
     firm_id: i64,
     title_id: i64,
+    expense_id: i64,
     input: NewSettlement<'_>,
 ) -> laravel::Result<i64> {
-    settlement_entry_id(settle_title_tx_source(tx, firm_id, title_id, input, "opposing_party", None).await?)
+    settlement_entry_id(
+        settle_title_tx_source(tx, firm_id, title_id, input, "opposing_party", Some(expense_id), None).await?,
+    )
 }
 
 fn settlement_entry_id(outcome: ProviderSettlementOutcome) -> laravel::Result<i64> {
@@ -1658,6 +1661,7 @@ async fn settle_title_tx_source(
     title_id: i64,
     input: NewSettlement<'_>,
     source: &str,
+    opposing_expense_id: Option<i64>,
     provider: Option<ProviderSettlement<'_>>,
 ) -> laravel::Result<ProviderSettlementOutcome> {
     if input.principal_cents <= 0 || input.acrescimo_cents < 0 || input.desconto_cents < 0 {
@@ -1725,6 +1729,7 @@ async fn settle_title_tx_source(
         .select_one_as::<(i64, String, String, i64, String)>()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
+    crate::services::case_expenses::lock_title_expenses_tx(tx, firm_id, title_id).await?;
     let provider_charge_status = if let Some(provider) = provider.as_ref() {
         Some(
             tx.query("SELECT status FROM finance_charges WHERE firm_id=$1 AND id=$2 AND title_id=$3 FOR UPDATE")
@@ -1860,6 +1865,7 @@ async fn settle_title_tx_source(
         settlement_id,
         input.principal_cents,
         source,
+        opposing_expense_id,
     )
     .await?;
     crate::services::case_expenses::sync_title_lifecycle_tx(tx, firm_id, title_id).await?;
@@ -1946,7 +1952,7 @@ pub async fn cancel_title(firm_id: i64, title_id: i64, reason: &str, audit_user_
     db::transaction(async |tx| {
         tx.query("SELECT id FROM firms WHERE id=$1 FOR UPDATE").bind(firm_id).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
         let row = tx.query("SELECT kind,status FROM finance_titles WHERE firm_id=$1 AND id=$2 FOR UPDATE").bind(firm_id).bind(title_id).select_one_as::<(String,String)>().await?.ok_or_else(|| laravel::abort(404))?;
-        if tx.query("SELECT EXISTS(SELECT 1 FROM invoices WHERE firm_id=$1 AND receivable_title_id=$2)")
+        if tx.query("SELECT EXISTS(SELECT 1 FROM invoices WHERE firm_id=$1 AND (receivable_title_id=$2 OR expense_receivable_title_id=$2))")
             .bind(firm_id).bind(title_id).scalar::<bool>().await?.unwrap_or(false) {
             let mut errors = InvalidInput::new();
             errors.add("reason", "Título vinculado à fatura; cancele pela fatura.");
@@ -1988,7 +1994,7 @@ pub async fn cancel_title_in_transaction(
         .await?
         .ok_or_else(|| laravel::abort(404))?;
     let invoice_linked = tx
-        .query("SELECT EXISTS(SELECT 1 FROM invoices WHERE firm_id=$1 AND receivable_title_id=$2)")
+        .query("SELECT EXISTS(SELECT 1 FROM invoices WHERE firm_id=$1 AND (receivable_title_id=$2 OR expense_receivable_title_id=$2))")
         .bind(firm_id)
         .bind(title_id)
         .scalar::<bool>()

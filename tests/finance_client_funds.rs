@@ -1,6 +1,6 @@
 use app::models::{Contact, Firm, LegalCase, ProfilePermission, User};
 use app::seeders;
-use app::services::{case_expenses, client_funds, crm_retention, finance, finance_collection};
+use app::services::{case_expenses, client_funds, crm_retention, finance, finance_collection, invoicing};
 use laravel::crypt::{Cipher, Encrypted, Encrypter};
 use laravel::db::{self, query};
 use laravel::model::create;
@@ -102,6 +102,40 @@ async fn receipt(
         },
     )
     .await
+}
+
+async fn reimbursable_expense_with_receipt(
+    firm_id: i64,
+    admin: &User,
+    member_id: i64,
+    legal_case_id: i64,
+    amount_cents: i64,
+) -> laravel::Result<i64> {
+    let expense_id = case_expenses::create(
+        firm_id,
+        case_expenses::NewExpense {
+            legal_case_id,
+            incurred_on: "2027-05-01",
+            amount_cents,
+            category_id: category(firm_id, "custas_adiantadas").await?,
+            description: "Despesa reembolsável com comprovante",
+            supplier: None,
+            reimbursable: true,
+            funding_state: "adiantada_escritorio_pendente",
+            paid_on: Some("2027-05-01"),
+            payment_account_id: None,
+            created_by: member_id,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    let storage_key = format!("test/client-fund-invoice/{expense_id}/receipt.enc");
+    let encrypted_name = laravel::crypt::encrypt_string("recibo-custas.pdf")?;
+    let encrypted_key = laravel::crypt::encrypt_string("test-data-key")?;
+    query!("INSERT INTO case_expense_receipts(firm_id,expense_id,storage_key,sha256,size_bytes,mime_type,original_name_encrypted,data_key_encrypted)
+        VALUES({firm_id},{expense_id},{storage_key},repeat('c',64),1,'application/pdf',{encrypted_name},{encrypted_key})")
+        .insert().await?;
+    Ok(expense_id)
 }
 
 async fn grant(firm_id: i64, user_id: i64, key: &str) -> laravel::Result<()> {
@@ -917,6 +951,290 @@ async fn retained_expense_deducts_only_the_unreimbursed_remainder(app: Applicati
     assert_eq!(
         client_funds::client_fund_balances(firm.id).await?[0].balance_cents,
         "10000"
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn invoice_and_client_fund_expense_allocations_are_mutually_exclusive_and_share_outstanding_cents(
+    app: Application,
+) -> laravel::Result<()> {
+    let (firm, admin, member_id) = setup(&app).await?;
+    let contact = client(firm.id, "Cliente invoice e prestação").await?;
+    let legal_case = create!(LegalCase::factory() { firm_id: firm.id, contact_id: Some(contact) }).await?;
+    let expense_id = reimbursable_expense_with_receipt(firm.id, &admin, member_id, legal_case.id, 10_000).await?;
+    let opponent_account = account(firm.id, &admin, "banco", "Conta reembolso parcial").await?;
+    case_expenses::opponent_reimbursement(
+        firm.id,
+        expense_id,
+        opponent_account,
+        4_000,
+        "2027-05-05",
+        member_id,
+        admin.id,
+    )
+    .await?;
+    let holding = account(firm.id, &admin, "transitoria_terceiros", "Custódia compartilhada").await?;
+    let office = account(firm.id, &admin, "banco", "Conta da sociedade").await?;
+    let receipt_id = receipt(
+        firm.id,
+        &admin,
+        member_id,
+        contact,
+        holding,
+        Some(legal_case.id),
+        "2027-05-10",
+        10_000,
+    )
+    .await?;
+    let receipt_ids = [receipt_id];
+    let expense_ids = [expense_id];
+    let statement_id = client_funds::create_statement(
+        firm.id,
+        client_funds::NewStatement {
+            receipt_ids: &receipt_ids,
+            fee_cents: 0,
+            authorization_id: None,
+            expense_ids: &expense_ids,
+            tax_cents: 0,
+            tax_description: None,
+            holding_account_id: holding,
+            firm_account_id: office,
+            destination_account_id: office,
+            transferred_on: "2027-05-18",
+            proof_reference: "TRF-exclusividade-1",
+            created_by: member_id,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    assert_eq!(
+        query!("SELECT expenses_cents FROM client_fund_statements WHERE firm_id={firm.id} AND id={statement_id}")
+            .scalar::<i64>()
+            .await?,
+        Some(6_000),
+        "the statement deducts the same remaining amount available to invoice billing"
+    );
+    assert!(
+        invoicing::create_draft_with_expenses(
+            firm.id,
+            contact,
+            &[],
+            &expense_ids,
+            "2027-05-01",
+            false,
+            None,
+            None,
+            admin.id
+        )
+        .await
+        .is_err(),
+        "an active statement blocks invoice billing"
+    );
+
+    client_funds::reverse_statement(
+        firm.id,
+        statement_id,
+        client_funds::NewReversal {
+            reversed_on: "2027-05-19",
+            reason: "Reverter para faturamento",
+            created_by: member_id,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    let invoice_id = invoicing::create_draft_with_expenses(
+        firm.id,
+        contact,
+        &[],
+        &expense_ids,
+        "2027-05-01",
+        false,
+        None,
+        None,
+        admin.id,
+    )
+    .await?;
+    let line = invoicing::draft_items(firm.id, invoice_id)
+        .await?
+        .into_iter()
+        .find(|item| item.kind == "despesa")
+        .unwrap();
+    assert_eq!(
+        line.amount_cents, "6000",
+        "the invoice uses the same outstanding calculation as the statement"
+    );
+    assert!(
+        client_funds::create_statement(
+            firm.id,
+            client_funds::NewStatement {
+                receipt_ids: &[receipt_id],
+                fee_cents: 0,
+                authorization_id: None,
+                expense_ids: &expense_ids,
+                tax_cents: 0,
+                tax_description: None,
+                holding_account_id: holding,
+                firm_account_id: office,
+                destination_account_id: office,
+                transferred_on: "2027-05-20",
+                proof_reference: "TRF-exclusividade-2",
+                created_by: member_id,
+                audit_user_id: admin.id,
+            },
+        )
+        .await
+        .is_err(),
+        "an invoice reservation blocks statement deductions"
+    );
+
+    let second_expense_id = reimbursable_expense_with_receipt(firm.id, &admin, member_id, legal_case.id, 2_000).await?;
+    let second_expense_ids = [second_expense_id];
+    let second_statement_id = client_funds::create_statement(
+        firm.id,
+        client_funds::NewStatement {
+            receipt_ids: &[receipt_id],
+            fee_cents: 0,
+            authorization_id: None,
+            expense_ids: &second_expense_ids,
+            tax_cents: 0,
+            tax_description: None,
+            holding_account_id: holding,
+            firm_account_id: office,
+            destination_account_id: office,
+            transferred_on: "2027-05-21",
+            proof_reference: "TRF-exclusividade-3",
+            created_by: member_id,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    let direct_invoice_reservation = db::transaction(async |tx| {
+        tx.query("SELECT set_config('actaz.case_expense_invoice','on',true)")
+            .statement()
+            .await?;
+        tx.query("UPDATE case_expenses SET invoice_id=$1 WHERE firm_id=$2 AND id=$3")
+            .bind(invoice_id)
+            .bind(firm.id)
+            .bind(second_expense_id)
+            .update()
+            .await?;
+        Ok(())
+    })
+    .await;
+    assert!(
+        direct_invoice_reservation.is_err(),
+        "the database rejects invoice reservation of an active statement expense"
+    );
+
+    let spare_receipt_id = receipt(
+        firm.id,
+        &admin,
+        member_id,
+        contact,
+        holding,
+        Some(legal_case.id),
+        "2027-05-22",
+        1_000,
+    )
+    .await?;
+    let empty_statement_id = client_funds::create_statement(
+        firm.id,
+        client_funds::NewStatement {
+            receipt_ids: &[spare_receipt_id],
+            fee_cents: 0,
+            authorization_id: None,
+            expense_ids: &[],
+            tax_cents: 0,
+            tax_description: None,
+            holding_account_id: holding,
+            firm_account_id: office,
+            destination_account_id: office,
+            transferred_on: "2027-05-22",
+            proof_reference: "TRF-exclusividade-4",
+            created_by: member_id,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    let receipt_entry_id =
+        query!("SELECT entry_id FROM client_fund_receipts WHERE firm_id={firm.id} AND id={spare_receipt_id}")
+            .scalar::<i64>()
+            .await?
+            .unwrap();
+    let direct_statement_deduction = query!("INSERT INTO client_fund_statement_expenses(firm_id,statement_id,expense_id,entry_id,amount_cents,previous_status,previous_funding_state)
+        VALUES({firm.id},{empty_statement_id},{expense_id},{receipt_entry_id},6000,'registrada','adiantada_escritorio_pendente')").insert().await;
+    assert!(
+        direct_statement_deduction.is_err(),
+        "the database rejects statement deduction of an invoice-reserved expense"
+    );
+    assert_eq!(
+        query!("SELECT count(*) FROM client_fund_statement_expenses WHERE firm_id={firm.id} AND statement_id={second_statement_id}")
+            .scalar::<i64>().await?,
+        Some(1)
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn invoice_reservation_racing_client_fund_deduction_has_one_winner(app: Application) -> laravel::Result<()> {
+    let (firm, admin, member_id) = setup(&app).await?;
+    let contact = client(firm.id, "Cliente corrida de alocação").await?;
+    let legal_case = create!(LegalCase::factory() { firm_id: firm.id, contact_id: Some(contact) }).await?;
+    let expense_id = reimbursable_expense_with_receipt(firm.id, &admin, member_id, legal_case.id, 8_000).await?;
+    let holding = account(firm.id, &admin, "transitoria_terceiros", "Custódia corrida").await?;
+    let office = account(firm.id, &admin, "banco", "Conta para corrida").await?;
+    let receipt_id = receipt(
+        firm.id,
+        &admin,
+        member_id,
+        contact,
+        holding,
+        Some(legal_case.id),
+        "2027-05-10",
+        8_000,
+    )
+    .await?;
+    let receipt_ids = [receipt_id];
+    let expense_ids = [expense_id];
+    let statement = client_funds::create_statement(
+        firm.id,
+        client_funds::NewStatement {
+            receipt_ids: &receipt_ids,
+            fee_cents: 0,
+            authorization_id: None,
+            expense_ids: &expense_ids,
+            tax_cents: 0,
+            tax_description: None,
+            holding_account_id: holding,
+            firm_account_id: office,
+            destination_account_id: office,
+            transferred_on: "2027-05-18",
+            proof_reference: "TRF-corrida",
+            created_by: member_id,
+            audit_user_id: admin.id,
+        },
+    );
+    let invoice = invoicing::create_draft_with_expenses(
+        firm.id,
+        contact,
+        &[],
+        &expense_ids,
+        "2027-05-01",
+        false,
+        None,
+        None,
+        admin.id,
+    );
+    let (statement, invoice) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(statement, invoice)
+    })
+    .await
+    .expect("invoice and statement locking must not deadlock");
+    assert_ne!(
+        statement.is_ok(),
+        invoice.is_ok(),
+        "exactly one competing reservation may commit"
     );
     Ok(())
 }

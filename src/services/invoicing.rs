@@ -5,7 +5,7 @@ use laravel::validation::InvalidInput;
 use serde::Serialize;
 use serde_json::json;
 
-use super::finance;
+use super::{case_expenses, finance};
 
 #[derive(Debug, Serialize, db::FromRow)]
 pub struct QueueRow {
@@ -20,6 +20,17 @@ pub struct QueueRow {
     pub amount_cents: String,
 }
 
+#[derive(Debug, Serialize)]
+pub struct ExpenseQueueRow {
+    pub expense_id: i64,
+    pub client_id: i64,
+    pub client_name: String,
+    pub legal_case_id: i64,
+    pub case_label: String,
+    pub incurred_on: String,
+    pub amount_cents: String,
+}
+
 #[derive(Debug, Serialize, db::FromRow)]
 pub struct InvoiceRow {
     pub id: i64,
@@ -31,6 +42,7 @@ pub struct InvoiceRow {
     pub due_on: Option<String>,
     pub competence_month: String,
     pub gross_cents: String,
+    pub expense_cents: String,
     pub irrf_cents: String,
     pub csrf_cents: String,
     pub iss_cents: String,
@@ -123,7 +135,6 @@ fn round_bps(cents: i64, basis_points: i32) -> i64 {
 }
 
 pub async fn queue(firm_id: i64) -> laravel::Result<Vec<QueueRow>> {
-    // TODO(#44): add approved reimbursable expenses after their receipt workflow is available.
     // TODO(#42): add case-fee milestones after their approval workflow is available.
     let rows = db::query!(
         "SELECT te.id AS time_entry_id, c.id AS client_id, c.name AS client_name, lc.id AS legal_case_id,
@@ -138,10 +149,57 @@ pub async fn queue(firm_id: i64) -> laravel::Result<Vec<QueueRow>> {
     Ok(rows)
 }
 
+pub async fn expense_queue(firm_id: i64) -> laravel::Result<Vec<ExpenseQueueRow>> {
+    let clients = db::query!(
+        "SELECT DISTINCT lc.contact_id FROM case_expenses e
+         JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
+         WHERE e.firm_id={firm_id} AND e.invoice_id IS NULL AND e.status='registrada'
+           AND e.funding_state='adiantada_escritorio_pendente' AND e.reimbursable
+           AND EXISTS(SELECT 1 FROM case_expense_receipts r WHERE r.firm_id=e.firm_id AND r.expense_id=e.id)
+           AND lc.contact_id IS NOT NULL ORDER BY lc.contact_id"
+    )
+    .select_as::<(i64,)>()
+    .await?;
+    let mut result = Vec::new();
+    for (client_id,) in clients {
+        for expense in case_expenses::list_unbilled_reimbursable(firm_id, client_id).await? {
+            if let (Some(legal_case_id), Some(client_name)) = (expense.legal_case_id, expense.contact_name) {
+                result.push(ExpenseQueueRow {
+                    expense_id: expense.id,
+                    client_id,
+                    client_name,
+                    legal_case_id,
+                    case_label: expense.case_reference,
+                    incurred_on: expense.incurred_on,
+                    amount_cents: expense.amount_cents,
+                });
+            }
+        }
+    }
+    result.sort_by(|left, right| {
+        (
+            &left.client_name,
+            left.client_id,
+            left.legal_case_id,
+            &left.incurred_on,
+            left.expense_id,
+        )
+            .cmp(&(
+                &right.client_name,
+                right.client_id,
+                right.legal_case_id,
+                &right.incurred_on,
+                right.expense_id,
+            ))
+    });
+    Ok(result)
+}
+
 pub async fn invoices(firm_id: i64) -> laravel::Result<Vec<InvoiceRow>> {
     db::query!(
         "SELECT i.id,i.client_contact_id,c.name AS client_name,i.status,i.invoice_number,i.issued_on::text AS issued_on,
          i.due_on::text AS due_on,i.competence_month::text AS competence_month,i.gross_cents::text AS gross_cents,
+         i.expense_cents::text AS expense_cents,
          i.irrf_cents::text AS irrf_cents,i.csrf_cents::text AS csrf_cents,i.iss_cents::text AS iss_cents,
          i.net_cents::text AS net_cents,i.nsfe_number,i.nsfe_issued_on::text AS nsfe_issued_on,i.nsfe_xml_encrypted IS NOT NULL AS has_nsfe_xml
          ,(i.free_text_encrypted IS NOT NULL OR EXISTS (
@@ -201,6 +259,89 @@ pub async fn add_time_entry(
     }).await
 }
 
+pub async fn add_case_expense(
+    firm_id: i64,
+    invoice_id: i64,
+    expense_id: i64,
+    audit_user_id: i64,
+) -> laravel::Result<()> {
+    db::transaction(async |tx| {
+        lock_firm(tx, firm_id).await?;
+        let client_id = tx.query("SELECT client_contact_id FROM invoices WHERE firm_id=$1 AND id=$2 AND status='rascunho' FOR UPDATE")
+            .bind(firm_id).bind(invoice_id).scalar::<i64>().await?.ok_or_else(|| laravel::abort(404))?;
+        let expense = tx.query("SELECT e.legal_case_id,lc.contact_id,e.incurred_on::text,
+            case_expense_outstanding_cents(e.firm_id,e.id),
+            e.invoice_id,e.status,e.funding_state,e.reimbursable,
+            EXISTS(SELECT 1 FROM case_expense_receipts r WHERE r.firm_id=e.firm_id AND r.expense_id=e.id),
+            EXISTS(SELECT 1 FROM case_expense_title_links l WHERE l.firm_id=e.firm_id AND l.expense_id=e.id AND l.active),
+            e.client_fund_statement_id IS NOT NULL
+            FROM case_expenses e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
+            WHERE e.firm_id=$1 AND e.id=$2 FOR UPDATE OF e")
+            .bind(firm_id).bind(expense_id)
+            .select_one_as::<(i64,Option<i64>,String,i64,Option<i64>,String,String,bool,bool,bool,bool)>()
+            .await?.ok_or_else(|| laravel::abort(404))?;
+        if expense.1 != Some(client_id) { return Err(laravel::abort(404)); }
+        if expense.4.is_some() || expense.5 != "registrada" || expense.6 != "adiantada_escritorio_pendente"
+            || !expense.7 || !expense.8 || expense.9 || expense.10 || expense.3 <= 0 {
+            return Err(field_error("expense_id", "Selecione uma despesa reembolsável com comprovante disponível."));
+        }
+        tx.query("SELECT set_config('actaz.case_expense_invoice','on',true)").statement().await?;
+        tx.query("UPDATE case_expenses SET invoice_id=$1 WHERE firm_id=$2 AND id=$3 AND invoice_id IS NULL")
+            .bind(invoice_id).bind(firm_id).bind(expense_id).update().await?;
+        tx.query("SELECT set_config('actaz.case_expense_invoice','off',true)").statement().await?;
+        let description = crypt::encrypt_string("Reembolso de despesas")?;
+        let item_id = tx.query("INSERT INTO invoice_items(firm_id,invoice_id,kind,case_expense_id,description,amount_cents,legal_case_id_snapshot,case_number_snapshot)
+            SELECT $1,$2,'despesa',$3,$4,$5,e.legal_case_id,CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE COALESCE(lc.case_number,lc.title) END
+            FROM case_expenses e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
+            WHERE e.firm_id=$1 AND e.id=$3 RETURNING id")
+            .bind(firm_id).bind(invoice_id).bind(expense_id).bind(description).bind(expense.3)
+            .scalar::<i64>().await?.ok_or_else(|| laravel::abort(404))?;
+        refresh_draft_total(tx, firm_id, invoice_id).await?;
+        audit_tx(tx, firm_id, audit_user_id, "finance.invoice.item_added", invoice_id,
+            json!({"kind":"despesa","item_id":item_id})).await
+    }).await
+}
+
+pub async fn refresh_case_expense_item(
+    firm_id: i64,
+    invoice_id: i64,
+    item_id: i64,
+    user_id: i64,
+) -> laravel::Result<()> {
+    db::transaction(async |tx| {
+        lock_firm(tx, firm_id).await?;
+        let client_id = tx.query("SELECT client_contact_id FROM invoices WHERE firm_id=$1 AND id=$2 AND status='rascunho' FOR UPDATE")
+            .bind(firm_id).bind(invoice_id).scalar::<i64>().await?.ok_or_else(|| laravel::abort(404))?;
+        let expense_id = tx.query("SELECT case_expense_id FROM invoice_items WHERE firm_id=$1 AND invoice_id=$2 AND id=$3 AND kind='despesa'")
+            .bind(firm_id).bind(invoice_id).bind(item_id).scalar::<i64>().await?.ok_or_else(|| laravel::abort(404))?;
+        let expense = tx.query("SELECT e.legal_case_id,lc.contact_id,
+                case_expense_outstanding_cents(e.firm_id,e.id),
+                e.status,e.funding_state,e.reimbursable,
+                EXISTS(SELECT 1 FROM case_expense_receipts r WHERE r.firm_id=e.firm_id AND r.expense_id=e.id),
+                EXISTS(SELECT 1 FROM case_expense_title_links l WHERE l.firm_id=e.firm_id AND l.expense_id=e.id AND l.active),
+                e.client_fund_statement_id IS NOT NULL
+            FROM case_expenses e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
+            WHERE e.firm_id=$1 AND e.id=$2 FOR UPDATE OF e")
+            .bind(firm_id).bind(expense_id)
+            .select_one_as::<(i64,Option<i64>,i64,String,String,bool,bool,bool,bool)>().await?.ok_or_else(||laravel::abort(404))?;
+        if expense.1 != Some(client_id) || !case_visible_to_tx(tx, firm_id, user_id, expense.0).await? {
+            return Err(laravel::abort(404));
+        }
+        if !expense.6 {
+            return Err(field_error("expense_ids", "Cada despesa reembolsável precisa de ao menos um comprovante."));
+        }
+        if expense.3 != "registrada" || expense.4 != "adiantada_escritorio_pendente" || !expense.5 || expense.7 || expense.8 || expense.2 <= 0 {
+            return Err(field_error("expense_ids", "O valor a reembolsar da despesa mudou; atualize o rascunho"));
+        }
+        tx.query("SELECT id FROM invoice_items WHERE firm_id=$1 AND invoice_id=$2 AND id=$3 AND kind='despesa' FOR UPDATE")
+            .bind(firm_id).bind(invoice_id).bind(item_id).select_as::<(i64,)>().await?.first().ok_or_else(||laravel::abort(404))?;
+        tx.query("UPDATE invoice_items SET amount_cents=$1 WHERE firm_id=$2 AND invoice_id=$3 AND id=$4 AND kind='despesa'")
+            .bind(expense.2).bind(firm_id).bind(invoice_id).bind(item_id).update().await?;
+        refresh_draft_total(tx, firm_id, invoice_id).await?;
+        audit_tx(tx, firm_id, user_id, "finance.invoice.item_updated", invoice_id, json!({"kind":"despesa","item_id":item_id})).await
+    }).await
+}
+
 pub async fn add_manual_item(
     firm_id: i64,
     invoice_id: i64,
@@ -231,26 +372,45 @@ pub async fn remove_draft_item(firm_id: i64, invoice_id: i64, item_id: i64, audi
         lock_firm(tx,firm_id).await?;
         tx.query("SELECT id FROM invoices WHERE firm_id=$1 AND id=$2 AND status='rascunho' FOR UPDATE")
             .bind(firm_id).bind(invoice_id).select_as::<(i64,)>().await?.first().ok_or_else(||laravel::abort(404))?;
-        let entry=tx.query("SELECT time_entry_id FROM invoice_items WHERE firm_id=$1 AND invoice_id=$2 AND id=$3 FOR UPDATE")
-            .bind(firm_id).bind(invoice_id).bind(item_id).select_one_as::<(Option<i64>,)>().await?.ok_or_else(||laravel::abort(404))?;
+        let entry=tx.query("SELECT kind,time_entry_id FROM invoice_items WHERE firm_id=$1 AND invoice_id=$2 AND id=$3 FOR UPDATE")
+            .bind(firm_id).bind(invoice_id).bind(item_id).select_one_as::<(String,Option<i64>)>().await?.ok_or_else(||laravel::abort(404))?;
         tx.query("SELECT set_config('actaz.invoice_draft_release','on',true)").statement().await?;
         tx.query("DELETE FROM invoice_items WHERE firm_id=$1 AND invoice_id=$2 AND id=$3")
             .bind(firm_id).bind(invoice_id).bind(item_id).delete().await?;
-        if let Some(time_entry_id)=entry.0 {
+        if let Some(time_entry_id)=entry.1 {
             tx.query("UPDATE time_entries SET invoice_id=NULL WHERE firm_id=$1 AND id=$2 AND invoice_id=$3 AND status='aprovado'")
                 .bind(firm_id).bind(time_entry_id).bind(invoice_id).update().await?;
         }
         refresh_draft_total(tx,firm_id,invoice_id).await?;
-        audit_tx(tx,firm_id,audit_user_id,"finance.invoice.item_removed",invoice_id,json!({"kind":if entry.0.is_some(){"tempo"}else{"manual"},"item_id":item_id})).await
+        audit_tx(tx,firm_id,audit_user_id,"finance.invoice.item_removed",invoice_id,json!({"kind":entry.0,"item_id":item_id})).await
     }).await
 }
 
 async fn refresh_draft_total(tx: &mut AnyTransaction<'_>, firm_id: i64, invoice_id: i64) -> laravel::Result<()> {
-    tx.query("UPDATE invoices SET gross_cents=(SELECT COALESCE(sum(amount_cents),0) FROM invoice_items WHERE firm_id=$1 AND invoice_id=$2),
+    tx.query("UPDATE invoices SET gross_cents=(SELECT COALESCE(sum(amount_cents),0) FROM invoice_items WHERE firm_id=$1 AND invoice_id=$2 AND kind IN ('tempo','manual')),
+        expense_cents=(SELECT COALESCE(sum(amount_cents),0) FROM invoice_items WHERE firm_id=$1 AND invoice_id=$2 AND kind='despesa'),
         net_cents=(SELECT COALESCE(sum(amount_cents),0) FROM invoice_items WHERE firm_id=$1 AND invoice_id=$2)
         WHERE firm_id=$1 AND id=$2 AND status='rascunho'")
         .bind(firm_id).bind(invoice_id).update().await?;
     Ok(())
+}
+
+async fn case_visible_to_tx(
+    tx: &mut AnyTransaction<'_>,
+    firm_id: i64,
+    user_id: i64,
+    case_id: i64,
+) -> laravel::Result<bool> {
+    Ok(tx.query("SELECT NOT lc.is_sealed
+        OR EXISTS(SELECT 1 FROM case_members cm WHERE cm.firm_id=lc.firm_id AND cm.legal_case_id=lc.id AND cm.user_id=$2)
+        OR EXISTS(SELECT 1 FROM firm_user fu JOIN profile_permission pp ON pp.profile_id=fu.profile_id
+            JOIN permissions p ON p.id=pp.permission_id
+            WHERE fu.firm_id=lc.firm_id AND fu.user_id=$2 AND fu.active AND p.key='law.cases.all.view')
+        OR (NOT lc.strict_seal AND EXISTS(SELECT 1 FROM firm_user fu JOIN profile_permission pp ON pp.profile_id=fu.profile_id
+            JOIN permissions p ON p.id=pp.permission_id
+            WHERE fu.firm_id=lc.firm_id AND fu.user_id=$2 AND fu.active AND p.key='law.cases.sealed.manage'))
+        FROM legal_cases lc WHERE lc.firm_id=$1 AND lc.id=$3")
+        .bind(firm_id).bind(user_id).bind(case_id).scalar::<bool>().await?.unwrap_or(false))
 }
 
 fn parse_brl_cents(value: &str) -> Option<i64> {
@@ -288,7 +448,33 @@ pub async fn create_draft(
     free_text: Option<&str>,
     created_by: i64,
 ) -> laravel::Result<i64> {
-    if time_entry_ids.is_empty()
+    create_draft_with_expenses(
+        firm_id,
+        client_id,
+        time_entry_ids,
+        &[],
+        competence_month,
+        public_body_payer,
+        client_is_company,
+        free_text,
+        created_by,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn create_draft_with_expenses(
+    firm_id: i64,
+    client_id: i64,
+    time_entry_ids: &[i64],
+    case_expense_ids: &[i64],
+    competence_month: &str,
+    public_body_payer: bool,
+    client_is_company: Option<bool>,
+    free_text: Option<&str>,
+    created_by: i64,
+) -> laravel::Result<i64> {
+    if (time_entry_ids.is_empty() && case_expense_ids.is_empty())
         || !valid_month(competence_month)
         || free_text.is_some_and(|text| text.trim().is_empty() || text.chars().count() > 255)
     {
@@ -306,6 +492,13 @@ pub async fn create_draft(
             "time_entry_ids",
             "A lista de atividades contém duplicidades.",
         ));
+    }
+    let expense_ids = case_expense_ids
+        .iter()
+        .copied()
+        .collect::<std::collections::BTreeSet<_>>();
+    if expense_ids.len() != case_expense_ids.len() {
+        return Err(field_error("expense_ids", "A lista de despesas contém duplicidades."));
     }
     db::transaction(async |tx| {
         lock_firm(tx, firm_id).await?;
@@ -341,6 +534,38 @@ pub async fn create_draft(
             tx.query("UPDATE time_entries SET invoice_id=$1 WHERE firm_id=$2 AND id=$3 AND status='aprovado' AND invoice_id IS NULL")
                 .bind(invoice_id).bind(firm_id).bind(id).update().await?;
         }
+        for expense_id in expense_ids {
+            let expense = tx.query("SELECT e.legal_case_id,lc.contact_id,
+                case_expense_outstanding_cents(e.firm_id,e.id),
+                e.invoice_id,e.status,e.funding_state,e.reimbursable,
+                EXISTS(SELECT 1 FROM case_expense_receipts r WHERE r.firm_id=e.firm_id AND r.expense_id=e.id),
+                EXISTS(SELECT 1 FROM case_expense_title_links l WHERE l.firm_id=e.firm_id AND l.expense_id=e.id AND l.active),
+                e.client_fund_statement_id IS NOT NULL
+                FROM case_expenses e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
+                WHERE e.firm_id=$1 AND e.id=$2 FOR UPDATE OF e")
+                .bind(firm_id).bind(expense_id)
+                .select_one_as::<(i64,Option<i64>,i64,Option<i64>,String,String,bool,bool,bool,bool)>()
+                .await?.ok_or_else(|| laravel::abort(404))?;
+            if expense.1 != Some(client_id) { return Err(laravel::abort(404)); }
+            if expense.3.is_some() || expense.4 != "registrada" || expense.5 != "adiantada_escritorio_pendente"
+                || !expense.6 || !expense.7 || expense.8 || expense.9 || expense.2 <= 0 {
+                return Err(field_error("expense_ids", "Selecione despesas reembolsáveis com comprovante disponível."));
+            }
+            tx.query("SELECT set_config('actaz.case_expense_invoice','on',true)").statement().await?;
+            tx.query("UPDATE case_expenses SET invoice_id=$1 WHERE firm_id=$2 AND id=$3 AND invoice_id IS NULL")
+                .bind(invoice_id).bind(firm_id).bind(expense_id).update().await?;
+            tx.query("SELECT set_config('actaz.case_expense_invoice','off',true)").statement().await?;
+            let encrypted = crypt::encrypt_string("Reembolso de despesas")?;
+            let item_id = tx.query("INSERT INTO invoice_items(firm_id,invoice_id,kind,case_expense_id,description,amount_cents,legal_case_id_snapshot,case_number_snapshot)
+                SELECT $1,$2,'despesa',$3,$4,$5,e.legal_case_id,
+                    CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE COALESCE(lc.case_number,lc.title) END
+                FROM case_expenses e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
+                WHERE e.firm_id=$1 AND e.id=$3 RETURNING id")
+                .bind(firm_id).bind(invoice_id).bind(expense_id).bind(encrypted).bind(expense.2)
+                .scalar::<i64>().await?.ok_or_else(||laravel::abort(404))?;
+            audit_tx(tx,firm_id,created_by,"finance.invoice.item_added",invoice_id,
+                json!({"kind":"despesa","item_id":item_id})).await?;
+        }
         refresh_draft_total(tx, firm_id, invoice_id).await?;
         audit_tx(tx,firm_id,created_by,"finance.invoice.draft_created",invoice_id,json!({"kind":"invoice"})).await?;
         Ok(invoice_id)
@@ -355,89 +580,346 @@ pub async fn emit(
     issued_on: &str,
     created_by: i64,
 ) -> laravel::Result<String> {
-    if !valid_date(due_on) || !valid_date(issued_on) {
-        return Err(field_error("due_on", "Informe datas válidas."));
-    }
+    emit_with_input(
+        firm_id,
+        invoice_id,
+        Some(category_id),
+        Some(due_on),
+        Some(issued_on),
+        created_by,
+    )
+    .await
+}
+
+pub async fn emit_with_input(
+    firm_id: i64,
+    invoice_id: i64,
+    category_id: Option<i64>,
+    due_on: Option<&str>,
+    issued_on: Option<&str>,
+    created_by: i64,
+) -> laravel::Result<String> {
     db::transaction(async |tx| {
-        lock_firm(tx,firm_id).await?;
-        let cat=tx.query("SELECT code FROM finance_categories WHERE firm_id=$1 AND id=$2 AND active AND nature='receita' FOR UPDATE")
-            .bind(firm_id).bind(category_id).select_one_as::<(String,)>().await?.ok_or_else(|| laravel::abort(404))?;
-        let invoice = tx.query("SELECT client_contact_id,competence_month::text,public_body_payer FROM invoices WHERE firm_id=$1 AND id=$2 AND status='rascunho' FOR UPDATE")
+        emit_in_transaction(tx, firm_id, invoice_id, category_id, due_on, issued_on, created_by).await
+    })
+    .await
+}
+
+pub async fn emit_in_transaction(
+    tx: &mut AnyTransaction<'_>,
+    firm_id: i64,
+    invoice_id: i64,
+    category_id: Option<i64>,
+    due_on: Option<&str>,
+    issued_on: Option<&str>,
+    created_by: i64,
+) -> laravel::Result<String> {
+    lock_firm(tx, firm_id).await?;
+    let invoice = tx.query("SELECT client_contact_id,competence_month::text,public_body_payer FROM invoices WHERE firm_id=$1 AND id=$2 AND status='rascunho' FOR UPDATE")
             .bind(firm_id).bind(invoice_id).select_one_as::<(i64,String,bool)>().await?.ok_or_else(|| laravel::abort(404))?;
-        tx.query("SELECT te.id FROM time_entries te JOIN invoice_items ii ON ii.firm_id=te.firm_id AND ii.time_entry_id=te.id
-            WHERE te.firm_id=$1 AND ii.invoice_id=$2 AND ii.reservation_active ORDER BY te.id FOR UPDATE OF te")
+    tx.query("SELECT id FROM invoice_items WHERE firm_id=$1 AND invoice_id=$2 ORDER BY id FOR UPDATE")
+        .bind(firm_id)
+        .bind(invoice_id)
+        .select_as::<(i64,)>()
+        .await?;
+    tx.query(
+        "SELECT te.id FROM time_entries te JOIN invoice_items ii ON ii.firm_id=te.firm_id AND ii.time_entry_id=te.id
+            WHERE te.firm_id=$1 AND ii.invoice_id=$2 AND ii.reservation_active ORDER BY te.id FOR UPDATE OF te",
+    )
+    .bind(firm_id)
+    .bind(invoice_id)
+    .select_as::<(i64,)>()
+    .await?;
+    tx.query(
+        "SELECT e.id FROM case_expenses e JOIN invoice_items ii ON ii.firm_id=e.firm_id AND ii.case_expense_id=e.id
+            WHERE e.firm_id=$1 AND ii.invoice_id=$2 AND ii.kind='despesa' ORDER BY e.id FOR UPDATE OF e",
+    )
+    .bind(firm_id)
+    .bind(invoice_id)
+    .select_as::<(i64,)>()
+    .await?;
+    let case_ids = tx.query("SELECT te.legal_case_id FROM invoice_items ii JOIN time_entries te ON te.firm_id=ii.firm_id AND te.id=ii.time_entry_id
+                WHERE ii.firm_id=$1 AND ii.invoice_id=$2 AND ii.kind='tempo'
+            UNION SELECT e.legal_case_id FROM invoice_items ii JOIN case_expenses e ON e.firm_id=ii.firm_id AND e.id=ii.case_expense_id
+                WHERE ii.firm_id=$1 AND ii.invoice_id=$2 AND ii.kind='despesa' ORDER BY 1")
             .bind(firm_id).bind(invoice_id).select_as::<(i64,)>().await?;
-        let reservation_mismatch=tx.query("SELECT EXISTS(SELECT 1 FROM invoice_items ii
+    for (case_id,) in case_ids {
+        if !case_visible_to_tx(tx, firm_id, created_by, case_id).await? {
+            return Err(laravel::abort(404));
+        }
+    }
+    let missing_receipt = tx.query("SELECT EXISTS(SELECT 1 FROM invoice_items ii JOIN case_expenses e ON e.firm_id=ii.firm_id AND e.id=ii.case_expense_id
+            WHERE ii.firm_id=$1 AND ii.invoice_id=$2 AND ii.kind='despesa' AND NOT EXISTS(
+                SELECT 1 FROM case_expense_receipts r WHERE r.firm_id=e.firm_id AND r.expense_id=e.id))")
+            .bind(firm_id).bind(invoice_id).scalar::<bool>().await?.unwrap_or(true);
+    if missing_receipt {
+        return Err(field_error(
+            "expense_ids",
+            "Cada despesa reembolsável precisa de ao menos um comprovante.",
+        ));
+    }
+    let changed_expense_amount = tx
+        .query(
+            "SELECT EXISTS(SELECT 1 FROM invoice_items ii
+            JOIN case_expenses e ON e.firm_id=ii.firm_id AND e.id=ii.case_expense_id
+            WHERE ii.firm_id=$1 AND ii.invoice_id=$2 AND ii.kind='despesa'
+              AND ii.amount_cents > case_expense_outstanding_cents(e.firm_id,e.id))",
+        )
+        .bind(firm_id)
+        .bind(invoice_id)
+        .scalar::<bool>()
+        .await?
+        .unwrap_or(true);
+    if changed_expense_amount {
+        return Err(field_error(
+            "expense_ids",
+            "O valor a reembolsar da despesa mudou; atualize o rascunho",
+        ));
+    }
+    let reservation_mismatch=tx.query("SELECT EXISTS(SELECT 1 FROM invoice_items ii
             JOIN time_entries te ON te.firm_id=ii.firm_id AND te.id=ii.time_entry_id
             JOIN legal_cases lc ON lc.firm_id=te.firm_id AND lc.id=te.legal_case_id
             WHERE ii.firm_id=$1 AND ii.invoice_id=$2 AND ii.reservation_active
               AND (te.status<>'aprovado' OR NOT te.billable OR te.invoice_id IS DISTINCT FROM ii.invoice_id OR lc.contact_id IS DISTINCT FROM $3))")
             .bind(firm_id).bind(invoice_id).bind(invoice.0).scalar::<bool>().await?.unwrap_or(true);
-        if reservation_mismatch { return Err(laravel::abort(404)); }
-        let items=tx.query("SELECT ii.time_entry_id,ii.amount_cents FROM invoice_items ii
-            WHERE ii.firm_id=$1 AND ii.invoice_id=$2 AND (ii.kind='manual' OR ii.reservation_active) ORDER BY ii.time_entry_id NULLS LAST,ii.id FOR UPDATE")
-            .bind(firm_id).bind(invoice_id).select_as::<(Option<i64>,i64)>().await?;
-        let gross=items.iter().try_fold(0_i64,|sum,item| sum.checked_add(item.1)).ok_or_else(|| laravel::abort(422))?;
-        if gross <= 0 { return Err(field_error("time_entry_ids", "A fatura deve ter valor positivo.")); }
-        tx.query("UPDATE invoice_items ii SET billing_mode_snapshot=COALESCE(cfg.billing_mode,'por_hora'),mask_rates_snapshot=COALESCE(cfg.mask_rates,false),
+    if reservation_mismatch {
+        return Err(laravel::abort(404));
+    }
+    let expense_reservation_mismatch = tx.query("SELECT EXISTS(SELECT 1 FROM invoice_items ii
+            JOIN case_expenses e ON e.firm_id=ii.firm_id AND e.id=ii.case_expense_id
+            JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
+            WHERE ii.firm_id=$1 AND ii.invoice_id=$2 AND ii.kind='despesa'
+              AND (e.invoice_id IS DISTINCT FROM ii.invoice_id OR e.status<>'registrada' OR NOT e.reimbursable
+                OR e.funding_state<>'adiantada_escritorio_pendente' OR lc.contact_id IS DISTINCT FROM $3
+                OR EXISTS(SELECT 1 FROM case_expense_title_links l WHERE l.firm_id=e.firm_id AND l.expense_id=e.id AND l.active)
+                OR e.client_fund_statement_id IS NOT NULL))")
+            .bind(firm_id).bind(invoice_id).bind(invoice.0).scalar::<bool>().await?.unwrap_or(true);
+    if expense_reservation_mismatch {
+        return Err(laravel::abort(404));
+    }
+    let category_id = category_id.ok_or_else(|| field_error("category_id", "Selecione uma categoria de receita."))?;
+    let categories = tx
+        .query(
+            "SELECT id,code FROM finance_categories WHERE firm_id=$1 AND active AND nature='receita'
+            AND (id=$2 OR code='reembolso_despesas') ORDER BY id FOR UPDATE",
+        )
+        .bind(firm_id)
+        .bind(category_id)
+        .select_as::<(i64, String)>()
+        .await?;
+    let fee_category = categories
+        .iter()
+        .find(|row| row.0 == category_id)
+        .ok_or_else(|| laravel::abort(404))?;
+    if fee_category.1 == "reembolso_despesas" {
+        return Err(field_error(
+            "category_id",
+            "Selecione uma categoria de honorários, não de reembolso de despesas.",
+        ));
+    }
+    let expense_category = categories
+        .iter()
+        .find(|row| row.1 == "reembolso_despesas")
+        .map(|row| row.0);
+    let due_on = due_on.ok_or_else(|| field_error("due_on", "Informe uma data de vencimento válida."))?;
+    let today = laravel::now().in_tz("America/Sao_Paulo")?.date().to_string();
+    let issued_on = issued_on.unwrap_or(&today);
+    if !valid_date(due_on) || !valid_date(issued_on) {
+        return Err(field_error("due_on", "Informe datas válidas."));
+    }
+    let items=tx.query("SELECT ii.kind,ii.time_entry_id,ii.case_expense_id,ii.amount_cents FROM invoice_items ii
+            WHERE ii.firm_id=$1 AND ii.invoice_id=$2 AND (ii.kind IN ('manual','despesa') OR ii.reservation_active) ORDER BY ii.time_entry_id NULLS LAST,ii.id FOR UPDATE")
+            .bind(firm_id).bind(invoice_id).select_as::<(String,Option<i64>,Option<i64>,i64)>().await?;
+    let gross = items
+        .iter()
+        .filter(|item| item.0 != "despesa")
+        .try_fold(0_i64, |sum, item| sum.checked_add(item.3))
+        .ok_or_else(|| laravel::abort(422))?;
+    let expense_total = items
+        .iter()
+        .filter(|item| item.0 == "despesa")
+        .try_fold(0_i64, |sum, item| sum.checked_add(item.3))
+        .ok_or_else(|| laravel::abort(422))?;
+    if gross.checked_add(expense_total).unwrap_or(0) <= 0 {
+        return Err(field_error("time_entry_ids", "A fatura deve ter valor positivo."));
+    }
+    tx.query("UPDATE invoice_items ii SET billing_mode_snapshot=COALESCE(cfg.billing_mode,'por_hora'),mask_rates_snapshot=COALESCE(cfg.mask_rates,false),
             legal_case_id_snapshot=te.legal_case_id,case_number_snapshot=lc.case_number,minutes_snapshot=te.minutes,
             worked_on_snapshot=te.worked_on,rate_cents_snapshot=te.rate_cents_snapshot,band_code_snapshot=te.band_code_snapshot
             FROM time_entries te JOIN legal_cases lc ON lc.firm_id=te.firm_id AND lc.id=te.legal_case_id
             LEFT JOIN case_billing_configs cfg ON cfg.firm_id=te.firm_id AND cfg.legal_case_id=te.legal_case_id
             WHERE ii.firm_id=$1 AND ii.invoice_id=$2 AND ii.kind='tempo' AND ii.time_entry_id=te.id AND te.firm_id=ii.firm_id")
             .bind(firm_id).bind(invoice_id).update().await?;
-        let member_names=tx.query("SELECT ii.id,u.name FROM invoice_items ii JOIN time_entries te ON te.firm_id=ii.firm_id AND te.id=ii.time_entry_id
+    let member_names=tx.query("SELECT ii.id,u.name FROM invoice_items ii JOIN time_entries te ON te.firm_id=ii.firm_id AND te.id=ii.time_entry_id
             JOIN firm_user fu ON fu.firm_id=te.firm_id AND fu.id=te.membership_id JOIN users u ON u.id=fu.user_id
             WHERE ii.firm_id=$1 AND ii.invoice_id=$2 AND ii.kind='tempo' AND NOT ii.mask_rates_snapshot ORDER BY ii.id")
             .bind(firm_id).bind(invoice_id).select_as::<(i64,String)>().await?;
-        for (item_id,name) in member_names {
-            let encrypted=crypt::encrypt_string(&name)?;
-            tx.query("UPDATE invoice_items SET member_name_snapshot=$1 WHERE firm_id=$2 AND id=$3")
-                .bind(encrypted).bind(firm_id).bind(item_id).update().await?;
-        }
-        let fiscal=tx.query("SELECT legal_form,tax_regime,iss_retention_bps,iss_fixo FROM firms WHERE id=$1")
-            .bind(firm_id).select_one_as::<(String,String,i32,bool)>().await?.ok_or_else(||laravel::abort(404))?;
-        let is_company=tx.query("SELECT is_company FROM contacts WHERE firm_id=$1 AND id=$2")
-            .bind(firm_id).bind(invoice.0).scalar::<bool>().await?.unwrap_or(false);
-        tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
-            .bind(format!("actaz.invoice.csrf:{firm_id}:{}:{}", invoice.0, &issued_on[..7]))
-            .statement().await?;
-        let month_prior=tx.query("SELECT COALESCE(sum(gross_cents) FILTER (WHERE status='emitida'),0)::bigint,
+    for (item_id, name) in member_names {
+        let encrypted = crypt::encrypt_string(&name)?;
+        tx.query("UPDATE invoice_items SET member_name_snapshot=$1 WHERE firm_id=$2 AND id=$3")
+            .bind(encrypted)
+            .bind(firm_id)
+            .bind(item_id)
+            .update()
+            .await?;
+    }
+    let fiscal = tx
+        .query("SELECT legal_form,tax_regime,iss_retention_bps,iss_fixo FROM firms WHERE id=$1")
+        .bind(firm_id)
+        .select_one_as::<(String, String, i32, bool)>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    let is_company = tx
+        .query("SELECT is_company FROM contacts WHERE firm_id=$1 AND id=$2")
+        .bind(firm_id)
+        .bind(invoice.0)
+        .scalar::<bool>()
+        .await?
+        .unwrap_or(false);
+    tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
+        .bind(format!(
+            "actaz.invoice.csrf:{firm_id}:{}:{}",
+            invoice.0,
+            &issued_on[..7]
+        ))
+        .statement()
+        .await?;
+    let month_prior=tx.query("SELECT COALESCE(sum(gross_cents) FILTER (WHERE status='emitida'),0)::bigint,
             COALESCE(sum(csrf_cents),0)::bigint FROM invoices
             WHERE firm_id=$1 AND client_contact_id=$2 AND status IN ('emitida','cancelada')
               AND issued_on >= date_trunc('month',$3::date) AND issued_on < date_trunc('month',$3::date)+interval '1 month'")
             .bind(firm_id).bind(invoice.0).bind(issued_on).select_one_as::<(i64,i64)>().await?.unwrap_or((0,0));
-        let tax=calculate_withholding(gross,month_prior.0,month_prior.1,&fiscal.0,&fiscal.1,is_company,fiscal.2,fiscal.3);
-        let withheld=tax.irrf_cents.saturating_add(tax.csrf_cents).saturating_add(tax.iss_cents);
-        let net=gross.checked_sub(withheld).ok_or_else(||laravel::abort(422))?;
-        if net <= 0 { return Err(field_error("due_on", "O valor líquido deve ser positivo para criar o título a receber.")); }
-        let year=issued_on.get(0..4).ok_or_else(||laravel::abort(422))?;
-        let count=tx.query("SELECT count(*)::bigint FROM invoices WHERE firm_id=$1 AND invoice_number LIKE $2")
-            .bind(firm_id).bind(format!("{year}/%")).scalar::<i64>().await?.unwrap_or(0)+1;
-        let number=format!("{year}/{count:06}");
-        let description=format!("Honorários advocatícios — Fatura nº {number} — Ref. {}",month_ref(&invoice.1));
-        let member=member_id(tx,firm_id,created_by).await?;
-        let title_id=finance::create_title_in_transaction(tx,firm_id,finance::NewTitle {
-            kind:"receber",category_id,default_account_id:None,contact_id:Some(invoice.0),legal_case_id:None,
-            description:&description,document_number:Some(&number),issued_on,due_on,competence_month:&invoice.1,
-            amount_cents:net,installments:1,created_by:member,audit_user_id:created_by
-        }).await?;
-        let enc=crypt::encrypt_string(&description)?;
-        tx.query("SELECT set_config('actaz.invoice_emit','on',true)").statement().await?;
-        tx.query("UPDATE invoices SET status='emitida',invoice_number=$1,issued_on=$2::date,due_on=$3::date,service_description=$4,
-            gross_cents=$5,irrf_cents=$6,csrf_cents=$7,iss_cents=$8,net_cents=$9,csrf_cumulative_cents=$10,receivable_title_id=$11
-            WHERE firm_id=$12 AND id=$13")
-            .bind(&number).bind(issued_on).bind(due_on).bind(enc).bind(gross).bind(tax.irrf_cents).bind(tax.csrf_cents).bind(tax.iss_cents)
-            .bind(net).bind(tax.csrf_cumulative_cents).bind(title_id).bind(firm_id).bind(invoice_id).update().await?;
-        for item in &items {
-            let Some(entry_id)=item.0 else { continue; };
-            tx.query("UPDATE time_entries SET status='faturado' WHERE firm_id=$1 AND id=$2 AND invoice_id=$3 AND status='aprovado'")
-                .bind(firm_id).bind(entry_id).bind(invoice_id).update().await?;
+    let tax = calculate_withholding(
+        gross,
+        month_prior.0,
+        month_prior.1,
+        &fiscal.0,
+        &fiscal.1,
+        is_company,
+        fiscal.2,
+        fiscal.3,
+    );
+    let withheld = tax
+        .irrf_cents
+        .saturating_add(tax.csrf_cents)
+        .saturating_add(tax.iss_cents);
+    let fee_net = gross.checked_sub(withheld).ok_or_else(|| laravel::abort(422))?;
+    let total_due = fee_net.checked_add(expense_total).ok_or_else(|| laravel::abort(422))?;
+    if total_due <= 0 {
+        return Err(field_error(
+            "due_on",
+            "O valor a receber deve ser positivo para criar os títulos.",
+        ));
+    }
+    let year = issued_on.get(0..4).ok_or_else(|| laravel::abort(422))?;
+    let count = tx
+        .query("SELECT count(*)::bigint FROM invoices WHERE firm_id=$1 AND invoice_number LIKE $2")
+        .bind(firm_id)
+        .bind(format!("{year}/%"))
+        .scalar::<i64>()
+        .await?
+        .unwrap_or(0)
+        + 1;
+    let number = format!("{year}/{count:06}");
+    let description = format!(
+        "Honorários advocatícios — Fatura nº {number} — Ref. {}",
+        month_ref(&invoice.1)
+    );
+    let member = member_id(tx, firm_id, created_by).await?;
+    let fee_title_id = if fee_net > 0 {
+        Some(
+            finance::create_title_in_transaction(
+                tx,
+                firm_id,
+                finance::NewTitle {
+                    kind: "receber",
+                    category_id,
+                    default_account_id: None,
+                    contact_id: Some(invoice.0),
+                    legal_case_id: None,
+                    description: &description,
+                    document_number: Some(&number),
+                    issued_on,
+                    due_on,
+                    competence_month: &invoice.1,
+                    amount_cents: fee_net,
+                    installments: 1,
+                    created_by: member,
+                    audit_user_id: created_by,
+                },
+            )
+            .await?,
+        )
+    } else {
+        None
+    };
+    let expense_title_id = if expense_total > 0 {
+        let category_id = expense_category.ok_or_else(|| laravel::abort(404))?;
+        let expense_description = format!("Reembolso de despesas — Ref. {}", month_ref(&invoice.1));
+        Some(
+            finance::create_title_in_transaction(
+                tx,
+                firm_id,
+                finance::NewTitle {
+                    kind: "receber",
+                    category_id,
+                    default_account_id: None,
+                    contact_id: Some(invoice.0),
+                    legal_case_id: None,
+                    description: &expense_description,
+                    document_number: Some(&number),
+                    issued_on,
+                    due_on,
+                    competence_month: &invoice.1,
+                    amount_cents: expense_total,
+                    installments: 1,
+                    created_by: member,
+                    audit_user_id: created_by,
+                },
+            )
+            .await?,
+        )
+    } else {
+        None
+    };
+    let enc = crypt::encrypt_string(&description)?;
+    tx.query("SELECT set_config('actaz.invoice_emit','on',true)")
+        .statement()
+        .await?;
+    tx.query("UPDATE invoices SET status='emitida',invoice_number=$1,issued_on=$2::date,due_on=$3::date,service_description=$4,
+            gross_cents=$5,expense_cents=$6,irrf_cents=$7,csrf_cents=$8,iss_cents=$9,net_cents=$10,csrf_cumulative_cents=$11,
+            receivable_title_id=$12,expense_receivable_title_id=$13
+            WHERE firm_id=$14 AND id=$15")
+            .bind(&number).bind(issued_on).bind(due_on).bind(enc).bind(gross).bind(expense_total).bind(tax.irrf_cents).bind(tax.csrf_cents).bind(tax.iss_cents)
+            .bind(total_due).bind(tax.csrf_cumulative_cents).bind(fee_title_id).bind(expense_title_id).bind(firm_id).bind(invoice_id).update().await?;
+    for item in &items {
+        if item.0 != "tempo" {
+            continue;
         }
-        audit_tx(tx,firm_id,created_by,"finance.invoice.issued",invoice_id,json!({"kind":"invoice","title_id":title_id})).await?;
-        let _=cat;
-        Ok(number)
-    }).await
+        let Some(entry_id) = item.1 else {
+            continue;
+        };
+        tx.query("UPDATE time_entries SET status='faturado' WHERE firm_id=$1 AND id=$2 AND invoice_id=$3 AND status='aprovado'")
+                .bind(firm_id).bind(entry_id).bind(invoice_id).update().await?;
+    }
+    let issuance_metadata = match (fee_title_id, expense_title_id) {
+        (Some(title_id), None) => json!({"kind":"invoice","title_id":title_id}),
+        (Some(fee_title_id), Some(expense_title_id)) => {
+            json!({"kind":"invoice","fee_title_id":fee_title_id,"expense_title_id":expense_title_id})
+        }
+        (None, Some(expense_title_id)) => json!({"kind":"invoice","expense_title_id":expense_title_id}),
+        (None, None) => return Err(laravel::abort(500)),
+    };
+    audit_tx(
+        tx,
+        firm_id,
+        created_by,
+        "finance.invoice.issued",
+        invoice_id,
+        issuance_metadata,
+    )
+    .await?;
+    Ok(number)
 }
 
 pub async fn cancel(firm_id: i64, invoice_id: i64, reason: &str, audit_user_id: i64) -> laravel::Result<()> {
@@ -450,20 +932,21 @@ pub async fn cancel(firm_id: i64, invoice_id: i64, reason: &str, audit_user_id: 
     db::transaction(async |tx| {
         lock_firm(tx, firm_id).await?;
         let invoice = tx
-            .query("SELECT status,receivable_title_id FROM invoices WHERE firm_id=$1 AND id=$2 FOR UPDATE")
+            .query("SELECT status,receivable_title_id,expense_receivable_title_id FROM invoices WHERE firm_id=$1 AND id=$2 FOR UPDATE")
             .bind(firm_id)
             .bind(invoice_id)
-            .select_one_as::<(String, Option<i64>)>()
+            .select_one_as::<(String, Option<i64>,Option<i64>)>()
             .await?
             .ok_or_else(|| laravel::abort(404))?;
         if invoice.0 != "emitida" {
             return Err(laravel::abort(404));
         }
-        let title = invoice.1.ok_or_else(|| laravel::abort(404))?;
         tx.query("SELECT set_config('actaz.invoice_cancel','on',true)")
             .statement()
             .await?;
-        finance::cancel_title_in_transaction(tx, firm_id, title, reason, audit_user_id).await?;
+        for title in [invoice.1,invoice.2].into_iter().flatten().collect::<Vec<_>>() {
+            finance::cancel_title_in_transaction(tx, firm_id, title, reason, audit_user_id).await?;
+        }
         tx.query("UPDATE invoices SET status='cancelada',cancellation_reason=$1 WHERE firm_id=$2 AND id=$3")
             .bind(reason)
             .bind(firm_id)

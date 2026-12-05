@@ -8,10 +8,17 @@ type QueueItem = {
     time_entry_id: number;
     client_id: number;
     client_name: string;
-    legal_case_id: number;
     case_label: string;
     minutes: number;
     band_code: string;
+    amount_cents: string;
+};
+type ExpenseQueueItem = {
+    expense_id: number;
+    client_id: number;
+    client_name: string;
+    case_label: string;
+    incurred_on: string;
     amount_cents: string;
 };
 type Invoice = {
@@ -24,6 +31,7 @@ type Invoice = {
     due_on: string | null;
     competence_month: string;
     gross_cents: string;
+    expense_cents: string;
     irrf_cents: string;
     csrf_cents: string;
     iss_cents: string;
@@ -45,7 +53,9 @@ type Category = { id: number; code: string; name: string; nature: string; active
 type Props = {
     firm: { name: string };
     queue: QueueItem[];
+    expense_queue: ExpenseQueueItem[];
     restricted: { client_id: number; client_name: string; case_label: string; count: number; amount_cents: string }[];
+    restricted_expenses: { client_id: number; client_name: string; count: number; amount_cents: string }[];
     invoices: Invoice[];
     drafts: Record<number, DraftItem[]>;
     categories: Category[];
@@ -71,6 +81,9 @@ const statusLabel = (status: string) =>
 
 export default function InvoicingPage(props: Props) {
     const [selected, setSelected] = useState<number[]>(props.queue.map((item) => item.time_entry_id));
+    const [selectedExpenses, setSelectedExpenses] = useState<number[]>(
+        props.expense_queue.map((item) => item.expense_id),
+    );
     const [creating, setCreating] = useState(false);
     const queueByClient = useMemo(
         () =>
@@ -80,9 +93,19 @@ export default function InvoicingPage(props: Props) {
             }, {}),
         [props.queue],
     );
+    const expensesByClient = useMemo(
+        () =>
+            props.expense_queue.reduce<Record<number, ExpenseQueueItem[]>>((groups, row) => {
+                (groups[row.client_id] ??= []).push(row);
+                return groups;
+            }, {}),
+        [props.expense_queue],
+    );
+    const clientIds = [...new Set([...Object.keys(queueByClient), ...Object.keys(expensesByClient)])];
     const create = useForm({
         client_id: 0,
         time_entry_ids: [] as number[],
+        expense_ids: [] as number[],
         competence_month: props.month,
         public_body_payer: false,
         client_is_company: null as boolean | null,
@@ -91,11 +114,14 @@ export default function InvoicingPage(props: Props) {
     const defaultCategory = props.categories.find(
         (category) => category.code === 'honorarios_contratuais' && category.active,
     )?.id;
-    const submitDraft = (clientId: number, rows: QueueItem[]) => {
+    const submitDraft = (clientId: number, rows: QueueItem[], expenseRows: ExpenseQueueItem[]) => {
         const timeEntryIds = rows.filter((row) => selected.includes(row.time_entry_id)).map((row) => row.time_entry_id);
+        const expenseIds = expenseRows
+            .filter((row) => selectedExpenses.includes(row.expense_id))
+            .map((row) => row.expense_id);
         router.post(
             '/erp/financeiro/faturamento',
-            { ...create.data, client_id: clientId, time_entry_ids: timeEntryIds },
+            { ...create.data, client_id: clientId, time_entry_ids: timeEntryIds, expense_ids: expenseIds },
             {
                 preserveScroll: true,
                 onStart: () => setCreating(true),
@@ -200,28 +226,36 @@ export default function InvoicingPage(props: Props) {
                             <span className="font-normal text-amber-800">{text.freeTextNotice}</span>
                         </label>
 
-                        {Object.entries(queueByClient).map(([clientId, rows]) => {
-                            const cases = rows.reduce<Record<number, QueueItem[]>>((groups, row) => {
-                                (groups[row.legal_case_id] ??= []).push(row);
+                        {clientIds.map((clientId) => {
+                            const rows = queueByClient[Number(clientId)] ?? [];
+                            const expenseRows = expensesByClient[Number(clientId)] ?? [];
+                            const cases = rows.reduce<Record<string, QueueItem[]>>((groups, row) => {
+                                (groups[row.case_label] ??= []).push(row);
                                 return groups;
                             }, {});
-                            const selectedTotal = rows
-                                .filter((row) => selected.includes(row.time_entry_id))
-                                .reduce((sum, row) => sum + BigInt(row.amount_cents), 0n);
+                            const selectedTotal =
+                                rows
+                                    .filter((row) => selected.includes(row.time_entry_id))
+                                    .reduce((sum, row) => sum + BigInt(row.amount_cents), 0n) +
+                                expenseRows
+                                    .filter((row) => selectedExpenses.includes(row.expense_id))
+                                    .reduce((sum, row) => sum + BigInt(row.amount_cents), 0n);
                             return (
                                 <div key={clientId} className="grid gap-3 border-t border-slate-200 pt-4">
                                     <div className="flex flex-wrap items-baseline justify-between gap-2">
-                                        <h3 className="font-semibold">{rows[0]?.client_name}</h3>
+                                        <h3 className="font-semibold">
+                                            {rows[0]?.client_name ?? expenseRows[0]?.client_name}
+                                        </h3>
                                         <p className="text-sm">
                                             {text.clientSelectedTotal(money(selectedTotal.toString()))}
                                         </p>
                                     </div>
-                                    {Object.entries(cases).map(([caseId, caseRows]) => {
+                                    {Object.entries(cases).map(([caseLabel, caseRows]) => {
                                         const caseTotal = caseRows
                                             .filter((row) => selected.includes(row.time_entry_id))
                                             .reduce((sum, row) => sum + BigInt(row.amount_cents), 0n);
                                         return (
-                                            <div key={caseId} className="grid gap-2">
+                                            <div key={caseLabel} className="grid gap-2">
                                                 <h4 className="text-sm font-semibold">
                                                     {text.caseSelectedTotal(
                                                         caseRows[0]?.case_label ?? '',
@@ -290,11 +324,75 @@ export default function InvoicingPage(props: Props) {
                                             </div>
                                         );
                                     })}
+                                    {expenseRows.length > 0 && (
+                                        <div className="grid gap-2">
+                                            <h4 className="text-sm font-semibold">{text.reimbursableExpenses}</h4>
+                                            <div
+                                                className="overflow-x-auto rounded-md border border-slate-200"
+                                                role="region"
+                                                aria-label={text.reimbursableExpenses}
+                                                tabIndex={0}
+                                            >
+                                                <table className="min-w-full text-left text-sm">
+                                                    <thead className="bg-slate-50">
+                                                        <tr>
+                                                            <th className="p-3">
+                                                                <span className="sr-only">{text.select}</span>
+                                                            </th>
+                                                            <th className="p-3">{text.case}</th>
+                                                            <th className="p-3">{text.incurredOn}</th>
+                                                            <th className="p-3">{text.amount}</th>
+                                                        </tr>
+                                                    </thead>
+                                                    <tbody>
+                                                        {expenseRows.map((row) => (
+                                                            <tr
+                                                                key={row.expense_id}
+                                                                className="border-t border-slate-200"
+                                                            >
+                                                                <td className="p-3">
+                                                                    <input
+                                                                        className="size-5"
+                                                                        type="checkbox"
+                                                                        aria-label={text.includeExpense(row.expense_id)}
+                                                                        checked={selectedExpenses.includes(
+                                                                            row.expense_id,
+                                                                        )}
+                                                                        onChange={(event) =>
+                                                                            setSelectedExpenses((current) =>
+                                                                                event.target.checked
+                                                                                    ? [...current, row.expense_id]
+                                                                                    : current.filter(
+                                                                                          (value) =>
+                                                                                              value !== row.expense_id,
+                                                                                      ),
+                                                                            )
+                                                                        }
+                                                                    />
+                                                                </td>
+                                                                <td className="p-3">{row.case_label}</td>
+                                                                <td className="p-3">
+                                                                    {row.incurred_on.split('-').reverse().join('/')}
+                                                                </td>
+                                                                <td className="whitespace-nowrap p-3">
+                                                                    {money(row.amount_cents)}
+                                                                </td>
+                                                            </tr>
+                                                        ))}
+                                                    </tbody>
+                                                </table>
+                                            </div>
+                                        </div>
+                                    )}
                                     <button
                                         className={`${button} justify-self-start`}
                                         type="button"
-                                        disabled={creating || !rows.some((row) => selected.includes(row.time_entry_id))}
-                                        onClick={() => submitDraft(Number(clientId), rows)}
+                                        disabled={
+                                            creating ||
+                                            (!rows.some((row) => selected.includes(row.time_entry_id)) &&
+                                                !expenseRows.some((row) => selectedExpenses.includes(row.expense_id)))
+                                        }
+                                        onClick={() => submitDraft(Number(clientId), rows, expenseRows)}
                                     >
                                         {text.createDraft}
                                     </button>
@@ -310,10 +408,23 @@ export default function InvoicingPage(props: Props) {
                                 </span>
                             </div>
                         ))}
-                        {!props.queue.length && !props.restricted.length && (
-                            <p className="text-sm text-slate-600">{text.noQueue}</p>
-                        )}
-                        <p className="text-xs text-slate-500">{text.pendingExpenses}</p>
+                        {props.restricted_expenses.map((row, index) => (
+                            <div
+                                key={`expense-${row.client_id}-${index}`}
+                                className="rounded-md bg-slate-50 p-3 text-sm"
+                            >
+                                <strong>{row.client_name}</strong>
+                                <span className="block">
+                                    {text.restrictedExpenseCount(row.count)} · {money(row.amount_cents)}
+                                </span>
+                            </div>
+                        ))}
+                        {!props.queue.length &&
+                            !props.expense_queue.length &&
+                            !props.restricted.length &&
+                            !props.restricted_expenses.length && (
+                                <p className="text-sm text-slate-600">{text.noQueue}</p>
+                            )}
                     </section>
                 )}
 
@@ -377,7 +488,8 @@ export default function InvoicingPage(props: Props) {
                                     <th className="p-3">{text.client}</th>
                                     <th className="p-3">{text.competence}</th>
                                     <th className="p-3">{text.status}</th>
-                                    <th className="p-3">{text.gross}</th>
+                                    <th className="p-3">{text.feeGross}</th>
+                                    <th className="p-3">{text.reimbursementSubtotal}</th>
                                     <th className="p-3">{text.net}</th>
                                     <th className="p-3">{text.actions}</th>
                                 </tr>
@@ -392,6 +504,7 @@ export default function InvoicingPage(props: Props) {
                                         <td className="p-3">{shortMonth(invoice.competence_month)}</td>
                                         <td className="p-3">{statusLabel(invoice.status)}</td>
                                         <td className="whitespace-nowrap p-3">{money(invoice.gross_cents)}</td>
+                                        <td className="whitespace-nowrap p-3">{money(invoice.expense_cents)}</td>
                                         <td className="whitespace-nowrap p-3">{money(invoice.net_cents)}</td>
                                         <td className="min-w-72 p-3">
                                             <div className="grid gap-3">
@@ -401,6 +514,9 @@ export default function InvoicingPage(props: Props) {
                                                             invoice={invoice}
                                                             items={props.drafts[invoice.id] ?? []}
                                                             queue={props.queue.filter(
+                                                                (row) => row.client_id === invoice.client_contact_id,
+                                                            )}
+                                                            expenseQueue={props.expense_queue.filter(
                                                                 (row) => row.client_id === invoice.client_contact_id,
                                                             )}
                                                             canAddManual={props.can_add_manual}
@@ -551,7 +667,12 @@ function EmitForm({
                 >
                     <option value="">{text.select}</option>
                     {categories
-                        .filter((category) => category.active && category.nature === 'receita')
+                        .filter(
+                            (category) =>
+                                category.active &&
+                                category.nature === 'receita' &&
+                                category.code !== 'reembolso_despesas',
+                        )
                         .map((category) => (
                             <option key={category.id} value={category.id}>
                                 {category.name}
@@ -685,15 +806,19 @@ function DraftEditor({
     invoice,
     items,
     queue,
+    expenseQueue,
     canAddManual,
 }: {
     invoice: Invoice;
     items: DraftItem[];
     queue: QueueItem[];
+    expenseQueue: ExpenseQueueItem[];
     canAddManual: boolean;
 }) {
     const addTime = useForm({ time_entry_id: '' });
+    const addExpense = useForm({ expense_id: '' });
     const manual = useForm({ description: '', amount_brl: '' });
+    const refreshExpense = useForm({ expense_ids: [] as number[] });
     const total = items.reduce((sum, item) => sum + BigInt(item.amount_cents), 0n);
     return (
         <section className="grid gap-3 rounded-md bg-slate-50 p-3" aria-label={text.draftEditor(invoice.id)}>
@@ -713,7 +838,9 @@ function DraftEditor({
                             <span>
                                 {item.kind === 'manual'
                                     ? item.description
-                                    : `${text.legalServices} · ${hours(item.quantity_minutes ?? 0)}`}{' '}
+                                    : item.kind === 'despesa'
+                                      ? text.reimbursementLine
+                                      : `${text.legalServices} · ${hours(item.quantity_minutes ?? 0)}`}{' '}
                                 — {money(item.amount_cents)}
                                 {item.kind === 'manual' && (
                                     <span role="status" className="mt-1 block text-xs text-amber-800">
@@ -721,22 +848,46 @@ function DraftEditor({
                                     </span>
                                 )}
                             </span>
-                            <button
-                                className={button}
-                                type="button"
-                                aria-label={
-                                    item.kind === 'manual'
-                                        ? text.removeManualItem(item.description)
-                                        : text.removeTimeItem
-                                }
-                                onClick={() =>
-                                    router.delete(`/erp/financeiro/faturamento/${invoice.id}/itens/${item.id}`, {
-                                        preserveScroll: true,
-                                    })
-                                }
-                            >
-                                {text.remove}
-                            </button>
+                            <div className="flex flex-wrap gap-2">
+                                {item.kind === 'despesa' && (
+                                    <button
+                                        className={button}
+                                        type="button"
+                                        disabled={refreshExpense.processing}
+                                        onClick={() =>
+                                            refreshExpense.patch(
+                                                `/erp/financeiro/faturamento/${invoice.id}/itens/${item.id}/despesa`,
+                                                { preserveScroll: true },
+                                            )
+                                        }
+                                    >
+                                        {text.refreshExpenseAmount}
+                                    </button>
+                                )}
+                                <button
+                                    className={button}
+                                    type="button"
+                                    aria-label={
+                                        item.kind === 'manual'
+                                            ? text.removeManualItem(item.description)
+                                            : item.kind === 'despesa'
+                                              ? text.removeExpense
+                                              : text.removeTimeItem
+                                    }
+                                    onClick={() =>
+                                        router.delete(`/erp/financeiro/faturamento/${invoice.id}/itens/${item.id}`, {
+                                            preserveScroll: true,
+                                        })
+                                    }
+                                >
+                                    {text.remove}
+                                </button>
+                            </div>
+                            {refreshExpense.errors.expense_ids && item.kind === 'despesa' && (
+                                <p role="alert" className="w-full text-sm text-red-700">
+                                    {refreshExpense.errors.expense_ids}
+                                </p>
+                            )}
                         </li>
                     ))}
                 </ul>
@@ -773,6 +924,39 @@ function DraftEditor({
                     {text.addHour}
                 </button>
             </form>
+            {expenseQueue.length > 0 && (
+                <form
+                    className="grid gap-2 border-t border-slate-200 pt-3 sm:grid-cols-[1fr_auto]"
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        addExpense.post(`/erp/financeiro/faturamento/${invoice.id}/itens/despesas`, {
+                            preserveScroll: true,
+                            onSuccess: () => addExpense.reset(),
+                        });
+                    }}
+                >
+                    <label className="grid gap-1 text-sm">
+                        {text.addReimbursableExpense}
+                        <select
+                            className={field}
+                            value={addExpense.data.expense_id}
+                            onChange={(event) => addExpense.setData('expense_id', event.target.value)}
+                            required
+                        >
+                            <option value="">{text.selectExpense}</option>
+                            {expenseQueue.map((row) => (
+                                <option key={row.expense_id} value={row.expense_id}>
+                                    {row.case_label} · {row.incurred_on.split('-').reverse().join('/')} ·{' '}
+                                    {money(row.amount_cents)}
+                                </option>
+                            ))}
+                        </select>
+                    </label>
+                    <button className={`${button} self-end`} disabled={addExpense.processing}>
+                        {text.addExpense}
+                    </button>
+                </form>
+            )}
             {canAddManual && (
                 <form
                     className="grid gap-2 border-t border-slate-200 pt-3"
