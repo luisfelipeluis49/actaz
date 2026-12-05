@@ -33,6 +33,10 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             CHECK (document_number IS NULL OR length(btrim(document_number)) BETWEEN 1 AND 40)
         )",
         "CREATE INDEX finance_titles_firm_due ON finance_titles (firm_id, kind, due_on, status)",
+        "CREATE FUNCTION finance_title_no_truncate() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION 'finance title records are retained'; END; $$",
+        "CREATE TRIGGER finance_titles_no_truncate BEFORE TRUNCATE ON finance_titles
+            FOR EACH STATEMENT EXECUTE FUNCTION finance_title_no_truncate()",
         "CREATE FUNCTION finance_title_category_guard() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN
                 IF NEW.nature IS DISTINCT FROM OLD.nature AND EXISTS (
@@ -74,14 +78,37 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             CHECK (reversed_by_entry_id IS NULL OR reversed_by_entry_id <> entry_id)
         )",
         "CREATE INDEX finance_title_settlements_active ON finance_title_settlements (firm_id, title_id) WHERE reversed_by_entry_id IS NULL",
+        "CREATE TRIGGER finance_title_settlements_no_truncate BEFORE TRUNCATE ON finance_title_settlements
+            FOR EACH STATEMENT EXECUTE FUNCTION finance_title_no_truncate()",
+        "CREATE FUNCTION guard_finance_title_settlement_reversal() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF NEW.reverses_entry_id IS NOT NULL
+                   AND current_setting('actaz.finance_title_settlement_undo', true) IS DISTINCT FROM 'on'
+                   AND EXISTS (SELECT 1 FROM finance_title_settlements
+                       WHERE firm_id = NEW.firm_id AND entry_id = NEW.reverses_entry_id
+                         AND reversed_by_entry_id IS NULL) THEN
+                    RAISE EXCEPTION 'settlement entries must be reversed through title settlement undo';
+                END IF;
+                RETURN NEW;
+            END; $$",
+        "CREATE TRIGGER finance_entries_title_settlement_reversal_guard BEFORE INSERT ON finance_entries
+            FOR EACH ROW EXECUTE FUNCTION guard_finance_title_settlement_reversal()",
         "CREATE FUNCTION finance_title_guard() RETURNS trigger LANGUAGE plpgsql AS $$
             DECLARE nature TEXT; expected_nature TEXT; category_active BOOLEAN; account_active BOOLEAN;
             BEGIN
                 IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'finance titles are retained'; END IF;
+                IF TG_OP = 'INSERT' AND NEW.status IS DISTINCT FROM 'aberto' THEN
+                    RAISE EXCEPTION 'new finance titles must start open';
+                END IF;
                 IF TG_OP = 'UPDATE' AND current_setting('actaz.finance_title_description_rotation', true) = 'on'
                    AND NEW.description IS DISTINCT FROM OLD.description
                    AND (to_jsonb(NEW) - 'description') = (to_jsonb(OLD) - 'description') THEN
                     RETURN NEW;
+                END IF;
+                IF TG_OP = 'UPDATE' AND (NEW.amount_cents, NEW.kind, NEW.firm_id, NEW.category_id)
+                   IS DISTINCT FROM (OLD.amount_cents, OLD.kind, OLD.firm_id, OLD.category_id)
+                   AND EXISTS (SELECT 1 FROM finance_title_settlements WHERE firm_id = OLD.firm_id AND title_id = OLD.id) THEN
+                    RAISE EXCEPTION 'settled title fields are immutable';
                 END IF;
                 IF TG_OP = 'INSERT' THEN
                     SELECT c.nature,c.active INTO nature,category_active FROM finance_categories c
@@ -103,11 +130,6 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
                         RAISE EXCEPTION 'finance title requires an active compatible category';
                     END IF;
                 END IF;
-                IF TG_OP = 'UPDATE' AND (NEW.amount_cents, NEW.kind, NEW.firm_id, NEW.category_id)
-                   IS DISTINCT FROM (OLD.amount_cents, OLD.kind, OLD.firm_id, OLD.category_id)
-                   AND EXISTS (SELECT 1 FROM finance_title_settlements WHERE firm_id = OLD.firm_id AND title_id = OLD.id) THEN
-                    RAISE EXCEPTION 'settled title fields are immutable';
-                END IF;
                 IF TG_OP = 'UPDATE' AND NEW.status IS DISTINCT FROM OLD.status
                    AND current_setting('actaz.finance_title_status', true) IS DISTINCT FROM 'on'
                    AND NEW.status <> 'cancelado' THEN
@@ -125,6 +147,9 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
                     entry finance_entries%ROWTYPE; reverse finance_entries%ROWTYPE;
             BEGIN
                 IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'finance title settlements are append-only'; END IF;
+                IF TG_OP = 'INSERT' AND NEW.reversed_by_entry_id IS NOT NULL THEN
+                    RAISE EXCEPTION 'new settlements cannot be pre-reversed';
+                END IF;
                 IF TG_OP = 'UPDATE' THEN
                     IF (NEW.firm_id, NEW.title_id, NEW.entry_id, NEW.principal_cents, NEW.acrescimo_cents,
                         NEW.desconto_cents, NEW.paid_on, NEW.created_at)
@@ -134,7 +159,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
                         RAISE EXCEPTION 'settlement reversal is append-only';
                     END IF;
                     SELECT * INTO reverse FROM finance_entries WHERE firm_id = OLD.firm_id AND id = NEW.reversed_by_entry_id;
-                    IF NOT FOUND OR reverse.reverses_entry_id <> OLD.entry_id THEN
+                    IF NOT FOUND OR reverse.reverses_entry_id IS DISTINCT FROM OLD.entry_id THEN
                         RAISE EXCEPTION 'settlement must reference its ledger reversal';
                     END IF;
                     RETURN NEW;

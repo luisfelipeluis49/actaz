@@ -109,6 +109,7 @@ export const financeText = {
         accountOrigin: 'Conta de origem',
         accountDestination: 'Conta de destino',
         reversalReasonPlaceholder: 'Motivo do estorno',
+        entrySettlementUndoHint: 'Use “Estornar baixa” no título para desfazer esta baixa.',
         renameCategory: 'Renomear categoria',
         saveCategory: 'Salvar',
         markActive: 'Ativa',

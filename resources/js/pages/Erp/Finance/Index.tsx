@@ -41,6 +41,7 @@ type Entry = {
     case_reference: string | null;
     reverses_entry_id: number | null;
     reversal_reason: string | null;
+    active_title_settlement_id: number | null;
     transfer_group_id: string | null;
 };
 type Props = {
@@ -672,9 +673,15 @@ export default function FinanceIndex({ firm, accounts, categories, entries, fisc
                                         </td>
                                         <td className="p-3 tabular-nums">{money(entry.amount_cents)}</td>
                                         <td className="p-3">
-                                            {canManage &&
+                                            {canManage && entry.active_title_settlement_id !== null ? (
+                                                <span className="block max-w-56 text-xs text-slate-600">
+                                                    {text.ui.entrySettlementUndoHint}
+                                                </span>
+                                            ) : (
+                                                canManage &&
                                                 !entry.reverses_entry_id &&
-                                                !reversedEntryIds.has(entry.id) && <ReverseButton id={entry.id} />}
+                                                !reversedEntryIds.has(entry.id) && <ReverseButton id={entry.id} />
+                                            )}
                                         </td>
                                     </tr>
                                 ))}

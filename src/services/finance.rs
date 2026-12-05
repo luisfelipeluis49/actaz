@@ -51,6 +51,7 @@ pub struct Entry {
     pub case_reference: Option<String>,
     pub reverses_entry_id: Option<i64>,
     pub reversal_reason: Option<String>,
+    pub active_title_settlement_id: Option<i64>,
     pub transfer_group_id: Option<String>,
 }
 
@@ -79,6 +80,7 @@ struct StoredEntry {
     legal_case_id: Option<i64>,
     reverses_entry_id: Option<i64>,
     reversal_reason: Option<String>,
+    active_title_settlement_id: Option<i64>,
     transfer_group_id: Option<String>,
 }
 
@@ -146,10 +148,12 @@ pub async fn entries(firm_id: i64) -> laravel::Result<Vec<Entry>> {
         c.nature, e.amount_cents, e.direction, e.occurred_on::text AS occurred_on,
         e.competence_month::text AS competence_month, e.description,
         l.contact_id, l.legal_case_id, e.reverses_entry_id, e.reversal_reason,
-        e.transfer_group_id::text AS transfer_group_id
+        ts.id AS active_title_settlement_id, e.transfer_group_id::text AS transfer_group_id
         FROM finance_entries e JOIN finance_accounts a ON a.firm_id = e.firm_id AND a.id = e.account_id
         JOIN finance_categories c ON c.firm_id = e.firm_id AND c.id = e.category_id
         LEFT JOIN finance_entry_links l ON l.firm_id = e.firm_id AND l.entry_id = e.id
+        LEFT JOIN finance_title_settlements ts ON ts.firm_id = e.firm_id AND ts.entry_id = e.id
+            AND ts.reversed_by_entry_id IS NULL
         WHERE e.firm_id = {firm_id} ORDER BY e.occurred_on DESC, e.id DESC LIMIT 500"
     )
     .select_as::<StoredEntry>()
@@ -173,6 +177,7 @@ pub async fn entries(firm_id: i64) -> laravel::Result<Vec<Entry>> {
                 case_reference: None,
                 reverses_entry_id: row.reverses_entry_id,
                 reversal_reason: row.reversal_reason,
+                active_title_settlement_id: row.active_title_settlement_id,
                 transfer_group_id: row.transfer_group_id,
             })
         })
@@ -600,6 +605,20 @@ pub async fn reverse_entry(
         };
         if originals.is_empty() || !originals.iter().any(|row| row.0 == id) {
             return Err(laravel::abort(404));
+        }
+        for (original_id, ..) in &originals {
+            if tx
+                .query("SELECT EXISTS (SELECT 1 FROM finance_title_settlements WHERE firm_id = $1 AND entry_id = $2 AND reversed_by_entry_id IS NULL)")
+                .bind(firm_id)
+                .bind(original_id)
+                .scalar::<bool>()
+                .await?
+                .unwrap_or(false)
+            {
+                let mut errors = InvalidInput::new();
+                errors.add("reason", "Esta baixa deve ser estornada pela tela do título.");
+                return Err(errors.into());
+            }
         }
         if originals.len() > 1 {
             originals.sort_by_key(|row| row.0);
@@ -1032,10 +1051,22 @@ pub async fn title_settlements(firm_id: i64, kind: &str) -> laravel::Result<Vec<
 }
 
 pub async fn create_titles(firm_id: i64, input: NewTitle<'_>) -> laravel::Result<Vec<i64>> {
+    if input.installments == 0 || input.installments > 60 {
+        let mut errors = InvalidInput::new();
+        errors.add("installments", "Informe de 1 a 60 parcelas.");
+        return Err(errors.into());
+    }
+    if input.amount_cents < i64::from(input.installments) {
+        let mut errors = InvalidInput::new();
+        errors.add(
+            "installments",
+            "O valor total deve permitir pelo menos R$ 0,01 em cada parcela.",
+        );
+        return Err(errors.into());
+    }
     if input.description.trim().is_empty()
         || input.description.chars().count() > 140
         || input.amount_cents <= 0
-        || !(1..=60).contains(&input.installments)
         || input
             .document_number
             .is_some_and(|value| value.trim().is_empty() || value.chars().count() > 40)
@@ -1294,6 +1325,11 @@ pub async fn settle_title(firm_id: i64, title_id: i64, input: NewSettlement<'_>)
 }
 
 pub async fn cancel_title(firm_id: i64, title_id: i64, reason: &str, audit_user_id: i64) -> laravel::Result<()> {
+    if reason.trim().is_empty() || reason.chars().count() > 160 {
+        let mut errors = InvalidInput::new();
+        errors.add("reason", "Informe o motivo do cancelamento (até 160 caracteres).");
+        return Err(errors.into());
+    }
     db::transaction(async |tx| {
         tx.query("SELECT id FROM firms WHERE id=$1 FOR UPDATE").bind(firm_id).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
         let row = tx.query("SELECT kind,status FROM finance_titles WHERE firm_id=$1 AND id=$2 FOR UPDATE").bind(firm_id).bind(title_id).select_one_as::<(String,String)>().await?.ok_or_else(|| laravel::abort(404))?;
@@ -1324,20 +1360,22 @@ pub async fn undo_title_settlement(
         tx.query("SELECT id FROM firms WHERE id=$1 FOR SHARE").bind(firm_id).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
         tx.query("SELECT id FROM finance_categories WHERE firm_id=$1 AND id=$2 FOR SHARE").bind(firm_id).bind(snapshot.2).select_as::<(i64,)>().await?;
         tx.query("SELECT id FROM finance_accounts WHERE firm_id=$1 AND id=$2 FOR SHARE").bind(firm_id).bind(snapshot.4).select_as::<(i64,)>().await?;
+        tx.query("SELECT id FROM finance_entries WHERE firm_id=$1 AND id=$2 FOR UPDATE")
+            .bind(firm_id).bind(snapshot.1).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
         tx.query("SELECT id FROM finance_titles WHERE firm_id=$1 AND id=$2 FOR UPDATE").bind(firm_id).bind(snapshot.0).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
         tx.query("SELECT id FROM finance_title_settlements WHERE firm_id=$1 AND id=$2 FOR UPDATE")
             .bind(firm_id).bind(settlement_id).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
-        tx.query("SELECT id FROM finance_entries WHERE firm_id=$1 AND id=$2 FOR UPDATE")
-            .bind(firm_id).bind(snapshot.1).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
         if tx.query("SELECT EXISTS(SELECT 1 FROM finance_entries WHERE firm_id=$1 AND reverses_entry_id=$2)")
             .bind(firm_id).bind(snapshot.1).scalar::<bool>().await?.unwrap_or(false) {
             let mut errors=InvalidInput::new(); errors.add("settlement_id", "Esta baixa já foi estornada."); return Err(errors.into());
         }
         let reverse_direction=if snapshot.6=="entrada" { "saida" } else { "entrada" };
+        tx.query("SET LOCAL actaz.finance_title_settlement_undo = 'on'").statement().await?;
         let reversal_id=tx.query("INSERT INTO finance_entries(firm_id,account_id,category_id,amount_cents,direction,occurred_on,competence_month,description,created_by,reverses_entry_id,reversal_reason)
             VALUES($1,$2,$3,$4,$5,$6::date,date_trunc('month',$6::date)::date,$7,$8,$9,'Estorno de baixa') RETURNING id")
             .bind(firm_id).bind(snapshot.4).bind(snapshot.2).bind(snapshot.5).bind(reverse_direction).bind(reversed_on)
             .bind(&encrypted).bind(created_by).bind(snapshot.1).insert_returning_id().await?.ok_or_else(|| laravel::abort(500))?;
+        tx.query("SET LOCAL actaz.finance_title_settlement_undo = 'off'").statement().await?;
         if let Some((contact_id,legal_case_id))=tx.query("SELECT contact_id,legal_case_id FROM finance_entry_links WHERE firm_id=$1 AND entry_id=$2")
             .bind(firm_id).bind(snapshot.1).select_one_as::<(Option<i64>,Option<i64>)>().await? {
             tx.query("INSERT INTO finance_entry_links(firm_id,entry_id,contact_id,legal_case_id) VALUES($1,$2,$3,$4)")

@@ -125,6 +125,36 @@ async fn settle(
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
+async fn ledger_entry(
+    firm_id: i64,
+    actor: &User,
+    account_id: i64,
+    category_id: i64,
+    amount: i64,
+    direction: &str,
+    occurred_on: &str,
+    competence_month: &str,
+) -> laravel::Result<i64> {
+    finance::create_entry(
+        firm_id,
+        finance::NewEntry {
+            account_id,
+            category_id,
+            amount_cents: amount,
+            direction,
+            occurred_on,
+            competence_month,
+            description: "Lançamento de teste",
+            contact_id: None,
+            legal_case_id: None,
+            created_by: member(firm_id, actor.id).await?,
+            audit_user_id: actor.id,
+        },
+    )
+    .await
+}
+
 async fn grant_finance(firm_id: i64, user_id: i64) -> laravel::Result<()> {
     let profile = query!("SELECT profile_id FROM firm_user WHERE firm_id={firm_id} AND user_id={user_id}")
         .scalar::<i64>()
@@ -200,6 +230,16 @@ async fn partial_full_settlement_status_extra_discount_and_undo_are_atomic(app: 
     )
     .await?[0];
     let first = settle(firm.id, id, &admin, account, 4_000, 500, 100, "2027-02-01").await?;
+    app.post(format!("/erp/financeiro/lancamentos/{first}/estornos"))
+        .acting_as(&admin)
+        .json(json!({"reason":"Ajuste","occurred_on":"2027-02-03"}))
+        .await
+        .assert_status(422);
+    let original = query!("SELECT account_id,category_id,amount_cents,direction,occurred_on::text,competence_month::text,created_by FROM finance_entries WHERE firm_id={firm.id} AND id={first}")
+        .select_one_as::<(i64,i64,i64,String,String,String,i64)>().await?.unwrap();
+    let reverse_direction = if original.3 == "entrada" { "saida" } else { "entrada" };
+    assert!(query!("INSERT INTO finance_entries (firm_id,account_id,category_id,amount_cents,direction,occurred_on,competence_month,description,created_by,reverses_entry_id,reversal_reason) VALUES ({firm.id},{original.0},{original.1},{original.2},{reverse_direction},{original.4},{original.5},'directo',{original.6},{first},'Ajuste')")
+        .insert().await.is_err());
     let settlement_audit=query!("SELECT metadata FROM activity_log WHERE firm_id={firm.id} AND action='finance.title.settled' AND subject_id={id}").scalar::<serde_json::Value>().await?.unwrap();
     assert_eq!(settlement_audit, json!({"kind":"receber"}));
     assert_eq!(
@@ -234,6 +274,7 @@ async fn partial_full_settlement_status_extra_discount_and_undo_are_atomic(app: 
             .await
             .is_err()
     );
+    assert!(finance::cancel_title(firm.id, id, "  ", admin.id).await.is_err());
     let settlement_id =
         query!("SELECT id FROM finance_title_settlements WHERE firm_id={firm.id} AND entry_id={second}")
             .scalar::<i64>()
@@ -299,6 +340,38 @@ async fn partial_full_settlement_status_extra_discount_and_undo_are_atomic(app: 
             .await
             .is_err()
     );
+    let payable_category = category(firm.id, "aluguel").await?;
+    assert!(
+        query!("UPDATE finance_titles SET kind='pagar' WHERE firm_id={firm.id} AND id={id}")
+            .update()
+            .await
+            .is_err()
+    );
+    let other_firm = create!(Firm::factory(){name:"Firma immutable"}).await?;
+    assert!(
+        query!("UPDATE finance_titles SET firm_id={other_firm.id} WHERE firm_id={firm.id} AND id={id}")
+            .update()
+            .await
+            .is_err()
+    );
+    let no_settlement = title(
+        firm.id,
+        &admin,
+        "pagar",
+        payable_category,
+        100,
+        "2027-05-01",
+        1,
+        None,
+        None,
+    )
+    .await?[0];
+    assert!(
+        query!("DELETE FROM finance_titles WHERE firm_id={firm.id} AND id={no_settlement}")
+            .delete()
+            .await
+            .is_err()
+    );
     Ok(())
 }
 
@@ -324,6 +397,129 @@ async fn over_settlement_is_rejected_even_when_requests_race(app: Application) -
     );
     assert_ne!(a.is_ok(), b.is_ok());
     assert_eq!(query!("SELECT COALESCE(sum(principal_cents),0)::bigint FROM finance_title_settlements WHERE firm_id={firm.id} AND title_id={id} AND reversed_by_entry_id IS NULL").scalar::<i64>().await?,Some(6_000));
+    Ok(())
+}
+
+#[laravel::test]
+async fn database_triggers_reject_non_open_titles_truncate_and_direct_over_settlement(
+    app: Application,
+) -> laravel::Result<()> {
+    let (firm, admin, _) = setup(&app).await?;
+    let category_id = category(firm.id, "aluguel").await?;
+    let member_id = member(firm.id, admin.id).await?;
+    for (status, reason) in [("quitado", None), ("cancelado", Some("Cancelado"))] {
+        assert!(query!("INSERT INTO finance_titles (firm_id,kind,category_id,description,issued_on,due_on,competence_month,amount_cents,created_by,status,cancellation_reason) VALUES ({firm.id},'pagar',{category_id},'invalid status','2027-01-01','2027-02-01','2027-01-01',100,{member_id},{status},{reason})")
+            .insert().await.is_err());
+    }
+    assert!(query!("TRUNCATE finance_titles").statement().await.is_err());
+    assert!(query!("TRUNCATE finance_title_settlements").statement().await.is_err());
+
+    let account = account(firm.id, &admin, "DB settlement guard").await?;
+    let id = title(
+        firm.id,
+        &admin,
+        "pagar",
+        category_id,
+        10_000,
+        "2027-02-15",
+        1,
+        None,
+        None,
+    )
+    .await?[0];
+    settle(firm.id, id, &admin, account, 6_000, 0, 0, "2027-02-01").await?;
+    let extra_entry = ledger_entry(
+        firm.id,
+        &admin,
+        account,
+        category_id,
+        5_000,
+        "saida",
+        "2027-02-02",
+        "2027-01-01",
+    )
+    .await?;
+    assert!(query!("INSERT INTO finance_title_settlements (firm_id,title_id,entry_id,principal_cents,acrescimo_cents,desconto_cents,paid_on) VALUES ({firm.id},{id},{extra_entry},5000,0,0,'2027-02-02')")
+        .insert().await.is_err());
+    Ok(())
+}
+
+#[laravel::test]
+async fn settlement_reversal_link_must_match_exact_entry_and_cannot_be_prepopulated(
+    app: Application,
+) -> laravel::Result<()> {
+    let (firm, admin, _) = setup(&app).await?;
+    let account = account(firm.id, &admin, "Reversal link checks").await?;
+    let category_id = category(firm.id, "aluguel").await?;
+    let title_id = title(
+        firm.id,
+        &admin,
+        "pagar",
+        category_id,
+        10_000,
+        "2027-03-01",
+        1,
+        None,
+        None,
+    )
+    .await?[0];
+    let settlement_entry = settle(firm.id, title_id, &admin, account, 1_000, 0, 0, "2027-02-01").await?;
+    let settlement_id =
+        query!("SELECT id FROM finance_title_settlements WHERE firm_id={firm.id} AND entry_id={settlement_entry}")
+            .scalar::<i64>()
+            .await?
+            .unwrap();
+
+    let plain_entry = ledger_entry(
+        firm.id,
+        &admin,
+        account,
+        category_id,
+        300,
+        "saida",
+        "2027-02-02",
+        "2027-01-01",
+    )
+    .await?;
+    assert!(query!("UPDATE finance_title_settlements SET reversed_by_entry_id={plain_entry} WHERE firm_id={firm.id} AND id={settlement_id}")
+        .update().await.is_err());
+
+    let unrelated_original = ledger_entry(
+        firm.id,
+        &admin,
+        account,
+        category_id,
+        400,
+        "saida",
+        "2027-02-03",
+        "2027-01-01",
+    )
+    .await?;
+    let wrong_reversal = finance::reverse_entry(
+        firm.id,
+        unrelated_original,
+        "Correção sem vínculo a título",
+        member(firm.id, admin.id).await?,
+        admin.id,
+        "2027-02-04",
+    )
+    .await?;
+    assert!(query!("UPDATE finance_title_settlements SET reversed_by_entry_id={wrong_reversal} WHERE firm_id={firm.id} AND id={settlement_id}")
+        .update().await.is_err());
+
+    let unused_entry = ledger_entry(
+        firm.id,
+        &admin,
+        account,
+        category_id,
+        1_000,
+        "saida",
+        "2027-02-05",
+        "2027-01-01",
+    )
+    .await?;
+    assert!(query!("INSERT INTO finance_title_settlements (firm_id,title_id,entry_id,principal_cents,acrescimo_cents,desconto_cents,paid_on,reversed_by_entry_id) VALUES ({firm.id},{title_id},{unused_entry},1000,0,0,'2027-02-05',{wrong_reversal})")
+        .insert().await.is_err());
     Ok(())
 }
 
@@ -388,6 +584,176 @@ async fn category_and_account_rules_and_overdue_use_sao_paulo_date(app: Applicat
 }
 
 #[laravel::test]
+async fn titles_reject_zero_value_installments_and_incompatible_finance_categories(
+    app: Application,
+) -> laravel::Result<()> {
+    let (firm, admin, _) = setup(&app).await?;
+    let payable_category = category(firm.id, "aluguel").await?;
+    assert!(
+        title(
+            firm.id,
+            &admin,
+            "pagar",
+            payable_category,
+            1,
+            "2027-03-01",
+            2,
+            None,
+            None
+        )
+        .await
+        .is_err()
+    );
+    let single = title(
+        firm.id,
+        &admin,
+        "pagar",
+        payable_category,
+        1,
+        "2027-03-01",
+        1,
+        None,
+        None,
+    )
+    .await?;
+    assert_eq!(single.len(), 1);
+    assert!(
+        title(
+            firm.id,
+            &admin,
+            "pagar",
+            payable_category,
+            100,
+            "2027-03-01",
+            61,
+            None,
+            None
+        )
+        .await
+        .is_err()
+    );
+
+    for (kind, code) in [
+        ("pagar", "transferencia_contas"),
+        ("receber", "transferencia_contas"),
+        ("pagar", "valores_terceiros"),
+        ("receber", "valores_terceiros"),
+    ] {
+        assert!(
+            title(
+                firm.id,
+                &admin,
+                kind,
+                category(firm.id, code).await?,
+                100,
+                "2027-03-01",
+                1,
+                None,
+                None,
+            )
+            .await
+            .is_err()
+        );
+    }
+
+    let response = app
+        .post(TITLES)
+        .acting_as(&admin)
+        .json(json!({"kind":"pagar","category_id":payable_category,"description":"Parcela mínima","issued_on":"2027-01-01","due_on":"2027-03-01","competence_month":"2027-01-01","amount_brl":"0,01","installments":2}))
+        .await;
+    response.assert_status(422);
+    assert!(
+        response
+            .text()
+            .contains("O valor total deve permitir pelo menos R$ 0,01 em cada parcela.")
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn settlement_rejects_nonpositive_net_amount(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup(&app).await?;
+    let account = account(firm.id, &admin, "Baixa líquida").await?;
+    let id = title(
+        firm.id,
+        &admin,
+        "receber",
+        category(firm.id, "honorarios_contratuais").await?,
+        1_000,
+        "2027-03-01",
+        1,
+        None,
+        None,
+    )
+    .await?[0];
+    assert!(
+        settle(firm.id, id, &admin, account, 1_000, 0, 1_000, "2027-02-01")
+            .await
+            .is_err()
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn undo_audits_exact_metadata_and_copies_both_title_links(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup(&app).await?;
+    let account = account(firm.id, &admin, "Estorno com links").await?;
+    let contact = create!(Contact::factory(){firm_id:firm.id,name:"Contato do título"}).await?;
+    let legal_case = create!(LegalCase::factory(){firm_id:firm.id,title:"Caso ligado ao título"}).await?;
+    let title_id = title(
+        firm.id,
+        &admin,
+        "receber",
+        category(firm.id, "honorarios_contratuais").await?,
+        2_000,
+        "2027-03-01",
+        1,
+        Some(contact.id),
+        Some(legal_case.id),
+    )
+    .await?[0];
+    let entry_id = settle(firm.id, title_id, &admin, account, 2_000, 0, 0, "2027-02-01").await?;
+    let settlement_id =
+        query!("SELECT id FROM finance_title_settlements WHERE firm_id={firm.id} AND entry_id={entry_id}")
+            .scalar::<i64>()
+            .await?
+            .unwrap();
+    let reversal_id = finance::undo_title_settlement(
+        firm.id,
+        settlement_id,
+        member(firm.id, admin.id).await?,
+        admin.id,
+        "2027-02-02",
+    )
+    .await?;
+    assert_eq!(
+        query!("SELECT reverses_entry_id FROM finance_entries WHERE firm_id={firm.id} AND id={reversal_id}")
+            .scalar::<i64>()
+            .await?,
+        Some(entry_id)
+    );
+    let reversal_link = query!(
+        "SELECT contact_id,legal_case_id FROM finance_entry_links WHERE firm_id={firm.id} AND entry_id={reversal_id}"
+    )
+    .select_one_as::<(Option<i64>, Option<i64>)>()
+    .await?
+    .unwrap();
+    assert_eq!(reversal_link, (Some(contact.id), Some(legal_case.id)));
+    let audit = query!("SELECT action,metadata FROM activity_log WHERE firm_id={firm.id} AND action='finance.title.settlement_reversed' AND subject_id={title_id}")
+        .select_one_as::<(String,serde_json::Value)>().await?.unwrap();
+    assert_eq!(
+        audit,
+        (
+            "finance.title.settlement_reversed".to_owned(),
+            json!({
+                "kind":"receber","settlement_id":settlement_id,"reversal_entry_id":reversal_id
+            })
+        )
+    );
+    Ok(())
+}
+
+#[laravel::test]
 async fn title_links_move_on_merge_and_disappear_on_erasure(app: Application) -> laravel::Result<()> {
     let (firm, admin, _) = setup(&app).await?;
     let source = create!(Contact::factory(){firm_id:firm.id,name:"Contato de origem"}).await?;
@@ -412,6 +778,7 @@ async fn title_links_move_on_merge_and_disappear_on_erasure(app: Application) ->
         Some(target.id)
     );
     let erase = create!(Contact::factory(){firm_id:firm.id,name:"Lead para eliminação"}).await?;
+    let retained_case = create!(LegalCase::factory(){firm_id:firm.id,title:"Processo mantido"}).await?;
     let erased = title(
         firm.id,
         &admin,
@@ -421,15 +788,17 @@ async fn title_links_move_on_merge_and_disappear_on_erasure(app: Application) ->
         "2027-03-01",
         1,
         Some(erase.id),
-        None,
+        Some(retained_case.id),
     )
     .await?[0];
     assert!(crm_retention::request_erasure(firm.id, erase.id, admin.id).await?);
     assert_eq!(
-        query!("SELECT count(*) FROM finance_title_links WHERE firm_id={firm.id} AND title_id={erased}")
-            .scalar::<i64>()
-            .await?,
-        Some(0)
+        query!(
+            "SELECT contact_id,legal_case_id FROM finance_title_links WHERE firm_id={firm.id} AND title_id={erased}"
+        )
+        .select_one_as::<(Option<i64>, Option<i64>)>()
+        .await?,
+        Some((None, Some(retained_case.id)))
     );
     Ok(())
 }
@@ -483,16 +852,26 @@ async fn finance_pages_mask_hidden_case_and_enforce_tenant_ids_and_permissions(
             .unwrap();
     query!("DELETE FROM profile_permission WHERE profile_id={supervised_profile} AND permission_id=(SELECT id FROM permissions WHERE key='law.cases.all.view')").delete().await?;
     let list = app.get(format!("{TITLES}?kind=receber")).acting_as(&supervised).await;
+    list.assert_status(200);
     let list_view = list.assert_ok().assert_inertia();
     list_view
         .equals("titles.0.description", "Processo restrito")
         .equals("titles.0.case_reference", "Processo restrito");
     assert!(list_view.prop("titles.0.legal_case_id").is_none());
+    assert!(
+        list_view
+            .prop("titles.0.document_number")
+            .is_some_and(|value| value.is_null())
+    );
+    assert!(list.text().contains("Processo restrito"));
+    assert!(!list.text().contains("DOC-47"));
     assert!(!list.text().contains("4000001-11.2027.8.26.0100"));
     let csv = app
         .get("/erp/financeiro/titulos.csv?kind=receber")
         .acting_as(&supervised)
         .await;
+    assert!(csv.text().contains("Processo restrito"));
+    assert!(!csv.text().contains("DOC-47"));
     assert!(!csv.text().contains("4000001-11.2027.8.26.0100"));
     for (key, value) in [
         ("category_id", other_category),
@@ -508,7 +887,66 @@ async fn finance_pages_mask_hidden_case_and_enforce_tenant_ids_and_permissions(
             .await
             .assert_status(404);
     }
+    app.post(TITLES)
+        .acting_as(&admin)
+        .json(json!({"kind":"invalido","category_id":other_category}))
+        .await
+        .assert_status(404);
+    app.get(format!("{TITLES}?kind=invalido&category_id={other_category}"))
+        .acting_as(&admin)
+        .await
+        .assert_status(404);
+    app.get(format!("{TITLES}.csv?kind=invalido&category_id={other_category}"))
+        .acting_as(&admin)
+        .await
+        .assert_status(404);
+    let local_title = title(
+        firm.id,
+        &admin,
+        "receber",
+        local_category,
+        2_000,
+        "2027-04-01",
+        1,
+        None,
+        None,
+    )
+    .await?[0];
+    app.post(format!("{TITLES}/{local_title}/baixas"))
+        .acting_as(&admin)
+        .json(json!({"account_id":other_account,"principal_brl":"1,00","acrescimo_brl":"0,00","desconto_brl":"0,00","paid_on":"2027-03-01"}))
+        .await
+        .assert_status(404);
     app.post(TITLES).acting_as(&supervised).json(json!({"kind":"receber","category_id":local_category,"description":"não pode","issued_on":"bad","due_on":"bad","competence_month":"bad","amount_brl":"bad","installments":1,"legal_case_id":case.id})).await.assert_status(404);
+    let hidden_entry = settle(firm.id, hidden_id, &admin, local_account, 500, 0, 0, "2027-03-02").await?;
+    let hidden_settlement =
+        query!("SELECT id FROM finance_title_settlements WHERE firm_id={firm.id} AND entry_id={hidden_entry}")
+            .scalar::<i64>()
+            .await?
+            .unwrap();
+    let ledger = app
+        .get("/erp/financeiro")
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia();
+    assert!(ledger.prop("entries").unwrap().as_array().unwrap().iter().any(|entry| {
+        entry["id"] == json!(hidden_entry) && entry["active_title_settlement_id"] == json!(hidden_settlement)
+    }));
+    app.post(format!("{TITLES}/{hidden_id}/baixas"))
+        .acting_as(&supervised)
+        .json(json!({"account_id":local_account,"principal_brl":"1,00","acrescimo_brl":"0,00","desconto_brl":"0,00","paid_on":"2027-03-03"}))
+        .await
+        .assert_status(404);
+    app.post(format!("{TITLES}/{hidden_id}/cancelamentos"))
+        .acting_as(&supervised)
+        .json(json!({"reason":"Cancelamento"}))
+        .await
+        .assert_status(404);
+    app.post(format!("/erp/financeiro/baixas/{hidden_settlement}/estornos"))
+        .acting_as(&supervised)
+        .await
+        .assert_status(404);
     let foreign_title = title(
         other.id,
         &admin,
@@ -526,6 +964,16 @@ async fn finance_pages_mask_hidden_case_and_enforce_tenant_ids_and_permissions(
         .json(json!({}))
         .await
         .assert_status(404);
+    let foreign_entry = settle(other.id, foreign_title, &admin, other_account, 500, 0, 0, "2027-03-02").await?;
+    let foreign_settlement =
+        query!("SELECT id FROM finance_title_settlements WHERE firm_id={other.id} AND entry_id={foreign_entry}")
+            .scalar::<i64>()
+            .await?
+            .unwrap();
+    app.post(format!("/erp/financeiro/baixas/{foreign_settlement}/estornos"))
+        .acting_as(&admin)
+        .await
+        .assert_status(404);
     let collaborator = user("colaborador").await?;
     let collaborator_profile =
         query!("SELECT profile_id FROM firm_user WHERE firm_id={firm.id} AND user_id={collaborator.id}")
@@ -534,6 +982,11 @@ async fn finance_pages_mask_hidden_case_and_enforce_tenant_ids_and_permissions(
             .unwrap();
     query!("DELETE FROM profile_permission WHERE profile_id={collaborator_profile} AND permission_id=(SELECT id FROM permissions WHERE key='finance.view')").delete().await?;
     app.get(TITLES).acting_as(&collaborator).await.assert_status(403);
+    app.post(TITLES)
+        .acting_as(&collaborator)
+        .json(json!({}))
+        .await
+        .assert_status(403);
     let created=app.post(TITLES).acting_as(&admin).json(json!({"kind":"pagar","category_id":category(firm.id,"aluguel").await?,
         "description":"Criado pela rota","issued_on":"2027-01-01","due_on":"2027-05-01","competence_month":"2027-01-01","amount_brl":"12,34","installments":1})).await;
     created.assert_redirect();

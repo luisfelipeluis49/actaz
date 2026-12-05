@@ -34,7 +34,6 @@ pub fn routes(route: &mut Router) {
     route.post("/erp/financeiro/titulos/{id}/cancelamentos", cancel_title);
 }
 
-#[laravel::query]
 struct TitleFilters {
     kind: Option<String>,
     status: Option<String>,
@@ -45,7 +44,19 @@ struct TitleFilters {
     contact_id: Option<i64>,
 }
 
+#[laravel::query]
+struct TitleFilterTargets {
+    kind: Option<Value>,
+    status: Option<Value>,
+    overdue: Option<Value>,
+    due_from: Option<Value>,
+    due_until: Option<Value>,
+    category_id: Option<Value>,
+    contact_id: Option<Value>,
+}
+
 #[laravel::input]
+#[validate(authenticated)]
 struct TitleInput {
     kind: String,
     category_id: i64,
@@ -59,6 +70,15 @@ struct TitleInput {
     competence_month: String,
     amount_brl: String,
     installments: u8,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+struct TitleTargets {
+    category_id: Option<Value>,
+    default_account_id: Option<Value>,
+    contact_id: Option<Value>,
+    legal_case_id: Option<Value>,
 }
 
 #[laravel::input]
@@ -78,18 +98,8 @@ struct TitleCancellationInput {
 async fn title_index(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::view, ctx.firm.id).await?;
-    let filters = request.query::<TitleFilters>().await?;
-    let kind = filters.kind.as_deref().unwrap_or("pagar");
-    if !["pagar", "receber"].contains(&kind) {
-        return Err(field_error("kind", "Selecione contas a pagar ou a receber."));
-    }
-    if let Some(id) = filters.category_id {
-        ensure_exists(ctx.firm.id, "finance_categories", id).await?;
-    }
-    if let Some(id) = filters.contact_id {
-        ensure_exists(ctx.firm.id, "contacts", id).await?;
-    }
-    validate_title_filters(&filters)?;
+    let (kind, filters) = title_filters(&request, ctx.firm.id).await?;
+    let kind = kind.as_str();
     let mut titles = masked_titles(&user, ctx.firm.id, kind).await?;
     apply_title_filters(&mut titles, &filters);
     let accounts = finance::accounts(ctx.firm.id).await?;
@@ -140,19 +150,8 @@ async fn title_index(Authenticated(user): Authenticated<User>, request: Request)
 async fn export_titles(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::view, ctx.firm.id).await?;
-    let filters = request.query::<TitleFilters>().await?;
-    let kind = filters.kind.as_deref().unwrap_or("pagar");
-    if !["pagar", "receber"].contains(&kind) {
-        return Err(field_error("kind", "Selecione um tipo válido."));
-    }
-    if let Some(id) = filters.category_id {
-        ensure_exists(ctx.firm.id, "finance_categories", id).await?;
-    }
-    if let Some(id) = filters.contact_id {
-        ensure_exists(ctx.firm.id, "contacts", id).await?;
-    }
-    validate_title_filters(&filters)?;
-    let mut titles = masked_titles(&user, ctx.firm.id, kind).await?;
+    let (kind, filters) = title_filters(&request, ctx.firm.id).await?;
+    let mut titles = masked_titles(&user, ctx.firm.id, &kind).await?;
     apply_title_filters(&mut titles, &filters);
     let mut csv = vec!["id,tipo,categoria,descricao,documento,vencimento,competencia,valor_centavos,pago_centavos,saldo_centavos,status,contato,processo".to_owned()];
     for title in titles {
@@ -186,24 +185,23 @@ async fn export_titles(Authenticated(user): Authenticated<User>, request: Reques
 async fn create_title(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
-    let input: TitleInput = request.parse()?;
-    if input.category_id > 0 {
-        ensure_exists(ctx.firm.id, "finance_categories", input.category_id).await?;
-    } else {
-        return Err(laravel::abort(404));
+    let targets: TitleTargets = request.parse()?;
+    if let Some(id) = target_id(targets.category_id.as_ref()) {
+        ensure_exists(ctx.firm.id, "finance_categories", id).await?;
     }
-    if let Some(id) = input.default_account_id {
+    if let Some(id) = target_id(targets.default_account_id.as_ref()) {
         ensure_exists(ctx.firm.id, "finance_accounts", id).await?;
     }
-    if let Some(id) = input.contact_id {
+    if let Some(id) = target_id(targets.contact_id.as_ref()) {
         ensure_exists(ctx.firm.id, "contacts", id).await?;
     }
-    if let Some(id) = input.legal_case_id {
+    if let Some(id) = target_id(targets.legal_case_id.as_ref()) {
         ensure_exists(ctx.firm.id, "legal_cases", id).await?;
         if !LegalCase::can_view_id(user.id, ctx.firm.id, Some(id)).await? {
             return Err(laravel::abort(404));
         }
     }
+    let input: TitleInput = request.parse()?;
     let amount = finance::parse_brl_cents(&input.amount_brl);
     if !["pagar", "receber"].contains(&input.kind.as_str())
         || !(2..=60).contains(&input.installments) && input.installments != 1
@@ -221,6 +219,12 @@ async fn create_title(Authenticated(user): Authenticated<User>, request: Request
         return Err(field_error(
             "amount_brl",
             "Confira os dados do título e os valores no formato brasileiro.",
+        ));
+    }
+    if amount.is_some_and(|value| value < i64::from(input.installments)) {
+        return Err(field_error(
+            "installments",
+            "O valor total deve permitir pelo menos R$ 0,01 em cada parcela.",
         ));
     }
     let member_id = finance_member_id(ctx.firm.id, user.id).await?;
@@ -339,6 +343,7 @@ async fn masked_titles(user: &User, firm_id: i64, kind: &str) -> laravel::Result
         if !LegalCase::can_view_id(user.id, firm_id, Some(case_id)).await? {
             title.case_reference = Some("Processo restrito".to_owned());
             title.description = "Processo restrito".to_owned();
+            title.document_number = None;
             continue;
         }
         let case = LegalCase::query()
@@ -353,6 +358,7 @@ async fn masked_titles(user: &User, firm_id: i64, kind: &str) -> laravel::Result
             } else {
                 title.case_reference = Some("Processo restrito".to_owned());
                 title.description = "Processo restrito".to_owned();
+                title.document_number = None;
             }
         }
     }
@@ -379,6 +385,66 @@ async fn finance_member_id(firm_id: i64, user_id: i64) -> laravel::Result<i64> {
         .scalar::<i64>()
         .await?
         .ok_or_else(|| laravel::abort(404))
+}
+
+async fn title_filters(request: &Request, firm_id: i64) -> laravel::Result<(String, TitleFilters)> {
+    let raw: TitleFilterTargets = request.query().await?;
+    let category_id = target_id(raw.category_id.as_ref());
+    let contact_id = target_id(raw.contact_id.as_ref());
+    if let Some(id) = category_id {
+        ensure_exists(firm_id, "finance_categories", id).await?;
+    }
+    if let Some(id) = contact_id {
+        ensure_exists(firm_id, "contacts", id).await?;
+    }
+    if raw_target_is_present(raw.category_id.as_ref()) && category_id.is_none() {
+        return Err(field_error("category_id", "Informe uma categoria válida."));
+    }
+    if raw_target_is_present(raw.contact_id.as_ref()) && contact_id.is_none() {
+        return Err(field_error("contact_id", "Informe um contato válido."));
+    }
+    let kind = raw_filter_text(raw.kind.as_ref(), "kind")?;
+    let status = raw_filter_text(raw.status.as_ref(), "status")?;
+    let due_from = raw_filter_text(raw.due_from.as_ref(), "due_from")?;
+    let due_until = raw_filter_text(raw.due_until.as_ref(), "due_until")?;
+    let overdue = match raw_filter_text(raw.overdue.as_ref(), "overdue")?.as_deref() {
+        None => None,
+        Some("true") => Some(true),
+        Some("false") => Some(false),
+        Some(_) => return Err(field_error("overdue", "Selecione um filtro de vencimento válido.")),
+    };
+    let filters = TitleFilters {
+        kind,
+        status,
+        overdue,
+        due_from,
+        due_until,
+        category_id,
+        contact_id,
+    };
+    let kind = filters.kind.as_deref().unwrap_or("pagar");
+    if !["pagar", "receber"].contains(&kind) {
+        return Err(field_error("kind", "Selecione contas a pagar ou a receber."));
+    }
+    validate_title_filters(&filters)?;
+    Ok((kind.to_owned(), filters))
+}
+
+fn raw_filter_text(value: Option<&Value>, field: &str) -> laravel::Result<Option<String>> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) if value.is_empty() => Ok(None),
+        Some(Value::String(value)) => Ok(Some(value.clone())),
+        _ => Err(field_error(field, "Informe um valor válido para este filtro.")),
+    }
+}
+
+fn raw_target_is_present(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => false,
+        Some(Value::String(value)) => !value.is_empty(),
+        Some(_) => true,
+    }
 }
 
 fn validate_title_filters(filters: &TitleFilters) -> laravel::Result<()> {
