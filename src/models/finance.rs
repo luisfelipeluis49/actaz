@@ -1,8 +1,6 @@
 use laravel::auth::policy;
 use laravel::model::model;
-use laravel::time::Timestamp;
-
-use civil::Date;
+use laravel::time::{Timestamp, civil::Date};
 
 use super::{FirmUser, Profile, User};
 

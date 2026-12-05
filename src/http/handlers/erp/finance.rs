@@ -1,7 +1,7 @@
 //! Finance routes for rule 8, rule 20's minimum Livro-Caixa export, rules 21 and 22.
 use laravel::auth::Authenticated;
 use laravel::db;
-use laravel::http::Download;
+use laravel::http::{Download, UploadedFile};
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde::Serialize;
@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{FinancePolicy, LegalCase, LegalCasePolicy, SealedCaseView, User};
-use crate::services::{crm_funnel::field_error, finance};
+use crate::services::{bank_reconciliation, crm_funnel::field_error, finance};
 
 const PATH: &str = "/erp/financeiro";
 
@@ -32,6 +32,29 @@ pub fn routes(route: &mut Router) {
     route.post("/erp/financeiro/titulos/{id}/baixas", settle_title);
     route.post("/erp/financeiro/baixas/{id}/estornos", undo_title_settlement);
     route.post("/erp/financeiro/titulos/{id}/cancelamentos", cancel_title);
+    route.get("/erp/financeiro/conciliacao", reconciliation_index);
+    route.get("/erp/financeiro/conciliacao/importacoes/{id}", reconciliation_import);
+    route.post("/erp/financeiro/conciliacao/importacoes", import_statement);
+    route.post(
+        "/erp/financeiro/conciliacao/linhas/{id}/conciliar",
+        confirm_reconciliation,
+    );
+    route.post(
+        "/erp/financeiro/conciliacao/linhas/{id}/lancamento",
+        create_reconciliation_entry,
+    );
+    route.post(
+        "/erp/financeiro/conciliacao/linhas/{id}/ignorar",
+        ignore_reconciliation_line,
+    );
+    route.post(
+        "/erp/financeiro/conciliacao/linhas/{id}/reativar",
+        unignore_reconciliation_line,
+    );
+    route.post(
+        "/erp/financeiro/conciliacao/linhas/{id}/desfazer",
+        unmatch_reconciliation_line,
+    );
 }
 
 struct TitleFilters {
@@ -935,6 +958,261 @@ async fn update_fiscal_profile(
     Ok(Redirect::to(PATH))
 }
 
+#[derive(Serialize, laravel::db::FromRow)]
+struct ImportDetails {
+    id: i64,
+    account_id: i64,
+    period_from: String,
+    period_to: String,
+    file_kind: String,
+    line_count: i32,
+    closing_balance_cents: Option<String>,
+}
+
+async fn reconciliation_import(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+) -> laravel::Result<Response> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::view, ctx.firm.id).await?;
+    ensure_exists(ctx.firm.id, "bank_statement_imports", id).await?;
+    let details = db::query!(
+        "SELECT id, account_id, period_from::text AS period_from, period_to::text AS period_to,
+        file_kind, line_count, closing_balance_cents::text AS closing_balance_cents
+        FROM bank_statement_imports WHERE firm_id = {ctx.firm.id} AND id = {id}"
+    )
+    .select_one_as::<ImportDetails>()
+    .await?
+    .ok_or_else(|| laravel::abort(404))?;
+    Ok(Json(details)
+        .with_headers([
+            ("cache-control", "private, no-store"),
+            ("x-content-type-options", "nosniff"),
+        ])
+        .into_response())
+}
+
+#[laravel::query]
+struct ReconciliationFilters {
+    account_id: Option<i64>,
+    from: Option<String>,
+    until: Option<String>,
+}
+
+async fn reconciliation_index(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Page> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::view, ctx.firm.id).await?;
+    let filters = request.query::<ReconciliationFilters>().await?;
+    let accounts = finance::accounts(ctx.firm.id).await?;
+    let month = db::query!("SELECT to_char(CURRENT_DATE, 'YYYY-MM')")
+        .scalar::<String>()
+        .await?
+        .ok_or_else(|| laravel::abort(500))?;
+    let selected_account_id = filters
+        .account_id
+        .or_else(|| accounts.iter().find(|account| account.active).map(|account| account.id));
+    if let Some(account_id) = selected_account_id {
+        ensure_exists(ctx.firm.id, "finance_accounts", account_id).await?;
+    }
+    let from = filters.from.as_deref().unwrap_or(&month);
+    let until = filters.until.as_deref().unwrap_or(&month);
+    if !valid_month(from) || !valid_month(until) || from > until {
+        return Err(field_error("from", "Informe um intervalo mensal válido."));
+    }
+    let categories = finance::categories(ctx.firm.id).await?;
+    let (pending_lines, reconciled_lines, ignored_lines, summary) = if let Some(account_id) = selected_account_id {
+        (
+            bank_reconciliation::statement_lines(ctx.firm.id, account_id, "pendente").await?,
+            bank_reconciliation::statement_lines(ctx.firm.id, account_id, "conciliado").await?,
+            bank_reconciliation::statement_lines(ctx.firm.id, account_id, "ignorado").await?,
+            Some(bank_reconciliation::summary(ctx.firm.id, account_id, from, until).await?),
+        )
+    } else {
+        (Vec::new(), Vec::new(), Vec::new(), None)
+    };
+    let can_manage = FinancePolicy::manage(&user, ctx.firm.id).await;
+    Ok(inertia::render(
+        "Erp/Finance/Reconciliation",
+        props! {
+            firm => ctx.firm,
+            accounts => accounts,
+            categories => categories,
+            selected_account_id => selected_account_id,
+            filters => json!({"from": from, "until": until}),
+            pending_lines => pending_lines,
+            reconciled_lines => reconciled_lines,
+            ignored_lines => ignored_lines,
+            summary => summary,
+            can_manage => can_manage,
+        },
+    )
+    .without_ssr()
+    .encrypt_history(true)
+    .with_header("cache-control", "private, no-store"))
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+struct ImportStatementInput {
+    account_id: i64,
+    #[validate(
+        required.message("Selecione um arquivo OFX ou CSV."),
+        extensions("csv", "ofx", "xml").message("Envie um arquivo OFX ou CSV."),
+        max_kilobytes(2048).message("O arquivo deve ter no máximo 2 MB.")
+    )]
+    statement: UploadedFile,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+struct ImportTargets {
+    account_id: Option<Value>,
+}
+
+async fn import_statement(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    let ImportTargets { account_id } = request.parse()?;
+    if let Some(id) = target_id(account_id.as_ref()) {
+        ensure_exists(ctx.firm.id, "finance_accounts", id).await?;
+    }
+    let input: ImportStatementInput = request.validate().await?;
+    if input.statement.size() as usize > bank_reconciliation::MAX_FILE_BYTES {
+        return Err(field_error("statement", "O arquivo deve ter no máximo 2 MB."));
+    }
+    let bytes = input.statement.bytes().await?;
+    let parsed = bank_reconciliation::parse_statement(&bytes)
+        .map_err(|_| field_error("statement", "O arquivo não segue o layout OFX ou CSV esperado."))?;
+    let from = parsed.period_from[..7].to_owned();
+    let until = parsed.period_to[..7].to_owned();
+    let result =
+        bank_reconciliation::import_statement(ctx.firm.id, input.account_id, parsed, ctx.membership.id, user.id)
+            .await?;
+    Ok(Redirect::to(format!(
+        "{PATH}/conciliacao?account_id={}&from={from}&until={until}",
+        input.account_id
+    ))
+    .with(
+        "status",
+        format!(
+            "{} linhas importadas; {} duplicadas ignoradas.",
+            result.imported, result.skipped
+        ),
+    ))
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+struct EntryTarget {
+    entry_id: Option<Value>,
+}
+
+async fn confirm_reconciliation(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    request: Request,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    ensure_exists(ctx.firm.id, "bank_statement_lines", id).await?;
+    let target: EntryTarget = request.parse()?;
+    if let Some(entry_id) = target_id(target.entry_id.as_ref()) {
+        ensure_exists(ctx.firm.id, "finance_entries", entry_id).await?;
+    }
+    let input: EntryTargetInput = request.validate().await?;
+    let account_id = statement_line_account(ctx.firm.id, id).await?;
+    bank_reconciliation::confirm_match(ctx.firm.id, id, input.entry_id, ctx.membership.id, user.id).await?;
+    Ok(Redirect::to(format!("{PATH}/conciliacao?account_id={account_id}")))
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+struct EntryTargetInput {
+    entry_id: i64,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+struct CategoryTarget {
+    category_id: Option<Value>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+struct CategoryTargetInput {
+    category_id: i64,
+}
+
+async fn create_reconciliation_entry(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    request: Request,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    ensure_exists(ctx.firm.id, "bank_statement_lines", id).await?;
+    let target: CategoryTarget = request.parse()?;
+    if let Some(category_id) = target_id(target.category_id.as_ref()) {
+        ensure_exists(ctx.firm.id, "finance_categories", category_id).await?;
+    }
+    let input: CategoryTargetInput = request.validate().await?;
+    let account_id = statement_line_account(ctx.firm.id, id).await?;
+    bank_reconciliation::create_from_line(ctx.firm.id, id, input.category_id, ctx.membership.id, user.id).await?;
+    Ok(Redirect::to(format!("{PATH}/conciliacao?account_id={account_id}")))
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+struct IgnoreLineInput {
+    #[validate(required.message("Informe o motivo."), max_length(160).message("Use até 160 caracteres."))]
+    reason: String,
+}
+
+async fn ignore_reconciliation_line(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    request: Request,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    ensure_exists(ctx.firm.id, "bank_statement_lines", id).await?;
+    let input: IgnoreLineInput = request.validate().await?;
+    let account_id = statement_line_account(ctx.firm.id, id).await?;
+    bank_reconciliation::ignore_line(ctx.firm.id, id, input.reason.trim(), true, user.id).await?;
+    Ok(Redirect::to(format!("{PATH}/conciliacao?account_id={account_id}")))
+}
+
+async fn unignore_reconciliation_line(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    ensure_exists(ctx.firm.id, "bank_statement_lines", id).await?;
+    let account_id = statement_line_account(ctx.firm.id, id).await?;
+    bank_reconciliation::ignore_line(ctx.firm.id, id, "", false, user.id).await?;
+    Ok(Redirect::to(format!("{PATH}/conciliacao?account_id={account_id}")))
+}
+
+async fn unmatch_reconciliation_line(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    ensure_exists(ctx.firm.id, "bank_statement_lines", id).await?;
+    let account_id = statement_line_account(ctx.firm.id, id).await?;
+    bank_reconciliation::unmatch(ctx.firm.id, id, ctx.membership.id, user.id).await?;
+    Ok(Redirect::to(format!("{PATH}/conciliacao?account_id={account_id}")))
+}
+
+async fn statement_line_account(firm_id: i64, line_id: i64) -> laravel::Result<i64> {
+    db::query!("SELECT account_id FROM bank_statement_lines WHERE firm_id = {firm_id} AND id = {line_id}")
+        .scalar::<i64>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))
+}
+
 #[laravel::query]
 struct BookFilters {
     from: String,
@@ -1056,6 +1334,18 @@ async fn ensure_exists(firm_id: i64, table: &'static str, id: i64) -> laravel::R
             .select_as::<(i64,)>()
             .await?
             .is_empty(),
+        "bank_statement_imports" => {
+            !db::query!("SELECT id FROM bank_statement_imports WHERE firm_id = {firm_id} AND id = {id}")
+                .select_as::<(i64,)>()
+                .await?
+                .is_empty()
+        }
+        "bank_statement_lines" => {
+            !db::query!("SELECT id FROM bank_statement_lines WHERE firm_id = {firm_id} AND id = {id}")
+                .select_as::<(i64,)>()
+                .await?
+                .is_empty()
+        }
         "contacts" => !db::query!("SELECT id FROM contacts WHERE firm_id = {firm_id} AND id = {id}")
             .select_as::<(i64,)>()
             .await?

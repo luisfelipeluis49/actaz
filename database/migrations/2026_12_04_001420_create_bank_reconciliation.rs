@@ -21,6 +21,16 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         )",
         "CREATE INDEX bank_statement_imports_account_period
             ON bank_statement_imports (firm_id, account_id, period_from, period_to)",
+        "CREATE FUNCTION bank_statement_import_account_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF NOT EXISTS (SELECT 1 FROM finance_accounts WHERE firm_id = NEW.firm_id AND id = NEW.account_id AND active) THEN
+                    RAISE EXCEPTION 'bank statement import requires an active account';
+                END IF;
+                RETURN NEW;
+            END;
+        $$",
+        "CREATE TRIGGER bank_statement_imports_account_guard BEFORE INSERT ON bank_statement_imports
+            FOR EACH ROW EXECUTE FUNCTION bank_statement_import_account_guard()",
         "CREATE TABLE bank_statement_lines (
             id BIGSERIAL PRIMARY KEY,
             firm_id BIGINT NOT NULL REFERENCES firms(id) ON DELETE RESTRICT,
@@ -49,8 +59,12 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
                     NEW.firm_id IS DISTINCT FROM OLD.firm_id OR NEW.import_id IS DISTINCT FROM OLD.import_id
                     OR NEW.account_id IS DISTINCT FROM OLD.account_id OR NEW.posted_on IS DISTINCT FROM OLD.posted_on
                     OR NEW.amount_cents IS DISTINCT FROM OLD.amount_cents OR NEW.bank_txn_id IS DISTINCT FROM OLD.bank_txn_id
-                    OR NEW.memo_encrypted IS DISTINCT FROM OLD.memo_encrypted OR NEW.created_at IS DISTINCT FROM OLD.created_at
+                    OR NEW.created_at IS DISTINCT FROM OLD.created_at
                 ) THEN RAISE EXCEPTION 'bank statement lines are immutable'; END IF;
+                IF TG_OP = 'UPDATE' AND NEW.memo_encrypted IS DISTINCT FROM OLD.memo_encrypted
+                    AND current_setting('actaz.bank_statement_memo_rotation', true) IS DISTINCT FROM 'on' THEN
+                    RAISE EXCEPTION 'bank statement memos are immutable outside key rotation';
+                END IF;
                 IF TG_OP = 'INSERT' AND (NEW.status <> 'pendente' OR NEW.ignored_reason IS NOT NULL OR NOT EXISTS (
                     SELECT 1 FROM finance_accounts a JOIN bank_statement_imports i
                     ON i.firm_id = a.firm_id AND i.account_id = a.id
@@ -63,6 +77,10 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
                         AND NOT EXISTS (SELECT 1 FROM bank_reconciliation_matches
                             WHERE firm_id = OLD.firm_id AND line_id = OLD.id AND unmatched_at IS NULL))
                 ) THEN RAISE EXCEPTION 'invalid bank statement line status transition'; END IF;
+                IF TG_OP = 'UPDATE' AND NEW.status = 'conciliado' AND NOT EXISTS (
+                    SELECT 1 FROM bank_reconciliation_matches WHERE firm_id = NEW.firm_id
+                    AND line_id = NEW.id AND unmatched_at IS NULL
+                ) THEN RAISE EXCEPTION 'a line can be reconciled only by an active match'; END IF;
                 RETURN NEW;
             END;
         $$",
@@ -120,7 +138,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
                 RETURN NEW;
             END;
         $$",
-        "CREATE TRIGGER bank_reconciliation_matches_guard BEFORE INSERT OR UPDATE OR DELETE ON bank_reconciliation_matches
+        "CREATE TRIGGER bank_reconciliation_matches_guard AFTER INSERT OR UPDATE OR DELETE ON bank_reconciliation_matches
             FOR EACH ROW EXECUTE FUNCTION bank_reconciliation_match_guard()",
         "CREATE FUNCTION bank_reconciliation_block_matched_reversal() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN
