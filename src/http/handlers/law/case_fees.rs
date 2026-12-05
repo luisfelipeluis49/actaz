@@ -202,6 +202,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, Params(case_id): Pa
             members => members, accounts => accounts, can_manage => can_manage, can_cancel => can_cancel },
     )
     .without_ssr()
+    .encrypt_history(true)
     .with_headers([("cache-control", "private, no-store"), ("pragma", "no-cache")]))
 }
 
@@ -575,6 +576,7 @@ pub async fn sucumbencia_index(Authenticated(user): Authenticated<User>) -> lara
         props! {firm=>ctx.firm,rows=>rows,events=>events},
     )
     .without_ssr()
+    .encrypt_history(true)
     .with_headers([("cache-control", "private, no-store")]))
 }
 
@@ -598,6 +600,7 @@ pub async fn split_agreements_index(Authenticated(user): Authenticated<User>) ->
         props! {firm=>ctx.firm,agreements=>agreements,members=>members},
     )
     .without_ssr()
+    .encrypt_history(true)
     .with_headers([("cache-control", "private, no-store")]))
 }
 

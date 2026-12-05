@@ -1754,10 +1754,12 @@ async fn client_erasure_defers_while_reimbursement_title_is_open(app: Applicatio
         0
     );
 
-    assert!(!query!("SELECT anonymized_at IS NOT NULL FROM contacts WHERE firm_id={firm.id} AND id={client_id}")
+    assert!(
+        !query!("SELECT anonymized_at IS NOT NULL FROM contacts WHERE firm_id={firm.id} AND id={client_id}")
             .scalar::<bool>()
             .await?
-            .unwrap_or(false));
+            .unwrap_or(false)
+    );
     assert!(query!("SELECT EXISTS(SELECT 1 FROM case_expenses WHERE firm_id={firm.id} AND id={expense_id} AND status='em_reembolso')")
         .scalar::<bool>().await?.unwrap_or(false));
     assert!(

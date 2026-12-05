@@ -463,14 +463,15 @@ pub async fn create_fee_authorization(
         ));
     }
     let encrypted = clause.map(crypt::encrypt_string).transpose()?;
+    let encrypted_reference = crypt::encrypt_string(document_reference.trim())?;
     db::transaction(async |tx| {
         lock_firm(tx, firm_id).await?;
         ensure_client(tx, firm_id, contact_id).await?;
         if let Some(case_id) = legal_case_id {
             ensure_case_client(tx, firm_id, case_id, contact_id).await?;
         }
-        let id = tx.query("INSERT INTO fee_retention_authorizations(firm_id,contact_id,legal_case_id,kind,document_reference,clause_encrypted,signed_on,created_by) VALUES($1,$2,$3,$4,$5,$6,$7::date,$8) RETURNING id")
-            .bind(firm_id).bind(contact_id).bind(legal_case_id).bind(kind).bind(document_reference.trim()).bind(encrypted).bind(signed_on).bind(created_by)
+        let id = tx.query("INSERT INTO fee_retention_authorizations(firm_id,contact_id,legal_case_id,kind,document_reference_encrypted,clause_encrypted,signed_on,created_by) VALUES($1,$2,$3,$4,$5,$6,$7::date,$8) RETURNING id")
+            .bind(firm_id).bind(contact_id).bind(legal_case_id).bind(kind).bind(encrypted_reference).bind(encrypted).bind(signed_on).bind(created_by)
             .insert_returning_id().await?.ok_or_else(|| laravel::abort(500))?;
         audit(tx,firm_id,audit_user_id,"finance.client_fund.authorization.created","FeeRetentionAuthorization",id,json!({"kind":kind})).await?;
         Ok(id)
@@ -598,6 +599,7 @@ async fn create_statement_with_basis(
         .map(str::trim)
         .map(crypt::encrypt_string)
         .transpose()?;
+    let proof_reference = crypt::encrypt_string(input.proof_reference.trim())?;
     db::transaction(async |tx| {
         lock_firm(tx,firm_id).await?;
         let mut receipts = Vec::new();
@@ -770,14 +772,13 @@ async fn create_statement_with_basis(
         tx.query("INSERT INTO client_fund_statement_counters(firm_id,year,next_number) VALUES($1,$2,1) ON CONFLICT(firm_id,year) DO NOTHING").bind(firm_id).bind(year).insert().await?;
         let number=tx.query("SELECT next_number FROM client_fund_statement_counters WHERE firm_id=$1 AND year=$2 FOR UPDATE").bind(firm_id).bind(year).scalar::<i64>().await?.ok_or_else(||laravel::abort(500))?;
         tx.query("UPDATE client_fund_statement_counters SET next_number=next_number+1 WHERE firm_id=$1 AND year=$2").bind(firm_id).bind(year).update().await?;
-        let statement_id=tx.query("INSERT INTO client_fund_statements(firm_id,contact_id,year,number,gross_cents,fees_cents,expenses_cents,tax_cents,net_cents,holding_account_id,destination_account_id,transferred_on,proof_reference,tax_description_encrypted,created_by)
+        let statement_id=tx.query("INSERT INTO client_fund_statements(firm_id,contact_id,year,number,gross_cents,fees_cents,expenses_cents,tax_cents,net_cents,holding_account_id,destination_account_id,transferred_on,proof_reference_encrypted,tax_description_encrypted,created_by)
             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::date,$13,$14,$15) RETURNING id")
             .bind(firm_id).bind(contact_id).bind(year).bind(number).bind(gross_cents).bind(input.fee_cents).bind(expenses_cents).bind(input.tax_cents).bind(net_cents)
-            .bind(input.holding_account_id).bind(input.destination_account_id).bind(input.transferred_on).bind(input.proof_reference.trim()).bind(tax_description).bind(input.created_by)
+            .bind(input.holding_account_id).bind(input.destination_account_id).bind(input.transferred_on).bind(proof_reference).bind(tax_description).bind(input.created_by)
             .insert_returning_id().await?.ok_or_else(||laravel::abort(500))?;
         let competence=format!("{}-01",&input.transferred_on[..7]);
         let mut fee_entry_id=None;
-        let mut expense_entries=Vec::new();
         if input.fee_cents > 0 && fee_titles.is_empty() {
             fee_entry_id=Some(finance::create_entry_tx(tx,firm_id,finance::NewEntry{account_id:input.firm_account_id,category_id:fees,amount_cents:input.fee_cents,direction:"entrada",occurred_on:input.transferred_on,competence_month:&competence,description:"Honorários retidos conforme prestação de contas",contact_id:Some(contact_id),legal_case_id:None,created_by:input.created_by,audit_user_id:input.audit_user_id}).await?);
         }
@@ -975,18 +976,18 @@ pub async fn statements(firm_id: i64) -> laravel::Result<Vec<ClientFundStatement
         tax_cents: String,
         net_cents: String,
         transferred_on: String,
-        proof_reference: String,
+        proof_reference: Encrypted<String>,
         tax_description: Option<Encrypted<String>>,
         reversed: bool,
     }
-    db::query!("SELECT s.id,s.year,s.number,s.contact_id,c.name AS client_name,s.gross_cents::text AS gross_cents,s.fees_cents::text AS fees_cents,s.expenses_cents::text AS expenses_cents,s.tax_cents::text AS tax_cents,s.net_cents::text AS net_cents,s.transferred_on::text AS transferred_on,s.proof_reference,s.tax_description_encrypted AS tax_description,
+    db::query!("SELECT s.id,s.year,s.number,s.contact_id,c.name AS client_name,s.gross_cents::text AS gross_cents,s.fees_cents::text AS fees_cents,s.expenses_cents::text AS expenses_cents,s.tax_cents::text AS tax_cents,s.net_cents::text AS net_cents,s.transferred_on::text AS transferred_on,s.proof_reference_encrypted AS proof_reference,s.tax_description_encrypted AS tax_description,
         EXISTS(SELECT 1 FROM client_fund_statement_reversals r WHERE r.firm_id=s.firm_id AND r.statement_id=s.id) AS reversed
         FROM client_fund_statements s JOIN contacts c ON c.firm_id=s.firm_id AND c.id=s.contact_id WHERE s.firm_id={firm_id} ORDER BY s.year DESC,s.number DESC")
         .select_as::<StoredStatement>().await?.into_iter().map(|row|Ok(ClientFundStatementRow {
             id:row.id,year:row.year,number:row.number,contact_id:row.contact_id,client_name:row.client_name,
             gross_cents:row.gross_cents,fees_cents:row.fees_cents,expenses_cents:row.expenses_cents,
             tax_cents:row.tax_cents,net_cents:row.net_cents,transferred_on:row.transferred_on,
-            proof_reference:row.proof_reference,tax_description:row.tax_description.map(|value|value.as_str().to_owned()),reversed:row.reversed,
+            proof_reference:row.proof_reference.as_str().to_owned(),tax_description:row.tax_description.map(|value|value.as_str().to_owned()),reversed:row.reversed,
         })).collect::<laravel::Result<Vec<_>>>()
 }
 
@@ -1005,16 +1006,16 @@ pub async fn fee_authorizations(firm_id: i64) -> laravel::Result<Vec<FeeAuthoriz
         client_name: String,
         legal_case_id: Option<i64>,
         kind: String,
-        document_reference: String,
+        document_reference: Encrypted<String>,
         clause: Option<Encrypted<String>>,
         signed_on: Option<String>,
         revoked_at: Option<String>,
     }
-    db::query!("SELECT a.id,a.contact_id,c.name AS client_name,a.legal_case_id,a.kind,a.document_reference,a.clause_encrypted AS clause,a.signed_on::text AS signed_on,a.revoked_at::text AS revoked_at
+    db::query!("SELECT a.id,a.contact_id,c.name AS client_name,a.legal_case_id,a.kind,a.document_reference_encrypted AS document_reference,a.clause_encrypted AS clause,a.signed_on::text AS signed_on,a.revoked_at::text AS revoked_at
         FROM fee_retention_authorizations a JOIN contacts c ON c.firm_id=a.firm_id AND c.id=a.contact_id WHERE a.firm_id={firm_id} ORDER BY a.created_at DESC,a.id DESC")
         .select_as::<StoredAuthorization>().await?.into_iter().map(|row| Ok(FeeAuthorizationRow {
             id:row.id,contact_id:row.contact_id,client_name:row.client_name,legal_case_id:row.legal_case_id,
-            kind:row.kind,document_reference:row.document_reference,
+            kind:row.kind,document_reference:row.document_reference.as_str().to_owned(),
             clause:row.clause.map(|value|value.as_str().to_owned()),signed_on:row.signed_on,revoked:row.revoked_at.is_some(),
         })).collect()
 }
@@ -1034,7 +1035,7 @@ pub async fn statement_items(firm_id: i64, statement_id: i64) -> laravel::Result
         net_cents: String,
         case_fee_agreement_id: Option<i64>,
         authorization_kind: Option<String>,
-        authorization_reference: Option<String>,
+        authorization_reference: Option<Encrypted<String>>,
         authorization_clause: Option<Encrypted<String>>,
         authorization_signed_on: Option<String>,
     }
@@ -1043,7 +1044,7 @@ pub async fn statement_items(firm_id: i64, statement_id: i64) -> laravel::Result
         CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE lc.case_number END AS case_reference,
         i.gross_cents::text AS gross_cents,i.fee_cents::text AS fee_cents,i.expense_cents::text AS expense_cents,
         i.tax_cents::text AS tax_cents,i.net_cents::text AS net_cents,i.case_fee_agreement_id,
-        a.kind AS authorization_kind,a.document_reference AS authorization_reference,
+        a.kind AS authorization_kind,a.document_reference_encrypted AS authorization_reference,
         a.clause_encrypted AS authorization_clause,a.signed_on::text AS authorization_signed_on
         FROM client_fund_statement_items i LEFT JOIN legal_cases lc ON lc.firm_id=i.firm_id AND lc.id=i.legal_case_id
         LEFT JOIN fee_retention_authorizations a ON a.firm_id=i.firm_id AND a.id=i.authorization_id
@@ -1067,7 +1068,7 @@ pub async fn statement_items(firm_id: i64, statement_id: i64) -> laravel::Result
             } else {
                 (
                     row.authorization_kind,
-                    row.authorization_reference,
+                    row.authorization_reference.map(|value| value.as_str().to_owned()),
                     row.authorization_clause.map(|value| value.as_str().to_owned()),
                     row.authorization_signed_on,
                 )
@@ -1224,11 +1225,47 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
                 count+=1;
             }
         }
+        let statements=tx.query("SELECT id,firm_id,proof_reference_encrypted FROM client_fund_statements ORDER BY firm_id,id FOR UPDATE")
+            .select_as::<(i64,i64,Encrypted<String>)>().await?;
+        for (id,firm_id,value) in statements {
+            if value.uses_previous_key() {
+                tx.query("UPDATE client_fund_statements SET proof_reference_encrypted=$1 WHERE firm_id=$2 AND id=$3")
+                    .bind(crypt::encrypt_string(value.as_str())?).bind(firm_id).bind(id).update().await?;
+                count+=1;
+            }
+        }
+        let reversals=tx.query("SELECT id,firm_id,reason_encrypted FROM client_fund_statement_reversals ORDER BY firm_id,id FOR UPDATE")
+            .select_as::<(i64,i64,Encrypted<String>)>().await?;
+        for (id,firm_id,value) in reversals {
+            if value.uses_previous_key() {
+                tx.query("UPDATE client_fund_statement_reversals SET reason_encrypted=$1 WHERE firm_id=$2 AND id=$3")
+                    .bind(crypt::encrypt_string(value.as_str())?).bind(firm_id).bind(id).update().await?;
+                count+=1;
+            }
+        }
+        let reversals=tx.query("SELECT id,firm_id,reason_encrypted FROM client_fund_receipt_reversals ORDER BY firm_id,id FOR UPDATE")
+            .select_as::<(i64,i64,Encrypted<String>)>().await?;
+        for (id,firm_id,value) in reversals {
+            if value.uses_previous_key() {
+                tx.query("UPDATE client_fund_receipt_reversals SET reason_encrypted=$1 WHERE firm_id=$2 AND id=$3")
+                    .bind(crypt::encrypt_string(value.as_str())?).bind(firm_id).bind(id).update().await?;
+                count+=1;
+            }
+        }
         let authorizations=tx.query("SELECT id,firm_id,clause_encrypted FROM fee_retention_authorizations WHERE clause_encrypted IS NOT NULL ORDER BY firm_id,id FOR UPDATE")
             .select_as::<(i64,i64,Encrypted<String>)>().await?;
         for (id,firm_id,value) in authorizations {
             if value.uses_previous_key() {
                 tx.query("UPDATE fee_retention_authorizations SET clause_encrypted=$1 WHERE firm_id=$2 AND id=$3")
+                    .bind(crypt::encrypt_string(value.as_str())?).bind(firm_id).bind(id).update().await?;
+                count+=1;
+            }
+        }
+        let references=tx.query("SELECT id,firm_id,document_reference_encrypted FROM fee_retention_authorizations ORDER BY firm_id,id FOR UPDATE")
+            .select_as::<(i64,i64,Encrypted<String>)>().await?;
+        for (id,firm_id,value) in references {
+            if value.uses_previous_key() {
+                tx.query("UPDATE fee_retention_authorizations SET document_reference_encrypted=$1 WHERE firm_id=$2 AND id=$3")
                     .bind(crypt::encrypt_string(value.as_str())?).bind(firm_id).bind(id).update().await?;
                 count+=1;
             }

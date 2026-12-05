@@ -2,8 +2,9 @@ use app::models::legal_case::CaseText;
 use app::models::opportunity::Opportunity;
 use app::models::{Contact, Firm, LegalCase, User};
 use app::services::{
+    case_fees,
     crm_retention::{request_erasure, sweep_firm},
-    case_fees, finance, finance_collection,
+    finance, finance_collection,
 };
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
@@ -256,7 +257,14 @@ async fn erasing_a_lead_cancels_its_collection_schedule_without_queuing(app: App
             > 0
     );
     assert!(!request_erasure(firm_id, contact_id, actor.id).await?);
-    assert_activity(firm_id, contact_id, "crm.contact.erasure_refused", "erasure_request", false).await?;
+    assert_activity(
+        firm_id,
+        contact_id,
+        "crm.contact.erasure_refused",
+        "erasure_request",
+        false,
+    )
+    .await?;
     finance::cancel_title(firm_id, title_id, "Cobrança cancelada", actor.id).await?;
     assert!(request_erasure(firm_id, contact_id, actor.id).await?);
     assert_eq!(
@@ -287,7 +295,7 @@ async fn erasing_a_lead_cancels_its_collection_schedule_without_queuing(app: App
 
     let (client_id, _) = contact(firm_id, "won").await?;
     // Winning converts the lead into a client, as crm_funnel does.
-    query!("UPDATE contacts SET email='collection-client@example.test', contact_type='client', status='converted' WHERE firm_id={firm_id} AND id={client_id}")
+    query!("UPDATE contacts SET email='collection-client@example.test', contact_type='client', status='converted', contract_mandate_ended_on='2027-03-10' WHERE firm_id={firm_id} AND id={client_id}")
         .update()
         .await?;
     let legal_case = create!(LegalCase::factory() { firm_id: firm_id, contact_id: Some(client_id) }).await?;
@@ -327,6 +335,10 @@ async fn erasing_a_lead_cancels_its_collection_schedule_without_queuing(app: App
             .unwrap(),
         5
     );
+    assert_eq!(sweep_firm(firm_id, date(2032, 3, 10)).await?, 0);
+    app.assert_database_has("contacts", json!({"firm_id": firm_id, "id": client_id}))
+        .await;
+    finance::cancel_title(firm_id, client_title, "Cobrança encerrada", actor.id).await?;
     assert_eq!(sweep_firm(firm_id, date(2032, 3, 10)).await?, 1);
     assert_eq!(
         query!("SELECT count(*) FROM collection_outbox WHERE firm_id={firm_id} AND contact_id={client_id} AND status='cancelado'")
@@ -498,6 +510,9 @@ async fn sealed_case_counterparties_are_not_copied_into_the_client_registry(app:
     let firm_id = seed(&app).await?;
     let lawyer = member("autonomo").await?;
     let (client_id, _) = contact(firm_id, "won").await?;
+    query!("UPDATE contacts SET contract_mandate_ended_on='2027-05-20' WHERE firm_id={firm_id} AND id={client_id}")
+        .update()
+        .await?;
     let mut case = create!(LegalCase::factory() { firm_id: firm_id, contact_id: Some(client_id) }).await?;
     let secret_party = "Parte Reservada do Processo";
     case.write_text(
@@ -556,6 +571,9 @@ async fn sealed_case_counterparties_are_not_copied_into_the_client_registry(app:
 async fn engagement_years_include_the_closure_and_are_capped_at_it(app: Application) -> laravel::Result<()> {
     let firm_id = seed(&app).await?;
     let (client_id, _) = contact(firm_id, "won").await?;
+    query!("UPDATE contacts SET contract_mandate_ended_on='2020-03-15' WHERE firm_id={firm_id} AND id={client_id}")
+        .update()
+        .await?;
     let case_id = create!(LegalCase::factory() { firm_id: firm_id, contact_id: Some(client_id) })
         .await?
         .id;
@@ -853,6 +871,9 @@ async fn client_type_takes_precedence_over_lead_outcomes(app: Application) -> la
     let case_id = create!(LegalCase::factory() { firm_id: firm_id, contact_id: Some(lost) })
         .await?
         .id;
+    query!("UPDATE contacts SET contract_mandate_ended_on='2027-05-20' WHERE firm_id={firm_id} AND id={lost}")
+        .update()
+        .await?;
     query!(
         "UPDATE legal_cases SET status = 'closed', closed_on = '2027-05-20'
             WHERE firm_id = {firm_id} AND id = {case_id}"
@@ -874,19 +895,44 @@ async fn client_anonymization_waits_for_fee_events_and_rule_23_retention(app: Ap
         .update()
         .await?;
     let legal_case = create!(LegalCase::factory() { firm_id: firm_id, contact_id: Some(contact_id) }).await?;
+    query!(
+        "UPDATE legal_cases SET status='closed',closed_on='2019-12-31' WHERE firm_id={firm_id} AND id={legal_case.id}"
+    )
+    .update()
+    .await?;
     let membership_id = query!("SELECT id FROM firm_user WHERE firm_id={firm_id} AND user_id={actor.id}")
-        .scalar::<i64>().await?.unwrap();
-    let event_id = case_fees::create_event(firm_id, case_fees::NewFeeEvent {
-        case_id: legal_case.id, agreement_id: None, kind: "contratual", amount_cents: 10_000,
-        recognition_on: "2027-04-01", client_contact_id: Some(contact_id), opposing_contact_id: None,
-        responsible_membership_id: None, evidence_reference: Some("Evento pendente"),
-        membership_id, actor_id: actor.id,
-    }).await?;
+        .scalar::<i64>()
+        .await?
+        .unwrap();
+    let event_id = case_fees::create_event(
+        firm_id,
+        case_fees::NewFeeEvent {
+            case_id: legal_case.id,
+            agreement_id: None,
+            kind: "contratual",
+            amount_cents: 10_000,
+            recognition_on: "2027-04-01",
+            client_contact_id: Some(contact_id),
+            opposing_contact_id: None,
+            responsible_membership_id: None,
+            evidence_reference: Some("Evento pendente"),
+            membership_id,
+            actor_id: actor.id,
+        },
+    )
+    .await?;
     assert_eq!(sweep_firm(firm_id, date(2030, 1, 1)).await?, 0);
     case_fees::transition_event(
-        firm_id, event_id, "cancelado", "2027-04-02", "Cancelamento registrado", Some("Evento cancelado"),
-        membership_id, actor.id,
-    ).await?;
+        firm_id,
+        event_id,
+        "cancelado",
+        "2027-04-02",
+        "Cancelamento registrado",
+        Some("Evento cancelado"),
+        membership_id,
+        actor.id,
+    )
+    .await?;
     assert_eq!(sweep_firm(firm_id, date(2024, 12, 31)).await?, 0);
     assert_eq!(sweep_firm(firm_id, date(2025, 1, 1)).await?, 1);
     Ok(())

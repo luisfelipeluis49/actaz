@@ -417,16 +417,38 @@ async fn draft_reservation_deletion_emission_and_cancellation_preserve_the_invoi
     .await?;
     let title_id = title_id_for_number(firm.id, &number).await?;
     let abuse = db::transaction(async |tx| {
-        tx.query("SELECT set_config('actaz.invoice_cancel','on',true)").statement().await?;
+        tx.query("SELECT set_config('actaz.invoice_cancel','on',true)")
+            .statement()
+            .await?;
         finance::cancel_title_in_transaction(tx, firm.id, title_id, "tentativa de abuso", admin.id).await?;
-        tx.query("UPDATE invoices SET status='cancelada',cancellation_reason='tentativa de abuso' WHERE firm_id=$1 AND id=$2")
-            .bind(firm.id).bind(draft).update().await?;
+        let reason = tx
+            .query("SELECT cancellation_reason_encrypted FROM finance_titles WHERE firm_id=$1 AND id=$2")
+            .bind(firm.id)
+            .bind(title_id)
+            .scalar::<Encrypted<String>>()
+            .await?
+            .ok_or_else(|| laravel::abort(500))?;
+        tx.query("UPDATE invoices SET status='cancelada',cancellation_reason_encrypted=$1 WHERE firm_id=$2 AND id=$3")
+            .bind(reason)
+            .bind(firm.id)
+            .bind(draft)
+            .update()
+            .await?;
         tx.query("UPDATE invoice_items SET reservation_active=false WHERE firm_id=$1 AND invoice_id=$2")
-            .bind(firm.id).bind(draft).update().await?;
-        tx.query("UPDATE time_entries SET status='aprovado',invoice_id=NULL,minutes=minutes+1 WHERE firm_id=$1 AND id=$2")
-            .bind(firm.id).bind(entry).update().await?;
+            .bind(firm.id)
+            .bind(draft)
+            .update()
+            .await?;
+        tx.query(
+            "UPDATE time_entries SET status='aprovado',invoice_id=NULL,minutes=minutes+1 WHERE firm_id=$1 AND id=$2",
+        )
+        .bind(firm.id)
+        .bind(entry)
+        .update()
+        .await?;
         Ok(())
-    }).await;
+    })
+    .await;
     assert!(
         abuse.is_err(),
         "the cancellation exception must not permit minute changes"
@@ -434,8 +456,10 @@ async fn draft_reservation_deletion_emission_and_cancellation_preserve_the_invoi
     let rate_abuse = db::transaction(async |tx| {
         tx.query("SELECT set_config('actaz.invoice_cancel','on',true)").statement().await?;
         finance::cancel_title_in_transaction(tx, firm.id, title_id, "tentativa de abuso", admin.id).await?;
-        tx.query("UPDATE invoices SET status='cancelada',cancellation_reason='tentativa de abuso' WHERE firm_id=$1 AND id=$2")
-            .bind(firm.id).bind(draft).update().await?;
+        let reason = tx.query("SELECT cancellation_reason_encrypted FROM finance_titles WHERE firm_id=$1 AND id=$2")
+            .bind(firm.id).bind(title_id).scalar::<Encrypted<String>>().await?.ok_or_else(||laravel::abort(500))?;
+        tx.query("UPDATE invoices SET status='cancelada',cancellation_reason_encrypted=$1 WHERE firm_id=$2 AND id=$3")
+            .bind(reason).bind(firm.id).bind(draft).update().await?;
         tx.query("UPDATE invoice_items SET reservation_active=false WHERE firm_id=$1 AND invoice_id=$2")
             .bind(firm.id).bind(draft).update().await?;
         tx.query("UPDATE time_entries SET status='aprovado',invoice_id=NULL,rate_cents_snapshot=rate_cents_snapshot+1 WHERE firm_id=$1 AND id=$2")
@@ -1256,7 +1280,8 @@ async fn invoice_title_foreign_key_survives_document_collision_and_reversal(app:
             .status(),
         422
     );
-    assert!(query!("UPDATE finance_titles SET status='cancelado',cancellation_reason='direto' WHERE firm_id={firm.id} AND id={invoice_title}")
+    let direct_reason = laravel::crypt::encrypt_string("direto")?;
+    assert!(query!("UPDATE finance_titles SET status='cancelado',cancellation_reason_encrypted={direct_reason} WHERE firm_id={firm.id} AND id={invoice_title}")
         .update().await.is_err(), "the title trigger must reject a standalone invoice-title cancellation");
     let net = query!("SELECT amount_cents FROM finance_titles WHERE firm_id={firm.id} AND id={invoice_title}")
         .scalar::<i64>()
@@ -1957,6 +1982,7 @@ async fn draft_free_text_and_manual_item_descriptions_rotate_from_previous_key(
     let old_service = old_key.encrypt_string("Descrição de serviço legada")?;
     let old_canceled_text = old_key.encrypt_string("Texto cancelado legado")?;
     let old_canceled_item = old_key.encrypt_string("Descrição cancelada legada")?;
+    let old_cancellation_reason = old_key.encrypt_string("Motivo de cancelamento legado")?;
     db::transaction(async |tx| {
         tx.query("SELECT set_config('actaz.invoice_key_rotation','on',true)")
             .statement()
@@ -1971,6 +1997,12 @@ async fn draft_free_text_and_manual_item_descriptions_rotate_from_previous_key(
         tx.query("UPDATE invoices SET service_description=$1,free_text_encrypted=$2 WHERE firm_id=$3 AND id=$4")
             .bind(old_service)
             .bind(old_canceled_text)
+            .bind(firm.id)
+            .bind(canceled)
+            .update()
+            .await?;
+        tx.query("UPDATE invoices SET cancellation_reason_encrypted=$1 WHERE firm_id=$2 AND id=$3")
+            .bind(old_cancellation_reason)
             .bind(firm.id)
             .bind(canceled)
             .update()
@@ -2016,18 +2048,25 @@ async fn draft_free_text_and_manual_item_descriptions_rotate_from_previous_key(
         .scalar::<Encrypted<String>>()
         .await?
         .unwrap();
+    let cancellation_reason =
+        query!("SELECT cancellation_reason_encrypted FROM invoices WHERE firm_id={firm.id} AND id={canceled}")
+            .scalar::<Encrypted<String>>()
+            .await?
+            .unwrap();
     assert!(!free_text.uses_previous_key());
     assert!(!item_text.uses_previous_key());
     assert!(!canceled_text.uses_previous_key());
     assert!(!canceled_item_text.uses_previous_key());
     assert!(!service_text.uses_previous_key());
     assert!(!issued_service_text.uses_previous_key());
+    assert!(!cancellation_reason.uses_previous_key());
     assert_eq!(free_text.as_str(), "Texto livre legado");
     assert_eq!(item_text.as_str(), "Descrição manual legado");
     assert_eq!(canceled_text.as_str(), "Texto cancelado legado");
     assert_eq!(canceled_item_text.as_str(), "Descrição cancelada legada");
     assert_eq!(service_text.as_str(), "Descrição de serviço legada");
     assert_eq!(issued_service_text.as_str(), "Descrição de serviço legada");
+    assert_eq!(cancellation_reason.as_str(), "Motivo de cancelamento legado");
     assert_eq!(
         query!("SELECT status FROM invoices WHERE firm_id={firm.id} AND id={draft}")
             .scalar::<String>()

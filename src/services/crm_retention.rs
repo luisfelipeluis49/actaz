@@ -33,6 +33,7 @@ struct State {
     open: bool,
     lost_on: Option<Date>,
     last_activity: Option<Date>,
+    closed_on: Option<Date>,
     linked: bool,
     anonymized: bool,
     client_fund_balance_outstanding: bool,
@@ -52,7 +53,7 @@ impl State {
             return None;
         }
         let (basis, default_on) = if self.client {
-            if self.open {
+            if self.open || self.closed_on.is_none() {
                 return None;
             }
             (Basis::ClientClosed, self.finance_retention_until?)
@@ -64,7 +65,9 @@ impl State {
         } else {
             (Basis::LostLead, add_months_cc132(self.lost_on?, 6))
         };
-        let on = self.finance_retention_until.map_or(default_on, |date| date.max(default_on));
+        let on = self
+            .finance_retention_until
+            .map_or(default_on, |date| date.max(default_on));
         Some(Due { basis, on })
     }
 }
@@ -77,6 +80,7 @@ async fn state(firm_id: i64, contact_id: i64) -> laravel::Result<Option<State>> 
                 COALESCE(o.open, false) AS open, o.lost_on,
                 GREATEST((c.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date,
                          i.last_on) AS last_activity,
+                l.closed_on,
                 (l.linked OR EXISTS (SELECT 1 FROM domicilio_clients d
                     WHERE d.firm_id = c.firm_id AND d.contact_id = c.id)) AS linked
                 ,(

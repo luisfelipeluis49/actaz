@@ -16,7 +16,6 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
                  UNION ALL SELECT rr.reversed_on FROM client_fund_receipt_reversals rr JOIN client_fund_receipts r ON r.firm_id=rr.firm_id AND r.id=rr.receipt_id WHERE r.firm_id=p_firm_id AND r.contact_id=p_contact_id
                  UNION ALL SELECT ce.paid_on FROM case_expenses ce JOIN legal_cases lc ON lc.firm_id=ce.firm_id AND lc.id=ce.legal_case_id WHERE ce.firm_id=p_firm_id AND lc.contact_id=p_contact_id AND ce.paid_on IS NOT NULL
                  UNION ALL SELECT o.received_on FROM case_expense_opponent_reimbursements o JOIN case_expenses ce ON ce.firm_id=o.firm_id AND ce.id=o.expense_id JOIN legal_cases lc ON lc.firm_id=ce.firm_id AND lc.id=ce.legal_case_id WHERE o.firm_id=p_firm_id AND lc.contact_id=p_contact_id
-                 UNION ALL SELECT (r.created_at AT TIME ZONE 'America/Sao_Paulo')::date FROM case_expense_receipts r JOIN case_expenses ce ON ce.firm_id=r.firm_id AND ce.id=r.expense_id JOIN legal_cases lc ON lc.firm_id=ce.firm_id AND lc.id=ce.legal_case_id WHERE r.firm_id=p_firm_id AND lc.contact_id=p_contact_id
              ) activity;
              SELECT contract_mandate_ended_on INTO mandate_end FROM contacts WHERE firm_id=p_firm_id AND id=p_contact_id;
              last_activity := GREATEST(last_activity,p_additional_date);

@@ -252,7 +252,7 @@ async fn concurrent_receivable_transition_creates_one_title_transition_and_audit
 }
 
 #[laravel::test]
-async fn provider_settlement_uses_finance_lifecycle_and_realizes_fee_event(app: Application) -> laravel::Result<()> {
+async fn provider_settlement_uses_lifecycle_and_blocks_generic_undo(app: Application) -> laravel::Result<()> {
     let (firm, admin, legal_case, client_id, _) = setup(&app).await?;
     let account_id = account(firm.id, &admin).await?;
     let membership_id = member(firm.id, admin.id).await?;
@@ -324,7 +324,11 @@ async fn provider_settlement_uses_finance_lifecycle_and_realizes_fee_event(app: 
     assert_eq!(query!("SELECT count(*) FROM finance_title_settlements WHERE firm_id={firm.id} AND title_id={title_id} AND reversed_by_entry_id IS NULL").scalar::<i64>().await?, Some(1));
     assert_eq!(query!("SELECT count(*) FROM activity_log WHERE firm_id={firm.id} AND action='finance.case_fee_event.realized' AND subject_id={event_id}").scalar::<i64>().await?, Some(1));
     let settlement_id = query!("SELECT id FROM finance_title_settlements WHERE firm_id={firm.id} AND title_id={title_id} AND reversed_by_entry_id IS NULL").scalar::<i64>().await?.expect("provider settlement");
-    finance::undo_title_settlement(firm.id, settlement_id, membership_id, admin.id, "2027-03-11").await?;
+    assert!(
+        finance::undo_title_settlement(firm.id, settlement_id, membership_id, admin.id, "2027-03-11")
+            .await
+            .is_err()
+    );
     assert_eq!(
         case_fees::events(firm.id, legal_case.id)
             .await?
@@ -332,12 +336,9 @@ async fn provider_settlement_uses_finance_lifecycle_and_realizes_fee_event(app: 
             .find(|item| item.id == event_id)
             .unwrap()
             .stage,
-        "a_receber"
+        "receita_realizada"
     );
-    assert_eq!(
-        event_ledger(firm.id, event_id).await?,
-        Vec::<(String, String, i64)>::new()
-    );
+    assert!(!event_ledger(firm.id, event_id).await?.is_empty());
     assert!(
         case_fees::transition_event(
             firm.id,
@@ -402,9 +403,10 @@ async fn fee_event_stages_are_forward_only_and_cancellation_keeps_reason_encrypt
     )
     .await?;
     assert_eq!(
-        query!("SELECT cancellation_reason FROM finance_titles WHERE firm_id={firm.id} AND id={title_id}")
-            .scalar::<String>()
+        query!("SELECT cancellation_reason_encrypted FROM finance_titles WHERE firm_id={firm.id} AND id={title_id}")
+            .scalar::<Encrypted<String>>()
             .await?
+            .map(|value| value.as_str().to_owned())
             .as_deref(),
         Some(format!("Cancelado via evento de honorários #{cancellation}").as_str())
     );

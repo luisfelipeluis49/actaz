@@ -553,8 +553,11 @@ async fn store_statement(Authenticated(user): Authenticated<User>, request: Requ
         ensure_exists(ctx.firm.id, "finance_titles", *id).await?;
         let firm_id = ctx.firm.id;
         let title_id = *id;
-        let case_id = db::query!("SELECT legal_case_id FROM finance_title_links WHERE firm_id={firm_id} AND title_id={title_id}")
-            .scalar::<Option<i64>>().await?.ok_or_else(|| laravel::abort(404))?;
+        let case_id =
+            db::query!("SELECT legal_case_id FROM finance_title_links WHERE firm_id={firm_id} AND title_id={title_id}")
+                .scalar::<Option<i64>>()
+                .await?
+                .ok_or_else(|| laravel::abort(404))?;
         if let Some(case_id) = case_id {
             let case = LegalCase::find_visible(user.id, firm_id, case_id).await?;
             if case.is_sealed {
@@ -631,8 +634,13 @@ async fn store_statement(Authenticated(user): Authenticated<User>, request: Requ
     let confirmed = input.confirm_free_standing_fee_retention.unwrap_or(false);
     let id = if let Some(agreement_id) = case_fee_agreement_id {
         client_funds::create_statement_with_case_fee_agreement_and_titles(
-            ctx.firm.id, agreement_id, statement, &fee_title_ids, confirmed,
-        ).await?
+            ctx.firm.id,
+            agreement_id,
+            statement,
+            &fee_title_ids,
+            confirmed,
+        )
+        .await?
     } else if fee_title_ids.is_empty() {
         client_funds::create_statement_confirmed_free_standing(ctx.firm.id, statement, confirmed).await?
     } else {

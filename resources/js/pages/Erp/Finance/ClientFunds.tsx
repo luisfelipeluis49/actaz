@@ -180,9 +180,11 @@ export default function ClientFundsPage(props: Props) {
     const retentionAgreementsForSelection = props.retention_agreements.filter(
         (agreement) => agreement.contact_id === pickedClient && agreement.legal_case_id === pickedCaseId,
     );
-    const pickedSameCase = picked.length > 0 && picked.every((receipt) => receipt.legal_case_id === picked[0].legal_case_id);
+    const pickedSameCase =
+        picked.length > 0 && picked.every((receipt) => receipt.legal_case_id === picked[0].legal_case_id);
     const feeTitlesForSelection = props.fee_titles.filter(
-        (title) => pickedSameCase && title.contact_id === pickedClient && title.legal_case_id === picked[0]?.legal_case_id,
+        (title) =>
+            pickedSameCase && title.contact_id === pickedClient && title.legal_case_id === picked[0]?.legal_case_id,
     );
 
     function submitReceipt(event: FormEvent) {
@@ -340,9 +342,15 @@ export default function ClientFundsPage(props: Props) {
                                                 onChange={(event) => {
                                                     const next = event.target.checked
                                                         ? [...statementForm.data.fee_title_ids, title.id]
-                                                        : statementForm.data.fee_title_ids.filter((id) => id !== title.id);
+                                                        : statementForm.data.fee_title_ids.filter(
+                                                              (id) => id !== title.id,
+                                                          );
                                                     statementForm.setData('fee_title_ids', next);
-                                                    if (next.length) statementForm.setData('confirm_free_standing_fee_retention', false);
+                                                    if (next.length)
+                                                        statementForm.setData(
+                                                            'confirm_free_standing_fee_retention',
+                                                            false,
+                                                        );
                                                 }}
                                             />
                                             {text.feeTitleLabel(title.id)} · {money(title.outstanding_cents)}
@@ -355,7 +363,12 @@ export default function ClientFundsPage(props: Props) {
                                     <input
                                         type="checkbox"
                                         checked={statementForm.data.confirm_free_standing_fee_retention}
-                                        onChange={(event) => statementForm.setData('confirm_free_standing_fee_retention', event.target.checked)}
+                                        onChange={(event) =>
+                                            statementForm.setData(
+                                                'confirm_free_standing_fee_retention',
+                                                event.target.checked,
+                                            )
+                                        }
                                     />
                                     <span>{text.confirmFreeStanding}</span>
                                 </label>

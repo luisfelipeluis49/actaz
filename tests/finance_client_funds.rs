@@ -420,7 +420,8 @@ async fn fee_retention_requires_a_live_authorization_and_statement_closes_balanc
             proof_reference: "TRF-18",
             created_by: member_id,
             audit_user_id: admin.id,
-        }, true,
+        },
+        true,
     )
     .await?;
     let statement=query!("SELECT number,gross_cents,fees_cents,expenses_cents,tax_cents,net_cents FROM client_fund_statements WHERE firm_id={firm.id} AND id={statement_id}").select_one_as::<(i64,i64,i64,i64,i64,i64)>().await?.unwrap();
@@ -465,7 +466,8 @@ async fn fee_retention_requires_a_live_authorization_and_statement_closes_balanc
             proof_reference: "TRF-clausula",
             created_by: member_id,
             audit_user_id: admin.id,
-        }, true,
+        },
+        true,
     )
     .await?;
     assert_eq!(
@@ -476,7 +478,7 @@ async fn fee_retention_requires_a_live_authorization_and_statement_closes_balanc
     );
     assert!(
         query!(
-            "UPDATE client_fund_statements SET proof_reference='edit' WHERE firm_id={firm.id} AND id={statement_id}"
+            "UPDATE client_fund_statements SET proof_reference_encrypted='edit' WHERE firm_id={firm.id} AND id={statement_id}"
         )
         .update()
         .await
@@ -498,50 +500,124 @@ async fn statement_fee_retention_settles_selected_case_fee_title_and_reversal_re
     let (firm, admin, member_id) = setup(&app).await?;
     let contact = client(firm.id, "Cliente honorários vinculados").await?;
     let legal_case = create!(LegalCase::factory() { firm_id: firm.id, contact_id: Some(contact) }).await?;
-    let event_id = case_fees::create_event(firm.id, case_fees::NewFeeEvent {
-        case_id: legal_case.id,
-        agreement_id: None,
-        kind: "contratual",
-        amount_cents: 1_000,
-        recognition_on: "2027-05-01",
-        client_contact_id: Some(contact),
-        opposing_contact_id: None,
-        responsible_membership_id: None,
-        evidence_reference: Some("Referência de reconhecimento"),
-        membership_id: member_id,
-        actor_id: admin.id,
-    }).await?;
+    let event_id = case_fees::create_event(
+        firm.id,
+        case_fees::NewFeeEvent {
+            case_id: legal_case.id,
+            agreement_id: None,
+            kind: "contratual",
+            amount_cents: 1_000,
+            recognition_on: "2027-05-01",
+            client_contact_id: Some(contact),
+            opposing_contact_id: None,
+            responsible_membership_id: None,
+            evidence_reference: Some("Referência de reconhecimento"),
+            membership_id: member_id,
+            actor_id: admin.id,
+        },
+    )
+    .await?;
     case_fees::transition_event(
-        firm.id, event_id, "a_receber", "2027-05-02", "Título reconhecido", None, member_id, admin.id,
-    ).await?;
-    let title_id = query!("SELECT finance_title_id FROM case_fee_event_titles WHERE firm_id={firm.id} AND event_id={event_id}")
-        .scalar::<i64>().await?.unwrap();
+        firm.id,
+        event_id,
+        "a_receber",
+        "2027-05-02",
+        "Título reconhecido",
+        None,
+        member_id,
+        admin.id,
+    )
+    .await?;
+    let title_id =
+        query!("SELECT finance_title_id FROM case_fee_event_titles WHERE firm_id={firm.id} AND event_id={event_id}")
+            .scalar::<i64>()
+            .await?
+            .unwrap();
     let holding = account(firm.id, &admin, "transitoria_terceiros", "Custódia de teste").await?;
     let office = account(firm.id, &admin, "banco", "Conta da sociedade").await?;
     let destination = account(firm.id, &admin, "banco", "Conta do cliente").await?;
-    let receipt_id = receipt(firm.id, &admin, member_id, contact, holding, Some(legal_case.id), "2027-05-03", 5_000).await?;
+    let receipt_id = receipt(
+        firm.id,
+        &admin,
+        member_id,
+        contact,
+        holding,
+        Some(legal_case.id),
+        "2027-05-03",
+        5_000,
+    )
+    .await?;
     let authorization_id = client_funds::create_fee_authorization(
-        firm.id, contact, Some(legal_case.id), "clausula_contratual", "Contrato com retenção",
-        Some("Autoriza retenção de honorários"), None, member_id, admin.id,
-    ).await?;
+        firm.id,
+        contact,
+        Some(legal_case.id),
+        "clausula_contratual",
+        "Contrato com retenção",
+        Some("Autoriza retenção de honorários"),
+        None,
+        member_id,
+        admin.id,
+    )
+    .await?;
     let receipt_ids = [receipt_id];
     let input = |fee_cents| client_funds::NewStatement {
-        receipt_ids: &receipt_ids, fee_cents, authorization_id: Some(authorization_id), expense_ids: &[],
-        tax_cents: 0, tax_description: None, holding_account_id: holding, firm_account_id: office,
-        destination_account_id: destination, transferred_on: "2027-05-04", proof_reference: "TRF fee title",
-        created_by: member_id, audit_user_id: admin.id,
+        receipt_ids: &receipt_ids,
+        fee_cents,
+        authorization_id: Some(authorization_id),
+        expense_ids: &[],
+        tax_cents: 0,
+        tax_description: None,
+        holding_account_id: holding,
+        firm_account_id: office,
+        destination_account_id: destination,
+        transferred_on: "2027-05-04",
+        proof_reference: "TRF fee title",
+        created_by: member_id,
+        audit_user_id: admin.id,
     };
     let over_balance = client_funds::create_statement_with_fee_titles(firm.id, input(1_001), &[title_id]).await;
     assert_eq!(over_balance.unwrap_err().status(), 422);
     let statement_id = client_funds::create_statement_with_fee_titles(firm.id, input(1_000), &[title_id]).await?;
-    assert_eq!(query!("SELECT status FROM finance_titles WHERE firm_id={firm.id} AND id={title_id}").scalar::<String>().await?.as_deref(), Some("quitado"));
-    assert_eq!(query!("SELECT stage FROM case_fee_events WHERE firm_id={firm.id} AND id={event_id}").scalar::<String>().await?.as_deref(), Some("receita_realizada"));
+    assert_eq!(
+        query!("SELECT status FROM finance_titles WHERE firm_id={firm.id} AND id={title_id}")
+            .scalar::<String>()
+            .await?
+            .as_deref(),
+        Some("quitado")
+    );
+    assert_eq!(
+        query!("SELECT stage FROM case_fee_events WHERE firm_id={firm.id} AND id={event_id}")
+            .scalar::<String>()
+            .await?
+            .as_deref(),
+        Some("receita_realizada")
+    );
     assert_eq!(query!("SELECT count(*) FROM client_fund_statement_fee_settlements WHERE firm_id={firm.id} AND statement_id={statement_id} AND title_id={title_id}").scalar::<i64>().await?, Some(1));
-    client_funds::reverse_statement(firm.id, statement_id, client_funds::NewReversal {
-        reversed_on: "2027-05-05", reason: "Estorno da prestação", created_by: member_id, audit_user_id: admin.id,
-    }).await?;
-    assert_eq!(query!("SELECT status FROM finance_titles WHERE firm_id={firm.id} AND id={title_id}").scalar::<String>().await?.as_deref(), Some("aberto"));
-    assert_eq!(query!("SELECT stage FROM case_fee_events WHERE firm_id={firm.id} AND id={event_id}").scalar::<String>().await?.as_deref(), Some("a_receber"));
+    client_funds::reverse_statement(
+        firm.id,
+        statement_id,
+        client_funds::NewReversal {
+            reversed_on: "2027-05-05",
+            reason: "Estorno da prestação",
+            created_by: member_id,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    assert_eq!(
+        query!("SELECT status FROM finance_titles WHERE firm_id={firm.id} AND id={title_id}")
+            .scalar::<String>()
+            .await?
+            .as_deref(),
+        Some("aberto")
+    );
+    assert_eq!(
+        query!("SELECT stage FROM case_fee_events WHERE firm_id={firm.id} AND id={event_id}")
+            .scalar::<String>()
+            .await?
+            .as_deref(),
+        Some("a_receber")
+    );
     Ok(())
 }
 
@@ -1581,31 +1657,20 @@ async fn direct_sql_cannot_overallocate_a_client_fund_receipt(app: Application) 
     let contact = client(firm.id, "Cliente sem saldo negativo").await?;
     let holding = account(firm.id, &admin, "transitoria_terceiros", "Custódia").await?;
     let receipt_id = receipt(firm.id, &admin, member_id, contact, holding, None, "2027-05-10", 1_000).await?;
-    let statement_id = query!("INSERT INTO client_fund_statements(firm_id,contact_id,year,number,gross_cents,fees_cents,expenses_cents,tax_cents,net_cents,holding_account_id,destination_account_id,transferred_on,proof_reference,created_by)
-        VALUES({firm.id},{contact},2027,98,1001,0,0,0,1001,{holding},{holding},'2027-05-18','DB-overalloc',{member_id}) RETURNING id")
+    let proof_reference = laravel::crypt::encrypt_string("DB-overalloc")?;
+    let statement_id = query!("INSERT INTO client_fund_statements(firm_id,contact_id,year,number,gross_cents,fees_cents,expenses_cents,tax_cents,net_cents,holding_account_id,destination_account_id,transferred_on,proof_reference_encrypted,created_by)
+        VALUES({firm.id},{contact},2027,98,1001,0,0,0,1001,{holding},{holding},'2027-05-18',{proof_reference},{member_id}) RETURNING id")
         .scalar::<i64>().await?.unwrap();
     let receipt_entry_id =
         query!("SELECT entry_id FROM client_fund_receipts WHERE firm_id={firm.id} AND id={receipt_id}")
             .scalar::<i64>()
             .await?
             .unwrap();
-    let payout_entry_id = finance::create_entry(
-        firm.id,
-        finance::NewEntry {
-            account_id: holding,
-            category_id: category(firm.id, "valores_terceiros").await?,
-            amount_cents: 1_000,
-            direction: "saida",
-            occurred_on: "2027-05-18",
-            competence_month: "2027-05-01",
-            description: "Repasse de valores ao cliente",
-            contact_id: Some(contact),
-            legal_case_id: None,
-            created_by: member_id,
-            audit_user_id: admin.id,
-        },
-    )
-    .await?;
+    let passivo_category = category(firm.id, "valores_terceiros").await?;
+    let payout_description = laravel::crypt::encrypt_string("Repasse de valores ao cliente")?;
+    let payout_entry_id = query!("INSERT INTO finance_entries(firm_id,account_id,category_id,amount_cents,direction,occurred_on,competence_month,description,created_by)
+        VALUES({firm.id},{holding},{passivo_category},1000,'saida','2027-05-18','2027-05-01',{payout_description},{member_id}) RETURNING id")
+        .scalar::<i64>().await?.unwrap();
     let overallocated = query!("INSERT INTO client_fund_statement_items(firm_id,statement_id,receipt_id,origin,cleared_on,gross_cents,fee_cents,expense_cents,tax_cents,net_cents,payout_entry_id)
         VALUES({firm.id},{statement_id},{receipt_id},'outro','2027-05-10',1001,0,0,0,1001,{receipt_entry_id})")
         .insert().await;
@@ -2017,7 +2082,7 @@ async fn client_fund_encrypted_fields_rotate_from_previous_key(app: Application)
     let holding = account(firm.id, &admin, "transitoria_terceiros", "Custódia").await?;
     let office = account(firm.id, &admin, "banco", "Sociedade").await?;
     let receipt_id = receipt(firm.id, &admin, member_id, contact, holding, None, "2027-05-10", 5_000).await?;
-    receipt(firm.id, &admin, member_id, contact, holding, None, "2027-05-11", 1_000).await?;
+    let second_receipt_id = receipt(firm.id, &admin, member_id, contact, holding, None, "2027-05-11", 1_000).await?;
     let authorization = client_funds::create_fee_authorization(
         firm.id,
         contact,
@@ -2050,11 +2115,49 @@ async fn client_fund_encrypted_fields_rotate_from_previous_key(app: Application)
         },
     )
     .await?;
+    client_funds::reverse_statement(
+        firm.id,
+        statement_id,
+        client_funds::NewReversal {
+            reversed_on: "2027-05-19",
+            reason: "Estorno de prestação",
+            created_by: member_id,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    client_funds::reverse_receipt(
+        firm.id,
+        second_receipt_id,
+        client_funds::NewReversal {
+            reversed_on: "2027-05-20",
+            reason: "Estorno de recibo",
+            created_by: member_id,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
     let old = Encrypter::new(OLD_KEY, Cipher::Aes256Cbc)?;
     let old_receipt = old.encrypt_string("Descrição antiga")?;
     let old_clause = old.encrypt_string("Cláusula antiga")?;
+    let old_document_reference = old.encrypt_string("Contrato antigo")?;
     let old_tax = old.encrypt_string("Tributo antigo")?;
+    let old_proof_reference = old.encrypt_string("Comprovante antigo")?;
+    let old_statement_reason = old.encrypt_string("Motivo prestação antigo")?;
+    let old_receipt_reason = old.encrypt_string("Motivo recibo antigo")?;
     let old_bank = old.encrypt_string("pix-antigo@example.test")?;
+    let statement_reversal_id = query!(
+        "SELECT id FROM client_fund_statement_reversals WHERE firm_id={firm.id} AND statement_id={statement_id}"
+    )
+    .scalar::<i64>()
+    .await?
+    .unwrap();
+    let receipt_reversal_id = query!(
+        "SELECT id FROM client_fund_receipt_reversals WHERE firm_id={firm.id} AND receipt_id={second_receipt_id}"
+    )
+    .scalar::<i64>()
+    .await?
+    .unwrap();
     db::transaction(async |tx| {
         tx.query("SET LOCAL actaz.client_fund_key_rotation='on'")
             .statement()
@@ -2071,12 +2174,19 @@ async fn client_fund_encrypted_fields_rotate_from_previous_key(app: Application)
             .bind(authorization)
             .update()
             .await?;
-        tx.query("UPDATE client_fund_statements SET tax_description_encrypted=$1 WHERE firm_id=$2 AND id=$3")
+        tx.query("UPDATE fee_retention_authorizations SET document_reference_encrypted=$1 WHERE firm_id=$2 AND id=$3")
+            .bind(old_document_reference).bind(firm.id).bind(authorization).update().await?;
+        tx.query("UPDATE client_fund_statements SET tax_description_encrypted=$1,proof_reference_encrypted=$2 WHERE firm_id=$3 AND id=$4")
             .bind(old_tax)
+            .bind(old_proof_reference)
             .bind(firm.id)
             .bind(statement_id)
             .update()
             .await?;
+        tx.query("UPDATE client_fund_statement_reversals SET reason_encrypted=$1 WHERE firm_id=$2 AND id=$3")
+            .bind(old_statement_reason).bind(firm.id).bind(statement_reversal_id).update().await?;
+        tx.query("UPDATE client_fund_receipt_reversals SET reason_encrypted=$1 WHERE firm_id=$2 AND id=$3")
+            .bind(old_receipt_reason).bind(firm.id).bind(receipt_reversal_id).update().await?;
         tx.query("UPDATE client_fund_bank_details SET details_encrypted=$1 WHERE firm_id=$2 AND contact_id=$3")
             .bind(old_bank)
             .bind(firm.id)
@@ -2086,7 +2196,7 @@ async fn client_fund_encrypted_fields_rotate_from_previous_key(app: Application)
         Ok(())
     })
     .await?;
-    assert_eq!(client_funds::rotate_encrypted_fields().await?, 4);
+    assert_eq!(client_funds::rotate_encrypted_fields().await?, 8);
     let rotated_receipt =
         query!("SELECT description_encrypted FROM client_fund_receipts WHERE firm_id={firm.id} AND id={receipt_id}")
             .scalar::<Encrypted<String>>()
@@ -2098,12 +2208,24 @@ async fn client_fund_encrypted_fields_rotate_from_previous_key(app: Application)
     .scalar::<Encrypted<String>>()
     .await?
     .unwrap();
+    let rotated_document_reference = query!("SELECT document_reference_encrypted FROM fee_retention_authorizations WHERE firm_id={firm.id} AND id={authorization}")
+        .scalar::<Encrypted<String>>().await?.unwrap();
     let rotated_tax = query!(
         "SELECT tax_description_encrypted FROM client_fund_statements WHERE firm_id={firm.id} AND id={statement_id}"
     )
     .scalar::<Encrypted<String>>()
     .await?
     .unwrap();
+    let rotated_proof_reference = query!(
+        "SELECT proof_reference_encrypted FROM client_fund_statements WHERE firm_id={firm.id} AND id={statement_id}"
+    )
+    .scalar::<Encrypted<String>>()
+    .await?
+    .unwrap();
+    let rotated_statement_reason = query!("SELECT reason_encrypted FROM client_fund_statement_reversals WHERE firm_id={firm.id} AND id={statement_reversal_id}")
+        .scalar::<Encrypted<String>>().await?.unwrap();
+    let rotated_receipt_reason = query!("SELECT reason_encrypted FROM client_fund_receipt_reversals WHERE firm_id={firm.id} AND id={receipt_reversal_id}")
+        .scalar::<Encrypted<String>>().await?.unwrap();
     let rotated_bank = query!(
         "SELECT details_encrypted FROM client_fund_bank_details WHERE firm_id={firm.id} AND contact_id={contact}"
     )
@@ -2113,7 +2235,11 @@ async fn client_fund_encrypted_fields_rotate_from_previous_key(app: Application)
     for (value, expected) in [
         (rotated_receipt, "Descrição antiga"),
         (rotated_clause, "Cláusula antiga"),
+        (rotated_document_reference, "Contrato antigo"),
         (rotated_tax, "Tributo antigo"),
+        (rotated_proof_reference, "Comprovante antigo"),
+        (rotated_statement_reason, "Motivo prestação antigo"),
+        (rotated_receipt_reason, "Motivo recibo antigo"),
         (rotated_bank, "pix-antigo@example.test"),
     ] {
         assert_eq!(value.as_str(), expected);
@@ -2320,6 +2446,12 @@ async fn client_anonymization_keeps_client_fund_records(app: Application) -> lar
 async fn client_fund_statement_starts_the_shared_financial_retention_window(app: Application) -> laravel::Result<()> {
     let (firm, admin, member_id) = setup(&app).await?;
     let contact = client(firm.id, "Cliente com prestação encerrada").await?;
+    let legal_case = create!(LegalCase::factory() { firm_id: firm.id, contact_id: Some(contact) }).await?;
+    query!(
+        "UPDATE legal_cases SET status='closed',closed_on='2020-01-01' WHERE firm_id={firm.id} AND id={legal_case.id}"
+    )
+    .update()
+    .await?;
     query!("UPDATE contacts SET contract_mandate_ended_on='2020-01-01' WHERE firm_id={firm.id} AND id={contact}")
         .update()
         .await?;
@@ -2327,13 +2459,26 @@ async fn client_fund_statement_starts_the_shared_financial_retention_window(app:
     let office = account(firm.id, &admin, "banco", "Conta da sociedade").await?;
     let destination = account(firm.id, &admin, "banco", "Conta de transferência").await?;
     let receipt_id = receipt(firm.id, &admin, member_id, contact, holding, None, "2027-05-10", 2_500).await?;
-    client_funds::create_statement(firm.id, client_funds::NewStatement {
-        receipt_ids: &[receipt_id], fee_cents: 0, authorization_id: None, expense_ids: &[],
-        tax_cents: 0, tax_description: None, holding_account_id: holding, firm_account_id: office,
-        destination_account_id: destination, transferred_on: "2027-05-11", proof_reference: "TRF retenção",
-        created_by: member_id, audit_user_id: admin.id,
-    }).await?;
-    assert_eq!(client_funds::client_fund_balances(firm.id).await?[0].balance_cents, "0");
+    client_funds::create_statement(
+        firm.id,
+        client_funds::NewStatement {
+            receipt_ids: &[receipt_id],
+            fee_cents: 0,
+            authorization_id: None,
+            expense_ids: &[],
+            tax_cents: 0,
+            tax_description: None,
+            holding_account_id: holding,
+            firm_account_id: office,
+            destination_account_id: destination,
+            transferred_on: "2027-05-11",
+            proof_reference: "TRF retenção",
+            created_by: member_id,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    assert!(client_funds::client_fund_balances(firm.id).await?.is_empty());
     assert_eq!(crm_retention::sweep_firm(firm.id, date("2032-12-31")).await?, 0);
     assert_eq!(crm_retention::sweep_firm(firm.id, date("2033-01-01")).await?, 1);
     Ok(())

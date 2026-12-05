@@ -80,7 +80,7 @@ struct StoredEntry {
     contact_id: Option<i64>,
     legal_case_id: Option<i64>,
     reverses_entry_id: Option<i64>,
-    reversal_reason: Option<String>,
+    reversal_reason: Option<Encrypted<String>>,
     active_title_settlement_id: Option<i64>,
     transfer_group_id: Option<String>,
 }
@@ -148,7 +148,7 @@ pub async fn entries(firm_id: i64) -> laravel::Result<Vec<Entry>> {
         "SELECT e.id, e.account_id, a.name AS account_name, e.category_id, c.name AS category_name,
         c.nature, e.amount_cents, e.direction, e.occurred_on::text AS occurred_on,
         e.competence_month::text AS competence_month, e.description,
-        l.contact_id, l.legal_case_id, e.reverses_entry_id, e.reversal_reason,
+        l.contact_id, l.legal_case_id, e.reverses_entry_id, e.reversal_reason_encrypted AS reversal_reason,
         ts.id AS active_title_settlement_id, e.transfer_group_id::text AS transfer_group_id
         FROM finance_entries e JOIN finance_accounts a ON a.firm_id = e.firm_id AND a.id = e.account_id
         JOIN finance_categories c ON c.firm_id = e.firm_id AND c.id = e.category_id
@@ -177,7 +177,7 @@ pub async fn entries(firm_id: i64) -> laravel::Result<Vec<Entry>> {
                 legal_case_id: row.legal_case_id,
                 case_reference: None,
                 reverses_entry_id: row.reverses_entry_id,
-                reversal_reason: row.reversal_reason,
+                reversal_reason: row.reversal_reason.map(|value| value.as_str().to_owned()),
                 active_title_settlement_id: row.active_title_settlement_id,
                 transfer_group_id: row.transfer_group_id,
             })
@@ -471,7 +471,38 @@ pub async fn update_fiscal_profile(
 
 /// Creates an append-only ledger row. Rule 8 separation and same-firm links are checked before commit.
 pub async fn create_entry(firm_id: i64, input: NewEntry<'_>) -> laravel::Result<i64> {
-    db::transaction(async |tx| create_entry_tx(tx, firm_id, input).await).await
+    db::transaction(async |tx| {
+        ensure_manual_entry_category_allowed(tx, firm_id, input.category_id).await?;
+        create_entry_tx(tx, firm_id, input).await
+    })
+    .await
+}
+
+pub(crate) async fn ensure_manual_entry_category_allowed(
+    tx: &mut AnyTransaction<'_>,
+    firm_id: i64,
+    category_id: i64,
+) -> laravel::Result<()> {
+    let code = tx
+        .query("SELECT code FROM finance_categories WHERE firm_id=$1 AND id=$2")
+        .bind(firm_id)
+        .bind(category_id)
+        .scalar::<String>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    if code == "valores_terceiros"
+        || code == "honorarios_sucumbencia"
+        || code == "passivo_fundos_clientes"
+        || code.starts_with("sucumbencia_")
+    {
+        let mut errors = InvalidInput::new();
+        errors.add(
+            "category_id",
+            "Esta categoria é reservada a fluxos financeiros vinculados e não pode ser lançada manualmente.",
+        );
+        return Err(errors.into());
+    }
+    Ok(())
 }
 
 pub(crate) async fn create_entry_tx(
@@ -603,6 +634,11 @@ pub(crate) async fn reverse_entry_tx_with_text(
     audit_user_id: i64,
     occurred_on: &str,
 ) -> laravel::Result<i64> {
+    if text.reason.trim().is_empty() || text.reason.chars().count() > 160 {
+        let mut errors = InvalidInput::new();
+        errors.add("reason", "Informe um motivo para o estorno (até 160 caracteres).");
+        return Err(errors.into());
+    }
     let snapshot = tx
         .query("SELECT account_id, category_id, transfer_group_id::text FROM finance_entries WHERE firm_id = $1 AND id = $2")
         .bind(firm_id)
@@ -749,6 +785,7 @@ pub(crate) async fn reverse_entry_tx_with_text(
         None
     };
     let encrypted_description = crypt::encrypt_string(text.description)?;
+    let encrypted_reason = crypt::encrypt_string(text.reason)?;
     let mut clicked_reversal_id = None;
     for (original_id, account_id, category_id, amount_cents, direction) in originals {
         let reverse_direction = if direction == "entrada" { "saida" } else { "entrada" };
@@ -756,7 +793,7 @@ pub(crate) async fn reverse_entry_tx_with_text(
             .query(
                 "INSERT INTO finance_entries (firm_id, account_id, category_id, amount_cents, direction,
                  occurred_on, competence_month, description, created_by, reverses_entry_id,
-                 reversal_reason, transfer_group_id)
+                 reversal_reason_encrypted, transfer_group_id)
                  VALUES ($1, $2, $3, $4, $5, $6::date, date_trunc('month', $6::date)::date, $7, $8, $9, $10, $11::uuid)
                  RETURNING id",
             )
@@ -769,7 +806,7 @@ pub(crate) async fn reverse_entry_tx_with_text(
             .bind(&encrypted_description)
             .bind(created_by)
             .bind(original_id)
-            .bind(text.reason)
+            .bind(&encrypted_reason)
             .bind(reversal_group.as_deref())
             .insert_returning_id()
             .await?
@@ -993,6 +1030,21 @@ async fn rotate_descriptions() -> laravel::Result<u64> {
                 count += 1;
             }
         }
+        let reversals = tx
+            .query("SELECT id, firm_id, reversal_reason_encrypted FROM finance_entries WHERE reversal_reason_encrypted IS NOT NULL ORDER BY id FOR UPDATE")
+            .select_as::<(i64, i64, Encrypted<String>)>()
+            .await?;
+        for (id, firm_id, value) in reversals {
+            if value.uses_previous_key() {
+                tx.query("UPDATE finance_entries SET reversal_reason_encrypted = $1 WHERE firm_id = $2 AND id = $3")
+                    .bind(crypt::encrypt_string(value.as_str())?)
+                    .bind(firm_id)
+                    .bind(id)
+                    .update()
+                    .await?;
+                count += 1;
+            }
+        }
         let titles = tx
             .query("SELECT id, firm_id, description FROM finance_titles ORDER BY id FOR UPDATE")
             .select_as::<(i64, i64, Encrypted<String>)>()
@@ -1006,6 +1058,21 @@ async fn rotate_descriptions() -> laravel::Result<u64> {
                 let encrypted = crypt::encrypt_string(value.as_str())?;
                 tx.query("UPDATE finance_titles SET description = $1 WHERE firm_id = $2 AND id = $3")
                     .bind(encrypted)
+                    .bind(firm_id)
+                    .bind(id)
+                    .update()
+                    .await?;
+                title_count += 1;
+            }
+        }
+        let cancellation_reasons = tx
+            .query("SELECT id, firm_id, cancellation_reason_encrypted FROM finance_titles WHERE cancellation_reason_encrypted IS NOT NULL ORDER BY id FOR UPDATE")
+            .select_as::<(i64, i64, Encrypted<String>)>()
+            .await?;
+        for (id, firm_id, value) in cancellation_reasons {
+            if value.uses_previous_key() {
+                tx.query("UPDATE finance_titles SET cancellation_reason_encrypted = $1 WHERE firm_id = $2 AND id = $3")
+                    .bind(crypt::encrypt_string(value.as_str())?)
                     .bind(firm_id)
                     .bind(id)
                     .update()
@@ -1994,6 +2061,19 @@ pub async fn cancel_title_in_transaction(
     reason: &str,
     audit_user_id: i64,
 ) -> laravel::Result<()> {
+    let encrypted_reason = crypt::encrypt_string(reason.trim())?;
+    cancel_title_in_transaction_with_encrypted_reason(tx, firm_id, title_id, reason, &encrypted_reason, audit_user_id)
+        .await
+}
+
+pub(crate) async fn cancel_title_in_transaction_with_encrypted_reason(
+    tx: &mut AnyTransaction<'_>,
+    firm_id: i64,
+    title_id: i64,
+    reason: &str,
+    encrypted_reason: &str,
+    audit_user_id: i64,
+) -> laravel::Result<()> {
     let row = tx
         .query("SELECT kind,status FROM finance_titles WHERE firm_id=$1 AND id=$2 FOR UPDATE")
         .bind(firm_id)
@@ -2050,12 +2130,14 @@ pub async fn cancel_title_in_transaction(
     tx.query("SELECT set_config('actaz.finance_title_status','on',true)")
         .statement()
         .await?;
-    tx.query("UPDATE finance_titles SET status='cancelado',cancellation_reason=$1 WHERE firm_id=$2 AND id=$3")
-        .bind(reason)
-        .bind(firm_id)
-        .bind(title_id)
-        .update()
-        .await?;
+    tx.query(
+        "UPDATE finance_titles SET status='cancelado',cancellation_reason_encrypted=$1 WHERE firm_id=$2 AND id=$3",
+    )
+    .bind(encrypted_reason)
+    .bind(firm_id)
+    .bind(title_id)
+    .update()
+    .await?;
     tx.query("UPDATE collection_outbox SET status='cancelado' WHERE firm_id=$1 AND title_id=$2 AND status='pendente'")
         .bind(firm_id)
         .bind(title_id)
@@ -2124,6 +2206,26 @@ pub(crate) async fn undo_title_settlement_tx(
         .select_one_as::<(i64, i64, i64, String, i64, i64, String)>()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
+    let provider_settled = tx
+        .query(
+            "SELECT EXISTS(
+            SELECT 1 FROM finance_charge_settlements cs
+            JOIN finance_title_settlements s ON s.firm_id=cs.firm_id AND s.entry_id=cs.entry_id
+            WHERE s.firm_id=$1 AND s.id=$2 AND cs.kind='receipt')",
+        )
+        .bind(firm_id)
+        .bind(settlement_id)
+        .scalar::<bool>()
+        .await?
+        .unwrap_or(false);
+    if provider_settled {
+        let mut errors = InvalidInput::new();
+        errors.add(
+            "settlement_id",
+            "Baixas recebidas por provedor devem ser tratadas pela conciliação da cobrança.",
+        );
+        return Err(errors.into());
+    }
     let is_unreversed_client_fund_entry = tx.query("SELECT EXISTS(
             SELECT 1 FROM client_fund_statement_expenses e
             JOIN client_fund_statements s ON s.firm_id=e.firm_id AND s.id=e.statement_id
@@ -2185,10 +2287,10 @@ pub(crate) async fn undo_title_settlement_tx(
     tx.query("SET LOCAL actaz.finance_title_settlement_undo = 'on'")
         .statement()
         .await?;
-    let reversal_id=tx.query("INSERT INTO finance_entries(firm_id,account_id,category_id,amount_cents,direction,occurred_on,competence_month,description,created_by,reverses_entry_id,reversal_reason)
-            VALUES($1,$2,$3,$4,$5,$6::date,date_trunc('month',$6::date)::date,$7,$8,$9,'Estorno de baixa') RETURNING id")
+    let reversal_id=tx.query("INSERT INTO finance_entries(firm_id,account_id,category_id,amount_cents,direction,occurred_on,competence_month,description,created_by,reverses_entry_id,reversal_reason_encrypted)
+            VALUES($1,$2,$3,$4,$5,$6::date,date_trunc('month',$6::date)::date,$7,$8,$9,$10) RETURNING id")
             .bind(firm_id).bind(snapshot.4).bind(snapshot.2).bind(snapshot.5).bind(reverse_direction).bind(reversed_on)
-            .bind(&encrypted).bind(created_by).bind(snapshot.1).insert_returning_id().await?.ok_or_else(|| laravel::abort(500))?;
+            .bind(&encrypted).bind(created_by).bind(snapshot.1).bind(&encrypted).insert_returning_id().await?.ok_or_else(|| laravel::abort(500))?;
     tx.query("SET LOCAL actaz.finance_title_settlement_undo = 'off'")
         .statement()
         .await?;

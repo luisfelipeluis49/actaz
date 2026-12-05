@@ -691,6 +691,7 @@ async fn masked_titles(user: &User, firm_id: i64, kind: &str) -> laravel::Result
         if !LegalCase::can_view_id(user.id, firm_id, Some(case_id)).await? {
             title.case_reference = Some("Processo restrito".to_owned());
             title.description = "Processo restrito".to_owned();
+            title.contact_name = Some("Processo restrito".to_owned());
             title.document_number = None;
             continue;
         }
@@ -706,8 +707,14 @@ async fn masked_titles(user: &User, firm_id: i64, kind: &str) -> laravel::Result
             } else {
                 title.case_reference = Some("Processo restrito".to_owned());
                 title.description = "Processo restrito".to_owned();
+                title.contact_name = Some("Processo restrito".to_owned());
                 title.document_number = None;
             }
+        } else {
+            title.case_reference = Some("Processo restrito".to_owned());
+            title.description = "Processo restrito".to_owned();
+            title.contact_name = Some("Processo restrito".to_owned());
+            title.document_number = None;
         }
     }
     Ok(titles)
@@ -853,6 +860,7 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
         if !LegalCase::can_view_id(user.id, firm_id, Some(case_id)).await? {
             entry.case_reference = Some("Processo restrito".to_owned());
             entry.description = "Processo restrito".to_owned();
+            entry.reversal_reason = Some("Processo restrito".to_owned());
             continue;
         }
         let legal_case = LegalCase::query()
@@ -862,6 +870,7 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
         let Some(legal_case) = legal_case else {
             entry.case_reference = Some("Processo restrito".to_owned());
             entry.description = "Processo restrito".to_owned();
+            entry.reversal_reason = Some("Processo restrito".to_owned());
             continue;
         };
         if LegalCasePolicy::view(&user, &legal_case).await {
@@ -871,6 +880,7 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
         } else {
             entry.case_reference = Some("Processo restrito".to_owned());
             entry.description = "Processo restrito".to_owned();
+            entry.reversal_reason = Some("Processo restrito".to_owned());
         }
     }
     let fiscal = db::query!("SELECT legal_form, tax_regime, revenue_recognition FROM firms WHERE id = {firm_id}")

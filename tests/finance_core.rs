@@ -6,7 +6,9 @@ use laravel::crypt::{Cipher, Encrypted, Encrypter};
 use laravel::db::{self, query};
 use laravel::model::create;
 use laravel::testing::prelude::*;
+use laravel::time::civil::Date;
 use serde_json::json;
+use std::str::FromStr;
 
 const PATH: &str = "/erp/financeiro";
 const OLD_KEY: &str = "fin-prev-key-1234567890123456789";
@@ -254,6 +256,29 @@ async fn rule_20_account_number_is_masked_and_rotated(app: Application) -> larav
             .unwrap();
     assert!(!description_ciphertext.contains("Descrição sigilosa"));
     assert!(description_ciphertext.starts_with("eyJpdiI6"));
+    let reversal_id = finance::reverse_entry(
+        firm.id,
+        entry_id,
+        "Motivo da chave antiga",
+        member,
+        admin.id,
+        "2027-04-03",
+    )
+    .await?;
+    let old_reversal_reason = Encrypter::new(OLD_KEY, Cipher::Aes256Cbc)?.encrypt_string("Motivo da chave antiga")?;
+    db::transaction(async |tx| {
+        tx.query("SET LOCAL actaz.finance_description_rotation='on'")
+            .statement()
+            .await?;
+        tx.query("UPDATE finance_entries SET reversal_reason_encrypted=$1 WHERE firm_id=$2 AND id=$3")
+            .bind(old_reversal_reason)
+            .bind(firm.id)
+            .bind(reversal_id)
+            .update()
+            .await?;
+        Ok(())
+    })
+    .await?;
     finance::create_account(
         firm.id,
         finance::NewAccount {
@@ -308,6 +333,13 @@ async fn rule_20_account_number_is_masked_and_rotated(app: Application) -> larav
             .unwrap();
     assert!(!rotated_description.uses_previous_key());
     assert_eq!(rotated_description.as_str(), "Descrição sigilosa");
+    let rotated_reason =
+        query!("SELECT reversal_reason_encrypted FROM finance_entries WHERE firm_id={firm.id} AND id={reversal_id}")
+            .scalar::<Encrypted<String>>()
+            .await?
+            .unwrap();
+    assert!(!rotated_reason.uses_previous_key());
+    assert_eq!(rotated_reason.as_str(), "Motivo da chave antiga");
     Ok(())
 }
 
@@ -642,11 +674,7 @@ async fn rule_8_book_excludes_personal_transfer_and_third_party_categories_and_e
         .await?;
     let account_id = account(firm.id, "Conta", 0).await?;
     let member = member_id(firm.id, admin.id).await?;
-    for (code, direction) in [
-        ("honorarios_contratuais", "entrada"),
-        ("despesa_pessoal", "saida"),
-        ("valores_terceiros", "entrada"),
-    ] {
+    for (code, direction) in [("honorarios_contratuais", "entrada"), ("despesa_pessoal", "saida")] {
         entry(
             firm.id,
             finance::NewEntry {
@@ -665,6 +693,11 @@ async fn rule_8_book_excludes_personal_transfer_and_third_party_categories_and_e
         )
         .await?;
     }
+    let passivo_category = category_id(firm.id, "valores_terceiros").await?;
+    let passivo_description = laravel::crypt::encrypt_string("Teste")?;
+    query!("INSERT INTO finance_entries(firm_id,account_id,category_id,amount_cents,direction,occurred_on,competence_month,description,created_by)
+        VALUES({firm.id},{account_id},{passivo_category},100,'entrada','2027-04-03','2027-04-01',{passivo_description},{member})")
+        .insert().await?;
     entry(
         firm.id,
         finance::NewEntry {
@@ -1357,11 +1390,18 @@ async fn rule_23_contact_merge_moves_finance_entry_link(app: Application) -> lar
     Ok(())
 }
 
-/// Rule 23 and LGPD art. 16, I: lead erasure removes only the CRM link and keeps the finance entry.
+/// Rule 23 and LGPD art. 16, I: lead erasure waits for the shared financial retention date.
 #[laravel::test]
 async fn rule_23_erasing_lead_keeps_finance_entry_and_removes_link(app: Application) -> laravel::Result<()> {
     let (firm, admin, _, _, _) = setup(&app).await?;
     let lead = create!(Contact::factory() { firm_id: firm.id, name: "Lead para eliminar" }).await?;
+    query!(
+        "INSERT INTO opportunities(firm_id,contact_id,title,stage_id,status,lost_at,loss_reason)
+        SELECT {firm.id},{lead.id},'Atendimento encerrado',id,kind,'2027-04-01 12:00+00','preco'
+        FROM funnel_stages WHERE firm_id={firm.id} AND kind='lost' ORDER BY position LIMIT 1"
+    )
+    .insert()
+    .await?;
     let account_id = account(firm.id, "Conta retenção", 0).await?;
     let member = member_id(firm.id, admin.id).await?;
     let entry_id = entry(
@@ -1381,7 +1421,11 @@ async fn rule_23_erasing_lead_keeps_finance_entry_and_removes_link(app: Applicat
         },
     )
     .await?;
-    assert!(crm_retention::request_erasure(firm.id, lead.id, admin.id).await?);
+    assert!(!crm_retention::request_erasure(firm.id, lead.id, admin.id).await?);
+    assert_eq!(
+        crm_retention::sweep_firm(firm.id, Date::from_str("2033-01-01").unwrap()).await?,
+        1
+    );
     assert_eq!(
         query!("SELECT count(*) FROM finance_entries WHERE firm_id = {firm.id} AND id = {entry_id}")
             .scalar::<i64>()
@@ -1493,6 +1537,40 @@ async fn rule_7_finance_links_obey_sealed_case_visibility(app: Application) -> l
     Ok(())
 }
 
+#[laravel::test]
+async fn reserved_client_and_sucumbencia_liabilities_reject_manual_entries(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _, _) = setup(&app).await?;
+    let account_id = account(firm.id, "Conta de categoria reservada", 0).await?;
+    let member = member_id(firm.id, admin.id).await?;
+    for code in [
+        "valores_terceiros",
+        "honorarios_sucumbencia",
+        "sucumbencia_pendente_rateio",
+        "sucumbencia_devida_advogado",
+    ] {
+        let error = finance::create_entry(
+            firm.id,
+            finance::NewEntry {
+                account_id,
+                category_id: category_id(firm.id, code).await?,
+                amount_cents: 100,
+                direction: "saida",
+                occurred_on: "2027-04-01",
+                competence_month: "2027-04-01",
+                description: "Entrada manual bloqueada",
+                contact_id: None,
+                legal_case_id: None,
+                created_by: member,
+                audit_user_id: admin.id,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.status(), 422, "reserved category: {code}");
+    }
+    Ok(())
+}
+
 /// Rules 20 and 22: direct SQL cannot create an ungrouped transfer or an invalid transfer pair.
 #[laravel::test]
 async fn rule_22_database_rejects_invalid_transfer_groups(app: Application) -> laravel::Result<()> {
@@ -1557,15 +1635,16 @@ async fn rule_22_database_rejects_invalid_transfer_groups(app: Application) -> l
             tx.query(
                 "INSERT INTO finance_entries (firm_id, account_id, category_id, amount_cents,
                 direction, occurred_on, competence_month, description, created_by,
-                reverses_entry_id, reversal_reason, transfer_group_id)
+                reverses_entry_id, reversal_reason_encrypted, transfer_group_id)
                 VALUES ($1, $2, $3, 100, 'entrada', '2027-04-02', '2027-04-01', 'plain', $4,
-                    $5, 'Estorno parcial', $6::uuid)",
+                    $5, $6, $7::uuid)",
             )
             .bind(firm.id)
             .bind(from)
             .bind(transfer_category)
             .bind(member)
             .bind(original_leg)
+            .bind(laravel::crypt::encrypt_string("Estorno parcial")?)
             .bind(&mixed_group)
             .insert()
             .await?;
@@ -1594,15 +1673,16 @@ async fn rule_22_database_rejects_invalid_transfer_groups(app: Application) -> l
             tx.query(
                 "INSERT INTO finance_entries (firm_id, account_id, category_id, amount_cents,
             direction, occurred_on, competence_month, description, created_by,
-            reverses_entry_id, reversal_reason, transfer_group_id)
+            reverses_entry_id, reversal_reason_encrypted, transfer_group_id)
             VALUES ($1, $2, $3, 100, 'entrada', '2027-04-02', '2027-04-01', 'plain', $4,
-                $5, 'Estorno incompleto', gen_random_uuid())",
+                $5, $6, gen_random_uuid())",
             )
             .bind(firm.id)
             .bind(from)
             .bind(transfer_category)
             .bind(member)
             .bind(original_leg)
+            .bind(laravel::crypt::encrypt_string("Estorno incompleto")?)
             .insert()
             .await?;
             tx.query("SET CONSTRAINTS finance_reversal_check IMMEDIATE")
@@ -1682,29 +1762,23 @@ async fn rule_22_database_rejects_mismatched_reversals(app: Application) -> lara
         (first, other_category, 5_000),
         (second, original_category, 5_000),
     ] {
+        let reason = laravel::crypt::encrypt_string("Correção")?;
         assert!(
             query!(
                 "INSERT INTO finance_entries (firm_id, account_id, category_id, amount_cents,
-            direction, occurred_on, competence_month, description, created_by, reverses_entry_id, reversal_reason)
+            direction, occurred_on, competence_month, description, created_by, reverses_entry_id, reversal_reason_encrypted)
             VALUES ({firm.id}, {account_id}, {category_id}, {amount}, 'saida', '2027-04-02', '2027-04-01',
-                'plain', {member}, {original_id}, 'Correção')"
+                'plain', {member}, {original_id}, {reason})"
             )
             .insert()
             .await
             .is_err()
         );
     }
-    let long_reason = "x".repeat(161);
     assert!(
-        query!(
-            "INSERT INTO finance_entries (firm_id, account_id, category_id, amount_cents,
-        direction, occurred_on, competence_month, description, created_by, reverses_entry_id, reversal_reason)
-        VALUES ({firm.id}, {first}, {original_category}, 5000, 'saida', '2027-04-02', '2027-04-01',
-            'plain', {member}, {original_id}, {long_reason})"
-        )
-        .insert()
-        .await
-        .is_err()
+        finance::reverse_entry(firm.id, original_id, &"x".repeat(161), member, admin.id, "2027-04-02")
+            .await
+            .is_err()
     );
     Ok(())
 }

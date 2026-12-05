@@ -803,11 +803,6 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
     .await
 }
 
-pub fn retention_until(issued_on: Date) -> laravel::Result<Date> {
-    let year = issued_on.year().checked_add(5).ok_or_else(|| laravel::abort(422))?;
-    Date::from_str(&format!("{year:04}-12-31")).map_err(|_| laravel::abort(422))
-}
-
 pub fn csv_text(value: &str) -> String {
     let safe = if matches!(value.chars().next(), Some('=' | '+' | '-' | '@' | '\t' | '\r')) {
         format!("'{value}")

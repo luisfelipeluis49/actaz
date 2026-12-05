@@ -33,6 +33,28 @@ pub async fn merge(user: &User, firm_id: i64, source_id: i64, target_id: i64) ->
                 "Selecione outro contato que não esteja anonimizado.",
             ));
         }
+        let blockers = tx.query("SELECT
+            EXISTS(SELECT 1 FROM invoices WHERE firm_id=$1 AND client_contact_id=$2),
+            EXISTS(SELECT 1 FROM case_fee_agreements a LEFT JOIN legal_cases lc ON lc.firm_id=a.firm_id AND lc.id=a.legal_case_id
+                WHERE a.firm_id=$1 AND (a.client_contact_id=$2 OR lc.contact_id=$2)),
+            EXISTS(SELECT 1 FROM case_fee_events e LEFT JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
+                WHERE e.firm_id=$1 AND (e.client_contact_id=$2 OR e.opposing_contact_id=$2 OR lc.contact_id=$2)),
+            EXISTS(SELECT 1 FROM case_fee_reciprocal_obligations r
+                JOIN case_fee_events e ON e.firm_id=r.firm_id AND e.id=r.event_id
+                WHERE r.firm_id=$1 AND (r.client_contact_id=$2 OR e.client_contact_id=$2 OR e.opposing_contact_id=$2))")
+            .bind(firm_id).bind(source_id)
+            .select_one_as::<(bool,bool,bool,bool)>().await?.ok_or_else(||laravel::abort(500))?;
+        let mut blocked_kinds = Vec::new();
+        if blockers.0 { blocked_kinds.push("faturas"); }
+        if blockers.1 { blocked_kinds.push("acordos de honorários"); }
+        if blockers.2 { blocked_kinds.push("eventos de honorários"); }
+        if blockers.3 { blocked_kinds.push("obrigações recíprocas"); }
+        if !blocked_kinds.is_empty() {
+            return Err(crm_funnel::field_error(
+                "target_contact_id",
+                &format!("Não é possível mesclar o contato enquanto houver: {}.", blocked_kinds.join(", ")),
+            ));
+        }
         if crm_retention::is_client(firm_id, source_id).await? && !crm_retention::is_client(firm_id, target_id).await? {
             return Err(crm_funnel::field_error(
                 "target_contact_id",

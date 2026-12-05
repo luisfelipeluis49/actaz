@@ -927,6 +927,7 @@ pub async fn create_from_line(
         let amount_cents = line.2.checked_abs().ok_or_else(|| invalid("amount", "O valor da linha é inválido."))?;
         let competence_month = format!("{}-01", &line.1[..7]);
         let description = line.3.as_str().to_owned();
+        finance::ensure_manual_entry_category_allowed(tx, firm_id, category_id).await?;
         let entry_id = finance::create_entry_tx(tx, firm_id, NewEntry {
             account_id: line.0,
             category_id,

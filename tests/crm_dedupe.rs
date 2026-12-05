@@ -366,6 +366,35 @@ async fn merge_checks_firm_role_and_client_direction(app: Application) -> larave
 }
 
 #[laravel::test]
+async fn merge_refuses_finance_records_and_names_the_blocking_kind(app: Application) -> laravel::Result<()> {
+    let firm_id = seed(&app).await?;
+    let admin = member("admin").await?;
+    let source = create!(Contact::factory() { firm_id, contact_type: "client", name: "Contato com fatura" })
+        .await?
+        .id;
+    let target = create!(Contact::factory() { firm_id, contact_type: "client", name: "Cliente destino" })
+        .await?
+        .id;
+    let member_id = query!("SELECT id FROM firm_user WHERE firm_id={firm_id} AND user_id={admin.id}")
+        .scalar::<i64>()
+        .await?
+        .unwrap();
+    query!(
+        "INSERT INTO invoices(firm_id,client_contact_id,competence_month,created_by)
+        VALUES({firm_id},{source},'2027-01-01',{member_id})"
+    )
+    .insert()
+    .await?;
+
+    let response = merge(&app, &admin, source, target).await;
+    response.assert_status(422);
+    assert!(response.text().contains("faturas"));
+    app.assert_database_has("contacts", json!({ "firm_id": firm_id, "id": source }))
+        .await;
+    Ok(())
+}
+
+#[laravel::test]
 async fn phone_match_records_consent_for_submitted_email(app: Application) -> laravel::Result<()> {
     let firm_id = seed(&app).await?;
     let phone = "11999876543";
