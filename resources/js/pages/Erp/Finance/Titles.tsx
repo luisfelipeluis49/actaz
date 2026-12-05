@@ -314,6 +314,11 @@ function SettlementActions({
                     )}
                 </div>
             ))}
+            {canManage && title.kind === 'receber' && (title.status === 'aberto' || title.status === 'parcial') && (
+                <Link className={buttonClass} href={`/erp/financeiro/cobrancas?title_id=${title.id}`}>
+                    {titlesText.generateCharge}
+                </Link>
+            )}
             {canManage && (title.status === 'aberto' || title.status === 'parcial') && (
                 <form onSubmit={submitSettlement} className="grid gap-2 rounded-md border border-slate-200 p-3">
                     <label className="text-xs font-medium" htmlFor={`account-${title.id}`}>
