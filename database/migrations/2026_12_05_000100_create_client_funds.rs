@@ -62,7 +62,15 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         "CREATE TABLE client_fund_statement_expenses(firm_id BIGINT NOT NULL, statement_id BIGINT NOT NULL, expense_id BIGINT NOT NULL, amount_cents BIGINT NOT NULL CHECK(amount_cents > 0), PRIMARY KEY(firm_id,statement_id,expense_id), UNIQUE(firm_id,expense_id), FOREIGN KEY(firm_id,statement_id) REFERENCES client_fund_statements(firm_id,id) ON DELETE RESTRICT, FOREIGN KEY(firm_id,expense_id) REFERENCES case_expenses(firm_id,id) ON DELETE RESTRICT)",
         "CREATE TABLE client_fund_bank_details(firm_id BIGINT NOT NULL, contact_id BIGINT NOT NULL, details_encrypted TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY(firm_id,contact_id), FOREIGN KEY(firm_id,contact_id) REFERENCES contacts(firm_id,id) ON DELETE RESTRICT)",
         "CREATE TABLE client_fund_critical_tasks(firm_id BIGINT NOT NULL, receipt_id BIGINT NOT NULL, task_id BIGINT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY(firm_id,receipt_id), FOREIGN KEY(firm_id,receipt_id) REFERENCES client_fund_receipts(firm_id,id) ON DELETE RESTRICT, FOREIGN KEY(task_id) REFERENCES tasks(id) ON DELETE RESTRICT)",
-        "CREATE FUNCTION guard_client_fund_immutable() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'client fund financial records are immutable'; END $$",
+        "CREATE FUNCTION guard_client_fund_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF TG_OP='UPDATE' AND current_setting('actaz.client_fund_key_rotation',true)='on' AND
+                   ((TG_TABLE_NAME='client_fund_receipts' AND NEW.description_encrypted IS DISTINCT FROM OLD.description_encrypted AND
+                     (to_jsonb(NEW)-'description_encrypted')=(to_jsonb(OLD)-'description_encrypted')) OR
+                    (TG_TABLE_NAME='client_fund_statements' AND NEW.tax_description_encrypted IS DISTINCT FROM OLD.tax_description_encrypted AND
+                     (to_jsonb(NEW)-'tax_description_encrypted')=(to_jsonb(OLD)-'tax_description_encrypted'))) THEN RETURN NEW; END IF;
+                RAISE EXCEPTION 'client fund financial records are immutable';
+            END $$",
         "CREATE TRIGGER client_fund_statements_immutable BEFORE UPDATE OR DELETE ON client_fund_statements FOR EACH ROW EXECUTE FUNCTION guard_client_fund_immutable()",
         "CREATE TRIGGER client_fund_statements_no_truncate BEFORE TRUNCATE ON client_fund_statements FOR EACH STATEMENT EXECUTE FUNCTION guard_client_fund_immutable()",
         "CREATE TRIGGER client_fund_statement_items_immutable BEFORE UPDATE OR DELETE ON client_fund_statement_items FOR EACH ROW EXECUTE FUNCTION guard_client_fund_immutable()",

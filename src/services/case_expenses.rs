@@ -837,6 +837,22 @@ pub(crate) async fn sync_title_lifecycle_tx(
     Ok(())
 }
 
+pub(crate) async fn settle_client_fund_expense_tx(
+    tx: &mut AnyTransaction<'_>,
+    firm_id: i64,
+    expense_id: i64,
+) -> laravel::Result<()> {
+    tx.query("SET LOCAL actaz.case_expense_state='on'").statement().await?;
+    let changed=tx.query("UPDATE case_expenses SET status='reembolsada',funding_state='adiantada_escritorio_ja_reembolsada',updated_at=now()
+        WHERE firm_id=$1 AND id=$2 AND status IN ('registrada','em_reembolso') AND funding_state='adiantada_escritorio_pendente'")
+        .bind(firm_id).bind(expense_id).update().await?;
+    tx.query("SET LOCAL actaz.case_expense_state='off'").statement().await?;
+    if changed == 0 {
+        return Err(laravel::abort(404));
+    }
+    Ok(())
+}
+
 pub async fn list_unbilled_reimbursable(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<Expense>> {
     // TODO(#45): use this per-client queue when assembling invoices. Eligibility is applied in
     // SQL before any page/limit so older valid expenses cannot disappear behind ineligible rows.
@@ -886,7 +902,7 @@ pub async fn opponent_reimbursement(
         ));
     }
     db::transaction(async |tx| {
-        tx.query("SELECT id FROM firms WHERE id=$1 FOR SHARE").bind(firm_id).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
+        tx.query("SELECT id FROM firms WHERE id=$1 FOR UPDATE").bind(firm_id).select_as::<(i64,)>().await?.first().ok_or_else(|| laravel::abort(404))?;
         let expense = tx.query("SELECT amount_cents,funding_state,status,legal_case_id,incurred_on::text FROM case_expenses WHERE firm_id=$1 AND id=$2 FOR UPDATE")
             .bind(firm_id).bind(expense_id).select_one_as::<(i64,String,String,i64,String)>().await?.ok_or_else(|| laravel::abort(404))?;
         if !user_can_manage_tx(tx, firm_id, audit_user_id).await? { return Err(laravel::abort(403)); }
@@ -907,7 +923,6 @@ pub async fn opponent_reimbursement(
         } else { None };
         let pending_advance = expense.1 == "adiantada_escritorio_pendente";
         let income_category = categories.iter().find(|row| row.1 == "reembolso_despesas" && row.2 == "receita" && row.3).map(|row| row.0);
-        let liability_category = categories.iter().find(|row| row.1 == "valores_terceiros" && row.2 == "passivo_terceiros" && row.3).map(|row| row.0);
         let mut firm_share = 0_i64;
         let open_title = linked_title.as_ref().filter(|row| pending_advance && matches!(row.3.as_str(), "aberto" | "parcial"));
         if let Some((title_id, allocation_cents, _, _, _, _)) = open_title {
@@ -926,7 +941,6 @@ pub async fn opponent_reimbursement(
         let firm_cents = amount_cents.min(firm_share);
         let client_cents = amount_cents - firm_cents;
         if firm_cents > 0 && income_category.is_none() { return Err(laravel::abort(404)); }
-        if client_cents > 0 && liability_category.is_none() { return Err(laravel::abort(404)); }
         let mut firm_entry_id = None;
         if let Some((title_id, _, title_category, _, _, _)) = open_title {
             if Some(*title_category) != income_category {
@@ -949,12 +963,24 @@ pub async fn opponent_reimbursement(
         }
         let mut client_entry_id = None;
         if client_cents > 0 {
-            // TODO(#134): add the client-fund pass-on and prestação de contas workflow.
-            client_entry_id = Some(finance::create_entry_tx(tx, firm_id, finance::NewEntry {
-                account_id, category_id: liability_category.unwrap(), amount_cents: client_cents, direction: "entrada",
-                occurred_on: received_on, competence_month: &format!("{}-01", &received_on[..7]),
-                description: "Reembolso pela parte contrária", contact_id, legal_case_id: Some(expense.3), created_by, audit_user_id,
-            }).await?);
+            let client_fund_id = crate::services::client_funds::create_receipt_tx(
+                tx,
+                firm_id,
+                crate::services::client_funds::NewReceipt {
+                    contact_id: contact_id.ok_or_else(|| field_error("expense_id", "Vincule a despesa a um cliente."))?,
+                    legal_case_id: Some(expense.3),
+                    origin: "reembolso_parte_contraria",
+                    gross_cents: client_cents,
+                    cleared_on: received_on,
+                    description: "Reembolso da parte contrária destinado ao cliente",
+                    account_id,
+                    created_by,
+                    audit_user_id,
+                },
+            )
+            .await?;
+            client_entry_id = tx.query("SELECT entry_id FROM client_fund_receipts WHERE firm_id=$1 AND id=$2")
+                .bind(firm_id).bind(client_fund_id).scalar::<i64>().await?;
         }
         let title_id = open_title.map(|row| row.0);
         tx.query("INSERT INTO case_expense_opponent_reimbursements(firm_id,expense_id,account_id,amount_cents,firm_cents,client_cents,received_on,firm_entry_id,client_entry_id,created_by)

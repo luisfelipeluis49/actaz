@@ -33,6 +33,10 @@ mod sweep_follow_ups;
 
 pub use sweep_follow_ups::SweepFollowUps;
 
+mod sweep_client_fund_deadlines;
+
+pub use sweep_client_fund_deadlines::SweepClientFundDeadlines;
+
 mod apply_crm_retention;
 
 pub use apply_crm_retention::ApplyCrmRetention;

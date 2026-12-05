@@ -84,11 +84,16 @@ fn schedule(schedule: &mut Schedule) {
         .every_minute()
         .on_one_runner()
         .without_overlapping_for(laravel::time::ToSpan::minutes(1));
-
     schedule
         .command("finance:retry-receipt-deletions")
         .daily_at("04:00")
         .on_one_runner();
+    schedule
+        .job(crate::jobs::SweepClientFundDeadlines)
+        .name("finance.client_fund_deadlines.sweep")
+        .hourly()
+        .on_one_runner()
+        .without_overlapping_for(laravel::time::ToSpan::minutes(55));
 }
 
 async fn publication_import_due(config: Section<Djen>) -> laravel::Result<bool> {
