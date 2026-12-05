@@ -238,8 +238,9 @@ pub fn compute_charges(
             if ppm <= -1_000_000 {
                 return Err("Taxa IPCA inválida.".into());
             }
+            let prorated_rate = i128::from(ppm) * days * SCALE / (1_000_000 * days_in_month);
             factor = factor
-                .checked_mul(SCALE + i128::from(ppm) * SCALE / 1_000_000)
+                .checked_mul(SCALE + prorated_rate)
                 .and_then(|value| value.checked_div(SCALE))
                 .ok_or_else(|| "Cálculo dos encargos excedeu o limite.".to_owned())?;
         }
@@ -324,6 +325,23 @@ pub fn next_reminder_date(mut date: Date) -> Date {
         date = date.checked_add(1.day()).expect("reminder dates stay within calendar");
     }
     date
+}
+
+pub fn next_send_slot(date: Date, hour: u8, minute: u8) -> (Date, u8, u8) {
+    if national_business_day(date) {
+        if hour < 8 {
+            return (date, 9, 0);
+        }
+        if hour < 18 || (hour == 18 && minute == 0) {
+            return (date, hour, minute);
+        }
+    }
+    let next = if national_business_day(date) && (hour > 18 || (hour == 18 && minute > 0)) {
+        date.checked_add(1.day()).expect("reminder dates stay within calendar")
+    } else {
+        date
+    };
+    (next_reminder_date(next), 9, 0)
 }
 
 /// Fixed pt-BR collection content; CNJ-shaped document numbers are replaced with the title id.
@@ -439,13 +457,23 @@ pub async fn cash_flow(
         let slot = grouped.entry((key, bucket.into())).or_default();
         if title.kind == "receber" {
             slot.projected_in += i128::from(outstanding);
+        } else if personal_allowed && title.nature == "despesa_pessoal" {
+            slot.personal_expense += i128::from(outstanding);
         } else {
             slot.projected_out += i128::from(outstanding);
         }
-        let _ = (title.id, title.nature, title.category_code);
+        let _ = (title.id, title.category_code);
     }
     let mut balance = current;
-    Ok(grouped
+    let mut rows = grouped.into_iter().collect::<Vec<_>>();
+    rows.sort_by_key(|((period, bucket), _)| {
+        if bucket == "Vencidos" {
+            (0, String::new())
+        } else {
+            (1, period.clone())
+        }
+    });
+    Ok(rows
         .into_iter()
         .map(|((period, bucket), row)| {
             balance += row.projected_in - row.projected_out;
@@ -491,13 +519,12 @@ pub async fn aging(firm_id: i64, today: Date) -> laravel::Result<Vec<AgingRow>> 
         CASE WHEN ({today}::date-t.due_on) <= 30 THEN '1–30' WHEN ({today}::date-t.due_on) <= 60 THEN '31–60'
              WHEN ({today}::date-t.due_on) <= 90 THEN '61–90' ELSE '>90' END AS bucket,
         (t.amount_cents-COALESCE(sum(s.principal_cents) FILTER (WHERE s.reversed_by_entry_id IS NULL),0))::text AS outstanding_cents,
-        t.description,t.legal_case_id
+        t.description,l.legal_case_id
         FROM finance_titles t JOIN finance_title_links l ON l.firm_id=t.firm_id AND l.title_id=t.id
         LEFT JOIN contacts c ON c.firm_id=l.firm_id AND c.id=l.contact_id
-        LEFT JOIN legal_cases lc ON lc.firm_id=l.firm_id AND lc.id=l.legal_case_id
         LEFT JOIN finance_title_settlements s ON s.firm_id=t.firm_id AND s.title_id=t.id
         WHERE t.firm_id={firm_id} AND t.kind='receber' AND t.status IN ('aberto','parcial') AND t.due_on<{today}::date
-        GROUP BY t.id,l.contact_id,c.name,lc.case_number ORDER BY c.name,t.due_on,t.id")
+        GROUP BY t.id,l.contact_id,c.name,l.legal_case_id ORDER BY c.name,t.due_on,t.id")
         .select_as::<StoredAgingRow>().await?;
     Ok(rows
         .into_iter()
@@ -752,7 +779,7 @@ pub async fn save_reminders(
             (SELECT 1 FROM collection_outbox o WHERE o.firm_id=r.firm_id AND o.reminder_id=r.id)")
             .bind(firm_id).bind(title_id).delete().await?;
         for offset in offsets {
-            let date = next_reminder_date(due.checked_add(i64::from(*offset).days()).map_err(|_|laravel::abort(500))?);
+            let date = next_send_slot(due.checked_add(i64::from(*offset).days()).map_err(|_|laravel::abort(500))?, 9, 0).0;
             for channel in channels {
                 tx.query("INSERT INTO collection_reminders(firm_id,title_id,offset_days,channel,timezone,scheduled_at)
                     VALUES($1,$2,$3,$4,$5,(($6::date + time '09:00') AT TIME ZONE $5))
