@@ -1304,10 +1304,13 @@ async fn editing_and_cancelling_a_paid_expense_preserves_append_only_ledger_hist
             .scalar::<i64>().await?,
         Some(3_000)
     );
-    let deletable_receipt = add_receipt(firm.id, expense_id).await?;
-    query!("DELETE FROM case_expense_receipts WHERE firm_id={firm.id} AND id={deletable_receipt}")
-        .delete()
-        .await?;
+    let second_receipt = add_receipt(firm.id, expense_id).await?;
+    assert!(
+        query!("DELETE FROM case_expense_receipts WHERE firm_id={firm.id} AND id={second_receipt}")
+            .delete()
+            .await
+            .is_err()
+    );
     case_expenses::cancel(firm.id, expense_id, "Despesa inválida", admin_member, admin.id).await?;
     assert!(!case_expenses::has_active_payment_entry(firm.id, expense_id).await?);
     let current_entry = query!("SELECT entry_id FROM case_expense_payment_links p WHERE p.firm_id={firm.id} AND p.expense_id={expense_id} ORDER BY entry_id DESC LIMIT 1")
@@ -1330,6 +1333,12 @@ async fn editing_and_cancelling_a_paid_expense_preserves_append_only_ledger_hist
             .statement()
             .await
             .is_err()
+    );
+    assert_eq!(
+        query!("SELECT count(*) FROM case_expense_receipts WHERE firm_id={firm.id} AND expense_id={expense_id}")
+            .scalar::<i64>()
+            .await?,
+        Some(2)
     );
     assert!(query!("TRUNCATE case_expense_receipts").statement().await.is_err());
     assert_eq!(

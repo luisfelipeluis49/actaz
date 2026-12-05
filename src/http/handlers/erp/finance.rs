@@ -11,7 +11,7 @@ use std::{collections::BTreeMap, str::FromStr};
 
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{FinancePolicy, LegalCase, LegalCasePolicy, SealedCaseView, User};
-use crate::services::{bank_reconciliation, crm_funnel::field_error, finance, finance_collection};
+use crate::services::{bank_reconciliation, crm_funnel::field_error, finance, finance_books, finance_collection};
 
 const PATH: &str = "/erp/financeiro";
 
@@ -1647,6 +1647,7 @@ async fn show_book(Authenticated(user): Authenticated<User>, request: Request) -
 async fn export_book(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::view, ctx.firm.id).await?;
+    user.authorize(FinancePolicy::view_book, ctx.firm.id).await?;
     let filters = request.query::<BookFilters>().await?;
     validate_book_filters(&filters)?;
     let rows = finance::book(ctx.firm.id, &filters.from, &filters.until).await?;
@@ -1677,6 +1678,7 @@ async fn export_book(Authenticated(user): Authenticated<User>, request: Request)
         csv_text_cell(""),
         payments_total
     ));
+    finance_books::audit_export(ctx.firm.id, "legacy_book", &filters.from, &filters.until, user.id).await?;
     Ok(Download::new("livro-caixa.csv", csv.into_bytes())
         .content_type("text/csv; charset=utf-8")
         .with_headers([

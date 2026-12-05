@@ -1,4 +1,5 @@
 mod inspire;
+mod receipt_deletions;
 mod sealed_keys;
 
 use laravel::config::Section;
@@ -83,6 +84,11 @@ fn schedule(schedule: &mut Schedule) {
         .every_minute()
         .on_one_runner()
         .without_overlapping_for(laravel::time::ToSpan::minutes(1));
+
+    schedule
+        .command("finance:retry-receipt-deletions")
+        .daily_at("04:00")
+        .on_one_runner();
 }
 
 async fn publication_import_due(config: Section<Djen>) -> laravel::Result<bool> {

@@ -179,6 +179,18 @@ fn retention_until_uses_december_31_of_the_fifth_following_year() {
 }
 
 #[laravel::test]
+async fn receipt_retention_cutoff_is_december_31_in_sao_paulo(_app: Application) -> laravel::Result<()> {
+    let cutoff = query!("SELECT
+        ((TIMESTAMPTZ '2033-01-01 02:59:59+00' AT TIME ZONE 'America/Sao_Paulo')::date >
+          (make_date(EXTRACT(YEAR FROM (TIMESTAMPTZ '2027-04-15 12:00:00+00' AT TIME ZONE 'America/Sao_Paulo'))::int+6,1,1)-1)),
+        ((TIMESTAMPTZ '2033-01-01 03:00:00+00' AT TIME ZONE 'America/Sao_Paulo')::date >
+          (make_date(EXTRACT(YEAR FROM (TIMESTAMPTZ '2027-04-15 12:00:00+00' AT TIME ZONE 'America/Sao_Paulo'))::int+6,1,1)-1))")
+        .select_one_as::<(bool, bool)>().await?.unwrap();
+    assert_eq!(cutoff, (false, true));
+    Ok(())
+}
+
+#[laravel::test]
 async fn budgets_can_be_saved_copied_and_rounded_half_up(app: Application) -> laravel::Result<()> {
     let (firm, admin, _) = setup(&app).await?;
     let rent = category(firm.id, "aluguel").await?;
@@ -218,6 +230,218 @@ async fn budgets_can_be_saved_copied_and_rounded_half_up(app: Application) -> la
     let metadata = query!("SELECT metadata FROM activity_log WHERE firm_id={firm.id} AND action='finance.budget.copied' AND subject_id={copied}")
         .scalar::<serde_json::Value>().await?.unwrap();
     assert_eq!(metadata, json!({"kind":"budget_copy","from_year":2027,"to_year":2028}));
+    assert!(
+        finance_books::copy_budget(firm.id, 2027, 2028, 0, member_id(firm.id, admin.id).await?, admin.id,)
+            .await
+            .is_err()
+    );
+    app.post("/erp/financeiro/orcamento/copias")
+        .acting_as(&admin)
+        .json(json!({"from_year":2027,"to_year":2028,"adjustment_bps":0}))
+        .await
+        .assert_status(422);
+    Ok(())
+}
+
+#[laravel::test]
+async fn budgets_include_actual_only_rows_reversals_and_cross_year_exports(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup(&app).await?;
+    query!("UPDATE firms SET legal_form='autonomo_pf',tax_regime='carne_leao',revenue_recognition='caixa' WHERE id={firm.id}").update().await?;
+    let bank = account(firm.id, &admin, "Orçamento reversões").await?;
+    let revenue = category(firm.id, "honorarios_contratuais").await?;
+    let expense = category(firm.id, "software").await?;
+    let personal = category(firm.id, "despesa_pessoal").await?;
+    let revenue_dec = entry(
+        firm.id,
+        &admin,
+        bank,
+        revenue,
+        "entrada",
+        "2027-12-20",
+        "2027-12-01",
+        300,
+        "Receita",
+        None,
+        None,
+    )
+    .await?;
+    let expense_dec = entry(
+        firm.id,
+        &admin,
+        bank,
+        expense,
+        "saida",
+        "2027-12-21",
+        "2027-12-01",
+        200,
+        "Despesa",
+        None,
+        None,
+    )
+    .await?;
+    let personal_dec = entry(
+        firm.id,
+        &admin,
+        bank,
+        personal,
+        "saida",
+        "2027-12-22",
+        "2027-12-01",
+        90,
+        "Pessoal",
+        None,
+        None,
+    )
+    .await?;
+    entry(
+        firm.id,
+        &admin,
+        bank,
+        revenue,
+        "entrada",
+        "2027-03-12",
+        "2027-03-01",
+        400,
+        "Só realizado",
+        None,
+        None,
+    )
+    .await?;
+    let created_by = member_id(firm.id, admin.id).await?;
+    finance::reverse_entry(
+        firm.id,
+        revenue_dec,
+        "Estorno da receita",
+        created_by,
+        admin.id,
+        "2028-01-02",
+    )
+    .await?;
+    finance::reverse_entry(
+        firm.id,
+        expense_dec,
+        "Estorno da despesa",
+        created_by,
+        admin.id,
+        "2028-01-03",
+    )
+    .await?;
+    finance::reverse_entry(
+        firm.id,
+        personal_dec,
+        "Estorno pessoal",
+        created_by,
+        admin.id,
+        "2028-01-04",
+    )
+    .await?;
+    finance_books::save_budget(
+        firm.id,
+        2027,
+        &[(revenue, 12, 200), (expense, 12, 0)],
+        created_by,
+        admin.id,
+    )
+    .await?;
+
+    let cash_2027 = finance_books::budget_lines(firm.id, 2027).await?;
+    let dec_revenue = cash_2027
+        .iter()
+        .find(|line| line.category_id == revenue && line.month == 12)
+        .unwrap();
+    assert_eq!(dec_revenue.actual_cents, "300");
+    assert_eq!(dec_revenue.variance_cents, "100");
+    assert_eq!(dec_revenue.variance_bps.as_deref(), Some("5000"));
+    let dec_expense = cash_2027
+        .iter()
+        .find(|line| line.category_id == expense && line.month == 12)
+        .unwrap();
+    assert_eq!(dec_expense.actual_cents, "200");
+    assert_eq!(dec_expense.variance_bps, None);
+    let march_only = cash_2027
+        .iter()
+        .find(|line| line.category_id == revenue && line.month == 3)
+        .unwrap();
+    assert_eq!(march_only.id, 0);
+    assert_eq!(march_only.planned_cents, "0");
+    assert_eq!(march_only.actual_cents, "400");
+
+    let cash_2028 = finance_books::budget_lines(firm.id, 2028).await?;
+    assert_eq!(
+        cash_2028
+            .iter()
+            .find(|line| line.category_id == revenue && line.month == 1)
+            .unwrap()
+            .actual_cents,
+        "-300"
+    );
+    assert_eq!(
+        cash_2028
+            .iter()
+            .find(|line| line.category_id == expense && line.month == 1)
+            .unwrap()
+            .actual_cents,
+        "-200"
+    );
+    assert_eq!(
+        finance_books::personal_expenses(firm.id, 2027)
+            .await?
+            .parse::<i64>()
+            .unwrap()
+            + finance_books::personal_expenses(firm.id, 2028)
+                .await?
+                .parse::<i64>()
+                .unwrap(),
+        0
+    );
+
+    query!("UPDATE firms SET legal_form='sociedade',tax_regime='simples_nacional',revenue_recognition='competencia' WHERE id={firm.id}")
+        .update()
+        .await?;
+    let accrual = finance_books::budget_lines(firm.id, 2027).await?;
+    assert_eq!(
+        accrual
+            .iter()
+            .find(|line| line.category_id == revenue && line.month == 12)
+            .unwrap()
+            .actual_cents,
+        "300"
+    );
+    assert_eq!(
+        accrual
+            .iter()
+            .find(|line| line.category_id == expense && line.month == 12)
+            .unwrap()
+            .actual_cents,
+        "200"
+    );
+    let accrual_2028 = finance_books::budget_lines(firm.id, 2028).await?;
+    assert_eq!(
+        accrual_2028
+            .iter()
+            .find(|line| line.category_id == revenue && line.month == 1)
+            .unwrap()
+            .actual_cents,
+        "-300"
+    );
+    assert_eq!(
+        accrual_2028
+            .iter()
+            .find(|line| line.category_id == expense && line.month == 1)
+            .unwrap()
+            .actual_cents,
+        "-200"
+    );
+    assert_eq!(finance_books::personal_expenses(firm.id, 2027).await?, "90");
+    assert_eq!(finance_books::personal_expenses(firm.id, 2028).await?, "-90");
+    query!("UPDATE firms SET revenue_recognition='caixa' WHERE id={firm.id}")
+        .update()
+        .await?;
+    let csv = finance_books::accountant_csv(firm.id, admin.id, "budget_actual", "2027-12", "2028-01").await?;
+    assert!(
+        csv.lines()
+            .any(|line| line.starts_with("2028,") && line.contains(",1,0,-300,-300,"))
+    );
     Ok(())
 }
 
@@ -414,6 +638,16 @@ async fn withholding_report_matches_issued_invoice_and_omits_cancelled_invoice(
         1_000_000,
     )
     .await?;
+    let second = issue_invoice(
+        firm.id,
+        &admin,
+        client.id,
+        legal_case.id,
+        revenue,
+        "2027-03-08",
+        500_000,
+    )
+    .await?;
     let cancelled = issue_invoice(
         firm.id,
         &admin,
@@ -426,11 +660,131 @@ async fn withholding_report_matches_issued_invoice_and_omits_cancelled_invoice(
     .await?;
     invoicing::cancel(firm.id, cancelled, "Cancelada em teste", admin.id).await?;
     let report = finance_books::books_report(firm.id, "2027-03", "2027-03").await?;
-    assert_eq!(report.withholding.len(), 1);
+    assert_eq!(report.withholding.len(), 2);
+    assert_eq!(report.withholding_totals.len(), 1);
     let invoice = query!("SELECT invoice_number,irrf_cents+csrf_cents+iss_cents AS total FROM invoices WHERE firm_id={firm.id} AND id={first}")
         .select_one_as::<(String,i64)>().await?.unwrap();
     assert_eq!(report.withholding[0].invoice_number, invoice.0);
     assert_eq!(report.withholding[0].total_cents, invoice.1.to_string());
+    assert!(
+        report
+            .withholding
+            .iter()
+            .all(|row| row.payer_id == client.id && row.payer_document_masked == "não informado")
+    );
+    let invoice_totals: i64 = query!(
+        "SELECT sum(irrf_cents+csrf_cents+iss_cents) FROM invoices WHERE firm_id={firm.id} AND id IN ({first},{second})"
+    )
+    .scalar::<i64>()
+    .await?
+    .unwrap();
+    assert_eq!(report.withholding_totals[0].total_cents, invoice_totals.to_string());
+    Ok(())
+}
+
+#[laravel::test]
+async fn accrual_books_include_unpaid_invoices_and_payables_without_settlement_movements(
+    app: Application,
+) -> laravel::Result<()> {
+    let (firm, admin, _) = setup(&app).await?;
+    let client = create!(Contact::factory() { firm_id:firm.id,contact_type:"client",is_company:true,status:"active",name:"Cliente competência" }).await?;
+    let legal_case =
+        create!(LegalCase::factory() { firm_id:firm.id,contact_id:Some(client.id),title:"Competência" }).await?;
+    query!("UPDATE firms SET tax_regime='lucro_presumido' WHERE id={firm.id}")
+        .update()
+        .await?;
+    let revenue = category(firm.id, "honorarios_contratuais").await?;
+    let invoice_id = issue_invoice(firm.id, &admin, client.id, legal_case.id, revenue, "2027-02-10", 50_000).await?;
+    let invoice = query!(
+        "SELECT receivable_title_id,net_cents,gross_cents FROM invoices WHERE firm_id={firm.id} AND id={invoice_id}"
+    )
+    .select_one_as::<(i64, i64, i64)>()
+    .await?
+    .unwrap();
+    let payable = finance::create_titles(
+        firm.id,
+        finance::NewTitle {
+            kind: "pagar",
+            category_id: category(firm.id, "software").await?,
+            default_account_id: None,
+            contact_id: None,
+            legal_case_id: None,
+            description: "Serviço a pagar",
+            document_number: Some("PAY-1"),
+            issued_on: "2027-02-12",
+            due_on: "2027-03-01",
+            competence_month: "2027-02-01",
+            amount_cents: 30_000,
+            installments: 1,
+            created_by: member_id(firm.id, admin.id).await?,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?
+    .remove(0);
+    let before = finance_books::books_report(firm.id, "2027-02", "2027-02").await?;
+    assert!(before.cash_basis.is_empty());
+    assert_eq!(
+        before
+            .accrual_basis
+            .iter()
+            .find(|row| row.direction == "entrada")
+            .unwrap()
+            .total_cents,
+        invoice.2.to_string()
+    );
+    assert_eq!(
+        before
+            .accrual_basis
+            .iter()
+            .find(|row| row.direction == "saida")
+            .unwrap()
+            .total_cents,
+        "30000"
+    );
+    assert_eq!(
+        query!("SELECT status FROM finance_titles WHERE firm_id={firm.id} AND id={payable}")
+            .scalar::<String>()
+            .await?
+            .as_deref(),
+        Some("aberto")
+    );
+
+    let bank = account(firm.id, &admin, "Baixa de competência").await?;
+    finance::settle_title(
+        firm.id,
+        invoice.0,
+        finance::NewSettlement {
+            account_id: bank,
+            principal_cents: invoice.1,
+            acrescimo_cents: 0,
+            desconto_cents: 0,
+            paid_on: "2027-03-15",
+            created_by: member_id(firm.id, admin.id).await?,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    let after = finance_books::books_report(firm.id, "2027-02", "2027-02").await?;
+    assert_eq!(
+        before
+            .accrual_basis
+            .iter()
+            .map(|row| (&row.month, &row.direction, &row.total_cents))
+            .collect::<Vec<_>>(),
+        after
+            .accrual_basis
+            .iter()
+            .map(|row| (&row.month, &row.direction, &row.total_cents))
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        finance_books::books_report(firm.id, "2027-03", "2027-03")
+            .await?
+            .cash_basis
+            .iter()
+            .any(|row| row.direction == "entrada")
+    );
     Ok(())
 }
 
@@ -440,11 +794,14 @@ async fn autonomo_book_splits_pf_pj_and_excludes_personal_spending(app: Applicat
     query!("UPDATE firms SET legal_form='autonomo_pf',tax_regime='carne_leao',revenue_recognition='caixa' WHERE id={firm.id}").update().await?;
     let person = create!(Contact::factory() { firm_id:firm.id,contact_type:"client",is_company:false,status:"active",name:"Pagador PF" }).await?;
     let company = create!(Contact::factory() { firm_id:firm.id,contact_type:"client",is_company:true,status:"active",name:"Pagador PJ" }).await?;
+    let no_document = create!(Contact::factory() { firm_id:firm.id,contact_type:"client",is_company:false,status:"active",name:"Pagador sem documento" }).await?;
+    finance_books::update_client_retention(firm.id, person.id, None, Some("12345678901"), admin.id).await?;
+    finance_books::update_client_retention(firm.id, company.id, None, Some("12345678000199"), admin.id).await?;
     let bank = account(firm.id, &admin, "Caixa PF").await?;
     let revenue = category(firm.id, "honorarios_contratuais").await?;
     let expense_category = category(firm.id, "software").await?;
     let personal_category = category(firm.id, "despesa_pessoal").await?;
-    entry(
+    let pf_receipt = entry(
         firm.id,
         &admin,
         bank,
@@ -476,6 +833,43 @@ async fn autonomo_book_splits_pf_pj_and_excludes_personal_spending(app: Applicat
         firm.id,
         &admin,
         bank,
+        revenue,
+        "entrada",
+        "2027-04-07",
+        "2027-04-01",
+        12_000,
+        "Receita sem vínculo",
+        None,
+        None,
+    )
+    .await?;
+    entry(
+        firm.id,
+        &admin,
+        bank,
+        revenue,
+        "entrada",
+        "2027-04-08",
+        "2027-04-01",
+        13_000,
+        "Receita sem documento",
+        Some(no_document.id),
+        None,
+    )
+    .await?;
+    finance::reverse_entry(
+        firm.id,
+        pf_receipt,
+        "Estorno de recebimento PF",
+        member_id(firm.id, admin.id).await?,
+        admin.id,
+        "2027-04-09",
+    )
+    .await?;
+    let practice_expense = entry(
+        firm.id,
+        &admin,
+        bank,
         expense_category,
         "saida",
         "2027-04-05",
@@ -486,7 +880,16 @@ async fn autonomo_book_splits_pf_pj_and_excludes_personal_spending(app: Applicat
         None,
     )
     .await?;
-    entry(
+    finance::reverse_entry(
+        firm.id,
+        practice_expense,
+        "Estorno de despesa profissional",
+        member_id(firm.id, admin.id).await?,
+        admin.id,
+        "2027-04-10",
+    )
+    .await?;
+    let personal_entry = entry(
         firm.id,
         &admin,
         bank,
@@ -500,16 +903,31 @@ async fn autonomo_book_splits_pf_pj_and_excludes_personal_spending(app: Applicat
         None,
     )
     .await?;
+    finance::reverse_entry(
+        firm.id,
+        personal_entry,
+        "Estorno de despesa pessoal",
+        member_id(firm.id, admin.id).await?,
+        admin.id,
+        "2027-04-11",
+    )
+    .await?;
     let report = finance_books::books_report(firm.id, "2027-04", "2027-04").await?;
     assert_eq!(report.recognition, "caixa");
     assert!(report.cash_basis.is_empty());
     assert!(report.accrual_basis.is_empty());
-    assert_eq!(report.personal_expenses_cents, "9999");
+    assert_eq!(report.personal_expenses_cents, "0");
     assert!(
         report
             .autonomo
             .iter()
             .any(|row| row.payer_type == "PF" && row.total_cents == "20000")
+    );
+    assert!(
+        report
+            .autonomo
+            .iter()
+            .any(|row| row.payer_type == "PF" && row.direction == "saida" && row.total_cents == "-20000")
     );
     assert!(
         report
@@ -522,6 +940,17 @@ async fn autonomo_book_splits_pf_pj_and_excludes_personal_spending(app: Applicat
             .autonomo
             .iter()
             .any(|row| row.direction == "saida" && row.total_cents == "5000")
+    );
+    assert!(
+        report
+            .autonomo
+            .iter()
+            .any(|row| row.payer_type == "—" && row.direction == "entrada" && row.total_cents == "-5000")
+    );
+    assert!(
+        report.autonomo.iter().any(|row| row.payer_type == "Não classificado"
+            && row.direction == "entrada"
+            && row.total_cents == "25000")
     );
     assert!(report.autonomo.iter().all(|row| row.total_cents != "9999"));
     assert!(report.autonomo_year_summary.iter().any(|row| row.month == "2027"));
@@ -536,7 +965,7 @@ async fn accountant_csvs_escape_text_mask_sealed_cases_and_require_admin(app: Ap
     let revenue = category(firm.id, "honorarios_contratuais").await?;
     let case = create!(LegalCase::factory() { firm_id:firm.id,title:"Caso confidencial" }).await?;
     query!("UPDATE legal_cases SET is_sealed=true,case_number='0001234-56.2027.8.26.0000' WHERE firm_id={firm.id} AND id={case.id}").update().await?;
-    entry(
+    let original_entry = entry(
         firm.id,
         &admin,
         bank,
@@ -548,6 +977,15 @@ async fn accountant_csvs_escape_text_mask_sealed_cases_and_require_admin(app: Ap
         "=SUM(1,1)",
         None,
         Some(case.id),
+    )
+    .await?;
+    let reversal_entry = finance::reverse_entry(
+        firm.id,
+        original_entry,
+        "Reversão teste exportação",
+        member_id(firm.id, admin.id).await?,
+        admin.id,
+        "2027-04-02",
     )
     .await?;
     finance::create_titles(
@@ -570,16 +1008,30 @@ async fn accountant_csvs_escape_text_mask_sealed_cases_and_require_admin(app: Ap
         },
     )
     .await?;
-    let ledger = finance_books::accountant_csv(firm.id, "ledger", "2027-04", "2027-04").await?;
+    let ledger = finance_books::accountant_csv(firm.id, admin.id, "ledger", "2027-04", "2027-04").await?;
     assert!(ledger.contains("Processo restrito"));
+    assert!(ledger.starts_with("id,conta_id,estorna_lancamento_id,"));
+    let reversal_line = ledger
+        .lines()
+        .find(|line| line.starts_with(&format!("{reversal_entry},{bank},{original_entry},")))
+        .unwrap();
+    let original_entry_text = original_entry.to_string();
+    assert_eq!(reversal_line.split(',').nth(2), Some(original_entry_text.as_str()));
     assert!(!ledger.contains("0001234-56"));
     assert!(!ledger.contains("=SUM"));
     assert_eq!(finance_books::csv_text("=1+1"), "\"'=1+1\"");
-    let titles = finance_books::accountant_csv(firm.id, "titles", "2027-04", "2027-04").await?;
+    let titles = finance_books::accountant_csv(firm.id, admin.id, "titles", "2027-04", "2027-04").await?;
     assert!(titles.contains("Processo restrito"));
+    assert!(!titles.contains("DOC-SEALED"));
     assert!(!titles.contains("=TITLESECRET"));
+    let accounts = finance_books::accountant_csv(firm.id, admin.id, "accounts", "2027-04", "2027-04").await?;
+    let ledger_fields = ledger.lines().nth(1).unwrap().split(',').collect::<Vec<_>>();
+    let account_fields = accounts.lines().nth(1).unwrap().split(',').collect::<Vec<_>>();
+    assert_eq!(ledger_fields[1], account_fields[0]);
+    assert_eq!(account_fields[7], "100");
+    assert_eq!(account_fields[8], "100");
     assert!(
-        finance_books::accountant_csv(firm.id, "budget_actual", "2027-04", "2027-04")
+        finance_books::accountant_csv(firm.id, admin.id, "budget_actual", "2027-04", "2027-04")
             .await?
             .starts_with("ano,base_reconhecimento,categoria,mes,")
     );
@@ -596,17 +1048,55 @@ async fn accountant_csvs_escape_text_mask_sealed_cases_and_require_admin(app: Ap
         "readme",
     ] {
         assert!(
-            !finance_books::accountant_csv(firm.id, kind, "2027-04", "2027-04")
+            !finance_books::accountant_csv(firm.id, admin.id, kind, "2027-04", "2027-04")
                 .await?
                 .is_empty()
         );
     }
-    finance_books::audit_export(firm.id, "ledger", "2027-04", "2027-04", admin.id).await?;
+    let (other, _) = foreign_firm(&firm, &admin).await?;
+    let foreign_account = account(other, &admin, "Foreign export account").await?;
+    entry(
+        other,
+        &admin,
+        foreign_account,
+        category(other, "honorarios_contratuais").await?,
+        "entrada",
+        "2027-04-02",
+        "2027-04-01",
+        999,
+        "FOREIGN-FIRM-SECRET",
+        None,
+        None,
+    )
+    .await?;
+    let response = app
+        .get("/erp/financeiro/exportacao/arquivos/ledger?from=2027-04&until=2027-04")
+        .acting_as(&admin)
+        .await;
+    response
+        .assert_ok()
+        .assert_header_contains("content-disposition", "attachment")
+        .assert_header("cache-control", "private, no-store");
+    assert!(!response.text().contains("FOREIGN-FIRM-SECRET"));
     let export_audit = query!("SELECT metadata FROM activity_log WHERE firm_id={firm.id} AND action='finance.accountant_export.downloaded' ORDER BY id DESC LIMIT 1")
         .scalar::<serde_json::Value>().await?.unwrap();
     assert_eq!(
         export_audit,
         json!({"kind":"accountant_export","file":"ledger","from":"2027-04","until":"2027-04"})
+    );
+    let legacy_response = app
+        .get("/erp/financeiro/livro-caixa.csv?from=2027-04&until=2027-04")
+        .acting_as(&admin)
+        .await;
+    legacy_response
+        .assert_ok()
+        .assert_header_contains("content-disposition", "attachment")
+        .assert_header("cache-control", "private, no-store");
+    let legacy_audit = query!("SELECT metadata FROM activity_log WHERE firm_id={firm.id} AND action='finance.accountant_export.downloaded' ORDER BY id DESC LIMIT 1")
+        .scalar::<serde_json::Value>().await?.unwrap();
+    assert_eq!(
+        legacy_audit,
+        json!({"kind":"accountant_export","file":"legacy_book","from":"2027-04","until":"2027-04"})
     );
     app.get("/erp/financeiro/exportacao")
         .acting_as(&admin)
@@ -618,6 +1108,10 @@ async fn accountant_csvs_escape_text_mask_sealed_cases_and_require_admin(app: Ap
         .await
         .assert_forbidden();
     app.get("/erp/financeiro/exportacao/arquivos/ledger?from=2027-04&until=2027-04")
+        .acting_as(&collaborator)
+        .await
+        .assert_forbidden();
+    app.get("/erp/financeiro/livro-caixa.csv?from=2027-04&until=2027-04")
         .acting_as(&collaborator)
         .await
         .assert_forbidden();
@@ -672,6 +1166,18 @@ async fn tax_proceeding_blocks_receipt_deletion_and_fresh_unreferenced_receipt_c
     assert!(case_expenses::delete_receipt(firm.id, fresh, admin.id).await.is_err());
     assert!(case_expenses::delete_receipt(firm.id, expired, admin.id).await.is_err());
     assert!(invoicing::delete_draft(firm.id, invoice_draft, admin.id).await.is_err());
+    let draft_item = query!(
+        "SELECT id FROM invoice_items WHERE firm_id={firm.id} AND invoice_id={invoice_draft} ORDER BY id LIMIT 1"
+    )
+    .scalar::<i64>()
+    .await?
+    .unwrap();
+    app.delete(format!(
+        "/erp/financeiro/faturamento/{invoice_draft}/itens/{draft_item}"
+    ))
+    .acting_as(&admin)
+    .await
+    .assert_status(500);
     let open_audit = query!("SELECT metadata FROM activity_log WHERE firm_id={firm.id} AND action='finance.retention.tax_proceeding_updated' ORDER BY id DESC LIMIT 1")
         .scalar::<serde_json::Value>().await?.unwrap();
     assert_eq!(
@@ -707,6 +1213,259 @@ async fn tax_proceeding_blocks_receipt_deletion_and_fresh_unreferenced_receipt_c
         audit,
         json!({"kind":"tax_proceeding","open":false,"note_recorded":false})
     );
+    Ok(())
+}
+
+#[laravel::test]
+async fn concurrent_tax_hold_is_seen_before_receipt_deletion(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup(&app).await?;
+    let _disk = storage::fake(CASE_EXPENSE_RECEIPTS_DISK)?;
+    let client = create!(Contact::factory() { firm_id:firm.id,contact_type:"client",status:"active",name:"Cliente hold concorrente" }).await?;
+    let legal_case =
+        create!(LegalCase::factory() { firm_id:firm.id,contact_id:Some(client.id),title:"Despesa sob hold" }).await?;
+    let expense = case_expenses::create(
+        firm.id,
+        case_expenses::NewExpense {
+            legal_case_id: legal_case.id,
+            incurred_on: "2027-04-01",
+            amount_cents: 1000,
+            category_id: category(firm.id, "custas_adiantadas").await?,
+            description: "Comprovante recente",
+            supplier: None,
+            reimbursable: false,
+            funding_state: "paga_pelo_cliente",
+            paid_on: None,
+            payment_account_id: None,
+            created_by: member_id(firm.id, admin.id).await?,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    let receipt = stored_receipt(firm.id, expense, 0).await?;
+    let firm_id = firm.id;
+    let user_id = admin.id;
+    let hold = async move {
+        laravel::db::transaction(async |tx| {
+            tx.query("UPDATE firms SET finance_tax_proceeding_open=true,finance_tax_proceeding_note_encrypted='encrypted-test-note' WHERE id=$1")
+                .bind(firm_id).update().await?;
+            tx.query("SELECT pg_sleep(0.15)").statement().await?;
+            Ok(())
+        }).await
+    };
+    let delete = async move {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        case_expenses::delete_receipt(firm_id, receipt, user_id).await
+    };
+    let (hold_result, delete_result) = tokio::join!(hold, delete);
+    hold_result?;
+    assert!(delete_result.is_err());
+    Ok(())
+}
+
+#[laravel::test]
+async fn receipt_storage_deletion_outbox_retries_pending_objects(app: Application) -> laravel::Result<()> {
+    let (firm, _, _) = setup(&app).await?;
+    let disk = storage::fake(CASE_EXPENSE_RECEIPTS_DISK)?;
+    let key = format!("case-expenses/{}/retry/orphan.pdf", firm.id);
+    disk.put(&key, "%PDF-1.7\nretry\n%%EOF").await?;
+    query!("INSERT INTO case_expense_receipt_deletion_outbox(firm_id,storage_key) VALUES ({firm.id},{key})")
+        .insert()
+        .await?;
+    assert_eq!(case_expenses::retry_receipt_storage_deletions().await?, 1);
+    disk.assert_missing(&key).await;
+    assert_eq!(
+        query!(
+            "SELECT count(*) FROM case_expense_receipt_deletion_outbox WHERE firm_id={firm.id} AND storage_key={key}"
+        )
+        .scalar::<i64>()
+        .await?,
+        Some(0)
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn receipt_deletion_blocks_paid_evidence_and_hides_sealed_or_foreign_cases(
+    app: Application,
+) -> laravel::Result<()> {
+    let (firm, admin, collaborator) = setup(&app).await?;
+    let _disk = storage::fake(CASE_EXPENSE_RECEIPTS_DISK)?;
+    let client =
+        create!(Contact::factory() { firm_id:firm.id,contact_type:"client",status:"active",name:"Cliente recibo" })
+            .await?;
+    let legal_case =
+        create!(LegalCase::factory() { firm_id:firm.id,contact_id:Some(client.id),title:"Caso visível" }).await?;
+    let bank = account(firm.id, &admin, "Conta paga").await?;
+    let expense = case_expenses::create(
+        firm.id,
+        case_expenses::NewExpense {
+            legal_case_id: legal_case.id,
+            incurred_on: "2027-04-01",
+            amount_cents: 1000,
+            category_id: category(firm.id, "custas_adiantadas").await?,
+            description: "Despesa paga",
+            supplier: None,
+            reimbursable: false,
+            funding_state: "adiantada_escritorio_pendente",
+            paid_on: Some("2027-04-01"),
+            payment_account_id: Some(bank),
+            created_by: member_id(firm.id, admin.id).await?,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    let paid_receipt = stored_receipt(firm.id, expense, 0).await?;
+    assert!(
+        case_expenses::delete_receipt(firm.id, paid_receipt, admin.id)
+            .await
+            .is_err()
+    );
+
+    let hidden_case = create!(LegalCase::factory() { firm_id:firm.id,title:"Caso sigiloso" }).await?;
+    query!("UPDATE legal_cases SET is_sealed=true,strict_seal=true WHERE firm_id={firm.id} AND id={hidden_case.id}")
+        .update()
+        .await?;
+    let hidden_expense = case_expenses::create(
+        firm.id,
+        case_expenses::NewExpense {
+            legal_case_id: hidden_case.id,
+            incurred_on: "2027-04-01",
+            amount_cents: 1000,
+            category_id: category(firm.id, "custas_adiantadas").await?,
+            description: "Despesa restrita",
+            supplier: None,
+            reimbursable: false,
+            funding_state: "paga_pelo_cliente",
+            paid_on: None,
+            payment_account_id: None,
+            created_by: member_id(firm.id, admin.id).await?,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    let hidden_receipt = stored_receipt(firm.id, hidden_expense, 0).await?;
+    grant_permission(firm.id, collaborator.id, "finance.manage").await?;
+    app.delete(format!("/erp/financeiro/comprovantes/{hidden_receipt}"))
+        .acting_as(&collaborator)
+        .await
+        .assert_not_found();
+
+    let (other, other_member) = foreign_firm(&firm, &admin).await?;
+    let other_client =
+        create!(Contact::factory() { firm_id:other,contact_type:"client",status:"active",name:"Cliente externo" })
+            .await?;
+    let other_case =
+        create!(LegalCase::factory() { firm_id:other,contact_id:Some(other_client.id),title:"Outro escritório" })
+            .await?;
+    let foreign_expense = case_expenses::create(
+        other,
+        case_expenses::NewExpense {
+            legal_case_id: other_case.id,
+            incurred_on: "2027-04-01",
+            amount_cents: 1000,
+            category_id: category(other, "custas_adiantadas").await?,
+            description: "Outra despesa",
+            supplier: None,
+            reimbursable: false,
+            funding_state: "paga_pelo_cliente",
+            paid_on: None,
+            payment_account_id: None,
+            created_by: other_member,
+            audit_user_id: admin.id,
+        },
+    )
+    .await?;
+    let foreign_receipt = stored_receipt(other, foreign_expense, 0).await?;
+    app.delete(format!("/erp/financeiro/comprovantes/{foreign_receipt}"))
+        .acting_as(&admin)
+        .await
+        .assert_not_found();
+    Ok(())
+}
+
+#[laravel::test]
+async fn client_retention_uses_the_later_basis_and_has_an_audited_write_path(app: Application) -> laravel::Result<()> {
+    let (firm, admin, collaborator) = setup(&app).await?;
+    let first = create!(Contact::factory() { firm_id:firm.id,contact_type:"client",is_company:false,status:"active",name:"Cliente atividade" }).await?;
+    let second = create!(Contact::factory() { firm_id:firm.id,contact_type:"client",is_company:true,status:"active",name:"Cliente mandato" }).await?;
+    finance_books::update_client_retention(firm.id, first.id, Some("2025-01-01"), Some("12345678901"), admin.id)
+        .await?;
+    finance_books::update_client_retention(firm.id, second.id, Some("2026-08-15"), Some("12345678000199"), admin.id)
+        .await?;
+    let bank = account(firm.id, &admin, "Retenção clientes").await?;
+    let revenue = category(firm.id, "honorarios_contratuais").await?;
+    entry(
+        firm.id,
+        &admin,
+        bank,
+        revenue,
+        "entrada",
+        "2026-07-20",
+        "2026-07-01",
+        1000,
+        "Pagamento direto",
+        Some(first.id),
+        None,
+    )
+    .await?;
+    entry(
+        firm.id,
+        &admin,
+        bank,
+        revenue,
+        "entrada",
+        "2024-03-01",
+        "2024-03-01",
+        1000,
+        "Pagamento direto",
+        Some(second.id),
+        None,
+    )
+    .await?;
+    let clients = finance_books::retention_clients(firm.id).await?;
+    let first_row = clients.iter().find(|client| client.contact_id == first.id).unwrap();
+    assert_eq!(first_row.last_billing_or_payment_on.as_deref(), Some("2026-07-20"));
+    assert_eq!(first_row.retention_ends_on.as_deref(), Some("2031-12-31"));
+    assert_eq!(first_row.tax_document_masked.as_deref(), Some("••••8901"));
+    let second_row = clients.iter().find(|client| client.contact_id == second.id).unwrap();
+    assert_eq!(second_row.last_billing_or_payment_on.as_deref(), Some("2024-03-01"));
+    assert_eq!(second_row.retention_ends_on.as_deref(), Some("2031-08-15"));
+    let encrypted_document =
+        query!("SELECT tax_document_encrypted FROM contacts WHERE firm_id={firm.id} AND id={first.id}")
+            .scalar::<String>()
+            .await?
+            .unwrap();
+    assert!(!encrypted_document.contains("12345678901"));
+    let metadata = query!("SELECT metadata FROM activity_log WHERE firm_id={firm.id} AND action='finance.retention.client_updated' AND subject_id={first.id}")
+        .scalar::<serde_json::Value>().await?.unwrap();
+    assert_eq!(metadata, json!({"kind":"client_retention"}));
+    app.post(format!("/erp/financeiro/retencao/clientes/{}", first.id))
+        .acting_as(&admin)
+        .json(json!({"contract_mandate_ended_on":"2025-02-01","tax_document":""}))
+        .await
+        .assert_redirect();
+    assert_eq!(
+        query!("SELECT contract_mandate_ended_on::text FROM contacts WHERE firm_id={firm.id} AND id={first.id}")
+            .scalar::<String>()
+            .await?
+            .as_deref(),
+        Some("2025-02-01")
+    );
+    grant_permission(firm.id, collaborator.id, "finance.view").await?;
+    app.post(format!("/erp/financeiro/retencao/clientes/{}", first.id))
+        .acting_as(&collaborator)
+        .json(json!({"contract_mandate_ended_on":"2025-02-01"}))
+        .await
+        .assert_forbidden();
+    let (other, _) = foreign_firm(&firm, &admin).await?;
+    let foreign_contact =
+        create!(Contact::factory() { firm_id:other,contact_type:"client",status:"active",name:"Outro cliente" })
+            .await?;
+    app.post(format!("/erp/financeiro/retencao/clientes/{}", foreign_contact.id))
+        .acting_as(&admin)
+        .json(json!({"contract_mandate_ended_on":"2025-02-01"}))
+        .await
+        .assert_not_found();
     Ok(())
 }
 
@@ -749,6 +1508,11 @@ async fn budget_ids_are_firm_scoped_and_finance_permissions_are_enforced(app: Ap
     app.post("/erp/financeiro/orcamento")
         .acting_as(&collaborator)
         .json(json!({"year":2027,"lines":[]}))
+        .await
+        .assert_forbidden();
+    app.post("/erp/financeiro/orcamento/copias")
+        .acting_as(&collaborator)
+        .json(json!({"from_year":2027,"to_year":2028,"adjustment_bps":0}))
         .await
         .assert_forbidden();
     Ok(())

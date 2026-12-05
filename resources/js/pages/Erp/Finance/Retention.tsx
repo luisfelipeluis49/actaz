@@ -9,6 +9,7 @@ type Client = {
     last_billing_or_payment_on: string | null;
     contract_mandate_ended_on: string | null;
     retention_ends_on: string | null;
+    tax_document_masked: string | null;
 };
 type Props = {
     firm: { name: string };
@@ -18,6 +19,8 @@ type Props = {
     purge_note: string;
 };
 const table = 'min-w-[700px] w-full text-left text-sm';
+const displayDate = (value: string | null) =>
+    value ? new Intl.DateTimeFormat('pt-BR', { timeZone: 'UTC' }).format(new Date(`${value}T00:00:00Z`)) : '—';
 
 export default function FinanceRetention({ firm, tax_proceeding, clients, can_manage, purge_note }: Props) {
     const [open, setOpen] = useState(tax_proceeding[0]);
@@ -27,6 +30,14 @@ export default function FinanceRetention({ firm, tax_proceeding, clients, can_ma
         router.post('/erp/financeiro/retencao', {
             tax_proceeding_open: open,
             tax_proceeding_note: open ? data.get('tax_proceeding_note') : null,
+        });
+    }
+    function updateClient(event: FormEvent<HTMLFormElement>, contactId: number) {
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        router.post(`/erp/financeiro/retencao/clientes/${contactId}`, {
+            contract_mandate_ended_on: data.get('contract_mandate_ended_on') || null,
+            tax_document: data.get('tax_document') || null,
         });
     }
     return (
@@ -100,6 +111,9 @@ export default function FinanceRetention({ firm, tax_proceeding, clients, can_ma
                                         Última cobrança/pagamento
                                     </th>
                                     <th scope="col" className="p-3">
+                                        Documento fiscal
+                                    </th>
+                                    <th scope="col" className="p-3">
                                         Fim do contrato/mandato
                                     </th>
                                     <th scope="col" className="p-3">
@@ -113,9 +127,58 @@ export default function FinanceRetention({ firm, tax_proceeding, clients, can_ma
                                         <th scope="row" className="p-3 font-medium">
                                             {client.client_name}
                                         </th>
-                                        <td className="p-3">{client.last_billing_or_payment_on ?? '—'}</td>
-                                        <td className="p-3">{client.contract_mandate_ended_on ?? '—'}</td>
-                                        <td className="p-3">{client.retention_ends_on ?? 'Sem data-base'}</td>
+                                        <td className="p-3">{displayDate(client.last_billing_or_payment_on)}</td>
+                                        <td className="p-3">{client.tax_document_masked ?? 'Não informado'}</td>
+                                        <td className="p-3">
+                                            {can_manage ? (
+                                                <form
+                                                    onSubmit={(event) => updateClient(event, client.contact_id)}
+                                                    className="grid min-w-56 gap-2"
+                                                >
+                                                    <label className="grid gap-1 text-xs font-medium">
+                                                        Data de encerramento
+                                                        <input
+                                                            type="date"
+                                                            name="contract_mandate_ended_on"
+                                                            defaultValue={client.contract_mandate_ended_on ?? ''}
+                                                            className="min-h-10 rounded border border-slate-300 px-2 text-sm"
+                                                        />
+                                                    </label>
+                                                    <label className="grid gap-1 text-xs font-medium">
+                                                        CPF ou CNPJ (somente dígitos)
+                                                        <input
+                                                            type="text"
+                                                            name="tax_document"
+                                                            inputMode="numeric"
+                                                            maxLength={14}
+                                                            autoComplete="off"
+                                                            aria-describedby={`retention-document-${client.contact_id}`}
+                                                            className="min-h-10 rounded border border-slate-300 px-2 text-sm"
+                                                        />
+                                                    </label>
+                                                    <span
+                                                        id={`retention-document-${client.contact_id}`}
+                                                        className="text-xs text-slate-600"
+                                                    >
+                                                        Documento atual: {client.tax_document_masked ?? 'não informado'}
+                                                        . O novo documento é criptografado.
+                                                    </span>
+                                                    <button
+                                                        type="submit"
+                                                        className="min-h-10 rounded bg-slate-900 px-3 text-sm font-semibold text-white"
+                                                    >
+                                                        Salvar dados
+                                                    </button>
+                                                </form>
+                                            ) : (
+                                                (client.contract_mandate_ended_on ?? '—')
+                                            )}
+                                        </td>
+                                        <td className="p-3">
+                                            {client.retention_ends_on
+                                                ? displayDate(client.retention_ends_on)
+                                                : 'Sem data-base'}
+                                        </td>
                                     </tr>
                                 ))}
                             </tbody>

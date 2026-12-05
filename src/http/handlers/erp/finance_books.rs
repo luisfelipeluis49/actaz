@@ -6,7 +6,7 @@ use laravel::prelude::*;
 use serde_json::Value;
 
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::{FinancePolicy, User};
+use crate::models::{FinancePolicy, LegalCase, SealedCaseView, User};
 use crate::services::{case_expenses, finance, finance_books};
 
 const BASE: &str = "/erp/financeiro";
@@ -20,6 +20,7 @@ pub fn routes(route: &mut Router) {
     route.get("/erp/financeiro/exportacao/arquivos/{kind}", export_file);
     route.get("/erp/financeiro/retencao", retention_index);
     route.post("/erp/financeiro/retencao", retention_update);
+    route.post("/erp/financeiro/retencao/clientes/{id}", client_retention_update);
     route.delete("/erp/financeiro/comprovantes/{id}", delete_receipt);
 }
 
@@ -91,6 +92,13 @@ struct ExportTargets {
 struct RetentionInput {
     tax_proceeding_open: bool,
     tax_proceeding_note: Option<String>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+struct ClientRetentionInput {
+    contract_mandate_ended_on: Option<String>,
+    tax_document: Option<String>,
 }
 
 async fn budget_index(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Page> {
@@ -258,7 +266,7 @@ async fn export_file(
     let from = filters.from.unwrap_or_else(|| default_month.clone());
     let until = filters.until.unwrap_or(default_month);
     validate_period(&from, &until)?;
-    let contents = finance_books::accountant_csv(ctx.firm.id, &kind, &from, &until).await?;
+    let contents = finance_books::accountant_csv(ctx.firm.id, user.id, &kind, &from, &until).await?;
     finance_books::audit_export(ctx.firm.id, &kind, &from, &until, user.id).await?;
     let extension = if kind == "readme" { "txt" } else { "csv" };
     Ok(Download::new(format!("{kind}.{extension}"), contents.into_bytes())
@@ -304,12 +312,46 @@ async fn retention_update(Authenticated(user): Authenticated<User>, request: Req
     Ok(Redirect::to(format!("{BASE}/retencao")))
 }
 
+async fn client_retention_update(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    request: Request,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    let input: ClientRetentionInput = request.parse()?;
+    finance_books::update_client_retention(
+        ctx.firm.id,
+        id,
+        input.contract_mandate_ended_on.as_deref(),
+        input.tax_document.as_deref(),
+        user.id,
+    )
+    .await?;
+    Ok(Redirect::to(format!("{BASE}/retencao")))
+}
+
 async fn delete_receipt(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<i64>,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    let legal_case_id = db::query!(
+        "SELECT e.legal_case_id FROM case_expense_receipts r
+        JOIN case_expenses e ON e.firm_id=r.firm_id AND e.id=r.expense_id
+        WHERE r.firm_id={ctx.firm.id} AND r.id={id}"
+    )
+    .scalar::<i64>()
+    .await?
+    .ok_or_else(|| laravel::abort(404))?;
+    let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, legal_case_id).await?;
+    SealedCaseView::record(
+        user.id,
+        &legal_case,
+        crate::models::sealed_case_view::SURFACE_CASE_EXPENSE_RECEIPT,
+    )
+    .await?;
     case_expenses::delete_receipt(ctx.firm.id, id, user.id).await?;
     Ok(Redirect::to(format!("{BASE}/despesas")))
 }

@@ -68,7 +68,7 @@ pub async fn rotate_keys(console: &mut Console) -> laravel::Result<()> {
          {proposal_count} propostas, {template_count} modelos, {conflict_record_count} registros de conflito e \
          {finance_account_count} contas financeiras, {finance_description_count} descrições e {bank_memo_count} históricos bancários recriptografados, \
          {time_entry_count} lançamentos de horas, {invoice_text_count} textos de faturamento, {case_expense_count} despesas, {case_expense_receipt_count} comprovantes e \
-         {payment_count} dados de cobrança e {tax_proceeding_note_count} dados fiscais recriptografados."
+         {payment_count} dados de cobrança, {tax_proceeding_note_count} notas de processo fiscal e documentos fiscais de clientes recriptografados."
     ));
     Ok(())
 }

@@ -71,6 +71,10 @@ export default function Budget({
     personal_expenses,
 }: Props) {
     const rows = categories.filter(eligible);
+    const defaultCopySource =
+        budgets.find((budget) => budget.year === year - 1)?.year ??
+        budgets.find((budget) => budget.year !== year)?.year ??
+        year - 1;
     const initial: Record<string, string> = {};
     for (const line of lines) initial[keyFor(line.category_id, line.month)] = centsToInput(line.planned_cents);
     const [values, setValues] = useState(initial);
@@ -100,7 +104,12 @@ export default function Budget({
                 const month = index + 1;
                 const planned = inputToCents(values[keyFor(category.id, month)] ?? '0');
                 const existing = lines.find((line) => line.category_id === category.id && line.month === month);
-                return { line_id: existing?.id, category_id: category.id, month, planned_cents: planned ?? '-1' };
+                return {
+                    line_id: existing && existing.id > 0 ? existing.id : undefined,
+                    category_id: category.id,
+                    month,
+                    planned_cents: planned ?? '-1',
+                };
             }),
         );
         router.post('/erp/financeiro/orcamento', {
@@ -137,67 +146,90 @@ export default function Budget({
                         do orçamento fiscal e do Livro-Caixa.
                     </p>
                 )}
-                <form
-                    onSubmit={copy}
-                    className="flex flex-wrap items-end gap-4 rounded-xl border border-slate-200 bg-white p-4"
-                >
+                <form action="/erp/financeiro/orcamento" method="get" className="flex flex-wrap items-end gap-4">
                     <div className="grid gap-1">
-                        <label htmlFor="budget-from-year" className="text-sm font-medium">
-                            Copiar orçamento do ano
-                        </label>
-                        <select
-                            id="budget-from-year"
-                            name="from_year"
-                            defaultValue={year - 1}
-                            className="min-h-10 rounded border px-3"
-                        >
-                            {budgets
-                                .filter((budget) => budget.year === year - 1)
-                                .map((budget) => (
-                                    <option key={budget.id} value={budget.year}>
-                                        {budget.year}
-                                    </option>
-                                ))}
-                        </select>
-                    </div>
-                    <div className="grid gap-1">
-                        <label htmlFor="budget-to-year" className="text-sm font-medium">
-                            Para o ano
+                        <label htmlFor="budget-year" className="text-sm font-medium">
+                            Ano do orçamento
                         </label>
                         <input
-                            id="budget-to-year"
-                            name="to_year"
+                            id="budget-year"
+                            name="year"
                             type="number"
                             min="1900"
                             max="2200"
+                            required
                             defaultValue={year}
                             className="min-h-10 rounded border px-3"
                         />
                     </div>
-                    <div className="grid gap-1">
-                        <label htmlFor="budget-adjustment" className="text-sm font-medium">
-                            Ajuste (%)
-                        </label>
-                        <input
-                            id="budget-adjustment"
-                            name="adjustment_percent"
-                            type="number"
-                            step="0.01"
-                            defaultValue="0"
-                            className="min-h-10 rounded border px-3"
-                            aria-describedby="budget-adjustment-help"
-                        />
-                        <span id="budget-adjustment-help" className="text-xs text-slate-600">
-                            Arredondado metade para cima em cada valor mensal.
-                        </span>
-                    </div>
                     <button
                         type="submit"
-                        className="min-h-10 rounded bg-slate-900 px-4 text-sm font-semibold text-white"
+                        className="min-h-10 rounded border border-slate-300 px-4 py-2 text-sm font-semibold"
                     >
-                        Copiar
+                        Abrir ano
                     </button>
                 </form>
+                {can_manage && (
+                    <form
+                        onSubmit={copy}
+                        className="flex flex-wrap items-end gap-4 rounded-xl border border-slate-200 bg-white p-4"
+                    >
+                        <div className="grid gap-1">
+                            <label htmlFor="budget-from-year" className="text-sm font-medium">
+                                Copiar orçamento do ano
+                            </label>
+                            <select
+                                id="budget-from-year"
+                                name="from_year"
+                                defaultValue={defaultCopySource}
+                                className="min-h-10 rounded border px-3"
+                            >
+                                {budgets.map((budget) => (
+                                    <option key={budget.id} value={budget.year}>
+                                        {budget.year}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                        <div className="grid gap-1">
+                            <label htmlFor="budget-to-year" className="text-sm font-medium">
+                                Para o ano
+                            </label>
+                            <input
+                                id="budget-to-year"
+                                name="to_year"
+                                type="number"
+                                min="1900"
+                                max="2200"
+                                defaultValue={year}
+                                className="min-h-10 rounded border px-3"
+                            />
+                        </div>
+                        <div className="grid gap-1">
+                            <label htmlFor="budget-adjustment" className="text-sm font-medium">
+                                Ajuste (%)
+                            </label>
+                            <input
+                                id="budget-adjustment"
+                                name="adjustment_percent"
+                                type="number"
+                                step="0.01"
+                                defaultValue="0"
+                                className="min-h-10 rounded border px-3"
+                                aria-describedby="budget-adjustment-help"
+                            />
+                            <span id="budget-adjustment-help" className="text-xs text-slate-600">
+                                Arredondado metade para cima em cada valor mensal.
+                            </span>
+                        </div>
+                        <button
+                            type="submit"
+                            className="min-h-10 rounded bg-slate-900 px-4 text-sm font-semibold text-white"
+                        >
+                            Copiar
+                        </button>
+                    </form>
+                )}
                 <form onSubmit={save} className="space-y-4">
                     <div
                         tabIndex={0}
@@ -304,7 +336,7 @@ export default function Budget({
                             </thead>
                             <tbody>
                                 {lines.map((line) => (
-                                    <tr key={line.id} className="border-t">
+                                    <tr key={`${line.category_id}:${line.month}`} className="border-t">
                                         <th scope="row" className="p-3 font-medium">
                                             {line.category_name}
                                         </th>

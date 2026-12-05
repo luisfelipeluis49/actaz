@@ -7,10 +7,19 @@ type BasisRow = { month: string; direction: string; total_cents: string };
 type Withholding = {
     month: string;
     payer: string;
+    payer_id: number;
+    payer_document_masked: string;
     invoice_number: string;
     irrf_cents: string;
     csrf_cents: string;
     iss_cents: string;
+    total_cents: string;
+};
+type WithholdingTotal = {
+    month: string;
+    payer: string;
+    payer_id: number;
+    payer_document_masked: string;
     total_cents: string;
 };
 type Autonomo = { month: string; payer_type: string; direction: string; total_cents: string };
@@ -22,6 +31,7 @@ type Report = {
     cash_basis: BasisRow[];
     accrual_basis: BasisRow[];
     withholding: Withholding[];
+    withholding_totals: WithholdingTotal[];
     autonomo: Autonomo[];
     autonomo_year_summary: Autonomo[];
     personal_expenses_cents: string;
@@ -35,6 +45,13 @@ const monthName = (month: string) => {
     const date = new Date(`${month}-01T12:00:00`);
     return new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(date);
 };
+
+function autonomoDirection(row: Autonomo) {
+    if (row.payer_type === '—') {
+        return row.direction === 'entrada' ? 'Reversão de despesa dedutível' : 'Despesa dedutível';
+    }
+    return row.direction === 'entrada' ? `Recebimento ${row.payer_type}` : `Estorno de recebimento ${row.payer_type}`;
+}
 
 function PeriodTable({ title, rows }: { title: string; rows: BasisRow[] }) {
     const headingId = `period-${title
@@ -123,7 +140,11 @@ export default function FinanceBooks({ firm, from, until, report, legal_note }: 
                         aria-label="Relatórios financeiros"
                         className="flex flex-wrap gap-3 text-sm font-medium underline"
                     >
-                        <Link href="/erp/financeiro/livro-caixa">Livro-Caixa</Link>
+                        <Link
+                            href={`/erp/financeiro/livro-caixa?from=${encodeURIComponent(from)}&until=${encodeURIComponent(until)}`}
+                        >
+                            Livro-Caixa
+                        </Link>
                         <Link href="/erp/financeiro/orcamento">Orçamento e realizado</Link>
                         <Link href="/erp/financeiro/exportacao">Exportação contábil</Link>
                         <Link href="/erp/financeiro/retencao">Retenção documental</Link>
@@ -260,7 +281,9 @@ export default function FinanceBooks({ firm, from, until, report, legal_note }: 
                                         <th scope="row" className="p-3">
                                             {monthName(row.month)}
                                         </th>
-                                        <td className="p-3">{row.payer}</td>
+                                        <td className="p-3">
+                                            {row.payer} · contato {row.payer_id} · {row.payer_document_masked}
+                                        </td>
                                         <td className="p-3">{row.invoice_number}</td>
                                         <td className="p-3">{cents(row.irrf_cents)}</td>
                                         <td className="p-3">{cents(row.csrf_cents)}</td>
@@ -275,6 +298,49 @@ export default function FinanceBooks({ firm, from, until, report, legal_note }: 
                         <p className="text-sm text-slate-600">Nenhuma retenção no período.</p>
                     )}
                 </section>
+                <section aria-labelledby="withholding-totals-heading" className="space-y-3">
+                    <h2 id="withholding-totals-heading" className="text-lg font-semibold">
+                        Totais por mês e pagador
+                    </h2>
+                    <div
+                        tabIndex={0}
+                        role="region"
+                        aria-label="Totais de retenção por mês e pagador"
+                        className="max-w-full overflow-x-auto rounded-lg border border-slate-200"
+                    >
+                        <table className={table}>
+                            <caption className="p-3 text-left">
+                                Somatório de IRRF, CSRF e ISS para cada contato e mês.
+                            </caption>
+                            <thead className="bg-slate-100">
+                                <tr>
+                                    <th scope="col" className="p-3">
+                                        Mês
+                                    </th>
+                                    <th scope="col" className="p-3">
+                                        Pagador
+                                    </th>
+                                    <th scope="col" className="p-3">
+                                        Total retido
+                                    </th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {report.withholding_totals.map((row) => (
+                                    <tr key={`${row.month}:${row.payer_id}`} className="border-t">
+                                        <th scope="row" className="p-3">
+                                            {monthName(row.month)}
+                                        </th>
+                                        <td className="p-3">
+                                            {row.payer} · contato {row.payer_id} · {row.payer_document_masked}
+                                        </td>
+                                        <td className="p-3 tabular-nums">{cents(row.total_cents)}</td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
                 {report.legal_form === 'autonomo_pf' && (
                     <>
                         <section role="note" className="rounded-lg border border-amber-300 bg-amber-50 p-4">
@@ -288,8 +354,7 @@ export default function FinanceBooks({ firm, from, until, report, legal_note }: 
                             title="Livro-Caixa mensal — recebimentos PF/PJ e despesas dedutíveis"
                             rows={report.autonomo.map((row) => ({
                                 month: row.month,
-                                direction:
-                                    row.direction === 'entrada' ? `Recebimento ${row.payer_type}` : 'Despesa dedutível',
+                                direction: autonomoDirection(row),
                                 total_cents: row.total_cents,
                             }))}
                         />
@@ -297,8 +362,7 @@ export default function FinanceBooks({ firm, from, until, report, legal_note }: 
                             title="Resumo anual do Carnê-Leão"
                             rows={report.autonomo_year_summary.map((row) => ({
                                 month: row.month,
-                                direction:
-                                    row.direction === 'entrada' ? `Recebimento ${row.payer_type}` : 'Despesa dedutível',
+                                direction: autonomoDirection(row),
                                 total_cents: row.total_cents,
                             }))}
                         />
