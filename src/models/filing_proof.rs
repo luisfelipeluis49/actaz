@@ -5,13 +5,12 @@
 
 use laravel::auth::policy;
 use laravel::crypt;
-use laravel::http::UploadedFile;
-use laravel::model::{create, model, update};
+use laravel::db;
+use laravel::model::{model, update};
 use laravel::time::Timestamp;
 use serde::Serialize;
 use sha2::Digest;
 
-use crate::config::filesystems::VAULT_DISK;
 use crate::models::deadline_workflow::invalid;
 use crate::models::{Deadline, FirmUser, LegalCase, User};
 use crate::services::vault::{self, NewDocument};
@@ -45,6 +44,14 @@ pub struct FilingProof {
     pub sha256: String,
     #[default]
     pub is_encrypted: bool,
+    #[default]
+    pub source_cleanup_pending: bool,
+    #[default]
+    #[serde(skip)]
+    pub source_cleanup_disk: Option<String>,
+    #[default]
+    #[serde(skip)]
+    pub source_cleanup_path: Option<String>,
     pub review_status: Option<String>,
     pub reviewed_by_id: Option<i64>,
     pub reviewed_at: Option<Timestamp>,
@@ -56,8 +63,8 @@ pub struct FilingProof {
 }
 
 /// What the filer submits with the proof file.
-pub struct NewFilingProof<'a> {
-    pub file: &'a UploadedFile,
+pub struct NewFilingProof {
+    pub bytes: Vec<u8>,
     pub protocol_number: String,
     pub filed_at: Timestamp,
 }
@@ -81,9 +88,13 @@ impl FilingProof {
         deadline: &Deadline,
         legal_case: &LegalCase,
         actor: &User,
-        new: NewFilingProof<'_>,
+        new: NewFilingProof,
     ) -> laravel::Result<FilingProof> {
-        let bytes = new.file.bytes().await?;
+        let NewFilingProof {
+            bytes,
+            protocol_number: submitted_protocol_number,
+            filed_at,
+        } = new;
         let mime = vault::sniff_mime(&bytes)
             .filter(|mime| PROOF_MIME_TYPES.contains(mime))
             .ok_or_else(|| invalid("proof", "Envie um arquivo PDF, JPG ou PNG."))?
@@ -95,52 +106,56 @@ impl FilingProof {
         let size = i64::try_from(bytes.len()).unwrap_or(i64::MAX);
         let sealed = legal_case.is_sealed;
         let protocol_number = if sealed {
-            crypt::encrypt_string(&new.protocol_number)?
+            crypt::encrypt_string(&submitted_protocol_number)?
         } else {
-            new.protocol_number
+            submitted_protocol_number
         };
-        let document = vault::store_bytes(
-            deadline.firm_id,
-            NewDocument {
+        let document_id = vault::reserve_document_id().await?;
+        let prepared =
+            vault::prepare_document(deadline.firm_id, document_id, "Comprovante de protocolo", bytes).await?;
+        let insert = db::transaction(async |tx| {
+            let proof_id = tx
+                .query(
+                    "INSERT INTO filing_proofs (firm_id,deadline_id,uploaded_by_id,protocol_number,filed_at,disk,
+                        storage_path,size,mime,sha256,is_encrypted,source_cleanup_pending,created_at,updated_at)
+                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,FALSE,now(),now()) RETURNING id",
+                )
+                .bind(deadline.firm_id)
+                .bind(deadline.id)
+                .bind(Some(actor.id))
+                .bind(&protocol_number)
+                .bind(filed_at)
+                .bind(&prepared.disk)
+                .bind(&prepared.storage_path)
+                .bind(size)
+                .bind(&mime)
+                .bind(&sha256)
+                .bind(sealed)
+                .scalar::<i64>()
+                .await?
+                .ok_or_else(|| laravel::abort(500))?;
+            let input = NewDocument {
                 title: "Comprovante de protocolo",
                 kind: "receipt",
                 legal_case_id: Some(legal_case.id),
                 contact_id: legal_case.contact_id,
                 uploaded_by_id: Some(actor.id),
-                source_filing_proof_id: None,
-                record_upload: false,
-            },
-            bytes,
-        )
-        .await?;
-
-        let proof = match create!(FilingProof {
-            firm_id: deadline.firm_id,
-            deadline_id: deadline.id,
-            uploaded_by_id: Some(actor.id),
-            protocol_number: protocol_number,
-            filed_at: new.filed_at,
-            disk: VAULT_DISK,
-            storage_path: document.storage_path.clone(),
-            size: size,
-            mime: mime,
-            sha256: sha256,
-            is_encrypted: sealed,
+                retention_obligation: true,
+                source_filing_proof_id: Some(proof_id),
+                record_upload: true,
+            };
+            vault::insert_prepared(tx, &prepared, &input, Some(proof_id)).await?;
+            Ok(proof_id)
         })
-        .await
-        {
-            Ok(proof) => proof,
+        .await;
+        let proof_id = match insert {
+            Ok(id) => id,
             Err(error) => {
-                let _ = vault::discard_orphan(&document).await;
+                let _ = vault::discard_object(&prepared.storage_path).await;
                 return Err(error);
             }
         };
-        if let Err(error) = vault::link_filing_proof(&document, proof.id, actor.id).await {
-            let _ = proof.clone().delete().await;
-            let _ = vault::discard_orphan(&document).await;
-            return Err(error);
-        }
-        Ok(proof)
+        FilingProof::find_or_fail(proof_id).await
     }
 
     /// The deadline's most recent proof: the one a double-check reviews.
@@ -223,6 +238,9 @@ impl FilingProof {
             let protocol_number = proof.protocol_number_text()?;
             let return_reason = proof.return_reason_text()?;
             if vault::by_filing_proof(firm_id, proof.id).await?.is_some() {
+                if proof.source_cleanup_pending {
+                    vault::complete_source_cleanup(&mut proof).await?;
+                }
                 update!(proof {
                     protocol_number: if sealed {
                         crypt::encrypt_string(&protocol_number)?

@@ -1,5 +1,4 @@
 use laravel::auth::policy;
-use laravel::crypt::Encrypted;
 use laravel::model::{create, model};
 use laravel::time::Timestamp;
 
@@ -10,17 +9,21 @@ pub struct VaultDocument {
     pub id: i64,
     pub firm_id: i64,
     #[serde(skip)]
-    pub title_encrypted: Encrypted<String>,
+    pub title_encrypted: String,
     pub kind: String,
     pub legal_case_id: Option<i64>,
     pub contact_id: Option<i64>,
     pub uploaded_by_id: Option<i64>,
+    #[default]
+    pub retention_obligation: bool,
+    #[default]
+    pub erased_at: Option<Timestamp>,
     #[serde(skip)]
     pub disk: String,
     #[serde(skip)]
     pub storage_path: String,
     #[serde(skip)]
-    pub data_key_encrypted: Encrypted<String>,
+    pub data_key_encrypted: String,
     pub mime_type: String,
     pub size_bytes: i64,
     pub sha256: String,

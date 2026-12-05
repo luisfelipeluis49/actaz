@@ -1,5 +1,7 @@
 use laravel::auth::Authenticated;
-use laravel::http::{Download, UploadedFile};
+use laravel::db;
+use laravel::http::Download;
+use laravel::http::middleware::LimitUploads;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde::Serialize;
@@ -10,13 +12,13 @@ use crate::models::{
     Contact, ContactPolicy, LegalCase, LegalCasePolicy, SealedCaseView, User, VaultDocument, VaultDocumentPolicy,
 };
 use crate::services::crm_funnel::field_error;
-use crate::services::vault::{self, DOCUMENT_KINDS, NewDocument};
+use crate::services::vault::{self, DOCUMENT_KINDS, MAX_DOCUMENT_BYTES, NewDocument};
 
 const PATH: &str = "/erp/juridico/documentos";
 
 pub fn routes(route: &mut Router) {
     route.get(PATH, index);
-    route.post(PATH, store);
+    route.post(PATH, store).middleware(LimitUploads::megabytes(11));
     route.get("/erp/juridico/documentos/arquivos/{id}", download);
     route.delete("/erp/juridico/documentos/{id}", destroy);
 }
@@ -35,7 +37,6 @@ struct DocumentRow {
     mime_type: Option<String>,
     sha256: Option<String>,
     created_at: Option<laravel::time::Timestamp>,
-    masked: bool,
     can_delete: bool,
 }
 
@@ -51,24 +52,20 @@ struct ContactOption {
     name: String,
 }
 
-#[laravel::input]
-#[validate(authenticated)]
-struct UploadDocument {
-    #[validate(required, max_length(255))]
-    title: String,
-    #[validate(required, max_length(32))]
-    kind: String,
-    legal_case_id: Option<i64>,
-    contact_id: Option<i64>,
-    #[validate(required, mimes("application/pdf", "image/jpeg", "image/png"), max_kilobytes(10240))]
-    file: UploadedFile,
-}
-
 async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(VaultDocumentPolicy::view, &ctx.firm.id).await?;
     let documents = VaultDocument::query()
-        .filter(VaultDocument::firm_id.eq(ctx.firm.id) & VaultDocument::deleted_at.is_null())
+        .filter(
+            VaultDocument::firm_id.eq(ctx.firm.id)
+                & VaultDocument::deleted_at.is_null()
+                & (VaultDocument::legal_case_id.is_null()
+                    | VaultDocument::legal_case_id.is_in(
+                        LegalCase::query()
+                            .filter(LegalCase::disclosure_visibility(user.id, ctx.firm.id))
+                            .select_column(LegalCase::id),
+                    )),
+        )
         .order_by(VaultDocument::id.desc())
         .limit(100)
         .get()
@@ -83,63 +80,53 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
             Some(_) => None,
             None => None,
         };
-        let masked = document.legal_case_id.is_some() && legal_case.is_none();
-        let case_label = if masked {
-            Some("Processo restrito".to_string())
-        } else if let Some(legal_case) = &legal_case {
-            SealedCaseView::record(user.id, legal_case, SURFACE_VAULT).await?;
+        let case_label = if let Some(legal_case) = &legal_case {
             let text = legal_case.text();
             Some(text.case_number.unwrap_or(text.title))
         } else {
             None
         };
-        let title = if masked {
-            "Processo restrito".to_string()
-        } else {
-            document.title_encrypted.as_str().to_string()
-        };
-        let (contact_id, contact_name) = if !masked {
-            match document.contact_id {
-                Some(id) if ContactPolicy::view_any(&user, ctx.firm.id).await => {
-                    let contact = Contact::query()
-                        .filter(Contact::firm_id.eq(ctx.firm.id) & Contact::id.eq(id))
-                        .first()
-                        .await?;
-                    match contact {
-                        Some(contact) => (Some(id), Some(contact.name)),
-                        None => (None, None),
-                    }
+        let title = vault::title(&document)?;
+        let (contact_id, contact_name) = match document.contact_id {
+            Some(id) if ContactPolicy::view_any(&user, ctx.firm.id).await => {
+                let contact = Contact::query()
+                    .filter(Contact::firm_id.eq(ctx.firm.id) & Contact::id.eq(id))
+                    .first()
+                    .await?;
+                match contact {
+                    Some(contact) => (Some(id), Some(contact.name)),
+                    None => (None, None),
                 }
-                Some(_) => (None, Some("Contato restrito".to_string())),
-                None => (None, None),
             }
-        } else {
-            (None, None)
+            Some(_) => (None, Some("Contato restrito".to_string())),
+            None => (None, None),
         };
         vault::record_view(user.id, &document).await?;
-        let uploaded_by = if masked {
-            None
-        } else {
-            match document.uploaded_by_id {
-                Some(id) => User::find(id).await?.map(|user| user.name),
-                None => None,
-            }
+        let firm_id = ctx.firm.id;
+        let uploaded_by = match document.uploaded_by_id {
+            Some(user_id) => db::query!(
+                "SELECT u.name FROM users u JOIN firm_user fu ON fu.user_id=u.id WHERE fu.firm_id={firm_id} AND u.id={user_id}"
+            )
+            .scalar::<String>()
+            .await?,
+            None => None,
         };
         rows.push(DocumentRow {
             id: document.id,
             title,
-            kind: (!masked).then(|| document.kind.clone()),
-            case_id: if masked { None } else { document.legal_case_id },
+            kind: Some(document.kind.clone()),
+            case_id: document.legal_case_id,
             case_label,
             contact_id,
             contact_name,
             uploaded_by,
-            size_bytes: (!masked).then_some(document.size_bytes),
-            mime_type: (!masked).then(|| document.mime_type.clone()),
-            sha256: (!masked).then(|| document.sha256.clone()),
-            created_at: (!masked).then_some(document.created_at),
-            masked,
-            can_delete: !masked && document.source_filing_proof_id.is_none(),
+            size_bytes: Some(document.size_bytes),
+            mime_type: Some(document.mime_type.clone()),
+            sha256: Some(document.sha256.clone()),
+            created_at: Some(document.created_at),
+            can_delete: !document.retention_obligation
+                && document.source_filing_proof_id.is_none()
+                && document.kind != "receipt",
         });
     }
 
@@ -190,28 +177,40 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
             can_manage => can_manage,
         },
     )
-    .without_ssr())
+    .without_ssr()
+    .encrypt_history(true)
+    .with_header("cache-control", "private, no-store"))
 }
 
 async fn store(
     Authenticated(user): Authenticated<User>,
-    Valid(input): Valid<UploadDocument>,
+    request: super::secure_upload::SecureMultipartRequest,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(VaultDocumentPolicy::upload, &ctx.firm.id).await?;
-    if !DOCUMENT_KINDS.contains(&input.kind.as_str()) {
+    let input = super::secure_upload::parse(request, "file", MAX_DOCUMENT_BYTES).await?;
+    let title = required_field(&input.fields, "title", "Informe um título para o documento.")?;
+    if title.chars().count() > 255 {
+        return Err(field_error("title", "Use até 255 caracteres."));
+    }
+    let kind = required_field(&input.fields, "kind", "Selecione um tipo de documento.")?;
+    if !DOCUMENT_KINDS.contains(&kind.as_str()) {
         return Err(field_error("kind", "Selecione um tipo de documento válido."));
     }
+    let legal_case_id = optional_id(&input.fields, "legal_case_id")?;
+    let contact_id = optional_id(&input.fields, "contact_id")?;
 
-    let legal_case = match input.legal_case_id {
+    let legal_case = match legal_case_id {
         Some(id) => {
             let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, id).await?;
-            user.authorize(LegalCasePolicy::view, &legal_case).await?;
+            if !LegalCasePolicy::view(&user, &legal_case).await {
+                return Err(laravel::abort(404));
+            }
             Some(legal_case)
         }
         None => None,
     };
-    if let Some(contact_id) = input.contact_id {
+    if let Some(contact_id) = contact_id {
         let contact = Contact::query()
             .filter(Contact::firm_id.eq(ctx.firm.id) & Contact::id.eq(contact_id))
             .first()
@@ -229,24 +228,24 @@ async fn store(
         }
     }
 
-    let document = vault::store_upload(
+    vault::store_bytes(
         ctx.firm.id,
         NewDocument {
-            title: &input.title,
-            kind: &input.kind,
+            title: &title,
+            kind: &kind,
             legal_case_id: legal_case.as_ref().map(|case| case.id),
-            contact_id: input.contact_id,
+            contact_id,
             uploaded_by_id: Some(user.id),
+            retention_obligation: false,
             source_filing_proof_id: None,
             record_upload: true,
         },
-        &input.file,
+        input.bytes,
     )
     .await?;
     if let Some(legal_case) = legal_case {
         SealedCaseView::record(user.id, &legal_case, SURFACE_VAULT).await?;
     }
-    let _ = document;
     Ok(Redirect::to(PATH).with("status", "Documento salvo no Cofre."))
 }
 
@@ -270,8 +269,11 @@ async fn destroy(Authenticated(user): Authenticated<User>, Params(id): Params<i6
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let mut document = find_document(ctx.firm.id, id).await?;
     let legal_case = visible_case_for_document(&user, ctx.firm.id, &document).await?;
-    if document.source_filing_proof_id.is_some() {
-        return Err(laravel::abort(404));
+    if document.retention_obligation || document.source_filing_proof_id.is_some() || document.kind == "receipt" {
+        return Err(field_error(
+            "document",
+            "Este documento está sujeito a prazo legal de guarda e não pode ser removido antes do término.",
+        ));
     }
     user.authorize(VaultDocumentPolicy::delete, &document).await?;
     vault::soft_delete(user.id, &mut document).await?;
@@ -298,7 +300,9 @@ async fn visible_case_for_document(
         return Ok(None);
     };
     let legal_case = LegalCase::find_visible(user.id, firm_id, case_id).await?;
-    user.authorize(LegalCasePolicy::view, &legal_case).await?;
+    if !LegalCasePolicy::view(user, &legal_case).await {
+        return Err(laravel::abort(404));
+    }
     SealedCaseView::record(user.id, &legal_case, SURFACE_VAULT).await?;
     Ok(Some(legal_case))
 }
@@ -311,4 +315,31 @@ fn download_name(id: i64, mime: &str) -> String {
         _ => "bin",
     };
     format!("documento-{id}.{extension}")
+}
+
+fn required_field(
+    fields: &std::collections::HashMap<String, String>,
+    key: &str,
+    message: &str,
+) -> laravel::Result<String> {
+    fields
+        .get(key)
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| field_error(key, message))
+}
+
+fn optional_id(fields: &std::collections::HashMap<String, String>, key: &str) -> laravel::Result<Option<i64>> {
+    let Some(value) = fields
+        .get(key)
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
+        return Ok(None);
+    };
+    value
+        .parse::<i64>()
+        .map(Some)
+        .map_err(|_| field_error(key, "Selecione uma opção válida."))
 }

@@ -1,17 +1,26 @@
-//! Private, firm-scoped document storage. Objects are encrypted before they reach a filesystem disk.
+//! Private, firm-scoped document storage. Objects are authenticated and encrypted before reaching a disk.
 
-use laravel::crypt::{self, Cipher, Encrypted, Encrypter};
+use aes_gcm::aead::{Aead, KeyInit, Payload};
+use aes_gcm::{Aes256Gcm, Nonce};
+use base64::Engine;
 use laravel::db::{self, AnyTransaction, FromRow};
-use laravel::http::UploadedFile;
 use laravel::storage;
 use sha2::{Digest, Sha256};
 
 use crate::config::filesystems::VAULT_DISK;
-use crate::models::{VaultAccessLog, VaultDocument};
+use crate::models::{FilingProof, VaultAccessLog, VaultDocument};
 use crate::services::crm_funnel::field_error;
 
 pub const MAX_DOCUMENT_BYTES: usize = 10 * 1024 * 1024;
 const MAX_CIPHERTEXT_BYTES: u64 = 32 * 1024 * 1024;
+const ENVELOPE_PREFIX: &[u8; 8] = b"ACTAZVLT";
+const FORMAT_VERSION: u8 = 1;
+const NONCE_BYTES: usize = 12;
+const ENVELOPE_HEADER_BYTES: usize = ENVELOPE_PREFIX.len() + 1 + NONCE_BYTES;
+const TAG_BYTES: usize = 16;
+const WRAPPED_KEY_PREFIX: &str = "v1:";
+const APP_KEY_DOMAIN: &[u8] = b"actaz.vault.app-key.v1\0";
+
 pub const DOCUMENT_KINDS: [&str; 6] = [
     "contract",
     "petition",
@@ -27,6 +36,7 @@ pub struct NewDocument<'a> {
     pub legal_case_id: Option<i64>,
     pub contact_id: Option<i64>,
     pub uploaded_by_id: Option<i64>,
+    pub retention_obligation: bool,
     pub source_filing_proof_id: Option<i64>,
     pub record_upload: bool,
 }
@@ -35,8 +45,19 @@ pub struct NewDocument<'a> {
 struct StoredKey {
     id: i64,
     firm_id: i64,
-    title_encrypted: Encrypted<String>,
-    data_key_encrypted: Encrypted<String>,
+    data_key_encrypted: String,
+}
+
+pub struct PreparedDocument {
+    pub id: i64,
+    pub firm_id: i64,
+    pub title_encrypted: String,
+    pub data_key_encrypted: String,
+    pub disk: String,
+    pub storage_path: String,
+    pub mime_type: String,
+    pub size_bytes: i64,
+    pub sha256: String,
 }
 
 /// Sniffs file type from magic bytes. The client-provided name and MIME header are ignored.
@@ -52,84 +73,131 @@ pub fn sniff_mime(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-pub async fn store_upload(firm_id: i64, input: NewDocument<'_>, file: &UploadedFile) -> laravel::Result<VaultDocument> {
-    let bytes = file.bytes().await?;
-    store_bytes(firm_id, input, bytes).await
+pub async fn reserve_document_id() -> laravel::Result<i64> {
+    db::query!("SELECT nextval('vault_documents_id_seq')")
+        .scalar::<i64>()
+        .await?
+        .ok_or_else(|| laravel::abort(500))
 }
 
-/// Saves plaintext bytes only after encrypting them with a fresh AES-256-GCM data key.
-pub async fn store_bytes(firm_id: i64, input: NewDocument<'_>, bytes: Vec<u8>) -> laravel::Result<VaultDocument> {
-    if input.title.trim().is_empty() || input.title.len() > 255 || !DOCUMENT_KINDS.contains(&input.kind) {
-        return Err(field_error("title", "Informe um título e um tipo de documento válido."));
+/// Encrypts the title, wraps a fresh data key, and writes compact binary ciphertext to the private disk.
+pub async fn prepare_document(firm_id: i64, id: i64, title: &str, bytes: Vec<u8>) -> laravel::Result<PreparedDocument> {
+    if title.trim().is_empty() || title.len() > 255 {
+        return Err(field_error("title", "Informe um título válido com até 255 caracteres."));
     }
-    let Some(mime) = sniff_mime(&bytes) else {
+    let Some(mime_type) = sniff_mime(&bytes) else {
         return Err(field_error("file", "Envie um arquivo PDF, JPEG ou PNG válido."));
     };
     if bytes.is_empty() || bytes.len() > MAX_DOCUMENT_BYTES {
         return Err(field_error("file", "O documento deve ter até 10 MB."));
     }
 
-    let data_key = Encrypter::generate_key(Cipher::Aes256Gcm);
-    let data_encrypter = Encrypter::new(data_key.as_bytes(), Cipher::Aes256Gcm)?;
-    let encrypted_bytes = data_encrypter.encrypt(hex::encode(&bytes))?.into_bytes();
-    let data_key_encrypted = crypt::encrypt_string(&data_key)?;
-    let title_encrypted = crypt::encrypt_string(input.title.trim())?;
+    let data_key = laravel::crypt::Encrypter::generate_key(laravel::crypt::Cipher::Aes256Gcm);
+    let data_key = laravel::crypt::Encrypter::new(data_key.as_bytes(), laravel::crypt::Cipher::Aes256Gcm)?;
+    let data_key: [u8; 32] = data_key.key().try_into().map_err(|_| laravel::abort(500))?;
+    let title_aad = associated_data(firm_id, id, b"title");
+    let content_aad = associated_data(firm_id, id, b"content");
+    let title_encrypted = encode_database_envelope(encrypt_envelope(&data_key, &title_aad, title.trim().as_bytes())?);
+    let data_key_encrypted = wrap_data_key(firm_id, id, &data_key)?;
+    let encrypted_bytes = encrypt_envelope(&data_key, &content_aad, &bytes)?;
     let sha256 = hex::encode(Sha256::digest(&bytes));
     let size_bytes = i64::try_from(bytes.len()).map_err(|_| field_error("file", "Arquivo muito grande."))?;
-    let storage_path = format!(
-        "firms/{firm_id}/documents/{}.enc",
-        laravel::str::ulid().to_string().to_lowercase()
-    );
-    let disk = storage::disk(VAULT_DISK)?;
-    disk.put(&storage_path, encrypted_bytes).await?;
-    let kind = input.kind;
-    let legal_case_id = input.legal_case_id;
-    let contact_id = input.contact_id;
-    let uploaded_by_id = input.uploaded_by_id;
-    let source_filing_proof_id = input.source_filing_proof_id;
+    let storage_path = format!("firms/{firm_id}/documents/{}.v1.enc", uuid::Uuid::new_v4().simple());
+    storage::disk(VAULT_DISK)?.put(&storage_path, encrypted_bytes).await?;
 
-    let insert = db::transaction(async |tx| {
-        let id = tx.query(
-            "INSERT INTO vault_documents (firm_id,title_encrypted,kind,legal_case_id,contact_id,uploaded_by_id,disk,
-                storage_path,data_key_encrypted,mime_type,size_bytes,sha256,source_filing_proof_id)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id",
-        )
-        .bind(firm_id)
-        .bind(title_encrypted)
-        .bind(kind)
-        .bind(legal_case_id)
-        .bind(contact_id)
-        .bind(uploaded_by_id)
-        .bind(VAULT_DISK)
-        .bind(&storage_path)
-        .bind(data_key_encrypted)
-        .bind(mime)
-        .bind(size_bytes)
-        .bind(&sha256)
-        .bind(source_filing_proof_id)
-        .scalar::<i64>()
-        .await?
-        .ok_or_else(|| laravel::abort(500))?;
-        if input.record_upload
-            && let Some(user_id) = uploaded_by_id
-        {
-            record_access_in(tx, firm_id, id, user_id, "upload").await?;
-        }
-        Ok(id)
+    Ok(PreparedDocument {
+        id,
+        firm_id,
+        title_encrypted,
+        data_key_encrypted,
+        disk: VAULT_DISK.to_string(),
+        storage_path,
+        mime_type: mime_type.to_string(),
+        size_bytes,
+        sha256,
     })
-    .await;
-    let id = match insert {
+}
+
+pub async fn store_bytes(firm_id: i64, input: NewDocument<'_>, bytes: Vec<u8>) -> laravel::Result<VaultDocument> {
+    if !DOCUMENT_KINDS.contains(&input.kind) {
+        return Err(field_error("kind", "Selecione um tipo de documento válido."));
+    }
+    let id = reserve_document_id().await?;
+    let prepared = prepare_document(firm_id, id, input.title, bytes).await?;
+    let result =
+        db::transaction(async |tx| insert_prepared(tx, &prepared, &input, input.source_filing_proof_id).await).await;
+    let actual_id = match result {
         Ok(id) => id,
         Err(error) => {
-            let _ = disk.delete(&storage_path).await;
+            let _ = storage::disk(VAULT_DISK)?.delete(&prepared.storage_path).await;
             return Err(error);
         }
     };
+    if actual_id != prepared.id {
+        storage::disk(VAULT_DISK)?.delete(&prepared.storage_path).await?;
+    }
+
     VaultDocument::query()
-        .filter(VaultDocument::firm_id.eq(firm_id) & VaultDocument::id.eq(id))
+        .filter(VaultDocument::firm_id.eq(firm_id) & VaultDocument::id.eq(actual_id))
         .first()
         .await?
         .ok_or_else(|| laravel::abort(500))
+}
+
+pub async fn insert_prepared(
+    tx: &mut AnyTransaction<'_>,
+    prepared: &PreparedDocument,
+    input: &NewDocument<'_>,
+    source_filing_proof_id: Option<i64>,
+) -> laravel::Result<i64> {
+    let inserted = tx
+        .query(
+            "INSERT INTO vault_documents (id,firm_id,title_encrypted,kind,legal_case_id,contact_id,uploaded_by_id,
+                retention_obligation,disk,storage_path,data_key_encrypted,mime_type,size_bytes,sha256,source_filing_proof_id)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+             ON CONFLICT DO NOTHING RETURNING id",
+        )
+        .bind(prepared.id)
+        .bind(prepared.firm_id)
+        .bind(&prepared.title_encrypted)
+        .bind(input.kind)
+        .bind(input.legal_case_id)
+        .bind(input.contact_id)
+        .bind(input.uploaded_by_id)
+        .bind(input.retention_obligation)
+        .bind(&prepared.disk)
+        .bind(&prepared.storage_path)
+        .bind(&prepared.data_key_encrypted)
+        .bind(&prepared.mime_type)
+        .bind(prepared.size_bytes)
+        .bind(&prepared.sha256)
+        .bind(source_filing_proof_id)
+        .scalar::<i64>()
+        .await?;
+
+    if let Some(id) = inserted {
+        if input.record_upload
+            && let Some(user_id) = input.uploaded_by_id
+        {
+            record_access_in(tx, prepared.firm_id, id, user_id, "upload").await?;
+        }
+        return Ok(id);
+    }
+
+    if let Some(proof_id) = source_filing_proof_id
+        && let Some(document) = by_filing_proof_in(tx, prepared.firm_id, proof_id).await?
+    {
+        return Ok(document);
+    }
+    Err(laravel::abort(500))
+}
+
+async fn by_filing_proof_in(tx: &mut AnyTransaction<'_>, firm_id: i64, proof_id: i64) -> laravel::Result<Option<i64>> {
+    tx.query("SELECT id FROM vault_documents WHERE firm_id=$1 AND source_filing_proof_id=$2")
+        .bind(firm_id)
+        .bind(proof_id)
+        .scalar::<i64>()
+        .await
 }
 
 pub async fn by_filing_proof(firm_id: i64, proof_id: i64) -> laravel::Result<Option<VaultDocument>> {
@@ -139,14 +207,21 @@ pub async fn by_filing_proof(firm_id: i64, proof_id: i64) -> laravel::Result<Opt
         .await
 }
 
+pub fn title(document: &VaultDocument) -> laravel::Result<String> {
+    let data_key = unwrap_data_key(document.firm_id, document.id, &document.data_key_encrypted)?;
+    let encrypted_title = decode_database_envelope(&document.title_encrypted)?;
+    let aad = associated_data(document.firm_id, document.id, b"title");
+    let title = decrypt_envelope(&data_key, &aad, encrypted_title)?;
+    String::from_utf8(title).map_err(|_| laravel::abort(500))
+}
+
 pub async fn contents(document: &VaultDocument) -> laravel::Result<Vec<u8>> {
     let encrypted = storage::disk(&document.disk)?
         .get_with_limit(&document.storage_path, MAX_CIPHERTEXT_BYTES)
         .await?;
-    let key = document.data_key_encrypted.as_str();
-    let encrypter = Encrypter::new(key.as_bytes(), Cipher::Aes256Gcm)?;
-    let encoded: String = encrypter.decrypt(std::str::from_utf8(&encrypted).map_err(|_| laravel::abort(500))?)?;
-    let bytes = hex::decode(encoded).map_err(|_| laravel::abort(500))?;
+    let data_key = unwrap_data_key(document.firm_id, document.id, &document.data_key_encrypted)?;
+    let aad = associated_data(document.firm_id, document.id, b"content");
+    let bytes = decrypt_envelope(&data_key, &aad, encrypted.to_vec())?;
     if bytes.len() as i64 != document.size_bytes
         || hex::encode(Sha256::digest(&bytes)) != document.sha256
         || sniff_mime(&bytes) != Some(document.mime_type.as_str())
@@ -164,30 +239,61 @@ pub async fn record_download(user_id: i64, document: &VaultDocument) -> laravel:
     VaultAccessLog::record(document.firm_id, document.id, user_id, "download").await
 }
 
-pub async fn link_filing_proof(document: &VaultDocument, proof_id: i64, user_id: i64) -> laravel::Result<()> {
-    let firm_id = document.firm_id;
-    let document_id = document.id;
-    db::transaction(async |tx| {
-        tx.query("UPDATE vault_documents SET source_filing_proof_id=$1 WHERE firm_id=$2 AND id=$3")
-            .bind(proof_id)
-            .bind(firm_id)
-            .bind(document_id)
-            .update()
-            .await?;
-        record_access_in(tx, firm_id, document_id, user_id, "upload").await
-    })
-    .await
+pub async fn discard_object(path: &str) -> laravel::Result<()> {
+    storage::disk(VAULT_DISK)?.delete(path).await
 }
 
-pub async fn discard_orphan(document: &VaultDocument) -> laravel::Result<()> {
-    storage::disk(&document.disk)?.delete(&document.storage_path).await?;
-    let firm_id = document.firm_id;
-    let document_id = document.id;
-    db::query!(
-        "DELETE FROM vault_documents WHERE firm_id={firm_id} AND id={document_id} AND source_filing_proof_id IS NULL"
-    )
-    .delete()
+/// Completes the durable cleanup step after a filing proof's verified Vault copy has committed.
+pub async fn complete_source_cleanup(proof: &mut FilingProof) -> laravel::Result<()> {
+    if !proof.source_cleanup_pending {
+        return Ok(());
+    }
+    let firm_id = proof.firm_id;
+    let proof_id = proof.id;
+    Box::pin(db::transaction(async |tx| {
+        let Some((pending, source_disk, source_path, size, sha256)) = tx
+            .query(
+                "SELECT source_cleanup_pending,source_cleanup_disk,source_cleanup_path,size,sha256
+                 FROM filing_proofs WHERE firm_id=$1 AND id=$2 FOR UPDATE",
+            )
+            .bind(firm_id)
+            .bind(proof_id)
+            .select_as::<(bool, Option<String>, Option<String>, i64, String)>()
+            .await?
+            .into_iter()
+            .next()
+        else {
+            return Err(laravel::abort(404));
+        };
+        if !pending {
+            return Ok(());
+        }
+        let document = by_filing_proof(firm_id, proof_id)
+            .await?
+            .ok_or_else(|| laravel::abort(500))?;
+        let bytes = contents(&document).await?;
+        if bytes.len() as i64 != size || hex::encode(Sha256::digest(&bytes)) != sha256 {
+            return Err(laravel::abort(500));
+        }
+        let source_disk = source_disk.ok_or_else(|| laravel::abort(500))?;
+        let source_path = source_path.ok_or_else(|| laravel::abort(500))?;
+        if source_disk != document.disk || source_path != document.storage_path {
+            storage::disk(&source_disk)?.delete(&source_path).await?;
+        }
+        tx.query(
+            "UPDATE filing_proofs SET source_cleanup_pending=FALSE,source_cleanup_disk=NULL,source_cleanup_path=NULL
+             WHERE firm_id=$1 AND id=$2 AND source_cleanup_pending=TRUE",
+        )
+        .bind(firm_id)
+        .bind(proof_id)
+        .update()
+        .await?;
+        Ok(())
+    }))
     .await?;
+    proof.source_cleanup_pending = false;
+    proof.source_cleanup_disk = None;
+    proof.source_cleanup_path = None;
     Ok(())
 }
 
@@ -195,9 +301,29 @@ pub async fn soft_delete(user_id: i64, document: &mut VaultDocument) -> laravel:
     if document.deleted_at.is_some() {
         return Err(laravel::abort(404));
     }
+    if document.retention_obligation || document.source_filing_proof_id.is_some() || document.kind == "receipt" {
+        return Err(field_error(
+            "document",
+            "Este documento está sujeito a prazo legal de guarda e não pode ser removido antes do término.",
+        ));
+    }
     let deleted_at = laravel::now().timestamp();
     db::transaction(async |tx| {
-        let affected = tx.query("UPDATE vault_documents SET deleted_at=$1,updated_at=$1 WHERE firm_id=$2 AND id=$3 AND deleted_at IS NULL")
+        let retained = tx
+            .query("SELECT retention_obligation OR source_filing_proof_id IS NOT NULL OR kind='receipt' FROM vault_documents WHERE firm_id=$1 AND id=$2 AND deleted_at IS NULL FOR UPDATE")
+            .bind(document.firm_id)
+            .bind(document.id)
+            .scalar::<bool>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+        if retained {
+            return Err(field_error(
+                "document",
+                "Este documento está sujeito a prazo legal de guarda e não pode ser removido antes do término.",
+            ));
+        }
+        let affected = tx
+            .query("UPDATE vault_documents SET deleted_at=$1,updated_at=$1 WHERE firm_id=$2 AND id=$3 AND deleted_at IS NULL")
             .bind(deleted_at)
             .bind(document.firm_id)
             .bind(document.id)
@@ -231,32 +357,140 @@ async fn record_access_in(
     Ok(())
 }
 
-/// Re-wraps file keys and encrypted titles after APP_KEY rotation. File ciphertext is never rewritten.
+/// Re-wraps Vault data keys after APP_KEY rotation. Titles and file contents use their data keys and remain unchanged.
 pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
-    db::transaction(async |tx| {
+    Box::pin(db::transaction(async |tx| {
         let rows = tx
-            .query("SELECT id,firm_id,title_encrypted,data_key_encrypted FROM vault_documents ORDER BY firm_id,id FOR UPDATE")
+            .query("SELECT id,firm_id,data_key_encrypted FROM vault_documents ORDER BY firm_id,id FOR UPDATE")
             .select_as::<StoredKey>()
             .await?;
         let mut rotated = 0;
         for row in rows {
-            let title = row
-                .title_encrypted
-                .uses_previous_key()
-                .then(|| crypt::encrypt_string(row.title_encrypted.as_str()))
-                .transpose()?;
-            let data_key = row
-                .data_key_encrypted
-                .uses_previous_key()
-                .then(|| crypt::encrypt_string(row.data_key_encrypted.as_str()))
-                .transpose()?;
-            if title.is_some() || data_key.is_some() {
-                tx.query("UPDATE vault_documents SET title_encrypted=COALESCE($1,title_encrypted),data_key_encrypted=COALESCE($2,data_key_encrypted) WHERE firm_id=$3 AND id=$4")
-                    .bind(title).bind(data_key).bind(row.firm_id).bind(row.id).update().await?;
+            let (data_key, used_previous_key) =
+                unwrap_data_key_with_key_id(row.firm_id, row.id, &row.data_key_encrypted)?;
+            if used_previous_key {
+                let wrapped = wrap_data_key(row.firm_id, row.id, &data_key)?;
+                tx.query("UPDATE vault_documents SET data_key_encrypted=$1 WHERE firm_id=$2 AND id=$3")
+                    .bind(wrapped)
+                    .bind(row.firm_id)
+                    .bind(row.id)
+                    .update()
+                    .await?;
                 rotated += 1;
             }
         }
         Ok(rotated)
-    })
+    }))
     .await
+}
+
+fn wrap_data_key(firm_id: i64, id: i64, data_key: &[u8; 32]) -> laravel::Result<String> {
+    let encrypter = laravel::crypt::Encrypter::from_config(&laravel::config().app)?;
+    let wrap_key = derive_app_key(encrypter.key());
+    let aad = associated_data(firm_id, id, b"wrapped-key");
+    Ok(encode_database_envelope(encrypt_envelope(&wrap_key, &aad, data_key)?))
+}
+
+fn unwrap_data_key(firm_id: i64, id: i64, envelope: &str) -> laravel::Result<[u8; 32]> {
+    unwrap_data_key_with_key_id(firm_id, id, envelope).map(|(key, _)| key)
+}
+
+fn unwrap_data_key_with_key_id(firm_id: i64, id: i64, envelope: &str) -> laravel::Result<([u8; 32], bool)> {
+    let encrypted = decode_database_envelope(envelope)?;
+    let aad = associated_data(firm_id, id, b"wrapped-key");
+    let config = laravel::config();
+    let mut app_keys = Vec::with_capacity(config.app.previous_keys.len() + 1);
+    let current = laravel::crypt::Encrypter::from_config(&config.app)?;
+    app_keys.push((derive_app_key(current.key()), false));
+    for key in &config.app.previous_keys {
+        let previous = laravel::crypt::Encrypter::new(key.as_bytes(), laravel::crypt::Cipher::Aes256Gcm)?;
+        app_keys.push((derive_app_key(previous.key()), true));
+    }
+    for (key, previous) in app_keys {
+        if let Some(plaintext) = try_decrypt_envelope(&key, &aad, &encrypted)
+            && let Ok(data_key) = <[u8; 32]>::try_from(plaintext)
+        {
+            return Ok((data_key, previous));
+        }
+    }
+    Err(laravel::abort(500))
+}
+
+fn derive_app_key(key: &[u8]) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    hash.update(APP_KEY_DOMAIN);
+    hash.update(key);
+    hash.finalize().into()
+}
+
+fn associated_data(firm_id: i64, id: i64, purpose: &[u8]) -> Vec<u8> {
+    let mut aad = Vec::with_capacity(30 + purpose.len());
+    aad.extend_from_slice(b"actaz-vault\0");
+    aad.push(FORMAT_VERSION);
+    aad.extend_from_slice(&firm_id.to_be_bytes());
+    aad.extend_from_slice(&id.to_be_bytes());
+    aad.extend_from_slice(&(purpose.len() as u16).to_be_bytes());
+    aad.extend_from_slice(purpose);
+    aad
+}
+
+fn encrypt_envelope(key: &[u8; 32], aad: &[u8], plaintext: &[u8]) -> laravel::Result<Vec<u8>> {
+    let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| laravel::abort(500))?;
+    let nonce = uuid::Uuid::new_v4();
+    let nonce_bytes: [u8; NONCE_BYTES] = nonce.as_bytes()[..NONCE_BYTES]
+        .try_into()
+        .map_err(|_| laravel::abort(500))?;
+    let nonce = Nonce::from(nonce_bytes);
+    let ciphertext = cipher
+        .encrypt(&nonce, Payload { msg: plaintext, aad })
+        .map_err(|_| laravel::abort(500))?;
+    let mut envelope = Vec::with_capacity(ENVELOPE_HEADER_BYTES + ciphertext.len());
+    envelope.extend_from_slice(ENVELOPE_PREFIX);
+    envelope.push(FORMAT_VERSION);
+    envelope.extend_from_slice(&nonce_bytes);
+    envelope.extend_from_slice(&ciphertext);
+    Ok(envelope)
+}
+
+fn decrypt_envelope(key: &[u8; 32], aad: &[u8], envelope: Vec<u8>) -> laravel::Result<Vec<u8>> {
+    try_decrypt_envelope(key, aad, &envelope).ok_or_else(|| laravel::abort(500))
+}
+
+fn try_decrypt_envelope(key: &[u8; 32], aad: &[u8], envelope: &[u8]) -> Option<Vec<u8>> {
+    if envelope.len() < ENVELOPE_HEADER_BYTES + TAG_BYTES
+        || &envelope[..ENVELOPE_PREFIX.len()] != ENVELOPE_PREFIX
+        || envelope[ENVELOPE_PREFIX.len()] != FORMAT_VERSION
+    {
+        return None;
+    }
+    let nonce_start = ENVELOPE_PREFIX.len() + 1;
+    let nonce_end = nonce_start + NONCE_BYTES;
+    let nonce_bytes: [u8; NONCE_BYTES] = envelope[nonce_start..nonce_end].try_into().ok()?;
+    let nonce = Nonce::from(nonce_bytes);
+    let cipher = Aes256Gcm::new_from_slice(key).ok()?;
+    cipher
+        .decrypt(
+            &nonce,
+            Payload {
+                msg: &envelope[nonce_end..],
+                aad,
+            },
+        )
+        .ok()
+}
+
+fn encode_database_envelope(envelope: Vec<u8>) -> String {
+    format!(
+        "{WRAPPED_KEY_PREFIX}{}",
+        base64::engine::general_purpose::STANDARD.encode(envelope)
+    )
+}
+
+fn decode_database_envelope(envelope: &str) -> laravel::Result<Vec<u8>> {
+    let encoded = envelope
+        .strip_prefix(WRAPPED_KEY_PREFIX)
+        .ok_or_else(|| laravel::abort(500))?;
+    base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .map_err(|_| laravel::abort(500))
 }

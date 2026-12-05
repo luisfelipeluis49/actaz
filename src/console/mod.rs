@@ -1,7 +1,7 @@
 mod inspire;
 mod receipt_deletions;
 mod sealed_keys;
-mod vault;
+pub mod vault;
 
 use laravel::config::Section;
 use laravel::schedule::{self, Schedule};
@@ -12,6 +12,10 @@ use crate::jobs::{ImportPublications, is_import_hour};
 #[schedule::tasks]
 fn schedule(schedule: &mut Schedule) {
     schedule.command("inspire").hourly();
+    schedule
+        .command("vault:sweep-orphans")
+        .daily_at("03:00")
+        .on_one_runner();
     // Court calendar (#25): suggestions only; the job returns early unless TJSP_CALENDAR_IMPORT_ENABLED=true.
     schedule.job(crate::jobs::ImportTjspCalendar).daily_at("05:00");
 

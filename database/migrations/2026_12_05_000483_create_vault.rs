@@ -3,6 +3,10 @@ use laravel::db::AnyTransaction;
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     for sql in [
         "CREATE UNIQUE INDEX filing_proofs_firm_id_id_unique ON filing_proofs (firm_id,id)",
+        "ALTER TABLE filing_proofs
+            ADD COLUMN source_cleanup_pending BOOLEAN NOT NULL DEFAULT FALSE,
+            ADD COLUMN source_cleanup_disk TEXT,
+            ADD COLUMN source_cleanup_path TEXT",
         "CREATE TABLE vault_documents (
             id BIGSERIAL PRIMARY KEY,
             firm_id BIGINT NOT NULL REFERENCES firms(id) ON DELETE RESTRICT,
@@ -11,6 +15,8 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             legal_case_id BIGINT,
             contact_id BIGINT,
             uploaded_by_id BIGINT,
+            retention_obligation BOOLEAN NOT NULL DEFAULT FALSE,
+            erased_at TIMESTAMPTZ,
             disk TEXT NOT NULL,
             storage_path TEXT NOT NULL,
             data_key_encrypted TEXT NOT NULL,
@@ -36,7 +42,8 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             document_id BIGINT NOT NULL,
             user_id BIGINT NOT NULL,
             action TEXT NOT NULL CHECK (action IN ('view','download','upload','delete')),
-            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            FOREIGN KEY (firm_id, document_id) REFERENCES vault_documents(firm_id, id) ON DELETE RESTRICT
         )",
         "CREATE INDEX vault_access_logs_document ON vault_access_logs (firm_id, document_id, id)",
         "CREATE FUNCTION vault_access_logs_append_only() RETURNS trigger LANGUAGE plpgsql AS $$

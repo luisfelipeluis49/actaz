@@ -70,6 +70,7 @@ fn new_document(title: &str, user_id: i64) -> NewDocument<'_> {
         legal_case_id: None,
         contact_id: None,
         uploaded_by_id: Some(user_id),
+        retention_obligation: false,
         source_filing_proof_id: None,
         record_upload: false,
     }
@@ -114,7 +115,8 @@ async fn uploads_encrypt_files_and_log_access_without_leaking_plaintext(app: App
     assert_eq!(document.contact_id, Some(contact.id));
     assert_eq!(document.size_bytes, PDF.len() as i64);
     assert_eq!(document.sha256, hex::encode(sha2::Sha256::digest(PDF)));
-    assert_eq!(document.title_encrypted.as_str(), "Contrato reservado");
+    assert_ne!(document.title_encrypted, "Contrato reservado");
+    assert_eq!(vault::title(&document)?, "Contrato reservado");
     assert!(!document.storage_path.contains("nome-cliente"));
 
     let ciphertext = disk.get(&document.storage_path).await?;
@@ -123,12 +125,13 @@ async fn uploads_encrypt_files_and_log_access_without_leaking_plaintext(app: App
     assert!(!ciphertext_text.contains("private vault document"));
     assert_eq!(vault::contents(&document).await?, PDF);
 
-    app.get("/erp/juridico/documentos")
-        .acting_as(&f.admin)
-        .await
+    let listing = app.get("/erp/juridico/documentos").acting_as(&f.admin).await;
+    listing
         .assert_ok()
+        .assert_header("cache-control", "private, no-store")
         .assert_inertia()
         .component("Erp/Law/Vault");
+    assert!(listing.assert_inertia().page().encrypt_history);
     app.get(format!("/erp/juridico/documentos/arquivos/{}", document.id))
         .acting_as(&f.admin)
         .await
@@ -170,7 +173,9 @@ async fn uploads_encrypt_files_and_log_access_without_leaking_plaintext(app: App
 }
 
 #[laravel::test]
-async fn hidden_case_documents_are_masked_and_direct_downloads_are_404(app: Application) -> laravel::Result<()> {
+async fn strictly_hidden_case_documents_are_filtered_before_limit_and_direct_actions_are_404(
+    app: Application,
+) -> laravel::Result<()> {
     let f = fixture(&app).await?;
     let _disk = storage::fake(VAULT_DISK)?;
     let mut legal_case = create!(LegalCase::factory() {
@@ -179,6 +184,19 @@ async fn hidden_case_documents_are_masked_and_direct_downloads_are_404(app: Appl
     })
     .await?;
     legal_case.seal(f.admin.id).await?;
+    let firm_id = f.firm.id;
+    let case_id = legal_case.id;
+    db::query!("UPDATE legal_cases SET strict_seal=TRUE WHERE firm_id={firm_id} AND id={case_id}")
+        .update()
+        .await?;
+    for i in 0..100 {
+        vault::store_bytes(
+            f.firm.id,
+            new_document(&format!("Documento visível {i}"), f.admin.id),
+            PDF.to_vec(),
+        )
+        .await?;
+    }
     let document = vault::store_bytes(
         f.firm.id,
         NewDocument {
@@ -187,6 +205,7 @@ async fn hidden_case_documents_are_masked_and_direct_downloads_are_404(app: Appl
             legal_case_id: Some(legal_case.id),
             contact_id: None,
             uploaded_by_id: Some(f.admin.id),
+            retention_obligation: false,
             source_filing_proof_id: None,
             record_upload: true,
         },
@@ -196,14 +215,19 @@ async fn hidden_case_documents_are_masked_and_direct_downloads_are_404(app: Appl
 
     let list = app.get("/erp/juridico/documentos").acting_as(&f.collaborator).await;
     list.assert_ok().assert_inertia().component("Erp/Law/Vault");
-    assert!(list.text().contains("Processo restrito"));
+    assert!(!list.text().contains("Processo restrito"));
     assert!(!list.text().contains("Título sigiloso da cliente"));
-    list.assert_inertia()
-        .equals("documents.0.kind", serde_json::Value::Null)
-        .equals("documents.0.size_bytes", serde_json::Value::Null)
-        .equals("documents.0.mime_type", serde_json::Value::Null)
-        .equals("documents.0.sha256", serde_json::Value::Null)
-        .equals("documents.0.uploaded_by", serde_json::Value::Null);
+    let rows = list.assert_inertia().page().props["documents"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(rows.len(), 100);
+    assert!(rows.iter().all(|row| row["id"] != document.id));
+    let actions = VaultAccessLog::query()
+        .filter(VaultAccessLog::firm_id.eq(f.firm.id) & VaultAccessLog::document_id.eq(document.id))
+        .pluck(VaultAccessLog::action)
+        .await?;
+    assert!(actions.iter().all(|action| action != "view"));
     app.get(format!("/erp/juridico/documentos/arquivos/{}", document.id))
         .acting_as(&f.collaborator)
         .await
@@ -227,6 +251,7 @@ async fn other_firms_documents_and_manage_only_actions_are_hidden(app: Applicati
             legal_case_id: None,
             contact_id: None,
             uploaded_by_id: Some(f.foreign_admin.id),
+            retention_obligation: false,
             source_filing_proof_id: None,
             record_upload: true,
         },
@@ -246,6 +271,7 @@ async fn other_firms_documents_and_manage_only_actions_are_hidden(app: Applicati
             legal_case_id: None,
             contact_id: None,
             uploaded_by_id: Some(f.admin.id),
+            retention_obligation: false,
             source_filing_proof_id: None,
             record_upload: true,
         },
@@ -279,6 +305,98 @@ async fn upload_sniffs_content_and_enforces_the_ten_megabyte_limit(app: Applicat
             .is_err()
     );
 
+    Ok(())
+}
+
+#[laravel::test]
+async fn maximum_size_document_uses_a_compact_binary_ciphertext_and_round_trips(
+    app: Application,
+) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    let disk = storage::fake(VAULT_DISK)?;
+    let mut bytes = vec![b'x'; vault::MAX_DOCUMENT_BYTES];
+    bytes[..5].copy_from_slice(b"%PDF-");
+    let document = vault::store_bytes(f.firm.id, new_document("Máximo válido", f.admin.id), bytes.clone()).await?;
+    let ciphertext = disk.get_with_limit(&document.storage_path, 12 * 1024 * 1024).await?;
+    assert!(ciphertext.starts_with(b"ACTAZVLT\x01"));
+    assert!(ciphertext.len() < bytes.len() + 1024);
+    assert_eq!(vault::contents(&document).await?, bytes);
+    Ok(())
+}
+
+#[laravel::test]
+async fn encrypted_fields_cannot_be_substituted_between_firms_or_documents(app: Application) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    let _disk = storage::fake(VAULT_DISK)?;
+    let first = vault::store_bytes(f.firm.id, new_document("Documento original", f.admin.id), PDF.to_vec()).await?;
+    let second = vault::store_bytes(f.firm.id, new_document("Documento distinto", f.admin.id), PDF.to_vec()).await?;
+
+    let mut same_firm_swap = second.clone();
+    same_firm_swap.title_encrypted.clone_from(&first.title_encrypted);
+    same_firm_swap.data_key_encrypted.clone_from(&first.data_key_encrypted);
+    same_firm_swap.storage_path.clone_from(&first.storage_path);
+    same_firm_swap.sha256.clone_from(&first.sha256);
+    same_firm_swap.size_bytes = first.size_bytes;
+    same_firm_swap.mime_type.clone_from(&first.mime_type);
+    assert!(vault::title(&same_firm_swap).is_err());
+    assert!(vault::contents(&same_firm_swap).await.is_err());
+
+    let mut cross_firm_swap = first.clone();
+    cross_firm_swap.firm_id = f.foreign_firm.id;
+    assert!(vault::title(&cross_firm_swap).is_err());
+    assert!(vault::contents(&cross_firm_swap).await.is_err());
+    Ok(())
+}
+
+#[laravel::test]
+async fn eligible_case_erasure_destroys_vault_keys_and_preserves_id_only_access_logs(
+    app: Application,
+) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    let disk = storage::fake(VAULT_DISK)?;
+    let legal_case = create!(LegalCase::factory() {
+        firm_id: f.firm.id,
+        title: "Caso de retenção concluída",
+    })
+    .await?;
+    let firm_id = f.firm.id;
+    let case_id = legal_case.id;
+    db::query!(
+        "UPDATE legal_cases SET status='closed',closed_on='2020-01-01' WHERE firm_id={firm_id} AND id={case_id}"
+    )
+    .update()
+    .await?;
+    let document = vault::store_bytes(
+        f.firm.id,
+        NewDocument {
+            title: "Documento a eliminar",
+            kind: "other",
+            legal_case_id: Some(legal_case.id),
+            contact_id: None,
+            uploaded_by_id: Some(f.admin.id),
+            retention_obligation: false,
+            source_filing_proof_id: None,
+            record_upload: true,
+        },
+        PDF.to_vec(),
+    )
+    .await?;
+
+    let report = app::services::retention::purge_case(app::services::retention::today()?, &legal_case).await?;
+    assert_eq!(report.vault_documents_erased, 1);
+    disk.assert_missing(&document.storage_path).await;
+    let erased = VaultDocument::find_or_fail(document.id).await?;
+    assert!(erased.erased_at.is_some());
+    assert!(erased.deleted_at.is_some());
+    assert!(erased.title_encrypted.is_empty());
+    assert!(erased.data_key_encrypted.is_empty());
+    assert!(erased.legal_case_id.is_none());
+    assert!(erased.contact_id.is_none());
+    let logs = VaultAccessLog::query()
+        .filter(VaultAccessLog::firm_id.eq(f.firm.id) & VaultAccessLog::document_id.eq(document.id))
+        .pluck(VaultAccessLog::action)
+        .await?;
+    assert_eq!(logs, vec!["upload".to_string()]);
     Ok(())
 }
 
@@ -323,6 +441,11 @@ async fn filing_proof_migration_is_resumable_and_verifies_plaintext_hash(app: Ap
     let document = vault::by_filing_proof(f.firm.id, proof.id).await?.expect("Vault link");
     assert_eq!(vault::contents(&document).await?, PDF);
     target_disk.assert_exists(&document.storage_path).await;
+    app.delete(format!("/erp/juridico/documentos/{}", document.id))
+        .acting_as(&f.admin)
+        .await
+        .assert_invalid_messages(&[("document", "prazo legal de guarda")]);
+    assert!(VaultDocument::find_or_fail(document.id).await?.deleted_at.is_none());
 
     app.command("vault:migrate-filing-proofs").await.assert_successful();
     let rerun = FilingProof::find_or_fail(proof.id).await?;
@@ -348,5 +471,98 @@ async fn filing_proof_migration_is_resumable_and_verifies_plaintext_hash(app: Ap
     app.command("vault:migrate-filing-proofs").await.assert_failed();
     source_disk.assert_exists(&bad_source_path).await;
     assert!(vault::by_filing_proof(f.firm.id, bad_proof.id).await?.is_none());
+    Ok(())
+}
+
+#[laravel::test]
+async fn filing_proof_migration_recovers_after_link_commit_and_serializes_concurrent_runs(
+    app: Application,
+) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    let source_disk = storage::fake(FILING_PROOFS_DISK)?;
+    let _target_disk = storage::fake(VAULT_DISK)?;
+    let legal_case = create!(LegalCase::factory() { firm_id: f.firm.id }).await?;
+    let deadline = create!(Deadline::factory() {
+        firm_id: f.firm.id,
+        legal_case_id: legal_case.id,
+        title: "Migração concorrente",
+    })
+    .await?;
+
+    let source_path = format!("firms/{}/deadlines/{}/pending.pdf", f.firm.id, deadline.id);
+    source_disk.put(&source_path, PDF.to_vec()).await?;
+    let proof = create!(FilingProof {
+        firm_id: f.firm.id,
+        deadline_id: deadline.id,
+        uploaded_by_id: Some(f.admin.id),
+        protocol_number: "PROTOCOLO-PENDENTE",
+        filed_at: laravel::now().timestamp(),
+        disk: FILING_PROOFS_DISK,
+        storage_path: source_path.clone(),
+        size: PDF.len() as i64,
+        mime: "application/pdf",
+        sha256: hex::encode(sha2::Sha256::digest(PDF)),
+        is_encrypted: false,
+    })
+    .await?;
+
+    // Simulate a process crash after the verified link and cleanup intent committed but before source deletion.
+    let document_id = vault::reserve_document_id().await?;
+    let prepared = vault::prepare_document(f.firm.id, document_id, "Comprovante de protocolo", PDF.to_vec()).await?;
+    let input = NewDocument {
+        title: "Comprovante de protocolo",
+        kind: "receipt",
+        legal_case_id: Some(legal_case.id),
+        contact_id: legal_case.contact_id,
+        uploaded_by_id: Some(f.admin.id),
+        retention_obligation: true,
+        source_filing_proof_id: Some(proof.id),
+        record_upload: true,
+    };
+    db::transaction(async |tx| {
+        vault::insert_prepared(tx, &prepared, &input, Some(proof.id)).await?;
+        tx.query(
+            "UPDATE filing_proofs SET disk=$1,storage_path=$2,source_cleanup_pending=TRUE,
+                source_cleanup_disk=$3,source_cleanup_path=$4 WHERE firm_id=$5 AND id=$6",
+        )
+        .bind(VAULT_DISK)
+        .bind(&prepared.storage_path)
+        .bind(FILING_PROOFS_DISK)
+        .bind(&source_path)
+        .bind(f.firm.id)
+        .bind(proof.id)
+        .update()
+        .await?;
+        Ok(())
+    })
+    .await?;
+
+    assert!(app::console::vault::migrate_one(f.firm.id, proof.id).await?);
+    source_disk.assert_missing(&source_path).await;
+    assert!(!FilingProof::find_or_fail(proof.id).await?.source_cleanup_pending);
+
+    let concurrent_path = format!("firms/{}/deadlines/{}/concurrent.pdf", f.firm.id, deadline.id);
+    source_disk.put(&concurrent_path, PDF.to_vec()).await?;
+    let concurrent_proof = create!(FilingProof {
+        firm_id: f.firm.id,
+        deadline_id: deadline.id,
+        uploaded_by_id: Some(f.admin.id),
+        protocol_number: "PROTOCOLO-CONCORRENTE",
+        filed_at: laravel::now().timestamp(),
+        disk: FILING_PROOFS_DISK,
+        storage_path: concurrent_path.clone(),
+        size: PDF.len() as i64,
+        mime: "application/pdf",
+        sha256: hex::encode(sha2::Sha256::digest(PDF)),
+        is_encrypted: false,
+    })
+    .await?;
+    let (first, second) = tokio::join!(
+        app::console::vault::migrate_one(f.firm.id, concurrent_proof.id),
+        app::console::vault::migrate_one(f.firm.id, concurrent_proof.id),
+    );
+    assert!(first? || second?);
+    source_disk.assert_missing(&concurrent_path).await;
+    assert!(vault::by_filing_proof(f.firm.id, concurrent_proof.id).await?.is_some());
     Ok(())
 }

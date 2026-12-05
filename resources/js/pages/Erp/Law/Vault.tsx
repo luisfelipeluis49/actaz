@@ -1,6 +1,8 @@
 import { Head, router, useForm, usePage } from '@inertiajs/react';
 import type { ChangeEvent, FormEvent } from 'react';
 import ErpLayout from '../../../layouts/ErpLayout';
+import { formatTimestampBR } from '../../../i18n/cases';
+import { formatVaultSizeBR, vaultPtBR as t } from '../../../i18n/vault';
 
 interface DocumentRow {
     id: number;
@@ -15,7 +17,6 @@ interface DocumentRow {
     mime_type: string | null;
     sha256: string | null;
     created_at: string | null;
-    masked: boolean;
     can_delete: boolean;
 }
 
@@ -27,15 +28,6 @@ interface Props {
     kinds: string[];
     can_manage: boolean;
 }
-
-const kindLabels: Record<string, string> = {
-    contract: 'Contrato',
-    petition: 'Petição',
-    power_of_attorney: 'Procuração',
-    evidence: 'Prova ou documento',
-    receipt: 'Comprovante',
-    other: 'Outro',
-};
 
 const inputClass =
     'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-700';
@@ -55,18 +47,14 @@ export default function Vault({ firm, documents, cases, contacts, kinds, can_man
         form.setData(key, event.target.value);
 
     const remove = (document: DocumentRow) => {
-        if (
-            window.confirm(
-                `Remover “${document.title}” do Cofre? O registro ficará retido conforme as regras de conservação.`,
-            )
-        ) {
+        if (window.confirm(t.removeConfirmation(document.title))) {
             router.delete(`/erp/juridico/documentos/${document.id}`);
         }
     };
 
     return (
-        <ErpLayout firmName={firm.name} title="Cofre de documentos">
-            <Head title="Cofre de documentos — ActaZ" />
+        <ErpLayout firmName={firm.name} title={t.pageTitle}>
+            <Head title={`${t.pageTitle} — ActaZ`} />
 
             {typeof status === 'string' && (
                 <div
@@ -78,10 +66,7 @@ export default function Vault({ firm, documents, cases, contacts, kinds, can_man
             )}
 
             <div className="mb-6">
-                <p className="max-w-3xl text-sm leading-6 text-slate-600">
-                    Documentos criptografados e armazenados em espaço privado. Os acessos são registrados para
-                    auditoria.
-                </p>
+                <p className="max-w-3xl text-sm leading-6 text-slate-600">{t.pageDescription}</p>
             </div>
 
             {can_manage && (
@@ -90,11 +75,11 @@ export default function Vault({ firm, documents, cases, contacts, kinds, can_man
                     className="mb-8 grid gap-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm md:grid-cols-2"
                 >
                     <div className="md:col-span-2">
-                        <h2 className="text-base font-semibold text-slate-900">Adicionar documento</h2>
+                        <h2 className="text-base font-semibold text-slate-900">{t.addDocument}</h2>
                     </div>
                     <div>
                         <label htmlFor="vault-title" className="mb-1 block text-sm font-medium text-slate-700">
-                            Título
+                            {t.title}
                         </label>
                         <input
                             id="vault-title"
@@ -108,12 +93,12 @@ export default function Vault({ firm, documents, cases, contacts, kinds, can_man
                     </div>
                     <div>
                         <label htmlFor="vault-kind" className="mb-1 block text-sm font-medium text-slate-700">
-                            Tipo de documento
+                            {t.kind}
                         </label>
                         <select id="vault-kind" value={form.data.kind} onChange={update('kind')} className={inputClass}>
                             {kinds.map((kind) => (
                                 <option key={kind} value={kind}>
-                                    {kindLabels[kind] ?? kind}
+                                    {t.kindLabels[kind] ?? kind}
                                 </option>
                             ))}
                         </select>
@@ -121,7 +106,7 @@ export default function Vault({ firm, documents, cases, contacts, kinds, can_man
                     </div>
                     <div>
                         <label htmlFor="vault-case" className="mb-1 block text-sm font-medium text-slate-700">
-                            Processo vinculado
+                            {t.linkedCase}
                         </label>
                         <select
                             id="vault-case"
@@ -129,7 +114,7 @@ export default function Vault({ firm, documents, cases, contacts, kinds, can_man
                             onChange={update('legal_case_id')}
                             className={inputClass}
                         >
-                            <option value="">Nenhum</option>
+                            <option value="">{t.noLink}</option>
                             {cases.map((legalCase) => (
                                 <option key={legalCase.id} value={legalCase.id}>
                                     {legalCase.label}
@@ -142,7 +127,7 @@ export default function Vault({ firm, documents, cases, contacts, kinds, can_man
                     </div>
                     <div>
                         <label htmlFor="vault-contact" className="mb-1 block text-sm font-medium text-slate-700">
-                            Cliente ou contato vinculado
+                            {t.linkedContact}
                         </label>
                         <select
                             id="vault-contact"
@@ -150,7 +135,7 @@ export default function Vault({ firm, documents, cases, contacts, kinds, can_man
                             onChange={update('contact_id')}
                             className={inputClass}
                         >
-                            <option value="">Nenhum</option>
+                            <option value="">{t.noLink}</option>
                             {contacts.map((contact) => (
                                 <option key={contact.id} value={contact.id}>
                                     {contact.name}
@@ -163,7 +148,7 @@ export default function Vault({ firm, documents, cases, contacts, kinds, can_man
                     </div>
                     <div className="md:col-span-2">
                         <label htmlFor="vault-file" className="mb-1 block text-sm font-medium text-slate-700">
-                            Arquivo
+                            {t.file}
                         </label>
                         <input
                             id="vault-file"
@@ -173,12 +158,12 @@ export default function Vault({ firm, documents, cases, contacts, kinds, can_man
                             onChange={(event) => form.setData('file', event.currentTarget.files?.[0] ?? null)}
                             className={inputClass}
                         />
-                        <p className="mt-1 text-xs text-slate-500">PDF, JPEG ou PNG, até 10 MB.</p>
+                        <p className="mt-1 text-xs text-slate-500">{t.acceptedFiles}</p>
                         {form.errors.file && <p className="mt-1 text-sm text-red-700">{form.errors.file}</p>}
                     </div>
                     <div className="md:col-span-2">
                         <button type="submit" disabled={form.processing} className={buttonClass}>
-                            {form.processing ? 'Enviando…' : 'Salvar documento'}
+                            {form.processing ? t.uploading : t.upload}
                         </button>
                     </div>
                 </form>
@@ -190,11 +175,11 @@ export default function Vault({ firm, documents, cases, contacts, kinds, can_man
             >
                 <div className="border-b border-slate-200 px-5 py-4">
                     <h2 id="vault-list-title" className="font-semibold text-slate-900">
-                        Documentos armazenados
+                        {t.storedDocuments}
                     </h2>
                 </div>
                 {documents.length === 0 ? (
-                    <p className="px-5 py-8 text-sm text-slate-600">Nenhum documento armazenado.</p>
+                    <p className="px-5 py-8 text-sm text-slate-600">{t.empty}</p>
                 ) : (
                     <ul className="divide-y divide-slate-200">
                         {documents.map((document) => (
@@ -204,46 +189,39 @@ export default function Vault({ firm, documents, cases, contacts, kinds, can_man
                             >
                                 <div className="min-w-0">
                                     <h3 className="truncate font-medium text-slate-900">{document.title}</h3>
-                                    {!document.masked &&
-                                        document.kind &&
-                                        document.size_bytes !== null &&
-                                        document.created_at && (
-                                            <>
-                                                <p className="mt-1 text-sm text-slate-600">
-                                                    {kindLabels[document.kind] ?? 'Documento'} ·{' '}
-                                                    {formatBytes(document.size_bytes)} ·{' '}
-                                                    {new Date(document.created_at).toLocaleDateString('pt-BR')}
-                                                </p>
-                                                <p className="mt-1 truncate text-xs text-slate-500">
-                                                    {document.case_label ?? document.contact_name ?? 'Sem vínculo'}
-                                                    {document.uploaded_by
-                                                        ? ` · Enviado por ${document.uploaded_by}`
-                                                        : ''}
-                                                </p>
-                                            </>
-                                        )}
-                                    {!document.masked && document.sha256 && (
+                                    {document.kind && document.size_bytes !== null && document.created_at && (
+                                        <>
+                                            <p className="mt-1 text-sm text-slate-600">
+                                                {t.kindLabels[document.kind] ?? t.genericDocument} ·{' '}
+                                                {formatVaultSizeBR(document.size_bytes)} ·{' '}
+                                                {formatTimestampBR(document.created_at)}
+                                            </p>
+                                            <p className="mt-1 truncate text-xs text-slate-500">
+                                                {document.case_label ?? document.contact_name ?? t.noLinkedRecord}
+                                                {document.uploaded_by ? ` · ${t.sentBy(document.uploaded_by)}` : ''}
+                                            </p>
+                                        </>
+                                    )}
+                                    {document.sha256 && (
                                         <p className="mt-1 break-all text-xs text-slate-400">
-                                            SHA-256: {document.sha256}
+                                            {t.sha256(document.sha256)}
                                         </p>
                                     )}
                                 </div>
                                 <div className="flex shrink-0 items-center gap-3">
-                                    {!document.masked && (
-                                        <a
-                                            href={`/erp/juridico/documentos/arquivos/${document.id}`}
-                                            className="text-sm font-semibold text-indigo-700 underline hover:text-indigo-900"
-                                        >
-                                            Baixar
-                                        </a>
-                                    )}
-                                    {can_manage && document.can_delete && !document.masked && (
+                                    <a
+                                        href={`/erp/juridico/documentos/arquivos/${document.id}`}
+                                        className="text-sm font-semibold text-indigo-700 underline hover:text-indigo-900"
+                                    >
+                                        {t.download}
+                                    </a>
+                                    {can_manage && document.can_delete && (
                                         <button
                                             type="button"
                                             onClick={() => remove(document)}
                                             className="rounded-md px-2 py-1 text-sm font-medium text-red-700 hover:bg-red-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-700"
                                         >
-                                            Remover
+                                            {t.remove}
                                         </button>
                                     )}
                                 </div>
@@ -254,10 +232,4 @@ export default function Vault({ firm, documents, cases, contacts, kinds, can_man
             </section>
         </ErpLayout>
     );
-}
-
-function formatBytes(size: number): string {
-    return size < 1024 * 1024
-        ? `${Math.max(1, Math.round(size / 1024))} KB`
-        : `${(size / (1024 * 1024)).toFixed(1)} MB`;
 }

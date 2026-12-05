@@ -161,14 +161,14 @@ impl Report {
 pub async fn screen(opportunity: &Opportunity, actor: &User, redact_sealed: bool) -> laravel::Result<Screening> {
     let deadline = Instant::now() + TIME_LIMIT;
     // A savepoint recovers a canceled statement so the enclosing write can still audit the blocked check.
-    let result = db::transaction(async |_| {
+    let result = Box::pin(db::transaction(async |_| {
         let previous_timeout = query!("SHOW statement_timeout").scalar::<String>().await?.unwrap();
-        let result = run_screening(opportunity, actor, redact_sealed, deadline).await?;
+        let result = Box::pin(run_screening(opportunity, actor, redact_sealed, deadline)).await?;
         query!("SELECT set_config('statement_timeout', {previous_timeout}, true)")
             .statement()
             .await?;
         Ok(result.filter(|_| Instant::now() < deadline))
-    })
+    }))
     .await;
     let completed = match result {
         Ok(completed) => completed,

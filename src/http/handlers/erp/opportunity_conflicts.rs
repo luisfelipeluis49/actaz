@@ -70,7 +70,7 @@ async fn store(
         };
         query!("INSERT INTO opportunity_opposing_parties (firm_id, opportunity_id, name, name_key, document, document_index)
             VALUES ({firm_id}, {id}, {name}, {name_key}, {document}, {document_index})").insert().await?;
-        checked_state(&opportunity, &user).await
+        Box::pin(checked_state(&opportunity, &user)).await
     }).await
 }
 
