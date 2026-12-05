@@ -17,6 +17,8 @@ pub fn msg_invalid_credentials_pt_br() -> &'static str {
 }
 
 pub const SITE_INTAKE_UNAVAILABLE_PT_BR: &str = "O atendimento on-line está indisponível no momento.";
+pub const SITE_CHATBOT_NOT_CONFIGURED_PT_BR: &str =
+    "O assistente não está configurado. Fale com a nossa equipe pelo botão \"Prefiro falar com a equipe\".";
 pub const SITE_IDENTITY_SAVED_PT_BR: &str = "Identificação pública salva.";
 pub const SITE_IDENTITY_NAME_LENGTH_PT_BR: &str = "Use no máximo 160 caracteres no nome.";
 pub const SITE_IDENTITY_OAB_LENGTH_PT_BR: &str = "Use no máximo 300 caracteres para as inscrições.";

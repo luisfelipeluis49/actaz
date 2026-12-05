@@ -38,10 +38,19 @@ export default function Privacy({ controller }: { controller: Controller | null 
                         <p className="mt-4">
                             Para responder às perguntas, o servidor do escritório envia a pergunta e as últimas
                             mensagens da conversa ao Gemini, modelo de linguagem do Google, junto com as informações
-                            públicas deste site. O Google trata esse conteúdo conforme os termos da API do Gemini e pode
-                            usá-lo para melhorar seus produtos. O escritório registra cada pergunta, a resposta e o
-                            modelo usado, para controle de qualidade e auditoria. Não escreva dados pessoais ou detalhes
-                            do seu caso no assistente; para isso, use o botão “Prefiro falar com a equipe”.
+                            públicas deste site. Na configuração de produção, o escritório usa a API paga do Gemini com
+                            faturamento ativo. Nesse serviço, o Google não usa perguntas e respostas para melhorar seus
+                            produtos, mas pode conservá-las por 55 dias para prevenção de abuso e exigências legais. Se
+                            um conteúdo for sinalizado por esses controles, profissionais autorizados do Google podem
+                            analisá-lo. O conteúdo pode ser processado ou armazenado temporariamente em países onde o
+                            Google ou seus agentes operam, inclusive fora do Brasil. O escritório adota os termos de
+                            processamento de dados do Google e as cláusulas-padrão brasileiras aplicáveis à transferência
+                            internacional, conforme a LGPD e a Resolução CD/ANPD nº 19/2024. Para o Google Cloud Brasil,
+                            isso inclui as cláusulas-padrão para transferências do Google a subprocessadores; se o
+                            contrato identificar uma entidade Google estrangeira como destinatária, aplica-se a cláusula
+                            controlador-operador correspondente. O escritório registra cada pergunta, resposta e modelo
+                            para controle de qualidade e auditoria. Não escreva dados pessoais, informações sigilosas ou
+                            detalhes de processo no assistente; para isso, use o botão “Prefiro falar com a equipe”.
                         </p>
                     </section>
                     <section className="mb-10">

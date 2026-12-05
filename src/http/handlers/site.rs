@@ -18,6 +18,7 @@ use crate::services::agents::gemini::GeminiProvider;
 use crate::services::contact_intake::{self, ConsentChoices, IntakeChannel, LeadIntake};
 use crate::services::site_assistant::{self, Turn};
 use crate::support::br_phone::normalize_phone;
+use crate::support::i18n::SITE_CHATBOT_NOT_CONFIGURED_PT_BR;
 
 /// Practice areas shown on the site: (slug, pt-BR title).
 pub use crate::support::practice_areas::PRACTICE_AREAS;
@@ -277,13 +278,10 @@ fn is_public_phone(value: &str) -> bool {
 /// Return only the resolved firm's public FAQ entries for browser-side semantic matching.
 const CHATBOT_UNAVAILABLE: &str =
     "O assistente não está disponível agora. Fale com a nossa equipe pelo botão \"Prefiro falar com a equipe\".";
-const CHATBOT_NOT_CONFIGURED: &str =
-    "O assistente não está configurado. Fale com a nossa equipe pelo botão \"Prefiro falar com a equipe\".";
-
 fn chatbot_not_configured() -> Response {
     (
         StatusCode::SERVICE_UNAVAILABLE,
-        Json(json!({ "unavailable": true, "reply": CHATBOT_NOT_CONFIGURED })),
+        Json(json!({ "unavailable": true, "reply": SITE_CHATBOT_NOT_CONFIGURED_PT_BR })),
     )
         .into_response()
 }
@@ -325,7 +323,14 @@ pub async fn store_chatbot_message(gemini: Section<Gemini>, request: Request) ->
         return Ok(chatbot_not_configured());
     };
 
-    let provider = GeminiProvider::with_embedding_model(api_key, gemini.models(), gemini.embedding_model());
+    let provider = GeminiProvider::with_tier_models(
+        api_key,
+        gemini.fast_model(),
+        gemini.balanced_model(),
+        gemini.reasoning_model(),
+        gemini.fallback_models(),
+        gemini.embedding_model(),
+    );
     let faq: Vec<FaqItem> = serde_json::from_value(firm.faq_items.clone()).unwrap_or_default();
     let history: Vec<Turn> = form
         .history

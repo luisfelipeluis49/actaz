@@ -4,7 +4,9 @@
 //! for anything specific it points the visitor to the team (lead form, contact page, or booking).
 
 use crate::models::FaqItem;
-use crate::services::agents::{AgentCompletion, AgentMessage, LlmProvider, ModelTier};
+use crate::services::agents::{
+    AgentCompletion, AgentMessage, AgentTurn, CompletionRequest, LlmError, LlmProvider, MessageRole, ModelTier,
+};
 
 /// Turns of earlier conversation sent with each question.
 pub const MAX_HISTORY: usize = 10;
@@ -90,18 +92,29 @@ pub async fn reply(
     history: &[Turn],
     question: &str,
 ) -> laravel::Result<AgentCompletion> {
-    let mut messages = vec![AgentMessage {
-        role: "system".into(),
-        content: system_prompt,
-    }];
+    let mut turns = vec![AgentTurn::Message(AgentMessage::text(
+        MessageRole::System,
+        system_prompt,
+    ))];
     let start = history.len().saturating_sub(MAX_HISTORY);
-    messages.extend(history[start..].iter().map(|turn| AgentMessage {
-        role: if turn.from_visitor { "user" } else { "assistant" }.into(),
-        content: turn.content.clone(),
+    turns.extend(history[start..].iter().map(|turn| {
+        AgentTurn::Message(AgentMessage::text(
+            if turn.from_visitor {
+                MessageRole::User
+            } else {
+                MessageRole::Assistant
+            },
+            turn.content.clone(),
+        ))
     }));
-    messages.push(AgentMessage {
-        role: "user".into(),
-        content: question.to_string(),
-    });
-    provider.complete(ModelTier::Fast, &messages).await
+    turns.push(AgentTurn::Message(AgentMessage::text(MessageRole::User, question)));
+    provider
+        .complete(&CompletionRequest {
+            tier: ModelTier::Fast,
+            turns,
+            tools: Vec::new(),
+            options: Default::default(),
+        })
+        .await
+        .map_err(|error: LlmError| laravel::Error::msg(error.to_string()))
 }
