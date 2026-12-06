@@ -409,6 +409,14 @@ async fn insert(
     })
     .await?;
     publication.sync_sealing().await?;
+    if publication.sealed_content.is_none() && publication.status != "discarded" {
+        let _ = laravel::queue::dispatch(crate::jobs::IndexRagSource {
+            firm_id,
+            source_type: crate::models::rag_chunk::SOURCE_PUBLICATION.to_string(),
+            source_id: publication.id,
+        })
+        .await;
+    }
 
     record_activity(
         Some(firm_id),
@@ -489,6 +497,14 @@ async fn refresh(
         };
         publication.write_content(content, sealed).await?;
         publication.sync_sealing().await?;
+        if publication.sealed_content.is_none() && publication.status != "discarded" {
+            let _ = laravel::queue::dispatch(crate::jobs::IndexRagSource {
+                firm_id: publication.firm_id,
+                source_type: crate::models::rag_chunk::SOURCE_PUBLICATION.to_string(),
+                source_id: publication.id,
+            })
+            .await;
+        }
 
         record_activity(
             Some(publication.firm_id),

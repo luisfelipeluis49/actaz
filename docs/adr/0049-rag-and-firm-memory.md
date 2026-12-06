@@ -20,8 +20,8 @@ ActaZ agents need retrieval-augmented generation (RAG) over each firm's own docu
 
 2. **Sources indexed & strict exclusions.**
    - **Indexed** (only when AI is enabled for the firm):
-     - `vault_document`: Vault documents with extractable text (`application/pdf` text streams, DOCX `word/document.xml`, `text/plain`). Image-only/scanned files return `None` and are skipped here for #57 (OCR/multimodal).
-     - `legal_case`: unsealed case title, subject, opposing party, and description.
+     - `vault_document`: Vault documents with extractable text (`application/pdf` text streams, DOCX `word/document.xml` via Central Directory ZIP parsing, `text/plain`). Image-only/scanned files return `None` and are skipped here for #57 (OCR/multimodal).
+     - `legal_case`: unsealed case title, subject, opposing party, and description. (There is no case-movements model yet; indexing case movements is deferred until that model exists.)
      - `publication`: non-discarded publications not linked to a sealed case.
      - `firm_memory`: `approved` firm-wide or personal memory entries.
    - **Never indexed:** sealed cases (`is_sealed = true`) or any document/publication linked to a sealed case, court credentials, finance credentials, erased/deleted records, or `proposed`/`rejected` memory entries.
@@ -37,13 +37,14 @@ ActaZ agents need retrieval-augmented generation (RAG) over each firm's own docu
    - **Residual risk:** `rag_chunks.embedding` (`vector(1536)`) is stored in plaintext so pgvector's HNSW index can compute cosine distance in SQL. While raw vectors cannot directly reconstruct arbitrary source prose, an attacker with database read access could infer semantic similarity against known probe vectors. This risk is mitigated by never embedding sealed cases or credentials, enforcing firm-scoped SQL pre-filtering, and re-checking per-hit visibility in Rust.
 
 5. **Purge rules.**
-   - Sealing a case (`LegalCase::write_text(..., true)`) immediately purges all chunks for that case and any linked Vault documents/publications.
-   - Soft-deleting (`vault::soft_delete`) or erasing (`retention`) a Vault document purges its chunks in the same database transaction.
+   - Sealing a case (`LegalCase::write_text(..., true)`) purges all chunks for that case and any linked Vault documents/publications in the same transaction.
+   - Soft-deleting (`vault::soft_delete`) or erasing (`retention`) a Vault document or scrubbing a publication (`retention`) purges its chunks in the same database transaction.
+   - Discarding a publication (`law::publications::dismissals::store`) purges its chunks.
    - Deleting or rejecting a `FirmMemory` purges its chunks in the same transaction.
    - Disabling AI for a firm calls `rag::purge_firm(firm_id)` to remove all chunks for that firm.
 
 6. **Search & visibility.**
-   - `rag::search` pre-filters in SQL by `firm_id`, `embedding_model`, `embedding_dimensions`, unsealed cases, non-deleted/non-erased Vault documents, and approved visible memories, then re-checks every hit in Rust (`LegalCase::find_visible`, `LegalCasePolicy::view`, `VaultDocumentPolicy::view`, `FirmMemoryPolicy::view_any`) fail-closed. Query text is never logged.
+   - `rag::search` checks the AI gate (`rag::is_ai_enabled`) before calling `provider.embed` (returning empty results with zero embed requests when disabled), pre-filters in SQL by `firm_id`, `embedding_model`, `embedding_dimensions`, permitted `source_type`s, unsealed cases, non-deleted/non-erased Vault documents, and approved visible memories, then re-checks every hit in Rust (`LegalCasePolicy::view`, `VaultDocumentPolicy::view`, `FirmMemoryPolicy::view_any`) fail-closed. Query text is never logged.
 
 7. **Firm memory & #52 coordination.**
    - `Memória do escritório` (`/erp/juridico/memoria`) lets users with `law.memory.manage` add, edit, and delete `firm` or `personal` entries, and approve/reject agent-proposed entries (`status = 'proposed'`).

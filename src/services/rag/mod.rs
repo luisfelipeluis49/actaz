@@ -96,6 +96,10 @@ pub async fn search(
     if query.trim().is_empty() {
         return Ok(Vec::new());
     }
+    let config = laravel::config();
+    if !is_ai_enabled(config.section::<Gemini>(), firm_id) {
+        return Ok(Vec::new());
+    }
     if FirmUser::query()
         .filter(FirmUser::user_id.eq(user.id) & FirmUser::firm_id.eq(firm_id) & FirmUser::active.eq(true))
         .first()
@@ -104,6 +108,26 @@ pub async fn search(
     {
         return Ok(Vec::new());
     }
+
+    let permitted_sources = permitted_source_types(user, firm_id).await?;
+    let requested = if filters.source_types.is_empty() {
+        vec![
+            SOURCE_VAULT_DOCUMENT.to_string(),
+            SOURCE_LEGAL_CASE.to_string(),
+            SOURCE_PUBLICATION.to_string(),
+            SOURCE_FIRM_MEMORY.to_string(),
+        ]
+    } else {
+        filters.source_types
+    };
+    let allowed_sources: Vec<String> = requested
+        .into_iter()
+        .filter(|src| permitted_sources.iter().any(|allowed| allowed == src))
+        .collect();
+    if allowed_sources.is_empty() {
+        return Ok(Vec::new());
+    }
+    let allowed_sources_csv = allowed_sources.join(",");
 
     let limit = if filters.limit == 0 {
         DEFAULT_SEARCH_LIMIT
@@ -125,18 +149,6 @@ pub async fn search(
     }
     let normalized = chunk::normalize_l2(&embedding.values).map_err(|_| laravel::abort(500))?;
     let vec_literal = chunk::format_pgvector(&normalized);
-
-    let allowed_sources_csv = if filters.source_types.is_empty() {
-        [
-            SOURCE_VAULT_DOCUMENT,
-            SOURCE_LEGAL_CASE,
-            SOURCE_PUBLICATION,
-            SOURCE_FIRM_MEMORY,
-        ]
-        .join(",")
-    } else {
-        filters.source_types.join(",")
-    };
 
     let dims = i32::from(dimensions);
     let legal_case_id = filters.legal_case_id;
@@ -217,6 +229,23 @@ pub async fn search(
     }
 
     Ok(hits)
+}
+
+async fn permitted_source_types(user: &User, firm_id: i64) -> laravel::Result<Vec<&'static str>> {
+    let mut allowed = Vec::with_capacity(4);
+    if VaultDocumentPolicy::view(user, &firm_id).await {
+        allowed.push(SOURCE_VAULT_DOCUMENT);
+    }
+    if FirmUser::user_has_permission(user.id, firm_id, "law.cases.view").await? {
+        allowed.push(SOURCE_LEGAL_CASE);
+    }
+    if FirmUser::user_has_permission(user.id, firm_id, "law.publications.view").await? {
+        allowed.push(SOURCE_PUBLICATION);
+    }
+    if FirmMemoryPolicy::view_any(user, &firm_id).await {
+        allowed.push(SOURCE_FIRM_MEMORY);
+    }
+    Ok(allowed)
 }
 
 async fn verify_hit_visibility(user: &User, firm_id: i64, row: &RawChunkRow) -> laravel::Result<Option<String>> {

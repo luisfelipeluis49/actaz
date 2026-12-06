@@ -94,7 +94,9 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
             can_manage,
         },
     )
-    .without_ssr())
+    .without_ssr()
+    .encrypt_history(true)
+    .with_headers([("cache-control", "private, no-store"), ("pragma", "no-cache")]))
 }
 
 async fn store(
@@ -144,7 +146,13 @@ async fn edit_entry(
 
     let encrypted = crypt::encrypt_string(input.content.trim())?;
     let now = laravel::now().timestamp();
+    let user_id = if input.scope == SCOPE_PERSONAL {
+        Some(user.id)
+    } else {
+        memory.user_id
+    };
     update!(memory {
+        user_id: user_id,
         title: input.title.trim().to_string(),
         scope: input.scope,
         content_encrypted: encrypted,
@@ -212,20 +220,24 @@ async fn approve(Authenticated(user): Authenticated<User>, Params(id): Params<i6
 
 async fn reject(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
-    let mut memory = find_visible_memory(ctx.firm.id, id, &user).await?;
+    let memory = find_visible_memory(ctx.firm.id, id, &user).await?;
     user.authorize(FirmMemoryPolicy::approve, &memory).await?;
     if memory.status != STATUS_PROPOSED {
         return Err(laravel::abort(409));
     }
 
     let now = laravel::now().timestamp();
+    let memory_id = memory.id;
+    let firm_id = ctx.firm.id;
     Box::pin(db::transaction(async |tx| {
-        rag::purge_source_in(tx, ctx.firm.id, SOURCE_FIRM_MEMORY, memory.id).await?;
-        update!(memory {
-            status: STATUS_REJECTED.to_string(),
-            updated_at: now,
-        })
-        .await?;
+        rag::purge_source_in(tx, firm_id, SOURCE_FIRM_MEMORY, memory_id).await?;
+        tx.query("UPDATE firm_memories SET status = $1, updated_at = $2 WHERE firm_id = $3 AND id = $4")
+            .bind(STATUS_REJECTED)
+            .bind(now)
+            .bind(firm_id)
+            .bind(memory_id)
+            .update()
+            .await?;
         Ok(())
     }))
     .await?;

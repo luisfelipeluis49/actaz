@@ -299,12 +299,21 @@ async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) -> laravel::R
 
         db::query!(
             "DELETE FROM rag_chunks rc
-             WHERE rc.source_type = 'vault_document'
-               AND EXISTS (
-                   SELECT 1 FROM vault_documents d
-                   WHERE d.firm_id = rc.firm_id AND d.id = rc.source_id
-                     AND (d.erased_at IS NOT NULL OR d.deleted_at IS NOT NULL)
-               )"
+             WHERE (
+                 rc.source_type = 'vault_document'
+                 AND EXISTS (
+                     SELECT 1 FROM vault_documents d
+                     WHERE d.firm_id = rc.firm_id AND d.id = rc.source_id
+                       AND (d.erased_at IS NOT NULL OR d.deleted_at IS NOT NULL)
+                 )
+             ) OR (
+                 rc.source_type = 'publication'
+                 AND EXISTS (
+                     SELECT 1 FROM publications p
+                     WHERE p.firm_id = rc.firm_id AND p.id = rc.source_id
+                       AND p.content_purged_at IS NOT NULL
+                 )
+             )"
         )
         .delete()
         .await?;

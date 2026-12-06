@@ -137,11 +137,18 @@ pub async fn store_bytes(firm_id: i64, input: NewDocument<'_>, bytes: Vec<u8>) -
         storage::disk(VAULT_DISK)?.delete(&prepared.storage_path).await?;
     }
 
-    VaultDocument::query()
+    let doc = VaultDocument::query()
         .filter(VaultDocument::firm_id.eq(firm_id) & VaultDocument::id.eq(actual_id))
         .first()
         .await?
-        .ok_or_else(|| laravel::abort(500))
+        .ok_or_else(|| laravel::abort(500))?;
+    let _ = laravel::queue::dispatch(crate::jobs::IndexRagSource {
+        firm_id,
+        source_type: crate::models::rag_chunk::SOURCE_VAULT_DOCUMENT.to_string(),
+        source_id: doc.id,
+    })
+    .await;
+    Ok(doc)
 }
 
 pub async fn insert_prepared(
