@@ -68,6 +68,10 @@ pub fn configure() -> ApplicationBuilder {
                 // Client portal login tokens and OTP codes.
                 "code",
                 "token",
+                // 2FA & password fields (#74).
+                "recovery_code",
+                "current_password",
+                "new_password",
             ]);
         })
         .with_middleware(|middleware, _| {
@@ -79,6 +83,7 @@ pub fn configure() -> ApplicationBuilder {
                 "/erp/juridico/prazos/*/protocolo",
                 "/adm/site-identity/*/theme/logo",
                 "/adm/site-identity/*/theme/favicon",
+                "/adm/lgpd/governanca/ripd",
                 "/portal/solicitacoes/*/upload",
                 "/webhooks/whatsapp",
             ]));

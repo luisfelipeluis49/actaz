@@ -169,7 +169,9 @@ async fn index(Authenticated(user): Authenticated<User>, request: Request) -> la
 async fn export_csv(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::view, ctx.firm.id).await?;
+    crate::services::export_guard::authorize_and_check_rate_limit(ctx.firm.id, user.id).await?;
     let (invoices, _) = filtered_invoices(ctx.firm.id, &request).await?;
+    let row_count = invoices.len();
     let mut csv=vec!["numero,cliente,status,emissao,vencimento,competencia,bruto_honorarios_centavos,reembolsos_centavos,irrf_centavos,csrf_centavos,iss_centavos,total_a_receber_centavos,nsfe".to_owned()];
     for invoice in invoices {
         csv.push(format!(
@@ -189,6 +191,7 @@ async fn export_csv(Authenticated(user): Authenticated<User>, request: Request) 
             crate::services::timesheets::csv_cell(invoice.nsfe_number.as_deref().unwrap_or(""))
         ));
     }
+    crate::services::export_guard::record_export(ctx.firm.id, user.id, "invoicing_csv", row_count).await?;
     Ok(Download::new("faturas.csv", (csv.join("\r\n") + "\r\n").into_bytes())
         .content_type("text/csv; charset=utf-8")
         .with_headers([

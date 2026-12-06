@@ -4,10 +4,15 @@ use laravel::hash::Password;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::validation::{ValidRequest, invalid};
+use serde_json::json;
 
 use crate::events::UserLoggedIn;
 use crate::http::handlers::erp;
-use crate::models::{FirmUser, User};
+use crate::models::{FirmUser, User, record_activity};
+use crate::services::security_hardening::{
+    TwoFactorVerifyOutcome, check_login_locked, clear_login_attempts, record_failed_login,
+    requires_two_factor_enrolment, user_has_enabled_2fa, verify_two_factor,
+};
 
 #[laravel::input]
 #[validate(anyone)]
@@ -19,15 +24,47 @@ pub struct LoginInput {
     pub remember: Option<bool>,
 }
 
+#[laravel::input]
+#[validate(anyone)]
+pub struct TwoFactorChallengeInput {
+    #[validate(max_length(16))]
+    pub code: Option<String>,
+    #[validate(max_length(32))]
+    pub recovery_code: Option<String>,
+}
+
 #[laravel::auth::page(login)]
 pub async fn show_login() -> Page {
     inertia::render("Auth/Login", props! {}).without_ssr()
 }
 
 pub async fn login(auth: Auth<User>, input: ValidRequest<LoginInput>) -> laravel::Result<Redirect> {
+    if check_login_locked(&input.email).await?.is_some() {
+        invalid!(
+            email => "Muitas tentativas de login sem sucesso. Sua conta foi temporariamente bloqueada por 15 minutos."
+        );
+    }
+
     let Some(user) = auth.validate(&input.email, &input.password).await? else {
+        let locked = record_failed_login(&input.email).await?;
+        let _ = record_activity(
+            None,
+            None,
+            "auth.login_failed",
+            Some("auth"),
+            None,
+            json!({ "locked": locked }),
+        )
+        .await;
+        if locked {
+            invalid!(
+                email => "Muitas tentativas de login sem sucesso. Sua conta foi temporariamente bloqueada por 15 minutos."
+            );
+        }
         invalid!(email => "Essas credenciais não correspondem aos nossos registros.");
     };
+
+    clear_login_attempts(&input.email).await?;
 
     if user.deleted_at.is_some() {
         invalid!(email => "Sua conta está suspensa ou foi removida do escritório.");
@@ -37,26 +74,134 @@ pub async fn login(auth: Auth<User>, input: ValidRequest<LoginInput>) -> laravel
         invalid!(email => "Sua conta está suspensa, removida ou aguardando aceite do convite.");
     };
 
-    auth.login(&user).remember(input.remember.unwrap_or(false)).await?;
-    if let Ok(session) = input.request().session() {
-        session.put("current_firm_id", membership.firm_id);
+    if user_has_enabled_2fa(user.id).await? {
+        if let Ok(session) = input.request().session() {
+            let now_secs = laravel::now().timestamp().as_second();
+            session.put("pending_2fa_user_id", user.id);
+            session.put("pending_2fa_firm_id", membership.firm_id);
+            session.put("pending_2fa_membership_id", membership.id);
+            session.put("pending_2fa_remember", input.remember.unwrap_or(false));
+            session.put("pending_2fa_expires_at", now_secs + 600);
+        }
+        return Ok(Redirect::to("/login/2fa"));
     }
 
+    complete_login(
+        &auth,
+        input.request(),
+        user,
+        membership.firm_id,
+        membership.id,
+        input.remember.unwrap_or(false),
+    )
+    .await
+}
+
+pub async fn show_two_factor_challenge(request: Request) -> laravel::Result<Response> {
+    let pending_user_id = request.session().ok().and_then(|s| s.get::<i64>("pending_2fa_user_id"));
+    if pending_user_id.is_none() {
+        return Ok(Redirect::to("/login").into_response());
+    }
+    Ok(inertia::render("Auth/TwoFactorChallenge", props! {})
+        .without_ssr()
+        .encrypt_history(true)
+        .with_header("cache-control", "private, no-store")
+        .into_response())
+}
+
+pub async fn verify_two_factor_challenge(
+    auth: Auth<User>,
+    input: ValidRequest<TwoFactorChallengeInput>,
+) -> laravel::Result<Redirect> {
+    let session = input.request().session()?;
+    let Some(user_id) = session.get::<i64>("pending_2fa_user_id") else {
+        return Ok(Redirect::to("/login"));
+    };
+    let expires_at = session.get::<i64>("pending_2fa_expires_at").unwrap_or(0);
+    if laravel::now().timestamp().as_second() > expires_at {
+        clear_pending_2fa(session);
+        invalid!(code => "O desafio de autenticação em duas etapas expirou. Faça login novamente.");
+    }
+
+    let firm_id = session.get::<i64>("pending_2fa_firm_id").unwrap_or(0);
+    let membership_id = session.get::<i64>("pending_2fa_membership_id").unwrap_or(0);
+    let remember = session.get::<bool>("pending_2fa_remember").unwrap_or(false);
+
+    let has_code = input.code.as_deref().is_some_and(|c| !c.trim().is_empty());
+    let has_recovery = input.recovery_code.as_deref().is_some_and(|c| !c.trim().is_empty());
+    if !has_code && !has_recovery {
+        invalid!(code => "Informe o código do aplicativo autenticador ou um código de recuperação.");
+    }
+
+    match verify_two_factor(user_id, input.code.as_deref(), input.recovery_code.as_deref()).await? {
+        TwoFactorVerifyOutcome::Verified => {}
+        TwoFactorVerifyOutcome::Locked => {
+            invalid!(
+                code => "Muitas tentativas inválidas de 2FA. Aguarde 15 minutos antes de tentar novamente."
+            );
+        }
+        TwoFactorVerifyOutcome::Invalid => {
+            invalid!(code => "Código de verificação ou código de recuperação inválido.");
+        }
+    }
+
+    clear_pending_2fa(session);
+
+    let Some(user) = User::find(user_id).await? else {
+        return Ok(Redirect::to("/login"));
+    };
+    if user.deleted_at.is_some() {
+        return Ok(Redirect::to("/login"));
+    }
+
+    complete_login(&auth, input.request(), user, firm_id, membership_id, remember).await
+}
+
+async fn complete_login(
+    auth: &Auth<User>,
+    request: &Request,
+    user: User,
+    firm_id: i64,
+    membership_id: i64,
+    remember: bool,
+) -> laravel::Result<Redirect> {
+    auth.login(&user).remember(remember).await?;
     let now = laravel::now();
-    let membership_id = membership.id;
+    let now_secs = now.timestamp().as_second();
+    if let Ok(session) = request.session() {
+        session.put("current_firm_id", firm_id);
+        session.put("session_started_at", now_secs);
+        session.put("session_last_activity_at", now_secs);
+    }
+
     let _ = db::query!("UPDATE firm_user SET last_accessed_at = {now} WHERE id = {membership_id} AND status = 'ativo'")
         .update()
         .await;
 
     UserLoggedIn {
-        firm_id: Some(membership.firm_id),
+        firm_id: Some(firm_id),
         user_id: user.id,
         email: user.email,
     }
     .dispatch()
     .await?;
 
+    if requires_two_factor_enrolment(user.id, firm_id).await? {
+        return Ok(Redirect::to("/seguranca/2fa").with(
+            "status",
+            "A política do escritório exige a ativação da autenticação em duas etapas (2FA).",
+        ));
+    }
+
     Ok(Redirect::intended(erp::dashboard, ()))
+}
+
+fn clear_pending_2fa(session: &laravel::session::Session) {
+    session.forget("pending_2fa_user_id");
+    session.forget("pending_2fa_firm_id");
+    session.forget("pending_2fa_membership_id");
+    session.forget("pending_2fa_remember");
+    session.forget("pending_2fa_expires_at");
 }
 
 pub async fn logout(auth: Auth<User>) -> laravel::Result<Redirect> {

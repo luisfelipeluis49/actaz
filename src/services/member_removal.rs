@@ -98,6 +98,27 @@ pub async fn remove(membership: &FirmUser) -> laravel::Result<RemovalReport> {
         )
         .update()
         .await?;
+        db::query!(
+            "UPDATE confidential_access_logs SET user_id = NULL, user_pseudonym = {pseudonym} \
+             WHERE firm_id = {firm_id} AND user_id = {user_id}"
+        )
+        .update()
+        .await?;
+        db::query!(
+            "UPDATE security_incident_events SET actor_user_id = NULL, actor_pseudonym = {pseudonym} \
+             WHERE firm_id = {firm_id} AND actor_user_id = {user_id}"
+        )
+        .update()
+        .await?;
+        db::query!(
+            "UPDATE break_glass_requests SET status = 'revoked', updated_at = NOW() \
+             WHERE firm_id = {firm_id} AND requester_user_id = {user_id} AND status IN ('pending', 'approved')"
+        )
+        .update()
+        .await?;
+        db::query!("DELETE FROM in_app_notifications WHERE firm_id = {firm_id} AND user_id = {user_id}")
+            .delete()
+            .await?;
         // The Domicílio opening log keeps who took ciência under the pseudonym (#81 I11): user id and CPF cleared.
         db::query!(
             "UPDATE domicilio_openings SET user_id = NULL, cpf = NULL, user_pseudonym = {pseudonym} \
@@ -136,6 +157,9 @@ pub async fn remove(membership: &FirmUser) -> laravel::Result<RemovalReport> {
             })
             .await?;
             db::query!("DELETE FROM sessions WHERE user_id = {user_id}")
+                .delete()
+                .await?;
+            db::query!("DELETE FROM user_two_factor WHERE user_id = {user_id}")
                 .delete()
                 .await?;
         }

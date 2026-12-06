@@ -7,6 +7,7 @@ pub mod case_expense;
 pub mod case_fee;
 pub mod case_member;
 pub mod channel_capture;
+pub mod confidentiality;
 pub mod connector;
 pub mod contact;
 pub mod contact_consent;
@@ -48,6 +49,7 @@ pub mod seccional_fee_minimum;
 // Stagnation alerts (#31)
 pub mod publication_review;
 pub mod sealed_case_view;
+pub mod security_governance;
 pub mod stagnation_alert;
 pub mod stagnation_rule;
 pub mod task;
@@ -72,6 +74,11 @@ pub use case_fee::{
 };
 pub use case_member::{CaseMember, CaseMemberPolicy};
 pub use channel_capture::{ChannelCaptureEntry, ChannelCaptureEntryPolicy};
+pub use confidentiality::{
+    BreakGlassRequest, BreakGlassRequestPolicy, CONFIDENTIAL_VIEW_ALL_PERMISSION, ConfidentialAccessLog,
+    ConfidentialAccessLogPolicy, EXPORT_DATA_PERMISSION, InAppNotification, LEVEL_CONFIDENCIAL, LEVEL_NORMAL,
+    LEVEL_SIGILOSO,
+};
 pub use connector::{
     ConnectorAuditLog, ConnectorConnection, ConnectorOAuthState, ConnectorPolicy, PROVIDER_MICROSOFT_365,
     STATUS_CONNECTED, STATUS_RECONNECT_REQUIRED, USE_CONNECTORS_PERMISSION,
@@ -115,6 +122,10 @@ pub use portal::{
 pub use profile::{FirmUser, FirmUserPolicy, Permission, Profile, ProfileFactory, ProfilePermission};
 pub use publication::{
     Publication, PublicationDeadline, PublicationFactory, PublicationImportRun, PublicationPolicy, PublicationRevision,
+};
+pub use security_governance::{
+    ExportLog, FirmSecurityPolicy, FirmSecurityPolicyPolicy, LgpdGovernanceRecord, LgpdGovernanceRecordPolicy,
+    LoginAttempt, SecurityIncident, SecurityIncidentEvent, SecurityIncidentPolicy, UserTwoFactor,
 };
 // Stagnation alerts (#31)
 pub use publication_review::{PublicationReview, PublicationReviewPolicy};

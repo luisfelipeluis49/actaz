@@ -21,6 +21,7 @@ pub fn routes(route: &mut Router) {
     route.get("/erp/crm/registros-de-conflito", super::crm_retention::index);
     route.get("/erp/crm/registros-de-conflito/{id}", super::crm_retention::show);
     route.get("/erp/crm/contacts", index);
+    route.get("/erp/crm/contacts.csv", export_csv);
     route.get("/erp/crm/clientes", index);
     route.get("/erp/crm/triagem", create);
     route.post("/erp/crm/contacts", store);
@@ -122,6 +123,63 @@ pub async fn index(
         },
     )
     .without_ssr())
+}
+
+pub async fn export_csv(
+    Authenticated(user): Authenticated<User>,
+    Query(filters): Query<ContactFilters>,
+) -> laravel::Result<Response> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(ContactPolicy::view_any, ctx.firm.id).await?;
+    crate::services::export_guard::authorize_and_check_rate_limit(ctx.firm.id, user.id).await?;
+
+    let mut condition = Contact::firm_id.eq(ctx.firm.id);
+    if let Some(term) = filters.q.as_deref().map(str::trim).filter(|term| !term.is_empty()) {
+        condition &= search_condition(term);
+    }
+    if let Some(value) = &filters.contact_type {
+        condition &= Contact::contact_type.eq(value);
+    }
+    if let Some(value) = &filters.status {
+        condition &= Contact::status.eq(value);
+    }
+    if let Some(value) = &filters.source {
+        condition &= Contact::source.eq(value);
+    }
+
+    let contacts = db::table("contacts")
+        .select(["id", "name", "email", "phone", "contact_type", "status", "source"])
+        .filter(condition)
+        .order_by(Contact::id.desc())
+        .limit(5000)
+        .get::<ContactListRow>()
+        .await?;
+
+    let row_count = contacts.len();
+    let mut csv = vec!["id,nome,email,telefone,tipo,status,origem".to_owned()];
+    for c in contacts {
+        csv.push(format!(
+            "{},{},{},{},{},{},{}",
+            c.id,
+            crate::services::export_guard::csv_cell(&c.name),
+            crate::services::export_guard::csv_cell(c.email.as_deref().unwrap_or("")),
+            crate::services::export_guard::csv_cell(c.phone.as_deref().unwrap_or("")),
+            crate::services::export_guard::csv_cell(&c.contact_type),
+            crate::services::export_guard::csv_cell(&c.status),
+            crate::services::export_guard::csv_cell(&c.source),
+        ));
+    }
+    crate::services::export_guard::record_export(ctx.firm.id, user.id, "contacts_csv", row_count).await?;
+
+    Ok(
+        laravel::http::Download::new("contatos.csv", (csv.join("\r\n") + "\r\n").into_bytes())
+            .content_type("text/csv; charset=utf-8")
+            .with_headers([
+                ("cache-control", "private, no-store"),
+                ("x-content-type-options", "nosniff"),
+            ])
+            .into_response(),
+    )
 }
 
 pub async fn create(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {

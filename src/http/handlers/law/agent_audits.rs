@@ -214,6 +214,11 @@ pub async fn export_json(
 ) -> laravel::Result<Download> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let (session, is_owner) = authorize_audit(&user, ctx.firm.id, session_id).await?;
+    if is_owner {
+        crate::services::export_guard::check_rate_limit_only(ctx.firm.id, user.id).await?;
+    } else {
+        crate::services::export_guard::authorize_and_check_rate_limit(ctx.firm.id, user.id).await?;
+    }
     let run = find_run_in_session(ctx.firm.id, session.id, run_id).await?;
 
     if !is_owner {
@@ -269,6 +274,7 @@ pub async fn export_json(
     };
 
     let body = serde_json::to_vec_pretty(&export).unwrap_or_else(|_| b"{}".to_vec());
+    crate::services::export_guard::record_export(ctx.firm.id, user.id, "agent_audit_json", 1).await?;
     Ok(Download::new(format!("auditoria-execucao-{run_id}.json"), body)
         .content_type("application/json; charset=utf-8")
         .with_headers([
@@ -283,6 +289,11 @@ pub async fn export_csv(
 ) -> laravel::Result<Download> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let (session, is_owner) = authorize_audit(&user, ctx.firm.id, session_id).await?;
+    if is_owner {
+        crate::services::export_guard::check_rate_limit_only(ctx.firm.id, user.id).await?;
+    } else {
+        crate::services::export_guard::authorize_and_check_rate_limit(ctx.firm.id, user.id).await?;
+    }
     let run = find_run_in_session(ctx.firm.id, session.id, run_id).await?;
 
     if !is_owner {
@@ -499,6 +510,8 @@ pub async fn export_csv(
         &view.created_at,
     ]));
 
+    let row_count = csv.len().saturating_sub(1);
+    crate::services::export_guard::record_export(ctx.firm.id, user.id, "agent_audit_csv", row_count).await?;
     let body = (csv.join("\r\n") + "\r\n").into_bytes();
     Ok(Download::new(format!("auditoria-execucao-{run_id}.csv"), body)
         .content_type("text/csv; charset=utf-8")

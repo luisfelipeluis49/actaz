@@ -14,11 +14,13 @@ use serde_json::json;
 
 use crate::http::handlers::law::confidentiality::{self, Confidentiality};
 use crate::http::middleware::resolve_firm::FirmContext;
+use crate::models::confidentiality::level_rank;
 use crate::models::follow_up::CANCEL_CASE_OPENED;
 use crate::models::legal_case::{CASE_TYPE_EXTRAJUDICIAL, CASE_TYPE_JUDICIAL, CaseText};
 use crate::models::sealed_case_view::{SURFACE_CASE_EDIT, SURFACE_DOSSIER};
 use crate::models::{
-    ActivityLog, Contact, Deadline, FirmUser, LegalCase, LegalCasePolicy, SealedCaseView, Task, User, record_activity,
+    ActivityLog, ConfidentialAccessLog, Contact, Deadline, FirmSecurityPolicy, FirmUser, LEVEL_CONFIDENCIAL,
+    LEVEL_NORMAL, LEVEL_SIGILOSO, LegalCase, LegalCasePolicy, SealedCaseView, Task, User, record_activity,
 };
 use crate::services::follow_ups::{self, Scope};
 use crate::support::blind_index::cnj_index;
@@ -107,6 +109,8 @@ pub struct CaseInput {
     /// Segredo de justiça (#28). Honoured only for `law.cases.sealed.manage`; others keep the stored value.
     #[serde(default)]
     pub is_sealed: bool,
+    #[validate(one_of("normal", "confidencial", "sigiloso"))]
+    pub confidentiality_level: Option<String>,
 }
 
 impl ValidatesRequest for CaseInput {
@@ -159,6 +163,7 @@ pub async fn index(
     let client_names = contact_names(ctx.firm.id, page.items().iter().filter_map(|c| c.contact_id)).await?;
     let user_names = user_names(page.items().iter().filter_map(|c| c.responsible_user_id)).await?;
     let cases = page.map(|c| {
+        let confidentiality_level = c.effective_confidentiality_level().to_string();
         let text = c.text();
         CaseRow {
             client_name: c.contact_id.and_then(|id| client_names.get(&id).cloned()),
@@ -169,6 +174,7 @@ pub async fn index(
             case_number: text.case_number,
             subject: text.subject,
             is_sealed: c.is_sealed,
+            confidentiality_level,
             status: c.status,
             practice_area: c.practice_area,
             court: c.court,
@@ -208,13 +214,22 @@ pub async fn store(
     user.authorize(LegalCasePolicy::create, ctx.firm.id).await?;
 
     let can_seal = LegalCasePolicy::manage_sealed(&user, ctx.firm.id).await;
-    let sealed = can_seal && input.is_sealed;
+    let requested_level = input.confidentiality_level.clone();
+    let sealed = can_seal && (input.is_sealed || requested_level.as_deref() == Some(LEVEL_SIGILOSO));
+    let confidentiality_level = if sealed {
+        LEVEL_SIGILOSO.to_string()
+    } else if let Some(level) = requested_level.filter(|l| l == LEVEL_NORMAL || l == LEVEL_CONFIDENCIAL) {
+        level
+    } else {
+        FirmSecurityPolicy::default_case_level(ctx.firm.id).await?
+    };
     let attrs = CaseAttributes::resolve(input, ctx.firm.id, None).await?;
     let stored = attrs.text.stored(ctx.firm.id, sealed)?;
     let legal_case = db::transaction(async |_| {
         let legal_case = create!(LegalCase {
             firm_id: ctx.firm.id,
             is_sealed: sealed,
+            confidentiality_level: confidentiality_level.clone(),
             sealed_text: stored.sealed_text,
             case_type: attrs.case_type,
             title: stored.title,
@@ -238,9 +253,10 @@ pub async fn store(
             case_number_index: stored.case_number_index,
         })
         .await?;
-        if sealed {
+        if sealed || confidentiality_level == LEVEL_CONFIDENCIAL {
             legal_case.add_initial_members(user.id).await?;
-        } else {
+        }
+        if !sealed {
             let _ = laravel::queue::dispatch(crate::jobs::IndexRagSource {
                 firm_id: ctx.firm.id,
                 source_type: crate::models::rag_chunk::SOURCE_LEGAL_CASE.to_string(),
@@ -282,6 +298,9 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(case_id): Par
     let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
     user.authorize(LegalCasePolicy::view, &legal_case).await?;
     SealedCaseView::record(user.id, &legal_case, SURFACE_DOSSIER).await?;
+    if !legal_case.is_sealed && legal_case.confidentiality_level == LEVEL_CONFIDENCIAL {
+        ConfidentialAccessLog::record_case_open(ctx.firm.id, legal_case.id, user.id, None).await?;
+    }
 
     let client = match legal_case.contact_id {
         Some(id) => {
@@ -445,6 +464,9 @@ pub async fn edit(Authenticated(user): Authenticated<User>, Params(case_id): Par
     let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
     user.authorize(LegalCasePolicy::update, &legal_case).await?;
     SealedCaseView::record(user.id, &legal_case, SURFACE_CASE_EDIT).await?;
+    if !legal_case.is_sealed && legal_case.confidentiality_level == LEVEL_CONFIDENCIAL {
+        ConfidentialAccessLog::record_case_open(ctx.firm.id, legal_case.id, user.id, Some("case_edit")).await?;
+    }
 
     render_form(&user, &ctx, Some(legal_case)).await
 }
@@ -646,6 +668,7 @@ impl CaseAttributes {
 struct CaseView {
     id: i64,
     is_sealed: bool,
+    confidentiality_level: String,
     case_type: String,
     title: String,
     status: String,
@@ -675,6 +698,7 @@ impl From<LegalCase> for CaseView {
         let text = c.text();
         Self {
             is_sealed: c.is_sealed,
+            confidentiality_level: c.effective_confidentiality_level().to_string(),
             cause_value: c
                 .cause_value_cents
                 .map(|cents| Money::brl(cents).format_pt_br().trim_start_matches("R$ ").to_string()),
@@ -712,6 +736,7 @@ struct CaseRow {
     case_number: Option<String>,
     subject: Option<String>,
     is_sealed: bool,
+    confidentiality_level: String,
     status: String,
     practice_area: Option<String>,
     court: Option<String>,
@@ -975,6 +1000,84 @@ impl ValidationRule for BrlAmountRule {
             _ => Ok(()),
         }
     }
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct UpdateCaseConfidentialityInput {
+    #[validate(required, one_of("normal", "confidencial"))]
+    pub confidentiality_level: String,
+    #[validate(max_length(500))]
+    pub reason: Option<String>,
+}
+
+pub async fn update_confidentiality(
+    Authenticated(user): Authenticated<User>,
+    Params(case_id): Params<i64>,
+    Valid(input): Valid<UpdateCaseConfidentialityInput>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let mut legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
+    user.authorize(LegalCasePolicy::update, &legal_case).await?;
+
+    if legal_case.is_sealed {
+        let mut errors = InvalidInput::new();
+        errors.add(
+            "confidentiality_level".to_string(),
+            "Para alterar o sigilo de um processo em segredo de justiça, use o fluxo de levantamento de sigilo."
+                .to_string(),
+        );
+        return Err(errors.into());
+    }
+
+    let current = legal_case.confidentiality_level.clone();
+    let target = input.confidentiality_level.clone();
+    if current == target {
+        return Ok(Redirect::to(show_path(legal_case.id)));
+    }
+
+    let reason = input
+        .reason
+        .as_deref()
+        .map(str::trim)
+        .filter(|r| !r.is_empty())
+        .map(str::to_string);
+
+    if level_rank(&target) < level_rank(&current) && reason.is_none() {
+        let mut errors = InvalidInput::new();
+        errors.add(
+            "reason".to_string(),
+            "Informe o motivo para reduzir o nível de confidencialidade.".to_string(),
+        );
+        return Err(errors.into());
+    }
+
+    db::transaction(async |_| {
+        update!(legal_case {
+            confidentiality_level: target.clone(),
+        })
+        .await?;
+        if target == LEVEL_CONFIDENCIAL {
+            legal_case.add_initial_members(user.id).await?;
+        }
+        record_activity(
+            Some(ctx.firm.id),
+            Some(user.id),
+            "legal_case.confidentiality_changed",
+            Some(SUBJECT_TYPE),
+            Some(legal_case.id),
+            json!({
+                "from": current,
+                "to": target,
+                "reason": reason,
+            }),
+        )
+        .await?;
+        Ok(())
+    })
+    .await?;
+
+    Ok(Redirect::to(show_path(legal_case.id)).with("status", "Nível de confidencialidade atualizado."))
 }
 
 /// `closed_on` may not precede `opened_on`; skipped when either date is blank.

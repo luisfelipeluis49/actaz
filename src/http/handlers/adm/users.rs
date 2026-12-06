@@ -651,8 +651,11 @@ pub async fn confirm_access_review(
 pub async fn export_access_review_csv(Authenticated(user): Authenticated<User>) -> laravel::Result<Response> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FirmUserPolicy::manage, ctx.firm.id).await?;
+    crate::services::export_guard::authorize_and_check_rate_limit(ctx.firm.id, user.id).await?;
 
     let csv = user_lifecycle::access_review_csv(ctx.firm.id).await?;
+    let row_count = csv.lines().count().saturating_sub(1);
+    crate::services::export_guard::record_export(ctx.firm.id, user.id, "access_review_csv", row_count).await?;
     Ok(Response::new(csv)
         .with_header("content-type", "text/csv; charset=utf-8")
         .with_header("content-disposition", "attachment; filename=\"revisao-acessos.csv\"")

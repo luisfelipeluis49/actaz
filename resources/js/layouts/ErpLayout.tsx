@@ -131,6 +131,12 @@ const NAV_SECTIONS: NavSection[] = [
             { label: 'Finanças', href: '/erp/adm/financas' },
             { label: 'Usuários & Perfis', href: '/adm/users' },
             { label: 'Solicitações LGPD', href: '/adm/lgpd', permission: 'lgpd.gerir' },
+            { label: 'Governança LGPD', href: '/adm/lgpd/governanca', permission: 'lgpd.gerir' },
+            { label: 'Incidentes de segurança', href: '/adm/incidentes', permission: 'lgpd.gerir' },
+            { label: 'Política de segurança', href: '/adm/seguranca', administratorOnly: true },
+            { label: 'Postura de segurança', href: '/adm/seguranca/postura', administratorOnly: true },
+            { label: 'Acesso emergencial', href: '/adm/acesso-emergencial' },
+            { label: 'Minha conta (2FA)', href: '/seguranca/2fa' },
             { label: whatsappText.admTitle, href: '/adm/whatsapp', administratorOnly: true },
             { label: 'Relatórios', href: '/erp/adm/relatorios' },
         ],
@@ -141,13 +147,13 @@ type SiteIdentityChecklist = { missing: Array<keyof typeof siteIdentityText.miss
 const siteIdentityPath = '/adm/site-identity';
 
 interface ErpLayoutProps {
-    firmName: string;
+    firmName?: string;
     title: string;
     children: ReactNode;
     compact?: boolean;
 }
 
-export default function ErpLayout({ firmName, title, children, compact = false }: ErpLayoutProps) {
+export default function ErpLayout({ firmName = 'ActaZ', title, children, compact = false }: ErpLayoutProps) {
     const page = usePage<{
         supervisor_name?: string;
         auth?: {

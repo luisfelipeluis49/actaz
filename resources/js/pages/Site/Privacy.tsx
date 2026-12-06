@@ -16,12 +16,20 @@ interface AssistantTransfer {
     destination_countries: string | null;
 }
 
+interface DpoContact {
+    name: string | null;
+    email: string | null;
+    phone: string | null;
+}
+
 export default function Privacy({
     controller,
+    dpo,
     assistantEnabled,
     assistantTransfer,
 }: {
     controller: Controller | null;
+    dpo: DpoContact | null;
     assistantEnabled: boolean;
     assistantTransfer: AssistantTransfer | null;
 }) {
@@ -40,6 +48,12 @@ export default function Privacy({
                                 ? `${controller.name} recebe os dados enviados pelos formulários deste site.`
                                 : 'O escritório recebe os dados enviados pelos formulários deste site.'}
                         </p>
+                        {dpo && (dpo.name || dpo.email || dpo.phone) && (
+                            <p className="mt-4 text-sm text-ink">
+                                Encarregado pelo tratamento de dados (DPO):{' '}
+                                {[dpo.name, dpo.email, dpo.phone].filter(Boolean).join(' · ')}
+                            </p>
+                        )}
                     </section>
                     <section className="mb-10">
                         <h2 className={cx(type.h5, 'mb-4 text-ink-strong')}>Assistente do site</h2>

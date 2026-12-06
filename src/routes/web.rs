@@ -84,10 +84,20 @@ pub fn routes(route: &mut Router) {
     route.middleware(RedirectIfAuthenticated).group(|route| {
         route.get("/login", auth::show_login);
         route.post("/login", auth::login);
+        route.get("/login/2fa", auth::show_two_factor_challenge);
+        route
+            .post("/login/2fa", auth::verify_two_factor_challenge)
+            .middleware(Throttle::per_minute(10).bucket("login-2fa"));
     });
 
     route.middleware(Authenticate).group(|route| {
         route.post("/logout", auth::logout);
+        route.get("/seguranca/2fa", adm::security::show_two_factor);
+        route.post("/seguranca/2fa/iniciar", adm::security::start_two_factor);
+        route.post("/seguranca/2fa/confirmar", adm::security::confirm_two_factor);
+        route.delete("/seguranca/2fa", adm::security::disable_two_factor);
+        route.post("/seguranca/senha", adm::security::change_password);
+        route.post("/erp/notificacoes/{id}/ler", law::break_glass::mark_notification_read);
 
         route.get("/erp", erp::dashboard);
 
@@ -121,6 +131,11 @@ pub fn routes(route: &mut Router) {
         law::case_fees::routes(route);
         route.get("/erp/juridico/cases/{id}/editar", law::cases::edit);
         route.put("/erp/juridico/cases/{id}", law::cases::update);
+        route.patch(
+            "/erp/juridico/cases/{id}/confidencialidade",
+            law::cases::update_confidentiality,
+        );
+        route.post("/erp/juridico/cases/{id}/acesso-emergencial", law::break_glass::store);
         // Deadlines (#24)
         route.get("/erp/juridico/prazos", deadlines::index);
         route.get("/erp/juridico/prazos/novo", deadlines::create);
@@ -502,6 +517,24 @@ pub fn routes(route: &mut Router) {
             adm::lgpd_requests::revoke_consent,
         );
         route.post("/adm/lgpd/{id}/resposta", adm::lgpd_requests::send_response);
+        // Confidentiality & LGPD controls (#74)
+        route.get("/adm/acesso-emergencial", law::break_glass::index);
+        route.post("/adm/acesso-emergencial/{id}/aprovar", law::break_glass::approve);
+        route.post("/adm/acesso-emergencial/{id}/recusar", law::break_glass::reject);
+        route.post("/adm/acesso-emergencial/{id}/revogar", law::break_glass::revoke);
+        route.get("/adm/seguranca", adm::security::show_policy);
+        route.patch("/adm/seguranca", adm::security::update_policy);
+        route.get("/adm/seguranca/postura", adm::security::posture);
+        route.get("/adm/incidentes", adm::incidents::index);
+        route.post("/adm/incidentes", adm::incidents::store);
+        route.get("/adm/incidentes/{id}", adm::incidents::show);
+        route.patch("/adm/incidentes/{id}", adm::incidents::update);
+        route.get("/adm/lgpd/governanca", adm::governance::show);
+        route.patch("/adm/lgpd/governanca", adm::governance::update_record);
+        route
+            .post("/adm/lgpd/governanca/ripd", adm::governance::upload_ripd)
+            .middleware(LimitUploads::megabytes(11))
+            .middleware(secure_upload_csrf);
         route.get("/erp/adm/relatorios", |u: Authenticated<User>| async move {
             erp::module_placeholder(
                 u,

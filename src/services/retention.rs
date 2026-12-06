@@ -210,6 +210,17 @@ async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) -> laravel::R
         .delete()
         .await?;
 
+        // Confidential access logs (#74): 5 years after access or after linked case's final archiving, whichever is later.
+        let _confidential_access_logs_deleted = db::query!(
+            "DELETE FROM confidential_access_logs l \
+             WHERE (l.accessed_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date < {cutoff} \
+             AND ({case_id}::bigint IS NULL OR (l.legal_case_id = {case_id} AND l.firm_id = {firm_id})) \
+             AND (l.legal_case_id IS NULL OR NOT EXISTS (SELECT 1 FROM legal_cases c WHERE c.id = l.legal_case_id \
+                 AND NOT (c.status IN ({...finals}) AND c.closed_on IS NOT NULL AND c.closed_on < {cutoff})))"
+        )
+        .delete()
+        .await?;
+
         // Domicílio (#82, J6): communications of finally archived cases, and communications with no case whose
         // client contract ended, 5 years on. Their opening log goes with them (the trigger allows it here).
         let domicilio_openings_deleted = db::query!(
