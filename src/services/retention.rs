@@ -323,7 +323,25 @@ async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) -> laravel::R
                        AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL AND c.closed_on < {cutoff}
                        AND ({case_id}::bigint IS NULL OR (c.id = {case_id} AND c.firm_id = {firm_id}))
                  )
+             ) OR (
+                 rc.source_type = 'firm_memory'
+                 AND EXISTS (
+                     SELECT 1 FROM firm_memories fm, legal_cases c
+                     WHERE fm.firm_id = rc.firm_id AND fm.id = rc.source_id
+                       AND fm.firm_id = c.firm_id AND fm.legal_case_id = c.id
+                       AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL AND c.closed_on < {cutoff}
+                       AND ({case_id}::bigint IS NULL OR (c.id = {case_id} AND c.firm_id = {firm_id}))
+                 )
              )"
+        )
+        .delete()
+        .await?;
+        db::query!(
+            "DELETE FROM firm_memories fm
+             USING legal_cases c
+             WHERE fm.firm_id = c.firm_id AND fm.legal_case_id = c.id
+               AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL AND c.closed_on < {cutoff}
+               AND ({case_id}::bigint IS NULL OR (c.id = {case_id} AND c.firm_id = {firm_id}))"
         )
         .delete()
         .await?;

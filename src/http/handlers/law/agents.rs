@@ -1,5 +1,6 @@
 //! Assistente de IA no ERP (#52, ADR 0048).
 
+use std::collections::HashMap;
 use std::future::IntoFuture;
 
 use laravel::auth::Authenticated;
@@ -29,7 +30,7 @@ use crate::services::agent_routing::{
 };
 use crate::services::agent_runtime::{
     DEFAULT_TOKEN_BUDGET, MAX_SUBTASKS, StoredCitations, SubagentType, SubtaskPlan, effective_erp_ai_enabled,
-    list_visible_cases_for_picker, proposals,
+    list_visible_cases_for_picker, proposals, run_has_inaccessible_case,
 };
 use crate::services::connectors::ConnectorTransport;
 use crate::services::vault::{self, MAX_DOCUMENT_BYTES, NewDocument};
@@ -123,15 +124,7 @@ pub async fn store(
 
     let (session_id, run_id) = Box::pin(prepare_and_create_session(&user, &ctx.firm, request)).await?;
 
-    Box::pin(
-        dispatch(RunAgentSession {
-            firm_id: ctx.firm.id,
-            user_id: user.id,
-            run_id,
-        })
-        .into_future(),
-    )
-    .await?;
+    dispatch_run_or_mark_failed(ctx.firm.id, user.id, run_id).await?;
 
     Ok(Redirect::to(format!("{BASE_PATH}/{session_id}")))
 }
@@ -264,6 +257,8 @@ pub async fn show(
         .get()
         .await?;
 
+    const REDACTED_CASE_PLACEHOLDER: &str = "Conteúdo oculto por restrição de acesso ao processo.";
+    let mut case_access_cache: HashMap<i64, bool> = HashMap::new();
     let mut run_items = Vec::with_capacity(runs.len());
     for run in runs {
         let subtasks = AgentSubtask::query()
@@ -271,6 +266,25 @@ pub async fn show(
             .order_by(AgentSubtask::id.asc())
             .get()
             .await?;
+
+        let run_proposals = AgentProposal::query()
+            .filter(AgentProposal::firm_id.eq(ctx.firm.id) & AgentProposal::run_id.eq(run.id))
+            .order_by(AgentProposal::id.asc())
+            .get()
+            .await?;
+
+        let proposal_case_ids: Vec<i64> = run_proposals.iter().filter_map(|p| p.legal_case_id).collect();
+        let is_redacted = run_has_inaccessible_case(
+            &user,
+            ctx.firm.id,
+            session.legal_case_id,
+            run.legal_case_id,
+            run.id,
+            &proposal_case_ids,
+            &mut case_access_cache,
+        )
+        .await?;
+
         let subtask_items: Vec<Value> = subtasks
             .into_iter()
             .map(|st| {
@@ -282,8 +296,12 @@ pub async fn show(
                     "agent_type": st.agent_type,
                     "agent_label": label,
                     "status": st.status,
-                    "objective": st.objective_encrypted.as_str(),
-                    "output": st.output_encrypted.as_deref().map(String::as_str),
+                    "objective": if is_redacted { REDACTED_CASE_PLACEHOLDER } else { st.objective_encrypted.as_str() },
+                    "output": if is_redacted {
+                        st.output_encrypted.as_ref().map(|_| REDACTED_CASE_PLACEHOLDER)
+                    } else {
+                        st.output_encrypted.as_deref().map(String::as_str)
+                    },
                     "error_message": st.error_message,
                     "steps_used": st.steps_used,
                     "tokens_used": st.tokens_used,
@@ -291,11 +309,14 @@ pub async fn show(
             })
             .collect();
 
-        let citations_data: StoredCitations = run
-            .citations_json_encrypted
-            .as_deref()
-            .and_then(|raw| serde_json::from_str(raw).ok())
-            .unwrap_or_default();
+        let citations_data: StoredCitations = if is_redacted {
+            StoredCitations::default()
+        } else {
+            run.citations_json_encrypted
+                .as_deref()
+                .and_then(|raw| serde_json::from_str(raw).ok())
+                .unwrap_or_default()
+        };
 
         let plan_items: Vec<Value> = run
             .plan_json_encrypted
@@ -307,7 +328,7 @@ pub async fn show(
                 json!({
                     "agent_type": item.agent_type.as_str(),
                     "agent_label": item.agent_type.label_pt(),
-                    "objective": item.objective,
+                    "objective": if is_redacted { REDACTED_CASE_PLACEHOLDER.to_string() } else { item.objective },
                 })
             })
             .collect();
@@ -329,25 +350,24 @@ pub async fn show(
             })
             .collect();
 
-        let run_proposals = AgentProposal::query()
-            .filter(AgentProposal::firm_id.eq(ctx.firm.id) & AgentProposal::run_id.eq(run.id))
-            .order_by(AgentProposal::id.asc())
-            .get()
-            .await?;
         let proposal_items: Vec<Value> = run_proposals
             .into_iter()
             .map(|p| {
                 let agent_label = SubagentType::from_str_name(&p.agent_type)
                     .map(SubagentType::label_pt)
                     .unwrap_or("Agente");
-                let payload: Value = serde_json::from_str(p.payload_encrypted.as_str()).unwrap_or_else(|_| json!({}));
+                let payload: Value = if is_redacted {
+                    json!({ "redacted": REDACTED_CASE_PLACEHOLDER })
+                } else {
+                    serde_json::from_str(p.payload_encrypted.as_str()).unwrap_or_else(|_| json!({}))
+                };
                 json!({
                     "id": p.id,
                     "agent_type": p.agent_type,
                     "agent_label": agent_label,
                     "kind": p.kind,
                     "status": p.status,
-                    "title": p.title_encrypted.as_str(),
+                    "title": if is_redacted { REDACTED_CASE_PLACEHOLDER } else { p.title_encrypted.as_str() },
                     "legal_case_id": p.legal_case_id,
                     "payload": payload,
                     "executed_record_type": p.executed_record_type,
@@ -383,7 +403,11 @@ pub async fn show(
             "plan": plan_items,
             "plan_revisions": revision_items,
             "proposals": proposal_items,
-            "answer": run.answer_encrypted.as_deref().map(String::as_str),
+            "answer": if is_redacted {
+                run.answer_encrypted.as_ref().map(|_| REDACTED_CASE_PLACEHOLDER)
+            } else {
+                run.answer_encrypted.as_deref().map(String::as_str)
+            },
             "citations": citations_data.citations,
             "has_uncited_claims": citations_data.has_uncited_claims,
             "fabricated_citations": citations_data.fabricated_citations,
@@ -450,15 +474,7 @@ pub async fn store_run(
 
     let run_id = Box::pin(prepare_and_create_followup_run(&user, &ctx.firm, &mut session, request)).await?;
 
-    Box::pin(
-        dispatch(RunAgentSession {
-            firm_id: ctx.firm.id,
-            user_id: user.id,
-            run_id,
-        })
-        .into_future(),
-    )
-    .await?;
+    dispatch_run_or_mark_failed(ctx.firm.id, user.id, run_id).await?;
 
     Ok(Redirect::to(format!("{BASE_PATH}/{}", session.id)))
 }
@@ -756,15 +772,7 @@ pub async fn approve_plan(
     })
     .await?;
 
-    Box::pin(
-        dispatch(RunAgentSession {
-            firm_id,
-            user_id: user.id,
-            run_id,
-        })
-        .into_future(),
-    )
-    .await?;
+    dispatch_run_or_mark_failed(firm_id, user.id, run_id).await?;
 
     Ok(Redirect::to(format!("{BASE_PATH}/{}", session.id)).with("status", "Plano aprovado e enviado para execução."))
 }
@@ -1031,6 +1039,30 @@ async fn insert_run_attachments(
         doc_ids.push(doc_id);
     }
     Ok(doc_ids)
+}
+
+async fn dispatch_run_or_mark_failed(firm_id: i64, user_id: i64, run_id: i64) -> laravel::Result<()> {
+    if let Err(err) = Box::pin(
+        dispatch(RunAgentSession {
+            firm_id,
+            user_id,
+            run_id,
+        })
+        .into_future(),
+    )
+    .await
+    {
+        let now = laravel::now().timestamp();
+        let _ = db::query!(
+            "UPDATE agent_runs
+             SET status = 'failed', error_code = 'dispatch_failed', finished_at = {now}, updated_at = {now}
+             WHERE firm_id = {firm_id} AND id = {run_id} AND status = 'queued'"
+        )
+        .update()
+        .await;
+        return Err(err);
+    }
+    Ok(())
 }
 
 fn invalid_field(field: &str, message: &str) -> laravel::Error {

@@ -66,13 +66,17 @@ fn handle_inner(
         }
 
         if let Some(provider) = &override_provider.0 {
-            Box::pin(execute_run_with_connector(
+            if let Err(err) = Box::pin(execute_run_with_connector(
                 provider.as_ref(),
                 &user,
                 run,
                 connector_transport.into(),
             ))
-            .await?;
+            .await
+            {
+                mark_run_failed_if_active(job.firm_id, job.run_id, "runtime_error").await;
+                return Err(err);
+            }
             return Ok(());
         }
 
@@ -92,13 +96,29 @@ fn handle_inner(
             gemini.embedding_model(),
             transport.into(),
         );
-        Box::pin(execute_run_with_connector(
+        if let Err(err) = Box::pin(execute_run_with_connector(
             &provider,
             &user,
             run,
             connector_transport.into(),
         ))
-        .await?;
+        .await
+        {
+            mark_run_failed_if_active(job.firm_id, job.run_id, "runtime_error").await;
+            return Err(err);
+        }
         Ok(())
     })
+}
+
+async fn mark_run_failed_if_active(firm_id: i64, run_id: i64, error_code: &str) {
+    let now = laravel::now().timestamp();
+    let _ = laravel::db::query!(
+        "UPDATE agent_runs
+         SET status = {RUN_STATUS_FAILED}, error_code = COALESCE(error_code, {error_code}),
+             finished_at = COALESCE(finished_at, {now}), updated_at = {now}
+         WHERE firm_id = {firm_id} AND id = {run_id} AND status IN ('queued', 'running')"
+    )
+    .update()
+    .await;
 }

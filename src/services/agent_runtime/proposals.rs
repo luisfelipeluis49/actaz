@@ -8,7 +8,6 @@
 use std::sync::Arc;
 
 use laravel::auth::Authorizable;
-use laravel::crypt;
 use laravel::db;
 use laravel::model::create;
 use laravel::queue;
@@ -17,6 +16,9 @@ use laravel::time::civil;
 use laravel::validation::InvalidInput;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use sha2::{Digest, Sha256};
+
+pub const MAX_PROPOSALS_PER_RUN: i64 = 10;
 
 use crate::config::filesystems::VAULT_DISK;
 use crate::config::services::MicrosoftConnector;
@@ -30,8 +32,8 @@ use crate::models::firm_memory::{SCOPE_FIRM, SCOPE_PERSONAL, STATUS_APPROVED};
 use crate::models::rag_chunk::{SOURCE_FIRM_MEMORY, SOURCE_VAULT_DOCUMENT};
 use crate::models::task::{TASK_PRIORITIES, can_view_linked_case};
 use crate::models::{
-    AgentProposal, Contact, ContactPolicy, Firm, FirmMemory, FirmMemoryPolicy, Task, TaskPolicy, User,
-    VaultDocumentPolicy, record_activity,
+    AgentProposal, AgentProposalPolicy, Contact, ContactPolicy, Firm, FirmMemory, FirmMemoryPolicy, Task, TaskPolicy,
+    User, VaultDocumentPolicy, record_activity,
 };
 use crate::services::connectors::microsoft::MicrosoftGraphConnector;
 use crate::services::connectors::{
@@ -94,21 +96,62 @@ pub async fn record_proposal(
     title: &str,
     payload_json: &str,
 ) -> laravel::Result<AgentProposal> {
+    let payload_hash = hex::encode(Sha256::digest(payload_json.as_bytes()));
     let now = laravel::now().timestamp();
-    create!(AgentProposal {
-        firm_id,
-        session_id,
-        run_id,
-        subtask_id,
-        legal_case_id,
-        agent_type: agent_type.to_string(),
-        kind: kind.to_string(),
-        status: PROPOSAL_STATUS_PENDING.to_string(),
-        title_encrypted: title.to_string(),
-        payload_encrypted: payload_json.to_string(),
-        created_at: now,
-        updated_at: now,
-    })
+    let kind_owned = kind.to_string();
+    let agent_type_owned = agent_type.to_string();
+    let title_owned = title.to_string();
+    let payload_owned = payload_json.to_string();
+
+    Box::pin(db::transaction(async |tx| {
+        tx.query("SELECT id FROM agent_runs WHERE firm_id = $1 AND id = $2 FOR UPDATE")
+            .bind(firm_id)
+            .bind(run_id)
+            .select_one_as::<i64>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+
+        if let Some(existing) = AgentProposal::query()
+            .filter(
+                AgentProposal::firm_id.eq(firm_id)
+                    & AgentProposal::run_id.eq(run_id)
+                    & AgentProposal::kind.eq(&kind_owned)
+                    & AgentProposal::payload_hash.eq(Some(payload_hash.clone())),
+            )
+            .first()
+            .await?
+        {
+            return Ok(existing);
+        }
+
+        let existing_count: i64 = tx
+            .query("SELECT COUNT(*) FROM agent_proposals WHERE firm_id = $1 AND run_id = $2")
+            .bind(firm_id)
+            .bind(run_id)
+            .scalar::<i64>()
+            .await?
+            .unwrap_or(0);
+        if existing_count >= MAX_PROPOSALS_PER_RUN {
+            return Err(invalid_proposal("Limite de propostas por execução atingido."));
+        }
+
+        create!(AgentProposal {
+            firm_id,
+            session_id,
+            run_id,
+            subtask_id,
+            legal_case_id,
+            agent_type: agent_type_owned,
+            kind: kind_owned,
+            status: PROPOSAL_STATUS_PENDING.to_string(),
+            title_encrypted: title_owned,
+            payload_encrypted: payload_owned,
+            payload_hash: Some(payload_hash),
+            created_at: now,
+            updated_at: now,
+        })
+        .await
+    }))
     .await
 }
 
@@ -127,6 +170,8 @@ pub async fn approve_proposal_with_connector(
         .first()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
+
+    user.authorize(AgentProposalPolicy::decide, &proposal).await?;
 
     if proposal.status != PROPOSAL_STATUS_PENDING {
         return Err(laravel::abort(409));
@@ -155,6 +200,8 @@ pub async fn reject_proposal(user: &User, firm_id: i64, proposal_id: i64) -> lar
         .first()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
+
+    user.authorize(AgentProposalPolicy::decide, &proposal).await?;
 
     let now = laravel::now().timestamp();
     let user_id = user.id;
@@ -209,7 +256,7 @@ async fn approve_create_task(
         serde_json::from_str(proposal.payload_encrypted.as_str()).map_err(|_| laravel::abort(422))?;
 
     if !can_view_linked_case(user.id, firm_id, Some(payload.legal_case_id)).await {
-        return Err(laravel::abort(403));
+        return Err(laravel::abort(404));
     }
     ensure_open_case(user, firm_id, payload.legal_case_id).await?;
 
@@ -433,12 +480,12 @@ async fn approve_propose_memory(
     }
 
     user.authorize(FirmMemoryPolicy::create, &firm_id).await?;
-    let encrypted = crypt::encrypt_string(&content)?;
     let now = laravel::now().timestamp();
     let user_id = user.id;
     let proposal_id = proposal.id;
     let run_id = proposal.run_id;
     let agent_type = proposal.agent_type.clone();
+    let legal_case_id = payload.legal_case_id;
 
     let memory_id = db::transaction(async |tx| {
         if !lock_pending_proposal(tx, firm_id, proposal_id).await? {
@@ -448,10 +495,11 @@ async fn approve_propose_memory(
         let memory = create!(FirmMemory {
             firm_id: firm_id,
             user_id: Some(user_id),
+            legal_case_id: legal_case_id,
             scope: scope.to_string(),
             status: STATUS_APPROVED.to_string(),
-            title: title,
-            content_encrypted: encrypted,
+            title_encrypted: title,
+            content_encrypted: content,
             proposed_by_agent: Some(agent_type.clone()),
             approved_by_id: Some(user_id),
             approved_at: Some(now),

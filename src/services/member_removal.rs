@@ -55,7 +55,7 @@ pub async fn remove(membership: &FirmUser) -> laravel::Result<RemovalReport> {
     let pseudonym = new_pseudonym();
     let pseudonym_email = format!("{pseudonym}@{PSEUDONYM_EMAIL_DOMAIN}");
 
-    Box::pin(with_erasure(async || {
+    let (report, attachment_objects) = Box::pin(with_erasure(async || {
         let mut membership = FirmUser::find_or_fail(membership_id).await?;
         update!(membership {
             active: false,
@@ -103,7 +103,9 @@ pub async fn remove(membership: &FirmUser) -> laravel::Result<RemovalReport> {
         .update()
         .await?;
 
+        let attachment_objects = Box::pin(erase_run_attachment_documents(firm_id, user_id)).await?;
         Box::pin(scrub_agent_runtime(firm_id, user_id)).await?;
+        Box::pin(purge_personal_memories(firm_id, user_id)).await?;
         crate::services::document_validation::scrub_for_member(firm_id, user_id, "[removido]").await?;
 
         let still_active = FirmUser::query()
@@ -127,17 +129,28 @@ pub async fn remove(membership: &FirmUser) -> laravel::Result<RemovalReport> {
                 .await?;
         }
 
-        Ok(RemovalReport {
-            pseudonym: pseudonym.clone(),
-            credentials_deleted,
-            allow_list_entries_removed,
-            oab_registrations_deactivated,
-            views_pseudonymized,
-            activity_entries_pseudonymized,
-            user_pseudonymized,
-        })
+        Ok((
+            RemovalReport {
+                pseudonym: pseudonym.clone(),
+                credentials_deleted,
+                allow_list_entries_removed,
+                oab_registrations_deactivated,
+                views_pseudonymized,
+                activity_entries_pseudonymized,
+                user_pseudonymized,
+            },
+            attachment_objects,
+        ))
     }))
-    .await
+    .await?;
+
+    for (disk, path) in attachment_objects {
+        if let Ok(store) = laravel::storage::disk(&disk) {
+            let _ = store.delete(&path).await;
+        }
+    }
+
+    Ok(report)
 }
 
 async fn delete_connector_state(firm_id: i64, user_id: i64) -> laravel::Result<()> {
@@ -213,4 +226,72 @@ async fn scrub_agent_runtime(firm_id: i64, user_id: i64) -> laravel::Result<()> 
     .update()
     .await?;
     Ok(())
+}
+
+async fn purge_personal_memories(firm_id: i64, user_id: i64) -> laravel::Result<()> {
+    let memory_ids: Vec<i64> = db::query!(
+        "SELECT id FROM firm_memories WHERE firm_id = {firm_id} AND scope = 'personal' AND user_id = {user_id}"
+    )
+    .select_as::<i64>()
+    .await?;
+    for mem_id in memory_ids {
+        crate::services::rag::purge_source(firm_id, crate::models::rag_chunk::SOURCE_FIRM_MEMORY, mem_id).await?;
+        Box::pin(crate::services::agent_runtime::scrub_runs_for_source(
+            firm_id,
+            crate::models::rag_chunk::SOURCE_FIRM_MEMORY,
+            mem_id,
+            "[removido]",
+        ))
+        .await?;
+    }
+    db::query!("DELETE FROM firm_memories WHERE firm_id = {firm_id} AND scope = 'personal' AND user_id = {user_id}")
+        .delete()
+        .await?;
+    Ok(())
+}
+
+async fn erase_run_attachment_documents(firm_id: i64, user_id: i64) -> laravel::Result<Vec<(String, String)>> {
+    let doc_ids: Vec<i64> = db::query!(
+        "SELECT DISTINCT d.id
+         FROM agent_run_attachments a
+         JOIN agent_runs r ON r.firm_id = a.firm_id AND r.id = a.run_id
+         JOIN vault_documents d ON d.firm_id = a.firm_id AND d.id = a.vault_document_id
+         WHERE r.firm_id = {firm_id} AND r.user_id = {user_id}
+           AND d.erased_at IS NULL
+           AND d.retention_obligation = FALSE
+           AND d.source_filing_proof_id IS NULL"
+    )
+    .select_as::<i64>()
+    .await?;
+    for doc_id in &doc_ids {
+        crate::services::rag::purge_source(firm_id, crate::models::rag_chunk::SOURCE_VAULT_DOCUMENT, *doc_id).await?;
+    }
+
+    let objects = db::query!(
+        "WITH eligible AS (
+            SELECT DISTINCT d.firm_id, d.id, d.disk, d.storage_path
+            FROM agent_run_attachments a
+            JOIN agent_runs r ON r.firm_id = a.firm_id AND r.id = a.run_id
+            JOIN vault_documents d ON d.firm_id = a.firm_id AND d.id = a.vault_document_id
+            WHERE r.firm_id = {firm_id} AND r.user_id = {user_id}
+              AND d.erased_at IS NULL
+              AND d.retention_obligation = FALSE
+              AND d.source_filing_proof_id IS NULL
+         )
+         UPDATE vault_documents d SET
+            title_encrypted = '', kind = 'other', legal_case_id = NULL, contact_id = NULL,
+            uploaded_by_id = NULL, retention_obligation = FALSE,
+            storage_path = 'erased/' || d.firm_id::text || '/' || d.id::text,
+            data_key_encrypted = '', mime_type = 'application/pdf', size_bytes = 1,
+            sha256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+            source_filing_proof_id = NULL, transcript_encrypted = NULL, transcript_model = NULL, transcribed_at = NULL,
+            deleted_at = COALESCE(d.deleted_at, now()), updated_at = now(), erased_at = now()
+         FROM eligible e
+         WHERE d.firm_id = e.firm_id AND d.id = e.id
+         RETURNING e.disk, e.storage_path"
+    )
+    .select_as::<(String, String)>()
+    .await?;
+
+    Ok(objects)
 }

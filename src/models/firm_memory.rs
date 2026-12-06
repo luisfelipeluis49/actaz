@@ -25,9 +25,11 @@ pub struct FirmMemory {
     pub id: i64,
     pub firm_id: i64,
     pub user_id: Option<i64>,
+    pub legal_case_id: Option<i64>,
     pub scope: String,
     pub status: String,
-    pub title: String,
+    #[serde(skip)]
+    pub title_encrypted: Encrypted<String>,
     #[serde(skip)]
     pub content_encrypted: Encrypted<String>,
     pub proposed_by_agent: Option<String>,

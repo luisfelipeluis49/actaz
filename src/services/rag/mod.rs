@@ -19,7 +19,7 @@ use crate::services::agent_routing::{self, FirmMonthlyUsage, FirmRoutingSettings
 use crate::services::agents::gemini::{GeminiProvider, GeminiTransport};
 use crate::services::agents::{
     AgentMessage, AgentTurn, CompletionOptions, CompletionRequest, ContentPart, DEFAULT_EMBEDDING_DIMENSIONS,
-    EmbeddingPurpose, EmbeddingRequest, LlmProvider, MessageRole,
+    EmbeddingPurpose, EmbeddingRequest, LlmProvider, MessageRole, ModelTier,
 };
 use crate::services::vault;
 
@@ -155,6 +155,14 @@ pub async fn search(
         })
         .await
         .map_err(|_| laravel::abort(503))?;
+    let _ = agent_routing::record_usage_event(
+        firm_id,
+        &RoutingPurpose::Outro,
+        ModelTier::Fast,
+        Some(&embedding.model),
+        estimate_embedding_tokens(query),
+    )
+    .await;
     if embedding.values.len() != dimensions as usize {
         return Err(laravel::abort(500));
     }
@@ -343,10 +351,10 @@ async fn verify_hit_visibility(user: &User, firm_id: i64, row: &RawChunkRow) -> 
             else {
                 return Ok(None);
             };
-            if !memory.is_visible_to(user.id) {
+            if !memory.is_visible_to(user.id) || memory.legal_case_id != row.legal_case_id {
                 return Ok(None);
             }
-            Ok(Some(memory.title))
+            Ok(Some(memory.title_encrypted.as_str().to_string()))
         }
         _ => Ok(None),
     }
@@ -371,6 +379,17 @@ pub async fn index_vault_document(
     };
 
     if doc.deleted_at.is_some() || doc.erased_at.is_some() {
+        purge_source(firm_id, SOURCE_VAULT_DOCUMENT, document_id).await?;
+        return Ok(0);
+    }
+
+    let is_agent_run_attachment: bool = db::query!(
+        "SELECT EXISTS(SELECT 1 FROM agent_run_attachments WHERE firm_id = {firm_id} AND vault_document_id = {document_id})"
+    )
+    .scalar()
+    .await?
+    .unwrap_or(false);
+    if is_agent_run_attachment {
         purge_source(firm_id, SOURCE_VAULT_DOCUMENT, document_id).await?;
         return Ok(0);
     }
@@ -684,12 +703,23 @@ pub async fn index_firm_memory(
         return Ok(0);
     }
 
-    let full_text = format!("{}\n\n{}", memory.title, memory.content_encrypted.as_str());
+    if let Some(case_id) = memory.legal_case_id
+        && is_case_sealed_or_missing(firm_id, case_id).await?
+    {
+        purge_source(firm_id, SOURCE_FIRM_MEMORY, memory_id).await?;
+        return Ok(0);
+    }
+
+    let full_text = format!(
+        "{}\n\n{}",
+        memory.title_encrypted.as_str(),
+        memory.content_encrypted.as_str()
+    );
     upsert_source_chunks(
         firm_id,
         SOURCE_FIRM_MEMORY,
         memory_id,
-        None,
+        memory.legal_case_id,
         &full_text,
         provider,
         model,
@@ -704,6 +734,24 @@ async fn is_case_sealed_or_missing(firm_id: i64, case_id: i64) -> laravel::Resul
             .scalar()
             .await?;
     Ok(sealed != Some(false))
+}
+
+async fn is_case_sealed_or_missing_in(
+    tx: &mut AnyTransaction<'_>,
+    firm_id: i64,
+    case_id: i64,
+) -> laravel::Result<bool> {
+    let sealed: Option<bool> = tx
+        .query("SELECT is_sealed FROM legal_cases WHERE firm_id = $1 AND id = $2")
+        .bind(firm_id)
+        .bind(case_id)
+        .scalar()
+        .await?;
+    Ok(sealed != Some(false))
+}
+
+fn estimate_embedding_tokens(text: &str) -> u64 {
+    (text.chars().count() as u64).div_ceil(4).max(1)
 }
 
 #[derive(FromRow)]
@@ -759,6 +807,14 @@ async fn upsert_source_chunks(
             })
             .await
             .map_err(|_| laravel::abort(503))?;
+        let _ = agent_routing::record_usage_event(
+            firm_id,
+            &RoutingPurpose::Outro,
+            ModelTier::Fast,
+            Some(&embedding.model),
+            estimate_embedding_tokens(&chunk_text),
+        )
+        .await;
         if embedding.values.len() != dimensions as usize {
             return Err(laravel::abort(500));
         }
@@ -773,7 +829,13 @@ async fn upsert_source_chunks(
     let source_type_owned = source_type.to_string();
     let model_owned = model.to_string();
 
-    Box::pin(db::transaction(async |tx| {
+    let inserted = Box::pin(db::transaction(async |tx| {
+        if let Some(case_id) = legal_case_id
+            && is_case_sealed_or_missing_in(tx, firm_id, case_id).await?
+        {
+            purge_case_in(tx, firm_id, case_id).await?;
+            return Ok(0);
+        }
         purge_source_in(tx, firm_id, &source_type_owned, source_id).await?;
         for (chunk_index, content_encrypted, vec_literal) in prepared {
             tx.query(
@@ -795,11 +857,11 @@ async fn upsert_source_chunks(
             .insert()
             .await?;
         }
-        Ok(())
+        Ok(count)
     }))
     .await?;
 
-    Ok(count)
+    Ok(inserted)
 }
 
 pub async fn purge_source_in(
@@ -824,8 +886,8 @@ pub async fn purge_source(firm_id: i64, source_type: &str, source_id: i64) -> la
     .await
 }
 
-/// Purges all chunks for a case and any Vault documents or publications linked to that case,
-/// and clears any stored Vault transcripts for that case.
+/// Purges all chunks for a case and any Vault documents, publications, or firm memories
+/// linked to that case, and clears any stored Vault transcripts for that case.
 pub async fn purge_case_in(tx: &mut AnyTransaction<'_>, firm_id: i64, legal_case_id: i64) -> laravel::Result<u64> {
     tx.query(
         "UPDATE vault_documents
@@ -836,15 +898,28 @@ pub async fn purge_case_in(tx: &mut AnyTransaction<'_>, firm_id: i64, legal_case
     .bind(legal_case_id)
     .update()
     .await?;
-    tx.query(
-        "DELETE FROM rag_chunks
-         WHERE firm_id = $1
-           AND (legal_case_id = $2 OR (source_type = 'legal_case' AND source_id = $2))",
-    )
-    .bind(firm_id)
-    .bind(legal_case_id)
-    .delete()
-    .await
+    let deleted_chunks = tx
+        .query(
+            "DELETE FROM rag_chunks
+             WHERE firm_id = $1
+               AND (
+                   legal_case_id = $2
+                   OR (source_type = 'legal_case' AND source_id = $2)
+                   OR (source_type = 'firm_memory' AND source_id IN (
+                       SELECT id FROM firm_memories WHERE firm_id = $1 AND legal_case_id = $2
+                   ))
+               )",
+        )
+        .bind(firm_id)
+        .bind(legal_case_id)
+        .delete()
+        .await?;
+    tx.query("DELETE FROM firm_memories WHERE firm_id = $1 AND legal_case_id = $2")
+        .bind(firm_id)
+        .bind(legal_case_id)
+        .delete()
+        .await?;
+    Ok(deleted_chunks)
 }
 
 pub fn purge_case(
@@ -859,13 +934,23 @@ pub fn purge_case(
         )
         .update()
         .await?;
-        db::query!(
+        let deleted_chunks = db::query!(
             "DELETE FROM rag_chunks
              WHERE firm_id = {firm_id}
-               AND (legal_case_id = {legal_case_id} OR (source_type = 'legal_case' AND source_id = {legal_case_id}))"
+               AND (
+                   legal_case_id = {legal_case_id}
+                   OR (source_type = 'legal_case' AND source_id = {legal_case_id})
+                   OR (source_type = 'firm_memory' AND source_id IN (
+                       SELECT id FROM firm_memories WHERE firm_id = {firm_id} AND legal_case_id = {legal_case_id}
+                   ))
+               )"
         )
         .delete()
-        .await
+        .await?;
+        db::query!("DELETE FROM firm_memories WHERE firm_id = {firm_id} AND legal_case_id = {legal_case_id}")
+            .delete()
+            .await?;
+        Ok(deleted_chunks)
     })
 }
 
@@ -904,19 +989,83 @@ struct EncryptedContentRow {
     content_encrypted: Encrypted<String>,
 }
 
-/// Re-encrypts `rag_chunks.content_encrypted` and `firm_memories.content_encrypted` after `APP_KEY` rotation.
+#[derive(FromRow)]
+struct EncryptedFirmMemoryRow {
+    id: i64,
+    firm_id: i64,
+    title_encrypted: Encrypted<String>,
+    content_encrypted: Encrypted<String>,
+}
+
+/// Re-encrypts `rag_chunks.content_encrypted` and `firm_memories` (`title_encrypted`, `content_encrypted`) after `APP_KEY` rotation.
 pub async fn rotate_encrypted_fields() -> laravel::Result<(u64, u64)> {
     let chunks_rotated = rotate_table(
         "SELECT id, firm_id, content_encrypted FROM rag_chunks WHERE id > $1 ORDER BY id LIMIT 100 FOR UPDATE",
         "UPDATE rag_chunks SET content_encrypted = $1 WHERE firm_id = $2 AND id = $3",
     )
     .await?;
-    let memories_rotated = rotate_table(
-        "SELECT id, firm_id, content_encrypted FROM firm_memories WHERE id > $1 ORDER BY id LIMIT 100 FOR UPDATE",
-        "UPDATE firm_memories SET content_encrypted = $1 WHERE firm_id = $2 AND id = $3",
-    )
-    .await?;
+    let memories_rotated = rotate_firm_memories().await?;
     Ok((chunks_rotated, memories_rotated))
+}
+
+async fn rotate_firm_memories() -> laravel::Result<u64> {
+    let mut total = 0_u64;
+    let mut last_id = 0_i64;
+    loop {
+        let batch_rotated = Box::pin(db::transaction(async |tx| {
+            let rows: Vec<EncryptedFirmMemoryRow> = tx
+                .query(
+                    "SELECT id, firm_id, title_encrypted, content_encrypted
+                     FROM firm_memories WHERE id > $1 ORDER BY id LIMIT 100 FOR UPDATE",
+                )
+                .bind(last_id)
+                .select_as()
+                .await?;
+            if rows.is_empty() {
+                return Ok((None, 0_u64));
+            }
+            let mut max_id = last_id;
+            let mut rotated = 0_u64;
+            for row in rows {
+                max_id = row.id;
+                let new_title = if row.title_encrypted.uses_previous_key() {
+                    Some(crypt::encrypt_string(row.title_encrypted.as_str())?)
+                } else {
+                    None
+                };
+                let new_content = if row.content_encrypted.uses_previous_key() {
+                    Some(crypt::encrypt_string(row.content_encrypted.as_str())?)
+                } else {
+                    None
+                };
+                if new_title.is_some() || new_content.is_some() {
+                    tx.query(
+                        "UPDATE firm_memories
+                         SET title_encrypted = COALESCE($1, title_encrypted),
+                             content_encrypted = COALESCE($2, content_encrypted)
+                         WHERE firm_id = $3 AND id = $4",
+                    )
+                    .bind(new_title)
+                    .bind(new_content)
+                    .bind(row.firm_id)
+                    .bind(row.id)
+                    .update()
+                    .await?;
+                    rotated += 1;
+                }
+            }
+            Ok((Some(max_id), rotated))
+        }))
+        .await?;
+
+        total += batch_rotated.1;
+        match batch_rotated.0 {
+            Some(next_id) => last_id = next_id,
+            None => break,
+        }
+    }
+
+    Ok(total)
 }
 
 async fn rotate_table(select_sql: &'static str, update_sql: &'static str) -> laravel::Result<u64> {

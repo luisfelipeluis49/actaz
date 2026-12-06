@@ -875,3 +875,95 @@ async fn agent_run_creation_is_atomic_on_invalid_second_file_and_forced_tx_failu
 
     Ok(())
 }
+
+#[laravel::test(app = app_with_ai_enabled)]
+async fn chat_attachment_is_not_indexed_in_rag_and_is_erased_on_member_removal(
+    app: Application,
+) -> laravel::Result<()> {
+    let (firm, admin) = setup_firm_and_admin(&app).await?;
+    let _disk = storage::fake(VAULT_DISK)?;
+    let lawyer = User::query()
+        .filter(User::email.eq("autonomo@gammarogoncalves.com.br"))
+        .first()
+        .await?
+        .expect("autonomo");
+
+    let doc = vault::store_attachment_bytes(
+        firm.id,
+        NewDocument {
+            title: "Anexo do Assistente",
+            kind: "other",
+            legal_case_id: None,
+            contact_id: None,
+            uploaded_by_id: Some(lawyer.id),
+            retention_obligation: false,
+            source_filing_proof_id: None,
+            record_upload: true,
+        },
+        b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF".to_vec(),
+        Some("application/pdf"),
+    )
+    .await?;
+
+    let session = create!(app::models::AgentSession {
+        firm_id: firm.id,
+        user_id: lawyer.id,
+        legal_case_id: None::<i64>,
+        title_encrypted: "Sessão com anexo".to_string(),
+    })
+    .await?;
+    let run = create!(app::models::AgentRun {
+        firm_id: firm.id,
+        session_id: session.id,
+        user_id: lawyer.id,
+        legal_case_id: None::<i64>,
+        status: "completed".to_string(),
+        prompt_encrypted: "Analisar anexo".to_string(),
+        token_budget: 10_000,
+        tokens_used: 0,
+    })
+    .await?;
+    create!(app::models::AgentRunAttachment {
+        firm_id: firm.id,
+        session_id: session.id,
+        run_id: run.id,
+        vault_document_id: doc.id,
+        mime_type: doc.mime_type.clone(),
+        size_bytes: doc.size_bytes,
+    })
+    .await?;
+
+    // Even if IndexRagSource / index_vault_document runs directly, chat attachments are never indexed into RAG.
+    let indexed = rag::index_vault_document(
+        firm.id,
+        doc.id,
+        &app::services::agents::FakeLlmProvider,
+        "fake-embed-v1",
+        DEFAULT_EMBEDDING_DIMENSIONS,
+    )
+    .await?;
+    assert_eq!(indexed, 0);
+
+    let chunk_count: i64 = db::query!(
+        "SELECT COUNT(*) FROM rag_chunks WHERE firm_id = {firm.id} AND source_type = 'vault_document' AND source_id = {doc.id}"
+    )
+    .scalar()
+    .await?
+    .unwrap_or(0);
+    assert_eq!(chunk_count, 0);
+
+    // Member removal erases the run attachment's Vault document (ADR 0047 erasure).
+    let membership = app::models::FirmUser::query()
+        .filter(app::models::FirmUser::firm_id.eq(firm.id) & app::models::FirmUser::user_id.eq(lawyer.id))
+        .first_or_fail()
+        .await?;
+    let _ = admin;
+    app::services::member_removal::remove(&membership).await?;
+
+    let erased_doc = VaultDocument::find_or_fail(doc.id).await?;
+    assert!(erased_doc.erased_at.is_some());
+    assert!(erased_doc.deleted_at.is_some());
+    assert!(erased_doc.data_key_encrypted.is_empty());
+
+    Ok(())
+}

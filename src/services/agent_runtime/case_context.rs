@@ -4,10 +4,12 @@
 //! (`is_sealed = true`) never expose their text, linked deadlines, publications,
 //! financial records, or vault documents to the LLM or stored agent transcripts.
 
+use std::collections::{HashMap, HashSet};
+
 use laravel::auth::Authorizable;
 use serde::Serialize;
 
-use crate::models::{LegalCase, LegalCasePolicy, User};
+use crate::models::{AgentToolCallCase, LegalCase, LegalCasePolicy, User};
 
 pub const SEALED_PLACEHOLDER: &str = "Processo restrito";
 
@@ -51,6 +53,51 @@ pub struct CasePickerItem {
 
 pub async fn can_view_cases(user: &User, firm_id: i64) -> bool {
     LegalCasePolicy::view_any(user, firm_id).await
+}
+
+/// Returns `true` if any case linked to or touched by a run (`session_case_id`, `run_case_id`,
+/// `agent_tool_call_cases`, or `proposal_case_ids`) is no longer `CaseAccess::Open` for `user`.
+pub async fn run_has_inaccessible_case(
+    user: &User,
+    firm_id: i64,
+    session_case_id: Option<i64>,
+    run_case_id: Option<i64>,
+    run_id: i64,
+    proposal_case_ids: &[i64],
+    cache: &mut HashMap<i64, bool>,
+) -> laravel::Result<bool> {
+    let touched_cases = AgentToolCallCase::query()
+        .filter(AgentToolCallCase::firm_id.eq(firm_id) & AgentToolCallCase::run_id.eq(run_id))
+        .get()
+        .await?;
+
+    let mut linked_case_ids: HashSet<i64> = HashSet::new();
+    if let Some(cid) = session_case_id {
+        linked_case_ids.insert(cid);
+    }
+    if let Some(cid) = run_case_id {
+        linked_case_ids.insert(cid);
+    }
+    for tc in &touched_cases {
+        linked_case_ids.insert(tc.legal_case_id);
+    }
+    for &cid in proposal_case_ids {
+        linked_case_ids.insert(cid);
+    }
+
+    for cid in linked_case_ids {
+        let allowed = if let Some(&cached) = cache.get(&cid) {
+            cached
+        } else {
+            let ok = matches!(resolve_case(user, firm_id, cid).await?, CaseAccess::Open(_));
+            cache.insert(cid, ok);
+            ok
+        };
+        if !allowed {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Resolves a case for `user` in `firm_id` through `LegalCase::visible_to` and `LegalCasePolicy::view`.

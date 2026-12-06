@@ -13,7 +13,29 @@ interface CitationItem {
 interface PlanStepAudit {
     agent_type: string;
     agent_label: string;
-    objective: string;
+    objective: string | null;
+}
+
+interface PlanRevisionAudit {
+    id: number;
+    revision: number;
+    action: string;
+    user_id: number;
+    created_at: string;
+}
+
+interface ProposalAudit {
+    id: number;
+    subtask_id: number;
+    agent_type: string;
+    kind: string;
+    status: string;
+    legal_case_id: number | null;
+    decided_by_id: number | null;
+    decided_at: string | null;
+    executed_record_type: string | null;
+    executed_record_id: number | null;
+    created_at: string;
 }
 
 interface LlmCallAudit {
@@ -57,6 +79,9 @@ interface RunAuditView {
     legal_case_id: number | null;
     prompt: string | null;
     plan: PlanStepAudit[];
+    plan_auto_approved: boolean;
+    plan_revisions: PlanRevisionAudit[];
+    proposals: ProposalAudit[];
     llm_calls: LlmCallAudit[];
     tool_calls: ToolCallAudit[];
     answer: string | null;
@@ -136,6 +161,11 @@ export default function AssistenteAudit({ firm_name, is_owner, session, runs }: 
                                         <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-800">
                                             {text.runStatus[run.status as keyof typeof text.runStatus] ?? run.status}
                                         </span>
+                                        {run.plan_auto_approved && (
+                                            <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-800">
+                                                {text.planAutoApprovedBadge}
+                                            </span>
+                                        )}
                                     </div>
                                     {run.prompt && <p className="text-sm text-slate-700">{run.prompt}</p>}
                                     <p className="text-xs text-slate-600">
@@ -174,11 +204,70 @@ export default function AssistenteAudit({ firm_name, is_owner, session, runs }: 
                                                 key={`${step.agent_type}-${idx}`}
                                                 className="rounded border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800"
                                             >
-                                                <span className="font-semibold">{step.agent_label}:</span>{' '}
-                                                {step.objective}
+                                                <span className="font-semibold">{step.agent_label}</span>
+                                                {step.objective ? `: ${step.objective}` : ''}
                                             </li>
                                         ))}
                                     </ol>
+                                )}
+                            </section>
+
+                            <section aria-labelledby={`plan-revisions-${run.id}`} className="space-y-2">
+                                <h3
+                                    id={`plan-revisions-${run.id}`}
+                                    className="text-xs font-semibold tracking-wide text-slate-600 uppercase"
+                                >
+                                    {text.planRevisionsTitle}
+                                </h3>
+                                {run.plan_revisions.length === 0 ? (
+                                    <p className="text-xs text-slate-600">{text.planRevisionsEmpty}</p>
+                                ) : (
+                                    <ul className="space-y-1">
+                                        {run.plan_revisions.map((rev) => (
+                                            <li
+                                                key={rev.id}
+                                                className="rounded border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-800"
+                                            >
+                                                <span className="font-semibold">
+                                                    v{rev.revision} —{' '}
+                                                    {text.planRevisionActionLabels[rev.action] ?? rev.action}
+                                                </span>{' '}
+                                                · {text.userLabel}
+                                                {rev.user_id} · {rev.created_at}
+                                            </li>
+                                        ))}
+                                    </ul>
+                                )}
+                            </section>
+
+                            <section aria-labelledby={`proposals-${run.id}`} className="space-y-2">
+                                <h3
+                                    id={`proposals-${run.id}`}
+                                    className="text-xs font-semibold tracking-wide text-slate-600 uppercase"
+                                >
+                                    {text.proposalsAuditTitle}
+                                </h3>
+                                {run.proposals.length === 0 ? (
+                                    <p className="text-xs text-slate-600">{text.proposalsAuditEmpty}</p>
+                                ) : (
+                                    <ul className="space-y-1">
+                                        {run.proposals.map((prop) => (
+                                            <li
+                                                key={prop.id}
+                                                className="rounded border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-800"
+                                            >
+                                                <span className="font-semibold">
+                                                    #{prop.id} · {text.proposalKindLabels[prop.kind] ?? prop.kind}
+                                                </span>{' '}
+                                                — {text.proposalStatusLabels[prop.status] ?? prop.status}
+                                                {prop.decided_by_id !== null &&
+                                                    ` · ${text.userLabel}${prop.decided_by_id}`}
+                                                {prop.executed_record_type &&
+                                                    prop.executed_record_id !== null &&
+                                                    ` · ${prop.executed_record_type}:${prop.executed_record_id}`}
+                                            </li>
+                                        ))}
+                                    </ul>
                                 )}
                             </section>
 

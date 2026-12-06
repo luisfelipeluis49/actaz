@@ -26,9 +26,11 @@ ADR 0048 introduced `agent_sessions`, `agent_runs`, `agent_subtasks`, `agent_mes
    - `agent_messages` gains `tier TEXT` and `latency_ms BIGINT`, populated by `runner.rs` for every orchestrator, subagent, and synthesiser call.
    - `agent_tool_calls` gains `cited_refs_json TEXT NOT NULL DEFAULT '[]'` (protected as append-only by `agent_tool_calls_append_only`) and `UNIQUE (firm_id, id)`.
    - `agent_tool_call_cases` (`firm_id`, `tool_call_id`, `run_id`, `legal_case_id`) records every existing firm case ID touched by a tool call (both direct case tools and `buscar_documentos` RAG hits), with `ON DELETE RESTRICT` foreign keys.
+   - `agent_tool_call_sources` (`firm_id`, `tool_call_id`, `run_id`, `source_type`, `source_id`, `legal_case_id`, added in `2026_12_06_000800_m4_review_agents_hardening`) records every RAG hit touched by `buscar_documentos`, including unlinked sources (`legal_case_id IS NULL`), with append-only triggers.
 
 3. **Case-Touch Scrubbing on Erasure and Sealing:**
    - `agent_runtime::scrub_runs_for_case` (and `retention::purge_case`) scrubs encrypted payloads across `agent_tool_calls.result_encrypted` (under transaction-local `actaz.erasure = 'on'`), `agent_messages`, `agent_subtasks`, `agent_runs`, and `agent_sessions` for any run linked directly via `legal_case_id` OR linked via `agent_tool_call_cases`.
+   - `agent_runtime::scrub_runs_for_source` scrubs the same encrypted payloads for any run linked via `agent_tool_call_sources` when an unlinked source (such as a `firm_memory` or `vault_document`) is deleted or erased.
    - `LegalCase::write_text(..., true)` invokes `scrub_runs_for_case` inside the same database transaction when a case is sealed.
 
 4. **Citation Integrity:**

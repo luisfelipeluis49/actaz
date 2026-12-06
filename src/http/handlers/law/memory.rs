@@ -4,14 +4,14 @@ use laravel::http::Redirect;
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
-use laravel::{crypt, queue};
+use laravel::queue;
 use serde::Serialize;
 
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::jobs::IndexRagSource;
 use crate::models::firm_memory::{SCOPE_FIRM, SCOPE_PERSONAL, STATUS_APPROVED, STATUS_PROPOSED, STATUS_REJECTED};
 use crate::models::rag_chunk::SOURCE_FIRM_MEMORY;
-use crate::models::{FirmMemory, FirmMemoryPolicy, User};
+use crate::models::{FirmMemory, FirmMemoryPolicy, LegalCase, LegalCasePolicy, User};
 use crate::services::crm_funnel::field_error;
 use crate::services::rag;
 
@@ -68,9 +68,14 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
     let mut memories = Vec::new();
     let mut proposals = Vec::new();
     for item in rows {
+        if let Some(case_id) = item.legal_case_id
+            && !is_case_accessible(&user, ctx.firm.id, case_id).await
+        {
+            continue;
+        }
         let row = MemoryRow {
             id: item.id,
-            title: item.title,
+            title: item.title_encrypted.as_str().to_string(),
             content: item.content_encrypted.as_str().to_string(),
             scope: item.scope,
             status: item.status.clone(),
@@ -107,15 +112,15 @@ async fn store(
     user.authorize(FirmMemoryPolicy::create, &ctx.firm.id).await?;
     validate_scope(&input.scope)?;
 
-    let encrypted = crypt::encrypt_string(input.content.trim())?;
     let now = laravel::now().timestamp();
     let memory = create!(FirmMemory {
         firm_id: ctx.firm.id,
         user_id: Some(user.id),
+        legal_case_id: None::<i64>,
         scope: input.scope,
         status: STATUS_APPROVED.to_string(),
-        title: input.title.trim().to_string(),
-        content_encrypted: encrypted,
+        title_encrypted: input.title.trim().to_string(),
+        content_encrypted: input.content.trim().to_string(),
         proposed_by_agent: None::<String>,
         approved_by_id: Some(user.id),
         approved_at: Some(now),
@@ -144,7 +149,6 @@ async fn edit_entry(
     user.authorize(FirmMemoryPolicy::update, &memory).await?;
     validate_scope(&input.scope)?;
 
-    let encrypted = crypt::encrypt_string(input.content.trim())?;
     let now = laravel::now().timestamp();
     let user_id = if input.scope == SCOPE_PERSONAL {
         Some(user.id)
@@ -153,9 +157,9 @@ async fn edit_entry(
     };
     update!(memory {
         user_id: user_id,
-        title: input.title.trim().to_string(),
+        title_encrypted: input.title.trim().to_string(),
         scope: input.scope,
-        content_encrypted: encrypted,
+        content_encrypted: input.content.trim().to_string(),
         updated_at: now,
     })
     .await?;
@@ -177,11 +181,20 @@ async fn destroy(Authenticated(user): Authenticated<User>, Params(id): Params<i6
     let memory = find_visible_memory(ctx.firm.id, id, &user).await?;
     user.authorize(FirmMemoryPolicy::delete, &memory).await?;
 
+    let memory_id = memory.id;
     Box::pin(db::transaction(async |tx| {
-        rag::purge_source_in(tx, ctx.firm.id, SOURCE_FIRM_MEMORY, memory.id).await?;
+        rag::purge_source_in(tx, ctx.firm.id, SOURCE_FIRM_MEMORY, memory_id).await?;
+        Box::pin(crate::services::agent_runtime::scrub_runs_for_source_in(
+            tx,
+            ctx.firm.id,
+            SOURCE_FIRM_MEMORY,
+            memory_id,
+            "[eliminado]",
+        ))
+        .await?;
         tx.query("DELETE FROM firm_memories WHERE firm_id = $1 AND id = $2")
             .bind(ctx.firm.id)
-            .bind(memory.id)
+            .bind(memory_id)
             .delete()
             .await?;
         Ok(())
@@ -254,7 +267,19 @@ async fn find_visible_memory(firm_id: i64, id: i64, user: &User) -> laravel::Res
     if !memory.is_visible_to(user.id) {
         return Err(laravel::abort(404));
     }
+    if let Some(case_id) = memory.legal_case_id
+        && !is_case_accessible(user, firm_id, case_id).await
+    {
+        return Err(laravel::abort(404));
+    }
     Ok(memory)
+}
+
+async fn is_case_accessible(user: &User, firm_id: i64, case_id: i64) -> bool {
+    let Ok(case) = LegalCase::find_visible(user.id, firm_id, case_id).await else {
+        return false;
+    };
+    !case.is_sealed && LegalCasePolicy::view(user, &case).await
 }
 
 fn validate_scope(scope: &str) -> laravel::Result<()> {

@@ -225,6 +225,11 @@ fn rewrap(value: Option<Encrypted<String>>) -> laravel::Result<Option<String>> {
 pub async fn scrub_runs_for_case(firm_id: i64, case_id: i64, placeholder: &str) -> laravel::Result<()> {
     let scrubbed = crypt::encrypt_string(placeholder)?;
 
+    let previous = db::query!("SELECT current_setting('actaz.erasure', true)")
+        .scalar::<Option<String>>()
+        .await?
+        .flatten()
+        .unwrap_or_default();
     db::query!("SELECT set_config('actaz.erasure', 'on', true)")
         .select_one()
         .await?;
@@ -342,7 +347,168 @@ pub async fn scrub_runs_for_case(firm_id: i64, case_id: i64, placeholder: &str) 
     }
     .await;
 
-    let _ = db::query!("SELECT set_config('actaz.erasure', 'off', true)")
+    let restore = if previous.is_empty() { "off" } else { previous.as_str() };
+    let _ = db::query!("SELECT set_config('actaz.erasure', {restore}, true)")
+        .select_one()
+        .await;
+
+    result
+}
+
+/// Scrubs encrypted payloads for all runs that touched `(source_type, source_id)` via
+/// `agent_tool_call_sources` (A3a: unlinked RAG hits).
+pub async fn scrub_runs_for_source(
+    firm_id: i64,
+    source_type: &str,
+    source_id: i64,
+    placeholder: &str,
+) -> laravel::Result<()> {
+    let source_type_owned = source_type.to_string();
+    let placeholder_owned = placeholder.to_string();
+    Box::pin(db::transaction(async |tx| {
+        scrub_runs_for_source_in(tx, firm_id, &source_type_owned, source_id, &placeholder_owned).await
+    }))
+    .await
+}
+
+/// Transaction-scoped variant of [`scrub_runs_for_source`]; callers that already hold a
+/// transaction MUST use this so `set_config('actaz.erasure', 'on', true)` applies to the same tx
+/// and commits atomically with the source deletion/erasure.
+pub async fn scrub_runs_for_source_in(
+    tx: &mut AnyTransaction<'_>,
+    firm_id: i64,
+    source_type: &str,
+    source_id: i64,
+    placeholder: &str,
+) -> laravel::Result<()> {
+    let scrubbed = crypt::encrypt_string(placeholder)?;
+
+    let previous = tx
+        .query("SELECT current_setting('actaz.erasure', true)")
+        .scalar::<Option<String>>()
+        .await?
+        .flatten()
+        .unwrap_or_default();
+    tx.query("SELECT set_config('actaz.erasure', 'on', true)")
+        .select_one()
+        .await?;
+
+    let result = async {
+        tx.query(
+            "UPDATE agent_tool_calls tc SET result_encrypted = NULL
+             FROM agent_tool_call_sources tcs
+             WHERE tc.firm_id = tcs.firm_id AND tc.run_id = tcs.run_id
+               AND tcs.firm_id = $1 AND tcs.source_type = $2 AND tcs.source_id = $3",
+        )
+        .bind(firm_id)
+        .bind(source_type)
+        .bind(source_id)
+        .update()
+        .await?;
+
+        tx.query(
+            "DELETE FROM agent_run_attachments a
+             USING agent_tool_call_sources tcs
+             WHERE a.firm_id = tcs.firm_id AND a.run_id = tcs.run_id
+               AND tcs.firm_id = $1 AND tcs.source_type = $2 AND tcs.source_id = $3",
+        )
+        .bind(firm_id)
+        .bind(source_type)
+        .bind(source_id)
+        .delete()
+        .await?;
+
+        tx.query(
+            "UPDATE agent_messages m SET content_encrypted = $4, attachments_json = NULL
+             FROM agent_tool_call_sources tcs
+             WHERE m.firm_id = tcs.firm_id AND m.run_id = tcs.run_id
+               AND tcs.firm_id = $1 AND tcs.source_type = $2 AND tcs.source_id = $3",
+        )
+        .bind(firm_id)
+        .bind(source_type)
+        .bind(source_id)
+        .bind(&scrubbed)
+        .update()
+        .await?;
+
+        tx.query(
+            "UPDATE agent_subtasks st SET objective_encrypted = $4, output_encrypted = NULL,
+                 updated_at = now() AT TIME ZONE 'UTC'
+             FROM agent_tool_call_sources tcs
+             WHERE st.firm_id = tcs.firm_id AND st.run_id = tcs.run_id
+               AND tcs.firm_id = $1 AND tcs.source_type = $2 AND tcs.source_id = $3",
+        )
+        .bind(firm_id)
+        .bind(source_type)
+        .bind(source_id)
+        .bind(&scrubbed)
+        .update()
+        .await?;
+
+        tx.query(
+            "UPDATE agent_runs r SET prompt_encrypted = $4, plan_json_encrypted = NULL,
+                 answer_encrypted = NULL, citations_json_encrypted = NULL, updated_at = now() AT TIME ZONE 'UTC'
+             FROM agent_tool_call_sources tcs
+             WHERE r.firm_id = tcs.firm_id AND r.id = tcs.run_id
+               AND tcs.firm_id = $1 AND tcs.source_type = $2 AND tcs.source_id = $3",
+        )
+        .bind(firm_id)
+        .bind(source_type)
+        .bind(source_id)
+        .bind(&scrubbed)
+        .update()
+        .await?;
+
+        tx.query(
+            "UPDATE agent_sessions s SET title_encrypted = $4,
+                 updated_at = now() AT TIME ZONE 'UTC'
+             FROM agent_runs r
+             JOIN agent_tool_call_sources tcs ON tcs.firm_id = r.firm_id AND tcs.run_id = r.id
+             WHERE r.session_id = s.id AND r.firm_id = s.firm_id
+               AND tcs.firm_id = $1 AND tcs.source_type = $2 AND tcs.source_id = $3",
+        )
+        .bind(firm_id)
+        .bind(source_type)
+        .bind(source_id)
+        .bind(&scrubbed)
+        .update()
+        .await?;
+
+        tx.query(
+            "UPDATE agent_plan_revisions pr SET before_plan_encrypted = NULL, after_plan_encrypted = $4
+             FROM agent_tool_call_sources tcs
+             WHERE pr.firm_id = tcs.firm_id AND pr.run_id = tcs.run_id
+               AND tcs.firm_id = $1 AND tcs.source_type = $2 AND tcs.source_id = $3",
+        )
+        .bind(firm_id)
+        .bind(source_type)
+        .bind(source_id)
+        .bind(&scrubbed)
+        .update()
+        .await?;
+
+        tx.query(
+            "UPDATE agent_proposals p SET title_encrypted = $4, payload_encrypted = $4,
+                 updated_at = now() AT TIME ZONE 'UTC'
+             FROM agent_tool_call_sources tcs
+             WHERE p.firm_id = tcs.firm_id AND p.run_id = tcs.run_id
+               AND tcs.firm_id = $1 AND tcs.source_type = $2 AND tcs.source_id = $3",
+        )
+        .bind(firm_id)
+        .bind(source_type)
+        .bind(source_id)
+        .bind(&scrubbed)
+        .update()
+        .await?;
+
+        Ok::<(), laravel::Error>(())
+    }
+    .await;
+
+    let restore = if previous.is_empty() { "off" } else { previous.as_str() };
+    let _ = tx
+        .query("SELECT set_config('actaz.erasure', $1, true)")
+        .bind(restore)
         .select_one()
         .await;
 

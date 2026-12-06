@@ -43,6 +43,7 @@ const MAX_INLINE_RAW_BYTES: usize = 15 * 1024 * 1024;
 
 pub const MAX_SUBTASKS: usize = 4;
 pub const MAX_TOOL_STEPS: usize = 8;
+pub const MAX_TOOL_CALLS_PER_COMPLETION: usize = 8;
 pub const MAX_CONCURRENT_SUBAGENTS: usize = 4;
 pub const DEFAULT_RUN_TIMEOUT: Duration = Duration::from_secs(60);
 pub const DEFAULT_TOKEN_BUDGET: u64 = 100_000;
@@ -175,10 +176,13 @@ fn execute_run_with_budgets_and_connector<'a>(
     provider: &'a dyn LlmProvider,
     user: &'a User,
     mut run: AgentRun,
-    budgets: RuntimeBudgets,
+    mut budgets: RuntimeBudgets,
     connector_transport: Option<Arc<dyn crate::services::connectors::ConnectorTransport>>,
 ) -> Pin<Box<dyn Future<Output = laravel::Result<AgentRun>> + Send + 'a>> {
     Box::pin(async move {
+        if run.token_budget > 0 && budgets.token_budget == DEFAULT_TOKEN_BUDGET {
+            budgets.token_budget = run.token_budget as u64;
+        }
         let deadline = Instant::now() + budgets.run_timeout;
         let tokens_used = Arc::new(AtomicU64::new(run.tokens_used.max(0) as u64));
         let prompt = run.prompt_encrypted.as_str().to_string();
@@ -332,12 +336,12 @@ fn synthesize_and_finish<'a>(
         let any_failed = outcomes.iter().any(|o| !o.succeeded);
 
         if !any_succeeded {
-            return Box::pin(fail_run(
-                run,
-                "all_subtasks_failed",
-                tokens_used.load(Ordering::Relaxed),
-            ))
-            .await;
+            let error_code = if Instant::now() >= deadline || outcomes.iter().any(|o| o.text == "timeout") {
+                "timeout"
+            } else {
+                "all_subtasks_failed"
+            };
+            return Box::pin(fail_run(run, error_code, tokens_used.load(Ordering::Relaxed))).await;
         }
 
         let mut all_citations = Vec::new();
@@ -991,7 +995,17 @@ fn run_tool_calls<'a>(
 ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
     Box::pin(async move {
         let embedding_model = laravel::config().section::<Gemini>().embedding_model();
-        for call in calls {
+        for (idx, call) in calls.iter().enumerate() {
+            if idx >= MAX_TOOL_CALLS_PER_COMPLETION {
+                turns.push(AgentTurn::ToolResult {
+                    call_id: call.id.clone(),
+                    name: call.name.clone(),
+                    result: serde_json::json!({
+                        "error": "Limite de chamadas de ferramenta por resposta atingido."
+                    }),
+                });
+                continue;
+            }
             match Box::pin(execute_tool_with_mode_and_connector(
                 user,
                 firm_id,
@@ -1156,29 +1170,44 @@ fn run_subtask_attempt<'a>(
                 continuation,
             });
 
-            if let Err(failure_reason) = run_tool_calls(
-                user,
-                run.firm_id,
-                run.id,
-                subtask.id,
-                agent_type,
-                linked_case_id,
-                provider,
-                connector_transport.clone(),
-                &completion.tool_calls,
-                allow_proposals,
-                &mut turns,
-                &mut citations,
+            let tool_exec = tokio::time::timeout_at(
+                deadline.into(),
+                run_tool_calls(
+                    user,
+                    run.firm_id,
+                    run.id,
+                    subtask.id,
+                    agent_type,
+                    linked_case_id,
+                    provider,
+                    connector_transport.clone(),
+                    &completion.tool_calls,
+                    allow_proposals,
+                    &mut turns,
+                    &mut citations,
+                ),
             )
-            .await
-            {
-                return AttemptResult {
-                    outcome: None,
-                    should_escalate: false,
-                    failure_reason,
-                    steps_used: attempt_steps,
-                    tokens_used: attempt_tokens,
-                };
+            .await;
+            match tool_exec {
+                Ok(Ok(())) => {}
+                Ok(Err(failure_reason)) => {
+                    return AttemptResult {
+                        outcome: None,
+                        should_escalate: false,
+                        failure_reason,
+                        steps_used: attempt_steps,
+                        tokens_used: attempt_tokens,
+                    };
+                }
+                Err(_) => {
+                    return AttemptResult {
+                        outcome: None,
+                        should_escalate: false,
+                        failure_reason: "timeout".to_string(),
+                        steps_used: attempt_steps,
+                        tokens_used: attempt_tokens,
+                    };
+                }
             }
         }
 
