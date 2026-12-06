@@ -32,6 +32,17 @@ pub struct ExportPackage {
     pub vault_documents: Vec<ExportedVaultDocument>,
     pub document_generations: Vec<ExportedDocumentGeneration>,
     pub legal_cases: Vec<ExportedLegalCase>,
+    pub obligations: Vec<ExportedObligation>,
+}
+
+/// An expiration or obligation record linked to the contact (#68, ADR 0067). Decrypted for the data subject's export.
+#[derive(Serialize)]
+pub struct ExportedObligation {
+    pub kind: String,
+    pub title: String,
+    pub notes: Option<String>,
+    pub due_on: String,
+    pub status: String,
 }
 
 /// Draft generation metadata. Field values are excluded: they are re-derivable from the Vault file, which the
@@ -68,6 +79,15 @@ pub struct ExportedConsent {
     pub recorded_at: i64,
     pub revoked_at: Option<i64>,
     pub disposition: Option<String>,
+}
+
+#[derive(FromRow)]
+struct ExportedObligationRow {
+    kind: String,
+    title_encrypted: Encrypted<String>,
+    notes_encrypted: Option<Encrypted<String>>,
+    due_on: String,
+    status: String,
 }
 
 #[derive(FromRow)]
@@ -345,12 +365,32 @@ pub async fn build_contact_export_package(firm_id: i64, contact_id: i64) -> lara
     .select_as::<ExportedLegalCase>()
     .await?;
 
+    let obligation_rows = db::query!(
+        "SELECT kind, title_encrypted, notes_encrypted, due_on::text AS due_on, status
+         FROM document_obligations
+         WHERE firm_id = {firm_id} AND contact_id = {contact_id}
+         ORDER BY due_on ASC, id ASC"
+    )
+    .select_as::<ExportedObligationRow>()
+    .await?;
+    let obligations = obligation_rows
+        .into_iter()
+        .map(|r| ExportedObligation {
+            kind: r.kind,
+            title: r.title_encrypted.as_str().to_string(),
+            notes: r.notes_encrypted.map(|n| n.as_str().to_string()),
+            due_on: r.due_on,
+            status: r.status,
+        })
+        .collect();
+
     Ok(ExportPackage {
         generated_at: laravel::now().timestamp().as_second(),
         firm_name: firm.name,
         contact,
         consents,
         interactions,
+        obligations,
         opportunities,
         proposals,
         whatsapp,
@@ -419,6 +459,10 @@ pub fn render_readable_summary(pkg: &ExportPackage) -> String {
     for lc in &pkg.legal_cases {
         let number = lc.case_number.as_deref().unwrap_or("sem número CNJ");
         let _ = writeln!(out, "- {} ({number}) — status: {}", lc.title, lc.status);
+    }
+    let _ = writeln!(out, "12. VENCIMENTOS E OBRIGAÇÕES: {}", pkg.obligations.len());
+    for ob in &pkg.obligations {
+        let _ = writeln!(out, "- {} — vence em {} — status: {}", ob.title, ob.due_on, ob.status);
     }
     let _ = writeln!(out);
     let _ = writeln!(

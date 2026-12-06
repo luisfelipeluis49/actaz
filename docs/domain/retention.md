@@ -73,6 +73,16 @@ registered yet. Once a lawyer links one to a case, that case's 5-year clock appl
 has no case to anchor the clock and is kept. `TODO(legal)`: a period for never-linked publications is not set by #81
 F5; it goes to the next AI review round.
 
+Obligation records for documents and contracts ([ADR 0067](../adr/0067-expiration-and-obligation-alerts.md), #68) follow their links:
+
+| Data | Period | How |
+| --- | --- | --- |
+| Obligations linked to a case (`document_obligations`, with history and alert claims) | Until the case is finally archived and its 5-year period ends | The retention job deletes them with the case; history and alert claims cascade. |
+| Obligations of a contact | Until the contact is erased | Erasure replaces the title and notes with `[removido]`, cuts the contact link and clears the history reasons. |
+| Obligations of an erased Vault document | Until the document is erased | Erasure replaces the title and notes with `[removido]` and cuts the document link; the date and status remain. |
+| Obligations of a removed member | Until the firm's own retention or erasure | The member leaves responsibility (admins are told to reassign), and history actors become pseudonyms. |
+| In-app notifications of obligations (`in_app_notifications`) | As for in-app notifications | They carry only the kind, date and days left, never the title, notes or document content. |
+
 ## 3. The retention job
 
 `ApplyRetention` (`retention.apply`), daily at 08:00 UTC (05:00 in São Paulo), `on_one_runner`, without overlapping.

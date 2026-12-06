@@ -219,6 +219,22 @@ pub fn routes(route: &mut Router) {
             "/erp/juridico/publicacoes/{id}/prazos",
             law::publications::deadlines::store,
         );
+        // Expiration and obligation alerts (#68, ADR 0067)
+        route.get("/erp/juridico/vencimentos", law::document_obligations::index);
+        route.post("/erp/juridico/vencimentos", law::document_obligations::store);
+        route.get(
+            "/erp/juridico/vencimentos/exportar.csv",
+            law::document_obligations::export,
+        );
+        route.post("/erp/juridico/vencimentos/{id}/acao", law::document_obligations::close);
+        route.post(
+            "/erp/juridico/vencimentos/{id}/adiamento",
+            law::document_obligations::snooze,
+        );
+        route.post(
+            "/erp/juridico/vencimentos/{id}/responsavel",
+            law::document_obligations::reassign,
+        );
         // Stagnation alerts (#31)
         route.get("/erp/juridico/processos-parados", law::stagnation_alerts::index);
         route.post(

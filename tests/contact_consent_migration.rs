@@ -17,6 +17,9 @@ async fn upgrades_legacy_contacts_across_firms(app: Application) -> laravel::Res
     db::transaction(async |tx| {
         // The test harness starts on the latest schema. Restore the legacy shape in its test transaction.
         for sql in [
+            "DROP TABLE IF EXISTS document_obligation_alerts",
+            "DROP TABLE IF EXISTS document_obligation_events",
+            "DROP TABLE IF EXISTS document_obligations",
             "DROP TABLE IF EXISTS lgpd_governance_records",
             "DROP TABLE IF EXISTS security_incident_events",
             "DROP FUNCTION IF EXISTS reject_security_incident_event_mutation()",

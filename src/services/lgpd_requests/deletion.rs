@@ -503,6 +503,18 @@ async fn partial_anonymize_contact_in(
         .await?;
     }
 
+    // Expiration and obligation alerts (#68, ADR 0067): the titles, notes and event reasons of this contact's
+    // obligations are scrubbed and the link is cut; the obligation rows stay for the firm's own records.
+    let scrubbed = laravel::crypt::encrypt_string("[removido]")?;
+    tx.query(
+        "UPDATE document_obligation_events SET reason_encrypted = NULL
+         WHERE firm_id = $1 AND obligation_id IN (SELECT id FROM document_obligations WHERE firm_id = $1 AND contact_id = $2)",
+    )
+    .bind(firm_id)
+    .bind(contact_id)
+    .update()
+    .await?;
+
     // Merge-field values stored with generated drafts identify the client: scrub them, keep the generation record.
     tx.query(
         "UPDATE document_generations
@@ -511,6 +523,16 @@ async fn partial_anonymize_contact_in(
     )
     .bind(firm_id)
     .bind(contact_id)
+    .update()
+    .await?;
+
+    tx.query(
+        "UPDATE document_obligations SET title_encrypted = $3, notes_encrypted = NULL, contact_id = NULL, updated_at = now() AT TIME ZONE 'UTC'
+         WHERE firm_id = $1 AND contact_id = $2",
+    )
+    .bind(firm_id)
+    .bind(contact_id)
+    .bind(scrubbed)
     .update()
     .await?;
 

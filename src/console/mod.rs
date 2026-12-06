@@ -77,6 +77,14 @@ fn schedule(schedule: &mut Schedule) {
         .hourly()
         .on_one_runner()
         .without_overlapping_for(laravel::time::ToSpan::minutes(55));
+    // Expiration and obligation alerts (#68, ADR 0067): 11:00 UTC = 08:00 in São Paulo. Idempotent per obligation,
+    // occurrence date and lead time; notifications only, nothing is sent outside the app.
+    schedule
+        .job(crate::jobs::SweepDocumentObligations)
+        .name("document_obligations.sweep")
+        .daily_at("11:00")
+        .on_one_runner()
+        .without_overlapping_for(laravel::time::ToSpan::hours(1));
     schedule
         .job(crate::jobs::SweepCollectionReminders)
         .name("finance.collection_reminders.sweep")

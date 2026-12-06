@@ -165,6 +165,16 @@ async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) -> laravel::R
     let (report, vault_objects) = with_erasure(async || {
         // Publications of finally archived cases: the revisions go, the row is scrubbed (deadlines and reviews keep
         // their link). `sealed_content` holds the sealed text, payload, CNJ number, link and hash.
+        // Expiration and obligation alerts (#68, ADR 0067): obligations of finally archived cases go with the case; their
+        // history and alert claims cascade.
+        db::query!(
+            "DELETE FROM document_obligations o USING legal_cases c \
+             WHERE o.legal_case_id = c.id AND o.firm_id = c.firm_id \
+             AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL AND c.closed_on < {cutoff} \
+             AND ({case_id}::bigint IS NULL OR (c.id = {case_id} AND c.firm_id = {firm_id}))"
+        )
+        .delete()
+        .await?;
         let revisions_deleted = db::query!(
             "DELETE FROM publication_revisions r USING publications p, legal_cases c \
              WHERE r.publication_id = p.id AND p.legal_case_id = c.id AND p.firm_id = c.firm_id \

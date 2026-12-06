@@ -232,6 +232,20 @@ pub async fn erase_document_and_versions_in(
         return Ok(Vec::new());
     };
 
+    // Expiration and obligation alerts (#68, ADR 0067): an obligation of the erased document keeps its date and status,
+    // loses the document link, and its title and notes are scrubbed.
+    let scrubbed_title = laravel::crypt::encrypt_string("[removido]")?;
+    tx.query(
+        "UPDATE document_obligations SET title_encrypted = $3, notes_encrypted = NULL, vault_document_id = NULL,
+             updated_at = now() AT TIME ZONE 'UTC'
+         WHERE firm_id = $1 AND vault_document_id = $2",
+    )
+    .bind(firm_id)
+    .bind(document_id)
+    .bind(scrubbed_title)
+    .update()
+    .await?;
+
     let version_paths = tx
         .query(
             "SELECT disk, storage_path
