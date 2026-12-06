@@ -54,3 +54,7 @@ Nothing is visible in the portal by default:
 - **Daily sweep (`SweepPortal`):** Deletes expired/consumed `portal_login_tokens` and expired/revoked `portal_sessions` older than 24 hours; purges `portal_audit_logs` older than 5 years under `with_erasure`.
 - **Contact erasure / anonymization (`crm_retention::erase_contact`):** Revokes all `portal_sessions`, deletes `portal_login_tokens`, deletes `portal_accesses`, and scrubs/deletes `portal_audit_logs` and requirement portal messages.
 - **Key rotation (`sealed:rotate-keys`):** Re-wraps all encrypted portal fields (`ip_address_encrypted`, `user_agent_encrypted`, `portal_status_summary_encrypted`, `portal_summary_encrypted`, `portal_summary_draft_encrypted`, `portal_instruction_encrypted`, `portal_client_message_encrypted`).
+
+## Known Limitations
+
+- **ERP Portal Configuration Concurrency:** The ERP portal configuration endpoints (`PUT /erp/juridico/cases/{id}/portal`, `PUT .../publicacoes/{pub_id}/portal`, `PUT .../prazos/{deadline_id}/portal`, and `PUT .../documentos-exigidos/{id}/portal`) currently apply last-write-wins updates without a stale-tab optimistic revision guard (`expected_updated_at` / `revision`). Adding per-record revision tokens is straightforward if concurrent staff edits to portal visibility become common.

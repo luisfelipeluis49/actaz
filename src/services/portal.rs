@@ -20,6 +20,8 @@ pub const TOKEN_TTL_MINUTES: i64 = 15;
 pub const SESSION_IDLE_MINUTES: i64 = 30;
 pub const SESSION_MAX_HOURS: i64 = 8;
 pub const MAX_OTP_ATTEMPTS: i32 = 5;
+pub const LOGIN_COOLDOWN_SECONDS: i64 = 60;
+pub const MAX_LOGIN_REQUESTS_PER_HOUR: i64 = 5;
 pub const PRIVACY_NOTICE_VERSION: &str = "2026-12-06";
 
 pub fn sha256_hex(input: &str) -> String {
@@ -271,6 +273,32 @@ pub async fn request_login(
     }
 
     let now = laravel::now().timestamp();
+    let cooldown_cutoff = now - LOGIN_COOLDOWN_SECONDS.seconds();
+    let recent_count = PortalLoginToken::query()
+        .filter(
+            PortalLoginToken::firm_id.eq(firm.id)
+                & PortalLoginToken::contact_id.eq(contact.id)
+                & PortalLoginToken::created_at.ge(cooldown_cutoff),
+        )
+        .count()
+        .await?;
+    if recent_count > 0 {
+        return Ok(());
+    }
+
+    let hour_cutoff = now - 1.hours();
+    let hourly_count = PortalLoginToken::query()
+        .filter(
+            PortalLoginToken::firm_id.eq(firm.id)
+                & PortalLoginToken::contact_id.eq(contact.id)
+                & PortalLoginToken::created_at.ge(hour_cutoff),
+        )
+        .count()
+        .await?;
+    if hourly_count >= MAX_LOGIN_REQUESTS_PER_HOUR {
+        return Ok(());
+    }
+
     let expires_at = now + TOKEN_TTL_MINUTES.minutes();
     let raw_magic = generate_token();
     let raw_otp = generate_otp_code();
@@ -292,6 +320,7 @@ pub async fn request_login(
         attempt_count: 0,
         expires_at,
         consumed_at: None::<laravel::time::Timestamp>,
+        created_at: now,
     })
     .await?;
 
@@ -388,17 +417,17 @@ pub async fn verify_otp_code(
 
     let code_hash = sha256_hex(trimmed_code);
     if !ct_eq_str(&token.otp_code_hash, &code_hash) {
-        let next_attempts = token.attempt_count + 1;
-        let consumed = if next_attempts >= MAX_OTP_ATTEMPTS {
-            Some(now)
-        } else {
-            None
-        };
-        update!(token {
-            attempt_count: next_attempts,
-            consumed_at: consumed,
-        })
-        .await?;
+        let max_attempts = MAX_OTP_ATTEMPTS;
+        let next_attempts: i32 = db::query!(
+            "UPDATE portal_login_tokens
+             SET attempt_count = attempt_count + 1,
+                 consumed_at = CASE WHEN attempt_count + 1 >= {max_attempts} THEN {now} ELSE consumed_at END
+             WHERE id = {token.id} AND firm_id = {firm.id} AND consumed_at IS NULL
+             RETURNING attempt_count"
+        )
+        .scalar()
+        .await?
+        .unwrap_or(token.attempt_count + 1);
         record_audit(
             firm.id,
             Some(token.contact_id),
@@ -739,6 +768,10 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
     }
 
     let audit_rows = db::transaction(async |tx| {
+        let previous: Option<String> = tx
+            .query("SELECT NULLIF(current_setting('actaz.portal_key_rotation', true), '')")
+            .scalar()
+            .await?;
         tx.query("SELECT set_config('actaz.portal_key_rotation', 'on', true)")
             .select_one()
             .await?;
@@ -750,8 +783,8 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
             if !stale_ip && !stale_ua {
                 continue;
             }
-            let next_ip = l.ip_address_encrypted.as_deref().map(|v| crypt::encrypt_string(v)).transpose()?;
-            let next_ua = l.user_agent_encrypted.as_deref().map(|v| crypt::encrypt_string(v)).transpose()?;
+            let next_ip = l.ip_address_encrypted.as_deref().map(crypt::encrypt_string).transpose()?;
+            let next_ua = l.user_agent_encrypted.as_deref().map(crypt::encrypt_string).transpose()?;
             tx.query("UPDATE portal_audit_logs SET ip_address_encrypted = $1, user_agent_encrypted = $2 WHERE firm_id = $3 AND id = $4")
                 .bind(next_ip)
                 .bind(next_ua)
@@ -761,6 +794,11 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
                 .await?;
             count += 1;
         }
+        let restore = previous.unwrap_or_default();
+        tx.query("SELECT set_config('actaz.portal_key_rotation', $1, true)")
+            .bind(restore)
+            .select_one()
+            .await?;
         Ok::<_, laravel::Error>(count)
     })
     .await?;

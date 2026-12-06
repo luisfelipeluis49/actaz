@@ -29,7 +29,7 @@ pub async fn require_portal_session(mut request: Request, next: Next) -> laravel
     };
     let Some(client) = crate::services::portal::authenticate_session(&firm, &raw_cookie).await? else {
         return Ok(Redirect::to("/portal/entrar")
-            .without_cookie(crate::services::portal::PORTAL_SESSION_COOKIE)
+            .with_cookie(crate::http::handlers::portal::clear_portal_session_cookie())
             .into_response());
     };
     request.extensions_mut().insert(std::sync::Arc::new(client));

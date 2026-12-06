@@ -202,12 +202,21 @@ async fn auth_enumeration_single_use_expiry_rate_limit_and_timeouts(app: Applica
         .await
         .assert_invalid(&["code"]);
 
-    // Request a fresh login and test magic link single-use
+    // Request a fresh login within 60s cooldown -> blocked silently with identical redirect
     app.post("/portal/entrar")
         .form([("email", "ana@cliente.com.br")])
         .await
-        .assert_redirect();
+        .assert_redirect_to("/portal/codigo");
+    assert_eq!(mail.sent::<PortalLoginCodeMail>().len(), 1);
+
+    // After 61s cooldown, a fresh login succeeds
+    app.travel(61.seconds());
+    app.post("/portal/entrar")
+        .form([("email", "ana@cliente.com.br")])
+        .await
+        .assert_redirect_to("/portal/codigo");
     let sent = mail.sent::<PortalLoginCodeMail>();
+    assert_eq!(sent.len(), 2);
     let fresh_magic = sent[1]
         .mailable()
         .magic_url
@@ -320,9 +329,21 @@ async fn tenant_client_and_realm_isolation_enforced(app: Application) -> laravel
         .assert_status(404);
     let _ = firm_b;
 
-    // Logout everywhere revokes session
+    // Logout everywhere revokes session and clears cookie with matching Path=/portal
     let logout_res = app.post("/portal/sair-de-todos").with_cookies_from(&login_res).await;
     logout_res.assert_redirect_to("/portal/entrar");
+    let set_cookies: Vec<String> = logout_res
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|v| v.to_str().ok().map(str::to_owned))
+        .collect();
+    assert!(
+        set_cookies
+            .iter()
+            .any(|c| c.contains("actaz_portal_session=") && c.contains("Path=/portal") && c.contains("Max-Age=0")),
+        "expected expired portal cookie with Path=/portal, got: {set_cookies:?}"
+    );
     app.get("/portal")
         .with_cookies_from(&login_res)
         .await
@@ -632,8 +653,24 @@ async fn portal_audit_sweep_erasure_and_rotation(app: Application) -> laravel::R
         .await?;
     assert_eq!(active_sessions, 0);
 
-    // Key rotation runs cleanly
-    let _ = Box::pin(portal::rotate_encrypted_fields()).await?;
+    // Key rotation runs cleanly and restores actaz.portal_key_rotation GUC
+    db::transaction(async |tx| {
+        tx.query("SELECT set_config('actaz.portal_key_rotation', 'prev', true)")
+            .select_one()
+            .await?;
+        let _ = Box::pin(portal::rotate_encrypted_fields()).await?;
+        let guc: Option<String> = tx
+            .query("SELECT current_setting('actaz.portal_key_rotation', true)")
+            .scalar()
+            .await?;
+        assert_eq!(guc.as_deref(), Some("prev"));
+        Ok::<_, laravel::Error>(())
+    })
+    .await?;
+    let del_after_rot = db::query!("DELETE FROM portal_audit_logs WHERE id = {audit.id}")
+        .delete()
+        .await;
+    assert!(del_after_rot.is_err());
 
     let _ = PORTAL_SESSION_COOKIE;
     Ok(())

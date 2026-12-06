@@ -32,6 +32,37 @@ impl<S: Send + Sync> FromRequestParts<S> for PortalClient {
     }
 }
 
+pub struct ClientMeta {
+    pub ip: Option<String>,
+    pub user_agent: Option<String>,
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for ClientMeta {
+    type Rejection = laravel::Error;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        let user_agent = parts
+            .headers
+            .get(http::header::USER_AGENT)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        let ip = parts
+            .headers
+            .get("x-forwarded-for")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split(',').next())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                parts
+                    .extensions
+                    .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+                    .map(|c| c.0.ip().to_string())
+            });
+        Ok(Self { ip, user_agent })
+    }
+}
+
 #[derive(Serialize)]
 struct PortalFirmView {
     name: String,
@@ -114,12 +145,30 @@ pub struct MagicQuery {
     pub token: Option<String>,
 }
 
+fn portal_cookie_secure() -> bool {
+    let cfg = laravel::config();
+    cfg.session.secure.unwrap_or_else(|| {
+        cfg.app.url.starts_with("https://")
+            || cfg.app.env == laravel::config::app::Environment::Production
+    })
+}
+
 fn portal_session_cookie(raw_token: String) -> Cookie {
     Cookie::new(PORTAL_SESSION_COOKIE, raw_token)
         .http_only(true)
         .same_site(SameSite::Lax)
         .path("/portal")
+        .secure(portal_cookie_secure())
         .max_age(SESSION_MAX_HOURS.hours())
+}
+
+pub fn clear_portal_session_cookie() -> Cookie {
+    Cookie::new(PORTAL_SESSION_COOKIE, "")
+        .http_only(true)
+        .same_site(SameSite::Lax)
+        .path("/portal")
+        .secure(portal_cookie_secure())
+        .max_age(0.seconds())
 }
 
 fn case_status_label_pt(status: &str) -> &'static str {
@@ -216,6 +265,10 @@ pub async fn verify_code(request: Request) -> laravel::Result<Response> {
         return Err(field_error("code", "Código inválido ou expirado."));
     };
 
+    if let Ok(session) = request.session() {
+        session.regenerate()?;
+    }
+
     Ok(Redirect::to("/portal")
         .with_cookie(portal_session_cookie(raw_session))
         .into_response())
@@ -237,6 +290,10 @@ pub async fn verify_magic(Query(query): Query<MagicQuery>, request: Request) -> 
             )
             .into_response());
     };
+
+    if let Ok(session) = request.session() {
+        session.regenerate()?;
+    }
 
     Ok(Redirect::to("/portal")
         .with_cookie(portal_session_cookie(raw_session))
@@ -471,6 +528,7 @@ pub async fn show_case(
 
 pub async fn upload_document(
     PortalClient(client): PortalClient,
+    meta: ClientMeta,
     Params(req_id): Params<i64>,
     request: secure_upload::SecureMultipartRequest,
 ) -> laravel::Result<Redirect> {
@@ -527,8 +585,8 @@ pub async fn upload_document(
         Some(legal_case.id),
         None,
         "portal.document.uploaded",
-        None,
-        None,
+        meta.ip.as_deref(),
+        meta.user_agent.as_deref(),
         json!({ "requirement_id": req.id, "vault_document_id": doc.id }),
     ))
     .await?;
@@ -543,7 +601,7 @@ pub async fn logout(PortalClient(client): PortalClient, request: Request) -> lar
     inertia::clear_history()?;
 
     Ok(Redirect::to("/portal/entrar")
-        .without_cookie(PORTAL_SESSION_COOKIE)
+        .with_cookie(clear_portal_session_cookie())
         .with("status", "Sessão encerrada.")
         .into_response())
 }
@@ -555,7 +613,7 @@ pub async fn logout_everywhere(PortalClient(client): PortalClient, request: Requ
     inertia::clear_history()?;
 
     Ok(Redirect::to("/portal/entrar")
-        .without_cookie(PORTAL_SESSION_COOKIE)
+        .with_cookie(clear_portal_session_cookie())
         .with("status", "Todas as sessões do portal foram encerradas.")
         .into_response())
 }
