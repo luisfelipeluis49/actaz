@@ -260,7 +260,7 @@ async fn prepare_plan(
         }
         return Ok(Some(PreparedPlan {
             subtasks: parsed,
-            allow_proposals: true,
+            allow_proposals: !run.plan_auto_approved,
         }));
     }
 
@@ -314,6 +314,7 @@ async fn prepare_plan(
         plan_revision: next_revision,
         plan_approved_by_id: Some(run.user_id),
         plan_approved_at: Some(approved_at),
+        plan_auto_approved: true,
     })
     .await?;
     Ok(Some(PreparedPlan {

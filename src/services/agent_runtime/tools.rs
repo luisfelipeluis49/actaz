@@ -774,6 +774,16 @@ async fn execute_proposal_tool(
         });
     };
 
+    if run.plan_auto_approved {
+        return Ok(ToolExecutionOutput {
+            outcome: "denied",
+            result: json!({
+                "error": "Ferramentas de proposta estão desabilitadas no modo de execução automática somente leitura."
+            }),
+            citations: Vec::new(),
+        });
+    }
+
     if let Some(case_id) = requested_case_id {
         match resolve_case(user, firm_id, case_id).await? {
             CaseAccess::NotFound => {

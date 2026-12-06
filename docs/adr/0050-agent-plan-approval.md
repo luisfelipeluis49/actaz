@@ -23,7 +23,7 @@ In [ADR 0048](0048-agent-runtime.md), the ERP agent runtime planned and executed
 ### 2. Firm Setting: "Executar sem revisão de plano"
 
 - Stored in `firms.public_site_identity.erp_ai_auto_run_read_only` (default `false`), managed exclusively by firm administrators (`FirmPolicy::manage_site_identity`) at `POST /adm/site-identity/{firm_id}/erp-ai-auto-run` with an explicit confirmation checkbox (`confirmed = true`, recording `erp_ai_auto_run_confirmed_on` and `erp_ai_auto_run_confirmed_by`) and the `transfer_settings_revision` stale-tab guard.
-- When `true`, read-only plans execute immediately after `run_orchestrator` without pausing at `aguardando_aprovacao`, and subagents run in **strictly read-only mode**: `read_only_tool_definitions_for` omits all `propose_*` tools from the model's tool list, and `execute_tool_with_mode` rejects any `propose_*` call server-side (`outcome = 'denied'`).
+- When `true`, read-only plans execute immediately after `run_orchestrator` without pausing at `aguardando_aprovacao`, persist `plan_auto_approved = true` on `agent_runs`, and subagents run in **strictly read-only mode**: `read_only_tool_definitions_for` omits all `propose_*` tools from the model's tool list, and `execute_tool_with_mode` / `execute_proposal_tool` reject any `propose_*` call server-side (`outcome = 'denied'`) even on a retry/re-execution.
 - Disabling "IA no ERP" also resets `erp_ai_auto_run_read_only` to `false`.
 - This setting **never** bypasses human approval for proposed actions.
 

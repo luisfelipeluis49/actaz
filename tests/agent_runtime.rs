@@ -2958,13 +2958,14 @@ async fn plan_review_cross_user_cross_firm_404_and_auto_run_setting(app: Applica
         .acting_as(&admin)
         .await
         .assert_redirect();
-    let latest = AgentRun::query()
+    let mut latest = AgentRun::query()
         .filter(AgentRun::session_id.eq(session.id))
         .order_by(AgentRun::id.desc())
         .first()
         .await?
         .unwrap();
     assert_eq!(latest.status, "completed");
+    assert!(latest.plan_auto_approved);
 
     // Verify `propose_*` tools were omitted from subagent tool definitions and server-side denied.
     let sub_requests: Vec<_> = provider
@@ -2992,6 +2993,47 @@ async fn plan_review_cross_user_cross_firm_404_and_auto_run_setting(app: Applica
         .await?
         .expect("denied tool call logged");
     assert_eq!(denied_call.outcome, "denied");
+
+    // Re-executing an auto-approved run put back to `queued` still omits `propose_*` tools and denies proposals.
+    update!(latest {
+        status: "queued".to_string(),
+    })
+    .await?;
+    let retry_provider = Arc::new(ScriptedProvider::new([
+        completion(
+            "",
+            vec![ToolCall {
+                id: "retry-prop".to_string(),
+                name: "propose_case_task".to_string(),
+                arguments: json!({ "legal_case_id": open_case.id, "title": "Não criar no retry" }),
+            }],
+            20,
+            "retry-sub-1",
+        ),
+        completion("Ok [sem fonte vinculada]", vec![], 20, "retry-sub-2"),
+        completion("Resposta retry [sem fonte vinculada]", vec![], 20, "retry-synth"),
+    ]));
+    let retried = execute_run_with_budgets(
+        retry_provider.as_ref(),
+        &admin,
+        latest.clone(),
+        RuntimeBudgets::default(),
+    )
+    .await?;
+    assert_eq!(retried.status, "completed");
+    for req in retry_provider.requests().into_iter().filter(|r| !r.tools.is_empty()) {
+        assert!(
+            req.tools.iter().all(|t| !t.name.starts_with("propose_")),
+            "re-executed auto-run must still omit propose_* tools"
+        );
+    }
+    assert_eq!(
+        AgentProposal::query()
+            .filter(AgentProposal::run_id.eq(latest.id))
+            .count()
+            .await?,
+        0
+    );
 
     Ok(())
 }

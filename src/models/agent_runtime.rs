@@ -122,6 +122,8 @@ pub struct AgentRun {
     pub plan_revision: i64,
     pub plan_approved_by_id: Option<i64>,
     pub plan_approved_at: Option<Timestamp>,
+    #[default]
+    pub plan_auto_approved: bool,
     pub plan_cancelled_by_id: Option<i64>,
     pub plan_cancelled_at: Option<Timestamp>,
     pub started_at: Option<Timestamp>,

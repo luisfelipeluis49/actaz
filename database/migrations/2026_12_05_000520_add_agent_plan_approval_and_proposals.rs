@@ -11,6 +11,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         "ALTER TABLE agent_runs ADD COLUMN plan_revision BIGINT NOT NULL DEFAULT 0",
         "ALTER TABLE agent_runs ADD COLUMN plan_approved_by_id BIGINT REFERENCES users(id) ON DELETE RESTRICT",
         "ALTER TABLE agent_runs ADD COLUMN plan_approved_at TIMESTAMPTZ",
+        "ALTER TABLE agent_runs ADD COLUMN plan_auto_approved BOOLEAN NOT NULL DEFAULT FALSE",
         "ALTER TABLE agent_runs ADD COLUMN plan_cancelled_by_id BIGINT REFERENCES users(id) ON DELETE RESTRICT",
         "ALTER TABLE agent_runs ADD COLUMN plan_cancelled_at TIMESTAMPTZ",
         "CREATE TABLE agent_plan_revisions (
