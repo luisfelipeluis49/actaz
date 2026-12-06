@@ -36,6 +36,7 @@ pub struct WhatsappWebhookEvent {
     pub firm_id: i64,
     pub wamid: String,
     pub phone_number_id: String,
+    pub phone_hash: Option<String>,
     #[serde(skip)]
     pub payload_encrypted: Encrypted<String>,
     pub event_timestamp: Timestamp,

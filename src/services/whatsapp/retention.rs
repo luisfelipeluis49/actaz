@@ -3,7 +3,6 @@ use std::sync::Arc;
 use laravel::crypt::{self, Encrypted};
 use laravel::db;
 use laravel::model::{create, update};
-use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::models::{WhatsappConnection, WhatsappMessage, WhatsappThread, WhatsappWebhookEvent, record_activity};
@@ -228,27 +227,66 @@ pub async fn scrub_for_contact(
     erase_completely: bool,
     placeholder: &str,
 ) -> laravel::Result<()> {
+    let threads = WhatsappThread::query()
+        .filter(WhatsappThread::firm_id.eq(firm_id) & WhatsappThread::contact_id.eq(Some(contact_id)))
+        .get()
+        .await?;
+    let phone_hashes: Vec<String> = threads.iter().map(|t| t.phone_hash.clone()).collect();
+
     if erase_completely {
-        db::query!("DELETE FROM whatsapp_messages WHERE firm_id = {firm_id} AND contact_id = {contact_id}")
+        db::query!(
+            "DELETE FROM whatsapp_messages
+             WHERE firm_id = {firm_id}
+               AND (contact_id = {contact_id}
+                    OR thread_id IN (SELECT id FROM whatsapp_threads WHERE firm_id = {firm_id} AND contact_id = {contact_id}))"
+        )
+        .delete()
+        .await?;
+        for hash in &phone_hashes {
+            db::query!(
+                "DELETE FROM whatsapp_webhook_events
+                 WHERE firm_id = {firm_id} AND phone_hash = {hash}"
+            )
             .delete()
             .await?;
+        }
         db::query!("DELETE FROM whatsapp_threads WHERE firm_id = {firm_id} AND contact_id = {contact_id}")
             .delete()
             .await?;
     } else {
         let scrubbed = crypt::encrypt_string(placeholder)?;
+        let scrubbed_event_payload = crypt::encrypt_string(
+            &serde_json::json!({
+                "wamid": placeholder,
+                "from": placeholder,
+                "timestamp": 0,
+                "message_type": "text",
+                "body": placeholder,
+                "profile_name": null
+            })
+            .to_string(),
+        )?;
+
         db::query!(
             "UPDATE whatsapp_messages
              SET body_encrypted = {scrubbed}
-             WHERE firm_id = {firm_id} AND contact_id = {contact_id}"
+             WHERE firm_id = {firm_id}
+               AND (contact_id = {contact_id}
+                    OR thread_id IN (SELECT id FROM whatsapp_threads WHERE firm_id = {firm_id} AND contact_id = {contact_id}))"
         )
         .update()
         .await?;
 
-        let threads = WhatsappThread::query()
-            .filter(WhatsappThread::firm_id.eq(firm_id) & WhatsappThread::contact_id.eq(Some(contact_id)))
-            .get()
+        for hash in &phone_hashes {
+            db::query!(
+                "UPDATE whatsapp_webhook_events
+                 SET phone_hash = NULL, payload_encrypted = {scrubbed_event_payload}
+                 WHERE firm_id = {firm_id} AND phone_hash = {hash}"
+            )
+            .update()
             .await?;
+        }
+
         for thread in threads {
             let anonymized_hash = format!("erased:{}", thread.id);
             let tid = thread.id;
@@ -347,5 +385,3 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
 
     Ok(rotated)
 }
-
-pub fn _unused_timestamp_check(_ts: Timestamp) {}

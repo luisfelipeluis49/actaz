@@ -37,6 +37,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             table.foreign_id("firm_id").constrained().cascade_on_delete();
             table.string("wamid").length(128);
             table.string("phone_number_id").length(64);
+            table.string("phone_hash").length(64).nullable();
             table.text("payload_encrypted");
             table.timestamp("event_timestamp");
             table.string("status").length(32).default("queued");
@@ -47,6 +48,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 
             table.unique(["firm_id", "wamid"]);
             table.index(["firm_id", "status", "event_timestamp"]);
+            table.index(["firm_id", "phone_hash"]);
         })
         .await?;
 

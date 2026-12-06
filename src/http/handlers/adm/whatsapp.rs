@@ -134,9 +134,13 @@ pub async fn save(
         .await?;
 
     if let Some(mut conn) = existing {
-        if let Some(expected) = form.expected_revision
-            && conn.revision != expected
-        {
+        let Some(expected) = form.expected_revision else {
+            return Err(crm_funnel::field_error(
+                "expected_revision",
+                "Recarregue a página para obter a revisão atual antes de salvar.",
+            ));
+        };
+        if conn.revision != expected {
             return Err(crm_funnel::field_error(
                 "expected_revision",
                 "As configurações foram atualizadas em outra aba. Recarregue a página e tente novamente.",

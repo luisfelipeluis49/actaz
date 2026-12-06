@@ -10,7 +10,22 @@ use subtle::ConstantTimeEq;
 use super::{BoxFuture, DownloadedWhatsappMedia, WhatsappClient};
 
 const DEFAULT_TIMEOUT_SECS: u64 = 15;
-const MAX_MEDIA_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_MEDIA_BYTES: usize = 16 * 1024 * 1024;
+
+/// Buffers chunks into `out` up to `max_bytes`, aborting immediately if exceeded.
+pub fn push_capped_chunk(out: &mut Vec<u8>, chunk: &[u8], max_bytes: usize, status: u16) -> Result<(), WhatsappError> {
+    if out.len().saturating_add(chunk.len()) > max_bytes {
+        return Err(WhatsappError {
+            kind: WhatsappErrorKind::ApiError {
+                status,
+                code: None,
+                message: "Media exceeds maximum allowed size".to_string(),
+            },
+        });
+    }
+    out.extend_from_slice(chunk);
+    Ok(())
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WhatsappErrorKind {
@@ -250,7 +265,7 @@ impl WhatsappTransport for ReqwestWhatsappTransport {
         let client = self.client.clone();
         Box::pin(async move {
             let headers = auth_headers(bearer_token, false)?;
-            let resp = client
+            let mut resp = client
                 .get(url)
                 .headers(headers)
                 .send()
@@ -264,10 +279,9 @@ impl WhatsappTransport for ReqwestWhatsappTransport {
                 .get(CONTENT_TYPE)
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_string);
-            let bytes = resp.bytes().await.map_err(|_| WhatsappError {
-                kind: WhatsappErrorKind::Transport,
-            })?;
-            if bytes.len() > MAX_MEDIA_BYTES {
+            if let Some(len) = resp.content_length()
+                && len > MAX_MEDIA_BYTES as u64
+            {
                 return Err(WhatsappError {
                     kind: WhatsappErrorKind::ApiError {
                         status,
@@ -276,10 +290,16 @@ impl WhatsappTransport for ReqwestWhatsappTransport {
                     },
                 });
             }
+            let mut buf = Vec::new();
+            while let Some(chunk) = resp.chunk().await.map_err(|_| WhatsappError {
+                kind: WhatsappErrorKind::Transport,
+            })? {
+                push_capped_chunk(&mut buf, &chunk, MAX_MEDIA_BYTES, status)?;
+            }
             Ok(TransportResponse {
                 status,
                 content_type,
-                body: bytes.to_vec(),
+                body: buf,
             })
         })
     }

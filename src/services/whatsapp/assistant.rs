@@ -206,6 +206,13 @@ async fn ensure_intake_lead(
         })
         .await?;
     }
+    laravel::db::query!(
+        "UPDATE whatsapp_messages
+         SET contact_id = {contact.id}
+         WHERE firm_id = {firm_id} AND thread_id = {thread.id} AND contact_id IS NULL"
+    )
+    .update()
+    .await?;
     Ok(())
 }
 

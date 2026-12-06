@@ -6,12 +6,40 @@ use crate::config::services::Whatsapp as WhatsappConfig;
 use crate::jobs::ProcessWhatsappWebhook;
 use crate::services::whatsapp::webhook;
 
+fn percent_decode(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' if i + 2 < bytes.len() => {
+                if let (Some(h), Some(l)) = ((bytes[i + 1] as char).to_digit(16), (bytes[i + 2] as char).to_digit(16)) {
+                    out.push(((h << 4) | l) as u8);
+                    i += 3;
+                } else {
+                    out.push(b'%');
+                    i += 1;
+                }
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 fn query_param(query: &str, key: &str) -> String {
     for pair in query.split('&') {
         if let Some((k, v)) = pair.split_once('=')
-            && k == key
+            && percent_decode(k) == key
         {
-            return v.replace('+', " ");
+            return percent_decode(v);
         }
     }
     String::new()
