@@ -13,6 +13,7 @@ pub mod contact_consent;
 pub mod contact_interaction;
 pub mod court;
 pub mod court_credential;
+pub mod data_subject_request;
 pub mod deadline;
 pub mod deadline_review;
 // Deadline work workflow and filing proofs (#29)
@@ -77,6 +78,9 @@ pub use connector::{
 pub use contact::{Contact, ContactFactory, ContactPolicy};
 pub use court::{Court, CourtCalendarYear, CourtPolicy, CourtUnit};
 pub use court_credential::{CourtCredential, CourtCredentialPolicy};
+pub use data_subject_request::{
+    DataSubjectRequest, DataSubjectRequestEvent, DataSubjectRequestPolicy, LGPD_MANAGE_PERMISSION,
+};
 pub use deadline::{Deadline, DeadlineFactory, DeadlinePolicy};
 pub use deadline_review::{DeadlineReview, DeadlineReviewPolicy};
 pub use djen_tribunal::{DjenTribunal, DjenTribunalPolicy};

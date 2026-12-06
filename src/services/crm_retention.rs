@@ -384,6 +384,32 @@ async fn process(
     ))
     .await?;
     crate::services::channel_capture::scrub_for_contact(firm_id, contact_id).await?;
+    query!(
+        "UPDATE data_subject_requests
+         SET export_status = CASE WHEN export_status IN ('pending', 'processing', 'ready') THEN 'expired' ELSE export_status END,
+             export_vault_document_id = NULL,
+             updated_at = now()
+         WHERE firm_id = {firm_id} AND contact_id = {contact_id}"
+    )
+    .update()
+    .await?;
+    let erased_vault_paths = if !client {
+        query!(
+            "UPDATE vault_documents
+             SET contact_id = NULL,
+                 title_encrypted = CASE WHEN NOT retention_obligation THEN '' ELSE title_encrypted END,
+                 data_key_encrypted = CASE WHEN NOT retention_obligation THEN '' ELSE data_key_encrypted END,
+                 deleted_at = CASE WHEN NOT retention_obligation THEN COALESCE(deleted_at, now()) ELSE deleted_at END,
+                 erased_at = CASE WHEN NOT retention_obligation THEN COALESCE(erased_at, now()) ELSE erased_at END,
+                 updated_at = now()
+             WHERE firm_id = {firm_id} AND contact_id = {contact_id}
+             RETURNING CASE WHEN NOT retention_obligation THEN storage_path ELSE NULL END"
+        )
+        .select_as::<(Option<String>,)>()
+        .await?
+    } else {
+        Vec::new()
+    };
 
     let action = if client {
         query!(
@@ -402,6 +428,11 @@ async fn process(
         "crm.contact.erased"
     };
     restore_erasure(previous).await?;
+    for (maybe_path,) in erased_vault_paths {
+        if let Some(path) = maybe_path {
+            let _ = crate::services::vault::discard_object(&path).await;
+        }
+    }
     audit(firm_id, contact_id, actor_id, action, basis, kept).await
 }
 

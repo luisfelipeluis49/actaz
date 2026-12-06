@@ -130,6 +130,7 @@ const NAV_SECTIONS: NavSection[] = [
             { label: 'Agenda & Tarefas', href: '/erp/adm/agenda' },
             { label: 'Finanças', href: '/erp/adm/financas' },
             { label: 'Usuários & Perfis', href: '/adm/users' },
+            { label: 'Solicitações LGPD', href: '/adm/lgpd', permission: 'lgpd.gerir' },
             { label: whatsappText.admTitle, href: '/adm/whatsapp', administratorOnly: true },
             { label: 'Relatórios', href: '/erp/adm/relatorios' },
         ],

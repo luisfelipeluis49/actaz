@@ -31,6 +31,7 @@ pub mod finance;
 pub mod finance_books;
 pub mod finance_collection;
 pub mod invoicing;
+pub mod lgpd_requests;
 pub mod payments;
 pub mod portal;
 pub mod rag;

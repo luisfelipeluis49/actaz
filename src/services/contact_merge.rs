@@ -146,6 +146,7 @@ pub async fn merge(user: &User, firm_id: i64, source_id: i64, target_id: i64) ->
         move_rows!("domicilio_clients", "domicilio_clients");
         move_rows!("whatsapp_threads", "whatsapp_threads");
         move_rows!("whatsapp_messages", "whatsapp_messages");
+        move_rows!("data_subject_requests", "data_subject_requests");
         let portal_accesses_moved = tx
             .query(
                 "UPDATE portal_accesses

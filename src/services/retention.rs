@@ -129,7 +129,9 @@ pub async fn with_erasure<T>(callback: impl AsyncFnOnce() -> laravel::Result<T>)
 /// Applies every period of the table above on `today` (America/Sao_Paulo), for every firm. Idempotent: a second
 /// run on the same day finds nothing left to purge.
 pub async fn purge(today: civil::Date) -> laravel::Result<PurgeReport> {
-    purge_scope(today, None).await
+    let report = purge_scope(today, None).await?;
+    let _ = crate::services::lgpd_requests::purge_expired(today).await?;
+    Ok(report)
 }
 
 /// The same purge limited to one case, for an erasure request whose period already ended.

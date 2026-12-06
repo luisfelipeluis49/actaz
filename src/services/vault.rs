@@ -180,6 +180,48 @@ pub async fn prepare_text_document(
     prepare_document_with_mime(firm_id, id, title, "text/plain", trimmed.as_bytes().to_vec()).await
 }
 
+/// Encrypts an LGPD export ZIP archive (`application/zip`) and stores it in the Vault without RAG indexing.
+pub async fn store_export_zip(firm_id: i64, input: NewDocument<'_>, bytes: Vec<u8>) -> laravel::Result<VaultDocument> {
+    if !bytes.starts_with(b"PK\x03\x04") {
+        return Err(field_error("file", "Arquivo ZIP de exportação inválido."));
+    }
+    store_bytes_with_mime(firm_id, input, bytes, "application/zip", false).await
+}
+
+/// Erases a Vault document (e.g. expired LGPD export or contact erasure) and schedules storage deletion.
+pub async fn erase_document_in(
+    tx: &mut AnyTransaction<'_>,
+    firm_id: i64,
+    document_id: i64,
+) -> laravel::Result<Option<String>> {
+    let storage_path = tx
+        .query(
+            "SELECT storage_path FROM vault_documents WHERE firm_id = $1 AND id = $2 AND erased_at IS NULL FOR UPDATE",
+        )
+        .bind(firm_id)
+        .bind(document_id)
+        .scalar::<String>()
+        .await?;
+    let Some(path) = storage_path else {
+        return Ok(None);
+    };
+    tx.query(
+        "UPDATE vault_documents
+         SET title_encrypted = '',
+             data_key_encrypted = '',
+             transcript_encrypted = NULL,
+             deleted_at = COALESCE(deleted_at, now()),
+             updated_at = now(),
+             erased_at = now()
+         WHERE firm_id = $1 AND id = $2 AND erased_at IS NULL",
+    )
+    .bind(firm_id)
+    .bind(document_id)
+    .update()
+    .await?;
+    Ok(Some(path))
+}
+
 async fn prepare_document_with_mime(
     firm_id: i64,
     id: i64,
@@ -564,6 +606,8 @@ pub async fn contents(document: &VaultDocument) -> laravel::Result<Vec<u8>> {
     let bytes = decrypt_envelope(&data_key, &aad, encrypted.to_vec())?;
     let valid_mime = if document.mime_type == "text/plain" {
         std::str::from_utf8(&bytes).is_ok()
+    } else if document.mime_type == "application/zip" {
+        bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06")
     } else {
         sniff_multimodal_mime(&bytes, Some(&document.mime_type)) == Some(document.mime_type.as_str())
     };
