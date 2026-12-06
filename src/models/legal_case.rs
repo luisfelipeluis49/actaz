@@ -33,6 +33,8 @@ pub struct LegalCase {
     /// Lifting the secrecy (#105, #81 F6): the date of the court's decision. Recorded while the case is still
     /// sealed; the case is released to the firm only after an explicit confirmation (`law::case_releases`).
     pub secrecy_lifted_on: Option<civil::Date>,
+    /// User who recorded the secrecy-lifting decision (#75 SoD).
+    pub secrecy_lifted_by_user_id: Option<i64>,
     /// The decision that lifted the secrecy, encrypted with `APP_KEY` (entered while the case is sealed; it stays
     /// encrypted after the release). Never logged.
     #[serde(skip)]
@@ -359,6 +361,7 @@ impl LegalCase {
             if sealed && !was_sealed && self.secrecy_lifted_on.is_some() {
                 update!(self {
                     secrecy_lifted_on: None::<civil::Date>,
+                    secrecy_lifted_by_user_id: None::<i64>,
                     secrecy_lift_decision: None::<String>,
                 })
                 .await?;

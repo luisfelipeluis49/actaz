@@ -616,6 +616,24 @@ async fn store_statement(Authenticated(user): Authenticated<User>, request: Requ
             "Escolha uma única base para a retenção de honorários.",
         ));
     }
+    if let Some(auth_id) = input.authorization_id {
+        let requester_user_id = db::query!(
+            "SELECT fu.user_id FROM fee_retention_authorizations a
+             JOIN firm_user fu ON fu.firm_id = a.firm_id AND fu.id = a.created_by
+             WHERE a.firm_id = {ctx.firm.id} AND a.id = {auth_id}"
+        )
+        .scalar::<i64>()
+        .await?;
+        crate::services::sod::enforce(
+            ctx.firm.id,
+            user.id,
+            requester_user_id,
+            crate::services::sod::SodRule::ClientFundsRelease,
+            "FeeRetentionAuthorization",
+            auth_id,
+        )
+        .await?;
+    }
     let statement = client_funds::NewStatement {
         receipt_ids: &receipt_ids,
         fee_cents: fee,

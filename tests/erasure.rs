@@ -487,8 +487,24 @@ async fn lifting_records_the_decision_and_release_needs_a_confirmation(app: Appl
         .assert_invalid(&["confirm"]);
     assert!(LegalCase::find_or_fail(f.sealed.id).await?.is_sealed);
 
+    let admin_profile = Profile::query()
+        .filter(Profile::name.eq("Administrator"))
+        .first_or_fail()
+        .await?;
+    let second_admin = create!(User::factory() {
+        name: "Segundo Admin".to_string(),
+        email: "admin2@gammarogoncalves.com.br".to_string(),
+    })
+    .await?;
+    create!(FirmUser {
+        firm_id: f.firm_a.id,
+        user_id: second_admin.id,
+        profile_id: admin_profile.id,
+        active: true,
+    })
+    .await?;
     app.post(release_path(f.sealed.id))
-        .acting_as(&f.admin_a)
+        .acting_as(&second_admin)
         .form([("confirm", "1")])
         .await
         .assert_redirect();

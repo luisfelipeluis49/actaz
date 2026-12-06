@@ -472,6 +472,13 @@ async fn unsealing_turns_strict_secrecy_off_and_logs_it(app: Application) -> lar
         ])
         .await
         .assert_redirect();
+    app::services::sod::relax_rule(
+        f.firm_a.id,
+        f.partner_in.id,
+        app::services::sod::SodRule::SecrecyLiftDecide,
+        "Flexibilização para teste de sigilo estrito.",
+    )
+    .await?;
     app.post(format!("/erp/juridico/cases/{}/liberacao", f.sealed.id))
         .acting_as(&f.partner_in)
         .form([("confirm", "1")])

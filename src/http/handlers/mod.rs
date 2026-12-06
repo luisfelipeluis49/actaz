@@ -5,6 +5,7 @@ pub mod deadline_completions;
 pub mod deadline_previews;
 pub mod deadlines;
 pub mod erp;
+pub mod invites;
 pub mod law;
 pub mod payment_webhooks;
 pub mod portal;

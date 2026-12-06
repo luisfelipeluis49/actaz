@@ -142,6 +142,11 @@ async fn seed_permissions() -> laravel::Result<Vec<Permission>> {
         ),
         ("expense.log", "law", "Registrar despesas em processos visíveis"),
         ("adm.users.manage", "adm", "Gerenciar usuários e perfis de acesso"),
+        (
+            "equipe.gerir",
+            "adm",
+            "Gerenciar ciclo de vida da equipe, convites, suspensões, SoD e revisão de acessos",
+        ),
         ("adm.reports.view", "adm", "Visualizar relatórios gerenciais"),
         ("agenda.view", "shared", "Visualizar agenda e quadro de tarefas"),
         ("agenda.manage", "shared", "Criar e editar compromissos e tarefas"),

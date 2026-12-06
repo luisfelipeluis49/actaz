@@ -11,6 +11,7 @@ use std::{collections::BTreeMap, str::FromStr};
 
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{FinancePolicy, LegalCase, LegalCasePolicy, SealedCaseView, User};
+use crate::services::sod::{self, SodRule};
 use crate::services::{bank_reconciliation, crm_funnel::field_error, finance, finance_books, finance_collection};
 
 const PATH: &str = "/erp/financeiro";
@@ -596,6 +597,22 @@ async fn settle_title(
     ensure_exists(ctx.firm.id, "finance_titles", id).await?;
     ensure_title_case_visible(&user, ctx.firm.id, id).await?;
     let kind = finance_title_kind(ctx.firm.id, id).await?;
+    let creator_user_id = db::query!(
+        "SELECT fu.user_id FROM finance_titles t
+         JOIN firm_user fu ON fu.firm_id = t.firm_id AND fu.id = t.created_by
+         WHERE t.firm_id = {ctx.firm.id} AND t.id = {id}"
+    )
+    .scalar::<i64>()
+    .await?;
+    sod::enforce(
+        ctx.firm.id,
+        user.id,
+        creator_user_id,
+        SodRule::FinanceTitleSettle,
+        "FinanceTitle",
+        id,
+    )
+    .await?;
     let targets: TitleSettlementTargets = request.parse()?;
     if let Some(account_id) = target_id(targets.account_id.as_ref()) {
         ensure_exists(ctx.firm.id, "finance_accounts", account_id).await?;
@@ -657,6 +674,22 @@ async fn cancel_title(
     ensure_exists(ctx.firm.id, "finance_titles", id).await?;
     ensure_title_case_visible(&user, ctx.firm.id, id).await?;
     let kind = finance_title_kind(ctx.firm.id, id).await?;
+    let creator_user_id = db::query!(
+        "SELECT fu.user_id FROM finance_titles t
+         JOIN firm_user fu ON fu.firm_id = t.firm_id AND fu.id = t.created_by
+         WHERE t.firm_id = {ctx.firm.id} AND t.id = {id}"
+    )
+    .scalar::<i64>()
+    .await?;
+    sod::enforce(
+        ctx.firm.id,
+        user.id,
+        creator_user_id,
+        SodRule::FinanceTitleSettle,
+        "FinanceTitle",
+        id,
+    )
+    .await?;
     if !db::query!(
         "SELECT finance_title_id FROM case_fee_event_titles WHERE firm_id={ctx.firm.id} AND finance_title_id={id}"
     )
@@ -1556,6 +1589,22 @@ async fn confirm_reconciliation(
         ensure_exists(ctx.firm.id, "finance_entries", entry_id).await?;
     }
     let input: EntryTargetInput = request.validate().await?;
+    let creator_user_id = db::query!(
+        "SELECT fu.user_id FROM finance_entries e
+         JOIN firm_user fu ON fu.firm_id = e.firm_id AND fu.id = e.created_by
+         WHERE e.firm_id = {ctx.firm.id} AND e.id = {input.entry_id}"
+    )
+    .scalar::<i64>()
+    .await?;
+    sod::enforce(
+        ctx.firm.id,
+        user.id,
+        creator_user_id,
+        SodRule::BankReconciliationMatch,
+        "FinanceEntry",
+        input.entry_id,
+    )
+    .await?;
     let account_id = statement_line_account(ctx.firm.id, id).await?;
     bank_reconciliation::confirm_match(ctx.firm.id, id, input.entry_id, ctx.membership.id, user.id).await?;
     Ok(Redirect::to(format!("{PATH}/conciliacao?account_id={account_id}")))

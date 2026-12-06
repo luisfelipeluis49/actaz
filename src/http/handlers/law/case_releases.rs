@@ -35,6 +35,15 @@ pub async fn store(
     if legal_case.secrecy_lifted_on.is_none() {
         return Err(laravel::abort(409));
     }
+    crate::services::sod::enforce(
+        ctx.firm.id,
+        user.id,
+        legal_case.secrecy_lifted_by_user_id,
+        crate::services::sod::SodRule::SecrecyLiftDecide,
+        "LegalCase",
+        legal_case.id,
+    )
+    .await?;
 
     let was_strict = legal_case.strict_seal;
     legal_case.unseal().await?;

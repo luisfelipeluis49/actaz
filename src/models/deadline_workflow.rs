@@ -343,12 +343,16 @@ async fn reviewable_proof(deadline: &Deadline, actor: &User) -> laravel::Result<
     let Some(proof) = FilingProof::latest_for(deadline).await? else {
         return Err(invalid("workflow", "Este prazo não tem comprovante de protocolo."));
     };
-    if is_filer(&proof, actor) {
-        return Err(invalid(
-            "workflow",
-            "A conferência deve ser feita por outra pessoa: quem protocolou não pode conferir o próprio protocolo.",
-        ));
-    }
+    crate::services::sod::enforce_on_field(
+        deadline.firm_id,
+        actor.id,
+        proof.uploaded_by_id,
+        crate::services::sod::SodRule::DeadlineDoubleCheck,
+        "Deadline",
+        deadline.id,
+        "workflow",
+    )
+    .await?;
     Ok(proof)
 }
 

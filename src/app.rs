@@ -6,7 +6,7 @@ use laravel::http::middleware::PreventRequestForgery;
 use laravel::{Application, inertia, model};
 use tower_http::compression::CompressionLayer;
 
-use crate::http::middleware::{HandleInertiaRequests, cache_build_assets, example_middleware};
+use crate::http::middleware::{HandleInertiaRequests, cache_build_assets, ensure_active_membership};
 use crate::models::User;
 use crate::routes;
 use crate::services::agent_runtime::RuntimeLlmOverride;
@@ -84,7 +84,7 @@ pub fn configure() -> ApplicationBuilder {
             ]));
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests))
-                    .append(example_middleware);
+                    .append(ensure_active_membership);
             });
         })
         .with_services(|services| {

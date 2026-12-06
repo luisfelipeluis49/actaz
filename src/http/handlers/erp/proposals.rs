@@ -434,6 +434,17 @@ async fn resolve(user: User, opportunity_id: i64, id: i64, accepted: bool) -> la
     let firm_id = ctx.firm.id;
     let proposal = proposals::find(firm_id, opportunity_id, id).await?;
     user.authorize(ProposalPolicy::manage, firm_id).await?;
+    if accepted {
+        crate::services::sod::enforce(
+            firm_id,
+            user.id,
+            Some(proposal.created_by),
+            crate::services::sod::SodRule::ProposalApprove,
+            "Proposal",
+            proposal.id,
+        )
+        .await?;
+    }
     let today = proposals::today()?;
     proposals::expire(firm_id, opportunity_id, today).await?;
     db::transaction(async |_| proposals::resolve(&proposal, user.id, today, accepted).await).await?;
