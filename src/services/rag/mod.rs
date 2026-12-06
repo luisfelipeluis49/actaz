@@ -22,10 +22,16 @@ pub const DEFAULT_SEARCH_LIMIT: usize = 10;
 pub const MAX_SEARCH_LIMIT: usize = 50;
 
 /// Checks whether ERP AI features (including RAG indexing and search) are enabled for a firm.
-///
-/// TODO(#52): also check the firm's "IA no ERP" opt-in flag once #52 merges.
-pub fn is_ai_enabled(gemini: &Gemini, _firm_id: i64) -> bool {
-    gemini.is_configured()
+/// Uses the same effective predicate as the agent runtime (`GEMINI_API_KEY`, `GEMINI_PAID_SERVICES`,
+/// and the firm's "IA no ERP" opt-in).
+pub async fn is_ai_enabled(gemini: &Gemini, firm_id: i64) -> bool {
+    if !gemini.is_configured() {
+        return false;
+    }
+    let Ok(Some(firm)) = crate::models::Firm::find(firm_id).await else {
+        return false;
+    };
+    crate::services::agent_runtime::effective_erp_ai_enabled(gemini, Some(&firm))
 }
 
 /// Builds a `GeminiProvider` from config and an explicit or environment-appropriate transport.
@@ -97,7 +103,7 @@ pub async fn search(
         return Ok(Vec::new());
     }
     let config = laravel::config();
-    if !is_ai_enabled(config.section::<Gemini>(), firm_id) {
+    if !is_ai_enabled(config.section::<Gemini>(), firm_id).await {
         return Ok(Vec::new());
     }
     if FirmUser::query()

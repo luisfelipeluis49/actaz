@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::Semaphore;
 
+use crate::config::services::Gemini;
 use crate::models::agent_runtime::{
     RUN_STATUS_COMPLETED, RUN_STATUS_FAILED, RUN_STATUS_PARTIAL, RUN_STATUS_RUNNING, SUBTASK_STATUS_DONE,
     SUBTASK_STATUS_FAILED, SUBTASK_STATUS_QUEUED, SUBTASK_STATUS_RUNNING,
@@ -481,6 +482,7 @@ async fn run_subtask(
             continuation,
         });
 
+        let embedding_model = laravel::config().section::<Gemini>().embedding_model();
         for call in &completion.tool_calls {
             match Box::pin(execute_tool(
                 user,
@@ -489,6 +491,8 @@ async fn run_subtask(
                 subtask.id,
                 agent_type,
                 linked_case_id,
+                provider,
+                &embedding_model,
                 call,
             ))
             .await
@@ -574,7 +578,7 @@ async fn run_synthesiser(
         REGRAS OBRIGATÓRIAS:\n\
         1. Toda afirmação jurídica ou fática baseada em registros deve citar o identificador entre colchetes \
            exatamente como retornado pelas ferramentas (ex.: `[processo:12]`, `[prazo:34]`, `[publicacao:56]`, \
-           `[financeiro:12]`, `[documento:78]`).\n\
+           `[financeiro:12]`, `[documento:78]`, `[memoria:90]`).\n\
         2. Se fizer qualquer observação jurídica sem registro correspondente, marque explicitamente com `[sem fonte vinculada]`.\n\
         3. Se algum subagente falhou, informe claramente o que está faltando na resposta.\n\
         4. Apenas leia e proponha; nunca execute ou simule protocolamentos, envios ou assinaturas.";

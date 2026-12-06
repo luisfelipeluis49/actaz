@@ -8,11 +8,13 @@ use laravel::model::create;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::models::rag_chunk::{SOURCE_FIRM_MEMORY, SOURCE_LEGAL_CASE, SOURCE_PUBLICATION, SOURCE_VAULT_DOCUMENT};
 use crate::models::{
     AgentToolCall, CaseExpense, CaseFeeAgreement, CaseFeeEvent, Deadline, DeadlinePolicy, FinancePolicy, Publication,
     PublicationPolicy, User, VaultDocument, VaultDocumentPolicy,
 };
-use crate::services::agents::{ToolCall, ToolDefinition};
+use crate::services::agents::{DEFAULT_EMBEDDING_DIMENSIONS, LlmProvider, ToolCall, ToolDefinition};
+use crate::services::rag::{self, SearchFilters};
 
 use super::case_context::{CaseAccess, SEALED_PLACEHOLDER, can_view_cases, resolve_case};
 use super::registry::SubagentType;
@@ -79,10 +81,25 @@ fn tool_definition(name: &str) -> Option<ToolDefinition> {
             description: "Lista apenas os metadados dos documentos do Cofre vinculados ao processo.".to_string(),
             parameters: case_id_schema,
         }),
+        "buscar_documentos" => Some(ToolDefinition {
+            name: name.to_string(),
+            description: "Busca semântica em documentos do Cofre, processos, publicações e memória do escritório."
+                .to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "description": "Consulta semântica" },
+                    "legal_case_id": { "type": "integer", "description": "ID opcional do processo" },
+                    "source_types": { "type": "array", "items": { "type": "string" } }
+                },
+                "required": ["query"]
+            }),
+        }),
         _ => None,
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn execute_tool(
     user: &User,
     firm_id: i64,
@@ -90,6 +107,8 @@ pub async fn execute_tool(
     subtask_id: i64,
     agent_type: SubagentType,
     default_case_id: Option<i64>,
+    provider: &dyn LlmProvider,
+    embedding_model: &str,
     call: &ToolCall,
 ) -> laravel::Result<ToolExecutionOutput> {
     let requested_case_id = call
@@ -108,6 +127,8 @@ pub async fn execute_tool(
             result: json!({ "error": "Ferramenta não permitida para este agente." }),
             citations: Vec::new(),
         }
+    } else if call.name == "buscar_documentos" {
+        execute_rag_search(user, firm_id, provider, embedding_model, requested_case_id, call).await?
     } else if let Some(case_id) = requested_case_id {
         execute_case_tool(user, firm_id, &call.name, case_id).await?
     } else {
@@ -453,4 +474,118 @@ fn denied_output(message: &str) -> ToolExecutionOutput {
         result: json!({ "error": message }),
         citations: Vec::new(),
     }
+}
+
+async fn execute_rag_search(
+    user: &User,
+    firm_id: i64,
+    provider: &dyn LlmProvider,
+    embedding_model: &str,
+    requested_case_id: Option<i64>,
+    call: &ToolCall,
+) -> laravel::Result<ToolExecutionOutput> {
+    let query = call
+        .arguments
+        .get("query")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("");
+    if query.is_empty() {
+        return Ok(ToolExecutionOutput {
+            outcome: "error",
+            result: json!({ "error": "Informe query para buscar documentos." }),
+            citations: Vec::new(),
+        });
+    }
+
+    if let Some(case_id) = requested_case_id {
+        match resolve_case(user, firm_id, case_id).await? {
+            CaseAccess::NotFound => {
+                return Ok(ToolExecutionOutput {
+                    outcome: "not_found",
+                    result: json!({ "error": "Processo não encontrado." }),
+                    citations: Vec::new(),
+                });
+            }
+            CaseAccess::Sealed { id } => {
+                return Ok(ToolExecutionOutput {
+                    outcome: "sealed_placeholder",
+                    result: json!({
+                        "legal_case_id": id,
+                        "sealed": true,
+                        "message": SEALED_PLACEHOLDER,
+                    }),
+                    citations: vec![ToolCitation {
+                        ref_key: format!("processo:{id}"),
+                        kind: "processo".to_string(),
+                        id,
+                        label: format!("{SEALED_PLACEHOLDER} (#{id})"),
+                        href: format!("/erp/juridico/cases/{id}"),
+                    }],
+                });
+            }
+            CaseAccess::Open(_) => {}
+        }
+    }
+
+    let source_types = call
+        .arguments
+        .get("source_types")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+
+    let hits = rag::search(
+        user,
+        firm_id,
+        provider,
+        embedding_model,
+        DEFAULT_EMBEDDING_DIMENSIONS,
+        query,
+        SearchFilters {
+            legal_case_id: requested_case_id,
+            source_types,
+            limit: rag::DEFAULT_SEARCH_LIMIT,
+        },
+    )
+    .await?;
+
+    let mut citations = Vec::with_capacity(hits.len());
+    let mut items = Vec::with_capacity(hits.len());
+    for hit in hits {
+        let (kind, href) = match hit.source_type.as_str() {
+            SOURCE_LEGAL_CASE => ("processo", format!("/erp/juridico/cases/{}", hit.source_id)),
+            SOURCE_PUBLICATION => ("publicacao", format!("/erp/juridico/publicacoes/{}", hit.source_id)),
+            SOURCE_VAULT_DOCUMENT => ("documento", "/erp/juridico/documentos".to_string()),
+            SOURCE_FIRM_MEMORY => ("memoria", "/erp/juridico/memoria".to_string()),
+            _ => continue,
+        };
+        let ref_key = format!("{kind}:{}", hit.source_id);
+        citations.push(ToolCitation {
+            ref_key: ref_key.clone(),
+            kind: kind.to_string(),
+            id: hit.source_id,
+            label: hit.title.clone(),
+            href,
+        });
+        items.push(json!({
+            "source_ref": ref_key,
+            "source_type": hit.source_type,
+            "source_id": hit.source_id,
+            "legal_case_id": hit.legal_case_id,
+            "title": hit.title,
+            "snippet": hit.snippet,
+            "distance": hit.distance,
+        }));
+    }
+
+    Ok(ToolExecutionOutput {
+        outcome: "ok",
+        result: json!({ "hits": items }),
+        citations,
+    })
 }

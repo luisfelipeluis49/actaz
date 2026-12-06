@@ -297,7 +297,6 @@ async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) -> laravel::R
         .select_as::<(String, String)>()
         .await?;
 
-<<<<<<< HEAD
         db::query!(
             "DELETE FROM rag_chunks rc
              WHERE (
