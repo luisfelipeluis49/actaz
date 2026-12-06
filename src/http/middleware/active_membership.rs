@@ -30,13 +30,28 @@ async fn check_active_membership(request: &Request) -> laravel::Result<()> {
     }
 
     let user_id = user.id;
-    let membership = db::query!(
-        "SELECT id, last_accessed_at FROM firm_user
-         WHERE user_id = {user_id} AND active = true AND status = 'ativo' AND removed_at IS NULL
-         ORDER BY id ASC LIMIT 1"
-    )
-    .select_one_as::<(i64, Option<Timestamp>)>()
-    .await?;
+    let current_firm_id = request
+        .session()
+        .ok()
+        .and_then(|session| session.get::<i64>("current_firm_id"));
+    let membership = if let Some(firm_id) = current_firm_id {
+        db::query!(
+            "SELECT id, last_accessed_at FROM firm_user
+             WHERE user_id = {user_id} AND firm_id = {firm_id}
+               AND active = true AND status = 'ativo' AND removed_at IS NULL
+             LIMIT 1"
+        )
+        .select_one_as::<(i64, Option<Timestamp>)>()
+        .await?
+    } else {
+        db::query!(
+            "SELECT id, last_accessed_at FROM firm_user
+             WHERE user_id = {user_id} AND active = true AND status = 'ativo' AND removed_at IS NULL
+             ORDER BY id ASC LIMIT 1"
+        )
+        .select_one_as::<(i64, Option<Timestamp>)>()
+        .await?
+    };
 
     let Some((membership_id, last_accessed_at)) = membership else {
         if let Ok(session) = request.session() {

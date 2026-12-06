@@ -72,7 +72,8 @@ pub struct UpdateMemberProfileInput {
     pub profile_id: i64,
     supervision_kind: Option<String>,
     supervisor_membership_id: Option<i64>,
-    revision: Option<i64>,
+    #[validate(required)]
+    pub revision: i64,
 }
 
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Response> {
@@ -243,25 +244,30 @@ pub async fn update(
                 ));
             }
         }
-        let updated_id = if let Some(expected_rev) = input.revision {
-            query!(
-                "UPDATE firm_user SET profile_id = {input.profile_id}, supervision_kind = {kind},
-                supervisor_membership_id = {input.supervisor_membership_id}, revision = revision + 1, updated_at = now()
-                WHERE firm_id = {firm_id} AND id = {member_id} AND removed_at IS NULL AND revision = {expected_rev}
-                RETURNING id"
+        if input.profile_id != member.profile_id {
+            let new_profile_has_admin = query!(
+                "SELECT 1 FROM profile_permission pp
+                 JOIN permissions p ON p.id = pp.permission_id
+                 WHERE pp.profile_id = {input.profile_id}
+                   AND p.key IN ('adm.users.manage', 'equipe.gerir')
+                 LIMIT 1"
             )
-            .scalar::<i64>()
+            .scalar::<i32>()
             .await?
-        } else {
-            query!(
-                "UPDATE firm_user SET profile_id = {input.profile_id}, supervision_kind = {kind},
-                supervisor_membership_id = {input.supervisor_membership_id}, revision = revision + 1, updated_at = now()
-                WHERE firm_id = {firm_id} AND id = {member_id} AND removed_at IS NULL
-                RETURNING id"
-            )
-            .scalar::<i64>()
-            .await?
-        };
+            .is_some();
+            if !new_profile_has_admin {
+                user_lifecycle::ensure_not_last_active_admin(firm_id, &member).await?;
+            }
+        }
+        let expected_rev = input.revision;
+        let updated_id = query!(
+            "UPDATE firm_user SET profile_id = {input.profile_id}, supervision_kind = {kind},
+            supervisor_membership_id = {input.supervisor_membership_id}, revision = revision + 1, updated_at = now()
+            WHERE firm_id = {firm_id} AND id = {member_id} AND removed_at IS NULL AND revision = {expected_rev}
+            RETURNING id"
+        )
+        .scalar::<i64>()
+        .await?;
         if updated_id.is_none() {
             return Err(member_error(
                 "Os dados deste membro foram alterados em outra aba. Atualize a página e tente novamente.",

@@ -597,6 +597,12 @@ async fn settle_title(
     ensure_exists(ctx.firm.id, "finance_titles", id).await?;
     ensure_title_case_visible(&user, ctx.firm.id, id).await?;
     let kind = finance_title_kind(ctx.firm.id, id).await?;
+    let targets: TitleSettlementTargets = request.parse()?;
+    if let Some(account_id) = target_id(targets.account_id.as_ref()) {
+        ensure_exists(ctx.firm.id, "finance_accounts", account_id).await?;
+    }
+    let input: TitleSettlementInput = request.parse()?;
+    ensure_exists(ctx.firm.id, "finance_accounts", input.account_id).await?;
     let creator_user_id = db::query!(
         "SELECT fu.user_id FROM finance_titles t
          JOIN firm_user fu ON fu.firm_id = t.firm_id AND fu.id = t.created_by
@@ -613,12 +619,6 @@ async fn settle_title(
         id,
     )
     .await?;
-    let targets: TitleSettlementTargets = request.parse()?;
-    if let Some(account_id) = target_id(targets.account_id.as_ref()) {
-        ensure_exists(ctx.firm.id, "finance_accounts", account_id).await?;
-    }
-    let input: TitleSettlementInput = request.parse()?;
-    ensure_exists(ctx.firm.id, "finance_accounts", input.account_id).await?;
     let principal = finance::parse_brl_cents(&input.principal_brl);
     let extra = finance::parse_brl_cents(&input.acrescimo_brl);
     let discount = finance::parse_brl_cents(&input.desconto_brl);

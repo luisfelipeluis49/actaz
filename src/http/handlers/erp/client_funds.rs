@@ -627,10 +627,55 @@ async fn store_statement(Authenticated(user): Authenticated<User>, request: Requ
         crate::services::sod::enforce(
             ctx.firm.id,
             user.id,
-            requester_user_id,
+            requester_user_id.or(Some(user.id)),
             crate::services::sod::SodRule::ClientFundsRelease,
             "FeeRetentionAuthorization",
             auth_id,
+        )
+        .await?;
+    } else if let Some(agreement_id) = case_fee_agreement_id {
+        let creator_user_id = db::query!(
+            "SELECT fu.user_id FROM case_fee_agreements a
+             JOIN firm_user fu ON fu.firm_id = a.firm_id AND fu.id = a.created_by
+             WHERE a.firm_id = {ctx.firm.id} AND a.id = {agreement_id}"
+        )
+        .scalar::<i64>()
+        .await?;
+        crate::services::sod::enforce(
+            ctx.firm.id,
+            user.id,
+            creator_user_id.or(Some(user.id)),
+            crate::services::sod::SodRule::ClientFundsRelease,
+            "CaseFeeAgreement",
+            agreement_id,
+        )
+        .await?;
+    } else if let Some(&first_receipt_id) = receipt_ids.first() {
+        let mut creators = Vec::with_capacity(receipt_ids.len());
+        for &rid in &receipt_ids {
+            if let Some(uid) = db::query!(
+                "SELECT fu.user_id FROM client_fund_receipts r
+                 JOIN firm_user fu ON fu.firm_id = r.firm_id AND fu.id = r.created_by
+                 WHERE r.firm_id = {ctx.firm.id} AND r.id = {rid}"
+            )
+            .scalar::<i64>()
+            .await?
+            {
+                creators.push(uid);
+            }
+        }
+        let creator_user_id = if creators.is_empty() || creators.contains(&user.id) {
+            Some(user.id)
+        } else {
+            creators.first().copied()
+        };
+        crate::services::sod::enforce(
+            ctx.firm.id,
+            user.id,
+            creator_user_id,
+            crate::services::sod::SodRule::ClientFundsRelease,
+            "ClientFundReceipt",
+            first_receipt_id,
         )
         .await?;
     }

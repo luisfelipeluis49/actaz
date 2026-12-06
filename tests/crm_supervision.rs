@@ -134,10 +134,11 @@ async fn rejects_ineligible_supervisors(app: Application) -> laravel::Result<()>
         .update()
         .await?;
     // Self, another firm, a Collaborator and an inactive lawyer are all refused.
+    let assistant_rev = FirmUser::find_or_fail(demo.assistant_id).await?.revision;
     for id in [demo.assistant_id, foreign.id, collaborator.id, lawyer.id] {
         app.patch(format!("/adm/users/{}", demo.assistant_id))
             .acting_as(&demo.admin)
-            .json(json!({"profile_id": demo.profile_id, "supervision_kind": "estagiario", "supervisor_membership_id": id}))
+            .json(json!({"profile_id": demo.profile_id, "supervision_kind": "estagiario", "supervisor_membership_id": id, "revision": assistant_rev}))
             .await
             .assert_status(422);
     }

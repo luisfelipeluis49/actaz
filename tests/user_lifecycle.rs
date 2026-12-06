@@ -437,7 +437,20 @@ async fn sod_rules_overrides_and_profile_save_warning(app: Application) -> larav
         .is_err()
     );
 
-    // HTTP SoD check on secrecy lift -> case release
+    // HTTP SoD check on secrecy lift -> case release (with a second admin present in firm_a)
+    let admin_a2 = create!(User::factory() {
+        name: "Admin A2",
+        email: "admin-a2@gammarogoncalves.com.br",
+    })
+    .await?;
+    create!(FirmUser {
+        firm_id: firm_a.id,
+        user_id: admin_a2.id,
+        profile_id: admin_prof.id,
+        active: true,
+        status: MEMBER_STATUS_ACTIVE.to_string(),
+    })
+    .await?;
     let sealed_case = create!(LegalCase::factory() {
         firm_id: firm_a.id,
         title: "Processo Sigiloso SoD",
@@ -504,6 +517,325 @@ async fn access_review_dormant_detection_confirm_and_csv(app: Application) -> la
     let csv_res = app.get("/adm/users/revisao-acessos.csv").acting_as(&admin_a).await;
     csv_res.assert_ok().assert_header("cache-control", "private, no-store");
     assert!(csv_res.text().contains("membro_id,usuario_id,nome,email"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn existing_account_invite_prevents_takeover_and_throttles(app: Application) -> laravel::Result<()> {
+    let (_firm_a, firm_b, _admin_a, autonomous_a, admin_b, _admin_prof, autonomous_prof) = setup(&app).await?;
+    let mail = laravel::mail::fake();
+
+    // Invite existing verified user (autonomous_a) to firm_b
+    app.post("/adm/users/convites")
+        .acting_as(&admin_b)
+        .form([
+            ("name", "Nome Atacante".to_string()),
+            ("email", autonomous_a.email.clone()),
+            ("profile_id", autonomous_prof.id.to_string()),
+        ])
+        .await
+        .assert_redirect_to("/adm/users");
+
+    let sent = mail.sent::<MemberInviteMail>();
+    let accept_url = &sent.last().unwrap().mailable().accept_url;
+    let token = accept_url.split("/convites/").nth(1).unwrap().to_string();
+
+    // GET /convites/{token} masks email and does not reveal existing user's full email/name
+    let show_res = app.get(format!("/convites/{token}")).await;
+    show_res
+        .assert_ok()
+        .assert_inertia()
+        .component("Auth/AcceptInvite")
+        .equals("is_existing_user", true)
+        .equals("masked_email", "a***@gammarogoncalves.com.br");
+    assert!(!show_res.text().contains("autonomo@gammarogoncalves.com.br"));
+
+    // Attacker trying to set a new password or supply wrong current_password is refused; victim's password unchanged
+    app.post(format!("/convites/{token}"))
+        .form([
+            ("name", "Hacked"),
+            ("password", "NewAttackerPass!123"),
+            ("password_confirmation", "NewAttackerPass!123"),
+        ])
+        .await
+        .assert_invalid(&["current_password"]);
+
+    app.post(format!("/convites/{token}"))
+        .form([("current_password", "wrong-password")])
+        .await
+        .assert_invalid(&["current_password"]);
+
+    // Victim can still log in with original password
+    app.post("/login")
+        .form([("email", autonomous_a.email.as_str()), ("password", "password")])
+        .await
+        .assert_redirect();
+
+    // Victim accepts using their current_password; name & password remain unchanged
+    app.post(format!("/convites/{token}"))
+        .form([("current_password", "password")])
+        .await
+        .assert_redirect_to("/erp");
+
+    let membership_b = FirmUser::active_in_firm(autonomous_a.id, firm_b.id).await?;
+    assert!(membership_b.is_some());
+    let reloaded = User::find_or_fail(autonomous_a.id).await?;
+    assert_eq!(reloaded.name, autonomous_a.name);
+
+    // Rate limit on /convites/{token} (per_minute(10))
+    for _ in 0..8 {
+        let _ = app.get("/convites/rate-limit-probe").await;
+    }
+    let throttled = app.get("/convites/rate-limit-probe").await;
+    throttled.assert_status(429);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn last_admin_demotion_sequential_lock_and_required_revision(app: Application) -> laravel::Result<()> {
+    let (_firm_a, firm_b, _admin_a, _autonomous_a, admin_b, admin_prof, _autonomous_prof) = setup(&app).await?;
+    let collab_prof = Profile::query()
+        .filter(Profile::name.eq("Collaborator"))
+        .first_or_fail()
+        .await?;
+    let admin_b_m = FirmUser::active_in_firm(admin_b.id, firm_b.id).await?.unwrap();
+
+    // Missing revision is rejected (422)
+    app.patch(format!("/adm/users/{}", admin_b_m.id))
+        .acting_as(&admin_b)
+        .form([("profile_id", collab_prof.id.to_string())])
+        .await
+        .assert_invalid(&["revision"]);
+
+    // Demoting last active admin is refused
+    app.patch(format!("/adm/users/{}", admin_b_m.id))
+        .acting_as(&admin_b)
+        .form([
+            ("profile_id", collab_prof.id.to_string()),
+            ("revision", admin_b_m.revision.to_string()),
+        ])
+        .await
+        .assert_invalid(&["member"]);
+
+    // Add a second admin to firm_b; sequential-lock attempts can never leave zero admins
+    let admin_b2 = create!(User::factory() {
+        name: "Admin B2",
+        email: "admin-b2@escritorio-b.com.br",
+    })
+    .await?;
+    let admin_b2_m = create!(FirmUser {
+        firm_id: firm_b.id,
+        user_id: admin_b2.id,
+        profile_id: admin_prof.id,
+        active: true,
+        status: MEMBER_STATUS_ACTIVE.to_string(),
+    })
+    .await?;
+
+    // First suspension succeeds (admin_b2 suspends admin_b)
+    user_lifecycle::suspend_member(firm_b.id, admin_b2.id, admin_b_m.id, admin_b_m.revision, "Saída").await?;
+    // Second suspension (even by a third actor) cannot suspend the remaining last active admin
+    let third = create!(User::factory() {
+        name: "Colab B",
+        email: "colab-b@escritorio-b.com.br",
+    })
+    .await?;
+    create!(FirmUser {
+        firm_id: firm_b.id,
+        user_id: third.id,
+        profile_id: collab_prof.id,
+        active: true,
+        status: MEMBER_STATUS_ACTIVE.to_string(),
+    })
+    .await?;
+    assert!(
+        user_lifecycle::suspend_member(firm_b.id, third.id, admin_b2_m.id, admin_b2_m.revision, "Saída")
+            .await
+            .is_err()
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn multi_firm_revocation_both_directions(app: Application) -> laravel::Result<()> {
+    let (firm_a, firm_b, admin_a, autonomous_a, _admin_b, _admin_prof, autonomous_prof) = setup(&app).await?;
+    let auto_m_a = FirmUser::active_in_firm(autonomous_a.id, firm_a.id).await?.unwrap();
+    create!(FirmUser {
+        firm_id: firm_b.id,
+        user_id: autonomous_a.id,
+        profile_id: autonomous_prof.id,
+        active: true,
+        status: MEMBER_STATUS_ACTIVE.to_string(),
+    })
+    .await?;
+
+    // Direction 1: user has session in firm_b; suspended in firm_a -> sessions stay and firm_b keeps working
+    db::query!(
+        "INSERT INTO sessions (id, user_id, payload, last_activity) VALUES ('sess-multi-b', {autonomous_a.id}, 'payload', now())"
+    )
+    .statement()
+    .await?;
+    user_lifecycle::suspend_member(firm_a.id, admin_a.id, auto_m_a.id, auto_m_a.revision, "Suspenso em A").await?;
+    let sess_count: i64 = db::query!("SELECT count(*) FROM sessions WHERE user_id = {autonomous_a.id}")
+        .scalar()
+        .await?
+        .unwrap_or(0);
+    assert_eq!(sess_count, 1);
+
+    app.get("/erp")
+        .with_session(json!({ "current_firm_id": firm_b.id }))
+        .acting_as(&autonomous_a)
+        .await
+        .assert_ok();
+
+    // Direction 2: user's session is scoped to firm_a (suspended) -> rejected with 403 even though active in firm_b
+    app.get("/erp")
+        .with_session(json!({ "current_firm_id": firm_a.id }))
+        .acting_as(&autonomous_a)
+        .await
+        .assert_forbidden();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn erasure_decision_and_client_funds_no_auth_sod(app: Application) -> laravel::Result<()> {
+    let (firm_a, _firm_b, admin_a, autonomous_a, _admin_b, _admin_prof, _autonomous_prof) = setup(&app).await?;
+
+    // ErasureRequestDecide SoD
+    let case_a = create!(LegalCase::factory() {
+        firm_id: firm_a.id,
+        title: "Caso Eliminação SoD",
+    })
+    .await?;
+    app.post(format!("/erp/juridico/cases/{}/pedidos-eliminacao", case_a.id))
+        .acting_as(&admin_a)
+        .form([
+            ("received_on", "2026-12-01".to_string()),
+            ("requested_by_user_id", admin_a.id.to_string()),
+        ])
+        .await
+        .assert_invalid(&["sod"]);
+
+    app.post(format!("/erp/juridico/cases/{}/pedidos-eliminacao", case_a.id))
+        .acting_as(&admin_a)
+        .form([
+            ("received_on", "2026-12-01".to_string()),
+            ("requested_by_user_id", autonomous_a.id.to_string()),
+        ])
+        .await
+        .assert_redirect();
+
+    sod::relax_rule(
+        firm_a.id,
+        admin_a.id,
+        SodRule::ErasureRequestDecide,
+        "Escritório individual sem segundo administrador.",
+    )
+    .await?;
+    app.post(format!("/erp/juridico/cases/{}/pedidos-eliminacao", case_a.id))
+        .acting_as(&admin_a)
+        .form([
+            ("received_on", "2026-12-01".to_string()),
+            ("requested_by_user_id", admin_a.id.to_string()),
+        ])
+        .await
+        .assert_redirect();
+    app.assert_database_has(
+        "activity_log",
+        json!({
+            "firm_id": firm_a.id,
+            "action": "sod.override_used",
+            "subject_id": case_a.id,
+        }),
+    )
+    .await;
+
+    // ClientFundsRelease SoD when authorization_id is None (via receipt creator)
+    let client = create!(Contact::factory() {
+        firm_id: firm_a.id,
+        contact_type: "client",
+        name: "Cliente Valores",
+    })
+    .await?;
+    let admin_m = FirmUser::active_in_firm(admin_a.id, firm_a.id).await?.unwrap();
+    let holding_id = app::services::finance::create_account(
+        firm_a.id,
+        app::services::finance::NewAccount {
+            kind: "transitoria_terceiros",
+            name: "Conta Cliente",
+            bank_code: None,
+            branch: None,
+            account_number: None,
+            opening_balance_cents: 0,
+            opened_on: "2027-01-01",
+            audit_user_id: admin_a.id,
+        },
+    )
+    .await?;
+    let firm_acc_id = app::services::finance::create_account(
+        firm_a.id,
+        app::services::finance::NewAccount {
+            kind: "banco",
+            name: "Conta Escritório",
+            bank_code: None,
+            branch: None,
+            account_number: None,
+            opening_balance_cents: 0,
+            opened_on: "2027-01-01",
+            audit_user_id: admin_a.id,
+        },
+    )
+    .await?;
+    let dest_id = app::services::finance::create_account(
+        firm_a.id,
+        app::services::finance::NewAccount {
+            kind: "banco",
+            name: "Destino",
+            bank_code: None,
+            branch: None,
+            account_number: None,
+            opening_balance_cents: 0,
+            opened_on: "2027-01-01",
+            audit_user_id: admin_a.id,
+        },
+    )
+    .await?;
+    let receipt_id = app::services::client_funds::create_receipt(
+        firm_a.id,
+        app::services::client_funds::NewReceipt {
+            contact_id: client.id,
+            legal_case_id: None,
+            origin: "levantamento",
+            gross_cents: 10_000,
+            cleared_on: "2026-12-01",
+            account_id: holding_id,
+            description: "Depósito judicial",
+            created_by: admin_m.id,
+            audit_user_id: admin_a.id,
+        },
+    )
+    .await?;
+
+    app.post("/erp/financeiro/valores-de-terceiros/prestacoes")
+        .acting_as(&admin_a)
+        .json(json!({
+            "receipt_ids": [receipt_id],
+            "fee_cents": "0",
+            "tax_cents": "0",
+            "holding_account_id": holding_id,
+            "firm_account_id": firm_acc_id,
+            "destination_account_id": dest_id,
+            "transferred_on": "2026-12-02",
+            "proof_reference": "TED-001",
+            "expense_ids": [],
+            "fee_title_ids": [],
+        }))
+        .await
+        .assert_invalid(&["sod"]);
 
     Ok(())
 }

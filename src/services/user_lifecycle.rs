@@ -20,6 +20,24 @@ pub const INVITE_TTL_DAYS: i64 = 7;
 pub const DORMANT_DAYS: i64 = 90;
 const USERS_MANAGE_PERMISSION: &str = "adm.users.manage";
 
+pub fn mask_email(email: &str) -> String {
+    let Some((local, domain)) = email.split_once('@') else {
+        return "***".to_string();
+    };
+    let first = local.chars().next().unwrap_or('*');
+    format!("{first}***@{domain}")
+}
+
+pub async fn is_existing_account(user: &User) -> laravel::Result<bool> {
+    if user.email_verified_at.is_some() {
+        return Ok(true);
+    }
+    FirmUser::query()
+        .filter(FirmUser::user_id.eq(user.id) & FirmUser::status.ne(MEMBER_STATUS_INVITED))
+        .exists()
+        .await
+}
+
 pub fn hash_invite_token(raw: &str) -> String {
     hex::encode(sha2::Sha256::digest(raw.as_bytes()))
 }
@@ -59,12 +77,15 @@ pub async fn revoke_member_access(firm_id: i64, user_id: i64) -> laravel::Result
         .delete()
         .await?;
 
-    db::query!("UPDATE users SET remember_token = NULL, updated_at = {now} WHERE id = {user_id}")
-        .update()
-        .await?;
-    db::query!("DELETE FROM sessions WHERE user_id = {user_id}")
-        .delete()
-        .await?;
+    let has_other_active_firm = FirmUser::active_for_user(user_id).await?.is_some();
+    if !has_other_active_firm {
+        db::query!("UPDATE users SET remember_token = NULL, updated_at = {now} WHERE id = {user_id}")
+            .update()
+            .await?;
+        db::query!("DELETE FROM sessions WHERE user_id = {user_id}")
+            .delete()
+            .await?;
+    }
 
     Ok(())
 }
@@ -358,7 +379,7 @@ pub async fn find_pending_invite_by_token(raw_token: &str) -> laravel::Result<Op
     Ok(Some(membership))
 }
 
-pub async fn accept_invite(
+pub async fn accept_new_user_invite(
     raw_token: &str,
     name: Option<&str>,
     password: &laravel::hash::Password,
@@ -369,6 +390,14 @@ pub async fn accept_invite(
     let Some(membership) = find_pending_invite_by_token(raw_token).await? else {
         return Err(field_error("token", "Este convite é inválido ou já expirou."));
     };
+
+    let mut user = User::find_or_fail(membership.user_id).await?;
+    if is_existing_account(&user).await? {
+        return Err(field_error(
+            "token",
+            "Esta conta já existe. Autentique-se com sua senha atual para aceitar o convite.",
+        ));
+    }
 
     let claimed = db::query!(
         "UPDATE firm_user
@@ -386,7 +415,6 @@ pub async fn accept_invite(
         return Err(field_error("token", "Este convite já foi utilizado ou expirou."));
     }
 
-    let mut user = User::find_or_fail(membership.user_id).await?;
     let next_name = name
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -416,6 +444,54 @@ pub async fn accept_invite(
     Ok(user)
 }
 
+pub async fn accept_existing_user_invite(raw_token: &str, authenticated_user_id: i64) -> laravel::Result<User> {
+    let token_hash = hash_invite_token(raw_token);
+    let now = laravel::now();
+
+    let Some(membership) = find_pending_invite_by_token(raw_token).await? else {
+        return Err(field_error("token", "Este convite é inválido ou já expirou."));
+    };
+    if membership.user_id != authenticated_user_id {
+        return Err(field_error(
+            "token",
+            "Este convite pertence a outro usuário. Autentique-se com a conta convidada.",
+        ));
+    }
+
+    let claimed = db::query!(
+        "UPDATE firm_user
+         SET status = {MEMBER_STATUS_ACTIVE}, active = true, accepted_at = {now},
+             invite_token_hash = NULL, invite_expires_at = NULL,
+             last_accessed_at = {now}, revision = revision + 1, updated_at = {now}
+         WHERE id = {membership.id} AND user_id = {authenticated_user_id}
+           AND status = {MEMBER_STATUS_INVITED}
+           AND invite_token_hash = {token_hash} AND invite_expires_at > {now}
+         RETURNING id"
+    )
+    .scalar::<i64>()
+    .await?;
+
+    if claimed.is_none() {
+        return Err(field_error("token", "Este convite já foi utilizado ou expirou."));
+    }
+
+    let user = User::find_or_fail(authenticated_user_id).await?;
+
+    record_activity(
+        Some(membership.firm_id),
+        Some(user.id),
+        "firm_user.invite_accepted",
+        Some("User"),
+        Some(user.id),
+        json!({
+            "membership_id": membership.id,
+        }),
+    )
+    .await?;
+
+    Ok(user)
+}
+
 pub async fn suspend_member(
     firm_id: i64,
     actor_user_id: i64,
@@ -423,61 +499,69 @@ pub async fn suspend_member(
     expected_revision: i64,
     reason: &str,
 ) -> laravel::Result<()> {
-    let Some(membership) = FirmUser::query()
-        .filter(FirmUser::id.eq(member_id) & FirmUser::firm_id.eq(firm_id))
-        .first()
-        .await?
-    else {
-        return Err(laravel::abort(404));
-    };
-
-    if membership.removed_at.is_some() || membership.status == MEMBER_STATUS_REMOVED {
-        return Err(member_error("Este membro já foi removido do escritório."));
-    }
-    if membership.user_id == actor_user_id {
-        return Err(member_error("Você não pode suspender a si mesmo do escritório."));
-    }
-    if membership.status != MEMBER_STATUS_ACTIVE {
-        return Err(member_error("Apenas membros ativos podem ser suspensos."));
-    }
-
-    ensure_not_last_active_admin(firm_id, &membership).await?;
-
     let trimmed_reason = reason.trim();
     if trimmed_reason.is_empty() {
         return Err(field_error("reason", "Informe o motivo da suspensão."));
     }
 
     let now = laravel::now();
-    let updated_id = db::query!(
-        "UPDATE firm_user
-         SET active = false, status = {MEMBER_STATUS_SUSPENDED},
-             suspended_at = {now}, suspended_by_user_id = {actor_user_id},
-             suspension_reason = {trimmed_reason}, revision = revision + 1, updated_at = {now}
-         WHERE id = {member_id} AND firm_id = {firm_id}
-           AND status = {MEMBER_STATUS_ACTIVE} AND removed_at IS NULL
-           AND revision = {expected_revision}
-         RETURNING id"
-    )
-    .scalar::<i64>()
+    let target_user_id = db::transaction(async |tx| {
+        crm_funnel::lock_funnel(tx, firm_id).await?;
+        let Some(membership) = tx
+            .query("SELECT * FROM firm_user WHERE id = $1 AND firm_id = $2 FOR UPDATE")
+            .bind(member_id)
+            .bind(firm_id)
+            .select_one_as::<FirmUser>()
+            .await?
+        else {
+            return Err(laravel::abort(404));
+        };
+
+        if membership.removed_at.is_some() || membership.status == MEMBER_STATUS_REMOVED {
+            return Err(member_error("Este membro já foi removido do escritório."));
+        }
+        if membership.user_id == actor_user_id {
+            return Err(member_error("Você não pode suspender a si mesmo do escritório."));
+        }
+        if membership.status != MEMBER_STATUS_ACTIVE {
+            return Err(member_error("Apenas membros ativos podem ser suspensos."));
+        }
+
+        ensure_not_last_active_admin(firm_id, &membership).await?;
+
+        let updated_id = db::query!(
+            "UPDATE firm_user
+             SET active = false, status = {MEMBER_STATUS_SUSPENDED},
+                 suspended_at = {now}, suspended_by_user_id = {actor_user_id},
+                 suspension_reason = {trimmed_reason}, revision = revision + 1, updated_at = {now}
+             WHERE id = {member_id} AND firm_id = {firm_id}
+               AND status = {MEMBER_STATUS_ACTIVE} AND removed_at IS NULL
+               AND revision = {expected_revision}
+             RETURNING id"
+        )
+        .scalar::<i64>()
+        .await?;
+
+        if updated_id.is_none() {
+            return Err(member_error(
+                "Os dados deste membro foram alterados em outra aba. Atualize a página e tente novamente.",
+            ));
+        }
+
+        Ok::<_, laravel::Error>(membership.user_id)
+    })
     .await?;
 
-    if updated_id.is_none() {
-        return Err(member_error(
-            "Os dados deste membro foram alterados em outra aba. Atualize a página e tente novamente.",
-        ));
-    }
-
-    revoke_member_access(firm_id, membership.user_id).await?;
+    revoke_member_access(firm_id, target_user_id).await?;
 
     record_activity(
         Some(firm_id),
         Some(actor_user_id),
         "firm_user.suspended",
         Some("User"),
-        Some(membership.user_id),
+        Some(target_user_id),
         json!({
-            "membership_id": membership.id,
+            "membership_id": member_id,
             "reason": trimmed_reason,
         }),
     )

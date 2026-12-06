@@ -74,8 +74,12 @@ pub fn routes(route: &mut Router) {
             });
         });
 
-    route.get("/convites/{token}", invites::show);
-    route.post("/convites/{token}", invites::store);
+    route
+        .get("/convites/{token}", invites::show)
+        .middleware(Throttle::per_minute(10).bucket("invite-accept"));
+    route
+        .post("/convites/{token}", invites::store)
+        .middleware(Throttle::per_minute(10).bucket("invite-accept"));
 
     route.middleware(RedirectIfAuthenticated).group(|route| {
         route.get("/login", auth::show_login);

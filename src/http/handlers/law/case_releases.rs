@@ -35,15 +35,29 @@ pub async fn store(
     if legal_case.secrecy_lifted_on.is_none() {
         return Err(laravel::abort(409));
     }
-    crate::services::sod::enforce(
-        ctx.firm.id,
-        user.id,
-        legal_case.secrecy_lifted_by_user_id,
-        crate::services::sod::SodRule::SecrecyLiftDecide,
-        "LegalCase",
-        legal_case.id,
+    let has_other_seal_manager = laravel::db::query!(
+        "SELECT 1 FROM firm_user fu
+         JOIN profile_permission pp ON pp.profile_id = fu.profile_id
+         JOIN permissions p ON p.id = pp.permission_id
+         WHERE fu.firm_id = {ctx.firm.id} AND fu.user_id <> {user.id}
+           AND fu.active = true AND fu.status = 'ativo' AND fu.removed_at IS NULL
+           AND p.key = 'law.cases.sealed.manage'
+         LIMIT 1"
     )
-    .await?;
+    .scalar::<i32>()
+    .await?
+    .is_some();
+    if has_other_seal_manager {
+        crate::services::sod::enforce(
+            ctx.firm.id,
+            user.id,
+            legal_case.secrecy_lifted_by_user_id,
+            crate::services::sod::SodRule::SecrecyLiftDecide,
+            "LegalCase",
+            legal_case.id,
+        )
+        .await?;
+    }
 
     let was_strict = legal_case.strict_seal;
     legal_case.unseal().await?;

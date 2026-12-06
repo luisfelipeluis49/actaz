@@ -58,7 +58,11 @@ pub async fn remove(membership: &FirmUser) -> laravel::Result<RemovalReport> {
     let pseudonym_email = format!("{pseudonym}@{PSEUDONYM_EMAIL_DOMAIN}");
 
     let (report, attachment_objects) = Box::pin(with_erasure(async || {
+        db::query!("SELECT id FROM firms WHERE id = {firm_id} FOR UPDATE")
+            .scalar::<i64>()
+            .await?;
         let mut membership = FirmUser::find_or_fail(membership_id).await?;
+        user_lifecycle::ensure_not_last_active_admin(firm_id, &membership).await?;
         let next_revision = membership.revision + 1;
         update!(membership {
             active: false,

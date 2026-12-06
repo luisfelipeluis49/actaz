@@ -14,18 +14,18 @@ ActaZ already has two-tier RBAC (`profiles`, `permissions`, `profile_permission`
 ### 1. Firm Membership Lifecycle (`firm_user`)
 
 - **States:** `convidado` (invited, `active = false`), `ativo` (`active = true`), `suspenso` (`active = false`, `suspended_at` set), and `removido` (`active = false`, `removed_at` set, never reactivated).
-- **Invites:** `invite_token_hash` stores only the SHA-256 hex digest of a 48-char CSPRNG token (`invite_expires_at = invited_at + 7 days`). Acceptance (`/convites/{token}`) atomically claims the `convidado` row (`WHERE status = 'convidado' AND invite_token_hash = ... AND invite_expires_at > now()`), sets the user's password and `email_verified_at`, and transitions the membership to `ativo`. Pending invites can be resent or cancelled by an admin.
-- **Protections:** A member cannot suspend or remove themselves, nor suspend or remove the last active admin (`adm.users.manage` / `equipe.gerir`) of the firm. Profile and lifecycle mutations carry an optimistic `revision` column (stale-tab guard).
+- **Invites:** `invite_token_hash` stores only the SHA-256 hex digest of a 48-char CSPRNG token (`invite_expires_at = invited_at + 7 days`). `GET` and `POST /convites/{token}` are rate-limited (`Throttle::per_minute(10)`). For brand-new users, acceptance atomically claims the `convidado` row and sets their name, password, and `email_verified_at`. For existing accounts (`email_verified_at IS NOT NULL` or prior non-invited membership), `GET /convites/{token}` reveals only the firm name and a masked e-mail, and acceptance requires either an active session as that user or their `current_password` without ever modifying `users.password` or `users.name`. Pending invites can be resent or cancelled by an admin.
+- **Protections:** A member cannot suspend or remove themselves, nor suspend, remove, or demote (removing `adm.users.manage` and `equipe.gerir`) the last active admin of the firm; `ensure_not_last_active_admin` and the mutation run inside a single `db::transaction` holding `SELECT id FROM firms WHERE id = $1 FOR UPDATE`. Profile and lifecycle mutations require an optimistic `revision` column (stale-tab guard).
 - **Permission:** Added `equipe.gerir` seeded to `Administrator`; `FirmUserPolicy::manage` accepts either `adm.users.manage` or `equipe.gerir`.
 
 ### 2. Instant Revocation (Defence in Depth)
 
 Suspending (`POST /adm/users/{member_id}/suspender`) or removing (`DELETE /adm/users/{member_id}`) a member immediately executes `services::user_lifecycle::revoke_member_access`:
 
-1. Deletes all rows in `sessions` for `user_id` and clears `users.remember_token`.
+1. Deletes all rows in `sessions` for `user_id` and clears `users.remember_token` **only when the user has no remaining active membership in another firm**; otherwise revokes only the suspended/removed firm's delegated OAuth tokens and in-flight user-started background work.
 2. Deletes delegated OAuth tokens (`connector_connections`, `connector_oauth_states`) for `(firm_id, user_id)`.
 3. Cancels in-flight user-started background work (`agent_runs` in `queued`, `running`, or `awaiting_plan_approval` -> `cancelled` with `error_code = 'member_revoked'`). Firm-owned jobs (`ApplyRetention`, publication/Domicílio syncs, collection sweeps) keep running. `RunAgentSession` also re-checks `FirmUser::active_in_firm` before running.
-4. **Per-request check (`ensure_active_membership` middleware + `auth::login` + `HandleInertiaRequests`):** Every authenticated ERP/ADM route runs `ensure_active_membership`, which rejects suspended, removed, or invited-only users with `403` and invalidates their session even if a session row or in-memory/cookie session survives. `auth::login` validates active membership before creating a session.
+4. **Per-request check (`ensure_active_membership` middleware + `auth::login` + `HandleInertiaRequests`):** Every `/erp*` and `/adm*` route runs `ensure_active_membership` against the session's `current_firm_id` (or falls back to an active membership when unset), rejecting suspended, removed, or invited-only memberships for that firm with `403` and invalidating the session even if a session row or in-memory/cookie session survives. `auth::login` validates active membership and sets `current_firm_id`.
 5. **Channels:** `src/routes/channels.rs` currently contains only the framework placeholder; any future private or presence channel must authorize via `FirmUser::active_in_firm`.
 6. **Reactivation:** Transitions `suspenso` -> `ativo` and restores login access, never restoring old sessions or tokens.
 
