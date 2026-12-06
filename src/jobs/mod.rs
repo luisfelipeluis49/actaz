@@ -28,6 +28,11 @@ mod sync_domicilio;
 
 pub use sync_domicilio::SyncDomicilio;
 
+// Expiration and obligation alerts (#68)
+mod sweep_document_obligations;
+
+pub use sweep_document_obligations::SweepDocumentObligations;
+
 // Follow-ups (#36)
 mod sweep_follow_ups;
 

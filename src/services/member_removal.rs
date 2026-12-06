@@ -146,6 +146,22 @@ pub async fn remove(membership: &FirmUser) -> laravel::Result<RemovalReport> {
         )
         .update()
         .await?;
+        // Expiration and obligation alerts (#68): the member leaves responsibility (the sweep then notifies the admins
+        // to reassign), and their actor references become pseudonyms in the history.
+        db::query!(
+            "UPDATE document_obligations SET responsible_user_id = NULL, created_by_user_id = NULL, \
+             updated_by_user_id = NULL, closed_by_user_id = NULL, updated_at = now() AT TIME ZONE 'UTC' \
+             WHERE firm_id = {firm_id} AND (responsible_user_id = {user_id} OR created_by_user_id = {user_id} \
+             OR updated_by_user_id = {user_id} OR closed_by_user_id = {user_id})"
+        )
+        .update()
+        .await?;
+        db::query!(
+            "UPDATE document_obligation_events SET actor_user_id = NULL, actor_pseudonym = {pseudonym} \
+             WHERE firm_id = {firm_id} AND actor_user_id = {user_id}"
+        )
+        .update()
+        .await?;
         db::query!("DELETE FROM in_app_notifications WHERE firm_id = {firm_id} AND user_id = {user_id}")
             .delete()
             .await?;
