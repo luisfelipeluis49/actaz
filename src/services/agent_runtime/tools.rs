@@ -274,6 +274,7 @@ pub async fn execute_tool_with_mode(
     .await
 }
 
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub async fn execute_tool_with_mode_and_connector(
     user: &User,
@@ -383,117 +384,120 @@ pub async fn execute_tool_with_mode_and_connector(
     Ok(output)
 }
 
-async fn execute_case_tool(
-    user: &User,
+#[inline(never)]
+fn execute_case_tool<'a>(
+    user: &'a User,
     firm_id: i64,
-    tool_name: &str,
+    tool_name: &'a str,
     case_id: i64,
-) -> laravel::Result<ToolExecutionOutput> {
-    match tool_name {
-        "get_case_summary" => {
-            if !can_view_cases(user, firm_id).await {
-                return Ok(denied_output(
-                    "Permissão law.cases.view necessária para consultar processos.",
-                ));
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = laravel::Result<ToolExecutionOutput>> + Send + 'a>> {
+    Box::pin(async move {
+        match tool_name {
+            "get_case_summary" => {
+                if !can_view_cases(user, firm_id).await {
+                    return Ok(denied_output(
+                        "Permissão law.cases.view necessária para consultar processos.",
+                    ));
+                }
+            }
+            "list_case_publications" => {
+                if !PublicationPolicy::view_any(user, firm_id).await {
+                    return Ok(denied_output(
+                        "Permissão law.publications.view necessária para consultar publicações.",
+                    ));
+                }
+            }
+            "list_case_deadlines" => {
+                if !DeadlinePolicy::view_any(user, firm_id).await {
+                    return Ok(denied_output(
+                        "Permissão law.cases.view necessária para consultar prazos.",
+                    ));
+                }
+            }
+            "get_case_financial_summary" => {
+                if !FinancePolicy::view(user, firm_id).await {
+                    return Ok(denied_output(
+                        "Permissão finance.view necessária para consultar dados financeiros.",
+                    ));
+                }
+            }
+            "list_case_documents" => {
+                if !VaultDocumentPolicy::view(user, &firm_id).await {
+                    return Ok(denied_output(
+                        "Permissão law.vault.view necessária para listar documentos do Cofre.",
+                    ));
+                }
+            }
+            "documentos_exigidos" => {
+                if !crate::models::DocumentRequirementPolicy::view_any(user, firm_id).await {
+                    return Ok(denied_output(
+                        "Permissão necessária para consultar documentos exigidos do processo.",
+                    ));
+                }
+            }
+            _ => {
+                return Ok(ToolExecutionOutput {
+                    outcome: "error",
+                    result: json!({ "error": "Ferramenta desconhecida." }),
+                    citations: Vec::new(),
+                    touched_case_ids: Vec::new(),
+                });
             }
         }
-        "list_case_publications" => {
-            if !PublicationPolicy::view_any(user, firm_id).await {
-                return Ok(denied_output(
-                    "Permissão law.publications.view necessária para consultar publicações.",
-                ));
-            }
-        }
-        "list_case_deadlines" => {
-            if !DeadlinePolicy::view_any(user, firm_id).await {
-                return Ok(denied_output(
-                    "Permissão law.cases.view necessária para consultar prazos.",
-                ));
-            }
-        }
-        "get_case_financial_summary" => {
-            if !FinancePolicy::view(user, firm_id).await {
-                return Ok(denied_output(
-                    "Permissão finance.view necessária para consultar dados financeiros.",
-                ));
-            }
-        }
-        "list_case_documents" => {
-            if !VaultDocumentPolicy::view(user, &firm_id).await {
-                return Ok(denied_output(
-                    "Permissão law.vault.view necessária para listar documentos do Cofre.",
-                ));
-            }
-        }
-        "documentos_exigidos" => {
-            if !crate::models::DocumentRequirementPolicy::view_any(user, firm_id).await {
-                return Ok(denied_output(
-                    "Permissão necessária para consultar documentos exigidos do processo.",
-                ));
-            }
-        }
-        _ => {
-            return Ok(ToolExecutionOutput {
-                outcome: "error",
-                result: json!({ "error": "Ferramenta desconhecida." }),
-                citations: Vec::new(),
-                touched_case_ids: Vec::new(),
-            });
-        }
-    }
 
-    match resolve_case(user, firm_id, case_id).await? {
-        CaseAccess::NotFound => Ok(ToolExecutionOutput {
-            outcome: "not_found",
-            result: json!({ "error": "Processo não encontrado." }),
-            citations: Vec::new(),
-            touched_case_ids: Vec::new(),
-        }),
-        CaseAccess::Sealed { id } => Ok(ToolExecutionOutput {
-            outcome: "sealed_placeholder",
-            result: json!({
-                "legal_case_id": id,
-                "sealed": true,
-                "message": SEALED_PLACEHOLDER,
-            }),
-            citations: vec![ToolCitation {
-                ref_key: format!("processo:{id}"),
-                kind: "processo".to_string(),
-                id,
-                label: format!("{SEALED_PLACEHOLDER} (#{id})"),
-                href: format!("/erp/juridico/cases/{id}"),
-            }],
-            touched_case_ids: vec![id],
-        }),
-        CaseAccess::Open(open_case) => match tool_name {
-            "get_case_summary" => Ok(ToolExecutionOutput {
-                outcome: "ok",
-                citations: vec![ToolCitation {
-                    ref_key: format!("processo:{}", open_case.id),
-                    kind: "processo".to_string(),
-                    id: open_case.id,
-                    label: format!("Processo #{}: {}", open_case.id, open_case.title),
-                    href: format!("/erp/juridico/cases/{}", open_case.id),
-                }],
-                result: json!({
-                    "source_ref": format!("processo:{}", open_case.id),
-                    "case": open_case,
-                }),
-                touched_case_ids: vec![open_case.id],
-            }),
-            "list_case_publications" => Box::pin(tool_list_case_publications(user, firm_id, open_case.id)).await,
-            "list_case_deadlines" => Box::pin(tool_list_case_deadlines(user, firm_id, open_case.id)).await,
-            "get_case_financial_summary" => Box::pin(tool_get_case_financial_summary(firm_id, &open_case)).await,
-            "list_case_documents" => Box::pin(tool_list_case_documents(firm_id, open_case.id)).await,
-            "documentos_exigidos" => Box::pin(tool_documentos_exigidos(firm_id, open_case.id)).await,
-            _ => Ok(ToolExecutionOutput {
-                outcome: "error",
-                result: json!({ "error": "Ferramenta desconhecida." }),
+        match resolve_case(user, firm_id, case_id).await? {
+            CaseAccess::NotFound => Ok(ToolExecutionOutput {
+                outcome: "not_found",
+                result: json!({ "error": "Processo não encontrado." }),
                 citations: Vec::new(),
                 touched_case_ids: Vec::new(),
             }),
-        },
-    }
+            CaseAccess::Sealed { id } => Ok(ToolExecutionOutput {
+                outcome: "sealed_placeholder",
+                result: json!({
+                    "legal_case_id": id,
+                    "sealed": true,
+                    "message": SEALED_PLACEHOLDER,
+                }),
+                citations: vec![ToolCitation {
+                    ref_key: format!("processo:{id}"),
+                    kind: "processo".to_string(),
+                    id,
+                    label: format!("{SEALED_PLACEHOLDER} (#{id})"),
+                    href: format!("/erp/juridico/cases/{id}"),
+                }],
+                touched_case_ids: vec![id],
+            }),
+            CaseAccess::Open(open_case) => match tool_name {
+                "get_case_summary" => Ok(ToolExecutionOutput {
+                    outcome: "ok",
+                    citations: vec![ToolCitation {
+                        ref_key: format!("processo:{}", open_case.id),
+                        kind: "processo".to_string(),
+                        id: open_case.id,
+                        label: format!("Processo #{}: {}", open_case.id, open_case.title),
+                        href: format!("/erp/juridico/cases/{}", open_case.id),
+                    }],
+                    result: json!({
+                        "source_ref": format!("processo:{}", open_case.id),
+                        "case": open_case,
+                    }),
+                    touched_case_ids: vec![open_case.id],
+                }),
+                "list_case_publications" => Box::pin(tool_list_case_publications(user, firm_id, open_case.id)).await,
+                "list_case_deadlines" => Box::pin(tool_list_case_deadlines(user, firm_id, open_case.id)).await,
+                "get_case_financial_summary" => Box::pin(tool_get_case_financial_summary(firm_id, &open_case)).await,
+                "list_case_documents" => Box::pin(tool_list_case_documents(firm_id, open_case.id)).await,
+                "documentos_exigidos" => Box::pin(tool_documentos_exigidos(firm_id, open_case.id)).await,
+                _ => Ok(ToolExecutionOutput {
+                    outcome: "error",
+                    result: json!({ "error": "Ferramenta desconhecida." }),
+                    citations: Vec::new(),
+                    touched_case_ids: Vec::new(),
+                }),
+            },
+        }
+    })
 }
 
 #[inline(never)]

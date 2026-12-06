@@ -703,82 +703,53 @@ fn parse_plan(raw: &str, max_subtasks: usize) -> Vec<SubtaskPlan> {
 
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-async fn run_subtask(
-    provider: &dyn LlmProvider,
-    user: &User,
-    run: &AgentRun,
+fn run_subtask<'a>(
+    provider: &'a dyn LlmProvider,
+    user: &'a User,
+    run: &'a AgentRun,
     mut subtask: AgentSubtask,
     agent_type: SubagentType,
-    objective: &str,
+    objective: &'a str,
     linked_case_id: Option<i64>,
     allow_proposals: bool,
-    budgets: &RuntimeBudgets,
+    budgets: &'a RuntimeBudgets,
     connector_transport: Option<Arc<dyn crate::services::connectors::ConnectorTransport>>,
-    run_tokens_used: &AtomicU64,
+    run_tokens_used: &'a AtomicU64,
     deadline: Instant,
-) -> SubtaskOutcome {
-    if let Err(err) = Box::pin(mark_subtask_running(&mut subtask)).await {
-        return failed_subtask_outcome(subtask.id, agent_type, format!("Erro interno: {err}"));
-    }
-
-    let user_prompt = match linked_case_id {
-        Some(id) => format!("Processo vinculado (legal_case_id): {id}\nObjetivo: {objective}"),
-        None => objective.to_string(),
-    };
-    let mut turns = vec![
-        AgentTurn::Message(AgentMessage::text(MessageRole::System, agent_type.system_prompt())),
-        AgentTurn::Message(AgentMessage::text(MessageRole::User, user_prompt)),
-    ];
-    let tools = if allow_proposals {
-        tool_definitions_for(agent_type)
-    } else {
-        read_only_tool_definitions_for(agent_type)
-    };
-    let mut citations = Vec::new();
-    let mut subtask_tokens: u64 = 0;
-
-    for step in 0..budgets.max_tool_steps {
-        if run_tokens_used.load(Ordering::Relaxed) >= budgets.token_budget {
-            return mark_subtask_failed(
-                subtask,
-                agent_type,
-                "Orçamento de tokens excedido.",
-                step as i32,
-                subtask_tokens,
-            )
-            .await;
+) -> Pin<Box<dyn Future<Output = SubtaskOutcome> + Send + 'a>> {
+    Box::pin(async move {
+        if let Err(err) = Box::pin(mark_subtask_running(&mut subtask)).await {
+            return failed_subtask_outcome(subtask.id, agent_type, format!("Erro interno: {err}"));
         }
-        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-            return mark_subtask_failed(
-                subtask,
-                agent_type,
-                "Tempo limite excedido.",
-                step as i32,
-                subtask_tokens,
-            )
-            .await;
-        };
 
-        let request = CompletionRequest {
-            tier: ModelTier::Fast,
-            turns: turns.clone(),
-            tools: tools.clone(),
-            options: Default::default(),
+        let user_prompt = match linked_case_id {
+            Some(id) => format!("Processo vinculado (legal_case_id): {id}\nObjetivo: {objective}"),
+            None => objective.to_string(),
         };
-        let call_started = Instant::now();
-        let completion = match Box::pin(tokio::time::timeout(remaining, provider.complete(&request))).await {
-            Ok(Ok(c)) => c,
-            Ok(Err(err)) => {
+        let mut turns = vec![
+            AgentTurn::Message(AgentMessage::text(MessageRole::System, agent_type.system_prompt())),
+            AgentTurn::Message(AgentMessage::text(MessageRole::User, user_prompt)),
+        ];
+        let tools = if allow_proposals {
+            tool_definitions_for(agent_type)
+        } else {
+            read_only_tool_definitions_for(agent_type)
+        };
+        let mut citations = Vec::new();
+        let mut subtask_tokens: u64 = 0;
+
+        for step in 0..budgets.max_tool_steps {
+            if run_tokens_used.load(Ordering::Relaxed) >= budgets.token_budget {
                 return mark_subtask_failed(
                     subtask,
                     agent_type,
-                    &format!("Falha no provedor: {err}"),
+                    "Orçamento de tokens excedido.",
                     step as i32,
                     subtask_tokens,
                 )
                 .await;
             }
-            Err(_) => {
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
                 return mark_subtask_failed(
                     subtask,
                     agent_type,
@@ -787,123 +758,154 @@ async fn run_subtask(
                     subtask_tokens,
                 )
                 .await;
-            }
-        };
-        let latency_ms = call_started.elapsed().as_millis() as i64;
-
-        let added = completion.usage.as_ref().and_then(|u| u.total_tokens).unwrap_or(0);
-        subtask_tokens += added;
-
-        if let Err(err) = Box::pin(record_agent_message(
-            run.firm_id,
-            run.session_id,
-            run.id,
-            Some(subtask.id),
-            "subagent",
-            tier_label(request.tier),
-            latency_ms,
-            &completion,
-            None,
-            run_tokens_used,
-        ))
-        .await
-        {
-            return mark_subtask_failed(
-                subtask,
-                agent_type,
-                &format!("Erro ao registrar mensagem: {err}"),
-                step as i32 + 1,
-                subtask_tokens,
-            )
-            .await;
-        }
-
-        if completion.tool_calls.is_empty() {
-            Box::pin(mark_subtask_done(
-                &mut subtask,
-                completion.content.clone(),
-                (step + 1) as i32,
-                subtask_tokens as i64,
-            ))
-            .await;
-            return SubtaskOutcome {
-                subtask_id: subtask.id,
-                agent_type,
-                succeeded: true,
-                text: completion.content,
-                citations,
             };
-        }
 
-        if step + 1 >= budgets.max_tool_steps {
-            return mark_subtask_failed(
-                subtask,
-                agent_type,
-                "Limite de passos de ferramentas atingido.",
-                (step + 1) as i32,
-                subtask_tokens,
-            )
-            .await;
-        }
-
-        let continuation = completion.continuation.unwrap_or_else(|| ProviderContinuation {
-            provider: completion.provider.clone(),
-            model: completion.model.clone(),
-            opaque: Vec::new(),
-        });
-        turns.push(AgentTurn::AssistantToolCalls {
-            content: completion.content,
-            calls: completion.tool_calls.clone(),
-            continuation,
-        });
-
-        let embedding_model = laravel::config().section::<Gemini>().embedding_model();
-        for call in &completion.tool_calls {
-            match Box::pin(execute_tool_with_mode_and_connector(
-                user,
-                run.firm_id,
-                run.id,
-                subtask.id,
-                agent_type,
-                linked_case_id,
-                provider,
-                &embedding_model,
-                connector_transport.clone(),
-                call,
-                allow_proposals,
-            ))
-            .await
-            {
-                Ok(output) => {
-                    citations.extend(output.citations);
-                    turns.push(AgentTurn::ToolResult {
-                        call_id: call.id.clone(),
-                        name: call.name.clone(),
-                        result: output.result,
-                    });
-                }
-                Err(err) => {
+            let request = CompletionRequest {
+                tier: ModelTier::Fast,
+                turns: turns.clone(),
+                tools: tools.clone(),
+                options: Default::default(),
+            };
+            let call_started = Instant::now();
+            let completion = match Box::pin(tokio::time::timeout(remaining, provider.complete(&request))).await {
+                Ok(Ok(c)) => c,
+                Ok(Err(err)) => {
                     return mark_subtask_failed(
                         subtask,
                         agent_type,
-                        &format!("Erro na ferramenta {}: {err}", call.name),
-                        (step + 1) as i32,
+                        &format!("Falha no provedor: {err}"),
+                        step as i32,
                         subtask_tokens,
                     )
                     .await;
                 }
+                Err(_) => {
+                    return mark_subtask_failed(
+                        subtask,
+                        agent_type,
+                        "Tempo limite excedido.",
+                        step as i32,
+                        subtask_tokens,
+                    )
+                    .await;
+                }
+            };
+            let latency_ms = call_started.elapsed().as_millis() as i64;
+
+            let added = completion.usage.as_ref().and_then(|u| u.total_tokens).unwrap_or(0);
+            subtask_tokens += added;
+
+            if let Err(err) = Box::pin(record_agent_message(
+                run.firm_id,
+                run.session_id,
+                run.id,
+                Some(subtask.id),
+                "subagent",
+                tier_label(request.tier),
+                latency_ms,
+                &completion,
+                None,
+                run_tokens_used,
+            ))
+            .await
+            {
+                return mark_subtask_failed(
+                    subtask,
+                    agent_type,
+                    &format!("Erro ao registrar mensagem: {err}"),
+                    step as i32 + 1,
+                    subtask_tokens,
+                )
+                .await;
+            }
+
+            if completion.tool_calls.is_empty() {
+                Box::pin(mark_subtask_done(
+                    &mut subtask,
+                    completion.content.clone(),
+                    (step + 1) as i32,
+                    subtask_tokens as i64,
+                ))
+                .await;
+                return SubtaskOutcome {
+                    subtask_id: subtask.id,
+                    agent_type,
+                    succeeded: true,
+                    text: completion.content,
+                    citations,
+                };
+            }
+
+            if step + 1 >= budgets.max_tool_steps {
+                return mark_subtask_failed(
+                    subtask,
+                    agent_type,
+                    "Limite de passos de ferramentas atingido.",
+                    (step + 1) as i32,
+                    subtask_tokens,
+                )
+                .await;
+            }
+
+            let continuation = completion.continuation.unwrap_or_else(|| ProviderContinuation {
+                provider: completion.provider.clone(),
+                model: completion.model.clone(),
+                opaque: Vec::new(),
+            });
+            turns.push(AgentTurn::AssistantToolCalls {
+                content: completion.content,
+                calls: completion.tool_calls.clone(),
+                continuation,
+            });
+
+            let embedding_model = laravel::config().section::<Gemini>().embedding_model();
+            for call in &completion.tool_calls {
+                match Box::pin(execute_tool_with_mode_and_connector(
+                    user,
+                    run.firm_id,
+                    run.id,
+                    subtask.id,
+                    agent_type,
+                    linked_case_id,
+                    provider,
+                    &embedding_model,
+                    connector_transport.clone(),
+                    call,
+                    allow_proposals,
+                ))
+                .await
+                {
+                    Ok(output) => {
+                        citations.extend(output.citations);
+                        turns.push(AgentTurn::ToolResult {
+                            call_id: call.id.clone(),
+                            name: call.name.clone(),
+                            result: output.result,
+                        });
+                    }
+                    Err(err) => {
+                        return mark_subtask_failed(
+                            subtask,
+                            agent_type,
+                            &format!("Erro na ferramenta {}: {err}", call.name),
+                            (step + 1) as i32,
+                            subtask_tokens,
+                        )
+                        .await;
+                    }
+                }
             }
         }
-    }
 
-    mark_subtask_failed(
-        subtask,
-        agent_type,
-        "Limite de passos de ferramentas atingido.",
-        budgets.max_tool_steps as i32,
-        subtask_tokens,
-    )
-    .await
+        mark_subtask_failed(
+            subtask,
+            agent_type,
+            "Limite de passos de ferramentas atingido.",
+            budgets.max_tool_steps as i32,
+            subtask_tokens,
+        )
+        .await
+    })
 }
 
 #[inline(never)]
