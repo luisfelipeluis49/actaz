@@ -17,7 +17,7 @@
     "dependencies": {
         "@inertiajs/react": "^3.11.0",
         "@inertiajs/vite": "^3.11.0",
-        "@tailwindcss/vite": "^4.3.3",
+        "@tailwindcss/vite": "^4.3.5",
         "@types/react": "^19.3.3",
         "@types/react-dom": "^19.3.0",
         "@vitejs/plugin-react": "^6.3.0",
@@ -31,10 +31,10 @@
     "devDependencies": {
         "@types/node": "^22.13.5",
         "@vgpu/wgsl": "^0.6.0",
-        "concurrently": "^10.0.6",
+        "concurrently": "^10.0.7",
         "happy-dom": "^21.0.4",
-        "laravel-vite-plugin": "^3.2.0",
-        "nodemon": "3.1.11",
+        "laravel-vite-plugin": "^3.2.1",
+        "nodemon": "3.1.14",
         "vite-plus": "1.8.0"
     },
     "overrides": {
