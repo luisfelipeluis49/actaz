@@ -72,6 +72,10 @@ pub struct LegalCase {
     pub prescription_years: Option<i32>,
     /// An act or diligence pending on the plaintiff client since this date (CPC Art. 485 III).
     pub plaintiff_pending_since: Option<civil::Date>,
+    #[default]
+    pub portal_enabled: bool,
+    #[serde(skip)]
+    pub portal_status_summary_encrypted: Option<Encrypted<String>>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -320,10 +324,26 @@ impl LegalCase {
         // lawyer may relax it afterwards. Unsealing turns strict secrecy off (#99); callers log
         // `legal_case.strict_seal_disabled`.
         let strict_seal = sealed && (self.strict_seal || !was_sealed);
+        let portal_enabled = !sealed && self.portal_enabled;
+        let portal_status_summary_encrypted = if sealed {
+            None
+        } else {
+            self.portal_status_summary_encrypted.clone()
+        };
         Box::pin(db::transaction(async |_| {
+            if sealed {
+                db::query!(
+                    "UPDATE legal_cases SET portal_enabled = false, portal_status_summary_encrypted = NULL
+                     WHERE firm_id = {self.firm_id} AND id = {self.id} AND portal_enabled = true"
+                )
+                .update()
+                .await?;
+            }
             update!(self {
                 is_sealed: sealed,
                 strict_seal: strict_seal,
+                portal_enabled: portal_enabled,
+                portal_status_summary_encrypted: portal_status_summary_encrypted,
                 title: stored.title,
                 case_number: stored.case_number,
                 subject: stored.subject,
@@ -371,6 +391,7 @@ impl LegalCase {
                         "[sigiloso]",
                     ))
                     .await?;
+                    Box::pin(crate::services::portal::disable_for_sealed_case(self.firm_id, self.id)).await?;
                 }
             }
             Ok(())

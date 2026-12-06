@@ -2,6 +2,7 @@ import { Head, Link, usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 import CaseStatusBadge from '../../../../components/erp/CaseStatusBadge';
 import CaseConfidentialityPanel, { type Confidentiality } from '../../../../components/law/CaseConfidentialityPanel';
+import CasePortalPanel, { type PortalPublicationRow } from '../../../../components/law/CasePortalPanel';
 import CaseDocumentRequirements, {
     type CaseContactOption,
     type CaseVaultOption,
@@ -58,6 +59,7 @@ interface DeadlineRow {
     completed_at: string | null;
     cancelled_at: string | null;
     publication_review_id: number | null;
+    portal_visible: boolean;
 }
 
 interface TaskRow {
@@ -96,6 +98,10 @@ interface Props {
     tasks: TaskRow[];
     activity: ActivityRow[];
     confidentiality: Confidentiality;
+    can_manage_portal: boolean;
+    portal_enabled: boolean;
+    portal_status_summary: string | null;
+    portal_publications: PortalPublicationRow[];
 }
 
 function Section({ title, id, children }: { title: string; id: string; children: ReactNode }) {
@@ -147,6 +153,10 @@ export default function Show({
     tasks,
     activity,
     confidentiality,
+    can_manage_portal,
+    portal_enabled,
+    portal_status_summary,
+    portal_publications,
 }: Props) {
     const { status } = usePage<{ status?: string }>().props;
     const toast = typeof status === 'string' ? status : null;
@@ -367,6 +377,16 @@ export default function Show({
 
                 <div className="space-y-6">
                     <CaseConfidentialityPanel caseId={legal_case.id} confidentiality={confidentiality} />
+                    <CasePortalPanel
+                        caseId={legal_case.id}
+                        isSealed={confidentiality.is_sealed}
+                        canManagePortal={can_manage_portal}
+                        portalEnabled={portal_enabled}
+                        portalStatusSummary={portal_status_summary}
+                        deadlines={deadlines}
+                        publications={portal_publications}
+                        requirements={document_requirements}
+                    />
                     <Section title="Cliente e partes" id="case-parties">
                         <dl className="space-y-4">
                             <Detail label="Cliente">

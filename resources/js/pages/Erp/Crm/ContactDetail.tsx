@@ -11,6 +11,7 @@ import ContactFollowUps, { type FollowUp } from '../../../components/crm/FollowU
 import type { ChecklistTemplateOption, IntakeChecklist } from '../../../components/crm/IntakeChecklists';
 import { formatIsoDateBR, formatTimestampBR } from '../../../i18n/cases';
 import { consentPurposeLabels, crm, retentionText, supervisionText, type ConsentPurpose } from '../../../i18n/crm';
+import { portalStrings } from '../../../i18n/portal';
 import ErpLayout from '../../../layouts/ErpLayout';
 
 interface Consent {
@@ -48,6 +49,12 @@ interface Props {
     can_manage_conflicts: boolean;
     checklists: IntakeChecklist[];
     checklist_templates: ChecklistTemplateOption[];
+    portal_access: {
+        status: string;
+        invited_at: string | null;
+        last_login_at: string | null;
+    } | null;
+    can_manage_portal: boolean;
 }
 
 export default function ContactDetail({
@@ -73,6 +80,8 @@ export default function ContactDetail({
     can_manage_conflicts,
     checklists,
     checklist_templates,
+    portal_access,
+    can_manage_portal,
 }: Props) {
     const form = useForm({});
     const { url, props } = usePage<{ auth?: { is_administrator?: boolean } }>();
@@ -231,6 +240,75 @@ export default function ContactDetail({
                     requireOpportunity={is_supervised}
                     legalAccess={legal_interactions}
                 />
+                {can_manage_portal && (
+                    <section
+                        aria-labelledby="contact-portal-heading"
+                        className="rounded-lg border border-slate-200 bg-white p-5 space-y-3"
+                    >
+                        <h2 id="contact-portal-heading" className="font-semibold">
+                            {portalStrings.erp.contactTitle}
+                        </h2>
+                        {contact.anonymized_at ? (
+                            <p className="text-sm text-slate-600">{portalStrings.erp.contactAnonymized}</p>
+                        ) : !contact.email ? (
+                            <p className="text-sm text-slate-600">{portalStrings.erp.contactNoEmail}</p>
+                        ) : (
+                            <>
+                                {portal_access && (
+                                    <div className="text-sm text-slate-700 space-y-1">
+                                        <p>
+                                            Situação:{' '}
+                                            <strong>
+                                                {portalStrings.erp.statusLabels[portal_access.status] ??
+                                                    portal_access.status}
+                                            </strong>
+                                        </p>
+                                        <p className="text-xs text-slate-500">
+                                            {portalStrings.erp.lastLogin}:{' '}
+                                            {portal_access.last_login_at
+                                                ? formatTimestampBR(portal_access.last_login_at)
+                                                : portalStrings.erp.neverLoggedIn}
+                                        </p>
+                                    </div>
+                                )}
+                                <div className="flex flex-wrap gap-2">
+                                    <Form
+                                        method="post"
+                                        action={`/erp/crm/contacts/${contact.id}/portal/convite`}
+                                        options={{ preserveScroll: true }}
+                                    >
+                                        <button type="submit" className={crmButton}>
+                                            {portalStrings.erp.inviteButton}
+                                        </button>
+                                    </Form>
+                                    {portal_access &&
+                                        (portal_access.status === 'convidado' || portal_access.status === 'ativo') && (
+                                            <Form
+                                                method="post"
+                                                action={`/erp/crm/contacts/${contact.id}/portal/suspender`}
+                                                options={{ preserveScroll: true }}
+                                            >
+                                                <button type="submit" className={crmButton}>
+                                                    {portalStrings.erp.suspendButton}
+                                                </button>
+                                            </Form>
+                                        )}
+                                    {portal_access && portal_access.status !== 'revogado' && (
+                                        <Form
+                                            method="post"
+                                            action={`/erp/crm/contacts/${contact.id}/portal/revogar`}
+                                            options={{ preserveScroll: true }}
+                                        >
+                                            <button type="submit" className={crmButton}>
+                                                {portalStrings.erp.revokeButton}
+                                            </button>
+                                        </Form>
+                                    )}
+                                </div>
+                            </>
+                        )}
+                    </section>
+                )}
             </div>
         </ErpLayout>
     );

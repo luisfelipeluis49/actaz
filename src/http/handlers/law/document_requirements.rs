@@ -64,6 +64,10 @@ pub struct DocumentRequirementView {
     pub review_notes: Option<String>,
     pub latest_result: Option<ValidationResultView>,
     pub history: Vec<ValidationResultView>,
+    pub portal_requested: bool,
+    pub portal_instruction: Option<String>,
+    pub portal_due_on: Option<laravel::time::civil::Date>,
+    pub portal_client_message: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -239,6 +243,16 @@ pub async fn dossier_section(
             review_notes: req.review_notes_encrypted.as_ref().map(|n| n.as_str().to_string()),
             latest_result,
             history,
+            portal_requested: req.portal_requested,
+            portal_instruction: req
+                .portal_instruction_encrypted
+                .as_ref()
+                .map(|v| v.as_str().to_string()),
+            portal_due_on: req.portal_due_on,
+            portal_client_message: req
+                .portal_client_message_encrypted
+                .as_ref()
+                .map(|v| v.as_str().to_string()),
         });
     }
 

@@ -99,6 +99,11 @@ fn schedule(schedule: &mut Schedule) {
         .hourly()
         .on_one_runner()
         .without_overlapping_for(laravel::time::ToSpan::minutes(55));
+    schedule
+        .job(crate::jobs::SweepPortal)
+        .name("portal.sweep")
+        .daily_at("07:00")
+        .on_one_runner();
 }
 
 async fn publication_import_due(config: Section<Djen>) -> laravel::Result<bool> {

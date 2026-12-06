@@ -238,11 +238,15 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(contact_id): 
         .description
         .as_deref()
         .filter(|_| legal_triage || !assisted_ids.is_empty());
+    let portal_access = crate::models::PortalAccess::find_for_contact(ctx.firm.id, contact.id).await?;
+    let can_manage_portal = crate::models::PortalAccessPolicy::manage(&user, ctx.firm.id).await;
     Ok(inertia::render(
         "Erp/Crm/ContactDetail",
         props! {
             firm => &ctx.firm,
             contact => &contact,
+            portal_access => portal_access,
+            can_manage_portal => can_manage_portal,
             subject => subject,
             description => description,
             consents => consents,

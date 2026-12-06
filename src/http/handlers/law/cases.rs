@@ -315,6 +315,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(case_id): Par
             completed_at: d.completed_at,
             cancelled_at: d.cancelled_at,
             publication_review_id: under_review.get(&d.id).copied(),
+            portal_visible: d.portal_visible,
         })
         .collect();
 
@@ -373,10 +374,46 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(case_id): Par
         laravel::config().section::<crate::config::services::Gemini>(),
         Some(&ctx.firm),
     );
+    let can_manage_portal = crate::models::PortalAccessPolicy::manage(&user, ctx.firm.id).await;
+    let portal_publications = if !legal_case.is_sealed {
+        crate::models::Publication::query()
+            .filter(
+                crate::models::Publication::firm_id.eq(ctx.firm.id)
+                    & crate::models::Publication::legal_case_id.eq(Some(legal_case.id)),
+            )
+            .order_by(crate::models::Publication::availability_date.desc())
+            .order_by(crate::models::Publication::id.desc())
+            .limit(30)
+            .get()
+            .await?
+            .into_iter()
+            .map(|p| {
+                json!({
+                    "id": p.id,
+                    "availability_date": p.availability_date,
+                    "document_type": p.document_type,
+                    "portal_visible": p.portal_visible,
+                    "portal_summary": p.portal_summary_encrypted.as_ref().map(|s| s.as_str().to_string()),
+                    "portal_summary_approved_at": p.portal_summary_approved_at,
+                })
+            })
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+    let portal_enabled = legal_case.portal_enabled;
+    let portal_status_summary = legal_case
+        .portal_status_summary_encrypted
+        .as_ref()
+        .map(|s| s.as_str().to_string());
     Ok(inertia::render(
         "Erp/Law/Cases/Show",
         props! {
             firm => ctx.firm,
+            can_manage_portal => can_manage_portal,
+            portal_enabled => portal_enabled,
+            portal_status_summary => portal_status_summary,
+            portal_publications => portal_publications,
             confidentiality => confidentiality,
             can_manage => LegalCasePolicy::update(&user, &legal_case).await,
             can_log_expenses => can_log_expenses,
@@ -703,6 +740,7 @@ struct DeadlineRow {
     cancelled_at: Option<Timestamp>,
     /// Pending publication review (#91): the source publication was cancelled or changed.
     publication_review_id: Option<i64>,
+    portal_visible: bool,
 }
 
 #[derive(Serialize)]

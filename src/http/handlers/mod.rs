@@ -7,4 +7,5 @@ pub mod deadlines;
 pub mod erp;
 pub mod law;
 pub mod payment_webhooks;
+pub mod portal;
 pub mod site;

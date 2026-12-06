@@ -47,6 +47,8 @@ pub struct Deadline {
     pub calculation: Option<serde_json::Value>,
     #[default]
     pub soft_offset_days: i32,
+    #[default]
+    pub portal_visible: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

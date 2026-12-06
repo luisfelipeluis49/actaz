@@ -36,6 +36,7 @@ pub mod legal_case;
 pub mod member_oab_registration;
 pub mod opportunity;
 pub mod payment;
+pub mod portal;
 pub mod profile;
 pub mod proposal;
 pub mod proposal_template;
@@ -98,6 +99,10 @@ pub use member_oab_registration::{MemberOabRegistration, MemberOabRegistrationFa
 pub use payment::{
     FinanceCharge, FinanceChargePolicy, PaymentProviderConnection, PaymentProviderConnectionPolicy,
     PaymentWebhookInbox, PaymentWebhookInboxPolicy,
+};
+pub use portal::{
+    MANAGE_PORTAL_PERMISSION, PORTAL_ACCESS_STATUSES, PortalAccess, PortalAccessPolicy, PortalAuditLog,
+    PortalLoginToken, PortalSession,
 };
 pub use profile::{FirmUser, FirmUserPolicy, Permission, Profile, ProfileFactory, ProfilePermission};
 pub use publication::{

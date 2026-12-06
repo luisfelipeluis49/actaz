@@ -104,45 +104,95 @@ pub async fn run_has_inaccessible_case(
 /// Cross-firm, missing, or hidden cases return [`CaseAccess::NotFound`].
 /// Sealed cases return [`CaseAccess::Sealed`] without reading encrypted or plain case text.
 pub async fn resolve_case(user: &User, firm_id: i64, case_id: i64) -> laravel::Result<CaseAccess> {
-    let Some(legal_case) = LegalCase::query()
-        .filter(LegalCase::id.eq(case_id) & LegalCase::visible_to(user.id, firm_id))
-        .first()
-        .await?
-    else {
-        return Ok(CaseAccess::NotFound);
-    };
+    Box::pin(async move {
+        let Some(legal_case) = LegalCase::query()
+            .filter(LegalCase::id.eq(case_id) & LegalCase::visible_to(user.id, firm_id))
+            .first()
+            .await?
+        else {
+            return Ok(CaseAccess::NotFound);
+        };
 
-    if !user.can(LegalCasePolicy::view, &legal_case).await? {
-        return Ok(CaseAccess::NotFound);
-    }
+        if !user.can(LegalCasePolicy::view, &legal_case).await? {
+            return Ok(CaseAccess::NotFound);
+        }
 
-    if legal_case.is_sealed {
-        return Ok(CaseAccess::Sealed { id: legal_case.id });
-    }
+        if legal_case.is_sealed {
+            return Ok(CaseAccess::Sealed { id: legal_case.id });
+        }
 
-    let text = legal_case.text();
-    Ok(CaseAccess::Open(Box::new(OpenCase {
-        id: legal_case.id,
-        firm_id: legal_case.firm_id,
-        title: text.title,
-        case_number: text.case_number,
-        status: legal_case.status,
-        case_type: legal_case.case_type,
-        practice_area: legal_case.practice_area,
-        court: legal_case.court,
-        court_unit: legal_case.court_unit,
-        district: legal_case.district,
-        state: legal_case.state,
-        phase: legal_case.phase,
-        subject: text.subject,
-        opposing_party: text.opposing_party,
-        description: text.description,
-        contracted_fee_cents: legal_case.contracted_fee_cents,
-        currency: legal_case.currency,
-        cause_value_cents: legal_case.cause_value_cents,
-        opened_on: legal_case.opened_on.map(|d| d.to_string()),
-        closed_on: legal_case.closed_on.map(|d| d.to_string()),
-    })))
+        let text = legal_case.text();
+        Ok(CaseAccess::Open(Box::new(OpenCase {
+            id: legal_case.id,
+            firm_id: legal_case.firm_id,
+            title: text.title,
+            case_number: text.case_number,
+            status: legal_case.status,
+            case_type: legal_case.case_type,
+            practice_area: legal_case.practice_area,
+            court: legal_case.court,
+            court_unit: legal_case.court_unit,
+            district: legal_case.district,
+            state: legal_case.state,
+            phase: legal_case.phase,
+            subject: text.subject,
+            opposing_party: text.opposing_party,
+            description: text.description,
+            contracted_fee_cents: legal_case.contracted_fee_cents,
+            currency: legal_case.currency,
+            cause_value_cents: legal_case.cause_value_cents,
+            opened_on: legal_case.opened_on.map(|d| d.to_string()),
+            closed_on: legal_case.closed_on.map(|d| d.to_string()),
+        })))
+    })
+    .await
+}
+
+/// Resolves a case for a portal-originated operation without a staff `User`.
+/// Sealed cases always return `CaseAccess::Sealed`; non-portal-enabled cases return `CaseAccess::NotFound`.
+pub async fn resolve_case_for_portal(firm_id: i64, case_id: i64) -> laravel::Result<CaseAccess> {
+    Box::pin(async move {
+        let Some(legal_case) = LegalCase::query()
+            .filter(LegalCase::firm_id.eq(firm_id) & LegalCase::id.eq(case_id))
+            .first()
+            .await?
+        else {
+            return Ok(CaseAccess::NotFound);
+        };
+
+        if legal_case.is_sealed {
+            return Ok(CaseAccess::Sealed { id: legal_case.id });
+        }
+
+        if !legal_case.portal_enabled {
+            return Ok(CaseAccess::NotFound);
+        }
+
+        let text = legal_case.text();
+        Ok(CaseAccess::Open(Box::new(OpenCase {
+            id: legal_case.id,
+            firm_id: legal_case.firm_id,
+            title: text.title,
+            case_number: text.case_number,
+            status: legal_case.status,
+            case_type: legal_case.case_type,
+            practice_area: legal_case.practice_area,
+            court: legal_case.court,
+            court_unit: legal_case.court_unit,
+            district: legal_case.district,
+            state: legal_case.state,
+            phase: legal_case.phase,
+            subject: text.subject,
+            opposing_party: text.opposing_party,
+            description: text.description,
+            contracted_fee_cents: legal_case.contracted_fee_cents,
+            currency: legal_case.currency,
+            cause_value_cents: legal_case.cause_value_cents,
+            opened_on: legal_case.opened_on.map(|d| d.to_string()),
+            closed_on: legal_case.closed_on.map(|d| d.to_string()),
+        })))
+    })
+    .await
 }
 
 /// Lists cases visible to `user` in `firm_id` for the Assistente session form selector.

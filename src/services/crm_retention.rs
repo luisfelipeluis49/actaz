@@ -369,6 +369,13 @@ async fn process(
         .delete()
         .await?;
     crate::services::document_validation::scrub_for_contact(firm_id, contact_id, !client, "[eliminado]").await?;
+    Box::pin(crate::services::portal::scrub_for_contact(
+        firm_id,
+        contact_id,
+        !client,
+        "[eliminado]",
+    ))
+    .await?;
 
     let action = if client {
         query!(

@@ -18,6 +18,7 @@ pub mod intake_checklists;
 pub mod invoicing;
 mod opportunity_conflicts;
 pub mod payment_charges;
+pub mod portal;
 mod proposal_settings;
 pub mod proposals;
 pub mod timesheets;
