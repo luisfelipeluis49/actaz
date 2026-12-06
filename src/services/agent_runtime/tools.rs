@@ -235,6 +235,7 @@ pub async fn execute_tool_with_mode(
                 "error": "Ferramentas de proposta estão desabilitadas no modo de execução automática somente leitura."
             }),
             citations: Vec::new(),
+            touched_case_ids: Vec::new(),
         }
     } else if call.name == "buscar_documentos" {
         execute_rag_search(user, firm_id, provider, embedding_model, requested_case_id, call).await?
@@ -771,6 +772,7 @@ async fn execute_proposal_tool(
             outcome: "not_found",
             result: json!({ "error": "Execução não encontrada." }),
             citations: Vec::new(),
+            touched_case_ids: Vec::new(),
         });
     };
 
@@ -781,6 +783,7 @@ async fn execute_proposal_tool(
                 "error": "Ferramentas de proposta estão desabilitadas no modo de execução automática somente leitura."
             }),
             citations: Vec::new(),
+            touched_case_ids: Vec::new(),
         });
     }
 
@@ -791,6 +794,7 @@ async fn execute_proposal_tool(
                     outcome: "not_found",
                     result: json!({ "error": "Processo não encontrado." }),
                     citations: Vec::new(),
+                    touched_case_ids: Vec::new(),
                 });
             }
             CaseAccess::Sealed { id } => {
@@ -802,6 +806,7 @@ async fn execute_proposal_tool(
                         "message": SEALED_PLACEHOLDER,
                     }),
                     citations: Vec::new(),
+                    touched_case_ids: vec![id],
                 });
             }
             CaseAccess::Open(_) => {}
@@ -853,6 +858,7 @@ async fn execute_proposal_tool(
                     "title": title,
                 }),
                 citations: Vec::new(),
+                touched_case_ids: vec![case_id],
             })
         }
         "propose_vault_draft" => {
@@ -901,6 +907,7 @@ async fn execute_proposal_tool(
                     "title": title,
                 }),
                 citations: Vec::new(),
+                touched_case_ids: vec![case_id],
             })
         }
         "propose_firm_memory" => {
@@ -944,6 +951,7 @@ async fn execute_proposal_tool(
                     "title": title,
                 }),
                 citations: Vec::new(),
+                touched_case_ids: requested_case_id.into_iter().collect(),
             })
         }
         _ => Ok(proposal_error("Ferramenta de proposta desconhecida.")),
@@ -964,5 +972,6 @@ fn proposal_error(message: &str) -> ToolExecutionOutput {
         outcome: "error",
         result: json!({ "error": message }),
         citations: Vec::new(),
+        touched_case_ids: Vec::new(),
     }
 }
