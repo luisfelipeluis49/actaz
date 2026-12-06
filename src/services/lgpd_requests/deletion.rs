@@ -503,6 +503,17 @@ async fn partial_anonymize_contact_in(
         .await?;
     }
 
+    // Merge-field values stored with generated drafts identify the client: scrub them, keep the generation record.
+    tx.query(
+        "UPDATE document_generations
+         SET values_encrypted = NULL, scrubbed_at = now()
+         WHERE firm_id = $1 AND contact_id = $2 AND values_encrypted IS NOT NULL",
+    )
+    .bind(firm_id)
+    .bind(contact_id)
+    .update()
+    .await?;
+
     // Scrub optional triage description if not needed, keeping identification for ongoing proceedings.
     tx.query(
         "UPDATE contacts
