@@ -1,6 +1,6 @@
 # ADR 0057: WhatsApp Cloud API Onboarding, Compliance, and Webhook Architecture
 
-- **Status:** Proposed
+- **Status:** Accepted (owner decisions 2026-12-06; see "Owner decisions")
 - **Date:** 2026-12-06
 - **Issue:** [#12](https://github.com/luisfelipeluis49/actaz/issues/12)
 - **Related:** [ADR 0021](0021-crm-intake-and-consent.md) (CRM intake and consent), [ADR 0030](0030-crm-retention-and-erasure.md) (CRM retention and erasure), [ADR 0040](0040-finance-cash-flow-and-collection.md) (Collection outbox), [ADR 0042](0042-boleto-pix-charges.md) (Encrypted firm provider connections and callback inbox), [ADR 0046](0046-llm-provider-and-crates.md) (LLM provider and LGPD transfer gate), [ADR 0048](0048-agent-runtime.md) (Agent runtime), [ADR 0055](0055-automatic-model-routing.md) (Automatic model routing), [#61](https://github.com/luisfelipeluis49/actaz/issues/61) (WhatsApp AI assistant), [#64](https://github.com/luisfelipeluis49/actaz/issues/64) (Multichannel capture)
@@ -143,6 +143,13 @@ Following ActaZ's existing provider-connection and callback-inbox patterns ([ADR
 2. **Meta App Topology:** Should ActaZ operate a **single platform Meta App** (one `WHATSAPP_APP_SECRET` for `X-Hub-Signature-256`, routing tenants by `phone_number_id` with each firm's System User token) or allow each firm to register its own Meta App?
 3. **Collection Reminders (#48 / #101):** Confirm restricting WhatsApp collection notices to neutral `Utility` due-date/invoice reminders with explicit opt-in, excluding overdue/dunning copy to stay compliant with Meta's Messaging Policy.
 4. **Business App Coexistence:** Confirm whether pilot law firms can use a dedicated Cloud API number initially, or if keeping the mobile WhatsApp Business App on the same number (requiring Tech Provider Embedded Signup) is a launch blocker.
+
+## Owner decisions (2026-12-06)
+
+1. **Onboarding model:** Phase 1 is Manual BYO-WABA. Embedded Signup (Tech Provider + Meta App Review) is deferred to a later milestone.
+2. **Meta app topology:** a single ActaZ platform Meta App; one `WHATSAPP_APP_SECRET` validates `X-Hub-Signature-256`, tenants are routed by `phone_number_id` with each firm's own System User token.
+3. **Collection reminders (#48 / #101):** WhatsApp is limited to neutral `Utility` due-date/invoice reminders with explicit opt-in; no overdue or dunning wording.
+4. **Business App coexistence:** not answered yet. Default until decided: pilot firms use a dedicated Cloud API number; coexistence stays out of Phase 1.
 
 ## Consequences
 
