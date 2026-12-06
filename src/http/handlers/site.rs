@@ -8,16 +8,19 @@ use laravel::config::Section;
 use laravel::head::{self, Head};
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
+use laravel::storage;
 use serde_json::{Value, json};
 
+use crate::config::filesystems::PUBLIC_SITE_ASSETS_DISK;
 use crate::config::services::Gemini;
 use crate::http::middleware::resolve_firm::{intake_firm, resolve_public_firm};
 use crate::models::firm::LegacyRevocationContact;
-use crate::models::{FaqItem, Firm, record_activity};
+use crate::models::{FaqItem, Firm, FirmSiteTheme, record_activity};
 use crate::services::agents::gemini::GeminiProvider;
 use crate::services::agents::gemini::GeminiTransport;
 use crate::services::contact_intake::{self, ConsentChoices, IntakeChannel, LeadIntake};
 use crate::services::site_assistant::{self, Turn};
+use crate::services::site_theme::{self, AssetKind};
 use crate::support::br_phone::normalize_phone;
 use crate::support::i18n::SITE_CHATBOT_NOT_CONFIGURED_PT_BR;
 
@@ -49,9 +52,10 @@ pub async fn practice_area(Params(slug): Params<String>, request: Request) -> la
     let seo = site_seo(firm.as_ref(), &format!("/atuacao/{slug}"))?;
     merge_site_title(firm.as_ref(), title);
     let public_identity = public_identity(firm.as_ref());
+    let site_theme = site_theme::resolve_for_firm(firm.as_ref()).await?;
     Ok(inertia::render(
         "Site/PracticeArea",
-        props! { slug => *slug, title => *title, seo, publicIdentity => public_identity },
+        props! { slug => *slug, title => *title, seo, publicIdentity => public_identity, siteTheme => site_theme },
     ))
 }
 
@@ -72,6 +76,7 @@ pub async fn privacy(gemini: Section<Gemini>, request: Request) -> laravel::Resu
     let seo = site_seo(firm.as_ref(), "/privacidade")?;
     merge_site_title(firm.as_ref(), "Política de Privacidade");
     let public_identity = public_identity(firm.as_ref());
+    let site_theme = site_theme::resolve_for_firm(firm.as_ref()).await?;
     let assistant_enabled = site_assistant::effective_website_assistant_enabled(&gemini, firm.as_ref());
     let assistant_transfer = firm.as_ref().and_then(|firm| {
         let identity = firm.public_site_identity.as_ref()?;
@@ -103,8 +108,8 @@ pub async fn privacy(gemini: Section<Gemini>, request: Request) -> laravel::Resu
     Ok(inertia::render(
         "Site/Privacy",
         props! {
-            seo, controller, publicIdentity => public_identity, assistantEnabled => assistant_enabled,
-            assistantTransfer => assistant_transfer
+            seo, controller, publicIdentity => public_identity, siteTheme => site_theme,
+            assistantEnabled => assistant_enabled, assistantTransfer => assistant_transfer
         },
     ))
 }
@@ -153,10 +158,54 @@ async fn render_site_page(request: &Request, component: &str, path: &str, title:
     let seo = site_seo(firm.as_ref(), path)?;
     merge_site_title(firm.as_ref(), title);
     let public_identity = public_identity(firm.as_ref());
+    let site_theme = site_theme::resolve_for_firm(firm.as_ref()).await?;
     Ok(inertia::render(
         component,
-        props! { seo, publicIdentity => public_identity },
+        props! { seo, publicIdentity => public_identity, siteTheme => site_theme },
     ))
+}
+
+pub async fn logo(request: Request) -> laravel::Result<Response> {
+    serve_public_asset(&request, AssetKind::Logo).await
+}
+
+pub async fn favicon(request: Request) -> laravel::Result<Response> {
+    serve_public_asset(&request, AssetKind::Favicon).await
+}
+
+async fn serve_public_asset(request: &Request, kind: AssetKind) -> laravel::Result<Response> {
+    let firm = resolve_public_firm(request).await?.ok_or_else(|| laravel::abort(404))?;
+    let theme = FirmSiteTheme::query()
+        .filter(FirmSiteTheme::firm_id.eq(firm.id))
+        .first()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    let (path, mime) = match kind {
+        AssetKind::Logo => (theme.logo_path, theme.logo_mime_type),
+        AssetKind::Favicon => (theme.favicon_path, theme.favicon_mime_type),
+    };
+    let path = path.ok_or_else(|| laravel::abort(404))?;
+    let mime = mime.unwrap_or_else(|| "image/png".to_owned());
+    let bytes = storage::disk(PUBLIC_SITE_ASSETS_DISK)?
+        .get(&path)
+        .await
+        .map_err(|_| laravel::abort(404))?;
+
+    let cache_control = if request
+        .uri()
+        .query()
+        .is_some_and(|q| q.split('&').any(|pair| pair.starts_with("v=")))
+    {
+        "public, max-age=31536000, immutable"
+    } else {
+        "public, max-age=3600"
+    };
+
+    Ok(bytes
+        .with_header("content-type", &mime)
+        .with_header("x-content-type-options", "nosniff")
+        .with_header("vary", "Host")
+        .with_header("cache-control", cache_control))
 }
 
 fn public_identity(firm: Option<&Firm>) -> Option<Value> {

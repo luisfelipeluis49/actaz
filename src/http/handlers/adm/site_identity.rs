@@ -11,9 +11,10 @@ use crate::models::contact_consent::ContactConsent;
 use crate::models::firm::{
     DEFAULT_WEBSITE_TRANSFER_DESTINATION, PublicOabRegistration, PublicSiteIdentity, WebsiteTransferMechanism,
 };
-use crate::models::{FirmPolicy, User, record_activity};
+use crate::models::{FirmPolicy, FirmSiteTheme, User, record_activity};
 use crate::services::agent_routing::{self, FirmMonthlyUsage};
 use crate::services::crm_funnel;
+use crate::services::site_theme::{self, ResolvedSiteTheme};
 use crate::support::br_phone::normalize_phone;
 use crate::support::i18n::*;
 use crate::support::oab::{normalize_number, normalize_section};
@@ -73,6 +74,14 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
     let identity = ctx.firm.public_site_identity.unwrap_or_default();
     let ai_monthly_tokens_used = FirmMonthlyUsage::load(ctx.firm.id).await?.tokens_used;
     let ai_max_tier = agent_routing::tier_label(identity.effective_ai_max_tier());
+    let theme = match FirmSiteTheme::query()
+        .filter(FirmSiteTheme::firm_id.eq(ctx.firm.id))
+        .first()
+        .await?
+    {
+        Some(row) => ResolvedSiteTheme::from_model(&row, false, ctx.firm.id),
+        None => ResolvedSiteTheme::default_theme(),
+    };
     let props_identity = json!({
         "responsible_name": identity.responsible_name,
         "registrations": identity.registrations,
@@ -98,7 +107,14 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
     });
     Ok(inertia::render(
         "Erp/Adm/SiteIdentity",
-        props! { firm_name => ctx.firm.name, firm_id => ctx.firm.id, identity => props_identity },
+        props! {
+            firm_name => ctx.firm.name,
+            firm_id => ctx.firm.id,
+            identity => props_identity,
+            theme => theme,
+            theme_presets => site_theme::PALETTE_PRESETS,
+            font_pair_presets => site_theme::FONT_PAIR_PRESETS,
+        },
     )
     .without_ssr()
     .encrypt_history(true)

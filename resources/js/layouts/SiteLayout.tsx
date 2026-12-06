@@ -3,6 +3,7 @@ import { type ReactNode, useState } from 'react';
 
 import { areaHref, firm, mainNav, type NavKey, practiceAreas } from '../components/site/content';
 import PublicSiteIdentity, { type PublicIdentity } from '../components/site/PublicSiteIdentity';
+import { type SiteTheme, siteThemeVars } from '../components/site/siteTheme';
 import WebsiteChatbot from '../components/site/WebsiteChatbot';
 import { Container, cx, Line, type } from '../components/site/ui';
 import { PrivacyNoticeProvider } from '../components/site/PrivacyNotice';
@@ -30,20 +31,24 @@ const copyrightYearFormatter = new Intl.DateTimeFormat('pt-BR', {
 
 /** Public website shell: SEO head, sand background, footer and the status toast. */
 export default function SiteLayout({ title, description, children }: LayoutProps) {
-    const { copyrightYear, status, seo, publicIdentity } = usePage<{
+    const { copyrightYear, status, seo, publicIdentity, siteTheme } = usePage<{
         copyrightYear?: number;
         publicIdentity?: PublicIdentity | null;
+        siteTheme?: SiteTheme | null;
         status?: string | null;
         seo?: { canonicalUrl?: string; firmName: string; jsonLd: string };
     }>().props;
     const siteName = seo?.firmName ?? firm.name;
     const fullTitle = `${title} | ${siteName}`;
+    const themeStyle = siteThemeVars(siteTheme);
 
     return (
         <PrivacyNoticeProvider>
-            <div className="flex min-h-dvh flex-col bg-sand font-body text-ink antialiased">
+            <div style={themeStyle} className="flex min-h-dvh flex-col bg-sand font-body text-ink antialiased">
                 <Head title={fullTitle}>
                     <meta name="description" content={description} />
+                    <meta name="theme-color" content={siteTheme?.colors.primary ?? '#1e2e45'} />
+                    {siteTheme?.favicon_url && <link rel="icon" type="image/png" href={siteTheme.favicon_url} />}
                     <meta property="og:type" content="website" />
                     <meta property="og:locale" content="pt_BR" />
                     <meta property="og:site_name" content={siteName} />
@@ -84,13 +89,19 @@ export default function SiteLayout({ title, description, children }: LayoutProps
 /** Top navigation drawn over the navy hero of every page. */
 export function SiteHeader({ current }: { current?: NavKey }) {
     const [open, setOpen] = useState(false);
+    const { seo, siteTheme } = usePage<{
+        seo?: { firmName: string };
+        siteTheme?: SiteTheme | null;
+    }>().props;
+    const siteName = seo?.firmName ?? firm.name;
+    const logoSrc = siteTheme?.logo_url ?? logo;
 
     return (
         <header className="relative z-20 pt-10 xl:pt-20">
             <Container className="flex items-center justify-between">
                 <Link href="/" className="flex items-center gap-[0.9375rem] text-white">
-                    <img src={logo} alt="" className="h-[3.125rem] w-[3.188rem]" />
-                    <span className="font-display text-xl xl:text-2xl">{firm.name}</span>
+                    <img src={logoSrc} alt={siteName} className="h-[3.125rem] w-auto max-w-[10rem] object-contain" />
+                    <span className="font-display text-xl xl:text-2xl">{siteName}</span>
                 </Link>
 
                 <button

@@ -15,6 +15,14 @@
         "check:fix": "vp check --fix"
     },
     "dependencies": {
+        "@fontsource/cormorant-garamond": "^5.3.0",
+        "@fontsource/dm-sans": "^5.3.0",
+        "@fontsource/dm-serif-display": "^5.3.0",
+        "@fontsource/instrument-sans": "^5.3.0",
+        "@fontsource/instrument-serif": "^5.3.0",
+        "@fontsource/inter": "^5.3.0",
+        "@fontsource/playfair-display": "^5.3.0",
+        "@fontsource/source-sans-3": "^5.3.1",
         "@inertiajs/react": "^3.11.0",
         "@inertiajs/vite": "^3.11.0",
         "@tailwindcss/vite": "^4.3.5",

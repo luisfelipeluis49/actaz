@@ -47,3 +47,25 @@ pub const SITE_IDENTITY_ERP_AI_DISABLE_BEFORE_TRANSFER_CHANGE_PT_BR: &str =
     "Desative a IA no ERP e o assistente do site antes de alterar os dados de transferência internacional.";
 pub const SITE_IDENTITY_MICROSOFT_ACTION_PT_BR: &str = "Escolha ativar ou desativar o conector Microsoft 365.";
 pub const SITE_IDENTITY_MICROSOFT_STALE_PT_BR: &str = "As configurações do conector Microsoft 365 foram alteradas por outro usuário. Recarregue a página e tente novamente.";
+
+pub const SITE_THEME_SAVED_PT_BR: &str = "Tema do site salvo.";
+pub const SITE_THEME_RESET_PT_BR: &str = "Tema do site restaurado para o padrão.";
+pub const SITE_THEME_LOGO_SAVED_PT_BR: &str = "Logotipo atualizado.";
+pub const SITE_THEME_FAVICON_SAVED_PT_BR: &str = "Favicon atualizado.";
+pub const SITE_THEME_STALE_PT_BR: &str =
+    "O tema do site foi alterado por outro usuário. Recarregue a página e tente novamente.";
+pub const SITE_THEME_INVALID_PALETTE_PT_BR: &str = "Selecione uma paleta de cores válida.";
+pub const SITE_THEME_INVALID_FONT_PAIR_PT_BR: &str = "Selecione uma combinação de fontes válida.";
+pub const SITE_THEME_INVALID_HEX_PT_BR: &str = "Informe uma cor hexadecimal válida no formato #RRGGBB.";
+pub const SITE_THEME_CONTRAST_TEXT_SURFACE_PT_BR: &str =
+    "O contraste entre o texto e o fundo deve ser de pelo menos 4,5:1 (WCAG AA).";
+pub const SITE_THEME_CONTRAST_TEXT_PRIMARY_PT_BR: &str =
+    "O contraste entre o texto branco e a cor primária deve ser de pelo menos 4,5:1 (WCAG AA).";
+pub const SITE_THEME_CONTRAST_ACCENT_SURFACE_PT_BR: &str =
+    "O contraste entre a cor de destaque e o fundo deve ser de pelo menos 3,0:1 (WCAG AA).";
+pub const SITE_THEME_IMAGE_EMPTY_PT_BR: &str = "Selecione uma imagem válida.";
+pub const SITE_THEME_IMAGE_TOO_LARGE_PT_BR: &str = "A imagem excede o tamanho máximo permitido.";
+pub const SITE_THEME_IMAGE_FORMAT_PT_BR: &str = "Formato não suportado. Envie PNG, JPEG ou WebP (SVG não é permitido).";
+pub const SITE_THEME_IMAGE_CORRUPT_PT_BR: &str = "Não foi possível processar a imagem enviada.";
+pub const SITE_THEME_IMAGE_DIMENSIONS_PT_BR: &str =
+    "As dimensões da imagem estão fora do limite permitido (mínimo 16×16 px).";

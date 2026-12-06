@@ -25,6 +25,7 @@ pub mod finance_budget;
 pub mod finance_collection;
 pub mod firm;
 pub mod firm_memory;
+pub mod firm_site_theme;
 // Follow-ups (#36)
 pub mod follow_up;
 pub mod funnel_stage;
@@ -89,6 +90,7 @@ pub use finance_budget::{FinanceBudget, FinanceBudgetLine, FinanceBudgetLinePoli
 pub use finance_collection::{CollectionOutbox, CollectionReminder, EconomicIndex, FinanceTitleCharge};
 pub use firm::{FaqItem, Firm, FirmFactory, FirmPolicy};
 pub use firm_memory::{FirmMemory, FirmMemoryPolicy};
+pub use firm_site_theme::{FirmSiteTheme, FirmSiteThemeFactory, FirmSiteThemePolicy};
 pub use follow_up::{FollowUp, FollowUpPolicy};
 pub use hearing::{Hearing, HearingFactory, HearingPolicy};
 pub use legal_case::{LegalCase, LegalCaseFactory, LegalCasePolicy};
