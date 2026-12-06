@@ -282,18 +282,30 @@ async fn booking_form_records_area_date_and_time(app: Application) -> laravel::R
         ])
         .await
         .assert_redirect_back_without_errors();
-    let summary = laravel::db::query!(
-        "SELECT i.summary FROM contact_interactions i
-         JOIN contacts c ON c.firm_id = i.firm_id AND c.id = i.contact_id
+    let (second_id, subject, description) = laravel::db::query!(
+        "SELECT c.id, c.subject, c.description FROM contacts c
          JOIN firms f ON f.id = c.firm_id
-         WHERE f.slug = 'gammaro-goncalves' AND c.email = 'carlos@exemplo.com.br'"
+         WHERE f.slug = 'gammaro-goncalves' AND c.email = 'carlos@exemplo.com.br'
+         ORDER BY c.id DESC LIMIT 1"
     )
-    .scalar::<String>()
+    .select_one_as::<(i64, String, String)>()
     .await?
     .unwrap();
-    let summary = laravel::crypt::decrypt_string(&summary)?;
-    assert!(summary.starts_with("Agendamento: Direito do Trabalho"));
-    assert!(summary.ends_with("2027-01-16 às 11:30\n\nGostaria de discutir meu contrato."));
+    let subject = laravel::crypt::decrypt_string(&subject)?;
+    let description = laravel::crypt::decrypt_string(&description)?;
+    assert!(subject.starts_with("Agendamento: Direito do Trabalho"));
+    assert!(subject.ends_with("2027-01-16 às 11:30"));
+    assert_eq!(description, "Gostaria de discutir meu contrato.");
+    app.assert_database_has(
+        "channel_capture_entries",
+        json!({
+            "contact_id": second_id,
+            "channel": "website_form",
+            "entry_point": "booking_form",
+            "potential_duplicate": true,
+        }),
+    )
+    .await;
 
     Ok(())
 }

@@ -19,8 +19,10 @@ use crate::services::contact_intake::ConsentChoices;
 use crate::services::crm_funnel;
 use crate::support::i18n::SITE_INTAKE_UNAVAILABLE_PT_BR;
 
-/// Default maximum new contacts created per firm, channel, and hour.
-pub const DEFAULT_HOURLY_CONTACT_CAP: i32 = 60;
+/// Default maximum captures per firm, channel, source (IP/sender), and hour.
+pub const DEFAULT_HOURLY_CONTACT_CAP: i32 = 30;
+/// Default ceiling across all sources for one firm, channel, and hour.
+pub const DEFAULT_FIRM_HOURLY_CAP: i32 = 500;
 
 #[derive(Deserialize)]
 struct ConsentTexts {
@@ -70,7 +72,11 @@ impl CaptureChannel {
     }
 
     fn matches_open_leads_only(self) -> bool {
-        matches!(self, Self::Manual | Self::WebsiteForm | Self::WebsiteChatbot)
+        matches!(self, Self::Manual)
+    }
+
+    fn is_public_capture(self) -> bool {
+        matches!(self, Self::WebsiteForm | Self::WebsiteChatbot | Self::Whatsapp)
     }
 }
 
@@ -110,6 +116,7 @@ pub struct CaptureSender {
     pub email: Option<String>,
     pub email_verified: bool,
     pub phone: Option<String>,
+    pub phone_verified: bool,
     pub document: Option<String>,
     pub ip_address: Option<String>,
     pub user_agent: Option<String>,
@@ -132,6 +139,7 @@ pub struct CapturePayload {
     pub portal_requirement_id: Option<i64>,
     pub needs_human_reply: bool,
     pub hourly_contact_cap: Option<i32>,
+    pub firm_hourly_cap: Option<i32>,
 }
 
 impl Default for CapturePayload {
@@ -157,11 +165,12 @@ impl Default for CapturePayload {
             portal_requirement_id: None,
             needs_human_reply: false,
             hourly_contact_cap: None,
+            firm_hourly_cap: None,
         }
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ConsentState {
     pub privacy_acknowledged: bool,
     pub service_sensitive_data: bool,
@@ -175,6 +184,7 @@ pub struct CaptureOutcome {
     pub contact_id: i64,
     pub interaction_id: Option<i64>,
     pub created_contact: bool,
+    pub dropped_by_cap: bool,
     pub matched_by: Option<MatchedBy>,
     pub potential_duplicate: bool,
     pub duplicate_candidate_ids: Vec<i64>,
@@ -248,11 +258,35 @@ async fn capture_inner(
                     contact_id: existing.contact_id,
                     interaction_id: existing.interaction_id,
                     created_contact: false,
+                    dropped_by_cap: false,
                     matched_by: existing.matched_by.as_deref().and_then(MatchedBy::parse),
                     potential_duplicate: existing.potential_duplicate,
                     duplicate_candidate_ids,
                     consent_state,
                 });
+            }
+
+            // Uniform hourly cap BEFORE matching on public channels (never a 429 oracle).
+            if channel.is_public_capture() {
+                let source_cap = payload.hourly_contact_cap.unwrap_or(DEFAULT_HOURLY_CONTACT_CAP);
+                let firm_cap = payload.firm_hourly_cap.unwrap_or(DEFAULT_FIRM_HOURLY_CAP);
+                let source_key = cap_source_key(firm_id, &sender);
+                let allowed = claim_hourly_cap(tx, firm_id, channel.key(), &source_key, now.timestamp(), source_cap)
+                    .await?
+                    && claim_hourly_cap(tx, firm_id, channel.key(), "__firm__", now.timestamp(), firm_cap).await?;
+                if !allowed {
+                    return Ok(CaptureOutcome {
+                        entry_id: 0,
+                        contact_id: 0,
+                        interaction_id: None,
+                        created_contact: false,
+                        dropped_by_cap: true,
+                        matched_by: None,
+                        potential_duplicate: false,
+                        duplicate_candidate_ids: Vec::new(),
+                        consent_state: ConsentState::default(),
+                    });
+                }
             }
 
             if payload.actor_user_id.is_none() && (payload.consents.sensitive_data || payload.consents.newsletter) {
@@ -266,32 +300,42 @@ async fn capture_inner(
                 }
             }
 
-            let match_result =
-                if channel == CaptureChannel::ClientPortal {
-                    let Some(cid) = sender.contact_id else {
-                        return Err(laravel::abort(404));
-                    };
-                    let exists = tx
-                .query("SELECT id FROM contacts WHERE firm_id = $1 AND id = $2 AND anonymized_at IS NULL FOR UPDATE")
-                .bind(firm_id)
-                .bind(cid)
-                .scalar::<i64>()
-                .await?;
-                    if exists.is_none() {
-                        return Err(laravel::abort(404));
-                    }
-                    Some(matching::MatchOutcome {
-                        primary_contact_id: cid,
-                        matched_by: MatchedBy::ContactId,
-                        potential_duplicate: false,
-                        candidate_ids: Vec::new(),
-                    })
-                } else {
-                    matching::find_matches(tx, firm_id, &sender, channel.matches_open_leads_only()).await?
+            let is_verified = match channel {
+                CaptureChannel::ClientPortal => true,
+                CaptureChannel::Manual => payload.actor_user_id.is_some(),
+                CaptureChannel::Whatsapp => sender.phone_verified || sender.email_verified,
+                CaptureChannel::WebsiteForm | CaptureChannel::WebsiteChatbot => {
+                    sender.email_verified || sender.phone_verified
+                }
+            };
+
+            let match_result = if channel == CaptureChannel::ClientPortal {
+                let Some(cid) = sender.contact_id else {
+                    return Err(laravel::abort(404));
                 };
+                let exists = tx
+                    .query(
+                        "SELECT id FROM contacts WHERE firm_id = $1 AND id = $2 AND anonymized_at IS NULL FOR UPDATE",
+                    )
+                    .bind(firm_id)
+                    .bind(cid)
+                    .scalar::<i64>()
+                    .await?;
+                if exists.is_none() {
+                    return Err(laravel::abort(404));
+                }
+                Some(matching::MatchOutcome {
+                    primary_contact_id: cid,
+                    matched_by: MatchedBy::ContactId,
+                    potential_duplicate: false,
+                    candidate_ids: Vec::new(),
+                })
+            } else {
+                matching::find_matches(tx, firm_id, &sender, channel.matches_open_leads_only(), is_verified).await?
+            };
 
             let (contact, created_contact, interaction_id, matched_by, potential_duplicate, duplicate_candidate_ids) =
-                if let Some(matched) = match_result {
+                if is_verified && let Some(matched) = match_result {
                     let contact_id = matched.primary_contact_id;
                     let contact = Contact::query()
                         .filter(Contact::firm_id.eq(firm_id) & Contact::id.eq(contact_id))
@@ -420,8 +464,10 @@ async fn capture_inner(
                         matched.candidate_ids,
                     )
                 } else {
-                    let cap = payload.hourly_contact_cap.unwrap_or(DEFAULT_HOURLY_CONTACT_CAP);
-                    claim_hourly_contact_cap(tx, firm_id, channel.key(), now.timestamp(), cap).await?;
+                    let (potential_duplicate, duplicate_candidate_ids) = match match_result {
+                        Some(unverified_hit) => (true, unverified_hit.candidate_ids),
+                        None => (false, Vec::new()),
+                    };
 
                     let name = sender
                         .name
@@ -476,7 +522,23 @@ async fn capture_inner(
                     .dispatch()
                     .await?;
 
-                    (contact, true, None, None, false, Vec::new())
+                    if potential_duplicate {
+                        record_activity(
+                            Some(firm_id),
+                            payload.actor_user_id,
+                            "crm.contact.potential_duplicate_flagged",
+                            Some("contact"),
+                            Some(contact.id),
+                            json!({
+                                "contact_id": contact.id,
+                                "candidate_ids": duplicate_candidate_ids,
+                                "channel": channel.key(),
+                            }),
+                        )
+                        .await?;
+                    }
+
+                    (contact, true, None, None, potential_duplicate, duplicate_candidate_ids)
                 };
 
             let consent_channel = payload
@@ -572,6 +634,7 @@ async fn capture_inner(
                 contact_id: contact.id,
                 interaction_id,
                 created_contact,
+                dropped_by_cap: false,
                 matched_by,
                 potential_duplicate,
                 duplicate_candidate_ids,
@@ -583,39 +646,58 @@ async fn capture_inner(
     .await
 }
 
-/// Atomically claims one slot in the per-firm, per-channel hourly new-contact cap.
-async fn claim_hourly_contact_cap(
+fn cap_source_key(firm_id: i64, sender: &CaptureSender) -> String {
+    if let Some(ip) = sender.ip_address.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let mut hasher = Sha256::new();
+        hasher.update(firm_id.to_string().as_bytes());
+        hasher.update(b":ip:");
+        hasher.update(ip.as_bytes());
+        return format!("ip:{}", hex::encode(hasher.finalize()));
+    }
+    if let Some(phone) = sender.phone.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let mut hasher = Sha256::new();
+        hasher.update(firm_id.to_string().as_bytes());
+        hasher.update(b":phone:");
+        hasher.update(phone.as_bytes());
+        return format!("sender:{}", hex::encode(hasher.finalize()));
+    }
+    "anon".to_owned()
+}
+
+/// Atomically claims one slot in the per-firm, per-channel, per-source hourly cap.
+/// Returns `Ok(false)` when `cap <= 0` or the cap has been reached.
+async fn claim_hourly_cap(
     tx: &mut AnyTransaction<'_>,
     firm_id: i64,
     channel: &str,
+    source_key: &str,
     now: Timestamp,
     cap: i32,
-) -> laravel::Result<()> {
+) -> laravel::Result<bool> {
+    if cap <= 0 {
+        return Ok(false);
+    }
     let hour_secs = (now.as_second() / 3600) * 3600;
     let window_hour = Timestamp::from_second(hour_secs).unwrap_or(now);
     let claimed = tx
         .query(
-            "INSERT INTO channel_capture_hourly_caps (firm_id, channel, window_hour, created_count)
-             VALUES ($1, $2, $3, 1)
-             ON CONFLICT (firm_id, channel, window_hour)
+            "INSERT INTO channel_capture_hourly_caps (firm_id, channel, source_key, window_hour, created_count)
+             SELECT $1, $2, $3, $4, 1
+             WHERE $5 > 0
+             ON CONFLICT (firm_id, channel, source_key, window_hour)
              DO UPDATE SET created_count = channel_capture_hourly_caps.created_count + 1
-             WHERE channel_capture_hourly_caps.created_count < $4
+             WHERE channel_capture_hourly_caps.created_count < $5
              RETURNING created_count",
         )
         .bind(firm_id)
         .bind(channel)
+        .bind(source_key)
         .bind(window_hour)
         .bind(cap)
         .scalar::<i32>()
         .await?;
 
-    if claimed.is_none() {
-        return Err(laravel::abort_with(
-            429,
-            "Limite horário de novos contatos para este canal atingido.",
-        ));
-    }
-    Ok(())
+    Ok(claimed.is_some())
 }
 
 /// Mirrors an explicit WhatsApp opt-in into `contact_consents` unless already opted out.

@@ -194,6 +194,7 @@ async fn ensure_intake_lead(
         CaptureSender {
             name: Some(lead_name),
             phone: Some(phone),
+            phone_verified: true,
             ..Default::default()
         },
         CapturePayload {
@@ -248,6 +249,7 @@ async fn record_known_contact_capture(
             email: contact.email.clone(),
             email_verified: contact.email.is_some(),
             phone: Some(thread.phone_encrypted.as_str().to_string()),
+            phone_verified: true,
             ..Default::default()
         },
         CapturePayload {

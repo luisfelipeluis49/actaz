@@ -17,17 +17,19 @@ All five channels call `channel_capture::capture(firm_id, channel, sender, paylo
 - `CaptureOutcome` returns `{ entry_id, contact_id, interaction_id, created_contact, matched_by, potential_duplicate, duplicate_candidate_ids, consent_state }`.
 - `src/services/agents/` remains untouched (2 files); no LLM call is added.
 
-### 2. Identity Matching Order & Ambiguity
+### 2. Identity Matching Order, Verified vs Unverified, & Ambiguity
 
 Matching is strictly scoped to `firm_id` and excludes anonymized contacts (`anonymized_at IS NULL`):
-1. **Verified email** (`normalize_email`, when `sender.email_verified` is true)
+1. **Email** (`normalize_email`)
 2. **Normalized Brazilian phone** (`support::br_phone::normalize_phone`)
 3. **Document (CPF/CNPJ)** (11 or 14 digits compared against `contacts.tax_document_encrypted` and `finance_contact_documents.document_encrypted`)
 4. **Name-only matching is never performed.**
 
-For `manual`, `website_form`, and `website_chatbot`, matching targets open non-client leads (ADR 0031). For `whatsapp`, matching covers all non-anonymized contacts (including clients). For `client_portal`, sessions imply an existing contact (`MatchedBy::ContactId`) and never create a new lead.
+**Verified vs unverified identities:**
+- **Verified identities** (`client_portal` authenticated session, `whatsapp` sender phone as seen by Meta, `manual` staff entry) are permitted to match and attach onto an existing contact (`MatchedBy::ContactId`, `Email`, `Phone`, or `Document`). For `manual`, matching targets open non-client leads (ADR 0031); for `whatsapp`, matching covers all non-anonymized contacts (including clients).
+- **Unverified public identities** (`website_form` and `website_chatbot` anonymous visitors, passing `email_verified: false, phone_verified: false`) **never** attach to an existing contact and **never** record consent on an existing contact. Instead, capture creates a **new** contact (reusing only a contact previously created by the exact same `(firm_id, channel, external_id)`), and if any existing contact in the firm matches by email, phone, or document, sets `potential_duplicate = true` and records `duplicate_candidate_ids` on `channel_capture_entries` so staff decide via the existing `contact_merge::merge` flow.
 
-When more than one contact matches on the winning identifier, capture never auto-merges: it attaches to the highest-priority candidate, sets `potential_duplicate = true`, stores `duplicate_candidate_ids` on `channel_capture_entries`, and logs `crm.contact.potential_duplicate_flagged` for staff review via `contact_merge::merge`.
+When more than one contact matches on the winning identifier for a verified identity, capture likewise never auto-merges: it attaches to the highest-priority candidate, sets `potential_duplicate = true`, stores `duplicate_candidate_ids` on `channel_capture_entries`, and logs `crm.contact.potential_duplicate_flagged`.
 
 ### 3. Consent Mirroring & Opt-Out
 
@@ -35,12 +37,13 @@ When more than one contact matches on the winning identifier, capture never auto
 - A channel never creates business-initiated messaging permission (`whatsapp_messaging`) by itself; inbound WhatsApp messages open only the 24-hour customer service window without setting `opted_in_at`.
 - Explicit opt-in/opt-out (`whatsapp_opt_in`) mirrors into `contact_consents` (`whatsapp_messaging`) and `whatsapp_threads.opted_out_at`. Opt-out on any channel (`SAIR`/`PARAR` on WhatsApp or staff revocation in CRM) is honoured across all channels.
 
-### 4. Source Attribution, Idempotency & Caps
+### 4. Source Attribution, Idempotency, Schema & Caps
 
 - `contact_interactions` records `channel`, `entry_point`, and `occurred_at`.
 - `channel_capture_entries` stores no message text (all text remains in existing encrypted columns on `contacts`, `contact_interactions`, and `whatsapp_messages`).
+- `channel_capture_entries.interaction_id` is cleared via an `AFTER DELETE` trigger on `contact_interactions` (preserving `firm_id` and `contact_id` on interaction deletion, allowing `contact_merge` to reassign `contact_interactions.contact_id`, and keeping `contact_interactions`'s append-only `BEFORE TRUNCATE` trigger intact); firm scoping is enforced via `channel_capture_entries.firm_id`.
 - Capture is idempotent per `(firm_id, channel, external_id)` via a unique index on `channel_capture_entries`.
-- New-contact creation enforces an atomic per-`(firm_id, channel, window_hour)` cap (`DEFAULT_HOURLY_CONTACT_CAP = 60`) in `channel_capture_hourly_caps` using `INSERT ... ON CONFLICT DO UPDATE ... WHERE created_count < cap RETURNING created_count`, returning `429` when exceeded.
+- Public-channel capture (`website_form`, `website_chatbot`, `whatsapp`) enforces an atomic hourly cap **uniformly before matching** in `channel_capture_hourly_caps` (`INSERT ... SELECT ... WHERE $5 > 0 ON CONFLICT DO UPDATE ... WHERE created_count < $5 RETURNING created_count`), keyed per source (hashed client IP or sender phone, `DEFAULT_HOURLY_CONTACT_CAP = 30`) alongside a higher per-firm/channel ceiling (`__firm__`, `DEFAULT_FIRM_HOURLY_CAP = 500`). When any cap is hit (or `cap <= 0`), the request is silently dropped (`dropped_by_cap = true`, no contact or entry created) and the HTTP handler returns the exact same thank-you response as success—preventing both existence oracles and cross-source DoS.
 
 ### 5. Unified Staff Inbox ("Entradas")
 

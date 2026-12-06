@@ -165,7 +165,7 @@ async fn captures_all_five_channels_and_reports_per_channel(app: Application) ->
 
 #[laravel::test]
 async fn matches_by_email_phone_document_and_never_by_name_alone(app: Application) -> laravel::Result<()> {
-    let (firm, _, _, _) = seed_firm_and_users(&app).await?;
+    let (firm, admin, _, _) = seed_firm_and_users(&app).await?;
 
     let first = channel_capture::capture(
         firm.id,
@@ -203,17 +203,17 @@ async fn matches_by_email_phone_document_and_never_by_name_alone(app: Applicatio
     assert!(name_only.created_contact);
     assert_ne!(name_only.contact_id, first.contact_id);
 
-    // Match by document (CPF)
+    // Match by document (CPF) via verified staff entry
     let by_doc = channel_capture::capture(
         firm.id,
-        CaptureChannel::WebsiteChatbot,
+        CaptureChannel::Manual,
         CaptureSender {
             name: Some("Outra Pessoa".to_owned()),
             document: Some("12345678901".to_owned()),
             ..Default::default()
         },
         CapturePayload {
-            privacy_acknowledged: true,
+            actor_user_id: Some(admin.id),
             ..Default::default()
         },
     )
@@ -222,12 +222,13 @@ async fn matches_by_email_phone_document_and_never_by_name_alone(app: Applicatio
     assert_eq!(by_doc.contact_id, first.contact_id);
     assert_eq!(by_doc.matched_by, Some(MatchedBy::Document));
 
-    // Match by normalized phone
+    // Match by normalized phone (verified WhatsApp sender)
     let by_phone = channel_capture::capture(
         firm.id,
         CaptureChannel::Whatsapp,
         CaptureSender {
             phone: Some("+55 (11) 97777-6666".to_owned()),
+            phone_verified: true,
             ..Default::default()
         },
         CapturePayload {
@@ -240,17 +241,17 @@ async fn matches_by_email_phone_document_and_never_by_name_alone(app: Applicatio
     assert_eq!(by_phone.contact_id, first.contact_id);
     assert_eq!(by_phone.matched_by, Some(MatchedBy::Phone));
 
-    // Match by verified email
+    // Match by verified email (staff manual entry)
     let by_email = channel_capture::capture(
         firm.id,
-        CaptureChannel::WebsiteForm,
+        CaptureChannel::Manual,
         CaptureSender {
             email: Some("MARIA@example.test".to_owned()),
             email_verified: true,
             ..Default::default()
         },
         CapturePayload {
-            privacy_acknowledged: true,
+            actor_user_id: Some(admin.id),
             ..Default::default()
         },
     )
@@ -323,7 +324,7 @@ async fn ambiguous_match_flags_potential_duplicate_without_auto_merge(app: Appli
 
 #[laravel::test]
 async fn whatsapp_opt_in_and_cross_channel_opt_out_are_honored(app: Application) -> laravel::Result<()> {
-    let (firm, _, _, _) = seed_firm_and_users(&app).await?;
+    let (firm, _admin, _, _) = seed_firm_and_users(&app).await?;
     let fake_wa = Arc::new(FakeWhatsappClient::new("verify"));
     let client_dyn: Arc<dyn app::services::whatsapp::WhatsappClient> = fake_wa;
 
@@ -393,7 +394,7 @@ async fn whatsapp_opt_in_and_cross_channel_opt_out_are_honored(app: Application)
 
 #[laravel::test]
 async fn idempotency_and_hourly_cap_are_enforced_atomically(app: Application) -> laravel::Result<()> {
-    let (firm, _, _, _) = seed_firm_and_users(&app).await?;
+    let (firm, _admin, _, _) = seed_firm_and_users(&app).await?;
 
     let first = channel_capture::capture(
         firm.id,
@@ -431,13 +432,14 @@ async fn idempotency_and_hourly_cap_are_enforced_atomically(app: Application) ->
     assert_eq!(replay.entry_id, first.entry_id);
     assert_eq!(replay.contact_id, first.contact_id);
 
-    // Second new contact succeeds under cap=2
+    // Second capture from same phone succeeds under cap=2
     let second = channel_capture::capture(
         firm.id,
         CaptureChannel::Whatsapp,
         CaptureSender {
             name: Some("Cap Two".to_owned()),
-            phone: Some("11955554445".to_owned()),
+            phone: Some("11955554444".to_owned()),
+            phone_verified: true,
             ..Default::default()
         },
         CapturePayload {
@@ -447,15 +449,16 @@ async fn idempotency_and_hourly_cap_are_enforced_atomically(app: Application) ->
         },
     )
     .await?;
-    assert!(second.created_contact);
+    assert!(!second.dropped_by_cap);
 
-    // Third new contact in same hour fails with 429
+    // Third capture from same phone in same hour is silently dropped (no 429 oracle)
     let third = channel_capture::capture(
         firm.id,
         CaptureChannel::Whatsapp,
         CaptureSender {
             name: Some("Cap Three".to_owned()),
-            phone: Some("11955554446".to_owned()),
+            phone: Some("11955554444".to_owned()),
+            phone_verified: true,
             ..Default::default()
         },
         CapturePayload {
@@ -464,8 +467,211 @@ async fn idempotency_and_hourly_cap_are_enforced_atomically(app: Application) ->
             ..Default::default()
         },
     )
-    .await;
-    assert!(third.is_err());
+    .await?;
+    assert!(third.dropped_by_cap);
+    assert!(!third.created_contact);
+    assert_eq!(third.entry_id, 0);
+
+    // Another IP / sender is NOT blocked by the noisy source
+    let other_source = channel_capture::capture(
+        firm.id,
+        CaptureChannel::WebsiteForm,
+        CaptureSender {
+            name: Some("Clean IP".to_owned()),
+            email: Some("clean@example.test".to_owned()),
+            ip_address: Some("198.51.100.77".to_owned()),
+            ..Default::default()
+        },
+        CapturePayload {
+            hourly_contact_cap: Some(2),
+            privacy_acknowledged: true,
+            ..Default::default()
+        },
+    )
+    .await?;
+    assert!(!other_source.dropped_by_cap);
+    assert!(other_source.created_contact);
+
+    // cap <= 0 never allows even the first insert
+    let zero_cap = channel_capture::capture(
+        firm.id,
+        CaptureChannel::WebsiteForm,
+        CaptureSender {
+            name: Some("Zero Cap".to_owned()),
+            email: Some("zerocap@example.test".to_owned()),
+            ip_address: Some("198.51.100.99".to_owned()),
+            ..Default::default()
+        },
+        CapturePayload {
+            hourly_contact_cap: Some(0),
+            privacy_acknowledged: true,
+            ..Default::default()
+        },
+    )
+    .await?;
+    assert!(zero_cap.dropped_by_cap);
+    assert!(!zero_cap.created_contact);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn unverified_public_submission_never_attaches_or_forges_consent(app: Application) -> laravel::Result<()> {
+    let (firm, _, _, _) = seed_firm_and_users(&app).await?;
+
+    let first_resp = app
+        .post("/contato")
+        .from("/contato")
+        .with_ip(std::net::Ipv4Addr::new(192, 0, 2, 10))
+        .form([
+            ("first_name", "Vitima"),
+            ("last_name", "Original"),
+            ("email", "vitima@example.test"),
+            ("phone", "11999112233"),
+            ("message", "Primeira mensagem."),
+            ("privacy_acknowledged", "1"),
+            ("newsletter", "0"),
+            ("service_sensitive_data", "0"),
+            ("consent_text_version", "2026-12-04.v1"),
+        ])
+        .await;
+    first_resp.assert_redirect_back_without_errors();
+
+    let victim = Contact::query()
+        .filter(Contact::firm_id.eq(firm.id) & Contact::email.eq(Some("vitima@example.test".to_owned())))
+        .first_or_fail()
+        .await?;
+
+    // Anonymous attacker submits victim's email with opt-in consents
+    let second_resp = app
+        .post("/contato")
+        .from("/contato")
+        .with_ip(std::net::Ipv4Addr::new(192, 0, 2, 11))
+        .form([
+            ("first_name", "Atacante"),
+            ("last_name", "Anonimo"),
+            ("email", "vitima@example.test"),
+            ("phone", "11900001111"),
+            ("message", "Tentativa de anexo."),
+            ("privacy_acknowledged", "1"),
+            ("newsletter", "1"),
+            ("service_sensitive_data", "1"),
+            ("consent_text_version", "2026-12-04.v1"),
+        ])
+        .await;
+    second_resp.assert_redirect_back_without_errors();
+    assert_eq!(first_resp.status(), second_resp.status());
+    assert_eq!(first_resp.session("status"), second_resp.session("status"));
+
+    // Victim's interactions and consents are completely untouched
+    let victim_interactions =
+        query!("SELECT count(*) FROM contact_interactions WHERE firm_id = {firm.id} AND contact_id = {victim.id}")
+            .scalar::<i64>()
+            .await?;
+    assert_eq!(victim_interactions, Some(0));
+    let victim_consents =
+        query!("SELECT count(*) FROM contact_consents WHERE firm_id = {firm.id} AND contact_id = {victim.id}")
+            .scalar::<i64>()
+            .await?;
+    assert_eq!(victim_consents, Some(0));
+
+    // A separate flagged contact was created with potential_duplicate = true pointing to victim
+    let contacts = Contact::query()
+        .filter(Contact::firm_id.eq(firm.id) & Contact::email.eq(Some("vitima@example.test".to_owned())))
+        .order_by(Contact::id.asc())
+        .get()
+        .await?;
+    assert_eq!(contacts.len(), 2);
+    let flagged_entry = ChannelCaptureEntry::query()
+        .filter(ChannelCaptureEntry::firm_id.eq(firm.id) & ChannelCaptureEntry::contact_id.eq(contacts[1].id))
+        .first_or_fail()
+        .await?;
+    assert!(flagged_entry.potential_duplicate);
+    assert_eq!(flagged_entry.duplicate_candidate_ids, json!([victim.id]));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn merge_with_interaction_id_and_interaction_deletion_preserve_capture_entries(
+    app: Application,
+) -> laravel::Result<()> {
+    let (firm, admin, _, _) = seed_firm_and_users(&app).await?;
+
+    let source = channel_capture::capture(
+        firm.id,
+        CaptureChannel::Whatsapp,
+        CaptureSender {
+            name: Some("Origem WA".to_owned()),
+            phone: Some("11944443333".to_owned()),
+            phone_verified: true,
+            ..Default::default()
+        },
+        CapturePayload {
+            external_id: Some("wamid.merge.1".to_owned()),
+            ..Default::default()
+        },
+    )
+    .await?;
+
+    // Second verified WhatsApp message creates a non-null interaction_id on the capture entry
+    let source_interaction = channel_capture::capture(
+        firm.id,
+        CaptureChannel::Whatsapp,
+        CaptureSender {
+            name: Some("Origem WA".to_owned()),
+            phone: Some("11944443333".to_owned()),
+            phone_verified: true,
+            ..Default::default()
+        },
+        CapturePayload {
+            external_id: Some("wamid.merge.2".to_owned()),
+            description: Some("Segunda mensagem".to_owned()),
+            ..Default::default()
+        },
+    )
+    .await?;
+    let interaction_id = source_interaction.interaction_id.expect("expected interaction_id");
+
+    let target = channel_capture::capture(
+        firm.id,
+        CaptureChannel::Manual,
+        CaptureSender {
+            name: Some("Destino".to_owned()),
+            email: Some("destino@example.test".to_owned()),
+            email_verified: true,
+            ..Default::default()
+        },
+        CapturePayload {
+            actor_user_id: Some(admin.id),
+            ..Default::default()
+        },
+    )
+    .await?;
+
+    // Merging source (which has a capture entry with non-null interaction_id) into target succeeds
+    app::services::contact_merge::merge(&admin, firm.id, source.contact_id, target.contact_id).await?;
+    let moved_entry = ChannelCaptureEntry::find_or_fail(source_interaction.entry_id).await?;
+    assert_eq!(moved_entry.firm_id, firm.id);
+    assert_eq!(moved_entry.contact_id, target.contact_id);
+    assert_eq!(moved_entry.interaction_id, Some(interaction_id));
+
+    // Deleting the interaction sets interaction_id = NULL while preserving firm_id and contact_id
+    laravel::db::transaction(async |tx| {
+        tx.query("SET LOCAL actaz.crm_erasure = 'on'").statement().await?;
+        tx.query("DELETE FROM contact_interactions WHERE firm_id = $1 AND id = $2")
+            .bind(firm.id)
+            .bind(interaction_id)
+            .delete()
+            .await?;
+        Ok(())
+    })
+    .await?;
+
+    let after_delete = ChannelCaptureEntry::find_or_fail(source_interaction.entry_id).await?;
+    assert_eq!(after_delete.firm_id, firm.id);
+    assert_eq!(after_delete.contact_id, target.contact_id);
+    assert_eq!(after_delete.interaction_id, None);
 
     Ok(())
 }

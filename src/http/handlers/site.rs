@@ -549,8 +549,9 @@ pub async fn store_contact(request: Request) -> laravel::Result<Redirect> {
         CaptureSender {
             name: Some(format!("{} {}", form.first_name, form.last_name)),
             email: Some(form.email),
-            email_verified: true,
+            email_verified: false,
             phone: Some(form.phone),
+            phone_verified: false,
             ip_address: Some(request.ip().to_string()),
             user_agent: request.header("user-agent").map(str::to_owned),
             ..Default::default()
@@ -592,8 +593,9 @@ pub async fn store_booking(request: Request) -> laravel::Result<Redirect> {
         CaptureSender {
             name: Some(form.name),
             email: Some(form.email),
-            email_verified: true,
+            email_verified: false,
             phone: Some(form.phone),
+            phone_verified: false,
             ip_address: Some(request.ip().to_string()),
             user_agent: request.header("user-agent").map(str::to_owned),
             ..Default::default()
@@ -663,8 +665,9 @@ pub async fn store_chatbot_lead(request: Request) -> laravel::Result<Redirect> {
         CaptureSender {
             name: Some(form.name),
             email: Some(form.email),
-            email_verified: true,
+            email_verified: false,
             phone: form.phone,
+            phone_verified: false,
             ip_address: Some(request.ip().to_string()),
             user_agent: request.header("user-agent").map(str::to_owned),
             ..Default::default()

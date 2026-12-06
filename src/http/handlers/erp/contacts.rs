@@ -173,6 +173,7 @@ pub async fn store(
             email: input.email,
             email_verified: true,
             phone: input.phone,
+            phone_verified: true,
             ..Default::default()
         },
         CapturePayload {

@@ -33,22 +33,20 @@ pub fn normalize_document(raw: &str) -> Option<String> {
     }
 }
 
-/// Matches an inbound sender strictly within `firm_id` in priority order:
-/// 1) verified email, 2) normalized Brazilian phone, 3) CPF/CNPJ document.
+/// Finds matching contacts strictly within `firm_id` in priority order:
+/// 1) email, 2) normalized Brazilian phone, 3) CPF/CNPJ document.
 ///
 /// Never matches on name alone. Returns `potential_duplicate = true` with all candidate IDs
 /// when more than one contact matches on the winning identifier.
+/// When `lock_primary` is true (verified identity), locks the primary contact `FOR UPDATE`.
 pub async fn find_matches(
     tx: &mut AnyTransaction<'_>,
     firm_id: i64,
     sender: &CaptureSender,
     open_leads_only: bool,
+    lock_primary: bool,
 ) -> laravel::Result<Option<MatchOutcome>> {
-    let email = if sender.email_verified {
-        sender.email.as_deref().and_then(normalize_email)
-    } else {
-        None
-    };
+    let email = sender.email.as_deref().and_then(normalize_email);
     let phone = sender.phone.as_deref().and_then(normalize_phone);
     let document = sender.document.as_deref().and_then(normalize_document);
 
@@ -127,15 +125,17 @@ pub async fn find_matches(
     };
 
     let primary_contact_id = candidate_ids[0];
-    let potential_duplicate = candidate_ids.len() > 1;
+    let potential_duplicate = !lock_primary || candidate_ids.len() > 1;
     let duplicate_ids = if potential_duplicate { candidate_ids } else { Vec::new() };
 
-    tx.query("SELECT id FROM contacts WHERE firm_id = $1 AND id = $2 FOR UPDATE")
-        .bind(firm_id)
-        .bind(primary_contact_id)
-        .scalar::<i64>()
-        .await?
-        .ok_or_else(|| laravel::abort(404))?;
+    if lock_primary {
+        tx.query("SELECT id FROM contacts WHERE firm_id = $1 AND id = $2 FOR UPDATE")
+            .bind(firm_id)
+            .bind(primary_contact_id)
+            .scalar::<i64>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+    }
 
     Ok(Some(MatchOutcome {
         primary_contact_id,

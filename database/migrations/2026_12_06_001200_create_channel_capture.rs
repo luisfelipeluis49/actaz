@@ -65,8 +65,6 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         "ALTER TABLE channel_capture_entries
          ADD CONSTRAINT channel_capture_entries_contact_firm_fk
              FOREIGN KEY (firm_id, contact_id) REFERENCES contacts(firm_id, id) ON DELETE CASCADE,
-         ADD CONSTRAINT channel_capture_entries_interaction_fk
-             FOREIGN KEY (firm_id, contact_id, interaction_id) REFERENCES contact_interactions(firm_id, contact_id, id) ON DELETE SET NULL,
          ADD CONSTRAINT channel_capture_entries_whatsapp_thread_fk
              FOREIGN KEY (whatsapp_thread_id) REFERENCES whatsapp_threads(id) ON DELETE SET NULL,
          ADD CONSTRAINT channel_capture_entries_portal_req_fk
@@ -85,14 +83,36 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     .statement()
     .await?;
 
-    // Atomic per-firm, per-channel, per-hour contact creation cap windows.
+    // Keep interaction_id nullable on deletion without a PostgreSQL FK so TRUNCATE triggers still fire first.
+    tx.query(
+        "CREATE FUNCTION clear_capture_entry_interaction() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+            UPDATE channel_capture_entries
+            SET interaction_id = NULL
+            WHERE firm_id = OLD.firm_id AND interaction_id = OLD.id;
+            RETURN OLD;
+         END;
+         $$",
+    )
+    .statement()
+    .await?;
+    tx.query(
+        "CREATE TRIGGER contact_interactions_clear_capture_entry
+         AFTER DELETE ON contact_interactions
+         FOR EACH ROW EXECUTE FUNCTION clear_capture_entry_interaction()",
+    )
+    .statement()
+    .await?;
+
+    // Atomic per-firm, per-channel, per-source, per-hour capture cap windows.
     tx.query(
         "CREATE TABLE channel_capture_hourly_caps (
             firm_id BIGINT NOT NULL REFERENCES firms(id) ON DELETE CASCADE,
             channel VARCHAR(32) NOT NULL CHECK (channel IN ('manual', 'website_form', 'website_chatbot', 'whatsapp', 'client_portal')),
+            source_key VARCHAR(128) NOT NULL,
             window_hour TIMESTAMPTZ NOT NULL,
             created_count INTEGER NOT NULL DEFAULT 0 CHECK (created_count >= 0),
-            PRIMARY KEY (firm_id, channel, window_hour)
+            PRIMARY KEY (firm_id, channel, source_key, window_hour)
         )",
     )
     .statement()

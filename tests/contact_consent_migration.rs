@@ -31,6 +31,8 @@ async fn upgrades_legacy_contacts_across_firms(app: Application) -> laravel::Res
             "DROP TABLE intake_checklist_templates",
             "DROP TABLE follow_ups",
             "DROP FUNCTION sync_follow_up_responsible() CASCADE",
+            "DROP TRIGGER IF EXISTS contact_interactions_clear_capture_entry ON contact_interactions",
+            "DROP FUNCTION IF EXISTS clear_capture_entry_interaction()",
             "DROP TABLE contact_interactions",
             "DROP TABLE agent_run_attachments",
             "DROP TABLE document_validation_results",
