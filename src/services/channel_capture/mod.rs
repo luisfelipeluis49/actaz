@@ -39,6 +39,10 @@ fn consent_texts() -> &'static ConsentTexts {
     })
 }
 
+pub fn consent_text_version() -> &'static str {
+    &consent_texts().version
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CaptureChannel {
     Manual,
@@ -267,7 +271,8 @@ async fn capture_inner(
             }
 
             // Uniform hourly cap BEFORE matching on public channels (never a 429 oracle).
-            if channel.is_public_capture() {
+            // Known WhatsApp contacts (matched by phone and passed with contact_id) are not new-contact intake.
+            if channel.is_public_capture() && !(channel == CaptureChannel::Whatsapp && sender.contact_id.is_some()) {
                 let source_cap = payload.hourly_contact_cap.unwrap_or(DEFAULT_HOURLY_CONTACT_CAP);
                 let firm_cap = payload.firm_hourly_cap.unwrap_or(DEFAULT_FIRM_HOURLY_CAP);
                 let source_key = cap_source_key(firm_id, &sender);
@@ -558,7 +563,9 @@ async fn capture_inner(
                 let text = match purpose {
                     ConsentPurpose::ServiceSensitiveData => &texts.service_sensitive_data,
                     ConsentPurpose::Newsletter => &texts.newsletter,
-                    ConsentPurpose::WhatsappMessaging => unreachable!(),
+                    ConsentPurpose::WhatsappMessaging => {
+                        "Autorizo o escritório a enviar notificações e mensagens pelo WhatsApp. Posso revogar essa autorização a qualquer momento, sem custo."
+                    }
                 };
                 create!(ContactConsent {
                     firm_id: firm_id,

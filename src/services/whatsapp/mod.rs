@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 
 pub use meta::{
     MetaWhatsappClient, NoNetworkWhatsappTransport, ReqwestWhatsappTransport, WhatsappError, WhatsappTransport,
+    verify_phone_number_ownership,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,6 +37,10 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// Container-bound optional client override for deterministic tests with `FakeWhatsappClient`.
 #[derive(Clone, Default)]
 pub struct WhatsappClientOverride(pub Option<Arc<dyn WhatsappClient>>);
+
+/// Container-bound optional transport override for deterministic tests.
+#[derive(Clone, Default)]
+pub struct WhatsappTransportOverride(pub Option<Arc<dyn WhatsappTransport>>);
 
 /// WhatsApp Cloud API abstraction (ADR 0057, ADR 0060).
 pub trait WhatsappClient: Send + Sync {

@@ -305,6 +305,44 @@ impl WhatsappTransport for ReqwestWhatsappTransport {
     }
 }
 
+/// Verifies that `phone_number_id` belongs to `access_token` via Graph API `GET /{phone_number_id}?fields=id`.
+/// Returns `Ok(())` when `NoNetworkWhatsappTransport` is active in tests.
+pub async fn verify_phone_number_ownership(
+    transport: &dyn WhatsappTransport,
+    graph_base_url: &str,
+    phone_number_id: &str,
+    access_token: &str,
+) -> Result<(), WhatsappError> {
+    let base = graph_base_url.trim_end_matches('/');
+    let url = format!("{base}/{phone_number_id}?fields=id");
+    match transport.get_bytes(&url, access_token).await {
+        Ok(resp) if (200..300).contains(&resp.status) => {
+            if let Ok(json) = serde_json::from_slice::<Value>(&resp.body)
+                && let Some(id) = json.get("id").and_then(Value::as_str)
+                && id != phone_number_id
+            {
+                return Err(WhatsappError {
+                    kind: WhatsappErrorKind::InvalidToken { code: 190 },
+                });
+            }
+            Ok(())
+        }
+        Ok(resp) => {
+            let json: Value = serde_json::from_slice(&resp.body).unwrap_or_else(|_| json!({}));
+            let err = json.get("error");
+            let code = err.and_then(|e| e.get("code")).and_then(Value::as_i64);
+            let message = err
+                .and_then(|e| e.get("message"))
+                .and_then(Value::as_str)
+                .unwrap_or("Graph API error")
+                .to_string();
+            Err(WhatsappError::from_graph_error(resp.status, code, message))
+        }
+        Err(err) if matches!(err.kind, WhatsappErrorKind::NetworkDisabled) => Ok(()),
+        Err(err) => Err(err),
+    }
+}
+
 #[derive(Clone)]
 pub struct MetaWhatsappClient {
     graph_base_url: String,

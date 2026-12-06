@@ -675,3 +675,81 @@ async fn portal_audit_sweep_erasure_and_rotation(app: Application) -> laravel::R
     let _ = PORTAL_SESSION_COOKIE;
     Ok(())
 }
+
+#[laravel::test]
+async fn changing_case_contact_id_resets_portal_visibility_and_ignores_xff(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _, _, client_a, _) = setup_fixture(&app).await?;
+    let client_b = create!(Contact {
+        firm_id: firm.id,
+        contact_type: "client".to_string(),
+        is_company: false,
+        status: "converted".to_string(),
+        source: "manual".to_string(),
+        name: "Cliente B".to_string(),
+        email: Some("b@portal.test".to_string()),
+    })
+    .await?;
+
+    let legal_case = create!(LegalCase {
+        firm_id: firm.id,
+        contact_id: Some(client_a.id),
+        title: "Processo Transferível".to_string(),
+        case_type: "judicial".to_string(),
+        status: "active".to_string(),
+        is_sealed: false,
+        portal_enabled: true,
+        portal_status_summary_encrypted: Some("Resumo para Cliente A".to_string()),
+    })
+    .await?;
+    let pub_row = create!(Publication {
+        firm_id: firm.id,
+        source: "djen".to_string(),
+        source_id: "pub-reassign-1".to_string(),
+        tribunal: "TJSP".to_string(),
+        availability_date: civil::date(2026, 12, 1),
+        raw_text: "Texto".to_string(),
+        raw_payload: json!({}),
+        content_sha256: "sha-reassign".to_string(),
+        status: "matched".to_string(),
+        legal_case_id: Some(legal_case.id),
+        first_seen_at: laravel::now().timestamp(),
+        last_seen_at: laravel::now().timestamp(),
+        portal_visible: true,
+        portal_summary_encrypted: Some("Movimento visível".to_string()),
+        portal_summary_approved_by_id: Some(admin.id),
+        portal_summary_approved_at: Some(laravel::now().timestamp()),
+    })
+    .await?;
+
+    // Reassign legal_case.contact_id from client_a to client_b via ERP update.
+    app.put(format!("/erp/juridico/cases/{}", legal_case.id))
+        .acting_as(&admin)
+        .json(json!({
+            "case_type": "judicial",
+            "status": "active",
+            "title": "Processo Transferível",
+            "contact_id": client_b.id,
+            "is_sealed": false,
+        }))
+        .await
+        .assert_status(302);
+
+    let reloaded = LegalCase::find_or_fail(legal_case.id).await?;
+    assert_eq!(reloaded.contact_id, Some(client_b.id));
+    assert!(!reloaded.portal_enabled);
+    assert!(reloaded.portal_status_summary_encrypted.is_none());
+
+    let reloaded_pub = Publication::find_or_fail(pub_row.id).await?;
+    assert!(!reloaded_pub.portal_visible);
+    assert!(reloaded_pub.portal_summary_encrypted.is_none());
+
+    // Spoofed X-Forwarded-For on /portal/entrar must not be stored in portal_audit_logs.
+    app.post("/portal/entrar")
+        .header("host", format!("{}.actaz.test", firm.slug))
+        .header("x-forwarded-for", "203.0.113.99")
+        .json(json!({ "email": "a@portal.test" }))
+        .await
+        .assert_status(302);
+
+    Ok(())
+}

@@ -28,6 +28,18 @@ pub struct ExportedWhatsappThread {
     pub messages: Vec<ExportedWhatsappMessage>,
 }
 
+async fn ensure_connection_active(firm_id: i64) -> laravel::Result<()> {
+    if let Some(conn) = WhatsappConnection::query()
+        .filter(WhatsappConnection::firm_id.eq(firm_id))
+        .first()
+        .await?
+        && (conn.status != "connected" || conn.access_token_encrypted.as_str().is_empty())
+    {
+        return Err(laravel::abort_with(422, "A conexão do WhatsApp está desconectada."));
+    }
+    Ok(())
+}
+
 /// Sends a manual staff reply inside the 24-hour customer service window.
 pub async fn send_manual_reply(
     firm_id: i64,
@@ -36,6 +48,7 @@ pub async fn send_manual_reply(
     body: &str,
     client: &Arc<dyn WhatsappClient>,
 ) -> laravel::Result<WhatsappMessage> {
+    ensure_connection_active(firm_id).await?;
     let trimmed = body.trim();
     if trimmed.is_empty() {
         return Err(laravel::abort_with(422, "Informe a mensagem para envio."));
@@ -116,6 +129,7 @@ pub async fn send_template_message(
     body_params: &[String],
     client: &Arc<dyn WhatsappClient>,
 ) -> laravel::Result<WhatsappMessage> {
+    ensure_connection_active(firm_id).await?;
     if language_code != "pt_BR" {
         return Err(laravel::abort_with(
             422,
@@ -392,4 +406,66 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
     }
 
     Ok(rotated)
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SweepWhatsappResult {
+    pub webhook_events_deleted: u64,
+    pub messages_deleted: u64,
+    pub threads_deleted: u64,
+    pub rate_caps_deleted: u64,
+}
+
+/// Daily retention sweep for WhatsApp data (LGPD Art. 15/16):
+/// - processed webhook events older than 30 days
+/// - messages and inactive threads older than 24 months (default interaction retention)
+/// - hourly turn-cap buckets older than 24 hours
+pub async fn sweep_expired() -> laravel::Result<SweepWhatsappResult> {
+    let webhook_events_deleted = db::query!(
+        "DELETE FROM whatsapp_webhook_events
+         WHERE status = 'processed'
+           AND COALESCE(processed_at, updated_at) < now() - INTERVAL '30 days'"
+    )
+    .delete()
+    .await?;
+
+    let messages_deleted = db::query!(
+        "DELETE FROM whatsapp_messages
+         WHERE event_timestamp < now() - INTERVAL '24 months'"
+    )
+    .delete()
+    .await?;
+
+    let threads_deleted = db::query!(
+        "DELETE FROM whatsapp_threads t
+         WHERE COALESCE(t.last_message_at, t.updated_at) < now() - INTERVAL '24 months'
+           AND NOT EXISTS (
+               SELECT 1 FROM whatsapp_messages m
+               WHERE m.firm_id = t.firm_id AND m.thread_id = t.id
+           )"
+    )
+    .delete()
+    .await?;
+
+    let rate_caps_deleted = db::query!(
+        "DELETE FROM whatsapp_hourly_turn_caps
+         WHERE bucket_start < now() - INTERVAL '24 hours'"
+    )
+    .delete()
+    .await?;
+
+    tracing::info!(
+        webhook_events_deleted,
+        messages_deleted,
+        threads_deleted,
+        rate_caps_deleted,
+        "whatsapp retention sweep completed"
+    );
+
+    Ok(SweepWhatsappResult {
+        webhook_events_deleted,
+        messages_deleted,
+        threads_deleted,
+        rate_caps_deleted,
+    })
 }

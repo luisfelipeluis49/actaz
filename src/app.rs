@@ -14,6 +14,7 @@ use crate::services::agents::gemini::{GeminiTransport, NoNetworkGeminiTransport,
 use crate::services::connectors::{ConnectorTransport, NoNetworkConnectorTransport, ReqwestConnectorTransport};
 use crate::services::whatsapp::{
     NoNetworkWhatsappTransport, ReqwestWhatsappTransport, WhatsappClientOverride, WhatsappTransport,
+    WhatsappTransportOverride,
 };
 
 pub fn configure() -> ApplicationBuilder {
@@ -110,6 +111,17 @@ pub fn configure() -> ApplicationBuilder {
                 };
             services.instance_as(whatsapp_transport);
             services.instance(WhatsappClientOverride(None));
+            services.instance(WhatsappTransportOverride(None));
+            if services.config().app.env == laravel::config::app::Environment::Production
+                && !services
+                    .config()
+                    .section::<crate::config::services::Whatsapp>()
+                    .is_meta_provider()
+            {
+                tracing::warn!(
+                    "WHATSAPP_PROVIDER is set to fake in production; WhatsApp Cloud API delivery is disabled"
+                );
+            }
         })
 }
 

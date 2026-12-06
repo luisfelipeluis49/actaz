@@ -23,6 +23,9 @@ fn llm_and_rag_paths_cannot_read_sealed_or_credential_data_outside_allowlist() {
         manifest_dir.join("src/services/agent_routing"),
         manifest_dir.join("src/services/document_validation.rs"),
         manifest_dir.join("src/jobs"),
+        manifest_dir.join("src/services/whatsapp"),
+        manifest_dir.join("src/services/channel_capture"),
+        manifest_dir.join("src/services/agent_runtime/case_context.rs"),
     ];
 
     let mut files = Vec::new();
@@ -82,6 +85,16 @@ fn llm_and_rag_paths_cannot_read_sealed_or_credential_data_outside_allowlist() {
             assert!(
                 text_calls <= 2,
                 "{rel} has unexpected case.text() calls ({text_calls}); update and audit allowlist"
+            );
+        } else if rel == "src/services/agent_runtime/case_context.rs" {
+            // case_context.rs is the sanctioned LegalCase accessor for agent_runtime and WhatsApp.
+            assert!(
+                content.contains("LegalCase::is_sealed.eq(false)"),
+                "{rel} must filter LegalCase::is_sealed.eq(false) for portal-visible cases"
+            );
+            assert!(
+                content.contains("if legal_case.is_sealed"),
+                "{rel} must fail-closed on legal_case.is_sealed"
             );
         } else {
             for token in case_tokens {

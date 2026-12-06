@@ -66,3 +66,6 @@ pub use sweep_portal::SweepPortal;
 mod process_whatsapp_webhook;
 
 pub use process_whatsapp_webhook::ProcessWhatsappWebhook;
+mod sweep_whatsapp;
+
+pub use sweep_whatsapp::SweepWhatsapp;

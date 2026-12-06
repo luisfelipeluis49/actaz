@@ -53,5 +53,5 @@ When more than one contact matches on the winning identifier for a verified iden
 ### 6. Retention, Erasure, Export & Key Rotation
 
 - `crm_retention::process` calls `channel_capture::scrub_for_contact` to delete `channel_capture_entries` on contact erasure/anonymization.
-- `channel_capture::export_for_contact` provides LGPD portability export of capture metadata.
+- `channel_capture::export_for_contact` provides LGPD portability export of capture metadata as a service function only (no HTTP export endpoint yet; tracked in #76).
 - `channel_capture_entries` stores no encrypted columns; all encrypted text remains covered by `sealed:rotate-keys`.

@@ -1,13 +1,16 @@
 use laravel::auth::Authenticated;
+use laravel::config::Section;
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::validation::{Rule, Rules, ValidatesRequest};
 use serde_json::json;
 
+use crate::config::services::Whatsapp as WhatsappConfig;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{FirmPolicy, User, WhatsappConnection, record_activity};
 use crate::services::crm_funnel;
+use crate::services::whatsapp::{WhatsappTransport, WhatsappTransportOverride, verify_phone_number_ownership};
 
 const ADM_WHATSAPP_PATH: &str = "/adm/whatsapp";
 
@@ -50,7 +53,10 @@ impl ValidatesRequest for WhatsappConnectionInput {
     }
 }
 
-pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+pub async fn show(
+    Authenticated(user): Authenticated<User>,
+    whatsapp_config: Section<WhatsappConfig>,
+) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FirmPolicy::manage_site_identity, &ctx.firm).await?;
 
@@ -77,8 +83,8 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
             "configured_by_name": configured_by_name,
             "last_webhook_at": c.last_webhook_at.map(|t| t.as_second()),
             "last_error_code": c.last_error_code,
-            "has_access_token": true,
-            "has_verify_token": true,
+            "has_access_token": !c.access_token_encrypted.as_str().is_empty(),
+            "has_verify_token": !c.verify_token_encrypted.as_str().is_empty(),
         })
     });
 
@@ -87,6 +93,7 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
         props! {
             firm => ctx.firm,
             connection => connection_props,
+            provider_configured => whatsapp_config.is_meta_provider(),
         },
     )
     .without_ssr()
@@ -97,6 +104,9 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
 pub async fn save(
     Authenticated(user): Authenticated<User>,
     Params(firm_id): Params<i64>,
+    whatsapp_config: Section<WhatsappConfig>,
+    whatsapp_transport: Inject<dyn WhatsappTransport>,
+    override_transport: Inject<WhatsappTransportOverride>,
     Valid(form): Valid<WhatsappConnectionInput>,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
@@ -114,18 +124,20 @@ pub async fn save(
         .filter(|s| !s.is_empty())
         .map(str::to_string);
 
-    // Ensure phone_number_id is not claimed by another firm.
-    if let Some(other) = WhatsappConnection::query()
+    // Ensure phone_number_id is not claimed by another firm (generic message: no cross-tenant oracle).
+    if WhatsappConnection::query()
         .filter(WhatsappConnection::phone_number_id.eq(&phone_number_id) & WhatsappConnection::firm_id.ne(firm_id))
         .first()
         .await?
+        .is_some()
     {
-        let _ = other;
         return Err(crm_funnel::field_error(
             "phone_number_id",
-            "Este Phone Number ID já está vinculado a outro escritório.",
+            "Não foi possível salvar a configuração deste Phone Number ID. Verifique os dados e tente novamente.",
         ));
     }
+
+    let transport: &dyn WhatsappTransport = override_transport.0.as_deref().unwrap_or_else(|| &*whatsapp_transport);
 
     let now = laravel::now();
     let existing = WhatsappConnection::query()
@@ -149,12 +161,36 @@ pub async fn save(
 
         let access_token_plain = match form.access_token.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             Some(tok) => tok.to_string(),
-            None => conn.access_token_encrypted.as_str().to_string(),
+            None => {
+                let stored = conn.access_token_encrypted.as_str().to_string();
+                if stored.is_empty() {
+                    return Err(crm_funnel::field_error(
+                        "access_token",
+                        "Informe o token de acesso do System User.",
+                    ));
+                }
+                stored
+            }
         };
         let verify_token_plain = match form.verify_token.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             Some(tok) => tok.to_string(),
             None => conn.verify_token_encrypted.as_str().to_string(),
         };
+
+        if verify_phone_number_ownership(
+            transport,
+            &whatsapp_config.graph_base_url,
+            &phone_number_id,
+            &access_token_plain,
+        )
+        .await
+        .is_err()
+        {
+            return Err(crm_funnel::field_error(
+                "phone_number_id",
+                "Não foi possível validar a propriedade deste Phone Number ID com o token informado.",
+            ));
+        }
 
         let next_revision = conn.revision + 1;
         let conn_id = conn.id;
@@ -198,6 +234,21 @@ pub async fn save(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .ok_or_else(|| crm_funnel::field_error("verify_token", "Informe o token de verificação do webhook."))?;
+
+        if verify_phone_number_ownership(
+            transport,
+            &whatsapp_config.graph_base_url,
+            &phone_number_id,
+            access_token,
+        )
+        .await
+        .is_err()
+        {
+            return Err(crm_funnel::field_error(
+                "phone_number_id",
+                "Não foi possível validar a propriedade deste Phone Number ID com o token informado.",
+            ));
+        }
 
         let conn = create!(WhatsappConnection {
             firm_id: firm_id,
@@ -252,6 +303,7 @@ pub async fn disconnect(
         let next_rev = conn.revision + 1;
         update!(conn {
             status: "disconnected".to_string(),
+            access_token_encrypted: String::new(),
             revision: next_rev,
             configured_by_user_id: Some(user.id),
             configured_at: Some(laravel::now()),
