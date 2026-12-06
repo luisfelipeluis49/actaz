@@ -25,6 +25,21 @@ use crate::services::agents::{
 use crate::services::vault;
 
 const DEFAULT_MAX_INLINE_BYTES: usize = 10 * 1024 * 1024;
+pub const MAX_MODEL_OUTPUT_BYTES: usize = 16 * 1024;
+const MAX_ISSUES: usize = 20;
+const MAX_ISSUE_CHARS: usize = 300;
+const MAX_SUMMARY_CHARS: usize = 1000;
+
+fn truncate_chars(text: &str, max_chars: usize) -> String {
+    let trimmed = text.trim();
+    if trimmed.chars().count() <= max_chars {
+        trimmed.to_string()
+    } else {
+        let mut s: String = trimmed.chars().take(max_chars.saturating_sub(1)).collect();
+        s.push('…');
+        s
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValidateDispatchOutcome {
@@ -127,8 +142,9 @@ pub fn evaluate_findings(
     let mut issues: Vec<String> = output
         .issues
         .iter()
-        .map(|item| item.trim().to_string())
+        .map(|item| truncate_chars(item, MAX_ISSUE_CHARS))
         .filter(|item| !item.is_empty())
+        .take(MAX_ISSUES)
         .collect();
 
     let kind_matches = if detected_kind == "indeterminado" {
@@ -156,6 +172,10 @@ pub fn evaluate_findings(
     let detected_expiry_date = parse_optional_date(output.detected_expiry_date.as_deref());
 
     let age_days = detected_issue_date.and_then(|issued| days_between(issued, today));
+    let future_issue_date = age_days.is_some_and(|days| days < 0);
+    if future_issue_date {
+        push_unique(&mut issues, "Data de emissão posterior à data atual.".to_string());
+    }
 
     let mut expired = false;
     if let Some(expiry) = detected_expiry_date
@@ -165,14 +185,10 @@ pub fn evaluate_findings(
         push_unique(&mut issues, format!("Documento vencido em {}.", format_date_br(expiry)));
     }
 
-    let within_max_age = if expired {
+    let within_max_age = if expired || future_issue_date {
         Some(false)
     } else if let Some(max_days) = max_age_days {
         match age_days {
-            Some(days) if days < 0 => {
-                push_unique(&mut issues, "Data de emissão posterior à data atual.".to_string());
-                Some(false)
-            }
             Some(days) => {
                 let ok = days <= max_days;
                 if !ok {
@@ -236,6 +252,8 @@ pub fn evaluate_findings(
 
     let outcome = if needs_attention { "requer_atencao" } else { "ok" };
 
+    issues.truncate(MAX_ISSUES);
+
     let summary = if output.summary.trim().is_empty() {
         if outcome == "ok" {
             "Documento compatível com os critérios exigidos; aguarda confirmação da equipe.".to_string()
@@ -243,7 +261,7 @@ pub fn evaluate_findings(
             "Documento requer atenção da equipe antes da aprovação.".to_string()
         }
     } else {
-        output.summary.trim().to_string()
+        truncate_chars(&output.summary, MAX_SUMMARY_CHARS)
     };
 
     DeterministicEvaluation {
@@ -264,8 +282,8 @@ pub fn evaluate_findings(
 }
 
 fn push_unique(list: &mut Vec<String>, item: String) {
-    if !list.iter().any(|existing| existing == &item) {
-        list.push(item);
+    if list.len() < MAX_ISSUES && !list.iter().any(|existing| existing == &item) {
+        list.push(truncate_chars(&item, MAX_ISSUE_CHARS));
     }
 }
 
@@ -422,6 +440,135 @@ async fn record_non_ai_result(
     .await
 }
 
+#[derive(db::FromRow)]
+struct LockedRequirementState {
+    status: String,
+    vault_document_id: Option<i64>,
+}
+
+async fn lock_is_current(
+    tx: &mut db::AnyTransaction<'_>,
+    firm_id: i64,
+    requirement_id: i64,
+    expected_vault_document_id: i64,
+) -> laravel::Result<bool> {
+    let row: Option<LockedRequirementState> = tx
+        .query(
+            "SELECT status, vault_document_id
+             FROM document_requirements
+             WHERE firm_id = $1 AND id = $2
+             FOR UPDATE",
+        )
+        .bind(firm_id)
+        .bind(requirement_id)
+        .select_one_as()
+        .await?;
+    Ok(row.is_some_and(|r| r.status == "em_validacao" && r.vault_document_id == Some(expected_vault_document_id)))
+}
+
+/// Fallback when AI gate is disabled or API key is missing at job execution time.
+pub async fn fallback_manual_if_pending(
+    user_id: i64,
+    requirement: &mut DocumentRequirement,
+    vault_document_id: i64,
+) -> laravel::Result<()> {
+    record_non_ai_result_if_current(
+        requirement,
+        vault_document_id,
+        user_id,
+        "manual",
+        "recebido",
+        true,
+        "IA no ERP desabilitada: validação manual necessária.",
+    )
+    .await
+}
+
+/// Marks the requirement `requer_atencao` if the Vault document row itself is missing when the job runs.
+pub async fn mark_missing_document_if_pending(
+    firm_id: i64,
+    requirement_id: i64,
+    vault_document_id: i64,
+) -> laravel::Result<()> {
+    db::transaction(async |tx| {
+        if !lock_is_current(tx, firm_id, requirement_id, vault_document_id).await? {
+            return Ok(());
+        }
+        tx.query(
+            "UPDATE document_requirements
+             SET status = 'requer_atencao', manual_validation = FALSE, updated_at = now()
+             WHERE firm_id = $1 AND id = $2",
+        )
+        .bind(firm_id)
+        .bind(requirement_id)
+        .update()
+        .await?;
+        Ok(())
+    })
+    .await
+}
+
+async fn record_non_ai_result_if_current(
+    requirement: &mut DocumentRequirement,
+    vault_document_id: i64,
+    requested_by_id: i64,
+    outcome: &str,
+    next_status: &str,
+    manual_validation: bool,
+    message: &str,
+) -> laravel::Result<()> {
+    let issues_json = serde_json::to_string(&vec![message])?;
+    let issues_encrypted = crypt::encrypt_string(&issues_json)?;
+    let summary_encrypted = crypt::encrypt_string(message)?;
+    let firm_id = requirement.firm_id;
+    let requirement_id = requirement.id;
+
+    db::transaction(async |tx| {
+        if !lock_is_current(tx, firm_id, requirement_id, vault_document_id).await? {
+            return Ok(());
+        }
+
+        update!(requirement {
+            vault_document_id: Some(vault_document_id),
+            status: next_status.to_string(),
+            manual_validation: manual_validation,
+        })
+        .await?;
+
+        create!(DocumentValidationResult {
+            firm_id: firm_id,
+            requirement_id: requirement_id,
+            vault_document_id: vault_document_id,
+            requested_by_id: Some(requested_by_id),
+            outcome: outcome.to_string(),
+            detected_kind: "indeterminado".to_string(),
+            kind_matches: None::<bool>,
+            legibility: "indeterminado".to_string(),
+            detected_issue_date: None::<civil::Date>,
+            detected_expiry_date: None::<civil::Date>,
+            age_days: None::<i32>,
+            within_max_age: None::<bool>,
+            holder_name_matches: "indeterminado".to_string(),
+            completeness: "indeterminado".to_string(),
+            confidence: "indeterminado".to_string(),
+            issues_json_encrypted: issues_encrypted,
+            summary_encrypted: Some(summary_encrypted),
+            provider: None::<String>,
+            model: None::<String>,
+            finish_reason: None::<String>,
+            input_tokens: None::<i64>,
+            output_tokens: None::<i64>,
+            thought_tokens: None::<i64>,
+            total_tokens: None::<i64>,
+            request_id: None::<String>,
+        })
+        .await?;
+
+        Ok(())
+    })
+    .await
+}
+
 /// Executes the LLM validation inside the background job.
 #[inline(never)]
 pub async fn execute_validation(
@@ -431,17 +578,43 @@ pub async fn execute_validation(
     vault_document: &VaultDocument,
     today: civil::Date,
 ) -> laravel::Result<()> {
+    if requirement.status != "em_validacao" || requirement.vault_document_id != Some(vault_document.id) {
+        return Ok(());
+    }
+
     if vault_document.firm_id != requirement.firm_id
         || vault_document.deleted_at.is_some()
         || vault_document.erased_at.is_some()
     {
+        record_non_ai_result_if_current(
+            requirement,
+            vault_document.id,
+            user.id,
+            "error",
+            "requer_atencao",
+            false,
+            "Documento removido ou eliminado do Cofre.",
+        )
+        .await?;
         return Ok(());
     }
 
     match resolve_case(user, requirement.firm_id, requirement.legal_case_id).await? {
-        CaseAccess::NotFound => return Ok(()),
+        CaseAccess::NotFound => {
+            record_non_ai_result_if_current(
+                requirement,
+                vault_document.id,
+                user.id,
+                "error",
+                "requer_atencao",
+                false,
+                "Processo não encontrado ou sem permissão de visualização.",
+            )
+            .await?;
+            return Ok(());
+        }
         CaseAccess::Sealed { .. } => {
-            record_non_ai_result(
+            record_non_ai_result_if_current(
                 requirement,
                 vault_document.id,
                 user.id,
@@ -462,7 +635,7 @@ pub async fn execute_validation(
         match resolve_case(user, vault_document.firm_id, doc_case_id).await? {
             CaseAccess::Open(_) => {}
             CaseAccess::Sealed { .. } => {
-                record_non_ai_result(
+                record_non_ai_result_if_current(
                     requirement,
                     vault_document.id,
                     user.id,
@@ -474,7 +647,19 @@ pub async fn execute_validation(
                 .await?;
                 return Ok(());
             }
-            CaseAccess::NotFound => return Ok(()),
+            CaseAccess::NotFound => {
+                record_non_ai_result_if_current(
+                    requirement,
+                    vault_document.id,
+                    user.id,
+                    "error",
+                    "requer_atencao",
+                    false,
+                    "Processo vinculado ao documento não encontrado ou sem permissão.",
+                )
+                .await?;
+                return Ok(());
+            }
         }
     }
 
@@ -483,7 +668,7 @@ pub async fn execute_validation(
         .first()
         .await?;
     let Some(contact) = contact else {
-        record_non_ai_result(
+        record_non_ai_result_if_current(
             requirement,
             vault_document.id,
             user.id,
@@ -496,9 +681,21 @@ pub async fn execute_validation(
         return Ok(());
     };
 
-    let bytes = vault::contents(vault_document).await?;
+    let Ok(bytes) = vault::contents(vault_document).await else {
+        record_non_ai_result_if_current(
+            requirement,
+            vault_document.id,
+            user.id,
+            "error",
+            "requer_atencao",
+            false,
+            "Falha ao ler ou descriptografar o documento no Cofre.",
+        )
+        .await?;
+        return Ok(());
+    };
     let Some(media_part) = content_part_for_document(&vault_document.mime_type, &bytes) else {
-        record_non_ai_result(
+        record_non_ai_result_if_current(
             requirement,
             vault_document.id,
             user.id,
@@ -555,7 +752,7 @@ pub async fn execute_validation(
     let completion = match provider.complete(&request).await {
         Ok(completion) => completion,
         Err(_) => {
-            record_non_ai_result(
+            record_non_ai_result_if_current(
                 requirement,
                 vault_document.id,
                 user.id,
@@ -569,8 +766,22 @@ pub async fn execute_validation(
         }
     };
 
+    if completion.content.len() > MAX_MODEL_OUTPUT_BYTES {
+        record_non_ai_result_if_current(
+            requirement,
+            vault_document.id,
+            user.id,
+            "error",
+            "requer_atencao",
+            false,
+            "Resposta do provedor de IA excedeu o tamanho máximo permitido.",
+        )
+        .await?;
+        return Ok(());
+    }
+
     let Ok(parsed) = serde_json::from_str::<ModelValidationOutput>(completion.content.trim()) else {
-        record_non_ai_result(
+        record_non_ai_result_if_current(
             requirement,
             vault_document.id,
             user.id,
@@ -608,13 +819,15 @@ pub async fn execute_validation(
         None => (None, None, None, None),
     };
 
-    db::transaction(async |_| {
-        update!(requirement {
-            vault_document_id: Some(vault_document_id),
-            status: next_status.to_string(),
-            manual_validation: false,
-        })
-        .await?;
+    db::transaction(async |tx| {
+        if lock_is_current(tx, firm_id, requirement_id, vault_document_id).await? {
+            update!(requirement {
+                vault_document_id: Some(vault_document_id),
+                status: next_status.to_string(),
+                manual_validation: false,
+            })
+            .await?;
+        }
 
         create!(DocumentValidationResult {
             firm_id: firm_id,

@@ -183,11 +183,11 @@ function RequirementCard({
                     <p className="text-xs text-slate-600">
                         {req.expected_kind_label}
                         {req.max_age_days ? ` · ${t.maxAgeLabel(req.max_age_days)}` : ''}
-                        {req.contact_name ? ` · Titular: ${req.contact_name}` : ''}
+                        {req.contact_name ? ` · ${t.holderFieldLabel}: ${req.contact_name}` : ''}
                     </p>
                     {req.vault_document_title && (
                         <p className="mt-1 text-xs text-slate-700">
-                            Arquivo vinculado: <span className="font-medium">{req.vault_document_title}</span>
+                            {t.linkedFileLabel}: <span className="font-medium">{req.vault_document_title}</span>
                         </p>
                     )}
                 </div>
@@ -220,9 +220,11 @@ function RequirementCard({
                     </div>
                     {req.latest_result.summary && <p className="text-slate-700">{req.latest_result.summary}</p>}
                     <div className="flex flex-wrap gap-x-4 gap-y-1 text-slate-600">
-                        <span>Tipo detectado: {req.latest_result.detected_kind_label}</span>
                         <span>
-                            Legibilidade:{' '}
+                            {t.detectedKindLabel}: {req.latest_result.detected_kind_label}
+                        </span>
+                        <span>
+                            {t.legibilityFieldLabel}:{' '}
                             {t.legibilityLabels[req.latest_result.legibility] ?? req.latest_result.legibility}
                         </span>
                         <span>
@@ -230,18 +232,22 @@ function RequirementCard({
                                 req.latest_result.holder_name_matches}
                         </span>
                         <span>
-                            Completude:{' '}
+                            {t.completenessFieldLabel}:{' '}
                             {t.completenessLabels[req.latest_result.completeness] ?? req.latest_result.completeness}
                         </span>
                         <span>
-                            Confiança:{' '}
+                            {t.confidenceFieldLabel}:{' '}
                             {t.confidenceLabels[req.latest_result.confidence] ?? req.latest_result.confidence}
                         </span>
                         {req.latest_result.detected_issue_date && (
-                            <span>Emissão: {formatIsoDateBR(req.latest_result.detected_issue_date)}</span>
+                            <span>
+                                {t.issueDateFieldLabel}: {formatIsoDateBR(req.latest_result.detected_issue_date)}
+                            </span>
                         )}
                         {req.latest_result.age_days !== null && (
-                            <span>Idade: {t.ageLabel(req.latest_result.age_days)}</span>
+                            <span>
+                                {t.ageFieldLabel}: {t.ageLabel(req.latest_result.age_days)}
+                            </span>
                         )}
                     </div>
                     {req.latest_result.issues.length > 0 && (

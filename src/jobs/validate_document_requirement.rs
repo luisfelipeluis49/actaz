@@ -31,6 +31,12 @@ impl ValidateDocumentRequirement {
             return Ok(());
         };
         let Some(user) = User::find(self.user_id).await? else {
+            document_validation::mark_missing_document_if_pending(
+                self.firm_id,
+                self.requirement_id,
+                self.vault_document_id,
+            )
+            .await?;
             return Ok(());
         };
         let Some(mut requirement) = DocumentRequirement::query()
@@ -45,10 +51,18 @@ impl ValidateDocumentRequirement {
             .first()
             .await?
         else {
+            document_validation::mark_missing_document_if_pending(
+                self.firm_id,
+                self.requirement_id,
+                self.vault_document_id,
+            )
+            .await?;
             return Ok(());
         };
 
         if !effective_erp_ai_enabled(&gemini, Some(&firm)) {
+            document_validation::fallback_manual_if_pending(self.user_id, &mut requirement, self.vault_document_id)
+                .await?;
             return Ok(());
         }
 
@@ -67,6 +81,8 @@ impl ValidateDocumentRequirement {
         }
 
         let Some(api_key) = gemini.api_key.clone() else {
+            document_validation::fallback_manual_if_pending(self.user_id, &mut requirement, self.vault_document_id)
+                .await?;
             return Ok(());
         };
         let provider = GeminiProvider::with_transport(
