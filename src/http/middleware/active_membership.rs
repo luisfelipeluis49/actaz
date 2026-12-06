@@ -5,21 +5,25 @@ use laravel::time::Timestamp;
 use crate::models::{FirmSecurityPolicy, User};
 use crate::services::security_hardening::requires_two_factor_enrolment;
 
-/// Per-request defence-in-depth check: rejects suspended, removed, or invited-only users even if a
-/// session row or cookie survives, enforces per-firm idle/max session limits and admin 2FA enrolment,
-/// and records throttled `last_accessed_at` for active members.
+/// Per-request defence-in-depth check across all authenticated staff surfaces (including `/erp/*`,
+/// `/adm/*`, `/seguranca/*`, uploads, and JSON routes): rejects suspended, removed, or invited-only
+/// users even if a session row or cookie survives, enforces per-firm idle/max session limits and
+/// admin 2FA enrolment, and records throttled `last_accessed_at` for active members.
+///
+/// Note: switching the session's `current_firm_id` re-evaluates the new firm's security policy
+/// (idle timeout, max session age, and `require_2fa_for_admins`) on the very next request.
 #[middleware]
 pub async fn ensure_active_membership(request: Request, next: Next) -> laravel::Result<Response> {
     let path = request.path();
-    let is_erp_or_adm = path == "/erp" || path.starts_with("/erp/") || path.starts_with("/adm/");
-    if is_erp_or_adm && let Some(redirect) = Box::pin(check_active_membership(&request)).await? {
+    let skip_check = path == "/logout" || path.starts_with("/portal/") || path == "/portal";
+    if !skip_check && let Some(redirect) = Box::pin(check_active_membership(&request, path)).await? {
         return Ok(redirect);
     }
     Ok(Box::pin(next.run(request)).await)
 }
 
 #[inline(never)]
-async fn check_active_membership(request: &Request) -> laravel::Result<Option<Response>> {
+async fn check_active_membership(request: &Request, path: &str) -> laravel::Result<Option<Response>> {
     let Some(user) = request.user::<User>().await.ok().flatten() else {
         return Ok(None);
     };
@@ -103,7 +107,7 @@ async fn check_active_membership(request: &Request) -> laravel::Result<Option<Re
         session.put("session_last_activity_at", now_secs);
     }
 
-    if requires_two_factor_enrolment(user_id, firm_id).await? {
+    if !path.starts_with("/seguranca/2fa") && requires_two_factor_enrolment(user_id, firm_id).await? {
         return Ok(Some(
             Redirect::to("/seguranca/2fa")
                 .with(

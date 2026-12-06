@@ -508,7 +508,7 @@ fn execute_case_tool<'a>(
                 "list_case_publications" => Box::pin(tool_list_case_publications(user, firm_id, open_case.id)).await,
                 "list_case_deadlines" => Box::pin(tool_list_case_deadlines(user, firm_id, open_case.id)).await,
                 "get_case_financial_summary" => Box::pin(tool_get_case_financial_summary(firm_id, &open_case)).await,
-                "list_case_documents" => Box::pin(tool_list_case_documents(firm_id, open_case.id)).await,
+                "list_case_documents" => Box::pin(tool_list_case_documents(user, firm_id, open_case.id)).await,
                 "documentos_exigidos" => Box::pin(tool_documentos_exigidos(firm_id, open_case.id)).await,
                 _ => Ok(ToolExecutionOutput {
                     outcome: "error",
@@ -712,13 +712,14 @@ async fn tool_get_case_financial_summary(
 }
 
 #[inline(never)]
-async fn tool_list_case_documents(firm_id: i64, case_id: i64) -> laravel::Result<ToolExecutionOutput> {
+async fn tool_list_case_documents(user: &User, firm_id: i64, case_id: i64) -> laravel::Result<ToolExecutionOutput> {
     let docs = VaultDocument::query()
         .filter(
             VaultDocument::firm_id.eq(firm_id)
                 & VaultDocument::legal_case_id.eq(Some(case_id))
                 & VaultDocument::deleted_at.is_null()
-                & VaultDocument::erased_at.is_null(),
+                & VaultDocument::erased_at.is_null()
+                & VaultDocument::confidentiality_level.ne(crate::models::LEVEL_SIGILOSO),
         )
         .order_by(VaultDocument::id.desc())
         .limit(30)
@@ -727,6 +728,9 @@ async fn tool_list_case_documents(firm_id: i64, case_id: i64) -> laravel::Result
     let mut citations = Vec::new();
     let mut items = Vec::new();
     for doc in docs {
+        if doc.confidentiality_level == crate::models::LEVEL_SIGILOSO || !doc.is_visible_to(user).await? {
+            continue;
+        }
         let ref_key = format!("documento:{}", doc.id);
         let title = crate::services::vault::title(&doc).unwrap_or_else(|_| format!("Documento #{}", doc.id));
         citations.push(ToolCitation {

@@ -136,6 +136,12 @@ pub async fn start_two_factor(
             .first()
             .await?
         {
+            if existing.enabled_at.is_some() {
+                return Err(laravel::abort_with(
+                    409,
+                    "A autenticação em duas etapas já está ativa. Desative-a antes de gerar uma nova chave.",
+                ));
+            }
             update!(existing {
                 totp_secret_encrypted: secret.clone(),
                 recovery_codes_hashes_encrypted: hashes_json.clone(),

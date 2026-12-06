@@ -329,6 +329,20 @@ pub async fn validate(
         return Err(laravel::abort(404));
     }
 
+    if vault_document.confidentiality_level == crate::models::LEVEL_SIGILOSO {
+        record_non_ai_result(
+            requirement,
+            vault_document.id,
+            user.id,
+            "sealed",
+            "requer_atencao",
+            true,
+            "Documento sigiloso: não é enviado ao provedor de IA.",
+        )
+        .await?;
+        return Ok(ValidateDispatchOutcome::Sealed);
+    }
+
     match resolve_case(user, requirement.firm_id, requirement.legal_case_id).await? {
         CaseAccess::NotFound => return Err(laravel::abort(404)),
         CaseAccess::Sealed { .. } => {

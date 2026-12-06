@@ -763,6 +763,7 @@ async fn render_statement(user: User, id: i64, component: &str) -> laravel::Resu
 async fn export_statements(Authenticated(user): Authenticated<User>) -> laravel::Result<Response> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::view, ctx.firm.id).await?;
+    crate::services::export_guard::authorize_and_check_rate_limit(ctx.firm.id, user.id).await?;
     let mut rows = Vec::new();
     for row in client_funds::statements(ctx.firm.id).await? {
         let items = client_funds::statement_items(ctx.firm.id, row.id).await?;
@@ -812,6 +813,7 @@ async fn export_statements(Authenticated(user): Authenticated<User>) -> laravel:
         "transferido_em",
         "comprovante",
     ]);
+    let row_count = rows.len();
     for (row, items, expenses) in rows {
         let reference = format!("{}/{:04}", row.year, row.number);
         let authorization = items
@@ -877,6 +879,7 @@ async fn export_statements(Authenticated(user): Authenticated<User>) -> laravel:
             ]));
         }
     }
+    crate::services::export_guard::record_export(ctx.firm.id, user.id, "client_funds_csv", row_count).await?;
     Ok(Download::new("prestacoes-de-contas.csv", csv.into_bytes())
         .content_type("text/csv; charset=utf-8")
         .with_headers([

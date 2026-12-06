@@ -1,8 +1,7 @@
 use laravel::db;
-use laravel::model::create;
 use serde_json::json;
 
-use crate::models::{EXPORT_DATA_PERMISSION, ExportLog, FirmUser, record_activity};
+use crate::models::{EXPORT_DATA_PERMISSION, FirmUser, record_activity};
 
 pub const MAX_EXPORTS_PER_MINUTE: i64 = 10;
 
@@ -35,16 +34,41 @@ pub async fn check_rate_limit_only(firm_id: i64, user_id: i64) -> laravel::Resul
     Ok(())
 }
 
+/// Atomically claims a per-user export slot inside a transaction (serialized by a per-user
+/// advisory lock + `INSERT ... SELECT WHERE count < 10 RETURNING id`), preventing TOCTOU races.
 pub async fn record_export(firm_id: i64, user_id: i64, export_kind: &str, row_count: usize) -> laravel::Result<()> {
     let count = i64::try_from(row_count).unwrap_or(i64::MAX);
-    create!(ExportLog {
-        firm_id,
-        user_id: Some(user_id),
-        export_kind: export_kind.to_string(),
-        row_count: count,
-        created_at: laravel::now().timestamp(),
+    let kind = export_kind.to_string();
+    let max_per_min = MAX_EXPORTS_PER_MINUTE;
+
+    let inserted_id = db::transaction(async |_| {
+        let lock_key = firm_id.wrapping_mul(1_000_003) ^ user_id;
+        db::query!("SELECT pg_advisory_xact_lock({lock_key})")
+            .statement()
+            .await?;
+
+        let id = db::query!(
+            "INSERT INTO export_logs (firm_id, user_id, export_kind, row_count, created_at)
+             SELECT {firm_id}, {user_id}, {kind}, {count}, NOW()
+             WHERE (
+                 SELECT COUNT(*) FROM export_logs
+                 WHERE firm_id = {firm_id} AND user_id = {user_id} AND created_at > NOW() - INTERVAL '1 minute'
+             ) < {max_per_min}
+             RETURNING id"
+        )
+        .scalar::<i64>()
+        .await?;
+
+        Ok(id)
     })
     .await?;
+
+    if inserted_id.is_none() {
+        return Err(laravel::abort_with(
+            429,
+            "Limite de exportações por minuto atingido. Aguarde antes de exportar novamente.",
+        ));
+    }
 
     record_activity(
         Some(firm_id),

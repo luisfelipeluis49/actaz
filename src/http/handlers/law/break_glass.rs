@@ -6,7 +6,6 @@ use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
-use laravel::validation::InvalidInput;
 use serde::Serialize;
 use serde_json::json;
 
@@ -72,24 +71,41 @@ pub async fn store(
         return Err(laravel::abort(404));
     };
 
-    if legal_case.is_sealed {
-        return Err(laravel::abort_with(
-            403,
-            "Acesso emergencial (break-glass) não é permitido para processos em segredo de justiça.",
-        ));
-    }
-
-    if legal_case.confidentiality_level != LEVEL_CONFIDENCIAL {
-        let mut errors = InvalidInput::new();
-        errors.add(
-            "justification".to_string(),
-            "Este processo não requer acesso emergencial.".to_string(),
-        );
-        return Err(errors.into());
+    if legal_case.is_sealed || legal_case.confidentiality_level != LEVEL_CONFIDENCIAL {
+        return Err(laravel::abort(404));
     }
 
     let now = laravel::now().timestamp();
     let req = db::transaction(async |_| {
+        db::query!(
+            "UPDATE break_glass_requests SET status = 'expired', updated_at = {now}
+             WHERE firm_id = {ctx.firm.id}
+               AND legal_case_id = {legal_case.id}
+               AND requester_user_id = {user.id}
+               AND status = 'approved'
+               AND expires_at IS NOT NULL
+               AND expires_at <= NOW()"
+        )
+        .update()
+        .await?;
+
+        let existing_open = BreakGlassRequest::query()
+            .filter(
+                BreakGlassRequest::firm_id.eq(ctx.firm.id)
+                    & BreakGlassRequest::legal_case_id.eq(legal_case.id)
+                    & BreakGlassRequest::requester_user_id.eq(user.id)
+                    & BreakGlassRequest::status.is_in(["pending", "approved"]),
+            )
+            .lock_for_update()
+            .first()
+            .await?;
+        if existing_open.is_some() {
+            return Err(laravel::abort_with(
+                409,
+                "Já existe uma solicitação ou acesso emergencial ativo para este processo.",
+            ));
+        }
+
         let req = create!(BreakGlassRequest {
             firm_id: ctx.firm.id,
             legal_case_id: legal_case.id,

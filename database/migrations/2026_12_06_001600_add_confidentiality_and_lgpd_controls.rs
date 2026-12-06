@@ -121,6 +121,14 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     .statement()
     .await?;
 
+    tx.query(
+        "CREATE UNIQUE INDEX break_glass_requests_one_open_per_user_idx
+         ON break_glass_requests (firm_id, legal_case_id, requester_user_id)
+         WHERE status IN ('pending', 'approved')",
+    )
+    .statement()
+    .await?;
+
     // 4. In-app notifications (used for break-glass alerts to case team).
     tx.query(
         "CREATE TABLE in_app_notifications (

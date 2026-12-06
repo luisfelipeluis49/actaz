@@ -697,6 +697,7 @@ pub async fn report_csv(
 ) -> laravel::Result<Response> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     require_admin(&user, ctx.firm.id).await?;
+    crate::services::export_guard::authorize_and_check_rate_limit(ctx.firm.id, user.id).await?;
     let case_id = filters
         .case_id
         .ok_or_else(|| field_error("case_id", "Selecione o processo."))?;
@@ -715,7 +716,9 @@ pub async fn report_csv(
     let config = report_config(ctx.firm.id, case_id).await?;
     let rows = report_rows(ctx.firm.id, case_id, &from, &until).await?;
     let report = make_report(ctx.firm.id, case_id, rows, &config).await?;
+    let row_count = report.lines.len();
     let csv = report_to_csv(&report);
+    crate::services::export_guard::record_export(ctx.firm.id, user.id, "timesheets_csv", row_count).await?;
     Ok(Download::new("relatorio-horas.csv", csv)
         .content_type("text/csv; charset=utf-8")
         .with_headers([
