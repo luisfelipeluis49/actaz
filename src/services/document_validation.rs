@@ -1065,39 +1065,56 @@ struct ResEncryptedRow {
 }
 
 /// Scrubs encrypted requirements and validation results for a case (on case sealing or case erasure).
-/// Caller must run inside a transaction with `actaz.erasure = 'on'` (or this function sets it locally).
+/// Restores `actaz.erasure` after running so nested savepoint transactions (e.g. `#[laravel::test]`) never leak the GUC.
 pub async fn scrub_for_case(firm_id: i64, legal_case_id: i64, placeholder: &str) -> laravel::Result<u64> {
     let scrubbed_text = crypt::encrypt_string(placeholder)?;
     let scrubbed_issues = crypt::encrypt_string(&serde_json::to_string(&vec![placeholder])?)?;
 
-    db::query!("SET LOCAL actaz.erasure = 'on'").statement().await?;
+    let previous = db::query!("SELECT current_setting('actaz.erasure', true)")
+        .scalar::<Option<String>>()
+        .await?
+        .flatten()
+        .unwrap_or_default();
+    db::query!("SELECT set_config('actaz.erasure', 'on', true)")
+        .select_one()
+        .await?;
 
-    let reqs = db::query!(
-        "UPDATE document_requirements
-         SET label_encrypted = {scrubbed_text},
-             review_notes_encrypted = CASE WHEN review_notes_encrypted IS NOT NULL THEN {scrubbed_text} ELSE NULL END,
-             updated_at = now()
-         WHERE firm_id = {firm_id} AND legal_case_id = {legal_case_id}"
-    )
-    .update()
-    .await?;
+    let result = async {
+        let reqs = db::query!(
+            "UPDATE document_requirements
+             SET label_encrypted = {scrubbed_text},
+                 review_notes_encrypted = CASE WHEN review_notes_encrypted IS NOT NULL THEN {scrubbed_text} ELSE NULL END,
+                 updated_at = now()
+             WHERE firm_id = {firm_id} AND legal_case_id = {legal_case_id}"
+        )
+        .update()
+        .await?;
 
-    let results = db::query!(
-        "UPDATE document_validation_results r
-         SET issues_json_encrypted = {scrubbed_issues},
-             summary_encrypted = CASE WHEN r.summary_encrypted IS NOT NULL THEN {scrubbed_text} ELSE NULL END,
-             detected_issue_date = NULL,
-             detected_expiry_date = NULL
-         FROM document_requirements req
-         WHERE r.firm_id = req.firm_id
-           AND r.requirement_id = req.id
-           AND req.firm_id = {firm_id}
-           AND req.legal_case_id = {legal_case_id}"
-    )
-    .update()
-    .await?;
+        let results = db::query!(
+            "UPDATE document_validation_results r
+             SET issues_json_encrypted = {scrubbed_issues},
+                 summary_encrypted = CASE WHEN r.summary_encrypted IS NOT NULL THEN {scrubbed_text} ELSE NULL END,
+                 detected_issue_date = NULL,
+                 detected_expiry_date = NULL
+             FROM document_requirements req
+             WHERE r.firm_id = req.firm_id
+               AND r.requirement_id = req.id
+               AND req.firm_id = {firm_id}
+               AND req.legal_case_id = {legal_case_id}"
+        )
+        .update()
+        .await?;
 
-    Ok(reqs + results)
+        Ok(reqs + results)
+    }
+    .await;
+
+    let restore = if previous.is_empty() { "off" } else { previous.as_str() };
+    let _ = db::query!("SELECT set_config('actaz.erasure', {restore}, true)")
+        .select_one()
+        .await;
+
+    result
 }
 
 /// Scrubs or deletes document requirements and validation results for a contact (`crm_retention::process`).
