@@ -125,6 +125,11 @@ async fn seed_permissions() -> laravel::Result<Vec<Permission>> {
             "law",
             "Gerenciar vencimentos e obrigações de documentos e contratos",
         ),
+        (
+            "assinaturas.gerir",
+            "law",
+            "Enviar documentos do Cofre para assinatura eletrônica",
+        ),
         ("law.vault.view", "law", "Visualizar documentos do Cofre"),
         ("law.vault.manage", "law", "Adicionar e remover documentos do Cofre"),
         (
@@ -349,6 +354,7 @@ async fn seed_profile_permissions(profiles: &[Profile], permissions: &[Permissio
             "law.cases.manage",
             "law.documents.manage",
             "vencimentos.gerir",
+            "assinaturas.gerir",
             "law.vault.view",
             "law.vault.manage",
             "modelos.gerir",

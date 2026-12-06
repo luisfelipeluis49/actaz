@@ -46,6 +46,7 @@ pub mod proposal_template;
 pub mod publication;
 pub mod rag_chunk;
 pub mod seccional_fee_minimum;
+pub mod signature;
 // Stagnation alerts (#31)
 pub mod document_obligation;
 pub mod document_template;
@@ -138,6 +139,7 @@ pub use document_template::{
 pub use publication_review::{PublicationReview, PublicationReviewPolicy};
 pub use rag_chunk::RagChunk;
 pub use sealed_case_view::{SealedCaseView, SealedCaseViewPolicy};
+pub use signature::{SignatureRequest, SignatureRequestPolicy};
 pub use stagnation_alert::{StagnationAlert, StagnationAlertFactory, StagnationAlertPolicy};
 pub use stagnation_rule::{StagnationRule, StagnationRuleFactory, StagnationRulePolicy};
 pub use task::{Task, TaskFactory, TaskPolicy};

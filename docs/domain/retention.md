@@ -80,6 +80,8 @@ Obligation records for documents and contracts ([ADR 0067](../adr/0067-expiratio
 | Obligations linked to a case (`document_obligations`, with history and alert claims) | Until the case is finally archived and its 5-year period ends | The retention job deletes them with the case; history and alert claims cascade. |
 | Obligations of a contact | Until the contact is erased | Erasure replaces the title and notes with `[removido]`, cuts the contact link and clears the history reasons. |
 | Obligations of an erased Vault document | Until the document is erased | Erasure replaces the title and notes with `[removido]` and cuts the document link; the date and status remain. |
+
+Electronic signature records ([ADR 0068](../adr/0068-electronic-signatures.md), #67) follow the document: the signed version is a Vault version (ADR 0065); the request keeps its status and digest after the document is erased; signer names and e-mails are scrubbed when their contact is erased. The provider keeps its own copy, which ActaZ cannot delete yet.
 | Obligations of a removed member | Until the firm's own retention or erasure | The member leaves responsibility (admins are told to reassign), and history actors become pseudonyms. |
 | In-app notifications of obligations (`in_app_notifications`) | As for in-app notifications | They carry only the kind, date and days left, never the title, notes or document content. |
 

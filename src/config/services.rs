@@ -236,3 +236,26 @@ impl Whatsapp {
         self.provider.trim().eq_ignore_ascii_case("meta")
     }
 }
+
+/// Hosted electronic-signature provider (#67, ADR 0068). Without `ZAPSIGN_API_TOKEN` the feature is disabled and the
+/// Assinaturas page says so. The token is never logged or rendered.
+#[derive(Clone, Section)]
+pub struct Signatures {
+    #[env("ZAPSIGN_API_TOKEN")]
+    pub zapsign_api_token: Option<String>,
+
+    #[env("ZAPSIGN_BASE_URL", default = "https://api.zapsign.com.br")]
+    pub zapsign_base_url: String,
+
+    /// Public origin used to build the per-request callback URL (`/webhooks/assinaturas/zapsign`).
+    #[env("APP_URL", default = "http://localhost:8000")]
+    pub app_url: String,
+}
+
+impl Signatures {
+    pub fn is_configured(&self) -> bool {
+        self.zapsign_api_token
+            .as_deref()
+            .is_some_and(|token| !token.trim().is_empty())
+    }
+}
