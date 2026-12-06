@@ -267,9 +267,7 @@ function RequirementCard({
                         <ul className="mt-2 space-y-1.5 border-l-2 border-slate-200 pl-3 text-xs text-slate-600">
                             {req.history.map((item) => (
                                 <li key={item.id}>
-                                    <span className="font-medium">
-                                        {t.outcomeLabels[item.outcome] ?? item.outcome}
-                                    </span>{' '}
+                                    <span className="font-medium">{t.outcomeLabels[item.outcome] ?? item.outcome}</span>{' '}
                                     · {item.detected_kind_label} · {formatTimestampBR(item.created_at)}
                                     {item.issues.length > 0 ? ` — ${item.issues.join('; ')}` : ''}
                                 </li>
