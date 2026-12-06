@@ -256,6 +256,7 @@ async fn export_file(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::view, ctx.firm.id).await?;
     user.authorize(FinancePolicy::view_book, ctx.firm.id).await?;
+    crate::services::export_guard::authorize_and_check_rate_limit(ctx.firm.id, user.id).await?;
     let raw: ExportTargets = request.query().await?;
     if let Some(target) = raw.kind.as_ref() {
         ensure_kind(target, &kind)?;
@@ -268,6 +269,9 @@ async fn export_file(
     validate_period(&from, &until)?;
     let contents = finance_books::accountant_csv(ctx.firm.id, user.id, &kind, &from, &until).await?;
     finance_books::audit_export(ctx.firm.id, &kind, &from, &until, user.id).await?;
+    let row_count = contents.lines().count().saturating_sub(1);
+    crate::services::export_guard::record_export(ctx.firm.id, user.id, &format!("finance_book_{kind}"), row_count)
+        .await?;
     let extension = if kind == "readme" { "txt" } else { "csv" };
     Ok(Download::new(format!("{kind}.{extension}"), contents.into_bytes())
         .content_type(if extension == "txt" {

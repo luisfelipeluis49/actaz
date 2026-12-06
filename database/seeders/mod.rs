@@ -259,6 +259,17 @@ async fn seed_permissions() -> laravel::Result<Vec<Permission>> {
             "adm",
             "Gerenciar solicitações de titulares de dados (LGPD)",
         ),
+        // Confidentiality & LGPD controls (#74)
+        (
+            "confidencial.ver_todos",
+            "law",
+            "Visualizar processos e documentos confidenciais de qualquer equipe do escritório",
+        ),
+        (
+            "exportar.dados",
+            "adm",
+            "Exportar dados em massa (CSV/JSON) de contatos, finanças e auditorias",
+        ),
     ];
 
     let mut result = Vec::with_capacity(defs.len());

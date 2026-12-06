@@ -211,7 +211,7 @@ pub async fn dossier_section(
             .get()
             .await?
         {
-            if d.deleted_at.is_none() && d.erased_at.is_none() {
+            if d.deleted_at.is_none() && d.erased_at.is_none() && d.is_visible_to(user).await? {
                 let title = vault::title(&d).unwrap_or_else(|_| format!("Documento #{}", d.id));
                 doc_titles.insert(d.id, title);
             }
@@ -279,7 +279,7 @@ pub async fn dossier_section(
     };
 
     let vault_docs = if VaultDocumentPolicy::view(user, &firm_id).await {
-        VaultDocument::query()
+        let raw_docs = VaultDocument::query()
             .filter(
                 VaultDocument::firm_id.eq(firm_id)
                     & VaultDocument::deleted_at.is_null()
@@ -289,14 +289,18 @@ pub async fn dossier_section(
             .order_by(VaultDocument::id.desc())
             .limit(100)
             .get()
-            .await?
-            .into_iter()
-            .map(|d| CaseVaultOption {
-                id: d.id,
-                title: vault::title(&d).unwrap_or_else(|_| format!("Documento #{}", d.id)),
-                mime_type: d.mime_type,
-            })
-            .collect()
+            .await?;
+        let mut out = Vec::new();
+        for d in raw_docs {
+            if d.is_visible_to(user).await? {
+                out.push(CaseVaultOption {
+                    id: d.id,
+                    title: vault::title(&d).unwrap_or_else(|_| format!("Documento #{}", d.id)),
+                    mime_type: d.mime_type,
+                });
+            }
+        }
+        out
     } else {
         Vec::new()
     };
@@ -516,9 +520,10 @@ async fn attach(
         .await?
         .ok_or_else(|| laravel::abort(404))?;
 
-    if doc
-        .legal_case_id
-        .is_some_and(|doc_case_id| doc_case_id != legal_case.id)
+    if !doc.is_visible_to(&user).await?
+        || doc
+            .legal_case_id
+            .is_some_and(|doc_case_id| doc_case_id != legal_case.id)
     {
         return Err(laravel::abort(404));
     }
@@ -552,6 +557,9 @@ async fn revalidate(
         .first()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
+    if !doc.is_visible_to(&user).await? {
+        return Err(laravel::abort(404));
+    }
 
     document_validation::validate(&user, &mut req, &doc).await?;
     Ok(Redirect::to(format!("/erp/juridico/processos/{case_id}")))

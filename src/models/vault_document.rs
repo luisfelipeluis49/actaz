@@ -3,7 +3,10 @@ use laravel::crypt::Encrypted;
 use laravel::model::{create, model};
 use laravel::time::Timestamp;
 
-use crate::models::{FirmUser, User};
+use crate::models::{
+    CONFIDENTIAL_VIEW_ALL_PERMISSION, FirmUser, LEVEL_CONFIDENCIAL, LEVEL_NORMAL, LEVEL_SIGILOSO, LegalCase,
+    LegalCasePolicy, User,
+};
 
 #[model]
 pub struct VaultDocument {
@@ -17,6 +20,8 @@ pub struct VaultDocument {
     pub uploaded_by_id: Option<i64>,
     #[default]
     pub retention_obligation: bool,
+    #[default]
+    pub confidentiality_level: String,
     #[default]
     pub erased_at: Option<Timestamp>,
     #[serde(skip)]
@@ -94,5 +99,85 @@ impl VaultDocumentPolicy {
             && FirmUser::user_has_permission(user.id, document.firm_id, "law.vault.manage")
                 .await
                 .unwrap_or(false)
+    }
+}
+
+impl VaultDocument {
+    pub async fn is_visible_to(&self, user: &User) -> laravel::Result<bool> {
+        if self.firm_id <= 0 {
+            return Ok(false);
+        }
+        if let Some(case_id) = self.legal_case_id {
+            let case = LegalCase::query()
+                .filter(LegalCase::id.eq(case_id) & LegalCase::visible_to(user.id, self.firm_id))
+                .first()
+                .await?;
+            let Some(case) = case else {
+                return Ok(false);
+            };
+            if !LegalCasePolicy::view(user, &case).await {
+                return Ok(false);
+            }
+            if case.is_sealed || self.confidentiality_level == LEVEL_SIGILOSO {
+                return Ok(case.is_sealed
+                    || self.uploaded_by_id == Some(user.id)
+                    || FirmUser::user_has_permission(user.id, self.firm_id, "law.cases.all.view")
+                        .await
+                        .unwrap_or(false)
+                    || FirmUser::user_has_permission(user.id, self.firm_id, "law.cases.sealed.manage")
+                        .await
+                        .unwrap_or(false));
+            }
+            if self.confidentiality_level == LEVEL_NORMAL {
+                return Ok(true);
+            }
+            if self.confidentiality_level == LEVEL_CONFIDENCIAL {
+                if self.uploaded_by_id == Some(user.id)
+                    || case.responsible_user_id == Some(user.id)
+                    || crate::models::CaseMember::is_member(case.id, user.id)
+                        .await
+                        .unwrap_or(false)
+                    || crate::models::BreakGlassRequest::has_active_grant(self.firm_id, case.id, user.id)
+                        .await
+                        .unwrap_or(false)
+                    || FirmUser::user_has_permission(user.id, self.firm_id, CONFIDENTIAL_VIEW_ALL_PERMISSION)
+                        .await
+                        .unwrap_or(false)
+                    || FirmUser::user_has_permission(user.id, self.firm_id, "law.cases.all.view")
+                        .await
+                        .unwrap_or(false)
+                {
+                    return Ok(true);
+                }
+                return Ok(false);
+            }
+        }
+
+        match self.confidentiality_level.as_str() {
+            LEVEL_NORMAL => Ok(true),
+            LEVEL_CONFIDENCIAL => {
+                if self.uploaded_by_id == Some(user.id) {
+                    return Ok(true);
+                }
+                if FirmUser::user_has_permission(user.id, self.firm_id, CONFIDENTIAL_VIEW_ALL_PERMISSION)
+                    .await
+                    .unwrap_or(false)
+                    || FirmUser::user_has_permission(user.id, self.firm_id, "law.cases.all.view")
+                        .await
+                        .unwrap_or(false)
+                {
+                    return Ok(true);
+                }
+                Ok(false)
+            }
+            LEVEL_SIGILOSO => Ok(self.uploaded_by_id == Some(user.id)
+                || FirmUser::user_has_permission(user.id, self.firm_id, "law.cases.all.view")
+                    .await
+                    .unwrap_or(false)
+                || FirmUser::user_has_permission(user.id, self.firm_id, "law.cases.sealed.manage")
+                    .await
+                    .unwrap_or(false)),
+            _ => Ok(false),
+        }
     }
 }

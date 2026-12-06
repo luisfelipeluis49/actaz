@@ -939,6 +939,21 @@ async fn finance_pages_mask_hidden_case_and_enforce_tenant_ids_and_permissions(
         .equals("entries.0.reversal_reason", "Processo restrito");
     assert!(!ledger.text().contains("Estorno de baixa"));
     assert!(!ledger.text().contains("Cliente confidencial"));
+    app.get("/erp/financeiro/titulos.csv?kind=receber")
+        .acting_as(&supervised)
+        .await
+        .assert_status(403);
+    let sup_profile = query!("SELECT profile_id FROM firm_user WHERE firm_id={firm.id} AND user_id={supervised.id}")
+        .scalar::<i64>()
+        .await?
+        .unwrap();
+    let export_perm = query!("SELECT id FROM permissions WHERE key='exportar.dados'")
+        .scalar::<i64>()
+        .await?
+        .unwrap();
+    query!("INSERT INTO profile_permission (profile_id, permission_id) VALUES ({sup_profile}, {export_perm}) ON CONFLICT DO NOTHING")
+        .statement()
+        .await?;
     let csv = app
         .get("/erp/financeiro/titulos.csv?kind=receber")
         .acting_as(&supervised)

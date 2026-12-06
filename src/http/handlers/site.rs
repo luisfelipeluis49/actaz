@@ -84,6 +84,21 @@ pub async fn privacy(gemini: Section<Gemini>, request: Request) -> laravel::Resu
             "destination_countries": identity.transfer_destination_countries.clone(),
         }))
     });
+    let dpo = if let Some(firm_ref) = firm.as_ref() {
+        crate::models::LgpdGovernanceRecord::query()
+            .filter(crate::models::LgpdGovernanceRecord::firm_id.eq(firm_ref.id))
+            .first()
+            .await?
+            .map(|r| {
+                json!({
+                    "name": r.dpo_name,
+                    "email": r.dpo_email,
+                    "phone": r.dpo_phone,
+                })
+            })
+    } else {
+        None
+    };
     let controller = firm.map(|firm| {
         let legacy_contact = firm.legacy_revocation_contact();
         let identity = firm.public_site_identity.unwrap_or_default();
@@ -107,7 +122,7 @@ pub async fn privacy(gemini: Section<Gemini>, request: Request) -> laravel::Resu
     Ok(inertia::render(
         "Site/Privacy",
         props! {
-            seo, controller, publicIdentity => public_identity, siteTheme => site_theme,
+            seo, controller, dpo, publicIdentity => public_identity, siteTheme => site_theme,
             assistantEnabled => assistant_enabled, assistantTransfer => assistant_transfer
         },
     ))

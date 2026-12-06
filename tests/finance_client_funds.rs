@@ -2043,6 +2043,11 @@ async fn sealed_case_fund_rows_are_masked_or_hidden_without_case_access(app: App
         }))
         .await
         .assert_status(404);
+    app.get(format!("{PATH}/prestacoes.csv"))
+        .acting_as(&viewer)
+        .await
+        .assert_status(403);
+    grant(firm.id, viewer.id, "exportar.dados").await?;
     let csv = app.get(format!("{PATH}/prestacoes.csv")).acting_as(&viewer).await;
     assert!(!csv.text().contains("SEGREDO-TESTE"));
     Ok(())

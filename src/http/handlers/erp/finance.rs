@@ -286,6 +286,7 @@ async fn cash_flow_index(Authenticated(user): Authenticated<User>, request: Requ
 async fn export_cash_flow(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::view, ctx.firm.id).await?;
+    crate::services::export_guard::authorize_and_check_rate_limit(ctx.firm.id, user.id).await?;
     let raw: CashFlowTargets = request.query().await?;
     let account_id = target_id(raw.account_id.as_ref());
     if let Some(id) = account_id {
@@ -299,6 +300,7 @@ async fn export_cash_flow(Authenticated(user): Authenticated<User>, request: Req
         .filter(|g| matches!(*g, "day" | "week" | "month"))
         .unwrap_or("day");
     let rows = finance_collection::cash_flow(ctx.firm.id, &from, &until, grouping, account_id).await?;
+    let row_count = rows.len();
     let mut csv = vec!["periodo,bucket,realizado_entrada_centavos,realizado_saida_centavos,projetado_entrada_centavos,projetado_saida_centavos,despesa_pessoal_centavos,saldo_corrente_centavos".to_owned()];
     csv.extend(rows.into_iter().map(|row| {
         format!(
@@ -313,6 +315,7 @@ async fn export_cash_flow(Authenticated(user): Authenticated<User>, request: Req
             row.running_balance_cents
         )
     }));
+    crate::services::export_guard::record_export(ctx.firm.id, user.id, "finance_cash_flow_csv", row_count).await?;
     Ok(
         Download::new("fluxo-de-caixa.csv", (csv.join("\r\n") + "\r\n").into_bytes())
             .content_type("text/csv; charset=utf-8")
@@ -486,9 +489,11 @@ fn validate_cash_flow_range(from: Option<String>, until: Option<String>) -> lara
 async fn export_titles(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::view, ctx.firm.id).await?;
+    crate::services::export_guard::authorize_and_check_rate_limit(ctx.firm.id, user.id).await?;
     let (kind, filters) = title_filters(&request, ctx.firm.id).await?;
     let mut titles = masked_titles(&user, ctx.firm.id, &kind).await?;
     apply_title_filters(&mut titles, &filters);
+    let row_count = titles.len();
     let mut csv = vec!["id,tipo,categoria,descricao,documento,vencimento,competencia,valor_centavos,pago_centavos,saldo_centavos,status,contato,processo".to_owned()];
     for title in titles {
         csv.push(format!(
@@ -508,6 +513,7 @@ async fn export_titles(Authenticated(user): Authenticated<User>, request: Reques
             csv_text_cell(title.case_reference.as_deref().unwrap_or(""))
         ));
     }
+    crate::services::export_guard::record_export(ctx.firm.id, user.id, "finance_titles_csv", row_count).await?;
     let body = csv.join("\r\n") + "\r\n";
     Ok(Download::new("contas-financeiras.csv", body.into_bytes())
         .content_type("text/csv; charset=utf-8")
@@ -1736,6 +1742,7 @@ async fn export_book(Authenticated(user): Authenticated<User>, request: Request)
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::view, ctx.firm.id).await?;
     user.authorize(FinancePolicy::view_book, ctx.firm.id).await?;
+    crate::services::export_guard::authorize_and_check_rate_limit(ctx.firm.id, user.id).await?;
     let filters = request.query::<BookFilters>().await?;
     validate_book_filters(&filters)?;
     let rows = finance::book(ctx.firm.id, &filters.from, &filters.until).await?;
@@ -1767,6 +1774,7 @@ async fn export_book(Authenticated(user): Authenticated<User>, request: Request)
         payments_total
     ));
     finance_books::audit_export(ctx.firm.id, "legacy_book", &filters.from, &filters.until, user.id).await?;
+    crate::services::export_guard::record_export(ctx.firm.id, user.id, "finance_book_csv", rows.len()).await?;
     Ok(Download::new("livro-caixa.csv", csv.into_bytes())
         .content_type("text/csv; charset=utf-8")
         .with_headers([

@@ -7,7 +7,10 @@ use laravel::model::{Faker, IntoCreate, create, factory, model, update};
 use laravel::time::{Timestamp, civil};
 use serde::{Deserialize, Serialize};
 
-use crate::models::{CaseMember, FirmUser, Permission, ProfilePermission, User};
+use crate::models::{
+    BreakGlassRequest, CONFIDENTIAL_VIEW_ALL_PERMISSION, CaseMember, FirmUser, LEVEL_CONFIDENCIAL, LEVEL_NORMAL,
+    LEVEL_SIGILOSO, Permission, ProfilePermission, User,
+};
 use crate::support::blind_index::cnj_index;
 use crate::support::cnj::CnjNumber;
 
@@ -26,6 +29,9 @@ pub struct LegalCase {
     /// Segredo de justiça (Art. 189 CPC, #28). See `docs/domain/sealed-cases.md` and ADR 0014.
     #[default]
     pub is_sealed: bool,
+    /// Confidentiality level (`normal`, `confidencial`, `sigiloso`). `is_sealed = true` always wins.
+    #[default]
+    pub confidentiality_level: String,
     /// Sigilo estrito (#99, ADR 0017): only the allow-list sees this sealed case, partners included. Always
     /// `false` while the case is not sealed (a CHECK constraint enforces it; [`LegalCase::write_text`] clears it).
     #[default]
@@ -178,6 +184,14 @@ impl LegalCase {
         self.case_type == CASE_TYPE_JUDICIAL
     }
 
+    pub fn effective_confidentiality_level(&self) -> &str {
+        if self.is_sealed {
+            LEVEL_SIGILOSO
+        } else {
+            &self.confidentiality_level
+        }
+    }
+
     /// The case's real free text: decrypted for a sealed case, the plain columns otherwise.
     /// Only call it on a case the user may see (see [`LegalCase::visible_to`]).
     pub fn text(&self) -> CaseText {
@@ -221,13 +235,36 @@ impl LegalCase {
         let allowed = CaseMember::query()
             .filter(CaseMember::firm_id.eq(firm_id) & CaseMember::user_id.eq(user_id))
             .select_column(CaseMember::legal_case_id);
+        let break_glass_allowed = BreakGlassRequest::query()
+            .filter(
+                BreakGlassRequest::firm_id.eq(firm_id)
+                    & BreakGlassRequest::requester_user_id.eq(user_id)
+                    & BreakGlassRequest::status.eq("approved")
+                    & BreakGlassRequest::expires_at.is_not_null()
+                    & BreakGlassRequest::expires_at.gt(laravel::now().timestamp()),
+            )
+            .select_column(BreakGlassRequest::legal_case_id);
 
-        LegalCase::firm_id.eq(firm_id)
-            & (LegalCase::is_sealed.eq(false)
-                | LegalCase::id.is_in(allowed)
+        let unsealed_visible = LegalCase::is_sealed.eq(false)
+            & (LegalCase::confidentiality_level.eq(LEVEL_NORMAL)
+                | (LegalCase::confidentiality_level.eq(LEVEL_CONFIDENCIAL)
+                    & (LegalCase::responsible_user_id.eq(user_id)
+                        | LegalCase::id.is_in(allowed.clone())
+                        | LegalCase::id.is_in(break_glass_allowed)
+                        | LegalCase::firm_id.is_in(firms_with_permission(
+                            user_id,
+                            firm_id,
+                            CONFIDENTIAL_VIEW_ALL_PERMISSION,
+                        ))
+                        | LegalCase::firm_id.is_in(firms_with_permission(user_id, firm_id, ALL_CASES_PERMISSION)))));
+
+        let sealed_visible = LegalCase::is_sealed.eq(true)
+            & (LegalCase::id.is_in(allowed)
                 | LegalCase::firm_id.is_in(firms_with_permission(user_id, firm_id, ALL_CASES_PERMISSION))
                 | (LegalCase::strict_seal.eq(false)
-                    & LegalCase::firm_id.is_in(firms_with_permission(user_id, firm_id, SEALED_MANAGE_PERMISSION))))
+                    & LegalCase::firm_id.is_in(firms_with_permission(user_id, firm_id, SEALED_MANAGE_PERMISSION))));
+
+        LegalCase::firm_id.eq(firm_id) & (unsealed_visible | sealed_visible)
     }
 
     /// Visibility for disclosing case details where the caller has not separately checked the Law policy.
@@ -266,7 +303,7 @@ impl LegalCase {
     /// Whether this user may see an already loaded case. Same rule as [`LegalCase::visible_to`] (one source of
     /// truth: it asks the database with it), so strict secrecy (#99) applies here too.
     pub async fn can_view(user_id: i64, legal_case: &LegalCase) -> laravel::Result<bool> {
-        if !legal_case.is_sealed {
+        if !legal_case.is_sealed && legal_case.confidentiality_level == LEVEL_NORMAL {
             return Ok(true);
         }
         Self::can_view_id(user_id, legal_case.firm_id, Some(legal_case.id)).await
@@ -332,6 +369,13 @@ impl LegalCase {
         } else {
             self.portal_status_summary_encrypted.clone()
         };
+        let confidentiality_level = if sealed {
+            LEVEL_SIGILOSO.to_string()
+        } else if was_sealed {
+            LEVEL_NORMAL.to_string()
+        } else {
+            self.confidentiality_level.clone()
+        };
         Box::pin(db::transaction(async |_| {
             if sealed {
                 db::query!(
@@ -343,6 +387,7 @@ impl LegalCase {
             }
             update!(self {
                 is_sealed: sealed,
+                confidentiality_level: confidentiality_level,
                 strict_seal: strict_seal,
                 portal_enabled: portal_enabled,
                 portal_status_summary_encrypted: portal_status_summary_encrypted,

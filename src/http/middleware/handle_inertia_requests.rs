@@ -3,7 +3,7 @@ use laravel::prelude::*;
 
 use serde_json::{Value, json};
 
-use crate::models::{Firm, FirmPolicy, FirmUser, Profile, User};
+use crate::models::{Firm, FirmPolicy, FirmUser, InAppNotification, Profile, User};
 
 pub struct HandleInertiaRequests;
 
@@ -66,11 +66,31 @@ async fn share_inner(request: &Request) -> laravel::Result<Props> {
         }
         _ => None,
     };
+    let notifications = match &membership {
+        Some(member)
+            if request.path() == "/erp"
+                || request.path().starts_with("/erp/")
+                || request.path().starts_with("/adm/") =>
+        {
+            InAppNotification::query()
+                .filter(
+                    InAppNotification::firm_id.eq(member.firm_id)
+                        & InAppNotification::user_id.eq(member.user_id)
+                        & InAppNotification::read_at.is_null(),
+                )
+                .order_by(InAppNotification::id.desc())
+                .limit(10)
+                .get()
+                .await?
+        }
+        _ => Vec::new(),
+    };
     let copyright_year = now.in_tz("America/Sao_Paulo").unwrap_or(now).year();
 
     Ok(props! {
         siteIdentity => site_identity,
         supervisor_name => supervisor_name,
+        notifications => notifications,
         copyrightYear => copyright_year,
         name => laravel::config().app.name.clone(),
         status => request.session().ok().and_then(|session| session.get::<String>("status")),

@@ -199,6 +199,7 @@ pub async fn search(
                          AND vd.id = rc.source_id
                          AND vd.deleted_at IS NULL
                          AND vd.erased_at IS NULL
+                         AND vd.confidentiality_level <> 'sigiloso'
                    )
                )
                AND (
@@ -302,7 +303,10 @@ async fn verify_hit_visibility(user: &User, firm_id: i64, row: &RawChunkRow) -> 
             else {
                 return Ok(None);
             };
-            if doc.legal_case_id != row.legal_case_id {
+            if doc.legal_case_id != row.legal_case_id
+                || doc.confidentiality_level == crate::models::LEVEL_SIGILOSO
+                || !doc.is_visible_to(user).await?
+            {
                 return Ok(None);
             }
             Ok(Some(vault::title(&doc)?))
@@ -378,7 +382,8 @@ pub async fn index_vault_document(
         return Ok(0);
     };
 
-    if doc.deleted_at.is_some() || doc.erased_at.is_some() {
+    if doc.deleted_at.is_some() || doc.erased_at.is_some() || doc.confidentiality_level == crate::models::LEVEL_SIGILOSO
+    {
         purge_source(firm_id, SOURCE_VAULT_DOCUMENT, document_id).await?;
         return Ok(0);
     }
@@ -478,7 +483,11 @@ pub async fn transcribe_vault_document(
         return Ok(false);
     };
 
-    if doc.deleted_at.is_some() || doc.erased_at.is_some() || !is_transcribable_mime(&doc.mime_type) {
+    if doc.deleted_at.is_some()
+        || doc.erased_at.is_some()
+        || doc.confidentiality_level == crate::models::LEVEL_SIGILOSO
+        || !is_transcribable_mime(&doc.mime_type)
+    {
         return Ok(false);
     }
 

@@ -60,6 +60,8 @@ date.
 | LGPD data-subject request register and export packages (#76, ADR 0063) | Export ZIP: 7 days; request register & responses: 5 years | Daily job `ApplyRetention` (`lgpd_requests::purge_expired`) expires and erases Vault export ZIPs past 7 days, and after 5 years pseudonymizes `data_subject_requests` (`contact_id = NULL`, clears encrypted verification/reason/response fields, sets `pseudonymized_at`) and clears `summary_encrypted` on `data_subject_request_events`. |
 | Firm member invitations (`firm_user.invite_token_hash`) | 7 days (expiry) or until accepted/cancelled | SHA-256 hash cleared on acceptance or cancellation ([ADR 0062](../adr/0062-user-lifecycle-revocation-sod.md)). |
 | Access reviews (`access_reviews`) | Append-only audit record | Trigger blocks `UPDATE`/`DELETE`/`TRUNCATE` ([ADR 0062](../adr/0062-user-lifecycle-revocation-sod.md)). |
+| Confidential access logs (`confidential_access_logs`, #74, ADR 0064) | 5 years after access or after the linked case's final archiving, whichever is later | Daily job `ApplyRetention` deletes expired rows under `actaz.erasure = 'on'`; member removal pseudonymizes `user_id` -> `NULL` and sets `user_pseudonym`. |
+| User 2FA secrets (`user_two_factor`, #74, ADR 0064) | Deleted on member removal when no active firm membership remains | `services::member_removal::remove` hard-deletes `user_two_factor` when `!still_active`. |
 
 Not covered by #81 F5, so kept for now: the rest of the activity log, case dossiers, deadlines, hearings, contacts.
 

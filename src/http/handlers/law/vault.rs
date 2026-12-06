@@ -9,10 +9,11 @@ use std::collections::HashSet;
 
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::http::middleware::secure_upload_csrf;
+use crate::models::confidentiality::level_rank;
 use crate::models::sealed_case_view::SURFACE_VAULT;
 use crate::models::{
-    Contact, ContactPolicy, LegalCase, LegalCasePolicy, SealedCaseView, User, VaultAccessLog, VaultDocument,
-    VaultDocumentPolicy,
+    ConfidentialAccessLog, Contact, ContactPolicy, FirmSecurityPolicy, LEVEL_CONFIDENCIAL, LegalCase, LegalCasePolicy,
+    SealedCaseView, User, VaultAccessLog, VaultDocument, VaultDocumentPolicy, record_activity,
 };
 use crate::services::crm_funnel::field_error;
 use crate::services::vault::{self, DOCUMENT_KINDS, MAX_DOCUMENT_BYTES, NewDocument};
@@ -26,6 +27,10 @@ pub fn routes(route: &mut Router) {
         .middleware(LimitUploads::megabytes(11))
         .middleware(secure_upload_csrf);
     route.get("/erp/juridico/documentos/arquivos/{id}", download);
+    route.patch(
+        "/erp/juridico/documentos/{id}/confidencialidade",
+        update_confidentiality,
+    );
     route.delete("/erp/juridico/documentos/{id}", destroy);
 }
 
@@ -34,6 +39,7 @@ struct DocumentRow {
     id: i64,
     title: String,
     kind: Option<String>,
+    confidentiality_level: String,
     case_id: Option<i64>,
     case_label: Option<String>,
     contact_id: Option<i64>,
@@ -93,7 +99,9 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
             }
             None => None,
         };
-        if !document_row_is_visible(document.legal_case_id, legal_case.as_ref()) {
+        if !document_row_is_visible(document.legal_case_id, legal_case.as_ref())
+            || !document.is_visible_to(&user).await?
+        {
             continue;
         }
         let case_label = if let Some(legal_case) = &legal_case {
@@ -130,6 +138,7 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
             id: document.id,
             title,
             kind: Some(document.kind.clone()),
+            confidentiality_level: document.confidentiality_level.clone(),
             case_id: document.legal_case_id,
             case_label,
             contact_id,
@@ -256,7 +265,8 @@ async fn store(
         }
     }
 
-    vault::store_bytes(
+    let default_level = FirmSecurityPolicy::default_vault_level(ctx.firm.id).await?;
+    let mut stored_doc = vault::store_bytes(
         ctx.firm.id,
         NewDocument {
             title: &title,
@@ -271,6 +281,16 @@ async fn store(
         input.bytes,
     )
     .await?;
+    if default_level != crate::models::LEVEL_NORMAL {
+        let doc_id = stored_doc.id;
+        db::query!(
+            "UPDATE vault_documents SET confidentiality_level = {default_level}
+             WHERE firm_id = {ctx.firm.id} AND id = {doc_id}"
+        )
+        .update()
+        .await?;
+        stored_doc.confidentiality_level = default_level;
+    }
     if let Some(legal_case) = legal_case {
         SealedCaseView::record(user.id, &legal_case, SURFACE_VAULT).await?;
     }
@@ -282,8 +302,26 @@ async fn download(Authenticated(user): Authenticated<User>, Params(id): Params<i
     user.authorize(VaultDocumentPolicy::view, &ctx.firm.id).await?;
     let document = find_document(ctx.firm.id, id).await?;
     let legal_case = visible_case_for_document(&user, ctx.firm.id, &document).await?;
+    if !document.is_visible_to(&user).await? {
+        return Err(laravel::abort(404));
+    }
     let bytes = vault::contents(&document).await?;
     vault::record_download(user.id, &document).await?;
+    if document.confidentiality_level == LEVEL_CONFIDENCIAL
+        || legal_case
+            .as_ref()
+            .is_some_and(|c| !c.is_sealed && c.confidentiality_level == LEVEL_CONFIDENCIAL)
+    {
+        ConfidentialAccessLog::record_vault_access(
+            ctx.firm.id,
+            document.id,
+            document.legal_case_id,
+            user.id,
+            "download",
+            None,
+        )
+        .await?;
+    }
     if let Some(legal_case) = legal_case {
         SealedCaseView::record(user.id, &legal_case, SURFACE_VAULT).await?;
     }
@@ -300,6 +338,9 @@ async fn destroy(Authenticated(user): Authenticated<User>, Params(id): Params<i6
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let mut document = find_document(ctx.firm.id, id).await?;
     let _legal_case = visible_case_for_document(&user, ctx.firm.id, &document).await?;
+    if !document.is_visible_to(&user).await? {
+        return Err(laravel::abort(404));
+    }
     if document.retention_obligation || document.source_filing_proof_id.is_some() || document.kind == "receipt" {
         return Err(field_error(
             "document",
@@ -352,6 +393,73 @@ fn download_name(id: i64, mime: &str) -> String {
         _ => "bin",
     };
     format!("documento-{id}.{extension}")
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct UpdateVaultConfidentialityInput {
+    #[validate(required, one_of("normal", "confidencial", "sigiloso"))]
+    pub confidentiality_level: String,
+    #[validate(max_length(500))]
+    pub reason: Option<String>,
+}
+
+async fn update_confidentiality(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<UpdateVaultConfidentialityInput>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let document = find_document(ctx.firm.id, id).await?;
+    let _legal_case = visible_case_for_document(&user, ctx.firm.id, &document).await?;
+    if !document.is_visible_to(&user).await? {
+        return Err(laravel::abort(404));
+    }
+    user.authorize(VaultDocumentPolicy::delete, &document).await?;
+
+    let current = document.confidentiality_level.clone();
+    let target = input.confidentiality_level.clone();
+    if current == target {
+        return Ok(Redirect::to(PATH));
+    }
+    let reason = input
+        .reason
+        .as_deref()
+        .map(str::trim)
+        .filter(|r| !r.is_empty())
+        .map(str::to_string);
+    if level_rank(&target) < level_rank(&current) && reason.is_none() {
+        return Err(field_error(
+            "reason",
+            "Informe o motivo para reduzir o nível de confidencialidade do documento.",
+        ));
+    }
+
+    db::transaction(async |_| {
+        db::query!(
+            "UPDATE vault_documents SET confidentiality_level = {target}, updated_at = NOW()
+             WHERE firm_id = {ctx.firm.id} AND id = {document.id}"
+        )
+        .update()
+        .await?;
+        record_activity(
+            Some(ctx.firm.id),
+            Some(user.id),
+            "vault_document.confidentiality_changed",
+            Some("VaultDocument"),
+            Some(document.id),
+            serde_json::json!({
+                "from": current,
+                "to": target,
+                "reason": reason,
+            }),
+        )
+        .await?;
+        Ok(())
+    })
+    .await?;
+
+    Ok(Redirect::to(PATH).with("status", "Confidencialidade do documento atualizada."))
 }
 
 fn document_row_is_visible(case_id: Option<i64>, visible_case: Option<&LegalCase>) -> bool {
