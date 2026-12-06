@@ -91,6 +91,7 @@ pub fn routes(route: &mut Router) {
         erp::timesheets::routes(route);
         erp::contacts::routes(route);
         erp::portal::routes(route);
+        erp::whatsapp::routes(route);
         erp::follow_ups::routes(route);
         erp::crm_reports::routes(route);
         erp::finance::routes(route);
@@ -420,6 +421,9 @@ pub fn routes(route: &mut Router) {
             .await
         });
         route.get("/adm/site-identity", adm::site_identity::show);
+        route.get("/adm/whatsapp", adm::whatsapp::show);
+        route.post("/adm/whatsapp/{firm_id}", adm::whatsapp::save);
+        route.delete("/adm/whatsapp/{firm_id}", adm::whatsapp::disconnect);
         route.patch("/adm/site-identity/{firm_id}", adm::site_identity::save);
         route.post(
             "/adm/site-identity/{firm_id}/website-assistant",

@@ -63,3 +63,6 @@ pub use validate_document_requirement::ValidateDocumentRequirement;
 mod sweep_portal;
 
 pub use sweep_portal::SweepPortal;
+mod process_whatsapp_webhook;
+
+pub use process_whatsapp_webhook::ProcessWhatsappWebhook;

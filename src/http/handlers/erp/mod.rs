@@ -22,6 +22,7 @@ pub mod portal;
 mod proposal_settings;
 pub mod proposals;
 pub mod timesheets;
+pub mod whatsapp;
 
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::User;

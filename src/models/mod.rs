@@ -51,6 +51,7 @@ pub mod stagnation_rule;
 pub mod task;
 pub mod user;
 pub mod vault_document;
+pub mod whatsapp;
 
 pub use activity_log::{ActivityLog, record_activity};
 pub use agent_runtime::{
@@ -117,6 +118,10 @@ pub use stagnation_rule::{StagnationRule, StagnationRuleFactory, StagnationRuleP
 pub use task::{Task, TaskFactory, TaskPolicy};
 pub use user::{User, UserFactory};
 pub use vault_document::{VaultAccessLog, VaultDocument, VaultDocumentPolicy};
+pub use whatsapp::{
+    MANAGE_WHATSAPP_PERMISSION, WhatsappConnection, WhatsappMessage, WhatsappPolicy, WhatsappThread,
+    WhatsappWebhookEvent,
+};
 // Domicílio Judicial Eletrônico for client companies (#82)
 pub mod domicilio;
 pub use domicilio::{
