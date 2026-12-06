@@ -276,6 +276,17 @@ pub async fn erase_document_and_versions_in(
     .update()
     .await?;
 
+    // Drafts generated from templates keep resolved merge-field values only while their Vault document exists (ADR 0066).
+    tx.query(
+        "UPDATE document_generations
+         SET values_encrypted = NULL, scrubbed_at = now()
+         WHERE firm_id = $1 AND vault_document_id = $2 AND values_encrypted IS NOT NULL",
+    )
+    .bind(firm_id)
+    .bind(document_id)
+    .update()
+    .await?;
+
     tx.query("SELECT set_config('actaz.erasure', $1, true)")
         .bind(prev_erasure)
         .statement()
