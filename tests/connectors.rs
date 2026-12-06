@@ -1533,3 +1533,221 @@ async fn reject_then_approve_leaves_no_document_or_object(app: Application) -> l
     })
     .await
 }
+
+#[laravel::test]
+async fn external_import_dedupe_is_scoped_by_case_and_contact_and_never_leaks_sealed_cases(
+    app: Application,
+) -> laravel::Result<()> {
+    let fx = setup_fixture(&app).await?;
+    let _disk = storage::fake(app::config::filesystems::VAULT_DISK)?;
+
+    let mut sealed_case = create!(LegalCase::factory() { firm_id: fx.firm_a.id }).await?;
+    sealed_case.seal(fx.admin_a.id).await?;
+    let open_case = create!(LegalCase::factory() { firm_id: fx.firm_a.id }).await?;
+    let contact = create!(app::models::Contact::factory() { firm_id: fx.firm_a.id }).await?;
+    let pdf = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n".to_vec();
+
+    let source = || app::services::vault::ExternalSource {
+        connector: "microsoft_365",
+        drive_id: "drv1",
+        item_id: "shared-item",
+        etag: Some("etag-shared"),
+    };
+
+    // 1. Import into sealed case A.
+    let (doc_sealed, created_sealed) = app::services::vault::import_external_bytes(
+        fx.firm_a.id,
+        app::services::vault::NewDocument {
+            title: "Arquivo sigiloso",
+            kind: "contract",
+            legal_case_id: Some(sealed_case.id),
+            contact_id: None,
+            uploaded_by_id: Some(fx.admin_a.id),
+            retention_obligation: false,
+            source_filing_proof_id: None,
+            record_upload: true,
+        },
+        source(),
+        pdf.clone(),
+    )
+    .await?;
+    assert!(created_sealed);
+    assert_eq!(doc_sealed.legal_case_id, Some(sealed_case.id));
+
+    // 2. Importing the same external file into case B must create a distinct document,
+    // never returning the sealed case's document.
+    let (doc_open, created_open) = app::services::vault::import_external_bytes(
+        fx.firm_a.id,
+        app::services::vault::NewDocument {
+            title: "Arquivo aberto",
+            kind: "contract",
+            legal_case_id: Some(open_case.id),
+            contact_id: None,
+            uploaded_by_id: Some(fx.lawyer_a.id),
+            retention_obligation: false,
+            source_filing_proof_id: None,
+            record_upload: true,
+        },
+        source(),
+        pdf.clone(),
+    )
+    .await?;
+    assert!(created_open);
+    assert_ne!(doc_open.id, doc_sealed.id);
+    assert_eq!(doc_open.legal_case_id, Some(open_case.id));
+
+    // 3. Re-importing into the same case B is idempotent.
+    let (doc_open_again, created_open_again) = app::services::vault::import_external_bytes(
+        fx.firm_a.id,
+        app::services::vault::NewDocument {
+            title: "Arquivo aberto",
+            kind: "contract",
+            legal_case_id: Some(open_case.id),
+            contact_id: None,
+            uploaded_by_id: Some(fx.lawyer_a.id),
+            retention_obligation: false,
+            source_filing_proof_id: None,
+            record_upload: true,
+        },
+        source(),
+        pdf.clone(),
+    )
+    .await?;
+    assert!(!created_open_again);
+    assert_eq!(doc_open_again.id, doc_open.id);
+
+    // 4. Importing with a contact_id (no case) also creates its own copy and dedupes within that scope.
+    let (doc_contact, created_contact) = app::services::vault::import_external_bytes(
+        fx.firm_a.id,
+        app::services::vault::NewDocument {
+            title: "Arquivo do contato",
+            kind: "contract",
+            legal_case_id: None,
+            contact_id: Some(contact.id),
+            uploaded_by_id: Some(fx.lawyer_a.id),
+            retention_obligation: false,
+            source_filing_proof_id: None,
+            record_upload: true,
+        },
+        source(),
+        pdf.clone(),
+    )
+    .await?;
+    assert!(created_contact);
+    assert_ne!(doc_contact.id, doc_sealed.id);
+    assert_ne!(doc_contact.id, doc_open.id);
+
+    let (doc_contact_again, created_contact_again) = app::services::vault::import_external_bytes(
+        fx.firm_a.id,
+        app::services::vault::NewDocument {
+            title: "Arquivo do contato",
+            kind: "contract",
+            legal_case_id: None,
+            contact_id: Some(contact.id),
+            uploaded_by_id: Some(fx.lawyer_a.id),
+            retention_obligation: false,
+            source_filing_proof_id: None,
+            record_upload: true,
+        },
+        source(),
+        pdf,
+    )
+    .await?;
+    assert!(!created_contact_again);
+    assert_eq!(doc_contact_again.id, doc_contact.id);
+
+    Ok(())
+}
+
+#[laravel::test(app = app_with_ms)]
+async fn graph_path_segment_validation_rejects_traversal_and_unsafe_ids_with_422(
+    app: Application,
+) -> laravel::Result<()> {
+    let mut fx = setup_fixture(&app).await?;
+    enable_ms_for_firm(&mut fx.firm_a, &fx.admin_a).await?;
+
+    let enc_access = crypt::encrypt_string("tok-b7")?;
+    let enc_refresh = crypt::encrypt_string("ref-b7")?;
+    let future = laravel::now().timestamp() + std::time::Duration::from_secs(3600);
+    db::query!(
+        "INSERT INTO connector_connections (firm_id, user_id, provider, status, access_token_encrypted, refresh_token_encrypted, expires_at, scopes)
+         VALUES ({fx.firm_a.id}, {fx.lawyer_a.id}, {PROVIDER_MICROSOFT_365}, {STATUS_CONNECTED}, {enc_access}, {enc_refresh}, {future}, 'Files.Read.All')"
+    )
+    .statement()
+    .await?;
+
+    let fake = Arc::new(FakeConnectorTransport::new());
+    app.swap_as(Arc::clone(&fake) as Arc<dyn ConnectorTransport>);
+
+    use app::services::connectors::DocumentConnector as _;
+    let connector = app::services::connectors::microsoft::MicrosoftGraphConnector::new(
+        Arc::clone(&fake) as Arc<dyn ConnectorTransport>
+    );
+    for bad_id in ["..", "../secret", "a/b", "a.b", "a?x=1", "a%2e%2e", ""] {
+        assert!(connector.get_item("tok", bad_id, "itm1").await.is_err());
+        assert!(connector.get_item("tok", "drv1", bad_id).await.is_err());
+        assert!(connector.download_bytes("tok", bad_id, "itm1", 1024).await.is_err());
+        assert!(connector.list_items("tok", Some(bad_id), None, None).await.is_err());
+        assert!(
+            connector
+                .list_items("tok", Some("drv1"), Some(bad_id), None)
+                .await
+                .is_err()
+        );
+    }
+
+    // Valid SharePoint/OneDrive IDs pass validation and hit the transport.
+    assert!(connector.get_item("tok", "b!abc_123-XYZ", "01BYE5!123").await.is_err()); // Fake transport empty -> Transport error, not ID error
+
+    // HTTP import endpoint rejects traversal IDs with 422.
+    app.post("/erp/juridico/arquivos-externos/importar")
+        .acting_as(&fx.lawyer_a)
+        .header("accept", "application/json")
+        .form([
+            ("drive_id", "drv1"),
+            ("item_id", "../me/drive/root"),
+            ("title", "Teste"),
+            ("kind", "contract"),
+        ])
+        .await
+        .assert_status(422);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn daily_retention_sweeps_expired_and_used_connector_oauth_states(app: Application) -> laravel::Result<()> {
+    let fx = setup_fixture(&app).await?;
+    let now_ts = laravel::now().timestamp();
+    let enc_verifier = crypt::encrypt_string("pkce-verifier")?;
+    let expired_at = now_ts - std::time::Duration::from_secs(60);
+    let active_until = now_ts + std::time::Duration::from_secs(600);
+    let used_at = now_ts - std::time::Duration::from_secs(10);
+
+    for (state_hash, expires_at, used) in [
+        ("state-expired", expired_at, None),
+        ("state-used", active_until, Some(used_at)),
+        ("state-active", active_until, None),
+    ] {
+        db::query!(
+            "INSERT INTO connector_oauth_states
+             (firm_id, user_id, provider, session_id_hash, state_hash, code_verifier_encrypted, expires_at, used_at)
+             VALUES ({fx.firm_a.id}, {fx.lawyer_a.id}, {PROVIDER_MICROSOFT_365}, 'sess-hash', {state_hash}, {enc_verifier}, {expires_at}, {used})"
+        )
+        .statement()
+        .await?;
+    }
+
+    app::jobs::ApplyRetention.handle().await?;
+
+    let remaining: Vec<String> =
+        db::query!("SELECT state_hash FROM connector_oauth_states WHERE firm_id = {fx.firm_a.id}")
+            .select_as::<String>()
+            .await?
+            .into_iter()
+            .map(|s| s.trim_end().to_string())
+            .collect();
+    assert_eq!(remaining, vec!["state-active".to_string()]);
+
+    Ok(())
+}

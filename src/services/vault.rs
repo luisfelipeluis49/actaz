@@ -227,6 +227,22 @@ pub async fn store_bytes(firm_id: i64, input: NewDocument<'_>, bytes: Vec<u8>) -
     store_bytes_with_mime(firm_id, input, bytes, mime_type).await
 }
 
+pub async fn prepare_attachment_bytes(
+    firm_id: i64,
+    title: &str,
+    bytes: Vec<u8>,
+    declared_mime: Option<&str>,
+) -> laravel::Result<PreparedDocument> {
+    let Some(mime_type) = sniff_multimodal_mime(&bytes, declared_mime) else {
+        return Err(field_error(
+            "attachments",
+            "Formato de arquivo não suportado. Envie PDF, imagem (JPEG, PNG, WebP, HEIC) ou áudio (MP3, WAV, M4A, OGG, WebM).",
+        ));
+    };
+    let id = reserve_document_id().await?;
+    prepare_document_with_mime(firm_id, id, title, mime_type, bytes).await
+}
+
 pub async fn store_attachment_bytes(
     firm_id: i64,
     input: NewDocument<'_>,
@@ -276,7 +292,7 @@ async fn store_bytes_with_mime(
 }
 
 #[inline(never)]
-async fn dispatch_rag_index(firm_id: i64, document_id: i64) {
+pub async fn dispatch_rag_index(firm_id: i64, document_id: i64) {
     let _ = laravel::queue::dispatch(crate::jobs::IndexRagSource {
         firm_id,
         source_type: crate::models::rag_chunk::SOURCE_VAULT_DOCUMENT.to_string(),
@@ -296,8 +312,16 @@ pub async fn import_external_bytes(
         return Err(field_error("kind", "Selecione um tipo de documento válido."));
     }
     if let Some(etag) = source.etag
-        && let Some(existing) =
-            by_external_source(firm_id, source.connector, source.drive_id, source.item_id, etag).await?
+        && let Some(existing) = by_external_source(
+            firm_id,
+            source.connector,
+            source.drive_id,
+            source.item_id,
+            etag,
+            input.legal_case_id,
+            input.contact_id,
+        )
+        .await?
     {
         return Ok((existing, false));
     }
@@ -349,13 +373,17 @@ pub async fn insert_external_prepared(
                 "SELECT id FROM vault_documents
                  WHERE firm_id=$1 AND deleted_at IS NULL
                    AND external_connector=$2 AND external_drive_id=$3
-                   AND external_item_id=$4 AND external_etag=$5",
+                   AND external_item_id=$4 AND external_etag=$5
+                   AND legal_case_id IS NOT DISTINCT FROM $6
+                   AND contact_id IS NOT DISTINCT FROM $7",
             )
             .bind(firm_id)
             .bind(source.connector)
             .bind(source.drive_id)
             .bind(source.item_id)
             .bind(etag)
+            .bind(input.legal_case_id)
+            .bind(input.contact_id)
             .scalar::<i64>()
             .await?
     {
@@ -406,13 +434,17 @@ pub async fn insert_external_prepared(
                 "SELECT id FROM vault_documents
                  WHERE firm_id=$1 AND deleted_at IS NULL
                    AND external_connector=$2 AND external_drive_id=$3
-                   AND external_item_id=$4 AND external_etag=$5",
+                   AND external_item_id=$4 AND external_etag=$5
+                   AND legal_case_id IS NOT DISTINCT FROM $6
+                   AND contact_id IS NOT DISTINCT FROM $7",
             )
             .bind(firm_id)
             .bind(source.connector)
             .bind(source.drive_id)
             .bind(source.item_id)
             .bind(etag)
+            .bind(input.legal_case_id)
+            .bind(input.contact_id)
             .scalar::<i64>()
             .await?
     {
@@ -427,18 +459,26 @@ async fn by_external_source(
     drive_id: &str,
     item_id: &str,
     etag: &str,
+    legal_case_id: Option<i64>,
+    contact_id: Option<i64>,
 ) -> laravel::Result<Option<VaultDocument>> {
-    VaultDocument::query()
-        .filter(
-            VaultDocument::firm_id.eq(firm_id)
-                & VaultDocument::deleted_at.is_null()
-                & VaultDocument::external_connector.eq(Some(connector.to_string()))
-                & VaultDocument::external_drive_id.eq(Some(drive_id.to_string()))
-                & VaultDocument::external_item_id.eq(Some(item_id.to_string()))
-                & VaultDocument::external_etag.eq(Some(etag.to_string())),
-        )
-        .first()
-        .await
+    let mut query = VaultDocument::query().filter(
+        VaultDocument::firm_id.eq(firm_id)
+            & VaultDocument::deleted_at.is_null()
+            & VaultDocument::external_connector.eq(Some(connector.to_string()))
+            & VaultDocument::external_drive_id.eq(Some(drive_id.to_string()))
+            & VaultDocument::external_item_id.eq(Some(item_id.to_string()))
+            & VaultDocument::external_etag.eq(Some(etag.to_string())),
+    );
+    query = match legal_case_id {
+        Some(id) => query.filter(VaultDocument::legal_case_id.eq(Some(id))),
+        None => query.filter(VaultDocument::legal_case_id.is_null()),
+    };
+    query = match contact_id {
+        Some(id) => query.filter(VaultDocument::contact_id.eq(Some(id))),
+        None => query.filter(VaultDocument::contact_id.is_null()),
+    };
+    query.first().await
 }
 
 pub async fn insert_prepared(

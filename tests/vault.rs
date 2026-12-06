@@ -832,3 +832,82 @@ async fn filing_proof_migration_recovers_after_link_commit_and_serializes_concur
     assert!(vault::by_filing_proof(f.firm.id, concurrent_proof.id).await?.is_some());
     Ok(())
 }
+
+#[laravel::test]
+async fn download_maps_multimodal_mime_extensions_and_oversized_body_returns_413(
+    app: Application,
+) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    let _disk = storage::fake(VAULT_DISK)?;
+
+    for (bytes, declared, expected_ext) in [
+        (b"RIFF\x24\x00\x00\x00WEBPVP8 ".as_slice(), Some("image/webp"), ".webp"),
+        (
+            b"ID3\x03\x00\x00\x00\x00\x00\x00".as_slice(),
+            Some("audio/mpeg"),
+            ".mp3",
+        ),
+        (
+            b"OggS\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00".as_slice(),
+            Some("audio/ogg"),
+            ".ogg",
+        ),
+        (
+            b"\x00\x00\x00\x18ftypM4A \x00\x00\x00\x00M4A ".as_slice(),
+            Some("audio/m4a"),
+            ".m4a",
+        ),
+        (
+            b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42".as_slice(),
+            Some("video/mp4"),
+            ".mp4",
+        ),
+        (
+            b"\x1a\x45\xdf\xa3\x9f\x42\x86\x81\x01webm".as_slice(),
+            Some("video/webm"),
+            ".webm",
+        ),
+    ] {
+        let doc = vault::store_attachment_bytes(
+            f.firm.id,
+            NewDocument {
+                title: "Anexo multimodal",
+                kind: "other",
+                legal_case_id: None,
+                contact_id: None,
+                uploaded_by_id: Some(f.admin.id),
+                retention_obligation: false,
+                source_filing_proof_id: None,
+                record_upload: true,
+            },
+            bytes.to_vec(),
+            declared,
+        )
+        .await?;
+
+        let response = app
+            .get(format!("/erp/juridico/documentos/arquivos/{}", doc.id))
+            .acting_as(&f.admin)
+            .await;
+        response.assert_status(200);
+        let disposition = response
+            .header("content-disposition")
+            .expect("content-disposition header");
+        assert!(
+            disposition.contains(expected_ext),
+            "expected {expected_ext} in {disposition}"
+        );
+    }
+
+    // Exceeding secure_upload::parse's Limited cap (10 MiB + 1 MiB overhead) must return 413, not 400.
+    let mut too_large = PDF.to_vec();
+    too_large.resize(11 * 1024 * 1024 + 64 * 1024, b' ');
+    app.post("/erp/juridico/documentos")
+        .acting_as(&f.admin)
+        .form([("title", "Gigante"), ("kind", "other")])
+        .attach("file", Attachment::from_data(too_large, "gigante.pdf"))
+        .await
+        .assert_status(413);
+
+    Ok(())
+}

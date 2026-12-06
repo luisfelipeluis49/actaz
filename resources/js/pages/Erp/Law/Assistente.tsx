@@ -85,6 +85,9 @@ export default function Assistente({
                         <form
                             onSubmit={(event) => {
                                 event.preventDefault();
+                                form.transform(({ attachments, ...rest }) =>
+                                    attachments.length > 0 ? { ...rest, attachments } : rest,
+                                );
                                 form.post('/erp/juridico/agentes', {
                                     forceFormData: form.data.attachments.length > 0,
                                     onSuccess: () => form.reset(),

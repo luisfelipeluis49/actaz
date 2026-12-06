@@ -1214,11 +1214,12 @@ pub async fn scrub_for_contact(
     Ok(())
 }
 
-/// Scrubs encrypted notes and validation findings created or reviewed by a removed firm member.
+/// Scrubs personal review notes authored by a removed firm member.
+/// Validation findings (`document_validation_results`) belong to the client's case documents
+/// rather than the member who triggered validation, so they are preserved on member removal.
 /// Caller must run inside `with_erasure` (`actaz.erasure = 'on'`).
 pub async fn scrub_for_member(firm_id: i64, user_id: i64, placeholder: &str) -> laravel::Result<()> {
     let scrubbed_text = crypt::encrypt_string(placeholder)?;
-    let scrubbed_issues = crypt::encrypt_string(&serde_json::to_string(&vec![placeholder])?)?;
 
     db::query!(
         "UPDATE document_requirements
@@ -1227,17 +1228,6 @@ pub async fn scrub_for_member(firm_id: i64, user_id: i64, placeholder: &str) -> 
          WHERE firm_id = {firm_id}
            AND reviewed_by_id = {user_id}
            AND review_notes_encrypted IS NOT NULL"
-    )
-    .update()
-    .await?;
-
-    db::query!(
-        "UPDATE document_validation_results
-         SET issues_json_encrypted = {scrubbed_issues},
-             summary_encrypted = CASE WHEN summary_encrypted IS NOT NULL THEN {scrubbed_text} ELSE NULL END,
-             detected_issue_date = NULL,
-             detected_expiry_date = NULL
-         WHERE firm_id = {firm_id} AND requested_by_id = {user_id}"
     )
     .update()
     .await?;

@@ -22,6 +22,7 @@ use laravel::db;
 use laravel::http::client::Attachment;
 use laravel::model::{create, update};
 use laravel::storage;
+use laravel::stream::TryStreamExt;
 use laravel::testing::prelude::*;
 use laravel::time::civil;
 
@@ -748,6 +749,129 @@ async fn transcript_is_rotated_on_key_rotation_and_cleared_on_erasure(app: Appli
     assert!(after_erase.transcript_encrypted.is_none());
     assert!(after_erase.transcript_model.is_none());
     assert!(after_erase.transcribed_at.is_none());
+
+    Ok(())
+}
+
+#[laravel::test(app = app_with_ai_enabled_queued)]
+async fn json_prompt_with_empty_attachments_array_succeeds_and_non_empty_is_rejected(
+    app: Application,
+) -> laravel::Result<()> {
+    let (_firm, admin) = setup_firm_and_admin(&app).await?;
+    let _disk = storage::fake(VAULT_DISK)?;
+
+    // 1. Create-session route accepts JSON with `"attachments": []` (Inertia form default when no files selected).
+    app.post("/erp/juridico/agentes")
+        .acting_as(&admin)
+        .json(serde_json::json!({
+            "prompt": "Analise sem anexos",
+            "routing_mode": "automatico",
+            "attachments": [],
+        }))
+        .await
+        .assert_status(302);
+
+    let session = AgentSession::query()
+        .order_by(AgentSession::id.desc())
+        .first_or_fail()
+        .await?;
+
+    // 2. Post-message route also accepts JSON with `"attachments": []`.
+    app.post(format!("/erp/juridico/agentes/{}/runs", session.id))
+        .acting_as(&admin)
+        .json(serde_json::json!({
+            "prompt": "Continuar sem anexos",
+            "routing_mode": "automatico",
+            "attachments": [],
+        }))
+        .await
+        .assert_status(302);
+
+    // 3. Non-empty array for `attachments` in JSON is still rejected with 400.
+    app.post("/erp/juridico/agentes")
+        .acting_as(&admin)
+        .json(serde_json::json!({
+            "prompt": "Anexo inválido em JSON",
+            "attachments": ["not-a-file"],
+        }))
+        .await
+        .assert_status(400);
+
+    // 4. Empty array on a non-file field is still rejected with 400.
+    app.post("/erp/juridico/agentes")
+        .acting_as(&admin)
+        .json(serde_json::json!({
+            "prompt": "Campo escalar com array",
+            "routing_mode": [],
+        }))
+        .await
+        .assert_status(400);
+
+    Ok(())
+}
+
+#[laravel::test(app = app_with_ai_enabled_queued)]
+async fn agent_run_creation_is_atomic_on_invalid_second_file_and_forced_tx_failure(
+    app: Application,
+) -> laravel::Result<()> {
+    let (_firm, admin) = setup_firm_and_admin(&app).await?;
+    let disk = storage::fake(VAULT_DISK)?;
+
+    // 1. Invalid second file must fail validation before creating any DB row or Vault object.
+    app.post("/erp/juridico/agentes")
+        .acting_as(&admin)
+        .header("accept", "application/json")
+        .form([("prompt", "Dois anexos, segundo inválido")])
+        .attach("attachments", Attachment::from_data(PDF.to_vec(), "1.pdf"))
+        .attach("attachments", Attachment::from_data(b"not a pdf".to_vec(), "2.pdf"))
+        .await
+        .assert_status(422);
+
+    assert_eq!(AgentSession::query().count().await?, 0);
+    assert_eq!(AgentRun::query().count().await?, 0);
+    assert_eq!(VaultDocument::query().count().await?, 0);
+    assert_eq!(AgentRunAttachment::query().count().await?, 0);
+    assert_eq!(AgentMessageRecord::query().count().await?, 0);
+    assert!(disk.all_files("firms").try_next().await?.is_none());
+
+    // 2. Forced mid-transaction failure after VaultDocument + AgentRunAttachment inserts
+    // must roll back every row AND delete the written Vault object.
+    db::query!(
+        "CREATE OR REPLACE FUNCTION test_fail_agent_message_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'forced mid-tx failure'; END;
+         $$"
+    )
+    .statement()
+    .await?;
+    db::query!(
+        "CREATE TRIGGER test_fail_agent_message_insert_trg
+         BEFORE INSERT ON agent_messages
+         FOR EACH ROW EXECUTE FUNCTION test_fail_agent_message_insert()"
+    )
+    .statement()
+    .await?;
+
+    let response = app
+        .post("/erp/juridico/agentes")
+        .acting_as(&admin)
+        .form([("prompt", "Falha forçada na transação")])
+        .attach("attachments", Attachment::from_data(PDF.to_vec(), "1.pdf"))
+        .await;
+    assert!(response.status().is_server_error());
+
+    db::query!("DROP TRIGGER IF EXISTS test_fail_agent_message_insert_trg ON agent_messages")
+        .statement()
+        .await?;
+    db::query!("DROP FUNCTION IF EXISTS test_fail_agent_message_insert()")
+        .statement()
+        .await?;
+
+    assert_eq!(AgentSession::query().count().await?, 0);
+    assert_eq!(AgentRun::query().count().await?, 0);
+    assert_eq!(VaultDocument::query().count().await?, 0);
+    assert_eq!(AgentRunAttachment::query().count().await?, 0);
+    assert_eq!(AgentMessageRecord::query().count().await?, 0);
+    assert!(disk.all_files("firms").try_next().await?.is_none());
 
     Ok(())
 }

@@ -12,6 +12,7 @@ pub struct ApplyRetention;
 impl ApplyRetention {
     pub async fn handle(self) -> laravel::Result<()> {
         let report = retention::purge(retention::today()?).await?;
+        let oauth_states_swept = crate::services::connectors::oauth::sweep_expired_oauth_states().await?;
 
         tracing::info!(
             publications_scrubbed = report.publications_scrubbed,
@@ -22,6 +23,7 @@ impl ApplyRetention {
             domicilio_openings_deleted = report.domicilio_openings_deleted,
             domicilio_admin_logs_deleted = report.domicilio_admin_logs_deleted,
             vault_documents_erased = report.vault_documents_erased,
+            oauth_states_swept,
             "retention run finished"
         );
 

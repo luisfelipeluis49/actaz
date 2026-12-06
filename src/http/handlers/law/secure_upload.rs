@@ -70,7 +70,7 @@ pub async fn parse(
     let mut file_bytes = None;
     let mut field_count = 0;
 
-    while let Some(mut field) = multipart.next_field().await.map_err(|_| laravel::abort(400))? {
+    while let Some(mut field) = multipart.next_field().await.map_err(map_multer_error)? {
         field_count += 1;
         if field_count > MAX_FIELDS {
             return Err(laravel::abort(413));
@@ -83,7 +83,7 @@ pub async fn parse(
                 return Err(field_error(file_name, "Envie apenas um arquivo por vez."));
             }
             let mut bytes = Vec::new();
-            while let Some(chunk) = field.chunk().await.map_err(|_| laravel::abort(400))? {
+            while let Some(chunk) = field.chunk().await.map_err(map_multer_error)? {
                 if bytes.len().saturating_add(chunk.len()) > max_file_bytes {
                     return Err(field_error(file_name, oversized_file_message(file_name)));
                 }
@@ -92,7 +92,7 @@ pub async fn parse(
             file_bytes = Some(bytes);
         } else {
             let mut bytes = Vec::new();
-            while let Some(chunk) = field.chunk().await.map_err(|_| laravel::abort(400))? {
+            while let Some(chunk) = field.chunk().await.map_err(map_multer_error)? {
                 text_bytes = text_bytes.saturating_add(chunk.len());
                 if text_bytes > MAX_TEXT_BYTES {
                     return Err(laravel::abort(413));
@@ -151,6 +151,7 @@ pub async fn parse_multi(
                     fields.insert(key, b.to_string());
                 }
                 serde_json::Value::Null => {}
+                serde_json::Value::Array(items) if key == file_field && items.is_empty() => {}
                 _ => return Err(laravel::abort(400)),
             }
         }
@@ -187,7 +188,7 @@ pub async fn parse_multi(
     let mut field_count = 0_usize;
     let bracket_field = format!("{file_field}[]");
 
-    while let Some(mut field) = multipart.next_field().await.map_err(|_| laravel::abort(400))? {
+    while let Some(mut field) = multipart.next_field().await.map_err(map_multer_error)? {
         field_count += 1;
         if field_count > MAX_FIELDS {
             return Err(laravel::abort(413));
@@ -204,7 +205,7 @@ pub async fn parse_multi(
             }
             let declared_type = field.content_type().map(|m| m.to_string());
             let mut bytes = Vec::new();
-            while let Some(chunk) = field.chunk().await.map_err(|_| laravel::abort(400))? {
+            while let Some(chunk) = field.chunk().await.map_err(map_multer_error)? {
                 if bytes.len().saturating_add(chunk.len()) > max_file_bytes {
                     return Err(field_error(file_field, "Cada anexo deve ter até 10 MB."));
                 }
@@ -226,7 +227,7 @@ pub async fn parse_multi(
             });
         } else {
             let mut bytes = Vec::new();
-            while let Some(chunk) = field.chunk().await.map_err(|_| laravel::abort(400))? {
+            while let Some(chunk) = field.chunk().await.map_err(map_multer_error)? {
                 text_bytes = text_bytes.saturating_add(chunk.len());
                 if text_bytes > MAX_TEXT_BYTES {
                     return Err(laravel::abort(413));
@@ -241,6 +242,17 @@ pub async fn parse_multi(
     }
 
     Ok(SecureMultiUpload { fields, files })
+}
+
+fn map_multer_error(err: multer::Error) -> laravel::Error {
+    let mut current: Option<&(dyn std::error::Error + 'static)> = Some(&err);
+    while let Some(source) = current {
+        if source.is::<http_body_util::LengthLimitError>() {
+            return laravel::abort(413);
+        }
+        current = source.source();
+    }
+    laravel::abort(400)
 }
 
 fn parse_urlencoded(body: &[u8]) -> laravel::Result<HashMap<String, String>> {

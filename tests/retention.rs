@@ -458,3 +458,91 @@ async fn a_scrubbed_sealed_case_can_still_be_lifted_and_released(app: Applicatio
 
     Ok(())
 }
+
+#[laravel::test]
+async fn erasing_a_case_deletes_its_own_rag_chunks(app: Application) -> laravel::Result<()> {
+    app.seed(seeders::database).await;
+    let firm = firm().await?;
+    let expired_case = case(firm.id, "archived", Some(years_ago(6))).await?;
+    let active_case = case(firm.id, "active", None).await?;
+
+    let firm_id = firm.id;
+    let expired_id = expired_case.id;
+    let active_id = active_case.id;
+    let encrypted = laravel::crypt::encrypt_string("Resumo confidencial do processo")?;
+    let vec_literal = format!("[{}]", vec!["0.01"; 1536].join(","));
+    let expired_hash = "a".repeat(64);
+    let active_hash = "b".repeat(64);
+    for (cid, hash) in [(expired_id, expired_hash.as_str()), (active_id, active_hash.as_str())] {
+        db::query!(
+            "INSERT INTO rag_chunks (firm_id, source_type, source_id, chunk_index, content_encrypted, content_hash, embedding_model, embedding_dimensions, embedding)
+             VALUES ({firm_id}, 'legal_case', {cid}, 0, {encrypted}, {hash}, 'gemini-embedding-001', 1536, {vec_literal}::vector)"
+        )
+        .insert()
+        .await?;
+    }
+
+    retention::purge_case(retention::today()?, &expired_case).await?;
+
+    let expired_chunks = db::query!(
+        "SELECT COUNT(*) FROM rag_chunks WHERE firm_id = {firm_id} AND source_type = 'legal_case' AND source_id = {expired_id}"
+    )
+    .scalar::<i64>()
+    .await?
+    .unwrap_or(0);
+    let active_chunks = db::query!(
+        "SELECT COUNT(*) FROM rag_chunks WHERE firm_id = {firm_id} AND source_type = 'legal_case' AND source_id = {active_id}"
+    )
+    .scalar::<i64>()
+    .await?
+    .unwrap_or(0);
+
+    assert_eq!(expired_chunks, 0);
+    assert_eq!(active_chunks, 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn erasing_a_case_clears_external_source_identifiers_on_vault_documents(app: Application) -> laravel::Result<()> {
+    app.seed(seeders::database).await;
+    let firm = firm().await?;
+    let admin = admin().await?;
+    let _disk = laravel::storage::fake(app::config::filesystems::VAULT_DISK)?;
+    let expired_case = case(firm.id, "archived", Some(years_ago(6))).await?;
+
+    let (doc, created) = app::services::vault::import_external_bytes(
+        firm.id,
+        app::services::vault::NewDocument {
+            title: "Contrato externo",
+            kind: "contract",
+            legal_case_id: Some(expired_case.id),
+            contact_id: None,
+            uploaded_by_id: Some(admin.id),
+            retention_obligation: false,
+            source_filing_proof_id: None,
+            record_upload: true,
+        },
+        app::services::vault::ExternalSource {
+            connector: "microsoft_365",
+            drive_id: "drv1",
+            item_id: "itm1",
+            etag: Some("etag1"),
+        },
+        b"%PDF-1.7\n%binary\n%%EOF".to_vec(),
+    )
+    .await?;
+    assert!(created);
+
+    let report = retention::purge_case(retention::today()?, &expired_case).await?;
+    assert_eq!(report.vault_documents_erased, 1);
+
+    let after = app::models::VaultDocument::find_or_fail(doc.id).await?;
+    assert!(after.erased_at.is_some());
+    assert!(after.external_connector.is_none());
+    assert!(after.external_drive_id.is_none());
+    assert!(after.external_item_id.is_none());
+    assert!(after.external_etag.is_none());
+
+    Ok(())
+}

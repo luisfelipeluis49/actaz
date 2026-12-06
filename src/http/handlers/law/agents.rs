@@ -9,9 +9,11 @@ use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::queue::dispatch;
+use laravel::storage;
 use laravel::validation::{InvalidInput, ValidatesRequest};
 use serde_json::{Value, json};
 
+use crate::config::filesystems::VAULT_DISK;
 use crate::config::services::Gemini;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::jobs::RunAgentSession;
@@ -180,50 +182,69 @@ async fn prepare_and_create_session(
     validate_attachments_for_case(&upload.files, linked_case.as_ref())?;
 
     let title_preview: String = prompt.chars().take(80).collect();
+    let prepared_docs = Box::pin(prepare_run_attachments(firm_id, upload.files)).await?;
 
-    let session = create!(AgentSession {
-        firm_id: firm_id,
-        user_id: user.id,
-        legal_case_id: legal_case_id,
-        title_encrypted: title_preview,
+    let tx_result = db::transaction(async |tx| {
+        let session = create!(AgentSession {
+            firm_id: firm_id,
+            user_id: user.id,
+            legal_case_id: legal_case_id,
+            title_encrypted: title_preview,
+        })
+        .await?;
+
+        let run = create!(AgentRun {
+            firm_id: firm_id,
+            session_id: session.id,
+            user_id: user.id,
+            legal_case_id: legal_case_id,
+            status: RUN_STATUS_QUEUED.to_string(),
+            prompt_encrypted: prompt.clone(),
+            routing_mode: routing_mode.as_str().to_string(),
+            token_budget: DEFAULT_TOKEN_BUDGET as i64,
+            tokens_used: 0,
+        })
+        .await?;
+
+        let doc_ids = Box::pin(insert_run_attachments(
+            tx,
+            firm_id,
+            user.id,
+            session.id,
+            run.id,
+            legal_case_id,
+            &prepared_docs,
+        ))
+        .await?;
+
+        create!(AgentMessageRecord {
+            firm_id: firm_id,
+            session_id: session.id,
+            run_id: run.id,
+            subtask_id: None,
+            role: "user".to_string(),
+            content_encrypted: prompt,
+            created_at: laravel::now().timestamp(),
+        })
+        .await?;
+
+        Ok((session.id, run.id, doc_ids))
     })
-    .await?;
+    .await;
 
-    let run = create!(AgentRun {
-        firm_id: firm_id,
-        session_id: session.id,
-        user_id: user.id,
-        legal_case_id: legal_case_id,
-        status: RUN_STATUS_QUEUED.to_string(),
-        prompt_encrypted: prompt.clone(),
-        routing_mode: routing_mode.as_str().to_string(),
-        token_budget: DEFAULT_TOKEN_BUDGET as i64,
-        tokens_used: 0,
-    })
-    .await?;
+    let (session_id, run_id, doc_ids) = match tx_result {
+        Ok(ids) => ids,
+        Err(err) => {
+            cleanup_prepared_objects(&prepared_docs).await;
+            return Err(err);
+        }
+    };
 
-    Box::pin(store_run_attachments(
-        firm_id,
-        user.id,
-        session.id,
-        run.id,
-        legal_case_id,
-        upload.files,
-    ))
-    .await?;
+    for doc_id in doc_ids {
+        Box::pin(vault::dispatch_rag_index(firm_id, doc_id)).await;
+    }
 
-    create!(AgentMessageRecord {
-        firm_id: firm_id,
-        session_id: session.id,
-        run_id: run.id,
-        subtask_id: None,
-        role: "user".to_string(),
-        content_encrypted: prompt,
-        created_at: laravel::now().timestamp(),
-    })
-    .await?;
-
-    Ok((session.id, run.id))
+    Ok((session_id, run_id))
 }
 
 pub async fn show(
@@ -478,46 +499,66 @@ async fn prepare_and_create_followup_run(
     };
     validate_attachments_for_case(&upload.files, linked_case.as_ref())?;
 
-    let run = create!(AgentRun {
-        firm_id: firm_id,
-        session_id: session.id,
-        user_id: user.id,
-        legal_case_id: session.legal_case_id,
-        status: RUN_STATUS_QUEUED.to_string(),
-        prompt_encrypted: prompt.clone(),
-        routing_mode: routing_mode.as_str().to_string(),
-        token_budget: DEFAULT_TOKEN_BUDGET as i64,
-        tokens_used: 0,
+    let prepared_docs = Box::pin(prepare_run_attachments(firm_id, upload.files)).await?;
+
+    let tx_result = db::transaction(async |tx| {
+        let run = create!(AgentRun {
+            firm_id: firm_id,
+            session_id: session.id,
+            user_id: user.id,
+            legal_case_id: session.legal_case_id,
+            status: RUN_STATUS_QUEUED.to_string(),
+            prompt_encrypted: prompt.clone(),
+            routing_mode: routing_mode.as_str().to_string(),
+            token_budget: DEFAULT_TOKEN_BUDGET as i64,
+            tokens_used: 0,
+        })
+        .await?;
+
+        let doc_ids = Box::pin(insert_run_attachments(
+            tx,
+            firm_id,
+            user.id,
+            session.id,
+            run.id,
+            session.legal_case_id,
+            &prepared_docs,
+        ))
+        .await?;
+
+        create!(AgentMessageRecord {
+            firm_id: firm_id,
+            session_id: session.id,
+            run_id: run.id,
+            subtask_id: None,
+            role: "user".to_string(),
+            content_encrypted: prompt,
+            created_at: laravel::now().timestamp(),
+        })
+        .await?;
+
+        update!(session {
+            updated_at: laravel::now().timestamp(),
+        })
+        .await?;
+
+        Ok((run.id, doc_ids))
     })
-    .await?;
+    .await;
 
-    Box::pin(store_run_attachments(
-        firm_id,
-        user.id,
-        session.id,
-        run.id,
-        session.legal_case_id,
-        upload.files,
-    ))
-    .await?;
+    let (run_id, doc_ids) = match tx_result {
+        Ok(ids) => ids,
+        Err(err) => {
+            cleanup_prepared_objects(&prepared_docs).await;
+            return Err(err);
+        }
+    };
 
-    create!(AgentMessageRecord {
-        firm_id: firm_id,
-        session_id: session.id,
-        run_id: run.id,
-        subtask_id: None,
-        role: "user".to_string(),
-        content_encrypted: prompt,
-        created_at: laravel::now().timestamp(),
-    })
-    .await?;
+    for doc_id in doc_ids {
+        Box::pin(vault::dispatch_rag_index(firm_id, doc_id)).await;
+    }
 
-    update!(session {
-        updated_at: laravel::now().timestamp(),
-    })
-    .await?;
-
-    Ok(run.id)
+    Ok(run_id)
 }
 
 #[laravel::input]
@@ -928,42 +969,68 @@ fn validate_attachments_for_case(files: &[SecureFile], linked_case: Option<&Lega
 }
 
 #[inline(never)]
-async fn store_run_attachments(
+async fn prepare_run_attachments(
+    firm_id: i64,
+    files: Vec<SecureFile>,
+) -> laravel::Result<Vec<vault::PreparedDocument>> {
+    let mut prepared = Vec::with_capacity(files.len());
+    for file in files {
+        match vault::prepare_attachment_bytes(firm_id, "Anexo do Assistente", file.bytes, file.content_type.as_deref())
+            .await
+        {
+            Ok(doc) => prepared.push(doc),
+            Err(err) => {
+                cleanup_prepared_objects(&prepared).await;
+                return Err(err);
+            }
+        }
+    }
+    Ok(prepared)
+}
+
+async fn cleanup_prepared_objects(prepared: &[vault::PreparedDocument]) {
+    if let Ok(disk) = storage::disk(VAULT_DISK) {
+        for doc in prepared {
+            let _ = disk.delete(&doc.storage_path).await;
+        }
+    }
+}
+
+#[inline(never)]
+async fn insert_run_attachments(
+    tx: &mut db::AnyTransaction<'_>,
     firm_id: i64,
     user_id: i64,
     session_id: i64,
     run_id: i64,
     legal_case_id: Option<i64>,
-    files: Vec<SecureFile>,
-) -> laravel::Result<()> {
-    for file in files {
-        let doc = vault::store_attachment_bytes(
-            firm_id,
-            NewDocument {
-                title: "Anexo do Assistente",
-                kind: "other",
-                legal_case_id,
-                contact_id: None,
-                uploaded_by_id: Some(user_id),
-                retention_obligation: false,
-                source_filing_proof_id: None,
-                record_upload: true,
-            },
-            file.bytes,
-            file.content_type.as_deref(),
-        )
-        .await?;
+    prepared_docs: &[vault::PreparedDocument],
+) -> laravel::Result<Vec<i64>> {
+    let mut doc_ids = Vec::with_capacity(prepared_docs.len());
+    let doc_input = NewDocument {
+        title: "Anexo do Assistente",
+        kind: "other",
+        legal_case_id,
+        contact_id: None,
+        uploaded_by_id: Some(user_id),
+        retention_obligation: false,
+        source_filing_proof_id: None,
+        record_upload: true,
+    };
+    for prepared in prepared_docs {
+        let doc_id = vault::insert_prepared(tx, prepared, &doc_input, None).await?;
         create!(AgentRunAttachment {
             firm_id,
             session_id,
             run_id,
-            vault_document_id: doc.id,
-            mime_type: doc.mime_type,
-            size_bytes: doc.size_bytes,
+            vault_document_id: doc_id,
+            mime_type: prepared.mime_type.clone(),
+            size_bytes: prepared.size_bytes,
         })
         .await?;
+        doc_ids.push(doc_id);
     }
-    Ok(())
+    Ok(doc_ids)
 }
 
 fn invalid_field(field: &str, message: &str) -> laravel::Error {
