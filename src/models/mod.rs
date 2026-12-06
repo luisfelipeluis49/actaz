@@ -47,6 +47,7 @@ pub mod publication;
 pub mod rag_chunk;
 pub mod seccional_fee_minimum;
 // Stagnation alerts (#31)
+pub mod document_template;
 pub mod publication_review;
 pub mod sealed_case_view;
 pub mod security_governance;
@@ -128,6 +129,10 @@ pub use security_governance::{
     LoginAttempt, SecurityIncident, SecurityIncidentEvent, SecurityIncidentPolicy, UserTwoFactor,
 };
 // Stagnation alerts (#31)
+pub use document_template::{
+    CLAUSE_CATEGORIES, DocumentClause, DocumentClauseVersion, DocumentGeneration, DocumentTemplate,
+    DocumentTemplatePolicy, DocumentTemplateVersion, MANAGE_TEMPLATES_PERMISSION, USE_TEMPLATES_PERMISSION,
+};
 pub use publication_review::{PublicationReview, PublicationReviewPolicy};
 pub use rag_chunk::RagChunk;
 pub use sealed_case_view::{SealedCaseView, SealedCaseViewPolicy};

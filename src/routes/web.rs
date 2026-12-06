@@ -255,6 +255,7 @@ pub fn routes(route: &mut Router) {
         );
         route.get("/erp/juridico/reconciliacao-cadernos", law::caderno_runs::index);
         law::vault::routes(route);
+        law::document_templates::routes(route);
         law::external_files::routes(route);
         law::document_requirements::routes(route);
         law::memory::routes(route);
