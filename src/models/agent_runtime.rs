@@ -9,10 +9,20 @@ pub const USE_AGENTS_PERMISSION: &str = "agentes.usar";
 pub const AUDIT_AGENTS_PERMISSION: &str = "agentes.auditar";
 
 pub const RUN_STATUS_QUEUED: &str = "queued";
+pub const RUN_STATUS_AWAITING_APPROVAL: &str = "aguardando_aprovacao";
 pub const RUN_STATUS_RUNNING: &str = "running";
 pub const RUN_STATUS_COMPLETED: &str = "completed";
 pub const RUN_STATUS_PARTIAL: &str = "partial";
 pub const RUN_STATUS_FAILED: &str = "failed";
+pub const RUN_STATUS_CANCELLED: &str = "cancelled";
+
+pub const PROPOSAL_KIND_CREATE_TASK: &str = "create_task";
+pub const PROPOSAL_KIND_SAVE_VAULT_DRAFT: &str = "save_vault_draft";
+pub const PROPOSAL_KIND_PROPOSE_MEMORY: &str = "propose_memory";
+
+pub const PROPOSAL_STATUS_PENDING: &str = "pending";
+pub const PROPOSAL_STATUS_APPROVED: &str = "approved";
+pub const PROPOSAL_STATUS_REJECTED: &str = "rejected";
 
 pub const SUBTASK_STATUS_QUEUED: &str = "queued";
 pub const SUBTASK_STATUS_RUNNING: &str = "running";
@@ -108,6 +118,12 @@ pub struct AgentRun {
     pub error_code: Option<String>,
     pub token_budget: i64,
     pub tokens_used: i64,
+    #[default]
+    pub plan_revision: i64,
+    pub plan_approved_by_id: Option<i64>,
+    pub plan_approved_at: Option<Timestamp>,
+    pub plan_cancelled_by_id: Option<i64>,
+    pub plan_cancelled_at: Option<Timestamp>,
     pub started_at: Option<Timestamp>,
     pub finished_at: Option<Timestamp>,
     pub created_at: Timestamp,
@@ -183,4 +199,64 @@ pub struct AgentToolCallCase {
     pub run_id: i64,
     pub legal_case_id: i64,
     pub created_at: Timestamp,
+}
+
+#[model]
+pub struct AgentPlanRevision {
+    pub id: i64,
+    pub firm_id: i64,
+    pub run_id: i64,
+    pub user_id: i64,
+    pub revision: i64,
+    pub action: String,
+    #[serde(skip)]
+    pub before_plan_encrypted: Option<Encrypted<String>>,
+    #[serde(skip)]
+    pub after_plan_encrypted: Encrypted<String>,
+    pub created_at: Timestamp,
+}
+
+#[model]
+pub struct AgentProposal {
+    pub id: i64,
+    pub firm_id: i64,
+    pub session_id: i64,
+    pub run_id: i64,
+    pub subtask_id: i64,
+    pub legal_case_id: Option<i64>,
+    pub agent_type: String,
+    pub kind: String,
+    #[default]
+    pub status: String,
+    #[serde(skip)]
+    pub title_encrypted: Encrypted<String>,
+    #[serde(skip)]
+    pub payload_encrypted: Encrypted<String>,
+    pub decided_by_id: Option<i64>,
+    pub decided_at: Option<Timestamp>,
+    pub executed_record_type: Option<String>,
+    pub executed_record_id: Option<i64>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
+
+pub struct AgentProposalPolicy;
+
+#[policy]
+impl AgentProposalPolicy {
+    pub async fn decide(user: &User, proposal: &AgentProposal) -> bool {
+        let Some(session) = AgentSession::query()
+            .filter(AgentSession::id.eq(proposal.session_id) & AgentSession::firm_id.eq(proposal.firm_id))
+            .first()
+            .await
+            .ok()
+            .flatten()
+        else {
+            return false;
+        };
+        session.user_id == user.id
+            && FirmUser::user_has_permission(user.id, proposal.firm_id, USE_AGENTS_PERMISSION)
+                .await
+                .unwrap_or(false)
+    }
 }

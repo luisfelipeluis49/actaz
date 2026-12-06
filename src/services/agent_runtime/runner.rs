@@ -15,10 +15,10 @@ use tokio::sync::Semaphore;
 
 use crate::config::services::Gemini;
 use crate::models::agent_runtime::{
-    RUN_STATUS_COMPLETED, RUN_STATUS_FAILED, RUN_STATUS_PARTIAL, RUN_STATUS_RUNNING, SUBTASK_STATUS_DONE,
-    SUBTASK_STATUS_FAILED, SUBTASK_STATUS_QUEUED, SUBTASK_STATUS_RUNNING,
+    RUN_STATUS_AWAITING_APPROVAL, RUN_STATUS_COMPLETED, RUN_STATUS_FAILED, RUN_STATUS_PARTIAL, RUN_STATUS_RUNNING,
+    SUBTASK_STATUS_DONE, SUBTASK_STATUS_FAILED, SUBTASK_STATUS_QUEUED, SUBTASK_STATUS_RUNNING,
 };
-use crate::models::{AgentMessageRecord, AgentRun, AgentSubtask, User};
+use crate::models::{AgentMessageRecord, AgentPlanRevision, AgentRun, AgentSubtask, Firm, User};
 use crate::services::agents::{
     AgentCompletion, AgentMessage, AgentTurn, CompletionOptions, CompletionRequest, LlmProvider, MessageRole,
     ModelTier, ProviderContinuation,
@@ -102,34 +102,26 @@ pub async fn execute_run_with_budgets(
     let prompt = run.prompt_encrypted.as_str().to_string();
     let linked_case_id = run.legal_case_id;
 
+    let now = laravel::now().timestamp();
     update!(run {
         status: RUN_STATUS_RUNNING.to_string(),
-        started_at: Some(laravel::now().timestamp()),
+        started_at: Some(run.started_at.unwrap_or(now)),
     })
     .await?;
 
-    let plan = match Box::pin(run_orchestrator(
+    let Some(plan) = Box::pin(prepare_plan(
         provider,
-        &run,
+        &mut run,
         &prompt,
         linked_case_id,
         &budgets,
         &tokens_used,
         deadline,
     ))
-    .await
-    {
-        Ok(plan) => plan,
-        Err(code) => {
-            return fail_run(run, &code, tokens_used.load(Ordering::Relaxed)).await;
-        }
+    .await?
+    else {
+        return Ok(run);
     };
-
-    let plan_json = serde_json::to_string(&plan).unwrap_or_else(|_| "[]".to_string());
-    update!(run {
-        plan_json_encrypted: Some(plan_json),
-    })
-    .await?;
 
     let mut subtasks = Vec::with_capacity(plan.len());
     for item in &plan {
@@ -221,6 +213,104 @@ pub async fn execute_run_with_budgets(
     .await?;
 
     Ok(run)
+}
+
+async fn prepare_plan(
+    provider: &dyn LlmProvider,
+    run: &mut AgentRun,
+    prompt: &str,
+    linked_case_id: Option<i64>,
+    budgets: &RuntimeBudgets,
+    tokens_used: &AtomicU64,
+    deadline: Instant,
+) -> laravel::Result<Option<Vec<SubtaskPlan>>> {
+    if run.plan_approved_at.is_some() {
+        let Some(raw_plan) = run.plan_json_encrypted.as_deref() else {
+            mark_run_failed(run, "invalid_plan", tokens_used.load(Ordering::Relaxed)).await?;
+            return Ok(None);
+        };
+        let Ok(parsed) = serde_json::from_str::<Vec<SubtaskPlan>>(raw_plan) else {
+            mark_run_failed(run, "invalid_plan", tokens_used.load(Ordering::Relaxed)).await?;
+            return Ok(None);
+        };
+        if parsed.is_empty() || parsed.len() > budgets.max_subtasks {
+            mark_run_failed(run, "invalid_plan", tokens_used.load(Ordering::Relaxed)).await?;
+            return Ok(None);
+        }
+        return Ok(Some(parsed));
+    }
+
+    let plan = match Box::pin(run_orchestrator(
+        provider,
+        run,
+        prompt,
+        linked_case_id,
+        budgets,
+        tokens_used,
+        deadline,
+    ))
+    .await
+    {
+        Ok(plan) => plan,
+        Err(code) => {
+            mark_run_failed(run, &code, tokens_used.load(Ordering::Relaxed)).await?;
+            return Ok(None);
+        }
+    };
+
+    let plan_json = serde_json::to_string(&plan).unwrap_or_else(|_| "[]".to_string());
+    let next_revision = run.plan_revision + 1;
+
+    create!(AgentPlanRevision {
+        firm_id: run.firm_id,
+        run_id: run.id,
+        user_id: run.user_id,
+        revision: next_revision,
+        action: "planned".to_string(),
+        before_plan_encrypted: None::<String>,
+        after_plan_encrypted: plan_json.clone(),
+        created_at: laravel::now().timestamp(),
+    })
+    .await?;
+
+    if !firm_auto_run_read_only(run.firm_id).await? {
+        update!(run {
+            status: RUN_STATUS_AWAITING_APPROVAL.to_string(),
+            plan_json_encrypted: Some(plan_json),
+            plan_revision: next_revision,
+            tokens_used: tokens_used.load(Ordering::Relaxed) as i64,
+        })
+        .await?;
+        return Ok(None);
+    }
+
+    let approved_at = laravel::now().timestamp();
+    update!(run {
+        plan_json_encrypted: Some(plan_json),
+        plan_revision: next_revision,
+        plan_approved_by_id: Some(run.user_id),
+        plan_approved_at: Some(approved_at),
+    })
+    .await?;
+    Ok(Some(plan))
+}
+
+async fn mark_run_failed(run: &mut AgentRun, error_code: &str, total_tokens: u64) -> laravel::Result<()> {
+    update!(run {
+        status: RUN_STATUS_FAILED.to_string(),
+        error_code: Some(error_code.to_string()),
+        tokens_used: total_tokens as i64,
+        finished_at: Some(laravel::now().timestamp()),
+    })
+    .await?;
+    Ok(())
+}
+
+async fn firm_auto_run_read_only(firm_id: i64) -> laravel::Result<bool> {
+    let firm = Firm::find(firm_id).await?;
+    Ok(firm
+        .and_then(|f| f.public_site_identity)
+        .is_some_and(|identity| identity.erp_ai_auto_run_read_only))
 }
 
 async fn fail_run(mut run: AgentRun, error_code: &str, total_tokens: u64) -> laravel::Result<AgentRun> {

@@ -8,9 +8,9 @@ use app::jobs::RunAgentSession;
 use app::models::deadline::{NewDeadline, create_deadline_for_case_by};
 use app::models::firm::{DEFAULT_WEBSITE_TRANSFER_DESTINATION, WebsiteTransferMechanism};
 use app::models::{
-    ActivityLog, AgentMessageRecord, AgentRun, AgentSession, AgentSubtask, AgentToolCall, AgentToolCallCase,
-    CaseFeeAgreement, CourtCredential, Firm, FirmUser, LegalCase, Permission, Profile, ProfilePermission, Publication,
-    User,
+    ActivityLog, AgentMessageRecord, AgentPlanRevision, AgentProposal, AgentRun, AgentSession, AgentSubtask,
+    AgentToolCall, AgentToolCallCase, CaseFeeAgreement, CourtCredential, Firm, FirmMemory, FirmUser, LegalCase,
+    Permission, Profile, ProfilePermission, Publication, Task, User, VaultDocument,
 };
 use app::services::agent_runtime::{
     RuntimeBudgets, RuntimeLlmOverride, SEALED_PLACEHOLDER, StoredCitations, SubagentType, execute_run_with_budgets,
@@ -139,6 +139,7 @@ async fn enable_erp_ai_for_firm(firm: &mut Firm, admin: &User) -> laravel::Resul
     identity.erp_ai_enabled = true;
     identity.erp_ai_confirmed_on = Some("2026-12-05".to_string());
     identity.erp_ai_confirmed_by = Some(admin.id);
+    identity.erp_ai_auto_run_read_only = true;
     update!(firm {
         public_site_identity: Some(identity)
     })
@@ -180,7 +181,7 @@ fn agent_runtime_only_accesses_cases_through_case_context() {
             }
         }
     }
-    assert_eq!(file_count, 6);
+    assert_eq!(file_count, 7);
 }
 
 #[laravel::test]
@@ -1245,7 +1246,8 @@ async fn tools_enforce_policies_allowlist_and_case_visibility(app: Application) 
 
 #[laravel::test]
 async fn semaphore_cap_time_budget_and_exact_citations_work(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup_firm_and_admin(&app).await?;
+    let (mut firm, admin, _) = setup_firm_and_admin(&app).await?;
+    enable_erp_ai_for_firm(&mut firm, &admin).await?;
     let case_12 = create!(LegalCase::factory() {
         firm_id: firm.id,
         title: "Caso Doze".to_string(),
@@ -2612,6 +2614,640 @@ async fn legacy_runs_without_cited_refs_keep_stored_citations_and_skip_fabricate
     assert_eq!(json_val["citation_verification_unavailable"], true);
     assert_eq!(json_val["fabricated_citations"], json!([]));
     assert_eq!(json_val["citation_refs"], json!([ref_key]));
+
+    Ok(())
+}
+
+#[laravel::test(app = app_with_gemini)]
+async fn plan_review_edit_reorder_approve_and_stale_revision_guard(app: Application) -> laravel::Result<()> {
+    let (mut firm, admin, _profile) = setup_firm_and_admin(&app).await?;
+    enable_erp_ai_for_firm(&mut firm, &admin).await?;
+
+    // Turn off auto-run (default behavior for #53).
+    let mut identity = firm.public_site_identity.clone().unwrap_or_default();
+    identity.erp_ai_auto_run_read_only = false;
+    update!(firm {
+        public_site_identity: Some(identity)
+    })
+    .await?;
+
+    let provider = Arc::new(ScriptedProvider::new([
+        completion(
+            &json!({
+                "subtasks": [
+                    { "agent_type": "processo", "objective": "Objetivo original 1" },
+                    { "agent_type": "prazos", "objective": "Objetivo original 2" }
+                ]
+            })
+            .to_string(),
+            vec![],
+            40,
+            "plan-orch-1",
+        ),
+        // Subtask 1 (after reorder + edit: prazos first)
+        completion("Prazos verificados [sem fonte vinculada]", vec![], 20, "sub-1"),
+        // Subtask 2 (processo second)
+        completion("Processo verificado [sem fonte vinculada]", vec![], 20, "sub-2"),
+        // Subtask 3 (added documentos)
+        completion("Documentos verificados [sem fonte vinculada]", vec![], 20, "sub-3"),
+        // Synthesiser
+        completion("Síntese final [sem fonte vinculada]", vec![], 30, "synth-1"),
+    ]));
+    app.swap(RuntimeLlmOverride(Some(provider.clone())));
+
+    // 1. Creating a session pauses at `aguardando_aprovacao` with zero subtask calls.
+    app.post("/erp/juridico/agentes")
+        .json(json!({ "prompt": "Analise o caso completo" }))
+        .acting_as(&admin)
+        .await
+        .assert_redirect();
+
+    let session = AgentSession::query()
+        .filter(AgentSession::firm_id.eq(firm.id) & AgentSession::user_id.eq(admin.id))
+        .order_by(AgentSession::id.desc())
+        .first()
+        .await?
+        .expect("session created");
+    let run = AgentRun::query()
+        .filter(AgentRun::firm_id.eq(firm.id) & AgentRun::session_id.eq(session.id))
+        .first()
+        .await?
+        .expect("run created");
+
+    assert_eq!(run.status, "aguardando_aprovacao");
+    assert_eq!(run.plan_revision, 1);
+    assert_eq!(
+        provider.requests().len(),
+        1,
+        "only orchestrator may run before approval"
+    );
+    assert_eq!(
+        AgentSubtask::query()
+            .filter(AgentSubtask::run_id.eq(run.id))
+            .count()
+            .await?,
+        0
+    );
+
+    // 2. Stale revision on edit is rejected with pt-BR message.
+    app.put(format!("/erp/juridico/agentes/{}/runs/{}/plan", session.id, run.id))
+        .json(json!({
+            "plan_revision": 0,
+            "subtasks": [{ "agent_type": "processo", "objective": "Alteração obsoleta" }]
+        }))
+        .acting_as(&admin)
+        .await
+        .assert_unprocessable();
+    let unchanged_run = AgentRun::find(run.id).await?.unwrap();
+    assert_eq!(unchanged_run.plan_revision, 1);
+
+    // 3. Valid edit (reorder, edit objective, add subtask) bumps revision to 2 and records audit.
+    app.put(format!("/erp/juridico/agentes/{}/runs/{}/plan", session.id, run.id))
+        .json(json!({
+            "plan_revision": 1,
+            "subtasks": [
+                { "agent_type": "prazos", "objective": "Objetivo editado prazos" },
+                { "agent_type": "processo", "objective": "Objetivo editado processo" },
+                { "agent_type": "documentos", "objective": "Objetivo adicionado documentos" }
+            ]
+        }))
+        .acting_as(&admin)
+        .await
+        .assert_redirect();
+    let edited_run = AgentRun::find(run.id).await?.unwrap();
+    assert_eq!(edited_run.plan_revision, 2);
+
+    // 4. Stale approval (revision 1) is rejected and does not run.
+    app.post(format!(
+        "/erp/juridico/agentes/{}/runs/{}/plan/aprovar",
+        session.id, run.id
+    ))
+    .json(json!({ "plan_revision": 1 }))
+    .acting_as(&admin)
+    .await
+    .assert_unprocessable();
+    assert_eq!(provider.requests().len(), 1, "stale approval must not run subtasks");
+
+    // 5. Valid approval (revision 2) runs the edited plan.
+    app.post(format!(
+        "/erp/juridico/agentes/{}/runs/{}/plan/aprovar",
+        session.id, run.id
+    ))
+    .json(json!({ "plan_revision": 2 }))
+    .acting_as(&admin)
+    .await
+    .assert_redirect();
+
+    let completed_run = AgentRun::find(run.id).await?.unwrap();
+    assert_eq!(completed_run.status, "completed");
+    assert_eq!(completed_run.plan_revision, 3);
+    assert_eq!(completed_run.plan_approved_by_id, Some(admin.id));
+
+    let subtasks = AgentSubtask::query()
+        .filter(AgentSubtask::run_id.eq(run.id))
+        .order_by(AgentSubtask::id.asc())
+        .get()
+        .await?;
+    assert_eq!(subtasks.len(), 3);
+    assert_eq!(subtasks[0].agent_type, "prazos");
+    assert_eq!(subtasks[0].objective_encrypted.as_str(), "Objetivo editado prazos");
+    assert_eq!(subtasks[1].agent_type, "processo");
+    assert_eq!(subtasks[2].agent_type, "documentos");
+
+    let revisions = AgentPlanRevision::query()
+        .filter(AgentPlanRevision::run_id.eq(run.id))
+        .order_by(AgentPlanRevision::id.asc())
+        .get()
+        .await?;
+    assert_eq!(revisions.len(), 3);
+    assert_eq!(revisions[0].action, "planned");
+    assert_eq!(revisions[1].action, "edited");
+    assert_eq!(revisions[2].action, "approved");
+
+    // 6. Cancel flow on a new run.
+    let cancel_provider = Arc::new(ScriptedProvider::new([completion(
+        &json!({ "subtasks": [{ "agent_type": "processo", "objective": "Checar" }] }).to_string(),
+        vec![],
+        25,
+        "cancel-orch",
+    )]));
+    app.swap(RuntimeLlmOverride(Some(cancel_provider.clone())));
+    app.post(format!("/erp/juridico/agentes/{}/runs", session.id))
+        .json(json!({ "prompt": "Segunda consulta para cancelar" }))
+        .acting_as(&admin)
+        .await
+        .assert_redirect();
+    let second_run = AgentRun::query()
+        .filter(AgentRun::session_id.eq(session.id))
+        .order_by(AgentRun::id.desc())
+        .first()
+        .await?
+        .unwrap();
+    assert_eq!(second_run.status, "aguardando_aprovacao");
+
+    app.post(format!(
+        "/erp/juridico/agentes/{}/runs/{}/plan/cancelar",
+        session.id, second_run.id
+    ))
+    .json(json!({ "plan_revision": 1 }))
+    .acting_as(&admin)
+    .await
+    .assert_redirect();
+    let cancelled_run = AgentRun::find(second_run.id).await?.unwrap();
+    assert_eq!(cancelled_run.status, "cancelled");
+    assert_eq!(cancelled_run.plan_cancelled_by_id, Some(admin.id));
+    assert_eq!(cancel_provider.requests().len(), 1);
+
+    Ok(())
+}
+
+#[laravel::test(app = app_with_gemini)]
+async fn plan_review_cross_user_cross_firm_404_and_auto_run_setting(app: Application) -> laravel::Result<()> {
+    let (mut firm, admin, admin_profile) = setup_firm_and_admin(&app).await?;
+    enable_erp_ai_for_firm(&mut firm, &admin).await?;
+
+    let mut identity = firm.public_site_identity.clone().unwrap_or_default();
+    identity.erp_ai_auto_run_read_only = false;
+    update!(firm {
+        public_site_identity: Some(identity.clone())
+    })
+    .await?;
+
+    let peer = create!(User::factory() { name: "Colega".to_string() }).await?;
+    create!(FirmUser {
+        firm_id: firm.id,
+        user_id: peer.id,
+        profile_id: admin_profile.id,
+        active: true,
+    })
+    .await?;
+
+    let other_firm = create!(Firm::factory() {}).await?;
+    let outsider = create!(User::factory() { name: "Externo".to_string() }).await?;
+    create!(FirmUser {
+        firm_id: other_firm.id,
+        user_id: outsider.id,
+        profile_id: admin_profile.id,
+        active: true,
+    })
+    .await?;
+
+    let session = create!(AgentSession {
+        firm_id: firm.id,
+        user_id: admin.id,
+        legal_case_id: None,
+        title_encrypted: "Sessão privada".to_string(),
+    })
+    .await?;
+    let run = create!(AgentRun {
+        firm_id: firm.id,
+        session_id: session.id,
+        user_id: admin.id,
+        legal_case_id: None,
+        status: "aguardando_aprovacao".to_string(),
+        prompt_encrypted: "Teste".to_string(),
+        plan_json_encrypted: Some(json!([{ "agent_type": "processo", "objective": "Ler" }]).to_string(),),
+        plan_revision: 1,
+        token_budget: 10_000,
+        tokens_used: 0,
+    })
+    .await?;
+
+    for actor in [&peer, &outsider] {
+        app.put(format!("/erp/juridico/agentes/{}/runs/{}/plan", session.id, run.id))
+            .json(json!({
+                "plan_revision": 1,
+                "subtasks": [{ "agent_type": "processo", "objective": "Invasão" }]
+            }))
+            .acting_as(actor)
+            .await
+            .assert_not_found();
+
+        app.post(format!(
+            "/erp/juridico/agentes/{}/runs/{}/plan/aprovar",
+            session.id, run.id
+        ))
+        .json(json!({ "plan_revision": 1 }))
+        .acting_as(actor)
+        .await
+        .assert_not_found();
+
+        app.post(format!(
+            "/erp/juridico/agentes/{}/runs/{}/plan/cancelar",
+            session.id, run.id
+        ))
+        .json(json!({ "plan_revision": 1 }))
+        .acting_as(actor)
+        .await
+        .assert_not_found();
+    }
+
+    // Non-admin user cannot change auto-run firm setting.
+    let collab = User::query()
+        .filter(User::email.eq("colaborador@gammarogoncalves.com.br"))
+        .first()
+        .await?
+        .expect("seeded collaborator");
+    app.post(format!("/adm/site-identity/{}/erp-ai-auto-run", firm.id))
+        .json(json!({
+            "action": "enable",
+            "transfer_settings_revision": identity.transfer_settings_revision
+        }))
+        .acting_as(&collab)
+        .await
+        .assert_forbidden();
+
+    // Admin enables auto-run with valid revision.
+    app.post(format!("/adm/site-identity/{}/erp-ai-auto-run", firm.id))
+        .json(json!({
+            "action": "enable",
+            "transfer_settings_revision": identity.transfer_settings_revision
+        }))
+        .acting_as(&admin)
+        .await
+        .assert_redirect();
+
+    // Now a new run executes immediately without pausing at `aguardando_aprovacao`.
+    let provider = Arc::new(ScriptedProvider::new([
+        completion(
+            &json!({ "subtasks": [{ "agent_type": "processo", "objective": "Ler" }] }).to_string(),
+            vec![],
+            20,
+            "auto-orch",
+        ),
+        completion("Ok [sem fonte vinculada]", vec![], 20, "auto-sub"),
+        completion("Resposta [sem fonte vinculada]", vec![], 20, "auto-synth"),
+    ]));
+    app.swap(RuntimeLlmOverride(Some(provider)));
+
+    app.post(format!("/erp/juridico/agentes/{}/runs", session.id))
+        .json(json!({ "prompt": "Execução automática" }))
+        .acting_as(&admin)
+        .await
+        .assert_redirect();
+    let latest = AgentRun::query()
+        .filter(AgentRun::session_id.eq(session.id))
+        .order_by(AgentRun::id.desc())
+        .first()
+        .await?
+        .unwrap();
+    assert_eq!(latest.status, "completed");
+
+    Ok(())
+}
+
+#[laravel::test(app = app_with_gemini)]
+async fn proposals_enforce_policies_sealed_cases_idempotency_and_rejection(app: Application) -> laravel::Result<()> {
+    let (mut firm, admin, _admin_profile) = setup_firm_and_admin(&app).await?;
+    enable_erp_ai_for_firm(&mut firm, &admin).await?;
+
+    let open_case = create!(LegalCase::factory() {
+        firm_id: firm.id,
+        title: "Processo Aberto Propostas".to_string(),
+        is_sealed: false,
+    })
+    .await?;
+    let sealed_case = create!(LegalCase::factory() {
+        firm_id: firm.id,
+        title: "Processo Sigiloso Propostas".to_string(),
+        is_sealed: true,
+    })
+    .await?;
+
+    // Give a limited user `agentes.usar` + `law.cases.view`, WITHOUT `agenda.manage`, `law.vault.manage`, `law.memory.manage`.
+    let limited_profile = create!(Profile {
+        name: "Agentes Sem Escrita".to_string(),
+        label_pt: "Agentes Sem Escrita".to_string(),
+        description: "Pode usar agentes, sem gerenciar agenda/cofre/memória".to_string(),
+    })
+    .await?;
+    for perm_key in ["agentes.usar", "law.cases.view"] {
+        let perm = Permission::query()
+            .filter(Permission::key.eq(perm_key))
+            .first()
+            .await?
+            .unwrap();
+        create!(ProfilePermission {
+            profile_id: limited_profile.id,
+            permission_id: perm.id,
+        })
+        .await?;
+    }
+    let limited_user = create!(User::factory() { name: "Limitado".to_string() }).await?;
+    create!(FirmUser {
+        firm_id: firm.id,
+        user_id: limited_user.id,
+        profile_id: limited_profile.id,
+        active: true,
+    })
+    .await?;
+
+    let session = create!(AgentSession {
+        firm_id: firm.id,
+        user_id: admin.id,
+        legal_case_id: Some(open_case.id),
+        title_encrypted: "Sessão de propostas".to_string(),
+    })
+    .await?;
+    let run = create!(AgentRun {
+        firm_id: firm.id,
+        session_id: session.id,
+        user_id: admin.id,
+        legal_case_id: Some(open_case.id),
+        status: "running".to_string(),
+        prompt_encrypted: "Proponha ações".to_string(),
+        token_budget: 10_000,
+        tokens_used: 0,
+    })
+    .await?;
+    let subtask = create!(AgentSubtask {
+        firm_id: firm.id,
+        run_id: run.id,
+        agent_type: "processo".to_string(),
+        status: "running".to_string(),
+        objective_encrypted: "Propor".to_string(),
+        steps_used: 0,
+        tokens_used: 0,
+    })
+    .await?;
+
+    let fake = FakeLlmProvider;
+
+    // 1. Sealed case proposals are NOT offered.
+    let sealed_task = execute_tool(
+        &admin,
+        firm.id,
+        run.id,
+        subtask.id,
+        SubagentType::Processo,
+        None,
+        &fake,
+        "gemini-embedding-001",
+        &ToolCall {
+            id: "p-sealed".to_string(),
+            name: "propose_case_task".to_string(),
+            arguments: json!({
+                "legal_case_id": sealed_case.id,
+                "title": "Não deve ser criado"
+            }),
+        },
+    )
+    .await?;
+    assert_eq!(sealed_task.outcome, "sealed_placeholder");
+    assert_eq!(
+        AgentProposal::query()
+            .filter(AgentProposal::run_id.eq(run.id))
+            .count()
+            .await?,
+        0
+    );
+
+    // 2. Create 4 proposals on the open case: 1 to reject, 3 to approve (task, vault draft, memory).
+    for (idx, (name, args)) in [
+        (
+            "propose_case_task",
+            json!({ "legal_case_id": open_case.id, "title": "Tarefa Rejeitada" }),
+        ),
+        (
+            "propose_case_task",
+            json!({ "legal_case_id": open_case.id, "title": "Revisar contestação", "priority": "high" }),
+        ),
+        (
+            "propose_vault_draft",
+            json!({
+                "legal_case_id": open_case.id,
+                "title": "Minuta de petição",
+                "kind": "petition",
+                "content": "Excelentíssimo Senhor Doutor Juiz..."
+            }),
+        ),
+        (
+            "propose_firm_memory",
+            json!({
+                "title": "Tese de prescrição",
+                "content": "Aplicar prazo trienal do CC art. 206 §3º.",
+                "scope": "firm",
+                "legal_case_id": open_case.id
+            }),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let out = execute_tool(
+            &admin,
+            firm.id,
+            run.id,
+            subtask.id,
+            SubagentType::Processo,
+            Some(open_case.id),
+            &fake,
+            "gemini-embedding-001",
+            &ToolCall {
+                id: format!("prop-{idx}"),
+                name: name.to_string(),
+                arguments: args,
+            },
+        )
+        .await?;
+        assert_eq!(out.outcome, "ok");
+    }
+
+    let proposals = AgentProposal::query()
+        .filter(AgentProposal::run_id.eq(run.id))
+        .order_by(AgentProposal::id.asc())
+        .get()
+        .await?;
+    assert_eq!(proposals.len(), 4);
+
+    // 3. Reject proposal 0 -> nothing written to tasks.
+    app.post(format!(
+        "/erp/juridico/agentes/{}/propostas/{}/rejeitar",
+        session.id, proposals[0].id
+    ))
+    .json(json!({}))
+    .acting_as(&admin)
+    .await
+    .assert_redirect();
+    assert_eq!(
+        Task::query()
+            .filter(Task::firm_id.eq(firm.id) & Task::title.eq("Tarefa Rejeitada"))
+            .count()
+            .await?,
+        0
+    );
+
+    // 4. User without underlying permission cannot approve proposals.
+    let limited_session = create!(AgentSession {
+        firm_id: firm.id,
+        user_id: limited_user.id,
+        legal_case_id: Some(open_case.id),
+        title_encrypted: "Sessão limitada".to_string(),
+    })
+    .await?;
+    let limited_run = create!(AgentRun {
+        firm_id: firm.id,
+        session_id: limited_session.id,
+        user_id: limited_user.id,
+        legal_case_id: Some(open_case.id),
+        status: "running".to_string(),
+        prompt_encrypted: "Proponha".to_string(),
+        token_budget: 10_000,
+        tokens_used: 0,
+    })
+    .await?;
+    let limited_sub = create!(AgentSubtask {
+        firm_id: firm.id,
+        run_id: limited_run.id,
+        agent_type: "processo".to_string(),
+        status: "running".to_string(),
+        objective_encrypted: "Propor".to_string(),
+        steps_used: 0,
+        tokens_used: 0,
+    })
+    .await?;
+    for (idx, (name, args)) in [
+        (
+            "propose_case_task",
+            json!({ "legal_case_id": open_case.id, "title": "Sem permissão tarefa" }),
+        ),
+        (
+            "propose_vault_draft",
+            json!({ "legal_case_id": open_case.id, "title": "Sem permissão cofre", "content": "Texto" }),
+        ),
+        (
+            "propose_firm_memory",
+            json!({ "title": "Sem permissão memória", "content": "Texto" }),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let out = execute_tool(
+            &limited_user,
+            firm.id,
+            limited_run.id,
+            limited_sub.id,
+            SubagentType::Processo,
+            Some(open_case.id),
+            &fake,
+            "gemini-embedding-001",
+            &ToolCall {
+                id: format!("lim-{idx}"),
+                name: name.to_string(),
+                arguments: args,
+            },
+        )
+        .await?;
+        assert_eq!(out.outcome, "ok");
+    }
+    let lim_props = AgentProposal::query()
+        .filter(AgentProposal::run_id.eq(limited_run.id))
+        .order_by(AgentProposal::id.asc())
+        .get()
+        .await?;
+    for lp in &lim_props {
+        app.post(format!(
+            "/erp/juridico/agentes/{}/propostas/{}/aprovar",
+            limited_session.id, lp.id
+        ))
+        .json(json!({}))
+        .acting_as(&limited_user)
+        .await
+        .assert_forbidden();
+    }
+
+    // 5. Admin approves task, vault draft, and firm memory proposals -> writes once + audited.
+    for prop in &proposals[1..] {
+        app.post(format!(
+            "/erp/juridico/agentes/{}/propostas/{}/aprovar",
+            session.id, prop.id
+        ))
+        .json(json!({}))
+        .acting_as(&admin)
+        .await
+        .assert_redirect();
+
+        // Replay / double-click returns 409 and does not write a second record.
+        let replay = app
+            .post(format!(
+                "/erp/juridico/agentes/{}/propostas/{}/aprovar",
+                session.id, prop.id
+            ))
+            .json(json!({}))
+            .acting_as(&admin)
+            .await;
+        assert_eq!(replay.status().as_u16(), 409);
+    }
+
+    assert_eq!(
+        Task::query()
+            .filter(Task::firm_id.eq(firm.id) & Task::title.eq("Revisar contestação"))
+            .count()
+            .await?,
+        1
+    );
+    assert_eq!(
+        VaultDocument::query()
+            .filter(VaultDocument::firm_id.eq(firm.id) & VaultDocument::legal_case_id.eq(Some(open_case.id)))
+            .count()
+            .await?,
+        1
+    );
+    assert_eq!(
+        FirmMemory::query()
+            .filter(FirmMemory::firm_id.eq(firm.id) & FirmMemory::title.eq("Tese de prescrição"))
+            .count()
+            .await?,
+        1
+    );
+    assert_eq!(
+        ActivityLog::query()
+            .filter(ActivityLog::firm_id.eq(firm.id) & ActivityLog::action.eq("agent_proposal.approved"))
+            .count()
+            .await?,
+        3
+    );
 
     Ok(())
 }

@@ -339,6 +339,7 @@ fn download_name(id: i64, mime: &str) -> String {
         "application/pdf" => "pdf",
         "image/jpeg" => "jpg",
         "image/png" => "png",
+        "text/plain" => "txt",
         _ => "bin",
     };
     format!("documento-{id}.{extension}")

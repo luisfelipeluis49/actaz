@@ -19,6 +19,7 @@ interface Props {
         transfer_settings_revision: number;
         erp_ai_enabled: boolean;
         erp_ai_confirmed_on: string | null;
+        erp_ai_auto_run_read_only: boolean;
     };
 }
 
@@ -267,6 +268,50 @@ export default function SiteIdentity({ firm_id, firm_name, identity }: Props) {
                         {errors.transfer_destination_countries && (
                             <p role="alert" className="mt-2 text-sm text-red-700">
                                 {errors.transfer_destination_countries}
+                            </p>
+                        )}
+                    </div>
+                )}
+            </Form>
+            <Form
+                action={'/adm/site-identity/' + firm_id + '/erp-ai-auto-run'}
+                method="post"
+                className="mt-4 flex max-w-2xl items-start gap-4 rounded-md border border-slate-200 bg-white p-4"
+                options={{ preserveScroll: true }}
+            >
+                {({ errors, processing }) => (
+                    <div>
+                        <h3 className="font-medium text-slate-900">{text.erpAiSettings.autoRunTitle}</h3>
+                        <p className="mt-1 text-sm text-slate-700">{text.erpAiSettings.autoRunDetails}</p>
+                        <p className="mt-2 mb-3 text-sm font-medium text-slate-800">
+                            {identity.erp_ai_auto_run_read_only
+                                ? text.erpAiSettings.autoRunEnabledStatus
+                                : text.erpAiSettings.autoRunDisabledStatus}
+                        </p>
+                        <input
+                            type="hidden"
+                            name="action"
+                            value={identity.erp_ai_auto_run_read_only ? 'disable' : 'enable'}
+                        />
+                        <input
+                            type="hidden"
+                            name="transfer_settings_revision"
+                            value={String(identity.transfer_settings_revision)}
+                        />
+                        <button
+                            type="submit"
+                            disabled={processing || !identity.erp_ai_enabled}
+                            className="rounded-md border border-indigo-700 px-4 py-2 font-semibold text-indigo-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-700 disabled:opacity-60"
+                        >
+                            {processing
+                                ? text.saving
+                                : identity.erp_ai_auto_run_read_only
+                                  ? text.erpAiSettings.autoRunDisableAction
+                                  : text.erpAiSettings.autoRunEnableAction}
+                        </button>
+                        {errors.erp_ai_auto_run_read_only && (
+                            <p role="alert" className="mt-2 text-sm text-red-700">
+                                {errors.erp_ai_auto_run_read_only}
                             </p>
                         )}
                     </div>

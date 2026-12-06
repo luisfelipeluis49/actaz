@@ -88,6 +88,33 @@ pub async fn prepare_document(firm_id: i64, id: i64, title: &str, bytes: Vec<u8>
     let Some(mime_type) = sniff_mime(&bytes) else {
         return Err(field_error("file", "Envie um arquivo PDF, JPEG ou PNG válido."));
     };
+    prepare_document_with_mime(firm_id, id, title, mime_type, bytes).await
+}
+
+/// Encrypts a plain-text draft (`text/plain`) and writes ciphertext to the private disk.
+pub async fn prepare_text_document(
+    firm_id: i64,
+    id: i64,
+    title: &str,
+    text: &str,
+) -> laravel::Result<PreparedDocument> {
+    if title.trim().is_empty() || title.len() > 255 {
+        return Err(field_error("title", "Informe um título válido com até 255 caracteres."));
+    }
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err(field_error("content", "O conteúdo do rascunho não pode estar vazio."));
+    }
+    prepare_document_with_mime(firm_id, id, title, "text/plain", trimmed.as_bytes().to_vec()).await
+}
+
+async fn prepare_document_with_mime(
+    firm_id: i64,
+    id: i64,
+    title: &str,
+    mime_type: &str,
+    bytes: Vec<u8>,
+) -> laravel::Result<PreparedDocument> {
     if bytes.is_empty() || bytes.len() > MAX_DOCUMENT_BYTES {
         return Err(field_error("file", "O documento deve ter até 10 MB."));
     }
@@ -229,9 +256,14 @@ pub async fn contents(document: &VaultDocument) -> laravel::Result<Vec<u8>> {
     let data_key = unwrap_data_key(document.firm_id, document.id, &document.data_key_encrypted)?;
     let aad = associated_data(document.firm_id, document.id, b"content");
     let bytes = decrypt_envelope(&data_key, &aad, encrypted.to_vec())?;
+    let valid_mime = if document.mime_type == "text/plain" {
+        std::str::from_utf8(&bytes).is_ok()
+    } else {
+        sniff_mime(&bytes) == Some(document.mime_type.as_str())
+    };
     if bytes.len() as i64 != document.size_bytes
         || hex::encode(Sha256::digest(&bytes)) != document.sha256
-        || sniff_mime(&bytes) != Some(document.mime_type.as_str())
+        || !valid_mime
     {
         return Err(laravel::abort(500));
     }

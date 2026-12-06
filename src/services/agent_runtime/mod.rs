@@ -4,6 +4,7 @@
 //! firm-gated, tenant-isolated, sealed-case-safe parallel agent orchestration.
 
 pub mod case_context;
+pub mod proposals;
 pub mod registry;
 pub mod rotation;
 pub mod runner;
