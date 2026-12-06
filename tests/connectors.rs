@@ -1204,12 +1204,33 @@ async fn import_external_file_proposal_approval_idempotency_policies_cross_firm_
         .await;
     res.assert_status(409);
 
-    // A second proposal for the same (drive_id, item_id, eTag) reuses the existing VaultDocument (idempotent)
+    // A second proposal (in a second run) for the same (drive_id, item_id, eTag) reuses the existing VaultDocument (idempotent)
+    let run2 = create!(AgentRun {
+        firm_id: fx.firm_a.id,
+        session_id: session.id,
+        user_id: fx.lawyer_a.id,
+        legal_case_id: Some(open_case.id),
+        status: "running".to_string(),
+        prompt_encrypted: "Importar de novo".to_string(),
+        token_budget: 10_000,
+        tokens_used: 0,
+    })
+    .await?;
+    let subtask2 = create!(AgentSubtask {
+        firm_id: fx.firm_a.id,
+        run_id: run2.id,
+        agent_type: "documentos".to_string(),
+        status: "running".to_string(),
+        objective_encrypted: "Importar de novo".to_string(),
+        steps_used: 0,
+        tokens_used: 0,
+    })
+    .await?;
     let created2 = execute_tool_with_mode(
         &fx.lawyer_a,
         fx.firm_a.id,
-        run.id,
-        subtask.id,
+        run2.id,
+        subtask2.id,
         SubagentType::Documentos,
         Some(open_case.id),
         &llm,

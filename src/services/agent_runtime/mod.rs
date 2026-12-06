@@ -10,9 +10,12 @@ pub mod rotation;
 pub mod runner;
 pub mod tools;
 
-pub use case_context::{CaseAccess, CasePickerItem, SEALED_PLACEHOLDER, list_visible_cases_for_picker, resolve_case};
+pub use case_context::{
+    CaseAccess, CasePickerItem, SEALED_PLACEHOLDER, list_visible_cases_for_picker, resolve_case,
+    run_has_inaccessible_case,
+};
 pub use registry::SubagentType;
-pub use rotation::{rotate_encrypted_fields, scrub_runs_for_case};
+pub use rotation::{rotate_encrypted_fields, scrub_runs_for_case, scrub_runs_for_source, scrub_runs_for_source_in};
 pub use runner::{
     DEFAULT_RUN_TIMEOUT, DEFAULT_TOKEN_BUDGET, MAX_CONCURRENT_SUBAGENTS, MAX_SUBTASKS, MAX_TOOL_STEPS, RuntimeBudgets,
     StoredCitations, SubtaskPlan, execute_run, execute_run_with_budgets, execute_run_with_connector,

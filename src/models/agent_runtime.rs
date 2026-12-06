@@ -245,6 +245,18 @@ pub struct AgentToolCallCase {
     pub created_at: Timestamp,
 }
 
+#[model(table = "agent_tool_call_sources")]
+pub struct AgentToolCallSource {
+    pub firm_id: i64,
+    #[key]
+    pub tool_call_id: i64,
+    pub run_id: i64,
+    pub source_type: String,
+    pub source_id: i64,
+    pub legal_case_id: Option<i64>,
+    pub created_at: Timestamp,
+}
+
 #[model]
 pub struct AgentPlanRevision {
     pub id: i64,
@@ -276,6 +288,8 @@ pub struct AgentProposal {
     pub title_encrypted: Encrypted<String>,
     #[serde(skip)]
     pub payload_encrypted: Encrypted<String>,
+    #[default]
+    pub payload_hash: Option<String>,
     pub decided_by_id: Option<i64>,
     pub decided_at: Option<Timestamp>,
     pub executed_record_type: Option<String>,

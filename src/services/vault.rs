@@ -224,7 +224,7 @@ pub async fn store_bytes(firm_id: i64, input: NewDocument<'_>, bytes: Vec<u8>) -
     let Some(mime_type) = sniff_mime(&bytes) else {
         return Err(field_error("file", "Envie um arquivo PDF, JPEG ou PNG válido."));
     };
-    store_bytes_with_mime(firm_id, input, bytes, mime_type).await
+    store_bytes_with_mime(firm_id, input, bytes, mime_type, true).await
 }
 
 pub async fn prepare_attachment_bytes(
@@ -255,7 +255,7 @@ pub async fn store_attachment_bytes(
             "Formato de arquivo não suportado. Envie PDF, imagem (JPEG, PNG, WebP, HEIC) ou áudio (MP3, WAV, M4A, OGG, WebM).",
         ));
     };
-    store_bytes_with_mime(firm_id, input, bytes, mime_type).await
+    store_bytes_with_mime(firm_id, input, bytes, mime_type, false).await
 }
 
 async fn store_bytes_with_mime(
@@ -263,6 +263,7 @@ async fn store_bytes_with_mime(
     input: NewDocument<'_>,
     bytes: Vec<u8>,
     mime_type: &str,
+    index_rag: bool,
 ) -> laravel::Result<VaultDocument> {
     if !DOCUMENT_KINDS.contains(&input.kind) {
         return Err(field_error("kind", "Selecione um tipo de documento válido."));
@@ -287,7 +288,9 @@ async fn store_bytes_with_mime(
         .first()
         .await?
         .ok_or_else(|| laravel::abort(500))?;
-    Box::pin(dispatch_rag_index(firm_id, doc.id)).await;
+    if index_rag {
+        Box::pin(dispatch_rag_index(firm_id, doc.id)).await;
+    }
     Ok(doc)
 }
 

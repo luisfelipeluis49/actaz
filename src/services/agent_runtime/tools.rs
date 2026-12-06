@@ -51,6 +51,7 @@ pub struct ToolExecutionOutput {
     pub result: Value,
     pub citations: Vec<ToolCitation>,
     pub touched_case_ids: Vec<i64>,
+    pub touched_sources: Vec<(String, i64, Option<i64>)>,
 }
 
 pub fn is_proposal_tool(name: &str) -> bool {
@@ -305,6 +306,7 @@ pub async fn execute_tool_with_mode_and_connector(
             result: json!({ "error": "Ferramenta não permitida para este agente." }),
             citations: Vec::new(),
             touched_case_ids: Vec::new(),
+            touched_sources: Vec::new(),
         }
     } else if is_proposal_tool(&call.name) && !allow_proposals {
         ToolExecutionOutput {
@@ -314,6 +316,7 @@ pub async fn execute_tool_with_mode_and_connector(
             }),
             citations: Vec::new(),
             touched_case_ids: Vec::new(),
+            touched_sources: Vec::new(),
         }
     } else if call.name == "buscar_documentos" {
         Box::pin(execute_rag_search(
@@ -346,6 +349,7 @@ pub async fn execute_tool_with_mode_and_connector(
             result: json!({ "error": "Informe legal_case_id para consultar o processo." }),
             citations: Vec::new(),
             touched_case_ids: Vec::new(),
+            touched_sources: Vec::new(),
         }
     };
 
@@ -375,6 +379,19 @@ pub async fn execute_tool_with_mode_and_connector(
         db::query!(
             "INSERT INTO agent_tool_call_cases (firm_id, tool_call_id, run_id, legal_case_id, created_at)
              VALUES ({firm_id}, {tool_call_id}, {run_id}, {case_id}, now())
+             ON CONFLICT DO NOTHING"
+        )
+        .statement()
+        .await?;
+    }
+
+    let mut touched_sources = output.touched_sources.clone();
+    touched_sources.sort();
+    touched_sources.dedup();
+    for (source_type, source_id, legal_case_id) in touched_sources {
+        db::query!(
+            "INSERT INTO agent_tool_call_sources (firm_id, tool_call_id, run_id, source_type, source_id, legal_case_id, created_at)
+             VALUES ({firm_id}, {tool_call_id}, {run_id}, {source_type}, {source_id}, {legal_case_id}, now())
              ON CONFLICT DO NOTHING"
         )
         .statement()
@@ -441,6 +458,7 @@ fn execute_case_tool<'a>(
                     result: json!({ "error": "Ferramenta desconhecida." }),
                     citations: Vec::new(),
                     touched_case_ids: Vec::new(),
+                    touched_sources: Vec::new(),
                 });
             }
         }
@@ -451,6 +469,7 @@ fn execute_case_tool<'a>(
                 result: json!({ "error": "Processo não encontrado." }),
                 citations: Vec::new(),
                 touched_case_ids: Vec::new(),
+                touched_sources: Vec::new(),
             }),
             CaseAccess::Sealed { id } => Ok(ToolExecutionOutput {
                 outcome: "sealed_placeholder",
@@ -467,6 +486,7 @@ fn execute_case_tool<'a>(
                     href: format!("/erp/juridico/cases/{id}"),
                 }],
                 touched_case_ids: vec![id],
+                touched_sources: Vec::new(),
             }),
             CaseAccess::Open(open_case) => match tool_name {
                 "get_case_summary" => Ok(ToolExecutionOutput {
@@ -483,6 +503,7 @@ fn execute_case_tool<'a>(
                         "case": open_case,
                     }),
                     touched_case_ids: vec![open_case.id],
+                    touched_sources: Vec::new(),
                 }),
                 "list_case_publications" => Box::pin(tool_list_case_publications(user, firm_id, open_case.id)).await,
                 "list_case_deadlines" => Box::pin(tool_list_case_deadlines(user, firm_id, open_case.id)).await,
@@ -494,6 +515,7 @@ fn execute_case_tool<'a>(
                     result: json!({ "error": "Ferramenta desconhecida." }),
                     citations: Vec::new(),
                     touched_case_ids: Vec::new(),
+                    touched_sources: Vec::new(),
                 }),
             },
         }
@@ -543,6 +565,7 @@ async fn tool_list_case_publications(user: &User, firm_id: i64, case_id: i64) ->
         }),
         citations,
         touched_case_ids: vec![case_id],
+        touched_sources: Vec::new(),
     })
 }
 
@@ -597,6 +620,7 @@ async fn tool_list_case_deadlines(user: &User, firm_id: i64, case_id: i64) -> la
         }),
         citations,
         touched_case_ids: vec![case_id],
+        touched_sources: Vec::new(),
     })
 }
 
@@ -683,6 +707,7 @@ async fn tool_get_case_financial_summary(
             "expenses": expenses_json,
         }),
         touched_case_ids: vec![open_case.id],
+        touched_sources: Vec::new(),
     })
 }
 
@@ -729,6 +754,7 @@ async fn tool_list_case_documents(firm_id: i64, case_id: i64) -> laravel::Result
         }),
         citations,
         touched_case_ids: vec![case_id],
+        touched_sources: Vec::new(),
     })
 }
 
@@ -789,6 +815,7 @@ async fn tool_documentos_exigidos(firm_id: i64, case_id: i64) -> laravel::Result
         }),
         citations: Vec::new(),
         touched_case_ids: vec![case_id],
+        touched_sources: Vec::new(),
     })
 }
 
@@ -798,6 +825,7 @@ fn denied_output(message: &str) -> ToolExecutionOutput {
         result: json!({ "error": message }),
         citations: Vec::new(),
         touched_case_ids: Vec::new(),
+        touched_sources: Vec::new(),
     }
 }
 
@@ -821,6 +849,7 @@ async fn execute_rag_search(
             result: json!({ "error": "Informe query para buscar documentos." }),
             citations: Vec::new(),
             touched_case_ids: Vec::new(),
+            touched_sources: Vec::new(),
         });
     }
 
@@ -833,6 +862,7 @@ async fn execute_rag_search(
                     result: json!({ "error": "Processo não encontrado." }),
                     citations: Vec::new(),
                     touched_case_ids: Vec::new(),
+                    touched_sources: Vec::new(),
                 });
             }
             CaseAccess::Sealed { id } => {
@@ -851,6 +881,7 @@ async fn execute_rag_search(
                         href: format!("/erp/juridico/cases/{id}"),
                     }],
                     touched_case_ids: vec![id],
+                    touched_sources: Vec::new(),
                 });
             }
             CaseAccess::Open(open_case) => {
@@ -887,12 +918,14 @@ async fn execute_rag_search(
 
     let mut citations = Vec::with_capacity(hits.len());
     let mut items = Vec::with_capacity(hits.len());
+    let mut touched_sources = Vec::with_capacity(hits.len());
     for hit in hits {
         if let Some(cid) = hit.legal_case_id {
             touched_case_ids.push(cid);
         } else if hit.source_type == SOURCE_LEGAL_CASE {
             touched_case_ids.push(hit.source_id);
         }
+        touched_sources.push((hit.source_type.clone(), hit.source_id, hit.legal_case_id));
         let (kind, href) = match hit.source_type.as_str() {
             SOURCE_LEGAL_CASE => ("processo", format!("/erp/juridico/cases/{}", hit.source_id)),
             SOURCE_PUBLICATION => ("publicacao", format!("/erp/juridico/publicacoes/{}", hit.source_id)),
@@ -924,6 +957,7 @@ async fn execute_rag_search(
         result: json!({ "hits": items }),
         citations,
         touched_case_ids,
+        touched_sources,
     })
 }
 
@@ -946,6 +980,7 @@ async fn execute_proposal_tool(
             result: json!({ "error": "Execução não encontrada." }),
             citations: Vec::new(),
             touched_case_ids: Vec::new(),
+            touched_sources: Vec::new(),
         });
     };
 
@@ -957,6 +992,7 @@ async fn execute_proposal_tool(
             }),
             citations: Vec::new(),
             touched_case_ids: Vec::new(),
+            touched_sources: Vec::new(),
         });
     }
 
@@ -968,6 +1004,7 @@ async fn execute_proposal_tool(
                     result: json!({ "error": "Processo não encontrado." }),
                     citations: Vec::new(),
                     touched_case_ids: Vec::new(),
+                    touched_sources: Vec::new(),
                 });
             }
             CaseAccess::Sealed { id } => {
@@ -980,6 +1017,7 @@ async fn execute_proposal_tool(
                     }),
                     citations: Vec::new(),
                     touched_case_ids: vec![id],
+                    touched_sources: Vec::new(),
                 });
             }
             CaseAccess::Open(_) => {}
@@ -1032,6 +1070,7 @@ async fn execute_proposal_tool(
                 }),
                 citations: Vec::new(),
                 touched_case_ids: vec![case_id],
+                touched_sources: Vec::new(),
             })
         }
         "propose_vault_draft" => {
@@ -1081,6 +1120,7 @@ async fn execute_proposal_tool(
                 }),
                 citations: Vec::new(),
                 touched_case_ids: vec![case_id],
+                touched_sources: Vec::new(),
             })
         }
         "propose_firm_memory" => {
@@ -1125,6 +1165,7 @@ async fn execute_proposal_tool(
                 }),
                 citations: Vec::new(),
                 touched_case_ids: requested_case_id.into_iter().collect(),
+                touched_sources: Vec::new(),
             })
         }
         "propose_import_external_file" => {
@@ -1174,6 +1215,7 @@ async fn execute_proposal_tool(
                 }),
                 citations: Vec::new(),
                 touched_case_ids: requested_case_id.into_iter().collect(),
+                touched_sources: Vec::new(),
             })
         }
         _ => Ok(proposal_error("Ferramenta de proposta desconhecida.")),
@@ -1195,6 +1237,7 @@ fn proposal_error(message: &str) -> ToolExecutionOutput {
         result: json!({ "error": message }),
         citations: Vec::new(),
         touched_case_ids: Vec::new(),
+        touched_sources: Vec::new(),
     }
 }
 
@@ -1222,6 +1265,7 @@ async fn execute_external_search(
             }),
             citations: Vec::new(),
             touched_case_ids: Vec::new(),
+            touched_sources: Vec::new(),
         });
     }
 
@@ -1237,6 +1281,7 @@ async fn execute_external_search(
             result: json!({ "error": "Informe o termo de busca." }),
             citations: Vec::new(),
             touched_case_ids: Vec::new(),
+            touched_sources: Vec::new(),
         });
     }
     let drive_id = call
@@ -1265,6 +1310,7 @@ async fn execute_external_search(
                 }),
                 citations: Vec::new(),
                 touched_case_ids: Vec::new(),
+                touched_sources: Vec::new(),
             });
         }
         Err(err) => {
@@ -1273,6 +1319,7 @@ async fn execute_external_search(
                 result: json!({ "error": err.to_string() }),
                 citations: Vec::new(),
                 touched_case_ids: Vec::new(),
+                touched_sources: Vec::new(),
             });
         }
     };
@@ -1289,6 +1336,7 @@ async fn execute_external_search(
                 }),
                 citations: Vec::new(),
                 touched_case_ids: Vec::new(),
+                touched_sources: Vec::new(),
             });
         }
         Err(err) => {
@@ -1297,6 +1345,7 @@ async fn execute_external_search(
                 result: json!({ "error": err.to_string() }),
                 citations: Vec::new(),
                 touched_case_ids: Vec::new(),
+                touched_sources: Vec::new(),
             });
         }
     };
@@ -1336,5 +1385,6 @@ async fn execute_external_search(
         }),
         citations: Vec::new(),
         touched_case_ids: Vec::new(),
+        touched_sources: Vec::new(),
     })
 }

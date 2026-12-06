@@ -76,8 +76,8 @@ impl LlmProvider for ScriptedProvider {
         })
     }
 
-    fn embed<'a>(&'a self, _request: &'a EmbeddingRequest) -> BoxFuture<'a, Result<Embedding, LlmError>> {
-        Box::pin(async { Err(LlmError::NotConfigured) })
+    fn embed<'a>(&'a self, request: &'a EmbeddingRequest) -> BoxFuture<'a, Result<Embedding, LlmError>> {
+        FakeLlmProvider.embed(request)
     }
 }
 
@@ -2014,9 +2014,48 @@ async fn audit_view_permissions_access_logging_and_cross_firm_isolation(app: App
         legal_case_id: None,
         status: "completed".to_string(),
         prompt_encrypted: "Prompt confidencial do dono".to_string(),
+        plan_json_encrypted: Some(
+            serde_json::json!([{"agent_type":"processo","objective":"Objetivo confidencial do dono"}]).to_string(),
+        ),
         answer_encrypted: Some("Resposta confidencial [sem fonte vinculada]".to_string()),
+        citations_json_encrypted: Some(
+            serde_json::json!({
+                "citations": [{
+                    "ref_key": "documento:99",
+                    "kind": "documento",
+                    "id": 99,
+                    "label": "Título confidencial do documento",
+                    "href": "/erp/juridico/documentos"
+                }],
+                "has_uncited_claims": false,
+                "fabricated_citations": []
+            })
+            .to_string(),
+        ),
         token_budget: 10_000,
         tokens_used: 42,
+    })
+    .await?;
+    let audit_subtask = create!(AgentSubtask {
+        firm_id: firm.id,
+        run_id: run.id,
+        agent_type: "processo".to_string(),
+        status: "done".to_string(),
+        objective_encrypted: "Objetivo confidencial do dono".to_string(),
+        steps_used: 1,
+        tokens_used: 10,
+    })
+    .await?;
+    create!(AgentToolCall {
+        firm_id: firm.id,
+        run_id: run.id,
+        subtask_id: audit_subtask.id,
+        tool_name: "buscar_documentos".to_string(),
+        argument_ids_json: "{}".to_string(),
+        cited_refs_json: Some(r#"["documento:99"]"#.to_string()),
+        outcome: "ok".to_string(),
+        result_encrypted: None::<String>,
+        created_at: laravel::now().timestamp(),
     })
     .await?;
 
@@ -2037,11 +2076,19 @@ async fn audit_view_permissions_access_logging_and_cross_firm_isolation(app: App
     app.get(&csv_url).acting_as(&other_user).await.assert_status(404);
 
     // Admin (has `agentes.auditar`) sees other user's session audit view and access is logged (IDs only).
-    app.get(&audit_url)
+    // Non-owner HTML/Inertia payload must NOT leak prompt, answer, or plan objectives (A2).
+    let audit_html = app
+        .get(&audit_url)
         .acting_as(&admin)
         .await
         .assert_status(200)
-        .assert_header("cache-control", "private, no-store");
+        .assert_header("cache-control", "private, no-store")
+        .text();
+    assert!(!audit_html.contains("Prompt confidencial"));
+    assert!(!audit_html.contains("Resposta confidencial"));
+    assert!(!audit_html.contains("Objetivo confidencial"));
+    assert!(!audit_html.contains("Título confidencial do documento"));
+    assert!(audit_html.contains("documento:99"));
 
     let logs = ActivityLog::query()
         .filter(
@@ -3358,13 +3405,15 @@ async fn proposals_enforce_policies_sealed_cases_idempotency_and_rejection(app: 
             .await?,
         1
     );
-    assert_eq!(
-        FirmMemory::query()
-            .filter(FirmMemory::firm_id.eq(firm.id) & FirmMemory::title.eq("Tese de prescrição"))
-            .count()
-            .await?,
-        1
-    );
+    let memories = FirmMemory::query()
+        .filter(FirmMemory::firm_id.eq(firm.id))
+        .get()
+        .await?;
+    let matching_mem = memories
+        .iter()
+        .find(|m| m.title_encrypted.as_str() == "Tese de prescrição")
+        .expect("approved memory");
+    assert_eq!(matching_mem.legal_case_id, Some(open_case.id));
     assert_eq!(
         ActivityLog::query()
             .filter(ActivityLog::firm_id.eq(firm.id) & ActivityLog::action.eq("agent_proposal.approved"))
@@ -3554,6 +3603,471 @@ async fn case_erasure_scrubs_proposals_linked_directly_to_case_in_general_sessio
     let scrubbed = AgentProposal::find(proposal.id).await?.unwrap();
     assert_eq!(scrubbed.title_encrypted.as_str(), "[eliminado]");
     assert_eq!(scrubbed.payload_encrypted.as_str(), "[eliminado]");
+
+    Ok(())
+}
+
+#[laravel::test(app = app_with_gemini)]
+async fn unlinked_rag_hit_records_source_touch_and_scrubs_run_on_source_delete(
+    app: Application,
+) -> laravel::Result<()> {
+    let (mut firm, admin, _) = setup_firm_and_admin(&app).await?;
+    enable_erp_ai_for_firm(&mut firm, &admin).await?;
+
+    let now = laravel::now().timestamp();
+    let mem = create!(FirmMemory {
+        firm_id: firm.id,
+        user_id: Some(admin.id),
+        legal_case_id: None::<i64>,
+        scope: app::models::firm_memory::SCOPE_FIRM.to_string(),
+        status: app::models::firm_memory::STATUS_APPROVED.to_string(),
+        title_encrypted: "Nota sem caso".to_string(),
+        content_encrypted: "Segredo comercial sem processo vinculado.".to_string(),
+        proposed_by_agent: None::<String>,
+        approved_by_id: Some(admin.id),
+        approved_at: Some(now),
+        created_at: now,
+        updated_at: now,
+    })
+    .await?;
+    let provider_embed = app::services::agents::FakeLlmProvider;
+    assert_eq!(
+        app::services::rag::index_firm_memory(firm.id, mem.id, &provider_embed, "gemini-embedding-001", 1536).await?,
+        1
+    );
+
+    let scripted = ScriptedProvider::new(vec![
+        // Orchestrator
+        completion(
+            r#"{"subtasks":[{"agent_type":"processo","objective":"Buscar nota"}]}"#,
+            vec![],
+            20,
+            "req-1",
+        ),
+        // Subtask calls buscar_documentos
+        completion(
+            "",
+            vec![ToolCall {
+                id: "tc-1".to_string(),
+                name: "buscar_documentos".to_string(),
+                arguments: serde_json::json!({
+                    "query": "Segredo comercial sem processo vinculado.",
+                    "source_types": ["firm_memory"]
+                }),
+            }],
+            20,
+            "req-2",
+        ),
+        // Subtask finishes
+        completion(&format!("Encontrado [memoria:{}]", mem.id), vec![], 20, "req-3"),
+        // Synthesiser
+        completion(&format!("Resumo com citação [memoria:{}]", mem.id), vec![], 20, "req-4"),
+    ]);
+
+    let session = create!(AgentSession {
+        firm_id: firm.id,
+        user_id: admin.id,
+        legal_case_id: None::<i64>,
+        title_encrypted: "Sessão RAG sem caso".to_string(),
+    })
+    .await?;
+    let run = create!(AgentRun {
+        firm_id: firm.id,
+        session_id: session.id,
+        user_id: admin.id,
+        legal_case_id: None::<i64>,
+        status: "queued".to_string(),
+        prompt_encrypted: "Buscar segredo comercial".to_string(),
+        token_budget: 10_000,
+        tokens_used: 0,
+    })
+    .await?;
+
+    let finished = Box::pin(execute_run_with_budgets(
+        &scripted,
+        &admin,
+        run,
+        RuntimeBudgets::default(),
+    ))
+    .await?;
+    assert_eq!(finished.status, "completed");
+
+    let source_touches: i64 = db::query!(
+        "SELECT COUNT(*) FROM agent_tool_call_sources
+         WHERE firm_id = {firm.id} AND run_id = {finished.id} AND source_type = 'firm_memory' AND source_id = {mem.id}"
+    )
+    .scalar()
+    .await?
+    .unwrap_or(0);
+    assert_eq!(source_touches, 1);
+
+    // Deleting the unlinked memory scrubs the run that touched it.
+    app.delete(format!("/erp/juridico/memoria/{}", mem.id))
+        .acting_as(&admin)
+        .await
+        .assert_redirect();
+
+    let run_after = AgentRun::find_or_fail(finished.id).await?;
+    assert!(run_after.answer_encrypted.is_none());
+    let tc_after = AgentToolCall::query()
+        .filter(AgentToolCall::firm_id.eq(firm.id) & AgentToolCall::run_id.eq(finished.id))
+        .first_or_fail()
+        .await?;
+    assert!(tc_after.result_encrypted.is_none());
+
+    Ok(())
+}
+
+#[laravel::test(app = app_with_gemini)]
+async fn subtask_retry_dedupes_proposals_and_caps_proposals_and_tool_calls(app: Application) -> laravel::Result<()> {
+    let (mut firm, admin, _) = setup_firm_and_admin(&app).await?;
+    enable_erp_ai_for_firm(&mut firm, &admin).await?;
+    let mut identity = firm.public_site_identity.clone().unwrap_or_default();
+    identity.erp_ai_auto_run_read_only = false;
+    update!(firm {
+        public_site_identity: Some(identity)
+    })
+    .await?;
+
+    let open_case = create!(LegalCase::factory() {
+        firm_id: firm.id,
+        title: "Caso Retry".to_string(),
+        status: "active".to_string(),
+    })
+    .await?;
+
+    let session = create!(AgentSession {
+        firm_id: firm.id,
+        user_id: admin.id,
+        legal_case_id: Some(open_case.id),
+        title_encrypted: "Sessão retry propostas".to_string(),
+    })
+    .await?;
+    let run = create!(AgentRun {
+        firm_id: firm.id,
+        session_id: session.id,
+        user_id: admin.id,
+        legal_case_id: Some(open_case.id),
+        status: "queued".to_string(),
+        prompt_encrypted: "Propor tarefa".to_string(),
+        plan_json_encrypted: Some(
+            serde_json::json!([{"agent_type":"processo","objective":"Propor tarefa"}]).to_string(),
+        ),
+        plan_revision: 1,
+        plan_approved_by_id: Some(admin.id),
+        plan_approved_at: Some(laravel::now().timestamp()),
+        token_budget: 20_000,
+        tokens_used: 0,
+    })
+    .await?;
+
+    // First attempt proposes `create_task`, then fails with InvalidResponse -> triggers retry at Balanced.
+    // Second attempt proposes the EXACT same `create_task` again -> must dedupe to 1 AgentProposal row!
+    let propose_call = ToolCall {
+        id: "p-1".to_string(),
+        name: "propose_case_task".to_string(),
+        arguments: serde_json::json!({
+            "legal_case_id": open_case.id,
+            "title": "Revisar prazo",
+            "priority": "high"
+        }),
+    };
+    let scripted = ScriptedProvider::new(vec![
+        // Attempt 1 step 1: propose_case_task
+        completion("", vec![propose_call.clone()], 10, "r-1"),
+        // Attempt 1 step 2: fails with InvalidResponse -> escalates
+        Err(app::services::agents::LlmError::InvalidResponse),
+        // Attempt 2 step 1: proposes the same task again (plus >8 tool calls cap test)
+        completion("", std::iter::repeat_n(propose_call, 10).collect(), 10, "r-2"),
+        // Attempt 2 step 2: completes
+        completion(
+            &format!("Proposta registrada [processo:{}]", open_case.id),
+            vec![],
+            10,
+            "r-3",
+        ),
+        // Synthesiser
+        completion(&format!("Concluído [processo:{}]", open_case.id), vec![], 10, "r-4"),
+    ]);
+
+    let finished = Box::pin(execute_run_with_budgets(
+        &scripted,
+        &admin,
+        run,
+        RuntimeBudgets::default(),
+    ))
+    .await?;
+    assert_eq!(finished.status, "completed");
+
+    let proposal_count = AgentProposal::query()
+        .filter(AgentProposal::firm_id.eq(firm.id) & AgentProposal::run_id.eq(finished.id))
+        .count()
+        .await?;
+    assert_eq!(proposal_count, 1, "retry must deduplicate identical proposals");
+
+    let tool_calls_count = AgentToolCall::query()
+        .filter(AgentToolCall::firm_id.eq(firm.id) & AgentToolCall::run_id.eq(finished.id))
+        .count()
+        .await?;
+    // 1 call in attempt 1 + 8 capped calls in attempt 2 (out of 10 requested) = 9
+    assert_eq!(tool_calls_count, 9, "tool calls per completion must be capped at 8");
+
+    Ok(())
+}
+
+#[laravel::test(app = app_with_gemini)]
+async fn session_show_redacts_run_when_case_access_is_revoked_or_sealed(app: Application) -> laravel::Result<()> {
+    let (firm, _admin, _) = setup_firm_and_admin(&app).await?;
+    let lawyer = User::query()
+        .filter(User::email.eq("autonomo@gammarogoncalves.com.br"))
+        .first()
+        .await?
+        .expect("autonomo");
+
+    let use_perm = Permission::query()
+        .filter(Permission::key.eq("agentes.usar"))
+        .first()
+        .await?
+        .expect("agentes.usar");
+    let lawyer_membership = FirmUser::query()
+        .filter(FirmUser::firm_id.eq(firm.id) & FirmUser::user_id.eq(lawyer.id))
+        .first()
+        .await?
+        .expect("lawyer membership");
+    create!(ProfilePermission {
+        profile_id: lawyer_membership.profile_id,
+        permission_id: use_perm.id,
+    })
+    .await?;
+
+    let mut case = create!(LegalCase::factory() {
+        firm_id: firm.id,
+        title: "Caso com acesso revogado".to_string(),
+        status: "active".to_string(),
+    })
+    .await?;
+
+    let session = create!(AgentSession {
+        firm_id: firm.id,
+        user_id: lawyer.id,
+        legal_case_id: Some(case.id),
+        title_encrypted: "Sessão do advogado".to_string(),
+    })
+    .await?;
+    let run = create!(AgentRun {
+        firm_id: firm.id,
+        session_id: session.id,
+        user_id: lawyer.id,
+        legal_case_id: Some(case.id),
+        status: "completed".to_string(),
+        prompt_encrypted: "Analisar processo".to_string(),
+        plan_json_encrypted: Some(
+            serde_json::json!([{"agent_type":"processo","objective":"Objetivo sensível do caso"}]).to_string(),
+        ),
+        answer_encrypted: Some("Resposta sensível sobre o processo".to_string()),
+        token_budget: 10_000,
+        tokens_used: 40,
+    })
+    .await?;
+    let subtask = create!(AgentSubtask {
+        firm_id: firm.id,
+        run_id: run.id,
+        agent_type: "processo".to_string(),
+        status: "done".to_string(),
+        objective_encrypted: "Objetivo sensível do caso".to_string(),
+        output_encrypted: Some("Saída sensível da subtarefa".to_string()),
+        steps_used: 1,
+        tokens_used: 20,
+    })
+    .await?;
+    create!(AgentProposal {
+        firm_id: firm.id,
+        session_id: session.id,
+        run_id: run.id,
+        subtask_id: subtask.id,
+        legal_case_id: Some(case.id),
+        agent_type: "processo".to_string(),
+        kind: "create_task".to_string(),
+        status: "pending".to_string(),
+        title_encrypted: "Título secreto da proposta".to_string(),
+        payload_encrypted: r#"{"title":"Dados secretos da proposta"}"#.to_string(),
+        created_at: laravel::now().timestamp(),
+        updated_at: laravel::now().timestamp(),
+    })
+    .await?;
+
+    // Seal the case (or revoke access) -> session show must redact answer, subtask output, plan objective, and proposal payload.
+    case.write_text(
+        app::models::legal_case::CaseText {
+            title: "Caso selado".to_string(),
+            case_number: None,
+            description: Some("Sigilo".to_string()),
+            subject: None,
+            opposing_party: None,
+        },
+        true,
+    )
+    .await?;
+
+    let body = app
+        .get(format!("/erp/juridico/agentes/{}", session.id))
+        .acting_as(&lawyer)
+        .await
+        .assert_status(200)
+        .text();
+
+    assert!(body.contains("Conteúdo oculto por restrição de acesso ao processo."));
+    assert!(!body.contains("Resposta sensível sobre o processo"));
+    assert!(!body.contains("Objetivo sensível do caso"));
+    assert!(!body.contains("Saída sensível da subtarefa"));
+    assert!(!body.contains("Dados secretos da proposta"));
+
+    // Owner who lost case access also gets redacted audit HTML, JSON, and CSV exports (A8 audit parity).
+    let audit_html = app
+        .get(format!("/erp/juridico/agentes/{}/auditoria", session.id))
+        .acting_as(&lawyer)
+        .await
+        .assert_status(200)
+        .text();
+    assert!(!audit_html.contains("Analisar processo"));
+    assert!(!audit_html.contains("Resposta sensível sobre o processo"));
+    assert!(!audit_html.contains("Objetivo sensível do caso"));
+    assert!(!audit_html.contains("Título secreto da proposta"));
+    assert!(!audit_html.contains("Dados secretos da proposta"));
+
+    let audit_json_text = app
+        .get(format!(
+            "/erp/juridico/agentes/{}/runs/{}/auditoria.json",
+            session.id, run.id
+        ))
+        .acting_as(&lawyer)
+        .await
+        .assert_status(200)
+        .text();
+    let audit_json: serde_json::Value = serde_json::from_str(&audit_json_text).unwrap();
+    assert!(audit_json.get("prompt").is_none());
+    assert!(audit_json.get("answer").is_none());
+    assert_eq!(audit_json["plan"][0]["objective"], serde_json::Value::Null);
+    assert!(!audit_json_text.contains("Objetivo sensível do caso"));
+
+    let audit_csv = app
+        .get(format!(
+            "/erp/juridico/agentes/{}/runs/{}/auditoria.csv",
+            session.id, run.id
+        ))
+        .acting_as(&lawyer)
+        .await
+        .assert_status(200)
+        .text();
+    assert!(!audit_csv.contains("Resposta sensível sobre o processo"));
+    assert!(!audit_csv.contains("Objetivo sensível do caso"));
+    assert!(!audit_csv.contains("Dados secretos da proposta"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn concurrent_record_proposal_dedupes_and_enforces_cap(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup_firm_and_admin(&app).await?;
+    let session = create!(AgentSession {
+        firm_id: firm.id,
+        user_id: admin.id,
+        legal_case_id: None::<i64>,
+        title_encrypted: "Concorrência".to_string(),
+    })
+    .await?;
+    let run = create!(AgentRun {
+        firm_id: firm.id,
+        session_id: session.id,
+        user_id: admin.id,
+        legal_case_id: None::<i64>,
+        status: "running".to_string(),
+        prompt_encrypted: "Propor".to_string(),
+        token_budget: 10_000,
+        tokens_used: 0,
+    })
+    .await?;
+    let subtask = create!(AgentSubtask {
+        firm_id: firm.id,
+        run_id: run.id,
+        agent_type: "processo".to_string(),
+        status: "running".to_string(),
+        objective_encrypted: "Propor".to_string(),
+        steps_used: 0,
+        tokens_used: 0,
+    })
+    .await?;
+
+    // Two concurrent identical proposals must both return Ok with the exact same proposal id.
+    let same_payload = r#"{"title":"Mesma proposta","content":"Corpo","scope":"firm","legal_case_id":null}"#;
+    let (r1, r2) = tokio::join!(
+        app::services::agent_runtime::proposals::record_proposal(
+            firm.id,
+            session.id,
+            run.id,
+            subtask.id,
+            None,
+            "processo",
+            "propose_memory",
+            "Mesma proposta",
+            same_payload,
+        ),
+        app::services::agent_runtime::proposals::record_proposal(
+            firm.id,
+            session.id,
+            run.id,
+            subtask.id,
+            None,
+            "processo",
+            "propose_memory",
+            "Mesma proposta",
+            same_payload,
+        )
+    );
+    let p1 = r1?;
+    let p2 = r2?;
+    assert_eq!(p1.id, p2.id);
+
+    // 12 concurrent distinct proposals (with 1 already present) must stop at MAX_PROPOSALS_PER_RUN (10).
+    let mut handles = Vec::with_capacity(12);
+    for i in 0..12 {
+        let payload = format!(r#"{{"title":"Prop {i}","content":"Corpo {i}","scope":"firm","legal_case_id":null}}"#);
+        let title = format!("Prop {i}");
+        let firm_id = firm.id;
+        let session_id = session.id;
+        let run_id = run.id;
+        let subtask_id = subtask.id;
+        handles.push(laravel::task::spawn(async move {
+            app::services::agent_runtime::proposals::record_proposal(
+                firm_id,
+                session_id,
+                run_id,
+                subtask_id,
+                None,
+                "processo",
+                "propose_memory",
+                &title,
+                &payload,
+            )
+            .await
+        }));
+    }
+    let mut ok_count = 0;
+    let mut err_count = 0;
+    for handle in handles {
+        match handle.await.unwrap() {
+            Ok(_) => ok_count += 1,
+            Err(_) => err_count += 1,
+        }
+    }
+    assert_eq!(ok_count, 9);
+    assert_eq!(err_count, 3);
+
+    let total_rows = AgentProposal::query()
+        .filter(AgentProposal::firm_id.eq(firm.id) & AgentProposal::run_id.eq(run.id))
+        .count()
+        .await?;
+    assert_eq!(total_rows, 10);
 
     Ok(())
 }

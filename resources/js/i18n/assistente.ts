@@ -198,4 +198,26 @@ export const assistenteText = {
         sealed_placeholder: 'Sigilo (restrito)',
         error: 'Erro',
     } as Record<string, string>,
+    planAutoApprovedBadge: 'Plano aprovado automaticamente',
+    planRevisionsTitle: 'Histórico de revisões do plano',
+    planRevisionsEmpty: 'Nenhuma revisão de plano registrada.',
+    planRevisionActionLabels: {
+        planned: 'Planejado',
+        edited: 'Editado',
+        approved: 'Aprovado',
+        cancelled: 'Cancelado',
+    } as Record<string, string>,
+    proposalsAuditTitle: 'Decisões de propostas',
+    proposalsAuditEmpty: 'Nenhuma proposta registrada para esta execução.',
+    proposalKindLabels: {
+        create_task: 'Criar tarefa',
+        save_vault_draft: 'Salvar minuta no Cofre',
+        propose_memory: 'Propor memória do escritório',
+        importar_arquivo_externo: 'Importar arquivo externo',
+    } as Record<string, string>,
+    proposalStatusLabels: {
+        pending: 'Pendente',
+        approved: 'Aprovada',
+        rejected: 'Rejeitada',
+    } as Record<string, string>,
 } as const;

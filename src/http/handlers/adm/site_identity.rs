@@ -401,6 +401,7 @@ pub async fn set_erp_ai(
         } else if !enable && was_enabled {
             identity.erp_ai_enabled = false;
             identity.erp_ai_auto_run_read_only = false;
+            crate::services::rag::purge_firm_in(tx, firm_id).await?;
         } else {
             return Ok(());
         }
