@@ -9,7 +9,7 @@ use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::queue::dispatch;
-use laravel::validation::InvalidInput;
+use laravel::validation::{InvalidInput, ValidatesRequest};
 use serde_json::{Value, json};
 
 use crate::config::services::Gemini;
@@ -115,13 +115,34 @@ pub async fn store(
         ));
     }
 
-    let upload = secure_upload::parse_multi(
+    let (session_id, run_id) = Box::pin(prepare_and_create_session(&user, ctx.firm.id, request)).await?;
+
+    Box::pin(
+        dispatch(RunAgentSession {
+            firm_id: ctx.firm.id,
+            user_id: user.id,
+            run_id,
+        })
+        .into_future(),
+    )
+    .await?;
+
+    Ok(Redirect::to(format!("{BASE_PATH}/{session_id}")))
+}
+
+#[inline(never)]
+async fn prepare_and_create_session(
+    user: &User,
+    firm_id: i64,
+    request: SecureMultipartRequest,
+) -> laravel::Result<(i64, i64)> {
+    let upload = Box::pin(secure_upload::parse_multi(
         request,
         "attachments",
         MAX_DOCUMENT_BYTES,
         MAX_ATTACHMENTS_PER_RUN,
         MAX_INLINE_REQUEST_RAW_BYTES,
-    )
+    ))
     .await?;
 
     let prompt = validate_prompt(
@@ -131,11 +152,11 @@ pub async fn store(
     let legal_case_id = parse_optional_case_id(upload.fields.get("legal_case_id").map(String::as_str))?;
 
     let linked_case = if let Some(case_id) = legal_case_id {
-        if !LegalCasePolicy::view_any(&user, ctx.firm.id).await {
+        if !LegalCasePolicy::view_any(user, firm_id).await {
             return Err(laravel::abort(404));
         }
-        let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
-        if !LegalCasePolicy::view(&user, &legal_case).await {
+        let legal_case = LegalCase::find_visible(user.id, firm_id, case_id).await?;
+        if !LegalCasePolicy::view(user, &legal_case).await {
             return Err(laravel::abort(404));
         }
         Some(legal_case)
@@ -148,18 +169,18 @@ pub async fn store(
     let title_preview: String = prompt.chars().take(80).collect();
 
     let session = create!(AgentSession {
-        firm_id: ctx.firm.id,
+        firm_id: firm_id,
         user_id: user.id,
-        legal_case_id,
+        legal_case_id: legal_case_id,
         title_encrypted: title_preview,
     })
     .await?;
 
     let run = create!(AgentRun {
-        firm_id: ctx.firm.id,
+        firm_id: firm_id,
         session_id: session.id,
         user_id: user.id,
-        legal_case_id,
+        legal_case_id: legal_case_id,
         status: RUN_STATUS_QUEUED.to_string(),
         prompt_encrypted: prompt.clone(),
         token_budget: DEFAULT_TOKEN_BUDGET as i64,
@@ -168,7 +189,7 @@ pub async fn store(
     .await?;
 
     Box::pin(store_run_attachments(
-        ctx.firm.id,
+        firm_id,
         user.id,
         session.id,
         run.id,
@@ -178,7 +199,7 @@ pub async fn store(
     .await?;
 
     create!(AgentMessageRecord {
-        firm_id: ctx.firm.id,
+        firm_id: firm_id,
         session_id: session.id,
         run_id: run.id,
         subtask_id: None,
@@ -188,17 +209,7 @@ pub async fn store(
     })
     .await?;
 
-    Box::pin(
-        dispatch(RunAgentSession {
-            firm_id: ctx.firm.id,
-            user_id: user.id,
-            run_id: run.id,
-        })
-        .into_future(),
-    )
-    .await?;
-
-    Ok(Redirect::to(format!("{BASE_PATH}/{}", session.id)))
+    Ok((session.id, run.id))
 }
 
 pub async fn show(
@@ -402,13 +413,41 @@ pub async fn store_run(
         ));
     }
 
-    let upload = secure_upload::parse_multi(
+    let run_id = Box::pin(prepare_and_create_followup_run(
+        &user,
+        ctx.firm.id,
+        &mut session,
+        request,
+    ))
+    .await?;
+
+    Box::pin(
+        dispatch(RunAgentSession {
+            firm_id: ctx.firm.id,
+            user_id: user.id,
+            run_id,
+        })
+        .into_future(),
+    )
+    .await?;
+
+    Ok(Redirect::to(format!("{BASE_PATH}/{}", session.id)))
+}
+
+#[inline(never)]
+async fn prepare_and_create_followup_run(
+    user: &User,
+    firm_id: i64,
+    session: &mut AgentSession,
+    request: SecureMultipartRequest,
+) -> laravel::Result<i64> {
+    let upload = Box::pin(secure_upload::parse_multi(
         request,
         "attachments",
         MAX_DOCUMENT_BYTES,
         MAX_ATTACHMENTS_PER_RUN,
         MAX_INLINE_REQUEST_RAW_BYTES,
-    )
+    ))
     .await?;
 
     let prompt = validate_prompt(
@@ -417,13 +456,13 @@ pub async fn store_run(
     )?;
 
     let linked_case = match session.legal_case_id {
-        Some(case_id) => Some(LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?),
+        Some(case_id) => Some(LegalCase::find_visible(user.id, firm_id, case_id).await?),
         None => None,
     };
     validate_attachments_for_case(&upload.files, linked_case.as_ref())?;
 
     let run = create!(AgentRun {
-        firm_id: ctx.firm.id,
+        firm_id: firm_id,
         session_id: session.id,
         user_id: user.id,
         legal_case_id: session.legal_case_id,
@@ -434,18 +473,18 @@ pub async fn store_run(
     })
     .await?;
 
-    store_run_attachments(
-        ctx.firm.id,
+    Box::pin(store_run_attachments(
+        firm_id,
         user.id,
         session.id,
         run.id,
         session.legal_case_id,
         upload.files,
-    )
+    ))
     .await?;
 
     create!(AgentMessageRecord {
-        firm_id: ctx.firm.id,
+        firm_id: firm_id,
         session_id: session.id,
         run_id: run.id,
         subtask_id: None,
@@ -460,17 +499,7 @@ pub async fn store_run(
     })
     .await?;
 
-    Box::pin(
-        dispatch(RunAgentSession {
-            firm_id: ctx.firm.id,
-            user_id: user.id,
-            run_id: run.id,
-        })
-        .into_future(),
-    )
-    .await?;
-
-    Ok(Redirect::to(format!("{BASE_PATH}/{}", session.id)))
+    Ok(run.id)
 }
 
 #[laravel::input]
@@ -849,11 +878,10 @@ async fn store_run_attachments(
     files: Vec<SecureFile>,
 ) -> laravel::Result<()> {
     for file in files {
-        let title = sanitize_attachment_title(file.filename.as_deref());
         let doc = vault::store_attachment_bytes(
             firm_id,
             NewDocument {
-                title: &title,
+                title: "Anexo do Assistente",
                 kind: "other",
                 legal_case_id,
                 contact_id: None,
@@ -877,15 +905,6 @@ async fn store_run_attachments(
         .await?;
     }
     Ok(())
-}
-
-fn sanitize_attachment_title(filename: Option<&str>) -> String {
-    let cleaned = filename
-        .and_then(|name| name.rsplit(['/', '\\']).next())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("Anexo do Assistente");
-    cleaned.chars().take(255).collect()
 }
 
 fn invalid_field(field: &str, message: &str) -> laravel::Error {

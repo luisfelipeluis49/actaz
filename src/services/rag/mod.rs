@@ -1,7 +1,6 @@
 pub mod chunk;
 pub mod extract;
 
-use std::future::IntoFuture;
 use std::sync::Arc;
 
 use base64::Engine;
@@ -353,6 +352,7 @@ async fn verify_hit_visibility(user: &User, firm_id: i64, row: &RawChunkRow) -> 
 }
 
 /// Indexes a Vault document if it is active, unsealed, and has extractable text.
+#[inline(never)]
 pub async fn index_vault_document(
     firm_id: i64,
     document_id: i64,
@@ -381,7 +381,7 @@ pub async fn index_vault_document(
         return Ok(0);
     }
 
-    let bytes = vault::contents(&doc).await?;
+    let bytes = Box::pin(vault::contents(&doc)).await?;
     let extracted = match extract::extract_text(&doc.mime_type, &bytes) {
         Some(text) => text,
         None => match doc.transcript_encrypted.as_ref() {
@@ -389,11 +389,7 @@ pub async fn index_vault_document(
             _ => {
                 purge_source(firm_id, SOURCE_VAULT_DOCUMENT, document_id).await?;
                 if is_transcribable_mime(&doc.mime_type) {
-                    let _ = Box::pin(
-                        laravel::queue::dispatch(crate::jobs::TranscribeVaultDocument { firm_id, document_id })
-                            .into_future(),
-                    )
-                    .await;
+                    Box::pin(dispatch_transcribe_vault_document(firm_id, document_id)).await;
                 }
                 return Ok(0);
             }
@@ -436,8 +432,14 @@ pub fn content_part_for_bytes(mime_type: &str, bytes: &[u8]) -> Option<ContentPa
     }
 }
 
+#[inline(never)]
+async fn dispatch_transcribe_vault_document(firm_id: i64, document_id: i64) {
+    let _ = laravel::queue::dispatch(crate::jobs::TranscribeVaultDocument { firm_id, document_id }).await;
+}
+
 /// Transcribes or OCRs an active, unsealed Vault document via `LlmProvider` when the AI gate is on (#57).
 /// Sealed-case files are never decrypted or sent to the provider.
+#[inline(never)]
 pub async fn transcribe_vault_document(
     firm_id: i64,
     document_id: i64,
@@ -842,6 +844,14 @@ pub fn purge_case(
 }
 
 pub async fn purge_firm_in(tx: &mut AnyTransaction<'_>, firm_id: i64) -> laravel::Result<u64> {
+    tx.query(
+        "UPDATE vault_documents
+         SET transcript_encrypted = NULL, transcript_model = NULL, transcribed_at = NULL
+         WHERE firm_id = $1 AND transcript_encrypted IS NOT NULL",
+    )
+    .bind(firm_id)
+    .update()
+    .await?;
     tx.query("DELETE FROM rag_chunks WHERE firm_id = $1")
         .bind(firm_id)
         .delete()
@@ -849,6 +859,13 @@ pub async fn purge_firm_in(tx: &mut AnyTransaction<'_>, firm_id: i64) -> laravel
 }
 
 pub async fn purge_firm(firm_id: i64) -> laravel::Result<u64> {
+    db::query!(
+        "UPDATE vault_documents
+         SET transcript_encrypted = NULL, transcript_model = NULL, transcribed_at = NULL
+         WHERE firm_id = {firm_id} AND transcript_encrypted IS NOT NULL"
+    )
+    .update()
+    .await?;
     db::query!("DELETE FROM rag_chunks WHERE firm_id = {firm_id}")
         .delete()
         .await

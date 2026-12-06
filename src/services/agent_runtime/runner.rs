@@ -101,7 +101,7 @@ struct PreparedPlan {
 }
 
 pub async fn execute_run(provider: &dyn LlmProvider, user: &User, run: AgentRun) -> laravel::Result<AgentRun> {
-    Box::pin(execute_run_with_budgets(provider, user, run, RuntimeBudgets::default())).await
+    execute_run_with_budgets(provider, user, run, RuntimeBudgets::default()).await
 }
 
 pub fn execute_run_with_budgets<'a>(
@@ -125,23 +125,12 @@ async fn execute_run_with_budgets_inner(
     let prompt = run.prompt_encrypted.as_str().to_string();
     let linked_case_id = run.legal_case_id;
 
-    if !Box::pin(persist_run_start(&mut run)).await? {
-        return Ok(run);
-    }
-
-    let attachments = match Box::pin(load_run_attachments(user, &run)).await {
-        Ok(loaded) => loaded,
-        Err(code) => {
-            return Box::pin(fail_run(run, &code, tokens_used.load(Ordering::Relaxed))).await;
-        }
-    };
-
-    let Some(prepared) = Box::pin(prepare_plan(
+    let Some((attachments, subtasks, allow_proposals)) = Box::pin(prepare_and_orchestrate(
         provider,
+        user,
         &mut run,
         &prompt,
         linked_case_id,
-        &attachments,
         &budgets,
         &tokens_used,
         deadline,
@@ -150,24 +139,6 @@ async fn execute_run_with_budgets_inner(
     else {
         return Ok(run);
     };
-    let allow_proposals = prepared.allow_proposals;
-    let plan = prepared.subtasks;
-
-    let mut subtasks = Vec::with_capacity(plan.len());
-    for item in &plan {
-        let subtask = create!(AgentSubtask {
-            firm_id: run.firm_id,
-            run_id: run.id,
-            agent_type: item.agent_type.as_str().to_string(),
-            status: SUBTASK_STATUS_QUEUED.to_string(),
-            objective_encrypted: item.objective.clone(),
-            steps_used: 0,
-            tokens_used: 0,
-        })
-        .await?;
-        subtasks.push((subtask, item.clone()));
-    }
-
     let semaphore = Arc::new(Semaphore::new(budgets.max_concurrent_subtasks.max(1)));
     let futures: Vec<Pin<Box<dyn Future<Output = SubtaskOutcome> + Send + '_>>> = subtasks
         .into_iter()
@@ -197,6 +168,91 @@ async fn execute_run_with_budgets_inner(
         .collect();
 
     let outcomes = join_all(futures).await;
+
+    Box::pin(synthesize_and_finish(
+        provider,
+        run,
+        &prompt,
+        &outcomes,
+        &attachments,
+        &budgets,
+        &tokens_used,
+        deadline,
+    ))
+    .await
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+async fn prepare_and_orchestrate(
+    provider: &dyn LlmProvider,
+    user: &User,
+    run: &mut AgentRun,
+    prompt: &str,
+    linked_case_id: Option<i64>,
+    budgets: &RuntimeBudgets,
+    tokens_used: &Arc<AtomicU64>,
+    deadline: Instant,
+) -> laravel::Result<Option<(LoadedAttachments, Vec<(AgentSubtask, SubtaskPlan)>, bool)>> {
+    if !Box::pin(persist_run_start(run)).await? {
+        return Ok(None);
+    }
+
+    let attachments = match Box::pin(load_run_attachments(user, run)).await {
+        Ok(loaded) => loaded,
+        Err(code) => {
+            mark_run_failed(run, &code, tokens_used.load(Ordering::Relaxed)).await?;
+            return Ok(None);
+        }
+    };
+
+    let Some(prepared) = Box::pin(prepare_plan(
+        provider,
+        run,
+        prompt,
+        linked_case_id,
+        &attachments,
+        budgets,
+        tokens_used,
+        deadline,
+    ))
+    .await?
+    else {
+        return Ok(None);
+    };
+
+    let allow_proposals = prepared.allow_proposals;
+    let plan = prepared.subtasks;
+    let mut subtasks = Vec::with_capacity(plan.len());
+    for item in &plan {
+        let subtask = create!(AgentSubtask {
+            firm_id: run.firm_id,
+            run_id: run.id,
+            agent_type: item.agent_type.as_str().to_string(),
+            status: SUBTASK_STATUS_QUEUED.to_string(),
+            objective_encrypted: item.objective.clone(),
+            steps_used: 0,
+            tokens_used: 0,
+        })
+        .await?;
+        subtasks.push((subtask, item.clone()));
+    }
+
+    Ok(Some((attachments, subtasks, allow_proposals)))
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+async fn synthesize_and_finish(
+    provider: &dyn LlmProvider,
+    mut run: AgentRun,
+    prompt: &str,
+    outcomes: &[SubtaskOutcome],
+    attachments: &LoadedAttachments,
+    budgets: &RuntimeBudgets,
+    tokens_used: &Arc<AtomicU64>,
+    deadline: Instant,
+) -> laravel::Result<AgentRun> {
     let any_succeeded = outcomes.iter().any(|o| o.succeeded);
     let any_failed = outcomes.iter().any(|o| !o.succeeded);
 
@@ -210,18 +266,18 @@ async fn execute_run_with_budgets_inner(
     }
 
     let mut all_citations = Vec::new();
-    for outcome in &outcomes {
+    for outcome in outcomes {
         all_citations.extend(outcome.citations.clone());
     }
 
     let synthesis = match Box::pin(run_synthesiser(
         provider,
         &run,
-        &prompt,
-        &outcomes,
-        &attachments,
-        &budgets,
-        &tokens_used,
+        prompt,
+        outcomes,
+        attachments,
+        budgets,
+        tokens_used,
         deadline,
     ))
     .await
@@ -252,6 +308,7 @@ async fn execute_run_with_budgets_inner(
     Ok(run)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn prepare_plan(
     provider: &dyn LlmProvider,
     run: &mut AgentRun,
@@ -573,14 +630,14 @@ async fn run_orchestrator(
     };
 
     let call_started = Instant::now();
-    let completion = match tokio::time::timeout(remaining, provider.complete(&request)).await {
+    let completion = match Box::pin(tokio::time::timeout(remaining, provider.complete(&request))).await {
         Ok(Ok(c)) => c,
         Ok(Err(_)) => return Err("provider_error".to_string()),
         Err(_) => return Err("time_budget_exceeded".to_string()),
     };
     let latency_ms = call_started.elapsed().as_millis() as i64;
 
-    record_agent_message(
+    Box::pin(record_agent_message(
         run.firm_id,
         run.session_id,
         run.id,
@@ -591,7 +648,7 @@ async fn run_orchestrator(
         &completion,
         attachments.audit_json.clone(),
         tokens_used,
-    )
+    ))
     .await
     .map_err(|_| "persistence_error".to_string())?;
 
@@ -638,12 +695,7 @@ async fn run_subtask(
     run_tokens_used: &AtomicU64,
     deadline: Instant,
 ) -> SubtaskOutcome {
-    if let Err(err) = update!(subtask {
-        status: SUBTASK_STATUS_RUNNING.to_string(),
-        started_at: Some(laravel::now().timestamp()),
-    })
-    .await
-    {
+    if let Err(err) = Box::pin(mark_subtask_running(&mut subtask)).await {
         return failed_subtask_outcome(subtask.id, agent_type, format!("Erro interno: {err}"));
     }
 
@@ -692,7 +744,7 @@ async fn run_subtask(
             options: Default::default(),
         };
         let call_started = Instant::now();
-        let completion = match tokio::time::timeout(remaining, provider.complete(&request)).await {
+        let completion = match Box::pin(tokio::time::timeout(remaining, provider.complete(&request))).await {
             Ok(Ok(c)) => c,
             Ok(Err(err)) => {
                 return mark_subtask_failed(
@@ -745,13 +797,12 @@ async fn run_subtask(
         }
 
         if completion.tool_calls.is_empty() {
-            let _ = update!(subtask {
-                status: SUBTASK_STATUS_DONE.to_string(),
-                output_encrypted: Some(completion.content.clone()),
-                steps_used: (step + 1) as i32,
-                tokens_used: subtask_tokens as i64,
-                finished_at: Some(laravel::now().timestamp()),
-            })
+            Box::pin(mark_subtask_done(
+                &mut subtask,
+                completion.content.clone(),
+                (step + 1) as i32,
+                subtask_tokens as i64,
+            ))
             .await;
             return SubtaskOutcome {
                 subtask_id: subtask.id,
@@ -833,22 +884,47 @@ async fn run_subtask(
 }
 
 #[inline(never)]
-async fn mark_subtask_failed(
+async fn mark_subtask_running(subtask: &mut AgentSubtask) -> laravel::Result<()> {
+    update!(subtask {
+        status: SUBTASK_STATUS_RUNNING.to_string(),
+        started_at: Some(laravel::now().timestamp()),
+    })
+    .await?;
+    Ok(())
+}
+
+#[inline(never)]
+async fn mark_subtask_done(subtask: &mut AgentSubtask, output: String, steps_used: i32, subtask_tokens: i64) {
+    let _ = update!(subtask {
+        status: SUBTASK_STATUS_DONE.to_string(),
+        output_encrypted: Some(output),
+        steps_used: steps_used,
+        tokens_used: subtask_tokens,
+        finished_at: Some(laravel::now().timestamp()),
+    })
+    .await;
+}
+
+#[inline(never)]
+fn mark_subtask_failed(
     mut subtask: AgentSubtask,
     agent_type: SubagentType,
     reason: &str,
     steps_used: i32,
     subtask_tokens: u64,
-) -> SubtaskOutcome {
-    let _ = update!(subtask {
-        status: SUBTASK_STATUS_FAILED.to_string(),
-        error_message: Some(reason.to_string()),
-        steps_used: steps_used,
-        tokens_used: subtask_tokens as i64,
-        finished_at: Some(laravel::now().timestamp()),
+) -> Pin<Box<dyn Future<Output = SubtaskOutcome> + Send>> {
+    let reason = reason.to_string();
+    Box::pin(async move {
+        let _ = update!(subtask {
+            status: SUBTASK_STATUS_FAILED.to_string(),
+            error_message: Some(reason.clone()),
+            steps_used: steps_used,
+            tokens_used: subtask_tokens as i64,
+            finished_at: Some(laravel::now().timestamp()),
+        })
+        .await;
+        failed_subtask_outcome(subtask.id, agent_type, reason)
     })
-    .await;
-    failed_subtask_outcome(subtask.id, agent_type, reason.to_string())
 }
 
 fn failed_subtask_outcome(subtask_id: i64, agent_type: SubagentType, reason: String) -> SubtaskOutcome {
@@ -920,14 +996,14 @@ async fn run_synthesiser(
     };
 
     let call_started = Instant::now();
-    let completion = match tokio::time::timeout(remaining, provider.complete(&request)).await {
+    let completion = match Box::pin(tokio::time::timeout(remaining, provider.complete(&request))).await {
         Ok(Ok(c)) => c,
         Ok(Err(_)) => return Err("provider_error".to_string()),
         Err(_) => return Err("time_budget_exceeded".to_string()),
     };
     let latency_ms = call_started.elapsed().as_millis() as i64;
 
-    record_agent_message(
+    Box::pin(record_agent_message(
         run.firm_id,
         run.session_id,
         run.id,
@@ -938,7 +1014,7 @@ async fn run_synthesiser(
         &completion,
         attachments.audit_json.clone(),
         tokens_used,
-    )
+    ))
     .await
     .map_err(|_| "persistence_error".to_string())?;
 

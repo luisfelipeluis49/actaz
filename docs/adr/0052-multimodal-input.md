@@ -41,7 +41,7 @@ We **do not** use the Gemini Files API (`files.upload`) in this issue:
 
 ### 2. Secure Upload, Sniffing, and Vault Linkage
 
-- `POST /erp/juridico/agentes` and `POST /erp/juridico/agentes/{id}/runs` use `LimitUploads::megabytes(16)` and `secure_upload_csrf` middleware (ADR 0047), parsing multipart bodies in memory via `secure_upload::parse_multi` so Laravel never stages plaintext temp files. Plaintext `application/x-www-form-urlencoded` requests (prompts with no attachments) continue to work through the same handler.
+- `POST /erp/juridico/agentes` and `POST /erp/juridico/agentes/{id}/runs` use `LimitUploads::megabytes(18)` and `secure_upload_csrf` middleware (ADR 0047), parsing multipart bodies in memory via `secure_upload::parse_multi` so Laravel never stages plaintext temp files. Plaintext `application/x-www-form-urlencoded` requests (prompts with no attachments) continue to work through the same handler.
 - Server-side content sniffing (`vault::sniff_multimodal_mime`) validates magic bytes (PDF, JPEG, PNG, WebP, HEIC/HEIF, MP3/ID3, WAV/RIFF, OGG, M4A/MP4 ISO-BMFF, WebM/EBML) and rejects unsupported or spoofed files before storage.
 - Each attachment is stored encrypted in the Vault (`vault_documents`, `kind = 'other'`), linked to the session's `legal_case_id` (if any), access-logged (`upload`), and recorded in `agent_run_attachments` (`firm_id`, `session_id`, `run_id`, `vault_document_id`, `mime_type`, `size_bytes`).
 

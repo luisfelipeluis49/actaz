@@ -245,7 +245,7 @@ async fn store_bytes_with_mime(
         return Err(field_error("kind", "Selecione um tipo de documento válido."));
     }
     let id = reserve_document_id().await?;
-    let prepared = prepare_document_with_mime(firm_id, id, input.title, bytes, mime_type).await?;
+    let prepared = prepare_document_with_mime(firm_id, id, input.title, mime_type, bytes).await?;
     let result =
         db::transaction(async |tx| insert_prepared(tx, &prepared, &input, input.source_filing_proof_id).await).await;
     let actual_id = match result {
@@ -264,13 +264,18 @@ async fn store_bytes_with_mime(
         .first()
         .await?
         .ok_or_else(|| laravel::abort(500))?;
+    Box::pin(dispatch_rag_index(firm_id, doc.id)).await;
+    Ok(doc)
+}
+
+#[inline(never)]
+async fn dispatch_rag_index(firm_id: i64, document_id: i64) {
     let _ = laravel::queue::dispatch(crate::jobs::IndexRagSource {
         firm_id,
         source_type: crate::models::rag_chunk::SOURCE_VAULT_DOCUMENT.to_string(),
-        source_id: doc.id,
+        source_id: document_id,
     })
     .await;
-    Ok(doc)
 }
 
 pub async fn insert_prepared(

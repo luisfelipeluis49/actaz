@@ -1,4 +1,4 @@
-import { Form, Head, Link, router, useForm, usePage } from '@inertiajs/react';
+import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 import AssistenteAttachments from '../../../components/AssistenteAttachments';
 import { assistenteText as text } from '../../../i18n/assistente';

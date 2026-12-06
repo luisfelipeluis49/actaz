@@ -152,6 +152,7 @@ async fn setup_firm_and_admin(app: &Application) -> laravel::Result<(Firm, User)
     identity.erp_ai_enabled = true;
     identity.erp_ai_confirmed_on = Some("2026-12-05".to_string());
     identity.erp_ai_confirmed_by = Some(admin.id);
+    identity.erp_ai_auto_run_read_only = true;
     update!(firm {
         public_site_identity: Some(identity),
     })
@@ -253,6 +254,9 @@ async fn upload_accepts_all_supported_multimodal_formats_and_logs_to_vault(app: 
 
         let doc = VaultDocument::find_or_fail(att.vault_document_id).await?;
         assert_eq!(doc.mime_type, expected_mime);
+        let stored_title = vault::title(&doc)?;
+        assert_eq!(stored_title, "Anexo do Assistente");
+        assert!(!stored_title.contains(filename));
         assert_eq!(vault::contents(&doc).await?, bytes);
 
         let log = VaultAccessLog::query()
@@ -359,7 +363,7 @@ async fn sealed_case_attachments_are_never_sent_to_provider(app: Application) ->
     let session = create!(AgentSession {
         firm_id: firm.id,
         user_id: admin.id,
-        legal_case_id: Some(open_case.id),
+        legal_case_id: None,
         title_encrypted: "Sessão antes do sigilo".to_string(),
     })
     .await?;
@@ -367,7 +371,7 @@ async fn sealed_case_attachments_are_never_sent_to_provider(app: Application) ->
         firm_id: firm.id,
         session_id: session.id,
         user_id: admin.id,
-        legal_case_id: Some(open_case.id),
+        legal_case_id: None,
         status: "queued".to_string(),
         prompt_encrypted: "Leia o documento".to_string(),
         token_budget: 10_000,
@@ -396,6 +400,44 @@ async fn sealed_case_attachments_are_never_sent_to_provider(app: Application) ->
     assert!(
         provider.captured().is_empty(),
         "sealed case attachment must never trigger any provider request"
+    );
+
+    // Approved-plan runs with attachments must also fail closed when the attachment's case is sealed.
+    let approved_run = create!(AgentRun {
+        firm_id: firm.id,
+        session_id: session.id,
+        user_id: admin.id,
+        legal_case_id: None,
+        status: "queued".to_string(),
+        prompt_encrypted: "Analise após aprovação do plano".to_string(),
+        plan_json_encrypted: Some(r#"[{"agent_type":"pesquisador","objective":"Ler documento anexado"}]"#.to_string(),),
+        plan_revision: 1,
+        plan_approved_by_id: Some(admin.id),
+        plan_approved_at: Some(laravel::now().timestamp()),
+        token_budget: 10_000,
+        tokens_used: 0,
+    })
+    .await?;
+    create!(AgentRunAttachment {
+        firm_id: firm.id,
+        session_id: session.id,
+        run_id: approved_run.id,
+        vault_document_id: doc.id,
+        mime_type: doc.mime_type.clone(),
+        size_bytes: doc.size_bytes,
+    })
+    .await?;
+
+    let approved_finished =
+        execute_run_with_budgets(&provider, &admin, approved_run, RuntimeBudgets::default()).await?;
+    assert_eq!(approved_finished.status, "failed");
+    assert_eq!(
+        approved_finished.error_code.as_deref(),
+        Some("sealed_attachment_blocked")
+    );
+    assert!(
+        provider.captured().is_empty(),
+        "approved plan run with sealed attachment must never trigger any provider request"
     );
 
     Ok(())
@@ -631,6 +673,13 @@ async fn transcription_respects_sealed_cases_and_indexes_for_rag(app: Applicatio
     )
     .await?;
     assert!(hits.iter().any(|h| h.source_id == open_img.id));
+
+    // Disabling AI for the firm (`rag::purge_firm`) clears stored transcripts too.
+    rag::purge_firm(firm.id).await?;
+    let after_disable = VaultDocument::find_or_fail(open_img.id).await?;
+    assert!(after_disable.transcript_encrypted.is_none());
+    assert!(after_disable.transcript_model.is_none());
+    assert!(after_disable.transcribed_at.is_none());
 
     Ok(())
 }

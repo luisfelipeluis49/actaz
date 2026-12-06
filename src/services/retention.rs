@@ -368,7 +368,24 @@ async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) -> laravel::R
         .update()
         .await?;
         db::query!(
-            "UPDATE agent_messages m SET content_encrypted = {scrubbed_agent_payload} \
+            "DELETE FROM agent_run_attachments a \
+             USING agent_runs r, legal_cases c \
+             WHERE a.run_id = r.id AND a.firm_id = r.firm_id \
+               AND r.firm_id = c.firm_id \
+               AND (r.legal_case_id = c.id OR EXISTS ( \
+                   SELECT 1 FROM agent_tool_call_cases tcc \
+                   WHERE tcc.firm_id = r.firm_id AND tcc.run_id = r.id AND tcc.legal_case_id = c.id \
+               ) OR EXISTS ( \
+                   SELECT 1 FROM agent_proposals p \
+                   WHERE p.firm_id = r.firm_id AND p.run_id = r.id AND p.legal_case_id = c.id \
+               )) \
+               AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL AND c.closed_on < {cutoff} \
+               AND ({case_id}::bigint IS NULL OR (c.id = {case_id} AND c.firm_id = {firm_id}))"
+        )
+        .delete()
+        .await?;
+        db::query!(
+            "UPDATE agent_messages m SET content_encrypted = {scrubbed_agent_payload}, attachments_json = NULL \
              FROM agent_runs r, legal_cases c \
              WHERE m.run_id = r.id AND m.firm_id = r.firm_id \
                AND r.firm_id = c.firm_id \

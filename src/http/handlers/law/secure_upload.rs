@@ -26,7 +26,6 @@ pub struct SecureUpload {
 }
 
 pub struct SecureFile {
-    pub filename: Option<String>,
     pub content_type: Option<String>,
     pub bytes: Vec<u8>,
 }
@@ -203,7 +202,6 @@ pub async fn parse_multi(
             if files.len() >= max_files {
                 return Err(field_error(file_field, "Envie no máximo 5 anexos por solicitação."));
             }
-            let filename = field.file_name().map(str::to_owned);
             let declared_type = field.content_type().map(|m| m.to_string());
             let mut bytes = Vec::new();
             while let Some(chunk) = field.chunk().await.map_err(|_| laravel::abort(400))? {
@@ -223,7 +221,6 @@ pub async fn parse_multi(
                 continue;
             }
             files.push(SecureFile {
-                filename,
                 content_type: declared_type,
                 bytes,
             });

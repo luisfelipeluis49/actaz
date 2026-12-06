@@ -6,6 +6,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         "ALTER TABLE vault_documents ADD CONSTRAINT vault_documents_mime_type_check CHECK (
             mime_type IN (
                 'application/pdf',
+                'text/plain',
                 'image/jpeg',
                 'image/png',
                 'image/webp',
