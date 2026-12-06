@@ -168,7 +168,7 @@ pub struct AgentToolCall {
     pub tool_name: String,
     pub argument_ids_json: String,
     #[default]
-    pub cited_refs_json: String,
+    pub cited_refs_json: Option<String>,
     pub outcome: String,
     #[serde(skip)]
     pub result_encrypted: Option<Encrypted<String>>,

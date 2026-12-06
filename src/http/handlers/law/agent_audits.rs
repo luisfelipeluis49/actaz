@@ -67,6 +67,7 @@ struct RunAuditView {
     citations: Vec<ToolCitation>,
     has_uncited_claims: bool,
     fabricated_citations: Vec<String>,
+    citation_verification_unavailable: bool,
     error_code: Option<String>,
     token_budget: i64,
     tokens_used: i64,
@@ -95,6 +96,7 @@ struct RunAuditJsonExport {
     citation_refs: Vec<String>,
     has_uncited_claims: bool,
     fabricated_citations: Vec<String>,
+    citation_verification_unavailable: bool,
     llm_calls: Vec<LlmCallAudit>,
     tool_calls: Vec<ToolCallAudit>,
 }
@@ -193,6 +195,7 @@ pub async fn export_json(
         citation_refs: view.citations.into_iter().map(|c| c.ref_key).collect(),
         has_uncited_claims: view.has_uncited_claims,
         fabricated_citations: view.fabricated_citations,
+        citation_verification_unavailable: view.citation_verification_unavailable,
         llm_calls: view.llm_calls,
         tool_calls: view.tool_calls,
     };
@@ -407,12 +410,19 @@ async fn build_run_audit(firm_id: i64, run: &AgentRun, is_owner: bool) -> larave
             .push(link.legal_case_id);
     }
 
+    let mut has_legacy_tool_calls = false;
     let mut valid_refs_set: HashSet<String> = HashSet::new();
     let tool_calls: Vec<ToolCallAudit> = raw_tool_calls
         .into_iter()
         .map(|tc| {
             let argument_ids = serde_json::from_str(&tc.argument_ids_json).unwrap_or_else(|_| json!({}));
-            let cited_refs: Vec<String> = serde_json::from_str(&tc.cited_refs_json).unwrap_or_default();
+            let cited_refs: Vec<String> = match tc.cited_refs_json.as_deref() {
+                Some(raw) => serde_json::from_str(raw).unwrap_or_default(),
+                None => {
+                    has_legacy_tool_calls = true;
+                    Vec::new()
+                }
+            };
             for r in &cited_refs {
                 valid_refs_set.insert(r.clone());
             }
@@ -449,23 +459,31 @@ async fn build_run_audit(firm_id: i64, run: &AgentRun, is_owner: bool) -> larave
         .and_then(|raw| serde_json::from_str(raw).ok())
         .unwrap_or_default();
 
-    let valid_refs: Vec<String> = valid_refs_set.into_iter().collect();
-    let mut fabricated_set: HashSet<String> = citations_data.fabricated_citations.into_iter().collect();
-    if let Some(answer) = run.answer_encrypted.as_deref() {
-        for f in find_fabricated_citations(answer, &valid_refs) {
-            fabricated_set.insert(f);
+    let fabricated_citations = if has_legacy_tool_calls {
+        let mut stored_fabricated = citations_data.fabricated_citations;
+        stored_fabricated.sort();
+        stored_fabricated.dedup();
+        stored_fabricated
+    } else {
+        let valid_refs: Vec<String> = valid_refs_set.into_iter().collect();
+        let mut fabricated_set: HashSet<String> = citations_data.fabricated_citations.into_iter().collect();
+        if let Some(answer) = run.answer_encrypted.as_deref() {
+            for f in find_fabricated_citations(answer, &valid_refs) {
+                fabricated_set.insert(f);
+            }
         }
-    }
-    citations_data.citations.retain(|c| {
-        if valid_refs.iter().any(|r| r == &c.ref_key) {
-            true
-        } else {
-            fabricated_set.insert(c.ref_key.clone());
-            false
-        }
-    });
-    let mut fabricated_citations: Vec<String> = fabricated_set.into_iter().collect();
-    fabricated_citations.sort();
+        citations_data.citations.retain(|c| {
+            if valid_refs.iter().any(|r| r == &c.ref_key) {
+                true
+            } else {
+                fabricated_set.insert(c.ref_key.clone());
+                false
+            }
+        });
+        let mut fabricated: Vec<String> = fabricated_set.into_iter().collect();
+        fabricated.sort();
+        fabricated
+    };
 
     Ok(RunAuditView {
         id: run.id,
@@ -483,6 +501,7 @@ async fn build_run_audit(firm_id: i64, run: &AgentRun, is_owner: bool) -> larave
         citations: citations_data.citations,
         has_uncited_claims: citations_data.has_uncited_claims,
         fabricated_citations,
+        citation_verification_unavailable: has_legacy_tool_calls,
         error_code: run.error_code.clone(),
         token_budget: run.token_budget,
         tokens_used: run.tokens_used,

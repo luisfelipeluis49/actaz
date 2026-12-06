@@ -56,6 +56,7 @@ interface RunAuditView {
     citations: CitationItem[];
     has_uncited_claims: boolean;
     fabricated_citations: string[];
+    citation_verification_unavailable: boolean;
     error_code: string | null;
     token_budget: number;
     tokens_used: number;
@@ -297,6 +298,14 @@ export default function AssistenteAudit({ firm_name, is_owner, session, runs }: 
                                     >
                                         {run.answer}
                                     </div>
+                                    {run.citation_verification_unavailable && (
+                                        <p
+                                            role="note"
+                                            className="rounded bg-slate-100 px-3 py-2 text-xs text-slate-700"
+                                        >
+                                            {text.citationVerificationUnavailable}
+                                        </p>
+                                    )}
                                     {run.has_uncited_claims && (
                                         <p
                                             role="note"

@@ -2184,7 +2184,7 @@ async fn audit_exports_respect_ownership_and_csv_escaping(app: Application) -> l
         subtask_id: subtask.id,
         tool_name: "get_case_summary".to_string(),
         argument_ids_json: json!({ "legal_case_id": case_row.id }).to_string(),
-        cited_refs_json: json!([format!("processo:{}", case_row.id)]).to_string(),
+        cited_refs_json: Some(json!([format!("processo:{}", case_row.id)]).to_string()),
         outcome: "ok".to_string(),
         result_encrypted: Some("{}".to_string()),
         created_at: laravel::now().timestamp(),
@@ -2223,6 +2223,38 @@ async fn audit_exports_respect_ownership_and_csv_escaping(app: Application) -> l
     assert!(!auditor_body.contains("SEGREDO_RESPOSTA_DONO"));
     assert!(auditor_body.contains("req-export-1"));
     assert!(auditor_body.contains(&format!("processo:{}", case_row.id)));
+
+    // Non-owner auditor CSV omits prompt and answer, and logs export too.
+    let auditor_csv = app.get(&csv_url).acting_as(&admin).await;
+    auditor_csv
+        .assert_status(200)
+        .assert_header("cache-control", "private, no-store");
+
+    let export_logs = ActivityLog::query()
+        .filter(
+            ActivityLog::firm_id.eq(firm.id)
+                & ActivityLog::user_id.eq(admin.id)
+                & ActivityLog::action.eq("agent_run.audit_exported")
+                & ActivityLog::subject_id.eq(run.id),
+        )
+        .order_by(ActivityLog::id.asc())
+        .get()
+        .await?;
+    assert_eq!(export_logs.len(), 2);
+    let mut formats: Vec<String> = export_logs
+        .iter()
+        .filter_map(|l| l.metadata["format"].as_str().map(str::to_string))
+        .collect();
+    formats.sort();
+    assert_eq!(formats, vec!["csv".to_string(), "json".to_string()]);
+    for log in &export_logs {
+        let meta = log.metadata.to_string();
+        assert!(!meta.contains("SEGREDO_PROMPT_DONO"));
+        assert!(!meta.contains("SEGREDO_RESPOSTA_DONO"));
+        assert_eq!(log.metadata["session_id"], session.id);
+        assert_eq!(log.metadata["session_user_id"], owner.id);
+        assert_eq!(log.metadata["run_id"], run.id);
+    }
 
     // CSV never includes prompt or answer even for owner, and escapes leading '=' formula chars.
     let owner_csv = app.get(&csv_url).acting_as(&owner).await;
@@ -2314,6 +2346,17 @@ async fn erasure_and_sealing_scrub_runs_that_touched_case_via_tool_calls(app: Ap
         .get()
         .await?;
     assert_eq!(linked_rows.len(), 1);
+
+    let cid = case_to_seal.id;
+    let rid = unlinked_run.id;
+    let plain_update_case_link =
+        db::query!("UPDATE agent_tool_call_cases SET legal_case_id = {cid} WHERE run_id = {rid}")
+            .update()
+            .await;
+    assert!(
+        plain_update_case_link.is_err(),
+        "agent_tool_call_cases must reject plain UPDATE via append-only trigger"
+    );
 
     let text_before_seal = case_to_seal.text();
     case_to_seal.write_text(text_before_seal, true).await?;
@@ -2476,6 +2519,99 @@ async fn fabricated_citations_are_flagged_in_run_and_audit(app: Application) -> 
     let body = export.text().to_owned();
     assert!(body.contains("prazo:999999"));
     assert!(body.contains(&format!("processo:{case_id}")));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn legacy_runs_without_cited_refs_keep_stored_citations_and_skip_fabricated_check(
+    app: Application,
+) -> laravel::Result<()> {
+    let (firm, admin, _) = setup_firm_and_admin(&app).await?;
+    let case_row = create!(LegalCase::factory() {
+        firm_id: firm.id,
+        title: "Processo Legado",
+        responsible_user_id: Some(admin.id),
+    })
+    .await?;
+
+    let session = create!(AgentSession {
+        firm_id: firm.id,
+        user_id: admin.id,
+        legal_case_id: Some(case_row.id),
+        title_encrypted: "Sessão pré-000510".to_string(),
+    })
+    .await?;
+    let ref_key = format!("processo:{}", case_row.id);
+    let run = create!(AgentRun {
+        firm_id: firm.id,
+        session_id: session.id,
+        user_id: admin.id,
+        legal_case_id: Some(case_row.id),
+        status: "completed".to_string(),
+        prompt_encrypted: "Resuma o processo".to_string(),
+        answer_encrypted: Some(format!("Resumo conforme [{ref_key}].")),
+        citations_json_encrypted: Some(
+            json!({
+                "citations": [{
+                    "ref_key": ref_key,
+                    "kind": "processo",
+                    "id": case_row.id,
+                    "label": format!("Processo #{}: Processo Legado", case_row.id),
+                    "href": format!("/erp/juridico/cases/{}", case_row.id),
+                }],
+                "has_uncited_claims": false
+            })
+            .to_string(),
+        ),
+        token_budget: 10_000,
+        tokens_used: 40,
+    })
+    .await?;
+    let subtask = create!(AgentSubtask {
+        firm_id: firm.id,
+        run_id: run.id,
+        agent_type: "processo".to_string(),
+        status: "done".to_string(),
+        objective_encrypted: "Ler caso".to_string(),
+        steps_used: 1,
+        tokens_used: 20,
+    })
+    .await?;
+    create!(AgentToolCall {
+        firm_id: firm.id,
+        run_id: run.id,
+        subtask_id: subtask.id,
+        tool_name: "get_case_summary".to_string(),
+        argument_ids_json: json!({ "legal_case_id": case_row.id }).to_string(),
+        cited_refs_json: None,
+        outcome: "ok".to_string(),
+        result_encrypted: Some("{}".to_string()),
+        created_at: laravel::now().timestamp(),
+    })
+    .await?;
+
+    let audit_res = app
+        .get(format!("/erp/juridico/agentes/{}/auditoria", session.id))
+        .acting_as(&admin)
+        .await;
+    audit_res.assert_status(200);
+    let audit_body = audit_res.text().to_owned();
+    assert!(audit_body.contains("\"citation_verification_unavailable\":true"));
+    assert!(audit_body.contains(&ref_key));
+
+    let json_res = app
+        .get(format!(
+            "/erp/juridico/agentes/{}/runs/{}/auditoria.json",
+            session.id, run.id
+        ))
+        .acting_as(&admin)
+        .await;
+    json_res.assert_status(200);
+    let json_val: serde_json::Value = serde_json::from_str(&json_res.text()).expect("valid json");
+    assert_eq!(json_val["citation_verification_unavailable"], true);
+    assert_eq!(json_val["fabricated_citations"], json!([]));
+    assert_eq!(json_val["citation_refs"], json!([ref_key]));
 
     Ok(())
 }

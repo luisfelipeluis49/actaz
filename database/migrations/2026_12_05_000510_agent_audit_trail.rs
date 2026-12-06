@@ -14,7 +14,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             ADD COLUMN tier TEXT,
             ADD COLUMN latency_ms BIGINT",
         "ALTER TABLE agent_tool_calls
-            ADD COLUMN cited_refs_json TEXT NOT NULL DEFAULT '[]'",
+            ADD COLUMN cited_refs_json TEXT",
         "ALTER TABLE agent_tool_calls
             ADD CONSTRAINT agent_tool_calls_firm_id_id_key UNIQUE (firm_id, id)",
         "CREATE TABLE agent_tool_call_cases (
@@ -30,6 +30,21 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         )",
         "CREATE INDEX agent_tool_call_cases_case_run
             ON agent_tool_call_cases (firm_id, legal_case_id, run_id)",
+        "CREATE FUNCTION agent_tool_call_cases_append_only() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF TG_OP = 'DELETE'
+                   AND coalesce(current_setting('actaz.erasure', true), '') = 'on' THEN
+                    RETURN OLD;
+                END IF;
+                RAISE EXCEPTION 'agent tool call cases are append-only';
+            END;
+        $$",
+        "CREATE TRIGGER agent_tool_call_cases_append_only
+            BEFORE UPDATE OR DELETE ON agent_tool_call_cases
+            FOR EACH ROW EXECUTE FUNCTION agent_tool_call_cases_append_only()",
+        "CREATE TRIGGER agent_tool_call_cases_no_truncate
+            BEFORE TRUNCATE ON agent_tool_call_cases
+            FOR EACH STATEMENT EXECUTE FUNCTION agent_tool_call_cases_append_only()",
     ] {
         tx.query(sql).statement().await?;
     }

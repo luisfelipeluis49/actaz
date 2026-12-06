@@ -154,7 +154,7 @@ pub async fn execute_tool(
         subtask_id,
         tool_name: call.name.clone(),
         argument_ids_json,
-        cited_refs_json,
+        cited_refs_json: Some(cited_refs_json),
         outcome: output.outcome.to_string(),
         result_encrypted: Some(output.result.to_string()),
         created_at: laravel::now().timestamp(),

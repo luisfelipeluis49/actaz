@@ -67,6 +67,8 @@ export const assistenteText = {
     toolCallsTitle: 'Chamadas de ferramentas',
     toolCallsEmpty: 'Nenhuma chamada de ferramenta registrada.',
     fabricatedNotice: 'Atenção: a resposta citou referências não retornadas pelas ferramentas desta execução:',
+    citationVerificationUnavailable:
+        'Verificação de citações indisponível para execuções anteriores à auditoria completa.',
     uncitedHighlight: 'Afirmação jurídica sem fonte vinculada detectada.',
     llmTierLabel: 'Camada',
     llmProviderLabel: 'Provedor',
