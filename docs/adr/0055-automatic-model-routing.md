@@ -74,4 +74,4 @@ Rate-limit (`429`) and `model_not_found` fallbacks across `GEMINI_CHAT_MODELS` r
 
 - Default agent runs use `Fast` for simple subagent lookups and `Balanced` for orchestration, synthesis, and multimodal calls without extra classification latency.
 - Firms can bound cost via `ai_max_tier` and `ai_monthly_token_budget` with deterministic degradation or refusal.
-- Document validation (#60, PR #163) was still in review at implementation time and will adopt `agent_routing::select(RoutingPurpose::ValidacaoDocumento, ...)` in a follow-up after merge.
+- Document validation (#60) and Vault transcription (#57) both route through `agent_routing::select(...)` (`ValidacaoDocumento` and `Transcricao`).
