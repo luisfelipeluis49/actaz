@@ -12,6 +12,8 @@ pub struct ContactInteraction {
     pub contact_id: i64,
     pub author_user_id: Option<i64>,
     pub channel: Option<String>,
+    #[default]
+    pub entry_point: Option<String>,
     pub kind: String,
     pub direction: String,
     pub occurred_at: Timestamp,

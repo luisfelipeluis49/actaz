@@ -15,6 +15,7 @@ pub mod retention;
 pub mod bank_reconciliation;
 pub mod case_expenses;
 pub mod case_fees;
+pub mod channel_capture;
 pub mod client_funds;
 pub mod connectors;
 pub mod contact_intake;

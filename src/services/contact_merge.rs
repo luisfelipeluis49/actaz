@@ -144,6 +144,29 @@ pub async fn merge(user: &User, firm_id: i64, source_id: i64, target_id: i64) ->
         move_rows!("intake_checklists", "checklists");
         move_rows!("legal_cases", "legal_cases");
         move_rows!("domicilio_clients", "domicilio_clients");
+        let capture_entries = tx
+            .query(
+                "UPDATE channel_capture_entries
+                 SET contact_id = $3, potential_duplicate = FALSE, duplicate_candidate_ids = '[]'::jsonb, updated_at = now()
+                 WHERE firm_id = $1 AND contact_id = $2",
+            )
+            .bind(firm_id)
+            .bind(source_id)
+            .bind(target_id)
+            .update()
+            .await?;
+        tx.query(
+            "UPDATE channel_capture_entries
+             SET potential_duplicate = FALSE, duplicate_candidate_ids = '[]'::jsonb, updated_at = now()
+             WHERE firm_id = $1 AND contact_id = $3 AND potential_duplicate = TRUE
+               AND duplicate_candidate_ids @> to_jsonb($2::bigint)",
+        )
+        .bind(firm_id)
+        .bind(source_id)
+        .bind(target_id)
+        .update()
+        .await?;
+        moved.insert("channel_capture_entries".into(), json!(capture_entries));
         let finance_documents = tx.query("SELECT count(*) FROM finance_contact_documents WHERE firm_id=$1 AND contact_id=$2")
             .bind(firm_id).bind(source_id).scalar::<i64>().await?.unwrap_or(0);
         tx.query("INSERT INTO finance_contact_documents(firm_id,contact_id,document_kind,document_encrypted,updated_by,updated_at)

@@ -383,6 +383,7 @@ async fn process(
         "[eliminado]",
     ))
     .await?;
+    crate::services::channel_capture::scrub_for_contact(firm_id, contact_id).await?;
 
     let action = if client {
         query!(

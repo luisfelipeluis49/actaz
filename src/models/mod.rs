@@ -6,6 +6,7 @@ pub mod calendar_entry;
 pub mod case_expense;
 pub mod case_fee;
 pub mod case_member;
+pub mod channel_capture;
 pub mod connector;
 pub mod contact;
 pub mod contact_consent;
@@ -68,6 +69,7 @@ pub use case_fee::{
     SucumbenciaSplitAgreementPolicy,
 };
 pub use case_member::{CaseMember, CaseMemberPolicy};
+pub use channel_capture::{ChannelCaptureEntry, ChannelCaptureEntryPolicy};
 pub use connector::{
     ConnectorAuditLog, ConnectorConnection, ConnectorOAuthState, ConnectorPolicy, PROVIDER_MICROSOFT_365,
     STATUS_CONNECTED, STATUS_RECONNECT_REQUIRED, USE_CONNECTORS_PERMISSION,

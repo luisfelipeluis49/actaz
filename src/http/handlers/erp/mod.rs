@@ -3,6 +3,7 @@ use laravel::inertia::{self, Page, props};
 
 pub mod publication_ops;
 
+pub mod capture;
 pub mod client_funds;
 pub mod contact_interactions;
 pub mod contacts;

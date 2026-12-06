@@ -66,44 +66,29 @@ async fn duplicate_form_preserves_response_and_stores_evidence(app: Application)
     let firm_id = seed(&app).await?;
     let first = submission(&app, "dedupe@example.test", "11999876543", "0").await;
     first.assert_redirect_back_without_errors();
-    let contact = contact(firm_id, "dedupe@example.test").await?;
+    let victim = contact(firm_id, "dedupe@example.test").await?;
     let duplicate = submission(&app, "DEDUPE@example.test", "11988765432", "1").await;
     duplicate.assert_redirect_back_without_errors();
     assert_public_responses_equal(&first, &duplicate);
-    let id = contact.id;
-    app.assert_database_missing(
-        "contacts",
-        json!({ "firm_id": firm_id, "email": "DEDUPE@example.test" }),
-    )
-    .await;
+    let id = victim.id;
+    let second = contact(firm_id, "DEDUPE@example.test").await?;
+    assert_ne!(second.id, id);
     app.assert_database_has("contacts", json!({ "id": id, "phone": "11999876543" }))
         .await;
-    let (interaction_id, opportunity_id, summary) = query!(
-        "SELECT id, opportunity_id, summary FROM contact_interactions WHERE firm_id = {firm_id}
-         AND contact_id = {id} AND channel = 'website_form' AND direction = 'entrada'"
-    )
-    .select_one_as::<(i64, i64, String)>()
-    .await?
-    .unwrap();
-    assert_eq!(
-        laravel::crypt::decrypt_string(&summary)?,
-        "Contato pelo site\n\nPreciso revisar um contrato."
-    );
-    let follow_ups = query!("SELECT count(*) FROM follow_ups WHERE firm_id = {firm_id} AND contact_id = {id}")
-        .scalar::<i64>()
-        .await?;
-    let cancelled = query!(
-        "SELECT count(*) FROM follow_ups WHERE firm_id = {firm_id} AND contact_id = {id}
-                            AND status = 'cancelled' AND cancel_reason = 'replied'"
-    )
-    .scalar::<i64>()
-    .await?;
-    assert_eq!(follow_ups, Some(3));
-    assert_eq!(cancelled, follow_ups);
+    let victim_interactions =
+        query!("SELECT count(*) FROM contact_interactions WHERE firm_id = {firm_id} AND contact_id = {id}")
+            .scalar::<i64>()
+            .await?;
+    assert_eq!(victim_interactions, Some(0));
+    let victim_consents =
+        query!("SELECT count(*) FROM contact_consents WHERE firm_id = {firm_id} AND contact_id = {id}")
+            .scalar::<i64>()
+            .await?;
+    assert_eq!(victim_consents, Some(0));
     for purpose in ["newsletter", "service_sensitive_data"] {
         let (ip, agent, hash) = query!(
             "SELECT ip_address, user_agent, text_hash FROM contact_consents
-             WHERE firm_id = {firm_id} AND contact_id = {id} AND purpose = {purpose}
+             WHERE firm_id = {firm_id} AND contact_id = {second.id} AND purpose = {purpose}
              AND text_version = '2026-12-04.v1' AND status = 'active' AND recorded_at IS NOT NULL"
         )
         .select_one_as::<(String, String, String)>()
@@ -113,14 +98,23 @@ async fn duplicate_form_preserves_response_and_stores_evidence(app: Application)
         assert_eq!(laravel::crypt::decrypt_string(&agent)?, "CRM integration test");
         assert_eq!(hash.len(), 64);
     }
-    app.assert_database_has("activity_log", json!({ "firm_id": firm_id, "action": "crm.contact.duplicate_attached",
-        "metadata": { "contact_id": id, "opportunity_id": opportunity_id, "interaction_id": interaction_id, "matched_by": "email" } })).await;
+    app.assert_database_has(
+        "channel_capture_entries",
+        json!({
+            "firm_id": firm_id,
+            "contact_id": second.id,
+            "channel": "website_form",
+            "potential_duplicate": true,
+        }),
+    )
+    .await;
     Ok(())
 }
 
 #[laravel::test]
 async fn chatbot_matches_phone_and_email_wins_over_phone(app: Application) -> laravel::Result<()> {
     let firm_id = seed(&app).await?;
+    let admin = member("admin").await?;
     submission(&app, "phone@example.test", "11999876543", "0")
         .await
         .assert_redirect_back_without_errors();
@@ -129,27 +123,61 @@ async fn chatbot_matches_phone_and_email_wins_over_phone(app: Application) -> la
         .assert_redirect_back_without_errors();
     let by_phone = contact(firm_id, "phone@example.test").await?.id;
     let by_email = contact(firm_id, "email@example.test").await?.id;
-    for (email, id) in [("new@example.test", by_phone), ("email@example.test", by_email)] {
-        app.post("/chatbot/leads")
-            .from("/")
-            .form([
-                ("name", "Contato Teste"),
-                ("email", email),
-                ("phone", "+55 (11) 99987-6543"),
-                ("subject", "Contrato"),
-                ("description", "Solicitação de revisão."),
-                ("privacy_acknowledged", "1"),
-            ])
-            .await
-            .assert_redirect_back_without_errors();
-        app.assert_database_has(
-            "contact_interactions",
-            json!({ "firm_id": firm_id, "contact_id": id, "channel": "website_chatbot" }),
-        )
-        .await;
-    }
-    app.assert_database_missing("contacts", json!({ "firm_id": firm_id, "email": "new@example.test" }))
-        .await;
+
+    // Anonymous chatbot submission creates a separate flagged contact without touching existing leads
+    app.post("/chatbot/leads")
+        .from("/")
+        .form([
+            ("name", "Contato Teste"),
+            ("email", "new@example.test"),
+            ("phone", "+55 (11) 99987-6543"),
+            ("subject", "Contrato"),
+            ("description", "Solicitação de revisão."),
+            ("privacy_acknowledged", "1"),
+        ])
+        .await
+        .assert_redirect_back_without_errors();
+    let flagged = contact(firm_id, "new@example.test").await?;
+    app.assert_database_has(
+        "channel_capture_entries",
+        json!({
+            "firm_id": firm_id,
+            "contact_id": flagged.id,
+            "channel": "website_chatbot",
+            "potential_duplicate": true,
+        }),
+    )
+    .await;
+    assert_eq!(
+        query!("SELECT count(*) FROM contact_interactions WHERE firm_id = {firm_id} AND contact_id = {by_phone}")
+            .scalar::<i64>()
+            .await?,
+        Some(0)
+    );
+
+    // Verified staff entry matches email over phone
+    app::services::channel_capture::capture(
+        firm_id,
+        app::services::channel_capture::CaptureChannel::Manual,
+        app::services::channel_capture::CaptureSender {
+            name: Some("Contato Teste".to_owned()),
+            email: Some("email@example.test".to_owned()),
+            email_verified: true,
+            phone: Some("+55 (11) 99987-6543".to_owned()),
+            phone_verified: true,
+            ..Default::default()
+        },
+        app::services::channel_capture::CapturePayload {
+            actor_user_id: Some(admin.id),
+            ..Default::default()
+        },
+    )
+    .await?;
+    app.assert_database_has(
+        "contact_interactions",
+        json!({ "firm_id": firm_id, "contact_id": by_email, "channel": "manual" }),
+    )
+    .await;
     Ok(())
 }
 
@@ -227,7 +255,14 @@ async fn simultaneous_submissions_create_one_lead(app: Application) -> laravel::
     let count = query!("SELECT count(*) FROM contacts WHERE firm_id = {firm_id} AND email = {email}")
         .scalar::<i64>()
         .await?;
-    assert_eq!(count, Some(1));
+    assert_eq!(count, Some(2));
+    let flagged = query!(
+        "SELECT count(*) FROM channel_capture_entries
+         WHERE firm_id = {firm_id} AND potential_duplicate = TRUE"
+    )
+    .scalar::<i64>()
+    .await?;
+    assert_eq!(flagged, Some(1));
     Ok(())
 }
 
@@ -321,6 +356,7 @@ async fn merge_moves_evidence_preserves_target_and_keeps_oldest_series(app: Appl
                 "client_fund_statements": 0,
                 "client_fund_bank_details": 0,
                 "collection_outbox": 0,
+                "channel_capture_entries": 1,
                 "legal_cases": 0, "domicilio_clients": 0 } } }),
     )
     .await;
@@ -451,31 +487,37 @@ async fn phone_match_records_consent_for_submitted_email(app: Application) -> la
     submission(&app, "old@example.test", phone, "0")
         .await
         .assert_redirect_back_without_errors();
-    let id = contact(firm_id, "old@example.test").await?.id;
+    let old_id = contact(firm_id, "old@example.test").await?.id;
     submission(&app, "NEW@example.test", phone, "1")
         .await
         .assert_redirect_back_without_errors();
+    let new_id = contact(firm_id, "NEW@example.test").await?.id;
+    assert_ne!(old_id, new_id);
     let purpose = ConsentPurpose::Newsletter;
     assert!(
-        active_grant_for(firm_id, id, purpose, "old@example.test")
+        active_grant_for(firm_id, old_id, purpose, "old@example.test")
             .await?
             .is_none()
     );
-    let grant = active_grant_for(firm_id, id, purpose, "new@example.test")
+    assert!(
+        active_grant_for(firm_id, old_id, purpose, "new@example.test")
+            .await?
+            .is_none()
+    );
+    let grant = active_grant_for(firm_id, new_id, purpose, "new@example.test")
         .await?
         .unwrap();
     assert_eq!(grant.authorized_address.as_deref(), Some("new@example.test"));
-    submission(&app, "another@example.test", phone, "1")
-        .await
-        .assert_redirect_back_without_errors();
     let admin = member("admin").await?;
-    app.delete(format!("/erp/crm/contacts/{id}/consents/newsletter"))
+    app.delete(format!("/erp/crm/contacts/{new_id}/consents/newsletter"))
         .acting_as(&admin)
         .await
-        .assert_redirect_to(format!("/erp/crm/contacts/{id}"));
-    for email in ["new@example.test", "another@example.test"] {
-        assert!(active_grant_for(firm_id, id, purpose, email).await?.is_none());
-    }
+        .assert_redirect_to(format!("/erp/crm/contacts/{new_id}"));
+    assert!(
+        active_grant_for(firm_id, new_id, purpose, "new@example.test")
+            .await?
+            .is_none()
+    );
     Ok(())
 }
 
