@@ -43,6 +43,7 @@ pub mod publication_reviews;
 // Retention, erasure and lifting the secrecy (#105)
 pub mod case_releases;
 // Domicílio Judicial Eletrônico for client companies (#82)
+pub mod document_templates;
 pub mod domicilio;
 pub mod erasure_requests;
 pub mod external_files;
