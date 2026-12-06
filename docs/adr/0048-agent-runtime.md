@@ -62,7 +62,7 @@ All prompts, plans, outputs, messages, citations, and tool results are encrypted
 
 **Retention and Erasure:**
 - Sessions and runs are user-private and firm-scoped; user removal revokes access immediately.
-- Case erasure (#105) and retention sweeps treat `agent_sessions` / `agent_runs` linked to an erased case as eligible for scrubbing encrypted payloads while keeping `agent_tool_calls` append-only audit metadata (IDs and outcomes only, never sealed-case content).
+- Case erasure (#105) and retention sweeps (as well as member removal) scrub encrypted payloads across `agent_sessions`, `agent_runs`, `agent_subtasks`, `agent_messages`, and `agent_tool_calls.result_encrypted` (under the transaction-local `actaz.erasure` GUC) while keeping `agent_tool_calls` append-only audit metadata (IDs, tool name, outcome, timestamp) intact.
 - Session pages render with Inertia `encrypt_history(true)` and `Cache-Control: private, no-store`.
 
 ## Consequences

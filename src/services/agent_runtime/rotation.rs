@@ -60,7 +60,7 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
             .await?;
         let rotated = rotate_single_column(
             tx,
-            "SELECT id, firm_id, result_encrypted AS value FROM agent_tool_calls WHERE id > $1 ORDER BY id LIMIT 100 FOR UPDATE",
+            "SELECT id, firm_id, result_encrypted AS value FROM agent_tool_calls WHERE id > $1 AND result_encrypted IS NOT NULL ORDER BY id LIMIT 100 FOR UPDATE",
             "UPDATE agent_tool_calls SET result_encrypted = $1 WHERE firm_id = $2 AND id = $3",
         )
         .await;

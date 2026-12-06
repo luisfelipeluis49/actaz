@@ -846,7 +846,7 @@ async fn sealed_case_never_leaks_to_provider_requests(app: Application) -> larav
     assert_eq!(tool_calls.len(), 5);
     for tc in &tool_calls {
         assert_eq!(tc.outcome, "sealed_placeholder");
-        let res_text = tc.result_encrypted.as_str();
+        let res_text = tc.result_encrypted.as_ref().map(|e| e.as_str()).unwrap_or("");
         for secret in forbidden {
             assert!(
                 !res_text.contains(secret),
@@ -1450,7 +1450,7 @@ async fn append_only_trigger_blocks_plain_update_and_key_rotation_rewraps_all_fi
         tool_name: "get_case_summary".to_string(),
         argument_ids_json: "{}".to_string(),
         outcome: "ok".to_string(),
-        result_encrypted: "temp".to_string(),
+        result_encrypted: Some("temp".to_string()),
         created_at: laravel::now().timestamp(),
     })
     .await?;
@@ -1531,8 +1531,8 @@ async fn append_only_trigger_blocks_plain_update_and_key_rotation_rewraps_all_fi
     assert_eq!(m_after.content_encrypted.as_str(), "Mensagem antiga");
 
     let tc_after = AgentToolCall::find_or_fail(tc_id).await?;
-    assert!(!tc_after.result_encrypted.uses_previous_key());
-    assert_eq!(tc_after.result_encrypted.as_str(), "{\"ok\":true}");
+    assert!(!tc_after.result_encrypted.as_ref().unwrap().uses_previous_key());
+    assert_eq!(tc_after.result_encrypted.as_ref().unwrap().as_str(), "{\"ok\":true}");
 
     Ok(())
 }
@@ -1608,7 +1608,7 @@ async fn retention_and_member_removal_scrub_agent_payloads_while_keeping_tool_au
         tool_name: "get_case_summary".to_string(),
         argument_ids_json: json!({ "legal_case_id": archived_case.id }).to_string(),
         outcome: "ok".to_string(),
-        result_encrypted: "{}".to_string(),
+        result_encrypted: Some("{\"excerpt\":\"caso\"}".to_string()),
         created_at: laravel::now().timestamp(),
     })
     .await?;
@@ -1630,6 +1630,28 @@ async fn retention_and_member_removal_scrub_agent_payloads_while_keeping_tool_au
         answer_encrypted: Some("Resposta Membro".to_string()),
         token_budget: 1000,
         tokens_used: 10,
+    })
+    .await?;
+    let member_subtask = create!(AgentSubtask {
+        firm_id: firm.id,
+        run_id: member_run.id,
+        agent_type: "processo".to_string(),
+        status: "done".to_string(),
+        objective_encrypted: "Objetivo Membro".to_string(),
+        output_encrypted: Some("Saída Membro".to_string()),
+        steps_used: 1,
+        tokens_used: 10,
+    })
+    .await?;
+    let member_tc = create!(AgentToolCall {
+        firm_id: firm.id,
+        run_id: member_run.id,
+        subtask_id: member_subtask.id,
+        tool_name: "get_case_summary".to_string(),
+        argument_ids_json: "{}".to_string(),
+        outcome: "ok".to_string(),
+        result_encrypted: Some("{\"excerpt\":\"membro\"}".to_string()),
+        created_at: laravel::now().timestamp(),
     })
     .await?;
 
@@ -1661,10 +1683,9 @@ async fn retention_and_member_removal_scrub_agent_payloads_while_keeping_tool_au
             .as_str(),
         "[eliminado]"
     );
-    assert_eq!(
-        AgentToolCall::find_or_fail(case_tc.id).await?.tool_name,
-        "get_case_summary"
-    );
+    let purged_tc = AgentToolCall::find_or_fail(case_tc.id).await?;
+    assert_eq!(purged_tc.tool_name, "get_case_summary");
+    assert!(purged_tc.result_encrypted.is_none());
 
     Box::pin(app::services::member_removal::remove(&membership)).await?;
     assert_eq!(
@@ -1677,6 +1698,9 @@ async fn retention_and_member_removal_scrub_agent_payloads_while_keeping_tool_au
     let removed_run = AgentRun::find_or_fail(member_run.id).await?;
     assert_eq!(removed_run.prompt_encrypted.as_str(), "[removido]");
     assert!(removed_run.answer_encrypted.is_none());
+    let removed_tc = AgentToolCall::find_or_fail(member_tc.id).await?;
+    assert_eq!(removed_tc.tool_name, "get_case_summary");
+    assert!(removed_tc.result_encrypted.is_none());
 
     Ok(())
 }

@@ -141,6 +141,6 @@ pub struct AgentToolCall {
     pub argument_ids_json: String,
     pub outcome: String,
     #[serde(skip)]
-    pub result_encrypted: Encrypted<String>,
+    pub result_encrypted: Option<Encrypted<String>>,
     pub created_at: Timestamp,
 }

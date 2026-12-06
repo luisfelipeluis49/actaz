@@ -125,7 +125,7 @@ pub async fn execute_tool(
         tool_name: call.name.clone(),
         argument_ids_json,
         outcome: output.outcome.to_string(),
-        result_encrypted: output.result.to_string(),
+        result_encrypted: Some(output.result.to_string()),
         created_at: laravel::now().timestamp(),
     })
     .await?;

@@ -94,7 +94,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             tool_name TEXT NOT NULL,
             argument_ids_json TEXT NOT NULL,
             outcome TEXT NOT NULL CHECK (outcome IN ('ok', 'not_found', 'denied', 'sealed_placeholder', 'error')),
-            result_encrypted TEXT NOT NULL,
+            result_encrypted TEXT,
             created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
             FOREIGN KEY (firm_id, run_id) REFERENCES agent_runs(firm_id, id) ON DELETE RESTRICT,
             FOREIGN KEY (firm_id, subtask_id) REFERENCES agent_subtasks(firm_id, id) ON DELETE RESTRICT
@@ -103,7 +103,8 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         "CREATE FUNCTION agent_tool_calls_append_only() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN
                 IF TG_OP = 'UPDATE'
-                   AND coalesce(current_setting('actaz.agent_key_rotation', true), '') = 'on'
+                   AND (coalesce(current_setting('actaz.agent_key_rotation', true), '') = 'on'
+                        OR coalesce(current_setting('actaz.erasure', true), '') = 'on')
                    AND (to_jsonb(NEW) - 'result_encrypted') = (to_jsonb(OLD) - 'result_encrypted') THEN
                     RETURN NEW;
                 END IF;

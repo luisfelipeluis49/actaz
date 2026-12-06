@@ -103,8 +103,15 @@ pub async fn remove(membership: &FirmUser) -> laravel::Result<RemovalReport> {
         .await?;
 
         // Agent runtime (#52, ADR 0048): scrub encrypted payloads for the removed member's sessions/runs
-        // while keeping append-only `agent_tool_calls` metadata intact.
+        // (including `agent_tool_calls.result_encrypted` via `actaz.erasure`) while keeping metadata rows intact.
         let scrubbed_agent_payload = laravel::crypt::encrypt_string("[removido]")?;
+        db::query!(
+            "UPDATE agent_tool_calls tc SET result_encrypted = NULL \
+             FROM agent_runs r \
+             WHERE tc.run_id = r.id AND tc.firm_id = r.firm_id AND r.firm_id = {firm_id} AND r.user_id = {user_id}"
+        )
+        .update()
+        .await?;
         db::query!(
             "UPDATE agent_messages m SET content_encrypted = {scrubbed_agent_payload} \
              FROM agent_runs r \

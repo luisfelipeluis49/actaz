@@ -297,6 +297,7 @@ async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) -> laravel::R
         .select_as::<(String, String)>()
         .await?;
 
+<<<<<<< HEAD
         db::query!(
             "DELETE FROM rag_chunks rc
              WHERE (
@@ -318,9 +319,19 @@ async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) -> laravel::R
         .delete()
         .await?;
 
-        // Agent runtime (#52, ADR 0048): scrub encrypted payloads for erased cases while keeping
-        // append-only `agent_tool_calls` metadata intact.
+        // Agent runtime (#52, ADR 0048): scrub encrypted payloads for erased cases (including
+        // `agent_tool_calls.result_encrypted` via `actaz.erasure`) while keeping tool-call metadata rows intact.
         let scrubbed_agent_payload = laravel::crypt::encrypt_string("[eliminado]")?;
+        db::query!(
+            "UPDATE agent_tool_calls tc SET result_encrypted = NULL \
+             FROM agent_runs r, legal_cases c \
+             WHERE tc.run_id = r.id AND tc.firm_id = r.firm_id \
+               AND r.legal_case_id = c.id AND r.firm_id = c.firm_id \
+               AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL AND c.closed_on < {cutoff} \
+               AND ({case_id}::bigint IS NULL OR (c.id = {case_id} AND c.firm_id = {firm_id}))"
+        )
+        .update()
+        .await?;
         db::query!(
             "UPDATE agent_messages m SET content_encrypted = {scrubbed_agent_payload} \
              FROM agent_runs r, legal_cases c \
