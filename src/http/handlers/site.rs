@@ -18,7 +18,8 @@ use crate::models::firm::LegacyRevocationContact;
 use crate::models::{FaqItem, Firm, FirmSiteTheme, record_activity};
 use crate::services::agents::gemini::GeminiProvider;
 use crate::services::agents::gemini::GeminiTransport;
-use crate::services::contact_intake::{self, ConsentChoices, IntakeChannel, LeadIntake};
+use crate::services::channel_capture::{self, CaptureChannel, CapturePayload, CaptureSender};
+use crate::services::contact_intake::ConsentChoices;
 use crate::services::site_assistant::{self, Turn};
 use crate::services::site_theme::{self, AssetKind};
 use crate::support::br_phone::normalize_phone;
@@ -27,8 +28,6 @@ use crate::support::i18n::SITE_CHATBOT_NOT_CONFIGURED_PT_BR;
 /// Practice areas shown on the site: (slug, pt-BR title).
 pub use crate::support::practice_areas::PRACTICE_AREAS;
 
-const LEAD_SOURCE: &str = "website_form";
-const CHATBOT_LEAD_SOURCE: &str = "website_chatbot";
 const THANK_YOU: &str = "Recebemos sua mensagem. Em breve entraremos em contato.";
 
 pub async fn home(request: Request) -> laravel::Result<Page> {
@@ -544,13 +543,20 @@ pub async fn store_contact(request: Request) -> laravel::Result<Redirect> {
         return Ok(Redirect::back().with("status", THANK_YOU));
     }
 
-    contact_intake::record(
+    channel_capture::capture(
         firm.id,
-        IntakeChannel::web(LEAD_SOURCE, &request),
-        LeadIntake {
-            name: format!("{} {}", form.first_name, form.last_name),
+        CaptureChannel::WebsiteForm,
+        CaptureSender {
+            name: Some(format!("{} {}", form.first_name, form.last_name)),
             email: Some(form.email),
+            email_verified: true,
             phone: Some(form.phone),
+            ip_address: Some(request.ip().to_string()),
+            user_agent: request.header("user-agent").map(str::to_owned),
+            ..Default::default()
+        },
+        CapturePayload {
+            entry_point: Some("contact_form".to_owned()),
             practice_area: form.practice_area,
             subject: Some("Contato pelo site".to_owned()),
             description: form.message,
@@ -560,6 +566,8 @@ pub async fn store_contact(request: Request) -> laravel::Result<Redirect> {
                 newsletter: form.newsletter,
                 text_version: form.consent_text_version,
             },
+            needs_human_reply: true,
+            ..Default::default()
         },
     )
     .await?;
@@ -578,13 +586,20 @@ pub async fn store_booking(request: Request) -> laravel::Result<Redirect> {
         return Err(laravel::abort(422));
     };
 
-    contact_intake::record(
+    channel_capture::capture(
         firm.id,
-        IntakeChannel::web(LEAD_SOURCE, &request),
-        LeadIntake {
-            name: form.name,
+        CaptureChannel::WebsiteForm,
+        CaptureSender {
+            name: Some(form.name),
             email: Some(form.email),
+            email_verified: true,
             phone: Some(form.phone),
+            ip_address: Some(request.ip().to_string()),
+            user_agent: request.header("user-agent").map(str::to_owned),
+            ..Default::default()
+        },
+        CapturePayload {
+            entry_point: Some("booking_form".to_owned()),
             practice_area: form.practice_area,
             subject: Some(format!("Agendamento: {area_title} em {} às {}", form.date, form.time)),
             description: form.message,
@@ -594,6 +609,8 @@ pub async fn store_booking(request: Request) -> laravel::Result<Redirect> {
                 newsletter: form.newsletter,
                 text_version: form.consent_text_version,
             },
+            needs_human_reply: true,
+            ..Default::default()
         },
     )
     .await?;
@@ -640,14 +657,20 @@ pub struct ChatbotLeadForm {
 pub async fn store_chatbot_lead(request: Request) -> laravel::Result<Redirect> {
     let firm = intake_firm(&request)?;
     let form: ChatbotLeadForm = request.validate().await?;
-    contact_intake::record(
+    channel_capture::capture(
         firm.id,
-        IntakeChannel::web(CHATBOT_LEAD_SOURCE, &request),
-        LeadIntake {
-            name: form.name,
+        CaptureChannel::WebsiteChatbot,
+        CaptureSender {
+            name: Some(form.name),
             email: Some(form.email),
+            email_verified: true,
             phone: form.phone,
-            practice_area: None,
+            ip_address: Some(request.ip().to_string()),
+            user_agent: request.header("user-agent").map(str::to_owned),
+            ..Default::default()
+        },
+        CapturePayload {
+            entry_point: Some("chatbot_lead".to_owned()),
             subject: Some(form.subject),
             description: Some(form.description),
             privacy_acknowledged: form.privacy_acknowledged,
@@ -656,6 +679,8 @@ pub async fn store_chatbot_lead(request: Request) -> laravel::Result<Redirect> {
                 newsletter: form.newsletter,
                 text_version: form.consent_text_version,
             },
+            needs_human_reply: true,
+            ..Default::default()
         },
     )
     .await?;

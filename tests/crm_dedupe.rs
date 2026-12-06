@@ -321,6 +321,7 @@ async fn merge_moves_evidence_preserves_target_and_keeps_oldest_series(app: Appl
                 "client_fund_statements": 0,
                 "client_fund_bank_details": 0,
                 "collection_outbox": 0,
+                "channel_capture_entries": 1,
                 "legal_cases": 0, "domicilio_clients": 0 } } }),
     )
     .await;

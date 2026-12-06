@@ -1,0 +1,54 @@
+# ADR 0061: Multichannel Capture Unification
+
+- **Status:** Accepted
+- **Date:** 2026-12-06
+- **Issue:** [#64](https://github.com/luisfelipeluis49/actaz/issues/64)
+- **Related:** [ADR 0021](0021-crm-intake-and-consent.md) (CRM intake & consent), [ADR 0030](0030-crm-retention-and-erasure.md) (CRM retention & erasure), [ADR 0031](0031-crm-contact-deduplication.md) (CRM contact deduplication), [ADR 0057](0057-whatsapp-cloud-api-onboarding.md) (WhatsApp onboarding), [ADR 0058](0058-client-portal.md) (Client portal), [ADR 0060](0060-whatsapp-ai-assistant.md) (WhatsApp AI assistant)
+
+## Context
+
+Leads and contact interactions arrive from five channels already tracked in `crm_reports::CHANNELS`: `manual`, `website_form`, `website_chatbot`, `whatsapp`, and `client_portal`. Previously each channel wrote contacts, interactions, and consents through separate paths without a unified inbox, consistent identity matching, or per-source flood protection.
+
+## Decision
+
+### 1. Single Capture Contract (`src/services/channel_capture/`)
+
+All five channels call `channel_capture::capture(firm_id, channel, sender, payload) -> CaptureOutcome`:
+- `CaptureOutcome` returns `{ entry_id, contact_id, interaction_id, created_contact, matched_by, potential_duplicate, duplicate_candidate_ids, consent_state }`.
+- `src/services/agents/` remains untouched (2 files); no LLM call is added.
+
+### 2. Identity Matching Order & Ambiguity
+
+Matching is strictly scoped to `firm_id` and excludes anonymized contacts (`anonymized_at IS NULL`):
+1. **Verified email** (`normalize_email`, when `sender.email_verified` is true)
+2. **Normalized Brazilian phone** (`support::br_phone::normalize_phone`)
+3. **Document (CPF/CNPJ)** (11 or 14 digits compared against `contacts.tax_document_encrypted` and `finance_contact_documents.document_encrypted`)
+4. **Name-only matching is never performed.**
+
+For `manual`, `website_form`, and `website_chatbot`, matching targets open non-client leads (ADR 0031). For `whatsapp`, matching covers all non-anonymized contacts (including clients). For `client_portal`, sessions imply an existing contact (`MatchedBy::ContactId`) and never create a new lead.
+
+When more than one contact matches on the winning identifier, capture never auto-merges: it attaches to the highest-priority candidate, sets `potential_duplicate = true`, stores `duplicate_candidate_ids` on `channel_capture_entries`, and logs `crm.contact.potential_duplicate_flagged` for staff review via `contact_merge::merge`.
+
+### 3. Consent Mirroring & Opt-Out
+
+- `contact_consents` accepts all unified channels (`whatsapp`, `client_portal`, `manual`, `website_form`, `website_chatbot`, `telefone`, `presencial`, `staff`) and the `whatsapp_messaging` purpose.
+- A channel never creates business-initiated messaging permission (`whatsapp_messaging`) by itself; inbound WhatsApp messages open only the 24-hour customer service window without setting `opted_in_at`.
+- Explicit opt-in/opt-out (`whatsapp_opt_in`) mirrors into `contact_consents` (`whatsapp_messaging`) and `whatsapp_threads.opted_out_at`. Opt-out on any channel (`SAIR`/`PARAR` on WhatsApp or staff revocation in CRM) is honoured across all channels.
+
+### 4. Source Attribution, Idempotency & Caps
+
+- `contact_interactions` records `channel`, `entry_point`, and `occurred_at`.
+- `channel_capture_entries` stores no message text (all text remains in existing encrypted columns on `contacts`, `contact_interactions`, and `whatsapp_messages`).
+- Capture is idempotent per `(firm_id, channel, external_id)` via a unique index on `channel_capture_entries`.
+- New-contact creation enforces an atomic per-`(firm_id, channel, window_hour)` cap (`DEFAULT_HOURLY_CONTACT_CAP = 60`) in `channel_capture_hourly_caps` using `INSERT ... ON CONFLICT DO UPDATE ... WHERE created_count < cap RETURNING created_count`, returning `429` when exceeded.
+
+### 5. Unified Staff Inbox ("Entradas")
+
+- `GET /erp/crm/captura` (permission `crm.contacts.view`, Inertia `Erp/Crm/Capture`, `encrypt_history(true)`, `Cache-Control: private, no-store`) lists captured entries chronologically with channel badges, filters (`canal`, `status`, `atribuido`, `duplicado`, `resposta`), `potential_duplicate` and `needs_human_reply` markers, and links to `/erp/crm/contacts/{id}`, `/erp/crm/whatsapp/{thread_id}`, and `/erp/juridico/cases/{case_id}`.
+- `POST /erp/crm/captura/{id}/atribuir` and `POST /erp/crm/captura/{id}/status` require `crm.contacts.manage`, enforce optimistic `expected_revision` (`409` on conflict), and record `activity_log` entries.
+
+### 6. Retention, Erasure, Export & Key Rotation
+
+- `crm_retention::process` calls `channel_capture::scrub_for_contact` to delete `channel_capture_entries` on contact erasure/anonymization.
+- `channel_capture::export_for_contact` provides LGPD portability export of capture metadata.
+- `channel_capture_entries` stores no encrypted columns; all encrypted text remains covered by `sealed:rotate-keys`.

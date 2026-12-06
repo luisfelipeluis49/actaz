@@ -14,6 +14,7 @@ use subtle::ConstantTimeEq;
 use crate::config::services::{Gemini, Whatsapp as WhatsappConfig};
 use crate::models::{Contact, Firm, WhatsappConnection, WhatsappMessage, WhatsappThread, WhatsappWebhookEvent};
 use crate::services::agents::LlmProvider;
+use crate::services::channel_capture;
 use crate::support::br_phone::normalize_phone;
 
 use super::WhatsappClient;
@@ -487,6 +488,9 @@ async fn process_claimed_event(
             opted_out_at: Some(event_ts),
         })
         .await?;
+        if let Some(contact) = &matched_contact {
+            channel_capture::mirror_whatsapp_opt_out(firm_id, contact.id, "whatsapp", None).await?;
+        }
         let ack = "Entendido. Você optou por não receber mais mensagens automáticas por este canal.";
         let to_phone = thread.phone_encrypted.as_str().to_string();
         let wamid = client.send_text(&to_phone, ack).await?;
@@ -508,16 +512,11 @@ async fn process_claimed_event(
         })
         .await?;
     } else if !thread.is_opted_out() {
-        if thread.opted_in_at.is_none() {
-            update!(thread {
-                opted_in_at: Some(event_ts),
-            })
-            .await?;
-        }
         assistant::handle_inbound(
             firm,
             &mut thread,
             matched_contact.as_ref(),
+            &parsed.wamid,
             &parsed.body,
             now.timestamp(),
             client,

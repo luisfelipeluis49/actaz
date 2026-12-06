@@ -531,7 +531,8 @@ pub async fn upload_document(
     Params(req_id): Params<i64>,
     request: secure_upload::SecureMultipartRequest,
 ) -> laravel::Result<Redirect> {
-    let mut req = DocumentRequirement::query()
+    Box::pin(async move {
+        let mut req = DocumentRequirement::query()
         .filter(
             DocumentRequirement::firm_id.eq(client.firm.id)
                 & DocumentRequirement::id.eq(req_id)
@@ -578,6 +579,16 @@ pub async fn upload_document(
 
     Box::pin(document_validation::validate_from_portal(&mut req, &doc)).await?;
 
+    record_portal_upload_capture(
+        client.firm.id,
+        &client.contact,
+        &meta,
+        req.id,
+        doc.id,
+        req.label_encrypted.as_str(),
+    )
+    .await?;
+
     Box::pin(portal::record_audit(
         client.firm.id,
         Some(client.contact.id),
@@ -590,7 +601,47 @@ pub async fn upload_document(
     ))
     .await?;
 
-    Ok(Redirect::to(format!("/portal/processos/{}", legal_case.id)).with("status", "Documento enviado com sucesso."))
+        Ok(Redirect::to(format!("/portal/processos/{}", legal_case.id))
+            .with("status", "Documento enviado com sucesso."))
+    })
+    .await
+}
+
+async fn record_portal_upload_capture(
+    firm_id: i64,
+    contact: &crate::models::Contact,
+    meta: &ClientMeta,
+    req_id: i64,
+    doc_id: i64,
+    label: &str,
+) -> laravel::Result<()> {
+    Box::pin(async move {
+        crate::services::channel_capture::capture(
+            firm_id,
+            crate::services::channel_capture::CaptureChannel::ClientPortal,
+            crate::services::channel_capture::CaptureSender {
+                contact_id: Some(contact.id),
+                name: Some(contact.name.clone()),
+                email: contact.email.clone(),
+                email_verified: contact.email.is_some(),
+                ip_address: meta.ip.clone(),
+                user_agent: meta.user_agent.clone(),
+                ..Default::default()
+            },
+            crate::services::channel_capture::CapturePayload {
+                entry_point: Some(format!("portal_request:{req_id}")),
+                external_id: Some(format!("portal_upload:{req_id}:{doc_id}")),
+                subject: Some(format!("Documento enviado no portal: {label}")),
+                interaction_kind: Some("documentos".to_owned()),
+                portal_requirement_id: Some(req_id),
+                needs_human_reply: true,
+                ..Default::default()
+            },
+        )
+        .await?;
+        Ok(())
+    })
+    .await
 }
 
 pub async fn logout(PortalClient(client): PortalClient, request: Request) -> laravel::Result<Response> {

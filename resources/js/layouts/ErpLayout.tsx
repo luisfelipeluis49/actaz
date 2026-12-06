@@ -65,7 +65,7 @@ const NAV_SECTIONS: NavSection[] = [
                 permission: 'crm.contacts.view',
                 requiresFollowUpEligibility: true,
             },
-            { label: 'Captura Multicanal', href: '/erp/crm/captura' },
+            { label: 'Entradas', href: '/erp/crm/captura', permission: 'crm.contacts.view' },
             { label: whatsappText.inboxTitle, href: '/erp/crm/whatsapp', permission: 'whatsapp.gerir' },
             {
                 label: crm.triage,

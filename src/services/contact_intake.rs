@@ -238,6 +238,7 @@ pub async fn record(firm_id: i64, channel: IntakeChannel, intake: LeadIntake) ->
             let text = match purpose {
                 ConsentPurpose::ServiceSensitiveData => &texts.service_sensitive_data,
                 ConsentPurpose::Newsletter => &texts.newsletter,
+                ConsentPurpose::WhatsappMessaging => unreachable!(),
             };
             create!(ContactConsent {
                 firm_id: firm_id,
@@ -409,6 +410,18 @@ pub async fn revoke(user: &User, contact: Contact, purpose: ConsentPurpose) -> l
             })
             .await?;
 
+            if purpose == ConsentPurpose::WhatsappMessaging {
+                tx.query(
+                    "UPDATE whatsapp_threads
+                     SET opted_out_at = COALESCE(opted_out_at, $1), updated_at = $1
+                     WHERE firm_id = $2 AND contact_id = $3",
+                )
+                .bind(now.timestamp())
+                .bind(contact.firm_id)
+                .bind(id)
+                .update()
+                .await?;
+            }
             if disposition == Some("cleared") {
                 tx.query(
                     "UPDATE contacts SET subject = NULL, description = NULL, updated_at = $1 WHERE firm_id = $2 AND id = $3",

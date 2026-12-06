@@ -9,10 +9,11 @@ use crate::models::{ContactPolicy, User};
 pub enum ConsentPurpose {
     ServiceSensitiveData,
     Newsletter,
+    WhatsappMessaging,
 }
 
 impl ConsentPurpose {
-    pub const ALL: [Self; 2] = [Self::ServiceSensitiveData, Self::Newsletter];
+    pub const ALL: [Self; 3] = [Self::ServiceSensitiveData, Self::Newsletter, Self::WhatsappMessaging];
 
     pub fn parse(value: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|purpose| purpose.key() == value)
@@ -22,6 +23,7 @@ impl ConsentPurpose {
         match self {
             Self::ServiceSensitiveData => "service_sensitive_data",
             Self::Newsletter => "newsletter",
+            Self::WhatsappMessaging => "whatsapp_messaging",
         }
     }
 }

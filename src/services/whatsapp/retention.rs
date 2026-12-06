@@ -139,6 +139,14 @@ pub async fn send_template_message(
             "O envio de modelo fora da janela exige opt-in ativo e ausência de opt-out.",
         ));
     }
+    if let Some(cid) = thread.contact_id
+        && crate::services::channel_capture::is_whatsapp_opted_out(firm_id, cid).await?
+    {
+        return Err(laravel::abort_with(
+            422,
+            "Este contato solicitou o cancelamento de mensagens (opt-out).",
+        ));
+    }
 
     let to_phone = thread.phone_encrypted.as_str().to_string();
     let wamid = client

@@ -100,16 +100,7 @@ pub fn routes(route: &mut Router) {
         erp::invoicing::routes(route);
         erp::expenses::routes(route);
         erp::payment_charges::routes(route);
-        route.get("/erp/crm/captura", |u: Authenticated<User>| async move {
-            erp::module_placeholder(
-                u,
-                "crm",
-                "captura",
-                "Captura Multicanal",
-                "WhatsApp, chatbot do site, formulário e portal do cliente.",
-            )
-            .await
-        });
+        erp::capture::routes(route);
         route.get("/erp/crm/contratos", || async { Redirect::to("/erp/crm/contacts") });
         // Law (Jurídico) modules
         // Case registry and dossier (#23)

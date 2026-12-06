@@ -14,7 +14,8 @@ use crate::services::agent_runtime::{
 use crate::services::agents::{
     AgentMessage, AgentTurn, CompletionOptions, CompletionRequest, LlmProvider, MessageRole,
 };
-use crate::services::contact_intake::{self, ConsentChoices, IntakeChannel, LeadIntake};
+use crate::services::channel_capture::{self, CaptureChannel, CapturePayload, CaptureSender};
+use crate::services::contact_intake::ConsentChoices;
 
 use super::WhatsappClient;
 
@@ -157,13 +158,16 @@ async fn create_handover_task(firm_id: i64, thread: &mut WhatsappThread, reason:
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn ensure_intake_lead(
     firm_id: i64,
     thread: &mut WhatsappThread,
+    wamid: &str,
     name: Option<&str>,
     subject: Option<&str>,
     urgency: Option<&str>,
     raw_message: &str,
+    needs_human_reply: bool,
 ) -> laravel::Result<()> {
     let phone = thread.phone_encrypted.as_str().to_string();
     let fallback_name = thread
@@ -184,34 +188,78 @@ async fn ensure_intake_lead(
         None => raw_message.to_string(),
     };
 
-    let intake = LeadIntake {
-        practice_area: None,
-        name: lead_name,
-        email: None,
-        phone: Some(phone),
-        subject: subject.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string),
-        description: Some(description),
-        privacy_acknowledged: true,
-        consents: ConsentChoices {
-            sensitive_data: false,
-            newsletter: false,
-            text_version: None,
+    let outcome = channel_capture::capture(
+        firm_id,
+        CaptureChannel::Whatsapp,
+        CaptureSender {
+            name: Some(lead_name),
+            phone: Some(phone),
+            ..Default::default()
         },
-    };
+        CapturePayload {
+            entry_point: Some(format!("whatsapp_thread:{}", thread.id)),
+            external_id: Some(wamid.to_owned()),
+            subject: subject.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string),
+            description: Some(description),
+            interaction_kind: Some("whatsapp".to_owned()),
+            privacy_acknowledged: true,
+            consents: ConsentChoices {
+                sensitive_data: false,
+                newsletter: false,
+                text_version: None,
+            },
+            whatsapp_thread_id: Some(thread.id),
+            needs_human_reply,
+            ..Default::default()
+        },
+    )
+    .await?;
 
-    let contact = contact_intake::record(firm_id, IntakeChannel::whatsapp(), intake).await?;
-    if thread.contact_id != Some(contact.id) {
+    if thread.contact_id != Some(outcome.contact_id) {
         update!(thread {
-            contact_id: Some(contact.id),
+            contact_id: Some(outcome.contact_id),
         })
         .await?;
     }
     laravel::db::query!(
         "UPDATE whatsapp_messages
-         SET contact_id = {contact.id}
+         SET contact_id = {outcome.contact_id}
          WHERE firm_id = {firm_id} AND thread_id = {thread.id} AND contact_id IS NULL"
     )
     .update()
+    .await?;
+    Ok(())
+}
+
+async fn record_known_contact_capture(
+    firm_id: i64,
+    thread: &WhatsappThread,
+    contact: &Contact,
+    wamid: &str,
+    inbound_text: &str,
+    needs_human_reply: bool,
+) -> laravel::Result<()> {
+    channel_capture::capture(
+        firm_id,
+        CaptureChannel::Whatsapp,
+        CaptureSender {
+            contact_id: Some(contact.id),
+            name: Some(contact.name.clone()),
+            email: contact.email.clone(),
+            email_verified: contact.email.is_some(),
+            phone: Some(thread.phone_encrypted.as_str().to_string()),
+            ..Default::default()
+        },
+        CapturePayload {
+            entry_point: Some(format!("whatsapp_thread:{}", thread.id)),
+            external_id: Some(wamid.to_owned()),
+            description: Some(inbound_text.to_owned()),
+            interaction_kind: Some("whatsapp".to_owned()),
+            whatsapp_thread_id: Some(thread.id),
+            needs_human_reply,
+            ..Default::default()
+        },
+    )
     .await?;
     Ok(())
 }
@@ -260,6 +308,7 @@ pub async fn handle_inbound(
     firm: &Firm,
     thread: &mut WhatsappThread,
     matched_contact: Option<&Contact>,
+    wamid: &str,
     inbound_text: &str,
     now: Timestamp,
     client: &Arc<dyn WhatsappClient>,
@@ -269,8 +318,20 @@ pub async fn handle_inbound(
     Box::pin(async move {
         let ai_gate_on = effective_erp_ai_enabled(gemini, Some(firm)) && llm_provider.is_some();
         if !ai_gate_on {
-            if matched_contact.is_none() {
-                ensure_intake_lead(firm.id, thread, None, Some("Contato via WhatsApp"), None, inbound_text).await?;
+            if let Some(contact) = matched_contact {
+                record_known_contact_capture(firm.id, thread, contact, wamid, inbound_text, true).await?;
+            } else {
+                ensure_intake_lead(
+                    firm.id,
+                    thread,
+                    wamid,
+                    None,
+                    Some("Contato via WhatsApp"),
+                    None,
+                    inbound_text,
+                    true,
+                )
+                .await?;
             }
             let fallback = deterministic_fallback_message(firm);
             send_assistant_reply(firm.id, thread, &fallback, "fallback", now, client).await?;
@@ -291,9 +352,20 @@ pub async fn handle_inbound(
         ) {
             Ok(d) => d,
             Err(_) => {
-                if matched_contact.is_none() {
-                    ensure_intake_lead(firm.id, thread, None, Some("Contato via WhatsApp"), None, inbound_text)
-                        .await?;
+                if let Some(contact) = matched_contact {
+                    record_known_contact_capture(firm.id, thread, contact, wamid, inbound_text, true).await?;
+                } else {
+                    ensure_intake_lead(
+                        firm.id,
+                        thread,
+                        wamid,
+                        None,
+                        Some("Contato via WhatsApp"),
+                        None,
+                        inbound_text,
+                        true,
+                    )
+                    .await?;
                 }
                 let fallback = deterministic_fallback_message(firm);
                 send_assistant_reply(firm.id, thread, &fallback, "fallback", now, client).await?;
@@ -362,7 +434,9 @@ pub async fn handle_inbound(
                 },
             };
 
-            if parsed.handover || parsed.confidence == "low" {
+            let needs_human = parsed.handover || parsed.confidence == "low";
+            record_known_contact_capture(firm.id, thread, contact, wamid, inbound_text, needs_human).await?;
+            if needs_human {
                 create_handover_task(firm.id, thread, "Cliente solicitou atendimento humano ou dúvida fora do portal.")
                     .await?;
             }
@@ -412,8 +486,17 @@ pub async fn handle_inbound(
             let completion = match provider.complete(&req).await {
                 Ok(c) => c,
                 Err(_) => {
-                    ensure_intake_lead(firm.id, thread, None, Some("Contato via WhatsApp"), None, inbound_text)
-                        .await?;
+                    ensure_intake_lead(
+                        firm.id,
+                        thread,
+                        wamid,
+                        None,
+                        Some("Contato via WhatsApp"),
+                        None,
+                        inbound_text,
+                        true,
+                    )
+                    .await?;
                     let fallback = deterministic_fallback_message(firm);
                     send_assistant_reply(firm.id, thread, &fallback, "fallback", now, client).await?;
                     return Ok(());
@@ -458,19 +541,22 @@ pub async fn handle_inbound(
             })
             .await?;
 
+            let needs_human = parsed.handover || parsed.confidence == "low";
             if state.name.is_some() || state.subject.is_some() || parsed.handover {
                 ensure_intake_lead(
                     firm.id,
                     thread,
+                    wamid,
                     state.name.as_deref(),
                     state.subject.as_deref(),
                     state.urgency.as_deref(),
                     inbound_text,
+                    needs_human,
                 )
                 .await?;
             }
 
-            if parsed.handover || parsed.confidence == "low" {
+            if needs_human {
                 create_handover_task(firm.id, thread, "Triagem WhatsApp solicitou atendimento humano.").await?;
             }
 

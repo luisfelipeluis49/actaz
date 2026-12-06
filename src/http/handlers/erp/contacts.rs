@@ -13,7 +13,8 @@ use crate::models::contact_consent::{ConsentPurpose, ContactConsentPolicy};
 use crate::models::contact_interaction::ContactInteractionPolicy;
 use crate::models::opportunity::OpportunityPolicy;
 use crate::models::{Contact, ContactPolicy, Profile, User, record_activity};
-use crate::services::contact_intake::{self, ConsentChoices, IntakeChannel, LeadIntake};
+use crate::services::channel_capture::{self, CaptureChannel, CapturePayload, CaptureSender};
+use crate::services::contact_intake::{self, ConsentChoices};
 
 pub fn routes(route: &mut Router) {
     route.post("/erp/crm/contatos/{id}/eliminacao", super::crm_retention::store);
@@ -163,19 +164,26 @@ pub async fn store(
         return Err(errors.into());
     }
 
-    let channel = IntakeChannel::staff(input.channel.unwrap_or_else(|| "staff".to_owned()), user.id);
-    contact_intake::record(
+    let consent_channel = input.channel.unwrap_or_else(|| "staff".to_owned());
+    channel_capture::capture(
         ctx.firm.id,
-        channel,
-        LeadIntake {
-            practice_area: input.practice_area,
-            name: input.name,
+        CaptureChannel::Manual,
+        CaptureSender {
+            name: Some(input.name),
             email: input.email,
+            email_verified: true,
             phone: input.phone,
+            ..Default::default()
+        },
+        CapturePayload {
+            entry_point: Some("staff_triage".to_owned()),
+            practice_area: input.practice_area,
             subject: input.subject.filter(|_| legal_triage),
             description: input.description.filter(|_| legal_triage),
-            privacy_acknowledged: false,
+            consent_channel: Some(consent_channel),
+            actor_user_id: Some(user.id),
             consents,
+            ..Default::default()
         },
     )
     .await?;
