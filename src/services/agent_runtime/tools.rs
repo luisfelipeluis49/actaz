@@ -18,8 +18,8 @@ use crate::models::connector::{AUDIT_EVENT_AGENT_SEARCH, ConnectorAuditLog, Conn
 use crate::models::firm_memory::{SCOPE_FIRM, SCOPE_PERSONAL};
 use crate::models::rag_chunk::{SOURCE_FIRM_MEMORY, SOURCE_LEGAL_CASE, SOURCE_PUBLICATION, SOURCE_VAULT_DOCUMENT};
 use crate::models::{
-    AgentRun, AgentToolCall, CaseExpense, CaseFeeAgreement, CaseFeeEvent, Deadline, DeadlinePolicy, FinancePolicy, Firm,
-    Publication, PublicationPolicy, User, VaultDocument, VaultDocumentPolicy,
+    AgentRun, AgentToolCall, CaseExpense, CaseFeeAgreement, CaseFeeEvent, Deadline, DeadlinePolicy, FinancePolicy,
+    Firm, Publication, PublicationPolicy, User, VaultDocument, VaultDocumentPolicy,
 };
 use crate::services::agents::{DEFAULT_EMBEDDING_DIMENSIONS, LlmProvider, ToolCall, ToolDefinition};
 use crate::services::connectors::microsoft::MicrosoftGraphConnector;

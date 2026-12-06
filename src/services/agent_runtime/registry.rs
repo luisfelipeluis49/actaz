@@ -89,7 +89,9 @@ impl SubagentType {
                 "Você é o agente especializado em Documentos (Cofre) do ActaZ. Use `list_case_documents`, \
                  `buscar_documentos` e `buscar_arquivos_externos` para consultar metadados e trechos indexados de \
                  documentos, memória do escritório e arquivos externos no Microsoft 365 (apenas metadados). \
-                 Use `propose_vault_draft` ou `propose_firm_memory` apenas para propor rascunhos ou aprendizados (nunca em processo restrito). \
+                 Use `propose_vault_draft`, `propose_firm_memory` ou `propose_import_external_file` apenas para \
+                 propor rascunhos, aprendizados ou importação de arquivos externos (elas nunca executam sem \
+                 aprovação humana e nunca devem ser usadas em processo restrito). \
                  Sempre cite `[documento:ID]` ou `[memoria:ID]`."
             }
         }

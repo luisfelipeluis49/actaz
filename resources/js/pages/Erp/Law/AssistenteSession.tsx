@@ -2,6 +2,7 @@ import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 import AssistenteAttachments from '../../../components/AssistenteAttachments';
 import { assistenteText as text } from '../../../i18n/assistente';
+import { vaultPtBR } from '../../../i18n/vault';
 import ErpLayout from '../../../layouts/ErpLayout';
 
 interface CitationItem {
@@ -310,6 +311,67 @@ export default function AssistenteSession({ firm_name, ai_enabled, agent_types, 
                                                         {text.proposals.status[proposal.status] ?? proposal.status}
                                                     </span>
                                                 </div>
+                                                {proposal.kind === 'importar_arquivo_externo' && (
+                                                    <div className="mt-2 rounded border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-700">
+                                                        <p className="font-medium text-slate-800">
+                                                            {text.proposals.externalImportDetails.approvalWarning}
+                                                        </p>
+                                                        <dl className="mt-1 grid gap-x-4 gap-y-0.5 sm:grid-cols-2">
+                                                            <div>
+                                                                <dt className="inline font-medium">
+                                                                    {text.proposals.externalImportDetails.driveLabel}{' '}
+                                                                </dt>
+                                                                <dd className="inline font-mono">
+                                                                    {String(proposal.payload.drive_id ?? '—')}
+                                                                </dd>
+                                                            </div>
+                                                            <div>
+                                                                <dt className="inline font-medium">
+                                                                    {text.proposals.externalImportDetails.itemLabel}{' '}
+                                                                </dt>
+                                                                <dd className="inline font-mono">
+                                                                    {String(proposal.payload.item_id ?? '—')}
+                                                                </dd>
+                                                            </div>
+                                                            <div>
+                                                                <dt className="inline font-medium">
+                                                                    {text.proposals.externalImportDetails.kindLabel}{' '}
+                                                                </dt>
+                                                                <dd className="inline">
+                                                                    {vaultPtBR.kindLabels[
+                                                                        String(proposal.payload.kind ?? 'other')
+                                                                    ] ?? String(proposal.payload.kind ?? 'other')}
+                                                                </dd>
+                                                            </div>
+                                                            {(proposal.payload.legal_case_id != null ||
+                                                                proposal.payload.contact_id != null) && (
+                                                                <div>
+                                                                    {proposal.payload.legal_case_id != null && (
+                                                                        <span>
+                                                                            {
+                                                                                text.proposals.externalImportDetails
+                                                                                    .caseLabel
+                                                                            }
+                                                                            {String(proposal.payload.legal_case_id)}
+                                                                        </span>
+                                                                    )}
+                                                                    {proposal.payload.legal_case_id != null &&
+                                                                        proposal.payload.contact_id != null &&
+                                                                        ' · '}
+                                                                    {proposal.payload.contact_id != null && (
+                                                                        <span>
+                                                                            {
+                                                                                text.proposals.externalImportDetails
+                                                                                    .contactLabel
+                                                                            }
+                                                                            {String(proposal.payload.contact_id)}
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+                                                            )}
+                                                        </dl>
+                                                    </div>
+                                                )}
                                                 {proposal.executed_record_type && proposal.executed_record_id && (
                                                     <p className="mt-1 text-xs text-emerald-800">
                                                         {text.proposals.executedRecord} {proposal.executed_record_type}{' '}

@@ -799,8 +799,13 @@ pub async fn approve_proposal(
         .await?
         .ok_or_else(|| laravel::abort(404))?;
 
-    proposals::approve_proposal_with_connector(&user, ctx.firm.id, proposal.id, Some(connector_transport.into()))
-        .await?;
+    Box::pin(proposals::approve_proposal_with_connector(
+        &user,
+        ctx.firm.id,
+        proposal.id,
+        Some(connector_transport.into()),
+    ))
+    .await?;
     Ok(Redirect::to(format!("{BASE_PATH}/{}", session.id)).with("status", "Proposta aprovada e executada."))
 }
 

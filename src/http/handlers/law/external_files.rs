@@ -124,6 +124,15 @@ async fn index(
     transport: Inject<dyn ConnectorTransport>,
     Query(query): Query<BrowseQuery>,
 ) -> laravel::Result<Page> {
+    Box::pin(index_inner(user, ms_config, transport, query)).await
+}
+
+async fn index_inner(
+    user: User,
+    ms_config: Section<MicrosoftConnector>,
+    transport: Inject<dyn ConnectorTransport>,
+    query: BrowseQuery,
+) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(ConnectorPolicy::use_connectors, ctx.firm.id).await?;
 
@@ -347,6 +356,15 @@ async fn import(
     ms_config: Section<MicrosoftConnector>,
     transport: Inject<dyn ConnectorTransport>,
     Valid(input): Valid<ImportInput>,
+) -> laravel::Result<Redirect> {
+    Box::pin(import_inner(user, ms_config, transport, input)).await
+}
+
+async fn import_inner(
+    user: User,
+    ms_config: Section<MicrosoftConnector>,
+    transport: Inject<dyn ConnectorTransport>,
+    input: ImportInput,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(ConnectorPolicy::use_connectors, ctx.firm.id).await?;

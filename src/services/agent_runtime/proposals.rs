@@ -593,27 +593,9 @@ async fn approve_import_external_file(
         Err(err) => return Err(invalid_proposal(&err.to_string())),
     };
 
-    let (doc, created_new) = vault::import_external_bytes(
-        firm_id,
-        NewDocument {
-            title: &payload.title,
-            kind,
-            legal_case_id: payload.legal_case_id,
-            contact_id: payload.contact_id,
-            uploaded_by_id: Some(user.id),
-            retention_obligation: false,
-            source_filing_proof_id: None,
-            record_upload: true,
-        },
-        ExternalSource {
-            connector: PROVIDER_MICROSOFT_365,
-            drive_id: &item.drive_id,
-            item_id: &item.item_id,
-            etag: item.etag.as_deref(),
-        },
-        bytes,
-    )
-    .await?;
+    let doc_id = vault::reserve_document_id().await?;
+    let prepared = vault::prepare_document(firm_id, doc_id, &payload.title, bytes).await?;
+    let storage_path = prepared.storage_path.clone();
 
     let now = laravel::now().timestamp();
     let user_id = user.id;
@@ -621,10 +603,30 @@ async fn approve_import_external_file(
     let run_id = proposal.run_id;
     let agent_type = proposal.agent_type.clone();
 
-    db::transaction(async |tx| {
+    let source = ExternalSource {
+        connector: PROVIDER_MICROSOFT_365,
+        drive_id: &item.drive_id,
+        item_id: &item.item_id,
+        etag: item.etag.as_deref(),
+    };
+    let doc_input = NewDocument {
+        title: &payload.title,
+        kind,
+        legal_case_id: payload.legal_case_id,
+        contact_id: payload.contact_id,
+        uploaded_by_id: Some(user_id),
+        retention_obligation: false,
+        source_filing_proof_id: None,
+        record_upload: true,
+    };
+
+    let result = db::transaction(async |tx| {
         if !lock_pending_proposal(tx, firm_id, proposal_id).await? {
             return Err(laravel::abort(409));
         }
+
+        let (actual_id, created_new) =
+            vault::insert_external_prepared(tx, firm_id, &prepared, &doc_input, &source).await?;
 
         mark_proposal_approved(
             tx,
@@ -633,18 +635,35 @@ async fn approve_import_external_file(
             user_id,
             now,
             "VaultDocument",
-            doc.id,
+            actual_id,
             run_id,
             PROPOSAL_KIND_IMPORT_EXTERNAL_FILE,
             &agent_type,
         )
         .await?;
 
-        Ok(())
+        Ok((actual_id, created_new))
     })
-    .await?;
+    .await;
+
+    let (actual_id, created_new) = match result {
+        Ok(res) => res,
+        Err(err) => {
+            let _ = storage::disk(VAULT_DISK)?.delete(&storage_path).await;
+            return Err(err);
+        }
+    };
+    if !created_new || actual_id != prepared.id {
+        let _ = storage::disk(VAULT_DISK)?.delete(&storage_path).await;
+    }
 
     if created_new {
+        let _ = queue::dispatch(IndexRagSource {
+            firm_id,
+            source_type: SOURCE_VAULT_DOCUMENT.to_string(),
+            source_id: actual_id,
+        })
+        .await;
         let _ = ConnectorAuditLog::record(
             firm_id,
             user.id,
@@ -653,14 +672,14 @@ async fn approve_import_external_file(
             Some(item.drive_id),
             Some(item.item_id),
             item.etag,
-            Some(doc.id),
+            Some(actual_id),
         )
         .await;
     }
 
     Ok(ProposalDecisionOutcome::Approved {
         record_type: "VaultDocument".to_string(),
-        record_id: doc.id,
+        record_id: actual_id,
     })
 }
 
