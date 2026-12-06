@@ -19,7 +19,7 @@ use crate::models::{
     VaultDocument, expected_kind_label_pt,
 };
 use crate::services::agent_routing::{self, FirmMonthlyUsage, FirmRoutingSettings, RoutingFeatures, RoutingPurpose};
-use crate::services::agent_runtime::{CaseAccess, effective_erp_ai_enabled, resolve_case};
+use crate::services::agent_runtime::{CaseAccess, effective_erp_ai_enabled, resolve_case, resolve_case_for_portal};
 use crate::services::agents::{
     AgentMessage, AgentTurn, CompletionOptions, CompletionRequest, ContentPart, LlmProvider, MessageRole,
 };
@@ -399,29 +399,22 @@ pub async fn validate_from_portal(
         return Err(laravel::abort(404));
     }
 
-    let Some(legal_case) = crate::models::LegalCase::query()
-        .filter(
-            crate::models::LegalCase::firm_id.eq(requirement.firm_id)
-                & crate::models::LegalCase::id.eq(requirement.legal_case_id),
-        )
-        .first()
-        .await?
-    else {
-        return Err(laravel::abort(404));
-    };
-
-    if legal_case.is_sealed {
-        record_non_ai_result_opt(
-            requirement,
-            vault_document.id,
-            None,
-            "sealed",
-            "requer_atencao",
-            true,
-            "Processo em segredo de justiça: documentos não são enviados ao provedor de IA.",
-        )
-        .await?;
-        return Ok(ValidateDispatchOutcome::Sealed);
+    match resolve_case_for_portal(requirement.firm_id, requirement.legal_case_id).await? {
+        CaseAccess::NotFound => return Err(laravel::abort(404)),
+        CaseAccess::Sealed { .. } => {
+            record_non_ai_result_opt(
+                requirement,
+                vault_document.id,
+                None,
+                "sealed",
+                "requer_atencao",
+                true,
+                "Processo em segredo de justiça: documentos não são enviados ao provedor de IA.",
+            )
+            .await?;
+            return Ok(ValidateDispatchOutcome::Sealed);
+        }
+        CaseAccess::Open(_) => {}
     }
 
     let firm = Firm::find(requirement.firm_id)
@@ -699,71 +692,38 @@ pub async fn execute_validation(
         return Ok(());
     }
 
-    match user {
-        Some(u) => match resolve_case(u, requirement.firm_id, requirement.legal_case_id).await? {
-            CaseAccess::NotFound => {
-                record_non_ai_result_if_current(
-                    requirement,
-                    vault_document.id,
-                    requested_by_id,
-                    "error",
-                    "requer_atencao",
-                    false,
-                    "Processo não encontrado ou sem permissão de visualização.",
-                )
-                .await?;
-                return Ok(());
-            }
-            CaseAccess::Sealed { .. } => {
-                record_non_ai_result_if_current(
-                    requirement,
-                    vault_document.id,
-                    requested_by_id,
-                    "sealed",
-                    "requer_atencao",
-                    true,
-                    "Processo em segredo de justiça: documentos não são enviados ao provedor de IA.",
-                )
-                .await?;
-                return Ok(());
-            }
-            CaseAccess::Open(_) => {}
-        },
-        None => {
-            let Some(lc) = crate::models::LegalCase::query()
-                .filter(
-                    crate::models::LegalCase::firm_id.eq(requirement.firm_id)
-                        & crate::models::LegalCase::id.eq(requirement.legal_case_id),
-                )
-                .first()
-                .await?
-            else {
-                record_non_ai_result_if_current(
-                    requirement,
-                    vault_document.id,
-                    requested_by_id,
-                    "error",
-                    "requer_atencao",
-                    false,
-                    "Processo não encontrado ou sem permissão de visualização.",
-                )
-                .await?;
-                return Ok(());
-            };
-            if lc.is_sealed {
-                record_non_ai_result_if_current(
-                    requirement,
-                    vault_document.id,
-                    requested_by_id,
-                    "sealed",
-                    "requer_atencao",
-                    true,
-                    "Processo em segredo de justiça: documentos não são enviados ao provedor de IA.",
-                )
-                .await?;
-                return Ok(());
-            }
+    let case_access = match user {
+        Some(u) => resolve_case(u, requirement.firm_id, requirement.legal_case_id).await?,
+        None => resolve_case_for_portal(requirement.firm_id, requirement.legal_case_id).await?,
+    };
+    match case_access {
+        CaseAccess::NotFound => {
+            record_non_ai_result_if_current(
+                requirement,
+                vault_document.id,
+                requested_by_id,
+                "error",
+                "requer_atencao",
+                false,
+                "Processo não encontrado ou sem permissão de visualização.",
+            )
+            .await?;
+            return Ok(());
         }
+        CaseAccess::Sealed { .. } => {
+            record_non_ai_result_if_current(
+                requirement,
+                vault_document.id,
+                requested_by_id,
+                "sealed",
+                "requer_atencao",
+                true,
+                "Processo em segredo de justiça: documentos não são enviados ao provedor de IA.",
+            )
+            .await?;
+            return Ok(());
+        }
+        CaseAccess::Open(_) => {}
     }
 
     if let Some(doc_case_id) = vault_document.legal_case_id

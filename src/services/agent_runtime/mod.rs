@@ -12,7 +12,7 @@ pub mod tools;
 
 pub use case_context::{
     CaseAccess, CasePickerItem, SEALED_PLACEHOLDER, list_visible_cases_for_picker, resolve_case,
-    run_has_inaccessible_case,
+    resolve_case_for_portal, run_has_inaccessible_case,
 };
 pub use registry::SubagentType;
 pub use rotation::{rotate_encrypted_fields, scrub_runs_for_case, scrub_runs_for_source, scrub_runs_for_source_in};
