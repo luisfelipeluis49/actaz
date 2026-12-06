@@ -29,6 +29,7 @@ pub struct ExportPackage {
     pub channel_capture: Vec<ExportedCaptureEntry>,
     pub portal: ExportedPortal,
     pub document_requirements: Vec<ExportedDocumentRequirement>,
+    pub vault_documents: Vec<ExportedVaultDocument>,
     pub legal_cases: Vec<ExportedLegalCase>,
 }
 
@@ -141,6 +142,20 @@ pub struct ExportedDocumentRequirement {
     pub portal_due_on: Option<Date>,
     pub portal_instruction: Option<String>,
     pub portal_client_message: Option<String>,
+}
+
+#[derive(Serialize, FromRow)]
+pub struct ExportedVaultDocument {
+    pub id: i64,
+    pub kind: String,
+    pub lifecycle_state: String,
+    pub current_version_number: i32,
+    pub document_origin: String,
+    pub digitized_at: Option<Date>,
+    pub digitization_document_type: Option<String>,
+    pub retention_ends_on: Option<Date>,
+    pub sha256: String,
+    pub created_at: i64,
 }
 
 #[derive(Serialize, FromRow)]
@@ -277,6 +292,23 @@ pub async fn build_contact_export_package(firm_id: i64, contact_id: i64) -> lara
         })
         .collect();
 
+    // Sealed cases (is_sealed = TRUE) and sigiloso documents are strictly excluded.
+    let vault_documents = db::query!(
+        "SELECT d.id, d.kind, d.lifecycle_state, d.current_version_number,
+                d.document_origin, d.digitized_at, d.digitization_document_type,
+                d.retention_ends_on, d.sha256,
+                EXTRACT(EPOCH FROM d.created_at)::bigint AS created_at
+         FROM vault_documents d
+         LEFT JOIN legal_cases lc ON lc.firm_id = d.firm_id AND lc.id = d.legal_case_id
+         WHERE d.firm_id = {firm_id} AND d.contact_id = {contact_id}
+           AND d.erased_at IS NULL AND d.deleted_at IS NULL
+           AND d.confidentiality_level <> 'sigiloso'
+           AND (d.legal_case_id IS NULL OR lc.is_sealed = FALSE)
+         ORDER BY d.id ASC"
+    )
+    .select_as::<ExportedVaultDocument>()
+    .await?;
+
     // Sealed cases (is_sealed = TRUE) and court credentials are strictly excluded.
     let legal_cases = db::query!(
         "SELECT id, title, case_number, status, court, opened_on, closed_on
@@ -302,6 +334,7 @@ pub async fn build_contact_export_package(firm_id: i64, contact_id: i64) -> lara
             audit_logs: portal_audit_logs,
         },
         document_requirements,
+        vault_documents,
         legal_cases,
     })
 }
@@ -350,7 +383,12 @@ pub fn render_readable_summary(pkg: &ExportPackage) -> String {
         pkg.portal.audit_logs.len()
     );
     let _ = writeln!(out, "9. DOCUMENTOS EXIGIDOS: {}", pkg.document_requirements.len());
-    let _ = writeln!(out, "10. PROCESSOS NÃO SIGILOSOS: {}", pkg.legal_cases.len());
+    let _ = writeln!(
+        out,
+        "10. DOCUMENTOS NO COFRE (METADADOS): {}",
+        pkg.vault_documents.len()
+    );
+    let _ = writeln!(out, "11. PROCESSOS NÃO SIGILOSOS: {}", pkg.legal_cases.len());
     for lc in &pkg.legal_cases {
         let number = lc.case_number.as_deref().unwrap_or("sem número CNJ");
         let _ = writeln!(out, "- {} ({number}) — status: {}", lc.title, lc.status);

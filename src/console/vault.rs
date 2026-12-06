@@ -36,11 +36,15 @@ pub async fn migrate_filing_proofs(console: &mut Console) -> laravel::Result<()>
 #[command("vault:sweep-orphans")]
 pub async fn sweep_orphans(console: &mut Console) -> laravel::Result<()> {
     let disk = storage::disk(VAULT_DISK)?;
-    let referenced = db::query!("SELECT storage_path FROM vault_documents WHERE disk={VAULT_DISK}")
-        .select_as::<String>()
-        .await?
-        .into_iter()
-        .collect::<HashSet<_>>();
+    let referenced = db::query!(
+        "SELECT storage_path FROM vault_documents WHERE disk={VAULT_DISK}
+         UNION
+         SELECT storage_path FROM vault_document_versions WHERE disk={VAULT_DISK}"
+    )
+    .select_as::<String>()
+    .await?
+    .into_iter()
+    .collect::<HashSet<_>>();
     let cutoff = SystemTime::now() - Duration::from_secs(24 * 60 * 60);
     let mut objects = disk.all_files("firms");
     let mut removed = 0;

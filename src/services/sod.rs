@@ -17,6 +17,7 @@ pub enum SodRule {
     SecrecyLiftDecide,
     ErasureRequestDecide,
     DeadlineDoubleCheck,
+    DocumentApprove,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -47,6 +48,7 @@ impl SodRule {
         Self::SecrecyLiftDecide,
         Self::ErasureRequestDecide,
         Self::DeadlineDoubleCheck,
+        Self::DocumentApprove,
     ];
 
     pub const fn key(self) -> &'static str {
@@ -59,6 +61,7 @@ impl SodRule {
             Self::SecrecyLiftDecide => "secrecy_lift_decide",
             Self::ErasureRequestDecide => "erasure_request_decide",
             Self::DeadlineDoubleCheck => "deadline_double_check",
+            Self::DocumentApprove => "document_approve",
         }
     }
 
@@ -72,6 +75,7 @@ impl SodRule {
             Self::SecrecyLiftDecide => "Registro de levantamento e liberação de processo sigiloso",
             Self::ErasureRequestDecide => "Abertura e decisão de pedido de eliminação (LGPD)",
             Self::DeadlineDoubleCheck => "Protocolo e dupla checagem de prazo",
+            Self::DocumentApprove => "Elaboração e aprovação de documento (GED)",
         }
     }
 
@@ -96,6 +100,9 @@ impl SodRule {
             }
             Self::DeadlineDoubleCheck => {
                 "Quem protocola o cumprimento de um prazo não pode realizar a dupla checagem do próprio protocolo."
+            }
+            Self::DocumentApprove => {
+                "O autor de um rascunho de documento não pode ser seu único aprovador quando há outro membro habilitado."
             }
         }
     }
@@ -124,6 +131,9 @@ impl SodRule {
             Self::DeadlineDoubleCheck => {
                 "A conferência deve ser feita por outra pessoa: quem protocolou não pode conferir o próprio protocolo."
             }
+            Self::DocumentApprove => {
+                "Segregação de funções: o autor do rascunho não pode aprovar o próprio documento quando há outro aprovador no escritório."
+            }
         }
     }
 
@@ -137,6 +147,7 @@ impl SodRule {
             Self::SecrecyLiftDecide => ("law.cases.sealed.manage", "law.cases.all.view"),
             Self::ErasureRequestDecide => ("law.erasure_requests.manage", "law.cases.manage"),
             Self::DeadlineDoubleCheck => ("law.cases.manage", "law.deadlines.double_check"),
+            Self::DocumentApprove => ("law.vault.manage", "documentos.gerir_ciclo"),
         }
     }
 

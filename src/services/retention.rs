@@ -273,8 +273,47 @@ async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) -> laravel::R
         .select_as::<(i64, i64)>()
         .await?;
 
+        let version_objects = db::query!(
+            "SELECT v.disk, v.storage_path
+             FROM vault_document_versions v
+             JOIN vault_documents d ON d.firm_id = v.firm_id AND d.id = v.document_id
+             JOIN legal_cases c ON c.id = d.legal_case_id AND c.firm_id = d.firm_id
+             WHERE d.erased_at IS NULL AND v.erased_at IS NULL
+               AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL
+               AND c.closed_on < {cutoff} AND ({case_id}::bigint IS NULL OR (c.id = {case_id} AND c.firm_id = {firm_id}))
+               AND (d.source_filing_proof_id IS NULL OR EXISTS (
+                 SELECT 1 FROM filing_proofs fp WHERE fp.firm_id = d.firm_id AND fp.id = d.source_filing_proof_id
+                   AND fp.erased_at IS NULL AND fp.source_cleanup_pending = FALSE
+                   AND fp.disk = d.disk AND fp.storage_path = d.storage_path
+               ))
+             FOR UPDATE OF v"
+        )
+        .select_as::<(String, String)>()
+        .await?;
+
+        db::query!(
+            "UPDATE vault_document_versions v
+             SET data_key_encrypted = '',
+                 change_note_encrypted = NULL,
+                 storage_path = 'erased/versions/' || v.firm_id::text || '/' || v.id::text,
+                 erased_at = now()
+             FROM vault_documents d, legal_cases c
+             WHERE v.firm_id = d.firm_id AND v.document_id = d.id
+               AND c.id = d.legal_case_id AND c.firm_id = d.firm_id
+               AND d.erased_at IS NULL AND v.erased_at IS NULL
+               AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL
+               AND c.closed_on < {cutoff} AND ({case_id}::bigint IS NULL OR (c.id = {case_id} AND c.firm_id = {firm_id}))
+               AND (d.source_filing_proof_id IS NULL OR EXISTS (
+                 SELECT 1 FROM filing_proofs fp WHERE fp.firm_id = d.firm_id AND fp.id = d.source_filing_proof_id
+                   AND fp.erased_at IS NULL AND fp.source_cleanup_pending = FALSE
+                   AND fp.disk = d.disk AND fp.storage_path = d.storage_path
+               ))"
+        )
+        .update()
+        .await?;
+
         // The proof tombstone and Vault unlink commit together. A pending legacy cleanup keeps its link for a retry.
-        let vault_objects = db::query!(
+        let mut vault_objects = db::query!(
             "WITH eligible AS (
                 SELECT d.firm_id,d.id,d.disk,d.storage_path,d.source_filing_proof_id
                 FROM vault_documents d JOIN legal_cases c ON c.id=d.legal_case_id AND c.firm_id=d.firm_id
@@ -297,7 +336,10 @@ async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) -> laravel::R
                 RETURNING fp.firm_id,fp.id
              )
              UPDATE vault_documents d SET title_encrypted='',kind='other',legal_case_id=NULL,contact_id=NULL,
-                uploaded_by_id=NULL,retention_obligation=FALSE,storage_path='erased/'||d.firm_id::text||'/'||d.id::text,
+                uploaded_by_id=NULL,retention_obligation=FALSE,
+                lifecycle_state='descartado',
+                digitized_by_name_encrypted=NULL,digitization_process_encrypted=NULL,legal_hold_reason_encrypted=NULL,
+                storage_path='erased/'||d.firm_id::text||'/'||d.id::text,
                 data_key_encrypted='',mime_type='application/pdf',size_bytes=1,
                 sha256='e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
                 source_filing_proof_id=NULL,transcript_encrypted=NULL,transcript_model=NULL,transcribed_at=NULL,
@@ -311,6 +353,8 @@ async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) -> laravel::R
         )
         .select_as::<(String, String)>()
         .await?;
+        let erased_doc_count = vault_objects.len() as u64;
+        vault_objects.extend(version_objects);
 
         db::query!(
             "DELETE FROM rag_chunks rc
@@ -525,7 +569,7 @@ async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) -> laravel::R
                 domicilio_communications_deleted,
                 domicilio_openings_deleted,
                 domicilio_admin_logs_deleted,
-                vault_documents_erased: vault_objects.len() as u64,
+                vault_documents_erased: erased_doc_count,
             },
             vault_objects,
         ))

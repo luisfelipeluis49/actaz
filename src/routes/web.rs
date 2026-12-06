@@ -535,6 +535,12 @@ pub fn routes(route: &mut Router) {
             .post("/adm/lgpd/governanca/ripd", adm::governance::upload_ripd)
             .middleware(LimitUploads::megabytes(11))
             .middleware(secure_upload_csrf);
+        // GED document disposal & retention policies (#65)
+        route.get("/adm/eliminacao-documentos", adm::disposal::index);
+        route.post("/adm/eliminacao-documentos/politicas", adm::disposal::update_policy);
+        route.post("/adm/eliminacao-documentos/solicitar", adm::disposal::store_request);
+        route.post("/adm/eliminacao-documentos/{id}/aprovar", adm::disposal::approve);
+        route.post("/adm/eliminacao-documentos/{id}/rejeitar", adm::disposal::reject);
         route.get("/erp/adm/relatorios", |u: Authenticated<User>| async move {
             erp::module_placeholder(
                 u,

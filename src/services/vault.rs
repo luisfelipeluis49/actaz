@@ -8,7 +8,7 @@ use laravel::storage;
 use sha2::{Digest, Sha256};
 
 use crate::config::filesystems::VAULT_DISK;
-use crate::models::{FilingProof, VaultAccessLog, VaultDocument};
+use crate::models::{FilingProof, VaultAccessLog, VaultDocument, VaultDocumentVersion};
 use crate::services::crm_funnel::field_error;
 
 pub const MAX_DOCUMENT_BYTES: usize = 10 * 1024 * 1024;
@@ -188,28 +188,84 @@ pub async fn store_export_zip(firm_id: i64, input: NewDocument<'_>, bytes: Vec<u
     store_bytes_with_mime(firm_id, input, bytes, "application/zip", false).await
 }
 
-/// Erases a Vault document (e.g. expired LGPD export or contact erasure) and schedules storage deletion.
+/// Erases a Vault document and all its versions, returning storage paths to delete after commit.
 pub async fn erase_document_in(
     tx: &mut AnyTransaction<'_>,
     firm_id: i64,
     document_id: i64,
 ) -> laravel::Result<Option<String>> {
-    let storage_path = tx
+    let paths = erase_document_and_versions_in(tx, firm_id, document_id).await?;
+    Ok(paths.into_iter().next().map(|(_, p)| p))
+}
+
+/// Erases a Vault document and all its encrypted versions inside `tx`, returning `(disk, storage_path)` pairs.
+pub async fn erase_document_and_versions_in(
+    tx: &mut AnyTransaction<'_>,
+    firm_id: i64,
+    document_id: i64,
+) -> laravel::Result<Vec<(String, String)>> {
+    let prev_erasure = tx
+        .query("SELECT current_setting('actaz.erasure', true)")
+        .scalar::<Option<String>>()
+        .await?
+        .flatten()
+        .unwrap_or_default();
+    tx.query("SELECT set_config('actaz.erasure', 'on', true)")
+        .statement()
+        .await?;
+
+    let doc_row = tx
         .query(
-            "SELECT storage_path FROM vault_documents WHERE firm_id = $1 AND id = $2 AND erased_at IS NULL FOR UPDATE",
+            "SELECT disk, storage_path FROM vault_documents
+             WHERE firm_id = $1 AND id = $2 AND erased_at IS NULL FOR UPDATE",
         )
         .bind(firm_id)
         .bind(document_id)
-        .scalar::<String>()
+        .select_one_as::<(String, String)>()
         .await?;
-    let Some(path) = storage_path else {
-        return Ok(None);
+
+    let Some((doc_disk, doc_path)) = doc_row else {
+        tx.query("SELECT set_config('actaz.erasure', $1, true)")
+            .bind(prev_erasure)
+            .statement()
+            .await?;
+        return Ok(Vec::new());
     };
+
+    let version_paths = tx
+        .query(
+            "SELECT disk, storage_path
+             FROM vault_document_versions
+             WHERE firm_id = $1 AND document_id = $2 AND erased_at IS NULL
+             FOR UPDATE",
+        )
+        .bind(firm_id)
+        .bind(document_id)
+        .select_as::<(String, String)>()
+        .await?;
+
+    tx.query(
+        "UPDATE vault_document_versions
+         SET data_key_encrypted = '',
+             change_note_encrypted = NULL,
+             storage_path = 'erased/versions/' || firm_id::text || '/' || id::text,
+             erased_at = now()
+         WHERE firm_id = $1 AND document_id = $2 AND erased_at IS NULL",
+    )
+    .bind(firm_id)
+    .bind(document_id)
+    .update()
+    .await?;
+
     tx.query(
         "UPDATE vault_documents
          SET title_encrypted = '',
              data_key_encrypted = '',
              transcript_encrypted = NULL,
+             digitized_by_name_encrypted = NULL,
+             digitization_process_encrypted = NULL,
+             legal_hold_reason_encrypted = NULL,
+             lifecycle_state = 'descartado',
              deleted_at = COALESCE(deleted_at, now()),
              updated_at = now(),
              erased_at = now()
@@ -219,7 +275,20 @@ pub async fn erase_document_in(
     .bind(document_id)
     .update()
     .await?;
-    Ok(Some(path))
+
+    tx.query("SELECT set_config('actaz.erasure', $1, true)")
+        .bind(prev_erasure)
+        .statement()
+        .await?;
+
+    let mut all_paths = Vec::with_capacity(1 + version_paths.len());
+    all_paths.push((doc_disk, doc_path));
+    for vp in version_paths {
+        if vp.1 != all_paths[0].1 {
+            all_paths.push(vp);
+        }
+    }
+    Ok(all_paths)
 }
 
 async fn prepare_document_with_mime(
@@ -465,6 +534,7 @@ pub async fn insert_external_prepared(
         .await?;
 
     if let Some(new_id) = inserted {
+        insert_initial_version_in(tx, prepared, input.uploaded_by_id).await?;
         if input.record_upload
             && let Some(user_id) = input.uploaded_by_id
         {
@@ -526,6 +596,123 @@ async fn by_external_source(
     query.first().await
 }
 
+async fn insert_initial_version_in(
+    tx: &mut AnyTransaction<'_>,
+    prepared: &PreparedDocument,
+    uploaded_by_id: Option<i64>,
+) -> laravel::Result<()> {
+    tx.query(
+        "INSERT INTO vault_document_versions (
+            firm_id, document_id, version_number, disk, storage_path, data_key_encrypted,
+            mime_type, size_bytes, sha256, uploaded_by_id
+         )
+         VALUES ($1, $2, 1, $3, $4, $5, $6, $7, $8, $9)
+         ON CONFLICT (firm_id, document_id, version_number) DO NOTHING",
+    )
+    .bind(prepared.firm_id)
+    .bind(prepared.id)
+    .bind(&prepared.disk)
+    .bind(&prepared.storage_path)
+    .bind(&prepared.data_key_encrypted)
+    .bind(&prepared.mime_type)
+    .bind(prepared.size_bytes)
+    .bind(&prepared.sha256)
+    .bind(uploaded_by_id)
+    .insert()
+    .await?;
+    Ok(())
+}
+
+pub struct PreparedVersion {
+    pub disk: String,
+    pub storage_path: String,
+    pub data_key_encrypted: String,
+    pub mime_type: String,
+    pub size_bytes: i64,
+    pub sha256: String,
+}
+
+/// Encrypts a new version of an existing Vault document using its `(firm_id, document_id)` AAD.
+pub async fn prepare_version_bytes(
+    firm_id: i64,
+    document_id: i64,
+    mime_type: &str,
+    bytes: Vec<u8>,
+) -> laravel::Result<PreparedVersion> {
+    if bytes.is_empty() || bytes.len() > MAX_DOCUMENT_BYTES {
+        return Err(field_error("file", "O documento deve ter até 10 MB."));
+    }
+    let data_key = laravel::crypt::Encrypter::generate_key(laravel::crypt::Cipher::Aes256Gcm);
+    let data_key = laravel::crypt::Encrypter::new(data_key.as_bytes(), laravel::crypt::Cipher::Aes256Gcm)?;
+    let data_key: [u8; 32] = data_key.key().try_into().map_err(|_| laravel::abort(500))?;
+    let content_aad = associated_data(firm_id, document_id, b"content");
+    let data_key_encrypted = wrap_data_key(firm_id, document_id, &data_key)?;
+    let encrypted_bytes = encrypt_envelope(&data_key, &content_aad, &bytes)?;
+    let sha256 = hex::encode(Sha256::digest(&bytes));
+    let size_bytes = i64::try_from(bytes.len()).map_err(|_| field_error("file", "Arquivo muito grande."))?;
+    let storage_path = format!("firms/{firm_id}/documents/{}.v1.enc", uuid::Uuid::new_v4().simple());
+    storage::disk(VAULT_DISK)?.put(&storage_path, encrypted_bytes).await?;
+
+    Ok(PreparedVersion {
+        disk: VAULT_DISK.to_string(),
+        storage_path,
+        data_key_encrypted,
+        mime_type: mime_type.to_string(),
+        size_bytes,
+        sha256,
+    })
+}
+
+/// Decrypts and verifies a specific `VaultDocumentVersion`.
+pub async fn read_version_bytes(version: &VaultDocumentVersion) -> laravel::Result<Vec<u8>> {
+    let encrypted = storage::disk(&version.disk)?
+        .get_with_limit(&version.storage_path, MAX_CIPHERTEXT_BYTES)
+        .await?;
+    let data_key = unwrap_data_key(version.firm_id, version.document_id, &version.data_key_encrypted)?;
+    let aad = associated_data(version.firm_id, version.document_id, b"content");
+    let bytes = decrypt_envelope(&data_key, &aad, encrypted.to_vec())?;
+    let mime_type = version.mime_type.as_str();
+    let valid_mime = if mime_type == "text/plain" {
+        std::str::from_utf8(&bytes).is_ok()
+    } else if mime_type == "application/zip" {
+        bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06")
+    } else {
+        sniff_multimodal_mime(&bytes, Some(mime_type)) == Some(mime_type)
+    };
+    if bytes.len() as i64 != version.size_bytes || hex::encode(Sha256::digest(&bytes)) != version.sha256 || !valid_mime
+    {
+        return Err(laravel::abort(500));
+    }
+    Ok(bytes)
+}
+
+/// Verifies stored object integrity by decrypting and recomputing SHA-256 and size.
+/// Returns `Ok(false)` when tampered, corrupted, or missing rather than aborting 500.
+pub async fn verify_object_integrity(
+    firm_id: i64,
+    document_id: i64,
+    disk: &str,
+    storage_path: &str,
+    data_key_encrypted: &str,
+    expected_size: i64,
+    expected_sha256: &str,
+) -> laravel::Result<bool> {
+    let Ok(store) = storage::disk(disk) else {
+        return Ok(false);
+    };
+    let Ok(encrypted) = store.get_with_limit(storage_path, MAX_CIPHERTEXT_BYTES).await else {
+        return Ok(false);
+    };
+    let Ok(data_key) = unwrap_data_key(firm_id, document_id, data_key_encrypted) else {
+        return Ok(false);
+    };
+    let aad = associated_data(firm_id, document_id, b"content");
+    let Ok(bytes) = decrypt_envelope(&data_key, &aad, encrypted.to_vec()) else {
+        return Ok(false);
+    };
+    Ok(bytes.len() as i64 == expected_size && hex::encode(Sha256::digest(&bytes)) == expected_sha256)
+}
+
 pub async fn insert_prepared(
     tx: &mut AnyTransaction<'_>,
     prepared: &PreparedDocument,
@@ -558,6 +745,7 @@ pub async fn insert_prepared(
         .await?;
 
     if let Some(id) = inserted {
+        insert_initial_version_in(tx, prepared, input.uploaded_by_id).await?;
         if input.record_upload
             && let Some(user_id) = input.uploaded_by_id
         {
@@ -792,6 +980,228 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
                 rotated += 1;
             }
         }
+
+        // Rotate new GED encrypted columns on vault_documents.
+        #[derive(FromRow)]
+        struct GedDocEncrypted {
+            id: i64,
+            firm_id: i64,
+            digitized_by_name_encrypted: Option<laravel::crypt::Encrypted<String>>,
+            digitization_process_encrypted: Option<laravel::crypt::Encrypted<String>>,
+            legal_hold_reason_encrypted: Option<laravel::crypt::Encrypted<String>>,
+        }
+        let ged_docs = tx
+            .query(
+                "SELECT id, firm_id, digitized_by_name_encrypted, digitization_process_encrypted, legal_hold_reason_encrypted
+                 FROM vault_documents
+                 WHERE erased_at IS NULL
+                   AND (digitized_by_name_encrypted IS NOT NULL
+                        OR digitization_process_encrypted IS NOT NULL
+                        OR legal_hold_reason_encrypted IS NOT NULL)
+                 ORDER BY firm_id, id FOR UPDATE",
+            )
+            .select_as::<GedDocEncrypted>()
+            .await?;
+        for row in ged_docs {
+            if let Some(v) = row.digitized_by_name_encrypted
+                && v.uses_previous_key()
+            {
+                let rewrapped = laravel::crypt::encrypt_string(v.as_str())?;
+                tx.query("UPDATE vault_documents SET digitized_by_name_encrypted = $1 WHERE firm_id = $2 AND id = $3")
+                    .bind(rewrapped)
+                    .bind(row.firm_id)
+                    .bind(row.id)
+                    .update()
+                    .await?;
+                rotated += 1;
+            }
+            if let Some(v) = row.digitization_process_encrypted
+                && v.uses_previous_key()
+            {
+                let rewrapped = laravel::crypt::encrypt_string(v.as_str())?;
+                tx.query("UPDATE vault_documents SET digitization_process_encrypted = $1 WHERE firm_id = $2 AND id = $3")
+                    .bind(rewrapped)
+                    .bind(row.firm_id)
+                    .bind(row.id)
+                    .update()
+                    .await?;
+                rotated += 1;
+            }
+            if let Some(v) = row.legal_hold_reason_encrypted
+                && v.uses_previous_key()
+            {
+                let rewrapped = laravel::crypt::encrypt_string(v.as_str())?;
+                tx.query("UPDATE vault_documents SET legal_hold_reason_encrypted = $1 WHERE firm_id = $2 AND id = $3")
+                    .bind(rewrapped)
+                    .bind(row.firm_id)
+                    .bind(row.id)
+                    .update()
+                    .await?;
+                rotated += 1;
+            }
+        }
+
+        // Rotate immutable GED tables under transaction-local GUC with save/restore.
+        let prev_rotation = tx
+            .query("SELECT current_setting('actaz.vault_key_rotation', true)")
+            .scalar::<Option<String>>()
+            .await?
+            .flatten()
+            .unwrap_or_default();
+        tx.query("SELECT set_config('actaz.vault_key_rotation', 'on', true)")
+            .statement()
+            .await?;
+
+        #[derive(FromRow)]
+        struct VersionRow {
+            id: i64,
+            firm_id: i64,
+            document_id: i64,
+            data_key_encrypted: String,
+            change_note_encrypted: Option<laravel::crypt::Encrypted<String>>,
+        }
+        let versions = tx
+            .query(
+                "SELECT id, firm_id, document_id, data_key_encrypted, change_note_encrypted
+                 FROM vault_document_versions
+                 WHERE erased_at IS NULL
+                 ORDER BY firm_id, id FOR UPDATE",
+            )
+            .select_as::<VersionRow>()
+            .await?;
+        for row in versions {
+            let (data_key, used_prev) =
+                unwrap_data_key_with_key_id(row.firm_id, row.document_id, &row.data_key_encrypted)?;
+            if used_prev {
+                let wrapped = wrap_data_key(row.firm_id, row.document_id, &data_key)?;
+                tx.query(
+                    "UPDATE vault_document_versions SET data_key_encrypted = $1 WHERE firm_id = $2 AND id = $3",
+                )
+                .bind(wrapped)
+                .bind(row.firm_id)
+                .bind(row.id)
+                .update()
+                .await?;
+                rotated += 1;
+            }
+            if let Some(v) = row.change_note_encrypted
+                && v.uses_previous_key()
+            {
+                let rewrapped = laravel::crypt::encrypt_string(v.as_str())?;
+                tx.query(
+                    "UPDATE vault_document_versions SET change_note_encrypted = $1 WHERE firm_id = $2 AND id = $3",
+                )
+                .bind(rewrapped)
+                .bind(row.firm_id)
+                .bind(row.id)
+                .update()
+                .await?;
+                rotated += 1;
+            }
+        }
+
+        #[derive(FromRow)]
+        struct SingleEnc {
+            id: i64,
+            firm_id: i64,
+            val: Option<laravel::crypt::Encrypted<String>>,
+        }
+        let lifecycle_reasons = tx
+            .query(
+                "SELECT id, firm_id, reason_encrypted AS val
+                 FROM vault_document_lifecycle_logs
+                 WHERE reason_encrypted IS NOT NULL
+                 ORDER BY id FOR UPDATE",
+            )
+            .select_as::<SingleEnc>()
+            .await?;
+        for row in lifecycle_reasons {
+            if let Some(v) = row.val
+                && v.uses_previous_key()
+            {
+                let rewrapped = laravel::crypt::encrypt_string(v.as_str())?;
+                tx.query("UPDATE vault_document_lifecycle_logs SET reason_encrypted = $1 WHERE firm_id = $2 AND id = $3")
+                    .bind(rewrapped)
+                    .bind(row.firm_id)
+                    .bind(row.id)
+                    .update()
+                    .await?;
+                rotated += 1;
+            }
+        }
+
+        #[derive(FromRow)]
+        struct DisposalReqEnc {
+            id: i64,
+            firm_id: i64,
+            reason_encrypted: laravel::crypt::Encrypted<String>,
+            decision_note_encrypted: Option<laravel::crypt::Encrypted<String>>,
+        }
+        let disposal_reqs = tx
+            .query(
+                "SELECT id, firm_id, reason_encrypted, decision_note_encrypted
+                 FROM vault_disposal_requests
+                 ORDER BY id FOR UPDATE",
+            )
+            .select_as::<DisposalReqEnc>()
+            .await?;
+        for row in disposal_reqs {
+            if row.reason_encrypted.uses_previous_key() {
+                let rewrapped = laravel::crypt::encrypt_string(row.reason_encrypted.as_str())?;
+                tx.query(
+                    "UPDATE vault_disposal_requests SET reason_encrypted = $1 WHERE firm_id = $2 AND id = $3",
+                )
+                .bind(rewrapped)
+                .bind(row.firm_id)
+                .bind(row.id)
+                .update()
+                .await?;
+                rotated += 1;
+            }
+            if let Some(v) = row.decision_note_encrypted
+                && v.uses_previous_key()
+            {
+                let rewrapped = laravel::crypt::encrypt_string(v.as_str())?;
+                tx.query(
+                    "UPDATE vault_disposal_requests SET decision_note_encrypted = $1 WHERE firm_id = $2 AND id = $3",
+                )
+                .bind(rewrapped)
+                .bind(row.firm_id)
+                .bind(row.id)
+                .update()
+                .await?;
+                rotated += 1;
+            }
+        }
+
+        let disposal_terms = tx
+            .query(
+                "SELECT id, firm_id, reason_encrypted AS val
+                 FROM vault_disposal_terms
+                 ORDER BY id FOR UPDATE",
+            )
+            .select_as::<SingleEnc>()
+            .await?;
+        for row in disposal_terms {
+            if let Some(v) = row.val
+                && v.uses_previous_key()
+            {
+                let rewrapped = laravel::crypt::encrypt_string(v.as_str())?;
+                tx.query("UPDATE vault_disposal_terms SET reason_encrypted = $1 WHERE firm_id = $2 AND id = $3")
+                    .bind(rewrapped)
+                    .bind(row.firm_id)
+                    .bind(row.id)
+                    .update()
+                    .await?;
+                rotated += 1;
+            }
+        }
+
+        tx.query("SELECT set_config('actaz.vault_key_rotation', $1, true)")
+            .bind(prev_rotation)
+            .statement()
+            .await?;
+
         Ok(rotated)
     }))
     .await
