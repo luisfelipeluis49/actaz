@@ -662,6 +662,8 @@ impl ValidatesRequest for AiLimitsInput {
     }
 }
 
+const MAX_MONTHLY_TOKEN_BUDGET: i64 = 1_000_000_000_000;
+
 pub async fn set_ai_limits(
     Authenticated(user): Authenticated<User>,
     Params(firm_id): Params<i64>,
@@ -678,6 +680,12 @@ pub async fn set_ai_limits(
         .ok_or_else(|| invalid("max_tier", "Nível máximo de modelo inválido."))?;
     let monthly_token_budget = match input.monthly_token_budget {
         None => None,
+        Some(value) if value > MAX_MONTHLY_TOKEN_BUDGET => {
+            return Err(invalid(
+                "monthly_token_budget",
+                "O orçamento mensal de tokens não pode exceder 1.000.000.000.000.",
+            ));
+        }
         Some(value) if value >= 0 => Some(value as u64),
         Some(_) => {
             return Err(invalid(

@@ -399,6 +399,7 @@ export default function SiteIdentity({ firm_id, firm_name, identity }: Props) {
                                 name="monthly_token_budget"
                                 type="number"
                                 min={0}
+                                max={1000000000000}
                                 step={1}
                                 defaultValue={identity.ai_monthly_token_budget ?? ''}
                                 placeholder={text.aiLimitsSettings.budgetPlaceholder}

@@ -58,16 +58,19 @@ Rate-limit (`429`) and `model_not_found` fallbacks across `GEMINI_CHAT_MODELS` r
 
 - `firms.public_site_identity` stores `ai_max_tier` (default `Reasoning`), `ai_monthly_token_budget` (`None` = unlimited), `ai_classifier_enabled` (default `false`), `ai_limits_confirmed_on`, and `ai_limits_confirmed_by`.
 - `POST /adm/site-identity/{firm_id}/ai-limits` is admin-only (`FirmPolicy::manage_site_identity`), firm-scoped (`404` cross-firm), protected by `transfer_settings_revision`, and logged to `activity_log` with IDs/settings only.
-- Monthly usage is aggregated per firm for the current calendar month from `agent_messages.total_tokens` using the firm-scoped index `agent_messages_firm_created_at (firm_id, created_at) INCLUDE (total_tokens)` (no prompt text).
+- Monthly usage is aggregated per firm for the current `America/Sao_Paulo` calendar month (`created_at >= (date_trunc('month', ... AT TIME ZONE 'America/Sao_Paulo') AT TIME ZONE 'America/Sao_Paulo')`), keeping queries sargable on `agent_messages_firm_created_at` and `ai_usage_events_firm_created_at`. Usage sums `agent_messages.total_tokens` (runtime calls) plus `ai_usage_events.total_tokens` (non-runtime calls: Vault transcription and document validation; append-only with `actaz.erasure = 'on'` escape hatch and no prompt/document/case PII).
+- Inside an active run, `runner.rs` passes `base_usage + tokens_spent_so_far_in_this_run` into `select()` for orchestrator, subtasks, and synthesiser so mid-run spend triggers degradation/refusal immediately.
+- **Concurrent runs (accepted soft-budget race):** Because concurrent runs for the same firm do not hold a distributed lock across provider calls, two runs starting simultaneously near the monthly ceiling may each spend up to one run's `DEFAULT_TOKEN_BUDGET` (`100_000` tokens) before observing each other's persisted `agent_messages` totals. This soft-budget race is accepted and bounded by per-run `token_budget` limits.
 - When `usage.tokens_used >= budget`:
   - Read-only work (`is_read_only = true`, provided `Fast` supports any attachments) degrades to `ModelTier::Fast` (`degraded = true`, `reason_code = "degraded_budget_exhausted"`).
   - Non-read-only work (or multimodal when `Fast` is unsupported) is refused with `RoutingBlocked::MonthlyBudgetExhausted` and a pt-BR error message.
 - When `ai_classifier_enabled` is `true` and `user_mode` is `Automático`, `run_orchestrator` runs `classify_prompt` (`ModelTier::Fast`) on the user prompt text only (never case data) to classify complexity as `simples | moderado | complexo`.
 
-### 6. Audit Fields (`2026_12_06_000700_add_agent_model_routing`)
+### 6. Audit Fields (`2026_12_06_000710_add_agent_model_routing`)
 
 - `agent_runs.routing_mode` records the user-selected mode (`automatico`, `rapido`, `equilibrado`, `raciocinio_profundo`).
-- `agent_messages` gains `requested_tier`, `routing_purpose`, `routing_reason_code`, `routing_capped`, `routing_degraded`, `routing_escalated`, and `fallback_used`.
+- `agent_messages` gains `requested_tier`, `routing_purpose`, `routing_reason_code`, `routing_capped`, `routing_degraded`, `routing_escalated`, and `fallback_used`. Failed and timed-out LLM calls (`classify_prompt`, `run_orchestrator`, `call_subtask_llm`, `run_synthesiser`, including failed first attempts before escalation) also insert an `agent_messages` row with empty content, `finish_reason = 'error' | 'timeout'`, `latency_ms`, and the full `RoutingDecision` metadata.
+- `ai_usage_events` (`firm_id`, `purpose`, `tier`, `model`, `total_tokens`, `created_at`) records append-only token accounting for provider calls outside the agent runtime (`transcricao`, `validacao_documento`).
 - `AssistenteAudit` and the JSON/CSV exports in `agent_audits.rs` expose these fields with pt-BR labels.
 
 ## Consequences

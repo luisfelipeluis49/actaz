@@ -208,6 +208,17 @@ pub struct AgentRunAttachment {
     pub created_at: Timestamp,
 }
 
+#[model(table = "ai_usage_events")]
+pub struct AiUsageEvent {
+    pub id: i64,
+    pub firm_id: i64,
+    pub purpose: String,
+    pub tier: String,
+    pub model: Option<String>,
+    pub total_tokens: i64,
+    pub created_at: Timestamp,
+}
+
 #[model]
 pub struct AgentToolCall {
     pub id: i64,

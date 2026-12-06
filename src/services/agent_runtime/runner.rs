@@ -677,32 +677,57 @@ fn run_orchestrator<'a>(
         let has_attachments = !attachments.parts.is_empty();
         if routing.firm_settings.classifier_enabled
             && matches!(routing.user_mode, None | Some(UserRoutingMode::Automatico))
-            && let Ok(outcome) = Box::pin(agent_routing::classify_prompt(
+        {
+            let usage_now = live_usage(&routing.usage, tokens_used);
+            match Box::pin(agent_routing::classify_prompt(
                 provider,
                 prompt,
                 has_attachments,
                 &routing.firm_settings,
-                &routing.usage,
+                &usage_now,
             ))
             .await
-        {
-            let fallback_used = did_fallback(outcome.decision.tier, &outcome.completion);
-            let _ = Box::pin(record_agent_message(
-                run.firm_id,
-                run.session_id,
-                run.id,
-                None,
-                "classifier",
-                &RoutingPurpose::Classificador.as_str(),
-                &outcome.decision,
-                fallback_used,
-                outcome.latency_ms,
-                &outcome.completion,
-                None,
-                tokens_used,
-            ))
-            .await;
-            routing.classified_complexity = Some(outcome.complexity);
+            {
+                Ok(outcome) => {
+                    let fallback_used = did_fallback(outcome.decision.tier, &outcome.completion);
+                    let _ = Box::pin(record_agent_message(
+                        run.firm_id,
+                        run.session_id,
+                        run.id,
+                        None,
+                        "classifier",
+                        &RoutingPurpose::Classificador.as_str(),
+                        &outcome.decision,
+                        fallback_used,
+                        outcome.latency_ms,
+                        &outcome.completion,
+                        None,
+                        tokens_used,
+                    ))
+                    .await;
+                    routing.classified_complexity = Some(outcome.complexity);
+                }
+                Err(failure) => {
+                    let finish_reason = if matches!(failure.error, LlmError::Timeout | LlmError::CallBudgetExceeded) {
+                        "timeout"
+                    } else {
+                        "error"
+                    };
+                    let _ = Box::pin(record_failed_agent_message(
+                        run.firm_id,
+                        run.session_id,
+                        run.id,
+                        None,
+                        "classifier",
+                        &RoutingPurpose::Classificador.as_str(),
+                        &failure.decision,
+                        failure.latency_ms,
+                        finish_reason,
+                        None,
+                    ))
+                    .await;
+                }
+            }
         }
 
         let user_msg = match linked_case_id {
@@ -720,7 +745,8 @@ fn run_orchestrator<'a>(
             ..Default::default()
         };
         let purpose = RoutingPurpose::Orquestrador;
-        let decision = agent_routing::select(&purpose, &features, &routing.firm_settings, &routing.usage)
+        let usage_now = live_usage(&routing.usage, tokens_used);
+        let decision = agent_routing::select(&purpose, &features, &routing.firm_settings, &usage_now)
             .map_err(|blocked| blocked.error_code().to_string())?;
 
         let system_prompt = "Você é o orquestrador do Assistente jurídico do ActaZ. Divida a solicitação em 1 a 4 \
@@ -760,8 +786,40 @@ fn run_orchestrator<'a>(
         let call_started = Instant::now();
         let completion = match Box::pin(tokio::time::timeout(remaining, provider.complete(&request))).await {
             Ok(Ok(c)) => c,
-            Ok(Err(_)) => return Err("provider_error".to_string()),
-            Err(_) => return Err("time_budget_exceeded".to_string()),
+            Ok(Err(_)) => {
+                let latency_ms = call_started.elapsed().as_millis() as i64;
+                let _ = Box::pin(record_failed_agent_message(
+                    run.firm_id,
+                    run.session_id,
+                    run.id,
+                    None,
+                    "orchestrator",
+                    &purpose.as_str(),
+                    &decision,
+                    latency_ms,
+                    "error",
+                    attachments.audit_json.clone(),
+                ))
+                .await;
+                return Err("provider_error".to_string());
+            }
+            Err(_) => {
+                let latency_ms = call_started.elapsed().as_millis() as i64;
+                let _ = Box::pin(record_failed_agent_message(
+                    run.firm_id,
+                    run.session_id,
+                    run.id,
+                    None,
+                    "orchestrator",
+                    &purpose.as_str(),
+                    &decision,
+                    latency_ms,
+                    "timeout",
+                    attachments.audit_json.clone(),
+                ))
+                .await;
+                return Err("time_budget_exceeded".to_string());
+            }
         };
         let latency_ms = call_started.elapsed().as_millis() as i64;
         let fallback_used = did_fallback(decision.tier, &completion);
@@ -845,6 +903,20 @@ fn call_subtask_llm<'a>(
         let completion = match Box::pin(tokio::time::timeout(remaining, provider.complete(&request))).await {
             Ok(Ok(c)) => c,
             Ok(Err(err)) => {
+                let latency_ms = call_started.elapsed().as_millis() as i64;
+                let _ = Box::pin(record_failed_agent_message(
+                    run.firm_id,
+                    run.session_id,
+                    run.id,
+                    Some(subtask_id),
+                    "subagent",
+                    purpose_str,
+                    decision,
+                    latency_ms,
+                    "error",
+                    None,
+                ))
+                .await;
                 return Err(SubtaskLlmFailure {
                     should_escalate: can_escalate
                         && matches!(err, LlmError::InvalidResponse | LlmError::InvalidToolCalls),
@@ -852,6 +924,20 @@ fn call_subtask_llm<'a>(
                 });
             }
             Err(_) => {
+                let latency_ms = call_started.elapsed().as_millis() as i64;
+                let _ = Box::pin(record_failed_agent_message(
+                    run.firm_id,
+                    run.session_id,
+                    run.id,
+                    Some(subtask_id),
+                    "subagent",
+                    purpose_str,
+                    decision,
+                    latency_ms,
+                    "timeout",
+                    None,
+                ))
+                .await;
                 return Err(SubtaskLlmFailure {
                     should_escalate: false,
                     reason: "Tempo limite excedido.".to_string(),
@@ -1150,7 +1236,8 @@ fn run_subtask<'a>(
                 classified_complexity: routing.classified_complexity,
                 ..Default::default()
             };
-            let decision = match agent_routing::select(&purpose, &features, &routing.firm_settings, &routing.usage) {
+            let usage_now = live_usage(&routing.usage, run_tokens_used);
+            let decision = match agent_routing::select(&purpose, &features, &routing.firm_settings, &usage_now) {
                 Ok(d) => d,
                 Err(blocked) => {
                     return mark_subtask_failed(
@@ -1341,7 +1428,8 @@ fn run_synthesiser<'a>(
             ..Default::default()
         };
         let purpose = RoutingPurpose::Sintetizador;
-        let decision = agent_routing::select(&purpose, &features, &routing.firm_settings, &routing.usage)
+        let usage_now = live_usage(&routing.usage, tokens_used);
+        let decision = agent_routing::select(&purpose, &features, &routing.firm_settings, &usage_now)
             .map_err(|blocked| blocked.error_code().to_string())?;
 
         let request = CompletionRequest {
@@ -1357,8 +1445,40 @@ fn run_synthesiser<'a>(
         let call_started = Instant::now();
         let completion = match Box::pin(tokio::time::timeout(remaining, provider.complete(&request))).await {
             Ok(Ok(c)) => c,
-            Ok(Err(_)) => return Err("provider_error".to_string()),
-            Err(_) => return Err("time_budget_exceeded".to_string()),
+            Ok(Err(_)) => {
+                let latency_ms = call_started.elapsed().as_millis() as i64;
+                let _ = Box::pin(record_failed_agent_message(
+                    run.firm_id,
+                    run.session_id,
+                    run.id,
+                    None,
+                    "synthesiser",
+                    &purpose.as_str(),
+                    &decision,
+                    latency_ms,
+                    "error",
+                    attachments.audit_json.clone(),
+                ))
+                .await;
+                return Err("provider_error".to_string());
+            }
+            Err(_) => {
+                let latency_ms = call_started.elapsed().as_millis() as i64;
+                let _ = Box::pin(record_failed_agent_message(
+                    run.firm_id,
+                    run.session_id,
+                    run.id,
+                    None,
+                    "synthesiser",
+                    &purpose.as_str(),
+                    &decision,
+                    latency_ms,
+                    "timeout",
+                    attachments.audit_json.clone(),
+                ))
+                .await;
+                return Err("time_budget_exceeded".to_string());
+            }
         };
         let latency_ms = call_started.elapsed().as_millis() as i64;
         let fallback_used = did_fallback(decision.tier, &completion);
@@ -1382,6 +1502,70 @@ fn run_synthesiser<'a>(
 
         Ok(completion.content)
     })
+}
+
+fn live_usage(base: &FirmMonthlyUsage, run_tokens: &AtomicU64) -> FirmMonthlyUsage {
+    FirmMonthlyUsage {
+        tokens_used: base.tokens_used.saturating_add(run_tokens.load(Ordering::Relaxed)),
+    }
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+async fn record_failed_agent_message(
+    firm_id: i64,
+    session_id: i64,
+    run_id: i64,
+    subtask_id: Option<i64>,
+    role: &str,
+    routing_purpose: &str,
+    decision: &RoutingDecision,
+    latency_ms: i64,
+    finish_reason: &str,
+    attachments_json: Option<String>,
+) -> laravel::Result<()> {
+    let tier = agent_routing::tier_label(decision.tier).to_string();
+    let requested_tier = agent_routing::tier_label(decision.requested_tier).to_string();
+    let routing_purpose = routing_purpose.to_string();
+    let routing_reason_code = decision.reason_code.to_string();
+    let routing_capped = decision.capped;
+    let routing_degraded = decision.degraded;
+    let routing_escalated = decision.escalated;
+    let role = role.to_string();
+    let finish_reason = finish_reason.to_string();
+
+    Box::pin(async move {
+        create!(AgentMessageRecord {
+            firm_id,
+            session_id,
+            run_id,
+            subtask_id,
+            role,
+            content_encrypted: String::new(),
+            provider: None,
+            model: None,
+            tier: Some(tier),
+            requested_tier: Some(requested_tier),
+            routing_purpose: Some(routing_purpose),
+            routing_reason_code: Some(routing_reason_code),
+            routing_capped,
+            routing_degraded,
+            routing_escalated,
+            fallback_used: false,
+            finish_reason: Some(finish_reason),
+            input_tokens: None,
+            output_tokens: None,
+            thought_tokens: None,
+            total_tokens: None,
+            latency_ms: Some(latency_ms),
+            request_id: None,
+            attachments_json,
+            created_at: laravel::now().timestamp(),
+        })
+        .await?;
+        Ok(())
+    })
+    .await
 }
 
 fn did_fallback(chosen_tier: ModelTier, completion: &AgentCompletion) -> bool {

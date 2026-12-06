@@ -526,6 +526,15 @@ pub async fn transcribe_vault_document(
     };
 
     let completion = provider.complete(&request).await.map_err(|_| laravel::abort(502))?;
+    let call_tokens = completion.usage.as_ref().and_then(|u| u.total_tokens).unwrap_or(0);
+    agent_routing::record_usage_event(
+        firm_id,
+        &RoutingPurpose::Transcricao,
+        decision.tier,
+        Some(&completion.model),
+        call_tokens,
+    )
+    .await?;
     let transcript = completion.content.trim().to_string();
     if transcript.is_empty() {
         return Ok(false);

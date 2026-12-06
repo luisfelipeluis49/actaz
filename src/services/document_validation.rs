@@ -796,6 +796,15 @@ pub async fn execute_validation(
             return Ok(());
         }
     };
+    let call_tokens = completion.usage.as_ref().and_then(|u| u.total_tokens).unwrap_or(0);
+    agent_routing::record_usage_event(
+        requirement.firm_id,
+        &RoutingPurpose::ValidacaoDocumento,
+        decision.tier,
+        Some(&completion.model),
+        call_tokens,
+    )
+    .await?;
 
     if completion.content.len() > MAX_MODEL_OUTPUT_BYTES {
         record_non_ai_result_if_current(

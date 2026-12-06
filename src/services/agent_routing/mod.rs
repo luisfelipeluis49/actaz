@@ -6,10 +6,12 @@
 use std::time::Instant;
 
 use laravel::db;
+use laravel::model::create;
+use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::models::Firm;
+use crate::models::{AiUsageEvent, Firm};
 use crate::services::agent_runtime::SubagentType;
 use crate::services::agents::{
     AgentCompletion, AgentMessage, AgentTurn, CompletionOptions, CompletionRequest, LlmError, LlmProvider, MessageRole,
@@ -161,27 +163,64 @@ impl FirmRoutingSettings {
     }
 }
 
-/// Firm-scoped monthly token usage aggregated from `agent_messages`.
+/// Firm-scoped monthly token usage aggregated from `agent_messages` and `ai_usage_events`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FirmMonthlyUsage {
     pub tokens_used: u64,
 }
 
 impl FirmMonthlyUsage {
-    /// Loads the firm's token usage for the current calendar month.
+    /// Loads the firm's token usage for the current `America/Sao_Paulo` calendar month.
     pub async fn load(firm_id: i64) -> laravel::Result<Self> {
-        let total: Option<i64> = db::query!(
+        Self::load_at(firm_id, laravel::now().timestamp()).await
+    }
+
+    /// Loads the firm's token usage for the `America/Sao_Paulo` calendar month containing `now_ts`.
+    pub async fn load_at(firm_id: i64, now_ts: Timestamp) -> laravel::Result<Self> {
+        let messages_total: Option<i64> = db::query!(
             "SELECT COALESCE(SUM(COALESCE(total_tokens, 0)), 0)::BIGINT
              FROM agent_messages
              WHERE firm_id = {firm_id}
-               AND created_at >= date_trunc('month', now())"
+               AND created_at >= (date_trunc('month', {now_ts}::timestamptz AT TIME ZONE 'America/Sao_Paulo') AT TIME ZONE 'America/Sao_Paulo')"
         )
         .scalar()
         .await?;
+        let events_total: Option<i64> = db::query!(
+            "SELECT COALESCE(SUM(total_tokens), 0)::BIGINT
+             FROM ai_usage_events
+             WHERE firm_id = {firm_id}
+               AND created_at >= (date_trunc('month', {now_ts}::timestamptz AT TIME ZONE 'America/Sao_Paulo') AT TIME ZONE 'America/Sao_Paulo')"
+        )
+        .scalar()
+        .await?;
+        let total = messages_total
+            .unwrap_or(0)
+            .max(0)
+            .saturating_add(events_total.unwrap_or(0).max(0));
         Ok(Self {
-            tokens_used: total.unwrap_or(0).max(0) as u64,
+            tokens_used: total as u64,
         })
     }
+}
+
+/// Records token usage for an LLM call outside the agent runtime (e.g. transcription, document validation).
+pub async fn record_usage_event(
+    firm_id: i64,
+    purpose: &RoutingPurpose,
+    tier: ModelTier,
+    model: Option<&str>,
+    total_tokens: u64,
+) -> laravel::Result<()> {
+    create!(AiUsageEvent {
+        firm_id: firm_id,
+        purpose: purpose.as_str(),
+        tier: tier_label(tier).to_string(),
+        model: model.map(str::to_string),
+        total_tokens: total_tokens.min(i64::MAX as u64) as i64,
+        created_at: laravel::now().timestamp(),
+    })
+    .await?;
+    Ok(())
 }
 
 /// Deterministic output of `select(...)` for a single LLM call.
@@ -406,21 +445,38 @@ pub struct ClassifierCallOutcome {
     pub latency_ms: i64,
 }
 
+pub struct ClassifierCallFailure {
+    pub decision: RoutingDecision,
+    pub latency_ms: i64,
+    pub error: LlmError,
+}
+
 pub async fn classify_prompt(
     provider: &dyn LlmProvider,
     prompt: &str,
     has_attachments: bool,
     firm_settings: &FirmRoutingSettings,
     usage: &FirmMonthlyUsage,
-) -> Result<ClassifierCallOutcome, LlmError> {
+) -> Result<ClassifierCallOutcome, ClassifierCallFailure> {
     let features = RoutingFeatures {
         estimated_input_chars: prompt.len(),
         has_attachments: false, // Classifier inspects user prompt text only, never attachments or case data.
         is_read_only: true,
         ..Default::default()
     };
-    let decision = select(&RoutingPurpose::Classificador, &features, firm_settings, usage)
-        .map_err(|_| LlmError::RequestInvalid)?;
+    let decision =
+        select(&RoutingPurpose::Classificador, &features, firm_settings, usage).map_err(|_| ClassifierCallFailure {
+            decision: RoutingDecision {
+                tier: ModelTier::Fast,
+                requested_tier: ModelTier::Fast,
+                reason_code: "default_classifier",
+                capped: false,
+                degraded: false,
+                escalated: false,
+            },
+            latency_ms: 0,
+            error: LlmError::RequestInvalid,
+        })?;
 
     let request = CompletionRequest {
         tier: decision.tier,
@@ -457,7 +513,16 @@ pub async fn classify_prompt(
     };
 
     let started = Instant::now();
-    let completion = Box::pin(provider.complete(&request)).await?;
+    let completion = match Box::pin(provider.complete(&request)).await {
+        Ok(c) => c,
+        Err(error) => {
+            return Err(ClassifierCallFailure {
+                decision,
+                latency_ms: started.elapsed().as_millis() as i64,
+                error,
+            });
+        }
+    };
     let latency_ms = started.elapsed().as_millis() as i64;
 
     let complexity = match serde_json::from_str::<RawComplexity>(completion.content.trim()) {
