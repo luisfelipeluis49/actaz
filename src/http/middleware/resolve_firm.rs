@@ -13,11 +13,11 @@ pub struct FirmContext {
 
 impl FirmContext {
     pub async fn resolve_for_user(user: &User) -> laravel::Result<Self> {
-        let Some(membership) = FirmUser::active_for_user(user.id).await? else {
+        let Some(membership) = Box::pin(FirmUser::active_for_user(user.id)).await? else {
             return Err(laravel::abort(403));
         };
 
-        let firm = Firm::find_or_fail(membership.firm_id).await?;
+        let firm = Box::pin(Firm::find_or_fail(membership.firm_id)).await?;
 
         Ok(Self { firm, membership })
     }

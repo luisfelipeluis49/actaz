@@ -21,8 +21,10 @@ use laravel::db;
 use laravel::model::update;
 use laravel::str;
 
+use crate::models::profile::MEMBER_STATUS_REMOVED;
 use crate::models::{FirmUser, User};
 use crate::services::retention::with_erasure;
+use crate::services::user_lifecycle;
 
 /// Prefix of every pseudonym (`usuario_removido_<uuid>`).
 pub const PSEUDONYM_PREFIX: &str = "usuario_removido_";
@@ -56,10 +58,17 @@ pub async fn remove(membership: &FirmUser) -> laravel::Result<RemovalReport> {
     let pseudonym_email = format!("{pseudonym}@{PSEUDONYM_EMAIL_DOMAIN}");
 
     let (report, attachment_objects) = Box::pin(with_erasure(async || {
+        db::query!("SELECT id FROM firms WHERE id = {firm_id} FOR UPDATE")
+            .scalar::<i64>()
+            .await?;
         let mut membership = FirmUser::find_or_fail(membership_id).await?;
+        user_lifecycle::ensure_not_last_active_admin(firm_id, &membership).await?;
+        let next_revision = membership.revision + 1;
         update!(membership {
             active: false,
+            status: MEMBER_STATUS_REMOVED.to_string(),
             removed_at: Some(laravel::now().timestamp()),
+            revision: next_revision,
         })
         .await?;
 
@@ -107,6 +116,8 @@ pub async fn remove(membership: &FirmUser) -> laravel::Result<RemovalReport> {
         Box::pin(scrub_agent_runtime(firm_id, user_id)).await?;
         Box::pin(purge_personal_memories(firm_id, user_id)).await?;
         crate::services::document_validation::scrub_for_member(firm_id, user_id, "[removido]").await?;
+
+        Box::pin(user_lifecycle::revoke_member_access(firm_id, user_id)).await?;
 
         let still_active = FirmUser::query()
             .filter(FirmUser::user_id.eq(user_id) & FirmUser::active.eq(true))

@@ -4,6 +4,7 @@ pub mod agents;
 pub mod publications;
 pub mod site_assistant;
 pub mod site_theme;
+pub mod sod;
 pub mod stagnation;
 pub mod stall_periods;
 pub mod tjsp_calendar;
@@ -36,6 +37,7 @@ pub mod payments;
 pub mod portal;
 pub mod rag;
 pub mod timesheets;
+pub mod user_lifecycle;
 pub mod vault;
 // Follow-ups (#36)
 pub mod follow_ups;

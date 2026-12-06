@@ -210,9 +210,13 @@ async fn ced_art_48_and_cc_art_132_issue_snapshot_confirmations_acceptance_and_r
         .component("Erp/Crm/Proposals/Print")
         .equals("parties.oab", "OAB/SP 998881");
 
+    let autonomous = User::query()
+        .filter(User::email.eq("autonomo@gammarogoncalves.com.br"))
+        .first_or_fail()
+        .await?;
     app.travel_to("2027-05-03T22:00:00Z".parse::<Timestamp>()?);
     app.post(format!("{href}/aceitar"))
-        .acting_as(&admin)
+        .acting_as(&autonomous)
         .await
         .assert_redirect_to(&href);
     app.get(&href)

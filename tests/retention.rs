@@ -445,6 +445,13 @@ async fn a_scrubbed_sealed_case_can_still_be_lifted_and_released(app: Applicatio
         ])
         .await
         .assert_redirect();
+    app::services::sod::relax_rule(
+        firm.id,
+        admin.id,
+        app::services::sod::SodRule::SecrecyLiftDecide,
+        "Administrador único em teste de retenção.",
+    )
+    .await?;
     app.post(format!("/erp/juridico/cases/{}/liberacao", legal_case.id))
         .acting_as(&admin)
         .form([("confirm", "1")])

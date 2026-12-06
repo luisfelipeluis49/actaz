@@ -1,0 +1,102 @@
+use laravel::auth::Auth;
+use laravel::hash::Password;
+use laravel::inertia::{self, props};
+use laravel::prelude::*;
+use laravel::validation::invalid;
+
+use crate::models::{Firm, User};
+use crate::services::user_lifecycle;
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct NewAccountAcceptInput {
+    #[validate(max_length(255))]
+    pub name: Option<String>,
+    #[validate(required, password, confirmed)]
+    pub password: Password,
+}
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct ExistingAccountAcceptInput {
+    #[validate(required)]
+    pub current_password: Password,
+}
+
+pub async fn show(Params(token): Params<String>, request: Request) -> laravel::Result<Response> {
+    let pending = user_lifecycle::find_pending_invite_by_token(&token).await?;
+    let current_user = request.user::<User>().await.ok().flatten();
+
+    let (valid, firm_name, masked_email, is_existing_user, logged_in_as_invitee) = match pending {
+        Some(membership) => {
+            let firm = Firm::find_or_fail(membership.firm_id).await?;
+            let user = User::find_or_fail(membership.user_id).await?;
+            let existing = user_lifecycle::is_existing_account(&user).await?;
+            let is_owner = current_user.as_ref().is_some_and(|u| u.id == user.id);
+            (
+                true,
+                Some(firm.name),
+                Some(user_lifecycle::mask_email(&user.email)),
+                existing,
+                is_owner,
+            )
+        }
+        None => (false, None, None, false, false),
+    };
+
+    Ok(inertia::render(
+        "Auth/AcceptInvite",
+        props! {
+            token => token,
+            valid => valid,
+            firm_name => firm_name,
+            masked_email => masked_email,
+            is_existing_user => is_existing_user,
+            logged_in_as_invitee => logged_in_as_invitee,
+        },
+    )
+    .without_ssr()
+    .into_response()
+    .with_header("cache-control", "private, no-store"))
+}
+
+pub async fn store(auth: Auth<User>, Params(token): Params<String>, request: Request) -> laravel::Result<Redirect> {
+    let Some(membership) = user_lifecycle::find_pending_invite_by_token(&token).await? else {
+        invalid!(token => "Este convite é inválido ou já expirou.");
+    };
+    let invitee = User::find_or_fail(membership.user_id).await?;
+    let is_existing = user_lifecycle::is_existing_account(&invitee).await?;
+
+    if is_existing {
+        let current_user = request.user::<User>().await.ok().flatten();
+        if current_user.as_ref().is_some_and(|u| u.id == invitee.id) {
+            user_lifecycle::accept_existing_user_invite(&token, invitee.id).await?;
+            if let Ok(session) = request.session() {
+                session.put("current_firm_id", membership.firm_id);
+            }
+            return Ok(Redirect::to("/erp").with("status", "Convite aceito! Novo escritório vinculado à sua conta."));
+        }
+
+        let input: ExistingAccountAcceptInput = request.validate().await?;
+        let Some(verified) = auth.validate(&invitee.email, &input.current_password).await? else {
+            invalid!(current_password => "Senha atual incorreta. Autentique-se com sua conta existente para aceitar o convite.");
+        };
+        if verified.id != invitee.id {
+            invalid!(current_password => "As credenciais informadas não correspondem à conta convidada.");
+        }
+        user_lifecycle::accept_existing_user_invite(&token, verified.id).await?;
+        auth.login(&verified).await?;
+        if let Ok(session) = request.session() {
+            session.put("current_firm_id", membership.firm_id);
+        }
+        return Ok(Redirect::to("/erp").with("status", "Convite aceito! Novo escritório vinculado à sua conta."));
+    }
+
+    let input: NewAccountAcceptInput = request.validate().await?;
+    let user = user_lifecycle::accept_new_user_invite(&token, input.name.as_deref(), &input.password).await?;
+    auth.login(&user).await?;
+    if let Ok(session) = request.session() {
+        session.put("current_firm_id", membership.firm_id);
+    }
+    Ok(Redirect::to("/erp").with("status", "Convite aceito! Bem-vindo ao escritório."))
+}

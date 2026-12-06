@@ -122,9 +122,11 @@ pub async fn store(
         ));
     }
 
+    let firm_id = ctx.firm.id;
     let (session_id, run_id) = Box::pin(prepare_and_create_session(&user, &ctx.firm, request)).await?;
+    drop(ctx);
 
-    dispatch_run_or_mark_failed(ctx.firm.id, user.id, run_id).await?;
+    Box::pin(dispatch_run_or_mark_failed(firm_id, user.id, run_id)).await?;
 
     Ok(Redirect::to(format!("{BASE_PATH}/{session_id}")))
 }
@@ -474,7 +476,9 @@ pub async fn store_run(
 
     let run_id = Box::pin(prepare_and_create_followup_run(&user, &ctx.firm, &mut session, request)).await?;
 
-    dispatch_run_or_mark_failed(ctx.firm.id, user.id, run_id).await?;
+    let firm_id = ctx.firm.id;
+    drop(ctx);
+    Box::pin(dispatch_run_or_mark_failed(firm_id, user.id, run_id)).await?;
 
     Ok(Redirect::to(format!("{BASE_PATH}/{}", session.id)))
 }
@@ -614,6 +618,10 @@ pub async fn update_plan(
     Params((session_id, run_id)): Params<(i64, i64)>,
     request: Request,
 ) -> laravel::Result<Redirect> {
+    Box::pin(update_plan_inner(user, session_id, run_id, request)).await
+}
+
+async fn update_plan_inner(user: User, session_id: i64, run_id: i64, request: Request) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let session = AgentSession::find_owned(user.id, ctx.firm.id, session_id).await?;
     user.authorize(AgentSessionPolicy::view, &session).await?;
@@ -699,6 +707,16 @@ pub async fn approve_plan(
     gemini: Section<Gemini>,
     request: Request,
 ) -> laravel::Result<Redirect> {
+    Box::pin(approve_plan_inner(user, session_id, run_id, gemini, request)).await
+}
+
+async fn approve_plan_inner(
+    user: User,
+    session_id: i64,
+    run_id: i64,
+    gemini: Section<Gemini>,
+    request: Request,
+) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let session = AgentSession::find_owned(user.id, ctx.firm.id, session_id).await?;
     user.authorize(AgentSessionPolicy::view, &session).await?;
@@ -772,7 +790,7 @@ pub async fn approve_plan(
     })
     .await?;
 
-    dispatch_run_or_mark_failed(firm_id, user.id, run_id).await?;
+    Box::pin(dispatch_run_or_mark_failed(firm_id, user.id, run_id)).await?;
 
     Ok(Redirect::to(format!("{BASE_PATH}/{}", session.id)).with("status", "Plano aprovado e enviado para execução."))
 }

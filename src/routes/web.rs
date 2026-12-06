@@ -3,7 +3,7 @@ use laravel::http::middleware::{LimitUploads, Throttle};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    adm, agenda, auth, deadline_completions, deadline_previews, deadlines, erp, law, portal, site,
+    adm, agenda, auth, deadline_completions, deadline_previews, deadlines, erp, invites, law, portal, site,
 };
 use crate::http::middleware::resolve_firm::require_public_intake;
 use crate::http::middleware::{portal_security_headers, require_portal_session, secure_upload_csrf};
@@ -73,6 +73,13 @@ pub fn routes(route: &mut Router) {
                 route.post("/sair-de-todos", portal::logout_everywhere);
             });
         });
+
+    route
+        .get("/convites/{token}", invites::show)
+        .middleware(Throttle::per_minute(10).bucket("invite-accept"));
+    route
+        .post("/convites/{token}", invites::store)
+        .middleware(Throttle::per_minute(10).bucket("invite-accept"));
 
     route.middleware(RedirectIfAuthenticated).group(|route| {
         route.get("/login", auth::show_login);
@@ -455,6 +462,16 @@ pub fn routes(route: &mut Router) {
             .middleware(LimitUploads::megabytes(1))
             .middleware(crate::http::middleware::secure_upload_csrf);
         route.get("/adm/users", adm::users::index);
+        route.post("/adm/users/convites", adm::users::invite);
+        route.post("/adm/users/{member_id}/convite/reenviar", adm::users::resend_invite);
+        route.delete("/adm/users/{member_id}/convite", adm::users::cancel_invite);
+        route.post("/adm/users/{member_id}/suspender", adm::users::suspend);
+        route.post("/adm/users/{member_id}/reativar", adm::users::reactivate);
+        route.post("/adm/users/sod-overrides", adm::users::relax_sod);
+        route.delete("/adm/users/sod-overrides/{rule_key}", adm::users::restore_sod);
+        route.get("/adm/users/revisao-acessos", adm::users::access_review);
+        route.post("/adm/users/revisao-acessos", adm::users::confirm_access_review);
+        route.get("/adm/users/revisao-acessos.csv", adm::users::export_access_review_csv);
         route.patch("/adm/lead-distribution", adm::users::update_distribution);
         route.patch(
             "/adm/users/{member_id}/practice-areas",

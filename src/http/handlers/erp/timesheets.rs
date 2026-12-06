@@ -364,6 +364,18 @@ pub async fn approve(Authenticated(user): Authenticated<User>, Params(id): Param
         if !admin && case.responsible_user_id != Some(user.id) {
             return Err(laravel::abort(403));
         }
+        let author_user_id = query!("SELECT user_id FROM firm_user WHERE firm_id = {firm_id} AND id = {row.membership_id}")
+            .scalar::<i64>()
+            .await?;
+        crate::services::sod::enforce(
+            firm_id,
+            user.id,
+            author_user_id,
+            crate::services::sod::SodRule::TimesheetApprove,
+            "TimeEntry",
+            id,
+        )
+        .await?;
         SealedCaseView::record(user.id, &case, SURFACE_TIMESHEET).await?;
         let rate = timesheets::rate_for_entry(firm_id, row.legal_case_id, row.membership_id)
             .await?

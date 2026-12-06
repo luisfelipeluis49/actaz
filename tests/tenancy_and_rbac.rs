@@ -91,7 +91,10 @@ async fn cross_tenant_reads_and_writes_are_blocked(app: Application) -> laravel:
     // Firm A admin cannot mutate Firm B membership
     app.patch(format!("/adm/users/{}", membership_b.id))
         .acting_as(&admin_a)
-        .form([("profile_id", collaborator_profile.id.to_string())])
+        .form([
+            ("profile_id", collaborator_profile.id.to_string()),
+            ("revision", membership_b.revision.to_string()),
+        ])
         .await
         .assert_not_found();
 
@@ -134,7 +137,10 @@ async fn rbac_restricts_admin_users_page_and_logs_profile_updates(app: Applicati
     // Administrator can update collaborator's profile and activity_log is written
     app.patch(format!("/adm/users/{}", collaborator_membership.id))
         .acting_as(&admin_a)
-        .form([("profile_id", supervised_profile.id.to_string())])
+        .form([
+            ("profile_id", supervised_profile.id.to_string()),
+            ("revision", collaborator_membership.revision.to_string()),
+        ])
         .await
         .assert_redirect();
 

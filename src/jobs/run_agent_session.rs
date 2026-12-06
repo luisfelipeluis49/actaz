@@ -7,7 +7,7 @@ use laravel::queue::{Queueable, job};
 
 use crate::config::services::Gemini;
 use crate::models::agent_runtime::RUN_STATUS_FAILED;
-use crate::models::{AgentRun, Firm, User};
+use crate::models::{AgentRun, Firm, FirmUser, User};
 use crate::services::agent_runtime::{RuntimeLlmOverride, effective_erp_ai_enabled, execute_run_with_connector};
 use crate::services::agents::gemini::{GeminiProvider, GeminiTransport};
 use crate::services::connectors::ConnectorTransport;
@@ -47,6 +47,9 @@ fn handle_inner(
         let Some(user) = User::find(job.user_id).await? else {
             return Ok(());
         };
+        if !Box::pin(ensure_member_active_for_run(&user, firm.id, job.run_id)).await? {
+            return Ok(());
+        }
         let Some(mut run) = AgentRun::query()
             .filter(AgentRun::id.eq(job.run_id) & AgentRun::firm_id.eq(job.firm_id) & AgentRun::user_id.eq(job.user_id))
             .first()
@@ -109,6 +112,23 @@ fn handle_inner(
         }
         Ok(())
     })
+}
+
+async fn ensure_member_active_for_run(user: &User, firm_id: i64, run_id: i64) -> laravel::Result<bool> {
+    if user.deleted_at.is_none() && FirmUser::active_in_firm(user.id, firm_id).await?.is_some() {
+        return Ok(true);
+    }
+    let now = laravel::now().timestamp();
+    let _ = laravel::db::query!(
+        "UPDATE agent_runs
+         SET status = 'cancelled', error_code = 'member_revoked',
+             finished_at = COALESCE(finished_at, {now}), updated_at = {now}
+         WHERE firm_id = {firm_id} AND id = {run_id}
+           AND status IN ('queued', 'running', 'awaiting_plan_approval')"
+    )
+    .update()
+    .await;
+    Ok(false)
 }
 
 async fn mark_run_failed_if_active(firm_id: i64, run_id: i64, error_code: &str) {

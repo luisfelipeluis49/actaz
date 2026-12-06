@@ -52,6 +52,7 @@ pub mod stagnation_alert;
 pub mod stagnation_rule;
 pub mod task;
 pub mod user;
+pub mod user_lifecycle;
 pub mod vault_document;
 pub mod whatsapp;
 
@@ -123,6 +124,7 @@ pub use stagnation_alert::{StagnationAlert, StagnationAlertFactory, StagnationAl
 pub use stagnation_rule::{StagnationRule, StagnationRuleFactory, StagnationRulePolicy};
 pub use task::{Task, TaskFactory, TaskPolicy};
 pub use user::{User, UserFactory};
+pub use user_lifecycle::{AccessReview, SodOverride};
 pub use vault_document::{VaultAccessLog, VaultDocument, VaultDocumentPolicy};
 pub use whatsapp::{
     MANAGE_WHATSAPP_PERMISSION, WhatsappConnection, WhatsappMessage, WhatsappPolicy, WhatsappThread,

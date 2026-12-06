@@ -1,3 +1,4 @@
+mod active_membership;
 mod handle_inertia_requests;
 mod payment_webhook_throttle;
 pub mod resolve_firm;
@@ -9,6 +10,7 @@ use laravel::prelude::*;
 use sha1::Sha1;
 use subtle::ConstantTimeEq;
 
+pub use active_membership::ensure_active_membership;
 pub use handle_inertia_requests::HandleInertiaRequests;
 pub use payment_webhook_throttle::throttle_payment_webhook;
 pub use whatsapp_webhook_throttle::throttle_whatsapp_webhook;
