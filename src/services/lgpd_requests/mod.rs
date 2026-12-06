@@ -9,11 +9,14 @@ use laravel::time::ToSpan;
 use laravel::time::civil::Date;
 
 use crate::models::contact_consent::{ConsentPurpose, ContactConsent};
-use crate::models::data_subject_request::{PORTAL_REQUEST_TYPES, REQUEST_CHANNELS, REQUEST_STATUSES, REQUEST_TYPES};
+use crate::models::data_subject_request::{
+    PORTAL_REQUEST_TYPES, REQUEST_CHANNELS, REQUEST_STATUSES, REQUEST_TYPES, TERMINAL_STATUSES,
+};
 use crate::models::{Contact, DataSubjectRequest, Task, record_activity};
 use crate::services::{channel_capture, crm_funnel, retention, vault};
 
 pub const LEGAL_DUE_DAYS: i64 = 15;
+pub const PORTAL_HOURLY_REQUEST_CAP: i64 = 5;
 
 pub(crate) async fn enable_crm_erasure_in(tx: &mut AnyTransaction<'_>) -> laravel::Result<String> {
     let previous = tx
@@ -191,21 +194,61 @@ pub async fn create_portal_request(
         ));
     }
 
-    let contact_exists = db::query!(
-        "SELECT EXISTS (SELECT 1 FROM contacts WHERE firm_id = {firm_id} AND id = {contact_id} AND anonymized_at IS NULL)"
-    )
-    .scalar::<bool>()
-    .await?
-    .unwrap_or(false);
-    if !contact_exists {
-        return Err(laravel::abort(404));
-    }
-
     let received_on = retention::today()?;
     let due_on = compute_due_on(received_on)?;
-    let now = laravel::now();
+    let now = laravel::now().timestamp();
+    let one_hour_ago = now.checked_sub(1.hour()).unwrap_or(now);
 
     let request_id = db::transaction(async |tx| {
+        let locked_contact = tx
+            .query("SELECT id FROM contacts WHERE firm_id = $1 AND id = $2 AND anonymized_at IS NULL FOR UPDATE")
+            .bind(firm_id)
+            .bind(contact_id)
+            .scalar::<i64>()
+            .await?;
+        if locked_contact.is_none() {
+            return Err(laravel::abort(404));
+        }
+
+        let existing_open = tx
+            .query(
+                "SELECT id FROM data_subject_requests
+                 WHERE firm_id = $1 AND contact_id = $2 AND request_type = $3
+                   AND status IN ('recebida', 'identidade_pendente', 'em_analise')
+                 LIMIT 1",
+            )
+            .bind(firm_id)
+            .bind(contact_id)
+            .bind(request_type)
+            .scalar::<i64>()
+            .await?;
+        if existing_open.is_some() {
+            return Err(laravel::abort_with(
+                409,
+                "Já existe uma solicitação em aberto deste mesmo tipo.",
+            ));
+        }
+
+        let recent_count = tx
+            .query(
+                "SELECT count(*) FROM data_subject_requests
+                 WHERE firm_id = $1 AND contact_id = $2
+                   AND channel = 'client_portal'
+                   AND created_at >= $3",
+            )
+            .bind(firm_id)
+            .bind(contact_id)
+            .bind(one_hour_ago)
+            .scalar::<i64>()
+            .await?
+            .unwrap_or(0);
+        if recent_count >= PORTAL_HOURLY_REQUEST_CAP {
+            return Err(laravel::abort_with(
+                429,
+                "Limite horário de solicitações atingido. Tente novamente mais tarde.",
+            ));
+        }
+
         let id = tx
             .query(
                 "INSERT INTO data_subject_requests
@@ -352,11 +395,38 @@ pub async fn update_status(
             "A solicitação foi alterada por outro usuário. Recarregue a página antes de continuar.",
         ));
     }
+    if TERMINAL_STATUSES.contains(&req.status.as_str()) {
+        return Err(laravel::abort_with(
+            422,
+            "Solicitações encerradas não podem ser reabertas ou alteradas.",
+        ));
+    }
+    if next_status == "identidade_pendente" || next_status == req.status {
+        return Err(laravel::abort_with(422, "Transição de status inválida."));
+    }
     if req.status == "identidade_pendente" && next_status != "cancelada" {
         return Err(laravel::abort_with(
             422,
             "Verifique a identidade do titular antes de avançar esta solicitação.",
         ));
+    }
+    if req.is_deletion_type() && matches!(next_status, "atendida" | "negada_parcial" | "negada") {
+        return Err(laravel::abort_with(
+            422,
+            "Solicitações de eliminação devem ser decididas pela matriz de eliminação (segregação de funções).",
+        ));
+    }
+    let allowed = matches!(
+        (req.status.as_str(), next_status),
+        ("identidade_pendente", "cancelada")
+            | (
+                "recebida",
+                "em_analise" | "atendida" | "negada_parcial" | "negada" | "cancelada"
+            )
+            | ("em_analise", "atendida" | "negada_parcial" | "negada" | "cancelada")
+    );
+    if !allowed {
+        return Err(laravel::abort_with(422, "Transição de status inválida."));
     }
 
     let reason_enc = reason
@@ -428,6 +498,18 @@ pub async fn enqueue_export(
             "Verifique a identidade do titular antes de gerar o pacote de exportação.",
         ));
     }
+    if TERMINAL_STATUSES.contains(&req.status.as_str()) {
+        return Err(laravel::abort_with(
+            422,
+            "Não é possível gerar pacote de exportação para uma solicitação encerrada.",
+        ));
+    }
+    if req.export_status.as_deref() == Some("processing") {
+        return Err(laravel::abort_with(
+            409,
+            "A geração do pacote de exportação já está em andamento.",
+        ));
+    }
     if req.revision != expected_revision {
         return Err(laravel::abort_with(
             409,
@@ -435,16 +517,31 @@ pub async fn enqueue_export(
         ));
     }
 
-    db::transaction(async |tx| {
+    let prev_storage_path = db::transaction(async |tx| {
+        let prev_doc_id = tx
+            .query(
+                "SELECT export_vault_document_id FROM data_subject_requests
+                 WHERE firm_id = $1 AND id = $2 FOR UPDATE",
+            )
+            .bind(firm_id)
+            .bind(request_id)
+            .scalar::<Option<i64>>()
+            .await?
+            .flatten();
+
         let updated = tx
             .query(
                 "UPDATE data_subject_requests
                  SET export_status = 'pending',
+                     export_vault_document_id = NULL,
+                     export_expires_at = NULL,
                      export_error_code = NULL,
                      status = CASE WHEN status = 'recebida' THEN 'em_analise' ELSE status END,
                      revision = revision + 1,
                      updated_at = now()
-                 WHERE firm_id = $1 AND id = $2 AND revision = $3",
+                 WHERE firm_id = $1 AND id = $2 AND revision = $3
+                   AND status IN ('recebida', 'em_analise')
+                   AND export_status IS DISTINCT FROM 'processing'",
             )
             .bind(firm_id)
             .bind(request_id)
@@ -454,9 +551,14 @@ pub async fn enqueue_export(
         if updated != 1 {
             return Err(laravel::abort_with(
                 409,
-                "A solicitação foi alterada por outro usuário. Recarregue a página antes de continuar.",
+                "A solicitação foi alterada ou já está em processamento. Recarregue a página antes de continuar.",
             ));
         }
+        let path = if let Some(doc_id) = prev_doc_id {
+            vault::erase_document_in(tx, firm_id, doc_id).await?
+        } else {
+            None
+        };
         record_event_in(
             tx,
             firm_id,
@@ -468,9 +570,14 @@ pub async fn enqueue_export(
             None,
             Some("Geração do pacote de exportação solicitada."),
         )
-        .await
+        .await?;
+        Ok(path)
     })
     .await?;
+
+    if let Some(path) = prev_storage_path {
+        let _ = vault::discard_object(&path).await;
+    }
 
     let _ = laravel::queue::dispatch(crate::jobs::GenerateLgpdExport { firm_id, request_id }).await;
 
@@ -565,6 +672,12 @@ pub async fn record_correction(
         return Err(laravel::abort_with(
             422,
             "Verifique a identidade do titular antes de registrar a correção.",
+        ));
+    }
+    if TERMINAL_STATUSES.contains(&req.status.as_str()) {
+        return Err(laravel::abort_with(
+            422,
+            "Esta solicitação já foi encerrada e não pode receber correção.",
         ));
     }
     if req.revision != expected_revision {
@@ -696,6 +809,12 @@ pub async fn execute_consent_revocation(
             "Verifique a identidade do titular antes de revogar os consentimentos.",
         ));
     }
+    if TERMINAL_STATUSES.contains(&req.status.as_str()) {
+        return Err(laravel::abort_with(
+            422,
+            "Esta solicitação já foi encerrada e não pode executar revogação.",
+        ));
+    }
     if req.revision != expected_revision {
         return Err(laravel::abort_with(
             409,
@@ -742,21 +861,23 @@ pub async fn execute_consent_revocation(
                 None
             };
 
-            create!(ContactConsent {
-                firm_id: firm_id,
-                contact_id: contact_id,
-                purpose: grant.purpose.clone(),
-                status: "revoked",
-                authorized_address: grant.authorized_address,
-                text_version: grant.text_version,
-                text_hash: grant.text_hash,
-                recorded_at: now.clone(),
-                channel: "staff",
-                recorded_by_id: Some(actor_user_id),
-                revoked_at: Some(now.clone()),
-                grant_id: Some(grant.id),
-                disposition: disposition.map(str::to_owned),
-            })
+            tx.query(
+                "INSERT INTO contact_consents
+                 (firm_id, contact_id, purpose, status, authorized_address, text_version, text_hash,
+                  recorded_at, channel, recorded_by_id, revoked_at, grant_id, disposition)
+                 VALUES ($1, $2, $3, 'revoked', $4, $5, $6, $7, 'staff', $8, $7, $9, $10)",
+            )
+            .bind(firm_id)
+            .bind(contact_id)
+            .bind(&grant.purpose)
+            .bind(&grant.authorized_address)
+            .bind(&grant.text_version)
+            .bind(&grant.text_hash)
+            .bind(now.timestamp())
+            .bind(actor_user_id)
+            .bind(grant.id)
+            .bind(disposition)
+            .insert()
             .await?;
 
             if disposition == Some("cleared") {
@@ -1118,7 +1239,7 @@ pub async fn purge_expired(today: Date) -> laravel::Result<u64> {
                      pseudonymized_at = COALESCE(pseudonymized_at, now()),
                      updated_at = now()
                  WHERE pseudonymized_at IS NULL
-                   AND (created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date < $1",
+                   AND (created_at AT TIME ZONE 'America/Sao_Paulo')::date < $1",
             )
             .bind(cutoff)
             .update()

@@ -11,7 +11,7 @@ use app::models::{
 };
 use app::seeders;
 use app::services::channel_capture::{self, CaptureChannel, CapturePayload, CaptureSender};
-use app::services::lgpd_requests::{self, deletion, export};
+use app::services::lgpd_requests::{self, deletion, export, zip};
 use app::services::portal;
 use app::services::retention;
 use flate2::read::DeflateDecoder;
@@ -510,18 +510,15 @@ async fn deletion_clean_lead_and_open_case_sod_and_idempotency(app: Application)
     let req_after = DataSubjectRequest::find_or_fail(req.id).await?;
     assert_eq!(req_after.status, "atendida");
 
-    // Idempotent second execution.
-    let req_again = deletion::execute_deletion_decision(
-        f.firm_a.id,
-        req.id,
-        f.admin_a2.id,
-        req_after.revision,
-        "atendida",
-        "",
-        None,
-    )
-    .await?;
-    assert_eq!(req_again.status, "atendida");
+    // Terminal deletion request cannot be decided again (422).
+    app.post(format!("/adm/lgpd/{}/decisao-eliminacao", req.id))
+        .acting_as(&f.admin_a2)
+        .form([
+            ("expected_revision", req_after.revision.to_string()),
+            ("status", "atendida".to_string()),
+        ])
+        .await
+        .assert_status(422);
 
     // 2. Contact with open case -> partial anonymization with required reason.
     let client = create!(Contact::factory() {
@@ -652,6 +649,408 @@ async fn correction_consent_revocation_response_key_rotation_and_5yr_pseudonymiz
     assert!(after.pseudonymized_at.is_some());
     assert!(after.contact_id.is_none());
     assert!(after.response_text_encrypted.is_none());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn state_machine_blocks_terminal_reopening_and_deletion_bypass_via_status(
+    app: Application,
+) -> laravel::Result<()> {
+    let f = setup_fixture(&app).await?;
+    let contact = create!(Contact::factory() {
+        firm_id: f.firm_a.id,
+        name: "Titular Estado",
+        email: Some("estado@exemplo.com.br".to_string()),
+    })
+    .await?;
+
+    let del_req = lgpd_requests::create_staff_request(
+        f.firm_a.id,
+        contact.id,
+        "eliminacao",
+        "manual",
+        None,
+        false,
+        f.admin_a.id,
+    )
+    .await?;
+
+    // Deletion cannot be decided while identidade_pendente (422).
+    app.post(format!("/adm/lgpd/{}/decisao-eliminacao", del_req.id))
+        .acting_as(&f.admin_a2)
+        .form([
+            ("expected_revision", del_req.revision.to_string()),
+            ("status", "atendida".to_string()),
+        ])
+        .await
+        .assert_status(422);
+
+    let del_req =
+        lgpd_requests::verify_identity(f.firm_a.id, del_req.id, f.admin_a.id, del_req.revision, "E-mail").await?;
+
+    // Requester cannot close their own deletion request via /status (422).
+    app.post(format!("/adm/lgpd/{}/status", del_req.id))
+        .acting_as(&f.admin_a)
+        .form([
+            ("expected_revision", del_req.revision.to_string()),
+            ("status", "atendida".to_string()),
+        ])
+        .await
+        .assert_status(422);
+
+    // Cannot transition back to identidade_pendente (422).
+    app.post(format!("/adm/lgpd/{}/status", del_req.id))
+        .acting_as(&f.admin_a)
+        .form([
+            ("expected_revision", del_req.revision.to_string()),
+            ("status", "identidade_pendente".to_string()),
+        ])
+        .await
+        .assert_status(422);
+
+    // Cancel request (terminal) -> cannot be reopened via /status (422).
+    app.post(format!("/adm/lgpd/{}/status", del_req.id))
+        .acting_as(&f.admin_a)
+        .form([
+            ("expected_revision", del_req.revision.to_string()),
+            ("status", "cancelada".to_string()),
+        ])
+        .await
+        .assert_redirect();
+
+    let cancelled = DataSubjectRequest::find_or_fail(del_req.id).await?;
+    assert_eq!(cancelled.status, "cancelada");
+
+    app.post(format!("/adm/lgpd/{}/status", del_req.id))
+        .acting_as(&f.admin_a)
+        .form([
+            ("expected_revision", cancelled.revision.to_string()),
+            ("status", "em_analise".to_string()),
+        ])
+        .await
+        .assert_status(422);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn portal_intake_dedupes_open_requests_and_enforces_hourly_cap(app: Application) -> laravel::Result<()> {
+    let f = setup_fixture(&app).await?;
+    let mail = mail::fake();
+    let contact = create!(Contact::factory() {
+        firm_id: f.firm_a.id,
+        name: "Portal Cap",
+        email: Some("portal-cap@exemplo.com.br".to_string()),
+    })
+    .await?;
+
+    portal::invite_contact(&f.firm_a, &contact, f.admin_a.id, None, None).await?;
+    app.post("/portal/entrar")
+        .form([("email", "portal-cap@exemplo.com.br")])
+        .await
+        .assert_redirect_to("/portal/codigo");
+    let sent = mail.sent::<PortalLoginCodeMail>();
+    let magic_token = sent[0]
+        .mailable()
+        .magic_url
+        .split("token=")
+        .nth(1)
+        .expect("token")
+        .to_string();
+    let login_res = app.get(format!("/portal/magic?token={magic_token}")).await;
+    login_res.assert_redirect_to("/portal");
+
+    // Loop POST of the same type: 1st succeeds, 2nd returns 409 (duplicate open request).
+    app.post("/portal/meus-dados")
+        .with_cookies_from(&login_res)
+        .form([("request_type", "acesso")])
+        .await
+        .assert_redirect_to("/portal/meus-dados");
+    app.post("/portal/meus-dados")
+        .with_cookies_from(&login_res)
+        .form([("request_type", "acesso")])
+        .await
+        .assert_status(409);
+
+    // Create 4 more requests of distinct types (total 5 in the last hour).
+    for req_type in ["portabilidade", "correcao", "eliminacao", "revogacao_consentimento"] {
+        app.post("/portal/meus-dados")
+            .with_cookies_from(&login_res)
+            .form([("request_type", req_type)])
+            .await
+            .assert_redirect_to("/portal/meus-dados");
+    }
+
+    // Close the 'acesso' request so it's no longer open, then POST 'acesso' again -> hits 5/hour cap (429).
+    let open_acesso = DataSubjectRequest::query()
+        .filter(
+            DataSubjectRequest::firm_id.eq(f.firm_a.id)
+                & DataSubjectRequest::contact_id.eq(Some(contact.id))
+                & DataSubjectRequest::request_type.eq("acesso"),
+        )
+        .first()
+        .await?
+        .expect("acesso request");
+    lgpd_requests::update_status(
+        f.firm_a.id,
+        open_acesso.id,
+        f.admin_a.id,
+        open_acesso.revision,
+        "cancelada",
+        None,
+    )
+    .await?;
+
+    app.post("/portal/meus-dados")
+        .with_cookies_from(&login_res)
+        .form([("request_type", "acesso")])
+        .await
+        .assert_status(429);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn partial_anonymization_revokes_marketing_consents_and_stale_revision_is_atomic(
+    app: Application,
+) -> laravel::Result<()> {
+    let f = setup_fixture(&app).await?;
+    let client = create!(Contact::factory() {
+        firm_id: f.firm_a.id,
+        name: "Cliente Consentimentos",
+        email: Some("consent-parcial@exemplo.com.br".to_string()),
+        contact_type: "client",
+    })
+    .await?;
+    create!(LegalCase::factory() {
+        firm_id: f.firm_a.id,
+        contact_id: Some(client.id),
+        title: "Ação em Curso",
+        status: "active",
+    })
+    .await?;
+    create!(ContactConsent {
+        firm_id: f.firm_a.id,
+        contact_id: client.id,
+        purpose: ConsentPurpose::Newsletter.key(),
+        status: "active",
+        authorized_address: "consent-parcial@exemplo.com.br",
+        text_version: "v1",
+        text_hash: "h1",
+        recorded_at: laravel::now().timestamp(),
+        channel: "website_form",
+    })
+    .await?;
+
+    let req = lgpd_requests::create_portal_request(f.firm_a.id, client.id, "eliminacao").await?;
+
+    // Stale revision -> 409, contact untouched and no revocation consent rows committed.
+    app.post(format!("/adm/lgpd/{}/decisao-eliminacao", req.id))
+        .acting_as(&f.admin_a)
+        .form([
+            ("expected_revision", "999".to_string()),
+            ("status", "atendida".to_string()),
+            ("reason", "Processo em curso.".to_string()),
+        ])
+        .await
+        .assert_status(409);
+
+    assert_eq!(
+        ContactConsent::query()
+            .filter(
+                ContactConsent::firm_id.eq(f.firm_a.id)
+                    & ContactConsent::contact_id.eq(client.id)
+                    & ContactConsent::status.eq("revoked")
+            )
+            .count()
+            .await?,
+        0
+    );
+
+    // Valid revision -> partial anonymization revokes newsletter while preserving original active grant proof.
+    app.post(format!("/adm/lgpd/{}/decisao-eliminacao", req.id))
+        .acting_as(&f.admin_a)
+        .form([
+            ("expected_revision", req.revision.to_string()),
+            ("status", "atendida".to_string()),
+            ("reason", "Processo em curso (art. 7º, VI).".to_string()),
+        ])
+        .await
+        .assert_redirect();
+
+    assert_eq!(
+        ContactConsent::query()
+            .filter(
+                ContactConsent::firm_id.eq(f.firm_a.id)
+                    & ContactConsent::contact_id.eq(client.id)
+                    & ContactConsent::purpose.eq(ConsentPurpose::Newsletter.key())
+                    & ContactConsent::status.eq("active")
+            )
+            .count()
+            .await?,
+        1
+    );
+    assert_eq!(
+        ContactConsent::query()
+            .filter(
+                ContactConsent::firm_id.eq(f.firm_a.id)
+                    & ContactConsent::contact_id.eq(client.id)
+                    & ContactConsent::purpose.eq(ConsentPurpose::Newsletter.key())
+                    & ContactConsent::status.eq("revoked")
+            )
+            .count()
+            .await?,
+        1
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn export_rejects_terminal_and_processing_and_tombstones_previous_doc(app: Application) -> laravel::Result<()> {
+    let f = setup_fixture(&app).await?;
+    let mail = mail::fake();
+    let contact = create!(Contact::factory() {
+        firm_id: f.firm_a.id,
+        name: "Export Double",
+        email: Some("export-double@exemplo.com.br".to_string()),
+    })
+    .await?;
+
+    portal::invite_contact(&f.firm_a, &contact, f.admin_a.id, None, None).await?;
+    app.post("/portal/entrar")
+        .form([("email", "export-double@exemplo.com.br")])
+        .await
+        .assert_redirect_to("/portal/codigo");
+    let sent = mail.sent::<PortalLoginCodeMail>();
+    let magic_token = sent[0]
+        .mailable()
+        .magic_url
+        .split("token=")
+        .nth(1)
+        .expect("token")
+        .to_string();
+    let login_res = app.get(format!("/portal/magic?token={magic_token}")).await;
+    login_res.assert_redirect_to("/portal");
+
+    let req = lgpd_requests::create_portal_request(f.firm_a.id, contact.id, "acesso").await?;
+    let _queue = queue::fake();
+
+    // Simulate in-flight 'processing' state -> enqueue_export returns 409.
+    db::query!("UPDATE data_subject_requests SET export_status = 'processing' WHERE id = {req.id}")
+        .update()
+        .await?;
+    app.post(format!("/adm/lgpd/{}/exportar", req.id))
+        .acting_as(&f.admin_a)
+        .form([("expected_revision", req.revision.to_string())])
+        .await
+        .assert_status(409);
+
+    // Reset to failed, enqueue and run export #1.
+    db::query!("UPDATE data_subject_requests SET export_status = 'failed' WHERE id = {req.id}")
+        .update()
+        .await?;
+    let req = lgpd_requests::enqueue_export(f.firm_a.id, req.id, f.admin_a.id, req.revision).await?;
+    Box::pin(export::process_export_job(f.firm_a.id, req.id)).await?;
+    let req = DataSubjectRequest::find_or_fail(req.id).await?;
+    let first_doc_id = req.export_vault_document_id.expect("first export doc");
+
+    // Portal download carries cache-control: private, no-store.
+    app.get(format!("/portal/meus-dados/{}/download", req.id))
+        .with_cookies_from(&login_res)
+        .await
+        .assert_ok()
+        .assert_header("cache-control", "private, no-store");
+
+    // Re-enqueuing after 'ready' tombstones the previous Vault document!
+    let req = lgpd_requests::enqueue_export(f.firm_a.id, req.id, f.admin_a.id, req.revision).await?;
+    assert!(req.export_vault_document_id.is_none());
+    assert!(VaultDocument::find_or_fail(first_doc_id).await?.erased_at.is_some());
+
+    // Terminal request rejects enqueue_export (422).
+    let req = lgpd_requests::update_status(f.firm_a.id, req.id, f.admin_a.id, req.revision, "cancelada", None).await?;
+    app.post(format!("/adm/lgpd/{}/exportar", req.id))
+        .acting_as(&f.admin_a)
+        .form([("expected_revision", req.revision.to_string())])
+        .await
+        .assert_status(422);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn pseudonymization_cutoff_boundary_and_zip_validation_and_terminal_guards(
+    app: Application,
+) -> laravel::Result<()> {
+    // ZIP entry name validation.
+    assert!(zip::build_zip(&[("", b"x")]).is_err());
+    assert!(zip::build_zip(&[("../evil.txt", b"x")]).is_err());
+    assert!(zip::build_zip(&[("a/b.txt", b"x")]).is_err());
+    assert!(zip::build_zip(&[(r"a\b.txt", b"x")]).is_err());
+
+    let f = setup_fixture(&app).await?;
+    let contact = create!(Contact::factory() {
+        firm_id: f.firm_a.id,
+        name: "Boundary Titular",
+        email: Some("boundary@exemplo.com.br".to_string()),
+    })
+    .await?;
+
+    // Terminal guards on record_correction and execute_consent_revocation.
+    let corr = lgpd_requests::create_portal_request(f.firm_a.id, contact.id, "correcao").await?;
+    let corr =
+        lgpd_requests::update_status(f.firm_a.id, corr.id, f.admin_a.id, corr.revision, "cancelada", None).await?;
+    assert!(
+        lgpd_requests::record_correction(
+            f.firm_a.id,
+            corr.id,
+            f.admin_a.id,
+            corr.revision,
+            Some("X"),
+            None,
+            None,
+            ""
+        )
+        .await
+        .is_err()
+    );
+
+    let rev = lgpd_requests::create_portal_request(f.firm_a.id, contact.id, "revogacao_consentimento").await?;
+    let rev = lgpd_requests::update_status(f.firm_a.id, rev.id, f.admin_a.id, rev.revision, "cancelada", None).await?;
+    assert!(
+        lgpd_requests::execute_consent_revocation(f.firm_a.id, rev.id, f.admin_a.id, rev.revision)
+            .await
+            .is_err()
+    );
+
+    // Pseudonymization boundary using (created_at AT TIME ZONE 'America/Sao_Paulo')::date < cutoff:
+    // Set created_at on `corr` to 2020-01-10 02:00 UTC (2020-01-09 23:00 America/Sao_Paulo)
+    // and on `rev` to 2020-01-10 04:00 UTC (2020-01-10 01:00 America/Sao_Paulo).
+    // With today = 2025-01-10, cutoff is 2020-01-10, so `corr` (2020-01-09 SP) IS pseudonymized
+    // and `rev` (2020-01-10 SP) is NOT pseudonymized.
+    db::query!("UPDATE data_subject_requests SET created_at = '2020-01-10T02:00:00Z' WHERE id = {corr.id}")
+        .update()
+        .await?;
+    db::query!("UPDATE data_subject_requests SET created_at = '2020-01-10T04:00:00Z' WHERE id = {rev.id}")
+        .update()
+        .await?;
+
+    let today: laravel::time::civil::Date = "2025-01-10".parse().expect("date");
+    let count = lgpd_requests::purge_expired(today).await?;
+    assert_eq!(count, 1);
+    assert!(
+        DataSubjectRequest::find_or_fail(corr.id)
+            .await?
+            .pseudonymized_at
+            .is_some()
+    );
+    assert!(
+        DataSubjectRequest::find_or_fail(rev.id)
+            .await?
+            .pseudonymized_at
+            .is_none()
+    );
 
     Ok(())
 }

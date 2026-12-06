@@ -1,8 +1,9 @@
 use laravel::crypt;
-use laravel::db::{self, FromRow};
+use laravel::db::{self, AnyTransaction, FromRow};
 use laravel::time::civil::Date;
 use serde::Serialize;
 
+use crate::models::data_subject_request::TERMINAL_STATUSES;
 use crate::models::{DataSubjectRequest, record_activity};
 use crate::services::{channel_capture, crm_retention, retention};
 
@@ -43,6 +44,24 @@ struct ContactRetentionCounts {
     capture_entries_count: i64,
     portal_accesses_count: i64,
     document_requirements_count: i64,
+}
+
+#[derive(FromRow)]
+struct LockedRequestRow {
+    contact_id: Option<i64>,
+    request_type: String,
+    status: String,
+    created_by_user_id: Option<i64>,
+    revision: i64,
+}
+
+#[derive(FromRow)]
+struct ActiveMarketingConsentRow {
+    id: i64,
+    purpose: String,
+    authorized_address: String,
+    text_version: String,
+    text_hash: String,
 }
 
 pub async fn preview_deletion_decision(firm_id: i64, contact_id: i64) -> laravel::Result<DeletionPreview> {
@@ -235,66 +254,12 @@ pub async fn execute_deletion_decision(
         return Err(laravel::abort_with(422, "Status de decisão inválido."));
     }
 
-    let req = DataSubjectRequest::query()
-        .filter(DataSubjectRequest::firm_id.eq(firm_id) & DataSubjectRequest::id.eq(request_id))
-        .first()
-        .await?
-        .ok_or_else(|| laravel::abort(404))?;
-
-    if !req.is_deletion_type() {
-        return Err(laravel::abort_with(
-            422,
-            "Esta solicitação não é de eliminação ou anonimização.",
-        ));
-    }
-
-    // Two-person rule (SoD): the staff member who registered the request cannot decide deletion.
-    if req.created_by_user_id == Some(decider_user_id) {
-        return Err(laravel::abort_with(
-            403,
-            "Segregação de funções: quem registrou a solicitação não pode decidir sobre a eliminação.",
-        ));
-    }
-
-    if req.revision != expected_revision {
-        return Err(laravel::abort_with(
-            409,
-            "A solicitação foi alterada por outro usuário. Recarregue a página antes de continuar.",
-        ));
-    }
-
-    // Idempotent if already decided.
-    if matches!(req.status.as_str(), "atendida" | "negada_parcial" | "negada") {
-        return Ok(req);
-    }
-
     let trimmed_reason = reason.trim();
     if matches!(requested_status, "negada" | "negada_parcial") && trimmed_reason.is_empty() {
         return Err(laravel::abort_with(
             422,
             "Informe o motivo legal para a recusa ou anonimização parcial.",
         ));
-    }
-
-    let mut final_status = requested_status.to_string();
-    let mut erased_completely = false;
-
-    if requested_status != "negada"
-        && let Some(contact_id) = req.contact_id
-    {
-        erased_completely = crm_retention::request_erasure(firm_id, contact_id, decider_user_id).await?;
-        if !erased_completely {
-            if trimmed_reason.is_empty() {
-                return Err(laravel::abort_with(
-                    422,
-                    "O titular possui processo ou obrigação legal de retenção; informe o motivo legal para anonimização parcial.",
-                ));
-            }
-            partial_anonymize_contact(firm_id, contact_id, decider_user_id).await?;
-            final_status = "negada_parcial".to_string();
-        } else {
-            final_status = "atendida".to_string();
-        }
     }
 
     let reason_enc = if trimmed_reason.is_empty() {
@@ -307,10 +272,62 @@ pub async fn execute_deletion_decision(
         .filter(|s| !s.is_empty())
         .map(crypt::encrypt_string)
         .transpose()?;
-    let from_status = req.status.clone();
 
-    db::transaction(async |tx| {
-        let updated = tx
+    let (final_status, erased_completely) = Box::pin(db::transaction(async |tx| {
+        let locked = tx
+            .query(
+                "SELECT contact_id, request_type, status, created_by_user_id, revision
+                 FROM data_subject_requests
+                 WHERE firm_id = $1 AND id = $2
+                 FOR UPDATE",
+            )
+            .bind(firm_id)
+            .bind(request_id)
+            .select_one_as::<LockedRequestRow>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+
+        if !matches!(
+            locked.request_type.as_str(),
+            "eliminacao" | "anonimizacao_bloqueio_eliminacao"
+        ) {
+            return Err(laravel::abort_with(
+                422,
+                "Esta solicitação não é de eliminação ou anonimização.",
+            ));
+        }
+
+        // Two-person rule (SoD): the staff member who registered the request cannot decide deletion.
+        if locked.created_by_user_id == Some(decider_user_id) {
+            return Err(laravel::abort_with(
+                403,
+                "Segregação de funções: quem registrou a solicitação não pode decidir sobre a eliminação.",
+            ));
+        }
+
+        if locked.status == "identidade_pendente" {
+            return Err(laravel::abort_with(
+                422,
+                "Verifique a identidade do titular antes de decidir sobre a eliminação.",
+            ));
+        }
+
+        if TERMINAL_STATUSES.contains(&locked.status.as_str()) {
+            return Err(laravel::abort_with(
+                422,
+                "Esta solicitação já foi encerrada e não pode receber nova decisão.",
+            ));
+        }
+
+        if locked.revision != expected_revision {
+            return Err(laravel::abort_with(
+                409,
+                "A solicitação foi alterada por outro usuário. Recarregue a página antes de continuar.",
+            ));
+        }
+
+        // Claim the revision FIRST inside the transaction so a concurrent 409 never erases/anonymizes the contact.
+        let claimed = tx
             .query(
                 "UPDATE data_subject_requests
                  SET status = $4,
@@ -325,18 +342,52 @@ pub async fn execute_deletion_decision(
             .bind(firm_id)
             .bind(request_id)
             .bind(expected_revision)
-            .bind(&final_status)
+            .bind(requested_status)
             .bind(decider_user_id)
             .bind(&reason_enc)
             .bind(&response_enc)
             .update()
             .await?;
 
-        if updated != 1 {
+        if claimed != 1 {
             return Err(laravel::abort_with(
                 409,
                 "A solicitação foi alterada por outro usuário. Recarregue a página antes de continuar.",
             ));
+        }
+
+        let mut final_status = requested_status.to_string();
+        let mut erased_completely = false;
+
+        if requested_status != "negada"
+            && let Some(contact_id) = locked.contact_id
+        {
+            erased_completely = crm_retention::request_erasure_in(tx, firm_id, contact_id, decider_user_id).await?;
+            if !erased_completely {
+                if trimmed_reason.is_empty() {
+                    return Err(laravel::abort_with(
+                        422,
+                        "O titular possui processo ou obrigação legal de retenção; informe o motivo legal para anonimização parcial.",
+                    ));
+                }
+                partial_anonymize_contact_in(tx, firm_id, contact_id, decider_user_id).await?;
+                final_status = "negada_parcial".to_string();
+            } else {
+                final_status = "atendida".to_string();
+            }
+        }
+
+        if final_status != requested_status {
+            tx.query(
+                "UPDATE data_subject_requests
+                 SET status = $3, updated_at = now()
+                 WHERE firm_id = $1 AND id = $2",
+            )
+            .bind(firm_id)
+            .bind(request_id)
+            .bind(&final_status)
+            .update()
+            .await?;
         }
 
         let event_summary = if erased_completely {
@@ -353,12 +404,14 @@ pub async fn execute_deletion_decision(
             Some(decider_user_id),
             "staff",
             "deletion_executed",
-            Some(&from_status),
+            Some(&locked.status),
             Some(&final_status),
             Some(event_summary),
         )
-        .await
-    })
+        .await?;
+
+        Ok((final_status, erased_completely))
+    }))
     .await?;
 
     record_activity(
@@ -381,49 +434,87 @@ pub async fn execute_deletion_decision(
         .ok_or_else(|| laravel::abort(404))
 }
 
-async fn partial_anonymize_contact(firm_id: i64, contact_id: i64, actor_user_id: i64) -> laravel::Result<()> {
-    Box::pin(db::transaction(async |tx| {
-        let previous = enable_crm_erasure_in(tx).await?;
-        let now = laravel::now().timestamp();
+async fn partial_anonymize_contact_in(
+    tx: &mut AnyTransaction<'_>,
+    firm_id: i64,
+    contact_id: i64,
+    actor_user_id: i64,
+) -> laravel::Result<()> {
+    let previous = enable_crm_erasure_in(tx).await?;
+    let now = laravel::now().timestamp();
 
-        // Revoke portal sessions & login tokens without wiping audit log history.
-        tx.query(
-            "UPDATE portal_sessions
-             SET revoked_at = COALESCE(revoked_at, $1),
-                 ip_address_encrypted = NULL,
-                 user_agent_encrypted = NULL,
-                 updated_at = $1
-             WHERE firm_id = $2 AND contact_id = $3",
-        )
-        .bind(now)
-        .bind(firm_id)
-        .bind(contact_id)
-        .update()
-        .await?;
-
-        tx.query("DELETE FROM portal_login_tokens WHERE firm_id = $1 AND contact_id = $2")
-            .bind(firm_id)
-            .bind(contact_id)
-            .delete()
-            .await?;
-
-        channel_capture::scrub_for_contact(firm_id, contact_id).await?;
-        channel_capture::mirror_whatsapp_opt_out_tx(tx, firm_id, contact_id, "staff", Some(actor_user_id), now).await?;
-
-        // Scrub optional triage description if not needed, keeping identification for ongoing proceedings.
-        tx.query(
-            "UPDATE contacts
-             SET subject = NULL, description = NULL, updated_at = now() AT TIME ZONE 'UTC'
-             WHERE firm_id = $1 AND id = $2 AND anonymized_at IS NULL",
-        )
-        .bind(firm_id)
-        .bind(contact_id)
-        .update()
-        .await?;
-
-        restore_crm_erasure_in(tx, &previous).await
-    }))
+    // Revoke portal sessions & login tokens without wiping audit log history.
+    tx.query(
+        "UPDATE portal_sessions
+         SET revoked_at = COALESCE(revoked_at, $1),
+             ip_address_encrypted = NULL,
+             user_agent_encrypted = NULL,
+             updated_at = $1
+         WHERE firm_id = $2 AND contact_id = $3",
+    )
+    .bind(now)
+    .bind(firm_id)
+    .bind(contact_id)
+    .update()
     .await?;
+
+    tx.query("DELETE FROM portal_login_tokens WHERE firm_id = $1 AND contact_id = $2")
+        .bind(firm_id)
+        .bind(contact_id)
+        .delete()
+        .await?;
+
+    channel_capture::scrub_for_contact_in(tx, firm_id, contact_id).await?;
+    channel_capture::mirror_whatsapp_opt_out_tx(tx, firm_id, contact_id, "staff", Some(actor_user_id), now).await?;
+
+    // Revoke active marketing consents (e.g. newsletter) while preserving the consent proof rows.
+    let active_marketing = tx
+        .query(
+            "SELECT DISTINCT ON (purpose, authorized_address)
+                    id, purpose, authorized_address, text_version, text_hash
+             FROM contact_consents
+             WHERE firm_id = $1 AND contact_id = $2
+               AND purpose = 'newsletter'
+               AND status = 'active'
+             ORDER BY purpose, authorized_address, id DESC",
+        )
+        .bind(firm_id)
+        .bind(contact_id)
+        .select_as::<ActiveMarketingConsentRow>()
+        .await?;
+
+    for grant in active_marketing {
+        tx.query(
+            "INSERT INTO contact_consents
+             (firm_id, contact_id, purpose, status, authorized_address, text_version, text_hash,
+              recorded_at, channel, recorded_by_id, revoked_at, grant_id)
+             VALUES ($1, $2, $3, 'revoked', $4, $5, $6, $7, 'staff', $8, $7, $9)",
+        )
+        .bind(firm_id)
+        .bind(contact_id)
+        .bind(&grant.purpose)
+        .bind(&grant.authorized_address)
+        .bind(&grant.text_version)
+        .bind(&grant.text_hash)
+        .bind(now)
+        .bind(actor_user_id)
+        .bind(grant.id)
+        .insert()
+        .await?;
+    }
+
+    // Scrub optional triage description if not needed, keeping identification for ongoing proceedings.
+    tx.query(
+        "UPDATE contacts
+         SET subject = NULL, description = NULL, updated_at = now() AT TIME ZONE 'UTC'
+         WHERE firm_id = $1 AND id = $2 AND anonymized_at IS NULL",
+    )
+    .bind(firm_id)
+    .bind(contact_id)
+    .update()
+    .await?;
+
+    restore_crm_erasure_in(tx, &previous).await?;
 
     record_activity(
         Some(firm_id),

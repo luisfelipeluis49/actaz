@@ -209,7 +209,8 @@ pub async fn show_login(request: Request) -> laravel::Result<Page> {
         },
     )
     .without_ssr()
-    .encrypt_history(true))
+    .encrypt_history(true)
+    .with_header("cache-control", "private, no-store"))
 }
 
 pub async fn request_login(request: Request) -> laravel::Result<Redirect> {
@@ -239,7 +240,8 @@ pub async fn show_code(request: Request) -> laravel::Result<Page> {
         },
     )
     .without_ssr()
-    .encrypt_history(true))
+    .encrypt_history(true)
+    .with_header("cache-control", "private, no-store"))
 }
 
 pub async fn verify_code(request: Request) -> laravel::Result<Response> {
@@ -302,7 +304,8 @@ pub async fn privacy(request: Request) -> laravel::Result<Page> {
         },
     )
     .without_ssr()
-    .encrypt_history(true))
+    .encrypt_history(true)
+    .with_header("cache-control", "private, no-store"))
 }
 
 pub async fn index(PortalClient(client): PortalClient) -> laravel::Result<Page> {
@@ -365,7 +368,8 @@ pub async fn index(PortalClient(client): PortalClient) -> laravel::Result<Page> 
         },
     )
     .without_ssr()
-    .encrypt_history(true))
+    .encrypt_history(true)
+    .with_header("cache-control", "private, no-store"))
 }
 
 pub async fn show_case(
@@ -513,7 +517,8 @@ pub async fn show_case(
         },
     )
     .without_ssr()
-    .encrypt_history(true))
+    .encrypt_history(true)
+    .with_header("cache-control", "private, no-store"))
 }
 
 pub async fn upload_document(
@@ -727,7 +732,8 @@ pub async fn my_data(PortalClient(client): PortalClient) -> laravel::Result<Page
         },
     )
     .without_ssr()
-    .encrypt_history(true))
+    .encrypt_history(true)
+    .with_header("cache-control", "private, no-store"))
 }
 
 pub async fn store_my_data_request(
