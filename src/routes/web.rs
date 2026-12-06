@@ -16,6 +16,8 @@ pub fn routes(route: &mut Router) {
     route.get("/clientes", site::clients);
     route.get("/contato", site::contact);
     route.get("/privacidade", site::privacy);
+    route.get("/site-assets/logo", site::logo);
+    route.get("/site-assets/favicon", site::favicon);
     route.get("/sitemap.xml", site::sitemap);
     route.get("/robots.txt", site::robots);
     route
@@ -401,6 +403,24 @@ pub fn routes(route: &mut Router) {
             "/adm/site-identity/{firm_id}/microsoft-connector",
             adm::site_identity::set_microsoft_connector,
         );
+        route.put("/adm/site-identity/{firm_id}/theme", adm::site_theme::update);
+        route.post("/adm/site-identity/{firm_id}/theme/reset", adm::site_theme::reset);
+        route.get("/adm/site-identity/{firm_id}/theme/logo", adm::site_theme::show_logo);
+        route.get(
+            "/adm/site-identity/{firm_id}/theme/favicon",
+            adm::site_theme::show_favicon,
+        );
+        route
+            .post("/adm/site-identity/{firm_id}/theme/logo", adm::site_theme::upload_logo)
+            .middleware(LimitUploads::megabytes(3))
+            .middleware(crate::http::middleware::secure_upload_csrf);
+        route
+            .post(
+                "/adm/site-identity/{firm_id}/theme/favicon",
+                adm::site_theme::upload_favicon,
+            )
+            .middleware(LimitUploads::megabytes(1))
+            .middleware(crate::http::middleware::secure_upload_csrf);
         route.get("/adm/users", adm::users::index);
         route.patch("/adm/lead-distribution", adm::users::update_distribution);
         route.patch(

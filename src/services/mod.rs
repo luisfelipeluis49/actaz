@@ -3,6 +3,7 @@ pub mod agent_runtime;
 pub mod agents;
 pub mod publications;
 pub mod site_assistant;
+pub mod site_theme;
 pub mod stagnation;
 pub mod stall_periods;
 pub mod tjsp_calendar;

@@ -9,6 +9,8 @@ pub const FILING_PROOFS_DISK: &str = "filing_proofs";
 pub const CASE_EXPENSE_RECEIPTS_DISK: &str = "case_expense_receipts";
 /// Dedicated unmounted disk for encrypted Vault objects.
 pub const VAULT_DISK: &str = "vault";
+/// Dedicated public-asset disk for firm website logos and favicons (#63, ADR 0059), separate from Vault.
+pub const PUBLIC_SITE_ASSETS_DISK: &str = "public_site_assets";
 
 #[config::section]
 fn filesystems(env: &Env) -> Filesystems {
@@ -45,6 +47,12 @@ fn filesystems(env: &Env) -> Filesystems {
         } else {
             filesystems.add_disk(VAULT_DISK, LocalDisk::new("storage/app/private/vault"));
         }
+    }
+    if !filesystems.disks.contains_key(PUBLIC_SITE_ASSETS_DISK) {
+        filesystems.add_disk(
+            PUBLIC_SITE_ASSETS_DISK,
+            LocalDisk::new("storage/app/public/site-assets"),
+        );
     }
 
     filesystems
