@@ -172,6 +172,11 @@ pub trait Signer: Send + Sync {
 
 ---
 
+## Owner decisions (2026-12-06)
+
+- **First signing release (when signing is built; not part of M5 beyond this spike):** use cloud A3 if it can be had at no cost at the start, otherwise integrate a hosted signing platform first. Research here shows cloud A3 sandbox/homologation credentials come after partner onboarding, while per-user certificates (about R$ 120-180/year, paid by each lawyer) and B2B API/transaction fees are not free or are unverified. The decision therefore needs a free-tier check with the providers before building: if no provider offers a free tier or free sandbox-to-production path for ActaZ's volume, the hosted platform route (Clicksign, D4Sign or ZapSign) is the first release, with the `Signer` abstraction keeping cloud A3 as a later adapter.
+- Questions 2 (physical A3 via Lacuna Web PKI), 3 (client-side signing channel) and 4 (firm e-CNPJ A1) remain open and are not needed before signing work is scheduled.
+
 ## Consequences
 
 - Lawyers keep sole control of their A3 private keys and PINs; ActaZ never handles personal A3 key material.
