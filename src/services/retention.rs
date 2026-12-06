@@ -443,6 +443,39 @@ async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) -> laravel::R
         .update()
         .await?;
 
+        // Document validation (#60, ADR 0054): scrub encrypted labels, notes, findings, and dates on case erasure.
+        let scrubbed_doc_issues = laravel::crypt::encrypt_string("[eliminado]")?;
+        let scrubbed_doc_issues_json = laravel::crypt::encrypt_string("[\"[eliminado]\"]")?;
+        db::query!(
+            "UPDATE document_validation_results r \
+             SET issues_json_encrypted = {scrubbed_doc_issues_json}, \
+                 summary_encrypted = CASE WHEN r.summary_encrypted IS NOT NULL THEN {scrubbed_doc_issues} ELSE NULL END, \
+                 detected_issue_date = NULL, \
+                 detected_expiry_date = NULL \
+             FROM document_requirements req, legal_cases c \
+             WHERE r.firm_id = req.firm_id \
+               AND r.requirement_id = req.id \
+               AND req.firm_id = c.firm_id \
+               AND req.legal_case_id = c.id \
+               AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL AND c.closed_on < {cutoff} \
+               AND ({case_id}::bigint IS NULL OR (c.id = {case_id} AND c.firm_id = {firm_id}))"
+        )
+        .update()
+        .await?;
+        db::query!(
+            "UPDATE document_requirements req \
+             SET label_encrypted = {scrubbed_doc_issues}, \
+                 review_notes_encrypted = CASE WHEN req.review_notes_encrypted IS NOT NULL THEN {scrubbed_doc_issues} ELSE NULL END, \
+                 updated_at = now() AT TIME ZONE 'UTC' \
+             FROM legal_cases c \
+             WHERE req.firm_id = c.firm_id \
+               AND req.legal_case_id = c.id \
+               AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL AND c.closed_on < {cutoff} \
+               AND ({case_id}::bigint IS NULL OR (c.id = {case_id} AND c.firm_id = {firm_id}))"
+        )
+        .update()
+        .await?;
+
         Ok((
             PurgeReport {
                 publications_scrubbed,

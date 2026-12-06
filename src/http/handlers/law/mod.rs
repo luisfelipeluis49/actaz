@@ -13,6 +13,7 @@ pub mod confidentiality;
 pub mod court_credential_reveals;
 pub mod court_credentials;
 pub mod court_events;
+pub mod document_requirements;
 // Deadline work workflow and filing proofs (#29)
 pub mod deadline_assignments;
 pub mod deadline_details;

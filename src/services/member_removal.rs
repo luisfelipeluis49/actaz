@@ -104,6 +104,7 @@ pub async fn remove(membership: &FirmUser) -> laravel::Result<RemovalReport> {
         .await?;
 
         Box::pin(scrub_agent_runtime(firm_id, user_id)).await?;
+        crate::services::document_validation::scrub_for_member(firm_id, user_id, "[removido]").await?;
 
         let still_active = FirmUser::query()
             .filter(FirmUser::user_id.eq(user_id) & FirmUser::active.eq(true))

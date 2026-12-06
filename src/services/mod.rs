@@ -23,6 +23,7 @@ pub mod crm_funnel;
 pub mod crm_proposals;
 pub mod crm_reports;
 pub mod crm_retention;
+pub mod document_validation;
 pub mod domicilio;
 pub mod finance;
 pub mod finance_books;
