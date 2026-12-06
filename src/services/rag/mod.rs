@@ -1,0 +1,754 @@
+pub mod chunk;
+pub mod extract;
+
+use std::sync::Arc;
+
+use laravel::crypt::{self, Encrypted};
+use laravel::db::{self, AnyTransaction, FromRow};
+use serde::Serialize;
+
+use crate::config::services::Gemini;
+use crate::models::firm_memory::{SCOPE_FIRM, STATUS_APPROVED};
+use crate::models::rag_chunk::{SOURCE_FIRM_MEMORY, SOURCE_LEGAL_CASE, SOURCE_PUBLICATION, SOURCE_VAULT_DOCUMENT};
+use crate::models::{
+    FirmMemory, FirmMemoryPolicy, FirmUser, LegalCase, LegalCasePolicy, Publication, User, VaultDocument,
+    VaultDocumentPolicy,
+};
+use crate::services::agents::gemini::{GeminiProvider, GeminiTransport};
+use crate::services::agents::{DEFAULT_EMBEDDING_DIMENSIONS, EmbeddingPurpose, EmbeddingRequest, LlmProvider};
+use crate::services::vault;
+
+pub const DEFAULT_SEARCH_LIMIT: usize = 10;
+pub const MAX_SEARCH_LIMIT: usize = 50;
+
+/// Checks whether ERP AI features (including RAG indexing and search) are enabled for a firm.
+///
+/// TODO(#52): also check the firm's "IA no ERP" opt-in flag once #52 merges.
+pub fn is_ai_enabled(gemini: &Gemini, _firm_id: i64) -> bool {
+    gemini.is_configured()
+}
+
+/// Builds a `GeminiProvider` from config and an explicit or environment-appropriate transport.
+pub fn gemini_provider_from_env() -> Option<(GeminiProvider, String)> {
+    let config = laravel::config();
+    let gemini = config.section::<Gemini>();
+    if !gemini.is_configured() {
+        return None;
+    }
+    let api_key = gemini.api_key.clone()?;
+    let transport: Arc<dyn GeminiTransport> = if config.app.env == laravel::config::app::Environment::Testing {
+        Arc::new(crate::services::agents::gemini::NoNetworkGeminiTransport)
+    } else {
+        Arc::new(crate::services::agents::gemini::ReqwestGeminiTransport)
+    };
+    let model = gemini.embedding_model();
+    let provider = GeminiProvider::with_transport(
+        api_key,
+        [gemini.fast_model(), gemini.balanced_model(), gemini.reasoning_model()],
+        gemini.fallback_models(),
+        model.clone(),
+        transport,
+    );
+    Some((provider, model))
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SearchFilters {
+    pub legal_case_id: Option<i64>,
+    pub source_types: Vec<String>,
+    pub limit: usize,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct SearchHit {
+    pub chunk_id: i64,
+    pub source_type: String,
+    pub source_id: i64,
+    pub chunk_index: i32,
+    pub legal_case_id: Option<i64>,
+    pub title: String,
+    pub snippet: String,
+    pub distance: f64,
+}
+
+#[derive(FromRow)]
+struct RawChunkRow {
+    id: i64,
+    source_type: String,
+    source_id: i64,
+    chunk_index: i32,
+    legal_case_id: Option<i64>,
+    content_encrypted: Encrypted<String>,
+    distance: f64,
+}
+
+/// Searches firm-scoped RAG chunks using `RETRIEVAL_QUERY`, pre-filtering in SQL and
+/// re-checking visibility per hit in Rust (fail-closed). Never logs the query text.
+pub async fn search(
+    user: &User,
+    firm_id: i64,
+    provider: &dyn LlmProvider,
+    model: &str,
+    dimensions: u16,
+    query: &str,
+    filters: SearchFilters,
+) -> laravel::Result<Vec<SearchHit>> {
+    if query.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let config = laravel::config();
+    if !is_ai_enabled(config.section::<Gemini>(), firm_id) {
+        return Ok(Vec::new());
+    }
+    if FirmUser::query()
+        .filter(FirmUser::user_id.eq(user.id) & FirmUser::firm_id.eq(firm_id) & FirmUser::active.eq(true))
+        .first()
+        .await?
+        .is_none()
+    {
+        return Ok(Vec::new());
+    }
+
+    let permitted_sources = permitted_source_types(user, firm_id).await?;
+    let requested = if filters.source_types.is_empty() {
+        vec![
+            SOURCE_VAULT_DOCUMENT.to_string(),
+            SOURCE_LEGAL_CASE.to_string(),
+            SOURCE_PUBLICATION.to_string(),
+            SOURCE_FIRM_MEMORY.to_string(),
+        ]
+    } else {
+        filters.source_types
+    };
+    let allowed_sources: Vec<String> = requested
+        .into_iter()
+        .filter(|src| permitted_sources.iter().any(|allowed| allowed == src))
+        .collect();
+    if allowed_sources.is_empty() {
+        return Ok(Vec::new());
+    }
+    let allowed_sources_csv = allowed_sources.join(",");
+
+    let limit = if filters.limit == 0 {
+        DEFAULT_SEARCH_LIMIT
+    } else {
+        filters.limit.min(MAX_SEARCH_LIMIT)
+    };
+    let fetch_limit = (limit * 3) as i64;
+
+    let embedding = provider
+        .embed(&EmbeddingRequest {
+            text: query.to_string(),
+            purpose: EmbeddingPurpose::Query,
+            output_dimensions: dimensions,
+        })
+        .await
+        .map_err(|_| laravel::abort(503))?;
+    if embedding.values.len() != dimensions as usize {
+        return Err(laravel::abort(500));
+    }
+    let normalized = chunk::normalize_l2(&embedding.values).map_err(|_| laravel::abort(500))?;
+    let vec_literal = chunk::format_pgvector(&normalized);
+
+    let dims = i32::from(dimensions);
+    let legal_case_id = filters.legal_case_id;
+    let user_id = user.id;
+    let candidates: Vec<RawChunkRow> = Box::pin(db::transaction(async |tx| {
+        tx.query(
+            "SELECT rc.id, rc.source_type, rc.source_id, rc.chunk_index, rc.legal_case_id,
+                    rc.content_encrypted, (rc.embedding <=> $1::vector)::float8 AS distance
+             FROM rag_chunks rc
+             WHERE rc.firm_id = $2
+               AND rc.embedding_model = $3
+               AND rc.embedding_dimensions = $4
+               AND rc.source_type = ANY(string_to_array($5, ','))
+               AND ($6::bigint IS NULL OR rc.legal_case_id = $6)
+               AND (
+                   rc.legal_case_id IS NULL
+                   OR EXISTS (
+                       SELECT 1 FROM legal_cases lc
+                       WHERE lc.firm_id = rc.firm_id
+                         AND lc.id = rc.legal_case_id
+                         AND lc.is_sealed = FALSE
+                   )
+               )
+               AND (
+                   rc.source_type <> 'vault_document'
+                   OR EXISTS (
+                       SELECT 1 FROM vault_documents vd
+                       WHERE vd.firm_id = rc.firm_id
+                         AND vd.id = rc.source_id
+                         AND vd.deleted_at IS NULL
+                         AND vd.erased_at IS NULL
+                   )
+               )
+               AND (
+                   rc.source_type <> 'firm_memory'
+                   OR EXISTS (
+                       SELECT 1 FROM firm_memories fm
+                       WHERE fm.firm_id = rc.firm_id
+                         AND fm.id = rc.source_id
+                         AND fm.status = 'approved'
+                         AND (fm.scope = 'firm' OR fm.user_id = $7)
+                   )
+               )
+             ORDER BY rc.embedding <=> $1::vector ASC, rc.id ASC
+             LIMIT $8",
+        )
+        .bind(&vec_literal)
+        .bind(firm_id)
+        .bind(model)
+        .bind(dims)
+        .bind(&allowed_sources_csv)
+        .bind(legal_case_id)
+        .bind(user_id)
+        .bind(fetch_limit)
+        .select_as()
+        .await
+    }))
+    .await?;
+
+    let mut hits = Vec::with_capacity(limit.min(candidates.len()));
+    for row in candidates {
+        if hits.len() >= limit {
+            break;
+        }
+        let Some(title) = verify_hit_visibility(user, firm_id, &row).await? else {
+            continue;
+        };
+        hits.push(SearchHit {
+            chunk_id: row.id,
+            source_type: row.source_type,
+            source_id: row.source_id,
+            chunk_index: row.chunk_index,
+            legal_case_id: row.legal_case_id,
+            title,
+            snippet: row.content_encrypted.as_str().to_string(),
+            distance: row.distance,
+        });
+    }
+
+    Ok(hits)
+}
+
+async fn permitted_source_types(user: &User, firm_id: i64) -> laravel::Result<Vec<&'static str>> {
+    let mut allowed = Vec::with_capacity(4);
+    if VaultDocumentPolicy::view(user, &firm_id).await {
+        allowed.push(SOURCE_VAULT_DOCUMENT);
+    }
+    if FirmUser::user_has_permission(user.id, firm_id, "law.cases.view").await? {
+        allowed.push(SOURCE_LEGAL_CASE);
+    }
+    if FirmUser::user_has_permission(user.id, firm_id, "law.publications.view").await? {
+        allowed.push(SOURCE_PUBLICATION);
+    }
+    if FirmMemoryPolicy::view_any(user, &firm_id).await {
+        allowed.push(SOURCE_FIRM_MEMORY);
+    }
+    Ok(allowed)
+}
+
+async fn verify_hit_visibility(user: &User, firm_id: i64, row: &RawChunkRow) -> laravel::Result<Option<String>> {
+    let linked_case = match row.legal_case_id {
+        Some(case_id) => {
+            let Some(case) = LegalCase::query()
+                .filter(LegalCase::id.eq(case_id) & LegalCase::visible_to(user.id, firm_id))
+                .first()
+                .await?
+            else {
+                return Ok(None);
+            };
+            if case.is_sealed || !LegalCasePolicy::view(user, &case).await {
+                return Ok(None);
+            }
+            Some(case)
+        }
+        None => None,
+    };
+
+    match row.source_type.as_str() {
+        SOURCE_VAULT_DOCUMENT => {
+            if !VaultDocumentPolicy::view(user, &firm_id).await {
+                return Ok(None);
+            }
+            let Some(doc) = VaultDocument::query()
+                .filter(
+                    VaultDocument::firm_id.eq(firm_id)
+                        & VaultDocument::id.eq(row.source_id)
+                        & VaultDocument::deleted_at.is_null()
+                        & VaultDocument::erased_at.is_null(),
+                )
+                .first()
+                .await?
+            else {
+                return Ok(None);
+            };
+            if doc.legal_case_id != row.legal_case_id {
+                return Ok(None);
+            }
+            Ok(Some(vault::title(&doc)?))
+        }
+        SOURCE_LEGAL_CASE => {
+            let Some(case) = linked_case else {
+                return Ok(None);
+            };
+            if case.id != row.source_id {
+                return Ok(None);
+            }
+            Ok(Some(case.text().title))
+        }
+        SOURCE_PUBLICATION => {
+            if !FirmUser::user_has_permission(user.id, firm_id, "law.publications.view").await? {
+                return Ok(None);
+            }
+            let Some(pub_row) = Publication::query()
+                .filter(Publication::firm_id.eq(firm_id) & Publication::id.eq(row.source_id))
+                .first()
+                .await?
+            else {
+                return Ok(None);
+            };
+            if pub_row.status == "discarded" || pub_row.legal_case_id != row.legal_case_id {
+                return Ok(None);
+            }
+            Ok(Some(
+                pub_row
+                    .case_number
+                    .unwrap_or_else(|| format!("Publicação #{}", pub_row.id)),
+            ))
+        }
+        SOURCE_FIRM_MEMORY => {
+            if !FirmMemoryPolicy::view_any(user, &firm_id).await {
+                return Ok(None);
+            }
+            let Some(memory) = FirmMemory::query()
+                .filter(
+                    FirmMemory::firm_id.eq(firm_id)
+                        & FirmMemory::id.eq(row.source_id)
+                        & FirmMemory::status.eq(STATUS_APPROVED),
+                )
+                .first()
+                .await?
+            else {
+                return Ok(None);
+            };
+            if !memory.is_visible_to(user.id) {
+                return Ok(None);
+            }
+            Ok(Some(memory.title))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Indexes a Vault document if it is active, unsealed, and has extractable text.
+pub async fn index_vault_document(
+    firm_id: i64,
+    document_id: i64,
+    provider: &dyn LlmProvider,
+    model: &str,
+    dimensions: u16,
+) -> laravel::Result<usize> {
+    let Some(doc) = VaultDocument::query()
+        .filter(VaultDocument::firm_id.eq(firm_id) & VaultDocument::id.eq(document_id))
+        .first()
+        .await?
+    else {
+        purge_source(firm_id, SOURCE_VAULT_DOCUMENT, document_id).await?;
+        return Ok(0);
+    };
+
+    if doc.deleted_at.is_some() || doc.erased_at.is_some() {
+        purge_source(firm_id, SOURCE_VAULT_DOCUMENT, document_id).await?;
+        return Ok(0);
+    }
+
+    if let Some(case_id) = doc.legal_case_id
+        && is_case_sealed_or_missing(firm_id, case_id).await?
+    {
+        purge_source(firm_id, SOURCE_VAULT_DOCUMENT, document_id).await?;
+        return Ok(0);
+    }
+
+    let bytes = vault::contents(&doc).await?;
+    let Some(extracted) = extract::extract_text(&doc.mime_type, &bytes) else {
+        purge_source(firm_id, SOURCE_VAULT_DOCUMENT, document_id).await?;
+        return Ok(0);
+    };
+
+    let title = vault::title(&doc)?;
+    let full_text = format!("{title}\n\n{extracted}");
+    upsert_source_chunks(
+        firm_id,
+        SOURCE_VAULT_DOCUMENT,
+        document_id,
+        doc.legal_case_id,
+        &full_text,
+        provider,
+        model,
+        dimensions,
+    )
+    .await
+}
+
+/// Indexes an unsealed legal case's description and metadata.
+pub async fn index_legal_case(
+    firm_id: i64,
+    case_id: i64,
+    provider: &dyn LlmProvider,
+    model: &str,
+    dimensions: u16,
+) -> laravel::Result<usize> {
+    let Some(case) = LegalCase::query()
+        .filter(LegalCase::firm_id.eq(firm_id) & LegalCase::id.eq(case_id))
+        .first()
+        .await?
+    else {
+        purge_case(firm_id, case_id).await?;
+        return Ok(0);
+    };
+
+    if case.is_sealed {
+        purge_case(firm_id, case_id).await?;
+        return Ok(0);
+    }
+
+    let text = case.text();
+    let mut parts = vec![text.title];
+    if let Some(subject) = text.subject.filter(|s| !s.trim().is_empty()) {
+        parts.push(subject);
+    }
+    if let Some(opposing) = text.opposing_party.filter(|s| !s.trim().is_empty()) {
+        parts.push(opposing);
+    }
+    if let Some(description) = text.description.filter(|s| !s.trim().is_empty()) {
+        parts.push(description);
+    }
+    let full_text = parts.join("\n\n");
+
+    upsert_source_chunks(
+        firm_id,
+        SOURCE_LEGAL_CASE,
+        case_id,
+        Some(case_id),
+        &full_text,
+        provider,
+        model,
+        dimensions,
+    )
+    .await
+}
+
+/// Indexes an active publication if not linked to a sealed case.
+pub async fn index_publication(
+    firm_id: i64,
+    publication_id: i64,
+    provider: &dyn LlmProvider,
+    model: &str,
+    dimensions: u16,
+) -> laravel::Result<usize> {
+    let Some(pub_row) = Publication::query()
+        .filter(Publication::firm_id.eq(firm_id) & Publication::id.eq(publication_id))
+        .first()
+        .await?
+    else {
+        purge_source(firm_id, SOURCE_PUBLICATION, publication_id).await?;
+        return Ok(0);
+    };
+
+    if pub_row.status == "discarded" {
+        purge_source(firm_id, SOURCE_PUBLICATION, publication_id).await?;
+        return Ok(0);
+    }
+
+    if let Some(case_id) = pub_row.legal_case_id
+        && is_case_sealed_or_missing(firm_id, case_id).await?
+    {
+        purge_source(firm_id, SOURCE_PUBLICATION, publication_id).await?;
+        return Ok(0);
+    }
+
+    let content = pub_row.content();
+    if content.raw_text.trim().is_empty() {
+        purge_source(firm_id, SOURCE_PUBLICATION, publication_id).await?;
+        return Ok(0);
+    }
+
+    upsert_source_chunks(
+        firm_id,
+        SOURCE_PUBLICATION,
+        publication_id,
+        pub_row.legal_case_id,
+        &content.raw_text,
+        provider,
+        model,
+        dimensions,
+    )
+    .await
+}
+
+/// Indexes an approved firm-memory entry.
+pub async fn index_firm_memory(
+    firm_id: i64,
+    memory_id: i64,
+    provider: &dyn LlmProvider,
+    model: &str,
+    dimensions: u16,
+) -> laravel::Result<usize> {
+    let Some(memory) = FirmMemory::query()
+        .filter(FirmMemory::firm_id.eq(firm_id) & FirmMemory::id.eq(memory_id))
+        .first()
+        .await?
+    else {
+        purge_source(firm_id, SOURCE_FIRM_MEMORY, memory_id).await?;
+        return Ok(0);
+    };
+
+    if memory.status != STATUS_APPROVED {
+        purge_source(firm_id, SOURCE_FIRM_MEMORY, memory_id).await?;
+        return Ok(0);
+    }
+
+    let full_text = format!("{}\n\n{}", memory.title, memory.content_encrypted.as_str());
+    upsert_source_chunks(
+        firm_id,
+        SOURCE_FIRM_MEMORY,
+        memory_id,
+        None,
+        &full_text,
+        provider,
+        model,
+        dimensions,
+    )
+    .await
+}
+
+async fn is_case_sealed_or_missing(firm_id: i64, case_id: i64) -> laravel::Result<bool> {
+    let sealed: Option<bool> =
+        db::query!("SELECT is_sealed FROM legal_cases WHERE firm_id = {firm_id} AND id = {case_id}")
+            .scalar()
+            .await?;
+    Ok(sealed != Some(false))
+}
+
+#[derive(FromRow)]
+struct ExistingChunkMeta {
+    content_hash: String,
+    embedding_model: String,
+    embedding_dimensions: i32,
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn upsert_source_chunks(
+    firm_id: i64,
+    source_type: &str,
+    source_id: i64,
+    legal_case_id: Option<i64>,
+    full_text: &str,
+    provider: &dyn LlmProvider,
+    model: &str,
+    dimensions: u16,
+) -> laravel::Result<usize> {
+    let chunks = chunk::chunk_text(full_text);
+    if chunks.is_empty() {
+        purge_source(firm_id, source_type, source_id).await?;
+        return Ok(0);
+    }
+
+    let content_hash = chunk::content_sha256(full_text);
+    let existing: Vec<ExistingChunkMeta> = db::query!(
+        "SELECT content_hash, embedding_model, embedding_dimensions
+         FROM rag_chunks
+         WHERE firm_id = {firm_id} AND source_type = {source_type} AND source_id = {source_id}"
+    )
+    .select_as()
+    .await?;
+
+    if existing.len() == chunks.len()
+        && existing.iter().all(|row| {
+            row.content_hash == content_hash
+                && row.embedding_model == model
+                && row.embedding_dimensions == i32::from(dimensions)
+        })
+    {
+        return Ok(0);
+    }
+
+    let mut prepared = Vec::with_capacity(chunks.len());
+    for (idx, chunk_text) in chunks.into_iter().enumerate() {
+        let embedding = provider
+            .embed(&EmbeddingRequest {
+                text: chunk_text.clone(),
+                purpose: EmbeddingPurpose::Document,
+                output_dimensions: dimensions,
+            })
+            .await
+            .map_err(|_| laravel::abort(503))?;
+        if embedding.values.len() != dimensions as usize {
+            return Err(laravel::abort(500));
+        }
+        let normalized = chunk::normalize_l2(&embedding.values).map_err(|_| laravel::abort(500))?;
+        let vec_literal = chunk::format_pgvector(&normalized);
+        let encrypted = crypt::encrypt_string(&chunk_text)?;
+        prepared.push((idx as i32, encrypted, vec_literal));
+    }
+
+    let count = prepared.len();
+    let dims = i32::from(dimensions);
+    let source_type_owned = source_type.to_string();
+    let model_owned = model.to_string();
+
+    Box::pin(db::transaction(async |tx| {
+        purge_source_in(tx, firm_id, &source_type_owned, source_id).await?;
+        for (chunk_index, content_encrypted, vec_literal) in prepared {
+            tx.query(
+                "INSERT INTO rag_chunks (
+                    firm_id, source_type, source_id, chunk_index, legal_case_id,
+                    embedding_model, embedding_dimensions, content_hash, content_encrypted, embedding
+                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::vector)",
+            )
+            .bind(firm_id)
+            .bind(&source_type_owned)
+            .bind(source_id)
+            .bind(chunk_index)
+            .bind(legal_case_id)
+            .bind(&model_owned)
+            .bind(dims)
+            .bind(&content_hash)
+            .bind(content_encrypted)
+            .bind(vec_literal)
+            .insert()
+            .await?;
+        }
+        Ok(())
+    }))
+    .await?;
+
+    Ok(count)
+}
+
+pub async fn purge_source_in(
+    tx: &mut AnyTransaction<'_>,
+    firm_id: i64,
+    source_type: &str,
+    source_id: i64,
+) -> laravel::Result<u64> {
+    tx.query("DELETE FROM rag_chunks WHERE firm_id = $1 AND source_type = $2 AND source_id = $3")
+        .bind(firm_id)
+        .bind(source_type)
+        .bind(source_id)
+        .delete()
+        .await
+}
+
+pub async fn purge_source(firm_id: i64, source_type: &str, source_id: i64) -> laravel::Result<u64> {
+    db::query!(
+        "DELETE FROM rag_chunks WHERE firm_id = {firm_id} AND source_type = {source_type} AND source_id = {source_id}"
+    )
+    .delete()
+    .await
+}
+
+/// Purges all chunks for a case and any Vault documents or publications linked to that case.
+pub async fn purge_case_in(tx: &mut AnyTransaction<'_>, firm_id: i64, legal_case_id: i64) -> laravel::Result<u64> {
+    tx.query(
+        "DELETE FROM rag_chunks
+         WHERE firm_id = $1
+           AND (legal_case_id = $2 OR (source_type = 'legal_case' AND source_id = $2))",
+    )
+    .bind(firm_id)
+    .bind(legal_case_id)
+    .delete()
+    .await
+}
+
+pub async fn purge_case(firm_id: i64, legal_case_id: i64) -> laravel::Result<u64> {
+    db::query!(
+        "DELETE FROM rag_chunks
+         WHERE firm_id = {firm_id}
+           AND (legal_case_id = {legal_case_id} OR (source_type = 'legal_case' AND source_id = {legal_case_id}))"
+    )
+    .delete()
+    .await
+}
+
+pub async fn purge_firm_in(tx: &mut AnyTransaction<'_>, firm_id: i64) -> laravel::Result<u64> {
+    tx.query("DELETE FROM rag_chunks WHERE firm_id = $1")
+        .bind(firm_id)
+        .delete()
+        .await
+}
+
+pub async fn purge_firm(firm_id: i64) -> laravel::Result<u64> {
+    db::query!("DELETE FROM rag_chunks WHERE firm_id = {firm_id}")
+        .delete()
+        .await
+}
+
+#[derive(FromRow)]
+struct EncryptedContentRow {
+    id: i64,
+    firm_id: i64,
+    content_encrypted: Encrypted<String>,
+}
+
+/// Re-encrypts `rag_chunks.content_encrypted` and `firm_memories.content_encrypted` after `APP_KEY` rotation.
+pub async fn rotate_encrypted_fields() -> laravel::Result<(u64, u64)> {
+    let chunks_rotated = rotate_table(
+        "SELECT id, firm_id, content_encrypted FROM rag_chunks WHERE id > $1 ORDER BY id LIMIT 100 FOR UPDATE",
+        "UPDATE rag_chunks SET content_encrypted = $1 WHERE firm_id = $2 AND id = $3",
+    )
+    .await?;
+    let memories_rotated = rotate_table(
+        "SELECT id, firm_id, content_encrypted FROM firm_memories WHERE id > $1 ORDER BY id LIMIT 100 FOR UPDATE",
+        "UPDATE firm_memories SET content_encrypted = $1 WHERE firm_id = $2 AND id = $3",
+    )
+    .await?;
+    Ok((chunks_rotated, memories_rotated))
+}
+
+async fn rotate_table(select_sql: &'static str, update_sql: &'static str) -> laravel::Result<u64> {
+    let mut total = 0_u64;
+    let mut last_id = 0_i64;
+    loop {
+        let batch_rotated = Box::pin(db::transaction(async |tx| {
+            let rows: Vec<EncryptedContentRow> = tx.query(select_sql).bind(last_id).select_as().await?;
+            if rows.is_empty() {
+                return Ok((None, 0_u64));
+            }
+            let mut max_id = last_id;
+            let mut rotated = 0_u64;
+            for row in rows {
+                max_id = row.id;
+                if row.content_encrypted.uses_previous_key() {
+                    let reencrypted = crypt::encrypt_string(row.content_encrypted.as_str())?;
+                    tx.query(update_sql)
+                        .bind(reencrypted)
+                        .bind(row.firm_id)
+                        .bind(row.id)
+                        .update()
+                        .await?;
+                    rotated += 1;
+                }
+            }
+            Ok((Some(max_id), rotated))
+        }))
+        .await?;
+
+        total += batch_rotated.1;
+        match batch_rotated.0 {
+            Some(next_id) => last_id = next_id,
+            None => break,
+        }
+    }
+
+    Ok(total)
+}
+
+pub fn default_dimensions() -> u16 {
+    DEFAULT_EMBEDDING_DIMENSIONS
+}
+
+pub fn is_valid_scope(scope: &str) -> bool {
+    matches!(scope, SCOPE_FIRM | crate::models::firm_memory::SCOPE_PERSONAL)
+}

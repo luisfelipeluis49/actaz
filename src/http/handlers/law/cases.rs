@@ -240,6 +240,13 @@ pub async fn store(
         .await?;
         if sealed {
             legal_case.add_initial_members(user.id).await?;
+        } else {
+            let _ = laravel::queue::dispatch(crate::jobs::IndexRagSource {
+                firm_id: ctx.firm.id,
+                source_type: crate::models::rag_chunk::SOURCE_LEGAL_CASE.to_string(),
+                source_id: legal_case.id,
+            })
+            .await;
         }
 
         record_activity(

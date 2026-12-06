@@ -48,3 +48,7 @@ pub use sweep_collection_reminders::SweepCollectionReminders;
 mod process_payment_webhooks;
 
 pub use process_payment_webhooks::ProcessPaymentWebhooks;
+
+mod index_rag_source;
+
+pub use index_rag_source::IndexRagSource;
