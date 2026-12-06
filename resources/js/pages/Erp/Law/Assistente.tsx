@@ -44,6 +44,7 @@ export default function Assistente({
     const form = useForm({
         prompt: '',
         legal_case_id: '',
+        routing_mode: 'automatico',
         attachments: [] as File[],
     });
     const selectedCase = cases.find((item) => String(item.id) === form.data.legal_case_id);
@@ -138,6 +139,24 @@ export default function Assistente({
                                     {cases.map((item) => (
                                         <option key={item.id} value={String(item.id)}>
                                             {item.label}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+                            <div className="space-y-1">
+                                <label htmlFor="routing_mode" className="block text-sm font-medium text-slate-900">
+                                    {text.routingModeLabel}
+                                </label>
+                                <select
+                                    id="routing_mode"
+                                    name="routing_mode"
+                                    value={form.data.routing_mode}
+                                    onChange={(event) => form.setData('routing_mode', event.target.value)}
+                                    className="w-full rounded-md border border-slate-400 bg-white px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-indigo-700"
+                                >
+                                    {text.routingModeOptions.map((option) => (
+                                        <option key={option.value} value={option.value}>
+                                            {option.label}
                                         </option>
                                     ))}
                                 </select>

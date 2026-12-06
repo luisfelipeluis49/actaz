@@ -22,6 +22,9 @@ use crate::models::{
     AgentMessageRecord, AgentPlanRevision, AgentProposal, AgentRun, AgentRunAttachment, AgentSession,
     AgentSessionPolicy, AgentSubtask, FirmUser, LegalCase, LegalCasePolicy, User,
 };
+use crate::services::agent_routing::{
+    self, FirmMonthlyUsage, FirmRoutingSettings, RoutingFeatures, RoutingPurpose, UserRoutingMode,
+};
 use crate::services::agent_runtime::{
     DEFAULT_TOKEN_BUDGET, MAX_SUBTASKS, StoredCitations, SubagentType, SubtaskPlan, effective_erp_ai_enabled,
     list_visible_cases_for_picker, proposals,
@@ -116,7 +119,7 @@ pub async fn store(
         ));
     }
 
-    let (session_id, run_id) = Box::pin(prepare_and_create_session(&user, ctx.firm.id, request)).await?;
+    let (session_id, run_id) = Box::pin(prepare_and_create_session(&user, &ctx.firm, request)).await?;
 
     Box::pin(
         dispatch(RunAgentSession {
@@ -134,9 +137,10 @@ pub async fn store(
 #[inline(never)]
 async fn prepare_and_create_session(
     user: &User,
-    firm_id: i64,
+    firm: &crate::models::Firm,
     request: SecureMultipartRequest,
 ) -> laravel::Result<(i64, i64)> {
+    let firm_id = firm.id;
     let upload = Box::pin(secure_upload::parse_multi(
         request,
         "attachments",
@@ -150,6 +154,14 @@ async fn prepare_and_create_session(
         upload.fields.get("prompt").map(String::as_str).unwrap_or(""),
         "Descreva a tarefa ou pergunta para o Assistente.",
     )?;
+    let routing_mode = parse_routing_mode(upload.fields.get("routing_mode").map(String::as_str))?;
+    Box::pin(ensure_new_run_allowed(
+        firm,
+        prompt.len(),
+        !upload.files.is_empty(),
+        routing_mode,
+    ))
+    .await?;
     let legal_case_id = parse_optional_case_id(upload.fields.get("legal_case_id").map(String::as_str))?;
 
     let linked_case = if let Some(case_id) = legal_case_id {
@@ -184,6 +196,7 @@ async fn prepare_and_create_session(
         legal_case_id: legal_case_id,
         status: RUN_STATUS_QUEUED.to_string(),
         prompt_encrypted: prompt.clone(),
+        routing_mode: routing_mode.as_str().to_string(),
         token_budget: DEFAULT_TOKEN_BUDGET as i64,
         tokens_used: 0,
     })
@@ -414,13 +427,7 @@ pub async fn store_run(
         ));
     }
 
-    let run_id = Box::pin(prepare_and_create_followup_run(
-        &user,
-        ctx.firm.id,
-        &mut session,
-        request,
-    ))
-    .await?;
+    let run_id = Box::pin(prepare_and_create_followup_run(&user, &ctx.firm, &mut session, request)).await?;
 
     Box::pin(
         dispatch(RunAgentSession {
@@ -438,10 +445,11 @@ pub async fn store_run(
 #[inline(never)]
 async fn prepare_and_create_followup_run(
     user: &User,
-    firm_id: i64,
+    firm: &crate::models::Firm,
     session: &mut AgentSession,
     request: SecureMultipartRequest,
 ) -> laravel::Result<i64> {
+    let firm_id = firm.id;
     let upload = Box::pin(secure_upload::parse_multi(
         request,
         "attachments",
@@ -455,6 +463,14 @@ async fn prepare_and_create_followup_run(
         upload.fields.get("prompt").map(String::as_str).unwrap_or(""),
         "Descreva a próxima solicitação para o Assistente.",
     )?;
+    let routing_mode = parse_routing_mode(upload.fields.get("routing_mode").map(String::as_str))?;
+    Box::pin(ensure_new_run_allowed(
+        firm,
+        prompt.len(),
+        !upload.files.is_empty(),
+        routing_mode,
+    ))
+    .await?;
 
     let linked_case = match session.legal_case_id {
         Some(case_id) => Some(LegalCase::find_visible(user.id, firm_id, case_id).await?),
@@ -469,6 +485,7 @@ async fn prepare_and_create_followup_run(
         legal_case_id: session.legal_case_id,
         status: RUN_STATUS_QUEUED.to_string(),
         prompt_encrypted: prompt.clone(),
+        routing_mode: routing_mode.as_str().to_string(),
         token_budget: DEFAULT_TOKEN_BUDGET as i64,
         tokens_used: 0,
     })
@@ -829,6 +846,40 @@ pub async fn reject_proposal(
 
     proposals::reject_proposal(&user, ctx.firm.id, proposal.id).await?;
     Ok(Redirect::to(format!("{BASE_PATH}/{}", session.id)).with("status", "Proposta rejeitada."))
+}
+
+fn parse_routing_mode(raw: Option<&str>) -> laravel::Result<UserRoutingMode> {
+    let value = raw.unwrap_or("automatico");
+    UserRoutingMode::from_str_name(value).ok_or_else(|| invalid_field("routing_mode", "Modo de roteamento inválido."))
+}
+
+async fn ensure_new_run_allowed(
+    firm: &crate::models::Firm,
+    estimated_input_chars: usize,
+    has_attachments: bool,
+    routing_mode: UserRoutingMode,
+) -> laravel::Result<()> {
+    let firm_settings = FirmRoutingSettings::from_firm(firm);
+    let usage = FirmMonthlyUsage::load(firm.id).await?;
+    let is_read_only = firm
+        .public_site_identity
+        .as_ref()
+        .is_some_and(|identity| identity.erp_ai_auto_run_read_only);
+    if let Err(blocked) = agent_routing::select(
+        &RoutingPurpose::Orquestrador,
+        &RoutingFeatures {
+            estimated_input_chars,
+            has_attachments,
+            user_mode: Some(routing_mode),
+            is_read_only,
+            ..Default::default()
+        },
+        &firm_settings,
+        &usage,
+    ) {
+        return Err(invalid_field("prompt", blocked.pt_br_message()));
+    }
+    Ok(())
 }
 
 fn validate_prompt(raw: &str, required_msg: &str) -> laravel::Result<String> {

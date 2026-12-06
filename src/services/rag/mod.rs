@@ -15,10 +15,11 @@ use crate::models::{
     FirmMemory, FirmMemoryPolicy, FirmUser, LegalCase, LegalCasePolicy, Publication, User, VaultDocument,
     VaultDocumentPolicy,
 };
+use crate::services::agent_routing::{self, FirmMonthlyUsage, FirmRoutingSettings, RoutingFeatures, RoutingPurpose};
 use crate::services::agents::gemini::{GeminiProvider, GeminiTransport};
 use crate::services::agents::{
     AgentMessage, AgentTurn, CompletionOptions, CompletionRequest, ContentPart, DEFAULT_EMBEDDING_DIMENSIONS,
-    EmbeddingPurpose, EmbeddingRequest, LlmProvider, MessageRole, ModelTier,
+    EmbeddingPurpose, EmbeddingRequest, LlmProvider, MessageRole,
 };
 use crate::services::vault;
 
@@ -484,9 +485,25 @@ pub async fn transcribe_vault_document(
         return Ok(false);
     };
 
+    let Some(firm) = crate::models::Firm::find(firm_id).await? else {
+        return Ok(false);
+    };
+    let firm_settings = FirmRoutingSettings::from_firm(&firm);
+    let usage = FirmMonthlyUsage::load(firm_id).await?;
+    let routing_features = RoutingFeatures {
+        estimated_input_chars: bytes.len(),
+        has_attachments: true,
+        is_read_only: true,
+        ..Default::default()
+    };
+    let Ok(decision) = agent_routing::select(&RoutingPurpose::Transcricao, &routing_features, &firm_settings, &usage)
+    else {
+        return Ok(false);
+    };
+
     let instruction = "Transcreva ou extraia fielmente todo o texto ou fala deste arquivo em português (pt-BR).";
     let request = CompletionRequest {
-        tier: ModelTier::Fast,
+        tier: decision.tier,
         turns: vec![
             AgentTurn::Message(AgentMessage::text(
                 MessageRole::System,

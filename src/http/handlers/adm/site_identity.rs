@@ -12,6 +12,7 @@ use crate::models::firm::{
     DEFAULT_WEBSITE_TRANSFER_DESTINATION, PublicOabRegistration, PublicSiteIdentity, WebsiteTransferMechanism,
 };
 use crate::models::{FirmPolicy, User, record_activity};
+use crate::services::agent_routing::{self, FirmMonthlyUsage};
 use crate::services::crm_funnel;
 use crate::support::br_phone::normalize_phone;
 use crate::support::i18n::*;
@@ -70,6 +71,8 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FirmPolicy::manage_site_identity, &ctx.firm).await?;
     let identity = ctx.firm.public_site_identity.unwrap_or_default();
+    let ai_monthly_tokens_used = FirmMonthlyUsage::load(ctx.firm.id).await?.tokens_used;
+    let ai_max_tier = agent_routing::tier_label(identity.effective_ai_max_tier());
     let props_identity = json!({
         "responsible_name": identity.responsible_name,
         "registrations": identity.registrations,
@@ -87,12 +90,19 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
         "microsoft_connector_enabled": identity.microsoft_connector_enabled,
         "microsoft_connector_confirmed_on": identity.microsoft_connector_confirmed_on,
         "microsoft_connector_revision": identity.microsoft_connector_revision,
+        "ai_max_tier": ai_max_tier,
+        "ai_monthly_token_budget": identity.ai_monthly_token_budget,
+        "ai_classifier_enabled": identity.ai_classifier_enabled,
+        "ai_limits_confirmed_on": identity.ai_limits_confirmed_on,
+        "ai_monthly_tokens_used": ai_monthly_tokens_used,
     });
     Ok(inertia::render(
         "Erp/Adm/SiteIdentity",
         props! { firm_name => ctx.firm.name, firm_id => ctx.firm.id, identity => props_identity },
     )
-    .without_ssr())
+    .without_ssr()
+    .encrypt_history(true)
+    .with_header("cache-control", "private, no-store"))
 }
 
 pub async fn save(
@@ -177,6 +187,11 @@ pub async fn save(
             microsoft_connector_confirmed_on: previous_identity.microsoft_connector_confirmed_on,
             microsoft_connector_confirmed_by: previous_identity.microsoft_connector_confirmed_by,
             microsoft_connector_revision: previous_identity.microsoft_connector_revision,
+            ai_max_tier: previous_identity.ai_max_tier,
+            ai_monthly_token_budget: previous_identity.ai_monthly_token_budget,
+            ai_classifier_enabled: previous_identity.ai_classifier_enabled,
+            ai_limits_confirmed_on: previous_identity.ai_limits_confirmed_on,
+            ai_limits_confirmed_by: previous_identity.ai_limits_confirmed_by,
         };
         let published = identity.missing().is_empty();
         if identity.revocation_email.is_none()
@@ -620,6 +635,102 @@ pub async fn set_microsoft_connector(
         .await?;
         Ok(())
     })
+    .await?;
+
+    Ok(Redirect::to(SETTINGS_PATH).with("status", SITE_IDENTITY_SAVED_PT_BR))
+}
+
+#[laravel::input]
+#[serde(deny_unknown_fields)]
+struct AiLimitsInput {
+    max_tier: String,
+    monthly_token_budget: Option<i64>,
+    classifier_enabled: Option<bool>,
+    transfer_settings_revision: Option<u64>,
+}
+
+impl ValidatesRequest for AiLimitsInput {
+    async fn authorize(request: &Request) -> laravel::Result<bool> {
+        Ok(request.user::<User>().await?.is_some())
+    }
+
+    async fn rules(&self, _request: &Request, rules: Rules) -> laravel::Result<Rules> {
+        Ok(rules.field(
+            "max_tier",
+            [Rule::required().message("Selecione o nível máximo de modelo permitido.")],
+        ))
+    }
+}
+
+pub async fn set_ai_limits(
+    Authenticated(user): Authenticated<User>,
+    Params(firm_id): Params<i64>,
+    request: Request,
+) -> laravel::Result<Redirect> {
+    let firm = FirmContext::resolve_for_user(&user).await?.firm;
+    if firm.id != firm_id {
+        return Err(laravel::abort(404));
+    }
+    user.authorize(FirmPolicy::manage_site_identity, &firm).await?;
+
+    let input: AiLimitsInput = request.validate().await?;
+    let max_tier = agent_routing::parse_tier(&input.max_tier)
+        .ok_or_else(|| invalid("max_tier", "Nível máximo de modelo inválido."))?;
+    let monthly_token_budget = match input.monthly_token_budget {
+        None => None,
+        Some(value) if value >= 0 => Some(value as u64),
+        Some(_) => {
+            return Err(invalid(
+                "monthly_token_budget",
+                "O orçamento mensal de tokens deve ser maior ou igual a zero.",
+            ));
+        }
+    };
+    let classifier_enabled = input.classifier_enabled.unwrap_or(false);
+
+    Box::pin(db::transaction(async |tx| {
+        crm_funnel::lock_funnel(tx, firm_id).await?;
+        let mut firm = tx
+            .query("SELECT * FROM firms WHERE id = $1")
+            .bind(firm_id)
+            .select_one_as::<crate::models::Firm>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+        let mut identity = firm.public_site_identity.clone().unwrap_or_default();
+        if input.transfer_settings_revision != Some(identity.transfer_settings_revision) {
+            return Err(invalid(
+                "ai_limits",
+                "As configurações de IA do escritório foram alteradas em outra aba. Recarregue a página.",
+            ));
+        }
+
+        identity.ai_max_tier = Some(max_tier);
+        identity.ai_monthly_token_budget = monthly_token_budget;
+        identity.ai_classifier_enabled = classifier_enabled;
+        identity.ai_limits_confirmed_on = Some(crate::services::retention::today()?.to_string());
+        identity.ai_limits_confirmed_by = Some(user.id);
+        identity.transfer_settings_revision = identity.transfer_settings_revision.saturating_add(1);
+
+        update!(firm {
+            public_site_identity: Some(identity)
+        })
+        .await?;
+        record_activity(
+            Some(firm_id),
+            Some(user.id),
+            "firm.ai_limits_updated",
+            Some("Firm"),
+            Some(firm_id),
+            json!({
+                "kind": "ai_limits_updated",
+                "max_tier": agent_routing::tier_label(max_tier),
+                "monthly_token_budget": monthly_token_budget,
+                "classifier_enabled": classifier_enabled,
+            }),
+        )
+        .await?;
+        Ok(())
+    }))
     .await?;
 
     Ok(Redirect::to(SETTINGS_PATH).with("status", SITE_IDENTITY_SAVED_PT_BR))

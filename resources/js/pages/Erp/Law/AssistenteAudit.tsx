@@ -21,6 +21,13 @@ interface LlmCallAudit {
     role: string;
     subtask_id: number | null;
     tier: string | null;
+    requested_tier: string | null;
+    routing_purpose: string | null;
+    routing_reason_code: string | null;
+    routing_capped: boolean;
+    routing_degraded: boolean;
+    routing_escalated: boolean;
+    fallback_used: boolean;
     provider: string | null;
     model: string | null;
     finish_reason: string | null;
@@ -192,6 +199,11 @@ export default function AssistenteAudit({ firm_name, is_owner, session, runs }: 
                                                     <th className="py-1.5 pr-3 font-semibold">#</th>
                                                     <th className="py-1.5 pr-3 font-semibold">{text.llmTierLabel}</th>
                                                     <th className="py-1.5 pr-3 font-semibold">
+                                                        {text.llmRequestedTierLabel}
+                                                    </th>
+                                                    <th className="py-1.5 pr-3 font-semibold">{text.llmReasonLabel}</th>
+                                                    <th className="py-1.5 pr-3 font-semibold">{text.llmFlagsLabel}</th>
+                                                    <th className="py-1.5 pr-3 font-semibold">
                                                         {text.llmProviderLabel}
                                                     </th>
                                                     <th className="py-1.5 pr-3 font-semibold">{text.llmModelLabel}</th>
@@ -210,7 +222,35 @@ export default function AssistenteAudit({ firm_name, is_owner, session, runs }: 
                                                             {text.roleLabels[call.role] ?? call.role}
                                                         </td>
                                                         <td className="py-1.5 pr-3 text-slate-700">
-                                                            {call.tier ?? '—'}
+                                                            {call.tier
+                                                                ? (text.tierLabels[call.tier] ?? call.tier)
+                                                                : '—'}
+                                                        </td>
+                                                        <td className="py-1.5 pr-3 text-slate-700">
+                                                            {call.requested_tier
+                                                                ? (text.tierLabels[call.requested_tier] ??
+                                                                  call.requested_tier)
+                                                                : '—'}
+                                                        </td>
+                                                        <td className="py-1.5 pr-3 text-slate-700">
+                                                            {call.routing_reason_code
+                                                                ? (text.routingReasons[call.routing_reason_code] ??
+                                                                  call.routing_reason_code)
+                                                                : '—'}
+                                                        </td>
+                                                        <td className="py-1.5 pr-3 text-slate-700">
+                                                            {[
+                                                                call.routing_capped ? text.routingFlags.capped : null,
+                                                                call.routing_degraded
+                                                                    ? text.routingFlags.degraded
+                                                                    : null,
+                                                                call.routing_escalated
+                                                                    ? text.routingFlags.escalated
+                                                                    : null,
+                                                                call.fallback_used ? text.routingFlags.fallback : null,
+                                                            ]
+                                                                .filter(Boolean)
+                                                                .join(', ') || '—'}
                                                         </td>
                                                         <td className="py-1.5 pr-3 text-slate-700">
                                                             {call.provider ?? '—'}

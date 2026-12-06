@@ -111,4 +111,23 @@ export const siteIdentityText = {
         enableAction: 'Confirmar e ativar Microsoft 365',
         disableAction: 'Desativar Microsoft 365',
     },
+    aiLimitsSettings: {
+        title: 'Limites de IA',
+        details:
+            'Define a camada máxima de modelo permitida para o escritório, um orçamento mensal opcional de tokens e o classificador automático de complexidade.',
+        confirmed: 'Última atualização registrada em',
+        notConfirmed: 'Nenhum limite personalizado salvo; padrão em Raciocínio profundo sem limite mensal.',
+        monthlyUsageLabel: 'Consumo no mês atual:',
+        tokensSuffix: 'tokens',
+        maxTierLabel: 'Nível máximo de modelo',
+        tierOptions: [
+            { value: 'fast', label: 'Rápido' },
+            { value: 'balanced', label: 'Equilibrado' },
+            { value: 'reasoning', label: 'Raciocínio profundo' },
+        ],
+        budgetLabel: 'Orçamento mensal de tokens (opcional)',
+        budgetPlaceholder: 'Deixe em branco para ilimitado',
+        classifierLabel: 'Ativar classificador automático de complexidade (Fast) sobre o texto do pedido',
+        saveAction: 'Salvar limites de IA',
+    },
 } as const;
