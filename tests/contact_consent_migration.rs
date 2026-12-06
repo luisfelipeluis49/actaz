@@ -24,6 +24,8 @@ async fn upgrades_legacy_contacts_across_firms(app: Application) -> laravel::Res
             "DROP FUNCTION sync_follow_up_responsible() CASCADE",
             "DROP TABLE contact_interactions",
             "DROP TABLE agent_run_attachments",
+            "DROP TABLE document_validation_results",
+            "DROP TABLE document_requirements",
             "DROP TABLE vault_access_logs",
             "DROP TABLE vault_documents",
             "DROP TRIGGER firm_user_clear_opportunity_assignments ON firm_user",

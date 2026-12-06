@@ -366,6 +366,13 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(case_id): Par
     let stall_periods = super::case_stall_periods::dossier_section(&user, &legal_case).await?;
     let can_log_expenses = crate::models::CaseExpensePolicy::log(&user, ctx.firm.id).await;
     let can_view_fees = crate::models::FinancePolicy::view(&user, ctx.firm.id).await;
+    let can_validate_documents = crate::models::DocumentRequirementPolicy::manage(&user, ctx.firm.id).await;
+    let (document_requirements, case_contacts, case_vault_documents) =
+        super::document_requirements::dossier_section(&user, &legal_case).await?;
+    let ai_validation_enabled = crate::services::agent_runtime::effective_erp_ai_enabled(
+        laravel::config().section::<crate::config::services::Gemini>(),
+        Some(&ctx.firm),
+    );
     Ok(inertia::render(
         "Erp/Law/Cases/Show",
         props! {
@@ -374,6 +381,12 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(case_id): Par
             can_manage => LegalCasePolicy::update(&user, &legal_case).await,
             can_log_expenses => can_log_expenses,
             can_view_fees => can_view_fees,
+            can_validate_documents => can_validate_documents,
+            ai_validation_enabled => ai_validation_enabled,
+            document_expected_kinds => super::document_requirements::expected_kind_options(),
+            document_requirements => document_requirements,
+            case_contacts => case_contacts,
+            case_vault_documents => case_vault_documents,
             practice_areas => practice_area_options(),
             legal_case => CaseView::from(legal_case),
             client => client,
@@ -385,7 +398,9 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(case_id): Par
             stall_periods => stall_periods,
         },
     )
-    .without_ssr())
+    .without_ssr()
+    .encrypt_history(true)
+    .with_header("cache-control", "private, no-store"))
 }
 
 pub async fn edit(Authenticated(user): Authenticated<User>, Params(case_id): Params<i64>) -> laravel::Result<Page> {

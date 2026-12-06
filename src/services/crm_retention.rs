@@ -368,6 +368,7 @@ async fn process(
     query!("DELETE FROM opportunities WHERE firm_id = {firm_id} AND contact_id = {contact_id}")
         .delete()
         .await?;
+    crate::services::document_validation::scrub_for_contact(firm_id, contact_id, !client, "[eliminado]").await?;
 
     let action = if client {
         query!(

@@ -17,6 +17,7 @@ pub mod deadline_review;
 // Deadline work workflow and filing proofs (#29)
 pub mod deadline_workflow;
 pub mod djen_tribunal;
+pub mod document_requirement;
 pub mod expert_examination;
 pub mod filing_proof;
 pub mod finance;
@@ -74,6 +75,10 @@ pub use court_credential::{CourtCredential, CourtCredentialPolicy};
 pub use deadline::{Deadline, DeadlineFactory, DeadlinePolicy};
 pub use deadline_review::{DeadlineReview, DeadlineReviewPolicy};
 pub use djen_tribunal::{DjenTribunal, DjenTribunalPolicy};
+pub use document_requirement::{
+    DETECTED_KINDS, DocumentRequirement, DocumentRequirementPolicy, DocumentValidationResult, EXPECTED_KINDS,
+    REQUIREMENT_STATUSES, VALIDATE_DOCUMENTS_PERMISSION, expected_kind_label_pt,
+};
 pub use expert_examination::{ExpertExamination, ExpertExaminationFactory, ExpertExaminationPolicy};
 pub use filing_proof::{FilingProof, FilingProofPolicy};
 pub use finance::{

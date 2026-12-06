@@ -2,6 +2,12 @@ import { Head, Link, usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 import CaseStatusBadge from '../../../../components/erp/CaseStatusBadge';
 import CaseConfidentialityPanel, { type Confidentiality } from '../../../../components/law/CaseConfidentialityPanel';
+import CaseDocumentRequirements, {
+    type CaseContactOption,
+    type CaseVaultOption,
+    type DocumentRequirementView,
+    type ExpectedKindOption,
+} from '../../../../components/law/CaseDocumentRequirements';
 import CaseCourtEvents from '../../../../components/hearings/CaseCourtEvents';
 import CaseStallPeriods from '../../../../components/stagnation/CaseStallPeriods';
 import StfLawyersNote from '../../../../components/law/StfLawyersNote';
@@ -76,6 +82,12 @@ interface Props {
     can_manage: boolean;
     can_log_expenses: boolean;
     can_view_fees: boolean;
+    can_validate_documents: boolean;
+    ai_validation_enabled: boolean;
+    document_expected_kinds: ExpectedKindOption[];
+    document_requirements: DocumentRequirementView[];
+    case_contacts: CaseContactOption[];
+    case_vault_documents: CaseVaultOption[];
     practice_areas: { value: string; label: string }[];
     legal_case: CaseView;
     client: { id: number; name: string; email: string | null; phone: string | null } | null;
@@ -121,6 +133,12 @@ export default function Show({
     can_manage,
     can_log_expenses,
     can_view_fees,
+    can_validate_documents,
+    ai_validation_enabled,
+    document_expected_kinds,
+    document_requirements,
+    case_contacts,
+    case_vault_documents,
     practice_areas,
     legal_case,
     client,
@@ -334,6 +352,15 @@ export default function Show({
                     </Section>
 
                     <StfLawyersNote caseNumber={legal_case.case_number} />
+                    <CaseDocumentRequirements
+                        caseId={legal_case.id}
+                        canValidate={can_validate_documents}
+                        aiEnabled={ai_validation_enabled}
+                        expectedKinds={document_expected_kinds}
+                        requirements={document_requirements}
+                        contacts={case_contacts}
+                        vaultDocuments={case_vault_documents}
+                    />
                     <CaseCourtEvents caseId={legal_case.id} />
                     {judicial && <CaseStallPeriods caseId={legal_case.id} />}
                 </div>

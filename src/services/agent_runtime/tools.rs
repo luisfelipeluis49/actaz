@@ -116,6 +116,12 @@ fn tool_definition(name: &str) -> Option<ToolDefinition> {
             description: "Lista apenas os metadados dos documentos do Cofre vinculados ao processo.".to_string(),
             parameters: case_id_schema,
         }),
+        "documentos_exigidos" => Some(ToolDefinition {
+            name: name.to_string(),
+            description: "Lista status e achados de validação dos documentos exigidos do processo (sem conteúdo de arquivos)."
+                .to_string(),
+            parameters: case_id_schema,
+        }),
         "buscar_documentos" => Some(ToolDefinition {
             name: name.to_string(),
             description: "Busca semântica em documentos do Cofre, processos, publicações e memória do escritório."
@@ -419,6 +425,13 @@ async fn execute_case_tool(
                 ));
             }
         }
+        "documentos_exigidos" => {
+            if !crate::models::DocumentRequirementPolicy::view_any(user, firm_id).await {
+                return Ok(denied_output(
+                    "Permissão necessária para consultar documentos exigidos do processo.",
+                ));
+            }
+        }
         _ => {
             return Ok(ToolExecutionOutput {
                 outcome: "error",
@@ -472,6 +485,7 @@ async fn execute_case_tool(
             "list_case_deadlines" => Box::pin(tool_list_case_deadlines(user, firm_id, open_case.id)).await,
             "get_case_financial_summary" => Box::pin(tool_get_case_financial_summary(firm_id, &open_case)).await,
             "list_case_documents" => Box::pin(tool_list_case_documents(firm_id, open_case.id)).await,
+            "documentos_exigidos" => Box::pin(tool_documentos_exigidos(firm_id, open_case.id)).await,
             _ => Ok(ToolExecutionOutput {
                 outcome: "error",
                 result: json!({ "error": "Ferramenta desconhecida." }),
@@ -710,6 +724,66 @@ async fn tool_list_case_documents(firm_id: i64, case_id: i64) -> laravel::Result
             "documents": items,
         }),
         citations,
+        touched_case_ids: vec![case_id],
+    })
+}
+
+#[inline(never)]
+async fn tool_documentos_exigidos(firm_id: i64, case_id: i64) -> laravel::Result<ToolExecutionOutput> {
+    let reqs = crate::models::DocumentRequirement::query()
+        .filter(
+            crate::models::DocumentRequirement::firm_id.eq(firm_id)
+                & crate::models::DocumentRequirement::legal_case_id.eq(case_id),
+        )
+        .order_by(crate::models::DocumentRequirement::id.asc())
+        .limit(50)
+        .get()
+        .await?;
+
+    let mut items = Vec::with_capacity(reqs.len());
+    for req in reqs {
+        let latest = crate::models::DocumentValidationResult::query()
+            .filter(
+                crate::models::DocumentValidationResult::firm_id.eq(firm_id)
+                    & crate::models::DocumentValidationResult::requirement_id.eq(req.id),
+            )
+            .order_by(crate::models::DocumentValidationResult::id.desc())
+            .first()
+            .await?;
+
+        let finding = latest.map(|res| {
+            let issues: Vec<String> = serde_json::from_str(res.issues_json_encrypted.as_str()).unwrap_or_default();
+            json!({
+                "outcome": res.outcome,
+                "detected_kind": res.detected_kind,
+                "kind_matches": res.kind_matches,
+                "legibility": res.legibility,
+                "within_max_age": res.within_max_age,
+                "holder_name_matches": res.holder_name_matches,
+                "completeness": res.completeness,
+                "confidence": res.confidence,
+                "issues": issues,
+            })
+        });
+
+        items.push(json!({
+            "id": req.id,
+            "label": req.label_encrypted.as_str(),
+            "expected_kind": req.expected_kind,
+            "status": req.status,
+            "manual_validation": req.manual_validation,
+            "vault_document_id": req.vault_document_id,
+            "latest_finding": finding,
+        }));
+    }
+
+    Ok(ToolExecutionOutput {
+        outcome: "ok",
+        result: json!({
+            "legal_case_id": case_id,
+            "requirements": items,
+        }),
+        citations: Vec::new(),
         touched_case_ids: vec![case_id],
     })
 }

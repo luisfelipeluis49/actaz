@@ -56,6 +56,7 @@ impl SubagentType {
             Self::Financeiro => &["get_case_financial_summary", "propose_firm_memory"],
             Self::Documentos => &[
                 "list_case_documents",
+                "documentos_exigidos",
                 "buscar_documentos",
                 "buscar_arquivos_externos",
                 "propose_vault_draft",
