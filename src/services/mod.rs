@@ -27,6 +27,7 @@ pub mod crm_proposals;
 pub mod crm_reports;
 pub mod crm_retention;
 pub mod document_obligations;
+pub mod document_templates;
 pub mod document_validation;
 pub mod domicilio;
 pub mod export_guard;

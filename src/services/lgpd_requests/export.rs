@@ -30,6 +30,7 @@ pub struct ExportPackage {
     pub portal: ExportedPortal,
     pub document_requirements: Vec<ExportedDocumentRequirement>,
     pub vault_documents: Vec<ExportedVaultDocument>,
+    pub document_generations: Vec<ExportedDocumentGeneration>,
     pub legal_cases: Vec<ExportedLegalCase>,
     pub obligations: Vec<ExportedObligation>,
 }
@@ -42,6 +43,17 @@ pub struct ExportedObligation {
     pub notes: Option<String>,
     pub due_on: String,
     pub status: String,
+}
+
+/// Draft generation metadata. Field values are excluded: they are re-derivable from the Vault file, which the
+/// export never includes, and sealed or sigiloso cases are excluded entirely.
+#[derive(Serialize, FromRow)]
+pub struct ExportedDocumentGeneration {
+    pub id: i64,
+    pub template_name: String,
+    pub template_version: i32,
+    pub vault_document_id: Option<i64>,
+    pub created_at: i64,
 }
 
 #[derive(Serialize, FromRow)]
@@ -329,6 +341,20 @@ pub async fn build_contact_export_package(firm_id: i64, contact_id: i64) -> lara
     .select_as::<ExportedVaultDocument>()
     .await?;
 
+    let document_generations = db::query!(
+        "SELECT g.id, t.name AS template_name, v.version_number AS template_version,
+                g.vault_document_id, EXTRACT(EPOCH FROM g.created_at)::bigint AS created_at
+         FROM document_generations g
+         JOIN document_templates t ON t.firm_id = g.firm_id AND t.id = g.template_id
+         JOIN document_template_versions v ON v.firm_id = g.firm_id AND v.id = g.template_version_id
+         LEFT JOIN legal_cases lc ON lc.firm_id = g.firm_id AND lc.id = g.legal_case_id
+         WHERE g.firm_id = {firm_id} AND g.contact_id = {contact_id}
+           AND (g.legal_case_id IS NULL OR (lc.is_sealed = FALSE AND lc.confidentiality_level <> 'sigiloso'))
+         ORDER BY g.id ASC"
+    )
+    .select_as::<ExportedDocumentGeneration>()
+    .await?;
+
     // Sealed cases (is_sealed = TRUE) and court credentials are strictly excluded.
     let legal_cases = db::query!(
         "SELECT id, title, case_number, status, court, opened_on, closed_on
@@ -375,6 +401,7 @@ pub async fn build_contact_export_package(firm_id: i64, contact_id: i64) -> lara
         },
         document_requirements,
         vault_documents,
+        document_generations,
         legal_cases,
     })
 }

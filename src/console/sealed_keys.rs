@@ -71,6 +71,7 @@ pub async fn rotate_keys(console: &mut Console) -> laravel::Result<()> {
     let lgpd_request_count = crate::services::lgpd_requests::rotate_encrypted_fields().await?;
     let security_count = crate::services::security_hardening::rotate_encrypted_fields().await?;
     let obligation_count = crate::services::document_obligations::rotate_encrypted_fields().await?;
+    let document_generation_count = crate::services::document_templates::generation::rotate_encrypted_fields().await?;
 
     console.success(format!(
         "{case_count} processos reindexados/recriptografados, {credential_count} credenciais recriptografadas, \
@@ -85,7 +86,7 @@ pub async fn rotate_keys(console: &mut Console) -> laravel::Result<()> {
          {rag_chunk_count} fragmentos RAG, {firm_memory_count} memórias do escritório, {agent_runtime_count} registros do Assistente, \
          {connector_count} tokens de conectores, {doc_validation_count} registros de validação documental e \
          {portal_count} registros do Portal do Cliente, {whatsapp_count} registros do WhatsApp, \
-         {lgpd_request_count} registros de solicitações LGPD, {security_count} registros de segurança/governança e {obligation_count} vencimentos recriptografados."
+         {lgpd_request_count} registros de solicitações LGPD, {security_count} registros de segurança/governança, {obligation_count} vencimentos e {document_generation_count} valores de minutas recriptografados."
     ));
     Ok(())
 }

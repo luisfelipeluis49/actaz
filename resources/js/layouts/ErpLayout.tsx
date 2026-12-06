@@ -9,6 +9,7 @@ import { invoicingText } from '../i18n/invoicing';
 import { collectionText } from '../i18n/finance-collection';
 import { whatsappText } from '../i18n/whatsapp';
 import { vaultPtBR } from '../i18n/vault';
+import { documentTemplatesPtBR } from '../i18n/document-templates';
 import { memoryPtBR } from '../i18n/memory';
 import { connectorsPtBR } from '../i18n/connectors';
 
@@ -109,6 +110,7 @@ const NAV_SECTIONS: NavSection[] = [
                 permission: 'law.domicilio.view',
             },
             { label: vaultPtBR.pageTitle, href: '/erp/juridico/documentos', permission: 'law.vault.view' },
+            { label: documentTemplatesPtBR.pageTitle, href: '/erp/juridico/modelos', permission: 'modelos.usar' },
             { label: connectorsPtBR.pageTitle, href: '/erp/juridico/arquivos-externos', permission: 'conectores.usar' },
             { label: 'Finanças & Faturamento', href: '/erp/juridico/faturamento' },
             { label: 'Assistente', href: '/erp/juridico/agentes', permission: 'agentes.usar' },

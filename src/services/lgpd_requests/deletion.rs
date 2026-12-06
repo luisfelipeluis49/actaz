@@ -514,6 +514,18 @@ async fn partial_anonymize_contact_in(
     .bind(contact_id)
     .update()
     .await?;
+
+    // Merge-field values stored with generated drafts identify the client: scrub them, keep the generation record.
+    tx.query(
+        "UPDATE document_generations
+         SET values_encrypted = NULL, scrubbed_at = now()
+         WHERE firm_id = $1 AND contact_id = $2 AND values_encrypted IS NOT NULL",
+    )
+    .bind(firm_id)
+    .bind(contact_id)
+    .update()
+    .await?;
+
     tx.query(
         "UPDATE document_obligations SET title_encrypted = $3, notes_encrypted = NULL, contact_id = NULL, updated_at = now() AT TIME ZONE 'UTC'
          WHERE firm_id = $1 AND contact_id = $2",

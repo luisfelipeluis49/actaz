@@ -56,6 +56,7 @@ async fn upgrades_legacy_contacts_across_firms(app: Application) -> laravel::Res
             "DROP TABLE agent_run_attachments",
             "DROP TABLE document_validation_results",
             "DROP TABLE document_requirements",
+            "DROP TABLE IF EXISTS document_generations",
             "DROP TABLE IF EXISTS vault_disposal_terms",
             "DROP FUNCTION IF EXISTS reject_vault_disposal_term_mutation()",
             "DROP TABLE IF EXISTS vault_disposal_request_items",
