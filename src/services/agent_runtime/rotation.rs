@@ -190,3 +190,86 @@ fn rewrap(value: Option<Encrypted<String>>) -> laravel::Result<Option<String>> {
         .map(|value| crypt::encrypt_string(value.as_str()))
         .transpose()
 }
+
+/// Scrubs encrypted payloads in agent runs and sessions that either link directly to
+/// `(firm_id, case_id)` or touched that case via `agent_tool_call_cases`.
+pub async fn scrub_runs_for_case(firm_id: i64, case_id: i64, placeholder: &str) -> laravel::Result<()> {
+    let scrubbed = crypt::encrypt_string(placeholder)?;
+
+    db::query!("SELECT set_config('actaz.erasure', 'on', true)")
+        .select_one()
+        .await?;
+
+    let result = async {
+        db::query!(
+            "UPDATE agent_tool_calls tc SET result_encrypted = NULL
+             FROM agent_runs r
+             WHERE tc.run_id = r.id AND tc.firm_id = r.firm_id AND r.firm_id = {firm_id}
+               AND (r.legal_case_id = {case_id} OR EXISTS (
+                   SELECT 1 FROM agent_tool_call_cases tcc
+                   WHERE tcc.firm_id = r.firm_id AND tcc.run_id = r.id AND tcc.legal_case_id = {case_id}
+               ))"
+        )
+        .update()
+        .await?;
+
+        db::query!(
+            "UPDATE agent_messages m SET content_encrypted = {scrubbed}
+             FROM agent_runs r
+             WHERE m.run_id = r.id AND m.firm_id = r.firm_id AND r.firm_id = {firm_id}
+               AND (r.legal_case_id = {case_id} OR EXISTS (
+                   SELECT 1 FROM agent_tool_call_cases tcc
+                   WHERE tcc.firm_id = r.firm_id AND tcc.run_id = r.id AND tcc.legal_case_id = {case_id}
+               ))"
+        )
+        .update()
+        .await?;
+
+        db::query!(
+            "UPDATE agent_subtasks st SET objective_encrypted = {scrubbed}, output_encrypted = NULL,
+                 updated_at = now() AT TIME ZONE 'UTC'
+             FROM agent_runs r
+             WHERE st.run_id = r.id AND st.firm_id = r.firm_id AND r.firm_id = {firm_id}
+               AND (r.legal_case_id = {case_id} OR EXISTS (
+                   SELECT 1 FROM agent_tool_call_cases tcc
+                   WHERE tcc.firm_id = r.firm_id AND tcc.run_id = r.id AND tcc.legal_case_id = {case_id}
+               ))"
+        )
+        .update()
+        .await?;
+
+        db::query!(
+            "UPDATE agent_runs r SET prompt_encrypted = {scrubbed}, plan_json_encrypted = NULL,
+                 answer_encrypted = NULL, citations_json_encrypted = NULL, updated_at = now() AT TIME ZONE 'UTC'
+             WHERE r.firm_id = {firm_id}
+               AND (r.legal_case_id = {case_id} OR EXISTS (
+                   SELECT 1 FROM agent_tool_call_cases tcc
+                   WHERE tcc.firm_id = r.firm_id AND tcc.run_id = r.id AND tcc.legal_case_id = {case_id}
+               ))"
+        )
+        .update()
+        .await?;
+
+        db::query!(
+            "UPDATE agent_sessions s SET title_encrypted = {scrubbed},
+                 updated_at = now() AT TIME ZONE 'UTC'
+             WHERE s.firm_id = {firm_id}
+               AND (s.legal_case_id = {case_id} OR EXISTS (
+                   SELECT 1 FROM agent_runs r
+                   JOIN agent_tool_call_cases tcc ON tcc.firm_id = r.firm_id AND tcc.run_id = r.id
+                   WHERE r.session_id = s.id AND r.firm_id = s.firm_id AND tcc.legal_case_id = {case_id}
+               ))"
+        )
+        .update()
+        .await?;
+
+        Ok::<(), laravel::Error>(())
+    }
+    .await;
+
+    let _ = db::query!("SELECT set_config('actaz.erasure', 'off', true)")
+        .select_one()
+        .await;
+
+    result
+}

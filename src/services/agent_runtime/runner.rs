@@ -60,10 +60,12 @@ pub struct SubtaskPlan {
     pub objective: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct StoredCitations {
     pub citations: Vec<ToolCitation>,
     pub has_uncited_claims: bool,
+    #[serde(default)]
+    pub fabricated_citations: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -286,11 +288,13 @@ async fn run_orchestrator(
         },
     };
 
+    let call_started = Instant::now();
     let completion = match tokio::time::timeout(remaining, provider.complete(&request)).await {
         Ok(Ok(c)) => c,
         Ok(Err(_)) => return Err("provider_error".to_string()),
         Err(_) => return Err("time_budget_exceeded".to_string()),
     };
+    let latency_ms = call_started.elapsed().as_millis() as i64;
 
     record_agent_message(
         run.firm_id,
@@ -298,6 +302,8 @@ async fn run_orchestrator(
         run.id,
         None,
         "orchestrator",
+        tier_label(request.tier),
+        latency_ms,
         &completion,
         tokens_used,
     )
@@ -394,6 +400,7 @@ async fn run_subtask(
             tools: tools.clone(),
             options: Default::default(),
         };
+        let call_started = Instant::now();
         let completion = match tokio::time::timeout(remaining, provider.complete(&request)).await {
             Ok(Ok(c)) => c,
             Ok(Err(err)) => {
@@ -417,6 +424,7 @@ async fn run_subtask(
                 .await;
             }
         };
+        let latency_ms = call_started.elapsed().as_millis() as i64;
 
         let added = completion.usage.as_ref().and_then(|u| u.total_tokens).unwrap_or(0);
         subtask_tokens += added;
@@ -427,6 +435,8 @@ async fn run_subtask(
             run.id,
             Some(subtask.id),
             "subagent",
+            tier_label(request.tier),
+            latency_ms,
             &completion,
             run_tokens_used,
         )
@@ -612,11 +622,13 @@ async fn run_synthesiser(
         options: Default::default(),
     };
 
+    let call_started = Instant::now();
     let completion = match tokio::time::timeout(remaining, provider.complete(&request)).await {
         Ok(Ok(c)) => c,
         Ok(Err(_)) => return Err("provider_error".to_string()),
         Err(_) => return Err("time_budget_exceeded".to_string()),
     };
+    let latency_ms = call_started.elapsed().as_millis() as i64;
 
     record_agent_message(
         run.firm_id,
@@ -624,6 +636,8 @@ async fn run_synthesiser(
         run.id,
         None,
         "synthesiser",
+        tier_label(request.tier),
+        latency_ms,
         &completion,
         tokens_used,
     )
@@ -633,12 +647,23 @@ async fn run_synthesiser(
     Ok(completion.content)
 }
 
+const fn tier_label(tier: ModelTier) -> &'static str {
+    match tier {
+        ModelTier::Fast => "fast",
+        ModelTier::Balanced => "balanced",
+        ModelTier::Reasoning => "reasoning",
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn record_agent_message(
     firm_id: i64,
     session_id: i64,
     run_id: i64,
     subtask_id: Option<i64>,
     role: &str,
+    tier: &str,
+    latency_ms: i64,
     completion: &AgentCompletion,
     tokens_used: &AtomicU64,
 ) -> laravel::Result<()> {
@@ -654,6 +679,7 @@ async fn record_agent_message(
         content_encrypted: completion.content.clone(),
         provider: Some(completion.provider.clone()),
         model: Some(completion.model.clone()),
+        tier: Some(tier.to_string()),
         finish_reason: completion.finish_reason.clone(),
         input_tokens: completion.usage.as_ref().and_then(|u| u.input_tokens).map(|v| v as i64),
         output_tokens: completion
@@ -667,11 +693,47 @@ async fn record_agent_message(
             .and_then(|u| u.thought_tokens)
             .map(|v| v as i64),
         total_tokens: completion.usage.as_ref().and_then(|u| u.total_tokens).map(|v| v as i64),
+        latency_ms: Some(latency_ms),
         request_id: completion.request_id.clone(),
         created_at: laravel::now().timestamp(),
     })
     .await?;
     Ok(())
+}
+
+/// Extracts bracketed `[kind:id]` citation tokens from `answer` and flags any token that
+/// was not returned by the run's tools (`valid_refs`).
+pub fn find_fabricated_citations(answer: &str, valid_refs: &[String]) -> Vec<String> {
+    const PREFIXES: [&str; 6] = [
+        "processo:",
+        "prazo:",
+        "publicacao:",
+        "financeiro:",
+        "documento:",
+        "memoria:",
+    ];
+
+    let mut fabricated = Vec::new();
+    let mut rest = answer;
+    while let Some(open) = rest.find('[') {
+        rest = &rest[open + 1..];
+        let Some(close) = rest.find(']') else {
+            break;
+        };
+        let candidate = &rest[..close];
+        rest = &rest[close + 1..];
+
+        if let Some(id_part) = PREFIXES.iter().find_map(|prefix| candidate.strip_prefix(prefix))
+            && !id_part.is_empty()
+            && id_part.bytes().all(|b| b.is_ascii_digit())
+            && !valid_refs.iter().any(|r| r == candidate)
+            && !fabricated.iter().any(|r| r == candidate)
+        {
+            fabricated.push(candidate.to_string());
+        }
+    }
+    fabricated.sort();
+    fabricated
 }
 
 fn extract_citations(answer: &str, available: &[ToolCitation]) -> StoredCitations {
@@ -681,19 +743,23 @@ fn extract_citations(answer: &str, available: &[ToolCitation]) -> StoredCitation
     }
 
     let mut matched = Vec::new();
+    let mut valid_refs = Vec::with_capacity(by_key.len());
     for (key, item) in by_key {
+        valid_refs.push(key.to_string());
         if answer.contains(&format!("[{key}]")) {
             matched.push((*item).clone());
         }
     }
     matched.sort_by(|a, b| a.ref_key.cmp(&b.ref_key));
 
+    let fabricated_citations = find_fabricated_citations(answer, &valid_refs);
     let has_uncited_claims =
         answer.contains("[sem fonte vinculada]") || (matched.is_empty() && !answer.trim().is_empty());
 
     StoredCitations {
         citations: matched,
         has_uncited_claims,
+        fabricated_citations,
     }
 }
 

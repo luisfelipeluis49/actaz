@@ -4,6 +4,7 @@
 //! enforce the requesting user's RBAC permissions. Every call is recorded in `agent_tool_calls`
 //! (append-only) with encrypted result payloads.
 
+use laravel::db;
 use laravel::model::create;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -32,6 +33,7 @@ pub struct ToolExecutionOutput {
     pub outcome: &'static str,
     pub result: Value,
     pub citations: Vec<ToolCitation>,
+    pub touched_case_ids: Vec<i64>,
 }
 
 pub fn tool_definitions_for(agent_type: SubagentType) -> Vec<ToolDefinition> {
@@ -126,6 +128,7 @@ pub async fn execute_tool(
             outcome: "denied",
             result: json!({ "error": "Ferramenta não permitida para este agente." }),
             citations: Vec::new(),
+            touched_case_ids: Vec::new(),
         }
     } else if call.name == "buscar_documentos" {
         execute_rag_search(user, firm_id, provider, embedding_model, requested_case_id, call).await?
@@ -136,20 +139,41 @@ pub async fn execute_tool(
             outcome: "error",
             result: json!({ "error": "Informe legal_case_id para consultar o processo." }),
             citations: Vec::new(),
+            touched_case_ids: Vec::new(),
         }
     };
 
-    create!(AgentToolCall {
+    let mut cited_refs: Vec<String> = output.citations.iter().map(|c| c.ref_key.clone()).collect();
+    cited_refs.sort();
+    cited_refs.dedup();
+    let cited_refs_json = serde_json::to_string(&cited_refs).unwrap_or_else(|_| "[]".to_string());
+
+    let tool_call = create!(AgentToolCall {
         firm_id,
         run_id,
         subtask_id,
         tool_name: call.name.clone(),
         argument_ids_json,
+        cited_refs_json: Some(cited_refs_json),
         outcome: output.outcome.to_string(),
         result_encrypted: Some(output.result.to_string()),
         created_at: laravel::now().timestamp(),
     })
     .await?;
+
+    let mut touched_cases = output.touched_case_ids.clone();
+    touched_cases.sort_unstable();
+    touched_cases.dedup();
+    let tool_call_id = tool_call.id;
+    for case_id in touched_cases {
+        db::query!(
+            "INSERT INTO agent_tool_call_cases (firm_id, tool_call_id, run_id, legal_case_id, created_at)
+             VALUES ({firm_id}, {tool_call_id}, {run_id}, {case_id}, now())
+             ON CONFLICT DO NOTHING"
+        )
+        .statement()
+        .await?;
+    }
 
     Ok(output)
 }
@@ -201,6 +225,7 @@ async fn execute_case_tool(
                 outcome: "error",
                 result: json!({ "error": "Ferramenta desconhecida." }),
                 citations: Vec::new(),
+                touched_case_ids: Vec::new(),
             });
         }
     }
@@ -210,6 +235,7 @@ async fn execute_case_tool(
             outcome: "not_found",
             result: json!({ "error": "Processo não encontrado." }),
             citations: Vec::new(),
+            touched_case_ids: Vec::new(),
         }),
         CaseAccess::Sealed { id } => Ok(ToolExecutionOutput {
             outcome: "sealed_placeholder",
@@ -225,6 +251,7 @@ async fn execute_case_tool(
                 label: format!("{SEALED_PLACEHOLDER} (#{id})"),
                 href: format!("/erp/juridico/cases/{id}"),
             }],
+            touched_case_ids: vec![id],
         }),
         CaseAccess::Open(open_case) => match tool_name {
             "get_case_summary" => Ok(ToolExecutionOutput {
@@ -240,6 +267,7 @@ async fn execute_case_tool(
                     "source_ref": format!("processo:{}", open_case.id),
                     "case": open_case,
                 }),
+                touched_case_ids: vec![open_case.id],
             }),
             "list_case_publications" => {
                 let publications = Publication::query()
@@ -282,6 +310,7 @@ async fn execute_case_tool(
                         "publications": items,
                     }),
                     citations,
+                    touched_case_ids: vec![open_case.id],
                 })
             }
             "list_case_deadlines" => {
@@ -333,6 +362,7 @@ async fn execute_case_tool(
                         "deadlines": items,
                     }),
                     citations,
+                    touched_case_ids: vec![open_case.id],
                 })
             }
             "get_case_financial_summary" => {
@@ -413,6 +443,7 @@ async fn execute_case_tool(
                         "fee_events": events_json,
                         "expenses": expenses_json,
                     }),
+                    touched_case_ids: vec![open_case.id],
                 })
             }
             "list_case_documents" => {
@@ -457,12 +488,14 @@ async fn execute_case_tool(
                         "documents": items,
                     }),
                     citations,
+                    touched_case_ids: vec![open_case.id],
                 })
             }
             _ => Ok(ToolExecutionOutput {
                 outcome: "error",
                 result: json!({ "error": "Ferramenta desconhecida." }),
                 citations: Vec::new(),
+                touched_case_ids: Vec::new(),
             }),
         },
     }
@@ -473,6 +506,7 @@ fn denied_output(message: &str) -> ToolExecutionOutput {
         outcome: "denied",
         result: json!({ "error": message }),
         citations: Vec::new(),
+        touched_case_ids: Vec::new(),
     }
 }
 
@@ -495,9 +529,11 @@ async fn execute_rag_search(
             outcome: "error",
             result: json!({ "error": "Informe query para buscar documentos." }),
             citations: Vec::new(),
+            touched_case_ids: Vec::new(),
         });
     }
 
+    let mut touched_case_ids = Vec::new();
     if let Some(case_id) = requested_case_id {
         match resolve_case(user, firm_id, case_id).await? {
             CaseAccess::NotFound => {
@@ -505,6 +541,7 @@ async fn execute_rag_search(
                     outcome: "not_found",
                     result: json!({ "error": "Processo não encontrado." }),
                     citations: Vec::new(),
+                    touched_case_ids: Vec::new(),
                 });
             }
             CaseAccess::Sealed { id } => {
@@ -522,9 +559,12 @@ async fn execute_rag_search(
                         label: format!("{SEALED_PLACEHOLDER} (#{id})"),
                         href: format!("/erp/juridico/cases/{id}"),
                     }],
+                    touched_case_ids: vec![id],
                 });
             }
-            CaseAccess::Open(_) => {}
+            CaseAccess::Open(open_case) => {
+                touched_case_ids.push(open_case.id);
+            }
         }
     }
 
@@ -557,6 +597,11 @@ async fn execute_rag_search(
     let mut citations = Vec::with_capacity(hits.len());
     let mut items = Vec::with_capacity(hits.len());
     for hit in hits {
+        if let Some(cid) = hit.legal_case_id {
+            touched_case_ids.push(cid);
+        } else if hit.source_type == SOURCE_LEGAL_CASE {
+            touched_case_ids.push(hit.source_id);
+        }
         let (kind, href) = match hit.source_type.as_str() {
             SOURCE_LEGAL_CASE => ("processo", format!("/erp/juridico/cases/{}", hit.source_id)),
             SOURCE_PUBLICATION => ("publicacao", format!("/erp/juridico/publicacoes/{}", hit.source_id)),
@@ -587,5 +632,6 @@ async fn execute_rag_search(
         outcome: "ok",
         result: json!({ "hits": items }),
         citations,
+        touched_case_ids,
     })
 }

@@ -1,0 +1,516 @@
+//! Audit trail viewer and JSON/CSV exports for ERP AI agent runs (#54, ADR 0051).
+
+use std::collections::{HashMap, HashSet};
+
+use laravel::auth::Authenticated;
+use laravel::http::Download;
+use laravel::inertia::{self, Page, props};
+use laravel::prelude::*;
+use serde::Serialize;
+use serde_json::{Value, json};
+
+use crate::http::middleware::resolve_firm::FirmContext;
+use crate::models::agent_runtime::{AUDIT_AGENTS_PERMISSION, USE_AGENTS_PERMISSION};
+use crate::models::{
+    AgentMessageRecord, AgentRun, AgentSession, AgentToolCall, AgentToolCallCase, FirmUser, User, record_activity,
+};
+use crate::services::agent_runtime::{StoredCitations, ToolCitation, find_fabricated_citations};
+use crate::services::timesheets::csv_cell;
+
+#[derive(Serialize)]
+struct PlanStepAudit {
+    agent_type: String,
+    agent_label: String,
+    objective: String,
+}
+
+#[derive(Serialize)]
+struct LlmCallAudit {
+    id: i64,
+    role: String,
+    subtask_id: Option<i64>,
+    tier: Option<String>,
+    provider: Option<String>,
+    model: Option<String>,
+    finish_reason: Option<String>,
+    input_tokens: Option<i64>,
+    output_tokens: Option<i64>,
+    thought_tokens: Option<i64>,
+    total_tokens: Option<i64>,
+    latency_ms: Option<i64>,
+    request_id: Option<String>,
+    created_at: String,
+}
+
+#[derive(Serialize)]
+struct ToolCallAudit {
+    id: i64,
+    subtask_id: i64,
+    tool_name: String,
+    argument_ids: Value,
+    cited_refs: Vec<String>,
+    touched_case_ids: Vec<i64>,
+    outcome: String,
+    created_at: String,
+}
+
+#[derive(Serialize)]
+struct RunAuditView {
+    id: i64,
+    status: String,
+    legal_case_id: Option<i64>,
+    prompt: Option<String>,
+    plan: Vec<PlanStepAudit>,
+    llm_calls: Vec<LlmCallAudit>,
+    tool_calls: Vec<ToolCallAudit>,
+    answer: Option<String>,
+    citations: Vec<ToolCitation>,
+    has_uncited_claims: bool,
+    fabricated_citations: Vec<String>,
+    citation_verification_unavailable: bool,
+    error_code: Option<String>,
+    token_budget: i64,
+    tokens_used: i64,
+    started_at: Option<String>,
+    finished_at: Option<String>,
+    created_at: String,
+}
+
+#[derive(Serialize)]
+struct RunAuditJsonExport {
+    firm_id: i64,
+    session_id: i64,
+    run_id: i64,
+    legal_case_id: Option<i64>,
+    status: String,
+    error_code: Option<String>,
+    token_budget: i64,
+    tokens_used: i64,
+    started_at: Option<String>,
+    finished_at: Option<String>,
+    created_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    prompt: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    answer: Option<String>,
+    citation_refs: Vec<String>,
+    has_uncited_claims: bool,
+    fabricated_citations: Vec<String>,
+    citation_verification_unavailable: bool,
+    llm_calls: Vec<LlmCallAudit>,
+    tool_calls: Vec<ToolCallAudit>,
+}
+
+pub async fn show(Authenticated(user): Authenticated<User>, Params(session_id): Params<i64>) -> laravel::Result<Page> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let (session, is_owner) = authorize_audit(&user, ctx.firm.id, session_id).await?;
+
+    if !is_owner {
+        record_activity(
+            Some(ctx.firm.id),
+            Some(user.id),
+            "agent_session.audit_viewed",
+            Some("agent_session"),
+            Some(session.id),
+            json!({
+                "session_id": session.id,
+                "session_user_id": session.user_id,
+            }),
+        )
+        .await?;
+    }
+
+    let runs = AgentRun::query()
+        .filter(AgentRun::firm_id.eq(ctx.firm.id) & AgentRun::session_id.eq(session.id))
+        .order_by(AgentRun::id.desc())
+        .limit(20)
+        .get()
+        .await?;
+
+    let mut run_views = Vec::with_capacity(runs.len());
+    for run in &runs {
+        run_views.push(build_run_audit(ctx.firm.id, run, is_owner).await?);
+    }
+
+    Ok(inertia::render(
+        "Erp/Law/AssistenteAudit",
+        props! {
+            firm_name => ctx.firm.name,
+            is_owner => is_owner,
+            session => json!({
+                "id": session.id,
+                "title": if is_owner { Some(session.title_encrypted.as_str()) } else { None },
+                "legal_case_id": session.legal_case_id,
+                "user_id": session.user_id,
+                "created_at": session.created_at.to_string(),
+            }),
+            runs => run_views,
+        },
+    )
+    .without_ssr()
+    .encrypt_history(true)
+    .with_header("cache-control", "private, no-store"))
+}
+
+pub async fn export_json(
+    Authenticated(user): Authenticated<User>,
+    Params((session_id, run_id)): Params<(i64, i64)>,
+) -> laravel::Result<Download> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let (session, is_owner) = authorize_audit(&user, ctx.firm.id, session_id).await?;
+    let run = find_run_in_session(ctx.firm.id, session.id, run_id).await?;
+
+    if !is_owner {
+        record_activity(
+            Some(ctx.firm.id),
+            Some(user.id),
+            "agent_run.audit_exported",
+            Some("agent_run"),
+            Some(run.id),
+            json!({
+                "session_id": session.id,
+                "session_user_id": session.user_id,
+                "run_id": run.id,
+                "format": "json",
+            }),
+        )
+        .await?;
+    }
+
+    let view = build_run_audit(ctx.firm.id, &run, is_owner).await?;
+    let export = RunAuditJsonExport {
+        firm_id: ctx.firm.id,
+        session_id: session.id,
+        run_id: run.id,
+        legal_case_id: run.legal_case_id,
+        status: view.status,
+        error_code: view.error_code,
+        token_budget: view.token_budget,
+        tokens_used: view.tokens_used,
+        started_at: view.started_at,
+        finished_at: view.finished_at,
+        created_at: view.created_at,
+        prompt: if is_owner { view.prompt } else { None },
+        answer: if is_owner { view.answer } else { None },
+        citation_refs: view.citations.into_iter().map(|c| c.ref_key).collect(),
+        has_uncited_claims: view.has_uncited_claims,
+        fabricated_citations: view.fabricated_citations,
+        citation_verification_unavailable: view.citation_verification_unavailable,
+        llm_calls: view.llm_calls,
+        tool_calls: view.tool_calls,
+    };
+
+    let body = serde_json::to_vec_pretty(&export).unwrap_or_else(|_| b"{}".to_vec());
+    Ok(Download::new(format!("auditoria-execucao-{run_id}.json"), body)
+        .content_type("application/json; charset=utf-8")
+        .with_headers([
+            ("cache-control", "private, no-store"),
+            ("x-content-type-options", "nosniff"),
+        ]))
+}
+
+pub async fn export_csv(
+    Authenticated(user): Authenticated<User>,
+    Params((session_id, run_id)): Params<(i64, i64)>,
+) -> laravel::Result<Download> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let (session, is_owner) = authorize_audit(&user, ctx.firm.id, session_id).await?;
+    let run = find_run_in_session(ctx.firm.id, session.id, run_id).await?;
+
+    if !is_owner {
+        record_activity(
+            Some(ctx.firm.id),
+            Some(user.id),
+            "agent_run.audit_exported",
+            Some("agent_run"),
+            Some(run.id),
+            json!({
+                "session_id": session.id,
+                "session_user_id": session.user_id,
+                "run_id": run.id,
+                "format": "csv",
+            }),
+        )
+        .await?;
+    }
+
+    let view = build_run_audit(ctx.firm.id, &run, is_owner).await?;
+    let mut csv = vec![
+        "tipo_evento,id,run_id,subtask_id,papel_ou_ferramenta,tier,provider,model,finish_reason,tokens_total,latency_ms,request_id,argument_ids,cited_refs,touched_case_ids,outcome,fabricated_citations,created_at"
+            .to_string(),
+    ];
+
+    for call in &view.llm_calls {
+        csv.push(csv_row(&[
+            "llm_call",
+            &call.id.to_string(),
+            &view.id.to_string(),
+            &call.subtask_id.map(|v| v.to_string()).unwrap_or_default(),
+            &call.role,
+            call.tier.as_deref().unwrap_or(""),
+            call.provider.as_deref().unwrap_or(""),
+            call.model.as_deref().unwrap_or(""),
+            call.finish_reason.as_deref().unwrap_or(""),
+            &call.total_tokens.map(|v| v.to_string()).unwrap_or_default(),
+            &call.latency_ms.map(|v| v.to_string()).unwrap_or_default(),
+            call.request_id.as_deref().unwrap_or(""),
+            "",
+            "",
+            "",
+            "",
+            "",
+            &call.created_at,
+        ]));
+    }
+
+    for tc in &view.tool_calls {
+        let args_str = tc.argument_ids.to_string();
+        let refs_str = tc.cited_refs.join(";");
+        let cases_str = tc
+            .touched_case_ids
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(";");
+        csv.push(csv_row(&[
+            "tool_call",
+            &tc.id.to_string(),
+            &view.id.to_string(),
+            &tc.subtask_id.to_string(),
+            &tc.tool_name,
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            &args_str,
+            &refs_str,
+            &cases_str,
+            &tc.outcome,
+            "",
+            &tc.created_at,
+        ]));
+    }
+
+    let citation_refs = view
+        .citations
+        .iter()
+        .map(|c| c.ref_key.as_str())
+        .collect::<Vec<_>>()
+        .join(";");
+    let fabricated_refs = view.fabricated_citations.join(";");
+    csv.push(csv_row(&[
+        "run_summary",
+        &view.id.to_string(),
+        &view.id.to_string(),
+        "",
+        "synthesis",
+        "",
+        "",
+        "",
+        "",
+        &view.tokens_used.to_string(),
+        "",
+        "",
+        "",
+        &citation_refs,
+        &view.legal_case_id.map(|v| v.to_string()).unwrap_or_default(),
+        &view.status,
+        &fabricated_refs,
+        &view.created_at,
+    ]));
+
+    let body = (csv.join("\r\n") + "\r\n").into_bytes();
+    Ok(Download::new(format!("auditoria-execucao-{run_id}.csv"), body)
+        .content_type("text/csv; charset=utf-8")
+        .with_headers([
+            ("cache-control", "private, no-store"),
+            ("x-content-type-options", "nosniff"),
+        ]))
+}
+
+async fn authorize_audit(user: &User, firm_id: i64, session_id: i64) -> laravel::Result<(AgentSession, bool)> {
+    let session = AgentSession::find_in_firm(firm_id, session_id).await?;
+    let is_owner = session.user_id == user.id;
+    let has_audit = FirmUser::user_has_permission(user.id, firm_id, AUDIT_AGENTS_PERMISSION)
+        .await
+        .unwrap_or(false);
+    let has_use = FirmUser::user_has_permission(user.id, firm_id, USE_AGENTS_PERMISSION)
+        .await
+        .unwrap_or(false);
+
+    if !is_owner && !has_audit {
+        return Err(laravel::abort(404));
+    }
+    if is_owner && !has_use && !has_audit {
+        return Err(laravel::abort(403));
+    }
+
+    Ok((session, is_owner))
+}
+
+async fn find_run_in_session(firm_id: i64, session_id: i64, run_id: i64) -> laravel::Result<AgentRun> {
+    AgentRun::query()
+        .filter(AgentRun::id.eq(run_id) & AgentRun::session_id.eq(session_id) & AgentRun::firm_id.eq(firm_id))
+        .first()
+        .await?
+        .ok_or_else(|| laravel::abort(404))
+}
+
+async fn build_run_audit(firm_id: i64, run: &AgentRun, is_owner: bool) -> laravel::Result<RunAuditView> {
+    let messages = AgentMessageRecord::query()
+        .filter(
+            AgentMessageRecord::firm_id.eq(firm_id)
+                & AgentMessageRecord::run_id.eq(run.id)
+                & AgentMessageRecord::role.ne("user"),
+        )
+        .order_by(AgentMessageRecord::id.asc())
+        .get()
+        .await?;
+
+    let llm_calls = messages
+        .into_iter()
+        .map(|m| LlmCallAudit {
+            id: m.id,
+            role: m.role,
+            subtask_id: m.subtask_id,
+            tier: m.tier,
+            provider: m.provider,
+            model: m.model,
+            finish_reason: m.finish_reason,
+            input_tokens: m.input_tokens,
+            output_tokens: m.output_tokens,
+            thought_tokens: m.thought_tokens,
+            total_tokens: m.total_tokens,
+            latency_ms: m.latency_ms,
+            request_id: m.request_id,
+            created_at: m.created_at.to_string(),
+        })
+        .collect();
+
+    let raw_tool_calls = AgentToolCall::query()
+        .filter(AgentToolCall::firm_id.eq(firm_id) & AgentToolCall::run_id.eq(run.id))
+        .order_by(AgentToolCall::id.asc())
+        .get()
+        .await?;
+
+    let case_links = AgentToolCallCase::query()
+        .filter(AgentToolCallCase::firm_id.eq(firm_id) & AgentToolCallCase::run_id.eq(run.id))
+        .order_by(AgentToolCallCase::legal_case_id.asc())
+        .get()
+        .await?;
+
+    let mut cases_by_tool_call: HashMap<i64, Vec<i64>> = HashMap::new();
+    for link in case_links {
+        cases_by_tool_call
+            .entry(link.tool_call_id)
+            .or_default()
+            .push(link.legal_case_id);
+    }
+
+    let mut has_legacy_tool_calls = false;
+    let mut valid_refs_set: HashSet<String> = HashSet::new();
+    let tool_calls: Vec<ToolCallAudit> = raw_tool_calls
+        .into_iter()
+        .map(|tc| {
+            let argument_ids = serde_json::from_str(&tc.argument_ids_json).unwrap_or_else(|_| json!({}));
+            let cited_refs: Vec<String> = match tc.cited_refs_json.as_deref() {
+                Some(raw) => serde_json::from_str(raw).unwrap_or_default(),
+                None => {
+                    has_legacy_tool_calls = true;
+                    Vec::new()
+                }
+            };
+            for r in &cited_refs {
+                valid_refs_set.insert(r.clone());
+            }
+            let touched_case_ids = cases_by_tool_call.remove(&tc.id).unwrap_or_default();
+            ToolCallAudit {
+                id: tc.id,
+                subtask_id: tc.subtask_id,
+                tool_name: tc.tool_name,
+                argument_ids,
+                cited_refs,
+                touched_case_ids,
+                outcome: tc.outcome,
+                created_at: tc.created_at.to_string(),
+            }
+        })
+        .collect();
+
+    let plan: Vec<PlanStepAudit> = run
+        .plan_json_encrypted
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<Vec<crate::services::agent_runtime::SubtaskPlan>>(raw).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|step| PlanStepAudit {
+            agent_type: step.agent_type.as_str().to_string(),
+            agent_label: step.agent_type.label_pt().to_string(),
+            objective: step.objective,
+        })
+        .collect();
+
+    let mut citations_data: StoredCitations = run
+        .citations_json_encrypted
+        .as_deref()
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .unwrap_or_default();
+
+    let fabricated_citations = if has_legacy_tool_calls {
+        let mut stored_fabricated = citations_data.fabricated_citations;
+        stored_fabricated.sort();
+        stored_fabricated.dedup();
+        stored_fabricated
+    } else {
+        let valid_refs: Vec<String> = valid_refs_set.into_iter().collect();
+        let mut fabricated_set: HashSet<String> = citations_data.fabricated_citations.into_iter().collect();
+        if let Some(answer) = run.answer_encrypted.as_deref() {
+            for f in find_fabricated_citations(answer, &valid_refs) {
+                fabricated_set.insert(f);
+            }
+        }
+        citations_data.citations.retain(|c| {
+            if valid_refs.iter().any(|r| r == &c.ref_key) {
+                true
+            } else {
+                fabricated_set.insert(c.ref_key.clone());
+                false
+            }
+        });
+        let mut fabricated: Vec<String> = fabricated_set.into_iter().collect();
+        fabricated.sort();
+        fabricated
+    };
+
+    Ok(RunAuditView {
+        id: run.id,
+        status: run.status.clone(),
+        legal_case_id: run.legal_case_id,
+        prompt: if is_owner {
+            Some(run.prompt_encrypted.as_str().to_string())
+        } else {
+            None
+        },
+        plan,
+        llm_calls,
+        tool_calls,
+        answer: run.answer_encrypted.as_deref().map(|s| s.to_string()),
+        citations: citations_data.citations,
+        has_uncited_claims: citations_data.has_uncited_claims,
+        fabricated_citations,
+        citation_verification_unavailable: has_legacy_tool_calls,
+        error_code: run.error_code.clone(),
+        token_budget: run.token_budget,
+        tokens_used: run.tokens_used,
+        started_at: run.started_at.map(|t| t.to_string()),
+        finished_at: run.finished_at.map(|t| t.to_string()),
+        created_at: run.created_at.to_string(),
+    })
+}
+
+fn csv_row(cells: &[&str]) -> String {
+    cells.iter().map(|c| csv_cell(c)).collect::<Vec<_>>().join(",")
+}

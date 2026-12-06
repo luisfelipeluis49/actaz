@@ -16,14 +16,30 @@ interface CasePickerItem {
     is_sealed: boolean;
 }
 
+interface AuditSessionItem {
+    id: number;
+    user_id: number;
+    legal_case_id: number | null;
+    updated_at: string;
+}
+
 interface Props {
     firm_name: string;
     ai_enabled: boolean;
     sessions: SessionItem[];
     cases: CasePickerItem[];
+    can_audit?: boolean;
+    audit_sessions?: AuditSessionItem[];
 }
 
-export default function Assistente({ firm_name, ai_enabled, sessions, cases }: Props) {
+export default function Assistente({
+    firm_name,
+    ai_enabled,
+    sessions,
+    cases,
+    can_audit = false,
+    audit_sessions = [],
+}: Props) {
     return (
         <ErpLayout firmName={firm_name} title={text.title}>
             <Head title={text.title} />
@@ -151,6 +167,36 @@ export default function Assistente({ firm_name, ai_enabled, sessions, cases }: P
                         </ul>
                     )}
                 </section>
+
+                {can_audit && audit_sessions.length > 0 && (
+                    <section
+                        aria-labelledby="audit-sessions-heading"
+                        className="rounded-lg border border-slate-200 bg-white p-5"
+                    >
+                        <h2 id="audit-sessions-heading" className="mb-1 text-base font-semibold text-slate-900">
+                            {text.firmAuditTitle}
+                        </h2>
+                        <p className="mb-3 text-xs text-slate-600">{text.firmAuditHint}</p>
+                        <ul className="divide-y divide-slate-200">
+                            {audit_sessions.map((item) => (
+                                <li key={item.id} className="flex items-center justify-between gap-4 py-2.5 text-sm">
+                                    <span className="text-slate-800">
+                                        {text.sessionLabel}
+                                        {item.id} · {text.userLabel}
+                                        {item.user_id}
+                                        {item.legal_case_id !== null && ` · ${text.linkedCase}${item.legal_case_id}`}
+                                    </span>
+                                    <Link
+                                        href={`/erp/juridico/agentes/${item.id}/auditoria`}
+                                        className="font-medium text-indigo-700 hover:underline"
+                                    >
+                                        {text.openAudit}
+                                    </Link>
+                                </li>
+                            ))}
+                        </ul>
+                    </section>
+                )}
             </div>
         </ErpLayout>
     );
