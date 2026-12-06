@@ -1692,7 +1692,8 @@ pub async fn approve_disposal(
                     .await?;
                 }
 
-                let doc_paths = vault::erase_document_and_versions_in(tx, firm_id, doc.id).await?;
+                // Boxed: the erasure future (now including the signature link scrub, #67) would otherwise overflow the stack.
+                let doc_paths = Box::pin(vault::erase_document_and_versions_in(tx, firm_id, doc.id)).await?;
                 objects.extend(doc_paths);
             }
 

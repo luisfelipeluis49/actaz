@@ -2,6 +2,7 @@ pub mod agent_routing;
 pub mod agent_runtime;
 pub mod agents;
 pub mod publications;
+pub mod signing;
 pub mod site_assistant;
 pub mod site_theme;
 pub mod sod;

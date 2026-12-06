@@ -182,3 +182,7 @@ pub trait Signer: Send + Sync {
 - Lawyers keep sole control of their A3 private keys and PINs; ActaZ never handles personal A3 key material.
 - Plaintext contracts and sealed-case documents remain encrypted inside ActaZ's Vault ([ADR 0047](0047-vault.md)) because only hashes leave the server in Phase 1.
 - The `Signer` abstraction allows adding PSCs, local bridges, or hosted platforms without changing GED or Vault workflows, and preserves full compatibility with court portals (PJeOffice Pro, e-SAJ, Projudi).
+
+## Implementation note (2026-12-06)
+
+The first release is implemented by [ADR 0068](0068-electronic-signatures.md) (#67): a hosted-platform adapter (ZapSign first) behind the `Signer` abstraction. Cloud A3 (CSC `signHash`) remains a later adapter. Questions 2, 3 and 4 above remain open.

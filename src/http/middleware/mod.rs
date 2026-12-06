@@ -2,6 +2,7 @@ mod active_membership;
 mod handle_inertia_requests;
 mod payment_webhook_throttle;
 pub mod resolve_firm;
+mod signature_webhook_throttle;
 mod whatsapp_webhook_throttle;
 
 use hmac::{Hmac, KeyInit, Mac};
@@ -13,6 +14,7 @@ use subtle::ConstantTimeEq;
 pub use active_membership::ensure_active_membership;
 pub use handle_inertia_requests::HandleInertiaRequests;
 pub use payment_webhook_throttle::throttle_payment_webhook;
+pub use signature_webhook_throttle::throttle_signature_webhook;
 pub use whatsapp_webhook_throttle::throttle_whatsapp_webhook;
 
 #[middleware]

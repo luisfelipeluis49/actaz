@@ -149,6 +149,7 @@ pub async fn merge(user: &User, firm_id: i64, source_id: i64, target_id: i64) ->
             .bind(target_id)
             .update()
             .await?;
+        crate::services::signing::merge_contact_in(tx, firm_id, source_id, target_id).await?;
         tx.query("UPDATE document_obligations SET contact_id = $3 WHERE firm_id = $1 AND contact_id = $2")
             .bind(firm_id)
             .bind(source_id)

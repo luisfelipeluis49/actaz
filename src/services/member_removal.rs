@@ -156,6 +156,7 @@ pub async fn remove(membership: &FirmUser) -> laravel::Result<RemovalReport> {
         )
         .update()
         .await?;
+        crate::services::signing::pseudonymize_member_in(firm_id, user_id, &pseudonym).await?;
         db::query!(
             "UPDATE document_obligation_events SET actor_user_id = NULL, actor_pseudonym = {pseudonym} \
              WHERE firm_id = {firm_id} AND actor_user_id = {user_id}"

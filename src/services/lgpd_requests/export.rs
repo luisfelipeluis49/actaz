@@ -33,6 +33,7 @@ pub struct ExportPackage {
     pub document_generations: Vec<ExportedDocumentGeneration>,
     pub legal_cases: Vec<ExportedLegalCase>,
     pub obligations: Vec<ExportedObligation>,
+    pub signatures: Vec<crate::services::signing::ExportedSignature>,
 }
 
 /// An expiration or obligation record linked to the contact (#68, ADR 0067). Decrypted for the data subject's export.
@@ -384,6 +385,8 @@ pub async fn build_contact_export_package(firm_id: i64, contact_id: i64) -> lara
         })
         .collect();
 
+    let signatures = crate::services::signing::export_for_contact(firm_id, contact_id).await?;
+
     Ok(ExportPackage {
         generated_at: laravel::now().timestamp().as_second(),
         firm_name: firm.name,
@@ -391,6 +394,7 @@ pub async fn build_contact_export_package(firm_id: i64, contact_id: i64) -> lara
         consents,
         interactions,
         obligations,
+        signatures,
         opportunities,
         proposals,
         whatsapp,
@@ -463,6 +467,15 @@ pub fn render_readable_summary(pkg: &ExportPackage) -> String {
     let _ = writeln!(out, "12. VENCIMENTOS E OBRIGAÇÕES: {}", pkg.obligations.len());
     for ob in &pkg.obligations {
         let _ = writeln!(out, "- {} — vence em {} — status: {}", ob.title, ob.due_on, ob.status);
+    }
+    let _ = writeln!(out, "13. ASSINATURAS ELETRÔNICAS: {}", pkg.signatures.len());
+    for sig in &pkg.signatures {
+        let signed = sig.signed_at.as_deref().unwrap_or("não assinado");
+        let _ = writeln!(
+            out,
+            "- status do pedido: {} — signatário: {} — assinado em: {signed}",
+            sig.request_status, sig.signer_status
+        );
     }
     let _ = writeln!(out);
     let _ = writeln!(

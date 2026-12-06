@@ -86,6 +86,7 @@ pub fn configure() -> ApplicationBuilder {
                 "/adm/lgpd/governanca/ripd",
                 "/portal/solicitacoes/*/upload",
                 "/webhooks/whatsapp",
+                "/webhooks/assinaturas/zapsign",
             ]));
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests))
@@ -117,6 +118,7 @@ pub fn configure() -> ApplicationBuilder {
             services.instance_as(whatsapp_transport);
             services.instance(WhatsappClientOverride(None));
             services.instance(WhatsappTransportOverride(None));
+            services.instance(crate::services::signing::SignerOverride::default());
             if services.config().app.env == laravel::config::app::Environment::Production
                 && !services
                     .config()

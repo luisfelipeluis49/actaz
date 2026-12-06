@@ -219,6 +219,12 @@ pub fn routes(route: &mut Router) {
             "/erp/juridico/publicacoes/{id}/prazos",
             law::publications::deadlines::store,
         );
+        // Electronic signatures (#67, ADR 0068)
+        route.get("/erp/juridico/assinaturas", law::signatures::index);
+        route.post("/erp/juridico/assinaturas", law::signatures::store);
+        route.post("/erp/juridico/assinaturas/{id}/envio", law::signatures::send);
+        route.post("/erp/juridico/assinaturas/{id}/consultar", law::signatures::consult);
+        route.post("/erp/juridico/assinaturas/{id}/cancelamento", law::signatures::cancel);
         // Expiration and obligation alerts (#68, ADR 0067)
         route.get("/erp/juridico/vencimentos", law::document_obligations::index);
         route.post("/erp/juridico/vencimentos", law::document_obligations::store);

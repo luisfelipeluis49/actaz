@@ -246,6 +246,9 @@ pub async fn erase_document_and_versions_in(
     .update()
     .await?;
 
+    // Electronic signatures (#67, ADR 0068): a request keeps its status and digest, and loses the document link.
+    Box::pin(crate::services::signing::scrub_document_in(tx, firm_id, document_id)).await?;
+
     let version_paths = tx
         .query(
             "SELECT disk, storage_path

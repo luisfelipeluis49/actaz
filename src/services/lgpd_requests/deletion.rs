@@ -503,6 +503,9 @@ async fn partial_anonymize_contact_in(
         .await?;
     }
 
+    // Electronic signatures (#67, ADR 0068): signer names and e-mails of this contact are scrubbed, the link is cut.
+    crate::services::signing::scrub_contact_in(tx, firm_id, contact_id).await?;
+
     // Expiration and obligation alerts (#68, ADR 0067): the titles, notes and event reasons of this contact's
     // obligations are scrubbed and the link is cut; the obligation rows stay for the firm's own records.
     let scrubbed = laravel::crypt::encrypt_string("[removido]")?;
