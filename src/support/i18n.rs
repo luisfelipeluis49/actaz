@@ -45,3 +45,5 @@ pub const SITE_IDENTITY_ERP_AI_TRANSFER_REQUIRED_PT_BR: &str =
 pub const SITE_IDENTITY_ERP_AI_TRANSFER_STALE_PT_BR: &str = "Os dados de transferência internacional foram alterados por outro usuário antes de confirmar a IA no ERP. Recarregue a página e confirme novamente.";
 pub const SITE_IDENTITY_ERP_AI_DISABLE_BEFORE_TRANSFER_CHANGE_PT_BR: &str =
     "Desative a IA no ERP e o assistente do site antes de alterar os dados de transferência internacional.";
+pub const SITE_IDENTITY_MICROSOFT_ACTION_PT_BR: &str = "Escolha ativar ou desativar o conector Microsoft 365.";
+pub const SITE_IDENTITY_MICROSOFT_STALE_PT_BR: &str = "As configurações do conector Microsoft 365 foram alteradas por outro usuário. Recarregue a página e tente novamente.";

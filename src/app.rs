@@ -11,6 +11,7 @@ use crate::models::User;
 use crate::routes;
 use crate::services::agent_runtime::RuntimeLlmOverride;
 use crate::services::agents::gemini::{GeminiTransport, NoNetworkGeminiTransport, ReqwestGeminiTransport};
+use crate::services::connectors::{ConnectorTransport, NoNetworkConnectorTransport, ReqwestConnectorTransport};
 
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
@@ -82,6 +83,13 @@ pub fn configure() -> ApplicationBuilder {
                     Arc::new(ReqwestGeminiTransport)
                 };
             services.instance_as(transport);
+            let connector_transport: Arc<dyn ConnectorTransport> =
+                if services.config().app.env == laravel::config::app::Environment::Testing {
+                    Arc::new(NoNetworkConnectorTransport)
+                } else {
+                    Arc::new(ReqwestConnectorTransport)
+                };
+            services.instance_as(connector_transport);
             services.instance(RuntimeLlmOverride(None));
         })
 }

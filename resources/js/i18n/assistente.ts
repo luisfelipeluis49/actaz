@@ -81,8 +81,17 @@ export const assistenteText = {
             create_task: 'Nova tarefa',
             save_vault_draft: 'Rascunho no Cofre',
             propose_memory: 'Memória do escritório',
+            importar_arquivo_externo: 'Importar arquivo externo',
         } as Record<string, string>,
         executedRecord: 'Registro criado:',
+        externalImportDetails: {
+            driveLabel: 'Drive:',
+            itemLabel: 'Item:',
+            kindLabel: 'Tipo no Cofre:',
+            caseLabel: 'Processo #',
+            contactLabel: 'Contato #',
+            approvalWarning: 'Confira os identificadores de origem antes de aprovar a importação.',
+        },
     },
     runErrors: {
         ai_disabled: 'A IA no ERP foi desativada ou não está configurada para este escritório.',

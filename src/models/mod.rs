@@ -6,6 +6,7 @@ pub mod calendar_entry;
 pub mod case_expense;
 pub mod case_fee;
 pub mod case_member;
+pub mod connector;
 pub mod contact;
 pub mod contact_consent;
 pub mod contact_interaction;
@@ -63,6 +64,10 @@ pub use case_fee::{
     SucumbenciaSplitAgreementPolicy,
 };
 pub use case_member::{CaseMember, CaseMemberPolicy};
+pub use connector::{
+    ConnectorAuditLog, ConnectorConnection, ConnectorOAuthState, ConnectorPolicy, PROVIDER_MICROSOFT_365,
+    STATUS_CONNECTED, STATUS_RECONNECT_REQUIRED, USE_CONNECTORS_PERMISSION,
+};
 pub use contact::{Contact, ContactFactory, ContactPolicy};
 pub use court::{Court, CourtCalendarYear, CourtPolicy, CourtUnit};
 pub use court_credential::{CourtCredential, CourtCredentialPolicy};

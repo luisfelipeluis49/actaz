@@ -128,6 +128,7 @@ async fn seed_permissions() -> laravel::Result<Vec<Permission>> {
             "law",
             "Auditar sessões e execuções dos agentes de IA",
         ),
+        ("conectores.usar", "law", "Usar conectores externos (Microsoft 365)"),
         ("law.billing.manage", "law", "Gerenciar honorários e faturamento"),
         ("timesheet.log", "law", "Lançar horas em processos que pode visualizar"),
         ("timesheet.approve", "law", "Aprovar horas registradas"),

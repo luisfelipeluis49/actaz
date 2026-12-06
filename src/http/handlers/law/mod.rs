@@ -43,6 +43,7 @@ pub mod case_releases;
 // Domicílio Judicial Eletrônico for client companies (#82)
 pub mod domicilio;
 pub mod erasure_requests;
+pub mod external_files;
 pub mod secrecy_liftings;
 pub(super) mod secure_upload;
 pub mod vault;

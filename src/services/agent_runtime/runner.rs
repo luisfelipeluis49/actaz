@@ -31,7 +31,9 @@ use crate::services::vault;
 
 use super::case_context::{CaseAccess, resolve_case};
 use super::registry::SubagentType;
-use super::tools::{ToolCitation, execute_tool_with_mode, read_only_tool_definitions_for, tool_definitions_for};
+use super::tools::{
+    ToolCitation, execute_tool_with_mode_and_connector, read_only_tool_definitions_for, tool_definitions_for,
+};
 
 const MAX_INLINE_RAW_BYTES: usize = 15 * 1024 * 1024;
 
@@ -110,15 +112,32 @@ pub fn execute_run_with_budgets<'a>(
     run: AgentRun,
     budgets: RuntimeBudgets,
 ) -> Pin<Box<dyn Future<Output = laravel::Result<AgentRun>> + Send + 'a>> {
-    Box::pin(execute_run_with_budgets_inner(provider, user, run, budgets))
+    Box::pin(execute_run_with_budgets_and_connector(
+        provider, user, run, budgets, None,
+    ))
 }
 
-#[inline(never)]
-async fn execute_run_with_budgets_inner(
+pub fn execute_run_with_connector<'a>(
+    provider: &'a dyn LlmProvider,
+    user: &'a User,
+    run: AgentRun,
+    connector_transport: Arc<dyn crate::services::connectors::ConnectorTransport>,
+) -> Pin<Box<dyn Future<Output = laravel::Result<AgentRun>> + Send + 'a>> {
+    Box::pin(execute_run_with_budgets_and_connector(
+        provider,
+        user,
+        run,
+        RuntimeBudgets::default(),
+        Some(connector_transport),
+    ))
+}
+
+async fn execute_run_with_budgets_and_connector(
     provider: &dyn LlmProvider,
     user: &User,
     mut run: AgentRun,
     budgets: RuntimeBudgets,
+    connector_transport: Option<Arc<dyn crate::services::connectors::ConnectorTransport>>,
 ) -> laravel::Result<AgentRun> {
     let deadline = Instant::now() + budgets.run_timeout;
     let tokens_used = Arc::new(AtomicU64::new(run.tokens_used.max(0) as u64));
@@ -146,6 +165,7 @@ async fn execute_run_with_budgets_inner(
             let permit_sem = semaphore.clone();
             let tokens = tokens_used.clone();
             let b = budgets.clone();
+            let ct = connector_transport.clone();
             let run_ref = &run;
             Box::pin(async move {
                 let _permit = permit_sem.acquire().await.expect("semaphore open");
@@ -159,6 +179,7 @@ async fn execute_run_with_budgets_inner(
                     linked_case_id,
                     allow_proposals,
                     &b,
+                    ct,
                     &tokens,
                     deadline,
                 ))
@@ -692,6 +713,7 @@ async fn run_subtask(
     linked_case_id: Option<i64>,
     allow_proposals: bool,
     budgets: &RuntimeBudgets,
+    connector_transport: Option<Arc<dyn crate::services::connectors::ConnectorTransport>>,
     run_tokens_used: &AtomicU64,
     deadline: Instant,
 ) -> SubtaskOutcome {
@@ -837,7 +859,7 @@ async fn run_subtask(
 
         let embedding_model = laravel::config().section::<Gemini>().embedding_model();
         for call in &completion.tool_calls {
-            match Box::pin(execute_tool_with_mode(
+            match Box::pin(execute_tool_with_mode_and_connector(
                 user,
                 run.firm_id,
                 run.id,
@@ -846,6 +868,7 @@ async fn run_subtask(
                 linked_case_id,
                 provider,
                 &embedding_model,
+                connector_transport.clone(),
                 call,
                 allow_proposals,
             ))

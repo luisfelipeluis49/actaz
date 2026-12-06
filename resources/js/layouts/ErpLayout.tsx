@@ -9,6 +9,7 @@ import { invoicingText } from '../i18n/invoicing';
 import { collectionText } from '../i18n/finance-collection';
 import { vaultPtBR } from '../i18n/vault';
 import { memoryPtBR } from '../i18n/memory';
+import { connectorsPtBR } from '../i18n/connectors';
 
 interface NavSection {
     title: string;
@@ -106,6 +107,7 @@ const NAV_SECTIONS: NavSection[] = [
                 permission: 'law.domicilio.view',
             },
             { label: vaultPtBR.pageTitle, href: '/erp/juridico/documentos', permission: 'law.vault.view' },
+            { label: connectorsPtBR.pageTitle, href: '/erp/juridico/arquivos-externos', permission: 'conectores.usar' },
             { label: 'Finanças & Faturamento', href: '/erp/juridico/faturamento' },
             { label: 'Assistente', href: '/erp/juridico/agentes', permission: 'agentes.usar' },
             { label: memoryPtBR.pageTitle, href: '/erp/juridico/memoria', permission: 'law.memory.view' },

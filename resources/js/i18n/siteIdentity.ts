@@ -100,4 +100,15 @@ export const siteIdentityText = {
     fallbackRevocation: 'Use o canal de atendimento informado pelo seu escritório.',
     save: 'Salvar identificação',
     saving: 'Salvando…',
+    microsoftConnectorSettings: {
+        title: 'Conector Microsoft 365 (OneDrive e SharePoint)',
+        details:
+            'Permite que usuários autorizados conectem suas contas Microsoft 365 via OAuth delegado para consultar e importar documentos para o Cofre. Desativar remove imediatamente todos os tokens salvos do escritório.',
+        confirmed: 'Última confirmação registrada em',
+        notConfirmed: 'Conector Microsoft 365 ainda não confirmado para este escritório.',
+        enabledStatus: 'Status atual: ativo para o escritório.',
+        disabledStatus: 'Status atual: desativado.',
+        enableAction: 'Confirmar e ativar Microsoft 365',
+        disableAction: 'Desativar Microsoft 365',
+    },
 } as const;

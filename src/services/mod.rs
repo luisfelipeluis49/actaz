@@ -14,6 +14,7 @@ pub mod bank_reconciliation;
 pub mod case_expenses;
 pub mod case_fees;
 pub mod client_funds;
+pub mod connectors;
 pub mod contact_intake;
 pub mod contact_merge;
 pub mod crm_conflicts;

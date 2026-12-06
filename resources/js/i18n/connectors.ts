@@ -1,0 +1,38 @@
+export const connectorsPtBR = {
+    pageTitle: 'Arquivos externos',
+    pageDescription:
+        'Consulte bibliotecas do OneDrive e SharePoint conectadas à sua conta Microsoft 365 e importe documentos selecionados para o Cofre criptografado.',
+    notConfiguredTitle: 'Conector Microsoft 365 não configurado',
+    notConfiguredDescription:
+        'O conector Microsoft 365 está desativado para este escritório ou não possui credenciais configuradas no servidor. Solicite ao administrador a ativação em Identidade Pública.',
+    disconnectedTitle: 'Conectar conta Microsoft 365',
+    disconnectedDescription:
+        'Conecte sua conta Microsoft pessoal do escritório para navegar e importar apenas os arquivos que você tem permissão de acessar.',
+    reconnectTitle: 'Reconectar conta Microsoft 365',
+    reconnectDescription:
+        'Sua autorização da Microsoft expirou ou foi revogada. Reconecte sua conta para continuar acessando arquivos externos.',
+    connectAction: 'Conectar Microsoft 365',
+    reconnectAction: 'Reconectar Microsoft 365',
+    disconnectAction: 'Desconectar',
+    connectedAs: (label: string) => `Conectado como ${label}`,
+    connectedGeneric: 'Conta Microsoft 365 conectada',
+    drivesLabel: 'Biblioteca / Drive',
+    allDrives: 'Meu OneDrive',
+    searchPlaceholder: 'Buscar arquivos pelo nome…',
+    searchAction: 'Buscar',
+    clearSearch: 'Limpar',
+    openFolder: 'Abrir pasta',
+    selectForImport: 'Importar para o Cofre',
+    importTitle: 'Importar arquivo selecionado para o Cofre',
+    documentTitle: 'Título no Cofre',
+    documentKind: 'Tipo de documento',
+    linkedCase: 'Processo vinculado',
+    linkedContact: 'Cliente ou contato vinculado',
+    noLink: 'Nenhum',
+    importSubmit: 'Confirmar importação',
+    importing: 'Importando…',
+    cancelImport: 'Cancelar',
+    emptyItems: 'Nenhum arquivo encontrado nesta pasta ou busca.',
+    folderBadge: 'Pasta',
+    fileBadge: 'Arquivo',
+} as const;

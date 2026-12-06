@@ -9,22 +9,31 @@ use laravel::model::create;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::config::services::MicrosoftConnector;
 use crate::models::agent_runtime::{
-    PROPOSAL_KIND_CREATE_TASK, PROPOSAL_KIND_PROPOSE_MEMORY, PROPOSAL_KIND_SAVE_VAULT_DRAFT,
+    PROPOSAL_KIND_CREATE_TASK, PROPOSAL_KIND_IMPORT_EXTERNAL_FILE, PROPOSAL_KIND_PROPOSE_MEMORY,
+    PROPOSAL_KIND_SAVE_VAULT_DRAFT,
 };
+use crate::models::connector::{AUDIT_EVENT_AGENT_SEARCH, ConnectorAuditLog, ConnectorPolicy, PROVIDER_MICROSOFT_365};
 use crate::models::firm_memory::{SCOPE_FIRM, SCOPE_PERSONAL};
 use crate::models::rag_chunk::{SOURCE_FIRM_MEMORY, SOURCE_LEGAL_CASE, SOURCE_PUBLICATION, SOURCE_VAULT_DOCUMENT};
 use crate::models::{
     AgentRun, AgentToolCall, CaseExpense, CaseFeeAgreement, CaseFeeEvent, Deadline, DeadlinePolicy, FinancePolicy,
-    Publication, PublicationPolicy, User, VaultDocument, VaultDocumentPolicy,
+    Firm, Publication, PublicationPolicy, User, VaultDocument, VaultDocumentPolicy,
 };
 use crate::services::agents::{DEFAULT_EMBEDDING_DIMENSIONS, LlmProvider, ToolCall, ToolDefinition};
+use crate::services::connectors::microsoft::MicrosoftGraphConnector;
+use crate::services::connectors::{
+    ConnectorError, ConnectorTransport, DocumentConnector, NoNetworkConnectorTransport, ReqwestConnectorTransport,
+    effective_microsoft_enabled, oauth,
+};
 use crate::services::rag::{self, SearchFilters};
 use crate::services::vault::DOCUMENT_KINDS;
 
 use super::case_context::{CaseAccess, SEALED_PLACEHOLDER, can_view_cases, resolve_case};
 use super::proposals::{
-    CreateTaskProposalPayload, ProposeMemoryProposalPayload, SaveVaultDraftProposalPayload, record_proposal,
+    CreateTaskProposalPayload, ImportExternalFileProposalPayload, ProposeMemoryProposalPayload,
+    SaveVaultDraftProposalPayload, record_proposal,
 };
 use super::registry::SubagentType;
 
@@ -47,7 +56,7 @@ pub struct ToolExecutionOutput {
 pub fn is_proposal_tool(name: &str) -> bool {
     matches!(
         name,
-        "propose_case_task" | "propose_vault_draft" | "propose_firm_memory"
+        "propose_case_task" | "propose_vault_draft" | "propose_firm_memory" | "propose_import_external_file"
     )
 }
 
@@ -167,6 +176,36 @@ fn tool_definition(name: &str) -> Option<ToolDefinition> {
                 "required": ["title", "content"]
             }),
         }),
+        "buscar_arquivos_externos" => Some(ToolDefinition {
+            name: name.to_string(),
+            description: "Busca arquivos externos no Microsoft 365 (OneDrive/SharePoint) conectados pelo usuário, retornando apenas metadados."
+                .to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "description": "Termo de busca pelo nome do arquivo" },
+                    "drive_id": { "type": "string", "description": "ID opcional da biblioteca/drive" }
+                },
+                "required": ["query"]
+            }),
+        }),
+        "propose_import_external_file" => Some(ToolDefinition {
+            name: name.to_string(),
+            description: "Propõe importar um arquivo externo do Microsoft 365 para o Cofre (requer aprovação humana)."
+                .to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "drive_id": { "type": "string", "description": "ID do drive/biblioteca de origem" },
+                    "item_id": { "type": "string", "description": "ID do arquivo na origem" },
+                    "title": { "type": "string", "description": "Título no Cofre (até 255 caracteres)" },
+                    "kind": { "type": "string", "enum": ["contract", "petition", "power_of_attorney", "evidence", "receipt", "other"] },
+                    "legal_case_id": { "type": "integer", "description": "ID opcional do processo no ERP" },
+                    "contact_id": { "type": "integer", "description": "ID opcional do contato no ERP" }
+                },
+                "required": ["drive_id", "item_id", "title"]
+            }),
+        }),
         _ => None,
     }
 }
@@ -184,7 +223,7 @@ pub async fn execute_tool(
     embedding_model: &str,
     call: &ToolCall,
 ) -> laravel::Result<ToolExecutionOutput> {
-    execute_tool_with_mode(
+    execute_tool_with_mode_and_connector(
         user,
         firm_id,
         run_id,
@@ -193,6 +232,7 @@ pub async fn execute_tool(
         default_case_id,
         provider,
         embedding_model,
+        None,
         call,
         true,
     )
@@ -209,6 +249,36 @@ pub async fn execute_tool_with_mode(
     default_case_id: Option<i64>,
     provider: &dyn LlmProvider,
     embedding_model: &str,
+    call: &ToolCall,
+    allow_proposals: bool,
+) -> laravel::Result<ToolExecutionOutput> {
+    execute_tool_with_mode_and_connector(
+        user,
+        firm_id,
+        run_id,
+        subtask_id,
+        agent_type,
+        default_case_id,
+        provider,
+        embedding_model,
+        None,
+        call,
+        allow_proposals,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn execute_tool_with_mode_and_connector(
+    user: &User,
+    firm_id: i64,
+    run_id: i64,
+    subtask_id: i64,
+    agent_type: SubagentType,
+    default_case_id: Option<i64>,
+    provider: &dyn LlmProvider,
+    embedding_model: &str,
+    connector_transport: Option<std::sync::Arc<dyn ConnectorTransport>>,
     call: &ToolCall,
     allow_proposals: bool,
 ) -> laravel::Result<ToolExecutionOutput> {
@@ -248,6 +318,8 @@ pub async fn execute_tool_with_mode(
             call,
         ))
         .await?
+    } else if call.name == "buscar_arquivos_externos" {
+        Box::pin(execute_external_search(user, firm_id, connector_transport, call)).await?
     } else if is_proposal_tool(&call.name) {
         Box::pin(execute_proposal_tool(
             user,
@@ -977,6 +1049,55 @@ async fn execute_proposal_tool(
                 touched_case_ids: requested_case_id.into_iter().collect(),
             })
         }
+        "propose_import_external_file" => {
+            let Some(drive_id) = str_arg(call, "drive_id") else {
+                return Ok(proposal_error("Informe drive_id do arquivo externo."));
+            };
+            let Some(item_id) = str_arg(call, "item_id") else {
+                return Ok(proposal_error("Informe item_id do arquivo externo."));
+            };
+            let title = str_arg(call, "title").unwrap_or_default();
+            if title.is_empty() || title.len() > 255 {
+                return Ok(proposal_error("Informe um título válido (até 255 caracteres)."));
+            }
+            let kind = str_arg(call, "kind")
+                .filter(|k| DOCUMENT_KINDS.contains(&k.as_str()))
+                .unwrap_or_else(|| "other".to_string());
+            let contact_id = call.arguments.get("contact_id").and_then(|v| v.as_i64());
+            let payload = ImportExternalFileProposalPayload {
+                drive_id,
+                item_id,
+                title: title.clone(),
+                kind,
+                legal_case_id: requested_case_id,
+                contact_id,
+            };
+            let payload_json = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
+            let proposal = record_proposal(
+                firm_id,
+                run.session_id,
+                run_id,
+                subtask_id,
+                requested_case_id,
+                agent_type.as_str(),
+                PROPOSAL_KIND_IMPORT_EXTERNAL_FILE,
+                &format!("Importar arquivo externo: {title}"),
+                &payload_json,
+            )
+            .await?;
+
+            Ok(ToolExecutionOutput {
+                outcome: "ok",
+                result: json!({
+                    "proposal_id": proposal.id,
+                    "status": "pending_approval",
+                    "kind": PROPOSAL_KIND_IMPORT_EXTERNAL_FILE,
+                    "title": title,
+                }),
+                citations: Vec::new(),
+                touched_case_ids: requested_case_id.into_iter().collect(),
+            })
+        }
         _ => Ok(proposal_error("Ferramenta de proposta desconhecida.")),
     }
 }
@@ -997,4 +1118,145 @@ fn proposal_error(message: &str) -> ToolExecutionOutput {
         citations: Vec::new(),
         touched_case_ids: Vec::new(),
     }
+}
+
+async fn execute_external_search(
+    user: &User,
+    firm_id: i64,
+    connector_transport: Option<std::sync::Arc<dyn ConnectorTransport>>,
+    call: &ToolCall,
+) -> laravel::Result<ToolExecutionOutput> {
+    if !ConnectorPolicy::use_connectors(user, firm_id).await {
+        return Ok(denied_output(
+            "Permissão conectores.usar necessária para buscar arquivos externos.",
+        ));
+    }
+
+    let config = laravel::config();
+    let ms_config = config.section::<MicrosoftConnector>();
+    let firm = Firm::find(firm_id).await?;
+    if !effective_microsoft_enabled(ms_config, firm.as_ref()) {
+        return Ok(ToolExecutionOutput {
+            outcome: "not_configured",
+            result: json!({
+                "connected": false,
+                "message": "Conector Microsoft 365 não configurado para este escritório.",
+            }),
+            citations: Vec::new(),
+            touched_case_ids: Vec::new(),
+        });
+    }
+
+    let query = call
+        .arguments
+        .get("query")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("");
+    if query.is_empty() {
+        return Ok(ToolExecutionOutput {
+            outcome: "error",
+            result: json!({ "error": "Informe o termo de busca." }),
+            citations: Vec::new(),
+            touched_case_ids: Vec::new(),
+        });
+    }
+    let drive_id = call
+        .arguments
+        .get("drive_id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|v| !v.is_empty());
+
+    let transport: std::sync::Arc<dyn ConnectorTransport> = match connector_transport {
+        Some(t) => t,
+        None if config.app.env == laravel::config::app::Environment::Testing => {
+            std::sync::Arc::new(NoNetworkConnectorTransport)
+        }
+        None => std::sync::Arc::new(ReqwestConnectorTransport),
+    };
+
+    let access_token = match oauth::get_valid_access_token(transport.as_ref(), ms_config, firm_id, user.id).await {
+        Ok(token) => token,
+        Err(ConnectorError::ReconnectRequired | ConnectorError::NotConfigured) => {
+            return Ok(ToolExecutionOutput {
+                outcome: "not_connected",
+                result: json!({
+                    "connected": false,
+                    "message": "Microsoft 365 não conectado para este usuário.",
+                }),
+                citations: Vec::new(),
+                touched_case_ids: Vec::new(),
+            });
+        }
+        Err(err) => {
+            return Ok(ToolExecutionOutput {
+                outcome: "error",
+                result: json!({ "error": err.to_string() }),
+                citations: Vec::new(),
+                touched_case_ids: Vec::new(),
+            });
+        }
+    };
+
+    let connector = MicrosoftGraphConnector::new(transport);
+    let items = match connector.list_items(&access_token, drive_id, None, Some(query)).await {
+        Ok(items) => items,
+        Err(ConnectorError::Unauthorized | ConnectorError::ReconnectRequired) => {
+            return Ok(ToolExecutionOutput {
+                outcome: "not_connected",
+                result: json!({
+                    "connected": false,
+                    "message": "Microsoft 365 não conectado para este usuário.",
+                }),
+                citations: Vec::new(),
+                touched_case_ids: Vec::new(),
+            });
+        }
+        Err(err) => {
+            return Ok(ToolExecutionOutput {
+                outcome: "error",
+                result: json!({ "error": err.to_string() }),
+                citations: Vec::new(),
+                touched_case_ids: Vec::new(),
+            });
+        }
+    };
+
+    let _ = ConnectorAuditLog::record(
+        firm_id,
+        user.id,
+        PROVIDER_MICROSOFT_365,
+        AUDIT_EVENT_AGENT_SEARCH,
+        drive_id.map(str::to_string),
+        None,
+        None,
+        None,
+    )
+    .await;
+
+    let metadata: Vec<Value> = items
+        .into_iter()
+        .take(25)
+        .map(|item| {
+            json!({
+                "opaque_ref": format!("{}:{}", item.drive_id, item.item_id),
+                "name": item.name,
+                "path": item.path,
+                "modified_at": item.modified_at,
+                "is_folder": item.is_folder,
+                "size_bytes": item.size_bytes,
+            })
+        })
+        .collect();
+
+    Ok(ToolExecutionOutput {
+        outcome: "ok",
+        result: json!({
+            "connected": true,
+            "items": metadata,
+        }),
+        citations: Vec::new(),
+        touched_case_ids: Vec::new(),
+    })
 }
