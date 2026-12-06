@@ -5,6 +5,16 @@ import { assistenteText as text } from '../../../i18n/assistente';
 import { vaultPtBR } from '../../../i18n/vault';
 import ErpLayout from '../../../layouts/ErpLayout';
 
+function payloadText(value: unknown, fallback = '—'): string {
+    if (typeof value === 'string') {
+        return value;
+    }
+    if (typeof value === 'number' || typeof value === 'boolean') {
+        return String(value);
+    }
+    return fallback;
+}
+
 interface CitationItem {
     ref_key: string;
     kind: string;
@@ -319,28 +329,34 @@ export default function AssistenteSession({ firm_name, ai_enabled, agent_types, 
                                                         <dl className="mt-1 grid gap-x-4 gap-y-0.5 sm:grid-cols-2">
                                                             <div>
                                                                 <dt className="inline font-medium">
-                                                                    {text.proposals.externalImportDetails.driveLabel}{' '}
+                                                                    {
+                                                                        text.proposals.externalImportDetails.driveLabel
+                                                                    }{' '}
                                                                 </dt>
                                                                 <dd className="inline font-mono">
-                                                                    {String(proposal.payload.drive_id ?? '—')}
+                                                                    {payloadText(proposal.payload.drive_id)}
                                                                 </dd>
                                                             </div>
                                                             <div>
                                                                 <dt className="inline font-medium">
-                                                                    {text.proposals.externalImportDetails.itemLabel}{' '}
+                                                                    {
+                                                                        text.proposals.externalImportDetails.itemLabel
+                                                                    }{' '}
                                                                 </dt>
                                                                 <dd className="inline font-mono">
-                                                                    {String(proposal.payload.item_id ?? '—')}
+                                                                    {payloadText(proposal.payload.item_id)}
                                                                 </dd>
                                                             </div>
                                                             <div>
                                                                 <dt className="inline font-medium">
-                                                                    {text.proposals.externalImportDetails.kindLabel}{' '}
+                                                                    {
+                                                                        text.proposals.externalImportDetails.kindLabel
+                                                                    }{' '}
                                                                 </dt>
                                                                 <dd className="inline">
                                                                     {vaultPtBR.kindLabels[
-                                                                        String(proposal.payload.kind ?? 'other')
-                                                                    ] ?? String(proposal.payload.kind ?? 'other')}
+                                                                        payloadText(proposal.payload.kind, 'other')
+                                                                    ] ?? payloadText(proposal.payload.kind, 'other')}
                                                                 </dd>
                                                             </div>
                                                             {(proposal.payload.legal_case_id != null ||
@@ -352,7 +368,9 @@ export default function AssistenteSession({ firm_name, ai_enabled, agent_types, 
                                                                                 text.proposals.externalImportDetails
                                                                                     .caseLabel
                                                                             }
-                                                                            {String(proposal.payload.legal_case_id)}
+                                                                            {payloadText(
+                                                                                proposal.payload.legal_case_id,
+                                                                            )}
                                                                         </span>
                                                                     )}
                                                                     {proposal.payload.legal_case_id != null &&
@@ -364,7 +382,7 @@ export default function AssistenteSession({ firm_name, ai_enabled, agent_types, 
                                                                                 text.proposals.externalImportDetails
                                                                                     .contactLabel
                                                                             }
-                                                                            {String(proposal.payload.contact_id)}
+                                                                            {payloadText(proposal.payload.contact_id)}
                                                                         </span>
                                                                     )}
                                                                 </div>
