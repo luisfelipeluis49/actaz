@@ -19,6 +19,7 @@ pub const RUN_STATUS_CANCELLED: &str = "cancelled";
 pub const PROPOSAL_KIND_CREATE_TASK: &str = "create_task";
 pub const PROPOSAL_KIND_SAVE_VAULT_DRAFT: &str = "save_vault_draft";
 pub const PROPOSAL_KIND_PROPOSE_MEMORY: &str = "propose_memory";
+pub const PROPOSAL_KIND_IMPORT_EXTERNAL_FILE: &str = "importar_arquivo_externo";
 
 pub const PROPOSAL_STATUS_PENDING: &str = "pending";
 pub const PROPOSAL_STATUS_APPROVED: &str = "approved";

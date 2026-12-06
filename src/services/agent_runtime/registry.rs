@@ -60,6 +60,7 @@ impl SubagentType {
                 "buscar_arquivos_externos",
                 "propose_vault_draft",
                 "propose_firm_memory",
+                "propose_import_external_file",
             ],
         }
     }

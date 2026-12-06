@@ -56,6 +56,9 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         "CREATE UNIQUE INDEX vault_documents_external_source_etag_unique
             ON vault_documents (firm_id, external_connector, external_drive_id, external_item_id, external_etag)
             WHERE deleted_at IS NULL AND external_connector IS NOT NULL",
+        "ALTER TABLE agent_proposals DROP CONSTRAINT IF EXISTS agent_proposals_kind_check",
+        "ALTER TABLE agent_proposals ADD CONSTRAINT agent_proposals_kind_check
+            CHECK (kind IN ('create_task', 'save_vault_draft', 'propose_memory', 'importar_arquivo_externo'))",
     ] {
         tx.query(sql).statement().await?;
     }

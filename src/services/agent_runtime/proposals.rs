@@ -5,6 +5,8 @@
 //! approving user inside a single database transaction, enforcing the target model's policy,
 //! sealed-case rules, idempotency (`FOR UPDATE` + `status = 'pending'`), and audit logging.
 
+use std::sync::Arc;
+
 use laravel::auth::Authorizable;
 use laravel::crypt;
 use laravel::db;
@@ -17,18 +19,26 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::config::filesystems::VAULT_DISK;
+use crate::config::services::MicrosoftConnector;
 use crate::jobs::IndexRagSource;
 use crate::models::agent_runtime::{
-    PROPOSAL_KIND_CREATE_TASK, PROPOSAL_KIND_PROPOSE_MEMORY, PROPOSAL_KIND_SAVE_VAULT_DRAFT, PROPOSAL_STATUS_APPROVED,
-    PROPOSAL_STATUS_PENDING, PROPOSAL_STATUS_REJECTED,
+    PROPOSAL_KIND_CREATE_TASK, PROPOSAL_KIND_IMPORT_EXTERNAL_FILE, PROPOSAL_KIND_PROPOSE_MEMORY,
+    PROPOSAL_KIND_SAVE_VAULT_DRAFT, PROPOSAL_STATUS_APPROVED, PROPOSAL_STATUS_PENDING, PROPOSAL_STATUS_REJECTED,
 };
+use crate::models::connector::{AUDIT_EVENT_IMPORT, ConnectorAuditLog, ConnectorPolicy, PROVIDER_MICROSOFT_365};
 use crate::models::firm_memory::{SCOPE_FIRM, SCOPE_PERSONAL, STATUS_APPROVED};
 use crate::models::rag_chunk::{SOURCE_FIRM_MEMORY, SOURCE_VAULT_DOCUMENT};
 use crate::models::task::{TASK_PRIORITIES, can_view_linked_case};
 use crate::models::{
-    AgentProposal, FirmMemory, FirmMemoryPolicy, Task, TaskPolicy, User, VaultDocumentPolicy, record_activity,
+    AgentProposal, Contact, ContactPolicy, Firm, FirmMemory, FirmMemoryPolicy, Task, TaskPolicy, User,
+    VaultDocumentPolicy, record_activity,
 };
-use crate::services::vault::{self, DOCUMENT_KINDS, NewDocument};
+use crate::services::connectors::microsoft::MicrosoftGraphConnector;
+use crate::services::connectors::{
+    ConnectorError, ConnectorTransport, DocumentConnector, NoNetworkConnectorTransport, ReqwestConnectorTransport,
+    effective_microsoft_enabled, oauth,
+};
+use crate::services::vault::{self, DOCUMENT_KINDS, ExternalSource, MAX_DOCUMENT_BYTES, NewDocument};
 
 use super::case_context::{CaseAccess, can_view_cases, resolve_case};
 
@@ -55,6 +65,16 @@ pub struct ProposeMemoryProposalPayload {
     pub content: String,
     pub scope: String,
     pub legal_case_id: Option<i64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ImportExternalFileProposalPayload {
+    pub drive_id: String,
+    pub item_id: String,
+    pub title: String,
+    pub kind: String,
+    pub legal_case_id: Option<i64>,
+    pub contact_id: Option<i64>,
 }
 
 pub enum ProposalDecisionOutcome {
@@ -93,6 +113,15 @@ pub async fn record_proposal(
 }
 
 pub async fn approve_proposal(user: &User, firm_id: i64, proposal_id: i64) -> laravel::Result<ProposalDecisionOutcome> {
+    approve_proposal_with_connector(user, firm_id, proposal_id, None).await
+}
+
+pub async fn approve_proposal_with_connector(
+    user: &User,
+    firm_id: i64,
+    proposal_id: i64,
+    connector_transport: Option<Arc<dyn ConnectorTransport>>,
+) -> laravel::Result<ProposalDecisionOutcome> {
     let proposal = AgentProposal::query()
         .filter(AgentProposal::firm_id.eq(firm_id) & AgentProposal::id.eq(proposal_id))
         .first()
@@ -107,6 +136,15 @@ pub async fn approve_proposal(user: &User, firm_id: i64, proposal_id: i64) -> la
         PROPOSAL_KIND_CREATE_TASK => Box::pin(approve_create_task(user, firm_id, &proposal)).await,
         PROPOSAL_KIND_SAVE_VAULT_DRAFT => Box::pin(approve_save_vault_draft(user, firm_id, &proposal)).await,
         PROPOSAL_KIND_PROPOSE_MEMORY => Box::pin(approve_propose_memory(user, firm_id, &proposal)).await,
+        PROPOSAL_KIND_IMPORT_EXTERNAL_FILE => {
+            Box::pin(approve_import_external_file(
+                user,
+                firm_id,
+                &proposal,
+                connector_transport,
+            ))
+            .await
+        }
         _ => Err(laravel::abort(400)),
     }
 }
@@ -465,6 +503,164 @@ async fn approve_propose_memory(
     Ok(ProposalDecisionOutcome::Approved {
         record_type: "FirmMemory".to_string(),
         record_id: memory_id,
+    })
+}
+
+async fn approve_import_external_file(
+    user: &User,
+    firm_id: i64,
+    proposal: &AgentProposal,
+    connector_transport: Option<Arc<dyn ConnectorTransport>>,
+) -> laravel::Result<ProposalDecisionOutcome> {
+    user.authorize(ConnectorPolicy::use_connectors, firm_id).await?;
+    user.authorize(VaultDocumentPolicy::upload, &firm_id).await?;
+
+    let config = laravel::config();
+    let ms_config = config.section::<MicrosoftConnector>();
+    let firm = Firm::find(firm_id).await?;
+    if !effective_microsoft_enabled(ms_config, firm.as_ref()) {
+        return Err(invalid_proposal(
+            "Conector Microsoft 365 não configurado para este escritório.",
+        ));
+    }
+
+    let payload: ImportExternalFileProposalPayload =
+        serde_json::from_str(proposal.payload_encrypted.as_str()).map_err(|_| laravel::abort(422))?;
+
+    if let Some(case_id) = payload.legal_case_id {
+        ensure_open_case(user, firm_id, case_id).await?;
+    }
+    if let Some(contact_id) = payload.contact_id {
+        if !ContactPolicy::view_any(user, firm_id).await {
+            return Err(laravel::abort(404));
+        }
+        let exists = Contact::query()
+            .filter(Contact::firm_id.eq(firm_id) & Contact::id.eq(contact_id))
+            .exists()
+            .await?;
+        if !exists {
+            return Err(laravel::abort(404));
+        }
+    }
+
+    let kind = if DOCUMENT_KINDS.contains(&payload.kind.as_str()) {
+        payload.kind.as_str()
+    } else {
+        "other"
+    };
+
+    let transport: Arc<dyn ConnectorTransport> = match connector_transport {
+        Some(t) => t,
+        None if config.app.env == laravel::config::app::Environment::Testing => Arc::new(NoNetworkConnectorTransport),
+        None => Arc::new(ReqwestConnectorTransport),
+    };
+
+    let access_token = match oauth::get_valid_access_token(transport.as_ref(), ms_config, firm_id, user.id).await {
+        Ok(token) => token,
+        Err(ConnectorError::ReconnectRequired | ConnectorError::NotConfigured) => {
+            return Err(invalid_proposal(
+                "Microsoft 365 não conectado ou expirado para este usuário.",
+            ));
+        }
+        Err(err) => return Err(invalid_proposal(&err.to_string())),
+    };
+
+    let connector = MicrosoftGraphConnector::new(transport);
+    let item = match connector
+        .get_item(&access_token, payload.drive_id.trim(), payload.item_id.trim())
+        .await
+    {
+        Ok(item) => item,
+        Err(ConnectorError::NotFound) => return Err(laravel::abort(404)),
+        Err(err) => return Err(invalid_proposal(&err.to_string())),
+    };
+    if item.is_folder {
+        return Err(invalid_proposal("Selecione um arquivo, não uma pasta."));
+    }
+    if let Some(size) = item.size_bytes
+        && (size <= 0 || size as usize > MAX_DOCUMENT_BYTES)
+    {
+        return Err(invalid_proposal("O documento deve ter até 10 MB."));
+    }
+
+    let bytes = match connector
+        .download_bytes(&access_token, &item.drive_id, &item.item_id, MAX_DOCUMENT_BYTES)
+        .await
+    {
+        Ok(b) => b,
+        Err(ConnectorError::TooLarge) => return Err(invalid_proposal("O documento deve ter até 10 MB.")),
+        Err(ConnectorError::NotFound) => return Err(laravel::abort(404)),
+        Err(err) => return Err(invalid_proposal(&err.to_string())),
+    };
+
+    let (doc, created_new) = vault::import_external_bytes(
+        firm_id,
+        NewDocument {
+            title: &payload.title,
+            kind,
+            legal_case_id: payload.legal_case_id,
+            contact_id: payload.contact_id,
+            uploaded_by_id: Some(user.id),
+            retention_obligation: false,
+            source_filing_proof_id: None,
+            record_upload: true,
+        },
+        ExternalSource {
+            connector: PROVIDER_MICROSOFT_365,
+            drive_id: &item.drive_id,
+            item_id: &item.item_id,
+            etag: item.etag.as_deref(),
+        },
+        bytes,
+    )
+    .await?;
+
+    let now = laravel::now().timestamp();
+    let user_id = user.id;
+    let proposal_id = proposal.id;
+    let run_id = proposal.run_id;
+    let agent_type = proposal.agent_type.clone();
+
+    db::transaction(async |tx| {
+        if !lock_pending_proposal(tx, firm_id, proposal_id).await? {
+            return Err(laravel::abort(409));
+        }
+
+        mark_proposal_approved(
+            tx,
+            firm_id,
+            proposal_id,
+            user_id,
+            now,
+            "VaultDocument",
+            doc.id,
+            run_id,
+            PROPOSAL_KIND_IMPORT_EXTERNAL_FILE,
+            &agent_type,
+        )
+        .await?;
+
+        Ok(())
+    })
+    .await?;
+
+    if created_new {
+        let _ = ConnectorAuditLog::record(
+            firm_id,
+            user.id,
+            PROVIDER_MICROSOFT_365,
+            AUDIT_EVENT_IMPORT,
+            Some(item.drive_id),
+            Some(item.item_id),
+            item.etag,
+            Some(doc.id),
+        )
+        .await;
+    }
+
+    Ok(ProposalDecisionOutcome::Approved {
+        record_type: "VaultDocument".to_string(),
+        record_id: doc.id,
     })
 }
 

@@ -26,6 +26,7 @@ use crate::services::agent_runtime::{
     DEFAULT_TOKEN_BUDGET, MAX_SUBTASKS, StoredCitations, SubagentType, SubtaskPlan, effective_erp_ai_enabled,
     list_visible_cases_for_picker, proposals,
 };
+use crate::services::connectors::ConnectorTransport;
 use crate::services::vault::{self, MAX_DOCUMENT_BYTES, NewDocument};
 
 use super::secure_upload::{self, SecureFile, SecureMultipartRequest};
@@ -782,6 +783,7 @@ pub async fn cancel_plan(
 pub async fn approve_proposal(
     Authenticated(user): Authenticated<User>,
     Params((session_id, proposal_id)): Params<(i64, i64)>,
+    connector_transport: Inject<dyn ConnectorTransport>,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let session = AgentSession::find_owned(user.id, ctx.firm.id, session_id).await?;
@@ -797,7 +799,8 @@ pub async fn approve_proposal(
         .await?
         .ok_or_else(|| laravel::abort(404))?;
 
-    proposals::approve_proposal(&user, ctx.firm.id, proposal.id).await?;
+    proposals::approve_proposal_with_connector(&user, ctx.firm.id, proposal.id, Some(connector_transport.into()))
+        .await?;
     Ok(Redirect::to(format!("{BASE_PATH}/{}", session.id)).with("status", "Proposta aprovada e executada."))
 }
 
