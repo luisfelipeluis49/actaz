@@ -217,6 +217,17 @@ async fn seed_permissions() -> laravel::Result<Vec<Permission>> {
             "law",
             "Abrir o teor de comunicações do Domicílio (registra ciência em nome da empresa cliente)",
         ),
+        // RAG & Firm memory (#56)
+        (
+            "law.memory.view",
+            "law",
+            "Visualizar a memória do escritório e propostas de agentes",
+        ),
+        (
+            "law.memory.manage",
+            "law",
+            "Adicionar, editar, aprovar e remover entradas da memória do escritório",
+        ),
     ];
 
     let mut result = Vec::with_capacity(defs.len());
@@ -293,6 +304,9 @@ async fn seed_profile_permissions(profiles: &[Profile], permissions: &[Permissio
             "law.domicilio.view",
             "law.domicilio.manage",
             "law.domicilio.open",
+            // #56
+            "law.memory.view",
+            "law.memory.manage",
         ],
     )
     .await?;
@@ -316,6 +330,9 @@ async fn seed_profile_permissions(profiles: &[Profile], permissions: &[Permissio
             "law.publications.manage",
             // #82: sees the communications; opening them registers ciência, so it stays with autonomous lawyers
             "law.domicilio.view",
+            // #56
+            "law.memory.view",
+            "law.memory.manage",
         ],
     )
     .await?;
@@ -331,6 +348,7 @@ async fn seed_profile_permissions(profiles: &[Profile], permissions: &[Permissio
             "agenda.view",
             "agenda.manage",
             "law.publications.view",
+            "law.memory.view",
         ],
     )
     .await?;

@@ -21,6 +21,7 @@ pub mod finance;
 pub mod finance_budget;
 pub mod finance_collection;
 pub mod firm;
+pub mod firm_memory;
 // Follow-ups (#36)
 pub mod follow_up;
 pub mod funnel_stage;
@@ -35,6 +36,7 @@ pub mod profile;
 pub mod proposal;
 pub mod proposal_template;
 pub mod publication;
+pub mod rag_chunk;
 pub mod seccional_fee_minimum;
 // Stagnation alerts (#31)
 pub mod publication_review;
@@ -70,6 +72,7 @@ pub use finance::{
 pub use finance_budget::{FinanceBudget, FinanceBudgetLine, FinanceBudgetLinePolicy, FinanceBudgetPolicy};
 pub use finance_collection::{CollectionOutbox, CollectionReminder, EconomicIndex, FinanceTitleCharge};
 pub use firm::{FaqItem, Firm, FirmFactory, FirmPolicy};
+pub use firm_memory::{FirmMemory, FirmMemoryPolicy};
 pub use follow_up::{FollowUp, FollowUpPolicy};
 pub use hearing::{Hearing, HearingFactory, HearingPolicy};
 pub use legal_case::{LegalCase, LegalCaseFactory, LegalCasePolicy};
@@ -84,6 +87,7 @@ pub use publication::{
 };
 // Stagnation alerts (#31)
 pub use publication_review::{PublicationReview, PublicationReviewPolicy};
+pub use rag_chunk::RagChunk;
 pub use sealed_case_view::{SealedCaseView, SealedCaseViewPolicy};
 pub use stagnation_alert::{StagnationAlert, StagnationAlertFactory, StagnationAlertPolicy};
 pub use stagnation_rule::{StagnationRule, StagnationRuleFactory, StagnationRulePolicy};

@@ -356,6 +356,9 @@ impl LegalCase {
                 sealed,
             ))
             .await?;
+            if sealed {
+                crate::services::rag::purge_case(self.firm_id, self.id).await?;
+            }
         }
         Ok(())
     }

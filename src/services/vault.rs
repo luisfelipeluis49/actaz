@@ -332,6 +332,7 @@ pub async fn soft_delete(user_id: i64, document: &mut VaultDocument) -> laravel:
         if affected != 1 {
             return Err(laravel::abort(404));
         }
+        crate::services::rag::purge_source_in(tx, document.firm_id, "vault_document", document.id).await?;
         record_access_in(tx, document.firm_id, document.id, user_id, "delete").await
     })
     .await?;

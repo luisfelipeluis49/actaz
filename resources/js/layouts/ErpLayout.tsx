@@ -8,6 +8,7 @@ import { financeText } from '../i18n/finance';
 import { invoicingText } from '../i18n/invoicing';
 import { collectionText } from '../i18n/finance-collection';
 import { vaultPtBR } from '../i18n/vault';
+import { memoryPtBR } from '../i18n/memory';
 
 interface NavSection {
     title: string;
@@ -107,6 +108,7 @@ const NAV_SECTIONS: NavSection[] = [
             { label: vaultPtBR.pageTitle, href: '/erp/juridico/documentos', permission: 'law.vault.view' },
             { label: 'Finanças & Faturamento', href: '/erp/juridico/faturamento' },
             { label: 'Agentes de IA', href: '/erp/juridico/agentes' },
+            { label: memoryPtBR.pageTitle, href: '/erp/juridico/memoria', permission: 'law.memory.view' },
             {
                 label: 'Credenciais de tribunais',
                 href: '/erp/juridico/cofre',
