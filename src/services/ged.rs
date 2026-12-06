@@ -7,7 +7,7 @@ use serde_json::json;
 use crate::models::{
     DISPOSE_PERMISSION, MANAGE_LIFECYCLE_PERMISSION, ORIGIN_DIGITALIZADO, ORIGIN_NATO_DIGITAL, STATE_APROVADO,
     STATE_ARQUIVADO, STATE_ASSINADO, STATE_DESCARTADO, STATE_EM_ASSINATURA, STATE_EM_REVISAO, STATE_RASCUNHO,
-    STATE_RETENCAO, STATE_SOLICITADO, VaultDocument, VaultDocumentVersion, record_activity,
+    STATE_RETENCAO, STATE_SOLICITADO, User, VaultDocument, VaultDocumentVersion, record_activity,
 };
 use crate::services::crm_funnel::field_error;
 use crate::services::retention::{self, FINAL_STATUSES, with_erasure};
@@ -387,8 +387,8 @@ pub async fn transition_document(
 
         if input.to_state == STATE_APROVADO {
             let approvers_count = count_firm_approvers_in(tx, firm_id).await?;
+            let author = doc.draft_author_id.or(doc.uploaded_by_id);
             if approvers_count > 1 {
-                let author = doc.draft_author_id.or(doc.uploaded_by_id);
                 sod::enforce_on_field(
                     firm_id,
                     actor_user_id,
@@ -397,6 +397,19 @@ pub async fn transition_document(
                     "VaultDocument",
                     document_id,
                     "lifecycle_state",
+                )
+                .await?;
+            } else if author == Some(actor_user_id) {
+                record_activity(
+                    Some(firm_id),
+                    Some(actor_user_id),
+                    "sod.small_firm_relaxed",
+                    Some("VaultDocument"),
+                    Some(document_id),
+                    json!({
+                        "rule": "document_approve",
+                        "approvers_count": approvers_count,
+                    }),
                 )
                 .await?;
             }
@@ -480,6 +493,178 @@ pub async fn transition_document(
     Ok(updated)
 }
 
+/// Explicitly reopens an `aprovado`, `em_assinatura`, `assinado`, or `arquivado` document back to `rascunho`.
+/// Always logs to `vault_document_lifecycle_logs`; `assinado` additionally requires a stated justification.
+pub async fn reabrir_document(
+    firm_id: i64,
+    document_id: i64,
+    actor_user_id: i64,
+    expected_revision: i64,
+    reason: &str,
+    signed_justification: Option<&str>,
+) -> laravel::Result<VaultDocument> {
+    let reason_trimmed = reason.trim();
+    if reason_trimmed.is_empty() {
+        return Err(field_error("reason", "Informe o motivo para reabrir o documento."));
+    }
+    let signed_trimmed = signed_justification.map(str::trim).filter(|s| !s.is_empty());
+
+    Box::pin(db::transaction(async |tx| {
+        #[derive(FromRow)]
+        struct LockedDoc {
+            lifecycle_state: String,
+            revision: i64,
+        }
+        let Some(doc) = tx
+            .query(
+                "SELECT lifecycle_state, revision
+                 FROM vault_documents
+                 WHERE firm_id = $1 AND id = $2 AND deleted_at IS NULL AND erased_at IS NULL
+                 FOR UPDATE",
+            )
+            .bind(firm_id)
+            .bind(document_id)
+            .select_one_as::<LockedDoc>()
+            .await?
+        else {
+            return Err(laravel::abort(404));
+        };
+
+        if doc.revision != expected_revision {
+            return Err(laravel::abort_with(
+                409,
+                "Este documento foi atualizado em outra aba. Recarregue a página antes de reabrir.",
+            ));
+        }
+
+        if !matches!(
+            doc.lifecycle_state.as_str(),
+            STATE_APROVADO | STATE_EM_ASSINATURA | STATE_ASSINADO | STATE_ARQUIVADO
+        ) {
+            return Err(field_error(
+                "lifecycle_state",
+                "Apenas documentos aprovados, em assinatura, assinados ou arquivados podem ser reabertos.",
+            ));
+        }
+
+        let full_reason = if doc.lifecycle_state == STATE_ASSINADO {
+            let Some(just) = signed_trimmed else {
+                return Err(field_error(
+                    "signed_justification",
+                    "Informe a justificativa específica para reabrir um documento já assinado.",
+                ));
+            };
+            format!("Reabertura de documento assinado: {reason_trimmed} — Justificativa: {just}")
+        } else {
+            format!("Reabertura: {reason_trimmed}")
+        };
+        let reason_encrypted = crypt::encrypt_string(&full_reason)?;
+
+        tx.query(
+            "UPDATE vault_documents
+             SET lifecycle_state = 'rascunho',
+                 draft_author_id = $1,
+                 retention_ends_on = NULL,
+                 revision = revision + 1,
+                 updated_at = now()
+             WHERE firm_id = $2 AND id = $3",
+        )
+        .bind(actor_user_id)
+        .bind(firm_id)
+        .bind(document_id)
+        .update()
+        .await?;
+
+        tx.query(
+            "INSERT INTO vault_document_lifecycle_logs (
+                firm_id, document_id, user_id, from_state, to_state, reason_encrypted
+             )
+             VALUES ($1, $2, $3, $4, 'rascunho', $5)",
+        )
+        .bind(firm_id)
+        .bind(document_id)
+        .bind(actor_user_id)
+        .bind(&doc.lifecycle_state)
+        .bind(reason_encrypted)
+        .insert()
+        .await?;
+
+        record_activity(
+            Some(firm_id),
+            Some(actor_user_id),
+            "vault_document.reopened",
+            Some("VaultDocument"),
+            Some(document_id),
+            json!({ "from_state": doc.lifecycle_state, "to_state": STATE_RASCUNHO }),
+        )
+        .await?;
+
+        VaultDocument::query()
+            .filter(VaultDocument::firm_id.eq(firm_id) & VaultDocument::id.eq(document_id))
+            .first()
+            .await?
+            .ok_or_else(|| laravel::abort(500))
+    }))
+    .await
+}
+
+async fn check_and_resolve_version_state_in(
+    tx: &mut AnyTransaction<'_>,
+    firm_id: i64,
+    document_id: i64,
+    actor_user_id: i64,
+    current_state: &str,
+    doc_requires_review: bool,
+    field: &str,
+) -> laravel::Result<(&'static str, bool)> {
+    match current_state {
+        STATE_SOLICITADO => Ok((STATE_SOLICITADO, false)),
+        STATE_RASCUNHO => Ok((STATE_RASCUNHO, false)),
+        STATE_EM_REVISAO => Ok((STATE_EM_REVISAO, false)),
+        STATE_ARQUIVADO => {
+            let firm_requires_review = tx
+                .query("SELECT require_document_review FROM firm_security_policies WHERE firm_id = $1")
+                .bind(firm_id)
+                .scalar::<bool>()
+                .await?
+                .unwrap_or(false);
+            let effective_review = doc_requires_review || firm_requires_review;
+            let (next_state, log_reason, clear_retention) = if effective_review {
+                (
+                    STATE_RASCUNHO,
+                    "Nova versão enviada; documento reaberto para revisão.",
+                    true,
+                )
+            } else {
+                (STATE_ARQUIVADO, "Nova versão enviada.", false)
+            };
+            let reason_enc = crypt::encrypt_string(log_reason)?;
+            tx.query(
+                "INSERT INTO vault_document_lifecycle_logs (
+                    firm_id, document_id, user_id, from_state, to_state, reason_encrypted
+                 )
+                 VALUES ($1, $2, $3, 'arquivado', $4, $5)",
+            )
+            .bind(firm_id)
+            .bind(document_id)
+            .bind(actor_user_id)
+            .bind(next_state)
+            .bind(reason_enc)
+            .insert()
+            .await?;
+            Ok((next_state, clear_retention))
+        }
+        STATE_APROVADO | STATE_EM_ASSINATURA | STATE_ASSINADO | STATE_RETENCAO | STATE_DESCARTADO => Err(field_error(
+            field,
+            "Não é possível enviar ou restaurar versão neste estado. Reabra o documento para rascunho por meio de uma transição registrada.",
+        )),
+        _ => Err(field_error(
+            field,
+            "Não é possível enviar ou restaurar versão neste estado.",
+        )),
+    }
+}
+
 pub async fn upload_new_version(
     firm_id: i64,
     document_id: i64,
@@ -503,11 +688,15 @@ pub async fn upload_new_version(
             revision: i64,
             current_version_number: i32,
             lifecycle_state: String,
+            requires_review: bool,
             confidentiality_level: String,
+            title_encrypted: String,
+            data_key_encrypted: String,
         }
         let Some(doc) = tx
             .query(
-                "SELECT revision, current_version_number, lifecycle_state, confidentiality_level
+                "SELECT revision, current_version_number, lifecycle_state, requires_review,
+                        confidentiality_level, title_encrypted, data_key_encrypted
                  FROM vault_documents
                  WHERE firm_id = $1 AND id = $2 AND deleted_at IS NULL AND erased_at IS NULL
                  FOR UPDATE",
@@ -527,12 +716,24 @@ pub async fn upload_new_version(
             ));
         }
 
-        if doc.lifecycle_state == STATE_DESCARTADO || doc.lifecycle_state == STATE_RETENCAO {
-            return Err(field_error(
-                "file",
-                "Não é possível enviar nova versão para um documento em retenção ou descartado.",
-            ));
-        }
+        let (next_state, clear_retention) = check_and_resolve_version_state_in(
+            tx,
+            firm_id,
+            document_id,
+            actor_user_id,
+            &doc.lifecycle_state,
+            doc.requires_review,
+            "file",
+        )
+        .await?;
+
+        let new_title_encrypted = vault::rewrap_title_for_new_data_key(
+            firm_id,
+            document_id,
+            &doc.data_key_encrypted,
+            &doc.title_encrypted,
+            &prepared.data_key_encrypted,
+        )?;
 
         let next_ver = doc.current_version_number + 1;
         let version_id = tx
@@ -561,14 +762,17 @@ pub async fn upload_new_version(
 
         tx.query(
             "UPDATE vault_documents
-             SET disk = $1,
-                 storage_path = $2,
-                 data_key_encrypted = $3,
-                 mime_type = $4,
-                 size_bytes = $5,
-                 sha256 = $6,
-                 current_version_number = $7,
-                 draft_author_id = CASE WHEN lifecycle_state = 'rascunho' THEN $8 ELSE draft_author_id END,
+             SET title_encrypted = $1,
+                 disk = $2,
+                 storage_path = $3,
+                 data_key_encrypted = $4,
+                 mime_type = $5,
+                 size_bytes = $6,
+                 sha256 = $7,
+                 current_version_number = $8,
+                 lifecycle_state = $9,
+                 retention_ends_on = CASE WHEN $10 THEN NULL ELSE retention_ends_on END,
+                 draft_author_id = CASE WHEN $9 = 'rascunho' THEN $11 ELSE draft_author_id END,
                  transcript_encrypted = NULL,
                  transcript_model = NULL,
                  transcribed_at = NULL,
@@ -576,8 +780,9 @@ pub async fn upload_new_version(
                  last_integrity_status = NULL,
                  revision = revision + 1,
                  updated_at = now()
-             WHERE firm_id = $9 AND id = $10",
+             WHERE firm_id = $12 AND id = $13",
         )
+        .bind(&new_title_encrypted)
         .bind(&prepared.disk)
         .bind(&prepared.storage_path)
         .bind(&prepared.data_key_encrypted)
@@ -585,6 +790,8 @@ pub async fn upload_new_version(
         .bind(prepared.size_bytes)
         .bind(&prepared.sha256)
         .bind(next_ver)
+        .bind(next_state)
+        .bind(clear_retention)
         .bind(actor_user_id)
         .bind(firm_id)
         .bind(document_id)
@@ -658,11 +865,15 @@ pub async fn restore_version(
             revision: i64,
             current_version_number: i32,
             lifecycle_state: String,
+            requires_review: bool,
             confidentiality_level: String,
+            title_encrypted: String,
+            data_key_encrypted: String,
         }
         let Some(doc) = tx
             .query(
-                "SELECT revision, current_version_number, lifecycle_state, confidentiality_level
+                "SELECT revision, current_version_number, lifecycle_state, requires_review,
+                        confidentiality_level, title_encrypted, data_key_encrypted
                  FROM vault_documents
                  WHERE firm_id = $1 AND id = $2 AND deleted_at IS NULL AND erased_at IS NULL
                  FOR UPDATE",
@@ -681,12 +892,25 @@ pub async fn restore_version(
                 "Este documento foi atualizado em outra aba. Recarregue a página antes de restaurar a versão.",
             ));
         }
-        if doc.lifecycle_state == STATE_DESCARTADO || doc.lifecycle_state == STATE_RETENCAO {
-            return Err(field_error(
-                "version",
-                "Não é possível restaurar versão de um documento em retenção ou descartado.",
-            ));
-        }
+
+        let (next_state, clear_retention) = check_and_resolve_version_state_in(
+            tx,
+            firm_id,
+            document_id,
+            actor_user_id,
+            &doc.lifecycle_state,
+            doc.requires_review,
+            "version",
+        )
+        .await?;
+
+        let new_title_encrypted = vault::rewrap_title_for_new_data_key(
+            firm_id,
+            document_id,
+            &doc.data_key_encrypted,
+            &doc.title_encrypted,
+            &prepared.data_key_encrypted,
+        )?;
 
         let next_ver = doc.current_version_number + 1;
         let new_version_id = tx
@@ -716,13 +940,17 @@ pub async fn restore_version(
 
         tx.query(
             "UPDATE vault_documents
-             SET disk = $1,
-                 storage_path = $2,
-                 data_key_encrypted = $3,
-                 mime_type = $4,
-                 size_bytes = $5,
-                 sha256 = $6,
-                 current_version_number = $7,
+             SET title_encrypted = $1,
+                 disk = $2,
+                 storage_path = $3,
+                 data_key_encrypted = $4,
+                 mime_type = $5,
+                 size_bytes = $6,
+                 sha256 = $7,
+                 current_version_number = $8,
+                 lifecycle_state = $9,
+                 retention_ends_on = CASE WHEN $10 THEN NULL ELSE retention_ends_on END,
+                 draft_author_id = CASE WHEN $9 = 'rascunho' THEN $11 ELSE draft_author_id END,
                  transcript_encrypted = NULL,
                  transcript_model = NULL,
                  transcribed_at = NULL,
@@ -730,8 +958,9 @@ pub async fn restore_version(
                  last_integrity_status = NULL,
                  revision = revision + 1,
                  updated_at = now()
-             WHERE firm_id = $8 AND id = $9",
+             WHERE firm_id = $12 AND id = $13",
         )
+        .bind(&new_title_encrypted)
         .bind(&prepared.disk)
         .bind(&prepared.storage_path)
         .bind(&prepared.data_key_encrypted)
@@ -739,6 +968,9 @@ pub async fn restore_version(
         .bind(prepared.size_bytes)
         .bind(&prepared.sha256)
         .bind(next_ver)
+        .bind(next_state)
+        .bind(clear_retention)
+        .bind(actor_user_id)
         .bind(firm_id)
         .bind(document_id)
         .update()
@@ -792,7 +1024,8 @@ pub async fn verify_integrity(firm_id: i64, document: &VaultDocument, actor_user
     db::query!(
         "UPDATE vault_documents
          SET last_integrity_check_at = now(), last_integrity_status = {status}, updated_at = now()
-         WHERE firm_id = {firm_id} AND id = {document.id}"
+         WHERE firm_id = {firm_id} AND id = {document.id}
+           AND erased_at IS NULL AND lifecycle_state <> 'descartado'"
     )
     .update()
     .await?;
@@ -842,7 +1075,8 @@ pub async fn save_digitization_metadata(
                  digitization_document_type = NULL,
                  digitization_process_encrypted = NULL,
                  updated_at = now()
-             WHERE firm_id = {firm_id} AND id = {document_id}"
+             WHERE firm_id = {firm_id} AND id = {document_id}
+               AND erased_at IS NULL AND lifecycle_state <> 'descartado'"
         )
         .update()
         .await?;
@@ -889,7 +1123,8 @@ pub async fn save_digitization_metadata(
              digitization_document_type = {doc_type},
              digitization_process_encrypted = {process_enc},
              updated_at = now()
-         WHERE firm_id = {firm_id} AND id = {document_id}"
+         WHERE firm_id = {firm_id} AND id = {document_id}
+           AND erased_at IS NULL AND lifecycle_state <> 'descartado'"
     )
     .update()
     .await?;
@@ -1055,7 +1290,11 @@ async fn disposal_blocker_in(
     Ok(None)
 }
 
-pub async fn list_due_documents(firm_id: i64, today: civil::Date) -> laravel::Result<Vec<DueDocumentItem>> {
+pub async fn list_due_documents(
+    firm_id: i64,
+    user: &User,
+    today: civil::Date,
+) -> laravel::Result<Vec<DueDocumentItem>> {
     let docs = VaultDocument::query()
         .filter(
             VaultDocument::firm_id.eq(firm_id)
@@ -1069,17 +1308,23 @@ pub async fn list_due_documents(firm_id: i64, today: civil::Date) -> laravel::Re
         .await?;
 
     let mut out = Vec::new();
-    db::transaction(async |tx| {
-        for doc in docs {
-            if doc.lifecycle_state != STATE_ARQUIVADO && doc.lifecycle_state != STATE_RETENCAO {
-                continue;
-            }
-            let Some(ends_on) = doc.retention_ends_on else {
-                continue;
-            };
-            if ends_on >= today {
-                continue;
-            }
+    for doc in docs {
+        if doc.lifecycle_state != STATE_ARQUIVADO && doc.lifecycle_state != STATE_RETENCAO {
+            continue;
+        }
+        let Some(ends_on) = doc.retention_ends_on else {
+            continue;
+        };
+        if ends_on >= today {
+            continue;
+        }
+        let visible = doc.is_visible_to(user).await.unwrap_or(false);
+        let title = if visible {
+            vault::title(&doc).unwrap_or_else(|_| format!("Documento #{}", doc.id))
+        } else {
+            format!("Documento restrito #{}", doc.id)
+        };
+        let (blocked_reason, pending_request_id) = db::transaction(async |tx| {
             let blocked_reason = disposal_blocker_in(tx, firm_id, &doc, today).await?;
             let pending_request_id = tx
                 .query(
@@ -1093,23 +1338,23 @@ pub async fn list_due_documents(firm_id: i64, today: civil::Date) -> laravel::Re
                 .bind(doc.id)
                 .scalar::<i64>()
                 .await?;
-            let title = vault::title(&doc).unwrap_or_else(|_| format!("Documento #{}", doc.id));
-            out.push(DueDocumentItem {
-                id: doc.id,
-                title,
-                kind: doc.kind,
-                lifecycle_state: doc.lifecycle_state,
-                sha256: doc.sha256,
-                retention_ends_on: ends_on,
-                legal_hold: doc.legal_hold,
-                legal_case_id: doc.legal_case_id,
-                blocked_reason,
-                pending_request_id,
-            });
-        }
-        Ok(out)
-    })
-    .await
+            Ok((blocked_reason, pending_request_id))
+        })
+        .await?;
+        out.push(DueDocumentItem {
+            id: doc.id,
+            title,
+            kind: doc.kind,
+            lifecycle_state: doc.lifecycle_state,
+            sha256: doc.sha256,
+            retention_ends_on: ends_on,
+            legal_hold: doc.legal_hold,
+            legal_case_id: doc.legal_case_id,
+            blocked_reason,
+            pending_request_id,
+        });
+    }
+    Ok(out)
 }
 
 pub async fn request_disposal(

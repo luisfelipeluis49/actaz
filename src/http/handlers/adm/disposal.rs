@@ -46,7 +46,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(VaultDocumentPolicy::dispose, &ctx.firm.id).await?;
     let today = retention::today()?;
-    let due_documents = ged::list_due_documents(ctx.firm.id, today).await?;
+    let due_documents = Box::pin(ged::list_due_documents(ctx.firm.id, &user, today)).await?;
     let policies = ged::firm_policies(ctx.firm.id).await?;
 
     let requests_raw = VaultDisposalRequest::query()
@@ -162,7 +162,13 @@ pub async fn store_request(
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(VaultDocumentPolicy::dispose, &ctx.firm.id).await?;
-    let request_id = ged::request_disposal(ctx.firm.id, user.id, &input.document_ids, &input.reason).await?;
+    let request_id = Box::pin(ged::request_disposal(
+        ctx.firm.id,
+        user.id,
+        &input.document_ids,
+        &input.reason,
+    ))
+    .await?;
     Ok(Redirect::to(PATH).with(
         "status",
         format!("Solicitação de eliminação #{request_id} registrada para aprovação."),
@@ -184,13 +190,13 @@ pub async fn approve(
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(VaultDocumentPolicy::dispose, &ctx.firm.id).await?;
-    let term_id = ged::approve_disposal(
+    let term_id = Box::pin(ged::approve_disposal(
         ctx.firm.id,
         id,
         user.id,
         input.expected_revision,
         input.decision_note.as_deref(),
-    )
+    ))
     .await?;
     Ok(Redirect::to(PATH).with(
         "status",
@@ -205,13 +211,13 @@ pub async fn reject(
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(VaultDocumentPolicy::dispose, &ctx.firm.id).await?;
-    ged::reject_disposal(
+    Box::pin(ged::reject_disposal(
         ctx.firm.id,
         id,
         user.id,
         input.expected_revision,
         input.decision_note.as_deref(),
-    )
+    ))
     .await?;
     Ok(Redirect::to(PATH).with("status", "Solicitação de eliminação recusada."))
 }

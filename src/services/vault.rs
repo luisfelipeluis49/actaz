@@ -785,6 +785,26 @@ pub fn title(document: &VaultDocument) -> laravel::Result<String> {
     String::from_utf8(title).map_err(|_| laravel::abort(500))
 }
 
+/// Decrypts `old_title_encrypted` under `old_data_key_encrypted` and re-encrypts it under `new_data_key_encrypted`.
+pub fn rewrap_title_for_new_data_key(
+    firm_id: i64,
+    document_id: i64,
+    old_data_key_encrypted: &str,
+    old_title_encrypted: &str,
+    new_data_key_encrypted: &str,
+) -> laravel::Result<String> {
+    let old_key = unwrap_data_key(firm_id, document_id, old_data_key_encrypted)?;
+    let encrypted_title = decode_database_envelope(old_title_encrypted)?;
+    let aad = associated_data(firm_id, document_id, b"title");
+    let title_bytes = decrypt_envelope(&old_key, &aad, encrypted_title)?;
+    let new_key = unwrap_data_key(firm_id, document_id, new_data_key_encrypted)?;
+    Ok(encode_database_envelope(encrypt_envelope(
+        &new_key,
+        &aad,
+        &title_bytes,
+    )?))
+}
+
 pub async fn contents(document: &VaultDocument) -> laravel::Result<Vec<u8>> {
     let encrypted = storage::disk(&document.disk)?
         .get_with_limit(&document.storage_path, MAX_CIPHERTEXT_BYTES)

@@ -23,6 +23,7 @@ struct Fixture {
     admin: User,
     second_admin: User,
     collaborator: User,
+    foreign_firm: Firm,
     foreign_admin: User,
 }
 
@@ -81,6 +82,7 @@ async fn fixture(app: &Application) -> laravel::Result<Fixture> {
         admin,
         second_admin,
         collaborator,
+        foreign_firm,
         foreign_admin,
     })
 }
@@ -263,7 +265,7 @@ async fn lifecycle_transitions_review_gate_outside_signing_and_terminal_rejectio
     )
     .update()
     .await?;
-    let approved = ged::transition_document(
+    let approved = Box::pin(ged::transition_document(
         f.firm.id,
         doc2.id,
         f.admin.id,
@@ -274,9 +276,43 @@ async fn lifecycle_transitions_review_gate_outside_signing_and_terminal_rejectio
             outside_platform_signed: false,
             via_signing_flow: false,
         },
-    )
+    ))
     .await?;
     assert_eq!(approved.lifecycle_state, "aprovado");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn requires_review_cannot_start_in_arquivado(app: Application) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    let _disk = storage::fake(VAULT_DISK)?;
+
+    // Finding 5: requires_review = true cannot start in arquivado (422), must start in solicitado or rascunho
+    app.post("/erp/juridico/documentos")
+        .acting_as(&f.admin)
+        .header("accept", "application/json")
+        .form([
+            ("title", "Doc Revisão Inválida"),
+            ("kind", "contract"),
+            ("lifecycle_state", "arquivado"),
+            ("requires_review", "true"),
+        ])
+        .attach("file", Attachment::from_data(PDF_V1.to_vec(), "rev.pdf"))
+        .await
+        .assert_status(422);
+
+    app.post("/erp/juridico/documentos")
+        .acting_as(&f.admin)
+        .form([
+            ("title", "Doc Revisão Rascunho"),
+            ("kind", "contract"),
+            ("lifecycle_state", "rascunho"),
+            ("requires_review", "true"),
+        ])
+        .attach("file", Attachment::from_data(PDF_V1.to_vec(), "rev.pdf"))
+        .await
+        .assert_status(302);
 
     Ok(())
 }
@@ -346,6 +382,13 @@ async fn versioning_restore_integrity_check_and_tamper_detection(app: Applicatio
     let after_restore = VaultDocument::find_or_fail(doc.id).await?;
     assert_eq!(after_restore.current_version_number, 3);
     assert_eq!(after_restore.sha256, hex::encode(sha2::Sha256::digest(PDF_V1)));
+
+    // Finding 1: title remains decryptable after v2 upload, v1 restore, and listing
+    assert_eq!(vault::title(&after_restore)?, "Petição Versionada");
+    app.get("/erp/juridico/documentos")
+        .acting_as(&f.admin)
+        .await
+        .assert_status(200);
 
     // Verify integrity succeeds on intact file
     app.post(format!("/erp/juridico/documentos/{}/verificar-integridade", doc.id))
@@ -591,6 +634,55 @@ async fn retention_policy_floor_case_close_legal_hold_and_two_person_disposal(ap
 }
 
 #[laravel::test]
+async fn disposed_documents_ignore_digitization_and_integrity_updates(app: Application) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    let _disk = storage::fake(VAULT_DISK)?;
+    let doc = vault::store_bytes(
+        f.firm.id,
+        NewDocument {
+            title: "Doc Descartado",
+            kind: "other",
+            legal_case_id: None,
+            contact_id: None,
+            uploaded_by_id: Some(f.admin.id),
+            retention_obligation: false,
+            source_filing_proof_id: None,
+            record_upload: true,
+        },
+        PDF_V1.to_vec(),
+    )
+    .await?;
+    db::query!(
+        "UPDATE vault_documents SET lifecycle_state = 'descartado', erased_at = now()
+         WHERE firm_id = {f.firm.id} AND id = {doc.id}"
+    )
+    .update()
+    .await?;
+
+    // Finding 6: save_digitization_metadata and verify_integrity do not mutate descartado/erased rows
+    ged::save_digitization_metadata(
+        f.firm.id,
+        doc.id,
+        ged::DigitizationInput {
+            document_origin: "digitalizado",
+            digitized_at: Some("2026-12-01".parse().unwrap()),
+            digitized_by_name: Some("Teste"),
+            digitization_document_type: Some("Prova"),
+            digitization_process: Some("Scanner"),
+        },
+    )
+    .await?;
+    let disposed = VaultDocument::find_or_fail(doc.id).await?;
+    let _ = ged::verify_integrity(f.firm.id, &disposed, f.admin.id).await?;
+    let still_disposed = VaultDocument::find_or_fail(doc.id).await?;
+    assert_eq!(still_disposed.lifecycle_state, "descartado");
+    assert!(still_disposed.digitized_at.is_none());
+    assert!(still_disposed.last_integrity_status.is_none());
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn cross_firm_404_and_permission_403_guards(app: Application) -> laravel::Result<()> {
     let f = fixture(&app).await?;
     let _disk = storage::fake(VAULT_DISK)?;
@@ -628,6 +720,313 @@ async fn cross_firm_404_and_permission_403_guards(app: Application) -> laravel::
         .acting_as(&f.collaborator)
         .await
         .assert_status(403);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn version_replacement_state_gate_and_reabrir_transition(app: Application) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    let _disk = storage::fake(VAULT_DISK)?;
+    let doc = vault::store_bytes(
+        f.firm.id,
+        NewDocument {
+            title: "Documento Controlado",
+            kind: "contract",
+            legal_case_id: None,
+            contact_id: None,
+            uploaded_by_id: Some(f.admin.id),
+            retention_obligation: false,
+            source_filing_proof_id: None,
+            record_upload: true,
+        },
+        PDF_V1.to_vec(),
+    )
+    .await?;
+
+    // arquivado without requires_review: keeps arquivado and logs
+    app.post(format!("/erp/juridico/documentos/{}/versoes", doc.id))
+        .acting_as(&f.admin)
+        .form([("expected_revision", doc.revision.to_string().as_str())])
+        .attach("file", Attachment::from_data(PDF_V2.to_vec(), "v2.pdf"))
+        .await
+        .assert_status(302);
+    let d2 = VaultDocument::find_or_fail(doc.id).await?;
+    assert_eq!(d2.lifecycle_state, "arquivado");
+
+    // arquivado with requires_review = true: moves to rascunho and logs
+    db::query!("UPDATE vault_documents SET requires_review = TRUE WHERE firm_id = {f.firm.id} AND id = {doc.id}")
+        .update()
+        .await?;
+    app.post(format!("/erp/juridico/documentos/{}/versoes", doc.id))
+        .acting_as(&f.admin)
+        .form([("expected_revision", d2.revision.to_string().as_str())])
+        .attach("file", Attachment::from_data(PDF_V1.to_vec(), "v3.pdf"))
+        .await
+        .assert_status(302);
+    let d3 = VaultDocument::find_or_fail(doc.id).await?;
+    assert_eq!(d3.lifecycle_state, "rascunho");
+
+    // Move through em_revisao -> aprovado -> em_assinatura -> assinado
+    app.post(format!("/erp/juridico/documentos/{}/ciclo", doc.id))
+        .acting_as(&f.admin)
+        .json(json!({ "to_state": "em_revisao", "expected_revision": d3.revision }))
+        .await
+        .assert_status(302);
+    app.post(format!("/erp/juridico/documentos/{}/ciclo", doc.id))
+        .acting_as(&f.second_admin)
+        .json(json!({ "to_state": "aprovado", "expected_revision": d3.revision + 1 }))
+        .await
+        .assert_status(302);
+
+    // Blocked in aprovado
+    app.post(format!("/erp/juridico/documentos/{}/versoes", doc.id))
+        .acting_as(&f.admin)
+        .header("accept", "application/json")
+        .form([("expected_revision", (d3.revision + 2).to_string().as_str())])
+        .attach("file", Attachment::from_data(PDF_V2.to_vec(), "blocked.pdf"))
+        .await
+        .assert_status(422);
+
+    app.post(format!("/erp/juridico/documentos/{}/ciclo", doc.id))
+        .acting_as(&f.second_admin)
+        .json(json!({ "to_state": "em_assinatura", "expected_revision": d3.revision + 2 }))
+        .await
+        .assert_status(302);
+
+    // Blocked in em_assinatura
+    app.post(format!("/erp/juridico/documentos/{}/versoes", doc.id))
+        .acting_as(&f.admin)
+        .header("accept", "application/json")
+        .form([("expected_revision", (d3.revision + 3).to_string().as_str())])
+        .attach("file", Attachment::from_data(PDF_V2.to_vec(), "blocked.pdf"))
+        .await
+        .assert_status(422);
+
+    app.post(format!("/erp/juridico/documentos/{}/ciclo", doc.id))
+        .acting_as(&f.second_admin)
+        .json(json!({
+            "to_state": "assinado",
+            "expected_revision": d3.revision + 3,
+            "outside_platform_signed": true,
+            "reason": "Assinado em cartório"
+        }))
+        .await
+        .assert_status(302);
+
+    // Blocked in assinado
+    app.post(format!("/erp/juridico/documentos/{}/versoes", doc.id))
+        .acting_as(&f.admin)
+        .header("accept", "application/json")
+        .form([("expected_revision", (d3.revision + 4).to_string().as_str())])
+        .attach("file", Attachment::from_data(PDF_V2.to_vec(), "blocked.pdf"))
+        .await
+        .assert_status(422);
+
+    // reabrir from assinado requires signed_justification
+    app.post(format!("/erp/juridico/documentos/{}/reabrir", doc.id))
+        .acting_as(&f.second_admin)
+        .header("accept", "application/json")
+        .json(json!({
+            "expected_revision": d3.revision + 4,
+            "reason": "Aditivo necessário"
+        }))
+        .await
+        .assert_status(422);
+
+    // reabrir from assinado with reason + signed_justification succeeds and allows new version
+    app.post(format!("/erp/juridico/documentos/{}/reabrir", doc.id))
+        .acting_as(&f.second_admin)
+        .json(json!({
+            "expected_revision": d3.revision + 4,
+            "reason": "Aditivo necessário",
+            "signed_justification": "Partes concordaram em substituir minuta"
+        }))
+        .await
+        .assert_status(302);
+    let reopened = VaultDocument::find_or_fail(doc.id).await?;
+    assert_eq!(reopened.lifecycle_state, "rascunho");
+
+    app.post(format!("/erp/juridico/documentos/{}/versoes", doc.id))
+        .acting_as(&f.admin)
+        .form([("expected_revision", reopened.revision.to_string().as_str())])
+        .attach("file", Attachment::from_data(PDF_V2.to_vec(), "v4.pdf"))
+        .await
+        .assert_status(302);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn due_documents_redact_inaccessible_confidencial_and_sigiloso_titles(app: Application) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    let _disk = storage::fake(VAULT_DISK)?;
+
+    // Create a user with documentos.descartar + law.vault.view but WITHOUT confidencial.ver_todos / law.cases.all.view
+    let profile = create!(Profile {
+        name: "Descarte Restrito".to_string(),
+        label_pt: "Descarte Restrito".to_string(),
+        description: "Pode descartar sem ver confidenciais".to_string(),
+    })
+    .await?;
+    db::query!(
+        "INSERT INTO profile_permission (profile_id, permission_id)
+         SELECT {profile.id}, id FROM permissions WHERE key IN ('documentos.descartar', 'law.vault.view')"
+    )
+    .insert()
+    .await?;
+    let disposal_user = create!(User::factory() {
+        name: "Operador Descarte",
+        email: "descarte-restrito@gammarogoncalves.com.br",
+    })
+    .await?;
+    create!(FirmUser {
+        firm_id: f.firm.id,
+        user_id: disposal_user.id,
+        profile_id: profile.id,
+        active: true,
+        status: "ativo".to_string(),
+    })
+    .await?;
+
+    let secret_title = "Segredo Confidencial Ultrassecreto";
+    let doc = vault::store_bytes(
+        f.firm.id,
+        NewDocument {
+            title: secret_title,
+            kind: "other",
+            legal_case_id: None,
+            contact_id: None,
+            uploaded_by_id: Some(f.admin.id),
+            retention_obligation: false,
+            source_filing_proof_id: None,
+            record_upload: true,
+        },
+        PDF_V1.to_vec(),
+    )
+    .await?;
+    db::query!(
+        "UPDATE vault_documents
+         SET confidentiality_level = 'confidencial', retention_ends_on = '2024-01-01'
+         WHERE firm_id = {f.firm.id} AND id = {doc.id}"
+    )
+    .update()
+    .await?;
+
+    let today: laravel::time::civil::Date = "2026-12-06".parse().unwrap();
+    let due = ged::list_due_documents(f.firm.id, &disposal_user, today).await?;
+    let item = due.iter().find(|d| d.id == doc.id).expect("due doc present");
+    assert_eq!(item.title, format!("Documento restrito #{}", doc.id));
+
+    let page = app.get("/adm/eliminacao-documentos").acting_as(&disposal_user).await;
+    page.assert_status(200);
+    assert!(!page.text().contains(secret_title));
+    assert!(page.text().contains(&format!("Documento restrito #{}", doc.id)));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn small_firm_single_approver_logs_sod_small_firm_relaxed(app: Application) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    let _disk = storage::fake(VAULT_DISK)?;
+
+    let doc = vault::store_bytes(
+        f.foreign_firm.id,
+        NewDocument {
+            title: "Minuta Solo",
+            kind: "contract",
+            legal_case_id: None,
+            contact_id: None,
+            uploaded_by_id: Some(f.foreign_admin.id),
+            retention_obligation: false,
+            source_filing_proof_id: None,
+            record_upload: true,
+        },
+        PDF_V1.to_vec(),
+    )
+    .await?;
+    db::query!(
+        "UPDATE vault_documents SET lifecycle_state = 'em_revisao', draft_author_id = {f.foreign_admin.id}
+         WHERE firm_id = {f.foreign_firm.id} AND id = {doc.id}"
+    )
+    .update()
+    .await?;
+
+    ged::transition_document(
+        f.foreign_firm.id,
+        doc.id,
+        f.foreign_admin.id,
+        TransitionInput {
+            to_state: "aprovado",
+            expected_revision: doc.revision,
+            reason: None,
+            outside_platform_signed: false,
+            via_signing_flow: false,
+        },
+    )
+    .await?;
+
+    let logged = db::query!(
+        "SELECT EXISTS(
+            SELECT 1 FROM activity_log
+            WHERE firm_id = {f.foreign_firm.id}
+              AND action = 'sod.small_firm_relaxed'
+              AND subject_id = {doc.id}
+         )"
+    )
+    .scalar::<bool>()
+    .await?
+    .unwrap_or(false);
+    assert!(logged);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn rotate_keys_preserves_multiversion_titles_and_content(app: Application) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    let _disk = storage::fake(VAULT_DISK)?;
+    let doc = vault::store_bytes(
+        f.firm.id,
+        NewDocument {
+            title: "Documento Rotação",
+            kind: "contract",
+            legal_case_id: None,
+            contact_id: None,
+            uploaded_by_id: Some(f.admin.id),
+            retention_obligation: false,
+            source_filing_proof_id: None,
+            record_upload: true,
+        },
+        PDF_V1.to_vec(),
+    )
+    .await?;
+
+    let v2 = Box::pin(ged::upload_new_version(
+        f.firm.id,
+        doc.id,
+        f.admin.id,
+        doc.revision,
+        PDF_V2.to_vec(),
+        Some("Segunda versão"),
+    ))
+    .await?;
+    assert_eq!(v2.version_number, 2);
+
+    app.command("sealed:rotate-keys").await.assert_successful();
+    let after_rotate = VaultDocument::find_or_fail(doc.id).await?;
+    assert_eq!(vault::title(&after_rotate)?, "Documento Rotação");
+    assert_eq!(vault::contents(&after_rotate).await?, PDF_V2);
+    let v1 = VaultDocumentVersion::query()
+        .filter(
+            VaultDocumentVersion::firm_id.eq(f.firm.id)
+                & VaultDocumentVersion::document_id.eq(doc.id)
+                & VaultDocumentVersion::version_number.eq(1),
+        )
+        .first_or_fail()
+        .await?;
+    assert_eq!(vault::read_version_bytes(&v1).await?, PDF_V1);
 
     Ok(())
 }

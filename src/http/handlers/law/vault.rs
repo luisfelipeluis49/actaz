@@ -41,6 +41,7 @@ pub fn routes(route: &mut Router) {
         restore_version,
     );
     route.post("/erp/juridico/documentos/{id}/ciclo", transition_lifecycle);
+    route.post("/erp/juridico/documentos/{id}/reabrir", reabrir);
     route.post("/erp/juridico/documentos/{id}/verificar-integridade", verify_integrity);
     route.post("/erp/juridico/documentos/{id}/bloqueio-legal", toggle_legal_hold);
     route.patch(
@@ -424,6 +425,12 @@ async fn store(
         .fields
         .get("requires_review")
         .is_some_and(|v| v == "true" || v == "1" || v == "on");
+    if requires_review && initial_state == STATE_ARQUIVADO {
+        return Err(field_error(
+            "lifecycle_state",
+            "Documentos que exigem revisão devem iniciar em 'solicitado' ou 'rascunho'.",
+        ));
+    }
     let origin = input
         .fields
         .get("document_origin")
@@ -731,14 +738,14 @@ async fn store_version(
         .unwrap_or(document.revision);
     let change_note = input.fields.get("change_note").map(String::as_str);
 
-    let version = ged::upload_new_version(
+    let version = Box::pin(ged::upload_new_version(
         ctx.firm.id,
         document.id,
         user.id,
         expected_revision,
         input.bytes,
         change_note,
-    )
+    ))
     .await?;
     if let Some(legal_case) = legal_case {
         SealedCaseView::record(user.id, &legal_case, SURFACE_VAULT).await?;
@@ -825,14 +832,14 @@ async fn restore_version(
     if !document.is_visible_to(&user).await? {
         return Err(laravel::abort(404));
     }
-    let version = ged::restore_version(
+    let version = Box::pin(ged::restore_version(
         ctx.firm.id,
         document.id,
         version_id,
         user.id,
         input.expected_revision,
         input.change_note.as_deref(),
-    )
+    ))
     .await?;
     Ok(Redirect::to(PATH).with("status", format!("Versão restaurada como v{}.", version.version_number)))
 }
@@ -861,7 +868,7 @@ async fn transition_lifecycle(
     if !document.is_visible_to(&user).await? {
         return Err(laravel::abort(404));
     }
-    let updated = ged::transition_document(
+    let updated = Box::pin(ged::transition_document(
         ctx.firm.id,
         document.id,
         user.id,
@@ -872,9 +879,44 @@ async fn transition_lifecycle(
             outside_platform_signed: input.outside_platform_signed.unwrap_or(false),
             via_signing_flow: false,
         },
-    )
+    ))
     .await?;
     Ok(Redirect::to(PATH).with("status", format!("Estado atualizado para {}.", updated.lifecycle_state)))
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct ReopenDocumentInput {
+    pub expected_revision: i64,
+    #[validate(required, max_length(500))]
+    pub reason: String,
+    #[validate(max_length(500))]
+    pub signed_justification: Option<String>,
+}
+
+async fn reabrir(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<ReopenDocumentInput>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(VaultDocumentPolicy::manage_lifecycle, &ctx.firm.id)
+        .await?;
+    let document = find_document(ctx.firm.id, id).await?;
+    let _legal_case = visible_case_for_document(&user, ctx.firm.id, &document).await?;
+    if !document.is_visible_to(&user).await? {
+        return Err(laravel::abort(404));
+    }
+    Box::pin(ged::reabrir_document(
+        ctx.firm.id,
+        document.id,
+        user.id,
+        input.expected_revision,
+        &input.reason,
+        input.signed_justification.as_deref(),
+    ))
+    .await?;
+    Ok(Redirect::to(PATH).with("status", "Documento reaberto para rascunho."))
 }
 
 async fn verify_integrity(
