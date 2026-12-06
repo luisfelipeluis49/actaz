@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
+use laravel::db;
 use laravel::model::{create, update};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -15,17 +16,17 @@ use tokio::sync::Semaphore;
 
 use crate::config::services::Gemini;
 use crate::models::agent_runtime::{
-    RUN_STATUS_COMPLETED, RUN_STATUS_FAILED, RUN_STATUS_PARTIAL, RUN_STATUS_RUNNING, SUBTASK_STATUS_DONE,
-    SUBTASK_STATUS_FAILED, SUBTASK_STATUS_QUEUED, SUBTASK_STATUS_RUNNING,
+    RUN_STATUS_AWAITING_APPROVAL, RUN_STATUS_COMPLETED, RUN_STATUS_FAILED, RUN_STATUS_PARTIAL, RUN_STATUS_QUEUED,
+    RUN_STATUS_RUNNING, SUBTASK_STATUS_DONE, SUBTASK_STATUS_FAILED, SUBTASK_STATUS_QUEUED, SUBTASK_STATUS_RUNNING,
 };
-use crate::models::{AgentMessageRecord, AgentRun, AgentSubtask, User};
+use crate::models::{AgentMessageRecord, AgentPlanRevision, AgentRun, AgentSubtask, Firm, User};
 use crate::services::agents::{
     AgentCompletion, AgentMessage, AgentTurn, CompletionOptions, CompletionRequest, LlmProvider, MessageRole,
     ModelTier, ProviderContinuation,
 };
 
 use super::registry::SubagentType;
-use super::tools::{ToolCitation, execute_tool, tool_definitions_for};
+use super::tools::{ToolCitation, execute_tool_with_mode, read_only_tool_definitions_for, tool_definitions_for};
 
 pub const MAX_SUBTASKS: usize = 4;
 pub const MAX_TOOL_STEPS: usize = 8;
@@ -87,6 +88,11 @@ struct SubtaskOutcome {
     citations: Vec<ToolCitation>,
 }
 
+struct PreparedPlan {
+    subtasks: Vec<SubtaskPlan>,
+    allow_proposals: bool,
+}
+
 pub async fn execute_run(provider: &dyn LlmProvider, user: &User, run: AgentRun) -> laravel::Result<AgentRun> {
     execute_run_with_budgets(provider, user, run, RuntimeBudgets::default()).await
 }
@@ -102,34 +108,40 @@ pub async fn execute_run_with_budgets(
     let prompt = run.prompt_encrypted.as_str().to_string();
     let linked_case_id = run.legal_case_id;
 
-    update!(run {
-        status: RUN_STATUS_RUNNING.to_string(),
-        started_at: Some(laravel::now().timestamp()),
-    })
+    let now = laravel::now().timestamp();
+    let claimed = db::query!(
+        "UPDATE agent_runs
+         SET status = {RUN_STATUS_RUNNING},
+             started_at = COALESCE(started_at, {now}),
+             updated_at = {now}
+         WHERE firm_id = {run.firm_id} AND id = {run.id} AND status = {RUN_STATUS_QUEUED}
+         RETURNING id"
+    )
+    .scalar::<i64>()
     .await?;
+    if claimed.is_none() {
+        return Ok(run);
+    }
+    run.status = RUN_STATUS_RUNNING.to_string();
+    if run.started_at.is_none() {
+        run.started_at = Some(now);
+    }
 
-    let plan = match Box::pin(run_orchestrator(
+    let Some(prepared) = Box::pin(prepare_plan(
         provider,
-        &run,
+        &mut run,
         &prompt,
         linked_case_id,
         &budgets,
         &tokens_used,
         deadline,
     ))
-    .await
-    {
-        Ok(plan) => plan,
-        Err(code) => {
-            return fail_run(run, &code, tokens_used.load(Ordering::Relaxed)).await;
-        }
+    .await?
+    else {
+        return Ok(run);
     };
-
-    let plan_json = serde_json::to_string(&plan).unwrap_or_else(|_| "[]".to_string());
-    update!(run {
-        plan_json_encrypted: Some(plan_json),
-    })
-    .await?;
+    let allow_proposals = prepared.allow_proposals;
+    let plan = prepared.subtasks;
 
     let mut subtasks = Vec::with_capacity(plan.len());
     for item in &plan {
@@ -164,6 +176,7 @@ pub async fn execute_run_with_budgets(
                     item.agent_type,
                     &item.objective,
                     linked_case_id,
+                    allow_proposals,
                     &b,
                     &tokens,
                     deadline,
@@ -221,6 +234,111 @@ pub async fn execute_run_with_budgets(
     .await?;
 
     Ok(run)
+}
+
+async fn prepare_plan(
+    provider: &dyn LlmProvider,
+    run: &mut AgentRun,
+    prompt: &str,
+    linked_case_id: Option<i64>,
+    budgets: &RuntimeBudgets,
+    tokens_used: &AtomicU64,
+    deadline: Instant,
+) -> laravel::Result<Option<PreparedPlan>> {
+    if run.plan_approved_at.is_some() {
+        let Some(raw_plan) = run.plan_json_encrypted.as_deref() else {
+            mark_run_failed(run, "invalid_plan", tokens_used.load(Ordering::Relaxed)).await?;
+            return Ok(None);
+        };
+        let Ok(parsed) = serde_json::from_str::<Vec<SubtaskPlan>>(raw_plan) else {
+            mark_run_failed(run, "invalid_plan", tokens_used.load(Ordering::Relaxed)).await?;
+            return Ok(None);
+        };
+        if parsed.is_empty() || parsed.len() > budgets.max_subtasks {
+            mark_run_failed(run, "invalid_plan", tokens_used.load(Ordering::Relaxed)).await?;
+            return Ok(None);
+        }
+        return Ok(Some(PreparedPlan {
+            subtasks: parsed,
+            allow_proposals: !run.plan_auto_approved,
+        }));
+    }
+
+    let plan = match Box::pin(run_orchestrator(
+        provider,
+        run,
+        prompt,
+        linked_case_id,
+        budgets,
+        tokens_used,
+        deadline,
+    ))
+    .await
+    {
+        Ok(plan) => plan,
+        Err(code) => {
+            mark_run_failed(run, &code, tokens_used.load(Ordering::Relaxed)).await?;
+            return Ok(None);
+        }
+    };
+
+    let plan_json = serde_json::to_string(&plan).unwrap_or_else(|_| "[]".to_string());
+    let next_revision = run.plan_revision + 1;
+
+    create!(AgentPlanRevision {
+        firm_id: run.firm_id,
+        run_id: run.id,
+        user_id: run.user_id,
+        revision: next_revision,
+        action: "planned".to_string(),
+        before_plan_encrypted: None::<String>,
+        after_plan_encrypted: plan_json.clone(),
+        created_at: laravel::now().timestamp(),
+    })
+    .await?;
+
+    if !firm_auto_run_read_only(run.firm_id).await? {
+        update!(run {
+            status: RUN_STATUS_AWAITING_APPROVAL.to_string(),
+            plan_json_encrypted: Some(plan_json),
+            plan_revision: next_revision,
+            tokens_used: tokens_used.load(Ordering::Relaxed) as i64,
+        })
+        .await?;
+        return Ok(None);
+    }
+
+    let approved_at = laravel::now().timestamp();
+    update!(run {
+        plan_json_encrypted: Some(plan_json),
+        plan_revision: next_revision,
+        plan_approved_by_id: Some(run.user_id),
+        plan_approved_at: Some(approved_at),
+        plan_auto_approved: true,
+    })
+    .await?;
+    Ok(Some(PreparedPlan {
+        subtasks: plan,
+        allow_proposals: false,
+    }))
+}
+
+async fn mark_run_failed(run: &mut AgentRun, error_code: &str, total_tokens: u64) -> laravel::Result<()> {
+    update!(run {
+        status: RUN_STATUS_FAILED.to_string(),
+        error_code: Some(error_code.to_string()),
+        tokens_used: total_tokens as i64,
+        finished_at: Some(laravel::now().timestamp()),
+    })
+    .await?;
+    Ok(())
+}
+
+async fn firm_auto_run_read_only(firm_id: i64) -> laravel::Result<bool> {
+    let firm = Firm::find(firm_id).await?;
+    Ok(firm
+        .and_then(|f| f.public_site_identity)
+        .is_some_and(|identity| identity.erp_ai_auto_run_read_only))
 }
 
 async fn fail_run(mut run: AgentRun, error_code: &str, total_tokens: u64) -> laravel::Result<AgentRun> {
@@ -347,6 +465,7 @@ async fn run_subtask(
     agent_type: SubagentType,
     objective: &str,
     linked_case_id: Option<i64>,
+    allow_proposals: bool,
     budgets: &RuntimeBudgets,
     run_tokens_used: &AtomicU64,
     deadline: Instant,
@@ -368,7 +487,11 @@ async fn run_subtask(
         AgentTurn::Message(AgentMessage::text(MessageRole::System, agent_type.system_prompt())),
         AgentTurn::Message(AgentMessage::text(MessageRole::User, user_prompt)),
     ];
-    let tools = tool_definitions_for(agent_type);
+    let tools = if allow_proposals {
+        tool_definitions_for(agent_type)
+    } else {
+        read_only_tool_definitions_for(agent_type)
+    };
     let mut citations = Vec::new();
     let mut subtask_tokens: u64 = 0;
 
@@ -494,7 +617,7 @@ async fn run_subtask(
 
         let embedding_model = laravel::config().section::<Gemini>().embedding_model();
         for call in &completion.tool_calls {
-            match Box::pin(execute_tool(
+            match Box::pin(execute_tool_with_mode(
                 user,
                 run.firm_id,
                 run.id,
@@ -504,6 +627,7 @@ async fn run_subtask(
                 provider,
                 &embedding_model,
                 call,
+                allow_proposals,
             ))
             .await
             {

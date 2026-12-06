@@ -225,6 +225,26 @@ pub fn routes(route: &mut Router) {
             "/erp/juridico/agentes/{id}/runs/{run_id}/auditoria.csv",
             law::agent_audits::export_csv,
         );
+        route.put(
+            "/erp/juridico/agentes/{session_id}/runs/{run_id}/plan",
+            law::agents::update_plan,
+        );
+        route.post(
+            "/erp/juridico/agentes/{session_id}/runs/{run_id}/plan/aprovar",
+            law::agents::approve_plan,
+        );
+        route.post(
+            "/erp/juridico/agentes/{session_id}/runs/{run_id}/plan/cancelar",
+            law::agents::cancel_plan,
+        );
+        route.post(
+            "/erp/juridico/agentes/{session_id}/propostas/{proposal_id}/aprovar",
+            law::agents::approve_proposal,
+        );
+        route.post(
+            "/erp/juridico/agentes/{session_id}/propostas/{proposal_id}/rejeitar",
+            law::agents::reject_proposal,
+        );
         // Sealed cases and court credentials vault (#28)
         route.post("/erp/juridico/cases/{id}/membros", law::case_members::store);
         route.delete("/erp/juridico/cases/{id}/membros/{user_id}", law::case_members::destroy);
@@ -361,6 +381,10 @@ pub fn routes(route: &mut Router) {
             adm::site_identity::set_website_assistant,
         );
         route.post("/adm/site-identity/{firm_id}/erp-ai", adm::site_identity::set_erp_ai);
+        route.post(
+            "/adm/site-identity/{firm_id}/erp-ai-auto-run",
+            adm::site_identity::set_erp_ai_auto_run,
+        );
         route.get("/adm/users", adm::users::index);
         route.patch("/adm/lead-distribution", adm::users::update_distribution);
         route.patch(

@@ -9,15 +9,23 @@ use laravel::model::create;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::models::agent_runtime::{
+    PROPOSAL_KIND_CREATE_TASK, PROPOSAL_KIND_PROPOSE_MEMORY, PROPOSAL_KIND_SAVE_VAULT_DRAFT,
+};
+use crate::models::firm_memory::{SCOPE_FIRM, SCOPE_PERSONAL};
 use crate::models::rag_chunk::{SOURCE_FIRM_MEMORY, SOURCE_LEGAL_CASE, SOURCE_PUBLICATION, SOURCE_VAULT_DOCUMENT};
 use crate::models::{
-    AgentToolCall, CaseExpense, CaseFeeAgreement, CaseFeeEvent, Deadline, DeadlinePolicy, FinancePolicy, Publication,
-    PublicationPolicy, User, VaultDocument, VaultDocumentPolicy,
+    AgentRun, AgentToolCall, CaseExpense, CaseFeeAgreement, CaseFeeEvent, Deadline, DeadlinePolicy, FinancePolicy,
+    Publication, PublicationPolicy, User, VaultDocument, VaultDocumentPolicy,
 };
 use crate::services::agents::{DEFAULT_EMBEDDING_DIMENSIONS, LlmProvider, ToolCall, ToolDefinition};
 use crate::services::rag::{self, SearchFilters};
+use crate::services::vault::DOCUMENT_KINDS;
 
 use super::case_context::{CaseAccess, SEALED_PLACEHOLDER, can_view_cases, resolve_case};
+use super::proposals::{
+    CreateTaskProposalPayload, ProposeMemoryProposalPayload, SaveVaultDraftProposalPayload, record_proposal,
+};
 use super::registry::SubagentType;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -36,10 +44,26 @@ pub struct ToolExecutionOutput {
     pub touched_case_ids: Vec<i64>,
 }
 
+pub fn is_proposal_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "propose_case_task" | "propose_vault_draft" | "propose_firm_memory"
+    )
+}
+
 pub fn tool_definitions_for(agent_type: SubagentType) -> Vec<ToolDefinition> {
     agent_type
         .allowed_tools()
         .iter()
+        .filter_map(|name| tool_definition(name))
+        .collect()
+}
+
+pub fn read_only_tool_definitions_for(agent_type: SubagentType) -> Vec<ToolDefinition> {
+    agent_type
+        .allowed_tools()
+        .iter()
+        .filter(|name| !is_proposal_tool(name))
         .filter_map(|name| tool_definition(name))
         .collect()
 }
@@ -97,6 +121,52 @@ fn tool_definition(name: &str) -> Option<ToolDefinition> {
                 "required": ["query"]
             }),
         }),
+        "propose_case_task" => Some(ToolDefinition {
+            name: name.to_string(),
+            description: "Propõe a criação de uma tarefa/lembrete vinculada a um processo (requer aprovação humana)."
+                .to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "legal_case_id": { "type": "integer", "description": "ID do processo no ERP" },
+                    "title": { "type": "string", "description": "Título da tarefa (até 255 caracteres)" },
+                    "description": { "type": "string", "description": "Descrição opcional da tarefa" },
+                    "priority": { "type": "string", "enum": ["low", "normal", "high"] },
+                    "due_on": { "type": "string", "description": "Data prevista opcional (YYYY-MM-DD)" }
+                },
+                "required": ["legal_case_id", "title"]
+            }),
+        }),
+        "propose_vault_draft" => Some(ToolDefinition {
+            name: name.to_string(),
+            description: "Propõe salvar um rascunho de texto como documento no Cofre vinculado ao processo (requer aprovação humana)."
+                .to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "legal_case_id": { "type": "integer", "description": "ID do processo no ERP" },
+                    "title": { "type": "string", "description": "Título do documento (até 255 caracteres)" },
+                    "kind": { "type": "string", "enum": ["contract", "petition", "power_of_attorney", "evidence", "receipt", "other"] },
+                    "content": { "type": "string", "description": "Texto integral do rascunho" }
+                },
+                "required": ["legal_case_id", "title", "content"]
+            }),
+        }),
+        "propose_firm_memory" => Some(ToolDefinition {
+            name: name.to_string(),
+            description: "Propõe uma nova entrada na Memória do Escritório (requer aprovação humana)."
+                .to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "title": { "type": "string", "description": "Título da entrada (até 160 caracteres)" },
+                    "content": { "type": "string", "description": "Conteúdo da entrada (até 4000 caracteres)" },
+                    "scope": { "type": "string", "enum": ["firm", "personal"] },
+                    "legal_case_id": { "type": "integer", "description": "ID opcional do processo relacionado" }
+                },
+                "required": ["title", "content"]
+            }),
+        }),
         _ => None,
     }
 }
@@ -112,6 +182,34 @@ pub async fn execute_tool(
     provider: &dyn LlmProvider,
     embedding_model: &str,
     call: &ToolCall,
+) -> laravel::Result<ToolExecutionOutput> {
+    execute_tool_with_mode(
+        user,
+        firm_id,
+        run_id,
+        subtask_id,
+        agent_type,
+        default_case_id,
+        provider,
+        embedding_model,
+        call,
+        true,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn execute_tool_with_mode(
+    user: &User,
+    firm_id: i64,
+    run_id: i64,
+    subtask_id: i64,
+    agent_type: SubagentType,
+    default_case_id: Option<i64>,
+    provider: &dyn LlmProvider,
+    embedding_model: &str,
+    call: &ToolCall,
+    allow_proposals: bool,
 ) -> laravel::Result<ToolExecutionOutput> {
     let requested_case_id = call
         .arguments
@@ -130,8 +228,28 @@ pub async fn execute_tool(
             citations: Vec::new(),
             touched_case_ids: Vec::new(),
         }
+    } else if is_proposal_tool(&call.name) && !allow_proposals {
+        ToolExecutionOutput {
+            outcome: "denied",
+            result: json!({
+                "error": "Ferramentas de proposta estão desabilitadas no modo de execução automática somente leitura."
+            }),
+            citations: Vec::new(),
+            touched_case_ids: Vec::new(),
+        }
     } else if call.name == "buscar_documentos" {
         execute_rag_search(user, firm_id, provider, embedding_model, requested_case_id, call).await?
+    } else if is_proposal_tool(&call.name) {
+        Box::pin(execute_proposal_tool(
+            user,
+            firm_id,
+            run_id,
+            subtask_id,
+            agent_type,
+            requested_case_id,
+            call,
+        ))
+        .await?
     } else if let Some(case_id) = requested_case_id {
         execute_case_tool(user, firm_id, &call.name, case_id).await?
     } else {
@@ -634,4 +752,226 @@ async fn execute_rag_search(
         citations,
         touched_case_ids,
     })
+}
+
+async fn execute_proposal_tool(
+    user: &User,
+    firm_id: i64,
+    run_id: i64,
+    subtask_id: i64,
+    agent_type: SubagentType,
+    requested_case_id: Option<i64>,
+    call: &ToolCall,
+) -> laravel::Result<ToolExecutionOutput> {
+    let Some(run) = AgentRun::query()
+        .filter(AgentRun::firm_id.eq(firm_id) & AgentRun::id.eq(run_id))
+        .first()
+        .await?
+    else {
+        return Ok(ToolExecutionOutput {
+            outcome: "not_found",
+            result: json!({ "error": "Execução não encontrada." }),
+            citations: Vec::new(),
+            touched_case_ids: Vec::new(),
+        });
+    };
+
+    if run.plan_auto_approved {
+        return Ok(ToolExecutionOutput {
+            outcome: "denied",
+            result: json!({
+                "error": "Ferramentas de proposta estão desabilitadas no modo de execução automática somente leitura."
+            }),
+            citations: Vec::new(),
+            touched_case_ids: Vec::new(),
+        });
+    }
+
+    if let Some(case_id) = requested_case_id {
+        match resolve_case(user, firm_id, case_id).await? {
+            CaseAccess::NotFound => {
+                return Ok(ToolExecutionOutput {
+                    outcome: "not_found",
+                    result: json!({ "error": "Processo não encontrado." }),
+                    citations: Vec::new(),
+                    touched_case_ids: Vec::new(),
+                });
+            }
+            CaseAccess::Sealed { id } => {
+                return Ok(ToolExecutionOutput {
+                    outcome: "sealed_placeholder",
+                    result: json!({
+                        "legal_case_id": id,
+                        "sealed": true,
+                        "message": SEALED_PLACEHOLDER,
+                    }),
+                    citations: Vec::new(),
+                    touched_case_ids: vec![id],
+                });
+            }
+            CaseAccess::Open(_) => {}
+        }
+    }
+
+    match call.name.as_str() {
+        "propose_case_task" => {
+            let Some(case_id) = requested_case_id else {
+                return Ok(proposal_error("Informe legal_case_id para propor uma tarefa."));
+            };
+            let title = str_arg(call, "title").unwrap_or_default();
+            if title.is_empty() || title.len() > 255 {
+                return Ok(proposal_error("Informe um título válido (até 255 caracteres)."));
+            }
+            let priority = match str_arg(call, "priority").as_deref() {
+                Some("low") => "low".to_string(),
+                Some("high") => "high".to_string(),
+                _ => "normal".to_string(),
+            };
+            let payload = CreateTaskProposalPayload {
+                legal_case_id: case_id,
+                title: title.clone(),
+                description: str_arg(call, "description"),
+                priority,
+                due_on: str_arg(call, "due_on"),
+            };
+            let payload_json = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
+            let proposal = record_proposal(
+                firm_id,
+                run.session_id,
+                run_id,
+                subtask_id,
+                Some(case_id),
+                agent_type.as_str(),
+                PROPOSAL_KIND_CREATE_TASK,
+                &format!("Criar tarefa: {title}"),
+                &payload_json,
+            )
+            .await?;
+
+            Ok(ToolExecutionOutput {
+                outcome: "ok",
+                result: json!({
+                    "proposal_id": proposal.id,
+                    "status": "pending_approval",
+                    "kind": PROPOSAL_KIND_CREATE_TASK,
+                    "legal_case_id": case_id,
+                    "title": title,
+                }),
+                citations: Vec::new(),
+                touched_case_ids: vec![case_id],
+            })
+        }
+        "propose_vault_draft" => {
+            let Some(case_id) = requested_case_id else {
+                return Ok(proposal_error(
+                    "Informe legal_case_id para propor um rascunho no Cofre.",
+                ));
+            };
+            let title = str_arg(call, "title").unwrap_or_default();
+            let content = str_arg(call, "content").unwrap_or_default();
+            if title.is_empty() || title.len() > 255 || content.is_empty() {
+                return Ok(proposal_error(
+                    "Informe título (até 255 caracteres) e conteúdo do rascunho.",
+                ));
+            }
+            let kind = str_arg(call, "kind")
+                .filter(|k| DOCUMENT_KINDS.contains(&k.as_str()))
+                .unwrap_or_else(|| "other".to_string());
+            let payload = SaveVaultDraftProposalPayload {
+                legal_case_id: case_id,
+                title: title.clone(),
+                kind,
+                content,
+            };
+            let payload_json = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
+            let proposal = record_proposal(
+                firm_id,
+                run.session_id,
+                run_id,
+                subtask_id,
+                Some(case_id),
+                agent_type.as_str(),
+                PROPOSAL_KIND_SAVE_VAULT_DRAFT,
+                &format!("Salvar rascunho no Cofre: {title}"),
+                &payload_json,
+            )
+            .await?;
+
+            Ok(ToolExecutionOutput {
+                outcome: "ok",
+                result: json!({
+                    "proposal_id": proposal.id,
+                    "status": "pending_approval",
+                    "kind": PROPOSAL_KIND_SAVE_VAULT_DRAFT,
+                    "legal_case_id": case_id,
+                    "title": title,
+                }),
+                citations: Vec::new(),
+                touched_case_ids: vec![case_id],
+            })
+        }
+        "propose_firm_memory" => {
+            let title = str_arg(call, "title").unwrap_or_default();
+            let content = str_arg(call, "content").unwrap_or_default();
+            if title.is_empty() || title.len() > 160 || content.is_empty() || content.len() > 4000 {
+                return Ok(proposal_error(
+                    "Informe título (até 160 caracteres) e conteúdo (até 4000 caracteres).",
+                ));
+            }
+            let scope = match str_arg(call, "scope").as_deref() {
+                Some(SCOPE_PERSONAL) => SCOPE_PERSONAL.to_string(),
+                _ => SCOPE_FIRM.to_string(),
+            };
+            let payload = ProposeMemoryProposalPayload {
+                title: title.clone(),
+                content,
+                scope,
+                legal_case_id: requested_case_id,
+            };
+            let payload_json = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
+            let proposal = record_proposal(
+                firm_id,
+                run.session_id,
+                run_id,
+                subtask_id,
+                requested_case_id,
+                agent_type.as_str(),
+                PROPOSAL_KIND_PROPOSE_MEMORY,
+                &format!("Adicionar à memória do escritório: {title}"),
+                &payload_json,
+            )
+            .await?;
+
+            Ok(ToolExecutionOutput {
+                outcome: "ok",
+                result: json!({
+                    "proposal_id": proposal.id,
+                    "status": "pending_approval",
+                    "kind": PROPOSAL_KIND_PROPOSE_MEMORY,
+                    "title": title,
+                }),
+                citations: Vec::new(),
+                touched_case_ids: requested_case_id.into_iter().collect(),
+            })
+        }
+        _ => Ok(proposal_error("Ferramenta de proposta desconhecida.")),
+    }
+}
+
+fn str_arg(call: &ToolCall, key: &str) -> Option<String> {
+    call.arguments
+        .get(key)
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn proposal_error(message: &str) -> ToolExecutionOutput {
+    ToolExecutionOutput {
+        outcome: "error",
+        result: json!({ "error": message }),
+        citations: Vec::new(),
+        touched_case_ids: Vec::new(),
+    }
 }

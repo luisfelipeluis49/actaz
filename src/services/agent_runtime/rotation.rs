@@ -28,6 +28,22 @@ struct EncryptedSubtaskRow {
     output_encrypted: Option<Encrypted<String>>,
 }
 
+#[derive(FromRow)]
+struct EncryptedPlanRevisionRow {
+    id: i64,
+    firm_id: i64,
+    before_plan_encrypted: Option<Encrypted<String>>,
+    after_plan_encrypted: Encrypted<String>,
+}
+
+#[derive(FromRow)]
+struct EncryptedProposalRow {
+    id: i64,
+    firm_id: i64,
+    title_encrypted: Encrypted<String>,
+    payload_encrypted: Encrypted<String>,
+}
+
 pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
     let mut total = 0;
 
@@ -71,6 +87,21 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
         rotated
     })
     .await?;
+
+    total += db::transaction(async |tx| {
+        tx.query("SELECT set_config('actaz.agent_key_rotation', 'on', true)")
+            .select_one()
+            .await?;
+        let rotated = rotate_plan_revisions(tx).await;
+        let _ = tx
+            .query("SELECT set_config('actaz.agent_key_rotation', 'off', true)")
+            .select_one()
+            .await;
+        rotated
+    })
+    .await?;
+
+    total += db::transaction(rotate_proposals).await?;
 
     Ok(total)
 }
@@ -191,8 +222,6 @@ fn rewrap(value: Option<Encrypted<String>>) -> laravel::Result<Option<String>> {
         .transpose()
 }
 
-/// Scrubs encrypted payloads in agent runs and sessions that either link directly to
-/// `(firm_id, case_id)` or touched that case via `agent_tool_call_cases`.
 pub async fn scrub_runs_for_case(firm_id: i64, case_id: i64, placeholder: &str) -> laravel::Result<()> {
     let scrubbed = crypt::encrypt_string(placeholder)?;
 
@@ -263,6 +292,34 @@ pub async fn scrub_runs_for_case(firm_id: i64, case_id: i64, placeholder: &str) 
         .update()
         .await?;
 
+        db::query!(
+            "UPDATE agent_plan_revisions pr SET before_plan_encrypted = NULL, after_plan_encrypted = {scrubbed}
+             FROM agent_runs r
+             WHERE pr.run_id = r.id AND pr.firm_id = r.firm_id AND r.firm_id = {firm_id}
+               AND (r.legal_case_id = {case_id} OR EXISTS (
+                   SELECT 1 FROM agent_tool_call_cases tcc
+                   WHERE tcc.firm_id = r.firm_id AND tcc.run_id = r.id AND tcc.legal_case_id = {case_id}
+               ) OR EXISTS (
+                   SELECT 1 FROM agent_proposals p
+                   WHERE p.firm_id = r.firm_id AND p.run_id = r.id AND p.legal_case_id = {case_id}
+               ))"
+        )
+        .update()
+        .await?;
+
+        db::query!(
+            "UPDATE agent_proposals p SET title_encrypted = {scrubbed}, payload_encrypted = {scrubbed},
+                 updated_at = now() AT TIME ZONE 'UTC'
+             FROM agent_runs r
+             WHERE p.run_id = r.id AND p.firm_id = r.firm_id AND r.firm_id = {firm_id}
+               AND (r.legal_case_id = {case_id} OR p.legal_case_id = {case_id} OR EXISTS (
+                   SELECT 1 FROM agent_tool_call_cases tcc
+                   WHERE tcc.firm_id = r.firm_id AND tcc.run_id = r.id AND tcc.legal_case_id = {case_id}
+               ))"
+        )
+        .update()
+        .await?;
+
         Ok::<(), laravel::Error>(())
     }
     .await;
@@ -272,4 +329,80 @@ pub async fn scrub_runs_for_case(firm_id: i64, case_id: i64, placeholder: &str) 
         .await;
 
     result
+}
+
+async fn rotate_plan_revisions(tx: &mut AnyTransaction<'_>) -> laravel::Result<u64> {
+    let mut after_id = 0;
+    let mut rotated = 0;
+    loop {
+        let rows = tx
+            .query(
+                "SELECT id, firm_id, before_plan_encrypted, after_plan_encrypted
+                 FROM agent_plan_revisions WHERE id > $1 ORDER BY id LIMIT 100 FOR UPDATE",
+            )
+            .bind(after_id)
+            .select_as::<EncryptedPlanRevisionRow>()
+            .await?;
+        if rows.is_empty() {
+            return Ok(rotated);
+        }
+        for row in rows {
+            after_id = row.id;
+            let before = rewrap(row.before_plan_encrypted)?;
+            let after = rewrap(Some(row.after_plan_encrypted))?;
+            if before.is_some() || after.is_some() {
+                tx.query(
+                    "UPDATE agent_plan_revisions
+                     SET before_plan_encrypted = COALESCE($1, before_plan_encrypted),
+                         after_plan_encrypted = COALESCE($2, after_plan_encrypted)
+                     WHERE firm_id = $3 AND id = $4",
+                )
+                .bind(before)
+                .bind(after)
+                .bind(row.firm_id)
+                .bind(row.id)
+                .update()
+                .await?;
+                rotated += 1;
+            }
+        }
+    }
+}
+
+async fn rotate_proposals(tx: &mut AnyTransaction<'_>) -> laravel::Result<u64> {
+    let mut after_id = 0;
+    let mut rotated = 0;
+    loop {
+        let rows = tx
+            .query(
+                "SELECT id, firm_id, title_encrypted, payload_encrypted
+                 FROM agent_proposals WHERE id > $1 ORDER BY id LIMIT 100 FOR UPDATE",
+            )
+            .bind(after_id)
+            .select_as::<EncryptedProposalRow>()
+            .await?;
+        if rows.is_empty() {
+            return Ok(rotated);
+        }
+        for row in rows {
+            after_id = row.id;
+            let title = rewrap(Some(row.title_encrypted))?;
+            let payload = rewrap(Some(row.payload_encrypted))?;
+            if title.is_some() || payload.is_some() {
+                tx.query(
+                    "UPDATE agent_proposals
+                     SET title_encrypted = COALESCE($1, title_encrypted),
+                         payload_encrypted = COALESCE($2, payload_encrypted)
+                     WHERE firm_id = $3 AND id = $4",
+                )
+                .bind(title)
+                .bind(payload)
+                .bind(row.firm_id)
+                .bind(row.id)
+                .update()
+                .await?;
+                rotated += 1;
+            }
+        }
+    }
 }

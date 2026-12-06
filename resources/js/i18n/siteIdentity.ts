@@ -35,6 +35,16 @@ export const siteIdentityText = {
         disableAction: 'Desativar IA no ERP',
         confirmed: 'Confirmado para a IA no ERP em',
         notConfirmed: 'Confirmação da IA no ERP ainda não registrada.',
+        autoRunTitle: 'Executar sem revisão de plano',
+        autoRunDetails:
+            'Quando ativo, planos somente de leitura são executados imediatamente sem aguardar aprovação prévia. Ações propostas (tarefas, Cofre e memória) continuam exigindo aprovação humana.',
+        autoRunEnabledStatus: 'Execução automática de planos somente leitura ativa.',
+        autoRunDisabledStatus: 'Revisão obrigatória do plano ativa (padrão).',
+        autoRunEnableAction: 'Ativar execução sem revisão de plano',
+        autoRunDisableAction: 'Exigir revisão de plano antes da execução',
+        autoRunConfirmLabel:
+            'Confirmo que planos somente de leitura serão executados automaticamente, sem revisão prévia de plano.',
+        autoRunConfirmed: 'Execução automática confirmada em',
     },
     assistantPrivacy: {
         enabled:

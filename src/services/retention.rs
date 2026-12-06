@@ -337,6 +337,36 @@ async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) -> laravel::R
         .update()
         .await?;
         db::query!(
+            "UPDATE agent_plan_revisions pr SET before_plan_encrypted = NULL, after_plan_encrypted = {scrubbed_agent_payload} \
+             FROM agent_runs r, legal_cases c \
+             WHERE pr.run_id = r.id AND pr.firm_id = r.firm_id AND r.firm_id = c.firm_id \
+               AND (r.legal_case_id = c.id OR EXISTS ( \
+                   SELECT 1 FROM agent_tool_call_cases tcc \
+                   WHERE tcc.firm_id = r.firm_id AND tcc.run_id = r.id AND tcc.legal_case_id = c.id \
+               ) OR EXISTS ( \
+                   SELECT 1 FROM agent_proposals p \
+                   WHERE p.firm_id = r.firm_id AND p.run_id = r.id AND p.legal_case_id = c.id \
+               )) \
+               AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL AND c.closed_on < {cutoff} \
+               AND ({case_id}::bigint IS NULL OR (c.id = {case_id} AND c.firm_id = {firm_id}))"
+        )
+        .update()
+        .await?;
+        db::query!(
+            "UPDATE agent_proposals p SET title_encrypted = {scrubbed_agent_payload}, payload_encrypted = {scrubbed_agent_payload}, \
+             updated_at = now() AT TIME ZONE 'UTC' \
+             FROM agent_runs r, legal_cases c \
+             WHERE p.run_id = r.id AND p.firm_id = r.firm_id AND p.firm_id = c.firm_id \
+               AND (r.legal_case_id = c.id OR p.legal_case_id = c.id OR EXISTS ( \
+                   SELECT 1 FROM agent_tool_call_cases tcc \
+                   WHERE tcc.firm_id = r.firm_id AND tcc.run_id = r.id AND tcc.legal_case_id = c.id \
+               )) \
+               AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL AND c.closed_on < {cutoff} \
+               AND ({case_id}::bigint IS NULL OR (c.id = {case_id} AND c.firm_id = {firm_id}))"
+        )
+        .update()
+        .await?;
+        db::query!(
             "UPDATE agent_messages m SET content_encrypted = {scrubbed_agent_payload} \
              FROM agent_runs r, legal_cases c \
              WHERE m.run_id = r.id AND m.firm_id = r.firm_id \
