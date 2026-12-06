@@ -1,0 +1,192 @@
+//! Key rotation for encrypted agent runtime tables (`sealed:rotate-keys`, ADR 0048).
+
+use laravel::crypt::{self, Encrypted};
+use laravel::db::{self, AnyTransaction, FromRow};
+
+#[derive(FromRow)]
+struct EncryptedSingle {
+    id: i64,
+    firm_id: i64,
+    value: Option<Encrypted<String>>,
+}
+
+#[derive(FromRow)]
+struct EncryptedRunRow {
+    id: i64,
+    firm_id: i64,
+    prompt_encrypted: Encrypted<String>,
+    plan_json_encrypted: Option<Encrypted<String>>,
+    answer_encrypted: Option<Encrypted<String>>,
+    citations_json_encrypted: Option<Encrypted<String>>,
+}
+
+#[derive(FromRow)]
+struct EncryptedSubtaskRow {
+    id: i64,
+    firm_id: i64,
+    objective_encrypted: Encrypted<String>,
+    output_encrypted: Option<Encrypted<String>>,
+}
+
+pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
+    let mut total = 0;
+
+    total += db::transaction(async |tx| {
+        rotate_single_column(
+            tx,
+            "SELECT id, firm_id, title_encrypted AS value FROM agent_sessions WHERE id > $1 ORDER BY id LIMIT 100 FOR UPDATE",
+            "UPDATE agent_sessions SET title_encrypted = $1 WHERE firm_id = $2 AND id = $3",
+        )
+        .await
+    })
+    .await?;
+
+    total += db::transaction(rotate_runs).await?;
+    total += db::transaction(rotate_subtasks).await?;
+
+    total += db::transaction(async |tx| {
+        rotate_single_column(
+            tx,
+            "SELECT id, firm_id, content_encrypted AS value FROM agent_messages WHERE id > $1 ORDER BY id LIMIT 100 FOR UPDATE",
+            "UPDATE agent_messages SET content_encrypted = $1 WHERE firm_id = $2 AND id = $3",
+        )
+        .await
+    })
+    .await?;
+
+    total += db::transaction(async |tx| {
+        tx.query("SELECT set_config('actaz.agent_key_rotation', 'on', true)")
+            .select_one()
+            .await?;
+        let rotated = rotate_single_column(
+            tx,
+            "SELECT id, firm_id, result_encrypted AS value FROM agent_tool_calls WHERE id > $1 AND result_encrypted IS NOT NULL ORDER BY id LIMIT 100 FOR UPDATE",
+            "UPDATE agent_tool_calls SET result_encrypted = $1 WHERE firm_id = $2 AND id = $3",
+        )
+        .await;
+        let _ = tx
+            .query("SELECT set_config('actaz.agent_key_rotation', 'off', true)")
+            .select_one()
+            .await;
+        rotated
+    })
+    .await?;
+
+    Ok(total)
+}
+
+async fn rotate_single_column(
+    tx: &mut AnyTransaction<'_>,
+    select: &'static str,
+    update: &'static str,
+) -> laravel::Result<u64> {
+    let mut after_id = 0;
+    let mut rotated = 0;
+    loop {
+        let rows = tx.query(select).bind(after_id).select_as::<EncryptedSingle>().await?;
+        if rows.is_empty() {
+            return Ok(rotated);
+        }
+        for row in rows {
+            after_id = row.id;
+            if let Some(rewrapped) = rewrap(row.value)? {
+                tx.query(update)
+                    .bind(rewrapped)
+                    .bind(row.firm_id)
+                    .bind(row.id)
+                    .update()
+                    .await?;
+                rotated += 1;
+            }
+        }
+    }
+}
+
+async fn rotate_runs(tx: &mut AnyTransaction<'_>) -> laravel::Result<u64> {
+    let mut after_id = 0;
+    let mut rotated = 0;
+    loop {
+        let rows = tx
+            .query(
+                "SELECT id, firm_id, prompt_encrypted, plan_json_encrypted, answer_encrypted, citations_json_encrypted
+                 FROM agent_runs WHERE id > $1 ORDER BY id LIMIT 100 FOR UPDATE",
+            )
+            .bind(after_id)
+            .select_as::<EncryptedRunRow>()
+            .await?;
+        if rows.is_empty() {
+            return Ok(rotated);
+        }
+        for row in rows {
+            after_id = row.id;
+            let prompt = rewrap(Some(row.prompt_encrypted))?;
+            let plan = rewrap(row.plan_json_encrypted)?;
+            let answer = rewrap(row.answer_encrypted)?;
+            let citations = rewrap(row.citations_json_encrypted)?;
+            if prompt.is_some() || plan.is_some() || answer.is_some() || citations.is_some() {
+                tx.query(
+                    "UPDATE agent_runs
+                     SET prompt_encrypted = COALESCE($1, prompt_encrypted),
+                         plan_json_encrypted = COALESCE($2, plan_json_encrypted),
+                         answer_encrypted = COALESCE($3, answer_encrypted),
+                         citations_json_encrypted = COALESCE($4, citations_json_encrypted)
+                     WHERE firm_id = $5 AND id = $6",
+                )
+                .bind(prompt)
+                .bind(plan)
+                .bind(answer)
+                .bind(citations)
+                .bind(row.firm_id)
+                .bind(row.id)
+                .update()
+                .await?;
+                rotated += 1;
+            }
+        }
+    }
+}
+
+async fn rotate_subtasks(tx: &mut AnyTransaction<'_>) -> laravel::Result<u64> {
+    let mut after_id = 0;
+    let mut rotated = 0;
+    loop {
+        let rows = tx
+            .query(
+                "SELECT id, firm_id, objective_encrypted, output_encrypted
+                 FROM agent_subtasks WHERE id > $1 ORDER BY id LIMIT 100 FOR UPDATE",
+            )
+            .bind(after_id)
+            .select_as::<EncryptedSubtaskRow>()
+            .await?;
+        if rows.is_empty() {
+            return Ok(rotated);
+        }
+        for row in rows {
+            after_id = row.id;
+            let objective = rewrap(Some(row.objective_encrypted))?;
+            let output = rewrap(row.output_encrypted)?;
+            if objective.is_some() || output.is_some() {
+                tx.query(
+                    "UPDATE agent_subtasks
+                     SET objective_encrypted = COALESCE($1, objective_encrypted),
+                         output_encrypted = COALESCE($2, output_encrypted)
+                     WHERE firm_id = $3 AND id = $4",
+                )
+                .bind(objective)
+                .bind(output)
+                .bind(row.firm_id)
+                .bind(row.id)
+                .update()
+                .await?;
+                rotated += 1;
+            }
+        }
+    }
+}
+
+fn rewrap(value: Option<Encrypted<String>>) -> laravel::Result<Option<String>> {
+    value
+        .filter(Encrypted::uses_previous_key)
+        .map(|value| crypt::encrypt_string(value.as_str()))
+        .transpose()
+}

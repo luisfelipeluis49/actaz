@@ -9,10 +9,12 @@ use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use crate::events::ContactCreated;
-use crate::models::contact_consent::{ConsentPurpose, ContactConsent, ContactConsentPolicy};
+use crate::events::{ContactCreated, ContactInteractionLogged};
+use crate::models::contact_consent::{ConsentPurpose, ContactConsent, ContactConsentPolicy, normalize_email};
+use crate::models::contact_interaction::ContactInteraction;
 use crate::models::{Contact, Firm, User, record_activity};
 use crate::services::crm_funnel;
+use crate::support::br_phone::normalize_phone;
 use crate::support::i18n::SITE_INTAKE_UNAVAILABLE_PT_BR;
 
 #[derive(Deserialize)]
@@ -80,6 +82,7 @@ impl IntakeChannel {
 }
 
 pub struct LeadIntake {
+    pub practice_area: Option<String>,
     pub name: String,
     pub email: Option<String>,
     pub phone: Option<String>,
@@ -91,6 +94,14 @@ pub struct LeadIntake {
 
 pub async fn record(firm_id: i64, channel: IntakeChannel, intake: LeadIntake) -> laravel::Result<Contact> {
     intake.consents.validate()?;
+    let authorized_address = intake.email.as_deref().and_then(normalize_email);
+    let practice_area = intake.practice_area.clone().unwrap_or_else(|| "outro".to_owned());
+    if !crate::models::opportunity::PRACTICE_AREAS.contains(&practice_area.as_str()) {
+        return Err(crm_funnel::field_error(
+            "practice_area",
+            "Selecione uma área do assunto válida.",
+        ));
+    }
     let now = laravel::now();
     let requested_on = super::follow_ups::sao_paulo_date(now.timestamp())?;
     db::transaction(async |tx| {
@@ -111,22 +122,101 @@ pub async fn record(firm_id: i64, channel: IntakeChannel, intake: LeadIntake) ->
         } else {
             &channel.name
         };
-        let contact = create!(Contact {
-            firm_id: firm_id,
-            contact_type: "lead",
-            status: "new",
-            source: source,
-            name: intake.name,
-            email: intake.email,
-            phone: intake.phone,
-            subject: intake.subject,
-            description: intake.description,
-            privacy_acknowledged_at: intake.privacy_acknowledged.then_some(now.clone()),
-            legal_basis: Some("lgpd_7_v".to_owned()),
-        })
-        .await?;
+        let duplicate = find_duplicate(tx, firm_id, &intake).await?;
+        let contact = if let Some((contact_id, matched_by)) = duplicate {
+            let contact = Contact::query()
+                .filter(Contact::firm_id.eq(firm_id) & Contact::id.eq(contact_id))
+                .first_or_fail()
+                .await?;
+            if let Some(user_id) = channel.actor_id {
+                tx.query("SELECT id FROM firm_user WHERE firm_id = $1 AND user_id = $2 AND active FOR KEY SHARE")
+                    .bind(firm_id)
+                    .bind(user_id)
+                    .scalar::<i64>()
+                    .await?
+                    .ok_or_else(|| laravel::abort(403))?;
+            }
+            let opportunity_id = tx
+                .query(
+                    "SELECT o.id FROM opportunities o
+                 WHERE o.firm_id = $1 AND o.contact_id = $2 AND o.status = 'open'
+                 ORDER BY COALESCE((SELECT max(i.occurred_at) FROM contact_interactions i
+                      WHERE i.firm_id = o.firm_id AND i.opportunity_id = o.id), o.created_at) DESC, o.id
+                 LIMIT 1 FOR UPDATE",
+                )
+                .bind(firm_id)
+                .bind(contact_id)
+                .scalar::<i64>()
+                .await?
+                .ok_or_else(|| laravel::abort(404))?;
+            let interaction = create!(ContactInteraction {
+                firm_id: firm_id,
+                contact_id: contact_id,
+                opportunity_id: Some(opportunity_id),
+                author_user_id: channel.actor_id,
+                channel: Some(channel.name.clone()),
+                kind: "nota",
+                direction: "entrada",
+                occurred_at: now.clone(),
+                summary: match (intake.subject, intake.description) {
+                    (Some(subject), Some(description)) => Some(format!("{subject}\n\n{description}")),
+                    (subject, description) => subject.or(description),
+                },
+            })
+            .await?;
+            ContactInteractionLogged {
+                firm_id,
+                actor_user_id: channel.actor_id,
+                contact_id,
+                interaction_id: interaction.id,
+                direction: interaction.direction,
+                corrects_interaction_id: None,
+                opportunity_id: Some(opportunity_id),
+            }
+            .dispatch()
+            .await?;
+            record_activity(
+                Some(firm_id),
+                channel.actor_id,
+                "crm.contact.duplicate_attached",
+                Some("contact"),
+                Some(contact_id),
+                json!({
+                    "contact_id": contact_id, "opportunity_id": opportunity_id,
+                    "interaction_id": interaction.id, "matched_by": matched_by,
+                }),
+            )
+            .await?;
+            contact
+        } else {
+            let contact = create!(Contact {
+                firm_id: firm_id,
+                contact_type: "lead",
+                is_company: false,
+                status: "new",
+                source: source,
+                name: intake.name,
+                email: intake.email,
+                phone: intake.phone,
+                subject: intake.subject,
+                description: intake.description,
+                privacy_acknowledged_at: intake.privacy_acknowledged.then_some(now.clone()),
+                legal_basis: Some("lgpd_7_v".to_owned()),
+            })
+            .await?;
 
-        crm_funnel::create_initial_opportunity(firm_id, contact.id, requested_on, channel.actor_id).await?;
+            // ADR 0023 lock order: firm, contact, membership, opportunity, then follow-ups.
+            crm_funnel::create_initial_opportunity(
+                tx,
+                firm_id,
+                contact.id,
+                requested_on,
+                channel.actor_id,
+                &practice_area,
+            )
+            .await?;
+            contact
+        };
 
         for (purpose, opted_in) in [
             (ConsentPurpose::ServiceSensitiveData, intake.consents.sensitive_data),
@@ -145,6 +235,7 @@ pub async fn record(firm_id: i64, channel: IntakeChannel, intake: LeadIntake) ->
                 contact_id: contact.id,
                 purpose: purpose.key(),
                 status: "active",
+                authorized_address: authorized_address.clone(),
                 text_version: texts.version.clone(),
                 text_hash: hex::encode(Sha256::digest(text.as_bytes())),
                 recorded_at: now.clone(),
@@ -156,18 +247,83 @@ pub async fn record(firm_id: i64, channel: IntakeChannel, intake: LeadIntake) ->
             .await?;
         }
 
-        ContactCreated {
-            firm_id,
-            actor_user_id: channel.actor_id,
-            contact_id: contact.id,
-            source: contact.source.clone(),
+        if duplicate.is_none() {
+            ContactCreated {
+                firm_id,
+                actor_user_id: channel.actor_id,
+                contact_id: contact.id,
+                source: contact.source.clone(),
+            }
+            .dispatch()
+            .await?;
         }
-        .dispatch()
-        .await?;
-
         Ok(contact)
     })
     .await
+}
+
+#[derive(db::FromRow)]
+struct Candidate {
+    id: i64,
+    email: Option<String>,
+    phone: Option<String>,
+}
+
+async fn find_duplicate(
+    tx: &mut db::AnyTransaction<'_>,
+    firm_id: i64,
+    intake: &LeadIntake,
+) -> laravel::Result<Option<(i64, &'static str)>> {
+    let email = intake.email.as_deref().and_then(normalize_email);
+    let phone = intake.phone.as_deref().and_then(normalize_phone);
+    if email.is_none() && phone.is_none() {
+        return Ok(None);
+    }
+    let candidates = tx.query(
+        "SELECT c.id, c.email, c.phone FROM contacts c
+         WHERE c.firm_id = $1 AND c.anonymized_at IS NULL AND c.contact_type <> 'client'
+           AND EXISTS (SELECT 1 FROM opportunities o WHERE o.firm_id = c.firm_id AND o.contact_id = c.id AND o.status = 'open')
+           AND NOT EXISTS (SELECT 1 FROM opportunities o WHERE o.firm_id = c.firm_id AND o.contact_id = c.id AND o.status = 'won')
+         ORDER BY COALESCE((SELECT max(i.occurred_at) FROM contact_interactions i
+             WHERE i.firm_id = c.firm_id AND i.contact_id = c.id), c.created_at) DESC, c.id",
+    ).bind(firm_id).select_as::<Candidate>().await?;
+    let mut phone_match = None;
+    let mut best = None;
+    for candidate in candidates {
+        if email.is_some() && candidate.email.as_deref().and_then(normalize_email) == email {
+            best = Some((candidate.id, "email"));
+            break;
+        }
+        if phone_match.is_none() && phone.is_some() && candidate.phone.as_deref().and_then(normalize_phone) == phone {
+            phone_match = Some((candidate.id, "phone"));
+        }
+    }
+    let duplicate = best.or(phone_match);
+    if let Some((id, _)) = duplicate {
+        tx.query("SELECT id FROM contacts WHERE firm_id = $1 AND id = $2 FOR UPDATE")
+            .bind(firm_id)
+            .bind(id)
+            .scalar::<i64>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+    }
+    Ok(duplicate)
+}
+
+async fn newsletter_consent_states(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<ContactConsent>> {
+    let mut addresses = std::collections::HashSet::new();
+    Ok(ContactConsent::query()
+        .filter(
+            ContactConsent::firm_id.eq(firm_id)
+                & ContactConsent::contact_id.eq(contact_id)
+                & ContactConsent::purpose.eq(ConsentPurpose::Newsletter.key()),
+        )
+        .order_by(ContactConsent::id.desc())
+        .get()
+        .await?
+        .into_iter()
+        .filter(|row| addresses.insert(row.authorized_address.clone()))
+        .collect())
 }
 
 pub async fn current_consent(
@@ -175,6 +331,11 @@ pub async fn current_consent(
     contact_id: i64,
     purpose: ConsentPurpose,
 ) -> laravel::Result<Option<ContactConsent>> {
+    if purpose == ConsentPurpose::Newsletter {
+        let states = newsletter_consent_states(firm_id, contact_id).await?;
+        let active = states.iter().position(|consent| consent.status == "active");
+        return Ok(states.into_iter().nth(active.unwrap_or_default()));
+    }
     ContactConsent::query()
         .filter(
             ContactConsent::firm_id.eq(firm_id)
@@ -195,11 +356,17 @@ pub async fn revoke(user: &User, contact: Contact, purpose: ConsentPurpose) -> l
             .await?
             .ok_or_else(|| laravel::abort(404))?;
         let id = contact.id;
-        let Some(previous) = current_consent(contact.firm_id, id, purpose).await? else {
+        let states = if purpose == ConsentPurpose::Newsletter {
+            newsletter_consent_states(contact.firm_id, id).await?
+        } else {
+            current_consent(contact.firm_id, id, purpose).await?.into_iter().collect()
+        };
+        let Some(previous) = states.first() else {
             return Err(laravel::abort(404));
         };
-        user.authorize(ContactConsentPolicy::revoke, &previous).await?;
-        if previous.status == "revoked" {
+        user.authorize(ContactConsentPolicy::revoke, previous).await?;
+        let grants = states.into_iter().filter(|row| row.status == "active").collect::<Vec<_>>();
+        if grants.is_empty() {
             return Ok(());
         }
 
@@ -215,47 +382,50 @@ pub async fn revoke(user: &User, contact: Contact, purpose: ConsentPurpose) -> l
         };
 
         let now = laravel::now();
-        let revocation = create!(ContactConsent {
-            firm_id: contact.firm_id,
-            contact_id: id,
-            purpose: purpose.key(),
-            status: "revoked",
-            text_version: previous.text_version,
-            text_hash: previous.text_hash,
-            recorded_at: now.clone(),
-            channel: "staff",
-            recorded_by_id: Some(user.id),
-            revoked_at: Some(now.clone()),
-            grant_id: Some(previous.id),
-            disposition: disposition.map(str::to_owned),
-        })
-        .await?;
+        for previous in grants {
+            let revocation = create!(ContactConsent {
+                firm_id: contact.firm_id,
+                contact_id: id,
+                purpose: purpose.key(),
+                status: "revoked",
+                authorized_address: previous.authorized_address,
+                text_version: previous.text_version,
+                text_hash: previous.text_hash,
+                recorded_at: now.clone(),
+                channel: "staff",
+                recorded_by_id: Some(user.id),
+                revoked_at: Some(now.clone()),
+                grant_id: Some(previous.id),
+                disposition: disposition.map(str::to_owned),
+            })
+            .await?;
 
-        if disposition == Some("cleared") {
-            tx.query(
-                "UPDATE contacts SET subject = NULL, description = NULL, updated_at = $1 WHERE firm_id = $2 AND id = $3",
-            )
-            .bind(now.timestamp())
-            .bind(contact.firm_id)
-            .bind(id)
-            .update()
-            .await?;
-            tx.query("SELECT set_config('actaz.contact_interaction_revocation', $1, true)")
-                .bind(revocation.id.to_string())
-                .statement()
+            if disposition == Some("cleared") {
+                tx.query(
+                    "UPDATE contacts SET subject = NULL, description = NULL, updated_at = $1 WHERE firm_id = $2 AND id = $3",
+                )
+                .bind(now.timestamp())
+                .bind(contact.firm_id)
+                .bind(id)
+                .update()
                 .await?;
-            tx.query(
-                "UPDATE contact_interactions SET summary = NULL, summary_cleared_by_id = $1
-                 WHERE firm_id = $2 AND contact_id = $3 AND summary IS NOT NULL",
-            )
-            .bind(revocation.id)
-            .bind(contact.firm_id)
-            .bind(id)
-            .update()
-            .await?;
-            tx.query("SELECT set_config('actaz.contact_interaction_revocation', '', true)")
-                .statement()
+                tx.query("SELECT set_config('actaz.contact_interaction_revocation', $1, true)")
+                    .bind(revocation.id.to_string())
+                    .statement()
+                    .await?;
+                tx.query(
+                    "UPDATE contact_interactions SET summary = NULL, summary_cleared_by_id = $1
+                     WHERE firm_id = $2 AND contact_id = $3 AND summary IS NOT NULL",
+                )
+                .bind(revocation.id)
+                .bind(contact.firm_id)
+                .bind(id)
+                .update()
                 .await?;
+                tx.query("SELECT set_config('actaz.contact_interaction_revocation', '', true)")
+                    .statement()
+                    .await?;
+            }
         }
         record_activity(
             Some(contact.firm_id),

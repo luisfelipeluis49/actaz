@@ -1,13 +1,20 @@
-import { Head, Link, router } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
+import { proposalText } from '../../../i18n/proposals';
 import { type FormEvent, useRef, useState } from 'react';
 import { CrmField, crmButton, crmField } from '../../../components/crm/Fields';
 import FunnelStages, { type Stage } from '../../../components/crm/FunnelStages';
+import OpportunityConflicts, {
+    type ConflictBlock,
+    ConflictResults,
+    readConflictBlock,
+} from '../../../components/crm/OpportunityConflicts';
 import { busyProps, usePendingFocus } from '../../../components/crm/focus';
 import { formatIsoDateBR } from '../../../i18n/cases';
-import { followUpText, funnelText as text, lossReasons, practiceAreas } from '../../../i18n/crm';
+import { checklistText, followUpText, funnelText as text, lossReasons, practiceAreas } from '../../../i18n/crm';
 import ErpLayout from '../../../layouts/ErpLayout';
 
 interface Card {
+    assistant_membership_id: number | null;
     id: number;
     contact_id: number;
     contact_name: string;
@@ -19,7 +26,10 @@ interface Card {
     age_days: number;
     next_follow_up_on: string | null;
     follow_up_due: boolean;
+    required_checklist_pending_count: number;
 }
+
+type PendingItem = { id: number; checklist: string; label: string };
 
 interface OlderOutcomes {
     stage_id: number;
@@ -36,8 +46,11 @@ interface Props {
     recent_outcome_days: number;
     members: { id: number; name: string }[];
     can_move: boolean;
+    assistant_member_id: number;
     can_perform_legal_triage: boolean;
     can_manage_stages: boolean;
+    can_manage_conflicts: boolean;
+    can_manage_proposal_settings: boolean;
 }
 
 export default function Funnel({
@@ -48,12 +61,18 @@ export default function Funnel({
     recent_outcome_days,
     members,
     can_move,
+    assistant_member_id,
     can_perform_legal_triage,
     can_manage_stages,
+    can_manage_conflicts,
+    can_manage_proposal_settings,
 }: Props) {
+    const flashItems = usePage().flash.intake_pending_items;
+    const pendingItems = Array.isArray(flashItems) ? (flashItems as PendingItem[]) : [];
     const [member, setMember] = useState('');
     const [area, setArea] = useState('');
     const [status, setStatus] = useState('');
+    const [conflict, setConflict] = useState<{ cardId: number; report: ConflictBlock } | null>(null);
     const [error, setError] = useState('');
     const [processing, setProcessing] = useState(false);
     const [dragged, setDragged] = useState<Card | null>(null);
@@ -80,7 +99,10 @@ export default function Funnel({
         olderByStage.set(entry.stage_id, (olderByStage.get(entry.stage_id) ?? 0) + entry.count);
     }
 
-    function canMove(from: Stage, to: Stage) {
+    function canMove(card: Card, from: Stage, to: Stage) {
+        if (card.assistant_membership_id === assistant_member_id) {
+            return from.id !== to.id && from.kind === 'open' && to.kind === 'open';
+        }
         return (
             can_move &&
             from.id !== to.id &&
@@ -92,6 +114,7 @@ export default function Funnel({
     function move(card: Card, to: Stage, lossReason?: string) {
         setStatus('');
         setError('');
+        setConflict(null);
         setProcessing(true);
         router.patch(
             `/erp/crm/funil/oportunidades/${card.id}/etapa`,
@@ -109,6 +132,13 @@ export default function Funnel({
                     setError(Object.values(errors).join(' '));
                     if (lossDialog.current?.open) reasonControl.current?.focus();
                     else focusAfterRender([`move-${card.id}-submit`, `move-${card.id}`]);
+                },
+                onHttpException: (response) => {
+                    const report = response.status === 409 ? readConflictBlock(response.data) : null;
+                    if (!report) return;
+                    setConflict({ cardId: card.id, report });
+                    focusAfterRender([`conflict-${card.id}`]);
+                    return false;
                 },
                 onFinish: () => setProcessing(false),
             },
@@ -170,6 +200,16 @@ export default function Funnel({
                         </select>
                     </CrmField>
                 </div>
+                {can_manage_proposal_settings && (
+                    <nav aria-label={proposalText.title} className="flex flex-wrap gap-4 text-sm">
+                        <Link href="/erp/crm/propostas/modelos" className="underline underline-offset-2">
+                            {proposalText.templates}
+                        </Link>
+                        <Link href="/erp/crm/propostas/tabela-seccional" className="underline underline-offset-2">
+                            {proposalText.feeTable}
+                        </Link>
+                    </nav>
+                )}
                 {can_manage_stages && <FunnelStages stages={stages} />}
                 {error && !loss && (
                     <p role="alert" className="text-sm text-red-700">
@@ -179,13 +219,27 @@ export default function Funnel({
                 <p role="status" className={status ? 'text-sm text-slate-700' : 'sr-only'}>
                     {status}
                 </p>
+                <div role="alert">
+                    {pendingItems.length > 0 && (
+                        <div className="rounded-lg border border-amber-500 bg-amber-50 p-3 text-sm text-amber-950">
+                            <p className="font-semibold">{checklistText.winWarning}</p>
+                            <ul className="list-disc pl-5 [overflow-wrap:anywhere]">
+                                {pendingItems.map((item) => (
+                                    <li key={item.id}>
+                                        {item.checklist} · {item.label}
+                                    </li>
+                                ))}
+                            </ul>
+                        </div>
+                    )}
+                </div>
                 <section aria-label={text.board} className="relative overflow-x-auto px-1 pb-4">
                     <div className="flex min-w-max items-start gap-3">
                         {stages.map((stage) => {
                             const cards = byStage.get(stage.id) ?? [];
                             const older = olderByStage.get(stage.id) ?? 0;
                             const dragFrom = dragged && stages.find((entry) => entry.id === dragged.stage_id);
-                            const acceptsDrop = dragFrom && canMove(dragFrom, stage);
+                            const acceptsDrop = dragged && dragFrom && canMove(dragged, dragFrom, stage);
                             return (
                                 <section
                                     key={stage.id}
@@ -232,7 +286,7 @@ export default function Funnel({
                                     {cards.length === 0 && <p className="text-sm text-slate-700">{text.noCards}</p>}
                                     <ul className="space-y-3">
                                         {cards.map((card) => {
-                                            const targets = stages.filter((to) => canMove(stage, to));
+                                            const targets = stages.filter((to) => canMove(card, stage, to));
                                             return (
                                                 <li
                                                     key={card.id}
@@ -275,6 +329,13 @@ export default function Funnel({
                                                     >
                                                         {card.contact_name}
                                                     </Link>
+                                                    <Link
+                                                        href={`/erp/crm/oportunidades/${card.id}/propostas`}
+                                                        aria-label={`${proposalText.title} · ${card.title} · ${card.contact_name}`}
+                                                        className="block font-medium text-slate-800 underline underline-offset-2"
+                                                    >
+                                                        {proposalText.title}
+                                                    </Link>
                                                     <dl className="space-y-1 text-slate-700">
                                                         <div className="flex flex-wrap items-baseline gap-x-1">
                                                             <dt className="sr-only">{text.practiceArea}</dt>
@@ -304,10 +365,39 @@ export default function Funnel({
                                                                 </dd>
                                                             </div>
                                                         )}
+                                                        {card.required_checklist_pending_count > 0 && (
+                                                            <div>
+                                                                <dt className="sr-only">{checklistText.checklists}</dt>
+                                                                <dd className="inline-block rounded bg-amber-50 px-2 font-medium text-amber-950">
+                                                                    {checklistText.requiredPending(
+                                                                        card.required_checklist_pending_count,
+                                                                    )}
+                                                                </dd>
+                                                            </div>
+                                                        )}
                                                     </dl>
                                                     <p className="text-xs text-slate-600">
                                                         {text.age(Math.max(0, card.age_days))}
                                                     </p>
+                                                    {conflict?.cardId === card.id && (
+                                                        <div id={`conflict-${card.id}`} tabIndex={-1}>
+                                                            <ConflictResults
+                                                                report={conflict.report}
+                                                                message={conflict.report.message}
+                                                            />
+                                                        </div>
+                                                    )}
+                                                    {can_manage_conflicts && (
+                                                        <OpportunityConflicts
+                                                            opportunityId={card.id}
+                                                            title={`${card.title} · ${card.contact_name}`}
+                                                            onChecked={() =>
+                                                                setConflict((current) =>
+                                                                    current?.cardId === card.id ? null : current,
+                                                                )
+                                                            }
+                                                        />
+                                                    )}
                                                     {targets.length > 0 && (
                                                         <form
                                                             className="space-y-2"

@@ -14,16 +14,59 @@ pub struct Gemini {
     #[env("GEMINI_API_KEY")]
     pub api_key: Option<String>,
 
-    /// Chat models to try in order, comma-separated. Defaults to `DEFAULT_CHAT_MODELS`.
+    /// Explicitly confirms the paid Gemini API terms are enabled for provider processing.
+    #[env("GEMINI_PAID_SERVICES", default = false)]
+    pub paid_services: bool,
+
+    /// Optional chat fallback models to try after the selected tier model, comma-separated.
     #[env("GEMINI_CHAT_MODELS", separator = ",")]
     pub chat_models: Option<Vec<String>>,
+
+    /// Model used for Fast requests.
+    #[env("GEMINI_FAST_MODEL")]
+    pub fast_model: Option<String>,
+
+    /// Model used for Balanced requests.
+    #[env("GEMINI_BALANCED_MODEL")]
+    pub balanced_model: Option<String>,
+
+    /// Model used for Reasoning requests.
+    #[env("GEMINI_REASONING_MODEL")]
+    pub reasoning_model: Option<String>,
+
+    /// Text embedding model for future pgvector RAG use.
+    #[env("GEMINI_EMBEDDING_MODEL")]
+    pub embedding_model: Option<String>,
 }
 
 impl Gemini {
-    /// Models tried in order when `GEMINI_CHAT_MODELS` is not set.
-    pub const DEFAULT_CHAT_MODELS: &[&str] = &["gemini-3.5-flash-lite", "gemini-3.5-flash"];
+    pub const DEFAULT_FAST_MODEL: &str = "gemini-3.5-flash-lite";
+    pub const DEFAULT_BALANCED_MODEL: &str = "gemini-3.8-flash";
+    pub const DEFAULT_REASONING_MODEL: &str = "gemini-3.8-flash";
 
-    pub fn models(&self) -> Vec<String> {
+    fn env_model(value: Option<&String>, default: &str) -> String {
+        value
+            .map(String::as_str)
+            .map(str::trim)
+            .filter(|model| !model.is_empty())
+            .unwrap_or(default)
+            .to_string()
+    }
+
+    pub fn fast_model(&self) -> String {
+        Self::env_model(self.fast_model.as_ref(), Self::DEFAULT_FAST_MODEL)
+    }
+
+    pub fn balanced_model(&self) -> String {
+        Self::env_model(self.balanced_model.as_ref(), Self::DEFAULT_BALANCED_MODEL)
+    }
+
+    pub fn reasoning_model(&self) -> String {
+        Self::env_model(self.reasoning_model.as_ref(), Self::DEFAULT_REASONING_MODEL)
+    }
+
+    /// Optional ordered fallbacks tried after the tier's selected model.
+    pub fn fallback_models(&self) -> Vec<String> {
         let models: Vec<String> = self
             .chat_models
             .iter()
@@ -31,11 +74,20 @@ impl Gemini {
             .map(|m| m.trim().to_string())
             .filter(|m| !m.is_empty())
             .collect();
-        if models.is_empty() {
-            Self::DEFAULT_CHAT_MODELS.iter().map(ToString::to_string).collect()
-        } else {
-            models
-        }
+        models
+    }
+
+    pub fn embedding_model(&self) -> String {
+        self.embedding_model
+            .as_deref()
+            .map(str::trim)
+            .filter(|model| !model.is_empty())
+            .unwrap_or(crate::services::agents::gemini::DEFAULT_EMBEDDING_MODEL)
+            .to_string()
+    }
+
+    pub fn is_configured(&self) -> bool {
+        self.paid_services && self.api_key.as_deref().is_some_and(|key| !key.trim().is_empty())
     }
 }
 
@@ -120,4 +172,11 @@ pub struct Domicilio {
         default = "https://sso.cloud.pje.jus.br/auth/realms/pje/protocol/openid-connect/token"
     )]
     pub token_url: String,
+}
+
+/// Firm-scoped CRM screening fails closed when it exceeds this candidate budget.
+#[derive(Clone, Section)]
+pub struct CrmConflicts {
+    #[env("CRM_CONFLICT_MAX_CANDIDATES", default = 10_000)]
+    pub max_candidates: i64,
 }

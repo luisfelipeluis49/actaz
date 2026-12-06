@@ -194,6 +194,10 @@ impl Publication {
             let content = self.content();
             self.write_content(content, sealed).await?;
         }
+        if sealed {
+            crate::services::rag::purge_source(self.firm_id, crate::models::rag_chunk::SOURCE_PUBLICATION, self.id)
+                .await?;
+        }
         PublicationRevision::sync_sealing(self.firm_id, self.id, sealed).await
     }
 

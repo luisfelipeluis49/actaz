@@ -39,6 +39,7 @@ pub struct FollowUpFilters {
 
 #[derive(db::FromRow, Serialize)]
 struct Row {
+    assistant_membership_id: Option<i64>,
     id: i64,
     opportunity_id: i64,
     contact_id: i64,
@@ -82,6 +83,7 @@ fn rows_query(firm_id: i64) -> db::Builder {
         .left_join("users as done_by", col("done_by.id").eq(col("follow_up.done_by_id")))
         .filter(col("follow_up.firm_id").eq(firm_id))
         .select([
+            "opportunity.assistant_membership_id",
             "follow_up.id",
             "follow_up.opportunity_id",
             "follow_up.contact_id",
@@ -104,7 +106,8 @@ fn flag(scope: HandlingScope, mut row: Row) -> FollowUpRow {
         row.cancel_reason = None;
     }
     FollowUpRow {
-        can_handle: matches!(row.status.as_str(), "pending" | "due") && scope.allows(row.responsible_member_id),
+        can_handle: matches!(row.status.as_str(), "pending" | "due")
+            && scope.allows(row.responsible_member_id, row.assistant_membership_id),
         row,
     }
 }
@@ -140,7 +143,7 @@ async fn index(
         other => rows.filter(col("follow_up.status").eq(other.to_owned())),
     };
     // Everyone sees the follow-ups they are responsible for. Administrators see the whole firm, unassigned ones
-    // included (TODO(#40)), and can narrow it down.
+    // included, and can narrow it down.
     let responsible = if view_all {
         filters.responsible.clone().unwrap_or_else(|| "all".to_owned())
     } else {
@@ -148,7 +151,8 @@ async fn index(
     };
     rows = match responsible.as_str() {
         "all" => rows,
-        "mine" => rows.filter(col("follow_up.responsible_member_id").eq(me)),
+        "mine" => rows
+            .filter(col("follow_up.responsible_member_id").eq(me) | col("opportunity.assistant_membership_id").eq(me)),
         "unassigned" => rows.filter(col("follow_up.responsible_member_id").is_null()),
         "mine_or_unassigned" => rows
             .filter(col("follow_up.responsible_member_id").eq(me) | col("follow_up.responsible_member_id").is_null()),
@@ -204,26 +208,17 @@ async fn find_follow_up(firm_id: i64, id: i64) -> laravel::Result<FollowUp> {
         .ok_or_else(|| laravel::abort(404))
 }
 
-#[derive(db::FromRow)]
-struct Locked {
-    status: String,
-    responsible_member_id: Option<i64>,
-}
-
-/// Locks the follow-up, checks rule 6 again on the locked row (the responsible lawyer may have changed since the
-/// policy check), and refuses one that is no longer pending or due.
 async fn lock_open(tx: &mut db::AnyTransaction<'_>, user: &User, firm_id: i64, id: i64) -> laravel::Result<()> {
+    let follow_up = find_follow_up(firm_id, id).await?;
+    let opportunity = crate::services::crm_funnel::lock_opportunity(firm_id, follow_up.opportunity_id).await?;
     let locked = tx
-        .query("SELECT status, responsible_member_id FROM follow_ups WHERE firm_id = $1 AND id = $2 FOR UPDATE")
+        .query("SELECT * FROM follow_ups WHERE firm_id = $1 AND id = $2 FOR UPDATE")
         .bind(firm_id)
         .bind(id)
-        .select_one_as::<Locked>()
+        .select_one_as::<FollowUp>()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
-    if !HandlingScope::for_user(user, firm_id)
-        .await
-        .allows(locked.responsible_member_id)
-    {
+    if !FollowUpPolicy::handle_assignment(user, &locked, &opportunity).await {
         return Err(laravel::abort(403));
     }
     if locked.status != "pending" && locked.status != "due" {

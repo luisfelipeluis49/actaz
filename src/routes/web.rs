@@ -1,5 +1,5 @@
 use laravel::auth::{Authenticate, Authenticated, RedirectIfAuthenticated};
-use laravel::http::middleware::Throttle;
+use laravel::http::middleware::{LimitUploads, Throttle};
 use laravel::prelude::*;
 
 use crate::http::handlers::{adm, agenda, auth, deadline_completions, deadline_previews, deadlines, erp, law, site};
@@ -50,8 +50,18 @@ pub fn routes(route: &mut Router) {
 
         // CRM modules
         erp::funnel::routes(route);
+        erp::intake_checklists::routes(route);
+        erp::proposals::routes(route);
+        erp::timesheets::routes(route);
         erp::contacts::routes(route);
         erp::follow_ups::routes(route);
+        erp::crm_reports::routes(route);
+        erp::finance::routes(route);
+        erp::finance_books::routes(route);
+        erp::client_funds::routes(route);
+        erp::invoicing::routes(route);
+        erp::expenses::routes(route);
+        erp::payment_charges::routes(route);
         route.get("/erp/crm/captura", |u: Authenticated<User>| async move {
             erp::module_placeholder(
                 u,
@@ -62,22 +72,14 @@ pub fn routes(route: &mut Router) {
             )
             .await
         });
-        route.get("/erp/crm/contratos", |u: Authenticated<User>| async move {
-            erp::module_placeholder(
-                u,
-                "crm",
-                "contratos",
-                "Contratos & Documentos (CRM)",
-                "Checklists de entrada, geração e assinatura eletrônica.",
-            )
-            .await
-        });
+        route.get("/erp/crm/contratos", || async { Redirect::to("/erp/crm/contacts") });
         // Law (Jurídico) modules
         // Case registry and dossier (#23)
         route.get("/erp/juridico/processos", law::cases::index);
         route.get("/erp/juridico/processos/novo", law::cases::create);
         route.post("/erp/juridico/processos", law::cases::store);
         route.get("/erp/juridico/cases/{id}", law::cases::show);
+        law::case_fees::routes(route);
         route.get("/erp/juridico/cases/{id}/editar", law::cases::edit);
         route.put("/erp/juridico/cases/{id}", law::cases::update);
         // Deadlines (#24)
@@ -89,7 +91,10 @@ pub fn routes(route: &mut Router) {
         route.get("/erp/juridico/prazos/{id}", law::deadline_details::show);
         route.post("/erp/juridico/prazos/{id}/atribuicao", law::deadline_assignments::store);
         route.post("/erp/juridico/prazos/{id}/inicio", law::deadline_starts::store);
-        route.post("/erp/juridico/prazos/{id}/protocolo", law::deadline_filings::store);
+        route
+            .post("/erp/juridico/prazos/{id}/protocolo", law::deadline_filings::store)
+            .middleware(LimitUploads::megabytes(6))
+            .middleware(crate::http::middleware::secure_upload_csrf);
         route.post("/erp/juridico/prazos/{id}/conclusao", deadline_completions::store);
         route.post("/erp/juridico/prazos/{id}/devolucao", law::deadline_returns::store);
         route.get(
@@ -195,16 +200,8 @@ pub fn routes(route: &mut Router) {
             law::publication_reviews::decisions::store,
         );
         route.get("/erp/juridico/reconciliacao-cadernos", law::caderno_runs::index);
-        route.get("/erp/juridico/documentos", |u: Authenticated<User>| async move {
-            erp::module_placeholder(
-                u,
-                "law",
-                "documentos",
-                "Contratos & GED",
-                "Ciclo de vida completo (Lei 12.682/2012, Decreto 10.278/2020) e ICP-Brasil.",
-            )
-            .await
-        });
+        law::vault::routes(route);
+        law::memory::routes(route);
         route.get("/erp/juridico/faturamento", |u: Authenticated<User>| async move {
             erp::module_placeholder(
                 u,
@@ -215,16 +212,10 @@ pub fn routes(route: &mut Router) {
             )
             .await
         });
-        route.get("/erp/juridico/agentes", |u: Authenticated<User>| async move {
-            erp::module_placeholder(
-                u,
-                "law",
-                "agentes",
-                "Agentes de IA",
-                "Orquestração com aprovação humana, citações, RAG e conectores.",
-            )
-            .await
-        });
+        route.get("/erp/juridico/agentes", law::agents::index);
+        route.post("/erp/juridico/agentes", law::agents::store);
+        route.get("/erp/juridico/agentes/{id}", law::agents::show);
+        route.post("/erp/juridico/agentes/{id}/runs", law::agents::store_run);
         // Sealed cases and court credentials vault (#28)
         route.post("/erp/juridico/cases/{id}/membros", law::case_members::store);
         route.delete("/erp/juridico/cases/{id}/membros/{user_id}", law::case_members::destroy);
@@ -356,7 +347,17 @@ pub fn routes(route: &mut Router) {
         });
         route.get("/adm/site-identity", adm::site_identity::show);
         route.patch("/adm/site-identity/{firm_id}", adm::site_identity::save);
+        route.post(
+            "/adm/site-identity/{firm_id}/website-assistant",
+            adm::site_identity::set_website_assistant,
+        );
+        route.post("/adm/site-identity/{firm_id}/erp-ai", adm::site_identity::set_erp_ai);
         route.get("/adm/users", adm::users::index);
+        route.patch("/adm/lead-distribution", adm::users::update_distribution);
+        route.patch(
+            "/adm/users/{member_id}/practice-areas",
+            adm::users::update_practice_areas,
+        );
         route.patch("/adm/users/{member_id}", adm::users::update);
         // Removing a member: soft delete with pseudonymization (#105)
         route.delete("/adm/users/{member_id}", adm::users::destroy);

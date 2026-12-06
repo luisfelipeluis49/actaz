@@ -1,0 +1,1968 @@
+use std::collections::VecDeque;
+use std::future::IntoFuture;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use app::jobs::RunAgentSession;
+use app::models::deadline::{NewDeadline, create_deadline_for_case_by};
+use app::models::firm::{DEFAULT_WEBSITE_TRANSFER_DESTINATION, WebsiteTransferMechanism};
+use app::models::{
+    AgentMessageRecord, AgentRun, AgentSession, AgentSubtask, AgentToolCall, CaseFeeAgreement, CourtCredential, Firm,
+    FirmUser, LegalCase, Permission, Profile, ProfilePermission, Publication, User,
+};
+use app::services::agent_runtime::{
+    RuntimeBudgets, RuntimeLlmOverride, SEALED_PLACEHOLDER, StoredCitations, SubagentType, execute_run_with_budgets,
+    tools::execute_tool,
+};
+use app::services::agents::{
+    AgentCompletion, AgentTurn, BoxFuture, CompletionRequest, DEFAULT_EMBEDDING_DIMENSIONS, Embedding,
+    EmbeddingRequest, FakeLlmProvider, LlmError, LlmProvider, MessageRole, TokenUsage, ToolCall,
+};
+use app::services::rag;
+use app::services::vault::{NewDocument, store_bytes};
+use app::support::deadlines::{CourtRef, DeadlineKind, DeadlineRequest, LengthUnit, TriggerKind};
+use laravel::db;
+use laravel::model::{create, update};
+use laravel::queue::dispatch;
+use laravel::testing::prelude::*;
+use laravel::time::civil;
+use serde_json::json;
+use tokio::sync::Barrier;
+
+#[derive(Default)]
+struct ScriptedProvider {
+    captured_requests: Mutex<Vec<CompletionRequest>>,
+    responses: Mutex<VecDeque<Result<AgentCompletion, LlmError>>>,
+}
+
+impl ScriptedProvider {
+    fn new(responses: impl IntoIterator<Item = Result<AgentCompletion, LlmError>>) -> Self {
+        Self {
+            captured_requests: Mutex::new(Vec::new()),
+            responses: Mutex::new(responses.into_iter().collect()),
+        }
+    }
+
+    fn requests(&self) -> Vec<CompletionRequest> {
+        self.captured_requests.lock().unwrap().clone()
+    }
+}
+
+impl LlmProvider for ScriptedProvider {
+    fn complete<'a>(&'a self, request: &'a CompletionRequest) -> BoxFuture<'a, Result<AgentCompletion, LlmError>> {
+        self.captured_requests.lock().unwrap().push(request.clone());
+        let next = self.responses.lock().unwrap().pop_front();
+        Box::pin(async move {
+            next.unwrap_or_else(|| {
+                Ok(AgentCompletion {
+                    content: "Resposta padrão [sem fonte vinculada]".to_string(),
+                    provider: "fake".to_string(),
+                    model: "fake-balanced-v1".to_string(),
+                    tool_calls: Vec::new(),
+                    citations: Vec::new(),
+                    finish_reason: Some("completed".to_string()),
+                    usage: Some(TokenUsage {
+                        input_tokens: Some(10),
+                        output_tokens: Some(20),
+                        thought_tokens: None,
+                        total_tokens: Some(30),
+                    }),
+                    request_id: Some("req-default".to_string()),
+                    continuation: None,
+                })
+            })
+        })
+    }
+
+    fn embed<'a>(&'a self, _request: &'a EmbeddingRequest) -> BoxFuture<'a, Result<Embedding, LlmError>> {
+        Box::pin(async { Err(LlmError::NotConfigured) })
+    }
+}
+
+fn app_with_gemini() -> Application {
+    app::testing::configure()
+        .with_env("GEMINI_API_KEY", "synthetic-test-key")
+        .with_env("GEMINI_PAID_SERVICES", "true")
+        .create()
+}
+
+fn completion(
+    content: &str,
+    tool_calls: Vec<ToolCall>,
+    total_tokens: u64,
+    req_id: &str,
+) -> Result<AgentCompletion, LlmError> {
+    Ok(AgentCompletion {
+        content: content.to_string(),
+        provider: "fake".to_string(),
+        model: "fake-balanced-v1".to_string(),
+        tool_calls,
+        citations: Vec::new(),
+        finish_reason: Some("completed".to_string()),
+        usage: Some(TokenUsage {
+            input_tokens: Some(total_tokens / 2),
+            output_tokens: Some(total_tokens - total_tokens / 2),
+            thought_tokens: None,
+            total_tokens: Some(total_tokens),
+        }),
+        request_id: Some(req_id.to_string()),
+        continuation: None,
+    })
+}
+
+async fn setup_firm_and_admin(app: &Application) -> laravel::Result<(Firm, User, Profile)> {
+    app.seed(app::seeders::database).await;
+    let firm = Firm::query()
+        .filter(Firm::slug.eq("gammaro-goncalves"))
+        .first()
+        .await?
+        .expect("seeded firm");
+    let admin_profile = Profile::query()
+        .filter(Profile::name.eq("Administrator"))
+        .first()
+        .await?
+        .expect("admin profile");
+    let admin = User::query()
+        .filter(User::email.eq("admin@gammarogoncalves.com.br"))
+        .first()
+        .await?
+        .expect("seeded admin");
+    Ok((firm, admin, admin_profile))
+}
+
+async fn enable_erp_ai_for_firm(firm: &mut Firm, admin: &User) -> laravel::Result<()> {
+    let mut identity = firm.public_site_identity.clone().unwrap_or_default();
+    identity.transfer_mechanism = Some(WebsiteTransferMechanism::AnpdStandardContractualClauses);
+    identity.transfer_destination_countries = Some(DEFAULT_WEBSITE_TRANSFER_DESTINATION.to_string());
+    identity.erp_ai_enabled = true;
+    identity.erp_ai_confirmed_on = Some("2026-12-05".to_string());
+    identity.erp_ai_confirmed_by = Some(admin.id);
+    update!(firm {
+        public_site_identity: Some(identity)
+    })
+    .await?;
+    Ok(())
+}
+
+/// Structural guard equivalent to #28: only `case_context.rs` in `agent_runtime` may touch `LegalCase`,
+/// and no file in `agent_runtime` may touch `CourtCredential`, `sealed_text`, or `secrecy_lift_decision`.
+#[test]
+fn agent_runtime_only_accesses_cases_through_case_context() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/services/agent_runtime");
+    let mut file_count = 0;
+    for entry in std::fs::read_dir(dir).expect("agent_runtime dir") {
+        let entry = entry.expect("dir entry");
+        let path = entry.path();
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        let source = std::fs::read_to_string(&path).expect("read source");
+        file_count += 1;
+
+        for word in [
+            "CourtCredential",
+            "court_credential",
+            "sealed_text",
+            "secrecy_lift_decision",
+        ] {
+            assert!(
+                !source.contains(word),
+                "{name} must not reference {word} (AGENTS.md §5.3)"
+            );
+        }
+
+        if name != "case_context.rs" {
+            for word in ["LegalCase", "legal_cases", ".text()"] {
+                assert!(
+                    !source.contains(word),
+                    "{name} must access cases only through case_context.rs (found {word})"
+                );
+            }
+        }
+    }
+    assert_eq!(file_count, 6);
+}
+
+#[laravel::test]
+async fn gate_rbac_and_opt_in_flow_enforce_prerequisites(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup_firm_and_admin(&app).await?;
+    let collaborator = User::query()
+        .filter(User::email.eq("colaborador@gammarogoncalves.com.br"))
+        .first()
+        .await?
+        .expect("collaborator");
+
+    // User without `agentes.usar` gets 403 on index, create, show, and runs.
+    let existing_session = create!(AgentSession {
+        firm_id: firm.id,
+        user_id: collaborator.id,
+        legal_case_id: None,
+        title_encrypted: "Sessão".to_string(),
+    })
+    .await?;
+    app.get("/erp/juridico/agentes")
+        .acting_as(&collaborator)
+        .await
+        .assert_forbidden();
+    app.post("/erp/juridico/agentes")
+        .json(json!({ "prompt": "Resuma o processo" }))
+        .acting_as(&collaborator)
+        .await
+        .assert_forbidden();
+    app.get(format!("/erp/juridico/agentes/{}", existing_session.id))
+        .acting_as(&collaborator)
+        .await
+        .assert_forbidden();
+    app.post(format!("/erp/juridico/agentes/{}/runs", existing_session.id))
+        .json(json!({ "prompt": "Nova pergunta" }))
+        .acting_as(&collaborator)
+        .await
+        .assert_forbidden();
+
+    // Admin sees "not configured" when GEMINI_API_KEY/PAID_SERVICES/opt-in are off.
+    let res = app.get("/erp/juridico/agentes").acting_as(&admin).await;
+    res.assert_ok().assert_header("cache-control", "private, no-store");
+    let page = res.assert_inertia();
+    assert!(page.page().encrypt_history);
+    assert_eq!(page.page().props["ai_enabled"], json!(false));
+
+    // Posting while gate is off returns 422 without touching provider.
+    app.post("/erp/juridico/agentes")
+        .json(json!({ "prompt": "Resuma o processo" }))
+        .acting_as(&admin)
+        .await
+        .assert_unprocessable();
+
+    // Stale revision guard on /adm/site-identity/{firm_id}/erp-ai.
+    app.patch(format!("/adm/site-identity/{}", firm.id))
+        .json(json!({
+            "transfer_mechanism": "anpd_standard_contractual_clauses",
+            "transfer_destination_countries": "Estados Unidos"
+        }))
+        .acting_as(&admin)
+        .await
+        .assert_redirect();
+
+    // Stale revision guard on /adm/site-identity/{firm_id}/erp-ai mentions "IA no ERP".
+    let stale_res = app
+        .post(format!("/adm/site-identity/{}/erp-ai", firm.id))
+        .json(json!({ "action": "enable", "transfer_settings_revision": 0 }))
+        .acting_as(&admin)
+        .await;
+    stale_res.assert_unprocessable();
+    assert!(stale_res.text().contains("IA no ERP"));
+
+    // Revision 1 succeeds.
+    app.post(format!("/adm/site-identity/{}/erp-ai", firm.id))
+        .json(json!({ "action": "enable", "transfer_settings_revision": 1 }))
+        .acting_as(&admin)
+        .await
+        .assert_redirect();
+
+    let updated_firm = Firm::find_or_fail(firm.id).await?;
+    let id_before = updated_firm.public_site_identity.clone().unwrap();
+    assert!(id_before.erp_ai_is_enabled());
+
+    // Saving site identity (non-transfer fields) and toggling website assistant cannot alter erp_ai_* fields.
+    app.patch(format!("/adm/site-identity/{}", firm.id))
+        .json(json!({
+            "responsible_name": "Novo Responsável",
+            "registrations": "SP 12345",
+            "revocation_email": "privacidade@example.test",
+            "transfer_mechanism": "anpd_standard_contractual_clauses",
+            "transfer_destination_countries": "Estados Unidos"
+        }))
+        .acting_as(&admin)
+        .await
+        .assert_redirect();
+    app.post(format!("/adm/site-identity/{}/website-assistant", firm.id))
+        .json(json!({ "action": "enable", "transfer_settings_revision": 1 }))
+        .acting_as(&admin)
+        .await
+        .assert_redirect();
+    let id_after = Firm::find_or_fail(firm.id).await?.public_site_identity.unwrap();
+    assert_eq!(id_after.erp_ai_enabled, id_before.erp_ai_enabled);
+    assert_eq!(id_after.erp_ai_confirmed_on, id_before.erp_ai_confirmed_on);
+    assert_eq!(id_after.erp_ai_confirmed_by, id_before.erp_ai_confirmed_by);
+
+    // Changing transfer settings while IA no ERP is enabled is rejected.
+    app.patch(format!("/adm/site-identity/{}", firm.id))
+        .json(json!({
+            "transfer_mechanism": "anpd_standard_contractual_clauses",
+            "transfer_destination_countries": "Brasil"
+        }))
+        .acting_as(&admin)
+        .await
+        .assert_unprocessable();
+
+    Ok(())
+}
+
+#[laravel::test(app = app_with_gemini)]
+async fn tenant_isolation_and_private_sessions_return_404(app: Application) -> laravel::Result<()> {
+    let (mut firm_a, admin_a, admin_profile) = setup_firm_and_admin(&app).await?;
+    enable_erp_ai_for_firm(&mut firm_a, &admin_a).await?;
+
+    // Second user in firm_a with `agentes.usar`.
+    let other_user_a = create!(User::factory() {}).await?;
+    create!(FirmUser {
+        firm_id: firm_a.id,
+        user_id: other_user_a.id,
+        profile_id: admin_profile.id,
+        active: true,
+    })
+    .await?;
+
+    // Firm B user.
+    let firm_b = create!(Firm::factory() {}).await?;
+    let admin_b = create!(User::factory() {}).await?;
+    create!(FirmUser {
+        firm_id: firm_b.id,
+        user_id: admin_b.id,
+        profile_id: admin_profile.id,
+        active: true,
+    })
+    .await?;
+
+    let case_b = create!(LegalCase::factory() {
+        firm_id: firm_b.id,
+        title: "Caso Secreto B".to_string(),
+    })
+    .await?;
+
+    let session_a = create!(AgentSession {
+        firm_id: firm_a.id,
+        user_id: admin_a.id,
+        legal_case_id: None,
+        title_encrypted: "Sessão privada do admin A".to_string(),
+    })
+    .await?;
+
+    // Same-firm other admin cannot view or post runs to admin_a's session -> 404.
+    app.get(format!("/erp/juridico/agentes/{}", session_a.id))
+        .acting_as(&other_user_a)
+        .await
+        .assert_not_found();
+    app.post(format!("/erp/juridico/agentes/{}/runs", session_a.id))
+        .json(json!({ "prompt": "Tentativa indevida" }))
+        .acting_as(&other_user_a)
+        .await
+        .assert_not_found();
+
+    // Cross-firm admin cannot view or post runs to admin_a's session -> 404.
+    app.get(format!("/erp/juridico/agentes/{}", session_a.id))
+        .acting_as(&admin_b)
+        .await
+        .assert_not_found();
+    app.post(format!("/erp/juridico/agentes/{}/runs", session_a.id))
+        .json(json!({ "prompt": "Tentativa cross-firm" }))
+        .acting_as(&admin_b)
+        .await
+        .assert_not_found();
+
+    // admin_a cannot link firm_b's case -> 404.
+    app.post("/erp/juridico/agentes")
+        .json(json!({ "prompt": "Analise o processo", "legal_case_id": case_b.id }))
+        .acting_as(&admin_a)
+        .await
+        .assert_not_found();
+
+    Ok(())
+}
+
+#[laravel::test(app = app_with_gemini)]
+async fn parallel_subagents_execute_and_cite_sources_with_append_only_audit(app: Application) -> laravel::Result<()> {
+    let (mut firm, admin, _) = setup_firm_and_admin(&app).await?;
+    enable_erp_ai_for_firm(&mut firm, &admin).await?;
+
+    let legal_case = create!(LegalCase::factory() {
+        firm_id: firm.id,
+        title: "Ação de Cobrança Alfa".to_string(),
+        case_number: Some("0000001-23.2026.8.26.0100".to_string()),
+    })
+    .await?;
+
+    let deadline = Box::pin(create_deadline_for_case_by(
+        &legal_case,
+        Some(admin.id),
+        NewDeadline {
+            title: "Contestação".to_string(),
+            assignee_id: Some(admin.id),
+            request: DeadlineRequest {
+                kind: DeadlineKind::Procedural,
+                trigger_kind: TriggerKind::Publication,
+                trigger_date: civil::date(2026, 12, 1),
+                length: 15,
+                unit: LengthUnit::BusinessDays,
+                doubled_reason: None,
+                substantive_nature: None,
+                court: CourtRef::default(),
+                soft_offset_days: 2,
+                alternate_trigger: None,
+            },
+        },
+    ))
+    .await?;
+
+    // Upload a Vault document linked to the case.
+    Box::pin(store_bytes(
+        firm.id,
+        NewDocument {
+            title: "Contrato Social",
+            kind: "contract",
+            legal_case_id: Some(legal_case.id),
+            contact_id: None,
+            uploaded_by_id: Some(admin.id),
+            retention_obligation: false,
+            source_filing_proof_id: None,
+            record_upload: true,
+        },
+        b"%PDF-1.4\n%test\n".to_vec(),
+    ))
+    .await?;
+
+    // Barrier of 2 proves `processo` and `prazos` subagents run concurrently (would deadlock if sequential).
+    let barrier = Arc::new(Barrier::new(2));
+    let plan_json = json!({
+        "subtasks": [
+            { "agent_type": "processo", "objective": "Ler dados do processo" },
+            { "agent_type": "prazos", "objective": "Ler prazos determinísticos" }
+        ]
+    })
+    .to_string();
+
+    struct ParallelBarrierProvider {
+        plan_json: String,
+        case_id: i64,
+        deadline_id: i64,
+        barrier: Arc<Barrier>,
+    }
+    impl LlmProvider for ParallelBarrierProvider {
+        fn complete<'a>(&'a self, request: &'a CompletionRequest) -> BoxFuture<'a, Result<AgentCompletion, LlmError>> {
+            let sys = request
+                .turns
+                .iter()
+                .find_map(|t| match t {
+                    AgentTurn::Message(m) if m.role == MessageRole::System => Some(m.content.as_str()),
+                    _ => None,
+                })
+                .unwrap_or("");
+            let has_tool_result = request.turns.iter().any(|t| matches!(t, AgentTurn::ToolResult { .. }));
+            let is_processo = sys.contains("especializado em Processos");
+            let is_prazos = sys.contains("especializado em Prazos");
+            let barrier = self.barrier.clone();
+            let plan_json = self.plan_json.clone();
+            let case_id = self.case_id;
+            let deadline_id = self.deadline_id;
+
+            Box::pin(async move {
+                if (is_processo || is_prazos) && !has_tool_result {
+                    barrier.wait().await;
+                }
+                if sys.contains("orquestrador") {
+                    completion(&plan_json, vec![], 50, "req-orch")
+                } else if is_processo && !has_tool_result {
+                    completion(
+                        "",
+                        vec![ToolCall {
+                            id: "c1".to_string(),
+                            name: "get_case_summary".to_string(),
+                            arguments: json!({ "legal_case_id": case_id }),
+                        }],
+                        40,
+                        "req-sub-1a",
+                    )
+                } else if is_prazos && !has_tool_result {
+                    completion(
+                        "",
+                        vec![ToolCall {
+                            id: "c2".to_string(),
+                            name: "list_case_deadlines".to_string(),
+                            arguments: json!({ "legal_case_id": case_id }),
+                        }],
+                        40,
+                        "req-sub-2a",
+                    )
+                } else if is_processo {
+                    completion(
+                        &format!("Processo ativo [processo:{case_id}]"),
+                        vec![],
+                        30,
+                        "req-sub-1b",
+                    )
+                } else if is_prazos {
+                    completion(
+                        &format!("Prazo fatal encontrado [prazo:{deadline_id}]"),
+                        vec![],
+                        30,
+                        "req-sub-2b",
+                    )
+                } else {
+                    completion(
+                        &format!(
+                            "O processo Ação de Cobrança Alfa [processo:{case_id}] possui o prazo Contestação [prazo:{deadline_id}]."
+                        ),
+                        vec![],
+                        60,
+                        "req-synth",
+                    )
+                }
+            })
+        }
+        fn embed<'a>(&'a self, _request: &'a EmbeddingRequest) -> BoxFuture<'a, Result<Embedding, LlmError>> {
+            Box::pin(async { Err(LlmError::NotConfigured) })
+        }
+    }
+
+    let scripted = Arc::new(ParallelBarrierProvider {
+        plan_json,
+        case_id: legal_case.id,
+        deadline_id: deadline.id,
+        barrier,
+    });
+
+    app.swap(RuntimeLlmOverride(Some(scripted.clone())));
+
+    let res = Box::pin(
+        app.post("/erp/juridico/agentes")
+            .json(json!({
+                "prompt": "Resuma o processo e seus prazos.",
+                "legal_case_id": legal_case.id
+            }))
+            .acting_as(&admin)
+            .into_future(),
+    )
+    .await;
+    let session = AgentSession::query().first().await?.expect("session created");
+    res.assert_redirect_to(format!("/erp/juridico/agentes/{}", session.id));
+
+    let run = AgentRun::query()
+        .filter(AgentRun::session_id.eq(session.id))
+        .first()
+        .await?
+        .expect("run created");
+    assert_eq!(run.status, "completed");
+    assert_eq!(run.tokens_used, 250);
+    assert!(
+        run.answer_encrypted
+            .as_ref()
+            .unwrap()
+            .as_str()
+            .contains(&format!("[processo:{}]", legal_case.id))
+    );
+
+    let tool_calls = AgentToolCall::query()
+        .filter(AgentToolCall::run_id.eq(run.id))
+        .get()
+        .await?;
+    assert_eq!(tool_calls.len(), 2);
+
+    // Append-only trigger rejects UPDATE and DELETE on agent_tool_calls.
+    let tc_id = tool_calls[0].id;
+    assert!(
+        db::query!("DELETE FROM agent_tool_calls WHERE id = {tc_id}")
+            .statement()
+            .await
+            .is_err()
+    );
+
+    // Show page renders citations, encrypt_history, and no-store.
+    let show = Box::pin(
+        app.get(format!("/erp/juridico/agentes/{}", session.id))
+            .acting_as(&admin)
+            .into_future(),
+    )
+    .await;
+    show.assert_ok().assert_header("cache-control", "private, no-store");
+    let page = show.assert_inertia();
+    assert!(page.page().encrypt_history);
+    let citations = page.page().props["runs"][0]["citations"].as_array().unwrap();
+    assert_eq!(citations.len(), 2);
+
+    // Key rotation command succeeds.
+    Box::pin(app.command("sealed:rotate-keys").into_future())
+        .await
+        .assert_successful();
+
+    Ok(())
+}
+
+#[laravel::test(app = app_with_gemini)]
+async fn sealed_case_never_leaks_to_provider_requests(app: Application) -> laravel::Result<()> {
+    let (mut firm, admin, _) = setup_firm_and_admin(&app).await?;
+    enable_erp_ai_for_firm(&mut firm, &admin).await?;
+
+    let secret_title = "SIGILO_ULTRA_SECRETO_XYZ";
+    let secret_cnj = "0009999-88.2026.8.26.0100";
+    let secret_party = "PARTE_CONTRARIA_SECRETA_ABC";
+    let secret_login = "LOGIN_TRIBUNAL_SECRETO";
+
+    let mut sealed_case = create!(LegalCase::factory() {
+        firm_id: firm.id,
+        title: "Temp".to_string(),
+    })
+    .await?;
+    sealed_case
+        .write_text(
+            app::models::legal_case::CaseText {
+                title: secret_title.to_string(),
+                case_number: Some(secret_cnj.to_string()),
+                subject: Some("ASSUNTO_SECRETO".to_string()),
+                opposing_party: Some(secret_party.to_string()),
+                description: Some("DESCRICAO_SECRETA".to_string()),
+            },
+            true,
+        )
+        .await?;
+
+    create!(CourtCredential {
+        firm_id: firm.id,
+        legal_case_id: Some(sealed_case.id),
+        court_ref: Some("8.26".to_string()),
+        portal_name: "e-SAJ TJSP".to_string(),
+        login: secret_login.to_string(),
+        password: "SENHA_SECRETA".to_string(),
+    })
+    .await?;
+
+    // Also attach a publication, deadline, fee agreement, and vault document to the sealed case.
+    create!(Publication::factory() {
+        firm_id: firm.id,
+        legal_case_id: Some(sealed_case.id),
+        raw_text: "PUBLICACAO_SIGILOSA_SECRETA".to_string(),
+        case_number: Some(secret_cnj.to_string()),
+    })
+    .await?;
+    Box::pin(create_deadline_for_case_by(
+        &sealed_case,
+        Some(admin.id),
+        NewDeadline {
+            title: "PRAZO_SIGILOSO_SECRETO".to_string(),
+            assignee_id: Some(admin.id),
+            request: DeadlineRequest {
+                kind: DeadlineKind::Procedural,
+                trigger_kind: TriggerKind::Publication,
+                trigger_date: civil::date(2026, 12, 1),
+                length: 15,
+                unit: LengthUnit::BusinessDays,
+                doubled_reason: None,
+                substantive_nature: None,
+                court: CourtRef::default(),
+                soft_offset_days: 2,
+                alternate_trigger: None,
+            },
+        },
+    ))
+    .await?;
+    let admin_membership = FirmUser::active_in_firm(admin.id, firm.id).await?.unwrap();
+    create!(CaseFeeAgreement {
+        firm_id: firm.id,
+        legal_case_id: sealed_case.id,
+        version: 1,
+        fee_kind: "contratual_fixo".to_string(),
+        amount_cents: Some(987_654),
+        effective_on: civil::date(2026, 12, 1),
+        created_by: admin_membership.id,
+    })
+    .await?;
+    Box::pin(store_bytes(
+        firm.id,
+        NewDocument {
+            title: "DOCUMENTO_SIGILOSO_SECRETO",
+            kind: "contract",
+            legal_case_id: Some(sealed_case.id),
+            contact_id: None,
+            uploaded_by_id: Some(admin.id),
+            retention_obligation: false,
+            source_filing_proof_id: None,
+            record_upload: true,
+        },
+        b"%PDF-1.4\n%secret\n".to_vec(),
+    ))
+    .await?;
+
+    let plan_json = json!({
+        "subtasks": [
+            { "agent_type": "processo", "objective": "Consultar processo e publicações" },
+            { "agent_type": "prazos", "objective": "Consultar prazos" },
+            { "agent_type": "financeiro", "objective": "Consultar financeiro" },
+            { "agent_type": "documentos", "objective": "Consultar documentos" }
+        ]
+    })
+    .to_string();
+
+    struct SealedAllToolsProvider {
+        plan_json: String,
+        case_id: i64,
+        captured: Mutex<Vec<CompletionRequest>>,
+    }
+    impl LlmProvider for SealedAllToolsProvider {
+        fn complete<'a>(&'a self, request: &'a CompletionRequest) -> BoxFuture<'a, Result<AgentCompletion, LlmError>> {
+            self.captured.lock().unwrap().push(request.clone());
+            let sys = request
+                .turns
+                .iter()
+                .find_map(|t| match t {
+                    AgentTurn::Message(m) if m.role == MessageRole::System => Some(m.content.as_str()),
+                    _ => None,
+                })
+                .unwrap_or("");
+            let tool_count = request
+                .turns
+                .iter()
+                .filter(|t| matches!(t, AgentTurn::ToolResult { .. }))
+                .count();
+            let case_id = self.case_id;
+            let res = if sys.contains("orquestrador") {
+                completion(&self.plan_json, vec![], 20, "s-orch")
+            } else if sys.contains("especializado em Processos") && tool_count == 0 {
+                completion(
+                    "",
+                    vec![
+                        ToolCall {
+                            id: "tc-sum".to_string(),
+                            name: "get_case_summary".to_string(),
+                            arguments: json!({ "legal_case_id": case_id }),
+                        },
+                        ToolCall {
+                            id: "tc-pub".to_string(),
+                            name: "list_case_publications".to_string(),
+                            arguments: json!({ "legal_case_id": case_id }),
+                        },
+                    ],
+                    20,
+                    "s-proc-1",
+                )
+            } else if sys.contains("especializado em Prazos") && tool_count == 0 {
+                completion(
+                    "",
+                    vec![ToolCall {
+                        id: "tc-dl".to_string(),
+                        name: "list_case_deadlines".to_string(),
+                        arguments: json!({ "legal_case_id": case_id }),
+                    }],
+                    20,
+                    "s-prazos-1",
+                )
+            } else if sys.contains("especializado Financeiro") && tool_count == 0 {
+                completion(
+                    "",
+                    vec![ToolCall {
+                        id: "tc-fin".to_string(),
+                        name: "get_case_financial_summary".to_string(),
+                        arguments: json!({ "legal_case_id": case_id }),
+                    }],
+                    20,
+                    "s-fin-1",
+                )
+            } else if sys.contains("especializado em Documentos") && tool_count == 0 {
+                completion(
+                    "",
+                    vec![ToolCall {
+                        id: "tc-doc".to_string(),
+                        name: "list_case_documents".to_string(),
+                        arguments: json!({ "legal_case_id": case_id }),
+                    }],
+                    20,
+                    "s-doc-1",
+                )
+            } else if sys.contains("especializado") {
+                completion(SEALED_PLACEHOLDER, vec![], 20, "s-sub-done")
+            } else {
+                completion(
+                    &format!("{SEALED_PLACEHOLDER} [processo:{case_id}]"),
+                    vec![],
+                    20,
+                    "s-synth",
+                )
+            };
+            Box::pin(async move { res })
+        }
+        fn embed<'a>(&'a self, _request: &'a EmbeddingRequest) -> BoxFuture<'a, Result<Embedding, LlmError>> {
+            Box::pin(async { Err(LlmError::NotConfigured) })
+        }
+    }
+
+    let scripted = Arc::new(SealedAllToolsProvider {
+        plan_json,
+        case_id: sealed_case.id,
+        captured: Mutex::new(Vec::new()),
+    });
+
+    app.swap(RuntimeLlmOverride(Some(scripted.clone())));
+
+    Box::pin(
+        app.post("/erp/juridico/agentes")
+            .json(json!({
+                "prompt": "Qual o resumo do processo?",
+                "legal_case_id": sealed_case.id
+            }))
+            .acting_as(&admin)
+            .into_future(),
+    )
+    .await
+    .assert_redirect();
+
+    let requests = scripted.captured.lock().unwrap().clone();
+    assert!(!requests.is_empty());
+    let serialized = serde_json::to_string(&requests).unwrap();
+    let forbidden = [
+        secret_title,
+        secret_cnj,
+        secret_party,
+        secret_login,
+        "ASSUNTO_SECRETO",
+        "DESCRICAO_SECRETA",
+        "PUBLICACAO_SIGILOSA_SECRETA",
+        "PRAZO_SIGILOSO_SECRETO",
+        "987654",
+        "DOCUMENTO_SIGILOSO_SECRETO",
+    ];
+    for secret in forbidden {
+        assert!(
+            !serialized.contains(secret),
+            "sealed secret {secret} leaked into provider request!"
+        );
+    }
+    assert!(serialized.contains(SEALED_PLACEHOLDER));
+
+    // Also decrypt stored agent_runs, agent_messages, and agent_tool_calls and verify zero leakage.
+    let runs = AgentRun::query().get().await?;
+    for r in &runs {
+        let ans = r.answer_encrypted.as_ref().map(|e| e.as_str()).unwrap_or("");
+        for secret in forbidden {
+            assert!(!ans.contains(secret), "sealed secret {secret} leaked into agent_runs");
+        }
+    }
+    let messages = AgentMessageRecord::query().get().await?;
+    for m in &messages {
+        let content = m.content_encrypted.as_str();
+        for secret in forbidden {
+            assert!(
+                !content.contains(secret),
+                "sealed secret {secret} leaked into agent_messages"
+            );
+        }
+    }
+    let tool_calls = AgentToolCall::query().get().await?;
+    assert_eq!(tool_calls.len(), 5);
+    for tc in &tool_calls {
+        assert_eq!(tc.outcome, "sealed_placeholder");
+        let res_text = tc.result_encrypted.as_ref().map(|e| e.as_str()).unwrap_or("");
+        for secret in forbidden {
+            assert!(
+                !res_text.contains(secret),
+                "sealed secret {secret} leaked into agent_tool_calls"
+            );
+        }
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn step_limit_token_budget_and_partial_failure_behave_deterministically(app: Application) -> laravel::Result<()> {
+    let (mut firm, admin, _) = setup_firm_and_admin(&app).await?;
+    enable_erp_ai_for_firm(&mut firm, &admin).await?;
+
+    let legal_case = create!(LegalCase::factory() {
+        firm_id: firm.id,
+        title: "Caso Orçamento".to_string(),
+    })
+    .await?;
+
+    let session = create!(AgentSession {
+        firm_id: firm.id,
+        user_id: admin.id,
+        legal_case_id: Some(legal_case.id),
+        title_encrypted: "Teste limites".to_string(),
+    })
+    .await?;
+
+    // 1. Partial failure: one subtask fails (step limit), sibling succeeds -> run.status = "partial".
+    let run_partial = create!(AgentRun {
+        firm_id: firm.id,
+        session_id: session.id,
+        user_id: admin.id,
+        legal_case_id: Some(legal_case.id),
+        status: "queued".to_string(),
+        prompt_encrypted: "Teste parcial".to_string(),
+        token_budget: 10_000,
+        tokens_used: 0,
+    })
+    .await?;
+
+    let plan_json = json!({
+        "subtasks": [
+            { "agent_type": "processo", "objective": "Vai estourar passos" },
+            { "agent_type": "prazos", "objective": "Vai concluir" }
+        ]
+    })
+    .to_string();
+
+    let loop_tool = ToolCall {
+        id: "loop".to_string(),
+        name: "get_case_summary".to_string(),
+        arguments: json!({ "legal_case_id": legal_case.id }),
+    };
+
+    struct RoleRoutedProvider {
+        plan_json: String,
+        loop_tool: ToolCall,
+    }
+    impl LlmProvider for RoleRoutedProvider {
+        fn complete<'a>(&'a self, request: &'a CompletionRequest) -> BoxFuture<'a, Result<AgentCompletion, LlmError>> {
+            let sys = request
+                .turns
+                .iter()
+                .find_map(|t| match t {
+                    AgentTurn::Message(m) if m.role == MessageRole::System => Some(m.content.as_str()),
+                    _ => None,
+                })
+                .unwrap_or("");
+            let res = if sys.contains("orquestrador") {
+                completion(&self.plan_json, vec![], 10, "p1")
+            } else if sys.contains("especializado em Processos") {
+                completion("", vec![self.loop_tool.clone()], 10, "p-proc")
+            } else if sys.contains("especializado em Prazos") {
+                completion("Sem prazos abertos.", vec![], 10, "p-prazo")
+            } else {
+                completion(
+                    "Prazos verificados; resumo do processo falhou [sem fonte vinculada].",
+                    vec![],
+                    10,
+                    "p-synth",
+                )
+            };
+            Box::pin(async move { res })
+        }
+        fn embed<'a>(&'a self, _request: &'a EmbeddingRequest) -> BoxFuture<'a, Result<Embedding, LlmError>> {
+            Box::pin(async { Err(LlmError::NotConfigured) })
+        }
+    }
+
+    let provider_partial = RoleRoutedProvider {
+        plan_json: plan_json.clone(),
+        loop_tool,
+    };
+
+    let finished = execute_run_with_budgets(
+        &provider_partial,
+        &admin,
+        run_partial,
+        RuntimeBudgets {
+            max_subtasks: 4,
+            max_tool_steps: 2,
+            max_concurrent_subtasks: 4,
+            run_timeout: Duration::from_secs(10),
+            token_budget: 10_000,
+        },
+    )
+    .await?;
+    assert_eq!(finished.status, "partial");
+    let subtasks = AgentSubtask::query()
+        .filter(AgentSubtask::run_id.eq(finished.id))
+        .get()
+        .await?;
+    assert!(subtasks.iter().any(|s| s.status == "failed"));
+    assert!(subtasks.iter().any(|s| s.status == "done"));
+
+    // 2. Token budget exceeded stops the run cleanly.
+    let run_budget = create!(AgentRun {
+        firm_id: firm.id,
+        session_id: session.id,
+        user_id: admin.id,
+        legal_case_id: Some(legal_case.id),
+        status: "queued".to_string(),
+        prompt_encrypted: "Teste orçamento tokens".to_string(),
+        token_budget: 15,
+        tokens_used: 0,
+    })
+    .await?;
+
+    let provider_budget = ScriptedProvider::new([
+        completion(&plan_json, vec![], 20, "b1"), // uses 20 > budget 15
+    ]);
+    let finished_budget = execute_run_with_budgets(
+        &provider_budget,
+        &admin,
+        run_budget,
+        RuntimeBudgets {
+            token_budget: 15,
+            ..Default::default()
+        },
+    )
+    .await?;
+    assert_eq!(finished_budget.status, "failed");
+
+    let _ = AgentMessageRecord::query().count().await?;
+    Ok(())
+}
+
+fn app_with_paid_services_false() -> Application {
+    app::testing::configure()
+        .with_env("GEMINI_API_KEY", "synthetic-test-key")
+        .with_env("GEMINI_PAID_SERVICES", "false")
+        .create()
+}
+
+#[laravel::test(app = app_with_paid_services_false)]
+async fn paid_services_false_or_disabled_job_fails_closed_without_provider_calls(
+    app: Application,
+) -> laravel::Result<()> {
+    let (mut firm, admin, _) = setup_firm_and_admin(&app).await?;
+    enable_erp_ai_for_firm(&mut firm, &admin).await?;
+
+    let spy = Arc::new(ScriptedProvider::default());
+    app.swap(RuntimeLlmOverride(Some(spy.clone())));
+
+    let session = create!(AgentSession {
+        firm_id: firm.id,
+        user_id: admin.id,
+        legal_case_id: None,
+        title_encrypted: "Sessão bloqueada".to_string(),
+    })
+    .await?;
+
+    // POST /erp/juridico/agentes and POST /runs both refuse with 422 and zero provider calls.
+    app.post("/erp/juridico/agentes")
+        .json(json!({ "prompt": "Resuma o processo" }))
+        .acting_as(&admin)
+        .await
+        .assert_unprocessable();
+    app.post(format!("/erp/juridico/agentes/{}/runs", session.id))
+        .json(json!({ "prompt": "Nova pergunta" }))
+        .acting_as(&admin)
+        .await
+        .assert_unprocessable();
+    assert!(spy.requests().is_empty());
+
+    // If a queued run reaches RunAgentSession while the gate is off, it marks failed (`ai_disabled`) + finished_at.
+    let run = create!(AgentRun {
+        firm_id: firm.id,
+        session_id: session.id,
+        user_id: admin.id,
+        legal_case_id: None,
+        status: "queued".to_string(),
+        prompt_encrypted: "Execução tardia".to_string(),
+        token_budget: 1000,
+        tokens_used: 0,
+    })
+    .await?;
+    dispatch(RunAgentSession {
+        firm_id: firm.id,
+        user_id: admin.id,
+        run_id: run.id,
+    })
+    .await?;
+    let updated = AgentRun::find_or_fail(run.id).await?;
+    assert_eq!(updated.status, "failed");
+    assert_eq!(updated.error_code.as_deref(), Some("ai_disabled"));
+    assert!(updated.finished_at.is_some());
+    assert!(spy.requests().is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn tools_enforce_policies_allowlist_and_case_visibility(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup_firm_and_admin(&app).await?;
+    let firm_b = create!(Firm::factory() {}).await?;
+    let case_a = create!(LegalCase::factory() {
+        firm_id: firm.id,
+        title: "Caso Visível".to_string(),
+    })
+    .await?;
+    let case_b = create!(LegalCase::factory() {
+        firm_id: firm_b.id,
+        title: "Caso Outro Escritório".to_string(),
+    })
+    .await?;
+
+    let session = create!(AgentSession {
+        firm_id: firm.id,
+        user_id: admin.id,
+        legal_case_id: Some(case_a.id),
+        title_encrypted: "Sessão Tools".to_string(),
+    })
+    .await?;
+    let run = create!(AgentRun {
+        firm_id: firm.id,
+        session_id: session.id,
+        user_id: admin.id,
+        legal_case_id: Some(case_a.id),
+        status: "running".to_string(),
+        prompt_encrypted: "Tools".to_string(),
+        token_budget: 10_000,
+        tokens_used: 0,
+    })
+    .await?;
+    let subtask = create!(AgentSubtask {
+        firm_id: firm.id,
+        run_id: run.id,
+        agent_type: "processo".to_string(),
+        status: "running".to_string(),
+        objective_encrypted: "Obj".to_string(),
+        steps_used: 0,
+        tokens_used: 0,
+    })
+    .await?;
+
+    // 1. Admin has all policies -> all 5 tools return `ok`.
+    let fake_provider = FakeLlmProvider;
+    for (agent_type, tool_name) in [
+        (SubagentType::Processo, "get_case_summary"),
+        (SubagentType::Processo, "list_case_publications"),
+        (SubagentType::Prazos, "list_case_deadlines"),
+        (SubagentType::Financeiro, "get_case_financial_summary"),
+        (SubagentType::Documentos, "list_case_documents"),
+    ] {
+        let out = execute_tool(
+            &admin,
+            firm.id,
+            run.id,
+            subtask.id,
+            agent_type,
+            Some(case_a.id),
+            &fake_provider,
+            "fake-embedding-v1",
+            &ToolCall {
+                id: format!("ok-{tool_name}"),
+                name: tool_name.to_string(),
+                arguments: json!({ "legal_case_id": case_a.id }),
+            },
+        )
+        .await?;
+        assert_eq!(out.outcome, "ok", "expected ok for {tool_name}");
+    }
+
+    // 2. Per-agent allowlist: `prazos` calling `get_case_financial_summary` or `buscar_documentos` -> `denied`.
+    let denied_allowlist = execute_tool(
+        &admin,
+        firm.id,
+        run.id,
+        subtask.id,
+        SubagentType::Prazos,
+        Some(case_a.id),
+        &fake_provider,
+        "fake-embedding-v1",
+        &ToolCall {
+            id: "bad-allowlist".to_string(),
+            name: "get_case_financial_summary".to_string(),
+            arguments: json!({ "legal_case_id": case_a.id }),
+        },
+    )
+    .await?;
+    assert_eq!(denied_allowlist.outcome, "denied");
+    let denied_rag = execute_tool(
+        &admin,
+        firm.id,
+        run.id,
+        subtask.id,
+        SubagentType::Prazos,
+        Some(case_a.id),
+        &fake_provider,
+        "fake-embedding-v1",
+        &ToolCall {
+            id: "bad-rag-allowlist".to_string(),
+            name: "buscar_documentos".to_string(),
+            arguments: json!({ "query": "contrato" }),
+        },
+    )
+    .await?;
+    assert_eq!(denied_rag.outcome, "denied");
+
+    // 3. Cross-firm `legal_case_id` passed by the model -> `not_found`.
+    let cross_firm = execute_tool(
+        &admin,
+        firm.id,
+        run.id,
+        subtask.id,
+        SubagentType::Processo,
+        Some(case_a.id),
+        &fake_provider,
+        "fake-embedding-v1",
+        &ToolCall {
+            id: "cross-firm".to_string(),
+            name: "get_case_summary".to_string(),
+            arguments: json!({ "legal_case_id": case_b.id }),
+        },
+    )
+    .await?;
+    assert_eq!(cross_firm.outcome, "not_found");
+
+    // 4. User with `agentes.usar` ONLY (no case/pub/finance/vault permissions) -> every tool returns `denied`.
+    let agent_only_profile = create!(Profile::factory() {
+        name: "AgentOnly".to_string(),
+    })
+    .await?;
+    let use_perm = Permission::query()
+        .filter(Permission::key.eq("agentes.usar"))
+        .first_or_fail()
+        .await?;
+    create!(ProfilePermission {
+        profile_id: agent_only_profile.id,
+        permission_id: use_perm.id,
+    })
+    .await?;
+    let limited_user = create!(User::factory() {}).await?;
+    create!(FirmUser {
+        firm_id: firm.id,
+        user_id: limited_user.id,
+        profile_id: agent_only_profile.id,
+        active: true,
+    })
+    .await?;
+
+    for (agent_type, tool_name) in [
+        (SubagentType::Processo, "get_case_summary"),
+        (SubagentType::Processo, "list_case_publications"),
+        (SubagentType::Prazos, "list_case_deadlines"),
+        (SubagentType::Financeiro, "get_case_financial_summary"),
+        (SubagentType::Documentos, "list_case_documents"),
+    ] {
+        let out = execute_tool(
+            &limited_user,
+            firm.id,
+            run.id,
+            subtask.id,
+            agent_type,
+            Some(case_a.id),
+            &fake_provider,
+            "fake-embedding-v1",
+            &ToolCall {
+                id: format!("denied-{tool_name}"),
+                name: tool_name.to_string(),
+                arguments: json!({ "legal_case_id": case_a.id }),
+            },
+        )
+        .await?;
+        assert_eq!(out.outcome, "denied", "expected denied for {tool_name}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn semaphore_cap_time_budget_and_exact_citations_work(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup_firm_and_admin(&app).await?;
+    let case_12 = create!(LegalCase::factory() {
+        firm_id: firm.id,
+        title: "Caso Doze".to_string(),
+    })
+    .await?;
+
+    let session = create!(AgentSession {
+        firm_id: firm.id,
+        user_id: admin.id,
+        legal_case_id: Some(case_12.id),
+        title_encrypted: "Concorrência".to_string(),
+    })
+    .await?;
+
+    // 1. Semaphore cap = 2 with 4 subtasks: max_active must reach 2 and never exceed 2.
+    let run_sem = create!(AgentRun {
+        firm_id: firm.id,
+        session_id: session.id,
+        user_id: admin.id,
+        legal_case_id: Some(case_12.id),
+        status: "queued".to_string(),
+        prompt_encrypted: "4 subtarefas".to_string(),
+        token_budget: 100_000,
+        tokens_used: 0,
+    })
+    .await?;
+
+    let plan_4 = json!({
+        "subtasks": [
+            { "agent_type": "processo", "objective": "S1" },
+            { "agent_type": "prazos", "objective": "S2" },
+            { "agent_type": "financeiro", "objective": "S3" },
+            { "agent_type": "documentos", "objective": "S4" }
+        ]
+    })
+    .to_string();
+
+    struct SemaphoreProbeProvider {
+        plan_json: String,
+        case_id: i64,
+        active: AtomicUsize,
+        max_active: AtomicUsize,
+    }
+    impl LlmProvider for SemaphoreProbeProvider {
+        fn complete<'a>(&'a self, request: &'a CompletionRequest) -> BoxFuture<'a, Result<AgentCompletion, LlmError>> {
+            let sys = request
+                .turns
+                .iter()
+                .find_map(|t| match t {
+                    AgentTurn::Message(m) if m.role == MessageRole::System => Some(m.content.as_str()),
+                    _ => None,
+                })
+                .unwrap_or("");
+            let has_tool = request.turns.iter().any(|t| matches!(t, AgentTurn::ToolResult { .. }));
+            let is_subagent = sys.contains("agente especializado");
+            let is_processo = sys.contains("especializado em Processos");
+            let plan_json = self.plan_json.clone();
+            let case_id = self.case_id;
+
+            Box::pin(async move {
+                if sys.contains("orquestrador") {
+                    return completion(&plan_json, vec![], 10, "o1");
+                }
+                if is_subagent {
+                    let cur = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+                    self.max_active.fetch_max(cur, Ordering::SeqCst);
+                    tokio::time::sleep(Duration::from_millis(30)).await;
+                    self.active.fetch_sub(1, Ordering::SeqCst);
+                    if is_processo && !has_tool {
+                        return completion(
+                            "",
+                            vec![ToolCall {
+                                id: "c-12".to_string(),
+                                name: "get_case_summary".to_string(),
+                                arguments: json!({ "legal_case_id": case_id }),
+                            }],
+                            10,
+                            "sub-tool",
+                        );
+                    }
+                    return completion("ok", vec![], 10, "sub-done");
+                }
+                // Synthesiser mentions `processo:1` (unbracketed substring) without `[processo:12]`
+                // and includes `[sem fonte vinculada]`, so citations must be empty and `has_uncited_claims` true.
+                completion(
+                    &format!("Referência parcial processo:{} [sem fonte vinculada]", case_id / 10),
+                    vec![],
+                    10,
+                    "synth",
+                )
+            })
+        }
+        fn embed<'a>(&'a self, _request: &'a EmbeddingRequest) -> BoxFuture<'a, Result<Embedding, LlmError>> {
+            Box::pin(async { Err(LlmError::NotConfigured) })
+        }
+    }
+
+    let sem_provider = SemaphoreProbeProvider {
+        plan_json: plan_4.clone(),
+        case_id: case_12.id,
+        active: AtomicUsize::new(0),
+        max_active: AtomicUsize::new(0),
+    };
+    let finished_sem = execute_run_with_budgets(
+        &sem_provider,
+        &admin,
+        run_sem,
+        RuntimeBudgets {
+            max_concurrent_subtasks: 2,
+            ..Default::default()
+        },
+    )
+    .await?;
+    assert_eq!(finished_sem.status, "completed");
+    let peak = sem_provider.max_active.load(Ordering::SeqCst);
+    assert_eq!(peak, 2, "semaphore cap must bound concurrency to 2 (got {peak})");
+
+    let stored_citations: StoredCitations =
+        serde_json::from_str(finished_sem.citations_json_encrypted.as_ref().unwrap().as_str()).unwrap();
+    assert!(
+        stored_citations.citations.is_empty(),
+        "unbracketed substring must not match [processo:ID]"
+    );
+    assert!(stored_citations.has_uncited_claims);
+
+    // 2. Run time budget expiry marks run `failed` with `time_budget_exceeded`.
+    struct SlowProvider;
+    impl LlmProvider for SlowProvider {
+        fn complete<'a>(&'a self, _request: &'a CompletionRequest) -> BoxFuture<'a, Result<AgentCompletion, LlmError>> {
+            Box::pin(async {
+                tokio::time::sleep(Duration::from_millis(80)).await;
+                completion("tarde", vec![], 10, "slow")
+            })
+        }
+        fn embed<'a>(&'a self, _request: &'a EmbeddingRequest) -> BoxFuture<'a, Result<Embedding, LlmError>> {
+            Box::pin(async { Err(LlmError::NotConfigured) })
+        }
+    }
+    let run_slow = create!(AgentRun {
+        firm_id: firm.id,
+        session_id: session.id,
+        user_id: admin.id,
+        legal_case_id: Some(case_12.id),
+        status: "queued".to_string(),
+        prompt_encrypted: "Lento".to_string(),
+        token_budget: 100_000,
+        tokens_used: 0,
+    })
+    .await?;
+    let finished_slow = execute_run_with_budgets(
+        &SlowProvider,
+        &admin,
+        run_slow,
+        RuntimeBudgets {
+            run_timeout: Duration::from_millis(20),
+            ..Default::default()
+        },
+    )
+    .await?;
+    assert_eq!(finished_slow.status, "failed");
+    assert_eq!(finished_slow.error_code.as_deref(), Some("time_budget_exceeded"));
+
+    Ok(())
+}
+
+const ROTATION_PREVIOUS_KEY: &str = "test-only-old-key-for-agent-key!";
+
+fn app_with_rotated_keys() -> Application {
+    app::testing::configure()
+        .with_env("APP_CIPHER", "AES-256-CBC")
+        .with_env("APP_PREVIOUS_KEYS", ROTATION_PREVIOUS_KEY)
+        .create()
+}
+
+#[laravel::test(app = app_with_rotated_keys)]
+async fn append_only_trigger_blocks_plain_update_and_key_rotation_rewraps_all_five_tables(
+    app: Application,
+) -> laravel::Result<()> {
+    let (firm, admin, _) = setup_firm_and_admin(&app).await?;
+
+    let old_encrypter = laravel::crypt::Encrypter::new(ROTATION_PREVIOUS_KEY, laravel::crypt::Cipher::Aes256Cbc)?;
+    let enc = |s: &str| old_encrypter.encrypt_string(s).unwrap();
+
+    let session = create!(AgentSession {
+        firm_id: firm.id,
+        user_id: admin.id,
+        legal_case_id: None,
+        title_encrypted: "temp".to_string(),
+    })
+    .await?;
+    let run = create!(AgentRun {
+        firm_id: firm.id,
+        session_id: session.id,
+        user_id: admin.id,
+        legal_case_id: None,
+        status: "completed".to_string(),
+        prompt_encrypted: "temp".to_string(),
+        plan_json_encrypted: Some("[]".to_string()),
+        answer_encrypted: Some("temp".to_string()),
+        citations_json_encrypted: Some("{}".to_string()),
+        token_budget: 1000,
+        tokens_used: 10,
+    })
+    .await?;
+    let subtask = create!(AgentSubtask {
+        firm_id: firm.id,
+        run_id: run.id,
+        agent_type: "processo".to_string(),
+        status: "done".to_string(),
+        objective_encrypted: "temp".to_string(),
+        output_encrypted: Some("temp".to_string()),
+        steps_used: 1,
+        tokens_used: 10,
+    })
+    .await?;
+    let msg = create!(AgentMessageRecord {
+        firm_id: firm.id,
+        session_id: session.id,
+        run_id: run.id,
+        subtask_id: Some(subtask.id),
+        role: "subagent".to_string(),
+        content_encrypted: "temp".to_string(),
+        created_at: laravel::now().timestamp(),
+    })
+    .await?;
+    let tc = create!(AgentToolCall {
+        firm_id: firm.id,
+        run_id: run.id,
+        subtask_id: subtask.id,
+        tool_name: "get_case_summary".to_string(),
+        argument_ids_json: "{}".to_string(),
+        outcome: "ok".to_string(),
+        result_encrypted: Some("temp".to_string()),
+        created_at: laravel::now().timestamp(),
+    })
+    .await?;
+
+    let s_old = enc("Título antigo");
+    let r_p_old = enc("Prompt antigo");
+    let r_a_old = enc("Resposta antiga");
+    let st_o_old = enc("Objetivo antigo");
+    let st_out_old = enc("Saída antiga");
+    let m_old = enc("Mensagem antiga");
+    let tc_old = enc("{\"ok\":true}");
+    let s_id = session.id;
+    let r_id = run.id;
+    let st_id = subtask.id;
+    let m_id = msg.id;
+    let tc_id = tc.id;
+
+    db::query!("UPDATE agent_sessions SET title_encrypted = {s_old} WHERE id = {s_id}")
+        .update()
+        .await?;
+    db::query!("UPDATE agent_runs SET prompt_encrypted = {r_p_old}, answer_encrypted = {r_a_old} WHERE id = {r_id}")
+        .update()
+        .await?;
+    db::query!(
+        "UPDATE agent_subtasks SET objective_encrypted = {st_o_old}, output_encrypted = {st_out_old} WHERE id = {st_id}"
+    )
+    .update()
+    .await?;
+    db::query!("UPDATE agent_messages SET content_encrypted = {m_old} WHERE id = {m_id}")
+        .update()
+        .await?;
+    db::transaction(async |tx| {
+        tx.query("SELECT set_config('actaz.agent_key_rotation', 'on', true)")
+            .select_one()
+            .await?;
+        tx.query("UPDATE agent_tool_calls SET result_encrypted = $1 WHERE id = $2")
+            .bind(&tc_old)
+            .bind(tc_id)
+            .update()
+            .await?;
+        tx.query("SELECT set_config('actaz.agent_key_rotation', 'off', true)")
+            .select_one()
+            .await?;
+        Ok(())
+    })
+    .await?;
+
+    // Plain UPDATE on agent_tool_calls (without GUC) MUST be rejected by the trigger.
+    assert!(
+        db::query!("UPDATE agent_tool_calls SET result_encrypted = 'tampered' WHERE id = {tc_id}")
+            .update()
+            .await
+            .is_err()
+    );
+
+    Box::pin(app.command("sealed:rotate-keys").into_future())
+        .await
+        .assert_successful();
+
+    let s_after = AgentSession::find_or_fail(s_id).await?;
+    assert!(!s_after.title_encrypted.uses_previous_key());
+    assert_eq!(s_after.title_encrypted.as_str(), "Título antigo");
+
+    let r_after = AgentRun::find_or_fail(r_id).await?;
+    assert!(!r_after.prompt_encrypted.uses_previous_key());
+    assert_eq!(r_after.prompt_encrypted.as_str(), "Prompt antigo");
+    assert!(!r_after.answer_encrypted.as_ref().unwrap().uses_previous_key());
+    assert_eq!(r_after.answer_encrypted.as_ref().unwrap().as_str(), "Resposta antiga");
+
+    let st_after = AgentSubtask::find_or_fail(st_id).await?;
+    assert!(!st_after.objective_encrypted.uses_previous_key());
+    assert_eq!(st_after.objective_encrypted.as_str(), "Objetivo antigo");
+    assert!(!st_after.output_encrypted.as_ref().unwrap().uses_previous_key());
+    assert_eq!(st_after.output_encrypted.as_ref().unwrap().as_str(), "Saída antiga");
+
+    let m_after = AgentMessageRecord::find_or_fail(m_id).await?;
+    assert!(!m_after.content_encrypted.uses_previous_key());
+    assert_eq!(m_after.content_encrypted.as_str(), "Mensagem antiga");
+
+    let tc_after = AgentToolCall::find_or_fail(tc_id).await?;
+    assert!(!tc_after.result_encrypted.as_ref().unwrap().uses_previous_key());
+    assert_eq!(tc_after.result_encrypted.as_ref().unwrap().as_str(), "{\"ok\":true}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn retention_and_member_removal_scrub_agent_payloads_while_keeping_tool_audit(
+    app: Application,
+) -> laravel::Result<()> {
+    let (firm, admin, admin_profile) = setup_firm_and_admin(&app).await?;
+    let archived_case = create!(LegalCase::factory() {
+        firm_id: firm.id,
+        title: "Caso Arquivado".to_string(),
+        status: "archived".to_string(),
+        closed_on: Some(civil::date(2020, 1, 1)),
+    })
+    .await?;
+
+    let member_user = create!(User::factory() {}).await?;
+    let membership = create!(FirmUser {
+        firm_id: firm.id,
+        user_id: member_user.id,
+        profile_id: admin_profile.id,
+        active: true,
+    })
+    .await?;
+
+    let case_session = create!(AgentSession {
+        firm_id: firm.id,
+        user_id: admin.id,
+        legal_case_id: Some(archived_case.id),
+        title_encrypted: "Sessão Arquivada".to_string(),
+    })
+    .await?;
+    let case_run = create!(AgentRun {
+        firm_id: firm.id,
+        session_id: case_session.id,
+        user_id: admin.id,
+        legal_case_id: Some(archived_case.id),
+        status: "completed".to_string(),
+        prompt_encrypted: "Prompt Arquivado".to_string(),
+        plan_json_encrypted: Some("[]".to_string()),
+        answer_encrypted: Some("Resposta Arquivada".to_string()),
+        citations_json_encrypted: Some("{}".to_string()),
+        token_budget: 1000,
+        tokens_used: 10,
+    })
+    .await?;
+    let case_subtask = create!(AgentSubtask {
+        firm_id: firm.id,
+        run_id: case_run.id,
+        agent_type: "processo".to_string(),
+        status: "done".to_string(),
+        objective_encrypted: "Objetivo Arquivado".to_string(),
+        output_encrypted: Some("Saída Arquivada".to_string()),
+        steps_used: 1,
+        tokens_used: 10,
+    })
+    .await?;
+    let case_msg = create!(AgentMessageRecord {
+        firm_id: firm.id,
+        session_id: case_session.id,
+        run_id: case_run.id,
+        subtask_id: Some(case_subtask.id),
+        role: "synthesiser".to_string(),
+        content_encrypted: "Mensagem Arquivada".to_string(),
+        created_at: laravel::now().timestamp(),
+    })
+    .await?;
+    let case_tc = create!(AgentToolCall {
+        firm_id: firm.id,
+        run_id: case_run.id,
+        subtask_id: case_subtask.id,
+        tool_name: "get_case_summary".to_string(),
+        argument_ids_json: json!({ "legal_case_id": archived_case.id }).to_string(),
+        outcome: "ok".to_string(),
+        result_encrypted: Some("{\"excerpt\":\"caso\"}".to_string()),
+        created_at: laravel::now().timestamp(),
+    })
+    .await?;
+
+    let member_session = create!(AgentSession {
+        firm_id: firm.id,
+        user_id: member_user.id,
+        legal_case_id: None,
+        title_encrypted: "Sessão Membro".to_string(),
+    })
+    .await?;
+    let member_run = create!(AgentRun {
+        firm_id: firm.id,
+        session_id: member_session.id,
+        user_id: member_user.id,
+        legal_case_id: None,
+        status: "completed".to_string(),
+        prompt_encrypted: "Prompt Membro".to_string(),
+        answer_encrypted: Some("Resposta Membro".to_string()),
+        token_budget: 1000,
+        tokens_used: 10,
+    })
+    .await?;
+    let member_subtask = create!(AgentSubtask {
+        firm_id: firm.id,
+        run_id: member_run.id,
+        agent_type: "processo".to_string(),
+        status: "done".to_string(),
+        objective_encrypted: "Objetivo Membro".to_string(),
+        output_encrypted: Some("Saída Membro".to_string()),
+        steps_used: 1,
+        tokens_used: 10,
+    })
+    .await?;
+    let member_tc = create!(AgentToolCall {
+        firm_id: firm.id,
+        run_id: member_run.id,
+        subtask_id: member_subtask.id,
+        tool_name: "get_case_summary".to_string(),
+        argument_ids_json: "{}".to_string(),
+        outcome: "ok".to_string(),
+        result_encrypted: Some("{\"excerpt\":\"membro\"}".to_string()),
+        created_at: laravel::now().timestamp(),
+    })
+    .await?;
+
+    Box::pin(app::services::retention::purge_case(
+        civil::date(2026, 12, 5),
+        &archived_case,
+    ))
+    .await?;
+
+    assert_eq!(
+        AgentSession::find_or_fail(case_session.id)
+            .await?
+            .title_encrypted
+            .as_str(),
+        "[eliminado]"
+    );
+    let purged_run = AgentRun::find_or_fail(case_run.id).await?;
+    assert_eq!(purged_run.prompt_encrypted.as_str(), "[eliminado]");
+    assert!(purged_run.answer_encrypted.is_none());
+    assert!(purged_run.plan_json_encrypted.is_none());
+    assert!(purged_run.citations_json_encrypted.is_none());
+    let purged_subtask = AgentSubtask::find_or_fail(case_subtask.id).await?;
+    assert_eq!(purged_subtask.objective_encrypted.as_str(), "[eliminado]");
+    assert!(purged_subtask.output_encrypted.is_none());
+    assert_eq!(
+        AgentMessageRecord::find_or_fail(case_msg.id)
+            .await?
+            .content_encrypted
+            .as_str(),
+        "[eliminado]"
+    );
+    let purged_tc = AgentToolCall::find_or_fail(case_tc.id).await?;
+    assert_eq!(purged_tc.tool_name, "get_case_summary");
+    assert!(purged_tc.result_encrypted.is_none());
+
+    Box::pin(app::services::member_removal::remove(&membership)).await?;
+    assert_eq!(
+        AgentSession::find_or_fail(member_session.id)
+            .await?
+            .title_encrypted
+            .as_str(),
+        "[removido]"
+    );
+    let removed_run = AgentRun::find_or_fail(member_run.id).await?;
+    assert_eq!(removed_run.prompt_encrypted.as_str(), "[removido]");
+    assert!(removed_run.answer_encrypted.is_none());
+    let removed_tc = AgentToolCall::find_or_fail(member_tc.id).await?;
+    assert_eq!(removed_tc.tool_name, "get_case_summary");
+    assert!(removed_tc.result_encrypted.is_none());
+
+    Ok(())
+}
+
+#[laravel::test(app = app_with_gemini)]
+async fn buscar_documentos_respects_permissions_excludes_sealed_and_cites_sources(
+    app: Application,
+) -> laravel::Result<()> {
+    let (mut firm, admin, _) = setup_firm_and_admin(&app).await?;
+    enable_erp_ai_for_firm(&mut firm, &admin).await?;
+
+    let open_case = create!(LegalCase::factory() {
+        firm_id: firm.id,
+        title: "Ação de Indenização RAG".to_string(),
+        description: "Inadimplemento contratual de honorários.".to_string(),
+    })
+    .await?;
+    let mut sealed_case = create!(LegalCase::factory() {
+        firm_id: firm.id,
+        title: "Temp".to_string(),
+    })
+    .await?;
+    sealed_case
+        .write_text(
+            app::models::legal_case::CaseText {
+                title: "SEGREDO_RAG_OCULTO".to_string(),
+                case_number: None,
+                subject: None,
+                opposing_party: None,
+                description: Some("Conteúdo sigiloso que nunca deve ser indexado.".to_string()),
+            },
+            true,
+        )
+        .await?;
+
+    let fake = FakeLlmProvider;
+    let embedding_model = laravel::config()
+        .section::<app::config::services::Gemini>()
+        .embedding_model();
+    rag::index_legal_case(
+        firm.id,
+        open_case.id,
+        &fake,
+        &embedding_model,
+        DEFAULT_EMBEDDING_DIMENSIONS,
+    )
+    .await?;
+    rag::index_legal_case(
+        firm.id,
+        sealed_case.id,
+        &fake,
+        &embedding_model,
+        DEFAULT_EMBEDDING_DIMENSIONS,
+    )
+    .await?;
+
+    // User without `law.cases.view` or `law.memory.view` gets 0 hits from `buscar_documentos`.
+    let agent_only_profile = create!(Profile::factory() {
+        name: "AgentOnlyRag".to_string(),
+    })
+    .await?;
+    let use_perm = Permission::query()
+        .filter(Permission::key.eq("agentes.usar"))
+        .first_or_fail()
+        .await?;
+    create!(ProfilePermission {
+        profile_id: agent_only_profile.id,
+        permission_id: use_perm.id,
+    })
+    .await?;
+    let limited_user = create!(User::factory() {}).await?;
+    create!(FirmUser {
+        firm_id: firm.id,
+        user_id: limited_user.id,
+        profile_id: agent_only_profile.id,
+        active: true,
+    })
+    .await?;
+
+    let session = create!(AgentSession {
+        firm_id: firm.id,
+        user_id: admin.id,
+        legal_case_id: Some(open_case.id),
+        title_encrypted: "Busca RAG".to_string(),
+    })
+    .await?;
+    let run_probe = create!(AgentRun {
+        firm_id: firm.id,
+        session_id: session.id,
+        user_id: admin.id,
+        legal_case_id: None,
+        status: "running".to_string(),
+        prompt_encrypted: "Busca".to_string(),
+        token_budget: 10_000,
+        tokens_used: 0,
+    })
+    .await?;
+    let subtask_probe = create!(AgentSubtask {
+        firm_id: firm.id,
+        run_id: run_probe.id,
+        agent_type: "documentos".to_string(),
+        status: "running".to_string(),
+        objective_encrypted: "Buscar".to_string(),
+        steps_used: 0,
+        tokens_used: 0,
+    })
+    .await?;
+
+    let limited_out = execute_tool(
+        &limited_user,
+        firm.id,
+        run_probe.id,
+        subtask_probe.id,
+        SubagentType::Documentos,
+        None,
+        &fake,
+        "fake-embedding-v1",
+        &ToolCall {
+            id: "rag-limited".to_string(),
+            name: "buscar_documentos".to_string(),
+            arguments: json!({ "query": "Inadimplemento" }),
+        },
+    )
+    .await?;
+    assert_eq!(limited_out.outcome, "ok");
+    assert_eq!(limited_out.result["hits"].as_array().unwrap().len(), 0);
+
+    // Targeting a sealed case returns sealed_placeholder.
+    let sealed_out = execute_tool(
+        &admin,
+        firm.id,
+        run_probe.id,
+        subtask_probe.id,
+        SubagentType::Documentos,
+        None,
+        &fake,
+        "fake-embedding-v1",
+        &ToolCall {
+            id: "rag-sealed".to_string(),
+            name: "buscar_documentos".to_string(),
+            arguments: json!({ "query": "sigiloso", "legal_case_id": sealed_case.id }),
+        },
+    )
+    .await?;
+    assert_eq!(sealed_out.outcome, "sealed_placeholder");
+
+    // Full run with `documentos` agent calling `buscar_documentos` returns citable ref and is cited.
+    struct RagSearchRunProvider {
+        case_id: i64,
+    }
+    impl LlmProvider for RagSearchRunProvider {
+        fn complete<'a>(&'a self, request: &'a CompletionRequest) -> BoxFuture<'a, Result<AgentCompletion, LlmError>> {
+            let sys = request
+                .turns
+                .iter()
+                .find_map(|t| match t {
+                    AgentTurn::Message(m) if m.role == MessageRole::System => Some(m.content.as_str()),
+                    _ => None,
+                })
+                .unwrap_or("");
+            let has_tool = request.turns.iter().any(|t| matches!(t, AgentTurn::ToolResult { .. }));
+            let case_id = self.case_id;
+            let res = if sys.contains("orquestrador") {
+                completion(
+                    &json!({
+                        "subtasks": [
+                            { "agent_type": "documentos", "objective": "Buscar via RAG" }
+                        ]
+                    })
+                    .to_string(),
+                    vec![],
+                    10,
+                    "rag-orch",
+                )
+            } else if sys.contains("especializado em Documentos") && !has_tool {
+                completion(
+                    "",
+                    vec![ToolCall {
+                        id: "rag-1".to_string(),
+                        name: "buscar_documentos".to_string(),
+                        arguments: json!({ "query": "Inadimplemento" }),
+                    }],
+                    10,
+                    "rag-sub-1",
+                )
+            } else if sys.contains("especializado") {
+                completion(&format!("Encontrado [processo:{case_id}]"), vec![], 10, "rag-sub-2")
+            } else {
+                completion(
+                    &format!("Resultado encontrado em [processo:{case_id}]."),
+                    vec![],
+                    10,
+                    "rag-synth",
+                )
+            };
+            Box::pin(async move { res })
+        }
+        fn embed<'a>(&'a self, request: &'a EmbeddingRequest) -> BoxFuture<'a, Result<Embedding, LlmError>> {
+            FakeLlmProvider.embed(request)
+        }
+    }
+
+    let run_full = create!(AgentRun {
+        firm_id: firm.id,
+        session_id: session.id,
+        user_id: admin.id,
+        legal_case_id: Some(open_case.id),
+        status: "queued".to_string(),
+        prompt_encrypted: "Busque documentos".to_string(),
+        token_budget: 10_000,
+        tokens_used: 0,
+    })
+    .await?;
+    let finished = execute_run_with_budgets(
+        &RagSearchRunProvider { case_id: open_case.id },
+        &admin,
+        run_full,
+        RuntimeBudgets::default(),
+    )
+    .await?;
+    assert_eq!(finished.status, "completed");
+    let stored: StoredCitations =
+        serde_json::from_str(finished.citations_json_encrypted.as_ref().unwrap().as_str()).unwrap();
+    assert!(
+        stored
+            .citations
+            .iter()
+            .any(|c| c.ref_key == format!("processo:{}", open_case.id))
+    );
+    assert!(
+        !stored
+            .citations
+            .iter()
+            .any(|c| c.ref_key == format!("processo:{}", sealed_case.id))
+    );
+
+    Ok(())
+}

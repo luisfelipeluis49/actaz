@@ -15,9 +15,11 @@ use crate::http::middleware::resolve_firm::{intake_firm, resolve_public_firm};
 use crate::models::firm::LegacyRevocationContact;
 use crate::models::{FaqItem, Firm, record_activity};
 use crate::services::agents::gemini::GeminiProvider;
+use crate::services::agents::gemini::GeminiTransport;
 use crate::services::contact_intake::{self, ConsentChoices, IntakeChannel, LeadIntake};
 use crate::services::site_assistant::{self, Turn};
 use crate::support::br_phone::normalize_phone;
+use crate::support::i18n::SITE_CHATBOT_NOT_CONFIGURED_PT_BR;
 
 /// Practice areas shown on the site: (slug, pt-BR title).
 pub use crate::support::practice_areas::PRACTICE_AREAS;
@@ -65,11 +67,19 @@ pub async fn contact(request: Request) -> laravel::Result<Page> {
     render_site_page(&request, "Site/Contact", "/contato", "Contato").await
 }
 
-pub async fn privacy(request: Request) -> laravel::Result<Page> {
+pub async fn privacy(gemini: Section<Gemini>, request: Request) -> laravel::Result<Page> {
     let firm = resolve_public_firm(&request).await?;
     let seo = site_seo(firm.as_ref(), "/privacidade")?;
     merge_site_title(firm.as_ref(), "Política de Privacidade");
     let public_identity = public_identity(firm.as_ref());
+    let assistant_enabled = site_assistant::effective_website_assistant_enabled(&gemini, firm.as_ref());
+    let assistant_transfer = firm.as_ref().and_then(|firm| {
+        let identity = firm.public_site_identity.as_ref()?;
+        Some(json!({
+            "mechanism": identity.transfer_mechanism.map(crate::models::firm::WebsiteTransferMechanism::key),
+            "destination_countries": identity.transfer_destination_countries.clone(),
+        }))
+    });
     let controller = firm.map(|firm| {
         let legacy_contact = firm.legacy_revocation_contact();
         let identity = firm.public_site_identity.unwrap_or_default();
@@ -92,7 +102,10 @@ pub async fn privacy(request: Request) -> laravel::Result<Page> {
     });
     Ok(inertia::render(
         "Site/Privacy",
-        props! { seo, controller, publicIdentity => public_identity },
+        props! {
+            seo, controller, publicIdentity => public_identity, assistantEnabled => assistant_enabled,
+            assistantTransfer => assistant_transfer
+        },
     ))
 }
 
@@ -277,6 +290,13 @@ fn is_public_phone(value: &str) -> bool {
 /// Return only the resolved firm's public FAQ entries for browser-side semantic matching.
 const CHATBOT_UNAVAILABLE: &str =
     "O assistente não está disponível agora. Fale com a nossa equipe pelo botão \"Prefiro falar com a equipe\".";
+fn chatbot_not_configured() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(json!({ "unavailable": true, "reply": SITE_CHATBOT_NOT_CONFIGURED_PT_BR })),
+    )
+        .into_response()
+}
 
 /// One earlier turn of the website assistant conversation.
 #[laravel::input]
@@ -307,15 +327,28 @@ pub struct ChatbotMessageForm {
 }
 
 /// Website assistant (ADR 0010): answers from the site's content through Gemini and logs each
-/// exchange in `activity_log` (AGENTS.md rule 6). Without a token it answers 503 so the page offers the team.
-pub async fn store_chatbot_message(gemini: Section<Gemini>, request: Request) -> laravel::Result<Response> {
+/// exchange metadata in `activity_log` (AGENTS.md rule 6). Without the paid-service opt-in and key it answers 503.
+pub async fn store_chatbot_message(
+    gemini: Section<Gemini>,
+    transport: Inject<dyn GeminiTransport>,
+    request: Request,
+) -> laravel::Result<Response> {
     let firm = intake_firm(&request)?;
+    if !site_assistant::effective_website_assistant_enabled(&gemini, Some(firm)) {
+        return Ok(chatbot_not_configured());
+    }
     let form: ChatbotMessageForm = request.validate().await?;
-    let Some(api_key) = gemini.api_key.clone().filter(|key| !key.trim().is_empty()) else {
-        return Ok(chatbot_unavailable());
+    let Some(api_key) = gemini.api_key.clone() else {
+        return Ok(chatbot_not_configured());
     };
 
-    let provider = GeminiProvider::new(api_key, gemini.models());
+    let provider = GeminiProvider::with_transport(
+        api_key,
+        [gemini.fast_model(), gemini.balanced_model(), gemini.reasoning_model()],
+        gemini.fallback_models(),
+        gemini.embedding_model(),
+        transport.into(),
+    );
     let faq: Vec<FaqItem> = serde_json::from_value(firm.faq_items.clone()).unwrap_or_default();
     let history: Vec<Turn> = form
         .history
@@ -325,7 +358,6 @@ pub async fn store_chatbot_message(gemini: Section<Gemini>, request: Request) ->
             content: turn.content.clone(),
         })
         .collect();
-    let started = std::time::Instant::now();
     let completion = match site_assistant::reply(
         &provider,
         site_assistant::system_prompt(PRACTICE_AREAS, &faq),
@@ -348,11 +380,12 @@ pub async fn store_chatbot_message(gemini: Section<Gemini>, request: Request) ->
         None,
         None,
         json!({
+            "kind": "assistant_reply",
+            "provider": completion.provider,
             "model": completion.model,
-            "question": form.message,
-            "reply": completion.content,
-            "history_turns": history.len().min(site_assistant::MAX_HISTORY),
-            "latency_ms": started.elapsed().as_millis() as u64,
+            "finish_reason": completion.finish_reason,
+            "usage": completion.usage,
+            "request_id": completion.request_id,
         }),
     )
     .await?;
@@ -371,6 +404,7 @@ fn chatbot_unavailable() -> Response {
 #[laravel::input]
 #[validate(anyone)]
 pub struct ContactForm {
+    pub practice_area: Option<String>,
     #[validate(
         required.message("Informe seu nome."),
         max_length(120).message("Use no máximo :max caracteres."),
@@ -410,6 +444,7 @@ pub struct ContactForm {
 #[laravel::input]
 #[validate(anyone)]
 pub struct BookingForm {
+    pub practice_area: Option<String>,
     #[validate(
         required.message("Informe seu nome."),
         max_length(255).message("Use no máximo :max caracteres."),
@@ -466,6 +501,7 @@ pub async fn store_contact(request: Request) -> laravel::Result<Redirect> {
             name: format!("{} {}", form.first_name, form.last_name),
             email: Some(form.email),
             phone: Some(form.phone),
+            practice_area: form.practice_area,
             subject: Some("Contato pelo site".to_owned()),
             description: form.message,
             privacy_acknowledged: form.privacy_acknowledged,
@@ -499,6 +535,7 @@ pub async fn store_booking(request: Request) -> laravel::Result<Redirect> {
             name: form.name,
             email: Some(form.email),
             phone: Some(form.phone),
+            practice_area: form.practice_area,
             subject: Some(format!("Agendamento: {area_title} em {} às {}", form.date, form.time)),
             description: form.message,
             privacy_acknowledged: form.privacy_acknowledged,
@@ -517,6 +554,8 @@ pub async fn store_booking(request: Request) -> laravel::Result<Redirect> {
 #[laravel::input]
 #[validate(anyone)]
 pub struct ChatbotLeadForm {
+    #[validate(max_length(50))]
+    pub phone: Option<String>,
     #[validate(
         required.message("Informe seu nome."),
         max_length(120).message("Use no máximo :max caracteres."),
@@ -557,7 +596,8 @@ pub async fn store_chatbot_lead(request: Request) -> laravel::Result<Redirect> {
         LeadIntake {
             name: form.name,
             email: Some(form.email),
-            phone: None,
+            phone: form.phone,
+            practice_area: None,
             subject: Some(form.subject),
             description: Some(form.description),
             privacy_acknowledged: form.privacy_acknowledged,

@@ -240,6 +240,13 @@ pub async fn store(
         .await?;
         if sealed {
             legal_case.add_initial_members(user.id).await?;
+        } else {
+            let _ = laravel::queue::dispatch(crate::jobs::IndexRagSource {
+                firm_id: ctx.firm.id,
+                source_type: crate::models::rag_chunk::SOURCE_LEGAL_CASE.to_string(),
+                source_id: legal_case.id,
+            })
+            .await;
         }
 
         record_activity(
@@ -357,12 +364,16 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(case_id): Par
 
     let court_events = super::court_events::dossier_section(&user, &legal_case).await?;
     let stall_periods = super::case_stall_periods::dossier_section(&user, &legal_case).await?;
+    let can_log_expenses = crate::models::CaseExpensePolicy::log(&user, ctx.firm.id).await;
+    let can_view_fees = crate::models::FinancePolicy::view(&user, ctx.firm.id).await;
     Ok(inertia::render(
         "Erp/Law/Cases/Show",
         props! {
             firm => ctx.firm,
             confidentiality => confidentiality,
             can_manage => LegalCasePolicy::update(&user, &legal_case).await,
+            can_log_expenses => can_log_expenses,
+            can_view_fees => can_view_fees,
             practice_areas => practice_area_options(),
             legal_case => CaseView::from(legal_case),
             client => client,

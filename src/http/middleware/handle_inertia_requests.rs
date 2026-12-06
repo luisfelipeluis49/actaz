@@ -15,15 +15,17 @@ impl inertia::Middleware for HandleInertiaRequests {
             Some(user) => FirmUser::active_for_user(user.id).await?,
             None => None,
         };
-        let (permissions, can_receive_follow_ups) = match &membership {
+        let (permissions, can_receive_follow_ups, is_administrator) = match &membership {
             Some(membership) => {
                 let profile = Profile::find_or_fail(membership.profile_id).await?;
                 (
                     membership.permission_keys().await?,
-                    matches!(profile.name.as_str(), "Administrator" | "AutonomousLawyer"),
+                    matches!(profile.name.as_str(), "Administrator" | "AutonomousLawyer")
+                        || membership.supervisor_membership_id.is_some(),
+                    profile.name == "Administrator",
                 )
             }
-            None => (Vec::new(), false),
+            None => (Vec::new(), false, false),
         };
         let site_identity = match &membership {
             Some(member)
@@ -35,10 +37,25 @@ impl inertia::Middleware for HandleInertiaRequests {
             }
             _ => Value::Null,
         };
+        let supervisor_name = match &membership {
+            Some(member) if request.path().starts_with("/erp/crm/") && member.supervisor_membership_id.is_some() => {
+                let firm_id = member.firm_id;
+                let supervisor_id = member.supervisor_membership_id;
+                laravel::db::query!(
+                    "SELECT users.name FROM firm_user AS supervisor
+                    JOIN users ON users.id = supervisor.user_id
+                    WHERE supervisor.firm_id = {firm_id} AND supervisor.id = {supervisor_id}"
+                )
+                .scalar::<String>()
+                .await?
+            }
+            _ => None,
+        };
         let copyright_year = now.in_tz("America/Sao_Paulo").unwrap_or(now).year();
 
         Ok(props! {
             siteIdentity => site_identity,
+            supervisor_name => supervisor_name,
             copyrightYear => copyright_year,
             name => laravel::config().app.name.clone(),
             status => request.session().ok().and_then(|session| session.get::<String>("status")),
@@ -46,6 +63,7 @@ impl inertia::Middleware for HandleInertiaRequests {
                 user => user,
                 permissions => permissions,
                 can_receive_follow_ups => can_receive_follow_ups,
+                is_administrator => is_administrator,
             },
         })
     }

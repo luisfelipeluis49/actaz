@@ -1,10 +1,72 @@
 mod handle_inertia_requests;
+mod payment_webhook_throttle;
 pub mod resolve_firm;
 
+use hmac::{Hmac, KeyInit, Mac};
 use laravel::http::{Next, middleware};
 use laravel::prelude::*;
+use sha1::Sha1;
+use subtle::ConstantTimeEq;
 
 pub use handle_inertia_requests::HandleInertiaRequests;
+pub use payment_webhook_throttle::throttle_payment_webhook;
+
+#[middleware]
+pub async fn secure_upload_csrf(request: Request, next: Next) -> laravel::Result<Response> {
+    let session = request
+        .extension::<laravel::session::Session>()
+        .cloned()
+        .ok_or_else(|| laravel::abort_with(500, "Secure upload CSRF needs a session"))?;
+    let token = if let Some(token) = request.header("x-csrf-token").filter(|token| !token.is_empty()) {
+        Some(token.to_owned())
+    } else if let Some(encrypted) = request.header("x-xsrf-token") {
+        decrypt_xsrf_header(encrypted, request.encrypter()?)
+    } else {
+        None
+    };
+    let session_token = session.token();
+    if !secure_upload_csrf_allowed(
+        request.header("sec-fetch-site"),
+        request.header("origin"),
+        &request.origin(),
+        token.as_deref(),
+        &session_token,
+    ) {
+        return Err(laravel::abort_with(419, "CSRF token mismatch."));
+    }
+
+    Ok(next.run(request).await)
+}
+
+fn decrypt_xsrf_header(value: &str, encrypter: &laravel::crypt::Encrypter) -> Option<String> {
+    let decrypted = encrypter.decrypt_string(value).ok()?;
+
+    encrypter
+        .keys()
+        .find_map(|key| decrypted.strip_prefix(cookie_prefix("XSRF-TOKEN", key).as_str()))
+        .map(str::to_owned)
+}
+
+fn cookie_prefix(name: &str, key: &[u8]) -> String {
+    let mut mac = <Hmac<Sha1> as KeyInit>::new_from_slice(key).expect("HMAC accepts keys of any size");
+    mac.update(name.as_bytes());
+    mac.update(b"v2");
+
+    format!("{}|", hex::encode(mac.finalize().into_bytes()))
+}
+
+fn secure_upload_csrf_allowed(
+    fetch_site: Option<&str>,
+    origin: Option<&str>,
+    request_origin: &str,
+    token: Option<&str>,
+    session_token: &str,
+) -> bool {
+    if fetch_site == Some("same-origin") || origin == Some(request_origin) {
+        return true;
+    }
+    token.is_some_and(|token| bool::from(token.as_bytes().ct_eq(session_token.as_bytes())))
+}
 
 #[middleware]
 pub async fn example_middleware(request: Request, next: Next) -> Response {
@@ -20,5 +82,36 @@ pub async fn cache_build_assets(request: Request, next: Next) -> Response {
         response.with_header("cache-control", "public, max-age=31536000, immutable")
     } else {
         response
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{cookie_prefix, decrypt_xsrf_header, secure_upload_csrf_allowed};
+
+    #[test]
+    fn secure_upload_accepts_a_header_token_without_fetch_site() {
+        assert!(secure_upload_csrf_allowed(
+            None,
+            None,
+            "https://actaz.test",
+            Some("valid-session-token"),
+            "valid-session-token",
+        ));
+    }
+
+    #[test]
+    fn xsrf_header_decrypts_only_with_its_cookie_name_binding() {
+        let encrypter = laravel::crypt::Encrypter::new([42; 32], laravel::crypt::Cipher::Aes256Gcm).unwrap();
+        let token = "valid-session-token";
+        let encrypted = encrypter
+            .encrypt_string(&format!("{}{token}", cookie_prefix("XSRF-TOKEN", encrypter.key())))
+            .unwrap();
+        assert_eq!(decrypt_xsrf_header(&encrypted, &encrypter).as_deref(), Some(token));
+
+        let wrong_cookie = encrypter
+            .encrypt_string(&format!("{}{token}", cookie_prefix("other", encrypter.key())))
+            .unwrap();
+        assert!(decrypt_xsrf_header(&wrong_cookie, &encrypter).is_none());
     }
 }

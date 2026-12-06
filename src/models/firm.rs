@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 use crate::models::{FirmUser, Profile, User};
 use crate::support::br_phone::normalize_phone;
 
+pub const DEFAULT_WEBSITE_TRANSFER_DESTINATION: &str =
+    "Estados Unidos e demais países onde o Google mantém infraestrutura";
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, db::Json)]
 pub struct FaqItem {
     pub question: String,
@@ -15,11 +18,21 @@ pub struct FaqItem {
 
 /// Explicitly published settings, independent of the firm's legacy metadata and member records.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, db::Json)]
+#[serde(default)]
 pub struct PublicSiteIdentity {
     pub responsible_name: Option<String>,
     pub registrations: Vec<PublicOabRegistration>,
     pub revocation_email: Option<String>,
     pub revocation_phone: Option<String>,
+    pub website_assistant_enabled: bool,
+    pub transfer_basis_confirmed_on: Option<String>,
+    pub transfer_basis_confirmed_by: Option<i64>,
+    pub transfer_mechanism: Option<WebsiteTransferMechanism>,
+    pub transfer_destination_countries: Option<String>,
+    pub transfer_settings_revision: u64,
+    pub erp_ai_enabled: bool,
+    pub erp_ai_confirmed_on: Option<String>,
+    pub erp_ai_confirmed_by: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,7 +41,49 @@ pub struct PublicOabRegistration {
     pub state: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WebsiteTransferMechanism {
+    AnpdStandardContractualClauses,
+}
+
+impl WebsiteTransferMechanism {
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::AnpdStandardContractualClauses => "anpd_standard_contractual_clauses",
+        }
+    }
+}
+
 impl PublicSiteIdentity {
+    pub fn website_assistant_is_enabled(&self) -> bool {
+        self.website_assistant_enabled
+            && self
+                .transfer_basis_confirmed_on
+                .as_deref()
+                .is_some_and(|date| !date.trim().is_empty())
+            && self.transfer_basis_confirmed_by.is_some_and(|user_id| user_id > 0)
+            && self.transfer_mechanism.is_some()
+            && self
+                .transfer_destination_countries
+                .as_deref()
+                .is_some_and(|countries| !countries.trim().is_empty())
+    }
+
+    pub fn erp_ai_is_enabled(&self) -> bool {
+        self.erp_ai_enabled
+            && self
+                .erp_ai_confirmed_on
+                .as_deref()
+                .is_some_and(|date| !date.trim().is_empty())
+            && self.erp_ai_confirmed_by.is_some_and(|user_id| user_id > 0)
+            && self.transfer_mechanism.is_some()
+            && self
+                .transfer_destination_countries
+                .as_deref()
+                .is_some_and(|countries| !countries.trim().is_empty())
+    }
+
     pub fn missing(&self) -> Vec<&'static str> {
         let mut missing = Vec::new();
         if self.responsible_name.as_deref().is_none_or(str::is_empty) {
@@ -60,6 +115,8 @@ pub struct Firm {
     pub faq_items: serde_json::Value,
     #[serde(skip)]
     pub public_site_identity: Option<PublicSiteIdentity>,
+    #[default]
+    pub crm_auto_distribution_enabled: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

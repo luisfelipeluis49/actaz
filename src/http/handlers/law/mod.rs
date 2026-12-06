@@ -1,3 +1,5 @@
+pub mod agents;
+pub mod case_fees;
 pub mod case_members;
 pub mod cases;
 // Court calendar (#25)
@@ -24,6 +26,7 @@ pub mod filing_proofs;
 // Deadlines counted back from a hearing (#103, F4)
 pub mod hearing_deadlines;
 pub mod hearings;
+pub mod memory;
 pub mod publications;
 // Stagnation alerts (#31) and statutory stall periods (#106)
 pub mod case_stall_periods;
@@ -40,3 +43,5 @@ pub mod case_releases;
 pub mod domicilio;
 pub mod erasure_requests;
 pub mod secrecy_liftings;
+pub(super) mod secure_upload;
+pub mod vault;

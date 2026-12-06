@@ -10,7 +10,7 @@
         "build:ssr": "vp build && vp build --ssr",
         "ssr": "node bootstrap/ssr/app.js",
         "types:check": "tsc --noEmit",
-        "test:chatbot": "node --test tests/chatbot-state.test.mjs",
+        "test:js": "node --test tests/*.test.mjs",
         "check": "vp check",
         "check:fix": "vp check --fix"
     },
@@ -31,10 +31,12 @@
     "devDependencies": {
         "@types/node": "^22.13.5",
         "@vgpu/wgsl": "^0.6.0",
-        "concurrently": "^10.0.6",
+        "concurrently": "^10.0.7",
         "happy-dom": "^21.0.4",
         "laravel-vite-plugin": "^3.2.0",
         "nodemon": "3.1.14",
+        "laravel-vite-plugin": "^3.2.1",
+        "nodemon": "3.1.11",
         "vite-plus": "1.8.0"
     },
     "overrides": {

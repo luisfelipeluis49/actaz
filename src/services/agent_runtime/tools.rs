@@ -1,0 +1,591 @@
+//! Read-only tools for specialized ERP subagents (#52, ADR 0048).
+//!
+//! All case-scoped tools resolve records through [`super::case_context::resolve_case`] and
+//! enforce the requesting user's RBAC permissions. Every call is recorded in `agent_tool_calls`
+//! (append-only) with encrypted result payloads.
+
+use laravel::model::create;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::models::rag_chunk::{SOURCE_FIRM_MEMORY, SOURCE_LEGAL_CASE, SOURCE_PUBLICATION, SOURCE_VAULT_DOCUMENT};
+use crate::models::{
+    AgentToolCall, CaseExpense, CaseFeeAgreement, CaseFeeEvent, Deadline, DeadlinePolicy, FinancePolicy, Publication,
+    PublicationPolicy, User, VaultDocument, VaultDocumentPolicy,
+};
+use crate::services::agents::{DEFAULT_EMBEDDING_DIMENSIONS, LlmProvider, ToolCall, ToolDefinition};
+use crate::services::rag::{self, SearchFilters};
+
+use super::case_context::{CaseAccess, SEALED_PLACEHOLDER, can_view_cases, resolve_case};
+use super::registry::SubagentType;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ToolCitation {
+    pub ref_key: String,
+    pub kind: String,
+    pub id: i64,
+    pub label: String,
+    pub href: String,
+}
+
+pub struct ToolExecutionOutput {
+    pub outcome: &'static str,
+    pub result: Value,
+    pub citations: Vec<ToolCitation>,
+}
+
+pub fn tool_definitions_for(agent_type: SubagentType) -> Vec<ToolDefinition> {
+    agent_type
+        .allowed_tools()
+        .iter()
+        .filter_map(|name| tool_definition(name))
+        .collect()
+}
+
+fn tool_definition(name: &str) -> Option<ToolDefinition> {
+    let case_id_schema = json!({
+        "type": "object",
+        "properties": {
+            "legal_case_id": {
+                "type": "integer",
+                "description": "ID do processo no ERP"
+            }
+        },
+        "required": ["legal_case_id"]
+    });
+
+    match name {
+        "get_case_summary" => Some(ToolDefinition {
+            name: name.to_string(),
+            description: "Lê o resumo cadastral de um processo visível ao usuário.".to_string(),
+            parameters: case_id_schema,
+        }),
+        "list_case_publications" => Some(ToolDefinition {
+            name: name.to_string(),
+            description: "Lista publicações/intimações recentes vinculadas ao processo.".to_string(),
+            parameters: case_id_schema,
+        }),
+        "list_case_deadlines" => Some(ToolDefinition {
+            name: name.to_string(),
+            description: "Lista prazos processuais e materiais já calculados deterministicamente pelo sistema."
+                .to_string(),
+            parameters: case_id_schema,
+        }),
+        "get_case_financial_summary" => Some(ToolDefinition {
+            name: name.to_string(),
+            description: "Lê resumo financeiro do processo (acordos de honorários, eventos e despesas).".to_string(),
+            parameters: case_id_schema,
+        }),
+        "list_case_documents" => Some(ToolDefinition {
+            name: name.to_string(),
+            description: "Lista apenas os metadados dos documentos do Cofre vinculados ao processo.".to_string(),
+            parameters: case_id_schema,
+        }),
+        "buscar_documentos" => Some(ToolDefinition {
+            name: name.to_string(),
+            description: "Busca semântica em documentos do Cofre, processos, publicações e memória do escritório."
+                .to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "description": "Consulta semântica" },
+                    "legal_case_id": { "type": "integer", "description": "ID opcional do processo" },
+                    "source_types": { "type": "array", "items": { "type": "string" } }
+                },
+                "required": ["query"]
+            }),
+        }),
+        _ => None,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn execute_tool(
+    user: &User,
+    firm_id: i64,
+    run_id: i64,
+    subtask_id: i64,
+    agent_type: SubagentType,
+    default_case_id: Option<i64>,
+    provider: &dyn LlmProvider,
+    embedding_model: &str,
+    call: &ToolCall,
+) -> laravel::Result<ToolExecutionOutput> {
+    let requested_case_id = call
+        .arguments
+        .get("legal_case_id")
+        .and_then(|v| v.as_i64())
+        .or(default_case_id);
+    let argument_ids_json = match requested_case_id {
+        Some(id) => json!({ "legal_case_id": id }).to_string(),
+        None => json!({}).to_string(),
+    };
+
+    let output = if !agent_type.allowed_tools().contains(&call.name.as_str()) {
+        ToolExecutionOutput {
+            outcome: "denied",
+            result: json!({ "error": "Ferramenta não permitida para este agente." }),
+            citations: Vec::new(),
+        }
+    } else if call.name == "buscar_documentos" {
+        execute_rag_search(user, firm_id, provider, embedding_model, requested_case_id, call).await?
+    } else if let Some(case_id) = requested_case_id {
+        execute_case_tool(user, firm_id, &call.name, case_id).await?
+    } else {
+        ToolExecutionOutput {
+            outcome: "error",
+            result: json!({ "error": "Informe legal_case_id para consultar o processo." }),
+            citations: Vec::new(),
+        }
+    };
+
+    create!(AgentToolCall {
+        firm_id,
+        run_id,
+        subtask_id,
+        tool_name: call.name.clone(),
+        argument_ids_json,
+        outcome: output.outcome.to_string(),
+        result_encrypted: Some(output.result.to_string()),
+        created_at: laravel::now().timestamp(),
+    })
+    .await?;
+
+    Ok(output)
+}
+
+async fn execute_case_tool(
+    user: &User,
+    firm_id: i64,
+    tool_name: &str,
+    case_id: i64,
+) -> laravel::Result<ToolExecutionOutput> {
+    match tool_name {
+        "get_case_summary" => {
+            if !can_view_cases(user, firm_id).await {
+                return Ok(denied_output(
+                    "Permissão law.cases.view necessária para consultar processos.",
+                ));
+            }
+        }
+        "list_case_publications" => {
+            if !PublicationPolicy::view_any(user, firm_id).await {
+                return Ok(denied_output(
+                    "Permissão law.publications.view necessária para consultar publicações.",
+                ));
+            }
+        }
+        "list_case_deadlines" => {
+            if !DeadlinePolicy::view_any(user, firm_id).await {
+                return Ok(denied_output(
+                    "Permissão law.cases.view necessária para consultar prazos.",
+                ));
+            }
+        }
+        "get_case_financial_summary" => {
+            if !FinancePolicy::view(user, firm_id).await {
+                return Ok(denied_output(
+                    "Permissão finance.view necessária para consultar dados financeiros.",
+                ));
+            }
+        }
+        "list_case_documents" => {
+            if !VaultDocumentPolicy::view(user, &firm_id).await {
+                return Ok(denied_output(
+                    "Permissão law.vault.view necessária para listar documentos do Cofre.",
+                ));
+            }
+        }
+        _ => {
+            return Ok(ToolExecutionOutput {
+                outcome: "error",
+                result: json!({ "error": "Ferramenta desconhecida." }),
+                citations: Vec::new(),
+            });
+        }
+    }
+
+    match resolve_case(user, firm_id, case_id).await? {
+        CaseAccess::NotFound => Ok(ToolExecutionOutput {
+            outcome: "not_found",
+            result: json!({ "error": "Processo não encontrado." }),
+            citations: Vec::new(),
+        }),
+        CaseAccess::Sealed { id } => Ok(ToolExecutionOutput {
+            outcome: "sealed_placeholder",
+            result: json!({
+                "legal_case_id": id,
+                "sealed": true,
+                "message": SEALED_PLACEHOLDER,
+            }),
+            citations: vec![ToolCitation {
+                ref_key: format!("processo:{id}"),
+                kind: "processo".to_string(),
+                id,
+                label: format!("{SEALED_PLACEHOLDER} (#{id})"),
+                href: format!("/erp/juridico/cases/{id}"),
+            }],
+        }),
+        CaseAccess::Open(open_case) => match tool_name {
+            "get_case_summary" => Ok(ToolExecutionOutput {
+                outcome: "ok",
+                citations: vec![ToolCitation {
+                    ref_key: format!("processo:{}", open_case.id),
+                    kind: "processo".to_string(),
+                    id: open_case.id,
+                    label: format!("Processo #{}: {}", open_case.id, open_case.title),
+                    href: format!("/erp/juridico/cases/{}", open_case.id),
+                }],
+                result: json!({
+                    "source_ref": format!("processo:{}", open_case.id),
+                    "case": open_case,
+                }),
+            }),
+            "list_case_publications" => {
+                let publications = Publication::query()
+                    .filter(Publication::firm_id.eq(firm_id) & Publication::legal_case_id.eq(Some(open_case.id)))
+                    .order_by(Publication::availability_date.desc())
+                    .limit(20)
+                    .get()
+                    .await?;
+                let mut citations = Vec::new();
+                let mut items = Vec::new();
+                for pub_row in publications {
+                    if !PublicationPolicy::view(user, &pub_row).await {
+                        continue;
+                    }
+                    let ref_key = format!("publicacao:{}", pub_row.id);
+                    citations.push(ToolCitation {
+                        ref_key: ref_key.clone(),
+                        kind: "publicacao".to_string(),
+                        id: pub_row.id,
+                        label: format!("Publicação #{} ({})", pub_row.id, pub_row.tribunal),
+                        href: format!("/erp/juridico/publicacoes/{}", pub_row.id),
+                    });
+                    let excerpt: String = pub_row.raw_text.chars().take(400).collect();
+                    items.push(json!({
+                        "source_ref": ref_key,
+                        "id": pub_row.id,
+                        "tribunal": pub_row.tribunal,
+                        "communication_type": pub_row.communication_type,
+                        "document_type": pub_row.document_type,
+                        "availability_date": pub_row.availability_date.to_string(),
+                        "publication_date": pub_row.publication_date.map(|d| d.to_string()),
+                        "status": pub_row.status,
+                        "excerpt": excerpt,
+                    }));
+                }
+                Ok(ToolExecutionOutput {
+                    outcome: "ok",
+                    result: json!({
+                        "legal_case_id": open_case.id,
+                        "publications": items,
+                    }),
+                    citations,
+                })
+            }
+            "list_case_deadlines" => {
+                let deadlines = Deadline::query()
+                    .filter(Deadline::firm_id.eq(firm_id) & Deadline::legal_case_id.eq(open_case.id))
+                    .order_by(Deadline::fatal_deadline.asc())
+                    .limit(30)
+                    .get()
+                    .await?;
+                let mut citations = Vec::new();
+                let mut items = Vec::new();
+                for d in deadlines {
+                    if !DeadlinePolicy::view(user, &d).await {
+                        continue;
+                    }
+                    let ref_key = format!("prazo:{}", d.id);
+                    citations.push(ToolCitation {
+                        ref_key: ref_key.clone(),
+                        kind: "prazo".to_string(),
+                        id: d.id,
+                        label: format!("Prazo #{}: {}", d.id, d.title),
+                        href: format!("/erp/juridico/prazos/{}", d.id),
+                    });
+                    let rule_version = d
+                        .calculation
+                        .as_ref()
+                        .and_then(|c| c.get("rule_version"))
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string);
+                    items.push(json!({
+                        "source_ref": ref_key,
+                        "id": d.id,
+                        "title": d.title,
+                        "kind": d.kind,
+                        "availability_date": d.availability_date.map(|v| v.to_string()),
+                        "publication_date": d.publication_date.map(|v| v.to_string()),
+                        "soft_deadline": d.soft_deadline.to_string(),
+                        "fatal_deadline": d.fatal_deadline.to_string(),
+                        "workflow_status": d.workflow_status,
+                        "completed_at": d.completed_at.map(|v| v.to_string()),
+                        "cancelled_at": d.cancelled_at.map(|v| v.to_string()),
+                        "rule_version": rule_version,
+                    }));
+                }
+                Ok(ToolExecutionOutput {
+                    outcome: "ok",
+                    result: json!({
+                        "legal_case_id": open_case.id,
+                        "deadlines": items,
+                    }),
+                    citations,
+                })
+            }
+            "get_case_financial_summary" => {
+                let agreements = CaseFeeAgreement::query()
+                    .filter(CaseFeeAgreement::firm_id.eq(firm_id) & CaseFeeAgreement::legal_case_id.eq(open_case.id))
+                    .order_by(CaseFeeAgreement::id.desc())
+                    .limit(10)
+                    .get()
+                    .await?;
+                let events = CaseFeeEvent::query()
+                    .filter(CaseFeeEvent::firm_id.eq(firm_id) & CaseFeeEvent::legal_case_id.eq(open_case.id))
+                    .order_by(CaseFeeEvent::id.desc())
+                    .limit(20)
+                    .get()
+                    .await?;
+                let expenses = CaseExpense::query()
+                    .filter(CaseExpense::firm_id.eq(firm_id) & CaseExpense::legal_case_id.eq(open_case.id))
+                    .order_by(CaseExpense::id.desc())
+                    .limit(20)
+                    .get()
+                    .await?;
+
+                let ref_key = format!("financeiro:{}", open_case.id);
+                let agreements_json: Vec<Value> = agreements
+                    .into_iter()
+                    .map(|a| {
+                        json!({
+                            "id": a.id,
+                            "fee_kind": a.fee_kind,
+                            "amount_cents": a.amount_cents,
+                            "success_bps": a.success_bps,
+                            "minimum_cents": a.minimum_cents,
+                            "effective_on": a.effective_on.to_string(),
+                        })
+                    })
+                    .collect();
+                let events_json: Vec<Value> = events
+                    .into_iter()
+                    .map(|e| {
+                        json!({
+                            "id": e.id,
+                            "event_kind": e.event_kind,
+                            "amount_cents": e.amount_cents,
+                            "stage": e.stage,
+                            "recognition_on": e.recognition_on.to_string(),
+                        })
+                    })
+                    .collect();
+                let expenses_json: Vec<Value> = expenses
+                    .into_iter()
+                    .map(|ex| {
+                        json!({
+                            "id": ex.id,
+                            "incurred_on": ex.incurred_on.to_string(),
+                            "amount_cents": ex.amount_cents,
+                            "reimbursable": ex.reimbursable,
+                            "status": ex.status,
+                        })
+                    })
+                    .collect();
+
+                Ok(ToolExecutionOutput {
+                    outcome: "ok",
+                    citations: vec![ToolCitation {
+                        ref_key: ref_key.clone(),
+                        kind: "financeiro".to_string(),
+                        id: open_case.id,
+                        label: format!("Financeiro do processo #{}", open_case.id),
+                        href: format!("/erp/juridico/cases/{}", open_case.id),
+                    }],
+                    result: json!({
+                        "source_ref": ref_key,
+                        "legal_case_id": open_case.id,
+                        "currency": open_case.currency,
+                        "contracted_fee_cents": open_case.contracted_fee_cents,
+                        "cause_value_cents": open_case.cause_value_cents,
+                        "agreements": agreements_json,
+                        "fee_events": events_json,
+                        "expenses": expenses_json,
+                    }),
+                })
+            }
+            "list_case_documents" => {
+                let docs = VaultDocument::query()
+                    .filter(
+                        VaultDocument::firm_id.eq(firm_id)
+                            & VaultDocument::legal_case_id.eq(Some(open_case.id))
+                            & VaultDocument::deleted_at.is_null()
+                            & VaultDocument::erased_at.is_null(),
+                    )
+                    .order_by(VaultDocument::id.desc())
+                    .limit(30)
+                    .get()
+                    .await?;
+                let mut citations = Vec::new();
+                let mut items = Vec::new();
+                for doc in docs {
+                    let ref_key = format!("documento:{}", doc.id);
+                    let title =
+                        crate::services::vault::title(&doc).unwrap_or_else(|_| format!("Documento #{}", doc.id));
+                    citations.push(ToolCitation {
+                        ref_key: ref_key.clone(),
+                        kind: "documento".to_string(),
+                        id: doc.id,
+                        label: format!("Documento #{}: {title}", doc.id),
+                        href: "/erp/juridico/documentos".to_string(),
+                    });
+                    items.push(json!({
+                        "source_ref": ref_key,
+                        "id": doc.id,
+                        "title": title,
+                        "kind": doc.kind,
+                        "mime_type": doc.mime_type,
+                        "size_bytes": doc.size_bytes,
+                        "created_at": doc.created_at.to_string(),
+                    }));
+                }
+                Ok(ToolExecutionOutput {
+                    outcome: "ok",
+                    result: json!({
+                        "legal_case_id": open_case.id,
+                        "documents": items,
+                    }),
+                    citations,
+                })
+            }
+            _ => Ok(ToolExecutionOutput {
+                outcome: "error",
+                result: json!({ "error": "Ferramenta desconhecida." }),
+                citations: Vec::new(),
+            }),
+        },
+    }
+}
+
+fn denied_output(message: &str) -> ToolExecutionOutput {
+    ToolExecutionOutput {
+        outcome: "denied",
+        result: json!({ "error": message }),
+        citations: Vec::new(),
+    }
+}
+
+async fn execute_rag_search(
+    user: &User,
+    firm_id: i64,
+    provider: &dyn LlmProvider,
+    embedding_model: &str,
+    requested_case_id: Option<i64>,
+    call: &ToolCall,
+) -> laravel::Result<ToolExecutionOutput> {
+    let query = call
+        .arguments
+        .get("query")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("");
+    if query.is_empty() {
+        return Ok(ToolExecutionOutput {
+            outcome: "error",
+            result: json!({ "error": "Informe query para buscar documentos." }),
+            citations: Vec::new(),
+        });
+    }
+
+    if let Some(case_id) = requested_case_id {
+        match resolve_case(user, firm_id, case_id).await? {
+            CaseAccess::NotFound => {
+                return Ok(ToolExecutionOutput {
+                    outcome: "not_found",
+                    result: json!({ "error": "Processo não encontrado." }),
+                    citations: Vec::new(),
+                });
+            }
+            CaseAccess::Sealed { id } => {
+                return Ok(ToolExecutionOutput {
+                    outcome: "sealed_placeholder",
+                    result: json!({
+                        "legal_case_id": id,
+                        "sealed": true,
+                        "message": SEALED_PLACEHOLDER,
+                    }),
+                    citations: vec![ToolCitation {
+                        ref_key: format!("processo:{id}"),
+                        kind: "processo".to_string(),
+                        id,
+                        label: format!("{SEALED_PLACEHOLDER} (#{id})"),
+                        href: format!("/erp/juridico/cases/{id}"),
+                    }],
+                });
+            }
+            CaseAccess::Open(_) => {}
+        }
+    }
+
+    let source_types = call
+        .arguments
+        .get("source_types")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+
+    let hits = rag::search(
+        user,
+        firm_id,
+        provider,
+        embedding_model,
+        DEFAULT_EMBEDDING_DIMENSIONS,
+        query,
+        SearchFilters {
+            legal_case_id: requested_case_id,
+            source_types,
+            limit: rag::DEFAULT_SEARCH_LIMIT,
+        },
+    )
+    .await?;
+
+    let mut citations = Vec::with_capacity(hits.len());
+    let mut items = Vec::with_capacity(hits.len());
+    for hit in hits {
+        let (kind, href) = match hit.source_type.as_str() {
+            SOURCE_LEGAL_CASE => ("processo", format!("/erp/juridico/cases/{}", hit.source_id)),
+            SOURCE_PUBLICATION => ("publicacao", format!("/erp/juridico/publicacoes/{}", hit.source_id)),
+            SOURCE_VAULT_DOCUMENT => ("documento", "/erp/juridico/documentos".to_string()),
+            SOURCE_FIRM_MEMORY => ("memoria", "/erp/juridico/memoria".to_string()),
+            _ => continue,
+        };
+        let ref_key = format!("{kind}:{}", hit.source_id);
+        citations.push(ToolCitation {
+            ref_key: ref_key.clone(),
+            kind: kind.to_string(),
+            id: hit.source_id,
+            label: hit.title.clone(),
+            href,
+        });
+        items.push(json!({
+            "source_ref": ref_key,
+            "source_type": hit.source_type,
+            "source_id": hit.source_id,
+            "legal_case_id": hit.legal_case_id,
+            "title": hit.title,
+            "snippet": hit.snippet,
+            "distance": hit.distance,
+        }));
+    }
+
+    Ok(ToolExecutionOutput {
+        outcome: "ok",
+        result: json!({ "hits": items }),
+        citations,
+    })
+}

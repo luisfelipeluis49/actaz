@@ -33,6 +33,8 @@ pub struct ContactConsent {
     pub contact_id: i64,
     pub purpose: String,
     pub status: String,
+    #[serde(skip)]
+    pub authorized_address: Option<String>,
     pub text_version: String,
     pub text_hash: String,
     pub recorded_at: Timestamp,
@@ -45,6 +47,34 @@ pub struct ContactConsent {
     pub revoked_at: Option<Timestamp>,
     pub grant_id: Option<i64>,
     pub disposition: Option<String>,
+}
+
+pub fn normalize_email(address: &str) -> Option<String> {
+    let address = address.trim();
+    (!address.is_empty()).then(|| address.to_lowercase())
+}
+
+/// TODO(newsletter): Any newsletter sender must check this grant for the actual recipient address.
+pub async fn active_grant_for(
+    firm_id: i64,
+    contact_id: i64,
+    purpose: ConsentPurpose,
+    address: &str,
+) -> laravel::Result<Option<ContactConsent>> {
+    let Some(address) = normalize_email(address) else {
+        return Ok(None);
+    };
+    Ok(ContactConsent::query()
+        .filter(
+            ContactConsent::firm_id.eq(firm_id)
+                & ContactConsent::contact_id.eq(contact_id)
+                & ContactConsent::purpose.eq(purpose.key())
+                & ContactConsent::authorized_address.eq(address),
+        )
+        .order_by(ContactConsent::id.desc())
+        .first()
+        .await?
+        .filter(|consent| consent.status == "active"))
 }
 
 pub struct ContactConsentPolicy;

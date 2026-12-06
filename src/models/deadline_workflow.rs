@@ -251,7 +251,7 @@ pub async fn file(
     mut deadline: Deadline,
     legal_case: &LegalCase,
     actor: &User,
-    new: NewFilingProof<'_>,
+    new: NewFilingProof,
 ) -> laravel::Result<Filing> {
     let (from, to) = transition(&deadline, WorkflowAction::File)?;
     // A minute of tolerance for clock drift between the browser and the server...
@@ -265,7 +265,7 @@ pub async fn file(
     let time_zone = court_time_zone(&deadline, legal_case).await?;
     let late = filed_after(new.filed_at, deadline.fatal_deadline, &time_zone)?;
 
-    let proof = FilingProof::store(&deadline, legal_case, actor, new).await?;
+    let proof = Box::pin(FilingProof::store(&deadline, legal_case, actor, new)).await?;
     update!(deadline {
         workflow_status: Some(to)
     })

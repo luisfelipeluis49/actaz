@@ -53,8 +53,13 @@ pub struct FirmUser {
     pub profile_id: i64,
     #[default]
     pub active: bool,
+    #[default]
+    /// Legal relationship to the firm, used for sucumbência ownership and splits.
+    pub vinculo: String,
     /// Removed from the firm (#105): a soft delete, never reactivated. `active` is then `false`.
     pub removed_at: Option<Timestamp>,
+    pub supervision_kind: Option<String>,
+    pub supervisor_membership_id: Option<i64>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -63,6 +68,26 @@ pub struct FirmUserPolicy;
 
 #[policy]
 impl FirmUserPolicy {
+    pub async fn manage_distribution(user: &User, firm_id: i64) -> bool {
+        Self::is_administrator(user, firm_id).await
+    }
+
+    pub async fn view_crm_conflict_records(user: &User, firm_id: i64) -> bool {
+        Self::is_administrator(user, firm_id).await
+    }
+
+    /// Conversion reports by lawyer are admin-only (CRM rule 15, ADR 0033).
+    pub async fn view_crm_reports(user: &User, firm_id: i64) -> bool {
+        Self::is_administrator(user, firm_id).await
+    }
+
+    async fn is_administrator(user: &User, firm_id: i64) -> bool {
+        let Ok(Some(member)) = FirmUser::active_in_firm(user.id, firm_id).await else {
+            return false;
+        };
+        matches!(Profile::find(member.profile_id).await, Ok(Some(profile)) if profile.name == "Administrator")
+    }
+
     pub async fn manage(user: &User, target_firm_id: i64) -> bool {
         FirmUser::user_has_permission(user.id, target_firm_id, "adm.users.manage")
             .await

@@ -1,0 +1,26 @@
+# ADR 0027 — CRM proposals and fee assessment
+
+- **Status** Accepted
+- **Issue** #34
+- **Legal decisions** [CRM legal rules](../domain/crm-legal-rules.md), rules 6 and 10–14
+- **Related** [ADR 0023](0023-crm-opportunities-and-funnel.md) and [ADR 0024](0024-crm-follow-ups.md)
+
+## Pricing
+
+Rust calculates fixed fees, a percentage of the claim value, success fees, hourly fees, monthly retainers (*partido*), and a fixed amount plus a success fee. Hourly and monthly estimates multiply the rate by the estimated number of hours or months respectively. Success fees use the estimated client benefit as the base. The estimate uses BRL integer cents and basis points. Each percentage rounds once to the nearest cent, with half a cent rounded up. Hybrid fees add the fixed component to the rounded success component. The quota litis check doubles the rounded contractual amount plus estimated sucumbência and compares that result with the benefit. This handles an odd-cent benefit without rounding the cap. Exactly 30% has no percentage warning, and exactly 50% passes the cap.
+
+Inputs support up to R$10 billion per amount, 100% per percentage and 1,200 hours or months. These bounds keep all intermediate operations in range and integer cents exact in the browser. The 50% cap and pecuniary requirement apply whenever the fee has a success component, including the hybrid mode. Both success modes warn above 20% in labor and social security, where the usual moderate range is 20–30%. Criminal and non-economic family matters receive a stronger warning for pure success fees. These are the approved product rules. See the [OAB Code of Ethics, arts. 30 and 48–50](https://www.oab.org.br/leisnormas/legislacao/resolucoes/02-2015).
+
+## Firm settings
+
+Administrators maintain their own UF/service minimum table and the firm's default UF. A proposal can override that UF, and the service row must match the effective UF and the opportunity area if the row specifies one. The firm enters the data. Below-minimum prices require recorded confirmation. An unchecked minimum also requires confirmation when a fee is charged. A pro bono proposal uses a fixed zero amount and requires separate confirmation of eligibility. Templates can set optional practice area, fee mode and values, clause defaults and validity. They are copied into drafts. A template's removal or later edit leaves copied terms intact.
+
+## Lifecycle and audit
+
+Each opportunity can have independent proposal series. The first version begins as an editable draft. A lawyer can start a revision from the latest issued version, which copies its terms into another draft. Issuing a revision leaves prior validity dates and recorded client responses intact. An issued version can move from sent to accepted, rejected or expired. PostgreSQL prevents edits to issued terms, snapshots, dates and version identifiers. On authorized reads, a conditional update expires sent versions after their last valid day. Recording a response also checks expiry. Validity uses São Paulo local dates and defaults to 15 calendar days, with weekend and national-holiday rollover using ADR 0024's calendar. See [Civil Code, arts. 132, 427 and 428](https://planalto.gov.br/ccivil_03/leis/2002/l10406compilada.htm).
+
+Issuance records a delivery managed by the lawyer. The lawyer delivers the proposal through the agreed channel. The review uses the opportunity's contact as client and uses the published firm identity from #115 when configured. Otherwise, it uses the opportunity’s responsible lawyer and active OAB registration. With an unassigned opportunity, it uses the drafting lawyer's active registration. Registration in the service UF takes precedence, then the principal registration. The snapshot includes the parties, fee table reference and amount, findings shown, and the confirming lawyer, timestamp and warning codes. A server-generated digest ties the confirmation to the saved draft and current review. Issuance rechecks the digest, all required clauses and authoritative pricing inside the transaction. Both terms and the issuance snapshot use application-key encryption. The sealed key rotation command re-encrypts proposal terms, issuance snapshots, and template defaults. It uses the same transactional trigger handling as append-only CRM records. Issuance and confirmation activity records contain only proposal and opportunity IDs, the version, status, and warning codes. Financial details stay in the encrypted snapshot. Events carry transition kind and identifiers. Opportunity deletion cascades to its proposals, including its sent snapshots.
+
+Only Administrator and AutonomousLawyer profiles with contact-view access can create, price, edit, issue or record a response. Staff with `crm.contacts.view` can view issued versions and their print view. The audit details and drafts are reserved to lawyers. Supervised-lawyer approval is deferred to #124. The printed proposal can be handed to the client. Acceptance displays the requirement for a written, signed contract before work begins. Automated contract generation, document storage and signatures are deferred to Vault #59.
+
+Supervised members cannot manage proposals, including on opportunities where they are the assigned assistant. See [ADR 0032](0032-crm-supervised-members.md).

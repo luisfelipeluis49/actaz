@@ -1,7 +1,16 @@
+import { proposalText } from '../../i18n/proposals';
 import { Form, Link } from '@inertiajs/react';
 import { useState } from 'react';
-import { funnelText as text, lossReasons, opportunityStatuses, practiceAreas } from '../../i18n/crm';
+import {
+    funnelText as text,
+    lossReasons,
+    opportunityStatuses,
+    practiceAreas,
+    supervisionText as supervision,
+} from '../../i18n/crm';
+import OpportunityConflicts from './OpportunityConflicts';
 import { CrmField, crmButton, crmField } from './Fields';
+import OpportunityChecklists, { type ChecklistTemplateOption, type IntakeChecklist } from './IntakeChecklists';
 import { busyProps, usePendingFocus } from './focus';
 
 export interface ContactOpportunity {
@@ -9,6 +18,7 @@ export interface ContactOpportunity {
     title: string;
     practice_area: keyof typeof practiceAreas;
     responsible_member_id: number | null;
+    assistant_membership_id: number | null;
     responsible_name: string | null;
     status: keyof typeof opportunityStatuses;
     loss_reason: keyof typeof lossReasons | null;
@@ -18,6 +28,53 @@ export interface ContactOpportunity {
 interface Member {
     id: number;
     name: string;
+}
+
+export interface AssistantOption extends Member {
+    supervisor_membership_id: number;
+}
+
+function AssistantForm({ opportunity, options }: { opportunity: ContactOpportunity; options: AssistantOption[] }) {
+    const id = `assistant-${opportunity.id}`;
+    return (
+        <Form
+            method="put"
+            action={`/erp/crm/oportunidades/${opportunity.id}/assistente`}
+            aria-label={`${supervision.assistant} · ${opportunity.title}`}
+            className="flex flex-wrap items-end gap-2"
+            errorBag={id}
+            options={{ preserveScroll: true }}
+            transform={(data) => ({
+                assistant_membership_id: data.assistant_membership_id ? Number(data.assistant_membership_id) : null,
+            })}
+        >
+            {({ processing, errors }) => (
+                <>
+                    <CrmField id={id} label={supervision.assistant} error={errors.assistant_membership_id}>
+                        <select
+                            key={opportunity.assistant_membership_id ?? 'none'}
+                            id={id}
+                            name="assistant_membership_id"
+                            className={crmField}
+                            defaultValue={opportunity.assistant_membership_id ?? ''}
+                            aria-invalid={Boolean(errors.assistant_membership_id)}
+                            aria-describedby={errors.assistant_membership_id ? `${id}-error` : undefined}
+                        >
+                            <option value="">{supervision.noAssistant}</option>
+                            {options.map(({ id, name }) => (
+                                <option key={id} value={id}>
+                                    {name}
+                                </option>
+                            ))}
+                        </select>
+                    </CrmField>
+                    <button type="submit" disabled={processing} className={crmButton}>
+                        {supervision.save}
+                    </button>
+                </>
+            )}
+        </Form>
+    );
 }
 
 function OpportunityFields({
@@ -106,11 +163,27 @@ export default function ContactOpportunities({
     opportunities,
     members,
     canEdit,
+    assistantOptions,
+    assistantManagerId,
+    isAdministrator,
+    showProposalLinks,
+    canManageConflicts,
+    checklists,
+    checklistTemplates,
+    canManageChecklists,
 }: {
     contactId: number;
     opportunities: ContactOpportunity[];
     members: Member[];
     canEdit: boolean;
+    assistantOptions: AssistantOption[] | null;
+    assistantManagerId: number;
+    isAdministrator: boolean;
+    showProposalLinks: boolean;
+    canManageConflicts: boolean;
+    checklists: IntakeChecklist[];
+    checklistTemplates: ChecklistTemplateOption[];
+    canManageChecklists: boolean;
 }) {
     const [editing, setEditing] = useState<number | null>(null);
     const [notice, setNotice] = useState('');
@@ -153,6 +226,36 @@ export default function ContactOpportunities({
                                     </div>
                                 ))}
                             </dl>
+                            {assistantOptions &&
+                                (isAdministrator || assistantManagerId === opportunity.responsible_member_id) && (
+                                    <AssistantForm
+                                        opportunity={opportunity}
+                                        options={assistantOptions.filter(
+                                            (option) =>
+                                                option.supervisor_membership_id === opportunity.responsible_member_id,
+                                        )}
+                                    />
+                                )}
+                            {canManageConflicts && (
+                                <OpportunityConflicts opportunityId={opportunity.id} title={opportunity.title} />
+                            )}
+                            <OpportunityChecklists
+                                opportunityId={opportunity.id}
+                                checklists={checklists.filter(
+                                    (checklist) => checklist.opportunity_id === opportunity.id,
+                                )}
+                                templates={checklistTemplates}
+                                canManage={canManageChecklists}
+                            />
+                            {showProposalLinks && (
+                                <Link
+                                    href={`/erp/crm/oportunidades/${opportunity.id}/propostas`}
+                                    className="inline-block underline underline-offset-2"
+                                    aria-label={`${proposalText.title} · ${opportunity.title}`}
+                                >
+                                    {proposalText.title}
+                                </Link>
+                            )}
                             {canEdit &&
                                 (editing === opportunity.id ? (
                                     <Form

@@ -1,25 +1,32 @@
 use laravel::auth::Authenticated;
-use laravel::db;
+use laravel::db::{self, query};
 use laravel::inertia::{self, Page, props};
+use laravel::model::update;
 use laravel::prelude::*;
 use laravel::validation::InvalidInput;
 use serde::Serialize;
 use serde_json::json;
 
-use super::{contact_interactions, follow_ups, funnel};
+use super::{contact_interactions, follow_ups, funnel, intake_checklists};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::contact_consent::{ConsentPurpose, ContactConsentPolicy};
 use crate::models::contact_interaction::ContactInteractionPolicy;
 use crate::models::opportunity::OpportunityPolicy;
-use crate::models::{Contact, ContactPolicy, Profile, User};
+use crate::models::{Contact, ContactPolicy, Profile, User, record_activity};
 use crate::services::contact_intake::{self, ConsentChoices, IntakeChannel, LeadIntake};
 
 pub fn routes(route: &mut Router) {
+    route.post("/erp/crm/contatos/{id}/eliminacao", super::crm_retention::store);
+    route.get("/erp/crm/registros-de-conflito", super::crm_retention::index);
+    route.get("/erp/crm/registros-de-conflito/{id}", super::crm_retention::show);
     route.get("/erp/crm/contacts", index);
     route.get("/erp/crm/clientes", index);
     route.get("/erp/crm/triagem", create);
     route.post("/erp/crm/contacts", store);
     route.get("/erp/crm/contacts/{id}", show);
+    route.patch("/erp/crm/oportunidades/{id}/triagem", update_triage);
+    route.get("/erp/crm/contatos/{id}/destinos", merge_targets);
+    route.post("/erp/crm/contatos/{id}/mesclar", merge);
     route.post("/erp/crm/contacts/{id}/interactions", contact_interactions::store);
     route.delete("/erp/crm/contacts/{id}/consents/{purpose}", revoke);
 }
@@ -41,6 +48,7 @@ pub struct ContactFilters {
 #[laravel::input]
 #[validate(authenticated)]
 pub struct StoreContactInput {
+    pub practice_area: Option<String>,
     #[validate(required.message("Informe o nome."), max_length(255).message("Use até :max caracteres."))]
     pub name: String,
     #[validate(email.message("Informe um e-mail válido."), max_length(255).message("Use até :max caracteres."))]
@@ -81,7 +89,7 @@ pub async fn index(
 
     let mut condition = Contact::firm_id.eq(ctx.firm.id);
     if let Some(term) = filters.q.as_deref().map(str::trim).filter(|term| !term.is_empty()) {
-        condition &= Contact::name.contains(term) | Contact::email.contains(term) | Contact::phone.contains(term);
+        condition &= search_condition(term);
     }
     if let Some(value) = &filters.contact_type {
         condition &= Contact::contact_type.eq(value);
@@ -160,6 +168,7 @@ pub async fn store(
         ctx.firm.id,
         channel,
         LeadIntake {
+            practice_area: input.practice_area,
             name: input.name,
             email: input.email,
             phone: input.phone,
@@ -193,34 +202,67 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(contact_id): 
     }
 
     user.authorize(ContactInteractionPolicy::view_any, ctx.firm.id).await?;
-    let can_log_interactions = ContactInteractionPolicy::create(&user, ctx.firm.id).await;
-    let interactions = contact_interactions::timeline(ctx.firm.id, contact.id, legal_triage).await?;
+    let firm_id = ctx.firm.id;
+    let member_id = ctx.membership.id;
+    let assisted_ids = query!(
+        "SELECT id FROM opportunities WHERE firm_id = {firm_id}
+        AND contact_id = {contact_id} AND assistant_membership_id = {member_id}"
+    )
+    .select_as::<(i64,)>()
+    .await?
+    .into_iter()
+    .map(|(id,)| id)
+    .collect::<Vec<_>>();
+    let can_log_interactions = !assisted_ids.is_empty()
+        || (ctx.membership.supervision_kind.is_none() && ContactInteractionPolicy::create(&user, firm_id).await);
+    let interactions = contact_interactions::timeline(firm_id, contact.id, legal_triage, member_id).await?;
     let opportunities = funnel::contact_opportunities(ctx.firm.id, contact.id).await?;
     let follow_ups = follow_ups::for_contact(&user, ctx.firm.id, contact.id).await?;
+    let checklists = intake_checklists::for_contact(ctx.firm.id, contact.id).await?;
+    let checklist_templates = if can_revoke {
+        intake_checklists::template_options(ctx.firm.id).await?
+    } else {
+        Vec::new()
+    };
     let can_edit_opportunities = legal_triage && OpportunityPolicy::manage(&user, ctx.firm.id).await;
     let opportunity_members = if can_edit_opportunities {
         funnel::eligible_members(ctx.firm.id).await?
     } else {
         Vec::new()
     };
-    let subject = contact.subject.as_deref().filter(|_| legal_triage);
-    let description = contact.description.as_deref().filter(|_| legal_triage);
+    let subject = contact
+        .subject
+        .as_deref()
+        .filter(|_| legal_triage || !assisted_ids.is_empty());
+    let description = contact
+        .description
+        .as_deref()
+        .filter(|_| legal_triage || !assisted_ids.is_empty());
     Ok(inertia::render(
         "Erp/Crm/ContactDetail",
         props! {
-            firm => ctx.firm,
+            firm => &ctx.firm,
             contact => &contact,
             subject => subject,
             description => description,
             consents => consents,
             can_revoke => can_revoke,
+            can_erase => ContactPolicy::erase(&user, &contact).await,
+            retention_due => crate::services::crm_retention::due(ctx.firm.id, contact.id).await?,
             interactions => interactions,
             can_log_interactions => can_log_interactions,
-            legal_interactions => legal_triage,
+            legal_interactions => legal_triage || !assisted_ids.is_empty(),
+            is_supervised => ctx.membership.supervision_kind.is_some(),
+            assisted_ids => assisted_ids,
+            assistant_manager_id => member_id,
+            assistant_options => funnel::assistant_options(&user, firm_id).await?,
             opportunities => opportunities,
             opportunity_members => opportunity_members,
+            can_manage_conflicts => OpportunityPolicy::manage_conflicts(&user, ctx.firm.id).await,
             can_edit_opportunities => can_edit_opportunities,
             follow_ups => follow_ups,
+            checklists => checklists,
+            checklist_templates => checklist_templates,
         },
     )
     .without_ssr()
@@ -252,6 +294,122 @@ pub(super) async fn find_contact(firm_id: i64, contact_id: i64) -> laravel::Resu
 
 pub(super) async fn can_perform_legal_triage(ctx: &FirmContext) -> laravel::Result<bool> {
     let profile = Profile::find_or_fail(ctx.membership.profile_id).await?;
-    // TODO(#40): Allow registered interns only with a named supervising lawyer and the required notice.
     Ok(matches!(profile.name.as_str(), "Administrator" | "AutonomousLawyer"))
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+struct TriageInput {
+    #[validate(max_length(200))]
+    subject: Option<String>,
+    #[validate(max_length(5000))]
+    description: Option<String>,
+}
+
+async fn update_triage(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    request: Request,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let firm_id = ctx.firm.id;
+    let contact_id = db::transaction(async |_| {
+        let opportunity = crate::services::crm_funnel::find_opportunity(firm_id, id).await?;
+        let contact_id = opportunity.contact_id;
+        query!("SELECT id FROM contacts WHERE firm_id = {firm_id} AND id = {contact_id} FOR UPDATE")
+            .scalar::<i64>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+        let opportunity = crate::services::crm_funnel::lock_opportunity(firm_id, id).await?;
+        user.authorize(OpportunityPolicy::assist, &opportunity).await?;
+        let mut contact = find_contact(firm_id, contact_id).await?;
+        if contact.anonymized_at.is_some() {
+            return Err(laravel::abort(403));
+        }
+        let input: TriageInput = request.validate().await?;
+        update!(contact {
+            subject: input.subject.filter(|value| !value.trim().is_empty()),
+            description: input.description.filter(|value| !value.trim().is_empty()),
+        })
+        .await?;
+        // The audit records that triage changed, never its content (rule 6, LGPD minimization).
+        record_activity(
+            Some(firm_id),
+            Some(user.id),
+            "contact.triage_updated",
+            Some("Contact"),
+            Some(contact_id),
+            json!({"contact_id": contact_id, "opportunity_id": id}),
+        )
+        .await?;
+        Ok::<_, laravel::Error>(contact_id)
+    })
+    .await?;
+    Ok(Redirect::to(format!("/erp/crm/contacts/{contact_id}")))
+}
+
+fn search_condition(term: &str) -> db::Condition {
+    Contact::name.contains(term) | Contact::email.contains(term) | Contact::phone.contains(term)
+}
+
+#[derive(Serialize, db::FromRow)]
+struct MergeTarget {
+    id: i64,
+    name: String,
+    email: Option<String>,
+    phone: Option<String>,
+    contact_type: String,
+}
+
+async fn merge_targets(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    Query(filters): Query<ContactFilters>,
+) -> laravel::Result<impl IntoResponse> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let firm_id = ctx.firm.id;
+    let source = find_contact(firm_id, id).await?;
+    user.authorize(ContactPolicy::erase, &source).await?;
+    let targets = match filters.q.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
+        Some(q) => {
+            db::table("contacts")
+                .select(["id", "name", "email", "phone", "contact_type"])
+                .filter(
+                    Contact::firm_id.eq(firm_id)
+                        & Contact::id.ne(id)
+                        & Contact::anonymized_at.is_null()
+                        & search_condition(q),
+                )
+                .order_by(Contact::name.asc())
+                .order_by(Contact::id.asc())
+                .limit(20)
+                .get::<MergeTarget>()
+                .await?
+        }
+        None => Vec::new(),
+    };
+    Ok(Json(targets).with_header("cache-control", "private, no-store"))
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+struct MergeInput {
+    target_contact_id: i64,
+}
+
+async fn merge(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    request: Request,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let firm_id = ctx.firm.id;
+    let source = find_contact(firm_id, id).await?;
+    user.authorize(ContactPolicy::erase, &source).await?;
+    let input: MergeInput = request.parse()?;
+    find_contact(firm_id, input.target_contact_id).await?;
+    let input: MergeInput = request.validate().await?;
+    crate::services::contact_merge::merge(&user, firm_id, id, input.target_contact_id).await?;
+    inertia::clear_history()?;
+    Ok(Redirect::to(format!("/erp/crm/contacts/{}", input.target_contact_id)))
 }

@@ -47,11 +47,35 @@ pub async fn rotate_keys(console: &mut Console) -> laravel::Result<()> {
     let domicilio_count = crate::services::domicilio::keys::rotate().await?;
 
     let (contact_count, consent_count, interaction_count) = rotate_crm().await?;
+    let (opposing_party_count, clearance_count) = rotate_conflict_evidence().await?;
+
+    let (proposal_count, template_count) = rotate_proposals().await?;
+    let conflict_record_count = rotate_conflict_records().await?;
+    let (finance_account_count, finance_description_count, bank_memo_count) =
+        crate::services::finance::rotate_encrypted_fields().await?;
+    let client_fund_count = crate::services::client_funds::rotate_encrypted_fields().await?;
+    let time_entry_count = crate::services::timesheets::rotate_descriptions().await?;
+    let invoice_text_count = crate::services::invoicing::rotate_encrypted_text().await?;
+    let (case_expense_count, case_expense_receipt_count) =
+        crate::services::case_expenses::rotate_encrypted_fields().await?;
+    let vault_count = crate::services::vault::rotate_encrypted_fields().await?;
+    let payment_count = crate::services::payments::rotate_encrypted_fields().await?;
+    let tax_proceeding_note_count = crate::services::finance_books::rotate_encrypted_fields().await?;
+    let case_fee_count = crate::services::case_fees::rotate_encrypted_fields().await?;
+    let (rag_chunk_count, firm_memory_count) = crate::services::rag::rotate_encrypted_fields().await?;
+    let agent_runtime_count = Box::pin(crate::services::agent_runtime::rotate_encrypted_fields()).await?;
 
     console.success(format!(
         "{case_count} processos reindexados/recriptografados, {credential_count} credenciais recriptografadas, \
          {domicilio_count} registros do Domicílio atualizados, {contact_count} contatos e \
-         {consent_count} registros de consentimento e {interaction_count} interações recriptografados."
+         {consent_count} registros de consentimento e {interaction_count} interações recriptografados. \
+         {opposing_party_count} documentos de partes contrárias e {clearance_count} justificativas recriptografados. \
+         {proposal_count} propostas, {template_count} modelos, {conflict_record_count} registros de conflito e \
+         {finance_account_count} contas financeiras, {finance_description_count} descrições e {bank_memo_count} históricos bancários recriptografados, \
+         {time_entry_count} lançamentos de horas, {invoice_text_count} textos de faturamento, {case_expense_count} despesas, \
+         {case_expense_receipt_count} comprovantes, {vault_count} documentos do Cofre, {client_fund_count} registros de valores de terceiros, {payment_count} dados de cobrança, \
+         {tax_proceeding_note_count} notas de processo fiscal, documentos fiscais de clientes, {case_fee_count} referências de honorários, \
+         {rag_chunk_count} fragmentos RAG, {firm_memory_count} memórias do escritório e {agent_runtime_count} registros do Assistente recriptografados."
     ));
     Ok(())
 }
@@ -119,6 +143,178 @@ async fn rotate_crm() -> laravel::Result<(u64, u64, u64)> {
     .await?;
 
     Ok((contacts, consents, interactions))
+}
+
+async fn rotate_conflict_evidence() -> laravel::Result<(u64, u64)> {
+    let parties = db::transaction(async |tx| {
+        let mut after_id = 0;
+        let mut rotated = 0;
+        loop {
+            // Rotation scans all tenants and updates each row through the firm it belongs to.
+            let rows = tx
+                .query(
+                    "SELECT id, firm_id, document AS first, NULL::text AS second FROM opportunity_opposing_parties
+                 WHERE id > $1 AND document IS NOT NULL ORDER BY id LIMIT 100 FOR UPDATE",
+                )
+                .bind(after_id)
+                .select_as::<EncryptedTextPair>()
+                .await?;
+            if rows.is_empty() {
+                return Ok(rotated);
+            }
+            for row in rows {
+                after_id = row.id;
+                if let Some(document) = row.first.filter(Encrypted::uses_previous_key) {
+                    let index = crate::services::crm_conflicts::document_index(row.firm_id, &document)?;
+                    let ciphertext = crypt::encrypt_string(&document)?;
+                    tx.query(
+                        "UPDATE opportunity_opposing_parties SET document = $1, document_index = $2
+                         WHERE firm_id = $3 AND id = $4",
+                    )
+                    .bind(ciphertext)
+                    .bind(index)
+                    .bind(row.firm_id)
+                    .bind(row.id)
+                    .update()
+                    .await?;
+                    rotated += 1;
+                }
+            }
+        }
+    })
+    .await?;
+
+    let clearances = db::transaction(async |tx| {
+        // Hold the exclusive table lock until the guard has been restored and the ciphertext committed.
+        tx.query("ALTER TABLE conflict_clearances DISABLE TRIGGER conflict_clearances_append_only")
+            .statement()
+            .await?;
+        let rotated = rotate_text_pairs(
+            tx,
+            "SELECT id, firm_id, justification AS first, NULL::text AS second FROM conflict_clearances
+             WHERE id > $1 ORDER BY id LIMIT 100",
+            "UPDATE conflict_clearances SET justification = $1 WHERE $2::text IS NULL AND firm_id = $3 AND id = $4",
+        )
+        .await?;
+        tx.query("ALTER TABLE conflict_clearances ENABLE TRIGGER conflict_clearances_append_only")
+            .statement()
+            .await?;
+        Ok(rotated)
+    })
+    .await?;
+    Ok((parties, clearances))
+}
+
+#[derive(db::FromRow)]
+struct ConflictRecordKeys {
+    id: i64,
+    firm_id: i64,
+    subject_name: Option<Encrypted<String>>,
+    opposing_party_names: Option<Encrypted<String>>,
+    subject_document: Option<Encrypted<String>>,
+    opposing_parties: serde_json::Value,
+}
+
+async fn rotate_conflict_records() -> laravel::Result<u64> {
+    db::transaction(async |tx| {
+        tx.query("SET LOCAL actaz.crm_conflict_rotation = 'on'")
+            .statement()
+            .await?;
+        let encrypter = crypt::Encrypter::from_config(&laravel::config().app)?;
+        let mut after_id = 0;
+        let mut rotated = 0;
+        loop {
+            let rows = tx
+                .query(
+                    "SELECT id, firm_id, subject_name, opposing_party_names, subject_document, opposing_parties
+                 FROM crm_conflict_records WHERE id > $1 ORDER BY id LIMIT 100 FOR UPDATE",
+                )
+                .bind(after_id)
+                .select_as::<ConflictRecordKeys>()
+                .await?;
+            if rows.is_empty() {
+                return Ok(rotated);
+            }
+            for mut row in rows {
+                after_id = row.id;
+                let subject_name = rewrap(row.subject_name)?;
+                let party_names = rewrap(row.opposing_party_names)?;
+                let mut subject_document = None;
+                let mut subject_index = None;
+                if let Some(document) = row.subject_document.filter(Encrypted::uses_previous_key) {
+                    subject_index = Some(crate::services::crm_conflicts::document_index(row.firm_id, &document)?);
+                    subject_document = Some(crypt::encrypt_string(&document)?);
+                }
+                let mut parties_changed = false;
+                if let Some(parties) = row.opposing_parties.as_array_mut() {
+                    for party in parties {
+                        if let Some(ciphertext) = party["document"].as_str() {
+                            let (document, key) = encrypter
+                                .decrypt_string_with_key(ciphertext)
+                                .map_err(laravel::Error::from)?;
+                            if key != 0 {
+                                party["document"] = crypt::encrypt_string(&document)?.into();
+                                party["document_index"] =
+                                    crate::services::crm_conflicts::document_index(row.firm_id, &document)?.into();
+                                parties_changed = true;
+                            }
+                        }
+                    }
+                }
+                if subject_name.is_some() || party_names.is_some() || subject_document.is_some() || parties_changed {
+                    tx.query(
+                        "UPDATE crm_conflict_records SET subject_name = COALESCE($1, subject_name),
+                         opposing_party_names = COALESCE($2, opposing_party_names),
+                         subject_document = COALESCE($3, subject_document),
+                         subject_document_index = COALESCE($4, subject_document_index),
+                         opposing_parties = $5 WHERE firm_id = $6 AND id = $7",
+                    )
+                    .bind(subject_name)
+                    .bind(party_names)
+                    .bind(subject_document)
+                    .bind(subject_index)
+                    .bind(row.opposing_parties)
+                    .bind(row.firm_id)
+                    .bind(row.id)
+                    .update()
+                    .await?;
+                    rotated += 1;
+                }
+            }
+        }
+    })
+    .await
+}
+
+async fn rotate_proposals() -> laravel::Result<(u64, u64)> {
+    db::transaction(async |tx| {
+        // The exclusive lock keeps the guard enabled for every other session.
+        tx.query("ALTER TABLE proposals DISABLE TRIGGER guard_proposal_version")
+            .statement()
+            .await?;
+        let proposals = rotate_text_pairs(
+            tx,
+            "SELECT id, firm_id, terms AS first, issuance AS second FROM proposals
+             WHERE id > $1 ORDER BY id LIMIT 100",
+            "UPDATE proposals SET terms = COALESCE($1, terms), issuance = COALESCE($2, issuance)
+             WHERE firm_id = $3 AND id = $4",
+        )
+        .await?;
+        tx.query("ALTER TABLE proposals ENABLE TRIGGER guard_proposal_version")
+            .statement()
+            .await?;
+
+        let templates = rotate_text_pairs(
+            tx,
+            "SELECT id, firm_id, defaults AS first, NULL::text AS second FROM proposal_templates
+             WHERE id > $1 ORDER BY id LIMIT 100 FOR UPDATE",
+            "UPDATE proposal_templates SET defaults = $1
+             WHERE $2::text IS NULL AND firm_id = $3 AND id = $4",
+        )
+        .await?;
+        Ok((proposals, templates))
+    })
+    .await
 }
 
 async fn rotate_text_pairs(

@@ -42,6 +42,15 @@ pub const SURFACE_PUBLICATION: &str = "publication";
 /// A publication review page (`law::publication_reviews::show`, #91).
 pub const SURFACE_PUBLICATION_REVIEW: &str = "publication_review";
 
+/// Conflict-screening results that disclose details from a sealed case.
+pub const SURFACE_CRM_CONFLICTS: &str = "crm_conflicts";
+/// Time entry pages and reports that disclose an authorized sealed case.
+pub const SURFACE_TIMESHEET: &str = "timesheet";
+/// An authorized receipt download for a case expense (#44).
+pub const SURFACE_CASE_EXPENSE_RECEIPT: &str = "case_expense_receipt";
+/// Vault documents, including filing proofs, linked to a visible sealed case.
+pub const SURFACE_VAULT: &str = "vault_document";
+
 /// How many of the latest views the confidentiality panel shows.
 pub const PANEL_LIMIT: u64 = 50;
 
@@ -52,9 +61,19 @@ impl SealedCaseView {
         if !legal_case.is_sealed {
             return Ok(());
         }
+        Self::record_disclosure(legal_case.firm_id, legal_case.id, user_id, surface).await
+    }
+
+    /// Records a disclosure after a query has verified that the case is sealed and visible.
+    pub(crate) async fn record_disclosure(
+        firm_id: i64,
+        legal_case_id: i64,
+        user_id: i64,
+        surface: &'static str,
+    ) -> laravel::Result<()> {
         create!(SealedCaseView {
-            firm_id: legal_case.firm_id,
-            legal_case_id: legal_case.id,
+            firm_id,
+            legal_case_id,
             user_id: Some(user_id),
             surface: surface.to_string(),
             viewed_at: laravel::now().timestamp(),

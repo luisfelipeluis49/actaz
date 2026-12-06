@@ -49,6 +49,14 @@ pub async fn store(
     .await?;
     // Linking to (or away from) a sealed case encrypts (or decrypts) the publication (#28).
     publication.sync_sealing().await?;
+    if publication.sealed_content.is_none() && publication.status != "discarded" {
+        let _ = laravel::queue::dispatch(crate::jobs::IndexRagSource {
+            firm_id: ctx.firm.id,
+            source_type: crate::models::rag_chunk::SOURCE_PUBLICATION.to_string(),
+            source_id: publication.id,
+        })
+        .await;
+    }
 
     record_activity(
         Some(ctx.firm.id),

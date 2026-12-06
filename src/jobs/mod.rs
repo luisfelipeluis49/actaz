@@ -32,3 +32,25 @@ pub use sync_domicilio::SyncDomicilio;
 mod sweep_follow_ups;
 
 pub use sweep_follow_ups::SweepFollowUps;
+
+mod sweep_client_fund_deadlines;
+
+pub use sweep_client_fund_deadlines::SweepClientFundDeadlines;
+
+mod apply_crm_retention;
+
+pub use apply_crm_retention::ApplyCrmRetention;
+
+// Collection reminders (#48)
+mod sweep_collection_reminders;
+
+pub use sweep_collection_reminders::SweepCollectionReminders;
+mod process_payment_webhooks;
+
+pub use process_payment_webhooks::ProcessPaymentWebhooks;
+mod index_rag_source;
+
+pub use index_rag_source::IndexRagSource;
+mod run_agent_session;
+
+pub use run_agent_session::RunAgentSession;

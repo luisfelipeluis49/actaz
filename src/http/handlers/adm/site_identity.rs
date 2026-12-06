@@ -3,12 +3,14 @@ use laravel::db;
 use laravel::inertia::{self, Page, props};
 use laravel::model::update;
 use laravel::prelude::*;
-use laravel::validation::{InvalidInput, Rule, Rules, ValidatesRequest};
+use laravel::validation::{InvalidInput, Rule, Rules, Sometimes, ValidatesRequest};
 use serde_json::json;
 
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::contact_consent::ContactConsent;
-use crate::models::firm::{PublicOabRegistration, PublicSiteIdentity};
+use crate::models::firm::{
+    DEFAULT_WEBSITE_TRANSFER_DESTINATION, PublicOabRegistration, PublicSiteIdentity, WebsiteTransferMechanism,
+};
 use crate::models::{FirmPolicy, User, record_activity};
 use crate::services::crm_funnel;
 use crate::support::br_phone::normalize_phone;
@@ -24,6 +26,8 @@ struct SiteIdentityInput {
     registrations: Option<String>,
     revocation_email: Option<String>,
     revocation_phone: Option<String>,
+    transfer_mechanism: Option<String>,
+    transfer_destination_countries: Sometimes<Option<String>>,
 }
 
 impl ValidatesRequest for SiteIdentityInput {
@@ -54,6 +58,10 @@ impl ValidatesRequest for SiteIdentityInput {
             .field(
                 "revocation_phone",
                 [Rule::max_length(30).message(SITE_IDENTITY_PHONE_PT_BR)],
+            )
+            .field(
+                "transfer_destination_countries",
+                [Rule::max_length(300).message(SITE_IDENTITY_TRANSFER_DESTINATION_LENGTH_PT_BR)],
             ))
     }
 }
@@ -62,9 +70,22 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FirmPolicy::manage_site_identity, &ctx.firm).await?;
     let identity = ctx.firm.public_site_identity.unwrap_or_default();
+    let props_identity = json!({
+        "responsible_name": identity.responsible_name,
+        "registrations": identity.registrations,
+        "revocation_email": identity.revocation_email,
+        "revocation_phone": identity.revocation_phone,
+        "website_assistant_enabled": identity.website_assistant_enabled,
+        "transfer_basis_confirmed_on": identity.transfer_basis_confirmed_on,
+        "transfer_mechanism": identity.transfer_mechanism.map(WebsiteTransferMechanism::key),
+        "transfer_destination_countries": identity.transfer_destination_countries.unwrap_or_else(|| DEFAULT_WEBSITE_TRANSFER_DESTINATION.to_owned()),
+        "transfer_settings_revision": identity.transfer_settings_revision,
+        "erp_ai_enabled": identity.erp_ai_enabled,
+        "erp_ai_confirmed_on": identity.erp_ai_confirmed_on,
+    });
     Ok(inertia::render(
         "Erp/Adm/SiteIdentity",
-        props! { firm_name => ctx.firm.name, firm_id => ctx.firm.id, identity },
+        props! { firm_name => ctx.firm.name, firm_id => ctx.firm.id, identity => props_identity },
     )
     .without_ssr())
 }
@@ -74,28 +95,78 @@ pub async fn save(
     Params(firm_id): Params<i64>,
     request: Request,
 ) -> laravel::Result<Redirect> {
-    let mut firm = FirmContext::resolve_for_user(&user).await?.firm;
+    let firm = FirmContext::resolve_for_user(&user).await?.firm;
     if firm.id != firm_id {
         return Err(laravel::abort(404));
     }
     user.authorize(FirmPolicy::manage_site_identity, &firm).await?;
 
     let input: SiteIdentityInput = request.validate().await?;
-    let identity = PublicSiteIdentity {
-        responsible_name: nonblank(input.responsible_name),
-        registrations: parse_registrations(input.registrations.as_deref().unwrap_or_default())?,
-        revocation_email: nonblank(input.revocation_email),
-        revocation_phone: nonblank(input.revocation_phone)
-            .map(|number| {
-                normalize_phone(&number).ok_or_else(|| invalid("revocation_phone", SITE_IDENTITY_PHONE_PT_BR))
-            })
-            .transpose()?,
+    let responsible_name = nonblank(input.responsible_name);
+    let registrations = parse_registrations(input.registrations.as_deref().unwrap_or_default())?;
+    let revocation_email = nonblank(input.revocation_email);
+    let revocation_phone = nonblank(input.revocation_phone)
+        .map(|number| normalize_phone(&number).ok_or_else(|| invalid("revocation_phone", SITE_IDENTITY_PHONE_PT_BR)))
+        .transpose()?;
+    let transfer_mechanism = match input.transfer_mechanism.as_deref() {
+        Some("anpd_standard_contractual_clauses") => Some(WebsiteTransferMechanism::AnpdStandardContractualClauses),
+        Some(value) if !value.trim().is_empty() => {
+            return Err(invalid("transfer_mechanism", SITE_IDENTITY_TRANSFER_MECHANISM_PT_BR));
+        }
+        _ => None,
     };
+    let transfer_destination_countries = input.transfer_destination_countries;
 
-    let published = identity.missing().is_empty();
     db::transaction(async |tx| {
-        // Contact intake takes this same firm lock before it can record consent.
         crm_funnel::lock_funnel(tx, firm_id).await?;
+        let mut firm = tx
+            .query("SELECT * FROM firms WHERE id = $1")
+            .bind(firm_id)
+            .select_one_as::<crate::models::Firm>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+        let previous_identity = firm.public_site_identity.clone().unwrap_or_default();
+        let next_transfer_mechanism = transfer_mechanism.or(previous_identity.transfer_mechanism);
+        let next_transfer_destination_countries = match transfer_destination_countries {
+            Sometimes::Missing => previous_identity.transfer_destination_countries.clone(),
+            Sometimes::Present(value) => nonblank(value),
+        };
+        let transfer_settings_changed = next_transfer_mechanism != previous_identity.transfer_mechanism
+            || next_transfer_destination_countries != previous_identity.transfer_destination_countries;
+        if (previous_identity.website_assistant_enabled || previous_identity.erp_ai_enabled)
+            && transfer_settings_changed
+        {
+            return Err(invalid(
+                "transfer_destination_countries",
+                if previous_identity.erp_ai_enabled {
+                    SITE_IDENTITY_ERP_AI_DISABLE_BEFORE_TRANSFER_CHANGE_PT_BR
+                } else {
+                    SITE_IDENTITY_ASSISTANT_DISABLE_BEFORE_TRANSFER_CHANGE_PT_BR
+                },
+            ));
+        }
+        let transfer_settings_revision = if transfer_settings_changed {
+            previous_identity.transfer_settings_revision.saturating_add(1)
+        } else {
+            previous_identity.transfer_settings_revision
+        };
+        let identity = PublicSiteIdentity {
+            responsible_name,
+            registrations,
+            revocation_email,
+            revocation_phone,
+            // Assistant opt-in is changed only by the explicit assistant action endpoint.
+            website_assistant_enabled: previous_identity.website_assistant_enabled,
+            transfer_basis_confirmed_on: previous_identity.transfer_basis_confirmed_on,
+            transfer_basis_confirmed_by: previous_identity.transfer_basis_confirmed_by,
+            transfer_mechanism: next_transfer_mechanism,
+            transfer_destination_countries: next_transfer_destination_countries,
+            transfer_settings_revision,
+            erp_ai_enabled: previous_identity.erp_ai_enabled,
+            erp_ai_confirmed_on: previous_identity.erp_ai_confirmed_on,
+            erp_ai_confirmed_by: previous_identity.erp_ai_confirmed_by,
+        };
+        let published = identity.missing().is_empty();
         if identity.revocation_email.is_none()
             && identity.revocation_phone.is_none()
             && firm.legacy_revocation_contact().is_none()
@@ -117,6 +188,212 @@ pub async fn save(
             Some("Firm"),
             Some(firm_id),
             json!({ "published": published }),
+        )
+        .await?;
+        Ok(())
+    })
+    .await?;
+
+    Ok(Redirect::to(SETTINGS_PATH).with("status", SITE_IDENTITY_SAVED_PT_BR))
+}
+
+#[laravel::input]
+#[serde(deny_unknown_fields)]
+struct WebsiteAssistantInput {
+    action: String,
+    transfer_settings_revision: Option<u64>,
+}
+
+impl ValidatesRequest for WebsiteAssistantInput {
+    async fn authorize(request: &Request) -> laravel::Result<bool> {
+        Ok(request.user::<User>().await?.is_some())
+    }
+
+    async fn rules(&self, _request: &Request, rules: Rules) -> laravel::Result<Rules> {
+        Ok(rules.field(
+            "action",
+            [Rule::required().message(SITE_IDENTITY_ASSISTANT_ACTION_PT_BR)],
+        ))
+    }
+}
+
+pub async fn set_website_assistant(
+    Authenticated(user): Authenticated<User>,
+    Params(firm_id): Params<i64>,
+    request: Request,
+) -> laravel::Result<Redirect> {
+    let firm = FirmContext::resolve_for_user(&user).await?.firm;
+    if firm.id != firm_id {
+        return Err(laravel::abort(404));
+    }
+    user.authorize(FirmPolicy::manage_site_identity, &firm).await?;
+
+    let input: WebsiteAssistantInput = request.validate().await?;
+    let enable = match input.action.as_str() {
+        "enable" => true,
+        "disable" => false,
+        _ => return Err(invalid("action", SITE_IDENTITY_ASSISTANT_ACTION_PT_BR)),
+    };
+
+    db::transaction(async |tx| {
+        crm_funnel::lock_funnel(tx, firm_id).await?;
+        let mut firm = tx
+            .query("SELECT * FROM firms WHERE id = $1")
+            .bind(firm_id)
+            .select_one_as::<crate::models::Firm>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+        let mut identity = firm.public_site_identity.clone().unwrap_or_default();
+        let was_enabled = identity.website_assistant_enabled;
+
+        if enable && !was_enabled {
+            if firm.published_site_identity().is_none()
+                || identity.transfer_mechanism.is_none()
+                || identity
+                    .transfer_destination_countries
+                    .as_deref()
+                    .is_none_or(|countries| countries.trim().is_empty())
+            {
+                return Err(invalid(
+                    "transfer_destination_countries",
+                    SITE_IDENTITY_ASSISTANT_TRANSFER_REQUIRED_PT_BR,
+                ));
+            }
+            if input.transfer_settings_revision != Some(identity.transfer_settings_revision) {
+                return Err(invalid(
+                    "transfer_destination_countries",
+                    SITE_IDENTITY_ASSISTANT_TRANSFER_STALE_PT_BR,
+                ));
+            }
+            identity.website_assistant_enabled = true;
+            identity.transfer_basis_confirmed_on = Some(crate::services::retention::today()?.to_string());
+            identity.transfer_basis_confirmed_by = Some(user.id);
+        } else if !enable && was_enabled {
+            identity.website_assistant_enabled = false;
+        } else {
+            return Ok(());
+        }
+
+        let action = if enable {
+            "firm.website_assistant_enabled"
+        } else {
+            "firm.website_assistant_disabled"
+        };
+        let kind = if enable {
+            "website_assistant_enabled"
+        } else {
+            "website_assistant_disabled"
+        };
+        update!(firm {
+            public_site_identity: Some(identity)
+        })
+        .await?;
+        record_activity(
+            Some(firm_id),
+            Some(user.id),
+            action,
+            Some("Firm"),
+            Some(firm_id),
+            json!({ "kind": kind }),
+        )
+        .await?;
+        Ok(())
+    })
+    .await?;
+
+    Ok(Redirect::to(SETTINGS_PATH).with("status", SITE_IDENTITY_SAVED_PT_BR))
+}
+
+#[laravel::input]
+#[serde(deny_unknown_fields)]
+struct ErpAiInput {
+    action: String,
+    transfer_settings_revision: Option<u64>,
+}
+
+impl ValidatesRequest for ErpAiInput {
+    async fn authorize(request: &Request) -> laravel::Result<bool> {
+        Ok(request.user::<User>().await?.is_some())
+    }
+
+    async fn rules(&self, _request: &Request, rules: Rules) -> laravel::Result<Rules> {
+        Ok(rules.field("action", [Rule::required().message(SITE_IDENTITY_ERP_AI_ACTION_PT_BR)]))
+    }
+}
+
+pub async fn set_erp_ai(
+    Authenticated(user): Authenticated<User>,
+    Params(firm_id): Params<i64>,
+    request: Request,
+) -> laravel::Result<Redirect> {
+    let firm = FirmContext::resolve_for_user(&user).await?.firm;
+    if firm.id != firm_id {
+        return Err(laravel::abort(404));
+    }
+    user.authorize(FirmPolicy::manage_site_identity, &firm).await?;
+
+    let input: ErpAiInput = request.validate().await?;
+    let enable = match input.action.as_str() {
+        "enable" => true,
+        "disable" => false,
+        _ => return Err(invalid("action", SITE_IDENTITY_ERP_AI_ACTION_PT_BR)),
+    };
+
+    db::transaction(async |tx| {
+        crm_funnel::lock_funnel(tx, firm_id).await?;
+        let mut firm = tx
+            .query("SELECT * FROM firms WHERE id = $1")
+            .bind(firm_id)
+            .select_one_as::<crate::models::Firm>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+        let mut identity = firm.public_site_identity.clone().unwrap_or_default();
+        let was_enabled = identity.erp_ai_enabled;
+
+        if enable && !was_enabled {
+            if identity.transfer_mechanism.is_none()
+                || identity
+                    .transfer_destination_countries
+                    .as_deref()
+                    .is_none_or(|countries| countries.trim().is_empty())
+            {
+                return Err(invalid(
+                    "transfer_destination_countries",
+                    SITE_IDENTITY_ERP_AI_TRANSFER_REQUIRED_PT_BR,
+                ));
+            }
+            if input.transfer_settings_revision != Some(identity.transfer_settings_revision) {
+                return Err(invalid(
+                    "transfer_destination_countries",
+                    SITE_IDENTITY_ERP_AI_TRANSFER_STALE_PT_BR,
+                ));
+            }
+            identity.erp_ai_enabled = true;
+            identity.erp_ai_confirmed_on = Some(crate::services::retention::today()?.to_string());
+            identity.erp_ai_confirmed_by = Some(user.id);
+        } else if !enable && was_enabled {
+            identity.erp_ai_enabled = false;
+        } else {
+            return Ok(());
+        }
+
+        let action = if enable {
+            "firm.erp_ai_enabled"
+        } else {
+            "firm.erp_ai_disabled"
+        };
+        let kind = if enable { "erp_ai_enabled" } else { "erp_ai_disabled" };
+        update!(firm {
+            public_site_identity: Some(identity)
+        })
+        .await?;
+        record_activity(
+            Some(firm_id),
+            Some(user.id),
+            action,
+            Some("Firm"),
+            Some(firm_id),
+            json!({ "kind": kind }),
         )
         .await?;
         Ok(())

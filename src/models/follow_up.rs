@@ -66,11 +66,13 @@ impl FollowUpPolicy {
 
     /// Completing or cancelling a follow-up is part of the legal handling of the lead (rule 6; EOAB art. 1º II): only
     /// the responsible lawyer or an Administrator may do it. Unassigned follow-ups go to the Administrators.
-    /// TODO(#40): registered interns with a named supervising lawyer.
     pub async fn handle(user: &User, follow_up: &FollowUp) -> bool {
-        HandlingScope::for_user(user, follow_up.firm_id)
-            .await
-            .allows(follow_up.responsible_member_id)
+        let Ok(opportunity) =
+            crate::services::crm_funnel::find_opportunity(follow_up.firm_id, follow_up.opportunity_id).await
+        else {
+            return false;
+        };
+        Self::handle_assignment(user, follow_up, &opportunity).await
     }
 }
 
@@ -78,6 +80,7 @@ impl FollowUpPolicy {
 /// every row without a query each. [`FollowUpPolicy::handle`] uses the same rule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HandlingScope {
+    Assistant(i64),
     None,
     /// An AutonomousLawyer: the follow-ups this membership is responsible for.
     Responsible(i64),
@@ -90,6 +93,9 @@ impl HandlingScope {
         let Some((member_id, profile)) = profile_in(user.id, firm_id).await else {
             return Self::None;
         };
+        if profile == "SupervisedLawyer" && ContactPolicy::view_any(user, firm_id).await {
+            return Self::Assistant(member_id);
+        }
         if !ContactPolicy::create(user, firm_id).await {
             return Self::None;
         }
@@ -100,9 +106,10 @@ impl HandlingScope {
         }
     }
 
-    pub fn allows(self, responsible_member_id: Option<i64>) -> bool {
+    pub fn allows(self, responsible_member_id: Option<i64>, assistant_membership_id: Option<i64>) -> bool {
         match self {
             Self::None => false,
+            Self::Assistant(id) => assistant_membership_id == Some(id),
             Self::Responsible(member_id) => responsible_member_id == Some(member_id),
             Self::All => true,
         }
@@ -114,4 +121,19 @@ async fn profile_in(user_id: i64, firm_id: i64) -> Option<(i64, String)> {
     let member = FirmUser::active_in_firm(user_id, firm_id).await.ok()??;
     let profile = Profile::find(member.profile_id).await.ok()??;
     Some((member.id, profile.name))
+}
+
+impl FollowUpPolicy {
+    pub async fn handle_assignment(
+        user: &User,
+        follow_up: &FollowUp,
+        opportunity: &crate::models::opportunity::Opportunity,
+    ) -> bool {
+        match HandlingScope::for_user(user, follow_up.firm_id).await {
+            HandlingScope::Assistant(_) => {
+                crate::models::opportunity::OpportunityPolicy::assist(user, opportunity).await
+            }
+            scope => scope.allows(follow_up.responsible_member_id, None),
+        }
+    }
 }

@@ -19,6 +19,7 @@ pub struct Task {
     pub id: i64,
     pub firm_id: i64,
     pub legal_case_id: Option<i64>,
+    pub collection_title_id: Option<i64>,
     pub assignee_id: Option<i64>,
     pub area: String,
     pub title: String,

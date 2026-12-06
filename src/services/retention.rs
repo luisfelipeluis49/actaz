@@ -21,13 +21,14 @@
 //! sensitive data).
 //!
 //! "Five years" is civil-calendar arithmetic, not a procedural deadline: no court calendar, no business days. A
-//! period anchored on 29/02 ends on 28/02 (jiff and PostgreSQL agree). Data is kept through the last day of the
+//! period anchored on 29/02 ends on 01/03 when the destination year has no 29/02 (CC art. 132 §3º). Data is kept through the last day of the
 //! period and purged from the next day on.
 
 use laravel::db;
-use laravel::time::{ToSpan, civil};
+use laravel::time::civil;
 
 use crate::models::LegalCase;
+use crate::support::civil_periods::add_years_cc132;
 
 /// Years of every retention period of #81 F5.
 pub const RETENTION_YEARS: i64 = 5;
@@ -44,12 +45,18 @@ pub const DOMICILIO_ADMIN_PREFIX: &str = "domicilio.admin.";
 
 /// The last day of a 5-year period that starts on `anchor`.
 pub fn retention_ends_on(anchor: civil::Date) -> civil::Date {
-    anchor.checked_add(RETENTION_YEARS.years()).unwrap_or(civil::Date::MAX)
+    add_years_cc132(anchor, RETENTION_YEARS)
 }
 
 /// Anything anchored strictly before this date is past its period on `today`.
 pub fn cutoff(today: civil::Date) -> civil::Date {
-    today.checked_sub(RETENTION_YEARS.years()).unwrap_or(civil::Date::MIN)
+    let candidate = add_years_cc132(today, -RETENTION_YEARS);
+    if let Ok(previous) = candidate.yesterday()
+        && retention_ends_on(previous) >= today
+    {
+        return previous;
+    }
+    candidate
 }
 
 /// The date of the case's final archiving, if it was finally archived.
@@ -103,6 +110,7 @@ pub struct PurgeReport {
     pub domicilio_communications_deleted: u64,
     pub domicilio_openings_deleted: u64,
     pub domicilio_admin_logs_deleted: u64,
+    pub vault_documents_erased: u64,
 }
 
 /// Runs `callback` in a transaction where the sealed-case view log accepts its two erasure writes (ADR 0019):
@@ -135,7 +143,24 @@ async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) -> laravel::R
     let case_id = case.map(|(_, id)| id);
     let finals = FINAL_STATUSES;
 
-    with_erasure(async || {
+    let pending_proofs = db::query!(
+        "SELECT fp.firm_id,fp.id
+         FROM filing_proofs fp
+         JOIN vault_documents d ON d.firm_id=fp.firm_id AND d.source_filing_proof_id=fp.id
+         JOIN legal_cases c ON c.id=d.legal_case_id AND c.firm_id=d.firm_id
+         WHERE d.erased_at IS NULL AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL
+           AND c.closed_on < {cutoff} AND ({case_id}::bigint IS NULL OR (c.id={case_id} AND c.firm_id={firm_id}))
+           AND fp.erased_at IS NULL
+           AND (fp.source_cleanup_pending OR fp.disk<>d.disk OR fp.storage_path<>d.storage_path)
+         ORDER BY fp.firm_id,fp.id"
+    )
+    .select_as::<(i64, i64)>()
+    .await?;
+    for (proof_firm_id, proof_id) in pending_proofs {
+        crate::console::vault::migrate_one(proof_firm_id, proof_id).await?;
+    }
+
+    let (report, vault_objects) = with_erasure(async || {
         // Publications of finally archived cases: the revisions go, the row is scrubbed (deadlines and reviews keep
         // their link). `sealed_content` holds the sealed text, payload, CNJ number, link and hash.
         let revisions_deleted = db::query!(
@@ -222,17 +247,155 @@ async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) -> laravel::R
             0
         };
 
-        Ok(PurgeReport {
-            publications_scrubbed,
-            revisions_deleted,
-            reveal_logs_deleted,
-            views_deleted,
-            domicilio_communications_deleted,
-            domicilio_openings_deleted,
-            domicilio_admin_logs_deleted,
-        })
+        let _locked_proofs = db::query!(
+            "SELECT fp.firm_id,fp.id
+             FROM filing_proofs fp
+             JOIN vault_documents d ON d.firm_id=fp.firm_id AND d.source_filing_proof_id=fp.id
+             JOIN legal_cases c ON c.id=d.legal_case_id AND c.firm_id=d.firm_id
+             WHERE d.erased_at IS NULL AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL
+               AND c.closed_on < {cutoff} AND ({case_id}::bigint IS NULL OR (c.id={case_id} AND c.firm_id={firm_id}))
+               AND fp.erased_at IS NULL
+             ORDER BY fp.firm_id,fp.id FOR UPDATE OF fp"
+        )
+        .select_as::<(i64, i64)>()
+        .await?;
+
+        // The proof tombstone and Vault unlink commit together. A pending legacy cleanup keeps its link for a retry.
+        let vault_objects = db::query!(
+            "WITH eligible AS (
+                SELECT d.firm_id,d.id,d.disk,d.storage_path,d.source_filing_proof_id
+                FROM vault_documents d JOIN legal_cases c ON c.id=d.legal_case_id AND c.firm_id=d.firm_id
+                WHERE d.erased_at IS NULL AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL
+                  AND c.closed_on < {cutoff} AND ({case_id}::bigint IS NULL OR (c.id={case_id} AND c.firm_id={firm_id}))
+                  AND (d.source_filing_proof_id IS NULL OR EXISTS (
+                    SELECT 1 FROM filing_proofs fp WHERE fp.firm_id=d.firm_id AND fp.id=d.source_filing_proof_id
+                      AND fp.erased_at IS NULL AND fp.source_cleanup_pending=FALSE
+                      AND fp.disk=d.disk AND fp.storage_path=d.storage_path
+                  ))
+             ), erased_proofs AS (
+                UPDATE filing_proofs fp SET erased_at=now(),protocol_number='',return_reason=NULL,
+                    disk='vault',storage_path='erased/proofs/'||fp.firm_id::text||'/'||fp.id::text,
+                    size=1,mime='application/pdf',
+                    sha256='e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+                    is_encrypted=FALSE,source_cleanup_pending=FALSE,source_cleanup_disk=NULL,source_cleanup_path=NULL,
+                    updated_at=now()
+                FROM eligible e WHERE e.firm_id=fp.firm_id AND e.source_filing_proof_id=fp.id
+                  AND fp.erased_at IS NULL
+                RETURNING fp.firm_id,fp.id
+             )
+             UPDATE vault_documents d SET title_encrypted='',kind='other',legal_case_id=NULL,contact_id=NULL,
+                uploaded_by_id=NULL,retention_obligation=FALSE,storage_path='erased/'||d.firm_id::text||'/'||d.id::text,
+                data_key_encrypted='',mime_type='application/pdf',size_bytes=1,
+                sha256='e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+                source_filing_proof_id=NULL,deleted_at=COALESCE(d.deleted_at,now()),updated_at=now(),erased_at=now()
+             FROM eligible e WHERE d.firm_id=e.firm_id AND d.id=e.id
+               AND (e.source_filing_proof_id IS NULL OR EXISTS (
+                   SELECT 1 FROM erased_proofs p WHERE p.firm_id=e.firm_id AND p.id=e.source_filing_proof_id
+               ))
+             RETURNING e.disk,e.storage_path",
+        )
+        .select_as::<(String, String)>()
+        .await?;
+
+        db::query!(
+            "DELETE FROM rag_chunks rc
+             WHERE (
+                 rc.source_type = 'vault_document'
+                 AND EXISTS (
+                     SELECT 1 FROM vault_documents d
+                     WHERE d.firm_id = rc.firm_id AND d.id = rc.source_id
+                       AND (d.erased_at IS NOT NULL OR d.deleted_at IS NOT NULL)
+                 )
+             ) OR (
+                 rc.source_type = 'publication'
+                 AND EXISTS (
+                     SELECT 1 FROM publications p
+                     WHERE p.firm_id = rc.firm_id AND p.id = rc.source_id
+                       AND p.content_purged_at IS NOT NULL
+                 )
+             )"
+        )
+        .delete()
+        .await?;
+
+        // Agent runtime (#52, ADR 0048): scrub encrypted payloads for erased cases (including
+        // `agent_tool_calls.result_encrypted` via `actaz.erasure`) while keeping tool-call metadata rows intact.
+        let scrubbed_agent_payload = laravel::crypt::encrypt_string("[eliminado]")?;
+        db::query!(
+            "UPDATE agent_tool_calls tc SET result_encrypted = NULL \
+             FROM agent_runs r, legal_cases c \
+             WHERE tc.run_id = r.id AND tc.firm_id = r.firm_id \
+               AND r.legal_case_id = c.id AND r.firm_id = c.firm_id \
+               AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL AND c.closed_on < {cutoff} \
+               AND ({case_id}::bigint IS NULL OR (c.id = {case_id} AND c.firm_id = {firm_id}))"
+        )
+        .update()
+        .await?;
+        db::query!(
+            "UPDATE agent_messages m SET content_encrypted = {scrubbed_agent_payload} \
+             FROM agent_runs r, legal_cases c \
+             WHERE m.run_id = r.id AND m.firm_id = r.firm_id \
+               AND r.legal_case_id = c.id AND r.firm_id = c.firm_id \
+               AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL AND c.closed_on < {cutoff} \
+               AND ({case_id}::bigint IS NULL OR (c.id = {case_id} AND c.firm_id = {firm_id}))"
+        )
+        .update()
+        .await?;
+        db::query!(
+            "UPDATE agent_subtasks st SET objective_encrypted = {scrubbed_agent_payload}, output_encrypted = NULL, \
+             updated_at = now() AT TIME ZONE 'UTC' \
+             FROM agent_runs r, legal_cases c \
+             WHERE st.run_id = r.id AND st.firm_id = r.firm_id \
+               AND r.legal_case_id = c.id AND r.firm_id = c.firm_id \
+               AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL AND c.closed_on < {cutoff} \
+               AND ({case_id}::bigint IS NULL OR (c.id = {case_id} AND c.firm_id = {firm_id}))"
+        )
+        .update()
+        .await?;
+        db::query!(
+            "UPDATE agent_runs r SET prompt_encrypted = {scrubbed_agent_payload}, plan_json_encrypted = NULL, \
+             answer_encrypted = NULL, citations_json_encrypted = NULL, updated_at = now() AT TIME ZONE 'UTC' \
+             FROM legal_cases c \
+             WHERE r.legal_case_id = c.id AND r.firm_id = c.firm_id \
+               AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL AND c.closed_on < {cutoff} \
+               AND ({case_id}::bigint IS NULL OR (c.id = {case_id} AND c.firm_id = {firm_id}))"
+        )
+        .update()
+        .await?;
+        db::query!(
+            "UPDATE agent_sessions s SET title_encrypted = {scrubbed_agent_payload}, \
+             updated_at = now() AT TIME ZONE 'UTC' \
+             FROM legal_cases c \
+             WHERE s.legal_case_id = c.id AND s.firm_id = c.firm_id \
+               AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL AND c.closed_on < {cutoff} \
+               AND ({case_id}::bigint IS NULL OR (c.id = {case_id} AND c.firm_id = {firm_id}))"
+        )
+        .update()
+        .await?;
+
+        Ok((
+            PurgeReport {
+                publications_scrubbed,
+                revisions_deleted,
+                reveal_logs_deleted,
+                views_deleted,
+                domicilio_communications_deleted,
+                domicilio_openings_deleted,
+                domicilio_admin_logs_deleted,
+                vault_documents_erased: vault_objects.len() as u64,
+            },
+            vault_objects,
+        ))
     })
-    .await
+    .await?;
+
+    for (disk_name, path) in vault_objects {
+        if let Ok(disk) = laravel::storage::disk(&disk_name) {
+            // If an object store is unavailable, the object is no longer referenced and the orphan sweep retries it.
+            let _ = disk.delete(&path).await;
+        }
+    }
+    Ok(report)
 }
 
 #[cfg(test)]
@@ -246,9 +409,8 @@ mod tests {
     #[test]
     fn five_years_is_civil_arithmetic() {
         assert_eq!(retention_ends_on(date("2021-12-03")), date("2026-12-03"));
-        // A period anchored on 29/02 ends on 28/02, as in PostgreSQL (`date + interval '5 years'`).
-        assert_eq!(retention_ends_on(date("2024-02-29")), date("2029-02-28"));
+        assert_eq!(retention_ends_on(date("2024-02-29")), date("2029-03-01"));
         assert_eq!(cutoff(date("2029-02-28")), date("2024-02-28"));
-        assert_eq!(cutoff(date("2029-03-01")), date("2024-03-01"));
+        assert_eq!(cutoff(date("2029-03-01")), date("2024-02-29"));
     }
 }

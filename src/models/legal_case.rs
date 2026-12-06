@@ -224,6 +224,12 @@ impl LegalCase {
                     & LegalCase::firm_id.is_in(firms_with_permission(user_id, firm_id, SEALED_MANAGE_PERMISSION))))
     }
 
+    /// Visibility for disclosing case details where the caller has not separately checked the Law policy.
+    pub(crate) fn disclosure_visibility(user_id: i64, firm_id: i64) -> Condition {
+        Self::visible_to(user_id, firm_id)
+            & Self::firm_id.is_in(firms_with_permission(user_id, firm_id, "law.cases.view"))
+    }
+
     /// Subquery of the IDs of [`LegalCase::visible_to`], for `<linked>::legal_case_id.is_in(...)`.
     pub fn visible_ids(user_id: i64, firm_id: i64) -> Builder {
         LegalCase::query()
@@ -314,32 +320,57 @@ impl LegalCase {
         // lawyer may relax it afterwards. Unsealing turns strict secrecy off (#99); callers log
         // `legal_case.strict_seal_disabled`.
         let strict_seal = sealed && (self.strict_seal || !was_sealed);
-        update!(self {
-            is_sealed: sealed,
-            strict_seal: strict_seal,
-            title: stored.title,
-            case_number: stored.case_number,
-            subject: stored.subject,
-            opposing_party: stored.opposing_party,
-            description: stored.description,
-            sealed_text: stored.sealed_text,
-            case_number_index: stored.case_number_index,
-        })
-        .await?;
-        // The case's publications follow it: encrypted while sealed, re-encrypted on key rotation, restored on
-        // unsealing (#28 with #27). Edits of a case that is and stays unsealed leave them alone.
-        // Sealing again starts a new secrecy: a previous lifting no longer applies (#105).
-        if sealed && !was_sealed && self.secrecy_lifted_on.is_some() {
+        Box::pin(db::transaction(async |_| {
             update!(self {
-                secrecy_lifted_on: None::<civil::Date>,
-                secrecy_lift_decision: None::<String>,
+                is_sealed: sealed,
+                strict_seal: strict_seal,
+                title: stored.title,
+                case_number: stored.case_number,
+                subject: stored.subject,
+                opposing_party: stored.opposing_party,
+                description: stored.description,
+                sealed_text: stored.sealed_text,
+                case_number_index: stored.case_number_index,
             })
             .await?;
-        }
-        if sealed || was_sealed {
-            crate::models::Publication::reseal_for_case(self.firm_id, self.id, sealed).await?;
-            // Filing proofs of its deadlines follow it too (#29, ADR 0015).
-            crate::models::FilingProof::reseal_for_case(self.firm_id, self.id, sealed).await?;
+            // The case's publications follow it: encrypted while sealed, re-encrypted on key rotation, restored on
+            // unsealing (#28 with #27). Edits of a case that is and stays unsealed leave them alone.
+            // Sealing again starts a new secrecy: a previous lifting no longer applies (#105).
+            if sealed && !was_sealed && self.secrecy_lifted_on.is_some() {
+                update!(self {
+                    secrecy_lifted_on: None::<civil::Date>,
+                    secrecy_lift_decision: None::<String>,
+                })
+                .await?;
+            }
+            if sealed || was_sealed {
+                Box::pin(crate::models::Publication::reseal_for_case(
+                    self.firm_id,
+                    self.id,
+                    sealed,
+                ))
+                .await?;
+                // Filing proofs of its deadlines follow it too (#29, ADR 0015).
+                Box::pin(crate::models::FilingProof::reseal_for_case(
+                    self.firm_id,
+                    self.id,
+                    sealed,
+                ))
+                .await?;
+                if sealed {
+                    crate::services::rag::purge_case(self.firm_id, self.id).await?;
+                }
+            }
+            Ok(())
+        }))
+        .await?;
+        if !sealed {
+            let _ = laravel::queue::dispatch(crate::jobs::IndexRagSource {
+                firm_id: self.firm_id,
+                source_type: crate::models::rag_chunk::SOURCE_LEGAL_CASE.to_string(),
+                source_id: self.id,
+            })
+            .await;
         }
         Ok(())
     }

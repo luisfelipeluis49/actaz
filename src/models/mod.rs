@@ -1,7 +1,10 @@
 pub mod activity_log;
+pub mod agent_runtime;
 pub mod appointment;
 pub mod caderno_run;
 pub mod calendar_entry;
+pub mod case_expense;
+pub mod case_fee;
 pub mod case_member;
 pub mod contact;
 pub mod contact_consent;
@@ -15,16 +18,27 @@ pub mod deadline_workflow;
 pub mod djen_tribunal;
 pub mod expert_examination;
 pub mod filing_proof;
+pub mod finance;
+pub mod finance_budget;
+pub mod finance_collection;
 pub mod firm;
+pub mod firm_memory;
 // Follow-ups (#36)
 pub mod follow_up;
 pub mod funnel_stage;
 pub mod hearing;
+pub mod intake_checklist;
+pub mod intake_checklist_template;
 pub mod legal_case;
 pub mod member_oab_registration;
 pub mod opportunity;
+pub mod payment;
 pub mod profile;
+pub mod proposal;
+pub mod proposal_template;
 pub mod publication;
+pub mod rag_chunk;
+pub mod seccional_fee_minimum;
 // Stagnation alerts (#31)
 pub mod publication_review;
 pub mod sealed_case_view;
@@ -32,11 +46,20 @@ pub mod stagnation_alert;
 pub mod stagnation_rule;
 pub mod task;
 pub mod user;
+pub mod vault_document;
 
 pub use activity_log::{ActivityLog, record_activity};
+pub use agent_runtime::{
+    AgentMessageRecord, AgentRun, AgentSession, AgentSessionPolicy, AgentSubtask, AgentToolCall, USE_AGENTS_PERMISSION,
+};
 pub use appointment::{Appointment, AppointmentFactory, AppointmentPolicy};
 pub use caderno_run::{CadernoRun, CadernoRunPolicy};
 pub use calendar_entry::{CalendarEntry, CalendarEntryFactory, CalendarEntryPolicy};
+pub use case_expense::{CaseExpense, CaseExpensePolicy, CaseExpenseReceipt, CaseExpenseReceiptPolicy};
+pub use case_fee::{
+    CaseFeeAgreement, CaseFeeAgreementPolicy, CaseFeeEvent, CaseFeeEventPolicy, SucumbenciaSplitAgreement,
+    SucumbenciaSplitAgreementPolicy,
+};
 pub use case_member::{CaseMember, CaseMemberPolicy};
 pub use contact::{Contact, ContactFactory, ContactPolicy};
 pub use court::{Court, CourtCalendarYear, CourtPolicy, CourtUnit};
@@ -46,22 +69,35 @@ pub use deadline_review::{DeadlineReview, DeadlineReviewPolicy};
 pub use djen_tribunal::{DjenTribunal, DjenTribunalPolicy};
 pub use expert_examination::{ExpertExamination, ExpertExaminationFactory, ExpertExaminationPolicy};
 pub use filing_proof::{FilingProof, FilingProofPolicy};
+pub use finance::{
+    BankStatementImport, BankStatementLine, ClientFundReceipt, ClientFundStatement, FeeRetentionAuthorization,
+    FinancePolicy,
+};
+pub use finance_budget::{FinanceBudget, FinanceBudgetLine, FinanceBudgetLinePolicy, FinanceBudgetPolicy};
+pub use finance_collection::{CollectionOutbox, CollectionReminder, EconomicIndex, FinanceTitleCharge};
 pub use firm::{FaqItem, Firm, FirmFactory, FirmPolicy};
+pub use firm_memory::{FirmMemory, FirmMemoryPolicy};
 pub use follow_up::{FollowUp, FollowUpPolicy};
 pub use hearing::{Hearing, HearingFactory, HearingPolicy};
 pub use legal_case::{LegalCase, LegalCaseFactory, LegalCasePolicy};
 pub use member_oab_registration::{MemberOabRegistration, MemberOabRegistrationFactory, MemberOabRegistrationPolicy};
+pub use payment::{
+    FinanceCharge, FinanceChargePolicy, PaymentProviderConnection, PaymentProviderConnectionPolicy,
+    PaymentWebhookInbox, PaymentWebhookInboxPolicy,
+};
 pub use profile::{FirmUser, FirmUserPolicy, Permission, Profile, ProfileFactory, ProfilePermission};
 pub use publication::{
     Publication, PublicationDeadline, PublicationFactory, PublicationImportRun, PublicationPolicy, PublicationRevision,
 };
 // Stagnation alerts (#31)
 pub use publication_review::{PublicationReview, PublicationReviewPolicy};
+pub use rag_chunk::RagChunk;
 pub use sealed_case_view::{SealedCaseView, SealedCaseViewPolicy};
 pub use stagnation_alert::{StagnationAlert, StagnationAlertFactory, StagnationAlertPolicy};
 pub use stagnation_rule::{StagnationRule, StagnationRuleFactory, StagnationRulePolicy};
 pub use task::{Task, TaskFactory, TaskPolicy};
 pub use user::{User, UserFactory};
+pub use vault_document::{VaultAccessLog, VaultDocument, VaultDocumentPolicy};
 // Domicílio Judicial Eletrônico for client companies (#82)
 pub mod domicilio;
 pub use domicilio::{

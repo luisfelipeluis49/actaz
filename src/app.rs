@@ -1,11 +1,16 @@
+use std::sync::Arc;
+
 use laravel::foundation::ApplicationBuilder;
 use laravel::http::layer;
+use laravel::http::middleware::PreventRequestForgery;
 use laravel::{Application, inertia, model};
 use tower_http::compression::CompressionLayer;
 
 use crate::http::middleware::{HandleInertiaRequests, cache_build_assets, example_middleware};
 use crate::models::User;
 use crate::routes;
+use crate::services::agent_runtime::RuntimeLlmOverride;
+use crate::services::agents::gemini::{GeminiTransport, NoNetworkGeminiTransport, ReqwestGeminiTransport};
 
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
@@ -18,6 +23,7 @@ pub fn configure() -> ApplicationBuilder {
             routing
                 .web(routes::web::routes)
                 .api(routes::api::routes)
+                .routes(routes::webhooks::routes)
                 .channels(routes::channels::routes)
                 .health("/up");
         })
@@ -28,6 +34,7 @@ pub fn configure() -> ApplicationBuilder {
                 "portal_login",
                 "portal_password",
                 "portal_notes",
+                "account_number",
                 // Domicílio API credentials and representatives' CPFs (#82)
                 "client_id",
                 "client_secret",
@@ -40,16 +47,42 @@ pub fn configure() -> ApplicationBuilder {
                 // Public CRM intake free text can include sensitive information (#112).
                 "message",
                 "summary",
+                "party_name",
+                "document",
+                "justification",
+                "waiver_reason",
+                // Proposal and fee-table forms carry confidential pricing and terms.
+                "terms",
+                "pricing",
+                "minimum_cents",
+                // Payment provider credentials and payer documents.
+                "api_key",
+                "client_secret",
+                "webhook_token",
+                "document",
             ]);
         })
         .with_middleware(|middleware, _| {
             middleware
                 .append(cache_build_assets)
                 .append(layer(CompressionLayer::new()));
+            middleware.replace(
+                PreventRequestForgery::new().except(["/erp/juridico/documentos", "/erp/juridico/prazos/*/protocolo"]),
+            );
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests))
                     .append(example_middleware);
             });
+        })
+        .with_services(|services| {
+            let transport: Arc<dyn GeminiTransport> =
+                if services.config().app.env == laravel::config::app::Environment::Testing {
+                    Arc::new(NoNetworkGeminiTransport)
+                } else {
+                    Arc::new(ReqwestGeminiTransport)
+                };
+            services.instance_as(transport);
+            services.instance(RuntimeLlmOverride(None));
         })
 }
 

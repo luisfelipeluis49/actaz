@@ -10,6 +10,10 @@ pub struct Site {
 }
 
 impl Site {
+    pub fn uses_fake_payment_provider(&self) -> bool {
+        matches!(self.environment, Environment::Local | Environment::Testing)
+    }
+
     pub fn development_fallback_slug(&self) -> Option<&str> {
         matches!(self.environment, Environment::Local | Environment::Testing).then_some(&self.default_firm_slug)
     }

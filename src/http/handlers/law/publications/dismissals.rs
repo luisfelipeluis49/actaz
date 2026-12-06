@@ -42,6 +42,12 @@ pub async fn store(
         dismissed_reason: Some(input.reason.trim().to_string()),
     })
     .await?;
+    crate::services::rag::purge_source(
+        ctx.firm.id,
+        crate::models::rag_chunk::SOURCE_PUBLICATION,
+        publication.id,
+    )
+    .await?;
 
     record_activity(
         Some(ctx.firm.id),
