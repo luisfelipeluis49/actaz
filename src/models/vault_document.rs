@@ -1,4 +1,5 @@
 use laravel::auth::policy;
+use laravel::crypt::Encrypted;
 use laravel::model::{create, model};
 use laravel::time::Timestamp;
 
@@ -28,6 +29,13 @@ pub struct VaultDocument {
     pub size_bytes: i64,
     pub sha256: String,
     pub source_filing_proof_id: Option<i64>,
+    #[default]
+    #[serde(skip)]
+    pub transcript_encrypted: Option<Encrypted<String>>,
+    #[default]
+    pub transcript_model: Option<String>,
+    #[default]
+    pub transcribed_at: Option<Timestamp>,
     pub deleted_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,

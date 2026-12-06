@@ -54,3 +54,6 @@ pub use index_rag_source::IndexRagSource;
 mod run_agent_session;
 
 pub use run_agent_session::RunAgentSession;
+mod transcribe_vault_document;
+
+pub use transcribe_vault_document::TranscribeVaultDocument;

@@ -1,4 +1,5 @@
-import { Form, Head, Link } from '@inertiajs/react';
+import { Head, Link, useForm } from '@inertiajs/react';
+import AssistenteAttachments from '../../../components/AssistenteAttachments';
 import { assistenteText as text } from '../../../i18n/assistente';
 import ErpLayout from '../../../layouts/ErpLayout';
 
@@ -40,6 +41,13 @@ export default function Assistente({
     can_audit = false,
     audit_sessions = [],
 }: Props) {
+    const form = useForm({
+        prompt: '',
+        legal_case_id: '',
+        attachments: [] as File[],
+    });
+    const selectedCase = cases.find((item) => String(item.id) === form.data.legal_case_id);
+    const sealedSelected = Boolean(selectedCase?.is_sealed);
     return (
         <ErpLayout firmName={firm_name} title={text.title}>
             <Head title={text.title} />
@@ -73,62 +81,82 @@ export default function Assistente({
                         <h2 id="new-session-heading" className="mb-3 text-base font-semibold text-slate-900">
                             {text.newSessionTitle}
                         </h2>
-                        <Form action="/erp/juridico/agentes" method="post" className="flex flex-col gap-4">
-                            {({ errors, processing }) => (
-                                <>
-                                    <div className="space-y-1">
-                                        <label htmlFor="prompt" className="block text-sm font-medium text-slate-900">
-                                            {text.promptLabel}
-                                        </label>
-                                        <textarea
-                                            id="prompt"
-                                            name="prompt"
-                                            rows={3}
-                                            required
-                                            minLength={3}
-                                            maxLength={4000}
-                                            placeholder={text.promptPlaceholder}
-                                            aria-invalid={errors.prompt ? true : undefined}
-                                            aria-describedby={errors.prompt ? 'prompt-error' : undefined}
-                                            className="w-full rounded-md border border-slate-400 bg-white px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-indigo-700"
-                                        />
-                                        {errors.prompt && (
-                                            <p id="prompt-error" role="alert" className="text-sm text-red-700">
-                                                {errors.prompt}
-                                            </p>
-                                        )}
-                                    </div>
-                                    <div className="space-y-1">
-                                        <label
-                                            htmlFor="legal_case_id"
-                                            className="block text-sm font-medium text-slate-900"
-                                        >
-                                            {text.caseLabel}
-                                        </label>
-                                        <select
-                                            id="legal_case_id"
-                                            name="legal_case_id"
-                                            defaultValue=""
-                                            className="w-full rounded-md border border-slate-400 bg-white px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-indigo-700"
-                                        >
-                                            <option value="">{text.caseNone}</option>
-                                            {cases.map((item) => (
-                                                <option key={item.id} value={String(item.id)}>
-                                                    {item.label}
-                                                </option>
-                                            ))}
-                                        </select>
-                                    </div>
-                                    <button
-                                        type="submit"
-                                        disabled={processing}
-                                        className="self-start rounded-md bg-indigo-700 px-4 py-2 text-sm font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-700 disabled:opacity-60"
-                                    >
-                                        {processing ? text.submitting : text.submitSession}
-                                    </button>
-                                </>
-                            )}
-                        </Form>
+                        <form
+                            onSubmit={(event) => {
+                                event.preventDefault();
+                                form.post('/erp/juridico/agentes', {
+                                    forceFormData: form.data.attachments.length > 0,
+                                    onSuccess: () => form.reset(),
+                                });
+                            }}
+                            className="flex flex-col gap-4"
+                        >
+                            <div className="space-y-1">
+                                <label htmlFor="prompt" className="block text-sm font-medium text-slate-900">
+                                    {text.promptLabel}
+                                </label>
+                                <textarea
+                                    id="prompt"
+                                    name="prompt"
+                                    rows={3}
+                                    required
+                                    minLength={3}
+                                    maxLength={4000}
+                                    value={form.data.prompt}
+                                    onChange={(event) => form.setData('prompt', event.target.value)}
+                                    placeholder={text.promptPlaceholder}
+                                    aria-invalid={form.errors.prompt ? true : undefined}
+                                    aria-describedby={form.errors.prompt ? 'prompt-error' : undefined}
+                                    className="w-full rounded-md border border-slate-400 bg-white px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-indigo-700"
+                                />
+                                {form.errors.prompt && (
+                                    <p id="prompt-error" role="alert" className="text-sm text-red-700">
+                                        {form.errors.prompt}
+                                    </p>
+                                )}
+                            </div>
+                            <div className="space-y-1">
+                                <label htmlFor="legal_case_id" className="block text-sm font-medium text-slate-900">
+                                    {text.caseLabel}
+                                </label>
+                                <select
+                                    id="legal_case_id"
+                                    name="legal_case_id"
+                                    value={form.data.legal_case_id}
+                                    onChange={(event) => {
+                                        const nextId = event.target.value;
+                                        const nextCase = cases.find((item) => String(item.id) === nextId);
+                                        form.setData((prev) => ({
+                                            ...prev,
+                                            legal_case_id: nextId,
+                                            attachments: nextCase?.is_sealed ? [] : prev.attachments,
+                                        }));
+                                    }}
+                                    className="w-full rounded-md border border-slate-400 bg-white px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-indigo-700"
+                                >
+                                    <option value="">{text.caseNone}</option>
+                                    {cases.map((item) => (
+                                        <option key={item.id} value={String(item.id)}>
+                                            {item.label}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+                            <AssistenteAttachments
+                                files={form.data.attachments}
+                                onChange={(files) => form.setData('attachments', files)}
+                                disabled={form.processing}
+                                sealedBlocked={sealedSelected}
+                                error={form.errors.attachments}
+                            />
+                            <button
+                                type="submit"
+                                disabled={form.processing}
+                                className="self-start rounded-md bg-indigo-700 px-4 py-2 text-sm font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-700 disabled:opacity-60"
+                            >
+                                {form.processing ? text.submitting : text.submitSession}
+                            </button>
+                        </form>
                     </section>
                 )}
 

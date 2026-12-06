@@ -128,7 +128,14 @@ pub async fn remove(membership: &FirmUser) -> laravel::Result<RemovalReport> {
         .update()
         .await?;
         db::query!(
-            "UPDATE agent_messages m SET content_encrypted = {scrubbed_agent_payload} \
+            "DELETE FROM agent_run_attachments a \
+             USING agent_runs r \
+             WHERE a.run_id = r.id AND a.firm_id = r.firm_id AND r.firm_id = {firm_id} AND r.user_id = {user_id}"
+        )
+        .delete()
+        .await?;
+        db::query!(
+            "UPDATE agent_messages m SET content_encrypted = {scrubbed_agent_payload}, attachments_json = NULL \
              FROM agent_runs r \
              WHERE m.run_id = r.id AND m.firm_id = r.firm_id AND r.firm_id = {firm_id} AND r.user_id = {user_id}"
         )

@@ -243,12 +243,30 @@ pub async fn scrub_runs_for_case(firm_id: i64, case_id: i64, placeholder: &str) 
         .await?;
 
         db::query!(
-            "UPDATE agent_messages m SET content_encrypted = {scrubbed}
+            "DELETE FROM agent_run_attachments a
+             USING agent_runs r
+             WHERE a.run_id = r.id AND a.firm_id = r.firm_id AND r.firm_id = {firm_id}
+               AND (r.legal_case_id = {case_id} OR EXISTS (
+                   SELECT 1 FROM agent_tool_call_cases tcc
+                   WHERE tcc.firm_id = r.firm_id AND tcc.run_id = r.id AND tcc.legal_case_id = {case_id}
+               ) OR EXISTS (
+                   SELECT 1 FROM agent_proposals p
+                   WHERE p.firm_id = r.firm_id AND p.run_id = r.id AND p.legal_case_id = {case_id}
+               ))"
+        )
+        .delete()
+        .await?;
+
+        db::query!(
+            "UPDATE agent_messages m SET content_encrypted = {scrubbed}, attachments_json = NULL
              FROM agent_runs r
              WHERE m.run_id = r.id AND m.firm_id = r.firm_id AND r.firm_id = {firm_id}
                AND (r.legal_case_id = {case_id} OR EXISTS (
                    SELECT 1 FROM agent_tool_call_cases tcc
                    WHERE tcc.firm_id = r.firm_id AND tcc.run_id = r.id AND tcc.legal_case_id = {case_id}
+               ) OR EXISTS (
+                   SELECT 1 FROM agent_proposals p
+                   WHERE p.firm_id = r.firm_id AND p.run_id = r.id AND p.legal_case_id = {case_id}
                ))"
         )
         .update()

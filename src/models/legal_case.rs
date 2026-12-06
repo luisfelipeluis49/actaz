@@ -358,7 +358,7 @@ impl LegalCase {
                 ))
                 .await?;
                 if sealed {
-                    crate::services::rag::purge_case(self.firm_id, self.id).await?;
+                    Box::pin(crate::services::rag::purge_case(self.firm_id, self.id)).await?;
                     Box::pin(crate::services::agent_runtime::scrub_runs_for_case(
                         self.firm_id,
                         self.id,
