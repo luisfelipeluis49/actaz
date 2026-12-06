@@ -174,6 +174,20 @@ pub struct AgentMessageRecord {
     #[default]
     pub latency_ms: Option<i64>,
     pub request_id: Option<String>,
+    #[default]
+    pub attachments_json: Option<String>,
+    pub created_at: Timestamp,
+}
+
+#[model(table = "agent_run_attachments")]
+pub struct AgentRunAttachment {
+    pub id: i64,
+    pub firm_id: i64,
+    pub session_id: i64,
+    pub run_id: i64,
+    pub vault_document_id: i64,
+    pub mime_type: String,
+    pub size_bytes: i64,
     pub created_at: Timestamp,
 }
 

@@ -213,9 +213,15 @@ pub fn routes(route: &mut Router) {
             .await
         });
         route.get("/erp/juridico/agentes", law::agents::index);
-        route.post("/erp/juridico/agentes", law::agents::store);
+        route
+            .post("/erp/juridico/agentes", law::agents::store)
+            .middleware(LimitUploads::megabytes(18))
+            .middleware(crate::http::middleware::secure_upload_csrf);
         route.get("/erp/juridico/agentes/{id}", law::agents::show);
-        route.post("/erp/juridico/agentes/{id}/runs", law::agents::store_run);
+        route
+            .post("/erp/juridico/agentes/{id}/runs", law::agents::store_run)
+            .middleware(LimitUploads::megabytes(18))
+            .middleware(crate::http::middleware::secure_upload_csrf);
         route.get("/erp/juridico/agentes/{id}/auditoria", law::agent_audits::show);
         route.get(
             "/erp/juridico/agentes/{id}/runs/{run_id}/auditoria.json",

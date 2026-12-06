@@ -32,13 +32,15 @@ pub enum MessageRole {
     Assistant,
 }
 
-/// Extensible multimodal content parts. The current text adapter sends `Text`; other variants
-/// let future provider adapters add images, audio, and documents without changing the trait.
+/// Extensible multimodal content parts.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ContentPart {
     Text { text: String },
     Image { mime_type: String, data: String },
+    Document { mime_type: String, data: String },
+    Audio { mime_type: String, data: String },
+    Video { mime_type: String, data: String },
     File { uri: String, mime_type: Option<String> },
 }
 

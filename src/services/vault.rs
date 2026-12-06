@@ -48,6 +48,13 @@ struct StoredKey {
     data_key_encrypted: String,
 }
 
+#[derive(FromRow)]
+struct StoredTranscript {
+    id: i64,
+    firm_id: i64,
+    transcript_encrypted: Option<laravel::crypt::Encrypted<String>>,
+}
+
 pub struct PreparedDocument {
     pub id: i64,
     pub firm_id: i64,
@@ -73,6 +80,67 @@ pub fn sniff_mime(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// Sniffs multimodal attachment types from magic bytes. `declared_mime` is only used to
+/// disambiguate shared container formats (ISO-BMFF, EBML/WebM, MPEG audio) after magic-byte verification.
+pub fn sniff_multimodal_mime(bytes: &[u8], declared_mime: Option<&str>) -> Option<&'static str> {
+    if let Some(mime) = sniff_mime(bytes) {
+        return Some(mime);
+    }
+    let declared = declared_mime.map(|m| m.split(';').next().unwrap_or(m).trim().to_ascii_lowercase());
+    let declared_ref = declared.as_deref();
+
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Some("image/webp");
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
+        return Some("audio/wav");
+    }
+    if bytes.starts_with(b"OggS") {
+        return Some("audio/ogg");
+    }
+    if bytes.starts_with(b"ID3") || (bytes.len() >= 2 && bytes[0] == 0xff && (bytes[1] & 0xe0) == 0xe0) {
+        return if declared_ref == Some("audio/mp3") {
+            Some("audio/mp3")
+        } else {
+            Some("audio/mpeg")
+        };
+    }
+    if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
+        let brand = &bytes[8..12];
+        if matches!(brand, b"heic" | b"heix" | b"heim" | b"heis") {
+            return Some("image/heic");
+        }
+        if matches!(brand, b"mif1" | b"msf1") {
+            return if declared_ref == Some("image/heif") {
+                Some("image/heif")
+            } else {
+                Some("image/heic")
+            };
+        }
+        if brand == b"M4A " {
+            return Some("audio/m4a");
+        }
+        if matches!(brand, b"mp41" | b"mp42" | b"isom" | b"avc1") {
+            return if declared_ref == Some("audio/m4a") {
+                Some("audio/m4a")
+            } else {
+                Some("video/mp4")
+            };
+        }
+    }
+    if bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
+        let header = &bytes[..bytes.len().min(64)];
+        if header.windows(4).any(|w| w == b"webm") {
+            return if declared_ref == Some("video/webm") {
+                Some("video/webm")
+            } else {
+                Some("audio/webm")
+            };
+        }
+    }
+    None
+}
+
 pub async fn reserve_document_id() -> laravel::Result<i64> {
     db::query!("SELECT nextval('vault_documents_id_seq')")
         .scalar::<i64>()
@@ -82,9 +150,6 @@ pub async fn reserve_document_id() -> laravel::Result<i64> {
 
 /// Encrypts the title, wraps a fresh data key, and writes compact binary ciphertext to the private disk.
 pub async fn prepare_document(firm_id: i64, id: i64, title: &str, bytes: Vec<u8>) -> laravel::Result<PreparedDocument> {
-    if title.trim().is_empty() || title.len() > 255 {
-        return Err(field_error("title", "Informe um título válido com até 255 caracteres."));
-    }
     let Some(mime_type) = sniff_mime(&bytes) else {
         return Err(field_error("file", "Envie um arquivo PDF, JPEG ou PNG válido."));
     };
@@ -115,6 +180,9 @@ async fn prepare_document_with_mime(
     mime_type: &str,
     bytes: Vec<u8>,
 ) -> laravel::Result<PreparedDocument> {
+    if title.trim().is_empty() || title.len() > 255 {
+        return Err(field_error("title", "Informe um título válido com até 255 caracteres."));
+    }
     if bytes.is_empty() || bytes.len() > MAX_DOCUMENT_BYTES {
         return Err(field_error("file", "O documento deve ter até 10 MB."));
     }
@@ -146,11 +214,38 @@ async fn prepare_document_with_mime(
 }
 
 pub async fn store_bytes(firm_id: i64, input: NewDocument<'_>, bytes: Vec<u8>) -> laravel::Result<VaultDocument> {
+    let Some(mime_type) = sniff_mime(&bytes) else {
+        return Err(field_error("file", "Envie um arquivo PDF, JPEG ou PNG válido."));
+    };
+    store_bytes_with_mime(firm_id, input, bytes, mime_type).await
+}
+
+pub async fn store_attachment_bytes(
+    firm_id: i64,
+    input: NewDocument<'_>,
+    bytes: Vec<u8>,
+    declared_mime: Option<&str>,
+) -> laravel::Result<VaultDocument> {
+    let Some(mime_type) = sniff_multimodal_mime(&bytes, declared_mime) else {
+        return Err(field_error(
+            "attachments",
+            "Formato de arquivo não suportado. Envie PDF, imagem (JPEG, PNG, WebP, HEIC) ou áudio (MP3, WAV, M4A, OGG, WebM).",
+        ));
+    };
+    store_bytes_with_mime(firm_id, input, bytes, mime_type).await
+}
+
+async fn store_bytes_with_mime(
+    firm_id: i64,
+    input: NewDocument<'_>,
+    bytes: Vec<u8>,
+    mime_type: &str,
+) -> laravel::Result<VaultDocument> {
     if !DOCUMENT_KINDS.contains(&input.kind) {
         return Err(field_error("kind", "Selecione um tipo de documento válido."));
     }
     let id = reserve_document_id().await?;
-    let prepared = prepare_document(firm_id, id, input.title, bytes).await?;
+    let prepared = prepare_document_with_mime(firm_id, id, input.title, bytes, mime_type).await?;
     let result =
         db::transaction(async |tx| insert_prepared(tx, &prepared, &input, input.source_filing_proof_id).await).await;
     let actual_id = match result {
@@ -259,7 +354,7 @@ pub async fn contents(document: &VaultDocument) -> laravel::Result<Vec<u8>> {
     let valid_mime = if document.mime_type == "text/plain" {
         std::str::from_utf8(&bytes).is_ok()
     } else {
-        sniff_mime(&bytes) == Some(document.mime_type.as_str())
+        sniff_multimodal_mime(&bytes, Some(&document.mime_type)) == Some(document.mime_type.as_str())
     };
     if bytes.len() as i64 != document.size_bytes
         || hex::encode(Sha256::digest(&bytes)) != document.sha256
@@ -397,7 +492,8 @@ async fn record_access_in(
     Ok(())
 }
 
-/// Re-wraps Vault data keys after APP_KEY rotation. Titles and file contents use their data keys and remain unchanged.
+/// Re-wraps Vault data keys and re-encrypts stored transcripts after APP_KEY rotation.
+/// Titles and file contents use their data keys and remain unchanged.
 pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
     Box::pin(db::transaction(async |tx| {
         let rows = tx
@@ -412,6 +508,28 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
                 let wrapped = wrap_data_key(row.firm_id, row.id, &data_key)?;
                 tx.query("UPDATE vault_documents SET data_key_encrypted=$1 WHERE firm_id=$2 AND id=$3")
                     .bind(wrapped)
+                    .bind(row.firm_id)
+                    .bind(row.id)
+                    .update()
+                    .await?;
+                rotated += 1;
+            }
+        }
+        let transcripts = tx
+            .query(
+                "SELECT id,firm_id,transcript_encrypted FROM vault_documents
+                 WHERE erased_at IS NULL AND transcript_encrypted IS NOT NULL
+                 ORDER BY firm_id,id FOR UPDATE",
+            )
+            .select_as::<StoredTranscript>()
+            .await?;
+        for row in transcripts {
+            if let Some(value) = row.transcript_encrypted
+                && value.uses_previous_key()
+            {
+                let rewrapped = laravel::crypt::encrypt_string(value.as_str())?;
+                tx.query("UPDATE vault_documents SET transcript_encrypted=$1 WHERE firm_id=$2 AND id=$3")
+                    .bind(rewrapped)
                     .bind(row.firm_id)
                     .bind(row.id)
                     .update()

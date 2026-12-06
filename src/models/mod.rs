@@ -51,7 +51,8 @@ pub mod vault_document;
 pub use activity_log::{ActivityLog, record_activity};
 pub use agent_runtime::{
     AUDIT_AGENTS_PERMISSION, AgentMessageRecord, AgentPlanRevision, AgentProposal, AgentProposalPolicy, AgentRun,
-    AgentSession, AgentSessionPolicy, AgentSubtask, AgentToolCall, AgentToolCallCase, USE_AGENTS_PERMISSION,
+    AgentRunAttachment, AgentSession, AgentSessionPolicy, AgentSubtask, AgentToolCall, AgentToolCallCase,
+    USE_AGENTS_PERMISSION,
 };
 pub use appointment::{Appointment, AppointmentFactory, AppointmentPolicy};
 pub use caderno_run::{CadernoRun, CadernoRunPolicy};

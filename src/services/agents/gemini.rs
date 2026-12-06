@@ -23,6 +23,8 @@ pub const EMBEDDING_URL: &str = "https://generativelanguage.googleapis.com/v1bet
 pub const DEFAULT_FAST_MODEL: &str = "gemini-3.5-flash-lite";
 pub const DEFAULT_BALANCED_MODEL: &str = "gemini-3.8-flash";
 pub const DEFAULT_REASONING_MODEL: &str = "gemini-3.8-flash";
+/// Interactions API inline base64 payload budget (20 MiB; see ADR 0052).
+pub const MAX_INLINE_DATA_BYTES: usize = 20 * 1024 * 1024;
 
 pub type GeminiTransportFuture<'a> =
     Pin<Box<dyn Future<Output = Result<ProviderHttpResponse, TransportError>> + Send + 'a>>;
@@ -429,6 +431,7 @@ fn interaction_input(turns: &[AgentTurn]) -> Result<(Vec<Value>, Option<String>)
 }
 
 fn message_content(message: &super::AgentMessage) -> Result<Value, LlmError> {
+    let mut inline_bytes = 0_usize;
     let parts = if message.parts.is_empty() {
         vec![json!({ "type": "text", "text": message.content })]
     } else {
@@ -442,7 +445,44 @@ fn message_content(message: &super::AgentMessage) -> Result<Value, LlmError> {
                     if !supported_image_mime(&mime_type) {
                         return Err(LlmError::UnsupportedContentType);
                     }
+                    inline_bytes = inline_bytes.saturating_add(data.len());
+                    if inline_bytes > MAX_INLINE_DATA_BYTES {
+                        return Err(LlmError::RequestInvalid);
+                    }
                     Ok(json!({ "type": "image", "mime_type": mime_type, "data": data }))
+                }
+                ContentPart::Document { mime_type, data } => {
+                    let mime_type = mime_type.trim().to_ascii_lowercase();
+                    if mime_type != "application/pdf" {
+                        return Err(LlmError::UnsupportedContentType);
+                    }
+                    inline_bytes = inline_bytes.saturating_add(data.len());
+                    if inline_bytes > MAX_INLINE_DATA_BYTES {
+                        return Err(LlmError::RequestInvalid);
+                    }
+                    Ok(json!({ "type": "document", "mime_type": mime_type, "data": data }))
+                }
+                ContentPart::Audio { mime_type, data } => {
+                    let mime_type = mime_type.trim().to_ascii_lowercase();
+                    if !supported_audio_mime(&mime_type) {
+                        return Err(LlmError::UnsupportedContentType);
+                    }
+                    inline_bytes = inline_bytes.saturating_add(data.len());
+                    if inline_bytes > MAX_INLINE_DATA_BYTES {
+                        return Err(LlmError::RequestInvalid);
+                    }
+                    Ok(json!({ "type": "audio", "mime_type": mime_type, "data": data }))
+                }
+                ContentPart::Video { mime_type, data } => {
+                    let mime_type = mime_type.trim().to_ascii_lowercase();
+                    if !supported_video_mime(&mime_type) {
+                        return Err(LlmError::UnsupportedContentType);
+                    }
+                    inline_bytes = inline_bytes.saturating_add(data.len());
+                    if inline_bytes > MAX_INLINE_DATA_BYTES {
+                        return Err(LlmError::RequestInvalid);
+                    }
+                    Ok(json!({ "type": "video", "mime_type": mime_type, "data": data }))
                 }
                 ContentPart::File {
                     uri,
@@ -460,6 +500,10 @@ fn message_content(message: &super::AgentMessage) -> Result<Value, LlmError> {
             .collect::<Result<Vec<_>, _>>()?
     };
     Ok(Value::Array(parts))
+}
+
+pub fn is_supported_mime(mime_type: &str) -> bool {
+    content_kind(mime_type).is_some()
 }
 
 fn content_kind(mime_type: &str) -> Option<&'static str> {

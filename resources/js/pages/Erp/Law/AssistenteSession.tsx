@@ -1,5 +1,6 @@
-import { Form, Head, Link, router, usePage } from '@inertiajs/react';
+import { Form, Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
+import AssistenteAttachments from '../../../components/AssistenteAttachments';
 import { assistenteText as text } from '../../../i18n/assistente';
 import ErpLayout from '../../../layouts/ErpLayout';
 
@@ -44,6 +45,13 @@ interface ProposalItem {
     decided_at: string | null;
 }
 
+interface AttachmentItem {
+    id: number;
+    vault_document_id: number;
+    mime_type: string;
+    size_bytes: number;
+}
+
 interface RunItem {
     id: number;
     status: 'queued' | 'aguardando_aprovacao' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
@@ -61,6 +69,7 @@ interface RunItem {
     created_at: string;
     finished_at: string | null;
     subtasks: SubtaskItem[];
+    attachments?: AttachmentItem[];
 }
 
 interface AgentTypeOption {
@@ -76,6 +85,7 @@ interface Props {
         id: number;
         title: string;
         legal_case_id: number | null;
+        is_sealed?: boolean;
         created_at: string;
     };
     runs: RunItem[];
@@ -87,6 +97,10 @@ export default function AssistenteSession({ firm_name, ai_enabled, agent_types, 
         errors?: Record<string, string>;
     }>().props;
     const hasActiveRun = runs.some((r) => r.status === 'queued' || r.status === 'running');
+    const form = useForm({
+        prompt: '',
+        attachments: [] as File[],
+    });
 
     useEffect(() => {
         if (!hasActiveRun) {
@@ -158,39 +172,49 @@ export default function AssistenteSession({ firm_name, ai_enabled, agent_types, 
                         <h2 id="followup-heading" className="mb-3 text-base font-semibold text-slate-900">
                             {text.followUpTitle}
                         </h2>
-                        <Form
-                            action={`/erp/juridico/agentes/${session.id}/runs`}
-                            method="post"
+                        <form
+                            onSubmit={(event) => {
+                                event.preventDefault();
+                                form.post(`/erp/juridico/agentes/${session.id}/runs`, {
+                                    forceFormData: form.data.attachments.length > 0,
+                                    onSuccess: () => form.reset(),
+                                });
+                            }}
                             className="flex flex-col gap-3"
                         >
-                            {({ errors: formErrors, processing }) => (
-                                <>
-                                    <textarea
-                                        id="prompt"
-                                        name="prompt"
-                                        rows={2}
-                                        required
-                                        minLength={3}
-                                        maxLength={4000}
-                                        placeholder={text.promptPlaceholder}
-                                        aria-label={text.promptLabel}
-                                        className="w-full rounded-md border border-slate-400 bg-white px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-indigo-700"
-                                    />
-                                    {formErrors.prompt && (
-                                        <p role="alert" className="text-sm text-red-700">
-                                            {formErrors.prompt}
-                                        </p>
-                                    )}
-                                    <button
-                                        type="submit"
-                                        disabled={processing}
-                                        className="self-start rounded-md bg-indigo-700 px-4 py-2 text-sm font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-700 disabled:opacity-60"
-                                    >
-                                        {processing ? text.submitting : text.followUpSubmit}
-                                    </button>
-                                </>
+                            <textarea
+                                id="prompt"
+                                name="prompt"
+                                rows={2}
+                                required
+                                minLength={3}
+                                maxLength={4000}
+                                value={form.data.prompt}
+                                onChange={(event) => form.setData('prompt', event.target.value)}
+                                placeholder={text.promptPlaceholder}
+                                aria-label={text.promptLabel}
+                                className="w-full rounded-md border border-slate-400 bg-white px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-indigo-700"
+                            />
+                            {form.errors.prompt && (
+                                <p role="alert" className="text-sm text-red-700">
+                                    {form.errors.prompt}
+                                </p>
                             )}
-                        </Form>
+                            <AssistenteAttachments
+                                files={form.data.attachments}
+                                onChange={(files) => form.setData('attachments', files)}
+                                disabled={form.processing}
+                                sealedBlocked={Boolean(session.is_sealed)}
+                                error={form.errors.attachments}
+                            />
+                            <button
+                                type="submit"
+                                disabled={form.processing}
+                                className="self-start rounded-md bg-indigo-700 px-4 py-2 text-sm font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-700 disabled:opacity-60"
+                            >
+                                {form.processing ? text.submitting : text.followUpSubmit}
+                            </button>
+                        </form>
                     </section>
                 )}
 
@@ -212,6 +236,25 @@ export default function AssistenteSession({ firm_name, ai_enabled, agent_types, 
                                 <p className="rounded bg-slate-100 px-3 py-2 text-xs text-slate-700">
                                     {text.planReview.cancelledNotice}
                                 </p>
+                            )}
+
+                            {run.attachments && run.attachments.length > 0 && (
+                                <div>
+                                    <h3 className="mb-1 text-xs font-semibold tracking-wide text-slate-600 uppercase">
+                                        {text.attachedFilesTitle}
+                                    </h3>
+                                    <ul className="flex flex-wrap gap-2">
+                                        {run.attachments.map((att) => (
+                                            <li
+                                                key={att.id}
+                                                className="rounded border border-slate-200 bg-slate-50 px-2 py-1 text-xs text-slate-800"
+                                            >
+                                                #{att.vault_document_id} · {att.mime_type} (
+                                                {Math.max(1, Math.round(att.size_bytes / 1024))} KB)
+                                            </li>
+                                        ))}
+                                    </ul>
+                                </div>
                             )}
 
                             {run.subtasks.length > 0 && (

@@ -287,7 +287,8 @@ async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) -> laravel::R
                 uploaded_by_id=NULL,retention_obligation=FALSE,storage_path='erased/'||d.firm_id::text||'/'||d.id::text,
                 data_key_encrypted='',mime_type='application/pdf',size_bytes=1,
                 sha256='e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
-                source_filing_proof_id=NULL,deleted_at=COALESCE(d.deleted_at,now()),updated_at=now(),erased_at=now()
+                source_filing_proof_id=NULL,transcript_encrypted=NULL,transcript_model=NULL,transcribed_at=NULL,
+                deleted_at=COALESCE(d.deleted_at,now()),updated_at=now(),erased_at=now()
              FROM eligible e WHERE d.firm_id=e.firm_id AND d.id=e.id
                AND (e.source_filing_proof_id IS NULL OR EXISTS (
                    SELECT 1 FROM erased_proofs p WHERE p.firm_id=e.firm_id AND p.id=e.source_filing_proof_id

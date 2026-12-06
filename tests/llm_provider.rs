@@ -523,3 +523,80 @@ async fn gemini_without_a_key_reports_not_configured_without_network_access(_app
     assert!(transport.requests().is_empty());
     Ok(())
 }
+
+#[laravel::test]
+async fn gemini_serializes_inline_document_audio_and_rejects_oversized_inline_payload(
+    _app: Application,
+) -> laravel::Result<()> {
+    let transport = Arc::new(FakeTransport::new([fake_response(
+        200,
+        json!({
+            "id": "int-mm",
+            "model": "fast-model-test",
+            "status": "completed",
+            "steps": [{ "type": "model_output", "content": [{ "type": "text", "text": "Resumo" }] }]
+        }),
+    )]));
+    let provider = GeminiProvider::with_transport(
+        "synthetic-key",
+        ["fast".into(), "balanced".into(), "reasoning".into()],
+        vec![],
+        "embedding-model-test",
+        transport.clone(),
+    );
+
+    let request = CompletionRequest {
+        tier: ModelTier::Fast,
+        turns: vec![AgentTurn::Message(AgentMessage {
+            role: MessageRole::User,
+            content: "Analise".into(),
+            parts: vec![
+                ContentPart::Text { text: "Analise".into() },
+                ContentPart::Document {
+                    mime_type: "application/pdf".into(),
+                    data: "JVBERi0=".into(),
+                },
+                ContentPart::Audio {
+                    mime_type: "audio/webm".into(),
+                    data: "GkXfoQ==".into(),
+                },
+            ],
+        })],
+        tools: vec![],
+        options: Default::default(),
+    };
+
+    let completion = provider.complete(&request).await.unwrap();
+    assert_eq!(completion.content, "Resumo");
+
+    let sent = transport.requests();
+    assert_eq!(sent.len(), 1);
+    let content = &sent[0].body["input"][0]["content"];
+    assert_eq!(content[1]["type"], "document");
+    assert_eq!(content[1]["mime_type"], "application/pdf");
+    assert_eq!(content[1]["data"], "JVBERi0=");
+    assert_eq!(content[2]["type"], "audio");
+    assert_eq!(content[2]["mime_type"], "audio/webm");
+    assert_eq!(content[2]["data"], "GkXfoQ==");
+
+    let oversized = CompletionRequest {
+        tier: ModelTier::Fast,
+        turns: vec![AgentTurn::Message(AgentMessage {
+            role: MessageRole::User,
+            content: "Grande".into(),
+            parts: vec![ContentPart::Document {
+                mime_type: "application/pdf".into(),
+                data: "A".repeat(app::services::agents::gemini::MAX_INLINE_DATA_BYTES + 1),
+            }],
+        })],
+        tools: vec![],
+        options: Default::default(),
+    };
+    assert_eq!(
+        provider.complete(&oversized).await.unwrap_err(),
+        LlmError::RequestInvalid
+    );
+    assert_eq!(transport.requests().len(), 1);
+
+    Ok(())
+}

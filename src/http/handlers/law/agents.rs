@@ -9,7 +9,7 @@ use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::queue::dispatch;
-use laravel::validation::{InvalidInput, Rule, Rules, ValidatesRequest};
+use laravel::validation::InvalidInput;
 use serde_json::{Value, json};
 
 use crate::config::services::Gemini;
@@ -19,62 +19,20 @@ use crate::models::agent_runtime::{
     AUDIT_AGENTS_PERMISSION, RUN_STATUS_AWAITING_APPROVAL, RUN_STATUS_CANCELLED, RUN_STATUS_QUEUED,
 };
 use crate::models::{
-    AgentMessageRecord, AgentPlanRevision, AgentProposal, AgentRun, AgentSession, AgentSessionPolicy, AgentSubtask,
-    FirmUser, LegalCase, LegalCasePolicy, User,
+    AgentMessageRecord, AgentPlanRevision, AgentProposal, AgentRun, AgentRunAttachment, AgentSession,
+    AgentSessionPolicy, AgentSubtask, FirmUser, LegalCase, LegalCasePolicy, User,
 };
 use crate::services::agent_runtime::{
     DEFAULT_TOKEN_BUDGET, MAX_SUBTASKS, StoredCitations, SubagentType, SubtaskPlan, effective_erp_ai_enabled,
     list_visible_cases_for_picker, proposals,
 };
+use crate::services::vault::{self, MAX_DOCUMENT_BYTES, NewDocument};
+
+use super::secure_upload::{self, SecureFile, SecureMultipartRequest};
 
 const BASE_PATH: &str = "/erp/juridico/agentes";
-
-#[laravel::input]
-#[serde(deny_unknown_fields)]
-struct CreateSessionInput {
-    prompt: String,
-    legal_case_id: Option<i64>,
-}
-
-impl ValidatesRequest for CreateSessionInput {
-    async fn authorize(request: &Request) -> laravel::Result<bool> {
-        Ok(request.user::<User>().await?.is_some())
-    }
-
-    async fn rules(&self, _request: &Request, rules: Rules) -> laravel::Result<Rules> {
-        Ok(rules.field(
-            "prompt",
-            [
-                Rule::required().message("Descreva a tarefa ou pergunta para o Assistente."),
-                Rule::min_length(3).message("Escreva pelo menos 3 caracteres."),
-                Rule::max_length(4000).message("Use no máximo 4000 caracteres."),
-            ],
-        ))
-    }
-}
-
-#[laravel::input]
-#[serde(deny_unknown_fields)]
-struct RunPromptInput {
-    prompt: String,
-}
-
-impl ValidatesRequest for RunPromptInput {
-    async fn authorize(request: &Request) -> laravel::Result<bool> {
-        Ok(request.user::<User>().await?.is_some())
-    }
-
-    async fn rules(&self, _request: &Request, rules: Rules) -> laravel::Result<Rules> {
-        Ok(rules.field(
-            "prompt",
-            [
-                Rule::required().message("Descreva a próxima solicitação para o Assistente."),
-                Rule::min_length(3).message("Escreva pelo menos 3 caracteres."),
-                Rule::max_length(4000).message("Use no máximo 4000 caracteres."),
-            ],
-        ))
-    }
-}
+pub const MAX_ATTACHMENTS_PER_RUN: usize = 5;
+pub const MAX_INLINE_REQUEST_RAW_BYTES: usize = 15 * 1024 * 1024;
 
 pub async fn index(Authenticated(user): Authenticated<User>, gemini: Section<Gemini>) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
@@ -145,7 +103,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, gemini: Section<Gem
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     gemini: Section<Gemini>,
-    request: Request,
+    request: SecureMultipartRequest,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(AgentSessionPolicy::create, ctx.firm.id).await?;
@@ -157,28 +115,42 @@ pub async fn store(
         ));
     }
 
-    let input: CreateSessionInput = request.validate().await?;
-    let prompt = input.prompt.trim().to_string();
-    if prompt.is_empty() {
-        return Err(invalid_field(
-            "prompt",
-            "Descreva a tarefa ou pergunta para o Assistente.",
-        ));
-    }
+    let upload = secure_upload::parse_multi(
+        request,
+        "attachments",
+        MAX_DOCUMENT_BYTES,
+        MAX_ATTACHMENTS_PER_RUN,
+        MAX_INLINE_REQUEST_RAW_BYTES,
+    )
+    .await?;
 
-    if let Some(case_id) = input.legal_case_id
-        && (!LegalCasePolicy::view_any(&user, ctx.firm.id).await
-            || !LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await?)
-    {
-        return Err(laravel::abort(404));
-    }
+    let prompt = validate_prompt(
+        upload.fields.get("prompt").map(String::as_str).unwrap_or(""),
+        "Descreva a tarefa ou pergunta para o Assistente.",
+    )?;
+    let legal_case_id = parse_optional_case_id(upload.fields.get("legal_case_id").map(String::as_str))?;
+
+    let linked_case = if let Some(case_id) = legal_case_id {
+        if !LegalCasePolicy::view_any(&user, ctx.firm.id).await {
+            return Err(laravel::abort(404));
+        }
+        let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
+        if !LegalCasePolicy::view(&user, &legal_case).await {
+            return Err(laravel::abort(404));
+        }
+        Some(legal_case)
+    } else {
+        None
+    };
+
+    validate_attachments_for_case(&upload.files, linked_case.as_ref())?;
 
     let title_preview: String = prompt.chars().take(80).collect();
 
     let session = create!(AgentSession {
         firm_id: ctx.firm.id,
         user_id: user.id,
-        legal_case_id: input.legal_case_id,
+        legal_case_id,
         title_encrypted: title_preview,
     })
     .await?;
@@ -187,12 +159,22 @@ pub async fn store(
         firm_id: ctx.firm.id,
         session_id: session.id,
         user_id: user.id,
-        legal_case_id: input.legal_case_id,
+        legal_case_id,
         status: RUN_STATUS_QUEUED.to_string(),
         prompt_encrypted: prompt.clone(),
         token_budget: DEFAULT_TOKEN_BUDGET as i64,
         tokens_used: 0,
     })
+    .await?;
+
+    Box::pin(store_run_attachments(
+        ctx.firm.id,
+        user.id,
+        session.id,
+        run.id,
+        legal_case_id,
+        upload.files,
+    ))
     .await?;
 
     create!(AgentMessageRecord {
@@ -330,6 +312,23 @@ pub async fn show(
             })
             .collect();
 
+        let attachments = AgentRunAttachment::query()
+            .filter(AgentRunAttachment::firm_id.eq(ctx.firm.id) & AgentRunAttachment::run_id.eq(run.id))
+            .order_by(AgentRunAttachment::id.asc())
+            .get()
+            .await?;
+        let attachment_items: Vec<Value> = attachments
+            .into_iter()
+            .map(|att| {
+                json!({
+                    "id": att.id,
+                    "vault_document_id": att.vault_document_id,
+                    "mime_type": att.mime_type,
+                    "size_bytes": att.size_bytes,
+                })
+            })
+            .collect();
+
         run_items.push(json!({
             "id": run.id,
             "status": run.status,
@@ -348,6 +347,7 @@ pub async fn show(
             "created_at": run.created_at.to_string(),
             "finished_at": run.finished_at.map(|t| t.to_string()),
             "subtasks": subtask_items,
+            "attachments": attachment_items,
         }));
     }
 
@@ -355,6 +355,14 @@ pub async fn show(
         .into_iter()
         .map(|t| json!({ "value": t.as_str(), "label": t.label_pt() }))
         .collect();
+
+    let session_case_is_sealed = match session.legal_case_id {
+        Some(case_id) => LegalCase::find_visible(user.id, ctx.firm.id, case_id)
+            .await
+            .map(|c| c.is_sealed)
+            .unwrap_or(false),
+        None => false,
+    };
 
     Ok(inertia::render(
         "Erp/Law/AssistenteSession",
@@ -366,6 +374,7 @@ pub async fn show(
                 "id": session.id,
                 "title": session.title_encrypted.as_str(),
                 "legal_case_id": session.legal_case_id,
+                "is_sealed": session_case_is_sealed,
                 "created_at": session.created_at.to_string(),
             }),
             runs => run_items,
@@ -380,7 +389,7 @@ pub async fn store_run(
     Authenticated(user): Authenticated<User>,
     Params(session_id): Params<i64>,
     gemini: Section<Gemini>,
-    request: Request,
+    request: SecureMultipartRequest,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let mut session = AgentSession::find_owned(user.id, ctx.firm.id, session_id).await?;
@@ -393,14 +402,25 @@ pub async fn store_run(
         ));
     }
 
-    let input: RunPromptInput = request.validate().await?;
-    let prompt = input.prompt.trim().to_string();
-    if prompt.is_empty() {
-        return Err(invalid_field(
-            "prompt",
-            "Descreva a próxima solicitação para o Assistente.",
-        ));
-    }
+    let upload = secure_upload::parse_multi(
+        request,
+        "attachments",
+        MAX_DOCUMENT_BYTES,
+        MAX_ATTACHMENTS_PER_RUN,
+        MAX_INLINE_REQUEST_RAW_BYTES,
+    )
+    .await?;
+
+    let prompt = validate_prompt(
+        upload.fields.get("prompt").map(String::as_str).unwrap_or(""),
+        "Descreva a próxima solicitação para o Assistente.",
+    )?;
+
+    let linked_case = match session.legal_case_id {
+        Some(case_id) => Some(LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?),
+        None => None,
+    };
+    validate_attachments_for_case(&upload.files, linked_case.as_ref())?;
 
     let run = create!(AgentRun {
         firm_id: ctx.firm.id,
@@ -412,6 +432,16 @@ pub async fn store_run(
         token_budget: DEFAULT_TOKEN_BUDGET as i64,
         tokens_used: 0,
     })
+    .await?;
+
+    store_run_attachments(
+        ctx.firm.id,
+        user.id,
+        session.id,
+        run.id,
+        session.legal_case_id,
+        upload.files,
+    )
     .await?;
 
     create!(AgentMessageRecord {
@@ -762,6 +792,100 @@ pub async fn reject_proposal(
 
     proposals::reject_proposal(&user, ctx.firm.id, proposal.id).await?;
     Ok(Redirect::to(format!("{BASE_PATH}/{}", session.id)).with("status", "Proposta rejeitada."))
+}
+
+fn validate_prompt(raw: &str, required_msg: &str) -> laravel::Result<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(invalid_field("prompt", required_msg));
+    }
+    let len = trimmed.chars().count();
+    if len < 3 {
+        return Err(invalid_field("prompt", "Escreva pelo menos 3 caracteres."));
+    }
+    if len > 4000 {
+        return Err(invalid_field("prompt", "Use no máximo 4000 caracteres."));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn parse_optional_case_id(raw: Option<&str>) -> laravel::Result<Option<i64>> {
+    let Some(val) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    val.parse::<i64>()
+        .map(Some)
+        .map_err(|_| invalid_field("legal_case_id", "Processo inválido."))
+}
+
+fn validate_attachments_for_case(files: &[SecureFile], linked_case: Option<&LegalCase>) -> laravel::Result<()> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    if linked_case.is_some_and(|c| c.is_sealed) {
+        return Err(invalid_field(
+            "attachments",
+            "Arquivos vinculados a processos em segredo de justiça não podem ser enviados ao Assistente de IA.",
+        ));
+    }
+    for file in files {
+        if vault::sniff_multimodal_mime(&file.bytes, file.content_type.as_deref()).is_none() {
+            return Err(invalid_field(
+                "attachments",
+                "Formato de arquivo não suportado. Envie PDF, imagem (JPEG, PNG, WebP, HEIC) ou áudio (MP3, WAV, M4A, OGG, WebM).",
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[inline(never)]
+async fn store_run_attachments(
+    firm_id: i64,
+    user_id: i64,
+    session_id: i64,
+    run_id: i64,
+    legal_case_id: Option<i64>,
+    files: Vec<SecureFile>,
+) -> laravel::Result<()> {
+    for file in files {
+        let title = sanitize_attachment_title(file.filename.as_deref());
+        let doc = vault::store_attachment_bytes(
+            firm_id,
+            NewDocument {
+                title: &title,
+                kind: "other",
+                legal_case_id,
+                contact_id: None,
+                uploaded_by_id: Some(user_id),
+                retention_obligation: false,
+                source_filing_proof_id: None,
+                record_upload: true,
+            },
+            file.bytes,
+            file.content_type.as_deref(),
+        )
+        .await?;
+        create!(AgentRunAttachment {
+            firm_id,
+            session_id,
+            run_id,
+            vault_document_id: doc.id,
+            mime_type: doc.mime_type,
+            size_bytes: doc.size_bytes,
+        })
+        .await?;
+    }
+    Ok(())
+}
+
+fn sanitize_attachment_title(filename: Option<&str>) -> String {
+    let cleaned = filename
+        .and_then(|name| name.rsplit(['/', '\\']).next())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Anexo do Assistente");
+    cleaned.chars().take(255).collect()
 }
 
 fn invalid_field(field: &str, message: &str) -> laravel::Error {

@@ -171,6 +171,7 @@ fn tool_definition(name: &str) -> Option<ToolDefinition> {
     }
 }
 
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub async fn execute_tool(
     user: &User,
@@ -238,7 +239,15 @@ pub async fn execute_tool_with_mode(
             touched_case_ids: Vec::new(),
         }
     } else if call.name == "buscar_documentos" {
-        execute_rag_search(user, firm_id, provider, embedding_model, requested_case_id, call).await?
+        Box::pin(execute_rag_search(
+            user,
+            firm_id,
+            provider,
+            embedding_model,
+            requested_case_id,
+            call,
+        ))
+        .await?
     } else if is_proposal_tool(&call.name) {
         Box::pin(execute_proposal_tool(
             user,
@@ -251,7 +260,7 @@ pub async fn execute_tool_with_mode(
         ))
         .await?
     } else if let Some(case_id) = requested_case_id {
-        execute_case_tool(user, firm_id, &call.name, case_id).await?
+        Box::pin(execute_case_tool(user, firm_id, &call.name, case_id)).await?
     } else {
         ToolExecutionOutput {
             outcome: "error",

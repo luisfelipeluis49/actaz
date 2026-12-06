@@ -19,14 +19,21 @@ use crate::models::agent_runtime::{
     RUN_STATUS_AWAITING_APPROVAL, RUN_STATUS_COMPLETED, RUN_STATUS_FAILED, RUN_STATUS_PARTIAL, RUN_STATUS_QUEUED,
     RUN_STATUS_RUNNING, SUBTASK_STATUS_DONE, SUBTASK_STATUS_FAILED, SUBTASK_STATUS_QUEUED, SUBTASK_STATUS_RUNNING,
 };
-use crate::models::{AgentMessageRecord, AgentPlanRevision, AgentRun, AgentSubtask, Firm, User};
-use crate::services::agents::{
-    AgentCompletion, AgentMessage, AgentTurn, CompletionOptions, CompletionRequest, LlmProvider, MessageRole,
-    ModelTier, ProviderContinuation,
+use crate::models::{
+    AgentMessageRecord, AgentPlanRevision, AgentRun, AgentRunAttachment, AgentSubtask, Firm, User, VaultDocument,
 };
+use crate::services::agents::{
+    AgentCompletion, AgentMessage, AgentTurn, CompletionOptions, CompletionRequest, ContentPart, LlmProvider,
+    MessageRole, ModelTier, ProviderContinuation,
+};
+use crate::services::rag::content_part_for_bytes;
+use crate::services::vault;
 
+use super::case_context::{CaseAccess, resolve_case};
 use super::registry::SubagentType;
 use super::tools::{ToolCitation, execute_tool_with_mode, read_only_tool_definitions_for, tool_definitions_for};
+
+const MAX_INLINE_RAW_BYTES: usize = 15 * 1024 * 1024;
 
 pub const MAX_SUBTASKS: usize = 4;
 pub const MAX_TOOL_STEPS: usize = 8;
@@ -94,10 +101,20 @@ struct PreparedPlan {
 }
 
 pub async fn execute_run(provider: &dyn LlmProvider, user: &User, run: AgentRun) -> laravel::Result<AgentRun> {
-    execute_run_with_budgets(provider, user, run, RuntimeBudgets::default()).await
+    Box::pin(execute_run_with_budgets(provider, user, run, RuntimeBudgets::default())).await
 }
 
-pub async fn execute_run_with_budgets(
+pub fn execute_run_with_budgets<'a>(
+    provider: &'a dyn LlmProvider,
+    user: &'a User,
+    run: AgentRun,
+    budgets: RuntimeBudgets,
+) -> Pin<Box<dyn Future<Output = laravel::Result<AgentRun>> + Send + 'a>> {
+    Box::pin(execute_run_with_budgets_inner(provider, user, run, budgets))
+}
+
+#[inline(never)]
+async fn execute_run_with_budgets_inner(
     provider: &dyn LlmProvider,
     user: &User,
     mut run: AgentRun,
@@ -108,30 +125,23 @@ pub async fn execute_run_with_budgets(
     let prompt = run.prompt_encrypted.as_str().to_string();
     let linked_case_id = run.legal_case_id;
 
-    let now = laravel::now().timestamp();
-    let claimed = db::query!(
-        "UPDATE agent_runs
-         SET status = {RUN_STATUS_RUNNING},
-             started_at = COALESCE(started_at, {now}),
-             updated_at = {now}
-         WHERE firm_id = {run.firm_id} AND id = {run.id} AND status = {RUN_STATUS_QUEUED}
-         RETURNING id"
-    )
-    .scalar::<i64>()
-    .await?;
-    if claimed.is_none() {
+    if !Box::pin(persist_run_start(&mut run)).await? {
         return Ok(run);
     }
-    run.status = RUN_STATUS_RUNNING.to_string();
-    if run.started_at.is_none() {
-        run.started_at = Some(now);
-    }
+
+    let attachments = match Box::pin(load_run_attachments(user, &run)).await {
+        Ok(loaded) => loaded,
+        Err(code) => {
+            return Box::pin(fail_run(run, &code, tokens_used.load(Ordering::Relaxed))).await;
+        }
+    };
 
     let Some(prepared) = Box::pin(prepare_plan(
         provider,
         &mut run,
         &prompt,
         linked_case_id,
+        &attachments,
         &budgets,
         &tokens_used,
         deadline,
@@ -168,7 +178,7 @@ pub async fn execute_run_with_budgets(
             let run_ref = &run;
             Box::pin(async move {
                 let _permit = permit_sem.acquire().await.expect("semaphore open");
-                run_subtask(
+                Box::pin(run_subtask(
                     provider,
                     user,
                     run_ref,
@@ -180,7 +190,7 @@ pub async fn execute_run_with_budgets(
                     &b,
                     &tokens,
                     deadline,
-                )
+                ))
                 .await
             }) as Pin<Box<dyn Future<Output = SubtaskOutcome> + Send + '_>>
         })
@@ -191,7 +201,12 @@ pub async fn execute_run_with_budgets(
     let any_failed = outcomes.iter().any(|o| !o.succeeded);
 
     if !any_succeeded {
-        return fail_run(run, "all_subtasks_failed", tokens_used.load(Ordering::Relaxed)).await;
+        return Box::pin(fail_run(
+            run,
+            "all_subtasks_failed",
+            tokens_used.load(Ordering::Relaxed),
+        ))
+        .await;
     }
 
     let mut all_citations = Vec::new();
@@ -204,6 +219,7 @@ pub async fn execute_run_with_budgets(
         &run,
         &prompt,
         &outcomes,
+        &attachments,
         &budgets,
         &tokens_used,
         deadline,
@@ -212,7 +228,7 @@ pub async fn execute_run_with_budgets(
     {
         Ok(text) => text,
         Err(code) => {
-            return fail_run(run, &code, tokens_used.load(Ordering::Relaxed)).await;
+            return Box::pin(fail_run(run, &code, tokens_used.load(Ordering::Relaxed))).await;
         }
     };
 
@@ -224,13 +240,13 @@ pub async fn execute_run_with_budgets(
         RUN_STATUS_COMPLETED
     };
 
-    update!(run {
-        status: final_status.to_string(),
-        answer_encrypted: Some(synthesis),
-        citations_json_encrypted: Some(citations_json),
-        tokens_used: tokens_used.load(Ordering::Relaxed) as i64,
-        finished_at: Some(laravel::now().timestamp()),
-    })
+    Box::pin(persist_run_completion(
+        &mut run,
+        final_status,
+        synthesis,
+        citations_json,
+        tokens_used.load(Ordering::Relaxed) as i64,
+    ))
     .await?;
 
     Ok(run)
@@ -241,6 +257,7 @@ async fn prepare_plan(
     run: &mut AgentRun,
     prompt: &str,
     linked_case_id: Option<i64>,
+    attachments: &LoadedAttachments,
     budgets: &RuntimeBudgets,
     tokens_used: &AtomicU64,
     deadline: Instant,
@@ -269,6 +286,7 @@ async fn prepare_plan(
         run,
         prompt,
         linked_case_id,
+        attachments,
         budgets,
         tokens_used,
         deadline,
@@ -323,6 +341,48 @@ async fn prepare_plan(
     }))
 }
 
+#[inline(never)]
+async fn persist_run_start(run: &mut AgentRun) -> laravel::Result<bool> {
+    let now = laravel::now().timestamp();
+    let claimed = db::query!(
+        "UPDATE agent_runs
+         SET status = {RUN_STATUS_RUNNING},
+             started_at = COALESCE(started_at, {now}),
+             updated_at = {now}
+         WHERE firm_id = {run.firm_id} AND id = {run.id} AND status = {RUN_STATUS_QUEUED}
+         RETURNING id"
+    )
+    .scalar::<i64>()
+    .await?;
+    if claimed.is_none() {
+        return Ok(false);
+    }
+    run.status = RUN_STATUS_RUNNING.to_string();
+    if run.started_at.is_none() {
+        run.started_at = Some(now);
+    }
+    Ok(true)
+}
+
+#[inline(never)]
+async fn persist_run_completion(
+    run: &mut AgentRun,
+    final_status: &str,
+    synthesis: String,
+    citations_json: String,
+    tokens_used: i64,
+) -> laravel::Result<()> {
+    update!(run {
+        status: final_status.to_string(),
+        answer_encrypted: Some(synthesis),
+        citations_json_encrypted: Some(citations_json),
+        tokens_used: tokens_used,
+        finished_at: Some(laravel::now().timestamp()),
+    })
+    .await?;
+    Ok(())
+}
+
 async fn mark_run_failed(run: &mut AgentRun, error_code: &str, total_tokens: u64) -> laravel::Result<()> {
     update!(run {
         status: RUN_STATUS_FAILED.to_string(),
@@ -341,6 +401,7 @@ async fn firm_auto_run_read_only(firm_id: i64) -> laravel::Result<bool> {
         .is_some_and(|identity| identity.erp_ai_auto_run_read_only))
 }
 
+#[inline(never)]
 async fn fail_run(mut run: AgentRun, error_code: &str, total_tokens: u64) -> laravel::Result<AgentRun> {
     update!(run {
         status: RUN_STATUS_FAILED.to_string(),
@@ -352,11 +413,116 @@ async fn fail_run(mut run: AgentRun, error_code: &str, total_tokens: u64) -> lar
     Ok(run)
 }
 
+#[derive(Serialize)]
+struct AttachmentAudit {
+    vault_document_id: i64,
+    mime_type: String,
+    size_bytes: i64,
+}
+
+struct LoadedAttachments {
+    parts: Vec<ContentPart>,
+    audit_json: Option<String>,
+}
+
+#[inline(never)]
+async fn load_run_attachments(user: &User, run: &AgentRun) -> Result<LoadedAttachments, String> {
+    let rows = AgentRunAttachment::query()
+        .filter(AgentRunAttachment::firm_id.eq(run.firm_id) & AgentRunAttachment::run_id.eq(run.id))
+        .order_by(AgentRunAttachment::id.asc())
+        .get()
+        .await
+        .map_err(|_| "persistence_error".to_string())?;
+    if rows.is_empty() {
+        return Ok(LoadedAttachments {
+            parts: Vec::new(),
+            audit_json: None,
+        });
+    }
+
+    if let Some(case_id) = run.legal_case_id {
+        match resolve_case(user, run.firm_id, case_id).await {
+            Ok(CaseAccess::Open(_)) => {}
+            Ok(CaseAccess::Sealed { .. } | CaseAccess::NotFound) => {
+                return Err("sealed_attachment_blocked".to_string());
+            }
+            Err(_) => return Err("persistence_error".to_string()),
+        }
+    }
+
+    let mut parts = Vec::with_capacity(rows.len());
+    let mut audits = Vec::with_capacity(rows.len());
+    let mut total_bytes = 0_usize;
+
+    for row in rows {
+        let doc = VaultDocument::query()
+            .filter(
+                VaultDocument::firm_id.eq(run.firm_id)
+                    & VaultDocument::id.eq(row.vault_document_id)
+                    & VaultDocument::deleted_at.is_null()
+                    & VaultDocument::erased_at.is_null(),
+            )
+            .first()
+            .await
+            .map_err(|_| "persistence_error".to_string())?
+            .ok_or_else(|| "attachment_not_found".to_string())?;
+
+        if let Some(case_id) = doc.legal_case_id {
+            match resolve_case(user, run.firm_id, case_id).await {
+                Ok(CaseAccess::Open(_)) => {}
+                Ok(CaseAccess::Sealed { .. } | CaseAccess::NotFound) => {
+                    return Err("sealed_attachment_blocked".to_string());
+                }
+                Err(_) => return Err("persistence_error".to_string()),
+            }
+        }
+
+        total_bytes = total_bytes.saturating_add(usize::try_from(doc.size_bytes).unwrap_or(usize::MAX));
+        if total_bytes > MAX_INLINE_RAW_BYTES {
+            return Err("attachment_limit_exceeded".to_string());
+        }
+
+        let bytes = vault::contents(&doc)
+            .await
+            .map_err(|_| "persistence_error".to_string())?;
+        let _ = vault::record_download(user.id, &doc).await;
+        let part =
+            content_part_for_bytes(&doc.mime_type, &bytes).ok_or_else(|| "unsupported_attachment".to_string())?;
+        parts.push(part);
+        audits.push(AttachmentAudit {
+            vault_document_id: doc.id,
+            mime_type: doc.mime_type,
+            size_bytes: doc.size_bytes,
+        });
+    }
+
+    let audit_json = serde_json::to_string(&audits).ok();
+    Ok(LoadedAttachments { parts, audit_json })
+}
+
+fn build_user_message(text: String, attachment_parts: &[ContentPart]) -> AgentMessage {
+    if attachment_parts.is_empty() {
+        AgentMessage::text(MessageRole::User, text)
+    } else {
+        let mut parts = Vec::with_capacity(attachment_parts.len() + 1);
+        parts.push(ContentPart::Text { text: text.clone() });
+        parts.extend(attachment_parts.iter().cloned());
+        AgentMessage {
+            role: MessageRole::User,
+            content: text,
+            parts,
+        }
+    }
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
 async fn run_orchestrator(
     provider: &dyn LlmProvider,
     run: &AgentRun,
     prompt: &str,
     linked_case_id: Option<i64>,
+    attachments: &LoadedAttachments,
     budgets: &RuntimeBudgets,
     tokens_used: &AtomicU64,
     deadline: Instant,
@@ -380,7 +546,7 @@ async fn run_orchestrator(
         tier: ModelTier::Balanced,
         turns: vec![
             AgentTurn::Message(AgentMessage::text(MessageRole::System, system_prompt)),
-            AgentTurn::Message(AgentMessage::text(MessageRole::User, user_msg)),
+            AgentTurn::Message(build_user_message(user_msg, &attachments.parts)),
         ],
         tools: Vec::new(),
         options: CompletionOptions {
@@ -423,6 +589,7 @@ async fn run_orchestrator(
         tier_label(request.tier),
         latency_ms,
         &completion,
+        attachments.audit_json.clone(),
         tokens_used,
     )
     .await
@@ -456,6 +623,7 @@ fn parse_plan(raw: &str, max_subtasks: usize) -> Vec<SubtaskPlan> {
         .collect()
 }
 
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
 async fn run_subtask(
     provider: &dyn LlmProvider,
@@ -552,7 +720,7 @@ async fn run_subtask(
         let added = completion.usage.as_ref().and_then(|u| u.total_tokens).unwrap_or(0);
         subtask_tokens += added;
 
-        if let Err(err) = record_agent_message(
+        if let Err(err) = Box::pin(record_agent_message(
             run.firm_id,
             run.session_id,
             run.id,
@@ -561,8 +729,9 @@ async fn run_subtask(
             tier_label(request.tier),
             latency_ms,
             &completion,
+            None,
             run_tokens_used,
-        )
+        ))
         .await
         {
             return mark_subtask_failed(
@@ -663,6 +832,7 @@ async fn run_subtask(
     .await
 }
 
+#[inline(never)]
 async fn mark_subtask_failed(
     mut subtask: AgentSubtask,
     agent_type: SubagentType,
@@ -691,11 +861,14 @@ fn failed_subtask_outcome(subtask_id: i64, agent_type: SubagentType, reason: Str
     }
 }
 
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
 async fn run_synthesiser(
     provider: &dyn LlmProvider,
     run: &AgentRun,
     prompt: &str,
     outcomes: &[SubtaskOutcome],
+    attachments: &LoadedAttachments,
     budgets: &RuntimeBudgets,
     tokens_used: &AtomicU64,
     deadline: Instant,
@@ -740,7 +913,7 @@ async fn run_synthesiser(
         tier: ModelTier::Balanced,
         turns: vec![
             AgentTurn::Message(AgentMessage::text(MessageRole::System, system_prompt)),
-            AgentTurn::Message(AgentMessage::text(MessageRole::User, summary_input)),
+            AgentTurn::Message(build_user_message(summary_input, &attachments.parts)),
         ],
         tools: Vec::new(),
         options: Default::default(),
@@ -763,6 +936,7 @@ async fn run_synthesiser(
         tier_label(request.tier),
         latency_ms,
         &completion,
+        attachments.audit_json.clone(),
         tokens_used,
     )
     .await
@@ -779,6 +953,7 @@ const fn tier_label(tier: ModelTier) -> &'static str {
     }
 }
 
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
 async fn record_agent_message(
     firm_id: i64,
@@ -789,37 +964,42 @@ async fn record_agent_message(
     tier: &str,
     latency_ms: i64,
     completion: &AgentCompletion,
+    attachments_json: Option<String>,
     tokens_used: &AtomicU64,
 ) -> laravel::Result<()> {
     let added = completion.usage.as_ref().and_then(|u| u.total_tokens).unwrap_or(0);
     tokens_used.fetch_add(added, Ordering::Relaxed);
 
-    create!(AgentMessageRecord {
-        firm_id,
-        session_id,
-        run_id,
-        subtask_id,
-        role: role.to_string(),
-        content_encrypted: completion.content.clone(),
-        provider: Some(completion.provider.clone()),
-        model: Some(completion.model.clone()),
-        tier: Some(tier.to_string()),
-        finish_reason: completion.finish_reason.clone(),
-        input_tokens: completion.usage.as_ref().and_then(|u| u.input_tokens).map(|v| v as i64),
-        output_tokens: completion
-            .usage
-            .as_ref()
-            .and_then(|u| u.output_tokens)
-            .map(|v| v as i64),
-        thought_tokens: completion
-            .usage
-            .as_ref()
-            .and_then(|u| u.thought_tokens)
-            .map(|v| v as i64),
-        total_tokens: completion.usage.as_ref().and_then(|u| u.total_tokens).map(|v| v as i64),
-        latency_ms: Some(latency_ms),
-        request_id: completion.request_id.clone(),
-        created_at: laravel::now().timestamp(),
+    Box::pin(async move {
+        create!(AgentMessageRecord {
+            firm_id,
+            session_id,
+            run_id,
+            subtask_id,
+            role: role.to_string(),
+            content_encrypted: completion.content.clone(),
+            provider: Some(completion.provider.clone()),
+            model: Some(completion.model.clone()),
+            tier: Some(tier.to_string()),
+            finish_reason: completion.finish_reason.clone(),
+            input_tokens: completion.usage.as_ref().and_then(|u| u.input_tokens).map(|v| v as i64),
+            output_tokens: completion
+                .usage
+                .as_ref()
+                .and_then(|u| u.output_tokens)
+                .map(|v| v as i64),
+            thought_tokens: completion
+                .usage
+                .as_ref()
+                .and_then(|u| u.thought_tokens)
+                .map(|v| v as i64),
+            total_tokens: completion.usage.as_ref().and_then(|u| u.total_tokens).map(|v| v as i64),
+            latency_ms: Some(latency_ms),
+            request_id: completion.request_id.clone(),
+            attachments_json,
+            created_at: laravel::now().timestamp(),
+        })
+        .await
     })
     .await?;
     Ok(())

@@ -1,8 +1,10 @@
 pub mod chunk;
 pub mod extract;
 
+use std::future::IntoFuture;
 use std::sync::Arc;
 
+use base64::Engine;
 use laravel::crypt::{self, Encrypted};
 use laravel::db::{self, AnyTransaction, FromRow};
 use serde::Serialize;
@@ -15,7 +17,10 @@ use crate::models::{
     VaultDocumentPolicy,
 };
 use crate::services::agents::gemini::{GeminiProvider, GeminiTransport};
-use crate::services::agents::{DEFAULT_EMBEDDING_DIMENSIONS, EmbeddingPurpose, EmbeddingRequest, LlmProvider};
+use crate::services::agents::{
+    AgentMessage, AgentTurn, CompletionOptions, CompletionRequest, ContentPart, DEFAULT_EMBEDDING_DIMENSIONS,
+    EmbeddingPurpose, EmbeddingRequest, LlmProvider, MessageRole, ModelTier,
+};
 use crate::services::vault;
 
 pub const DEFAULT_SEARCH_LIMIT: usize = 10;
@@ -377,9 +382,22 @@ pub async fn index_vault_document(
     }
 
     let bytes = vault::contents(&doc).await?;
-    let Some(extracted) = extract::extract_text(&doc.mime_type, &bytes) else {
-        purge_source(firm_id, SOURCE_VAULT_DOCUMENT, document_id).await?;
-        return Ok(0);
+    let extracted = match extract::extract_text(&doc.mime_type, &bytes) {
+        Some(text) => text,
+        None => match doc.transcript_encrypted.as_ref() {
+            Some(transcript) if !transcript.as_str().trim().is_empty() => transcript.as_str().trim().to_string(),
+            _ => {
+                purge_source(firm_id, SOURCE_VAULT_DOCUMENT, document_id).await?;
+                if is_transcribable_mime(&doc.mime_type) {
+                    let _ = Box::pin(
+                        laravel::queue::dispatch(crate::jobs::TranscribeVaultDocument { firm_id, document_id })
+                            .into_future(),
+                    )
+                    .await;
+                }
+                return Ok(0);
+            }
+        },
     };
 
     let title = vault::title(&doc)?;
@@ -395,6 +413,129 @@ pub async fn index_vault_document(
         dimensions,
     )
     .await
+}
+
+pub fn is_transcribable_mime(mime_type: &str) -> bool {
+    let mime = mime_type.trim().to_ascii_lowercase();
+    mime == "application/pdf" || mime.starts_with("image/") || mime.starts_with("audio/")
+}
+
+pub fn content_part_for_bytes(mime_type: &str, bytes: &[u8]) -> Option<ContentPart> {
+    let mime = mime_type.trim().to_ascii_lowercase();
+    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+    if mime == "application/pdf" {
+        Some(ContentPart::Document { mime_type: mime, data })
+    } else if mime.starts_with("image/") {
+        Some(ContentPart::Image { mime_type: mime, data })
+    } else if mime.starts_with("audio/") {
+        Some(ContentPart::Audio { mime_type: mime, data })
+    } else if mime.starts_with("video/") {
+        Some(ContentPart::Video { mime_type: mime, data })
+    } else {
+        None
+    }
+}
+
+/// Transcribes or OCRs an active, unsealed Vault document via `LlmProvider` when the AI gate is on (#57).
+/// Sealed-case files are never decrypted or sent to the provider.
+pub async fn transcribe_vault_document(
+    firm_id: i64,
+    document_id: i64,
+    provider: &dyn LlmProvider,
+) -> laravel::Result<bool> {
+    let config = laravel::config();
+    if !is_ai_enabled(config.section::<Gemini>(), firm_id).await {
+        return Ok(false);
+    }
+
+    let Some(doc) = VaultDocument::query()
+        .filter(VaultDocument::firm_id.eq(firm_id) & VaultDocument::id.eq(document_id))
+        .first()
+        .await?
+    else {
+        return Ok(false);
+    };
+
+    if doc.deleted_at.is_some() || doc.erased_at.is_some() || !is_transcribable_mime(&doc.mime_type) {
+        return Ok(false);
+    }
+
+    if let Some(case_id) = doc.legal_case_id
+        && is_case_sealed_or_missing(firm_id, case_id).await?
+    {
+        return Ok(false);
+    }
+
+    if doc
+        .transcript_encrypted
+        .as_ref()
+        .is_some_and(|t| !t.as_str().trim().is_empty())
+    {
+        return Ok(true);
+    }
+
+    let bytes = vault::contents(&doc).await?;
+    if extract::extract_text(&doc.mime_type, &bytes).is_some() {
+        return Ok(false);
+    }
+    let Some(media_part) = content_part_for_bytes(&doc.mime_type, &bytes) else {
+        return Ok(false);
+    };
+
+    let instruction = "Transcreva ou extraia fielmente todo o texto ou fala deste arquivo em português (pt-BR).";
+    let request = CompletionRequest {
+        tier: ModelTier::Fast,
+        turns: vec![
+            AgentTurn::Message(AgentMessage::text(
+                MessageRole::System,
+                "Você realiza OCR e transcrição literal para indexação jurídica. Extraia apenas o conteúdo \
+                 presente no arquivo em português (pt-BR), sem inventar fatos.",
+            )),
+            AgentTurn::Message(AgentMessage {
+                role: MessageRole::User,
+                content: instruction.to_string(),
+                parts: vec![
+                    ContentPart::Text {
+                        text: instruction.to_string(),
+                    },
+                    media_part,
+                ],
+            }),
+        ],
+        tools: Vec::new(),
+        options: CompletionOptions::default(),
+    };
+
+    let completion = provider.complete(&request).await.map_err(|_| laravel::abort(502))?;
+    let transcript = completion.content.trim().to_string();
+    if transcript.is_empty() {
+        return Ok(false);
+    }
+
+    let encrypted = crypt::encrypt_string(&transcript)?;
+    let model_name = completion.model;
+    let updated = db::query!(
+        "UPDATE vault_documents d
+         SET transcript_encrypted = {encrypted},
+             transcript_model = {model_name},
+             transcribed_at = now(),
+             updated_at = now()
+         WHERE d.firm_id = {firm_id}
+           AND d.id = {document_id}
+           AND d.deleted_at IS NULL
+           AND d.erased_at IS NULL
+           AND (
+               d.legal_case_id IS NULL
+               OR EXISTS (
+                   SELECT 1 FROM legal_cases c
+                   WHERE c.firm_id = d.firm_id AND c.id = d.legal_case_id AND c.is_sealed = FALSE
+               )
+           )"
+    )
+    .update()
+    .await?;
+
+    Ok(updated == 1)
 }
 
 /// Indexes an unsealed legal case's description and metadata.
@@ -655,8 +796,18 @@ pub async fn purge_source(firm_id: i64, source_type: &str, source_id: i64) -> la
     .await
 }
 
-/// Purges all chunks for a case and any Vault documents or publications linked to that case.
+/// Purges all chunks for a case and any Vault documents or publications linked to that case,
+/// and clears any stored Vault transcripts for that case.
 pub async fn purge_case_in(tx: &mut AnyTransaction<'_>, firm_id: i64, legal_case_id: i64) -> laravel::Result<u64> {
+    tx.query(
+        "UPDATE vault_documents
+         SET transcript_encrypted = NULL, transcript_model = NULL, transcribed_at = NULL
+         WHERE firm_id = $1 AND legal_case_id = $2 AND transcript_encrypted IS NOT NULL",
+    )
+    .bind(firm_id)
+    .bind(legal_case_id)
+    .update()
+    .await?;
     tx.query(
         "DELETE FROM rag_chunks
          WHERE firm_id = $1
@@ -668,14 +819,26 @@ pub async fn purge_case_in(tx: &mut AnyTransaction<'_>, firm_id: i64, legal_case
     .await
 }
 
-pub async fn purge_case(firm_id: i64, legal_case_id: i64) -> laravel::Result<u64> {
-    db::query!(
-        "DELETE FROM rag_chunks
-         WHERE firm_id = {firm_id}
-           AND (legal_case_id = {legal_case_id} OR (source_type = 'legal_case' AND source_id = {legal_case_id}))"
-    )
-    .delete()
-    .await
+pub fn purge_case(
+    firm_id: i64,
+    legal_case_id: i64,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = laravel::Result<u64>> + Send>> {
+    Box::pin(async move {
+        db::query!(
+            "UPDATE vault_documents
+             SET transcript_encrypted = NULL, transcript_model = NULL, transcribed_at = NULL
+             WHERE firm_id = {firm_id} AND legal_case_id = {legal_case_id} AND transcript_encrypted IS NOT NULL"
+        )
+        .update()
+        .await?;
+        db::query!(
+            "DELETE FROM rag_chunks
+             WHERE firm_id = {firm_id}
+               AND (legal_case_id = {legal_case_id} OR (source_type = 'legal_case' AND source_id = {legal_case_id}))"
+        )
+        .delete()
+        .await
+    })
 }
 
 pub async fn purge_firm_in(tx: &mut AnyTransaction<'_>, firm_id: i64) -> laravel::Result<u64> {
