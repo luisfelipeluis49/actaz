@@ -365,6 +365,12 @@ impl LegalCase {
                         "[sigiloso]",
                     ))
                     .await?;
+                    Box::pin(crate::services::document_validation::scrub_for_case(
+                        self.firm_id,
+                        self.id,
+                        "[sigiloso]",
+                    ))
+                    .await?;
                 }
             }
             Ok(())

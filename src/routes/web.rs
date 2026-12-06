@@ -202,6 +202,7 @@ pub fn routes(route: &mut Router) {
         route.get("/erp/juridico/reconciliacao-cadernos", law::caderno_runs::index);
         law::vault::routes(route);
         law::external_files::routes(route);
+        law::document_requirements::routes(route);
         law::memory::routes(route);
         route.get("/erp/juridico/faturamento", |u: Authenticated<User>| async move {
             erp::module_placeholder(
