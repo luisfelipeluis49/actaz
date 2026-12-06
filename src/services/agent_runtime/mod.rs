@@ -15,7 +15,8 @@ pub use registry::SubagentType;
 pub use rotation::{rotate_encrypted_fields, scrub_runs_for_case};
 pub use runner::{
     DEFAULT_RUN_TIMEOUT, DEFAULT_TOKEN_BUDGET, MAX_CONCURRENT_SUBAGENTS, MAX_SUBTASKS, MAX_TOOL_STEPS, RuntimeBudgets,
-    StoredCitations, SubtaskPlan, execute_run, execute_run_with_budgets, find_fabricated_citations,
+    StoredCitations, SubtaskPlan, execute_run, execute_run_with_budgets, execute_run_with_connector,
+    find_fabricated_citations,
 };
 pub use tools::ToolCitation;
 

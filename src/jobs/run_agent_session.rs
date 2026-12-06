@@ -8,8 +8,9 @@ use laravel::queue::{Queueable, job};
 use crate::config::services::Gemini;
 use crate::models::agent_runtime::RUN_STATUS_FAILED;
 use crate::models::{AgentRun, Firm, User};
-use crate::services::agent_runtime::{RuntimeLlmOverride, effective_erp_ai_enabled, execute_run};
+use crate::services::agent_runtime::{RuntimeLlmOverride, effective_erp_ai_enabled, execute_run_with_connector};
 use crate::services::agents::gemini::{GeminiProvider, GeminiTransport};
+use crate::services::connectors::ConnectorTransport;
 
 #[derive(Queueable)]
 pub struct RunAgentSession {
@@ -24,6 +25,7 @@ impl RunAgentSession {
         self,
         gemini: Section<Gemini>,
         transport: Inject<dyn GeminiTransport>,
+        connector_transport: Inject<dyn ConnectorTransport>,
         override_provider: Inject<RuntimeLlmOverride>,
     ) -> laravel::Result<()> {
         let Some(firm) = Firm::find(self.firm_id).await? else {
@@ -53,7 +55,13 @@ impl RunAgentSession {
         }
 
         if let Some(provider) = &override_provider.0 {
-            Box::pin(execute_run(provider.as_ref(), &user, run)).await?;
+            Box::pin(execute_run_with_connector(
+                provider.as_ref(),
+                &user,
+                run,
+                connector_transport.into(),
+            ))
+            .await?;
             return Ok(());
         }
 
@@ -73,7 +81,13 @@ impl RunAgentSession {
             gemini.embedding_model(),
             transport.into(),
         );
-        Box::pin(execute_run(&provider, &user, run)).await?;
+        Box::pin(execute_run_with_connector(
+            &provider,
+            &user,
+            run,
+            connector_transport.into(),
+        ))
+        .await?;
         Ok(())
     }
 }

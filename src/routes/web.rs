@@ -201,6 +201,7 @@ pub fn routes(route: &mut Router) {
         );
         route.get("/erp/juridico/reconciliacao-cadernos", law::caderno_runs::index);
         law::vault::routes(route);
+        law::external_files::routes(route);
         law::memory::routes(route);
         route.get("/erp/juridico/faturamento", |u: Authenticated<User>| async move {
             erp::module_placeholder(
@@ -390,6 +391,10 @@ pub fn routes(route: &mut Router) {
         route.post(
             "/adm/site-identity/{firm_id}/erp-ai-auto-run",
             adm::site_identity::set_erp_ai_auto_run,
+        );
+        route.post(
+            "/adm/site-identity/{firm_id}/microsoft-connector",
+            adm::site_identity::set_microsoft_connector,
         );
         route.get("/adm/users", adm::users::index);
         route.patch("/adm/lead-distribution", adm::users::update_distribution);

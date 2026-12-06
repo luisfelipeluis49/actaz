@@ -72,6 +72,13 @@ pub async fn remove(membership: &FirmUser) -> laravel::Result<RemovalReport> {
         db::query!("DELETE FROM domicilio_representatives WHERE firm_id = {firm_id} AND user_id = {user_id}")
             .delete()
             .await?;
+        // External connectors (#58): delete delegated OAuth tokens and pending states when member leaves.
+        db::query!("DELETE FROM connector_connections WHERE firm_id = {firm_id} AND user_id = {user_id}")
+            .delete()
+            .await?;
+        db::query!("DELETE FROM connector_oauth_states WHERE firm_id = {firm_id} AND user_id = {user_id}")
+            .delete()
+            .await?;
         let allow_list_entries_removed =
             db::query!("DELETE FROM case_members WHERE firm_id = {firm_id} AND user_id = {user_id}")
                 .delete()

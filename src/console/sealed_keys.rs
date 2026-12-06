@@ -64,6 +64,7 @@ pub async fn rotate_keys(console: &mut Console) -> laravel::Result<()> {
     let case_fee_count = crate::services::case_fees::rotate_encrypted_fields().await?;
     let (rag_chunk_count, firm_memory_count) = crate::services::rag::rotate_encrypted_fields().await?;
     let agent_runtime_count = Box::pin(crate::services::agent_runtime::rotate_encrypted_fields()).await?;
+    let connector_count = crate::services::connectors::rotation::rotate_encrypted_fields().await?;
 
     console.success(format!(
         "{case_count} processos reindexados/recriptografados, {credential_count} credenciais recriptografadas, \
@@ -75,7 +76,8 @@ pub async fn rotate_keys(console: &mut Console) -> laravel::Result<()> {
          {time_entry_count} lançamentos de horas, {invoice_text_count} textos de faturamento, {case_expense_count} despesas, \
          {case_expense_receipt_count} comprovantes, {vault_count} documentos do Cofre, {client_fund_count} registros de valores de terceiros, {payment_count} dados de cobrança, \
          {tax_proceeding_note_count} notas de processo fiscal, documentos fiscais de clientes, {case_fee_count} referências de honorários, \
-         {rag_chunk_count} fragmentos RAG, {firm_memory_count} memórias do escritório e {agent_runtime_count} registros do Assistente recriptografados."
+         {rag_chunk_count} fragmentos RAG, {firm_memory_count} memórias do escritório, {agent_runtime_count} registros do Assistente e \
+         {connector_count} tokens de conectores recriptografados."
     ));
     Ok(())
 }

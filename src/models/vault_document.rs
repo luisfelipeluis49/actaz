@@ -36,6 +36,14 @@ pub struct VaultDocument {
     pub transcript_model: Option<String>,
     #[default]
     pub transcribed_at: Option<Timestamp>,
+    #[default]
+    pub external_connector: Option<String>,
+    #[default]
+    pub external_drive_id: Option<String>,
+    #[default]
+    pub external_item_id: Option<String>,
+    #[default]
+    pub external_etag: Option<String>,
     pub deleted_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,

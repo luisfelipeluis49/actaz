@@ -6,6 +6,36 @@ pub struct Sentry {
     pub dsn: Option<String>,
 }
 
+/// Microsoft 365 Entra ID app registration for delegated OneDrive/SharePoint connectors (ADR 0053).
+#[derive(Clone, Section)]
+pub struct MicrosoftConnector {
+    #[env("MICROSOFT_CLIENT_ID")]
+    pub client_id: Option<String>,
+
+    #[env("MICROSOFT_CLIENT_SECRET")]
+    pub client_secret: Option<String>,
+
+    #[env("MICROSOFT_TENANT")]
+    pub tenant: Option<String>,
+}
+
+impl MicrosoftConnector {
+    pub const DEFAULT_TENANT: &str = "organizations";
+
+    pub fn is_configured(&self) -> bool {
+        self.client_id.as_deref().is_some_and(|v| !v.trim().is_empty())
+            && self.client_secret.as_deref().is_some_and(|v| !v.trim().is_empty())
+    }
+
+    pub fn tenant(&self) -> &str {
+        self.tenant
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .unwrap_or(Self::DEFAULT_TENANT)
+    }
+}
+
 /// Google Gemini (Google AI Studio key), used by the website assistant (ADR 0010).
 #[derive(Clone, Section)]
 pub struct Gemini {

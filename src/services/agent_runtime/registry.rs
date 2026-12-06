@@ -57,6 +57,7 @@ impl SubagentType {
             Self::Documentos => &[
                 "list_case_documents",
                 "buscar_documentos",
+                "buscar_arquivos_externos",
                 "propose_vault_draft",
                 "propose_firm_memory",
             ],
@@ -84,8 +85,9 @@ impl SubagentType {
                  permissão financeira, informe a restrição sem inferir valores. Sempre cite `[financeiro:ID]`."
             }
             Self::Documentos => {
-                "Você é o agente especializado em Documentos (Cofre) do ActaZ. Use `list_case_documents` e \
-                 `buscar_documentos` para consultar metadados e trechos indexados de documentos e memória do escritório. \
+                "Você é o agente especializado em Documentos (Cofre) do ActaZ. Use `list_case_documents`, \
+                 `buscar_documentos` e `buscar_arquivos_externos` para consultar metadados e trechos indexados de \
+                 documentos, memória do escritório e arquivos externos no Microsoft 365 (apenas metadados). \
                  Use `propose_vault_draft` ou `propose_firm_memory` apenas para propor rascunhos ou aprendizados (nunca em processo restrito). \
                  Sempre cite `[documento:ID]` ou `[memoria:ID]`."
             }

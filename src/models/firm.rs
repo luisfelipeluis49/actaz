@@ -36,6 +36,10 @@ pub struct PublicSiteIdentity {
     pub erp_ai_auto_run_read_only: bool,
     pub erp_ai_auto_run_confirmed_on: Option<String>,
     pub erp_ai_auto_run_confirmed_by: Option<i64>,
+    pub microsoft_connector_enabled: bool,
+    pub microsoft_connector_confirmed_on: Option<String>,
+    pub microsoft_connector_confirmed_by: Option<i64>,
+    pub microsoft_connector_revision: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,6 +89,15 @@ impl PublicSiteIdentity {
                 .transfer_destination_countries
                 .as_deref()
                 .is_some_and(|countries| !countries.trim().is_empty())
+    }
+
+    pub fn microsoft_connector_is_enabled(&self) -> bool {
+        self.microsoft_connector_enabled
+            && self
+                .microsoft_connector_confirmed_on
+                .as_deref()
+                .is_some_and(|date| !date.trim().is_empty())
+            && self.microsoft_connector_confirmed_by.is_some_and(|user_id| user_id > 0)
     }
 
     pub fn missing(&self) -> Vec<&'static str> {
