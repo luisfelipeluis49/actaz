@@ -317,10 +317,11 @@ pub async fn verify_phone_number_ownership(
     let url = format!("{base}/{phone_number_id}?fields=id");
     match transport.get_bytes(&url, access_token).await {
         Ok(resp) if (200..300).contains(&resp.status) => {
-            if let Ok(json) = serde_json::from_slice::<Value>(&resp.body)
-                && let Some(id) = json.get("id").and_then(Value::as_str)
-                && id != phone_number_id
-            {
+            let matched = serde_json::from_slice::<Value>(&resp.body)
+                .ok()
+                .and_then(|json| json.get("id").and_then(Value::as_str).map(|id| id == phone_number_id))
+                .unwrap_or(false);
+            if !matched {
                 return Err(WhatsappError {
                     kind: WhatsappErrorKind::InvalidToken { code: 190 },
                 });

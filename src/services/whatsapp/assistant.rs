@@ -379,6 +379,60 @@ fn build_portal_context_prompt(cases: &[PortalVisibleCase]) -> String {
     format!("Processos visíveis no Portal do Cliente (use APENAS estes dados):\n{json_text}")
 }
 
+pub async fn claim_privacy_notice(firm_id: i64, thread: &mut WhatsappThread) -> laravel::Result<bool> {
+    let claimed = laravel::db::transaction(async |tx| {
+        let row = tx
+            .query(
+                "SELECT ai_intake_state_encrypted
+                 FROM whatsapp_threads
+                 WHERE firm_id = $1 AND id = $2
+                 FOR UPDATE",
+            )
+            .bind(firm_id)
+            .bind(thread.id)
+            .select_one_as::<(Option<String>,)>()
+            .await?;
+
+        let Some((enc_opt,)) = row else {
+            return Ok(false);
+        };
+
+        let mut state: IntakeState = enc_opt
+            .as_deref()
+            .and_then(|cipher| laravel::crypt::decrypt_string(cipher).ok())
+            .and_then(|plain| serde_json::from_str(&plain).ok())
+            .unwrap_or_default();
+
+        if state.privacy_notice_sent {
+            return Ok(false);
+        }
+
+        state.privacy_notice_sent = true;
+        state.privacy_notice_version = Some(channel_capture::consent_text_version().to_string());
+        let plain = serde_json::to_string(&state).unwrap_or_default();
+        let encrypted = laravel::crypt::encrypt_string(&plain)?;
+
+        tx.query(
+            "UPDATE whatsapp_threads
+             SET ai_intake_state_encrypted = $3, updated_at = now()
+             WHERE firm_id = $1 AND id = $2",
+        )
+        .bind(firm_id)
+        .bind(thread.id)
+        .bind(encrypted)
+        .update()
+        .await?;
+
+        Ok(true)
+    })
+    .await?;
+
+    if let Some(updated) = WhatsappThread::find(thread.id).await? {
+        *thread = updated;
+    }
+    Ok(claimed)
+}
+
 /// Handles an inbound WhatsApp message after persistence and opt-out checks (#61, ADR 0060).
 #[allow(clippy::too_many_arguments)]
 pub async fn handle_inbound(
@@ -408,15 +462,10 @@ pub async fn handle_inbound(
         let ai_gate_on = effective_erp_ai_enabled(gemini, Some(firm)) && llm_provider.is_some();
 
         if ai_gate_on && matched_contact.is_none() && !intake_state.privacy_notice_sent {
-            intake_state.privacy_notice_sent = true;
-            intake_state.privacy_notice_version = Some(channel_capture::consent_text_version().to_string());
-            let state_json_str = serde_json::to_string(&intake_state).unwrap_or_default();
-            update!(thread {
-                ai_intake_state_encrypted: Some(state_json_str),
-            })
-            .await?;
-            let notice = deterministic_privacy_notice(firm);
-            send_assistant_reply(firm.id, thread, &notice, "text", now, client).await?;
+            if claim_privacy_notice(firm.id, thread).await? {
+                let notice = deterministic_privacy_notice(firm);
+                send_assistant_reply(firm.id, thread, &notice, "text", now, client).await?;
+            }
             return Ok(());
         }
 

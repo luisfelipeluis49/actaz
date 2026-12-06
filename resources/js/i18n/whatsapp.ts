@@ -23,6 +23,7 @@ export const whatsappText = {
             'Por segurança, os tokens salvos nunca são exibidos novamente. Preencha apenas se desejar substituí-los.',
         lastWebhook: 'Último webhook recebido',
         configuredBy: 'Última atualização por',
+        providerNotConfigured: 'Provedor WhatsApp não configurado (modo simulado ativo).',
     },
     actions: {
         save: 'Salvar conexão',

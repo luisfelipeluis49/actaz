@@ -76,7 +76,7 @@ export default function AdmWhatsapp({ firm, connection, provider_configured = tr
 
                 {!provider_configured && (
                     <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-                        Provedor WhatsApp não configurado (modo simulado ativo; provider not configured).
+                        {whatsappText.hints.providerNotConfigured}
                     </div>
                 )}
 

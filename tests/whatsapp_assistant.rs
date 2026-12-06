@@ -1681,6 +1681,24 @@ async fn adm_ownership_check_disconnect_and_sweep(app: Application) -> laravel::
         .await
         .assert_status(422);
 
+    // Ownership check fails closed on 200 response missing "id".
+    app.swap(app::services::whatsapp::WhatsappTransportOverride(Some(Arc::new(
+        OwnershipTransport {
+            status: 200,
+            body: br#"{}"#.to_vec(),
+        },
+    ))));
+    app.post(format!("/adm/whatsapp/{}", firm.id))
+        .acting_as(&admin)
+        .json(serde_json::json!({
+            "waba_id": "waba-1",
+            "phone_number_id": "pn-owned",
+            "access_token": "tok-missing-id",
+            "verify_token": "ver-1"
+        }))
+        .await
+        .assert_status(422);
+
     // Ownership check success saves connection.
     app.swap(app::services::whatsapp::WhatsappTransportOverride(Some(Arc::new(
         OwnershipTransport {
@@ -1852,6 +1870,24 @@ async fn hourly_turn_rate_limit_caps_llm_calls(app: Application) -> laravel::Res
             .await?,
         1
     );
+
+    Ok(())
+}
+
+#[laravel::test(app = app_with_whatsapp_and_gemini)]
+async fn privacy_notice_claim_is_atomic_across_sequential_calls(_app: Application) -> laravel::Result<()> {
+    let firm = create!(Firm::factory() {}).await?;
+    let mut thread = create!(WhatsappThread {
+        firm_id: firm.id,
+        phone_hash: "atomic-notice-hash".to_string(),
+        phone_encrypted: "+5511977778888".to_string(),
+    })
+    .await?;
+
+    let first = app::services::whatsapp::assistant::claim_privacy_notice(firm.id, &mut thread).await?;
+    let second = app::services::whatsapp::assistant::claim_privacy_notice(firm.id, &mut thread).await?;
+    assert!(first);
+    assert!(!second);
 
     Ok(())
 }
