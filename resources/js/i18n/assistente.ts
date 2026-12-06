@@ -1,0 +1,42 @@
+export const assistenteText = {
+    title: 'Assistente',
+    subtitle: 'Agentes especializados em leitura e análise de processos, prazos, finanças e documentos.',
+    notConfiguredTitle: 'Assistente não configurado',
+    notConfiguredBody:
+        'A IA no ERP está desativada para este escritório ou o provedor não está configurado na hospedagem. Um administrador pode ativá-la em Identificação pública do site (IA no ERP).',
+    configureLink: 'Configurar IA no ERP',
+    newSessionTitle: 'Nova sessão',
+    promptLabel: 'Pergunta ou solicitação',
+    promptPlaceholder: 'Ex.: Resuma o processo, liste os prazos abertos e os documentos anexados.',
+    caseLabel: 'Processo vinculado (opcional)',
+    caseNone: 'Nenhum processo específico',
+    submitSession: 'Iniciar análise',
+    submitting: 'Enviando…',
+    sessionsTitle: 'Minhas sessões',
+    noSessions: 'Nenhuma sessão criada ainda.',
+    openSession: 'Abrir sessão',
+    backToList: 'Voltar para sessões',
+    linkedCase: 'Processo vinculado #',
+    followUpTitle: 'Nova pergunta nesta sessão',
+    followUpSubmit: 'Enviar pergunta',
+    subtasksTitle: 'Agentes especializados',
+    answerTitle: 'Resposta consolidada',
+    citationsTitle: 'Fontes citadas',
+    uncitedNotice:
+        'Aviso: parte desta resposta contém observações sem registro vinculado no sistema; confira os autos antes de agir.',
+    readOnlyNotice:
+        'Os agentes apenas lêem e propõem nesta versão. Nenhuma ação de protocolo, envio ou assinatura é executada automaticamente.',
+    runStatus: {
+        queued: 'Na fila',
+        running: 'Em execução',
+        completed: 'Concluído',
+        partial: 'Parcial',
+        failed: 'Falhou',
+    },
+    subtaskStatus: {
+        queued: 'Na fila',
+        running: 'Em execução',
+        done: 'Concluído',
+        failed: 'Falhou',
+    },
+} as const;

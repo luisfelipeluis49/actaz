@@ -107,7 +107,7 @@ const NAV_SECTIONS: NavSection[] = [
             },
             { label: vaultPtBR.pageTitle, href: '/erp/juridico/documentos', permission: 'law.vault.view' },
             { label: 'Finanças & Faturamento', href: '/erp/juridico/faturamento' },
-            { label: 'Agentes de IA', href: '/erp/juridico/agentes' },
+            { label: 'Assistente', href: '/erp/juridico/agentes', permission: 'agentes.usar' },
             { label: memoryPtBR.pageTitle, href: '/erp/juridico/memoria', permission: 'law.memory.view' },
             {
                 label: 'Credenciais de tribunais',

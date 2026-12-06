@@ -39,3 +39,8 @@ pub const SITE_IDENTITY_ASSISTANT_DISABLE_BEFORE_TRANSFER_CHANGE_PT_BR: &str =
 
 pub const SITE_IDENTITY_REVOCATION_REQUIRED_PT_BR: &str =
     "Mantenha um e-mail ou telefone para pedidos de revogação de consentimento.";
+pub const SITE_IDENTITY_ERP_AI_ACTION_PT_BR: &str = "Escolha ativar ou desativar a IA no ERP.";
+pub const SITE_IDENTITY_ERP_AI_TRANSFER_REQUIRED_PT_BR: &str =
+    "Preencha e salve o mecanismo e os países de destino antes de ativar a IA no ERP.";
+pub const SITE_IDENTITY_ERP_AI_DISABLE_BEFORE_TRANSFER_CHANGE_PT_BR: &str =
+    "Desative a IA no ERP e o assistente do site antes de alterar os dados de transferência internacional.";

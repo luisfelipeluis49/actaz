@@ -25,6 +25,17 @@ export const siteIdentityText = {
         destinationLocationsLink: 'Localizações de data centers do Google',
         anpdResolutionLink: 'Resolução CD/ANPD nº 19/2024',
     },
+    erpAiSettings: {
+        title: 'IA no ERP (Assistente)',
+        details:
+            'Reutiliza o mecanismo de transferência internacional e os países de destino salvos acima. Ativar confirma o tratamento para os agentes internos do ERP.',
+        enabledStatus: 'A IA no ERP está ativada para os usuários com permissão.',
+        disabledStatus: 'A IA no ERP está desativada para este escritório.',
+        enableAction: 'Ativar IA no ERP',
+        disableAction: 'Desativar IA no ERP',
+        confirmed: 'Confirmado para a IA no ERP em',
+        notConfirmed: 'Confirmação da IA no ERP ainda não registrada.',
+    },
     assistantPrivacy: {
         enabled:
             'O assistente está habilitado para este site e a configuração da hospedagem permite o envio ao Google.',

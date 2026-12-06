@@ -9,6 +9,7 @@ use tower_http::compression::CompressionLayer;
 use crate::http::middleware::{HandleInertiaRequests, cache_build_assets, example_middleware};
 use crate::models::User;
 use crate::routes;
+use crate::services::agent_runtime::RuntimeLlmOverride;
 use crate::services::agents::gemini::{GeminiTransport, NoNetworkGeminiTransport, ReqwestGeminiTransport};
 
 pub fn configure() -> ApplicationBuilder {
@@ -81,6 +82,7 @@ pub fn configure() -> ApplicationBuilder {
                     Arc::new(ReqwestGeminiTransport)
                 };
             services.instance_as(transport);
+            services.instance(RuntimeLlmOverride(None));
         })
 }
 

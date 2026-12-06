@@ -1,0 +1,40 @@
+//! ERP Agent Runtime (#52, ADR 0048).
+//!
+//! Keeps `src/services/agents/` as the data-agnostic LLM provider layer while providing
+//! firm-gated, tenant-isolated, sealed-case-safe parallel agent orchestration.
+
+pub mod case_context;
+pub mod registry;
+pub mod rotation;
+pub mod runner;
+pub mod tools;
+
+pub use case_context::{CaseAccess, CasePickerItem, SEALED_PLACEHOLDER, list_visible_cases_for_picker, resolve_case};
+pub use registry::SubagentType;
+pub use rotation::rotate_encrypted_fields;
+pub use runner::{
+    DEFAULT_RUN_TIMEOUT, DEFAULT_TOKEN_BUDGET, MAX_CONCURRENT_SUBAGENTS, MAX_SUBTASKS, MAX_TOOL_STEPS, RuntimeBudgets,
+    StoredCitations, SubtaskPlan, execute_run, execute_run_with_budgets,
+};
+pub use tools::ToolCitation;
+
+use std::sync::Arc;
+
+use crate::config::services::Gemini;
+use crate::models::Firm;
+use crate::services::agents::LlmProvider;
+
+/// Container-bound optional provider override for deterministic tests with a scripted `LlmProvider`.
+#[derive(Clone, Default)]
+pub struct RuntimeLlmOverride(pub Option<Arc<dyn LlmProvider>>);
+
+/// Shared gate predicate for "IA no ERP": requires `GEMINI_API_KEY`, `GEMINI_PAID_SERVICES=true`,
+/// and explicit firm administrator confirmation with ANPD transfer settings.
+pub fn effective_erp_ai_enabled(gemini: &Gemini, firm: Option<&Firm>) -> bool {
+    gemini.is_configured()
+        && firm.is_some_and(|firm| {
+            firm.public_site_identity
+                .as_ref()
+                .is_some_and(|identity| identity.erp_ai_is_enabled())
+        })
+}

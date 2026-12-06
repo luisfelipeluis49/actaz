@@ -80,6 +80,8 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
         "transfer_mechanism": identity.transfer_mechanism.map(WebsiteTransferMechanism::key),
         "transfer_destination_countries": identity.transfer_destination_countries.unwrap_or_else(|| DEFAULT_WEBSITE_TRANSFER_DESTINATION.to_owned()),
         "transfer_settings_revision": identity.transfer_settings_revision,
+        "erp_ai_enabled": identity.erp_ai_enabled,
+        "erp_ai_confirmed_on": identity.erp_ai_confirmed_on,
     });
     Ok(inertia::render(
         "Erp/Adm/SiteIdentity",
@@ -131,10 +133,16 @@ pub async fn save(
         };
         let transfer_settings_changed = next_transfer_mechanism != previous_identity.transfer_mechanism
             || next_transfer_destination_countries != previous_identity.transfer_destination_countries;
-        if previous_identity.website_assistant_enabled && transfer_settings_changed {
+        if (previous_identity.website_assistant_enabled || previous_identity.erp_ai_enabled)
+            && transfer_settings_changed
+        {
             return Err(invalid(
                 "transfer_destination_countries",
-                SITE_IDENTITY_ASSISTANT_DISABLE_BEFORE_TRANSFER_CHANGE_PT_BR,
+                if previous_identity.erp_ai_enabled {
+                    SITE_IDENTITY_ERP_AI_DISABLE_BEFORE_TRANSFER_CHANGE_PT_BR
+                } else {
+                    SITE_IDENTITY_ASSISTANT_DISABLE_BEFORE_TRANSFER_CHANGE_PT_BR
+                },
             ));
         }
         let transfer_settings_revision = if transfer_settings_changed {
@@ -154,6 +162,9 @@ pub async fn save(
             transfer_mechanism: next_transfer_mechanism,
             transfer_destination_countries: next_transfer_destination_countries,
             transfer_settings_revision,
+            erp_ai_enabled: previous_identity.erp_ai_enabled,
+            erp_ai_confirmed_on: previous_identity.erp_ai_confirmed_on,
+            erp_ai_confirmed_by: previous_identity.erp_ai_confirmed_by,
         };
         let published = identity.missing().is_empty();
         if identity.revocation_email.is_none()
@@ -273,6 +284,88 @@ pub async fn set_website_assistant(
         } else {
             "website_assistant_disabled"
         };
+        update!(firm {
+            public_site_identity: Some(identity)
+        })
+        .await?;
+        record_activity(
+            Some(firm_id),
+            Some(user.id),
+            action,
+            Some("Firm"),
+            Some(firm_id),
+            json!({ "kind": kind }),
+        )
+        .await?;
+        Ok(())
+    })
+    .await?;
+
+    Ok(Redirect::to(SETTINGS_PATH).with("status", SITE_IDENTITY_SAVED_PT_BR))
+}
+
+pub async fn set_erp_ai(
+    Authenticated(user): Authenticated<User>,
+    Params(firm_id): Params<i64>,
+    request: Request,
+) -> laravel::Result<Redirect> {
+    let firm = FirmContext::resolve_for_user(&user).await?.firm;
+    if firm.id != firm_id {
+        return Err(laravel::abort(404));
+    }
+    user.authorize(FirmPolicy::manage_site_identity, &firm).await?;
+
+    let input: WebsiteAssistantInput = request.validate().await?;
+    let enable = match input.action.as_str() {
+        "enable" => true,
+        "disable" => false,
+        _ => return Err(invalid("action", SITE_IDENTITY_ERP_AI_ACTION_PT_BR)),
+    };
+
+    db::transaction(async |tx| {
+        crm_funnel::lock_funnel(tx, firm_id).await?;
+        let mut firm = tx
+            .query("SELECT * FROM firms WHERE id = $1")
+            .bind(firm_id)
+            .select_one_as::<crate::models::Firm>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+        let mut identity = firm.public_site_identity.clone().unwrap_or_default();
+        let was_enabled = identity.erp_ai_enabled;
+
+        if enable && !was_enabled {
+            if identity.transfer_mechanism.is_none()
+                || identity
+                    .transfer_destination_countries
+                    .as_deref()
+                    .is_none_or(|countries| countries.trim().is_empty())
+            {
+                return Err(invalid(
+                    "transfer_destination_countries",
+                    SITE_IDENTITY_ERP_AI_TRANSFER_REQUIRED_PT_BR,
+                ));
+            }
+            if input.transfer_settings_revision != Some(identity.transfer_settings_revision) {
+                return Err(invalid(
+                    "transfer_destination_countries",
+                    SITE_IDENTITY_ASSISTANT_TRANSFER_STALE_PT_BR,
+                ));
+            }
+            identity.erp_ai_enabled = true;
+            identity.erp_ai_confirmed_on = Some(crate::services::retention::today()?.to_string());
+            identity.erp_ai_confirmed_by = Some(user.id);
+        } else if !enable && was_enabled {
+            identity.erp_ai_enabled = false;
+        } else {
+            return Ok(());
+        }
+
+        let action = if enable {
+            "firm.erp_ai_enabled"
+        } else {
+            "firm.erp_ai_disabled"
+        };
+        let kind = if enable { "erp_ai_enabled" } else { "erp_ai_disabled" };
         update!(firm {
             public_site_identity: Some(identity)
         })

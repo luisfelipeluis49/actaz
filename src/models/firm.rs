@@ -30,6 +30,9 @@ pub struct PublicSiteIdentity {
     pub transfer_mechanism: Option<WebsiteTransferMechanism>,
     pub transfer_destination_countries: Option<String>,
     pub transfer_settings_revision: u64,
+    pub erp_ai_enabled: bool,
+    pub erp_ai_confirmed_on: Option<String>,
+    pub erp_ai_confirmed_by: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +63,20 @@ impl PublicSiteIdentity {
                 .as_deref()
                 .is_some_and(|date| !date.trim().is_empty())
             && self.transfer_basis_confirmed_by.is_some_and(|user_id| user_id > 0)
+            && self.transfer_mechanism.is_some()
+            && self
+                .transfer_destination_countries
+                .as_deref()
+                .is_some_and(|countries| !countries.trim().is_empty())
+    }
+
+    pub fn erp_ai_is_enabled(&self) -> bool {
+        self.erp_ai_enabled
+            && self
+                .erp_ai_confirmed_on
+                .as_deref()
+                .is_some_and(|date| !date.trim().is_empty())
+            && self.erp_ai_confirmed_by.is_some_and(|user_id| user_id > 0)
             && self.transfer_mechanism.is_some()
             && self
                 .transfer_destination_countries
