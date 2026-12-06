@@ -212,16 +212,10 @@ pub fn routes(route: &mut Router) {
             )
             .await
         });
-        route.get("/erp/juridico/agentes", |u: Authenticated<User>| async move {
-            erp::module_placeholder(
-                u,
-                "law",
-                "agentes",
-                "Agentes de IA",
-                "Orquestração com aprovação humana, citações, RAG e conectores.",
-            )
-            .await
-        });
+        route.get("/erp/juridico/agentes", law::agents::index);
+        route.post("/erp/juridico/agentes", law::agents::store);
+        route.get("/erp/juridico/agentes/{id}", law::agents::show);
+        route.post("/erp/juridico/agentes/{id}/runs", law::agents::store_run);
         // Sealed cases and court credentials vault (#28)
         route.post("/erp/juridico/cases/{id}/membros", law::case_members::store);
         route.delete("/erp/juridico/cases/{id}/membros/{user_id}", law::case_members::destroy);
@@ -357,6 +351,7 @@ pub fn routes(route: &mut Router) {
             "/adm/site-identity/{firm_id}/website-assistant",
             adm::site_identity::set_website_assistant,
         );
+        route.post("/adm/site-identity/{firm_id}/erp-ai", adm::site_identity::set_erp_ai);
         route.get("/adm/users", adm::users::index);
         route.patch("/adm/lead-distribution", adm::users::update_distribution);
         route.patch(

@@ -18,7 +18,7 @@ impl IndexRagSource {
     pub async fn handle(self) -> laravel::Result<()> {
         let config = laravel::config();
         let gemini = config.section::<Gemini>();
-        if !rag::is_ai_enabled(gemini, self.firm_id) {
+        if !rag::is_ai_enabled(gemini, self.firm_id).await {
             return Ok(());
         }
         let Some((provider, model)) = rag::gemini_provider_from_env() else {

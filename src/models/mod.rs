@@ -1,4 +1,5 @@
 pub mod activity_log;
+pub mod agent_runtime;
 pub mod appointment;
 pub mod caderno_run;
 pub mod calendar_entry;
@@ -48,6 +49,9 @@ pub mod user;
 pub mod vault_document;
 
 pub use activity_log::{ActivityLog, record_activity};
+pub use agent_runtime::{
+    AgentMessageRecord, AgentRun, AgentSession, AgentSessionPolicy, AgentSubtask, AgentToolCall, USE_AGENTS_PERMISSION,
+};
 pub use appointment::{Appointment, AppointmentFactory, AppointmentPolicy};
 pub use caderno_run::{CadernoRun, CadernoRunPolicy};
 pub use calendar_entry::{CalendarEntry, CalendarEntryFactory, CalendarEntryPolicy};

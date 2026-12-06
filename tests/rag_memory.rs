@@ -1,6 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use app::jobs::IndexRagSource;
+use app::models::firm::{DEFAULT_WEBSITE_TRANSFER_DESTINATION, WebsiteTransferMechanism};
 use app::models::firm_memory::{SCOPE_FIRM, SCOPE_PERSONAL, STATUS_APPROVED, STATUS_PROPOSED, STATUS_REJECTED};
 use app::models::rag_chunk::SOURCE_LEGAL_CASE;
 use app::models::{Firm, FirmMemory, FirmUser, LegalCase, Profile, Publication, RagChunk, User};
@@ -14,7 +15,7 @@ use app::services::retention;
 use app::services::vault::{self, NewDocument};
 use laravel::crypt::{self, Cipher, Encrypter};
 use laravel::db;
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use laravel::time::civil;
 
@@ -78,7 +79,7 @@ struct RagFixture {
 async fn setup_fixture(app: &Application) -> laravel::Result<RagFixture> {
     app.seed(seeders::database).await;
 
-    let firm_a = Firm::query()
+    let mut firm_a = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first()
         .await?
@@ -99,7 +100,7 @@ async fn setup_fixture(app: &Application) -> laravel::Result<RagFixture> {
         .await?
         .expect("collaborator_a");
 
-    let firm_b = create!(Firm::factory() {
+    let mut firm_b = create!(Firm::factory() {
         name: "Outro Escritório",
         slug: "outro-rag",
     })
@@ -121,6 +122,9 @@ async fn setup_fixture(app: &Application) -> laravel::Result<RagFixture> {
     })
     .await?;
 
+    enable_erp_ai(&mut firm_a, &admin_a).await?;
+    enable_erp_ai(&mut firm_b, &admin_b).await?;
+
     Ok(RagFixture {
         firm_a,
         admin_a,
@@ -129,6 +133,20 @@ async fn setup_fixture(app: &Application) -> laravel::Result<RagFixture> {
         firm_b,
         admin_b,
     })
+}
+
+async fn enable_erp_ai(firm: &mut Firm, admin: &User) -> laravel::Result<()> {
+    let mut identity = firm.public_site_identity.clone().unwrap_or_default();
+    identity.transfer_mechanism = Some(WebsiteTransferMechanism::AnpdStandardContractualClauses);
+    identity.transfer_destination_countries = Some(DEFAULT_WEBSITE_TRANSFER_DESTINATION.to_string());
+    identity.erp_ai_enabled = true;
+    identity.erp_ai_confirmed_on = Some("2026-12-05".to_string());
+    identity.erp_ai_confirmed_by = Some(admin.id);
+    update!(firm {
+        public_site_identity: Some(identity)
+    })
+    .await?;
+    Ok(())
 }
 
 #[laravel::test(app = app_with_ai_enabled)]
@@ -272,6 +290,33 @@ async fn rag_respects_ai_gate_off_with_zero_embed_requests(app: Application) -> 
     .await?;
 
     // rag::search checks the AI gate before calling provider.embed.
+    let hits = rag::search(
+        &f.admin_a,
+        f.firm_a.id,
+        &provider,
+        "fake-embedding-v1",
+        DEFAULT_EMBEDDING_DIMENSIONS,
+        "embeddings",
+        SearchFilters::default(),
+    )
+    .await?;
+    assert!(hits.is_empty());
+    assert!(provider.requests().is_empty());
+
+    Ok(())
+}
+
+#[laravel::test(app = app_with_ai_enabled)]
+async fn rag_respects_firm_opt_in_off_with_zero_embed_requests(app: Application) -> laravel::Result<()> {
+    let mut f = setup_fixture(&app).await?;
+    let mut identity = f.firm_a.public_site_identity.clone().unwrap_or_default();
+    identity.erp_ai_enabled = false;
+    update!(f.firm_a {
+        public_site_identity: Some(identity)
+    })
+    .await?;
+
+    let provider = RecordingLlmProvider::default();
     let hits = rag::search(
         &f.admin_a,
         f.firm_a.id,
