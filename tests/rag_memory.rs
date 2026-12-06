@@ -460,8 +460,7 @@ async fn firm_memory_rbac_isolation_headers_scope_switch_and_key_rotation(app: A
         Some("private, no-store")
     );
     assert_eq!(headers.get("pragma").and_then(|v| v.to_str().ok()), Some("no-cache"));
-    let body = page_res.text();
-    assert!(body.contains("encryptHistory") || body.contains("encrypt_history") || body.contains("Erp/Law/Memory"));
+    assert!(page_res.assert_inertia().page().encrypt_history);
 
     app.post("/erp/juridico/memoria")
         .acting_as(&f.collaborator_a)
@@ -569,6 +568,13 @@ async fn firm_memory_rbac_isolation_headers_scope_switch_and_key_rotation(app: A
             .await?
             .is_none()
     );
+    let firm_mem_chunks: i64 = db::query!(
+        "SELECT COUNT(*) FROM rag_chunks WHERE firm_id = {f.firm_a.id} AND source_type = 'firm_memory' AND source_id = {firm_mem.id}"
+    )
+    .scalar()
+    .await?
+    .unwrap_or(0);
+    assert_eq!(firm_mem_chunks, 0);
 
     // Key rotation with real APP_PREVIOUS_KEYS re-encrypts rag_chunks and firm_memories.
     let old_encrypter = Encrypter::new(PREVIOUS_KEY, Cipher::Aes256Cbc)?;
