@@ -120,6 +120,8 @@ pub struct AgentRun {
     pub token_budget: i64,
     pub tokens_used: i64,
     #[default]
+    pub routing_mode: String,
+    #[default]
     pub plan_revision: i64,
     pub plan_approved_by_id: Option<i64>,
     pub plan_approved_at: Option<Timestamp>,
@@ -167,6 +169,20 @@ pub struct AgentMessageRecord {
     pub model: Option<String>,
     #[default]
     pub tier: Option<String>,
+    #[default]
+    pub requested_tier: Option<String>,
+    #[default]
+    pub routing_purpose: Option<String>,
+    #[default]
+    pub routing_reason_code: Option<String>,
+    #[default]
+    pub routing_capped: bool,
+    #[default]
+    pub routing_degraded: bool,
+    #[default]
+    pub routing_escalated: bool,
+    #[default]
+    pub fallback_used: bool,
     pub finish_reason: Option<String>,
     pub input_tokens: Option<i64>,
     pub output_tokens: Option<i64>,
@@ -189,6 +205,17 @@ pub struct AgentRunAttachment {
     pub vault_document_id: i64,
     pub mime_type: String,
     pub size_bytes: i64,
+    pub created_at: Timestamp,
+}
+
+#[model(table = "ai_usage_events")]
+pub struct AiUsageEvent {
+    pub id: i64,
+    pub firm_id: i64,
+    pub purpose: String,
+    pub tier: String,
+    pub model: Option<String>,
+    pub total_tokens: i64,
     pub created_at: Timestamp,
 }
 

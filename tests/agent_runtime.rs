@@ -2855,30 +2855,39 @@ async fn plan_review_cross_user_cross_firm_404_and_auto_run_setting(app: Applica
     .await?;
 
     for actor in [&peer, &outsider] {
-        app.put(format!("/erp/juridico/agentes/{}/runs/{}/plan", session.id, run.id))
-            .json(json!({
-                "plan_revision": 1,
-                "subtasks": [{ "agent_type": "processo", "objective": "Invasão" }]
-            }))
-            .acting_as(actor)
-            .await
-            .assert_not_found();
-
-        app.post(format!(
-            "/erp/juridico/agentes/{}/runs/{}/plan/aprovar",
-            session.id, run.id
-        ))
-        .json(json!({ "plan_revision": 1 }))
-        .acting_as(actor)
+        Box::pin(
+            app.put(format!("/erp/juridico/agentes/{}/runs/{}/plan", session.id, run.id))
+                .json(json!({
+                    "plan_revision": 1,
+                    "subtasks": [{ "agent_type": "processo", "objective": "Invasão" }]
+                }))
+                .acting_as(actor)
+                .into_future(),
+        )
         .await
         .assert_not_found();
 
-        app.post(format!(
-            "/erp/juridico/agentes/{}/runs/{}/plan/cancelar",
-            session.id, run.id
-        ))
-        .json(json!({ "plan_revision": 1 }))
-        .acting_as(actor)
+        Box::pin(
+            app.post(format!(
+                "/erp/juridico/agentes/{}/runs/{}/plan/aprovar",
+                session.id, run.id
+            ))
+            .json(json!({ "plan_revision": 1 }))
+            .acting_as(actor)
+            .into_future(),
+        )
+        .await
+        .assert_not_found();
+
+        Box::pin(
+            app.post(format!(
+                "/erp/juridico/agentes/{}/runs/{}/plan/cancelar",
+                session.id, run.id
+            ))
+            .json(json!({ "plan_revision": 1 }))
+            .acting_as(actor)
+            .into_future(),
+        )
         .await
         .assert_not_found();
     }
@@ -2889,35 +2898,44 @@ async fn plan_review_cross_user_cross_firm_404_and_auto_run_setting(app: Applica
         .first()
         .await?
         .expect("seeded collaborator");
-    app.post(format!("/adm/site-identity/{}/erp-ai-auto-run", firm.id))
-        .json(json!({
-            "action": "enable",
-            "transfer_settings_revision": identity.transfer_settings_revision
-        }))
-        .acting_as(&collab)
-        .await
-        .assert_forbidden();
+    Box::pin(
+        app.post(format!("/adm/site-identity/{}/erp-ai-auto-run", firm.id))
+            .json(json!({
+                "action": "enable",
+                "transfer_settings_revision": identity.transfer_settings_revision
+            }))
+            .acting_as(&collab)
+            .into_future(),
+    )
+    .await
+    .assert_forbidden();
 
     // Enabling without explicit confirmation is rejected (422).
-    app.post(format!("/adm/site-identity/{}/erp-ai-auto-run", firm.id))
-        .json(json!({
-            "action": "enable",
-            "transfer_settings_revision": identity.transfer_settings_revision
-        }))
-        .acting_as(&admin)
-        .await
-        .assert_unprocessable();
+    Box::pin(
+        app.post(format!("/adm/site-identity/{}/erp-ai-auto-run", firm.id))
+            .json(json!({
+                "action": "enable",
+                "transfer_settings_revision": identity.transfer_settings_revision
+            }))
+            .acting_as(&admin)
+            .into_future(),
+    )
+    .await
+    .assert_unprocessable();
 
     // Admin enables auto-run with valid revision and explicit confirmation.
-    app.post(format!("/adm/site-identity/{}/erp-ai-auto-run", firm.id))
-        .json(json!({
-            "action": "enable",
-            "confirmed": true,
-            "transfer_settings_revision": identity.transfer_settings_revision
-        }))
-        .acting_as(&admin)
-        .await
-        .assert_redirect();
+    Box::pin(
+        app.post(format!("/adm/site-identity/{}/erp-ai-auto-run", firm.id))
+            .json(json!({
+                "action": "enable",
+                "confirmed": true,
+                "transfer_settings_revision": identity.transfer_settings_revision
+            }))
+            .acting_as(&admin)
+            .into_future(),
+    )
+    .await
+    .assert_redirect();
 
     let updated_firm = Firm::find(firm.id).await?.unwrap();
     let updated_identity = updated_firm.public_site_identity.unwrap();
@@ -2954,11 +2972,14 @@ async fn plan_review_cross_user_cross_firm_404_and_auto_run_setting(app: Applica
     ]));
     app.swap(RuntimeLlmOverride(Some(provider.clone())));
 
-    app.post(format!("/erp/juridico/agentes/{}/runs", session.id))
-        .json(json!({ "prompt": "Execução automática" }))
-        .acting_as(&admin)
-        .await
-        .assert_redirect();
+    Box::pin(
+        app.post(format!("/erp/juridico/agentes/{}/runs", session.id))
+            .json(json!({ "prompt": "Execução automática" }))
+            .acting_as(&admin)
+            .into_future(),
+    )
+    .await
+    .assert_redirect();
     let mut latest = AgentRun::query()
         .filter(AgentRun::session_id.eq(session.id))
         .order_by(AgentRun::id.desc())

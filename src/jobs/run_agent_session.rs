@@ -28,16 +28,27 @@ impl RunAgentSession {
         connector_transport: Inject<dyn ConnectorTransport>,
         override_provider: Inject<RuntimeLlmOverride>,
     ) -> laravel::Result<()> {
-        let Some(firm) = Firm::find(self.firm_id).await? else {
+        handle_inner(self, gemini, transport, connector_transport, override_provider).await
+    }
+}
+
+#[inline(never)]
+fn handle_inner(
+    job: RunAgentSession,
+    gemini: Section<Gemini>,
+    transport: Inject<dyn GeminiTransport>,
+    connector_transport: Inject<dyn ConnectorTransport>,
+    override_provider: Inject<RuntimeLlmOverride>,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = laravel::Result<()>> + Send>> {
+    Box::pin(async move {
+        let Some(firm) = Firm::find(job.firm_id).await? else {
             return Ok(());
         };
-        let Some(user) = User::find(self.user_id).await? else {
+        let Some(user) = User::find(job.user_id).await? else {
             return Ok(());
         };
         let Some(mut run) = AgentRun::query()
-            .filter(
-                AgentRun::id.eq(self.run_id) & AgentRun::firm_id.eq(self.firm_id) & AgentRun::user_id.eq(self.user_id),
-            )
+            .filter(AgentRun::id.eq(job.run_id) & AgentRun::firm_id.eq(job.firm_id) & AgentRun::user_id.eq(job.user_id))
             .first()
             .await?
         else {
@@ -89,5 +100,5 @@ impl RunAgentSession {
         ))
         .await?;
         Ok(())
-    }
+    })
 }

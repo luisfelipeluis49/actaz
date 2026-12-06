@@ -22,8 +22,12 @@ use crate::models::agent_runtime::{
 use crate::models::{
     AgentMessageRecord, AgentPlanRevision, AgentRun, AgentRunAttachment, AgentSubtask, Firm, User, VaultDocument,
 };
+use crate::services::agent_routing::{
+    self, FirmMonthlyUsage, FirmRoutingSettings, PromptComplexity, RoutingDecision, RoutingFeatures, RoutingPurpose,
+    UserRoutingMode,
+};
 use crate::services::agents::{
-    AgentCompletion, AgentMessage, AgentTurn, CompletionOptions, CompletionRequest, ContentPart, LlmProvider,
+    AgentCompletion, AgentMessage, AgentTurn, CompletionOptions, CompletionRequest, ContentPart, LlmError, LlmProvider,
     MessageRole, ModelTier, ProviderContinuation,
 };
 use crate::services::rag::content_part_for_bytes;
@@ -102,6 +106,22 @@ struct PreparedPlan {
     allow_proposals: bool,
 }
 
+type OrchestratedRun = (LoadedAttachments, Vec<(AgentSubtask, SubtaskPlan)>, bool);
+
+struct SubtaskLlmFailure {
+    should_escalate: bool,
+    reason: String,
+}
+
+#[derive(Clone)]
+struct RunRoutingContext {
+    firm_settings: FirmRoutingSettings,
+    usage: FirmMonthlyUsage,
+    user_mode: Option<UserRoutingMode>,
+    is_read_only: bool,
+    classified_complexity: Option<PromptComplexity>,
+}
+
 pub async fn execute_run(provider: &dyn LlmProvider, user: &User, run: AgentRun) -> laravel::Result<AgentRun> {
     execute_run_with_budgets(provider, user, run, RuntimeBudgets::default()).await
 }
@@ -132,291 +152,331 @@ pub fn execute_run_with_connector<'a>(
     ))
 }
 
-async fn execute_run_with_budgets_and_connector(
-    provider: &dyn LlmProvider,
-    user: &User,
+#[inline(never)]
+async fn load_routing_context(firm_id: i64, routing_mode: &str) -> laravel::Result<RunRoutingContext> {
+    let firm = Firm::find(firm_id).await?;
+    let firm_settings = firm.as_ref().map(FirmRoutingSettings::from_firm).unwrap_or_default();
+    let usage = FirmMonthlyUsage::load(firm_id).await?;
+    let auto_run_read_only = firm
+        .as_ref()
+        .and_then(|f| f.public_site_identity.as_ref())
+        .is_some_and(|identity| identity.erp_ai_auto_run_read_only);
+    Ok(RunRoutingContext {
+        firm_settings,
+        usage,
+        user_mode: UserRoutingMode::from_str_name(routing_mode),
+        is_read_only: auto_run_read_only,
+        classified_complexity: None,
+    })
+}
+
+#[inline(never)]
+fn execute_run_with_budgets_and_connector<'a>(
+    provider: &'a dyn LlmProvider,
+    user: &'a User,
     mut run: AgentRun,
     budgets: RuntimeBudgets,
     connector_transport: Option<Arc<dyn crate::services::connectors::ConnectorTransport>>,
-) -> laravel::Result<AgentRun> {
-    let deadline = Instant::now() + budgets.run_timeout;
-    let tokens_used = Arc::new(AtomicU64::new(run.tokens_used.max(0) as u64));
-    let prompt = run.prompt_encrypted.as_str().to_string();
-    let linked_case_id = run.legal_case_id;
+) -> Pin<Box<dyn Future<Output = laravel::Result<AgentRun>> + Send + 'a>> {
+    Box::pin(async move {
+        let deadline = Instant::now() + budgets.run_timeout;
+        let tokens_used = Arc::new(AtomicU64::new(run.tokens_used.max(0) as u64));
+        let prompt = run.prompt_encrypted.as_str().to_string();
+        let linked_case_id = run.legal_case_id;
 
-    let Some((attachments, subtasks, allow_proposals)) = Box::pin(prepare_and_orchestrate(
-        provider,
-        user,
-        &mut run,
-        &prompt,
-        linked_case_id,
-        &budgets,
-        &tokens_used,
-        deadline,
-    ))
-    .await?
-    else {
-        return Ok(run);
-    };
-    let semaphore = Arc::new(Semaphore::new(budgets.max_concurrent_subtasks.max(1)));
-    let futures: Vec<Pin<Box<dyn Future<Output = SubtaskOutcome> + Send + '_>>> = subtasks
-        .into_iter()
-        .map(|(subtask, item)| {
-            let permit_sem = semaphore.clone();
-            let tokens = tokens_used.clone();
-            let b = budgets.clone();
-            let ct = connector_transport.clone();
-            let run_ref = &run;
-            Box::pin(async move {
-                let _permit = permit_sem.acquire().await.expect("semaphore open");
-                Box::pin(run_subtask(
-                    provider,
-                    user,
-                    run_ref,
-                    subtask,
-                    item.agent_type,
-                    &item.objective,
-                    linked_case_id,
-                    allow_proposals,
-                    &b,
-                    ct,
-                    &tokens,
-                    deadline,
-                ))
-                .await
-            }) as Pin<Box<dyn Future<Output = SubtaskOutcome> + Send + '_>>
-        })
-        .collect();
+        let mut routing = load_routing_context(run.firm_id, &run.routing_mode).await?;
 
-    let outcomes = join_all(futures).await;
+        let Some((attachments, subtasks, allow_proposals)) = Box::pin(prepare_and_orchestrate(
+            provider,
+            user,
+            &mut run,
+            &prompt,
+            linked_case_id,
+            &budgets,
+            &mut routing,
+            &tokens_used,
+            deadline,
+        ))
+        .await?
+        else {
+            return Ok(run);
+        };
+        routing.is_read_only = !allow_proposals;
+        let semaphore = Arc::new(Semaphore::new(budgets.max_concurrent_subtasks.max(1)));
+        let futures: Vec<Pin<Box<dyn Future<Output = SubtaskOutcome> + Send + '_>>> = subtasks
+            .into_iter()
+            .map(|(subtask, item)| {
+                let permit_sem = semaphore.clone();
+                let tokens = tokens_used.clone();
+                let b = budgets.clone();
+                let ct = connector_transport.clone();
+                let r_ctx = routing.clone();
+                let run_ref = &run;
+                Box::pin(async move {
+                    let _permit = permit_sem.acquire().await.expect("semaphore open");
+                    run_subtask(
+                        provider,
+                        user,
+                        run_ref,
+                        subtask,
+                        item.agent_type,
+                        &item.objective,
+                        linked_case_id,
+                        allow_proposals,
+                        &b,
+                        &r_ctx,
+                        ct,
+                        &tokens,
+                        deadline,
+                    )
+                    .await
+                }) as Pin<Box<dyn Future<Output = SubtaskOutcome> + Send + '_>>
+            })
+            .collect();
 
-    Box::pin(synthesize_and_finish(
-        provider,
-        run,
-        &prompt,
-        &outcomes,
-        &attachments,
-        &budgets,
-        &tokens_used,
-        deadline,
-    ))
-    .await
+        let outcomes = join_all(futures).await;
+
+        Box::pin(synthesize_and_finish(
+            provider,
+            run,
+            &prompt,
+            &outcomes,
+            &attachments,
+            &budgets,
+            &routing,
+            &tokens_used,
+            deadline,
+        ))
+        .await
+    })
 }
 
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-async fn prepare_and_orchestrate(
-    provider: &dyn LlmProvider,
-    user: &User,
-    run: &mut AgentRun,
-    prompt: &str,
+fn prepare_and_orchestrate<'a>(
+    provider: &'a dyn LlmProvider,
+    user: &'a User,
+    run: &'a mut AgentRun,
+    prompt: &'a str,
     linked_case_id: Option<i64>,
-    budgets: &RuntimeBudgets,
-    tokens_used: &Arc<AtomicU64>,
+    budgets: &'a RuntimeBudgets,
+    routing: &'a mut RunRoutingContext,
+    tokens_used: &'a Arc<AtomicU64>,
     deadline: Instant,
-) -> laravel::Result<Option<(LoadedAttachments, Vec<(AgentSubtask, SubtaskPlan)>, bool)>> {
-    if !Box::pin(persist_run_start(run)).await? {
-        return Ok(None);
-    }
-
-    let attachments = match Box::pin(load_run_attachments(user, run)).await {
-        Ok(loaded) => loaded,
-        Err(code) => {
-            mark_run_failed(run, &code, tokens_used.load(Ordering::Relaxed)).await?;
+) -> Pin<Box<dyn Future<Output = laravel::Result<Option<OrchestratedRun>>> + Send + 'a>> {
+    Box::pin(async move {
+        if !Box::pin(persist_run_start(run)).await? {
             return Ok(None);
         }
-    };
 
-    let Some(prepared) = Box::pin(prepare_plan(
-        provider,
-        run,
-        prompt,
-        linked_case_id,
-        &attachments,
-        budgets,
-        tokens_used,
-        deadline,
-    ))
-    .await?
-    else {
-        return Ok(None);
-    };
+        let attachments = match Box::pin(load_run_attachments(user, run)).await {
+            Ok(loaded) => loaded,
+            Err(code) => {
+                mark_run_failed(run, &code, tokens_used.load(Ordering::Relaxed)).await?;
+                return Ok(None);
+            }
+        };
 
-    let allow_proposals = prepared.allow_proposals;
-    let plan = prepared.subtasks;
-    let mut subtasks = Vec::with_capacity(plan.len());
-    for item in &plan {
-        let subtask = create!(AgentSubtask {
+        let Some(prepared) = Box::pin(prepare_plan(
+            provider,
+            run,
+            prompt,
+            linked_case_id,
+            &attachments,
+            budgets,
+            routing,
+            tokens_used,
+            deadline,
+        ))
+        .await?
+        else {
+            return Ok(None);
+        };
+
+        let allow_proposals = prepared.allow_proposals;
+        let plan = prepared.subtasks;
+        let mut subtasks = Vec::with_capacity(plan.len());
+        for item in &plan {
+            let subtask = create!(AgentSubtask {
+                firm_id: run.firm_id,
+                run_id: run.id,
+                agent_type: item.agent_type.as_str().to_string(),
+                status: SUBTASK_STATUS_QUEUED.to_string(),
+                objective_encrypted: item.objective.clone(),
+                steps_used: 0,
+                tokens_used: 0,
+            })
+            .await?;
+            subtasks.push((subtask, item.clone()));
+        }
+
+        Ok(Some((attachments, subtasks, allow_proposals)))
+    })
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn synthesize_and_finish<'a>(
+    provider: &'a dyn LlmProvider,
+    mut run: AgentRun,
+    prompt: &'a str,
+    outcomes: &'a [SubtaskOutcome],
+    attachments: &'a LoadedAttachments,
+    budgets: &'a RuntimeBudgets,
+    routing: &'a RunRoutingContext,
+    tokens_used: &'a Arc<AtomicU64>,
+    deadline: Instant,
+) -> Pin<Box<dyn Future<Output = laravel::Result<AgentRun>> + Send + 'a>> {
+    Box::pin(async move {
+        let any_succeeded = outcomes.iter().any(|o| o.succeeded);
+        let any_failed = outcomes.iter().any(|o| !o.succeeded);
+
+        if !any_succeeded {
+            return Box::pin(fail_run(
+                run,
+                "all_subtasks_failed",
+                tokens_used.load(Ordering::Relaxed),
+            ))
+            .await;
+        }
+
+        let mut all_citations = Vec::new();
+        for outcome in outcomes {
+            all_citations.extend(outcome.citations.clone());
+        }
+
+        let synthesis = match Box::pin(run_synthesiser(
+            provider,
+            &run,
+            prompt,
+            outcomes,
+            attachments,
+            budgets,
+            routing,
+            tokens_used,
+            deadline,
+        ))
+        .await
+        {
+            Ok(text) => text,
+            Err(code) => {
+                return Box::pin(fail_run(run, &code, tokens_used.load(Ordering::Relaxed))).await;
+            }
+        };
+
+        let stored_citations = extract_citations(&synthesis, &all_citations);
+        let citations_json = serde_json::to_string(&stored_citations).unwrap_or_else(|_| "{}".to_string());
+        let final_status = if any_failed {
+            RUN_STATUS_PARTIAL
+        } else {
+            RUN_STATUS_COMPLETED
+        };
+
+        Box::pin(persist_run_completion(
+            &mut run,
+            final_status,
+            synthesis,
+            citations_json,
+            tokens_used.load(Ordering::Relaxed) as i64,
+        ))
+        .await?;
+
+        Ok(run)
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prepare_plan<'a>(
+    provider: &'a dyn LlmProvider,
+    run: &'a mut AgentRun,
+    prompt: &'a str,
+    linked_case_id: Option<i64>,
+    attachments: &'a LoadedAttachments,
+    budgets: &'a RuntimeBudgets,
+    routing: &'a mut RunRoutingContext,
+    tokens_used: &'a AtomicU64,
+    deadline: Instant,
+) -> Pin<Box<dyn Future<Output = laravel::Result<Option<PreparedPlan>>> + Send + 'a>> {
+    Box::pin(async move {
+        if run.plan_approved_at.is_some() {
+            let Some(raw_plan) = run.plan_json_encrypted.as_deref() else {
+                mark_run_failed(run, "invalid_plan", tokens_used.load(Ordering::Relaxed)).await?;
+                return Ok(None);
+            };
+            let Ok(parsed) = serde_json::from_str::<Vec<SubtaskPlan>>(raw_plan) else {
+                mark_run_failed(run, "invalid_plan", tokens_used.load(Ordering::Relaxed)).await?;
+                return Ok(None);
+            };
+            if parsed.is_empty() || parsed.len() > budgets.max_subtasks {
+                mark_run_failed(run, "invalid_plan", tokens_used.load(Ordering::Relaxed)).await?;
+                return Ok(None);
+            }
+            return Ok(Some(PreparedPlan {
+                subtasks: parsed,
+                allow_proposals: !run.plan_auto_approved,
+            }));
+        }
+
+        let plan = match Box::pin(run_orchestrator(
+            provider,
+            run,
+            prompt,
+            linked_case_id,
+            attachments,
+            budgets,
+            routing,
+            tokens_used,
+            deadline,
+        ))
+        .await
+        {
+            Ok(plan) => plan,
+            Err(code) => {
+                mark_run_failed(run, &code, tokens_used.load(Ordering::Relaxed)).await?;
+                return Ok(None);
+            }
+        };
+
+        let plan_json = serde_json::to_string(&plan).unwrap_or_else(|_| "[]".to_string());
+        let next_revision = run.plan_revision + 1;
+
+        create!(AgentPlanRevision {
             firm_id: run.firm_id,
             run_id: run.id,
-            agent_type: item.agent_type.as_str().to_string(),
-            status: SUBTASK_STATUS_QUEUED.to_string(),
-            objective_encrypted: item.objective.clone(),
-            steps_used: 0,
-            tokens_used: 0,
+            user_id: run.user_id,
+            revision: next_revision,
+            action: "planned".to_string(),
+            before_plan_encrypted: None::<String>,
+            after_plan_encrypted: plan_json.clone(),
+            created_at: laravel::now().timestamp(),
         })
         .await?;
-        subtasks.push((subtask, item.clone()));
-    }
 
-    Ok(Some((attachments, subtasks, allow_proposals)))
-}
-
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-async fn synthesize_and_finish(
-    provider: &dyn LlmProvider,
-    mut run: AgentRun,
-    prompt: &str,
-    outcomes: &[SubtaskOutcome],
-    attachments: &LoadedAttachments,
-    budgets: &RuntimeBudgets,
-    tokens_used: &Arc<AtomicU64>,
-    deadline: Instant,
-) -> laravel::Result<AgentRun> {
-    let any_succeeded = outcomes.iter().any(|o| o.succeeded);
-    let any_failed = outcomes.iter().any(|o| !o.succeeded);
-
-    if !any_succeeded {
-        return Box::pin(fail_run(
-            run,
-            "all_subtasks_failed",
-            tokens_used.load(Ordering::Relaxed),
-        ))
-        .await;
-    }
-
-    let mut all_citations = Vec::new();
-    for outcome in outcomes {
-        all_citations.extend(outcome.citations.clone());
-    }
-
-    let synthesis = match Box::pin(run_synthesiser(
-        provider,
-        &run,
-        prompt,
-        outcomes,
-        attachments,
-        budgets,
-        tokens_used,
-        deadline,
-    ))
-    .await
-    {
-        Ok(text) => text,
-        Err(code) => {
-            return Box::pin(fail_run(run, &code, tokens_used.load(Ordering::Relaxed))).await;
-        }
-    };
-
-    let stored_citations = extract_citations(&synthesis, &all_citations);
-    let citations_json = serde_json::to_string(&stored_citations).unwrap_or_else(|_| "{}".to_string());
-    let final_status = if any_failed {
-        RUN_STATUS_PARTIAL
-    } else {
-        RUN_STATUS_COMPLETED
-    };
-
-    Box::pin(persist_run_completion(
-        &mut run,
-        final_status,
-        synthesis,
-        citations_json,
-        tokens_used.load(Ordering::Relaxed) as i64,
-    ))
-    .await?;
-
-    Ok(run)
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn prepare_plan(
-    provider: &dyn LlmProvider,
-    run: &mut AgentRun,
-    prompt: &str,
-    linked_case_id: Option<i64>,
-    attachments: &LoadedAttachments,
-    budgets: &RuntimeBudgets,
-    tokens_used: &AtomicU64,
-    deadline: Instant,
-) -> laravel::Result<Option<PreparedPlan>> {
-    if run.plan_approved_at.is_some() {
-        let Some(raw_plan) = run.plan_json_encrypted.as_deref() else {
-            mark_run_failed(run, "invalid_plan", tokens_used.load(Ordering::Relaxed)).await?;
-            return Ok(None);
-        };
-        let Ok(parsed) = serde_json::from_str::<Vec<SubtaskPlan>>(raw_plan) else {
-            mark_run_failed(run, "invalid_plan", tokens_used.load(Ordering::Relaxed)).await?;
-            return Ok(None);
-        };
-        if parsed.is_empty() || parsed.len() > budgets.max_subtasks {
-            mark_run_failed(run, "invalid_plan", tokens_used.load(Ordering::Relaxed)).await?;
+        if !firm_auto_run_read_only(run.firm_id).await? {
+            update!(run {
+                status: RUN_STATUS_AWAITING_APPROVAL.to_string(),
+                plan_json_encrypted: Some(plan_json),
+                plan_revision: next_revision,
+                tokens_used: tokens_used.load(Ordering::Relaxed) as i64,
+            })
+            .await?;
             return Ok(None);
         }
-        return Ok(Some(PreparedPlan {
-            subtasks: parsed,
-            allow_proposals: !run.plan_auto_approved,
-        }));
-    }
 
-    let plan = match Box::pin(run_orchestrator(
-        provider,
-        run,
-        prompt,
-        linked_case_id,
-        attachments,
-        budgets,
-        tokens_used,
-        deadline,
-    ))
-    .await
-    {
-        Ok(plan) => plan,
-        Err(code) => {
-            mark_run_failed(run, &code, tokens_used.load(Ordering::Relaxed)).await?;
-            return Ok(None);
-        }
-    };
-
-    let plan_json = serde_json::to_string(&plan).unwrap_or_else(|_| "[]".to_string());
-    let next_revision = run.plan_revision + 1;
-
-    create!(AgentPlanRevision {
-        firm_id: run.firm_id,
-        run_id: run.id,
-        user_id: run.user_id,
-        revision: next_revision,
-        action: "planned".to_string(),
-        before_plan_encrypted: None::<String>,
-        after_plan_encrypted: plan_json.clone(),
-        created_at: laravel::now().timestamp(),
-    })
-    .await?;
-
-    if !firm_auto_run_read_only(run.firm_id).await? {
+        let approved_at = laravel::now().timestamp();
         update!(run {
-            status: RUN_STATUS_AWAITING_APPROVAL.to_string(),
             plan_json_encrypted: Some(plan_json),
             plan_revision: next_revision,
-            tokens_used: tokens_used.load(Ordering::Relaxed) as i64,
+            plan_approved_by_id: Some(run.user_id),
+            plan_approved_at: Some(approved_at),
+            plan_auto_approved: true,
         })
         .await?;
-        return Ok(None);
-    }
-
-    let approved_at = laravel::now().timestamp();
-    update!(run {
-        plan_json_encrypted: Some(plan_json),
-        plan_revision: next_revision,
-        plan_approved_by_id: Some(run.user_id),
-        plan_approved_at: Some(approved_at),
-        plan_auto_approved: true,
+        Ok(Some(PreparedPlan {
+            subtasks: plan,
+            allow_proposals: false,
+        }))
     })
-    .await?;
-    Ok(Some(PreparedPlan {
-        subtasks: plan,
-        allow_proposals: false,
-    }))
 }
 
 #[inline(never)]
@@ -595,92 +655,201 @@ fn build_user_message(text: String, attachment_parts: &[ContentPart]) -> AgentMe
 
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-async fn run_orchestrator(
-    provider: &dyn LlmProvider,
-    run: &AgentRun,
-    prompt: &str,
+fn run_orchestrator<'a>(
+    provider: &'a dyn LlmProvider,
+    run: &'a AgentRun,
+    prompt: &'a str,
     linked_case_id: Option<i64>,
-    attachments: &LoadedAttachments,
-    budgets: &RuntimeBudgets,
-    tokens_used: &AtomicU64,
+    attachments: &'a LoadedAttachments,
+    budgets: &'a RuntimeBudgets,
+    routing: &'a mut RunRoutingContext,
+    tokens_used: &'a AtomicU64,
     deadline: Instant,
-) -> Result<Vec<SubtaskPlan>, String> {
-    if tokens_used.load(Ordering::Relaxed) >= budgets.token_budget {
-        return Err("token_budget_exceeded".to_string());
-    }
-    let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-        return Err("time_budget_exceeded".to_string());
-    };
+) -> Pin<Box<dyn Future<Output = Result<Vec<SubtaskPlan>, String>> + Send + 'a>> {
+    Box::pin(async move {
+        if tokens_used.load(Ordering::Relaxed) >= budgets.token_budget {
+            return Err("token_budget_exceeded".to_string());
+        }
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            return Err("time_budget_exceeded".to_string());
+        };
 
-    let system_prompt = "Você é o orquestrador do Assistente jurídico do ActaZ. Divida a solicitação em 1 a 4 \
+        let has_attachments = !attachments.parts.is_empty();
+        if routing.firm_settings.classifier_enabled
+            && matches!(routing.user_mode, None | Some(UserRoutingMode::Automatico))
+        {
+            let usage_now = live_usage(&routing.usage, tokens_used);
+            match Box::pin(agent_routing::classify_prompt(
+                provider,
+                prompt,
+                has_attachments,
+                &routing.firm_settings,
+                &usage_now,
+            ))
+            .await
+            {
+                Ok(outcome) => {
+                    let fallback_used = did_fallback(outcome.decision.tier, &outcome.completion);
+                    let _ = Box::pin(record_agent_message(
+                        run.firm_id,
+                        run.session_id,
+                        run.id,
+                        None,
+                        "classifier",
+                        &RoutingPurpose::Classificador.as_str(),
+                        &outcome.decision,
+                        fallback_used,
+                        outcome.latency_ms,
+                        &outcome.completion,
+                        None,
+                        tokens_used,
+                    ))
+                    .await;
+                    routing.classified_complexity = Some(outcome.complexity);
+                }
+                Err(failure) => {
+                    let finish_reason = if matches!(failure.error, LlmError::Timeout | LlmError::CallBudgetExceeded) {
+                        "timeout"
+                    } else {
+                        "error"
+                    };
+                    let _ = Box::pin(record_failed_agent_message(
+                        run.firm_id,
+                        run.session_id,
+                        run.id,
+                        None,
+                        "classifier",
+                        &RoutingPurpose::Classificador.as_str(),
+                        &failure.decision,
+                        failure.latency_ms,
+                        finish_reason,
+                        None,
+                    ))
+                    .await;
+                }
+            }
+        }
+
+        let user_msg = match linked_case_id {
+            Some(id) => format!("Processo vinculado: ID {id}\nSolicitação: {prompt}"),
+            None => format!("Solicitação: {prompt}"),
+        };
+        let features = RoutingFeatures {
+            estimated_input_chars: user_msg.len(),
+            has_attachments,
+            tool_steps_used: 0,
+            retry_count: 0,
+            user_mode: routing.user_mode,
+            is_read_only: routing.is_read_only,
+            classified_complexity: routing.classified_complexity,
+            ..Default::default()
+        };
+        let purpose = RoutingPurpose::Orquestrador;
+        let usage_now = live_usage(&routing.usage, tokens_used);
+        let decision = agent_routing::select(&purpose, &features, &routing.firm_settings, &usage_now)
+            .map_err(|blocked| blocked.error_code().to_string())?;
+
+        let system_prompt = "Você é o orquestrador do Assistente jurídico do ActaZ. Divida a solicitação em 1 a 4 \
         subtarefas paralelas usando apenas os tipos: `processo`, `prazos`, `financeiro`, `documentos`. \
         Responda exclusivamente em JSON válido no formato {\"subtasks\":[{\"agent_type\":\"...\",\"objective\":\"...\"}]}.";
-    let user_msg = match linked_case_id {
-        Some(id) => format!("Processo vinculado: ID {id}\nSolicitação: {prompt}"),
-        None => format!("Solicitação: {prompt}"),
-    };
 
-    let request = CompletionRequest {
-        tier: ModelTier::Balanced,
-        turns: vec![
-            AgentTurn::Message(AgentMessage::text(MessageRole::System, system_prompt)),
-            AgentTurn::Message(build_user_message(user_msg, &attachments.parts)),
-        ],
-        tools: Vec::new(),
-        options: CompletionOptions {
-            response_mime_type: Some("application/json".to_string()),
-            response_schema: Some(json!({
-                "type": "object",
-                "properties": {
-                    "subtasks": {
-                        "type": "array",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "agent_type": { "type": "string" },
-                                "objective": { "type": "string" }
-                            },
-                            "required": ["agent_type", "objective"]
+        let request = CompletionRequest {
+            tier: decision.tier,
+            turns: vec![
+                AgentTurn::Message(AgentMessage::text(MessageRole::System, system_prompt)),
+                AgentTurn::Message(build_user_message(user_msg, &attachments.parts)),
+            ],
+            tools: Vec::new(),
+            options: CompletionOptions {
+                response_mime_type: Some("application/json".to_string()),
+                response_schema: Some(json!({
+                    "type": "object",
+                    "properties": {
+                        "subtasks": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "agent_type": { "type": "string" },
+                                    "objective": { "type": "string" }
+                                },
+                                "required": ["agent_type", "objective"]
+                            }
                         }
-                    }
-                },
-                "required": ["subtasks"]
-            })),
-            ..Default::default()
-        },
-    };
+                    },
+                    "required": ["subtasks"]
+                })),
+                ..Default::default()
+            },
+        };
 
-    let call_started = Instant::now();
-    let completion = match Box::pin(tokio::time::timeout(remaining, provider.complete(&request))).await {
-        Ok(Ok(c)) => c,
-        Ok(Err(_)) => return Err("provider_error".to_string()),
-        Err(_) => return Err("time_budget_exceeded".to_string()),
-    };
-    let latency_ms = call_started.elapsed().as_millis() as i64;
+        let call_started = Instant::now();
+        let completion = match Box::pin(tokio::time::timeout(remaining, provider.complete(&request))).await {
+            Ok(Ok(c)) => c,
+            Ok(Err(_)) => {
+                let latency_ms = call_started.elapsed().as_millis() as i64;
+                let _ = Box::pin(record_failed_agent_message(
+                    run.firm_id,
+                    run.session_id,
+                    run.id,
+                    None,
+                    "orchestrator",
+                    &purpose.as_str(),
+                    &decision,
+                    latency_ms,
+                    "error",
+                    attachments.audit_json.clone(),
+                ))
+                .await;
+                return Err("provider_error".to_string());
+            }
+            Err(_) => {
+                let latency_ms = call_started.elapsed().as_millis() as i64;
+                let _ = Box::pin(record_failed_agent_message(
+                    run.firm_id,
+                    run.session_id,
+                    run.id,
+                    None,
+                    "orchestrator",
+                    &purpose.as_str(),
+                    &decision,
+                    latency_ms,
+                    "timeout",
+                    attachments.audit_json.clone(),
+                ))
+                .await;
+                return Err("time_budget_exceeded".to_string());
+            }
+        };
+        let latency_ms = call_started.elapsed().as_millis() as i64;
+        let fallback_used = did_fallback(decision.tier, &completion);
 
-    Box::pin(record_agent_message(
-        run.firm_id,
-        run.session_id,
-        run.id,
-        None,
-        "orchestrator",
-        tier_label(request.tier),
-        latency_ms,
-        &completion,
-        attachments.audit_json.clone(),
-        tokens_used,
-    ))
-    .await
-    .map_err(|_| "persistence_error".to_string())?;
+        Box::pin(record_agent_message(
+            run.firm_id,
+            run.session_id,
+            run.id,
+            None,
+            "orchestrator",
+            &purpose.as_str(),
+            &decision,
+            fallback_used,
+            latency_ms,
+            &completion,
+            attachments.audit_json.clone(),
+            tokens_used,
+        ))
+        .await
+        .map_err(|_| "persistence_error".to_string())?;
 
-    let mut parsed = parse_plan(&completion.content, budgets.max_subtasks);
-    if parsed.is_empty() {
-        parsed.push(SubtaskPlan {
-            agent_type: SubagentType::Processo,
-            objective: prompt.to_string(),
-        });
-    }
-    Ok(parsed)
+        let mut parsed = parse_plan(&completion.content, budgets.max_subtasks);
+        if parsed.is_empty() {
+            parsed.push(SubtaskPlan {
+                agent_type: SubagentType::Processo,
+                objective: prompt.to_string(),
+            });
+        }
+        Ok(parsed)
+    })
 }
 
 fn parse_plan(raw: &str, max_subtasks: usize) -> Vec<SubtaskPlan> {
@@ -701,34 +870,183 @@ fn parse_plan(raw: &str, max_subtasks: usize) -> Vec<SubtaskPlan> {
         .collect()
 }
 
+struct AttemptResult {
+    outcome: Option<SubtaskOutcome>,
+    should_escalate: bool,
+    failure_reason: String,
+    steps_used: i32,
+    tokens_used: u64,
+}
+
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn run_subtask<'a>(
+fn call_subtask_llm<'a>(
+    provider: &'a dyn LlmProvider,
+    run: &'a AgentRun,
+    subtask_id: i64,
+    decision: &'a RoutingDecision,
+    purpose_str: &'a str,
+    turns: Vec<AgentTurn>,
+    tools: Vec<crate::services::agents::ToolDefinition>,
+    remaining: Duration,
+    run_tokens_used: &'a AtomicU64,
+    can_escalate: bool,
+) -> Pin<Box<dyn Future<Output = Result<AgentCompletion, SubtaskLlmFailure>> + Send + 'a>> {
+    Box::pin(async move {
+        let request = CompletionRequest {
+            tier: decision.tier,
+            turns,
+            tools,
+            options: Default::default(),
+        };
+        let call_started = Instant::now();
+        let completion = match Box::pin(tokio::time::timeout(remaining, provider.complete(&request))).await {
+            Ok(Ok(c)) => c,
+            Ok(Err(err)) => {
+                let latency_ms = call_started.elapsed().as_millis() as i64;
+                let _ = Box::pin(record_failed_agent_message(
+                    run.firm_id,
+                    run.session_id,
+                    run.id,
+                    Some(subtask_id),
+                    "subagent",
+                    purpose_str,
+                    decision,
+                    latency_ms,
+                    "error",
+                    None,
+                ))
+                .await;
+                return Err(SubtaskLlmFailure {
+                    should_escalate: can_escalate
+                        && matches!(err, LlmError::InvalidResponse | LlmError::InvalidToolCalls),
+                    reason: format!("Falha no provedor: {err}"),
+                });
+            }
+            Err(_) => {
+                let latency_ms = call_started.elapsed().as_millis() as i64;
+                let _ = Box::pin(record_failed_agent_message(
+                    run.firm_id,
+                    run.session_id,
+                    run.id,
+                    Some(subtask_id),
+                    "subagent",
+                    purpose_str,
+                    decision,
+                    latency_ms,
+                    "timeout",
+                    None,
+                ))
+                .await;
+                return Err(SubtaskLlmFailure {
+                    should_escalate: false,
+                    reason: "Tempo limite excedido.".to_string(),
+                });
+            }
+        };
+        let latency_ms = call_started.elapsed().as_millis() as i64;
+        let fallback_used = did_fallback(decision.tier, &completion);
+
+        if let Err(err) = Box::pin(record_agent_message(
+            run.firm_id,
+            run.session_id,
+            run.id,
+            Some(subtask_id),
+            "subagent",
+            purpose_str,
+            decision,
+            fallback_used,
+            latency_ms,
+            &completion,
+            None,
+            run_tokens_used,
+        ))
+        .await
+        {
+            return Err(SubtaskLlmFailure {
+                should_escalate: false,
+                reason: format!("Erro ao registrar mensagem: {err}"),
+            });
+        }
+
+        Ok(completion)
+    })
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn run_tool_calls<'a>(
+    user: &'a User,
+    firm_id: i64,
+    run_id: i64,
+    subtask_id: i64,
+    agent_type: SubagentType,
+    linked_case_id: Option<i64>,
+    provider: &'a dyn LlmProvider,
+    connector_transport: Option<Arc<dyn crate::services::connectors::ConnectorTransport>>,
+    calls: &'a [crate::services::agents::ToolCall],
+    allow_proposals: bool,
+    turns: &'a mut Vec<AgentTurn>,
+    citations: &'a mut Vec<ToolCitation>,
+) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
+    Box::pin(async move {
+        let embedding_model = laravel::config().section::<Gemini>().embedding_model();
+        for call in calls {
+            match Box::pin(execute_tool_with_mode_and_connector(
+                user,
+                firm_id,
+                run_id,
+                subtask_id,
+                agent_type,
+                linked_case_id,
+                provider,
+                &embedding_model,
+                connector_transport.clone(),
+                call,
+                allow_proposals,
+            ))
+            .await
+            {
+                Ok(output) => {
+                    citations.extend(output.citations);
+                    turns.push(AgentTurn::ToolResult {
+                        call_id: call.id.clone(),
+                        name: call.name.clone(),
+                        result: output.result,
+                    });
+                }
+                Err(err) => {
+                    return Err(format!("Erro na ferramenta {}: {err}", call.name));
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn run_subtask_attempt<'a>(
     provider: &'a dyn LlmProvider,
     user: &'a User,
     run: &'a AgentRun,
-    mut subtask: AgentSubtask,
+    subtask: &'a mut AgentSubtask,
     agent_type: SubagentType,
-    objective: &'a str,
+    user_prompt: &'a str,
     linked_case_id: Option<i64>,
     allow_proposals: bool,
     budgets: &'a RuntimeBudgets,
+    decision: &'a RoutingDecision,
+    purpose_str: &'a str,
     connector_transport: Option<Arc<dyn crate::services::connectors::ConnectorTransport>>,
     run_tokens_used: &'a AtomicU64,
     deadline: Instant,
-) -> Pin<Box<dyn Future<Output = SubtaskOutcome> + Send + 'a>> {
+    can_escalate: bool,
+) -> Pin<Box<dyn Future<Output = AttemptResult> + Send + 'a>> {
     Box::pin(async move {
-        if let Err(err) = Box::pin(mark_subtask_running(&mut subtask)).await {
-            return failed_subtask_outcome(subtask.id, agent_type, format!("Erro interno: {err}"));
-        }
-
-        let user_prompt = match linked_case_id {
-            Some(id) => format!("Processo vinculado (legal_case_id): {id}\nObjetivo: {objective}"),
-            None => objective.to_string(),
-        };
         let mut turns = vec![
             AgentTurn::Message(AgentMessage::text(MessageRole::System, agent_type.system_prompt())),
-            AgentTurn::Message(AgentMessage::text(MessageRole::User, user_prompt)),
+            AgentTurn::Message(AgentMessage::text(MessageRole::User, user_prompt.to_string())),
         ];
         let tools = if allow_proposals {
             tool_definitions_for(agent_type)
@@ -736,115 +1054,95 @@ fn run_subtask<'a>(
             read_only_tool_definitions_for(agent_type)
         };
         let mut citations = Vec::new();
-        let mut subtask_tokens: u64 = 0;
+        let mut attempt_tokens: u64 = 0;
+        let mut attempt_steps: i32 = 0;
 
         for step in 0..budgets.max_tool_steps {
             if run_tokens_used.load(Ordering::Relaxed) >= budgets.token_budget {
-                return mark_subtask_failed(
-                    subtask,
-                    agent_type,
-                    "Orçamento de tokens excedido.",
-                    step as i32,
-                    subtask_tokens,
-                )
-                .await;
+                return AttemptResult {
+                    outcome: None,
+                    should_escalate: false,
+                    failure_reason: "Orçamento de tokens excedido.".to_string(),
+                    steps_used: attempt_steps,
+                    tokens_used: attempt_tokens,
+                };
             }
             let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-                return mark_subtask_failed(
-                    subtask,
-                    agent_type,
-                    "Tempo limite excedido.",
-                    step as i32,
-                    subtask_tokens,
-                )
-                .await;
+                return AttemptResult {
+                    outcome: None,
+                    should_escalate: false,
+                    failure_reason: "Tempo limite excedido.".to_string(),
+                    steps_used: attempt_steps,
+                    tokens_used: attempt_tokens,
+                };
             };
 
-            let request = CompletionRequest {
-                tier: ModelTier::Fast,
-                turns: turns.clone(),
-                tools: tools.clone(),
-                options: Default::default(),
-            };
-            let call_started = Instant::now();
-            let completion = match Box::pin(tokio::time::timeout(remaining, provider.complete(&request))).await {
-                Ok(Ok(c)) => c,
-                Ok(Err(err)) => {
-                    return mark_subtask_failed(
-                        subtask,
-                        agent_type,
-                        &format!("Falha no provedor: {err}"),
-                        step as i32,
-                        subtask_tokens,
-                    )
-                    .await;
-                }
-                Err(_) => {
-                    return mark_subtask_failed(
-                        subtask,
-                        agent_type,
-                        "Tempo limite excedido.",
-                        step as i32,
-                        subtask_tokens,
-                    )
-                    .await;
-                }
-            };
-            let latency_ms = call_started.elapsed().as_millis() as i64;
-
-            let added = completion.usage.as_ref().and_then(|u| u.total_tokens).unwrap_or(0);
-            subtask_tokens += added;
-
-            if let Err(err) = Box::pin(record_agent_message(
-                run.firm_id,
-                run.session_id,
-                run.id,
-                Some(subtask.id),
-                "subagent",
-                tier_label(request.tier),
-                latency_ms,
-                &completion,
-                None,
+            let completion = match call_subtask_llm(
+                provider,
+                run,
+                subtask.id,
+                decision,
+                purpose_str,
+                turns.clone(),
+                tools.clone(),
+                remaining,
                 run_tokens_used,
-            ))
+                can_escalate,
+            )
             .await
             {
-                return mark_subtask_failed(
-                    subtask,
-                    agent_type,
-                    &format!("Erro ao registrar mensagem: {err}"),
-                    step as i32 + 1,
-                    subtask_tokens,
-                )
-                .await;
-            }
+                Ok(c) => c,
+                Err(SubtaskLlmFailure {
+                    should_escalate,
+                    reason,
+                }) => {
+                    return AttemptResult {
+                        outcome: None,
+                        should_escalate,
+                        failure_reason: reason,
+                        steps_used: attempt_steps,
+                        tokens_used: attempt_tokens,
+                    };
+                }
+            };
+
+            let added = completion.usage.as_ref().and_then(|u| u.total_tokens).unwrap_or(0);
+            attempt_tokens += added;
+            attempt_steps += 1;
 
             if completion.tool_calls.is_empty() {
-                Box::pin(mark_subtask_done(
-                    &mut subtask,
-                    completion.content.clone(),
-                    (step + 1) as i32,
-                    subtask_tokens as i64,
-                ))
-                .await;
-                return SubtaskOutcome {
-                    subtask_id: subtask.id,
-                    agent_type,
-                    succeeded: true,
-                    text: completion.content,
-                    citations,
+                if completion.content.trim().is_empty() {
+                    return AttemptResult {
+                        outcome: None,
+                        should_escalate: can_escalate,
+                        failure_reason: "Resposta vazia do provedor.".to_string(),
+                        steps_used: attempt_steps,
+                        tokens_used: attempt_tokens,
+                    };
+                }
+                return AttemptResult {
+                    outcome: Some(SubtaskOutcome {
+                        subtask_id: subtask.id,
+                        agent_type,
+                        succeeded: true,
+                        text: completion.content,
+                        citations,
+                    }),
+                    should_escalate: false,
+                    failure_reason: String::new(),
+                    steps_used: attempt_steps,
+                    tokens_used: attempt_tokens,
                 };
             }
 
             if step + 1 >= budgets.max_tool_steps {
-                return mark_subtask_failed(
-                    subtask,
-                    agent_type,
-                    "Limite de passos de ferramentas atingido.",
-                    (step + 1) as i32,
-                    subtask_tokens,
-                )
-                .await;
+                return AttemptResult {
+                    outcome: None,
+                    should_escalate: can_escalate,
+                    failure_reason: "Limite de passos de ferramentas atingido.".to_string(),
+                    steps_used: attempt_steps,
+                    tokens_used: attempt_tokens,
+                };
             }
 
             let continuation = completion.continuation.unwrap_or_else(|| ProviderContinuation {
@@ -858,50 +1156,157 @@ fn run_subtask<'a>(
                 continuation,
             });
 
-            let embedding_model = laravel::config().section::<Gemini>().embedding_model();
-            for call in &completion.tool_calls {
-                match Box::pin(execute_tool_with_mode_and_connector(
-                    user,
-                    run.firm_id,
-                    run.id,
-                    subtask.id,
-                    agent_type,
-                    linked_case_id,
-                    provider,
-                    &embedding_model,
-                    connector_transport.clone(),
-                    call,
-                    allow_proposals,
-                ))
-                .await
-                {
-                    Ok(output) => {
-                        citations.extend(output.citations);
-                        turns.push(AgentTurn::ToolResult {
-                            call_id: call.id.clone(),
-                            name: call.name.clone(),
-                            result: output.result,
-                        });
-                    }
-                    Err(err) => {
-                        return mark_subtask_failed(
-                            subtask,
-                            agent_type,
-                            &format!("Erro na ferramenta {}: {err}", call.name),
-                            (step + 1) as i32,
-                            subtask_tokens,
-                        )
-                        .await;
-                    }
+            if let Err(failure_reason) = run_tool_calls(
+                user,
+                run.firm_id,
+                run.id,
+                subtask.id,
+                agent_type,
+                linked_case_id,
+                provider,
+                connector_transport.clone(),
+                &completion.tool_calls,
+                allow_proposals,
+                &mut turns,
+                &mut citations,
+            )
+            .await
+            {
+                return AttemptResult {
+                    outcome: None,
+                    should_escalate: false,
+                    failure_reason,
+                    steps_used: attempt_steps,
+                    tokens_used: attempt_tokens,
+                };
+            }
+        }
+
+        AttemptResult {
+            outcome: None,
+            should_escalate: can_escalate,
+            failure_reason: "Limite de passos de ferramentas atingido.".to_string(),
+            steps_used: attempt_steps,
+            tokens_used: attempt_tokens,
+        }
+    })
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn run_subtask<'a>(
+    provider: &'a dyn LlmProvider,
+    user: &'a User,
+    run: &'a AgentRun,
+    mut subtask: AgentSubtask,
+    agent_type: SubagentType,
+    objective: &'a str,
+    linked_case_id: Option<i64>,
+    allow_proposals: bool,
+    budgets: &'a RuntimeBudgets,
+    routing: &'a RunRoutingContext,
+    connector_transport: Option<Arc<dyn crate::services::connectors::ConnectorTransport>>,
+    run_tokens_used: &'a AtomicU64,
+    deadline: Instant,
+) -> Pin<Box<dyn Future<Output = SubtaskOutcome> + Send + 'a>> {
+    Box::pin(async move {
+        if let Err(err) = Box::pin(mark_subtask_running(&mut subtask)).await {
+            return failed_subtask_outcome(subtask.id, agent_type, format!("Erro interno: {err}"));
+        }
+
+        let user_prompt = match linked_case_id {
+            Some(id) => format!("Processo vinculado (legal_case_id): {id}\nObjetivo: {objective}"),
+            None => objective.to_string(),
+        };
+        let purpose = RoutingPurpose::Subagente(agent_type);
+        let purpose_str = purpose.as_str();
+        let mut subtask_tokens: u64 = 0;
+        let mut total_steps_used: i32 = 0;
+        let mut prev_tier: Option<ModelTier> = None;
+        let mut last_failure_reason = String::from("Falha na execução da subtarefa.");
+
+        for retry_count in 0..=1usize {
+            let features = RoutingFeatures {
+                estimated_input_chars: user_prompt.len(),
+                has_attachments: false,
+                tool_steps_used: 0,
+                retry_count,
+                user_mode: routing.user_mode,
+                is_read_only: routing.is_read_only,
+                classified_complexity: routing.classified_complexity,
+                ..Default::default()
+            };
+            let usage_now = live_usage(&routing.usage, run_tokens_used);
+            let decision = match agent_routing::select(&purpose, &features, &routing.firm_settings, &usage_now) {
+                Ok(d) => d,
+                Err(blocked) => {
+                    return mark_subtask_failed(
+                        subtask,
+                        agent_type,
+                        blocked.pt_br_message(),
+                        total_steps_used,
+                        subtask_tokens,
+                    )
+                    .await;
                 }
+            };
+
+            if retry_count == 1 && prev_tier == Some(decision.tier) {
+                return mark_subtask_failed(
+                    subtask,
+                    agent_type,
+                    &last_failure_reason,
+                    total_steps_used,
+                    subtask_tokens,
+                )
+                .await;
+            }
+            prev_tier = Some(decision.tier);
+
+            let result = run_subtask_attempt(
+                provider,
+                user,
+                run,
+                &mut subtask,
+                agent_type,
+                &user_prompt,
+                linked_case_id,
+                allow_proposals,
+                budgets,
+                &decision,
+                &purpose_str,
+                connector_transport.clone(),
+                run_tokens_used,
+                deadline,
+                retry_count == 0,
+            )
+            .await;
+
+            subtask_tokens += result.tokens_used;
+            total_steps_used += result.steps_used;
+            last_failure_reason = result.failure_reason;
+
+            if let Some(outcome) = result.outcome {
+                Box::pin(mark_subtask_done(
+                    &mut subtask,
+                    outcome.text.clone(),
+                    total_steps_used,
+                    subtask_tokens as i64,
+                ))
+                .await;
+                return outcome;
+            }
+
+            if !result.should_escalate {
+                break;
             }
         }
 
         mark_subtask_failed(
             subtask,
             agent_type,
-            "Limite de passos de ferramentas atingido.",
-            budgets.max_tool_steps as i32,
+            &last_failure_reason,
+            total_steps_used,
             subtask_tokens,
         )
         .await
@@ -964,24 +1369,26 @@ fn failed_subtask_outcome(subtask_id: i64, agent_type: SubagentType, reason: Str
 
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-async fn run_synthesiser(
-    provider: &dyn LlmProvider,
-    run: &AgentRun,
-    prompt: &str,
-    outcomes: &[SubtaskOutcome],
-    attachments: &LoadedAttachments,
-    budgets: &RuntimeBudgets,
-    tokens_used: &AtomicU64,
+fn run_synthesiser<'a>(
+    provider: &'a dyn LlmProvider,
+    run: &'a AgentRun,
+    prompt: &'a str,
+    outcomes: &'a [SubtaskOutcome],
+    attachments: &'a LoadedAttachments,
+    budgets: &'a RuntimeBudgets,
+    routing: &'a RunRoutingContext,
+    tokens_used: &'a AtomicU64,
     deadline: Instant,
-) -> Result<String, String> {
-    if tokens_used.load(Ordering::Relaxed) >= budgets.token_budget {
-        return Err("token_budget_exceeded".to_string());
-    }
-    let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-        return Err("time_budget_exceeded".to_string());
-    };
+) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>> {
+    Box::pin(async move {
+        if tokens_used.load(Ordering::Relaxed) >= budgets.token_budget {
+            return Err("token_budget_exceeded".to_string());
+        }
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            return Err("time_budget_exceeded".to_string());
+        };
 
-    let system_prompt = "Você é o sintetizador do Assistente jurídico do ActaZ. Consolide os resultados dos \
+        let system_prompt = "Você é o sintetizador do Assistente jurídico do ActaZ. Consolide os resultados dos \
         subagentes em uma resposta clara em português do Brasil (pt-BR). \
         REGRAS OBRIGATÓRIAS:\n\
         1. Toda afirmação jurídica ou fática baseada em registros deve citar o identificador entre colchetes \
@@ -991,67 +1398,188 @@ async fn run_synthesiser(
         3. Se algum subagente falhou, informe claramente o que está faltando na resposta.\n\
         4. Apenas leia e proponha; nunca execute ou simule protocolamentos, envios ou assinaturas.";
 
-    let mut summary_input = format!("Pergunta do usuário: {prompt}\n\nResultados dos agentes:\n");
-    for outcome in outcomes {
-        if outcome.succeeded {
-            summary_input.push_str(&format!(
-                "- [{} #{}] Concluído:\n{}\n",
-                outcome.agent_type.as_str(),
-                outcome.subtask_id,
-                outcome.text
-            ));
-        } else {
-            summary_input.push_str(&format!(
-                "- [{} #{}] Falhou: {}\n",
-                outcome.agent_type.as_str(),
-                outcome.subtask_id,
-                outcome.text
-            ));
+        let mut summary_input = format!("Pergunta do usuário: {prompt}\n\nResultados dos agentes:\n");
+        for outcome in outcomes {
+            if outcome.succeeded {
+                summary_input.push_str(&format!(
+                    "- [{} #{}] Concluído:\n{}\n",
+                    outcome.agent_type.as_str(),
+                    outcome.subtask_id,
+                    outcome.text
+                ));
+            } else {
+                summary_input.push_str(&format!(
+                    "- [{} #{}] Falhou: {}\n",
+                    outcome.agent_type.as_str(),
+                    outcome.subtask_id,
+                    outcome.text
+                ));
+            }
         }
-    }
 
-    let request = CompletionRequest {
-        tier: ModelTier::Balanced,
-        turns: vec![
-            AgentTurn::Message(AgentMessage::text(MessageRole::System, system_prompt)),
-            AgentTurn::Message(build_user_message(summary_input, &attachments.parts)),
-        ],
-        tools: Vec::new(),
-        options: Default::default(),
-    };
+        let features = RoutingFeatures {
+            estimated_input_chars: summary_input.len(),
+            has_attachments: !attachments.parts.is_empty(),
+            tool_steps_used: 0,
+            retry_count: 0,
+            user_mode: routing.user_mode,
+            is_read_only: routing.is_read_only,
+            classified_complexity: routing.classified_complexity,
+            ..Default::default()
+        };
+        let purpose = RoutingPurpose::Sintetizador;
+        let usage_now = live_usage(&routing.usage, tokens_used);
+        let decision = agent_routing::select(&purpose, &features, &routing.firm_settings, &usage_now)
+            .map_err(|blocked| blocked.error_code().to_string())?;
 
-    let call_started = Instant::now();
-    let completion = match Box::pin(tokio::time::timeout(remaining, provider.complete(&request))).await {
-        Ok(Ok(c)) => c,
-        Ok(Err(_)) => return Err("provider_error".to_string()),
-        Err(_) => return Err("time_budget_exceeded".to_string()),
-    };
-    let latency_ms = call_started.elapsed().as_millis() as i64;
+        let request = CompletionRequest {
+            tier: decision.tier,
+            turns: vec![
+                AgentTurn::Message(AgentMessage::text(MessageRole::System, system_prompt)),
+                AgentTurn::Message(build_user_message(summary_input, &attachments.parts)),
+            ],
+            tools: Vec::new(),
+            options: Default::default(),
+        };
 
-    Box::pin(record_agent_message(
-        run.firm_id,
-        run.session_id,
-        run.id,
-        None,
-        "synthesiser",
-        tier_label(request.tier),
-        latency_ms,
-        &completion,
-        attachments.audit_json.clone(),
-        tokens_used,
-    ))
-    .await
-    .map_err(|_| "persistence_error".to_string())?;
+        let call_started = Instant::now();
+        let completion = match Box::pin(tokio::time::timeout(remaining, provider.complete(&request))).await {
+            Ok(Ok(c)) => c,
+            Ok(Err(_)) => {
+                let latency_ms = call_started.elapsed().as_millis() as i64;
+                let _ = Box::pin(record_failed_agent_message(
+                    run.firm_id,
+                    run.session_id,
+                    run.id,
+                    None,
+                    "synthesiser",
+                    &purpose.as_str(),
+                    &decision,
+                    latency_ms,
+                    "error",
+                    attachments.audit_json.clone(),
+                ))
+                .await;
+                return Err("provider_error".to_string());
+            }
+            Err(_) => {
+                let latency_ms = call_started.elapsed().as_millis() as i64;
+                let _ = Box::pin(record_failed_agent_message(
+                    run.firm_id,
+                    run.session_id,
+                    run.id,
+                    None,
+                    "synthesiser",
+                    &purpose.as_str(),
+                    &decision,
+                    latency_ms,
+                    "timeout",
+                    attachments.audit_json.clone(),
+                ))
+                .await;
+                return Err("time_budget_exceeded".to_string());
+            }
+        };
+        let latency_ms = call_started.elapsed().as_millis() as i64;
+        let fallback_used = did_fallback(decision.tier, &completion);
 
-    Ok(completion.content)
+        Box::pin(record_agent_message(
+            run.firm_id,
+            run.session_id,
+            run.id,
+            None,
+            "synthesiser",
+            &purpose.as_str(),
+            &decision,
+            fallback_used,
+            latency_ms,
+            &completion,
+            attachments.audit_json.clone(),
+            tokens_used,
+        ))
+        .await
+        .map_err(|_| "persistence_error".to_string())?;
+
+        Ok(completion.content)
+    })
 }
 
-const fn tier_label(tier: ModelTier) -> &'static str {
-    match tier {
-        ModelTier::Fast => "fast",
-        ModelTier::Balanced => "balanced",
-        ModelTier::Reasoning => "reasoning",
+fn live_usage(base: &FirmMonthlyUsage, run_tokens: &AtomicU64) -> FirmMonthlyUsage {
+    FirmMonthlyUsage {
+        tokens_used: base.tokens_used.saturating_add(run_tokens.load(Ordering::Relaxed)),
     }
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+async fn record_failed_agent_message(
+    firm_id: i64,
+    session_id: i64,
+    run_id: i64,
+    subtask_id: Option<i64>,
+    role: &str,
+    routing_purpose: &str,
+    decision: &RoutingDecision,
+    latency_ms: i64,
+    finish_reason: &str,
+    attachments_json: Option<String>,
+) -> laravel::Result<()> {
+    let tier = agent_routing::tier_label(decision.tier).to_string();
+    let requested_tier = agent_routing::tier_label(decision.requested_tier).to_string();
+    let routing_purpose = routing_purpose.to_string();
+    let routing_reason_code = decision.reason_code.to_string();
+    let routing_capped = decision.capped;
+    let routing_degraded = decision.degraded;
+    let routing_escalated = decision.escalated;
+    let role = role.to_string();
+    let finish_reason = finish_reason.to_string();
+
+    Box::pin(async move {
+        create!(AgentMessageRecord {
+            firm_id,
+            session_id,
+            run_id,
+            subtask_id,
+            role,
+            content_encrypted: String::new(),
+            provider: None,
+            model: None,
+            tier: Some(tier),
+            requested_tier: Some(requested_tier),
+            routing_purpose: Some(routing_purpose),
+            routing_reason_code: Some(routing_reason_code),
+            routing_capped,
+            routing_degraded,
+            routing_escalated,
+            fallback_used: false,
+            finish_reason: Some(finish_reason),
+            input_tokens: None,
+            output_tokens: None,
+            thought_tokens: None,
+            total_tokens: None,
+            latency_ms: Some(latency_ms),
+            request_id: None,
+            attachments_json,
+            created_at: laravel::now().timestamp(),
+        })
+        .await?;
+        Ok(())
+    })
+    .await
+}
+
+fn did_fallback(chosen_tier: ModelTier, completion: &AgentCompletion) -> bool {
+    if completion.provider == "gemini" {
+        let config = laravel::config();
+        let gemini = config.section::<Gemini>();
+        let expected = match chosen_tier {
+            ModelTier::Fast => gemini.fast_model(),
+            ModelTier::Balanced => gemini.balanced_model(),
+            ModelTier::Reasoning => gemini.reasoning_model(),
+        };
+        return completion.model != expected;
+    }
+    completion.model.contains("fallback")
 }
 
 #[inline(never)]
@@ -1062,7 +1590,9 @@ async fn record_agent_message(
     run_id: i64,
     subtask_id: Option<i64>,
     role: &str,
-    tier: &str,
+    routing_purpose: &str,
+    decision: &RoutingDecision,
+    fallback_used: bool,
     latency_ms: i64,
     completion: &AgentCompletion,
     attachments_json: Option<String>,
@@ -1070,6 +1600,14 @@ async fn record_agent_message(
 ) -> laravel::Result<()> {
     let added = completion.usage.as_ref().and_then(|u| u.total_tokens).unwrap_or(0);
     tokens_used.fetch_add(added, Ordering::Relaxed);
+
+    let tier = agent_routing::tier_label(decision.tier).to_string();
+    let requested_tier = agent_routing::tier_label(decision.requested_tier).to_string();
+    let routing_purpose = routing_purpose.to_string();
+    let routing_reason_code = decision.reason_code.to_string();
+    let routing_capped = decision.capped;
+    let routing_degraded = decision.degraded;
+    let routing_escalated = decision.escalated;
 
     Box::pin(async move {
         create!(AgentMessageRecord {
@@ -1081,7 +1619,14 @@ async fn record_agent_message(
             content_encrypted: completion.content.clone(),
             provider: Some(completion.provider.clone()),
             model: Some(completion.model.clone()),
-            tier: Some(tier.to_string()),
+            tier: Some(tier),
+            requested_tier: Some(requested_tier),
+            routing_purpose: Some(routing_purpose),
+            routing_reason_code: Some(routing_reason_code),
+            routing_capped,
+            routing_degraded,
+            routing_escalated,
+            fallback_used,
             finish_reason: completion.finish_reason.clone(),
             input_tokens: completion.usage.as_ref().and_then(|u| u.input_tokens).map(|v| v as i64),
             output_tokens: completion

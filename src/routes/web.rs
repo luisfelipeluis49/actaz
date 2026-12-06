@@ -394,6 +394,10 @@ pub fn routes(route: &mut Router) {
             adm::site_identity::set_erp_ai_auto_run,
         );
         route.post(
+            "/adm/site-identity/{firm_id}/ai-limits",
+            adm::site_identity::set_ai_limits,
+        );
+        route.post(
             "/adm/site-identity/{firm_id}/microsoft-connector",
             adm::site_identity::set_microsoft_connector,
         );

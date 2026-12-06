@@ -53,7 +53,7 @@ pub mod vault_document;
 pub use activity_log::{ActivityLog, record_activity};
 pub use agent_runtime::{
     AUDIT_AGENTS_PERMISSION, AgentMessageRecord, AgentPlanRevision, AgentProposal, AgentProposalPolicy, AgentRun,
-    AgentRunAttachment, AgentSession, AgentSessionPolicy, AgentSubtask, AgentToolCall, AgentToolCallCase,
+    AgentRunAttachment, AgentSession, AgentSessionPolicy, AgentSubtask, AgentToolCall, AgentToolCallCase, AiUsageEvent,
     USE_AGENTS_PERMISSION,
 };
 pub use appointment::{Appointment, AppointmentFactory, AppointmentPolicy};

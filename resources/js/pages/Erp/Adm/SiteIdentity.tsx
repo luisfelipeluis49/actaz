@@ -24,6 +24,11 @@ interface Props {
         microsoft_connector_enabled: boolean;
         microsoft_connector_confirmed_on: string | null;
         microsoft_connector_revision: number;
+        ai_max_tier: 'fast' | 'balanced' | 'reasoning';
+        ai_monthly_token_budget: number | null;
+        ai_classifier_enabled: boolean;
+        ai_limits_confirmed_on: string | null;
+        ai_monthly_tokens_used: number;
     };
 }
 
@@ -334,6 +339,103 @@ export default function SiteIdentity({ firm_id, firm_name, identity }: Props) {
                         {errors.erp_ai_auto_run_read_only && (
                             <p role="alert" className="mt-2 text-sm text-red-700">
                                 {errors.erp_ai_auto_run_read_only}
+                            </p>
+                        )}
+                    </div>
+                )}
+            </Form>
+
+            <Form
+                action={'/adm/site-identity/' + firm_id + '/ai-limits'}
+                method="post"
+                className="mt-4 flex max-w-2xl items-start gap-4 rounded-md border border-slate-200 bg-white p-4"
+                options={{ preserveScroll: true }}
+            >
+                {({ errors, processing }) => (
+                    <div className="w-full space-y-3">
+                        <h3 className="font-medium text-slate-900">{text.aiLimitsSettings.title}</h3>
+                        <p className="text-sm text-slate-700">{text.aiLimitsSettings.details}</p>
+                        <p className="text-sm text-slate-700">
+                            {identity.ai_limits_confirmed_on
+                                ? `${text.aiLimitsSettings.confirmed} ${formatIsoDateBR(identity.ai_limits_confirmed_on)}.`
+                                : text.aiLimitsSettings.notConfirmed}
+                        </p>
+                        <p className="text-sm font-medium text-slate-800">
+                            {text.aiLimitsSettings.monthlyUsageLabel}{' '}
+                            {identity.ai_monthly_tokens_used.toLocaleString('pt-BR')}{' '}
+                            {text.aiLimitsSettings.tokensSuffix}
+                        </p>
+                        <div>
+                            <label htmlFor="ai_max_tier" className="mb-1 block text-sm font-medium text-slate-800">
+                                {text.aiLimitsSettings.maxTierLabel}
+                            </label>
+                            <select
+                                id="ai_max_tier"
+                                name="max_tier"
+                                defaultValue={identity.ai_max_tier}
+                                className={fieldClass}
+                            >
+                                {text.aiLimitsSettings.tierOptions.map((option) => (
+                                    <option key={option.value} value={option.value}>
+                                        {option.label}
+                                    </option>
+                                ))}
+                            </select>
+                            {errors.max_tier && (
+                                <p role="alert" className="mt-1 text-sm text-red-700">
+                                    {errors.max_tier}
+                                </p>
+                            )}
+                        </div>
+                        <div>
+                            <label
+                                htmlFor="ai_monthly_token_budget"
+                                className="mb-1 block text-sm font-medium text-slate-800"
+                            >
+                                {text.aiLimitsSettings.budgetLabel}
+                            </label>
+                            <input
+                                id="ai_monthly_token_budget"
+                                name="monthly_token_budget"
+                                type="number"
+                                min={0}
+                                max={1000000000000}
+                                step={1}
+                                defaultValue={identity.ai_monthly_token_budget ?? ''}
+                                placeholder={text.aiLimitsSettings.budgetPlaceholder}
+                                className={fieldClass}
+                            />
+                            {errors.monthly_token_budget && (
+                                <p role="alert" className="mt-1 text-sm text-red-700">
+                                    {errors.monthly_token_budget}
+                                </p>
+                            )}
+                        </div>
+                        <label className="flex items-start gap-2 text-sm text-slate-800">
+                            <input
+                                type="checkbox"
+                                name="classifier_enabled"
+                                value="true"
+                                defaultChecked={identity.ai_classifier_enabled}
+                                className="mt-1 h-4 w-4 rounded border-slate-400 text-indigo-700"
+                            />
+                            <span>{text.aiLimitsSettings.classifierLabel}</span>
+                        </label>
+                        <input
+                            type="hidden"
+                            name="transfer_settings_revision"
+                            value={String(identity.transfer_settings_revision)}
+                        />
+                        <button
+                            type="submit"
+                            disabled={processing}
+                            className="rounded-md border border-indigo-700 px-4 py-2 font-semibold text-indigo-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-700 disabled:opacity-60"
+                        >
+                            {processing ? text.saving : text.aiLimitsSettings.saveAction}
+                        </button>
+                        {errors.ai_limits && (
+                            <p role="alert" className="mt-2 text-sm text-red-700">
+                                {errors.ai_limits}
                             </p>
                         )}
                     </div>

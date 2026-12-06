@@ -18,9 +18,10 @@ use crate::models::{
     Contact, DETECTED_KINDS, DocumentRequirement, DocumentRequirementPolicy, DocumentValidationResult, Firm, User,
     VaultDocument, expected_kind_label_pt,
 };
+use crate::services::agent_routing::{self, FirmMonthlyUsage, FirmRoutingSettings, RoutingFeatures, RoutingPurpose};
 use crate::services::agent_runtime::{CaseAccess, effective_erp_ai_enabled, resolve_case};
 use crate::services::agents::{
-    AgentMessage, AgentTurn, CompletionOptions, CompletionRequest, ContentPart, LlmProvider, MessageRole, ModelTier,
+    AgentMessage, AgentTurn, CompletionOptions, CompletionRequest, ContentPart, LlmProvider, MessageRole,
 };
 use crate::services::vault;
 
@@ -724,8 +725,38 @@ pub async fn execute_validation(
         requirement.expected_kind, contact.name
     );
 
+    let firm = Firm::find(requirement.firm_id).await?;
+    let firm_settings = firm.as_ref().map(FirmRoutingSettings::from_firm).unwrap_or_default();
+    let usage = FirmMonthlyUsage::load(requirement.firm_id).await?;
+    let decision = match agent_routing::select(
+        &RoutingPurpose::ValidacaoDocumento,
+        &RoutingFeatures {
+            estimated_input_chars: bytes.len(),
+            has_attachments: true,
+            is_read_only: true,
+            ..Default::default()
+        },
+        &firm_settings,
+        &usage,
+    ) {
+        Ok(decision) => decision,
+        Err(blocked) => {
+            record_non_ai_result_if_current(
+                requirement,
+                vault_document.id,
+                user.id,
+                "error",
+                "requer_atencao",
+                false,
+                blocked.pt_br_message(),
+            )
+            .await?;
+            return Ok(());
+        }
+    };
+
     let request = CompletionRequest {
-        tier: ModelTier::Fast,
+        tier: decision.tier,
         turns: vec![
             AgentTurn::Message(AgentMessage::text(
                 MessageRole::System,
@@ -765,6 +796,15 @@ pub async fn execute_validation(
             return Ok(());
         }
     };
+    let call_tokens = completion.usage.as_ref().and_then(|u| u.total_tokens).unwrap_or(0);
+    agent_routing::record_usage_event(
+        requirement.firm_id,
+        &RoutingPurpose::ValidacaoDocumento,
+        decision.tier,
+        Some(&completion.model),
+        call_tokens,
+    )
+    .await?;
 
     if completion.content.len() > MAX_MODEL_OUTPUT_BYTES {
         record_non_ai_result_if_current(

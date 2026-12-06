@@ -5,6 +5,7 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::models::{FirmUser, Profile, User};
+use crate::services::agents::ModelTier;
 use crate::support::br_phone::normalize_phone;
 
 pub const DEFAULT_WEBSITE_TRANSFER_DESTINATION: &str =
@@ -40,6 +41,11 @@ pub struct PublicSiteIdentity {
     pub microsoft_connector_confirmed_on: Option<String>,
     pub microsoft_connector_confirmed_by: Option<i64>,
     pub microsoft_connector_revision: u64,
+    pub ai_max_tier: Option<ModelTier>,
+    pub ai_monthly_token_budget: Option<u64>,
+    pub ai_classifier_enabled: bool,
+    pub ai_limits_confirmed_on: Option<String>,
+    pub ai_limits_confirmed_by: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,6 +104,10 @@ impl PublicSiteIdentity {
                 .as_deref()
                 .is_some_and(|date| !date.trim().is_empty())
             && self.microsoft_connector_confirmed_by.is_some_and(|user_id| user_id > 0)
+    }
+
+    pub fn effective_ai_max_tier(&self) -> ModelTier {
+        self.ai_max_tier.unwrap_or(ModelTier::Reasoning)
     }
 
     pub fn missing(&self) -> Vec<&'static str> {

@@ -1,3 +1,4 @@
+pub mod agent_routing;
 pub mod agent_runtime;
 pub mod agents;
 pub mod publications;
