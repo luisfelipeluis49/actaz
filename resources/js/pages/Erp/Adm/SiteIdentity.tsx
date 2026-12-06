@@ -20,6 +20,7 @@ interface Props {
         erp_ai_enabled: boolean;
         erp_ai_confirmed_on: string | null;
         erp_ai_auto_run_read_only: boolean;
+        erp_ai_auto_run_confirmed_on: string | null;
     };
 }
 
@@ -283,11 +284,29 @@ export default function SiteIdentity({ firm_id, firm_name, identity }: Props) {
                     <div>
                         <h3 className="font-medium text-slate-900">{text.erpAiSettings.autoRunTitle}</h3>
                         <p className="mt-1 text-sm text-slate-700">{text.erpAiSettings.autoRunDetails}</p>
+                        {identity.erp_ai_auto_run_confirmed_on && (
+                            <p className="mt-1 text-sm text-slate-700">
+                                {`${text.erpAiSettings.autoRunConfirmed} ${formatIsoDateBR(identity.erp_ai_auto_run_confirmed_on)}.`}
+                            </p>
+                        )}
                         <p className="mt-2 mb-3 text-sm font-medium text-slate-800">
                             {identity.erp_ai_auto_run_read_only
                                 ? text.erpAiSettings.autoRunEnabledStatus
                                 : text.erpAiSettings.autoRunDisabledStatus}
                         </p>
+                        {!identity.erp_ai_auto_run_read_only && (
+                            <label className="mb-3 flex items-start gap-2 text-sm text-slate-800">
+                                <input
+                                    type="checkbox"
+                                    name="confirmed"
+                                    value="true"
+                                    required
+                                    disabled={!identity.erp_ai_enabled}
+                                    className="mt-1 h-4 w-4 rounded border-slate-400 text-indigo-700"
+                                />
+                                <span>{text.erpAiSettings.autoRunConfirmLabel}</span>
+                            </label>
+                        )}
                         <input
                             type="hidden"
                             name="action"

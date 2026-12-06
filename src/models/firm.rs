@@ -34,6 +34,8 @@ pub struct PublicSiteIdentity {
     pub erp_ai_confirmed_on: Option<String>,
     pub erp_ai_confirmed_by: Option<i64>,
     pub erp_ai_auto_run_read_only: bool,
+    pub erp_ai_auto_run_confirmed_on: Option<String>,
+    pub erp_ai_auto_run_confirmed_by: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

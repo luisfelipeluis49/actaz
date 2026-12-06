@@ -44,10 +44,26 @@ pub struct ToolExecutionOutput {
     pub touched_case_ids: Vec<i64>,
 }
 
+pub fn is_proposal_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "propose_case_task" | "propose_vault_draft" | "propose_firm_memory"
+    )
+}
+
 pub fn tool_definitions_for(agent_type: SubagentType) -> Vec<ToolDefinition> {
     agent_type
         .allowed_tools()
         .iter()
+        .filter_map(|name| tool_definition(name))
+        .collect()
+}
+
+pub fn read_only_tool_definitions_for(agent_type: SubagentType) -> Vec<ToolDefinition> {
+    agent_type
+        .allowed_tools()
+        .iter()
+        .filter(|name| !is_proposal_tool(name))
         .filter_map(|name| tool_definition(name))
         .collect()
 }
@@ -167,6 +183,34 @@ pub async fn execute_tool(
     embedding_model: &str,
     call: &ToolCall,
 ) -> laravel::Result<ToolExecutionOutput> {
+    execute_tool_with_mode(
+        user,
+        firm_id,
+        run_id,
+        subtask_id,
+        agent_type,
+        default_case_id,
+        provider,
+        embedding_model,
+        call,
+        true,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn execute_tool_with_mode(
+    user: &User,
+    firm_id: i64,
+    run_id: i64,
+    subtask_id: i64,
+    agent_type: SubagentType,
+    default_case_id: Option<i64>,
+    provider: &dyn LlmProvider,
+    embedding_model: &str,
+    call: &ToolCall,
+    allow_proposals: bool,
+) -> laravel::Result<ToolExecutionOutput> {
     let requested_case_id = call
         .arguments
         .get("legal_case_id")
@@ -184,12 +228,17 @@ pub async fn execute_tool(
             citations: Vec::new(),
             touched_case_ids: Vec::new(),
         }
+    } else if is_proposal_tool(&call.name) && !allow_proposals {
+        ToolExecutionOutput {
+            outcome: "denied",
+            result: json!({
+                "error": "Ferramentas de proposta estão desabilitadas no modo de execução automática somente leitura."
+            }),
+            citations: Vec::new(),
+        }
     } else if call.name == "buscar_documentos" {
         execute_rag_search(user, firm_id, provider, embedding_model, requested_case_id, call).await?
-    } else if matches!(
-        call.name.as_str(),
-        "propose_case_task" | "propose_vault_draft" | "propose_firm_memory"
-    ) {
+    } else if is_proposal_tool(&call.name) {
         Box::pin(execute_proposal_tool(
             user,
             firm_id,

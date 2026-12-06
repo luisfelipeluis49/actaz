@@ -42,6 +42,9 @@ export const siteIdentityText = {
         autoRunDisabledStatus: 'Revisão obrigatória do plano ativa (padrão).',
         autoRunEnableAction: 'Ativar execução sem revisão de plano',
         autoRunDisableAction: 'Exigir revisão de plano antes da execução',
+        autoRunConfirmLabel:
+            'Confirmo que planos somente de leitura serão executados automaticamente, sem revisão prévia de plano.',
+        autoRunConfirmed: 'Execução automática confirmada em',
     },
     assistantPrivacy: {
         enabled:

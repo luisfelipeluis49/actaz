@@ -83,6 +83,7 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
         "erp_ai_enabled": identity.erp_ai_enabled,
         "erp_ai_confirmed_on": identity.erp_ai_confirmed_on,
         "erp_ai_auto_run_read_only": identity.erp_ai_auto_run_read_only,
+        "erp_ai_auto_run_confirmed_on": identity.erp_ai_auto_run_confirmed_on,
     });
     Ok(inertia::render(
         "Erp/Adm/SiteIdentity",
@@ -167,6 +168,8 @@ pub async fn save(
             erp_ai_confirmed_on: previous_identity.erp_ai_confirmed_on,
             erp_ai_confirmed_by: previous_identity.erp_ai_confirmed_by,
             erp_ai_auto_run_read_only: previous_identity.erp_ai_auto_run_read_only,
+            erp_ai_auto_run_confirmed_on: previous_identity.erp_ai_auto_run_confirmed_on,
+            erp_ai_auto_run_confirmed_by: previous_identity.erp_ai_auto_run_confirmed_by,
         };
         let published = identity.missing().is_empty();
         if identity.revocation_email.is_none()
@@ -406,6 +409,24 @@ pub async fn set_erp_ai(
     Ok(Redirect::to(SETTINGS_PATH).with("status", SITE_IDENTITY_SAVED_PT_BR))
 }
 
+#[laravel::input]
+#[serde(deny_unknown_fields)]
+struct ErpAiAutoRunInput {
+    action: String,
+    transfer_settings_revision: Option<u64>,
+    confirmed: Option<bool>,
+}
+
+impl ValidatesRequest for ErpAiAutoRunInput {
+    async fn authorize(request: &Request) -> laravel::Result<bool> {
+        Ok(request.user::<User>().await?.is_some())
+    }
+
+    async fn rules(&self, _request: &Request, rules: Rules) -> laravel::Result<Rules> {
+        Ok(rules.field("action", [Rule::required().message(SITE_IDENTITY_ERP_AI_ACTION_PT_BR)]))
+    }
+}
+
 pub async fn set_erp_ai_auto_run(
     Authenticated(user): Authenticated<User>,
     Params(firm_id): Params<i64>,
@@ -417,12 +438,18 @@ pub async fn set_erp_ai_auto_run(
     }
     user.authorize(FirmPolicy::manage_site_identity, &firm).await?;
 
-    let input: ErpAiInput = request.validate().await?;
+    let input: ErpAiAutoRunInput = request.validate().await?;
     let enable = match input.action.as_str() {
         "enable" => true,
         "disable" => false,
         _ => return Err(invalid("action", SITE_IDENTITY_ERP_AI_ACTION_PT_BR)),
     };
+    if enable && input.confirmed != Some(true) {
+        return Err(invalid(
+            "erp_ai_auto_run_read_only",
+            "Marque a caixa de confirmação para ativar a execução sem revisão de plano.",
+        ));
+    }
 
     db::transaction(async |tx| {
         crm_funnel::lock_funnel(tx, firm_id).await?;
@@ -449,6 +476,10 @@ pub async fn set_erp_ai_auto_run(
             return Ok(());
         }
         identity.erp_ai_auto_run_read_only = enable;
+        if enable {
+            identity.erp_ai_auto_run_confirmed_on = Some(crate::services::retention::today()?.to_string());
+            identity.erp_ai_auto_run_confirmed_by = Some(user.id);
+        }
         identity.transfer_settings_revision = identity.transfer_settings_revision.saturating_add(1);
 
         let action = if enable {
