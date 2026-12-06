@@ -21,7 +21,7 @@ pub const SESSION_IDLE_MINUTES: i64 = 30;
 pub const SESSION_MAX_HOURS: i64 = 8;
 pub const MAX_OTP_ATTEMPTS: i32 = 5;
 pub const LOGIN_COOLDOWN_SECONDS: i64 = 60;
-pub const MAX_LOGIN_REQUESTS_PER_HOUR: i64 = 5;
+pub const MAX_LOGIN_REQUESTS_PER_HOUR: u64 = 5;
 pub const PRIVACY_NOTICE_VERSION: &str = "2026-12-06";
 
 pub fn sha256_hex(input: &str) -> String {
@@ -768,10 +768,11 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
     }
 
     let audit_rows = db::transaction(async |tx| {
-        let previous: Option<String> = tx
-            .query("SELECT NULLIF(current_setting('actaz.portal_key_rotation', true), '')")
+        let previous: String = tx
+            .query("SELECT COALESCE(current_setting('actaz.portal_key_rotation', true), '')")
             .scalar()
-            .await?;
+            .await?
+            .unwrap_or_default();
         tx.query("SELECT set_config('actaz.portal_key_rotation', 'on', true)")
             .select_one()
             .await?;
@@ -783,8 +784,8 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
             if !stale_ip && !stale_ua {
                 continue;
             }
-            let next_ip = l.ip_address_encrypted.as_deref().map(crypt::encrypt_string).transpose()?;
-            let next_ua = l.user_agent_encrypted.as_deref().map(crypt::encrypt_string).transpose()?;
+            let next_ip = l.ip_address_encrypted.as_deref().map(|v| crypt::encrypt_string(v)).transpose()?;
+            let next_ua = l.user_agent_encrypted.as_deref().map(|v| crypt::encrypt_string(v)).transpose()?;
             tx.query("UPDATE portal_audit_logs SET ip_address_encrypted = $1, user_agent_encrypted = $2 WHERE firm_id = $3 AND id = $4")
                 .bind(next_ip)
                 .bind(next_ua)
@@ -794,9 +795,8 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
                 .await?;
             count += 1;
         }
-        let restore = previous.unwrap_or_default();
         tx.query("SELECT set_config('actaz.portal_key_rotation', $1, true)")
-            .bind(restore)
+            .bind(previous)
             .select_one()
             .await?;
         Ok::<_, laravel::Error>(count)

@@ -148,8 +148,7 @@ pub struct MagicQuery {
 fn portal_cookie_secure() -> bool {
     let cfg = laravel::config();
     cfg.session.secure.unwrap_or_else(|| {
-        cfg.app.url.starts_with("https://")
-            || cfg.app.env == laravel::config::app::Environment::Production
+        cfg.app.url.starts_with("https://") || cfg.app.env == laravel::config::app::Environment::Production
     })
 }
 

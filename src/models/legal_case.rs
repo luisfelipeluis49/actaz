@@ -391,7 +391,7 @@ impl LegalCase {
                         "[sigiloso]",
                     ))
                     .await?;
-                    crate::services::portal::disable_for_sealed_case(self.firm_id, self.id).await?;
+                    Box::pin(crate::services::portal::disable_for_sealed_case(self.firm_id, self.id)).await?;
                 }
             }
             Ok(())

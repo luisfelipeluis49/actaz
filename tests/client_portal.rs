@@ -624,6 +624,25 @@ async fn portal_audit_sweep_erasure_and_rotation(app: Application) -> laravel::R
         .await;
     assert!(del_err.is_err());
 
+    // Key rotation runs cleanly and restores actaz.portal_key_rotation GUC
+    db::transaction(async |tx| {
+        tx.query("SELECT set_config('actaz.portal_key_rotation', 'prev', true)")
+            .select_one()
+            .await?;
+        let _ = Box::pin(portal::rotate_encrypted_fields()).await?;
+        let guc: Option<String> = tx
+            .query("SELECT current_setting('actaz.portal_key_rotation', true)")
+            .scalar()
+            .await?;
+        assert_eq!(guc.as_deref(), Some("prev"));
+        Ok::<_, laravel::Error>(())
+    })
+    .await?;
+    let del_after_rot = db::query!("DELETE FROM portal_audit_logs WHERE id = {audit.id}")
+        .delete()
+        .await;
+    assert!(del_after_rot.is_err());
+
     // SweepPortal runs cleanly
     app.job(SweepPortal).await.assert_succeeded();
 
@@ -652,25 +671,6 @@ async fn portal_audit_sweep_erasure_and_rotation(app: Application) -> laravel::R
         .count()
         .await?;
     assert_eq!(active_sessions, 0);
-
-    // Key rotation runs cleanly and restores actaz.portal_key_rotation GUC
-    db::transaction(async |tx| {
-        tx.query("SELECT set_config('actaz.portal_key_rotation', 'prev', true)")
-            .select_one()
-            .await?;
-        let _ = Box::pin(portal::rotate_encrypted_fields()).await?;
-        let guc: Option<String> = tx
-            .query("SELECT current_setting('actaz.portal_key_rotation', true)")
-            .scalar()
-            .await?;
-        assert_eq!(guc.as_deref(), Some("prev"));
-        Ok::<_, laravel::Error>(())
-    })
-    .await?;
-    let del_after_rot = db::query!("DELETE FROM portal_audit_logs WHERE id = {audit.id}")
-        .delete()
-        .await;
-    assert!(del_after_rot.is_err());
 
     let _ = PORTAL_SESSION_COOKIE;
     Ok(())
