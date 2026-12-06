@@ -69,3 +69,6 @@ pub use process_whatsapp_webhook::ProcessWhatsappWebhook;
 mod sweep_whatsapp;
 
 pub use sweep_whatsapp::SweepWhatsapp;
+mod generate_lgpd_export;
+
+pub use generate_lgpd_export::GenerateLgpdExport;

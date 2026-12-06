@@ -930,3 +930,13 @@ pub async fn scrub_for_contact(firm_id: i64, contact_id: i64) -> laravel::Result
         .await?;
     Ok(())
 }
+
+/// Transaction-scoped variant of [`scrub_for_contact`].
+pub async fn scrub_for_contact_in(tx: &mut AnyTransaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+    tx.query("DELETE FROM channel_capture_entries WHERE firm_id = $1 AND contact_id = $2")
+        .bind(firm_id)
+        .bind(contact_id)
+        .delete()
+        .await?;
+    Ok(())
+}

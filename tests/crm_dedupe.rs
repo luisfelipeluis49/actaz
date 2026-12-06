@@ -359,6 +359,7 @@ async fn merge_moves_evidence_preserves_target_and_keeps_oldest_series(app: Appl
                 "channel_capture_entries": 1,
                 "whatsapp_threads": 0,
                 "whatsapp_messages": 0,
+                "data_subject_requests": 0,
                 "portal_accesses": 0,
                 "legal_cases": 0, "domicilio_clients": 0 } } }),
     )

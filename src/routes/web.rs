@@ -60,6 +60,9 @@ pub fn routes(route: &mut Router) {
 
             route.middleware(require_portal_session).group(|route| {
                 route.get("/", portal::index);
+                route.get("/meus-dados", portal::my_data);
+                route.post("/meus-dados", portal::store_my_data_request);
+                route.get("/meus-dados/{id}/download", portal::download_my_data_export);
                 route.get("/processos/{id}", portal::show_case);
                 route
                     .post("/solicitacoes/{id}/upload", portal::upload_document)
@@ -464,6 +467,24 @@ pub fn routes(route: &mut Router) {
         route.post("/adm/users/{member_id}/oab", adm::oab_registrations::store);
         route.patch("/adm/oab/{id}", adm::oab_registrations::update);
         route.delete("/adm/oab/{id}", adm::oab_registrations::destroy);
+        // LGPD data-subject requests (#76)
+        route.get("/adm/lgpd", adm::lgpd_requests::index);
+        route.post("/adm/lgpd", adm::lgpd_requests::store);
+        route.get("/adm/lgpd/{id}", adm::lgpd_requests::show);
+        route.post(
+            "/adm/lgpd/{id}/verificar-identidade",
+            adm::lgpd_requests::verify_identity,
+        );
+        route.post("/adm/lgpd/{id}/status", adm::lgpd_requests::update_status);
+        route.post("/adm/lgpd/{id}/exportar", adm::lgpd_requests::enqueue_export);
+        route.get("/adm/lgpd/{id}/exportar/download", adm::lgpd_requests::download_export);
+        route.post("/adm/lgpd/{id}/decisao-eliminacao", adm::lgpd_requests::decide_deletion);
+        route.post("/adm/lgpd/{id}/correcao", adm::lgpd_requests::record_correction);
+        route.post(
+            "/adm/lgpd/{id}/revogar-consentimento",
+            adm::lgpd_requests::revoke_consent,
+        );
+        route.post("/adm/lgpd/{id}/resposta", adm::lgpd_requests::send_response);
         route.get("/erp/adm/relatorios", |u: Authenticated<User>| async move {
             erp::module_placeholder(
                 u,

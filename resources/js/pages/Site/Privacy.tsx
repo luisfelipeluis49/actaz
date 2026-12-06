@@ -163,6 +163,12 @@ export default function Privacy({
                                 </li>
                             )}
                             {!email && !phone && <li>{siteIdentityText.fallbackRevocation}</li>}
+                            <li>
+                                <a className="underline" href="/contato">
+                                    Formulário de contato do escritório
+                                </a>{' '}
+                                (ou, para clientes com acesso ativo, pela área «Meus dados» no Portal do Cliente).
+                            </li>
                             <li>{siteIdentityText.assistantPrivacy.petition}</li>
                         </ul>
                     </section>

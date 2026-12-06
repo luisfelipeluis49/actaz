@@ -248,6 +248,12 @@ async fn seed_permissions() -> laravel::Result<Vec<Permission>> {
             "crm",
             "Visualizar atendimentos e enviar respostas manuais no WhatsApp",
         ),
+        // LGPD data-subject requests (#76)
+        (
+            "lgpd.gerir",
+            "adm",
+            "Gerenciar solicitações de titulares de dados (LGPD)",
+        ),
     ];
 
     let mut result = Vec::with_capacity(defs.len());

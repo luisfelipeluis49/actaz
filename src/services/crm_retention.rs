@@ -135,34 +135,41 @@ pub async fn due(firm_id: i64, contact_id: i64) -> laravel::Result<Option<Due>> 
 }
 
 pub async fn request_erasure(firm_id: i64, contact_id: i64, actor_id: i64) -> laravel::Result<bool> {
+    db::transaction(async |tx| request_erasure_in(tx, firm_id, contact_id, actor_id).await).await
+}
+
+/// Transaction-scoped variant of [`request_erasure`] so callers can combine it atomically with other updates.
+pub async fn request_erasure_in(
+    tx: &mut AnyTransaction<'_>,
+    firm_id: i64,
+    contact_id: i64,
+    actor_id: i64,
+) -> laravel::Result<bool> {
     let today = retention::today()?;
-    db::transaction(async |tx| {
-        if !lock_contact(tx, firm_id, contact_id).await? {
-            return Err(laravel::abort(404));
-        }
-        let state = state(firm_id, contact_id).await?.ok_or_else(|| laravel::abort(404))?;
-        if state.client
-            || state.linked
-            || state.anonymized
-            || state.finance_obligation_live
-            || state.client_fund_balance_outstanding
-            || state.finance_retention_until.is_some_and(|date| today < date)
-        {
-            audit(
-                firm_id,
-                contact_id,
-                Some(actor_id),
-                "crm.contact.erasure_refused",
-                Basis::ErasureRequest,
-                false,
-            )
-            .await?;
-            return Ok(false);
-        }
-        process(firm_id, contact_id, today, Basis::ErasureRequest, Some(actor_id)).await?;
-        Ok(true)
-    })
-    .await
+    if !lock_contact(tx, firm_id, contact_id).await? {
+        return Err(laravel::abort(404));
+    }
+    let state = state(firm_id, contact_id).await?.ok_or_else(|| laravel::abort(404))?;
+    if state.client
+        || state.linked
+        || state.anonymized
+        || state.finance_obligation_live
+        || state.client_fund_balance_outstanding
+        || state.finance_retention_until.is_some_and(|date| today < date)
+    {
+        audit(
+            firm_id,
+            contact_id,
+            Some(actor_id),
+            "crm.contact.erasure_refused",
+            Basis::ErasureRequest,
+            false,
+        )
+        .await?;
+        return Ok(false);
+    }
+    process(firm_id, contact_id, today, Basis::ErasureRequest, Some(actor_id)).await?;
+    Ok(true)
 }
 
 pub async fn sweep(today: Date) -> laravel::Result<u64> {
@@ -384,6 +391,32 @@ async fn process(
     ))
     .await?;
     crate::services::channel_capture::scrub_for_contact(firm_id, contact_id).await?;
+    query!(
+        "UPDATE data_subject_requests
+         SET export_status = CASE WHEN export_status IN ('pending', 'processing', 'ready') THEN 'expired' ELSE export_status END,
+             export_vault_document_id = NULL,
+             updated_at = now()
+         WHERE firm_id = {firm_id} AND contact_id = {contact_id}"
+    )
+    .update()
+    .await?;
+    let erased_vault_paths = if !client {
+        query!(
+            "UPDATE vault_documents
+             SET contact_id = NULL,
+                 title_encrypted = CASE WHEN NOT retention_obligation THEN '' ELSE title_encrypted END,
+                 data_key_encrypted = CASE WHEN NOT retention_obligation THEN '' ELSE data_key_encrypted END,
+                 deleted_at = CASE WHEN NOT retention_obligation THEN COALESCE(deleted_at, now()) ELSE deleted_at END,
+                 erased_at = CASE WHEN NOT retention_obligation THEN COALESCE(erased_at, now()) ELSE erased_at END,
+                 updated_at = now()
+             WHERE firm_id = {firm_id} AND contact_id = {contact_id}
+             RETURNING CASE WHEN NOT retention_obligation THEN storage_path ELSE NULL END"
+        )
+        .select_as::<(Option<String>,)>()
+        .await?
+    } else {
+        Vec::new()
+    };
 
     let action = if client {
         query!(
@@ -402,6 +435,11 @@ async fn process(
         "crm.contact.erased"
     };
     restore_erasure(previous).await?;
+    for (maybe_path,) in erased_vault_paths {
+        if let Some(path) = maybe_path {
+            let _ = crate::services::vault::discard_object(&path).await;
+        }
+    }
     audit(firm_id, contact_id, actor_id, action, basis, kept).await
 }
 

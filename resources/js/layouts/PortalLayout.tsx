@@ -42,6 +42,12 @@ export default function PortalLayout({ title, firmName, authenticated = false, c
                                 >
                                     {portalStrings.nav.cases}
                                 </Link>
+                                <Link
+                                    href="/portal/meus-dados"
+                                    className="rounded-md px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+                                >
+                                    Meus dados
+                                </Link>
                             </>
                         )}
                         <Link
