@@ -14,7 +14,7 @@ use crate::services::retention;
 #[derive(Queueable)]
 pub struct ValidateDocumentRequirement {
     pub firm_id: i64,
-    pub user_id: i64,
+    pub user_id: Option<i64>,
     pub requirement_id: i64,
     pub vault_document_id: i64,
 }
@@ -30,14 +30,20 @@ impl ValidateDocumentRequirement {
         let Some(firm) = Firm::find(self.firm_id).await? else {
             return Ok(());
         };
-        let Some(user) = User::find(self.user_id).await? else {
-            document_validation::mark_missing_document_if_pending(
-                self.firm_id,
-                self.requirement_id,
-                self.vault_document_id,
-            )
-            .await?;
-            return Ok(());
+        let user = match self.user_id {
+            Some(uid) => match User::find(uid).await? {
+                Some(u) => Some(u),
+                None => {
+                    document_validation::mark_missing_document_if_pending(
+                        self.firm_id,
+                        self.requirement_id,
+                        self.vault_document_id,
+                    )
+                    .await?;
+                    return Ok(());
+                }
+            },
+            None => None,
         };
         let Some(mut requirement) = DocumentRequirement::query()
             .filter(DocumentRequirement::firm_id.eq(self.firm_id) & DocumentRequirement::id.eq(self.requirement_id))
@@ -71,7 +77,7 @@ impl ValidateDocumentRequirement {
         if let Some(provider) = &override_provider.0 {
             Box::pin(document_validation::execute_validation(
                 provider.as_ref(),
-                &user,
+                user.as_ref(),
                 &mut requirement,
                 &vault_document,
                 today,
@@ -94,7 +100,7 @@ impl ValidateDocumentRequirement {
         );
         Box::pin(document_validation::execute_validation(
             &provider,
-            &user,
+            user.as_ref(),
             &mut requirement,
             &vault_document,
             today,

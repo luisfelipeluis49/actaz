@@ -375,7 +375,84 @@ pub async fn validate(
 
     laravel::queue::dispatch(crate::jobs::ValidateDocumentRequirement {
         firm_id: requirement.firm_id,
-        user_id: user.id,
+        user_id: Some(user.id),
+        requirement_id: requirement.id,
+        vault_document_id: vault_document.id,
+    })
+    .await?;
+
+    Ok(ValidateDispatchOutcome::Queued)
+}
+
+/// Dispatches `ValidateDocumentRequirement` for a portal-originated upload (no staff `User`).
+pub async fn validate_from_portal(
+    requirement: &mut DocumentRequirement,
+    vault_document: &VaultDocument,
+) -> laravel::Result<ValidateDispatchOutcome> {
+    if vault_document.firm_id != requirement.firm_id
+        || vault_document.deleted_at.is_some()
+        || vault_document.erased_at.is_some()
+        || vault_document
+            .legal_case_id
+            .is_some_and(|case_id| case_id != requirement.legal_case_id)
+    {
+        return Err(laravel::abort(404));
+    }
+
+    let Some(legal_case) = crate::models::LegalCase::query()
+        .filter(
+            crate::models::LegalCase::firm_id.eq(requirement.firm_id)
+                & crate::models::LegalCase::id.eq(requirement.legal_case_id),
+        )
+        .first()
+        .await?
+    else {
+        return Err(laravel::abort(404));
+    };
+
+    if legal_case.is_sealed {
+        record_non_ai_result_opt(
+            requirement,
+            vault_document.id,
+            None,
+            "sealed",
+            "requer_atencao",
+            true,
+            "Processo em segredo de justiça: documentos não são enviados ao provedor de IA.",
+        )
+        .await?;
+        return Ok(ValidateDispatchOutcome::Sealed);
+    }
+
+    let firm = Firm::find(requirement.firm_id)
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    let config = laravel::config();
+    let gemini = config.section::<Gemini>();
+    if !effective_erp_ai_enabled(gemini, Some(&firm)) {
+        record_non_ai_result_opt(
+            requirement,
+            vault_document.id,
+            None,
+            "manual",
+            "recebido",
+            true,
+            "IA no ERP desabilitada: validação manual necessária.",
+        )
+        .await?;
+        return Ok(ValidateDispatchOutcome::Manual);
+    }
+
+    update!(requirement {
+        vault_document_id: Some(vault_document.id),
+        status: "em_validacao".to_string(),
+        manual_validation: false,
+    })
+    .await?;
+
+    laravel::queue::dispatch(crate::jobs::ValidateDocumentRequirement {
+        firm_id: requirement.firm_id,
+        user_id: None,
         requirement_id: requirement.id,
         vault_document_id: vault_document.id,
     })
@@ -388,6 +465,27 @@ async fn record_non_ai_result(
     requirement: &mut DocumentRequirement,
     vault_document_id: i64,
     requested_by_id: i64,
+    outcome: &str,
+    next_status: &str,
+    manual_validation: bool,
+    message: &str,
+) -> laravel::Result<()> {
+    record_non_ai_result_opt(
+        requirement,
+        vault_document_id,
+        Some(requested_by_id),
+        outcome,
+        next_status,
+        manual_validation,
+        message,
+    )
+    .await
+}
+
+async fn record_non_ai_result_opt(
+    requirement: &mut DocumentRequirement,
+    vault_document_id: i64,
+    requested_by_id: Option<i64>,
     outcome: &str,
     next_status: &str,
     manual_validation: bool,
@@ -411,7 +509,7 @@ async fn record_non_ai_result(
             firm_id: firm_id,
             requirement_id: requirement_id,
             vault_document_id: vault_document_id,
-            requested_by_id: Some(requested_by_id),
+            requested_by_id: requested_by_id,
             outcome: outcome.to_string(),
             detected_kind: "indeterminado".to_string(),
             kind_matches: None::<bool>,
@@ -469,7 +567,7 @@ async fn lock_is_current(
 
 /// Fallback when AI gate is disabled or API key is missing at job execution time.
 pub async fn fallback_manual_if_pending(
-    user_id: i64,
+    user_id: Option<i64>,
     requirement: &mut DocumentRequirement,
     vault_document_id: i64,
 ) -> laravel::Result<()> {
@@ -512,7 +610,7 @@ pub async fn mark_missing_document_if_pending(
 async fn record_non_ai_result_if_current(
     requirement: &mut DocumentRequirement,
     vault_document_id: i64,
-    requested_by_id: i64,
+    requested_by_id: Option<i64>,
     outcome: &str,
     next_status: &str,
     manual_validation: bool,
@@ -540,7 +638,7 @@ async fn record_non_ai_result_if_current(
             firm_id: firm_id,
             requirement_id: requirement_id,
             vault_document_id: vault_document_id,
-            requested_by_id: Some(requested_by_id),
+            requested_by_id: requested_by_id,
             outcome: outcome.to_string(),
             detected_kind: "indeterminado".to_string(),
             kind_matches: None::<bool>,
@@ -574,11 +672,12 @@ async fn record_non_ai_result_if_current(
 #[inline(never)]
 pub async fn execute_validation(
     provider: &dyn LlmProvider,
-    user: &User,
+    user: Option<&User>,
     requirement: &mut DocumentRequirement,
     vault_document: &VaultDocument,
     today: civil::Date,
 ) -> laravel::Result<()> {
+    let requested_by_id = user.map(|u| u.id);
     if requirement.status != "em_validacao" || requirement.vault_document_id != Some(vault_document.id) {
         return Ok(());
     }
@@ -590,7 +689,7 @@ pub async fn execute_validation(
         record_non_ai_result_if_current(
             requirement,
             vault_document.id,
-            user.id,
+            requested_by_id,
             "error",
             "requer_atencao",
             false,
@@ -600,67 +699,118 @@ pub async fn execute_validation(
         return Ok(());
     }
 
-    match resolve_case(user, requirement.firm_id, requirement.legal_case_id).await? {
-        CaseAccess::NotFound => {
-            record_non_ai_result_if_current(
-                requirement,
-                vault_document.id,
-                user.id,
-                "error",
-                "requer_atencao",
-                false,
-                "Processo não encontrado ou sem permissão de visualização.",
-            )
-            .await?;
-            return Ok(());
+    match user {
+        Some(u) => match resolve_case(u, requirement.firm_id, requirement.legal_case_id).await? {
+            CaseAccess::NotFound => {
+                record_non_ai_result_if_current(
+                    requirement,
+                    vault_document.id,
+                    requested_by_id,
+                    "error",
+                    "requer_atencao",
+                    false,
+                    "Processo não encontrado ou sem permissão de visualização.",
+                )
+                .await?;
+                return Ok(());
+            }
+            CaseAccess::Sealed { .. } => {
+                record_non_ai_result_if_current(
+                    requirement,
+                    vault_document.id,
+                    requested_by_id,
+                    "sealed",
+                    "requer_atencao",
+                    true,
+                    "Processo em segredo de justiça: documentos não são enviados ao provedor de IA.",
+                )
+                .await?;
+                return Ok(());
+            }
+            CaseAccess::Open(_) => {}
+        },
+        None => {
+            let Some(lc) = crate::models::LegalCase::query()
+                .filter(
+                    crate::models::LegalCase::firm_id.eq(requirement.firm_id)
+                        & crate::models::LegalCase::id.eq(requirement.legal_case_id),
+                )
+                .first()
+                .await?
+            else {
+                record_non_ai_result_if_current(
+                    requirement,
+                    vault_document.id,
+                    requested_by_id,
+                    "error",
+                    "requer_atencao",
+                    false,
+                    "Processo não encontrado ou sem permissão de visualização.",
+                )
+                .await?;
+                return Ok(());
+            };
+            if lc.is_sealed {
+                record_non_ai_result_if_current(
+                    requirement,
+                    vault_document.id,
+                    requested_by_id,
+                    "sealed",
+                    "requer_atencao",
+                    true,
+                    "Processo em segredo de justiça: documentos não são enviados ao provedor de IA.",
+                )
+                .await?;
+                return Ok(());
+            }
         }
-        CaseAccess::Sealed { .. } => {
-            record_non_ai_result_if_current(
-                requirement,
-                vault_document.id,
-                user.id,
-                "sealed",
-                "requer_atencao",
-                true,
-                "Processo em segredo de justiça: documentos não são enviados ao provedor de IA.",
-            )
-            .await?;
-            return Ok(());
-        }
-        CaseAccess::Open(_) => {}
     }
 
     if let Some(doc_case_id) = vault_document.legal_case_id
         && doc_case_id != requirement.legal_case_id
     {
-        match resolve_case(user, vault_document.firm_id, doc_case_id).await? {
-            CaseAccess::Open(_) => {}
-            CaseAccess::Sealed { .. } => {
-                record_non_ai_result_if_current(
-                    requirement,
-                    vault_document.id,
-                    user.id,
-                    "sealed",
-                    "requer_atencao",
-                    true,
-                    "Documento vinculado a processo em segredo de justiça.",
-                )
-                .await?;
-                return Ok(());
+        if let Some(u) = user {
+            match resolve_case(u, vault_document.firm_id, doc_case_id).await? {
+                CaseAccess::Open(_) => {}
+                CaseAccess::Sealed { .. } => {
+                    record_non_ai_result_if_current(
+                        requirement,
+                        vault_document.id,
+                        requested_by_id,
+                        "sealed",
+                        "requer_atencao",
+                        true,
+                        "Documento vinculado a processo em segredo de justiça.",
+                    )
+                    .await?;
+                    return Ok(());
+                }
+                CaseAccess::NotFound => {
+                    record_non_ai_result_if_current(
+                        requirement,
+                        vault_document.id,
+                        requested_by_id,
+                        "error",
+                        "requer_atencao",
+                        false,
+                        "Processo vinculado ao documento não encontrado ou sem permissão.",
+                    )
+                    .await?;
+                    return Ok(());
+                }
             }
-            CaseAccess::NotFound => {
-                record_non_ai_result_if_current(
-                    requirement,
-                    vault_document.id,
-                    user.id,
-                    "error",
-                    "requer_atencao",
-                    false,
-                    "Processo vinculado ao documento não encontrado ou sem permissão.",
-                )
-                .await?;
-                return Ok(());
-            }
+        } else {
+            record_non_ai_result_if_current(
+                requirement,
+                vault_document.id,
+                requested_by_id,
+                "error",
+                "requer_atencao",
+                false,
+                "Documento vinculado a processo divergente.",
+            )
+            .await?;
+            return Ok(());
         }
     }
 
@@ -672,7 +822,7 @@ pub async fn execute_validation(
         record_non_ai_result_if_current(
             requirement,
             vault_document.id,
-            user.id,
+            requested_by_id,
             "error",
             "requer_atencao",
             false,
@@ -686,7 +836,7 @@ pub async fn execute_validation(
         record_non_ai_result_if_current(
             requirement,
             vault_document.id,
-            user.id,
+            requested_by_id,
             "error",
             "requer_atencao",
             false,
@@ -699,7 +849,7 @@ pub async fn execute_validation(
         record_non_ai_result_if_current(
             requirement,
             vault_document.id,
-            user.id,
+            requested_by_id,
             "error",
             "requer_atencao",
             false,
@@ -744,7 +894,7 @@ pub async fn execute_validation(
             record_non_ai_result_if_current(
                 requirement,
                 vault_document.id,
-                user.id,
+                requested_by_id,
                 "error",
                 "requer_atencao",
                 false,
@@ -786,7 +936,7 @@ pub async fn execute_validation(
             record_non_ai_result_if_current(
                 requirement,
                 vault_document.id,
-                user.id,
+                requested_by_id,
                 "error",
                 "requer_atencao",
                 false,
@@ -810,7 +960,7 @@ pub async fn execute_validation(
         record_non_ai_result_if_current(
             requirement,
             vault_document.id,
-            user.id,
+            requested_by_id,
             "error",
             "requer_atencao",
             false,
@@ -824,7 +974,7 @@ pub async fn execute_validation(
         record_non_ai_result_if_current(
             requirement,
             vault_document.id,
-            user.id,
+            requested_by_id,
             "error",
             "requer_atencao",
             false,
@@ -847,7 +997,6 @@ pub async fn execute_validation(
     let firm_id = requirement.firm_id;
     let requirement_id = requirement.id;
     let vault_document_id = vault_document.id;
-    let requested_by_id = user.id;
 
     let (input_tokens, output_tokens, thought_tokens, total_tokens) = match completion.usage {
         Some(u) => (
@@ -873,7 +1022,7 @@ pub async fn execute_validation(
             firm_id: firm_id,
             requirement_id: requirement_id,
             vault_document_id: vault_document_id,
-            requested_by_id: Some(requested_by_id),
+            requested_by_id: requested_by_id,
             outcome: eval.outcome.to_string(),
             detected_kind: eval.detected_kind,
             kind_matches: eval.kind_matches,

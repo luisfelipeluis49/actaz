@@ -1,0 +1,56 @@
+# ADR 0058: Client Portal (Case Tracking, Deadlines, Document Requests)
+
+- **Status:** Accepted
+- **Date:** 2026-12-06
+- **Issue:** [#62](https://github.com/luisfelipeluis49/actaz/issues/62)
+- **Related:** [ADR 0021](0021-crm-intake-and-consent.md) (CRM intake & consent), [ADR 0030](0030-crm-retention-and-erasure.md) (CRM retention & erasure), [ADR 0047](0047-vault.md) (Vault), [ADR 0054](0054-document-upload-validation.md) (Document upload validation)
+
+## Context
+
+Law firm clients need a dedicated portal at `/portal` to follow their non-sealed cases, view selected movements and deadlines, and respond to document requests without gaining access to the firm's internal ERP, other clients' records, other firms' data, or sealed cases (`segredo de justiça`, Art. 189 CPC).
+
+## Decision
+
+### 1. Separate Authentication Realm
+
+Clients are CRM `contacts`, never `users` (firm members). The portal uses an isolated authentication realm:
+
+- **Eligibility (`portal_accesses`):** Firm staff with `portal.gerir` (seeded for `Administrator` by default) invite a CRM contact (`status = 'convidado'`), recording `legal_basis` (`lgpd_7_v`) and optional privacy-notice version/acknowledgment. Staff can suspend (`suspenso`) or revoke (`revogado`) access at any time.
+- **Passwordless login (`portal_login_tokens`):** Clients sign in via an email magic link **plus** a 6-digit one-time code (no passwords). Both the magic token and the OTP code are generated with a CSPRNG and stored **only as SHA-256 hashes** (`magic_token_hash`, `otp_code_hash`). Emails are stored as firm-scoped SHA-256 hashes (`email_hash`). Tokens are single-use (`consumed_at`), expire in 15 minutes (`expires_at`), and lock out after 5 failed OTP attempts (`attempt_count`).
+- **Session isolation (`portal_sessions`):** Upon verification, the server generates a random session token, stores its SHA-256 hash in `portal_sessions`, and sets an encrypted `HttpOnly`, `SameSite=Lax`, `Path=/portal` cookie (`actaz_portal_session`) separate from the ERP session cookie. Sessions have a **30-minute idle timeout** (`last_activity_at`) and an **8-hour absolute maximum** (`expires_at`). A portal session can never authorize an ERP route, and an ERP `users` session can never authorize a portal route.
+- **Logout & revocation:** Clients can log out of the current session (`POST /portal/sair`) or all sessions (`POST /portal/sair-de-todos`). Suspending, revoking, or erasing/anonymizing a contact immediately revokes all `portal_sessions` and deletes all `portal_login_tokens`.
+
+### 2. Threat Model
+
+| Threat | Mitigation |
+| --- | --- |
+| **Token / OTP theft** | 15-minute TTL, single-use (`consumed_at`), SHA-256 hash-only storage, constant-time comparison (`subtle::ConstantTimeEq`), 5-attempt OTP lockout. |
+| **Email enumeration** | `POST /portal/entrar` always returns the exact same generic pt-BR message and HTTP status regardless of whether the email exists, has portal access, is suspended, or belongs to another firm. |
+| **Session fixation** | Every successful login mints a fresh random session token and replaces the cookie; old cookies cannot be reused. |
+| **CSRF** | All portal state-changing routes run inside the `web` middleware group (`PreventRequestForgery`). File uploads use `secure_upload_csrf` (header-only `X-CSRF-TOKEN`/`X-XSRF-TOKEN` + `Sec-Fetch-Site`/`Origin` verification). |
+| **IDOR** | Every portal query scopes by `(firm_id, contact_id)`, `portal_enabled = true`, `is_sealed = false`, and `portal_requested = true` (for uploads). Mismatches return `404`. |
+| **Cross-firm access** | Firm is resolved exclusively from the request host (`resolve_public_firm`), never from client-supplied parameters. Composite foreign keys `(firm_id, contact_id)` bind all portal tables to `contacts`. |
+| **Browser history / caching** | All `/portal*` responses carry `Cache-Control: private, no-store`, `X-Robots-Tag: noindex, nofollow`, and Inertia `encrypt_history(true)` (cleared on logout). |
+
+### 3. Curated, Opt-In Visibility
+
+Nothing is visible in the portal by default:
+
+- **Cases (`legal_cases.portal_enabled`, `portal_status_summary_encrypted`):** Staff explicitly enable the portal per non-sealed case and optionally write a plain-language pt-BR status summary. A database `CHECK (NOT (is_sealed AND portal_enabled))` constraint guarantees a sealed case can never have `portal_enabled = true`. Sealing an enabled case via `LegalCase::write_text` immediately sets `portal_enabled = false`, clears `portal_status_summary_encrypted`, and clears `portal_visible`/`portal_requested` flags on its publications, deadlines, and document requirements.
+- **Movements / Publications (`publications.portal_visible`, `portal_summary_encrypted`):** Only publications explicitly flagged `portal_visible = true` with a staff-written or staff-approved plain-language summary (`portal_summary_approved_at IS NOT NULL`) are shown. AI-drafted summaries (`portal_summary_draft_encrypted`) are never shown to clients without human approval (AGENTS.md §5.6).
+- **Deadlines (`deadlines.portal_visible`):** Only deadlines flagged `portal_visible = true` are shown, reading dates directly from the deterministic deadline engine (`soft_deadline`, `fatal_deadline`, `kind`, `title`, `completed_at`, `cancelled_at`).
+- **Never exposed:** Internal notes, `activity_log`, finance/fees/conflict data, court credentials, opposing parties' personal data, or raw AI outputs.
+
+### 4. Document Requests & Upload Flow
+
+- Reuses #60 (`document_requirements`): staff mark a requirement with `portal_requested = true`, a pt-BR instruction (`portal_instruction_encrypted`), and an optional due date (`portal_due_on`). Setting `portal_requested = true` sends an email notification via `laravel::mail` when the contact has an email and active/invited portal access.
+- Clients see only open/active requests for their own portal-enabled, non-sealed cases and may upload **only against a request** (`POST /portal/solicitacoes/{id}/upload`). Free uploads are not supported.
+- Uploads enforce `LimitUploads::megabytes(11)`, `secure_upload_csrf`, bounded in-memory multipart parsing (`MAX_DOCUMENT_BYTES = 10 MiB`), magic-byte MIME sniffing (`vault::sniff_mime`), and AES-256-GCM encryption (`vault::store_bytes`) without persisting user filenames.
+- When `effective_erp_ai_enabled` is `true` and the case is not sealed, the upload dispatches `ValidateDocumentRequirement` (`user_id: None`). Clients only see neutral statuses (`Pendente`, `Recebido`, `Em análise`, `Validado`, `Precisa de ajuste: <staff-approved portal_client_message_encrypted>`), never raw AI findings or model metadata.
+
+### 5. Retention, LGPD, and Erasure
+
+- **Audit log (`portal_audit_logs`):** Append-only table protected by database triggers rejecting `UPDATE`, `DELETE`, and `TRUNCATE` unless `actaz.erasure = 'on'`, `actaz.crm_erasure = 'on'`, or `actaz.portal_key_rotation = 'on'` is set transaction-locally. Retained for 5 years.
+- **Daily sweep (`SweepPortal`):** Deletes expired/consumed `portal_login_tokens` and expired/revoked `portal_sessions` older than 24 hours; purges `portal_audit_logs` older than 5 years under `with_erasure`.
+- **Contact erasure / anonymization (`crm_retention::erase_contact`):** Revokes all `portal_sessions`, deletes `portal_login_tokens`, deletes `portal_accesses`, and scrubs/deletes `portal_audit_logs` and requirement portal messages.
+- **Key rotation (`sealed:rotate-keys`):** Re-wraps all encrypted portal fields (`ip_address_encrypted`, `user_agent_encrypted`, `portal_status_summary_encrypted`, `portal_summary_encrypted`, `portal_summary_draft_encrypted`, `portal_instruction_encrypted`, `portal_client_message_encrypted`).

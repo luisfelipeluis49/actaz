@@ -12,6 +12,31 @@ pub use handle_inertia_requests::HandleInertiaRequests;
 pub use payment_webhook_throttle::throttle_payment_webhook;
 
 #[middleware]
+pub async fn portal_security_headers(request: Request, next: Next) -> Response {
+    let response = next.run(request).await;
+    response
+        .with_header("cache-control", "private, no-store")
+        .with_header("x-robots-tag", "noindex, nofollow")
+}
+
+#[middleware]
+pub async fn require_portal_session(mut request: Request, next: Next) -> laravel::Result<Response> {
+    let firm = resolve_firm::resolve_public_firm(&request)
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    let Some(raw_cookie) = request.cookie(crate::services::portal::PORTAL_SESSION_COOKIE) else {
+        return Ok(Redirect::to("/portal/entrar").into_response());
+    };
+    let Some(client) = crate::services::portal::authenticate_session(&firm, &raw_cookie).await? else {
+        return Ok(Redirect::to("/portal/entrar")
+            .without_cookie(crate::services::portal::PORTAL_SESSION_COOKIE)
+            .into_response());
+    };
+    request.extensions_mut().insert(std::sync::Arc::new(client));
+    Ok(next.run(request).await)
+}
+
+#[middleware]
 pub async fn secure_upload_csrf(request: Request, next: Next) -> laravel::Result<Response> {
     let session = request
         .extension::<laravel::session::Session>()

@@ -236,6 +236,12 @@ async fn seed_permissions() -> laravel::Result<Vec<Permission>> {
             "law",
             "Adicionar, editar, aprovar e remover entradas da memória do escritório",
         ),
+        // Client portal (#62)
+        (
+            "portal.gerir",
+            "crm",
+            "Gerenciar acesso e visibilidade do Portal do Cliente",
+        ),
     ];
 
     let mut result = Vec::with_capacity(defs.len());

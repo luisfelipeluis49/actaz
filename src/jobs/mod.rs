@@ -60,3 +60,6 @@ pub use transcribe_vault_document::TranscribeVaultDocument;
 mod validate_document_requirement;
 
 pub use validate_document_requirement::ValidateDocumentRequirement;
+mod sweep_portal;
+
+pub use sweep_portal::SweepPortal;

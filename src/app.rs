@@ -61,6 +61,9 @@ pub fn configure() -> ApplicationBuilder {
                 "client_secret",
                 "webhook_token",
                 "document",
+                // Client portal login tokens and OTP codes.
+                "code",
+                "token",
             ]);
         })
         .with_middleware(|middleware, _| {
@@ -72,6 +75,7 @@ pub fn configure() -> ApplicationBuilder {
                 "/erp/juridico/prazos/*/protocolo",
                 "/adm/site-identity/*/theme/logo",
                 "/adm/site-identity/*/theme/favicon",
+                "/portal/solicitacoes/*/upload",
             ]));
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests))

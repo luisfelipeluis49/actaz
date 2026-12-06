@@ -937,7 +937,7 @@ async fn never_stuck_in_em_validacao_stale_job_guard_and_bounded_output(app: App
     .await?;
     let ok_provider = ScriptedProvider::default();
     let today: civil::Date = "2026-12-06".parse().unwrap();
-    document_validation::execute_validation(&ok_provider, &admin_a, &mut req_for_a, &doc_a, today).await?;
+    document_validation::execute_validation(&ok_provider, Some(&admin_a), &mut req_for_a, &doc_a, today).await?;
     let still_b = DocumentRequirement::find_or_fail(req_b.id).await?;
     assert_eq!(still_b.vault_document_id, Some(doc_b.id));
     assert_eq!(still_b.status, "recebido");
@@ -953,7 +953,7 @@ async fn never_stuck_in_em_validacao_stale_job_guard_and_bounded_output(app: App
     let mut stale_snapshot = req_decided.clone();
     stale_snapshot.status = "em_validacao".to_string();
     stale_snapshot.vault_document_id = Some(doc_b.id);
-    document_validation::execute_validation(&ok_provider, &admin_a, &mut stale_snapshot, &doc_b, today).await?;
+    document_validation::execute_validation(&ok_provider, Some(&admin_a), &mut stale_snapshot, &doc_b, today).await?;
     let still_validado = DocumentRequirement::find_or_fail(req_decided.id).await?;
     assert_eq!(still_validado.status, "validado");
 
@@ -969,7 +969,7 @@ async fn never_stuck_in_em_validacao_stale_job_guard_and_bounded_output(app: App
         deleted_at: Some(laravel::now()),
     })
     .await?;
-    document_validation::execute_validation(&ok_provider, &admin_a, &mut req_del, &doc_a_mut, today).await?;
+    document_validation::execute_validation(&ok_provider, Some(&admin_a), &mut req_del, &doc_a_mut, today).await?;
     let after_del = DocumentRequirement::find_or_fail(req_del.id).await?;
     assert_eq!(after_del.status, "requer_atencao");
 

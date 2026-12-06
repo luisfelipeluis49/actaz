@@ -2,8 +2,11 @@ use laravel::auth::{Authenticate, Authenticated, RedirectIfAuthenticated};
 use laravel::http::middleware::{LimitUploads, Throttle};
 use laravel::prelude::*;
 
-use crate::http::handlers::{adm, agenda, auth, deadline_completions, deadline_previews, deadlines, erp, law, site};
+use crate::http::handlers::{
+    adm, agenda, auth, deadline_completions, deadline_previews, deadlines, erp, law, portal, site,
+};
 use crate::http::middleware::resolve_firm::require_public_intake;
+use crate::http::middleware::{portal_security_headers, require_portal_session, secure_upload_csrf};
 use crate::models::User;
 
 pub fn routes(route: &mut Router) {
@@ -37,6 +40,37 @@ pub fn routes(route: &mut Router) {
         .middleware(require_public_intake)
         .middleware(Throttle::per_minute(5));
 
+    // Client portal (#62, ADR 0058): isolated auth realm, noindex, no-store, encrypted history.
+    route
+        .prefix("/portal")
+        .middleware(portal_security_headers)
+        .group(|route| {
+            route.get("/entrar", portal::show_login);
+            route
+                .post("/entrar", portal::request_login)
+                .middleware(Throttle::per_minute(5).bucket("portal-login"));
+            route.get("/codigo", portal::show_code);
+            route
+                .post("/codigo", portal::verify_code)
+                .middleware(Throttle::per_minute(10).bucket("portal-otp"));
+            route
+                .get("/magic", portal::verify_magic)
+                .middleware(Throttle::per_minute(10).bucket("portal-magic"));
+            route.get("/privacidade", portal::privacy);
+
+            route.middleware(require_portal_session).group(|route| {
+                route.get("/", portal::index);
+                route.get("/processos/{id}", portal::show_case);
+                route
+                    .post("/solicitacoes/{id}/upload", portal::upload_document)
+                    .middleware(LimitUploads::megabytes(11))
+                    .middleware(secure_upload_csrf)
+                    .middleware(Throttle::per_minute(10).bucket("portal-upload"));
+                route.post("/sair", portal::logout);
+                route.post("/sair-de-todos", portal::logout_everywhere);
+            });
+        });
+
     route.middleware(RedirectIfAuthenticated).group(|route| {
         route.get("/login", auth::show_login);
         route.post("/login", auth::login);
@@ -56,6 +90,7 @@ pub fn routes(route: &mut Router) {
         erp::proposals::routes(route);
         erp::timesheets::routes(route);
         erp::contacts::routes(route);
+        erp::portal::routes(route);
         erp::follow_ups::routes(route);
         erp::crm_reports::routes(route);
         erp::finance::routes(route);

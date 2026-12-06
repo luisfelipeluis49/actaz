@@ -31,6 +31,7 @@ pub mod finance_books;
 pub mod finance_collection;
 pub mod invoicing;
 pub mod payments;
+pub mod portal;
 pub mod rag;
 pub mod timesheets;
 pub mod vault;

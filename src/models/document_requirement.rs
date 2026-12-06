@@ -71,6 +71,14 @@ pub struct DocumentRequirement {
     #[serde(skip)]
     pub review_notes_encrypted: Option<Encrypted<String>>,
     pub created_by_id: Option<i64>,
+    #[default]
+    pub portal_requested: bool,
+    #[serde(skip)]
+    pub portal_instruction_encrypted: Option<Encrypted<String>>,
+    pub portal_due_on: Option<civil::Date>,
+    #[serde(skip)]
+    pub portal_client_message_encrypted: Option<Encrypted<String>>,
+    pub portal_notified_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

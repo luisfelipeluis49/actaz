@@ -1,0 +1,561 @@
+use std::sync::Arc;
+
+use axum::extract::FromRequestParts;
+use http::request::Parts;
+use laravel::cookie::{Cookie, SameSite};
+use laravel::inertia::{self, Page, props};
+use laravel::prelude::*;
+use laravel::time::ToSpan;
+use serde::Serialize;
+use serde_json::json;
+
+use crate::http::handlers::law::secure_upload;
+use crate::http::middleware::resolve_firm::resolve_public_firm;
+use crate::models::{Deadline, DocumentRequirement, Firm, LegalCase, Publication, expected_kind_label_pt};
+use crate::services::crm_funnel::field_error;
+use crate::services::document_validation;
+use crate::services::portal::{self, AuthenticatedPortalClient, PORTAL_SESSION_COOKIE, SESSION_MAX_HOURS};
+use crate::services::vault::{self, MAX_DOCUMENT_BYTES, NewDocument};
+
+pub struct PortalClient(pub Arc<AuthenticatedPortalClient>);
+
+impl<S: Send + Sync> FromRequestParts<S> for PortalClient {
+    type Rejection = laravel::Error;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        parts
+            .extensions
+            .get::<Arc<AuthenticatedPortalClient>>()
+            .cloned()
+            .map(PortalClient)
+            .ok_or_else(|| laravel::abort(401))
+    }
+}
+
+#[derive(Serialize)]
+struct PortalFirmView {
+    name: String,
+    oab_registration: Option<String>,
+    phone: Option<String>,
+    whatsapp_number: Option<String>,
+}
+
+impl From<&Firm> for PortalFirmView {
+    fn from(firm: &Firm) -> Self {
+        Self {
+            name: firm.name.clone(),
+            oab_registration: firm.oab_registration.clone(),
+            phone: firm.phone.clone(),
+            whatsapp_number: firm.whatsapp_number.clone(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct PortalCaseSummary {
+    id: i64,
+    title: String,
+    case_number: Option<String>,
+    status: String,
+    status_label: &'static str,
+    court: Option<String>,
+    portal_status_summary: Option<String>,
+    open_requests_count: i64,
+}
+
+#[derive(Serialize)]
+struct PortalMovementView {
+    id: i64,
+    availability_date: laravel::time::civil::Date,
+    summary: String,
+}
+
+#[derive(Serialize)]
+struct PortalDeadlineView {
+    id: i64,
+    title: String,
+    kind: String,
+    kind_label: &'static str,
+    soft_deadline: laravel::time::civil::Date,
+    fatal_deadline: laravel::time::civil::Date,
+    status_label: &'static str,
+}
+
+#[derive(Serialize)]
+struct PortalDocumentRequestView {
+    id: i64,
+    label: String,
+    expected_kind_label: &'static str,
+    instruction: Option<String>,
+    due_on: Option<laravel::time::civil::Date>,
+    status_label: &'static str,
+    client_message: Option<String>,
+    can_upload: bool,
+}
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct RequestLoginInput {
+    #[validate(required.message("Informe seu e-mail."), email.message("Informe um e-mail válido."), max_length(255))]
+    pub email: String,
+}
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct VerifyOtpInput {
+    #[validate(required.message("Informe seu e-mail."), email.message("Informe um e-mail válido."), max_length(255))]
+    pub email: String,
+    #[validate(required.message("Informe o código de acesso."), max_length(12))]
+    pub code: String,
+}
+
+#[laravel::query]
+pub struct MagicQuery {
+    pub token: Option<String>,
+}
+
+fn portal_session_cookie(raw_token: String) -> Cookie {
+    Cookie::new(PORTAL_SESSION_COOKIE, raw_token)
+        .http_only(true)
+        .same_site(SameSite::Lax)
+        .path("/portal")
+        .max_age(SESSION_MAX_HOURS.hours())
+}
+
+fn case_status_label_pt(status: &str) -> &'static str {
+    match status {
+        "active" => "Em andamento",
+        "suspended" => "Suspenso",
+        "closed" => "Encerrado",
+        "archived" => "Arquivado",
+        _ => "Em andamento",
+    }
+}
+
+fn deadline_kind_label_pt(kind: &str) -> &'static str {
+    match kind {
+        "procedural" => "Prazo processual",
+        "substantive" => "Prazo material",
+        _ => "Prazo",
+    }
+}
+
+fn requirement_portal_status_pt(status: &str) -> &'static str {
+    match status {
+        "pendente" => "Pendente",
+        "recebido" => "Recebido",
+        "em_validacao" => "Em análise",
+        "validado" => "Validado",
+        "requer_atencao" | "recusado" => "Precisa de ajuste",
+        _ => "Pendente",
+    }
+}
+
+fn request_ip(request: &Request) -> Option<String> {
+    Some(request.ip().to_string())
+}
+
+fn request_ua(request: &Request) -> Option<String> {
+    request.header("user-agent").map(str::to_owned)
+}
+
+pub async fn show_login(request: Request) -> laravel::Result<Page> {
+    let firm = resolve_public_firm(&request)
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    Ok(inertia::render(
+        "Portal/Login",
+        props! {
+            firm => PortalFirmView::from(&firm),
+        },
+    )
+    .without_ssr()
+    .encrypt_history(true))
+}
+
+pub async fn request_login(request: Request) -> laravel::Result<Redirect> {
+    let origin = request.origin();
+    let ip = request_ip(&request);
+    let ua = request_ua(&request);
+    let firm = resolve_public_firm(&request)
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    let input = request.parse::<RequestLoginInput>()?;
+    portal::request_login(&firm, &input.email, &origin, ip.as_deref(), ua.as_deref()).await?;
+
+    Ok(Redirect::to("/portal/codigo").with(
+        "status",
+        "Se o e-mail estiver habilitado para o portal neste escritório, enviaremos um link e um código de acesso.",
+    ))
+}
+
+pub async fn show_code(request: Request) -> laravel::Result<Page> {
+    let firm = resolve_public_firm(&request)
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    Ok(inertia::render(
+        "Portal/Code",
+        props! {
+            firm => PortalFirmView::from(&firm),
+        },
+    )
+    .without_ssr()
+    .encrypt_history(true))
+}
+
+pub async fn verify_code(request: Request) -> laravel::Result<Response> {
+    let ip = request_ip(&request);
+    let ua = request_ua(&request);
+    let firm = resolve_public_firm(&request)
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    let input = request.parse::<VerifyOtpInput>()?;
+    let Some((_contact, raw_session)) =
+        portal::verify_otp_code(&firm, &input.email, &input.code, ip.as_deref(), ua.as_deref()).await?
+    else {
+        return Err(field_error("code", "Código inválido ou expirado."));
+    };
+
+    Ok(Redirect::to("/portal")
+        .with_cookie(portal_session_cookie(raw_session))
+        .into_response())
+}
+
+pub async fn verify_magic(Query(query): Query<MagicQuery>, request: Request) -> laravel::Result<Response> {
+    let firm = resolve_public_firm(&request)
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    let token = query.token.unwrap_or_default();
+    let ip = request_ip(&request);
+    let ua = request_ua(&request);
+    let Some((_contact, raw_session)) = portal::verify_magic_token(&firm, &token, ip.as_deref(), ua.as_deref()).await?
+    else {
+        return Ok(Redirect::to("/portal/entrar")
+            .with(
+                "status",
+                "Link de acesso inválido ou expirado. Solicite um novo acesso.",
+            )
+            .into_response());
+    };
+
+    Ok(Redirect::to("/portal")
+        .with_cookie(portal_session_cookie(raw_session))
+        .into_response())
+}
+
+pub async fn privacy(request: Request) -> laravel::Result<Page> {
+    let firm = resolve_public_firm(&request)
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    Ok(inertia::render(
+        "Portal/Privacy",
+        props! {
+            firm => PortalFirmView::from(&firm),
+            privacy_version => portal::PRIVACY_NOTICE_VERSION,
+        },
+    )
+    .without_ssr()
+    .encrypt_history(true))
+}
+
+pub async fn index(PortalClient(client): PortalClient) -> laravel::Result<Page> {
+    let cases = LegalCase::query()
+        .filter(
+            LegalCase::firm_id.eq(client.firm.id)
+                & LegalCase::contact_id.eq(Some(client.contact.id))
+                & LegalCase::portal_enabled.eq(true)
+                & LegalCase::is_sealed.eq(false),
+        )
+        .order_by(LegalCase::updated_at.desc())
+        .order_by(LegalCase::id.desc())
+        .get()
+        .await?;
+
+    let case_ids: Vec<i64> = cases.iter().map(|c| c.id).collect();
+    let mut open_counts = std::collections::HashMap::<i64, i64>::new();
+    if !case_ids.is_empty() {
+        let reqs = DocumentRequirement::query()
+            .filter(
+                DocumentRequirement::firm_id.eq(client.firm.id)
+                    & DocumentRequirement::contact_id.eq(client.contact.id)
+                    & DocumentRequirement::legal_case_id.is_in(case_ids)
+                    & DocumentRequirement::portal_requested.eq(true)
+                    & DocumentRequirement::status.is_in(vec!["pendente", "requer_atencao", "recusado"]),
+            )
+            .get()
+            .await?;
+        for r in reqs {
+            *open_counts.entry(r.legal_case_id).or_default() += 1;
+        }
+    }
+
+    let case_views: Vec<PortalCaseSummary> = cases
+        .into_iter()
+        .map(|c| {
+            let count = open_counts.get(&c.id).copied().unwrap_or(0);
+            PortalCaseSummary {
+                id: c.id,
+                title: c.title,
+                case_number: c.case_number,
+                status_label: case_status_label_pt(&c.status),
+                status: c.status,
+                court: c.court,
+                portal_status_summary: c
+                    .portal_status_summary_encrypted
+                    .as_ref()
+                    .map(|s| s.as_str().to_string()),
+                open_requests_count: count,
+            }
+        })
+        .collect();
+
+    Ok(inertia::render(
+        "Portal/Index",
+        props! {
+            firm => PortalFirmView::from(&client.firm),
+            contact_name => client.contact.name.clone(),
+            cases => case_views,
+        },
+    )
+    .without_ssr()
+    .encrypt_history(true))
+}
+
+pub async fn show_case(
+    PortalClient(client): PortalClient,
+    Params(case_id): Params<i64>,
+    request: Request,
+) -> laravel::Result<Page> {
+    let legal_case = LegalCase::query()
+        .filter(
+            LegalCase::firm_id.eq(client.firm.id)
+                & LegalCase::id.eq(case_id)
+                & LegalCase::contact_id.eq(Some(client.contact.id))
+                & LegalCase::portal_enabled.eq(true)
+                & LegalCase::is_sealed.eq(false),
+        )
+        .first()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+
+    let movements = Publication::query()
+        .filter(
+            Publication::firm_id.eq(client.firm.id)
+                & Publication::legal_case_id.eq(Some(legal_case.id))
+                & Publication::portal_visible.eq(true)
+                & Publication::portal_summary_approved_at.is_not_null()
+                & Publication::portal_summary_encrypted.is_not_null(),
+        )
+        .order_by(Publication::availability_date.desc())
+        .order_by(Publication::id.desc())
+        .limit(50)
+        .get()
+        .await?
+        .into_iter()
+        .filter_map(|p| {
+            let summary = p.portal_summary_encrypted.as_ref()?.as_str().to_string();
+            Some(PortalMovementView {
+                id: p.id,
+                availability_date: p.availability_date,
+                summary,
+            })
+        })
+        .collect::<Vec<_>>();
+
+    let deadlines = Deadline::query()
+        .filter(
+            Deadline::firm_id.eq(client.firm.id)
+                & Deadline::legal_case_id.eq(legal_case.id)
+                & Deadline::portal_visible.eq(true)
+                & Deadline::cancelled_at.is_null(),
+        )
+        .order_by(Deadline::fatal_deadline.asc())
+        .order_by(Deadline::id.asc())
+        .limit(50)
+        .get()
+        .await?
+        .into_iter()
+        .map(|d| {
+            let status_label = if d.completed_at.is_some() {
+                "Concluído"
+            } else {
+                "Em aberto"
+            };
+            PortalDeadlineView {
+                id: d.id,
+                title: d.title,
+                kind_label: deadline_kind_label_pt(&d.kind),
+                kind: d.kind,
+                soft_deadline: d.soft_deadline,
+                fatal_deadline: d.fatal_deadline,
+                status_label,
+            }
+        })
+        .collect::<Vec<_>>();
+
+    let requests = DocumentRequirement::query()
+        .filter(
+            DocumentRequirement::firm_id.eq(client.firm.id)
+                & DocumentRequirement::legal_case_id.eq(legal_case.id)
+                & DocumentRequirement::contact_id.eq(client.contact.id)
+                & DocumentRequirement::portal_requested.eq(true),
+        )
+        .order_by(DocumentRequirement::id.desc())
+        .get()
+        .await?
+        .into_iter()
+        .map(|r| {
+            let can_upload = matches!(r.status.as_str(), "pendente" | "requer_atencao" | "recusado");
+            let client_message = if matches!(r.status.as_str(), "requer_atencao" | "recusado") {
+                r.portal_client_message_encrypted
+                    .as_ref()
+                    .map(|m| m.as_str().to_string())
+            } else {
+                None
+            };
+            PortalDocumentRequestView {
+                id: r.id,
+                label: r.label_encrypted.as_str().to_string(),
+                expected_kind_label: expected_kind_label_pt(&r.expected_kind),
+                instruction: r.portal_instruction_encrypted.as_ref().map(|i| i.as_str().to_string()),
+                due_on: r.portal_due_on,
+                status_label: requirement_portal_status_pt(&r.status),
+                client_message,
+                can_upload,
+            }
+        })
+        .collect::<Vec<_>>();
+
+    let ip = request_ip(&request);
+    let ua = request_ua(&request);
+    portal::record_audit(
+        client.firm.id,
+        Some(client.contact.id),
+        Some(legal_case.id),
+        None,
+        "portal.case.viewed",
+        ip.as_deref(),
+        ua.as_deref(),
+        json!({}),
+    )
+    .await?;
+
+    let case_view = PortalCaseSummary {
+        id: legal_case.id,
+        title: legal_case.title,
+        case_number: legal_case.case_number,
+        status_label: case_status_label_pt(&legal_case.status),
+        status: legal_case.status,
+        court: legal_case.court,
+        portal_status_summary: legal_case
+            .portal_status_summary_encrypted
+            .as_ref()
+            .map(|s| s.as_str().to_string()),
+        open_requests_count: requests.iter().filter(|r| r.can_upload).count() as i64,
+    };
+
+    Ok(inertia::render(
+        "Portal/CaseShow",
+        props! {
+            firm => PortalFirmView::from(&client.firm),
+            contact_name => client.contact.name.clone(),
+            legal_case => case_view,
+            movements => movements,
+            deadlines => deadlines,
+            document_requests => requests,
+        },
+    )
+    .without_ssr()
+    .encrypt_history(true))
+}
+
+pub async fn upload_document(
+    PortalClient(client): PortalClient,
+    Params(req_id): Params<i64>,
+    request: secure_upload::SecureMultipartRequest,
+) -> laravel::Result<Redirect> {
+    let mut req = DocumentRequirement::query()
+        .filter(
+            DocumentRequirement::firm_id.eq(client.firm.id)
+                & DocumentRequirement::id.eq(req_id)
+                & DocumentRequirement::contact_id.eq(client.contact.id)
+                & DocumentRequirement::portal_requested.eq(true),
+        )
+        .first()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+
+    let legal_case = LegalCase::query()
+        .filter(
+            LegalCase::firm_id.eq(client.firm.id)
+                & LegalCase::id.eq(req.legal_case_id)
+                & LegalCase::contact_id.eq(Some(client.contact.id))
+                & LegalCase::portal_enabled.eq(true)
+                & LegalCase::is_sealed.eq(false),
+        )
+        .first()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+
+    if !matches!(req.status.as_str(), "pendente" | "requer_atencao" | "recusado") {
+        return Err(field_error("file", "Esta solicitação já foi recebida ou validada."));
+    }
+
+    let input = secure_upload::parse(request, "file", MAX_DOCUMENT_BYTES).await?;
+    let title = format!("Portal — {}", req.label_encrypted.as_str());
+    let doc = Box::pin(vault::store_bytes(
+        client.firm.id,
+        NewDocument {
+            title: &title,
+            kind: "other",
+            legal_case_id: Some(legal_case.id),
+            contact_id: Some(client.contact.id),
+            uploaded_by_id: None,
+            retention_obligation: false,
+            source_filing_proof_id: None,
+            record_upload: false,
+        },
+        input.bytes,
+    ))
+    .await?;
+
+    Box::pin(document_validation::validate_from_portal(&mut req, &doc)).await?;
+
+    Box::pin(portal::record_audit(
+        client.firm.id,
+        Some(client.contact.id),
+        Some(legal_case.id),
+        None,
+        "portal.document.uploaded",
+        None,
+        None,
+        json!({ "requirement_id": req.id, "vault_document_id": doc.id }),
+    ))
+    .await?;
+
+    Ok(Redirect::to(format!("/portal/processos/{}", legal_case.id)).with("status", "Documento enviado com sucesso."))
+}
+
+pub async fn logout(PortalClient(client): PortalClient, request: Request) -> laravel::Result<Response> {
+    let ip = request_ip(&request);
+    let ua = request_ua(&request);
+    portal::logout_session(&client, ip.as_deref(), ua.as_deref()).await?;
+    inertia::clear_history()?;
+
+    Ok(Redirect::to("/portal/entrar")
+        .without_cookie(PORTAL_SESSION_COOKIE)
+        .with("status", "Sessão encerrada.")
+        .into_response())
+}
+
+pub async fn logout_everywhere(PortalClient(client): PortalClient, request: Request) -> laravel::Result<Response> {
+    let ip = request_ip(&request);
+    let ua = request_ua(&request);
+    portal::logout_everywhere(&client, ip.as_deref(), ua.as_deref()).await?;
+    inertia::clear_history()?;
+
+    Ok(Redirect::to("/portal/entrar")
+        .without_cookie(PORTAL_SESSION_COOKIE)
+        .with("status", "Todas as sessões do portal foram encerradas.")
+        .into_response())
+}
