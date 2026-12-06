@@ -15,7 +15,8 @@ use app::services::agents::{
     AgentCompletion, BoxFuture, CompletionRequest, Embedding, EmbeddingRequest, LlmError, LlmProvider, ToolCall,
 };
 use app::services::connectors::{
-    ConnectorHttpMethod, ConnectorTransport, FakeConnectorTransport, NoNetworkConnectorTransport, oauth,
+    ConnectorError, ConnectorHttpMethod, ConnectorHttpRequest, ConnectorTransport, FakeConnectorTransport,
+    NoNetworkConnectorTransport, ReqwestConnectorTransport, is_allowed_redirect_host, oauth, validate_redirect_target,
 };
 use app::services::member_removal;
 use laravel::crypt;
@@ -740,4 +741,162 @@ async fn sealed_rotate_keys_rewrites_connector_tokens_and_states(app: Applicatio
     assert_eq!(new_enc.decrypt_string(&raw_state)?, "ver-rotate");
 
     Ok(())
+}
+
+#[laravel::test(app = app_with_ms)]
+async fn browse_401_forces_refresh_and_persists_reconnect_required(app: Application) -> laravel::Result<()> {
+    let mut fx = setup_fixture(&app).await?;
+    enable_ms_for_firm(&mut fx.firm_a, &fx.admin_a).await?;
+
+    let enc_access = crypt::encrypt_string("tok-stale")?;
+    let enc_refresh = crypt::encrypt_string("ref-revoked")?;
+    let future = laravel::now().timestamp() + std::time::Duration::from_secs(3600);
+    db::query!(
+        "INSERT INTO connector_connections (firm_id, user_id, provider, status, access_token_encrypted, refresh_token_encrypted, expires_at, scopes)
+         VALUES ({fx.firm_a.id}, {fx.lawyer_a.id}, {PROVIDER_MICROSOFT_365}, {STATUS_CONNECTED}, {enc_access}, {enc_refresh}, {future}, 'Files.Read.All')"
+    )
+    .statement()
+    .await?;
+
+    let fake = Arc::new(FakeConnectorTransport::new());
+    app.swap_as(Arc::clone(&fake) as Arc<dyn ConnectorTransport>);
+
+    // Graph returns 401 on browse -> triggers forced refresh -> invalid_grant persists reconnect_required + refresh_failed
+    fake.push_json(
+        ConnectorHttpMethod::Get,
+        "https://graph.microsoft.com/v1.0/me/drives",
+        401,
+        json!({ "error": { "code": "InvalidAuthenticationToken" } }),
+    );
+    fake.push_json(
+        ConnectorHttpMethod::Post,
+        "https://login.microsoftonline.com/organizations/oauth2/v2.0/token",
+        400,
+        json!({ "error": "invalid_grant" }),
+    );
+
+    let res = app.get("/erp/juridico/arquivos-externos").acting_as(&fx.lawyer_a).await;
+    res.assert_status(200);
+    assert!(res.text().contains("\"connection_status\":\"reconnect_required\""));
+
+    let conn = ConnectorConnection::query()
+        .filter(ConnectorConnection::firm_id.eq(fx.firm_a.id) & ConnectorConnection::user_id.eq(fx.lawyer_a.id))
+        .first()
+        .await?
+        .expect("conn");
+    assert_eq!(conn.status, STATUS_RECONNECT_REQUIRED);
+
+    let failed_logs = ConnectorAuditLog::query()
+        .filter(
+            ConnectorAuditLog::firm_id.eq(fx.firm_a.id)
+                & ConnectorAuditLog::user_id.eq(fx.lawyer_a.id)
+                & ConnectorAuditLog::event.eq("refresh_failed"),
+        )
+        .count()
+        .await?;
+    assert_eq!(failed_logs, 1);
+
+    Ok(())
+}
+
+#[test]
+fn redirect_policy_enforces_https_allowlist_hops_and_blocks_private_hosts() {
+    // Allowlisted Microsoft hosts pass and detect cross-origin for Authorization stripping
+    let (url, same) = validate_redirect_target(
+        "https://graph.microsoft.com/v1.0/drives/d1/items/i1/content",
+        "https://public.bn.files.1drv.com/y4m_preauth",
+        0,
+    )
+    .expect("1drv.com should be allowed");
+    assert_eq!(url, "https://public.bn.files.1drv.com/y4m_preauth");
+    assert!(!same);
+
+    for host in [
+        "tenant.sharepoint.com",
+        "cdn.onedrive.com",
+        "files.microsoftpersonalcontent.com",
+        "dl.office.net",
+        "eastus.svc.ms",
+        "graph.microsoft.com",
+    ] {
+        assert!(is_allowed_redirect_host(host), "expected {host} to be allowed");
+    }
+
+    // Same-origin redirect keeps same=true
+    let (_, same_origin) = validate_redirect_target(
+        "https://graph.microsoft.com/v1.0/a",
+        "https://graph.microsoft.com/v1.0/b",
+        1,
+    )
+    .expect("same origin allowed");
+    assert!(same_origin);
+
+    // Max 3 hops enforced (hop 0, 1, 2 allowed; hop 3 rejected)
+    assert!(matches!(
+        validate_redirect_target("https://graph.microsoft.com/a", "https://tenant.sharepoint.com/b", 3),
+        Err(ConnectorError::Transport(_))
+    ));
+
+    // HTTP downgrade rejected
+    assert!(validate_redirect_target("https://graph.microsoft.com/a", "http://tenant.sharepoint.com/b", 0).is_err());
+
+    // IP literals, loopback, link-local, private/internal, and unallowlisted hosts rejected
+    for bad in [
+        "https://127.0.0.1/secret",
+        "https://169.254.169.254/latest/meta-data",
+        "https://10.0.0.1/admin",
+        "https://[::1]/secret",
+        "https://localhost/secret",
+        "https://evil.localhost/secret",
+        "https://internal.local/secret",
+        "https://metadata.internal/secret",
+        "https://intranet/secret",
+        "https://sharepoint.com/bare",
+        "https://evil.example.com/steal",
+    ] {
+        assert!(
+            validate_redirect_target("https://graph.microsoft.com/v1.0/item", bad, 0).is_err(),
+            "expected {bad} to be rejected"
+        );
+    }
+}
+
+#[tokio::test]
+async fn reqwest_transport_streams_chunks_and_aborts_before_reading_full_body() {
+    use tokio::io::AsyncWriteExt;
+    use tokio::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind loopback");
+    let addr = listener.local_addr().expect("local addr");
+
+    let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.expect("accept");
+        // Chunked response with no Content-Length; first two chunks total 1024 bytes, exceeding limit 512.
+        // Server then waits on done_rx without sending the terminating chunk, proving client aborts early.
+        let header = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
+        socket.write_all(header.as_bytes()).await.expect("write header");
+        let chunk = format!("200\r\n{}\r\n", "a".repeat(512));
+        socket.write_all(chunk.as_bytes()).await.expect("write chunk 1");
+        let _ = socket.write_all(chunk.as_bytes()).await;
+        let _ = done_rx.await;
+    });
+
+    let transport = ReqwestConnectorTransport;
+    let res = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        transport.send(ConnectorHttpRequest {
+            method: ConnectorHttpMethod::Get,
+            url: format!("http://{addr}/stream"),
+            headers: Vec::new(),
+            form_body: None,
+            max_response_bytes: 512,
+        }),
+    )
+    .await
+    .expect("must abort without waiting for EOF");
+
+    assert_eq!(res.expect_err("must reject oversized stream"), ConnectorError::TooLarge);
+    let _ = done_tx.send(());
+    let _ = server.await;
 }

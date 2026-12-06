@@ -174,6 +174,37 @@ pub async fn get_valid_access_token(
     firm_id: i64,
     user_id: i64,
 ) -> Result<String, ConnectorError> {
+    resolve_access_token(transport, config, firm_id, user_id, false).await
+}
+
+pub async fn force_refresh_access_token(
+    transport: &dyn ConnectorTransport,
+    config: &MicrosoftConnector,
+    firm_id: i64,
+    user_id: i64,
+) -> Result<String, ConnectorError> {
+    resolve_access_token(transport, config, firm_id, user_id, true).await
+}
+
+pub async fn mark_reconnect_required(firm_id: i64, user_id: i64) -> laravel::Result<()> {
+    let now_ts = laravel::now().timestamp();
+    db::query!(
+        "UPDATE connector_connections
+         SET status = {STATUS_RECONNECT_REQUIRED}, updated_at = {now_ts}
+         WHERE firm_id = {firm_id} AND user_id = {user_id} AND provider = {PROVIDER_MICROSOFT_365}"
+    )
+    .update()
+    .await?;
+    Ok(())
+}
+
+async fn resolve_access_token(
+    transport: &dyn ConnectorTransport,
+    config: &MicrosoftConnector,
+    firm_id: i64,
+    user_id: i64,
+    force_refresh: bool,
+) -> Result<String, ConnectorError> {
     if !config.is_configured() {
         return Err(ConnectorError::NotConfigured);
     }
@@ -194,7 +225,7 @@ pub async fn get_valid_access_token(
     }
 
     let now_ts = laravel::now().timestamp();
-    if connection.expires_at > now_ts + std::time::Duration::from_secs(REFRESH_MARGIN_SECS as u64) {
+    if !force_refresh && connection.expires_at > now_ts + std::time::Duration::from_secs(REFRESH_MARGIN_SECS as u64) {
         return Ok(connection.access_token_encrypted.as_str().to_string());
     }
 

@@ -20,7 +20,8 @@ Dedicated legal DMS products (iManage Work, NetDocuments) are also common in lar
   - `get_item`: fetch metadata (`drive_id`, `item_id`, `name`, `path`, `mime_type`, `size_bytes`, `etag`, `modified_at`).
   - `download_bytes`: download file bytes up to `vault::MAX_DOCUMENT_BYTES` (10 MiB).
 - All HTTP requests (OAuth token exchange/refresh and Microsoft Graph API calls) go through an injectable `ConnectorTransport` trait.
-  - Production uses `ReqwestConnectorTransport` with explicit timeouts and bounded response reads.
+  - Production uses `ReqwestConnectorTransport` with explicit timeouts, streaming chunked response reads that abort with `ConnectorError::TooLarge` as soon as `max_response_bytes` is exceeded (preventing unbounded buffering on chunked or lying `Content-Length` responses), and `Policy::none()` with a manual 3-hop `GET` redirect loop.
+  - **Redirect allowlist & SSRF/token protection:** Redirects are restricted to at most 3 hops, HTTPS-only, and allowlisted Microsoft download/API hosts (`graph.microsoft.com`, `*.sharepoint.com`, `*.1drv.com`, `*.microsoftpersonalcontent.com`, `*.onedrive.com`, `*.office.net`, `*.svc.ms`). IP literals, loopback, link-local, and private/internal hostnames are rejected. On any cross-origin redirect (e.g., `/content` redirecting to a pre-authenticated CDN URL), the `Authorization` header is explicitly stripped.
   - Tests (`APP_ENV=testing`) default to `NoNetworkConnectorTransport` (fail-closed) or a scripted fake transport/connector so tests never touch the network.
 
 ### 2. Firm Enablement & Entra App Registration

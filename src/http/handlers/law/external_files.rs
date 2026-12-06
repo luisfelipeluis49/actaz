@@ -106,6 +106,18 @@ fn callback_redirect_uri(request: &Request) -> String {
     }
 }
 
+async fn fetch_browse_data(
+    connector: &MicrosoftGraphConnector,
+    token: &str,
+    drive_id: Option<&str>,
+    folder_id: Option<&str>,
+    search_q: Option<&str>,
+) -> Result<(Vec<ExternalDrive>, Vec<ExternalItem>), ConnectorError> {
+    let drives = connector.list_drives(token).await?;
+    let items = connector.list_items(token, drive_id, folder_id, search_q).await?;
+    Ok((drives, items))
+}
+
 async fn index(
     Authenticated(user): Authenticated<User>,
     ms_config: Section<MicrosoftConnector>,
@@ -153,22 +165,41 @@ async fn index(
         let transport_arc: Arc<dyn ConnectorTransport> = transport.into();
         match oauth::get_valid_access_token(transport_arc.as_ref(), &ms_config, ctx.firm.id, user.id).await {
             Ok(token) => {
-                let connector = MicrosoftGraphConnector::new(transport_arc);
-                match connector.list_drives(&token).await {
-                    Ok(d) => drives = d,
+                let connector = MicrosoftGraphConnector::new(Arc::clone(&transport_arc));
+                match fetch_browse_data(&connector, &token, drive_id, folder_id, search_q).await {
+                    Ok((d, list)) => {
+                        drives = d;
+                        items = list;
+                    }
                     Err(ConnectorError::Unauthorized | ConnectorError::ReconnectRequired) => {
-                        connection_status = STATUS_RECONNECT_REQUIRED;
+                        match oauth::force_refresh_access_token(
+                            transport_arc.as_ref(),
+                            &ms_config,
+                            ctx.firm.id,
+                            user.id,
+                        )
+                        .await
+                        {
+                            Ok(new_token) => {
+                                match fetch_browse_data(&connector, &new_token, drive_id, folder_id, search_q).await {
+                                    Ok((d, list)) => {
+                                        drives = d;
+                                        items = list;
+                                    }
+                                    Err(ConnectorError::Unauthorized | ConnectorError::ReconnectRequired) => {
+                                        let _ = oauth::mark_reconnect_required(ctx.firm.id, user.id).await;
+                                        connection_status = STATUS_RECONNECT_REQUIRED;
+                                    }
+                                    Err(err) => browse_error = Some(err.to_string()),
+                                }
+                            }
+                            Err(ConnectorError::ReconnectRequired) => {
+                                connection_status = STATUS_RECONNECT_REQUIRED;
+                            }
+                            Err(err) => browse_error = Some(err.to_string()),
+                        }
                     }
                     Err(err) => browse_error = Some(err.to_string()),
-                }
-                if connection_status == "connected" && browse_error.is_none() {
-                    match connector.list_items(&token, drive_id, folder_id, search_q).await {
-                        Ok(list) => items = list,
-                        Err(ConnectorError::Unauthorized | ConnectorError::ReconnectRequired) => {
-                            connection_status = STATUS_RECONNECT_REQUIRED;
-                        }
-                        Err(err) => browse_error = Some(err.to_string()),
-                    }
                 }
             }
             Err(ConnectorError::ReconnectRequired) => {
