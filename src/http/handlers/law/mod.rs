@@ -1,3 +1,4 @@
+pub mod agent_audits;
 pub mod agents;
 pub mod case_fees;
 pub mod case_members;

@@ -11,10 +11,10 @@ pub mod tools;
 
 pub use case_context::{CaseAccess, CasePickerItem, SEALED_PLACEHOLDER, list_visible_cases_for_picker, resolve_case};
 pub use registry::SubagentType;
-pub use rotation::rotate_encrypted_fields;
+pub use rotation::{rotate_encrypted_fields, scrub_runs_for_case};
 pub use runner::{
     DEFAULT_RUN_TIMEOUT, DEFAULT_TOKEN_BUDGET, MAX_CONCURRENT_SUBAGENTS, MAX_SUBTASKS, MAX_TOOL_STEPS, RuntimeBudgets,
-    StoredCitations, SubtaskPlan, execute_run, execute_run_with_budgets,
+    StoredCitations, SubtaskPlan, execute_run, execute_run_with_budgets, find_fabricated_citations,
 };
 pub use tools::ToolCitation;
 

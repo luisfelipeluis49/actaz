@@ -318,14 +318,19 @@ async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) -> laravel::R
         .delete()
         .await?;
 
-        // Agent runtime (#52, ADR 0048): scrub encrypted payloads for erased cases (including
-        // `agent_tool_calls.result_encrypted` via `actaz.erasure`) while keeping tool-call metadata rows intact.
+        // Agent runtime (#52, #54, ADR 0048, ADR 0051): scrub encrypted payloads for erased cases
+        // (both directly linked and touched via `agent_tool_call_cases`, including
+        // `agent_tool_calls.result_encrypted` via `actaz.erasure`) while keeping metadata intact.
         let scrubbed_agent_payload = laravel::crypt::encrypt_string("[eliminado]")?;
         db::query!(
             "UPDATE agent_tool_calls tc SET result_encrypted = NULL \
              FROM agent_runs r, legal_cases c \
              WHERE tc.run_id = r.id AND tc.firm_id = r.firm_id \
-               AND r.legal_case_id = c.id AND r.firm_id = c.firm_id \
+               AND r.firm_id = c.firm_id \
+               AND (r.legal_case_id = c.id OR EXISTS ( \
+                   SELECT 1 FROM agent_tool_call_cases tcc \
+                   WHERE tcc.firm_id = r.firm_id AND tcc.run_id = r.id AND tcc.legal_case_id = c.id \
+               )) \
                AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL AND c.closed_on < {cutoff} \
                AND ({case_id}::bigint IS NULL OR (c.id = {case_id} AND c.firm_id = {firm_id}))"
         )
@@ -335,7 +340,11 @@ async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) -> laravel::R
             "UPDATE agent_messages m SET content_encrypted = {scrubbed_agent_payload} \
              FROM agent_runs r, legal_cases c \
              WHERE m.run_id = r.id AND m.firm_id = r.firm_id \
-               AND r.legal_case_id = c.id AND r.firm_id = c.firm_id \
+               AND r.firm_id = c.firm_id \
+               AND (r.legal_case_id = c.id OR EXISTS ( \
+                   SELECT 1 FROM agent_tool_call_cases tcc \
+                   WHERE tcc.firm_id = r.firm_id AND tcc.run_id = r.id AND tcc.legal_case_id = c.id \
+               )) \
                AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL AND c.closed_on < {cutoff} \
                AND ({case_id}::bigint IS NULL OR (c.id = {case_id} AND c.firm_id = {firm_id}))"
         )
@@ -346,7 +355,11 @@ async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) -> laravel::R
              updated_at = now() AT TIME ZONE 'UTC' \
              FROM agent_runs r, legal_cases c \
              WHERE st.run_id = r.id AND st.firm_id = r.firm_id \
-               AND r.legal_case_id = c.id AND r.firm_id = c.firm_id \
+               AND r.firm_id = c.firm_id \
+               AND (r.legal_case_id = c.id OR EXISTS ( \
+                   SELECT 1 FROM agent_tool_call_cases tcc \
+                   WHERE tcc.firm_id = r.firm_id AND tcc.run_id = r.id AND tcc.legal_case_id = c.id \
+               )) \
                AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL AND c.closed_on < {cutoff} \
                AND ({case_id}::bigint IS NULL OR (c.id = {case_id} AND c.firm_id = {firm_id}))"
         )
@@ -356,7 +369,11 @@ async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) -> laravel::R
             "UPDATE agent_runs r SET prompt_encrypted = {scrubbed_agent_payload}, plan_json_encrypted = NULL, \
              answer_encrypted = NULL, citations_json_encrypted = NULL, updated_at = now() AT TIME ZONE 'UTC' \
              FROM legal_cases c \
-             WHERE r.legal_case_id = c.id AND r.firm_id = c.firm_id \
+             WHERE r.firm_id = c.firm_id \
+               AND (r.legal_case_id = c.id OR EXISTS ( \
+                   SELECT 1 FROM agent_tool_call_cases tcc \
+                   WHERE tcc.firm_id = r.firm_id AND tcc.run_id = r.id AND tcc.legal_case_id = c.id \
+               )) \
                AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL AND c.closed_on < {cutoff} \
                AND ({case_id}::bigint IS NULL OR (c.id = {case_id} AND c.firm_id = {firm_id}))"
         )
@@ -366,7 +383,12 @@ async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) -> laravel::R
             "UPDATE agent_sessions s SET title_encrypted = {scrubbed_agent_payload}, \
              updated_at = now() AT TIME ZONE 'UTC' \
              FROM legal_cases c \
-             WHERE s.legal_case_id = c.id AND s.firm_id = c.firm_id \
+             WHERE s.firm_id = c.firm_id \
+               AND (s.legal_case_id = c.id OR EXISTS ( \
+                   SELECT 1 FROM agent_runs r \
+                   JOIN agent_tool_call_cases tcc ON tcc.firm_id = r.firm_id AND tcc.run_id = r.id \
+                   WHERE r.session_id = s.id AND r.firm_id = s.firm_id AND tcc.legal_case_id = c.id \
+               )) \
                AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL AND c.closed_on < {cutoff} \
                AND ({case_id}::bigint IS NULL OR (c.id = {case_id} AND c.firm_id = {firm_id}))"
         )

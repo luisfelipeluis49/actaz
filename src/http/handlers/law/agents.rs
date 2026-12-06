@@ -14,9 +14,10 @@ use serde_json::{Value, json};
 use crate::config::services::Gemini;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::jobs::RunAgentSession;
-use crate::models::agent_runtime::RUN_STATUS_QUEUED;
+use crate::models::agent_runtime::{AUDIT_AGENTS_PERMISSION, RUN_STATUS_QUEUED};
 use crate::models::{
-    AgentMessageRecord, AgentRun, AgentSession, AgentSessionPolicy, AgentSubtask, LegalCase, LegalCasePolicy, User,
+    AgentMessageRecord, AgentRun, AgentSession, AgentSessionPolicy, AgentSubtask, FirmUser, LegalCase, LegalCasePolicy,
+    User,
 };
 use crate::services::agent_runtime::{
     DEFAULT_TOKEN_BUDGET, StoredCitations, SubagentType, effective_erp_ai_enabled, list_visible_cases_for_picker,
@@ -97,6 +98,29 @@ pub async fn index(Authenticated(user): Authenticated<User>, gemini: Section<Gem
         .collect();
 
     let cases = list_visible_cases_for_picker(&user, ctx.firm.id).await?;
+    let can_audit = FirmUser::user_has_permission(user.id, ctx.firm.id, AUDIT_AGENTS_PERMISSION)
+        .await
+        .unwrap_or(false);
+    let audit_sessions: Vec<Value> = if can_audit {
+        AgentSession::query()
+            .filter(AgentSession::firm_id.eq(ctx.firm.id))
+            .order_by(AgentSession::updated_at.desc())
+            .limit(30)
+            .get()
+            .await?
+            .into_iter()
+            .map(|s| {
+                json!({
+                    "id": s.id,
+                    "user_id": s.user_id,
+                    "legal_case_id": s.legal_case_id,
+                    "updated_at": s.updated_at.to_string(),
+                })
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
 
     Ok(inertia::render(
         "Erp/Law/Assistente",
@@ -105,6 +129,8 @@ pub async fn index(Authenticated(user): Authenticated<User>, gemini: Section<Gem
             ai_enabled => ai_enabled,
             sessions => session_items,
             cases => cases,
+            can_audit => can_audit,
+            audit_sessions => audit_sessions,
         },
     )
     .without_ssr()
@@ -237,10 +263,7 @@ pub async fn show(
             .citations_json_encrypted
             .as_deref()
             .and_then(|raw| serde_json::from_str(raw).ok())
-            .unwrap_or(StoredCitations {
-                citations: Vec::new(),
-                has_uncited_claims: false,
-            });
+            .unwrap_or_default();
 
         run_items.push(json!({
             "id": run.id,
@@ -249,6 +272,7 @@ pub async fn show(
             "answer": run.answer_encrypted.as_deref().map(String::as_str),
             "citations": citations_data.citations,
             "has_uncited_claims": citations_data.has_uncited_claims,
+            "fabricated_citations": citations_data.fabricated_citations,
             "error_code": run.error_code,
             "tokens_used": run.tokens_used,
             "token_budget": run.token_budget,

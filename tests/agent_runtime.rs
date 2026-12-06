@@ -8,8 +8,9 @@ use app::jobs::RunAgentSession;
 use app::models::deadline::{NewDeadline, create_deadline_for_case_by};
 use app::models::firm::{DEFAULT_WEBSITE_TRANSFER_DESTINATION, WebsiteTransferMechanism};
 use app::models::{
-    AgentMessageRecord, AgentRun, AgentSession, AgentSubtask, AgentToolCall, CaseFeeAgreement, CourtCredential, Firm,
-    FirmUser, LegalCase, Permission, Profile, ProfilePermission, Publication, User,
+    ActivityLog, AgentMessageRecord, AgentRun, AgentSession, AgentSubtask, AgentToolCall, AgentToolCallCase,
+    CaseFeeAgreement, CourtCredential, Firm, FirmUser, LegalCase, Permission, Profile, ProfilePermission, Publication,
+    User,
 };
 use app::services::agent_runtime::{
     RuntimeBudgets, RuntimeLlmOverride, SEALED_PLACEHOLDER, StoredCitations, SubagentType, execute_run_with_budgets,
@@ -1963,6 +1964,518 @@ async fn buscar_documentos_respects_permissions_excludes_sealed_and_cites_source
             .iter()
             .any(|c| c.ref_key == format!("processo:{}", sealed_case.id))
     );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn audit_view_permissions_access_logging_and_cross_firm_isolation(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup_firm_and_admin(&app).await?;
+    let owner = User::query()
+        .filter(User::email.eq("autonomo@gammarogoncalves.com.br"))
+        .first()
+        .await?
+        .expect("autonomo");
+    let other_user = User::query()
+        .filter(User::email.eq("colaborador@gammarogoncalves.com.br"))
+        .first()
+        .await?
+        .expect("collaborator");
+
+    let use_perm = Permission::query()
+        .filter(Permission::key.eq("agentes.usar"))
+        .first()
+        .await?
+        .expect("agentes.usar");
+    let owner_membership = FirmUser::query()
+        .filter(FirmUser::firm_id.eq(firm.id) & FirmUser::user_id.eq(owner.id))
+        .first()
+        .await?
+        .expect("owner membership");
+    create!(ProfilePermission {
+        profile_id: owner_membership.profile_id,
+        permission_id: use_perm.id,
+    })
+    .await?;
+
+    let session = create!(AgentSession {
+        firm_id: firm.id,
+        user_id: owner.id,
+        legal_case_id: None,
+        title_encrypted: "Pergunta sigilosa do proprietário".to_string(),
+    })
+    .await?;
+    let run = create!(AgentRun {
+        firm_id: firm.id,
+        session_id: session.id,
+        user_id: owner.id,
+        legal_case_id: None,
+        status: "completed".to_string(),
+        prompt_encrypted: "Prompt confidencial do dono".to_string(),
+        answer_encrypted: Some("Resposta confidencial [sem fonte vinculada]".to_string()),
+        token_budget: 10_000,
+        tokens_used: 42,
+    })
+    .await?;
+
+    let audit_url = format!("/erp/juridico/agentes/{}/auditoria", session.id);
+    let json_url = format!("/erp/juridico/agentes/{}/runs/{}/auditoria.json", session.id, run.id);
+    let csv_url = format!("/erp/juridico/agentes/{}/runs/{}/auditoria.csv", session.id, run.id);
+
+    // Owner sees own audit view with private, no-store cache-control.
+    app.get(&audit_url)
+        .acting_as(&owner)
+        .await
+        .assert_status(200)
+        .assert_header("cache-control", "private, no-store");
+
+    // Other user in same firm without `agentes.auditar` gets 404 on audit view and exports.
+    app.get(&audit_url).acting_as(&other_user).await.assert_status(404);
+    app.get(&json_url).acting_as(&other_user).await.assert_status(404);
+    app.get(&csv_url).acting_as(&other_user).await.assert_status(404);
+
+    // Admin (has `agentes.auditar`) sees other user's session audit view and access is logged (IDs only).
+    app.get(&audit_url)
+        .acting_as(&admin)
+        .await
+        .assert_status(200)
+        .assert_header("cache-control", "private, no-store");
+
+    let logs = ActivityLog::query()
+        .filter(
+            ActivityLog::firm_id.eq(firm.id)
+                & ActivityLog::user_id.eq(admin.id)
+                & ActivityLog::action.eq("agent_session.audit_viewed")
+                & ActivityLog::subject_id.eq(session.id),
+        )
+        .get()
+        .await?;
+    assert_eq!(logs.len(), 1);
+    let meta_str = logs[0].metadata.to_string();
+    assert!(!meta_str.contains("Prompt confidencial"));
+    assert!(!meta_str.contains("Resposta confidencial"));
+    assert_eq!(logs[0].metadata["session_id"], session.id);
+    assert_eq!(logs[0].metadata["session_user_id"], owner.id);
+
+    // Cross-firm user (even with Administrator role in another firm) gets 404.
+    let other_firm = create!(Firm::factory() {
+        name: "Outro Escritório",
+        slug: "outro-escritorio-audit",
+    })
+    .await?;
+    let admin_profile = Profile::query()
+        .filter(Profile::name.eq("Administrator"))
+        .first()
+        .await?
+        .expect("admin profile");
+    let outsider = create!(User::factory() {
+        name: "Auditor Externo",
+        email: "externo@outro.test",
+    })
+    .await?;
+    create!(FirmUser {
+        firm_id: other_firm.id,
+        user_id: outsider.id,
+        profile_id: admin_profile.id,
+    })
+    .await?;
+    app.get(&audit_url).acting_as(&outsider).await.assert_status(404);
+    app.get(&json_url).acting_as(&outsider).await.assert_status(404);
+    app.get(&csv_url).acting_as(&outsider).await.assert_status(404);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn audit_exports_respect_ownership_and_csv_escaping(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup_firm_and_admin(&app).await?;
+    let owner = User::query()
+        .filter(User::email.eq("autonomo@gammarogoncalves.com.br"))
+        .first()
+        .await?
+        .expect("autonomo");
+
+    let use_perm = Permission::query()
+        .filter(Permission::key.eq("agentes.usar"))
+        .first()
+        .await?
+        .expect("agentes.usar");
+    let owner_membership = FirmUser::query()
+        .filter(FirmUser::firm_id.eq(firm.id) & FirmUser::user_id.eq(owner.id))
+        .first()
+        .await?
+        .expect("owner membership");
+    create!(ProfilePermission {
+        profile_id: owner_membership.profile_id,
+        permission_id: use_perm.id,
+    })
+    .await?;
+
+    let case_row = create!(LegalCase::factory() {
+        firm_id: firm.id,
+        title: "Ação de Cobrança",
+        responsible_user_id: Some(owner.id),
+    })
+    .await?;
+
+    let session = create!(AgentSession {
+        firm_id: firm.id,
+        user_id: owner.id,
+        legal_case_id: Some(case_row.id),
+        title_encrypted: "Sessão Export".to_string(),
+    })
+    .await?;
+    let run = create!(AgentRun {
+        firm_id: firm.id,
+        session_id: session.id,
+        user_id: owner.id,
+        legal_case_id: Some(case_row.id),
+        status: "completed".to_string(),
+        prompt_encrypted: "SEGREDO_PROMPT_DONO".to_string(),
+        answer_encrypted: Some(format!("SEGREDO_RESPOSTA_DONO [processo:{}]", case_row.id)),
+        citations_json_encrypted: Some(
+            json!({
+                "citations": [{
+                    "ref_key": format!("processo:{}", case_row.id),
+                    "kind": "processo",
+                    "id": case_row.id,
+                    "label": "Processo",
+                    "href": format!("/erp/juridico/cases/{}", case_row.id),
+                }],
+                "has_uncited_claims": false,
+                "fabricated_citations": []
+            })
+            .to_string(),
+        ),
+        token_budget: 10_000,
+        tokens_used: 150,
+    })
+    .await?;
+    let subtask = create!(AgentSubtask {
+        firm_id: firm.id,
+        run_id: run.id,
+        agent_type: "processo".to_string(),
+        status: "done".to_string(),
+        objective_encrypted: "Ler caso".to_string(),
+        steps_used: 1,
+        tokens_used: 50,
+    })
+    .await?;
+    create!(AgentMessageRecord {
+        firm_id: firm.id,
+        session_id: session.id,
+        run_id: run.id,
+        subtask_id: Some(subtask.id),
+        role: "subagent".to_string(),
+        content_encrypted: "ok".to_string(),
+        provider: Some("fake".to_string()),
+        model: Some("=formula-model".to_string()),
+        tier: Some("fast".to_string()),
+        finish_reason: Some("completed".to_string()),
+        total_tokens: Some(50),
+        latency_ms: Some(12),
+        request_id: Some("req-export-1".to_string()),
+        created_at: laravel::now().timestamp(),
+    })
+    .await?;
+    let tc = create!(AgentToolCall {
+        firm_id: firm.id,
+        run_id: run.id,
+        subtask_id: subtask.id,
+        tool_name: "get_case_summary".to_string(),
+        argument_ids_json: json!({ "legal_case_id": case_row.id }).to_string(),
+        cited_refs_json: json!([format!("processo:{}", case_row.id)]).to_string(),
+        outcome: "ok".to_string(),
+        result_encrypted: Some("{}".to_string()),
+        created_at: laravel::now().timestamp(),
+    })
+    .await?;
+    create!(AgentToolCallCase {
+        firm_id: firm.id,
+        tool_call_id: tc.id,
+        run_id: run.id,
+        legal_case_id: case_row.id,
+        created_at: laravel::now().timestamp(),
+    })
+    .await?;
+
+    let json_url = format!("/erp/juridico/agentes/{}/runs/{}/auditoria.json", session.id, run.id);
+    let csv_url = format!("/erp/juridico/agentes/{}/runs/{}/auditoria.csv", session.id, run.id);
+
+    // Owner JSON includes decrypted prompt and answer.
+    let owner_json = app.get(&json_url).acting_as(&owner).await;
+    owner_json
+        .assert_status(200)
+        .assert_header("cache-control", "private, no-store");
+    let owner_body = owner_json.text().to_owned();
+    assert!(owner_body.contains("SEGREDO_PROMPT_DONO"));
+    assert!(owner_body.contains("SEGREDO_RESPOSTA_DONO"));
+    assert!(owner_body.contains("\"tier\": \"fast\""));
+    assert!(owner_body.contains("\"latency_ms\": 12"));
+
+    // Non-owner auditor JSON omits prompt and answer, and logs export.
+    let auditor_json = app.get(&json_url).acting_as(&admin).await;
+    auditor_json
+        .assert_status(200)
+        .assert_header("cache-control", "private, no-store");
+    let auditor_body = auditor_json.text().to_owned();
+    assert!(!auditor_body.contains("SEGREDO_PROMPT_DONO"));
+    assert!(!auditor_body.contains("SEGREDO_RESPOSTA_DONO"));
+    assert!(auditor_body.contains("req-export-1"));
+    assert!(auditor_body.contains(&format!("processo:{}", case_row.id)));
+
+    // CSV never includes prompt or answer even for owner, and escapes leading '=' formula chars.
+    let owner_csv = app.get(&csv_url).acting_as(&owner).await;
+    owner_csv
+        .assert_status(200)
+        .assert_header("cache-control", "private, no-store");
+    let csv_body = owner_csv.text().to_owned();
+    assert!(!csv_body.contains("SEGREDO_PROMPT_DONO"));
+    assert!(!csv_body.contains("SEGREDO_RESPOSTA_DONO"));
+    assert!(csv_body.contains("\"'=formula-model\""));
+    assert!(csv_body.contains(&format!("processo:{}", case_row.id)));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn erasure_and_sealing_scrub_runs_that_touched_case_via_tool_calls(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup_firm_and_admin(&app).await?;
+
+    // 1. Sealing a case scrubs an unlinked run (`legal_case_id = None`) that touched it via tool call.
+    let mut case_to_seal = create!(LegalCase::factory() {
+        firm_id: firm.id,
+        title: "Processo Para Sigilo Posterior",
+        responsible_user_id: Some(admin.id),
+    })
+    .await?;
+
+    let unlinked_session = create!(AgentSession {
+        firm_id: firm.id,
+        user_id: admin.id,
+        legal_case_id: None,
+        title_encrypted: "Sessão geral sem processo vinculado".to_string(),
+    })
+    .await?;
+    let unlinked_run = create!(AgentRun {
+        firm_id: firm.id,
+        session_id: unlinked_session.id,
+        user_id: admin.id,
+        legal_case_id: None,
+        status: "completed".to_string(),
+        prompt_encrypted: "Resuma o processo citado".to_string(),
+        answer_encrypted: Some(format!("Resumo [processo:{}]", case_to_seal.id)),
+        token_budget: 10_000,
+        tokens_used: 30,
+    })
+    .await?;
+    let unlinked_subtask = create!(AgentSubtask {
+        firm_id: firm.id,
+        run_id: unlinked_run.id,
+        agent_type: "processo".to_string(),
+        status: "done".to_string(),
+        objective_encrypted: "Consultar processo".to_string(),
+        output_encrypted: Some("Dados do processo".to_string()),
+        steps_used: 1,
+        tokens_used: 10,
+    })
+    .await?;
+    let unlinked_msg = create!(AgentMessageRecord {
+        firm_id: firm.id,
+        session_id: unlinked_session.id,
+        run_id: unlinked_run.id,
+        subtask_id: Some(unlinked_subtask.id),
+        role: "subagent".to_string(),
+        content_encrypted: "Conteúdo antes do sigilo".to_string(),
+        created_at: laravel::now().timestamp(),
+    })
+    .await?;
+
+    let provider = FakeLlmProvider;
+    execute_tool(
+        &admin,
+        firm.id,
+        unlinked_run.id,
+        unlinked_subtask.id,
+        SubagentType::Processo,
+        None,
+        &provider,
+        "gemini-embedding-001",
+        &ToolCall {
+            id: "seal-tc-1".to_string(),
+            name: "get_case_summary".to_string(),
+            arguments: json!({ "legal_case_id": case_to_seal.id }),
+        },
+    )
+    .await?;
+
+    let linked_rows = AgentToolCallCase::query()
+        .filter(AgentToolCallCase::run_id.eq(unlinked_run.id) & AgentToolCallCase::legal_case_id.eq(case_to_seal.id))
+        .get()
+        .await?;
+    assert_eq!(linked_rows.len(), 1);
+
+    let text_before_seal = case_to_seal.text();
+    case_to_seal.write_text(text_before_seal, true).await?;
+
+    let sealed_run = AgentRun::find_or_fail(unlinked_run.id).await?;
+    assert_eq!(sealed_run.prompt_encrypted.as_str(), "[sigiloso]");
+    assert!(sealed_run.answer_encrypted.is_none());
+    let sealed_msg = AgentMessageRecord::find_or_fail(unlinked_msg.id).await?;
+    assert_eq!(sealed_msg.content_encrypted.as_str(), "[sigiloso]");
+    let sealed_session = AgentSession::find_or_fail(unlinked_session.id).await?;
+    assert_eq!(sealed_session.title_encrypted.as_str(), "[sigiloso]");
+    let sealed_tcs = AgentToolCall::query()
+        .filter(AgentToolCall::run_id.eq(unlinked_run.id))
+        .get()
+        .await?;
+    assert_eq!(sealed_tcs.len(), 1);
+    assert!(sealed_tcs[0].result_encrypted.is_none());
+
+    // 2. Case erasure (`retention::purge_case`) also scrubs unlinked runs that touched the case via tool calls.
+    let archived_case = create!(LegalCase::factory() {
+        firm_id: firm.id,
+        title: "Processo Arquivado Para Eliminação",
+        status: "archived",
+        closed_on: Some(civil::date(2019, 1, 10)),
+        responsible_user_id: Some(admin.id),
+    })
+    .await?;
+    let erase_session = create!(AgentSession {
+        firm_id: firm.id,
+        user_id: admin.id,
+        legal_case_id: None,
+        title_encrypted: "Sessão geral que tocou processo arquivado".to_string(),
+    })
+    .await?;
+    let erase_run = create!(AgentRun {
+        firm_id: firm.id,
+        session_id: erase_session.id,
+        user_id: admin.id,
+        legal_case_id: None,
+        status: "completed".to_string(),
+        prompt_encrypted: "Prompt do processo arquivado".to_string(),
+        answer_encrypted: Some("Resposta do processo arquivado".to_string()),
+        token_budget: 10_000,
+        tokens_used: 25,
+    })
+    .await?;
+    let erase_subtask = create!(AgentSubtask {
+        firm_id: firm.id,
+        run_id: erase_run.id,
+        agent_type: "processo".to_string(),
+        status: "done".to_string(),
+        objective_encrypted: "Ler arquivado".to_string(),
+        steps_used: 1,
+        tokens_used: 10,
+    })
+    .await?;
+    execute_tool(
+        &admin,
+        firm.id,
+        erase_run.id,
+        erase_subtask.id,
+        SubagentType::Processo,
+        None,
+        &provider,
+        "gemini-embedding-001",
+        &ToolCall {
+            id: "erase-tc-1".to_string(),
+            name: "get_case_summary".to_string(),
+            arguments: json!({ "legal_case_id": archived_case.id }),
+        },
+    )
+    .await?;
+
+    app::services::retention::purge_case(civil::date(2026, 12, 5), &archived_case).await?;
+
+    let purged_run = AgentRun::find_or_fail(erase_run.id).await?;
+    assert_eq!(purged_run.prompt_encrypted.as_str(), "[eliminado]");
+    assert!(purged_run.answer_encrypted.is_none());
+    let purged_tcs = AgentToolCall::query()
+        .filter(AgentToolCall::run_id.eq(erase_run.id))
+        .get()
+        .await?;
+    assert_eq!(purged_tcs.len(), 1);
+    assert!(purged_tcs[0].result_encrypted.is_none());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn fabricated_citations_are_flagged_in_run_and_audit(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup_firm_and_admin(&app).await?;
+    let open_case = create!(LegalCase::factory() {
+        firm_id: firm.id,
+        title: "Processo Real",
+        responsible_user_id: Some(admin.id),
+    })
+    .await?;
+
+    let session = create!(AgentSession {
+        firm_id: firm.id,
+        user_id: admin.id,
+        legal_case_id: Some(open_case.id),
+        title_encrypted: "Teste citação fabricada".to_string(),
+    })
+    .await?;
+    let run = create!(AgentRun {
+        firm_id: firm.id,
+        session_id: session.id,
+        user_id: admin.id,
+        legal_case_id: Some(open_case.id),
+        status: "queued".to_string(),
+        prompt_encrypted: "Resuma o processo".to_string(),
+        token_budget: 20_000,
+        tokens_used: 0,
+    })
+    .await?;
+
+    let case_id = open_case.id;
+    let provider = ScriptedProvider::new([
+        completion(
+            &json!({ "subtasks": [{ "agent_type": "processo", "objective": "Ler processo" }] }).to_string(),
+            vec![],
+            20,
+            "fab-orch",
+        ),
+        completion(
+            "",
+            vec![ToolCall {
+                id: "fab-call-1".to_string(),
+                name: "get_case_summary".to_string(),
+                arguments: json!({ "legal_case_id": case_id }),
+            }],
+            20,
+            "fab-sub-1",
+        ),
+        completion(&format!("Processo [processo:{case_id}] lido."), vec![], 20, "fab-sub-2"),
+        completion(
+            &format!("Conforme [processo:{case_id}] e também [prazo:999999]."),
+            vec![],
+            30,
+            "fab-synth",
+        ),
+    ]);
+
+    let finished = execute_run_with_budgets(&provider, &admin, run, RuntimeBudgets::default()).await?;
+    assert_eq!(finished.status, "completed");
+
+    let stored: StoredCitations =
+        serde_json::from_str(finished.citations_json_encrypted.as_ref().unwrap().as_str()).unwrap();
+    assert_eq!(stored.citations.len(), 1);
+    assert_eq!(stored.citations[0].ref_key, format!("processo:{case_id}"));
+    assert_eq!(stored.fabricated_citations, vec!["prazo:999999".to_string()]);
+
+    let json_url = format!(
+        "/erp/juridico/agentes/{}/runs/{}/auditoria.json",
+        session.id, finished.id
+    );
+    let export = app.get(&json_url).acting_as(&admin).await;
+    export.assert_status(200);
+    let body = export.text().to_owned();
+    assert!(body.contains("prazo:999999"));
+    assert!(body.contains(&format!("processo:{case_id}")));
 
     Ok(())
 }

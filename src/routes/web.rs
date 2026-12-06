@@ -216,6 +216,15 @@ pub fn routes(route: &mut Router) {
         route.post("/erp/juridico/agentes", law::agents::store);
         route.get("/erp/juridico/agentes/{id}", law::agents::show);
         route.post("/erp/juridico/agentes/{id}/runs", law::agents::store_run);
+        route.get("/erp/juridico/agentes/{id}/auditoria", law::agent_audits::show);
+        route.get(
+            "/erp/juridico/agentes/{id}/runs/{run_id}/auditoria.json",
+            law::agent_audits::export_json,
+        );
+        route.get(
+            "/erp/juridico/agentes/{id}/runs/{run_id}/auditoria.csv",
+            law::agent_audits::export_csv,
+        );
         // Sealed cases and court credentials vault (#28)
         route.post("/erp/juridico/cases/{id}/membros", law::case_members::store);
         route.delete("/erp/juridico/cases/{id}/membros/{user_id}", law::case_members::destroy);

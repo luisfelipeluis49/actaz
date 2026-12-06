@@ -30,6 +30,7 @@ interface RunItem {
     answer: string | null;
     citations: CitationItem[];
     has_uncited_claims: boolean;
+    fabricated_citations?: string[];
     error_code: string | null;
     tokens_used: number;
     token_budget: number;
@@ -71,15 +72,23 @@ export default function AssistenteSession({ firm_name, ai_enabled, session, runs
                     <Link href="/erp/juridico/agentes" className="text-sm font-medium text-indigo-800 hover:underline">
                         ← {text.backToList}
                     </Link>
-                    {session.legal_case_id !== null && (
+                    <div className="flex items-center gap-4">
+                        {session.legal_case_id !== null && (
+                            <Link
+                                href={`/erp/juridico/cases/${session.legal_case_id}`}
+                                className="text-sm font-medium text-slate-700 underline"
+                            >
+                                {text.linkedCase}
+                                {session.legal_case_id}
+                            </Link>
+                        )}
                         <Link
-                            href={`/erp/juridico/cases/${session.legal_case_id}`}
-                            className="text-sm font-medium text-slate-700 underline"
+                            href={`/erp/juridico/agentes/${session.id}/auditoria`}
+                            className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-800 hover:bg-slate-50"
                         >
-                            {text.linkedCase}
-                            {session.legal_case_id}
+                            {text.auditLink}
                         </Link>
-                    )}
+                    </div>
                 </div>
 
                 {ai_enabled && (
@@ -172,6 +181,11 @@ export default function AssistenteSession({ firm_name, ai_enabled, session, runs
                                     {run.has_uncited_claims && (
                                         <p role="note" className="rounded bg-amber-50 px-3 py-2 text-xs text-amber-900">
                                             {text.uncitedNotice}
+                                        </p>
+                                    )}
+                                    {run.fabricated_citations && run.fabricated_citations.length > 0 && (
+                                        <p role="alert" className="rounded bg-red-50 px-3 py-2 text-xs text-red-900">
+                                            {text.fabricatedNotice} {run.fabricated_citations.join(', ')}
                                         </p>
                                     )}
                                     {run.citations.length > 0 && (
