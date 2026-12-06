@@ -2449,7 +2449,8 @@ async fn erasure_and_sealing_scrub_runs_that_touched_case_via_tool_calls(app: Ap
 
 #[laravel::test]
 async fn fabricated_citations_are_flagged_in_run_and_audit(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup_firm_and_admin(&app).await?;
+    let (mut firm, admin, _) = setup_firm_and_admin(&app).await?;
+    enable_erp_ai_for_firm(&mut firm, &admin).await?;
     let open_case = create!(LegalCase::factory() {
         firm_id: firm.id,
         title: "Processo Real",
