@@ -1,3 +1,4 @@
+pub mod disposal;
 pub mod governance;
 pub mod incidents;
 pub mod lgpd_requests;

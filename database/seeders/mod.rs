@@ -122,6 +122,16 @@ async fn seed_permissions() -> laravel::Result<Vec<Permission>> {
         ("law.documents.manage", "law", "Gerenciar contratos e GED"),
         ("law.vault.view", "law", "Visualizar documentos do Cofre"),
         ("law.vault.manage", "law", "Adicionar e remover documentos do Cofre"),
+        (
+            "documentos.gerir_ciclo",
+            "law",
+            "Gerenciar ciclo de vida, versões e retenção de documentos do Cofre",
+        ),
+        (
+            "documentos.descartar",
+            "law",
+            "Solicitar e aprovar eliminação de documentos e configurar prazos de retenção",
+        ),
         ("documentos.validar", "law", "Validar documentos exigidos de clientes"),
         ("agentes.usar", "law", "Usar o Assistente de IA no ERP"),
         (

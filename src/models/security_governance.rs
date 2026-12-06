@@ -22,6 +22,8 @@ pub struct FirmSecurityPolicy {
     pub anpd_notification_deadline_text: String,
     pub last_key_rotation_at: Option<Timestamp>,
     pub backups_note: Option<String>,
+    #[default]
+    pub require_document_review: bool,
     pub revision: i64,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
@@ -47,6 +49,12 @@ impl FirmSecurityPolicy {
             .await?
             .map(|p| p.default_vault_confidentiality_level)
             .unwrap_or_else(|| crate::models::confidentiality::LEVEL_NORMAL.to_string()))
+    }
+
+    pub async fn require_document_review_for_firm(firm_id: i64) -> laravel::Result<bool> {
+        Ok(Self::for_firm(firm_id)
+            .await?
+            .is_some_and(|p| p.require_document_review))
     }
 }
 

@@ -401,11 +401,49 @@ async fn process(
     .update()
     .await?;
     let erased_vault_paths = if !client {
+        let version_paths = query!(
+            "SELECT v.storage_path
+             FROM vault_document_versions v
+             JOIN vault_documents d ON d.firm_id = v.firm_id AND d.id = v.document_id
+             WHERE d.firm_id = {firm_id} AND d.contact_id = {contact_id}
+               AND NOT d.retention_obligation AND v.erased_at IS NULL
+             FOR UPDATE OF v"
+        )
+        .select_as::<(Option<String>,)>()
+        .await?;
+        let prev_erasure = query!("SELECT current_setting('actaz.erasure', true)")
+            .scalar::<Option<String>>()
+            .await?
+            .flatten()
+            .unwrap_or_default();
+        query!("SELECT set_config('actaz.erasure', 'on', true)")
+            .statement()
+            .await?;
         query!(
+            "UPDATE vault_document_versions v
+             SET data_key_encrypted = '',
+                 change_note_encrypted = NULL,
+                 storage_path = 'erased/versions/' || v.firm_id::text || '/' || v.id::text,
+                 erased_at = now()
+             FROM vault_documents d
+             WHERE v.firm_id = d.firm_id AND v.document_id = d.id
+               AND d.firm_id = {firm_id} AND d.contact_id = {contact_id}
+               AND NOT d.retention_obligation AND v.erased_at IS NULL"
+        )
+        .update()
+        .await?;
+        query!("SELECT set_config('actaz.erasure', {prev_erasure}, true)")
+            .statement()
+            .await?;
+        let mut doc_paths = query!(
             "UPDATE vault_documents
              SET contact_id = NULL,
                  title_encrypted = CASE WHEN NOT retention_obligation THEN '' ELSE title_encrypted END,
                  data_key_encrypted = CASE WHEN NOT retention_obligation THEN '' ELSE data_key_encrypted END,
+                 digitized_by_name_encrypted = CASE WHEN NOT retention_obligation THEN NULL ELSE digitized_by_name_encrypted END,
+                 digitization_process_encrypted = CASE WHEN NOT retention_obligation THEN NULL ELSE digitization_process_encrypted END,
+                 legal_hold_reason_encrypted = CASE WHEN NOT retention_obligation THEN NULL ELSE legal_hold_reason_encrypted END,
+                 lifecycle_state = CASE WHEN NOT retention_obligation THEN 'descartado' ELSE lifecycle_state END,
                  deleted_at = CASE WHEN NOT retention_obligation THEN COALESCE(deleted_at, now()) ELSE deleted_at END,
                  erased_at = CASE WHEN NOT retention_obligation THEN COALESCE(erased_at, now()) ELSE erased_at END,
                  updated_at = now()
@@ -413,7 +451,9 @@ async fn process(
              RETURNING CASE WHEN NOT retention_obligation THEN storage_path ELSE NULL END"
         )
         .select_as::<(Option<String>,)>()
-        .await?
+        .await?;
+        doc_paths.extend(version_paths);
+        doc_paths
     } else {
         Vec::new()
     };

@@ -136,7 +136,12 @@ pub use stagnation_rule::{StagnationRule, StagnationRuleFactory, StagnationRuleP
 pub use task::{Task, TaskFactory, TaskPolicy};
 pub use user::{User, UserFactory};
 pub use user_lifecycle::{AccessReview, SodOverride};
-pub use vault_document::{VaultAccessLog, VaultDocument, VaultDocumentPolicy};
+pub use vault_document::{
+    DISPOSE_PERMISSION, LIFECYCLE_STATES, MANAGE_LIFECYCLE_PERMISSION, ORIGIN_DIGITALIZADO, ORIGIN_NATO_DIGITAL,
+    STATE_APROVADO, STATE_ARQUIVADO, STATE_ASSINADO, STATE_DESCARTADO, STATE_EM_ASSINATURA, STATE_EM_REVISAO,
+    STATE_RASCUNHO, STATE_RETENCAO, STATE_SOLICITADO, VaultAccessLog, VaultDisposalRequest, VaultDisposalTerm,
+    VaultDocument, VaultDocumentLifecycleLog, VaultDocumentPolicy, VaultDocumentVersion, VaultRetentionPolicy,
+};
 pub use whatsapp::{
     MANAGE_WHATSAPP_PERMISSION, WhatsappConnection, WhatsappMessage, WhatsappPolicy, WhatsappThread,
     WhatsappWebhookEvent,

@@ -32,6 +32,7 @@ pub mod export_guard;
 pub mod finance;
 pub mod finance_books;
 pub mod finance_collection;
+pub mod ged;
 pub mod invoicing;
 pub mod lgpd_requests;
 pub mod payments;

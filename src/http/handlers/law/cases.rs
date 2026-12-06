@@ -497,7 +497,7 @@ pub async fn update(
     }
     let attrs = CaseAttributes::resolve(input, ctx.firm.id, legal_case.responsible_user_id).await?;
     let before = legal_case.clone();
-    db::transaction(async |_| {
+    db::transaction(async |tx| {
         update!(legal_case {
             case_type: attrs.case_type,
             status: attrs.status,
@@ -559,6 +559,16 @@ pub async fn update(
                 Some(SUBJECT_TYPE),
                 Some(legal_case.id),
                 json!({ "from": before.status, "to": legal_case.status }),
+            )
+            .await?;
+        }
+        if before.status != legal_case.status || before.closed_on != legal_case.closed_on {
+            crate::services::ged::recompute_case_documents_retention_in(
+                tx,
+                ctx.firm.id,
+                legal_case.id,
+                &legal_case.status,
+                legal_case.closed_on,
             )
             .await?;
         }

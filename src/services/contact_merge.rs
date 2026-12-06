@@ -143,6 +143,12 @@ pub async fn merge(user: &User, firm_id: i64, source_id: i64, target_id: i64) ->
         move_rows!("follow_ups", "follow_ups");
         move_rows!("intake_checklists", "checklists");
         move_rows!("legal_cases", "legal_cases");
+        tx.query("UPDATE vault_documents SET contact_id = $3 WHERE firm_id = $1 AND contact_id = $2")
+            .bind(firm_id)
+            .bind(source_id)
+            .bind(target_id)
+            .update()
+            .await?;
         move_rows!("domicilio_clients", "domicilio_clients");
         move_rows!("whatsapp_threads", "whatsapp_threads");
         move_rows!("whatsapp_messages", "whatsapp_messages");
