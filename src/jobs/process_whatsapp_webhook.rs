@@ -43,6 +43,9 @@ impl ProcessWhatsappWebhook {
                 else {
                     return Ok(());
                 };
+                if conn.status != "connected" || conn.access_token_encrypted.as_str().is_empty() {
+                    return Ok(());
+                }
                 Arc::new(MetaWhatsappClient::new(
                     &whatsapp_config.graph_base_url,
                     conn.phone_number_id,

@@ -617,6 +617,13 @@ async fn known_client_portal_only_and_sealed_case_never_reaches_llm(app: Applica
         phone: Some("+55 11 96666-5555".to_string()),
     })
     .await?;
+    create!(app::models::PortalAccess {
+        firm_id: firm.id,
+        contact_id: contact.id,
+        status: "ativo".to_string(),
+        legal_basis: "lgpd_7_v".to_string(),
+    })
+    .await?;
 
     // Case 1: portal_enabled = true, unsealed
     let visible_case = create!(LegalCase {
@@ -859,12 +866,30 @@ async fn unknown_sender_intake_creates_lead_and_handover_task(app: Application) 
     .await?;
 
     let now_secs = laravel::now().timestamp().as_second();
+    // 1st message receives the deterministic privacy notice with 0 LLM calls.
+    let notice_body = webhook_payload(
+        "pn-in",
+        "wamid.in0",
+        "5511944443333",
+        "Olá, preciso de atendimento",
+        now_secs,
+    );
+    app.post("/webhooks/whatsapp")
+        .header("content-type", "application/json")
+        .header("x-hub-signature-256", sign_payload("meta-app-secret-123", &notice_body))
+        .body(notice_body)
+        .await
+        .assert_status(200);
+    assert_eq!(scripted.requests().len(), 0);
+    assert_eq!(fake_wa.sent.lock().unwrap().len(), 1);
+
+    // 2nd message acknowledges privacy and runs the AI intake exchange.
     let body = webhook_payload(
         "pn-in",
         "wamid.in1",
         "5511944443333",
         "Sou João Souza, fui demitido sem justa causa hoje e preciso falar com um advogado urgente",
-        now_secs,
+        now_secs + 1,
     );
     app.post("/webhooks/whatsapp")
         .header("content-type", "application/json")
@@ -889,15 +914,15 @@ async fn unknown_sender_intake_creates_lead_and_handover_task(app: Application) 
         .get()
         .await?;
     assert_eq!(tasks.len(), 1);
-    assert_eq!(fake_wa.sent.lock().unwrap().len(), 1);
+    assert_eq!(fake_wa.sent.lock().unwrap().len(), 2);
 
-    // Inbound message stored before lead creation must have contact_id backfilled
+    // Inbound messages stored before/during lead creation must have contact_id backfilled
     let msgs = WhatsappMessage::query()
         .filter(WhatsappMessage::firm_id.eq(firm.id) & WhatsappMessage::direction.eq("inbound"))
         .get()
         .await?;
-    assert_eq!(msgs.len(), 1);
-    assert_eq!(msgs[0].contact_id, Some(leads[0].id));
+    assert_eq!(msgs.len(), 2);
+    assert!(msgs.iter().all(|m| m.contact_id == Some(leads[0].id)));
 
     Ok(())
 }
@@ -1108,4 +1133,761 @@ fn capped_media_reader_aborts_past_limit() {
     assert!(push_capped_chunk(&mut buf, b"world", 10, 200).is_ok());
     assert_eq!(buf, b"helloworld");
     assert!(push_capped_chunk(&mut buf, b"!", 10, 200).is_err());
+}
+
+#[laravel::test(app = app_with_whatsapp_and_gemini)]
+async fn revoked_portal_access_and_duplicate_phone_never_expose_cases(app: Application) -> laravel::Result<()> {
+    let fake_wa = Arc::new(FakeWhatsappClient::new("verify-secret"));
+    let scripted = Arc::new(ScriptedProvider::new([
+        Ok(AgentCompletion {
+            content: r#"{"reply":"Não há processos disponíveis no portal.","handover":false,"confidence":"high"}"#
+                .to_string(),
+            provider: "fake".to_string(),
+            model: "fake-balanced-v1".to_string(),
+            tool_calls: Vec::new(),
+            citations: Vec::new(),
+            finish_reason: Some("completed".to_string()),
+            usage: None,
+            request_id: None,
+            continuation: None,
+        }),
+        Ok(AgentCompletion {
+            content: r#"{"reply":"Qual é o seu nome e assunto?","name":null,"subject":null,"urgency":null,"handover":false,"confidence":"high"}"#.to_string(),
+            provider: "fake".to_string(),
+            model: "fake-balanced-v1".to_string(),
+            tool_calls: Vec::new(),
+            citations: Vec::new(),
+            finish_reason: Some("completed".to_string()),
+            usage: None,
+            request_id: None,
+            continuation: None,
+        }),
+    ]));
+    app.swap(WhatsappClientOverride(Some(fake_wa.clone())));
+    app.swap(RuntimeLlmOverride(Some(scripted.clone())));
+
+    let mut firm = create!(Firm::factory() {}).await?;
+    let admin = seed_user_with_permission(firm.id, "Administrator", Some("whatsapp.gerir")).await?;
+    enable_firm_ai(&mut firm, admin.id, None).await?;
+    create!(WhatsappConnection {
+        firm_id: firm.id,
+        waba_id: "waba-rev".to_string(),
+        phone_number_id: "pn-rev".to_string(),
+        access_token_encrypted: "tok".to_string(),
+        verify_token_encrypted: "verify-secret".to_string(),
+        status: "connected".to_string(),
+        revision: 1,
+    })
+    .await?;
+
+    // 1. Revoked portal access -> load_portal_visible_cases_for_contact returns empty.
+    let revoked_client = create!(Contact {
+        firm_id: firm.id,
+        contact_type: "client".to_string(),
+        is_company: false,
+        status: "converted".to_string(),
+        source: "manual".to_string(),
+        name: "Cliente Revogado".to_string(),
+        phone: Some("+55 11 91111-2222".to_string()),
+    })
+    .await?;
+    create!(app::models::PortalAccess {
+        firm_id: firm.id,
+        contact_id: revoked_client.id,
+        status: "revogado".to_string(),
+        legal_basis: "lgpd_7_v".to_string(),
+    })
+    .await?;
+    create!(LegalCase {
+        firm_id: firm.id,
+        contact_id: Some(revoked_client.id),
+        title: "Processo Revogado Secreto".to_string(),
+        case_type: "judicial".to_string(),
+        status: "active".to_string(),
+        is_sealed: false,
+        portal_enabled: true,
+        portal_status_summary_encrypted: Some("Resumo confidencial".to_string()),
+    })
+    .await?;
+
+    let now_secs = laravel::now().timestamp().as_second();
+    let body_rev = webhook_payload(
+        "pn-rev",
+        "wamid.rev1",
+        "5511911112222",
+        "Como está meu processo?",
+        now_secs,
+    );
+    app.post("/webhooks/whatsapp")
+        .header("content-type", "application/json")
+        .header("x-hub-signature-256", sign_payload("meta-app-secret-123", &body_rev))
+        .body(body_rev)
+        .await
+        .assert_status(200);
+
+    let reqs = scripted.requests();
+    assert_eq!(reqs.len(), 1);
+    let sys_prompt = serde_json::to_string(&reqs[0].turns).unwrap();
+    assert!(!sys_prompt.contains("Processo Revogado Secreto"));
+    assert!(!sys_prompt.contains("Resumo confidencial"));
+
+    // 2. Two contacts sharing a phone -> treated as unknown (intake flow, no case data) + flagged potential_duplicate.
+    let dup_a = create!(Contact {
+        firm_id: firm.id,
+        contact_type: "client".to_string(),
+        is_company: false,
+        status: "converted".to_string(),
+        source: "manual".to_string(),
+        name: "Duplicado A".to_string(),
+        phone: Some("+55 11 92222-3333".to_string()),
+    })
+    .await?;
+    let _dup_b = create!(Contact {
+        firm_id: firm.id,
+        contact_type: "client".to_string(),
+        is_company: false,
+        status: "converted".to_string(),
+        source: "manual".to_string(),
+        name: "Duplicado B".to_string(),
+        phone: Some("+55 11 92222-3333".to_string()),
+    })
+    .await?;
+    create!(app::models::PortalAccess {
+        firm_id: firm.id,
+        contact_id: dup_a.id,
+        status: "ativo".to_string(),
+        legal_basis: "lgpd_7_v".to_string(),
+    })
+    .await?;
+    create!(LegalCase {
+        firm_id: firm.id,
+        contact_id: Some(dup_a.id),
+        title: "Caso Duplicado Privado".to_string(),
+        case_type: "judicial".to_string(),
+        status: "active".to_string(),
+        is_sealed: false,
+        portal_enabled: true,
+        portal_status_summary_encrypted: Some("Não pode vazar".to_string()),
+    })
+    .await?;
+
+    // 1st message: privacy notice (0 LLM calls). 2nd message: intake LLM call, no case data, flagged potential_duplicate.
+    let dup1 = webhook_payload("pn-rev", "wamid.dup1", "5511922223333", "Oi", now_secs + 1);
+    app.post("/webhooks/whatsapp")
+        .header("content-type", "application/json")
+        .header("x-hub-signature-256", sign_payload("meta-app-secret-123", &dup1))
+        .body(dup1)
+        .await
+        .assert_status(200);
+    let dup2 = webhook_payload(
+        "pn-rev",
+        "wamid.dup2",
+        "5511922223333",
+        "Quero falar sobre meu caso",
+        now_secs + 2,
+    );
+    app.post("/webhooks/whatsapp")
+        .header("content-type", "application/json")
+        .header("x-hub-signature-256", sign_payload("meta-app-secret-123", &dup2))
+        .body(dup2)
+        .await
+        .assert_status(200);
+
+    let reqs = scripted.requests();
+    assert_eq!(reqs.len(), 2);
+    let intake_prompt = serde_json::to_string(&reqs[1].turns).unwrap();
+    assert!(!intake_prompt.contains("Caso Duplicado Privado"));
+    assert!(!intake_prompt.contains("Não pode vazar"));
+
+    let dup_entries = app::models::ChannelCaptureEntry::query()
+        .filter(
+            app::models::ChannelCaptureEntry::firm_id.eq(firm.id)
+                & app::models::ChannelCaptureEntry::potential_duplicate.eq(true),
+        )
+        .get()
+        .await?;
+    assert!(!dup_entries.is_empty());
+
+    Ok(())
+}
+
+#[laravel::test(app = app_with_whatsapp_and_gemini)]
+async fn over_cap_31st_message_does_not_error_and_known_client_bypasses_cap(app: Application) -> laravel::Result<()> {
+    let fake_wa = Arc::new(FakeWhatsappClient::new("verify-secret"));
+    app.swap(WhatsappClientOverride(Some(fake_wa.clone())));
+    app.swap(RuntimeLlmOverride(Some(Arc::new(ScriptedProvider::new([])))));
+
+    let firm = create!(Firm::factory() {}).await?;
+    create!(WhatsappConnection {
+        firm_id: firm.id,
+        waba_id: "waba-cap".to_string(),
+        phone_number_id: "pn-cap".to_string(),
+        access_token_encrypted: "tok".to_string(),
+        verify_token_encrypted: "verify-secret".to_string(),
+        status: "connected".to_string(),
+        revision: 1,
+    })
+    .await?;
+
+    // Seed hourly cap at 30 for unknown number +5511933334444.
+    let now = laravel::now();
+    let bucket_epoch = now.timestamp().as_second() - now.timestamp().as_second().rem_euclid(3600);
+    let bucket_start = laravel::time::Timestamp::from_second(bucket_epoch).unwrap();
+    let unknown_phone = "+5511933334444";
+    let mut hasher = sha2::Sha256::new();
+    use sha2::Digest;
+    hasher.update(format!("{}:phone:{unknown_phone}", firm.id).as_bytes());
+    let cap_key = format!("sender:{}", hex::encode(hasher.finalize()));
+    laravel::db::query!(
+        "INSERT INTO channel_capture_hourly_caps (firm_id, channel, source_key, window_hour, created_count)
+         VALUES ({firm.id}, 'whatsapp', {cap_key}, {bucket_start}, 30)"
+    )
+    .insert()
+    .await?;
+
+    let now_secs = now.timestamp().as_second();
+    let body31 = webhook_payload("pn-cap", "wamid.cap31", "5511933334444", "Mensagem 31", now_secs);
+    app.post("/webhooks/whatsapp")
+        .header("content-type", "application/json")
+        .header("x-hub-signature-256", sign_payload("meta-app-secret-123", &body31))
+        .body(body31)
+        .await
+        .assert_status(200);
+
+    // Inbound message stored encrypted on thread without a contact_id (no FK crash).
+    let msg = WhatsappMessage::query()
+        .filter(WhatsappMessage::firm_id.eq(firm.id) & WhatsappMessage::wamid.eq(Some("wamid.cap31".to_string())))
+        .first_or_fail()
+        .await?;
+    assert_eq!(msg.contact_id, None);
+    assert_eq!(msg.body_encrypted.as_str(), "Mensagem 31");
+
+    // Known client bypasses the 30/hr new-contact cap even when their phone bucket is at 30.
+    let known = create!(Contact {
+        firm_id: firm.id,
+        contact_type: "client".to_string(),
+        is_company: false,
+        status: "converted".to_string(),
+        source: "manual".to_string(),
+        name: "Cliente Frequente".to_string(),
+        phone: Some("+55 11 93333-5555".to_string()),
+    })
+    .await?;
+    let known_phone = "+5511933335555";
+    let mut kh = sha2::Sha256::new();
+    kh.update(format!("{}:phone:{known_phone}", firm.id).as_bytes());
+    let known_cap_key = format!("sender:{}", hex::encode(kh.finalize()));
+    laravel::db::query!(
+        "INSERT INTO channel_capture_hourly_caps (firm_id, channel, source_key, window_hour, created_count)
+         VALUES ({firm.id}, 'whatsapp', {known_cap_key}, {bucket_start}, 30)"
+    )
+    .insert()
+    .await?;
+
+    let body_known = webhook_payload("pn-cap", "wamid.knowncap", "5511933335555", "Olá equipe", now_secs + 1);
+    app.post("/webhooks/whatsapp")
+        .header("content-type", "application/json")
+        .header("x-hub-signature-256", sign_payload("meta-app-secret-123", &body_known))
+        .body(body_known)
+        .await
+        .assert_status(200);
+
+    let known_entry = app::models::ChannelCaptureEntry::query()
+        .filter(
+            app::models::ChannelCaptureEntry::firm_id.eq(firm.id)
+                & app::models::ChannelCaptureEntry::contact_id.eq(known.id),
+        )
+        .first()
+        .await?;
+    assert!(known_entry.is_some());
+
+    Ok(())
+}
+
+#[laravel::test(app = app_with_whatsapp_and_gemini)]
+async fn known_contact_provider_error_non_json_and_post_parar_handover(app: Application) -> laravel::Result<()> {
+    let fake_wa = Arc::new(FakeWhatsappClient::new("verify-secret"));
+    let scripted = Arc::new(ScriptedProvider::new([
+        Err(LlmError::Timeout),
+        Ok(AgentCompletion {
+            content: "RAW NON JSON OUTPUT THAT MUST NOT LEAK".to_string(),
+            provider: "fake".to_string(),
+            model: "fake-balanced-v1".to_string(),
+            tool_calls: Vec::new(),
+            citations: Vec::new(),
+            finish_reason: Some("completed".to_string()),
+            usage: None,
+            request_id: None,
+            continuation: None,
+        }),
+    ]));
+    app.swap(WhatsappClientOverride(Some(fake_wa.clone())));
+    app.swap(RuntimeLlmOverride(Some(scripted.clone())));
+
+    let mut firm = create!(Firm::factory() {}).await?;
+    let admin = seed_user_with_permission(firm.id, "Administrator", Some("whatsapp.gerir")).await?;
+    enable_firm_ai(&mut firm, admin.id, None).await?;
+    create!(WhatsappConnection {
+        firm_id: firm.id,
+        waba_id: "waba-err".to_string(),
+        phone_number_id: "pn-err".to_string(),
+        access_token_encrypted: "tok".to_string(),
+        verify_token_encrypted: "verify-secret".to_string(),
+        status: "connected".to_string(),
+        revision: 1,
+    })
+    .await?;
+
+    let client = create!(Contact {
+        firm_id: firm.id,
+        contact_type: "client".to_string(),
+        is_company: false,
+        status: "converted".to_string(),
+        source: "manual".to_string(),
+        name: "Cliente Erro".to_string(),
+        phone: Some("+55 11 94444-6666".to_string()),
+    })
+    .await?;
+
+    let now_secs = laravel::now().timestamp().as_second();
+    // 1. Provider error on known-contact -> capture recorded, 1 handover task, fallback sent.
+    let err_body = webhook_payload("pn-err", "wamid.err1", "5511944446666", "Ajuda urgente", now_secs);
+    app.post("/webhooks/whatsapp")
+        .header("content-type", "application/json")
+        .header("x-hub-signature-256", sign_payload("meta-app-secret-123", &err_body))
+        .body(err_body)
+        .await
+        .assert_status(200);
+
+    assert_eq!(
+        app::models::ChannelCaptureEntry::query()
+            .filter(
+                app::models::ChannelCaptureEntry::firm_id.eq(firm.id)
+                    & app::models::ChannelCaptureEntry::contact_id.eq(client.id)
+            )
+            .count()
+            .await?,
+        1
+    );
+    assert_eq!(
+        Task::query()
+            .filter(Task::firm_id.eq(firm.id) & Task::area.eq("crm"))
+            .count()
+            .await?,
+        1
+    );
+
+    // 2. Non-JSON model output -> never sent raw; fallback sent; handover task still deduped to 1.
+    let non_json_body = webhook_payload("pn-err", "wamid.err2", "5511944446666", "Outra dúvida", now_secs + 1);
+    app.post("/webhooks/whatsapp")
+        .header("content-type", "application/json")
+        .header(
+            "x-hub-signature-256",
+            sign_payload("meta-app-secret-123", &non_json_body),
+        )
+        .body(non_json_body)
+        .await
+        .assert_status(200);
+
+    let sent_after_2 = fake_wa.sent.lock().unwrap().clone();
+    assert_eq!(sent_after_2.len(), 2);
+    assert!(!sent_after_2[1].body.contains("RAW NON JSON OUTPUT"));
+    assert!(
+        sent_after_2[1]
+            .body
+            .contains("atendimento automático está indisponível")
+    );
+    assert_eq!(
+        Task::query()
+            .filter(Task::firm_id.eq(firm.id) & Task::area.eq("crm"))
+            .count()
+            .await?,
+        1
+    );
+
+    // 3. PARAR then message after PARAR -> stored and flagged to staff, no reply, no LLM.
+    let parar_body = webhook_payload("pn-err", "wamid.err3", "5511944446666", "  parár!! ", now_secs + 2);
+    app.post("/webhooks/whatsapp")
+        .header("content-type", "application/json")
+        .header("x-hub-signature-256", sign_payload("meta-app-secret-123", &parar_body))
+        .body(parar_body)
+        .await
+        .assert_status(200);
+    let sent_after_parar = fake_wa.sent.lock().unwrap().len();
+
+    let post_parar = webhook_payload(
+        "pn-err",
+        "wamid.err4",
+        "5511944446666",
+        "Preciso de retorno humano",
+        now_secs + 3,
+    );
+    app.post("/webhooks/whatsapp")
+        .header("content-type", "application/json")
+        .header("x-hub-signature-256", sign_payload("meta-app-secret-123", &post_parar))
+        .body(post_parar)
+        .await
+        .assert_status(200);
+
+    assert_eq!(fake_wa.sent.lock().unwrap().len(), sent_after_parar);
+    assert_eq!(scripted.requests().len(), 2);
+    let stored_post = WhatsappMessage::query()
+        .filter(WhatsappMessage::firm_id.eq(firm.id) & WhatsappMessage::wamid.eq(Some("wamid.err4".to_string())))
+        .first()
+        .await?;
+    assert!(stored_post.is_some());
+
+    Ok(())
+}
+
+#[laravel::test(app = app_with_whatsapp_and_gemini)]
+async fn reclaim_stuck_events_and_opt_out_keywords(_app: Application) -> laravel::Result<()> {
+    assert!(app::services::whatsapp::webhook::is_opt_out_keyword("SAIR"));
+    assert!(app::services::whatsapp::webhook::is_opt_out_keyword("  parár!! "));
+    assert!(app::services::whatsapp::webhook::is_opt_out_keyword("STOP."));
+    assert!(app::services::whatsapp::webhook::is_opt_out_keyword("Cancelar"));
+    assert!(app::services::whatsapp::webhook::is_opt_out_keyword("descadastrar"));
+    assert!(!app::services::whatsapp::webhook::is_opt_out_keyword(
+        "quero sair agora"
+    ));
+
+    let firm = create!(Firm::factory() {}).await?;
+    let ev_requeue = create!(WhatsappWebhookEvent {
+        firm_id: firm.id,
+        wamid: "wamid.stuck.1".to_string(),
+        phone_number_id: "pn-s".to_string(),
+        payload_encrypted: "{}".to_string(),
+        event_timestamp: laravel::now().timestamp(),
+        status: "processing".to_string(),
+        attempts: 1,
+    })
+    .await?;
+    let ev_fail = create!(WhatsappWebhookEvent {
+        firm_id: firm.id,
+        wamid: "wamid.stuck.2".to_string(),
+        phone_number_id: "pn-s".to_string(),
+        payload_encrypted: "{}".to_string(),
+        event_timestamp: laravel::now().timestamp(),
+        status: "processing".to_string(),
+        attempts: MAX_WEBHOOK_ATTEMPTS,
+    })
+    .await?;
+    laravel::db::query!(
+        "UPDATE whatsapp_webhook_events SET updated_at = now() - INTERVAL '15 minutes'
+         WHERE id IN ({ev_requeue.id}, {ev_fail.id})"
+    )
+    .update()
+    .await?;
+
+    let reclaimed = app::services::whatsapp::webhook::reclaim_stuck_events(firm.id).await?;
+    assert_eq!(reclaimed, 1);
+    assert_eq!(
+        WhatsappWebhookEvent::find_or_fail(ev_requeue.id).await?.status,
+        "queued"
+    );
+    assert_eq!(WhatsappWebhookEvent::find_or_fail(ev_fail.id).await?.status, "failed");
+
+    Ok(())
+}
+
+#[laravel::test(app = app_with_whatsapp_and_gemini)]
+async fn adm_ownership_check_disconnect_and_sweep(app: Application) -> laravel::Result<()> {
+    #[derive(Clone)]
+    struct OwnershipTransport {
+        status: u16,
+        body: Vec<u8>,
+    }
+    impl app::services::whatsapp::WhatsappTransport for OwnershipTransport {
+        fn post_json<'a>(
+            &'a self,
+            _url: &'a str,
+            _bearer_token: &'a str,
+            _body: &'a serde_json::Value,
+        ) -> app::services::whatsapp::BoxFuture<
+            'a,
+            Result<app::services::whatsapp::meta::TransportResponse, WhatsappError>,
+        > {
+            Box::pin(async {
+                Ok(app::services::whatsapp::meta::TransportResponse {
+                    status: 200,
+                    content_type: Some("application/json".to_string()),
+                    body: br#"{"messages":[{"id":"wamid.ok"}]}"#.to_vec(),
+                })
+            })
+        }
+        fn get_bytes<'a>(
+            &'a self,
+            _url: &'a str,
+            _bearer_token: &'a str,
+        ) -> app::services::whatsapp::BoxFuture<
+            'a,
+            Result<app::services::whatsapp::meta::TransportResponse, WhatsappError>,
+        > {
+            let status = self.status;
+            let body = self.body.clone();
+            Box::pin(async move {
+                Ok(app::services::whatsapp::meta::TransportResponse {
+                    status,
+                    content_type: Some("application/json".to_string()),
+                    body,
+                })
+            })
+        }
+    }
+
+    let firm = create!(Firm::factory() {}).await?;
+    let firm_other = create!(Firm::factory() {}).await?;
+    let admin = seed_user_with_permission(firm.id, "Administrator", Some("whatsapp.gerir")).await?;
+    create!(WhatsappConnection {
+        firm_id: firm_other.id,
+        waba_id: "waba-other".to_string(),
+        phone_number_id: "pn-claimed".to_string(),
+        access_token_encrypted: "tok-other".to_string(),
+        verify_token_encrypted: "ver-other".to_string(),
+        status: "connected".to_string(),
+        revision: 1,
+    })
+    .await?;
+
+    // Cross-firm collision returns generic error (no "outro escritório" oracle).
+    let res_dup = app
+        .post(format!("/adm/whatsapp/{}", firm.id))
+        .acting_as(&admin)
+        .json(serde_json::json!({
+            "waba_id": "waba-1",
+            "phone_number_id": "pn-claimed",
+            "access_token": "tok-1",
+            "verify_token": "ver-1"
+        }))
+        .await;
+    res_dup.assert_status(422);
+    assert!(!res_dup.text().contains("outro escritório"));
+
+    // Ownership check failure blocks save.
+    app.swap(app::services::whatsapp::WhatsappTransportOverride(Some(Arc::new(
+        OwnershipTransport {
+            status: 401,
+            body: br#"{"error":{"message":"Invalid OAuth access token","code":190}}"#.to_vec(),
+        },
+    ))));
+    app.post(format!("/adm/whatsapp/{}", firm.id))
+        .acting_as(&admin)
+        .json(serde_json::json!({
+            "waba_id": "waba-1",
+            "phone_number_id": "pn-owned",
+            "access_token": "bad-tok",
+            "verify_token": "ver-1"
+        }))
+        .await
+        .assert_status(422);
+
+    // Ownership check fails closed on 200 response missing "id".
+    app.swap(app::services::whatsapp::WhatsappTransportOverride(Some(Arc::new(
+        OwnershipTransport {
+            status: 200,
+            body: br#"{}"#.to_vec(),
+        },
+    ))));
+    app.post(format!("/adm/whatsapp/{}", firm.id))
+        .acting_as(&admin)
+        .json(serde_json::json!({
+            "waba_id": "waba-1",
+            "phone_number_id": "pn-owned",
+            "access_token": "tok-missing-id",
+            "verify_token": "ver-1"
+        }))
+        .await
+        .assert_status(422);
+
+    // Ownership check success saves connection.
+    app.swap(app::services::whatsapp::WhatsappTransportOverride(Some(Arc::new(
+        OwnershipTransport {
+            status: 200,
+            body: br#"{"id":"pn-owned"}"#.to_vec(),
+        },
+    ))));
+    app.post(format!("/adm/whatsapp/{}", firm.id))
+        .acting_as(&admin)
+        .json(serde_json::json!({
+            "waba_id": "waba-1",
+            "phone_number_id": "pn-owned",
+            "access_token": "good-tok",
+            "verify_token": "ver-1"
+        }))
+        .await
+        .assert_status(302);
+
+    // Disconnect deletes encrypted access token and refuses staff reply & job processing.
+    app.delete(format!("/adm/whatsapp/{}", firm.id))
+        .acting_as(&admin)
+        .await
+        .assert_status(302);
+    let conn = WhatsappConnection::query()
+        .filter(WhatsappConnection::firm_id.eq(firm.id))
+        .first_or_fail()
+        .await?;
+    assert_eq!(conn.status, "disconnected");
+    assert!(conn.access_token_encrypted.as_str().is_empty());
+
+    let thread = create!(WhatsappThread {
+        firm_id: firm.id,
+        phone_hash: "disc-hash".to_string(),
+        phone_encrypted: "+5511955550000".to_string(),
+        window_expires_at: Some(laravel::now().timestamp()),
+    })
+    .await?;
+    let fake_wa: Arc<dyn WhatsappClient> = Arc::new(FakeWhatsappClient::new("ver-1"));
+    assert!(
+        retention::send_manual_reply(firm.id, thread.id, admin.id, "Olá", &fake_wa)
+            .await
+            .is_err()
+    );
+
+    // SweepWhatsapp deletes old processed events (>30d), old messages (>24m), and old inactive threads (>24m).
+    let old_ev = create!(WhatsappWebhookEvent {
+        firm_id: firm.id,
+        wamid: "wamid.old.sweep".to_string(),
+        phone_number_id: "pn-owned".to_string(),
+        payload_encrypted: "{}".to_string(),
+        event_timestamp: laravel::now().timestamp(),
+        status: "processed".to_string(),
+        attempts: 1,
+    })
+    .await?;
+    laravel::db::query!(
+        "UPDATE whatsapp_webhook_events SET processed_at = now() - INTERVAL '31 days', updated_at = now() - INTERVAL '31 days' WHERE id = {old_ev.id}"
+    )
+    .update()
+    .await?;
+
+    let old_thread = create!(WhatsappThread {
+        firm_id: firm.id,
+        phone_hash: "old-thread-hash".to_string(),
+        phone_encrypted: "+5511900001111".to_string(),
+    })
+    .await?;
+    let old_msg = create!(WhatsappMessage {
+        firm_id: firm.id,
+        thread_id: old_thread.id,
+        direction: "inbound".to_string(),
+        message_type: "text".to_string(),
+        sender_kind: "contact".to_string(),
+        body_encrypted: "Antiga".to_string(),
+        event_timestamp: laravel::now().timestamp(),
+    })
+    .await?;
+    laravel::db::query!(
+        "UPDATE whatsapp_messages SET event_timestamp = now() - INTERVAL '25 months' WHERE id = {old_msg.id}"
+    )
+    .update()
+    .await?;
+    laravel::db::query!(
+        "UPDATE whatsapp_threads SET last_message_at = now() - INTERVAL '25 months', updated_at = now() - INTERVAL '25 months' WHERE id = {old_thread.id}"
+    )
+    .update()
+    .await?;
+
+    let swept = retention::sweep_expired().await?;
+    assert!(swept.webhook_events_deleted >= 1);
+    assert!(swept.messages_deleted >= 1);
+    assert!(swept.threads_deleted >= 1);
+    assert!(WhatsappWebhookEvent::find(old_ev.id).await?.is_none());
+    assert!(WhatsappMessage::find(old_msg.id).await?.is_none());
+    assert!(WhatsappThread::find(old_thread.id).await?.is_none());
+
+    Ok(())
+}
+
+#[laravel::test(app = app_with_whatsapp_and_gemini)]
+async fn hourly_turn_rate_limit_caps_llm_calls(app: Application) -> laravel::Result<()> {
+    let fake_wa = Arc::new(FakeWhatsappClient::new("verify-secret"));
+    let scripted = Arc::new(ScriptedProvider::new([]));
+    app.swap(WhatsappClientOverride(Some(fake_wa.clone())));
+    app.swap(RuntimeLlmOverride(Some(scripted.clone())));
+
+    let mut firm = create!(Firm::factory() {}).await?;
+    let admin = seed_user_with_permission(firm.id, "Administrator", Some("whatsapp.gerir")).await?;
+    enable_firm_ai(&mut firm, admin.id, None).await?;
+    create!(WhatsappConnection {
+        firm_id: firm.id,
+        waba_id: "waba-rl".to_string(),
+        phone_number_id: "pn-rl".to_string(),
+        access_token_encrypted: "tok".to_string(),
+        verify_token_encrypted: "verify-secret".to_string(),
+        status: "connected".to_string(),
+        revision: 1,
+    })
+    .await?;
+
+    let client = create!(Contact {
+        firm_id: firm.id,
+        contact_type: "client".to_string(),
+        is_company: false,
+        status: "converted".to_string(),
+        source: "manual".to_string(),
+        name: "Cliente Flood".to_string(),
+        phone: Some("+55 11 98888-7777".to_string()),
+    })
+    .await?;
+    let _ = client;
+
+    let now = laravel::now();
+    let bucket_epoch = now.timestamp().as_second() - now.timestamp().as_second().rem_euclid(3600);
+    let bucket_start = laravel::time::Timestamp::from_second(bucket_epoch).unwrap();
+    let phone_hash = app::services::whatsapp::webhook::phone_hash_for_firm(firm.id, "+5511988887777");
+    laravel::db::query!(
+        "INSERT INTO whatsapp_hourly_turn_caps (firm_id, phone_hash, bucket_start, turn_count)
+         VALUES ({firm.id}, {phone_hash}, {bucket_start}, 20)"
+    )
+    .insert()
+    .await?;
+
+    let body = webhook_payload(
+        "pn-rl",
+        "wamid.rl21",
+        "5511988887777",
+        "Mensagem 21",
+        now.timestamp().as_second(),
+    );
+    app.post("/webhooks/whatsapp")
+        .header("content-type", "application/json")
+        .header("x-hub-signature-256", sign_payload("meta-app-secret-123", &body))
+        .body(body)
+        .await
+        .assert_status(200);
+
+    assert_eq!(scripted.requests().len(), 0);
+    assert_eq!(fake_wa.sent.lock().unwrap().len(), 1);
+    assert!(
+        fake_wa.sent.lock().unwrap()[0]
+            .body
+            .contains("atendimento automático está indisponível")
+    );
+    assert_eq!(
+        Task::query()
+            .filter(Task::firm_id.eq(firm.id) & Task::area.eq("crm"))
+            .count()
+            .await?,
+        1
+    );
+
+    Ok(())
+}
+
+#[laravel::test(app = app_with_whatsapp_and_gemini)]
+async fn privacy_notice_claim_is_atomic_across_sequential_calls(_app: Application) -> laravel::Result<()> {
+    let firm = create!(Firm::factory() {}).await?;
+    let mut thread = create!(WhatsappThread {
+        firm_id: firm.id,
+        phone_hash: "atomic-notice-hash".to_string(),
+        phone_encrypted: "+5511977778888".to_string(),
+    })
+    .await?;
+
+    let first = app::services::whatsapp::assistant::claim_privacy_notice(firm.id, &mut thread).await?;
+    let second = app::services::whatsapp::assistant::claim_privacy_notice(firm.id, &mut thread).await?;
+    assert!(first);
+    assert!(!second);
+
+    Ok(())
 }

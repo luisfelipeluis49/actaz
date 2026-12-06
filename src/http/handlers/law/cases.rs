@@ -494,6 +494,18 @@ pub async fn update(
         })
         .await?;
         legal_case.write_text(attrs.text, sealed).await?;
+        if before.contact_id != legal_case.contact_id {
+            db::query!(
+                "UPDATE legal_cases
+                 SET portal_enabled = false, portal_status_summary_encrypted = NULL
+                 WHERE firm_id = {ctx.firm.id} AND id = {legal_case.id}"
+            )
+            .update()
+            .await?;
+            legal_case.portal_enabled = false;
+            legal_case.portal_status_summary_encrypted = None;
+            crate::services::portal::disable_for_sealed_case(ctx.firm.id, legal_case.id).await?;
+        }
         if sealed && !before.is_sealed {
             legal_case.add_initial_members(user.id).await?;
         }

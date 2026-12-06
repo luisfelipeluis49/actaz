@@ -25,6 +25,7 @@ interface ConnectionProp {
 interface Props {
     firm: FirmProp;
     connection: ConnectionProp | null;
+    provider_configured?: boolean;
 }
 
 function formatTs(ts: number | null): string {
@@ -36,7 +37,7 @@ function formatTs(ts: number | null): string {
     }).format(new Date(ts * 1000));
 }
 
-export default function AdmWhatsapp({ firm, connection }: Props) {
+export default function AdmWhatsapp({ firm, connection, provider_configured = true }: Props) {
     const form = useForm({
         waba_id: connection?.waba_id ?? '',
         phone_number_id: connection?.phone_number_id ?? '',
@@ -72,6 +73,12 @@ export default function AdmWhatsapp({ firm, connection }: Props) {
                     <h1 className="text-2xl font-semibold text-slate-900">{whatsappText.admTitle}</h1>
                     <p className="mt-1 text-sm text-slate-600">{whatsappText.admSubtitle}</p>
                 </div>
+
+                {!provider_configured && (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+                        {whatsappText.hints.providerNotConfigured}
+                    </div>
+                )}
 
                 <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
                     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">

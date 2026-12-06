@@ -104,6 +104,11 @@ fn schedule(schedule: &mut Schedule) {
         .name("portal.sweep")
         .daily_at("07:00")
         .on_one_runner();
+    schedule
+        .job(crate::jobs::SweepWhatsapp)
+        .name("whatsapp.sweep")
+        .daily_at("07:15")
+        .on_one_runner();
 }
 
 async fn publication_import_due(config: Section<Djen>) -> laravel::Result<bool> {

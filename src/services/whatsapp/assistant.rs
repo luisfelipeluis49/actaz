@@ -19,11 +19,19 @@ use crate::services::contact_intake::ConsentChoices;
 
 use super::WhatsappClient;
 
+const MAX_ASSISTANT_TURNS_PER_HOUR: i32 = 20;
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct IntakeState {
     name: Option<String>,
     subject: Option<String>,
     urgency: Option<String>,
+    #[serde(default)]
+    privacy_notice_sent: bool,
+    #[serde(default)]
+    privacy_notice_version: Option<String>,
+    #[serde(default)]
+    privacy_acknowledged: bool,
 }
 
 #[derive(Deserialize)]
@@ -52,6 +60,44 @@ struct IntakeAiResponse {
 
 fn default_confidence() -> String {
     "high".to_string()
+}
+
+pub fn deterministic_privacy_notice(firm: &Firm) -> String {
+    let contact_hint = firm
+        .public_site_identity
+        .as_ref()
+        .and_then(|id| {
+            id.revocation_email
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| id.revocation_phone.as_deref().filter(|s| !s.trim().is_empty()))
+        })
+        .or_else(|| firm.whatsapp_number.as_deref().filter(|s| !s.trim().is_empty()))
+        .unwrap_or("nossos canais de atendimento");
+
+    format!(
+        "Olá! Este atendimento inicial de {} utiliza um assistente de inteligência artificial, e os dados enviados \
+         podem ser processados por provedor terceirizado de IA apenas para triagem. Consulte nossa política de \
+         privacidade (/privacidade) ou exerça seus direitos LGPD via {contact_hint}. \
+         Responda para confirmar e continuar, ou envie SAIR para cancelar.",
+        firm.name
+    )
+}
+
+async fn claim_hourly_assistant_turn(firm_id: i64, phone_hash: &str, now: Timestamp) -> laravel::Result<bool> {
+    let bucket_epoch = now.as_second() - now.as_second().rem_euclid(3600);
+    let bucket_start = Timestamp::from_second(bucket_epoch).unwrap_or(now);
+    let count = laravel::db::query!(
+        "INSERT INTO whatsapp_hourly_turn_caps (firm_id, phone_hash, bucket_start, turn_count)
+         VALUES ({firm_id}, {phone_hash}, {bucket_start}, 1)
+         ON CONFLICT (firm_id, phone_hash, bucket_start)
+         DO UPDATE SET turn_count = whatsapp_hourly_turn_caps.turn_count + 1
+         WHERE whatsapp_hourly_turn_caps.turn_count < {MAX_ASSISTANT_TURNS_PER_HOUR}
+         RETURNING turn_count"
+    )
+    .scalar::<i32>()
+    .await?;
+    Ok(count.is_some())
 }
 
 pub fn deterministic_fallback_message(firm: &Firm) -> String {
@@ -127,6 +173,22 @@ async fn send_assistant_reply(
 }
 
 async fn create_handover_task(firm_id: i64, thread: &mut WhatsappThread, reason: &str) -> laravel::Result<()> {
+    if thread.needs_human_attention {
+        return Ok(());
+    }
+    let claimed = laravel::db::query!(
+        "UPDATE whatsapp_threads
+         SET needs_human_attention = true, updated_at = now()
+         WHERE firm_id = {firm_id} AND id = {thread.id} AND needs_human_attention = false
+         RETURNING id"
+    )
+    .scalar::<i64>()
+    .await?;
+    thread.needs_human_attention = true;
+    if claimed.is_none() {
+        return Ok(());
+    }
+
     let contact_label = thread
         .contact_name_encrypted
         .as_ref()
@@ -150,12 +212,17 @@ async fn create_handover_task(firm_id: i64, thread: &mut WhatsappThread, reason:
     })
     .await?;
 
-    update!(thread {
-        needs_human_attention: true,
-    })
-    .await?;
-
     Ok(())
+}
+
+/// Flags an inbound message received after opt-out for staff review (no reply, no LLM).
+pub async fn flag_post_opt_out_inbound(firm_id: i64, thread: &mut WhatsappThread) -> laravel::Result<()> {
+    create_handover_task(
+        firm_id,
+        thread,
+        "Nova mensagem recebida após opt-out (PARAR/SAIR) no WhatsApp.",
+    )
+    .await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -163,12 +230,15 @@ async fn ensure_intake_lead(
     firm_id: i64,
     thread: &mut WhatsappThread,
     wamid: &str,
+    phone_verified: bool,
+    privacy_acknowledged: bool,
+    consent_text_version: Option<String>,
     name: Option<&str>,
     subject: Option<&str>,
     urgency: Option<&str>,
     raw_message: &str,
     needs_human_reply: bool,
-) -> laravel::Result<()> {
+) -> laravel::Result<bool> {
     let phone = thread.phone_encrypted.as_str().to_string();
     let fallback_name = thread
         .contact_name_encrypted
@@ -194,7 +264,7 @@ async fn ensure_intake_lead(
         CaptureSender {
             name: Some(lead_name),
             phone: Some(phone),
-            phone_verified: true,
+            phone_verified,
             ..Default::default()
         },
         CapturePayload {
@@ -203,11 +273,11 @@ async fn ensure_intake_lead(
             subject: subject.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string),
             description: Some(description),
             interaction_kind: Some("whatsapp".to_owned()),
-            privacy_acknowledged: true,
+            privacy_acknowledged,
             consents: ConsentChoices {
                 sensitive_data: false,
                 newsletter: false,
-                text_version: None,
+                text_version: consent_text_version,
             },
             whatsapp_thread_id: Some(thread.id),
             needs_human_reply,
@@ -215,6 +285,11 @@ async fn ensure_intake_lead(
         },
     )
     .await?;
+
+    if outcome.dropped_by_cap || outcome.contact_id <= 0 {
+        tracing::info!(firm_id, thread_id = thread.id, "whatsapp.intake.dropped_by_cap");
+        return Ok(false);
+    }
 
     if thread.contact_id != Some(outcome.contact_id) {
         update!(thread {
@@ -229,7 +304,7 @@ async fn ensure_intake_lead(
     )
     .update()
     .await?;
-    Ok(())
+    Ok(true)
 }
 
 async fn record_known_contact_capture(
@@ -304,12 +379,67 @@ fn build_portal_context_prompt(cases: &[PortalVisibleCase]) -> String {
     format!("Processos visíveis no Portal do Cliente (use APENAS estes dados):\n{json_text}")
 }
 
+pub async fn claim_privacy_notice(firm_id: i64, thread: &mut WhatsappThread) -> laravel::Result<bool> {
+    let claimed = laravel::db::transaction(async |tx| {
+        let row = tx
+            .query(
+                "SELECT ai_intake_state_encrypted
+                 FROM whatsapp_threads
+                 WHERE firm_id = $1 AND id = $2
+                 FOR UPDATE",
+            )
+            .bind(firm_id)
+            .bind(thread.id)
+            .select_one_as::<(Option<String>,)>()
+            .await?;
+
+        let Some((enc_opt,)) = row else {
+            return Ok(false);
+        };
+
+        let mut state: IntakeState = enc_opt
+            .as_deref()
+            .and_then(|cipher| laravel::crypt::decrypt_string(cipher).ok())
+            .and_then(|plain| serde_json::from_str(&plain).ok())
+            .unwrap_or_default();
+
+        if state.privacy_notice_sent {
+            return Ok(false);
+        }
+
+        state.privacy_notice_sent = true;
+        state.privacy_notice_version = Some(channel_capture::consent_text_version().to_string());
+        let plain = serde_json::to_string(&state).unwrap_or_default();
+        let encrypted = laravel::crypt::encrypt_string(&plain)?;
+
+        tx.query(
+            "UPDATE whatsapp_threads
+             SET ai_intake_state_encrypted = $3, updated_at = now()
+             WHERE firm_id = $1 AND id = $2",
+        )
+        .bind(firm_id)
+        .bind(thread.id)
+        .bind(encrypted)
+        .update()
+        .await?;
+
+        Ok(true)
+    })
+    .await?;
+
+    if let Some(updated) = WhatsappThread::find(thread.id).await? {
+        *thread = updated;
+    }
+    Ok(claimed)
+}
+
 /// Handles an inbound WhatsApp message after persistence and opt-out checks (#61, ADR 0060).
 #[allow(clippy::too_many_arguments)]
 pub async fn handle_inbound(
     firm: &Firm,
     thread: &mut WhatsappThread,
     matched_contact: Option<&Contact>,
+    phone_verified: bool,
     wamid: &str,
     inbound_text: &str,
     now: Timestamp,
@@ -318,15 +448,50 @@ pub async fn handle_inbound(
     llm_provider: Option<&Arc<dyn LlmProvider>>,
 ) -> laravel::Result<()> {
     Box::pin(async move {
+        // Privacy notice gate for unknown senders before any AI exchange.
+        let mut intake_state: IntakeState = if matched_contact.is_none() {
+            thread
+                .ai_intake_state_encrypted
+                .as_ref()
+                .and_then(|enc| serde_json::from_str(enc.as_str()).ok())
+                .unwrap_or_default()
+        } else {
+            IntakeState::default()
+        };
+
         let ai_gate_on = effective_erp_ai_enabled(gemini, Some(firm)) && llm_provider.is_some();
+
+        if ai_gate_on && matched_contact.is_none() && !intake_state.privacy_notice_sent {
+            if claim_privacy_notice(firm.id, thread).await? {
+                let notice = deterministic_privacy_notice(firm);
+                send_assistant_reply(firm.id, thread, &notice, "text", now, client).await?;
+            }
+            return Ok(());
+        }
+
+        if ai_gate_on && matched_contact.is_none() && intake_state.privacy_notice_sent && !intake_state.privacy_acknowledged {
+            intake_state.privacy_acknowledged = true;
+            if intake_state.privacy_notice_version.is_none() {
+                intake_state.privacy_notice_version = Some(channel_capture::consent_text_version().to_string());
+            }
+            let state_json_str = serde_json::to_string(&intake_state).unwrap_or_default();
+            update!(thread {
+                ai_intake_state_encrypted: Some(state_json_str),
+            })
+            .await?;
+        }
+
         if !ai_gate_on {
             if let Some(contact) = matched_contact {
                 record_known_contact_capture(firm.id, thread, contact, wamid, inbound_text, true).await?;
             } else {
-                ensure_intake_lead(
+                let captured = ensure_intake_lead(
                     firm.id,
                     thread,
                     wamid,
+                    phone_verified,
+                    intake_state.privacy_acknowledged,
+                    intake_state.privacy_notice_version.clone(),
                     None,
                     Some("Contato via WhatsApp"),
                     None,
@@ -334,6 +499,38 @@ pub async fn handle_inbound(
                     true,
                 )
                 .await?;
+                if !captured {
+                    return Ok(());
+                }
+            }
+            let fallback = deterministic_fallback_message(firm);
+            send_assistant_reply(firm.id, thread, &fallback, "fallback", now, client).await?;
+            return Ok(());
+        }
+
+        if !claim_hourly_assistant_turn(firm.id, &thread.phone_hash, now).await? {
+            if let Some(contact) = matched_contact {
+                record_known_contact_capture(firm.id, thread, contact, wamid, inbound_text, true).await?;
+                create_handover_task(firm.id, thread, "Limite horário de mensagens do assistente atingido.").await?;
+            } else {
+                let captured = ensure_intake_lead(
+                    firm.id,
+                    thread,
+                    wamid,
+                    phone_verified,
+                    intake_state.privacy_acknowledged,
+                    intake_state.privacy_notice_version.clone(),
+                    None,
+                    Some("Contato via WhatsApp"),
+                    None,
+                    inbound_text,
+                    true,
+                )
+                .await?;
+                if !captured {
+                    return Ok(());
+                }
+                create_handover_task(firm.id, thread, "Limite horário de mensagens do assistente atingido.").await?;
             }
             let fallback = deterministic_fallback_message(firm);
             send_assistant_reply(firm.id, thread, &fallback, "fallback", now, client).await?;
@@ -357,10 +554,13 @@ pub async fn handle_inbound(
                 if let Some(contact) = matched_contact {
                     record_known_contact_capture(firm.id, thread, contact, wamid, inbound_text, true).await?;
                 } else {
-                    ensure_intake_lead(
+                    let captured = ensure_intake_lead(
                         firm.id,
                         thread,
                         wamid,
+                        phone_verified,
+                        intake_state.privacy_acknowledged,
+                        intake_state.privacy_notice_version.clone(),
                         None,
                         Some("Contato via WhatsApp"),
                         None,
@@ -368,6 +568,9 @@ pub async fn handle_inbound(
                         true,
                     )
                     .await?;
+                    if !captured {
+                        return Ok(());
+                    }
                 }
                 let fallback = deterministic_fallback_message(firm);
                 send_assistant_reply(firm.id, thread, &fallback, "fallback", now, client).await?;
@@ -411,6 +614,9 @@ pub async fn handle_inbound(
             let completion = match provider.complete(&req).await {
                 Ok(c) => c,
                 Err(_) => {
+                    record_known_contact_capture(firm.id, thread, contact, wamid, inbound_text, true).await?;
+                    create_handover_task(firm.id, thread, "Erro no provedor de IA durante atendimento WhatsApp.")
+                        .await?;
                     let fallback = deterministic_fallback_message(firm);
                     send_assistant_reply(firm.id, thread, &fallback, "fallback", now, client).await?;
                     return Ok(());
@@ -430,9 +636,9 @@ pub async fn handle_inbound(
             let parsed: KnownClientAiResponse = match serde_json::from_str(&completion.content) {
                 Ok(v) => v,
                 Err(_) => KnownClientAiResponse {
-                    reply: completion.content.trim().to_string(),
-                    handover: false,
-                    confidence: "high".to_string(),
+                    reply: deterministic_fallback_message(firm),
+                    handover: true,
+                    confidence: "low".to_string(),
                 },
             };
 
@@ -450,11 +656,7 @@ pub async fn handle_inbound(
             };
             send_assistant_reply(firm.id, thread, &reply, "text", now, client).await?;
         } else {
-            let mut state: IntakeState = thread
-                .ai_intake_state_encrypted
-                .as_ref()
-                .and_then(|enc| serde_json::from_str(enc.as_str()).ok())
-                .unwrap_or_default();
+            let mut state = intake_state;
 
             let state_json = serde_json::to_string(&state).unwrap_or_else(|_| "{}".to_string());
             let system_prompt = format!(
@@ -488,10 +690,13 @@ pub async fn handle_inbound(
             let completion = match provider.complete(&req).await {
                 Ok(c) => c,
                 Err(_) => {
-                    ensure_intake_lead(
+                    let captured = ensure_intake_lead(
                         firm.id,
                         thread,
                         wamid,
+                        phone_verified,
+                        state.privacy_acknowledged,
+                        state.privacy_notice_version.clone(),
                         None,
                         Some("Contato via WhatsApp"),
                         None,
@@ -499,6 +704,10 @@ pub async fn handle_inbound(
                         true,
                     )
                     .await?;
+                    if !captured {
+                        return Ok(());
+                    }
+                    create_handover_task(firm.id, thread, "Erro no provedor de IA na triagem WhatsApp.").await?;
                     let fallback = deterministic_fallback_message(firm);
                     send_assistant_reply(firm.id, thread, &fallback, "fallback", now, client).await?;
                     return Ok(());
@@ -518,12 +727,12 @@ pub async fn handle_inbound(
             let parsed: IntakeAiResponse = match serde_json::from_str(&completion.content) {
                 Ok(v) => v,
                 Err(_) => IntakeAiResponse {
-                    reply: completion.content.trim().to_string(),
+                    reply: deterministic_fallback_message(firm),
                     name: None,
                     subject: None,
                     urgency: None,
-                    handover: false,
-                    confidence: "high".to_string(),
+                    handover: true,
+                    confidence: "low".to_string(),
                 },
             };
 
@@ -544,11 +753,14 @@ pub async fn handle_inbound(
             .await?;
 
             let needs_human = parsed.handover || parsed.confidence == "low";
-            if state.name.is_some() || state.subject.is_some() || parsed.handover {
-                ensure_intake_lead(
+            if !phone_verified || state.name.is_some() || state.subject.is_some() || needs_human {
+                let captured = ensure_intake_lead(
                     firm.id,
                     thread,
                     wamid,
+                    phone_verified,
+                    state.privacy_acknowledged,
+                    state.privacy_notice_version.clone(),
                     state.name.as_deref(),
                     state.subject.as_deref(),
                     state.urgency.as_deref(),
@@ -556,6 +768,9 @@ pub async fn handle_inbound(
                     needs_human,
                 )
                 .await?;
+                if !captured {
+                    return Ok(());
+                }
             }
 
             if needs_human {

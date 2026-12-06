@@ -144,6 +144,28 @@ pub async fn merge(user: &User, firm_id: i64, source_id: i64, target_id: i64) ->
         move_rows!("intake_checklists", "checklists");
         move_rows!("legal_cases", "legal_cases");
         move_rows!("domicilio_clients", "domicilio_clients");
+        move_rows!("whatsapp_threads", "whatsapp_threads");
+        move_rows!("whatsapp_messages", "whatsapp_messages");
+        let portal_accesses_moved = tx
+            .query(
+                "UPDATE portal_accesses
+                 SET contact_id = $3
+                 WHERE firm_id = $1 AND contact_id = $2
+                   AND NOT EXISTS (
+                       SELECT 1 FROM portal_accesses t WHERE t.firm_id = $1 AND t.contact_id = $3
+                   )",
+            )
+            .bind(firm_id)
+            .bind(source_id)
+            .bind(target_id)
+            .update()
+            .await?;
+        tx.query("DELETE FROM portal_accesses WHERE firm_id = $1 AND contact_id = $2")
+            .bind(firm_id)
+            .bind(source_id)
+            .delete()
+            .await?;
+        moved.insert("portal_accesses".into(), json!(portal_accesses_moved));
         let capture_entries = tx
             .query(
                 "UPDATE channel_capture_entries

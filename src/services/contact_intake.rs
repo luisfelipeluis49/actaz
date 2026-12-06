@@ -238,7 +238,9 @@ pub async fn record(firm_id: i64, channel: IntakeChannel, intake: LeadIntake) ->
             let text = match purpose {
                 ConsentPurpose::ServiceSensitiveData => &texts.service_sensitive_data,
                 ConsentPurpose::Newsletter => &texts.newsletter,
-                ConsentPurpose::WhatsappMessaging => unreachable!(),
+                ConsentPurpose::WhatsappMessaging => {
+                    "Autorizo o escritório a enviar notificações e mensagens pelo WhatsApp. Posso revogar essa autorização a qualquer momento, sem custo."
+                }
             };
             create!(ContactConsent {
                 firm_id: firm_id,

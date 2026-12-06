@@ -357,6 +357,9 @@ async fn merge_moves_evidence_preserves_target_and_keeps_oldest_series(app: Appl
                 "client_fund_bank_details": 0,
                 "collection_outbox": 0,
                 "channel_capture_entries": 1,
+                "whatsapp_threads": 0,
+                "whatsapp_messages": 0,
+                "portal_accesses": 0,
                 "legal_cases": 0, "domicilio_clients": 0 } } }),
     )
     .await;
@@ -546,5 +549,118 @@ async fn won_opportunity_excludes_a_lead_with_an_open_opportunity(app: Applicati
             .await?,
         Some(2)
     );
+    Ok(())
+}
+
+#[laravel::test]
+async fn merge_moves_whatsapp_threads_messages_portal_access_and_capture_entries(
+    app: Application,
+) -> laravel::Result<()> {
+    let firm_id = seed(&app).await?;
+    let admin = member("admin").await?;
+    let source = create!(Contact::factory() {
+        firm_id: firm_id,
+        name: "Origem WhatsApp".to_owned(),
+        phone: Some("11912340001".to_owned()),
+    })
+    .await?
+    .id;
+    let target = create!(Contact::factory() {
+        firm_id: firm_id,
+        name: "Destino Principal".to_owned(),
+        phone: Some("11912340002".to_owned()),
+    })
+    .await?
+    .id;
+
+    let thread = create!(app::models::WhatsappThread {
+        firm_id: firm_id,
+        contact_id: Some(source),
+        phone_hash: "merge-phone-hash".to_owned(),
+        phone_encrypted: "+5511912340001".to_owned(),
+    })
+    .await?;
+    let msg = create!(app::models::WhatsappMessage {
+        firm_id: firm_id,
+        thread_id: thread.id,
+        contact_id: Some(source),
+        direction: "inbound".to_owned(),
+        message_type: "text".to_owned(),
+        sender_kind: "contact".to_owned(),
+        body_encrypted: "Olá".to_owned(),
+        event_timestamp: laravel::now().timestamp(),
+    })
+    .await?;
+    let access = create!(app::models::PortalAccess {
+        firm_id: firm_id,
+        contact_id: source,
+        status: "ativo".to_owned(),
+        legal_basis: "lgpd_7_v".to_owned(),
+    })
+    .await?;
+    let entry = create!(app::models::ChannelCaptureEntry {
+        firm_id: firm_id,
+        channel: "whatsapp".to_owned(),
+        contact_id: source,
+        status: "pending".to_owned(),
+        potential_duplicate: false,
+        needs_human_reply: true,
+        duplicate_candidate_ids: json!([]),
+        captured_at: laravel::now().timestamp(),
+    })
+    .await?;
+
+    Box::pin(async { merge(&app, &admin, source, target).await })
+        .await
+        .assert_redirect_to(format!("/erp/crm/contacts/{target}"));
+
+    app.assert_database_missing("contacts", json!({ "firm_id": firm_id, "id": source }))
+        .await;
+    app.assert_database_has(
+        "whatsapp_threads",
+        json!({ "id": thread.id, "firm_id": firm_id, "contact_id": target }),
+    )
+    .await;
+    app.assert_database_has(
+        "whatsapp_messages",
+        json!({ "id": msg.id, "firm_id": firm_id, "contact_id": target }),
+    )
+    .await;
+    app.assert_database_has(
+        "portal_accesses",
+        json!({ "id": access.id, "firm_id": firm_id, "contact_id": target }),
+    )
+    .await;
+    app.assert_database_has(
+        "channel_capture_entries",
+        json!({ "id": entry.id, "firm_id": firm_id, "contact_id": target }),
+    )
+    .await;
+
+    // When target already has a portal_accesses row, keep target's access and drop source's on merge.
+    let source2 = create!(Contact::factory() {
+        firm_id: firm_id,
+        name: "Origem Com Portal".to_owned(),
+    })
+    .await?
+    .id;
+    let source2_access = create!(app::models::PortalAccess {
+        firm_id: firm_id,
+        contact_id: source2,
+        status: "revogado".to_owned(),
+        legal_basis: "lgpd_7_v".to_owned(),
+    })
+    .await?;
+    Box::pin(async { merge(&app, &admin, source2, target).await })
+        .await
+        .assert_redirect_to(format!("/erp/crm/contacts/{target}"));
+    app.assert_database_missing("portal_accesses", json!({ "id": source2_access.id }))
+        .await;
+    app.assert_database_has(
+        "portal_accesses",
+        json!({ "id": access.id, "firm_id": firm_id, "contact_id": target, "status": "ativo" }),
+    )
+    .await;
+
     Ok(())
 }

@@ -10,7 +10,7 @@ use laravel::auth::Authorizable;
 use serde::Serialize;
 
 use crate::models::{
-    AgentToolCallCase, Deadline, DocumentRequirement, LegalCase, LegalCasePolicy, Publication, User,
+    AgentToolCallCase, Deadline, DocumentRequirement, LegalCase, LegalCasePolicy, PortalAccess, Publication, User,
     expected_kind_label_pt,
 };
 
@@ -245,6 +245,11 @@ pub async fn load_portal_visible_cases_for_contact(
     contact_id: i64,
 ) -> laravel::Result<Vec<PortalVisibleCase>> {
     Box::pin(async move {
+        let access = PortalAccess::find_for_contact(firm_id, contact_id).await?;
+        if !access.is_some_and(|a| a.is_login_allowed()) {
+            return Ok(Vec::new());
+        }
+
         let cases = LegalCase::query()
             .filter(
                 LegalCase::firm_id.eq(firm_id)

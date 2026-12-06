@@ -21,6 +21,7 @@ use super::WhatsappClient;
 use super::assistant;
 
 const WINDOW_SECONDS: i64 = 24 * 60 * 60;
+const STUCK_PROCESSING_SECONDS: i64 = 10 * 60;
 pub const MAX_WEBHOOK_ATTEMPTS: i32 = 3;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -252,27 +253,94 @@ pub async fn receive_webhook(
     Ok(firm_ids.into_iter().collect())
 }
 
-fn is_opt_out_keyword(body: &str) -> bool {
-    let trimmed = body.trim().to_ascii_uppercase();
-    trimmed == "SAIR" || trimmed == "PARAR"
+fn fold_pt_accents(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            'á' | 'à' | 'â' | 'ã' | 'ä' | 'Á' | 'À' | 'Â' | 'Ã' | 'Ä' => 'A',
+            'é' | 'è' | 'ê' | 'ë' | 'É' | 'È' | 'Ê' | 'Ë' => 'E',
+            'í' | 'ì' | 'î' | 'ï' | 'Í' | 'Ì' | 'Î' | 'Ï' => 'I',
+            'ó' | 'ò' | 'ô' | 'õ' | 'ö' | 'Ó' | 'Ò' | 'Ô' | 'Õ' | 'Ö' => 'O',
+            'ú' | 'ù' | 'û' | 'ü' | 'Ú' | 'Ù' | 'Û' | 'Ü' => 'U',
+            'ç' | 'Ç' => 'C',
+            other => other.to_ascii_uppercase(),
+        })
+        .collect()
 }
 
-async fn find_contact_by_phone(firm_id: i64, normalized_phone: &str) -> laravel::Result<Option<Contact>> {
+pub fn is_opt_out_keyword(body: &str) -> bool {
+    let trimmed = body.trim_matches(|c: char| !c.is_alphanumeric());
+    if trimmed.is_empty() {
+        return false;
+    }
+    let normalized = fold_pt_accents(trimmed);
+    matches!(
+        normalized.as_str(),
+        "SAIR" | "PARAR" | "STOP" | "CANCELAR" | "DESCADASTRAR"
+    )
+}
+
+enum PhoneMatch {
+    None,
+    Single(Box<Contact>),
+    Ambiguous,
+}
+
+async fn find_contact_by_phone(firm_id: i64, normalized_phone: &str) -> laravel::Result<PhoneMatch> {
     if normalized_phone.is_empty() {
-        return Ok(None);
+        return Ok(PhoneMatch::None);
     }
     let contacts = Contact::query()
         .filter(Contact::firm_id.eq(firm_id) & Contact::anonymized_at.is_null() & Contact::phone.is_not_null())
+        .order_by(Contact::id.asc())
         .get()
         .await?;
+    let mut matches = Vec::new();
     for c in contacts {
         if let Some(p) = c.phone.as_deref()
             && normalize_whatsapp_phone(p) == normalized_phone
         {
-            return Ok(Some(c));
+            matches.push(c);
+            if matches.len() > 1 {
+                return Ok(PhoneMatch::Ambiguous);
+            }
         }
     }
-    Ok(None)
+    Ok(match matches.into_iter().next() {
+        Some(c) => PhoneMatch::Single(Box::new(c)),
+        None => PhoneMatch::None,
+    })
+}
+
+/// Reclaims webhook events stuck in `'processing'` for more than 10 minutes.
+/// Events that already reached `MAX_WEBHOOK_ATTEMPTS` are marked `'failed'`; others return to `'queued'`.
+pub async fn reclaim_stuck_events(firm_id: i64) -> laravel::Result<u64> {
+    let cutoff = Timestamp::from_second(laravel::now().timestamp().as_second() - STUCK_PROCESSING_SECONDS)
+        .unwrap_or_else(|_| laravel::now().timestamp());
+    db::query!(
+        "UPDATE whatsapp_webhook_events
+         SET status = 'failed',
+             last_error = COALESCE(last_error, 'Processing timed out after maximum attempts'),
+             updated_at = now()
+         WHERE firm_id = {firm_id}
+           AND status = 'processing'
+           AND updated_at < {cutoff}
+           AND attempts >= {MAX_WEBHOOK_ATTEMPTS}"
+    )
+    .update()
+    .await?;
+
+    let reclaimed = db::query!(
+        "UPDATE whatsapp_webhook_events
+         SET status = 'queued',
+             updated_at = now()
+         WHERE firm_id = {firm_id}
+           AND status = 'processing'
+           AND updated_at < {cutoff}
+           AND attempts < {MAX_WEBHOOK_ATTEMPTS}"
+    )
+    .update()
+    .await?;
+    Ok(reclaimed)
 }
 
 /// Atomically claims the next queued webhook event for `firm_id` ordered by `event_timestamp`.
@@ -339,6 +407,17 @@ pub async fn process_pending_for_firm(
         let Some(firm) = Firm::find(firm_id).await? else {
             return Ok(0);
         };
+
+        if let Some(conn) = WhatsappConnection::query()
+            .filter(WhatsappConnection::firm_id.eq(firm_id))
+            .first()
+            .await?
+            && (conn.status != "connected" || conn.access_token_encrypted.as_str().is_empty())
+        {
+            return Ok(0);
+        }
+
+        let _ = reclaim_stuck_events(firm_id).await?;
 
         let mut processed_count = 0_u64;
 
@@ -453,13 +532,18 @@ async fn process_claimed_event(
         _ => event_ts,
     };
 
-    let matched_contact = if let Some(cid) = thread.contact_id {
-        Contact::query()
+    let (matched_contact, ambiguous_phone) = if let Some(cid) = thread.contact_id {
+        let contact = Contact::query()
             .filter(Contact::firm_id.eq(firm_id) & Contact::id.eq(cid) & Contact::anonymized_at.is_null())
             .first()
-            .await?
+            .await?;
+        (contact, false)
     } else {
-        find_contact_by_phone(firm_id, &normalized_phone).await?
+        match find_contact_by_phone(firm_id, &normalized_phone).await? {
+            PhoneMatch::Single(c) => (Some(*c), false),
+            PhoneMatch::Ambiguous => (None, true),
+            PhoneMatch::None => (None, false),
+        }
     };
 
     let contact_id = matched_contact.as_ref().map(|c| c.id);
@@ -511,11 +595,14 @@ async fn process_claimed_event(
             error_code: None,
         })
         .await?;
-    } else if !thread.is_opted_out() {
+    } else if thread.is_opted_out() {
+        assistant::flag_post_opt_out_inbound(firm_id, &mut thread).await?;
+    } else {
         assistant::handle_inbound(
             firm,
             &mut thread,
             matched_contact.as_ref(),
+            !ambiguous_phone,
             &parsed.wamid,
             &parsed.body,
             now.timestamp(),
