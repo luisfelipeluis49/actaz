@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use laravel::foundation::ApplicationBuilder;
 use laravel::http::layer;
 use laravel::http::middleware::PreventRequestForgery;
@@ -7,6 +9,7 @@ use tower_http::compression::CompressionLayer;
 use crate::http::middleware::{HandleInertiaRequests, cache_build_assets, example_middleware};
 use crate::models::User;
 use crate::routes;
+use crate::services::agents::gemini::{GeminiTransport, NoNetworkGeminiTransport, ReqwestGeminiTransport};
 
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
@@ -69,6 +72,15 @@ pub fn configure() -> ApplicationBuilder {
                 web.append(inertia::middleware(HandleInertiaRequests))
                     .append(example_middleware);
             });
+        })
+        .with_services(|services| {
+            let transport: Arc<dyn GeminiTransport> =
+                if services.config().app.env == laravel::config::app::Environment::Testing {
+                    Arc::new(NoNetworkGeminiTransport)
+                } else {
+                    Arc::new(ReqwestGeminiTransport)
+                };
+            services.instance_as(transport);
         })
 }
 

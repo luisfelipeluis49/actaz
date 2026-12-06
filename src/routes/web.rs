@@ -352,6 +352,10 @@ pub fn routes(route: &mut Router) {
         });
         route.get("/adm/site-identity", adm::site_identity::show);
         route.patch("/adm/site-identity/{firm_id}", adm::site_identity::save);
+        route.post(
+            "/adm/site-identity/{firm_id}/website-assistant",
+            adm::site_identity::set_website_assistant,
+        );
         route.get("/adm/users", adm::users::index);
         route.patch("/adm/lead-distribution", adm::users::update_distribution);
         route.patch(

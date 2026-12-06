@@ -1,5 +1,6 @@
 import { Form, Head, usePage } from '@inertiajs/react';
 import type { ComponentProps, ReactNode } from 'react';
+import { formatIsoDateBR } from '../../../i18n/cases';
 import { siteIdentityText as text } from '../../../i18n/siteIdentity';
 import ErpLayout from '../../../layouts/ErpLayout';
 
@@ -11,6 +12,11 @@ interface Props {
         registrations: { state: string; number: string }[];
         revocation_email: string | null;
         revocation_phone: string | null;
+        website_assistant_enabled: boolean;
+        transfer_basis_confirmed_on: string | null;
+        transfer_mechanism: string | null;
+        transfer_destination_countries: string | null;
+        transfer_settings_revision: number;
     };
 }
 
@@ -90,6 +96,83 @@ export default function SiteIdentity({ firm_id, firm_name, identity }: Props) {
                                 maxLength={30}
                             />
                         </fieldset>
+                        <fieldset className="space-y-3 rounded-md border border-slate-300 p-4">
+                            <legend className="px-1 font-medium">{text.assistantSettings.title}</legend>
+                            <p className="text-sm text-slate-700">{text.assistantSettings.details}</p>
+                            <p className="text-sm text-slate-700">{text.assistantSettings.gates}</p>
+                            <div className="space-y-1">
+                                <label className="block font-medium" htmlFor="transfer_mechanism">
+                                    {text.assistantSettings.mechanismLabel}
+                                </label>
+                                <select
+                                    id="transfer_mechanism"
+                                    name="transfer_mechanism"
+                                    className={fieldClass}
+                                    defaultValue={identity.transfer_mechanism ?? 'anpd_standard_contractual_clauses'}
+                                    aria-describedby="transfer-mechanism-help"
+                                >
+                                    <option value="anpd_standard_contractual_clauses">
+                                        {text.assistantSettings.mechanismOption}
+                                    </option>
+                                </select>
+                                <p id="transfer-mechanism-help" className="text-sm text-slate-700">
+                                    {text.assistantSettings.mechanismOption}
+                                </p>
+                            </div>
+                            <div className="space-y-1">
+                                <label className="block font-medium" htmlFor="transfer_destination_countries">
+                                    {text.assistantSettings.destinationLabel}
+                                </label>
+                                <textarea
+                                    id="transfer_destination_countries"
+                                    name="transfer_destination_countries"
+                                    className={fieldClass}
+                                    rows={2}
+                                    maxLength={300}
+                                    defaultValue={identity.transfer_destination_countries ?? ''}
+                                    aria-describedby="transfer-destination-help"
+                                />
+                                <p id="transfer-destination-help" className="text-sm text-slate-700">
+                                    {text.assistantSettings.destinationHelp}{' '}
+                                    <a
+                                        className="underline"
+                                        href="https://datacenters.google/locations/"
+                                        target="_blank"
+                                        rel="noreferrer"
+                                    >
+                                        {text.assistantSettings.destinationLocationsLink}
+                                    </a>
+                                </p>
+                            </div>
+                            <p className="text-sm text-slate-700">
+                                {text.assistantSettings.sources}{' '}
+                                <a
+                                    className="underline"
+                                    href="https://business.safety.google/processorterms/"
+                                    target="_blank"
+                                    rel="noreferrer"
+                                >
+                                    {text.assistantSettings.processorTermsLink}
+                                </a>
+                                {' · '}
+                                <a
+                                    className="underline"
+                                    href="https://www.gov.br/anpd/pt-br/acesso-a-informacao/institucional/atos-normativos/regulamentacoes_anpd/resolucao-cd-anpd-no-19-de-23-de-agosto-de-2024"
+                                    target="_blank"
+                                    rel="noreferrer"
+                                >
+                                    {text.assistantSettings.anpdResolutionLink}
+                                </a>
+                            </p>
+                            <p className="text-sm text-slate-700">
+                                {identity.transfer_basis_confirmed_on
+                                    ? text.assistantSettings.confirmed +
+                                      ' ' +
+                                      formatIsoDateBR(identity.transfer_basis_confirmed_on) +
+                                      '.'
+                                    : text.assistantSettings.notConfirmed}
+                            </p>
+                        </fieldset>
                         <button
                             type="submit"
                             disabled={processing}
@@ -98,6 +181,48 @@ export default function SiteIdentity({ firm_id, firm_name, identity }: Props) {
                             {processing ? text.saving : text.save}
                         </button>
                     </>
+                )}
+            </Form>
+            <Form
+                action={'/adm/site-identity/' + firm_id + '/website-assistant'}
+                method="post"
+                className="mt-4 flex max-w-2xl items-start gap-4"
+                options={{ preserveScroll: true }}
+            >
+                {({ errors, processing }) => (
+                    <div>
+                        <p className="mb-2 text-sm text-slate-700">
+                            {identity.website_assistant_enabled
+                                ? text.assistantSettings.enabledStatus
+                                : text.assistantSettings.disabledStatus}
+                        </p>
+                        <input
+                            type="hidden"
+                            name="action"
+                            value={identity.website_assistant_enabled ? 'disable' : 'enable'}
+                        />
+                        <input
+                            type="hidden"
+                            name="transfer_settings_revision"
+                            value={String(identity.transfer_settings_revision)}
+                        />
+                        <button
+                            type="submit"
+                            disabled={processing}
+                            className="rounded-md border border-indigo-700 px-4 py-2 font-semibold text-indigo-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-700 disabled:opacity-60"
+                        >
+                            {processing
+                                ? text.saving
+                                : identity.website_assistant_enabled
+                                  ? text.assistantSettings.disableAction
+                                  : text.assistantSettings.enableAction}
+                        </button>
+                        {errors.transfer_destination_countries && (
+                            <p role="alert" className="mt-2 text-sm text-red-700">
+                                {errors.transfer_destination_countries}
+                            </p>
+                        )}
+                    </div>
                 )}
             </Form>
         </ErpLayout>
