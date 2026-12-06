@@ -376,6 +376,13 @@ async fn process(
         "[eliminado]",
     ))
     .await?;
+    Box::pin(crate::services::whatsapp::retention::scrub_for_contact(
+        firm_id,
+        contact_id,
+        !client,
+        "[eliminado]",
+    ))
+    .await?;
 
     let action = if client {
         query!(

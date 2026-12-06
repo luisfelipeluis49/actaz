@@ -210,3 +210,29 @@ pub struct CrmConflicts {
     #[env("CRM_CONFLICT_MAX_CANDIDATES", default = 10_000)]
     pub max_candidates: i64,
 }
+
+/// Meta WhatsApp Business Platform (Cloud API) configuration (ADR 0057, ADR 0060).
+#[derive(Clone, Section)]
+pub struct Whatsapp {
+    /// Transport mode (`fake` in tests/local dev, `meta` for live Cloud API).
+    #[env("WHATSAPP_PROVIDER", default = "fake")]
+    pub provider: String,
+
+    /// Single platform Meta App Secret used to verify `X-Hub-Signature-256` on `POST /webhooks/whatsapp`.
+    #[env("WHATSAPP_APP_SECRET")]
+    pub app_secret: Option<String>,
+
+    /// Optional fallback verification token for `GET /webhooks/whatsapp` when no firm connection matches.
+    #[env("WHATSAPP_VERIFY_TOKEN")]
+    pub verify_token: Option<String>,
+
+    /// Graph API base URL (versioned endpoint).
+    #[env("WHATSAPP_GRAPH_BASE_URL", default = "https://graph.facebook.com/v21.0")]
+    pub graph_base_url: String,
+}
+
+impl Whatsapp {
+    pub fn is_meta_provider(&self) -> bool {
+        self.provider.trim().eq_ignore_ascii_case("meta")
+    }
+}

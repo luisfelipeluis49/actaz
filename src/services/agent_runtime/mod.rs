@@ -11,8 +11,9 @@ pub mod runner;
 pub mod tools;
 
 pub use case_context::{
-    CaseAccess, CasePickerItem, SEALED_PLACEHOLDER, list_visible_cases_for_picker, resolve_case,
-    resolve_case_for_portal, run_has_inaccessible_case,
+    CaseAccess, CasePickerItem, PortalVisibleCase, PortalVisibleDeadline, PortalVisibleDocumentRequest,
+    PortalVisibleMovement, SEALED_PLACEHOLDER, list_visible_cases_for_picker, load_portal_visible_cases_for_contact,
+    resolve_case, resolve_case_for_portal, run_has_inaccessible_case,
 };
 pub use registry::SubagentType;
 pub use rotation::{rotate_encrypted_fields, scrub_runs_for_case, scrub_runs_for_source, scrub_runs_for_source_in};

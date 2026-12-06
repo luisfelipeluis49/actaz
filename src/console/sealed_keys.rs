@@ -67,6 +67,7 @@ pub async fn rotate_keys(console: &mut Console) -> laravel::Result<()> {
     let connector_count = crate::services::connectors::rotation::rotate_encrypted_fields().await?;
     let doc_validation_count = crate::services::document_validation::rotate_encrypted_fields().await?;
     let portal_count = crate::services::portal::rotate_encrypted_fields().await?;
+    let whatsapp_count = crate::services::whatsapp::retention::rotate_encrypted_fields().await?;
 
     console.success(format!(
         "{case_count} processos reindexados/recriptografados, {credential_count} credenciais recriptografadas, \
@@ -80,7 +81,7 @@ pub async fn rotate_keys(console: &mut Console) -> laravel::Result<()> {
          {tax_proceeding_note_count} notas de processo fiscal, documentos fiscais de clientes, {case_fee_count} referências de honorários, \
          {rag_chunk_count} fragmentos RAG, {firm_memory_count} memórias do escritório, {agent_runtime_count} registros do Assistente, \
          {connector_count} tokens de conectores, {doc_validation_count} registros de validação documental e \
-         {portal_count} registros do Portal do Cliente recriptografados."
+         {portal_count} registros do Portal do Cliente e {whatsapp_count} registros do WhatsApp recriptografados."
     ));
     Ok(())
 }

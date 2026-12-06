@@ -242,6 +242,12 @@ async fn seed_permissions() -> laravel::Result<Vec<Permission>> {
             "crm",
             "Gerenciar acesso e visibilidade do Portal do Cliente",
         ),
+        // WhatsApp AI assistant (#61)
+        (
+            "whatsapp.gerir",
+            "crm",
+            "Visualizar atendimentos e enviar respostas manuais no WhatsApp",
+        ),
     ];
 
     let mut result = Vec::with_capacity(defs.len());

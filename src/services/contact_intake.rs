@@ -79,6 +79,15 @@ impl IntakeChannel {
             actor_id: Some(user_id),
         }
     }
+
+    pub fn whatsapp() -> Self {
+        Self {
+            name: "whatsapp".to_owned(),
+            ip_address: None,
+            user_agent: None,
+            actor_id: None,
+        }
+    }
 }
 
 pub struct LeadIntake {

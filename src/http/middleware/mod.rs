@@ -1,6 +1,7 @@
 mod handle_inertia_requests;
 mod payment_webhook_throttle;
 pub mod resolve_firm;
+mod whatsapp_webhook_throttle;
 
 use hmac::{Hmac, KeyInit, Mac};
 use laravel::http::{Next, middleware};
@@ -10,6 +11,7 @@ use subtle::ConstantTimeEq;
 
 pub use handle_inertia_requests::HandleInertiaRequests;
 pub use payment_webhook_throttle::throttle_payment_webhook;
+pub use whatsapp_webhook_throttle::throttle_whatsapp_webhook;
 
 #[middleware]
 pub async fn portal_security_headers(request: Request, next: Next) -> Response {

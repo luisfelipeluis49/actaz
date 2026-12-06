@@ -9,7 +9,10 @@ use std::collections::{HashMap, HashSet};
 use laravel::auth::Authorizable;
 use serde::Serialize;
 
-use crate::models::{AgentToolCallCase, LegalCase, LegalCasePolicy, User};
+use crate::models::{
+    AgentToolCallCase, Deadline, DocumentRequirement, LegalCase, LegalCasePolicy, Publication, User,
+    expected_kind_label_pt,
+};
 
 pub const SEALED_PLACEHOLDER: &str = "Processo restrito";
 
@@ -191,6 +194,163 @@ pub async fn resolve_case_for_portal(firm_id: i64, case_id: i64) -> laravel::Res
             opened_on: legal_case.opened_on.map(|d| d.to_string()),
             closed_on: legal_case.closed_on.map(|d| d.to_string()),
         })))
+    })
+    .await
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct PortalVisibleMovement {
+    pub id: i64,
+    pub availability_date: String,
+    pub summary: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct PortalVisibleDeadline {
+    pub id: i64,
+    pub title: String,
+    pub kind: String,
+    pub soft_deadline: Option<String>,
+    pub fatal_deadline: String,
+    pub completed: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct PortalVisibleDocumentRequest {
+    pub id: i64,
+    pub label: String,
+    pub expected_kind_label: String,
+    pub instruction: Option<String>,
+    pub due_on: Option<String>,
+    pub status: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct PortalVisibleCase {
+    pub id: i64,
+    pub title: String,
+    pub case_number: Option<String>,
+    pub status: String,
+    pub court: Option<String>,
+    pub portal_status_summary: Option<String>,
+    pub movements: Vec<PortalVisibleMovement>,
+    pub deadlines: Vec<PortalVisibleDeadline>,
+    pub open_document_requests: Vec<PortalVisibleDocumentRequest>,
+}
+
+/// Loads ONLY portal-enabled, non-sealed cases and curated portal-visible items for `contact_id` (#61, ADR 0058).
+/// Sealed cases (`is_sealed = true`) and non-portal-enabled cases are never returned.
+pub async fn load_portal_visible_cases_for_contact(
+    firm_id: i64,
+    contact_id: i64,
+) -> laravel::Result<Vec<PortalVisibleCase>> {
+    Box::pin(async move {
+        let cases = LegalCase::query()
+            .filter(
+                LegalCase::firm_id.eq(firm_id)
+                    & LegalCase::contact_id.eq(Some(contact_id))
+                    & LegalCase::portal_enabled.eq(true)
+                    & LegalCase::is_sealed.eq(false),
+            )
+            .order_by(LegalCase::updated_at.desc())
+            .order_by(LegalCase::id.desc())
+            .limit(20)
+            .get()
+            .await?;
+
+        let mut out = Vec::with_capacity(cases.len());
+        for legal_case in cases {
+            // Defense in depth: never read text if sealed or portal disabled.
+            if legal_case.is_sealed || !legal_case.portal_enabled {
+                continue;
+            }
+            let text = legal_case.text();
+            let movements = Publication::query()
+                .filter(
+                    Publication::firm_id.eq(firm_id)
+                        & Publication::legal_case_id.eq(Some(legal_case.id))
+                        & Publication::portal_visible.eq(true)
+                        & Publication::portal_summary_approved_at.is_not_null()
+                        & Publication::portal_summary_encrypted.is_not_null(),
+                )
+                .order_by(Publication::availability_date.desc())
+                .order_by(Publication::id.desc())
+                .limit(10)
+                .get()
+                .await?
+                .into_iter()
+                .filter_map(|p| {
+                    let summary = p.portal_summary_encrypted.as_ref()?.as_str().to_string();
+                    Some(PortalVisibleMovement {
+                        id: p.id,
+                        availability_date: p.availability_date.to_string(),
+                        summary,
+                    })
+                })
+                .collect();
+
+            let deadlines = Deadline::query()
+                .filter(
+                    Deadline::firm_id.eq(firm_id)
+                        & Deadline::legal_case_id.eq(legal_case.id)
+                        & Deadline::portal_visible.eq(true)
+                        & Deadline::cancelled_at.is_null(),
+                )
+                .order_by(Deadline::fatal_deadline.asc())
+                .order_by(Deadline::id.asc())
+                .limit(10)
+                .get()
+                .await?
+                .into_iter()
+                .map(|d| PortalVisibleDeadline {
+                    id: d.id,
+                    title: d.title,
+                    kind: d.kind,
+                    soft_deadline: Some(d.soft_deadline.to_string()),
+                    fatal_deadline: d.fatal_deadline.to_string(),
+                    completed: d.completed_at.is_some(),
+                })
+                .collect();
+
+            let open_document_requests = DocumentRequirement::query()
+                .filter(
+                    DocumentRequirement::firm_id.eq(firm_id)
+                        & DocumentRequirement::legal_case_id.eq(legal_case.id)
+                        & DocumentRequirement::contact_id.eq(contact_id)
+                        & DocumentRequirement::portal_requested.eq(true)
+                        & DocumentRequirement::status.is_in(vec!["pendente", "requer_atencao", "recusado"]),
+                )
+                .order_by(DocumentRequirement::id.desc())
+                .limit(10)
+                .get()
+                .await?
+                .into_iter()
+                .map(|r| PortalVisibleDocumentRequest {
+                    id: r.id,
+                    label: r.label_encrypted.as_str().to_string(),
+                    expected_kind_label: expected_kind_label_pt(&r.expected_kind).to_string(),
+                    instruction: r.portal_instruction_encrypted.as_ref().map(|i| i.as_str().to_string()),
+                    due_on: r.portal_due_on.map(|d| d.to_string()),
+                    status: r.status,
+                })
+                .collect();
+
+            out.push(PortalVisibleCase {
+                id: legal_case.id,
+                title: text.title,
+                case_number: text.case_number,
+                status: legal_case.status,
+                court: legal_case.court,
+                portal_status_summary: legal_case
+                    .portal_status_summary_encrypted
+                    .as_ref()
+                    .map(|s| s.as_str().to_string()),
+                movements,
+                deadlines,
+                open_document_requests,
+            });
+        }
+        Ok(out)
     })
     .await
 }

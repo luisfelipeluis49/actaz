@@ -12,6 +12,9 @@ use crate::routes;
 use crate::services::agent_runtime::RuntimeLlmOverride;
 use crate::services::agents::gemini::{GeminiTransport, NoNetworkGeminiTransport, ReqwestGeminiTransport};
 use crate::services::connectors::{ConnectorTransport, NoNetworkConnectorTransport, ReqwestConnectorTransport};
+use crate::services::whatsapp::{
+    NoNetworkWhatsappTransport, ReqwestWhatsappTransport, WhatsappClientOverride, WhatsappTransport,
+};
 
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
@@ -76,6 +79,7 @@ pub fn configure() -> ApplicationBuilder {
                 "/adm/site-identity/*/theme/logo",
                 "/adm/site-identity/*/theme/favicon",
                 "/portal/solicitacoes/*/upload",
+                "/webhooks/whatsapp",
             ]));
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests))
@@ -98,6 +102,14 @@ pub fn configure() -> ApplicationBuilder {
                 };
             services.instance_as(connector_transport);
             services.instance(RuntimeLlmOverride(None));
+            let whatsapp_transport: Arc<dyn WhatsappTransport> =
+                if services.config().app.env == laravel::config::app::Environment::Testing {
+                    Arc::new(NoNetworkWhatsappTransport)
+                } else {
+                    Arc::new(ReqwestWhatsappTransport::new().expect("failed to build WhatsApp HTTP client"))
+                };
+            services.instance_as(whatsapp_transport);
+            services.instance(WhatsappClientOverride(None));
         })
 }
 

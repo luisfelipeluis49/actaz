@@ -7,6 +7,7 @@ import { siteIdentityText } from '../i18n/siteIdentity';
 import { financeText } from '../i18n/finance';
 import { invoicingText } from '../i18n/invoicing';
 import { collectionText } from '../i18n/finance-collection';
+import { whatsappText } from '../i18n/whatsapp';
 import { vaultPtBR } from '../i18n/vault';
 import { memoryPtBR } from '../i18n/memory';
 import { connectorsPtBR } from '../i18n/connectors';
@@ -65,6 +66,7 @@ const NAV_SECTIONS: NavSection[] = [
                 requiresFollowUpEligibility: true,
             },
             { label: 'Captura Multicanal', href: '/erp/crm/captura' },
+            { label: whatsappText.inboxTitle, href: '/erp/crm/whatsapp', permission: 'whatsapp.gerir' },
             {
                 label: crm.triage,
                 href: '/erp/crm/triagem',
@@ -128,6 +130,7 @@ const NAV_SECTIONS: NavSection[] = [
             { label: 'Agenda & Tarefas', href: '/erp/adm/agenda' },
             { label: 'Finanças', href: '/erp/adm/financas' },
             { label: 'Usuários & Perfis', href: '/adm/users' },
+            { label: whatsappText.admTitle, href: '/adm/whatsapp', administratorOnly: true },
             { label: 'Relatórios', href: '/erp/adm/relatorios' },
         ],
     },
