@@ -9,11 +9,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::models::{
-    AgentToolCall, CaseExpense, CaseFeeAgreement, CaseFeeEvent, Deadline, FirmUser, Publication, User, VaultDocument,
+    AgentToolCall, CaseExpense, CaseFeeAgreement, CaseFeeEvent, Deadline, DeadlinePolicy, FinancePolicy, Publication,
+    PublicationPolicy, User, VaultDocument, VaultDocumentPolicy,
 };
 use crate::services::agents::{ToolCall, ToolDefinition};
 
-use super::case_context::{CaseAccess, SEALED_PLACEHOLDER, resolve_case};
+use super::case_context::{CaseAccess, SEALED_PLACEHOLDER, can_view_cases, resolve_case};
 use super::registry::SubagentType;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -138,6 +139,51 @@ async fn execute_case_tool(
     tool_name: &str,
     case_id: i64,
 ) -> laravel::Result<ToolExecutionOutput> {
+    match tool_name {
+        "get_case_summary" => {
+            if !can_view_cases(user, firm_id).await {
+                return Ok(denied_output(
+                    "Permissão law.cases.view necessária para consultar processos.",
+                ));
+            }
+        }
+        "list_case_publications" => {
+            if !PublicationPolicy::view_any(user, firm_id).await {
+                return Ok(denied_output(
+                    "Permissão law.publications.view necessária para consultar publicações.",
+                ));
+            }
+        }
+        "list_case_deadlines" => {
+            if !DeadlinePolicy::view_any(user, firm_id).await {
+                return Ok(denied_output(
+                    "Permissão law.cases.view necessária para consultar prazos.",
+                ));
+            }
+        }
+        "get_case_financial_summary" => {
+            if !FinancePolicy::view(user, firm_id).await {
+                return Ok(denied_output(
+                    "Permissão finance.view necessária para consultar dados financeiros.",
+                ));
+            }
+        }
+        "list_case_documents" => {
+            if !VaultDocumentPolicy::view(user, &firm_id).await {
+                return Ok(denied_output(
+                    "Permissão law.vault.view necessária para listar documentos do Cofre.",
+                ));
+            }
+        }
+        _ => {
+            return Ok(ToolExecutionOutput {
+                outcome: "error",
+                result: json!({ "error": "Ferramenta desconhecida." }),
+                citations: Vec::new(),
+            });
+        }
+    }
+
     match resolve_case(user, firm_id, case_id).await? {
         CaseAccess::NotFound => Ok(ToolExecutionOutput {
             outcome: "not_found",
@@ -184,6 +230,9 @@ async fn execute_case_tool(
                 let mut citations = Vec::new();
                 let mut items = Vec::new();
                 for pub_row in publications {
+                    if !PublicationPolicy::view(user, &pub_row).await {
+                        continue;
+                    }
                     let ref_key = format!("publicacao:{}", pub_row.id);
                     citations.push(ToolCitation {
                         ref_key: ref_key.clone(),
@@ -224,6 +273,9 @@ async fn execute_case_tool(
                 let mut citations = Vec::new();
                 let mut items = Vec::new();
                 for d in deadlines {
+                    if !DeadlinePolicy::view(user, &d).await {
+                        continue;
+                    }
                     let ref_key = format!("prazo:{}", d.id);
                     citations.push(ToolCitation {
                         ref_key: ref_key.clone(),
@@ -263,13 +315,6 @@ async fn execute_case_tool(
                 })
             }
             "get_case_financial_summary" => {
-                if !FirmUser::user_has_permission(user.id, firm_id, "finance.view").await? {
-                    return Ok(ToolExecutionOutput {
-                        outcome: "denied",
-                        result: json!({ "error": "Permissão finance.view necessária para consultar dados financeiros." }),
-                        citations: Vec::new(),
-                    });
-                }
                 let agreements = CaseFeeAgreement::query()
                     .filter(CaseFeeAgreement::firm_id.eq(firm_id) & CaseFeeAgreement::legal_case_id.eq(open_case.id))
                     .order_by(CaseFeeAgreement::id.desc())
@@ -350,13 +395,6 @@ async fn execute_case_tool(
                 })
             }
             "list_case_documents" => {
-                if !FirmUser::user_has_permission(user.id, firm_id, "law.vault.view").await? {
-                    return Ok(ToolExecutionOutput {
-                        outcome: "denied",
-                        result: json!({ "error": "Permissão law.vault.view necessária para listar documentos do Cofre." }),
-                        citations: Vec::new(),
-                    });
-                }
                 let docs = VaultDocument::query()
                     .filter(
                         VaultDocument::firm_id.eq(firm_id)
@@ -406,5 +444,13 @@ async fn execute_case_tool(
                 citations: Vec::new(),
             }),
         },
+    }
+}
+
+fn denied_output(message: &str) -> ToolExecutionOutput {
+    ToolExecutionOutput {
+        outcome: "denied",
+        result: json!({ "error": message }),
+        citations: Vec::new(),
     }
 }

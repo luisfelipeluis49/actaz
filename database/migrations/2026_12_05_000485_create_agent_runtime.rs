@@ -101,10 +101,20 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         )",
         "CREATE INDEX agent_tool_calls_run ON agent_tool_calls (firm_id, run_id, id ASC)",
         "CREATE FUNCTION agent_tool_calls_append_only() RETURNS trigger LANGUAGE plpgsql AS $$
-            BEGIN RAISE EXCEPTION 'agent tool calls are append-only'; END;
+            BEGIN
+                IF TG_OP = 'UPDATE'
+                   AND coalesce(current_setting('actaz.agent_key_rotation', true), '') = 'on'
+                   AND (to_jsonb(NEW) - 'result_encrypted') = (to_jsonb(OLD) - 'result_encrypted') THEN
+                    RETURN NEW;
+                END IF;
+                RAISE EXCEPTION 'agent tool calls are append-only';
+            END;
         $$",
         "CREATE TRIGGER agent_tool_calls_append_only
-            BEFORE UPDATE OR DELETE OR TRUNCATE ON agent_tool_calls
+            BEFORE UPDATE OR DELETE ON agent_tool_calls
+            FOR EACH ROW EXECUTE FUNCTION agent_tool_calls_append_only()",
+        "CREATE TRIGGER agent_tool_calls_no_truncate
+            BEFORE TRUNCATE ON agent_tool_calls
             FOR EACH STATEMENT EXECUTE FUNCTION agent_tool_calls_append_only()",
     ] {
         tx.query(sql).statement().await?;

@@ -304,6 +304,23 @@ pub async fn set_website_assistant(
     Ok(Redirect::to(SETTINGS_PATH).with("status", SITE_IDENTITY_SAVED_PT_BR))
 }
 
+#[laravel::input]
+#[serde(deny_unknown_fields)]
+struct ErpAiInput {
+    action: String,
+    transfer_settings_revision: Option<u64>,
+}
+
+impl ValidatesRequest for ErpAiInput {
+    async fn authorize(request: &Request) -> laravel::Result<bool> {
+        Ok(request.user::<User>().await?.is_some())
+    }
+
+    async fn rules(&self, _request: &Request, rules: Rules) -> laravel::Result<Rules> {
+        Ok(rules.field("action", [Rule::required().message(SITE_IDENTITY_ERP_AI_ACTION_PT_BR)]))
+    }
+}
+
 pub async fn set_erp_ai(
     Authenticated(user): Authenticated<User>,
     Params(firm_id): Params<i64>,
@@ -315,7 +332,7 @@ pub async fn set_erp_ai(
     }
     user.authorize(FirmPolicy::manage_site_identity, &firm).await?;
 
-    let input: WebsiteAssistantInput = request.validate().await?;
+    let input: ErpAiInput = request.validate().await?;
     let enable = match input.action.as_str() {
         "enable" => true,
         "disable" => false,
@@ -348,7 +365,7 @@ pub async fn set_erp_ai(
             if input.transfer_settings_revision != Some(identity.transfer_settings_revision) {
                 return Err(invalid(
                     "transfer_destination_countries",
-                    SITE_IDENTITY_ASSISTANT_TRANSFER_STALE_PT_BR,
+                    SITE_IDENTITY_ERP_AI_TRANSFER_STALE_PT_BR,
                 ));
             }
             identity.erp_ai_enabled = true;

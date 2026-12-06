@@ -49,6 +49,10 @@ pub struct CasePickerItem {
     pub is_sealed: bool,
 }
 
+pub async fn can_view_cases(user: &User, firm_id: i64) -> bool {
+    LegalCasePolicy::view_any(user, firm_id).await
+}
+
 /// Resolves a case for `user` in `firm_id` through `LegalCase::visible_to` and `LegalCasePolicy::view`.
 /// Cross-firm, missing, or hidden cases return [`CaseAccess::NotFound`].
 /// Sealed cases return [`CaseAccess::Sealed`] without reading encrypted or plain case text.

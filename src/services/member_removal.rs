@@ -102,6 +102,38 @@ pub async fn remove(membership: &FirmUser) -> laravel::Result<RemovalReport> {
         .update()
         .await?;
 
+        // Agent runtime (#52, ADR 0048): scrub encrypted payloads for the removed member's sessions/runs
+        // while keeping append-only `agent_tool_calls` metadata intact.
+        let scrubbed_agent_payload = laravel::crypt::encrypt_string("[removido]")?;
+        db::query!(
+            "UPDATE agent_messages m SET content_encrypted = {scrubbed_agent_payload} \
+             FROM agent_runs r \
+             WHERE m.run_id = r.id AND m.firm_id = r.firm_id AND r.firm_id = {firm_id} AND r.user_id = {user_id}"
+        )
+        .update()
+        .await?;
+        db::query!(
+            "UPDATE agent_subtasks st SET objective_encrypted = {scrubbed_agent_payload}, output_encrypted = NULL, \
+             updated_at = now() AT TIME ZONE 'UTC' \
+             FROM agent_runs r \
+             WHERE st.run_id = r.id AND st.firm_id = r.firm_id AND r.firm_id = {firm_id} AND r.user_id = {user_id}"
+        )
+        .update()
+        .await?;
+        db::query!(
+            "UPDATE agent_runs SET prompt_encrypted = {scrubbed_agent_payload}, plan_json_encrypted = NULL, \
+             answer_encrypted = NULL, citations_json_encrypted = NULL, updated_at = now() AT TIME ZONE 'UTC' \
+             WHERE firm_id = {firm_id} AND user_id = {user_id}"
+        )
+        .update()
+        .await?;
+        db::query!(
+            "UPDATE agent_sessions SET title_encrypted = {scrubbed_agent_payload}, updated_at = now() AT TIME ZONE 'UTC' \
+             WHERE firm_id = {firm_id} AND user_id = {user_id}"
+        )
+        .update()
+        .await?;
+
         let still_active = FirmUser::query()
             .filter(FirmUser::user_id.eq(user_id) & FirmUser::active.eq(true))
             .exists()

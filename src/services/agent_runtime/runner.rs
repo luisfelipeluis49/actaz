@@ -678,7 +678,7 @@ fn extract_citations(answer: &str, available: &[ToolCitation]) -> StoredCitation
 
     let mut matched = Vec::new();
     for (key, item) in by_key {
-        if answer.contains(&format!("[{key}]")) || answer.contains(key) {
+        if answer.contains(&format!("[{key}]")) {
             matched.push((*item).clone());
         }
     }

@@ -198,7 +198,7 @@ export default function AssistenteSession({ firm_name, ai_enabled, session, runs
 
                             {run.error_code && !run.answer && (
                                 <p role="alert" className="text-sm text-red-700">
-                                    {run.error_code}
+                                    {text.runErrors[run.error_code] ?? text.runErrorFallback}
                                 </p>
                             )}
                         </article>

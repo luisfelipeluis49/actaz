@@ -55,19 +55,20 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
     .await?;
 
     total += db::transaction(async |tx| {
-        tx.query("ALTER TABLE agent_tool_calls DISABLE TRIGGER agent_tool_calls_append_only")
-            .statement()
+        tx.query("SELECT set_config('actaz.agent_key_rotation', 'on', true)")
+            .select_one()
             .await?;
-        let count = rotate_single_column(
+        let rotated = rotate_single_column(
             tx,
-            "SELECT id, firm_id, result_encrypted AS value FROM agent_tool_calls WHERE id > $1 ORDER BY id LIMIT 100",
+            "SELECT id, firm_id, result_encrypted AS value FROM agent_tool_calls WHERE id > $1 ORDER BY id LIMIT 100 FOR UPDATE",
             "UPDATE agent_tool_calls SET result_encrypted = $1 WHERE firm_id = $2 AND id = $3",
         )
-        .await?;
-        tx.query("ALTER TABLE agent_tool_calls ENABLE TRIGGER agent_tool_calls_append_only")
-            .statement()
-            .await?;
-        Ok(count)
+        .await;
+        let _ = tx
+            .query("SELECT set_config('actaz.agent_key_rotation', 'off', true)")
+            .select_one()
+            .await;
+        rotated
     })
     .await?;
 

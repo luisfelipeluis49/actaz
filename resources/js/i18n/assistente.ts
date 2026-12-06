@@ -39,4 +39,13 @@ export const assistenteText = {
         done: 'Concluído',
         failed: 'Falhou',
     },
+    runErrors: {
+        ai_disabled: 'A IA no ERP foi desativada ou não está configurada para este escritório.',
+        time_budget_exceeded: 'O tempo limite da execução foi atingido antes da conclusão.',
+        token_budget_exceeded: 'O orçamento de tokens desta execução foi atingido.',
+        provider_error: 'Não foi possível obter resposta do provedor de IA no momento.',
+        all_subtasks_failed: 'Todos os agentes especializados falharam ao executar esta solicitação.',
+        persistence_error: 'Não foi possível salvar os dados desta execução.',
+    } as Record<string, string>,
+    runErrorFallback: 'Não foi possível concluir a análise. Tente novamente em instantes.',
 } as const;

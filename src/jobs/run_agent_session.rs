@@ -1,10 +1,12 @@
 //! Background job for executing an ERP agent runtime run (#52, ADR 0048).
 
 use laravel::config::Section;
+use laravel::model::update;
 use laravel::prelude::*;
 use laravel::queue::{Queueable, job};
 
 use crate::config::services::Gemini;
+use crate::models::agent_runtime::RUN_STATUS_FAILED;
 use crate::models::{AgentRun, Firm, User};
 use crate::services::agent_runtime::{RuntimeLlmOverride, effective_erp_ai_enabled, execute_run};
 use crate::services::agents::gemini::{GeminiProvider, GeminiTransport};
@@ -27,13 +29,10 @@ impl RunAgentSession {
         let Some(firm) = Firm::find(self.firm_id).await? else {
             return Ok(());
         };
-        if !effective_erp_ai_enabled(&gemini, Some(&firm)) {
-            return Ok(());
-        }
         let Some(user) = User::find(self.user_id).await? else {
             return Ok(());
         };
-        let Some(run) = AgentRun::query()
+        let Some(mut run) = AgentRun::query()
             .filter(
                 AgentRun::id.eq(self.run_id) & AgentRun::firm_id.eq(self.firm_id) & AgentRun::user_id.eq(self.user_id),
             )
@@ -43,12 +42,28 @@ impl RunAgentSession {
             return Ok(());
         };
 
+        if !effective_erp_ai_enabled(&gemini, Some(&firm)) {
+            update!(run {
+                status: RUN_STATUS_FAILED.to_string(),
+                error_code: Some("ai_disabled".to_string()),
+                finished_at: Some(laravel::now().timestamp()),
+            })
+            .await?;
+            return Ok(());
+        }
+
         if let Some(provider) = &override_provider.0 {
             Box::pin(execute_run(provider.as_ref(), &user, run)).await?;
             return Ok(());
         }
 
         let Some(api_key) = gemini.api_key.clone() else {
+            update!(run {
+                status: RUN_STATUS_FAILED.to_string(),
+                error_code: Some("ai_disabled".to_string()),
+                finished_at: Some(laravel::now().timestamp()),
+            })
+            .await?;
             return Ok(());
         };
         let provider = GeminiProvider::with_transport(
