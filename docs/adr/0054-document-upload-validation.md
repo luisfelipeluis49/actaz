@@ -51,7 +51,7 @@ The validation service and background job **never** set `status = 'validado'` or
 ### 6. Retention, Erasure, and Key Rotation
 
 - `sealed:rotate-keys` (`document_validation::rotate_encrypted_fields`) re-wraps `label_encrypted`, `review_notes_encrypted`, `issues_json_encrypted`, and `summary_encrypted`.
-- Case sealing (`LegalCase::write_text`), case erasure (`services::retention`), contact erasure/anonymization (`services::crm_retention`), and member removal (`services::member_removal`) scrub encrypted labels, notes, findings, and detected dates under transaction-local erasure GUCs (or delete rows on non-client lead erasure).
+- Case sealing (`LegalCase::write_text`), case erasure (`services::retention`), and contact erasure/anonymization (`services::crm_retention`) scrub encrypted labels, notes, findings, and detected dates under transaction-local erasure GUCs (or delete rows on non-client lead erasure). Member removal (`services::member_removal`) scrubs only the departed member's `review_notes_encrypted` on `document_requirements`, leaving `document_validation_results` intact because those findings belong to the client's case documents rather than the staff member who triggered validation.
 
 ### 7. Reuse by Client Portal (#62)
 

@@ -312,3 +312,14 @@ pub async fn disconnect_microsoft(firm_id: i64, user_id: i64) -> laravel::Result
     }
     Ok(deleted > 0)
 }
+
+/// Sweeps expired or already-consumed OAuth state rows so short-lived PKCE verifiers do not linger.
+pub async fn sweep_expired_oauth_states() -> laravel::Result<u64> {
+    let now_ts = laravel::now().timestamp();
+    db::query!(
+        "DELETE FROM connector_oauth_states
+         WHERE used_at IS NOT NULL OR expires_at <= {now_ts}"
+    )
+    .delete()
+    .await
+}

@@ -327,7 +327,9 @@ impl DocumentConnector for MicrosoftGraphConnector {
     ) -> ConnectorFuture<'a, Result<Vec<ExternalItem>, ConnectorError>> {
         Box::pin(async move {
             let clean_query = query.map(str::trim).filter(|q| !q.is_empty());
-            let url = match (clean_query, drive_id, folder_id) {
+            let clean_drive = drive_id.map(validate_graph_id).transpose()?;
+            let clean_folder = folder_id.map(validate_graph_id).transpose()?;
+            let url = match (clean_query, clean_drive, clean_folder) {
                 (Some(q), Some(d), _) => {
                     let escaped = url_encode(&q.replace('\'', "''"));
                     format!(
@@ -375,6 +377,8 @@ impl DocumentConnector for MicrosoftGraphConnector {
         item_id: &'a str,
     ) -> ConnectorFuture<'a, Result<ExternalItem, ConnectorError>> {
         Box::pin(async move {
+            let drive_id = validate_graph_id(drive_id)?;
+            let item_id = validate_graph_id(item_id)?;
             let url = format!(
                 "{GRAPH_BASE}/drives/{}/items/{}",
                 url_encode(drive_id),
@@ -395,6 +399,8 @@ impl DocumentConnector for MicrosoftGraphConnector {
         max_bytes: usize,
     ) -> ConnectorFuture<'a, Result<Vec<u8>, ConnectorError>> {
         Box::pin(async move {
+            let drive_id = validate_graph_id(drive_id)?;
+            let item_id = validate_graph_id(item_id)?;
             let url = format!(
                 "{GRAPH_BASE}/drives/{}/items/{}/content",
                 url_encode(drive_id),
@@ -419,6 +425,24 @@ impl DocumentConnector for MicrosoftGraphConnector {
             }
         })
     }
+}
+
+/// Conservative allowlist (`^[A-Za-z0-9!_-]+$`, max 256 bytes) for Microsoft Graph drive/item IDs:
+/// OneDrive Personal IDs use `[A-Za-z0-9!]` and SharePoint/OneDrive for Business IDs use URL-safe
+/// base64 `[A-Za-z0-9!_-]`. Rejecting `.`, `/`, `\`, `%`, `?`, and `#` prevents `..` path
+/// normalization and query/path injection even before URL encoding.
+fn validate_graph_id(raw: &str) -> Result<&str, ConnectorError> {
+    if raw.is_empty()
+        || raw.len() > 256
+        || !raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'!' | b'_' | b'-'))
+    {
+        return Err(ConnectorError::InvalidResponse(
+            "identificador de origem inválido".to_string(),
+        ));
+    }
+    Ok(raw)
 }
 
 fn map_graph_item(item: GraphDriveItem, fallback_drive: &str) -> ExternalItem {

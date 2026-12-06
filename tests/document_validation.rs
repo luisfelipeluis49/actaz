@@ -590,9 +590,28 @@ async fn validation_is_append_only_minimal_pii_and_staff_confirmed(app: Applicat
 
 #[laravel::test(app = app_with_gemini)]
 async fn scrubs_on_sealing_erasure_contact_erasure_and_member_removal(app: Application) -> laravel::Result<()> {
-    let (firm_a, admin_a, collaborator, _firm_b, _admin_b, contact, mut legal_case) = setup_fixture(&app, true).await?;
+    let (firm_a, admin_a, _collaborator, _firm_b, _admin_b, contact, mut legal_case) =
+        setup_fixture(&app, true).await?;
     let provider = Arc::new(ScriptedProvider::default());
     app.swap(RuntimeLlmOverride(Some(provider)));
+
+    let admin_profile = Profile::query()
+        .filter(Profile::name.eq("Administrator"))
+        .first()
+        .await?
+        .expect("admin profile");
+    let departing_admin = create!(User::factory() {
+        name: "Admin Removido".to_string(),
+        email: "admin-removido-docval@example.com".to_string(),
+    })
+    .await?;
+    create!(FirmUser {
+        firm_id: firm_a.id,
+        user_id: departing_admin.id,
+        profile_id: admin_profile.id,
+        active: true,
+    })
+    .await?;
 
     let mut req = create!(DocumentRequirement {
         firm_id: firm_a.id,
@@ -604,7 +623,7 @@ async fn scrubs_on_sealing_erasure_contact_erasure_and_member_removal(app: Appli
         max_age_days: Some(90),
         status: "pendente".to_string(),
         manual_validation: false,
-        reviewed_by_id: Some(collaborator.id),
+        reviewed_by_id: Some(departing_admin.id),
         reviewed_at: Some(laravel::now()),
         review_notes_encrypted: Some(crypt::encrypt_string("Nota do colaborador")?),
         created_by_id: Some(admin_a.id),
@@ -627,11 +646,12 @@ async fn scrubs_on_sealing_erasure_contact_erasure_and_member_removal(app: Appli
     )
     .await?;
 
-    document_validation::validate(&admin_a, &mut req, &doc).await?;
+    document_validation::validate(&departing_admin, &mut req, &doc).await?;
 
-    // 1. Member removal scrubs review notes
+    // 1. Member removal scrubs the departed member's review notes, but preserves
+    // validation findings (`document_validation_results`) because they belong to the case document.
     let membership = FirmUser::query()
-        .filter(FirmUser::firm_id.eq(firm_a.id) & FirmUser::user_id.eq(collaborator.id))
+        .filter(FirmUser::firm_id.eq(firm_a.id) & FirmUser::user_id.eq(departing_admin.id))
         .first()
         .await?
         .expect("membership");
@@ -641,6 +661,16 @@ async fn scrubs_on_sealing_erasure_contact_erasure_and_member_removal(app: Appli
         after_member.review_notes_encrypted.as_ref().unwrap().as_str(),
         "[removido]"
     );
+    let after_member_res = DocumentValidationResult::query()
+        .filter(DocumentValidationResult::requirement_id.eq(req.id))
+        .first()
+        .await?
+        .expect("result");
+    assert_ne!(
+        after_member_res.summary_encrypted.as_ref().unwrap().as_str(),
+        "[removido]"
+    );
+    assert_eq!(after_member_res.requested_by_id, Some(departing_admin.id));
 
     // 2. Case sealing scrubs labels and validation findings
     let text = legal_case.text();

@@ -187,6 +187,9 @@ export default function AssistenteSession({ firm_name, ai_enabled, agent_types, 
                         <form
                             onSubmit={(event) => {
                                 event.preventDefault();
+                                form.transform(({ attachments, ...rest }) =>
+                                    attachments.length > 0 ? { ...rest, attachments } : rest,
+                                );
                                 form.post(`/erp/juridico/agentes/${session.id}/runs`, {
                                     forceFormData: form.data.attachments.length > 0,
                                     onSuccess: () => form.reset(),

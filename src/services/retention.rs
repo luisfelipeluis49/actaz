@@ -288,6 +288,7 @@ async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) -> laravel::R
                 data_key_encrypted='',mime_type='application/pdf',size_bytes=1,
                 sha256='e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
                 source_filing_proof_id=NULL,transcript_encrypted=NULL,transcript_model=NULL,transcribed_at=NULL,
+                external_connector=NULL,external_drive_id=NULL,external_item_id=NULL,external_etag=NULL,
                 deleted_at=COALESCE(d.deleted_at,now()),updated_at=now(),erased_at=now()
              FROM eligible e WHERE d.firm_id=e.firm_id AND d.id=e.id
                AND (e.source_filing_proof_id IS NULL OR EXISTS (
@@ -313,6 +314,14 @@ async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) -> laravel::R
                      SELECT 1 FROM publications p
                      WHERE p.firm_id = rc.firm_id AND p.id = rc.source_id
                        AND p.content_purged_at IS NOT NULL
+                 )
+             ) OR (
+                 rc.source_type = 'legal_case'
+                 AND EXISTS (
+                     SELECT 1 FROM legal_cases c
+                     WHERE c.firm_id = rc.firm_id AND c.id = rc.source_id
+                       AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL AND c.closed_on < {cutoff}
+                       AND ({case_id}::bigint IS NULL OR (c.id = {case_id} AND c.firm_id = {firm_id}))
                  )
              )"
         )
