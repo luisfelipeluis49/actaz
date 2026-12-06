@@ -191,11 +191,12 @@ async fn serve_public_asset(request: &Request, kind: AssetKind) -> laravel::Resu
         .await
         .map_err(|_| laravel::abort(404))?;
 
-    let cache_control = if request
-        .uri()
-        .query()
-        .is_some_and(|q| q.split('&').any(|pair| pair.starts_with("v=")))
-    {
+    let requested_version = request.uri().query().and_then(|q| {
+        q.split('&')
+            .find_map(|pair| pair.strip_prefix("v="))
+            .and_then(|v| v.parse::<i64>().ok())
+    });
+    let cache_control = if requested_version == Some(theme.revision) {
         "public, max-age=31536000, immutable"
     } else {
         "public, max-age=3600"

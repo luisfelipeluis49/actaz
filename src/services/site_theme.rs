@@ -5,7 +5,7 @@
 
 use std::io::Cursor;
 
-use image::{GenericImageView, ImageFormat};
+use image::{GenericImageView, ImageFormat, ImageReader, Limits};
 use laravel::db::AnyTransaction;
 use laravel::storage;
 use serde::Serialize;
@@ -133,7 +133,7 @@ pub const PALETTE_PRESETS: &[PalettePreset] = &[
         colors: ThemeColorsJson {
             primary: "#1a332a",
             primary_deep: "#12241d",
-            accent: "#8f6f2e",
+            accent: "#9e7c38",
             accent_on_primary: "#b89958",
             surface: "#f2f2ec",
             text: "#2f3330",
@@ -148,7 +148,7 @@ pub const PALETTE_PRESETS: &[PalettePreset] = &[
         colors: ThemeColorsJson {
             primary: "#421c24",
             primary_deep: "#2e1218",
-            accent: "#8f6c2e",
+            accent: "#a37c36",
             accent_on_primary: "#c49f5e",
             surface: "#f7f4ef",
             text: "#362e30",
@@ -163,7 +163,7 @@ pub const PALETTE_PRESETS: &[PalettePreset] = &[
         colors: ThemeColorsJson {
             primary: "#222629",
             primary_deep: "#16191b",
-            accent: "#4e6e58",
+            accent: "#6d9178",
             accent_on_primary: "#8aad97",
             surface: "#f0f2ef",
             text: "#2e3330",
@@ -444,6 +444,10 @@ pub fn validate_theme_colors(
     let primary_deep = darken_rgb(primary_rgb, 0.78);
     let field = darken_rgb(primary_rgb, 0.85);
     let text_strong = darken_rgb(text_rgb, 0.5);
+    let text_strong_rgb = parse_hex_rgb(&text_strong).expect("derived hex");
+    if contrast_ratio(text_strong_rgb, accent_rgb) < 4.5 {
+        return Err(field_error("accent_color", SITE_THEME_CONTRAST_TEXT_ACCENT_PT_BR));
+    }
     let muted = {
         let mut candidate = lighten_towards_white(text_rgb, 0.35);
         if contrast_ratio(candidate, surface_rgb) < 4.5 {
@@ -520,12 +524,26 @@ pub fn sanitize_image_upload(bytes: &[u8], kind: AssetKind) -> laravel::Result<S
     let Some(format) = sniff_raster_image_format(bytes) else {
         return Err(field_error(field, SITE_THEME_IMAGE_FORMAT_PT_BR));
     };
-    let img = image::load_from_memory_with_format(bytes, format)
-        .map_err(|_| field_error(field, SITE_THEME_IMAGE_CORRUPT_PT_BR))?;
-    let (width, height) = img.dimensions();
     let max_dim = kind.max_dim();
+    let (width, height) = ImageReader::with_format(Cursor::new(bytes), format)
+        .into_dimensions()
+        .map_err(|_| field_error(field, SITE_THEME_IMAGE_CORRUPT_PT_BR))?;
     if width < MIN_IMAGE_DIM || height < MIN_IMAGE_DIM || width > max_dim || height > max_dim {
         return Err(field_error(field, SITE_THEME_IMAGE_DIMENSIONS_PT_BR));
+    }
+
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(max_dim);
+    limits.max_image_height = Some(max_dim);
+    limits.max_alloc = Some(32 * 1024 * 1024);
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+    reader.limits(limits);
+    let img = reader
+        .decode()
+        .map_err(|_| field_error(field, SITE_THEME_IMAGE_CORRUPT_PT_BR))?;
+    let (decoded_w, decoded_h) = img.dimensions();
+    if decoded_w != width || decoded_h != height {
+        return Err(field_error(field, SITE_THEME_IMAGE_CORRUPT_PT_BR));
     }
 
     let mut clean_png = Vec::new();
@@ -620,6 +638,7 @@ mod tests {
             let accent = parse_hex_rgb(preset.colors.accent).unwrap();
             let surface = parse_hex_rgb(preset.colors.surface).unwrap();
             let text = parse_hex_rgb(preset.colors.text).unwrap();
+            let text_strong = parse_hex_rgb(preset.colors.text_strong).unwrap();
             let accent_on_primary = parse_hex_rgb(preset.colors.accent_on_primary).unwrap();
 
             assert!(
@@ -635,6 +654,11 @@ mod tests {
             assert!(
                 contrast_ratio(accent, surface) >= 3.0,
                 "preset {} accent on surface failed",
+                preset.key
+            );
+            assert!(
+                contrast_ratio(text_strong, accent) >= 4.5,
+                "preset {} text_strong on accent failed",
                 preset.key
             );
             assert!(
@@ -680,6 +704,33 @@ mod tests {
             Some("#ffffff"),
             Some("#1a1a1a"),
         );
+        assert!(err.is_err());
+
+        // Low contrast: dark accent on light surface (passes >= 3.0 on surface, fails text_strong on accent >= 4.5)
+        let err = validate_theme_colors(
+            "custom",
+            Some("#1e2e45"),
+            Some("#3a3a38"),
+            Some("#ffffff"),
+            Some("#1a1a1a"),
+        );
+        assert!(err.is_err());
+    }
+
+    #[test]
+    fn decompression_bomb_png_is_rejected_before_pixel_allocation() {
+        // Tiny crafted PNG whose IHDR declares 50000x50000 (~10 GB RGBA buffer if decoded).
+        let mut ihdr = Vec::new();
+        ihdr.extend_from_slice(&50_000u32.to_be_bytes());
+        ihdr.extend_from_slice(&50_000u32.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend_from_slice(&(ihdr.len() as u32).to_be_bytes());
+        png.extend_from_slice(b"IHDR");
+        png.extend_from_slice(&ihdr);
+        png.extend_from_slice(&[0, 0, 0, 0]);
+
+        let err = sanitize_image_upload(&png, AssetKind::Logo);
         assert!(err.is_err());
     }
 }

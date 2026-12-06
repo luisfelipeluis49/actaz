@@ -314,6 +314,23 @@ async fn validation_rejects_bad_contrast_invalid_hex_keys_and_stale_revision(app
         .assert_redirect()
         .assert_invalid(&["accent_color"]);
 
+    // Low contrast: dark accent on light surface (passes >= 3.0 on surface, fails text_strong on accent >= 4.5)
+    app.put(format!("{SETTINGS}/{}/theme", firm.id))
+        .acting_as(&admin)
+        .from(SETTINGS)
+        .form([
+            ("palette_key", "custom"),
+            ("font_pair_key", "dm_serif_dm_sans"),
+            ("primary_color", "#1e2e45"),
+            ("accent_color", "#3a3a38"),
+            ("surface_color", "#ffffff"),
+            ("text_color", "#1a1a1a"),
+            ("theme_revision", "0"),
+        ])
+        .await
+        .assert_redirect()
+        .assert_invalid(&["accent_color"]);
+
     // Valid save increments revision and records who/when
     app.put(format!("{SETTINGS}/{}/theme", firm.id))
         .acting_as(&admin)
@@ -450,6 +467,13 @@ async fn logo_upload_enforces_csrf_rejects_svg_and_bad_images_strips_exif_and_is
         .assert_header_contains("content-type", "image/png")
         .assert_header_contains("vary", "Host")
         .assert_header_contains("cache-control", "immutable");
+
+    // Mismatched ?v= does not get immutable cache header
+    app.get(format!("/site-assets/logo?v={}", stored_theme.revision + 99))
+        .header("Host", SECOND_HOST)
+        .await
+        .assert_ok()
+        .assert_header("cache-control", "public, max-age=3600");
 
     // Default host has no custom logo -> 404
     app.get("/site-assets/logo").await.assert_status(404);

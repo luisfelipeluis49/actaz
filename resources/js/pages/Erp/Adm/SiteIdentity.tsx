@@ -701,6 +701,11 @@ function SiteThemeSection({
                                         ratio={contrast.accentOnSurface}
                                         min={3.0}
                                     />
+                                    <ContrastRow
+                                        label={t.contrastTextAccent}
+                                        ratio={contrast.textStrongOnAccent}
+                                        min={4.5}
+                                    />
                                 </ul>
                                 {contrastBlocked && (
                                     <p role="alert" className="mt-2 font-medium text-red-700">

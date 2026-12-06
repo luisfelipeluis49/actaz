@@ -96,7 +96,20 @@ export interface ContrastCheckResult {
     textOnSurface: number | null;
     whiteOnPrimary: number | null;
     accentOnSurface: number | null;
+    textStrongOnAccent: number | null;
     passes: boolean;
+}
+
+function darkenHex(hex: string, factor: number): string | null {
+    const rgb = parseHexRgb(hex);
+    if (!rgb) {
+        return null;
+    }
+    const ch = (v: number) =>
+        Math.min(255, Math.max(0, Math.round(v * factor)))
+            .toString(16)
+            .padStart(2, '0');
+    return `#${ch(rgb[0])}${ch(rgb[1])}${ch(rgb[2])}`;
 }
 
 export function evaluateCustomContrast(
@@ -108,12 +121,16 @@ export function evaluateCustomContrast(
     const textOnSurface = contrastRatio(text, surface);
     const whiteOnPrimary = contrastRatio('#ffffff', primary);
     const accentOnSurface = contrastRatio(accent, surface);
+    const textStrong = darkenHex(text, 0.5);
+    const textStrongOnAccent = textStrong ? contrastRatio(textStrong, accent) : null;
     const passes =
         textOnSurface !== null &&
         textOnSurface >= 4.5 &&
         whiteOnPrimary !== null &&
         whiteOnPrimary >= 4.5 &&
         accentOnSurface !== null &&
-        accentOnSurface >= 3.0;
-    return { textOnSurface, whiteOnPrimary, accentOnSurface, passes };
+        accentOnSurface >= 3.0 &&
+        textStrongOnAccent !== null &&
+        textStrongOnAccent >= 4.5;
+    return { textOnSurface, whiteOnPrimary, accentOnSurface, textStrongOnAccent, passes };
 }

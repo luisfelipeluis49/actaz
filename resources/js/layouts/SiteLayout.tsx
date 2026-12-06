@@ -80,7 +80,12 @@ export default function SiteLayout({ title, description, children }: LayoutProps
                 </div>
 
                 <WebsiteChatbot key={publicIdentity?.name ?? null} identity={publicIdentity ?? null} />
-                <Footer copyrightYear={copyrightYear} identity={publicIdentity} />
+                <Footer
+                    copyrightYear={copyrightYear}
+                    identity={publicIdentity}
+                    siteName={siteName}
+                    logoUrl={siteTheme?.logo_url}
+                />
             </div>
         </PrivacyNoticeProvider>
     );
@@ -152,7 +157,17 @@ export function SiteHeader({ current }: { current?: NavKey }) {
     );
 }
 
-function Footer({ copyrightYear, identity }: { copyrightYear?: number; identity?: PublicIdentity | null }) {
+function Footer({
+    copyrightYear,
+    identity,
+    siteName,
+    logoUrl,
+}: {
+    copyrightYear?: number;
+    identity?: PublicIdentity | null;
+    siteName: string;
+    logoUrl?: string | null;
+}) {
     const linkCls = 'hover:text-gold';
     const year = copyrightYear ?? copyrightYearFormatter.format(new Date());
 
@@ -165,8 +180,8 @@ function Footer({ copyrightYear, identity }: { copyrightYear?: number; identity?
         >
             <Container className="flex flex-col items-center gap-[3.125rem]">
                 <div className="flex items-center gap-[0.9375rem]">
-                    <img src={logo} alt="" className="h-14 w-[3.562rem]" />
-                    <p className="font-display text-[clamp(1.5rem,calc(0.75rem+1.042dvw),2rem)]">{firm.name}</p>
+                    <img src={logoUrl ?? logo} alt={siteName} className="h-14 w-auto max-w-[11rem] object-contain" />
+                    <p className="font-display text-[clamp(1.5rem,calc(0.75rem+1.042dvw),2rem)]">{siteName}</p>
                 </div>
                 <Line src={footerDivider} className="w-[52.29dvw]" />
 

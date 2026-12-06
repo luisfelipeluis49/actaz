@@ -63,6 +63,8 @@ pub const SITE_THEME_CONTRAST_TEXT_PRIMARY_PT_BR: &str =
     "O contraste entre o texto branco e a cor primária deve ser de pelo menos 4,5:1 (WCAG AA).";
 pub const SITE_THEME_CONTRAST_ACCENT_SURFACE_PT_BR: &str =
     "O contraste entre a cor de destaque e o fundo deve ser de pelo menos 3,0:1 (WCAG AA).";
+pub const SITE_THEME_CONTRAST_TEXT_ACCENT_PT_BR: &str =
+    "O contraste entre o texto do botão e a cor de destaque deve ser de pelo menos 4,5:1 (WCAG AA).";
 pub const SITE_THEME_IMAGE_EMPTY_PT_BR: &str = "Selecione uma imagem válida.";
 pub const SITE_THEME_IMAGE_TOO_LARGE_PT_BR: &str = "A imagem excede o tamanho máximo permitido.";
 pub const SITE_THEME_IMAGE_FORMAT_PT_BR: &str = "Formato não suportado. Envie PNG, JPEG ou WebP (SVG não é permitido).";

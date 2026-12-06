@@ -149,6 +149,7 @@ export const siteIdentityText = {
         contrastTextSurface: 'Texto sobre fundo (mín. 4,5:1):',
         contrastTextPrimary: 'Texto branco sobre primária (mín. 4,5:1):',
         contrastAccentSurface: 'Destaque sobre fundo (mín. 3,0:1):',
+        contrastTextAccent: 'Texto do botão sobre destaque (mín. 4,5:1):',
         contrastPass: 'Aprovado',
         contrastFail: 'Insuficiente — ajuste as cores antes de salvar.',
         previewTitle: 'Pré-visualização ao vivo',
