@@ -10,6 +10,8 @@ pub struct ActivityLog {
     pub subject_type: Option<String>,
     pub subject_id: Option<i64>,
     #[default]
+    pub subject_key: Option<String>,
+    #[default]
     pub metadata: serde_json::Value,
     pub created_at: Timestamp,
 }
@@ -28,6 +30,7 @@ pub async fn record_activity(
         action: action.to_string(),
         subject_type: subject_type.map(ToString::to_string),
         subject_id,
+        subject_key: None,
         metadata,
         created_at: laravel::now().timestamp(),
     })

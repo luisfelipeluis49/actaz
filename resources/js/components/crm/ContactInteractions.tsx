@@ -1,7 +1,14 @@
 import { Link, useForm } from '@inertiajs/react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { formatTimestampBR } from '../../i18n/cases';
-import { crm, funnelText, interactionDirections, interactionKinds, interactionText as text } from '../../i18n/crm';
+import {
+    contactSources,
+    crm,
+    funnelText,
+    interactionDirections,
+    interactionKinds,
+    interactionText as text,
+} from '../../i18n/crm';
 import { CrmField, crmButton, crmField } from './Fields';
 
 type Kind = keyof typeof interactionKinds;
@@ -10,7 +17,8 @@ type Direction = keyof typeof interactionDirections;
 interface InteractionMetadata {
     kind: Kind;
     occurred_at: string;
-    author: string;
+    author: string | null;
+    channel?: string | null;
 }
 
 interface VisibleInteraction extends InteractionMetadata {
@@ -54,14 +62,23 @@ export default function ContactInteractions({
     page,
     canLog,
     legalAccess,
+    requireOpportunity = false,
 }: {
     contactId: number;
     opportunities: { id: number; title: string }[];
     page: InteractionPage;
     canLog: boolean;
     legalAccess: boolean;
+    /** Supervised members log only against an opportunity they assist (ADR 0032). */
+    requireOpportunity?: boolean;
 }) {
     const form = useForm(initial);
+    // A required select has no empty option, so the first assisted opportunity is preselected.
+    useEffect(() => {
+        if (requireOpportunity && !form.data.opportunity_id && opportunities.length > 0) {
+            form.setData('opportunity_id', String(opportunities[0].id));
+        }
+    }, [requireOpportunity, opportunities, form]);
     const [correction, setCorrection] = useState<VisibleInteraction | null>(null);
     const [status, setStatus] = useState('');
     const errorSummary = useRef<HTMLParagraphElement>(null);
@@ -141,7 +158,7 @@ export default function ContactInteractions({
                     {correction && (
                         <p className="text-sm text-slate-700">
                             {interactionKinds[correction.kind]} · {formatTimestampBR(correction.occurred_at)} ·{' '}
-                            {correction.author}. {text.correctionHelp}
+                            {interactionAuthor(correction)}. {text.correctionHelp}
                         </p>
                     )}
                     {form.errors.corrects_interaction_id && (
@@ -208,20 +225,25 @@ export default function ContactInteractions({
                     {!correction && opportunities.length > 0 && (
                         <CrmField
                             id="interaction-opportunity"
-                            label={funnelText.interactionOpportunity}
+                            label={
+                                requireOpportunity
+                                    ? funnelText.interactionOpportunityRequired
+                                    : funnelText.interactionOpportunity
+                            }
                             error={form.errors.opportunity_id}
                         >
                             <select
                                 id="interaction-opportunity"
                                 className={`${crmField} min-w-0`}
                                 value={form.data.opportunity_id}
+                                required={requireOpportunity}
                                 aria-invalid={Boolean(form.errors.opportunity_id)}
                                 aria-describedby={
                                     form.errors.opportunity_id ? 'interaction-opportunity-error' : undefined
                                 }
                                 onChange={(event) => form.setData('opportunity_id', event.target.value)}
                             >
-                                <option value="">{funnelText.noLinkedOpportunity}</option>
+                                {!requireOpportunity && <option value="">{funnelText.noLinkedOpportunity}</option>}
                                 {opportunities.map(({ id, title }) => (
                                     <option key={id} value={id}>
                                         {title}
@@ -305,7 +327,7 @@ export default function ContactInteractions({
                             >
                                 <p className="font-medium">{label}</p>
                                 <p className="text-slate-700">
-                                    <time dateTime={entry.occurred_at}>{date}</time> · {entry.author}
+                                    <time dateTime={entry.occurred_at}>{date}</time> · {interactionAuthor(entry)}
                                 </p>
                                 {'id' in entry ? (
                                     <>
@@ -350,4 +372,8 @@ export default function ContactInteractions({
             )}
         </section>
     );
+}
+
+function interactionAuthor(entry: InteractionMetadata) {
+    return entry.author ?? (entry.channel ? contactSources[entry.channel] : null);
 }

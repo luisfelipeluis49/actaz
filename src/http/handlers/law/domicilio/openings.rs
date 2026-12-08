@@ -47,7 +47,7 @@ pub async fn store(
 
     let text = confirmation_text(&client, &communication);
     let path = communication_path(communication.id);
-    let result = open(&*api, &client, communication, &user, &representative, text).await?;
+    let result = Box::pin(open(&*api, &client, communication, &user, &representative, text)).await?;
 
     let message = match result {
         Err(reason) => return Err(field_error("confirmed", &reason)),

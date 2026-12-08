@@ -2,7 +2,7 @@
 //! court's local time for late filings (G1), the portal as a second channel (F3) and the STF/STJ calendars. Expected
 //! dates were derived by hand from a printed calendar; the counting is in each comment.
 
-use app::config::filesystems::FILING_PROOFS_DISK;
+use app::config::filesystems::VAULT_DISK;
 use app::models::court::{DEFAULT_TIME_ZONE, time_zone_for};
 use app::models::deadline_workflow::{WorkflowStatus, filed_after};
 use app::models::{
@@ -391,7 +391,7 @@ async fn reseeding_keeps_zones_and_entries_without_duplicates(app: Application) 
 #[laravel::test]
 async fn a_filing_in_campo_grande_is_read_in_campo_grande_time(app: Application) -> laravel::Result<()> {
     let w = world(&app).await?;
-    storage::fake(FILING_PROOFS_DISK)?;
+    storage::fake(VAULT_DISK)?;
     let ms = CourtUnit::query()
         .filter(CourtUnit::external_code.eq("trf3-turma-ms"))
         .first()

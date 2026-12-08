@@ -16,13 +16,17 @@ const CNJ_LABEL: &[u8] = b"actaz.legal-cases.cnj-index.v1";
 /// Blind index of a CNJ number in a firm. Masked and bare input give the same index, since both parse alike.
 pub fn cnj_index(firm_id: i64, number: &CnjNumber) -> laravel::Result<String> {
     let encrypter = Encrypter::from_config(&laravel::config().app)?;
-    let subkey = mac(encrypter.key(), [CNJ_LABEL]).finalize().into_bytes();
-    let firm = firm_id.to_be_bytes();
-    let value = number.to_string();
+    Ok(firm_index(encrypter.key(), CNJ_LABEL, firm_id, &number.to_string()))
+}
 
-    Ok(hex::encode(
-        mac(&subkey, [&firm[..], value.as_bytes()]).finalize().into_bytes(),
-    ))
+/// Domain-separated, firm-scoped keyed index. Callers supply a versioned label and canonical value.
+pub(crate) fn firm_index(key: &[u8], label: &[u8], firm_id: i64, value: &str) -> String {
+    let subkey = mac(key, [label]).finalize().into_bytes();
+    hex::encode(
+        mac(&subkey, [&firm_id.to_be_bytes()[..], value.as_bytes()])
+            .finalize()
+            .into_bytes(),
+    )
 }
 
 fn mac<'a>(key: &[u8], parts: impl IntoIterator<Item = &'a [u8]>) -> Hmac<Sha256> {

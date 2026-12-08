@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OFX xmlns="http://ofx.net/types/2003/04">
+  <BANKMSGSRSV1><STMTTRNRS><STMTRS>
+    <BANKTRANLIST>
+      <STMTTRN>
+        <TRNTYPE>DEBIT</TRNTYPE>
+        <DTPOSTED>20270515120000[-3:BRT]</DTPOSTED>
+        <TRNAMT>-99.01</TRNAMT>
+        <FITID>fake-xml-debit-003</FITID>
+        <MEMO>Compra demonstrativa</MEMO>
+      </STMTTRN>
+    </BANKTRANLIST>
+    <LEDGERBAL><BALAMT>500.99</BALAMT><DTASOF>20270515120000[-3:BRT]</DTASOF></LEDGERBAL>
+  </STMTRS></STMTTRNRS></BANKMSGSRSV1>
+</OFX>

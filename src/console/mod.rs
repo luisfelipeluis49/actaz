@@ -1,5 +1,7 @@
 mod inspire;
+mod receipt_deletions;
 mod sealed_keys;
+pub mod vault;
 
 use laravel::config::Section;
 use laravel::schedule::{self, Schedule};
@@ -10,6 +12,10 @@ use crate::jobs::{ImportPublications, is_import_hour};
 #[schedule::tasks]
 fn schedule(schedule: &mut Schedule) {
     schedule.command("inspire").hourly();
+    schedule
+        .command("vault:sweep-orphans")
+        .daily_at("03:00")
+        .on_one_runner();
     // Court calendar (#25): suggestions only; the job returns early unless TJSP_CALENDAR_IMPORT_ENABLED=true.
     schedule.job(crate::jobs::ImportTjspCalendar).daily_at("05:00");
 
@@ -43,6 +49,11 @@ fn schedule(schedule: &mut Schedule) {
         .daily_at("11:30")
         .on_one_runner()
         .without_overlapping_for(laravel::time::ToSpan::hours(3));
+    schedule
+        .job(crate::jobs::ApplyCrmRetention)
+        .name("crm.retention.apply")
+        .daily_at("06:30")
+        .on_one_runner();
     // Retention (#105, ADR 0019): 08:00 UTC = 05:00 in São Paulo. Idempotent; logs counts only.
     schedule
         .job(crate::jobs::ApplyRetention)
@@ -66,6 +77,46 @@ fn schedule(schedule: &mut Schedule) {
         .hourly()
         .on_one_runner()
         .without_overlapping_for(laravel::time::ToSpan::minutes(55));
+    // Expiration and obligation alerts (#68, ADR 0067): 11:00 UTC = 08:00 in São Paulo. Idempotent per obligation,
+    // occurrence date and lead time; notifications only, nothing is sent outside the app.
+    schedule
+        .job(crate::jobs::SweepDocumentObligations)
+        .name("document_obligations.sweep")
+        .daily_at("11:00")
+        .on_one_runner()
+        .without_overlapping_for(laravel::time::ToSpan::hours(1));
+    schedule
+        .job(crate::jobs::SweepCollectionReminders)
+        .name("finance.collection_reminders.sweep")
+        .hourly()
+        .on_one_runner()
+        .without_overlapping_for(laravel::time::ToSpan::minutes(55));
+    schedule
+        .job(crate::jobs::ProcessPaymentWebhooks)
+        .name("payments.webhooks.process")
+        .every_minute()
+        .on_one_runner()
+        .without_overlapping_for(laravel::time::ToSpan::minutes(1));
+    schedule
+        .command("finance:retry-receipt-deletions")
+        .daily_at("04:00")
+        .on_one_runner();
+    schedule
+        .job(crate::jobs::SweepClientFundDeadlines)
+        .name("finance.client_fund_deadlines.sweep")
+        .hourly()
+        .on_one_runner()
+        .without_overlapping_for(laravel::time::ToSpan::minutes(55));
+    schedule
+        .job(crate::jobs::SweepPortal)
+        .name("portal.sweep")
+        .daily_at("07:00")
+        .on_one_runner();
+    schedule
+        .job(crate::jobs::SweepWhatsapp)
+        .name("whatsapp.sweep")
+        .daily_at("07:15")
+        .on_one_runner();
 }
 
 async fn publication_import_due(config: Section<Djen>) -> laravel::Result<bool> {

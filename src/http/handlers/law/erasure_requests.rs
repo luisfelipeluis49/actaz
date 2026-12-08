@@ -30,6 +30,7 @@ pub struct ErasureRequestInput {
         date.message("Informe uma data válida.")
     )]
     pub received_on: civil::Date,
+    pub requested_by_user_id: Option<i64>,
 }
 
 pub async fn store(
@@ -41,6 +42,15 @@ pub async fn store(
     let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
     user.authorize(LegalCasePolicy::handle_erasure_request, &legal_case)
         .await?;
+    crate::services::sod::enforce(
+        ctx.firm.id,
+        user.id,
+        input.requested_by_user_id,
+        crate::services::sod::SodRule::ErasureRequestDecide,
+        "LegalCase",
+        legal_case.id,
+    )
+    .await?;
 
     let today = retention::today()?;
     let received_on = input.received_on.to_string();
@@ -82,6 +92,7 @@ pub async fn store(
                     "publications_scrubbed": report.publications_scrubbed,
                     "revisions_deleted": report.revisions_deleted,
                     "views_deleted": report.views_deleted,
+                    "vault_documents_erased": report.vault_documents_erased,
                 }),
                 "Pedido de eliminação atendido: o prazo de retenção terminou e os dados sujeitos a ele foram \
                  eliminados."

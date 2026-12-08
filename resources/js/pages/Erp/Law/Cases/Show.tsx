@@ -2,6 +2,13 @@ import { Head, Link, usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 import CaseStatusBadge from '../../../../components/erp/CaseStatusBadge';
 import CaseConfidentialityPanel, { type Confidentiality } from '../../../../components/law/CaseConfidentialityPanel';
+import CasePortalPanel, { type PortalPublicationRow } from '../../../../components/law/CasePortalPanel';
+import CaseDocumentRequirements, {
+    type CaseContactOption,
+    type CaseVaultOption,
+    type DocumentRequirementView,
+    type ExpectedKindOption,
+} from '../../../../components/law/CaseDocumentRequirements';
 import CaseCourtEvents from '../../../../components/hearings/CaseCourtEvents';
 import CaseStallPeriods from '../../../../components/stagnation/CaseStallPeriods';
 import StfLawyersNote from '../../../../components/law/StfLawyersNote';
@@ -52,6 +59,7 @@ interface DeadlineRow {
     completed_at: string | null;
     cancelled_at: string | null;
     publication_review_id: number | null;
+    portal_visible: boolean;
 }
 
 interface TaskRow {
@@ -74,6 +82,14 @@ interface ActivityRow {
 interface Props {
     firm: { id: number; name: string };
     can_manage: boolean;
+    can_log_expenses: boolean;
+    can_view_fees: boolean;
+    can_validate_documents: boolean;
+    ai_validation_enabled: boolean;
+    document_expected_kinds: ExpectedKindOption[];
+    document_requirements: DocumentRequirementView[];
+    case_contacts: CaseContactOption[];
+    case_vault_documents: CaseVaultOption[];
     practice_areas: { value: string; label: string }[];
     legal_case: CaseView;
     client: { id: number; name: string; email: string | null; phone: string | null } | null;
@@ -82,6 +98,10 @@ interface Props {
     tasks: TaskRow[];
     activity: ActivityRow[];
     confidentiality: Confidentiality;
+    can_manage_portal: boolean;
+    portal_enabled: boolean;
+    portal_status_summary: string | null;
+    portal_publications: PortalPublicationRow[];
 }
 
 function Section({ title, id, children }: { title: string; id: string; children: ReactNode }) {
@@ -117,6 +137,14 @@ function describeActivity(row: ActivityRow): string {
 export default function Show({
     firm,
     can_manage,
+    can_log_expenses,
+    can_view_fees,
+    can_validate_documents,
+    ai_validation_enabled,
+    document_expected_kinds,
+    document_requirements,
+    case_contacts,
+    case_vault_documents,
     practice_areas,
     legal_case,
     client,
@@ -125,6 +153,10 @@ export default function Show({
     tasks,
     activity,
     confidentiality,
+    can_manage_portal,
+    portal_enabled,
+    portal_status_summary,
+    portal_publications,
 }: Props) {
     const { status } = usePage<{ status?: string }>().props;
     const toast = typeof status === 'string' ? status : null;
@@ -168,6 +200,32 @@ export default function Show({
                     )}
                 </div>
             </div>
+
+            <nav aria-label="Abas do processo" className="mb-6 flex gap-2 overflow-x-auto border-b border-slate-200">
+                <Link
+                    href={`/erp/juridico/cases/${legal_case.id}`}
+                    aria-current="page"
+                    className="whitespace-nowrap border-b-2 border-slate-900 px-4 py-3 text-sm font-medium"
+                >
+                    Processo
+                </Link>
+                {can_log_expenses && (
+                    <Link
+                        href={`/erp/juridico/cases/${legal_case.id}/despesas`}
+                        className="whitespace-nowrap border-b-2 border-transparent px-4 py-3 text-sm text-slate-600 hover:border-slate-300"
+                    >
+                        Despesas
+                    </Link>
+                )}
+                {can_view_fees && (
+                    <Link
+                        href={`/erp/juridico/cases/${legal_case.id}/honorarios`}
+                        className="whitespace-nowrap border-b-2 border-transparent px-4 py-3 text-sm text-slate-600 hover:border-slate-300"
+                    >
+                        Honorários
+                    </Link>
+                )}
+            </nav>
 
             <div className="grid gap-6 lg:grid-cols-3">
                 <div className="space-y-6 lg:col-span-2">
@@ -304,12 +362,31 @@ export default function Show({
                     </Section>
 
                     <StfLawyersNote caseNumber={legal_case.case_number} />
+                    <CaseDocumentRequirements
+                        caseId={legal_case.id}
+                        canValidate={can_validate_documents}
+                        aiEnabled={ai_validation_enabled}
+                        expectedKinds={document_expected_kinds}
+                        requirements={document_requirements}
+                        contacts={case_contacts}
+                        vaultDocuments={case_vault_documents}
+                    />
                     <CaseCourtEvents caseId={legal_case.id} />
                     {judicial && <CaseStallPeriods caseId={legal_case.id} />}
                 </div>
 
                 <div className="space-y-6">
                     <CaseConfidentialityPanel caseId={legal_case.id} confidentiality={confidentiality} />
+                    <CasePortalPanel
+                        caseId={legal_case.id}
+                        isSealed={confidentiality.is_sealed}
+                        canManagePortal={can_manage_portal}
+                        portalEnabled={portal_enabled}
+                        portalStatusSummary={portal_status_summary}
+                        deadlines={deadlines}
+                        publications={portal_publications}
+                        requirements={document_requirements}
+                    />
                     <Section title="Cliente e partes" id="case-parties">
                         <dl className="space-y-4">
                             <Detail label="Cliente">

@@ -1,0 +1,45 @@
+export const captureText = {
+    title: 'Entradas',
+    subtitle: 'Caixa unificada de leads e interações capturados em todos os canais do escritório.',
+    empty: 'Nenhuma entrada registrada até o momento.',
+    channels: {
+        all: 'Todos os canais',
+        manual: 'Manual',
+        website_form: 'Formulário do site',
+        website_chatbot: 'Chatbot do site',
+        whatsapp: 'WhatsApp',
+        client_portal: 'Portal do cliente',
+    },
+    statuses: {
+        all: 'Todos os status',
+        pending: 'Pendente',
+        handled: 'Tratada',
+    },
+    assignedFilters: {
+        all: 'Todos os responsáveis',
+        me: 'Atribuídas a mim',
+        unassigned: 'Sem responsável',
+    },
+    markers: {
+        potentialDuplicate: 'Possível duplicidade',
+        needsHumanReply: 'Aguarda resposta humana',
+    },
+    filters: {
+        channel: 'Canal',
+        status: 'Status',
+        assigned: 'Responsável',
+        onlyDuplicates: 'Somente possíveis duplicidades',
+        onlyNeedsReply: 'Somente aguardando resposta',
+        apply: 'Filtrar',
+        clear: 'Limpar',
+    },
+    actions: {
+        assignPlaceholder: 'Sem responsável',
+        markHandled: 'Marcar como tratada',
+        reopen: 'Reabrir',
+        openContact: 'Abrir contato',
+        openWhatsapp: 'Abrir conversa WhatsApp',
+        openPortalRequest: 'Abrir solicitação no processo',
+        mergeDuplicates: 'Mesclar duplicidade',
+    },
+} as const;

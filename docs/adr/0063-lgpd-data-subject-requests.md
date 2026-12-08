@@ -1,0 +1,61 @@
+# ADR 0063: LGPD Data-Subject Requests (Export, Deletion, Correction, Revocation)
+
+- **Status:** Accepted
+- **Date:** 2026-12-06
+- **Issue:** [#76](https://github.com/luisfelipeluis49/actaz/issues/76)
+- **Related:** [ADR 0019](0019-retention-and-erasure.md) (Retention & erasure), [ADR 0021](0021-crm-intake-and-consent.md) (CRM intake & consent), [ADR 0030](0030-crm-retention-and-erasure.md) (CRM retention & erasure), [ADR 0047](0047-vault.md) (Vault), [ADR 0058](0058-client-portal.md) (Client portal), [ADR 0060](0060-whatsapp-ai-assistant.md) (WhatsApp AI assistant), [ADR 0061](0061-multichannel-capture-unification.md) (Multichannel capture)
+
+## Context
+
+ActaZ's tenant law firms (`Firm`) are LGPD controllers of their clients' and prospects' personal data; ActaZ is the operator/processor. Earlier milestones built consent tracking (`contact_consents`), CRM retention and erasure (`crm_retention`), member pseudonymization, Vault encrypted storage, Client Portal sessions, WhatsApp retention/export, and multichannel capture export/scrubbing. A unified workflow is needed to register, verify, fulfill, and audit data-subject rights requests under Art. 18 of Law 13.709/2018 (LGPD).
+
+## Decision
+
+### 1. Request Register & Types
+
+A new firm-scoped table `data_subject_requests` (with an append-only `data_subject_request_events` audit history) tracks every request:
+- **Types (Art. 18 LGPD):** `confirmacao`, `acesso`, `correcao`, `anonimizacao_bloqueio_eliminacao`, `portabilidade`, `eliminacao`, `informacao_compartilhamento`, `revogacao_consentimento`.
+- **Channels:** `manual`, `website_form`, `website_chatbot`, `whatsapp`, `client_portal`.
+- **Due dates (Art. 19, I and II LGPD):** Full declaration due date (`due_on`) is computed deterministically as `received_on + 15` calendar days. Simplified immediate replies (`art. 19, I`) are tracked separately via `simplified_replied_at`. *(Legal choice to be validated by a lawyer before launch: calendar days vs. business days for the 15-day Art. 19 II period.)*
+- **Statuses:** `recebida`, `identidade_pendente`, `em_analise`, `atendida`, `negada_parcial`, `negada`, `cancelada`.
+- **Permission & Concurrency:** Managed under `lgpd.gerir` (seeded for `Administrator` by default), with optimistic `expected_revision` (`409 Conflict` on stale tab).
+
+### 2. Intake & Identity Verification
+
+- **Staff intake (`/adm/lgpd`):** Starts in `identidade_pendente`. Staff must record the verification method (`identity_verification_method_encrypted`) before advancing, exporting, correcting, or deleting.
+- **Client Portal (`/portal/meus-dados`):** Authenticated portal clients may submit `acesso`, `portabilidade`, `correcao`, `eliminacao`, and `revogacao_consentimento` requests for their own `contact_id` without free-text attachments. Because the portal session already proves identity, portal requests start in `recebida`.
+- **Public website:** `/privacidade` links to the firm's `/contato` page (no unauthenticated public request form).
+
+### 3. Export (`acesso` / `portabilidade`)
+
+- `services::lgpd_requests::export` builds a firm-scoped package for a single `contact_id` from CRM (`contacts`, `contact_consents`, `contact_interactions`, `opportunities`, `proposals` metadata), WhatsApp (`whatsapp::retention::export_for_contact`), multichannel capture (`channel_capture::export_for_contact`), Client Portal (`portal_accesses`, `portal_audit_logs` actions), `document_requirements`, and non-sealed `legal_cases` (`is_sealed = FALSE`).
+- **Exclusions:** Sealed-case content (`is_sealed = TRUE`), court credentials, other clients' data, internal privileged notes, raw AI validation/agent outputs, and lawyer work product are strictly excluded. Export content is **never** sent to an LLM or indexed in RAG.
+- **Delivery:** Packaged as a ZIP (`dados-titular.json` + `resumo-titular.txt`) by `GenerateLgpdExport` using an atomic `UPDATE ... WHERE export_status IN ('pending', 'failed') ... RETURNING`, stored AES-256-GCM encrypted in the Vault (`application/zip`) with a 7-day expiry (`export_expires_at`), and delivered via short-lived authenticated download (`/adm/lgpd/{id}/exportar/download` or `/portal/meus-dados/{id}/download`). Every download is logged. *(TTL of 7 days to be validated by a lawyer before launch.)*
+
+### 4. Deletion & Retention Exceptions (`eliminacao` / `anonimizacao_bloqueio_eliminacao`)
+
+- A decision matrix (`deletion::preview_deletion_decision`) inspects CRM, Law, Domicílio, and Finance retention state and displays per-category treatment:
+
+| Category | Clean lead | Open case / client / retention-bound |
+| --- | --- | --- |
+| CRM contact, opportunities, interactions | Delete (`crm_retention::request_erasure`) | Partial anonymization (Art. 7º V/VI, Art. 16 I) |
+| Consents | Delete | Revoke marketing; retain proof (Art. 16 I) |
+| WhatsApp & Portal | Delete threads/messages/tokens/sessions | Mirror opt-out, revoke sessions/tokens, keep audit |
+| Multichannel capture | Delete (`channel_capture::scrub_for_contact`) | Delete (`channel_capture::scrub_for_contact`) |
+| Legal cases & Domicílio | N/A | Retain (Art. 7º VI, Art. 16 I) |
+| Finance & fiscal records | N/A | Retain until `finance_retention_until` (Art. 16 I) |
+
+- **Two-person rule (SoD):** The staff member who registered the request (`created_by_user_id`) cannot execute the deletion decision (`403`).
+- Partial anonymization and refusals require a recorded legal reason (`decision_reason_encrypted`) and set `negada_parcial` or `negada`. Deletion is idempotent, firm-scoped, and logged without personal data.
+
+### 5. Correction, Consent Revocation & Response
+
+- **Correction (`correcao`):** Updates the contact, records an `activity_log` entry, and creates a `Task` (`correction_task_id`).
+- **Consent revocation (`revogacao_consentimento`):** Revokes all active consents across `newsletter`, `service_sensitive_data` (clearing triage text unless proceedings ground exists), and `whatsapp_messaging` via `channel_capture::mirror_whatsapp_opt_out_tx`.
+- **Response:** Staff edit a templated pt-BR response (`response_text_encrypted`) and send it to the portal inbox (`response_channel = 'portal'`) for portal requests or record it for manual delivery (`manual`). No automated decisions are made without staff.
+
+### 6. Retention of the Request Register & Security
+
+- `data_subject_requests` and `data_subject_request_events` are retained for **5 years** (`retention::purge` -> `lgpd_requests::purge_expired`), after which the request row is pseudonymized (`contact_id = NULL`, encrypted text fields cleared, `pseudonymized_at` set). *(5-year register retention to be validated by a lawyer before launch.)*
+- All encrypted columns (`identity_verification_method_encrypted`, `decision_reason_encrypted`, `response_text_encrypted`, `summary_encrypted`) are covered by `sealed:rotate-keys` with transaction-local GUC save/restore.
+- All ADM and Portal LGPD pages use `encrypt_history(true)` and `Cache-Control: private, no-store`.

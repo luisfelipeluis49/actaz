@@ -6,8 +6,8 @@ use serde_json::json;
 use crate::events::{OpportunityLost, OpportunityStageChanged, OpportunityWon};
 use crate::models::funnel_stage::FunnelStage;
 use crate::models::opportunity::Opportunity;
-use crate::models::record_activity;
-use crate::services::follow_ups;
+use crate::models::{User, record_activity};
+use crate::services::{crm_conflicts, follow_ups};
 
 pub const INTAKE_TITLE: &str = "Atendimento inicial";
 
@@ -35,6 +35,13 @@ pub async fn first_open_stage(firm_id: i64) -> laravel::Result<FunnelStage> {
         .await
 }
 
+pub async fn lock_opportunity(firm_id: i64, id: i64) -> laravel::Result<Opportunity> {
+    query!("SELECT * FROM opportunities WHERE firm_id = {firm_id} AND id = {id} FOR UPDATE")
+        .select_one_as::<Opportunity>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))
+}
+
 pub async fn find_opportunity(firm_id: i64, id: i64) -> laravel::Result<Opportunity> {
     Opportunity::query()
         .filter(Opportunity::firm_id.eq(firm_id) & Opportunity::id.eq(id))
@@ -50,22 +57,34 @@ pub async fn find_stage(firm_id: i64, id: i64) -> laravel::Result<FunnelStage> {
 }
 
 pub async fn create_initial_opportunity(
+    tx: &mut AnyTransaction<'_>,
     firm_id: i64,
     contact_id: i64,
     requested_on: Date,
     actor_user_id: Option<i64>,
+    practice_area: &str,
 ) -> laravel::Result<()> {
-    let stage_id = first_open_stage(firm_id).await?.id;
-    let opportunity_id = query!(
-        "INSERT INTO opportunities (firm_id, contact_id, stage_id, title)
-            VALUES ({firm_id}, {contact_id}, {stage_id}, {INTAKE_TITLE}) RETURNING id"
-    )
-    .scalar::<i64>()
-    .await?
-    .ok_or_else(|| laravel::abort(500))?;
-    log_created(firm_id, actor_user_id, opportunity_id, contact_id, stage_id, None).await?;
-    // Rule 7: the lead asked for service, so the intake opportunity gets its three follow-ups (#36, ADR 0024).
-    follow_ups::schedule_for_intake(firm_id, opportunity_id, contact_id, requested_on, actor_user_id).await
+    // Keep the intake queries off the stack of callers that compose several transactions.
+    Box::pin(async {
+        let candidate = lock_distribution_candidate(tx, firm_id, practice_area).await?;
+        let member_id = candidate.as_ref().map(|candidate| candidate.id);
+        let stage_id = first_open_stage(firm_id).await?.id;
+        let opportunity_id = query!(
+            "INSERT INTO opportunities (firm_id, contact_id, stage_id, title, practice_area, responsible_member_id)
+                VALUES ({firm_id}, {contact_id}, {stage_id}, {INTAKE_TITLE}, {practice_area}, {member_id}) RETURNING id"
+        )
+        .scalar::<i64>()
+        .await?
+        .ok_or_else(|| laravel::abort(500))?;
+        log_created(firm_id, actor_user_id, opportunity_id, contact_id, stage_id, member_id).await?;
+        // Rule 7: the lead asked for service, so the intake opportunity gets its three follow-ups (#36, ADR 0024).
+        follow_ups::schedule_for_intake(firm_id, opportunity_id, contact_id, requested_on, actor_user_id).await?;
+        if let Some(candidate) = candidate {
+            record_auto_assignment(tx, firm_id, opportunity_id, actor_user_id, candidate).await?;
+        }
+        Ok(())
+    })
+    .await
 }
 
 /// Records a new opportunity with internal ids only; titles are firm-entered text and stay out of the log.
@@ -112,12 +131,13 @@ pub async fn has_proceedings_ground(firm_id: i64, contact_id: i64) -> laravel::R
 pub async fn move_to_stage(
     opportunity: Opportunity,
     stage: FunnelStage,
-    actor_user_id: i64,
+    actor: &User,
     loss_reason: Option<&str>,
-) -> laravel::Result<()> {
+) -> laravel::Result<Option<crm_conflicts::Report>> {
     if opportunity.stage_id == stage.id {
-        return Ok(());
+        return Ok(None);
     }
+    let actor_user_id = actor.id;
     let firm_id = opportunity.firm_id;
     let opportunity_id = opportunity.id;
     let contact_id = opportunity.contact_id;
@@ -129,6 +149,13 @@ pub async fn move_to_stage(
         .scalar::<i64>()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
+    if status == "won" {
+        let screening = crm_conflicts::screen(&opportunity, actor, true).await?;
+        if screening.report.unresolved {
+            crm_conflicts::log(&opportunity, actor, "opportunity.conflict_blocked", json!({})).await?;
+            return Ok(Some(screening.report));
+        }
+    }
     // TODO(#113): lost_at starts the six-month retention clock for a lost lead (rule 4).
     query!(
         "UPDATE opportunities
@@ -142,7 +169,6 @@ pub async fn move_to_stage(
     .await?;
 
     if status == "won" {
-        // TODO(#114): Run the conflict check under the contact lock and block conversion on a match.
         // Rule 1: a client's engagement rests on LGPD art. 7º V, recorded as in #117; art. 7º VI and
         // art. 11 II "d" cover the proceedings activity (ADR 0021).
         let converted = query!(
@@ -238,7 +264,7 @@ pub async fn move_to_stage(
             .await?;
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 async fn log_contact(
@@ -255,6 +281,82 @@ async fn log_contact(
         Some("contact"),
         Some(contact_id),
         json!({ "opportunity_id": opportunity_id }),
+    )
+    .await?;
+    Ok(())
+}
+
+#[derive(laravel::db::FromRow)]
+struct DistributionCandidate {
+    id: i64,
+    score: i64,
+    candidate_count: i64,
+}
+
+async fn lock_distribution_candidate(
+    tx: &mut AnyTransaction<'_>,
+    firm_id: i64,
+    practice_area: &str,
+) -> laravel::Result<Option<DistributionCandidate>> {
+    let candidate = tx
+        .query(
+            "WITH eligible AS MATERIALIZED (
+                SELECT member.id, member.last_assigned_at, preference.exact
+                FROM firm_user AS member
+                JOIN firms AS firm ON firm.id = member.firm_id AND firm.crm_auto_distribution_enabled
+                JOIN profiles AS profile ON profile.id = member.profile_id
+                CROSS JOIN LATERAL (
+                    SELECT bool_or(area.practice_area = $2) AS exact
+                    FROM firm_user_practice_areas AS area
+                    WHERE area.firm_id = member.firm_id AND area.firm_user_id = member.id
+                      AND area.practice_area IN ($2, 'outro')
+                ) AS preference
+                WHERE member.firm_id = $1 AND member.active AND preference.exact IS NOT NULL
+                  AND profile.name IN ('Administrator', 'AutonomousLawyer')
+                ORDER BY member.id
+                FOR UPDATE OF member
+            )
+            SELECT eligible.id,
+                (SELECT count(*) FROM opportunities AS opportunity
+                 WHERE opportunity.firm_id = $1 AND opportunity.responsible_member_id = eligible.id
+                   AND opportunity.status = 'open') AS score,
+                count(*) OVER (PARTITION BY eligible.exact) AS candidate_count
+            FROM eligible
+            ORDER BY eligible.exact DESC, score, eligible.last_assigned_at NULLS FIRST, eligible.id
+            LIMIT 1",
+        )
+        .bind(firm_id)
+        .bind(practice_area)
+        .select_as::<DistributionCandidate>()
+        .await?;
+    Ok(candidate.into_iter().next())
+}
+
+async fn record_auto_assignment(
+    tx: &mut AnyTransaction<'_>,
+    firm_id: i64,
+    opportunity_id: i64,
+    actor_user_id: Option<i64>,
+    candidate: DistributionCandidate,
+) -> laravel::Result<()> {
+    let member_id = candidate.id;
+    tx.query("UPDATE firm_user SET last_assigned_at = clock_timestamp() WHERE firm_id = $1 AND id = $2")
+        .bind(firm_id)
+        .bind(member_id)
+        .update()
+        .await?;
+    record_activity(
+        Some(firm_id),
+        actor_user_id,
+        "opportunity.auto_assigned",
+        Some("Opportunity"),
+        Some(opportunity_id),
+        json!({
+            "firm_user_id": member_id,
+            "opportunity_id": opportunity_id,
+            "candidate_count": candidate.candidate_count,
+            "score": candidate.score,
+        }),
     )
     .await?;
     Ok(())

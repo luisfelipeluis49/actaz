@@ -47,6 +47,8 @@ pub struct Deadline {
     pub calculation: Option<serde_json::Value>,
     #[default]
     pub soft_offset_days: i32,
+    #[default]
+    pub portal_visible: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -153,7 +155,7 @@ pub fn court_for(explicit: Option<&str>, legal_case: &LegalCase) -> CourtRef {
 
 /// Runs the engine and turns rule violations into pt-BR validation errors on the matching form field.
 pub async fn calculate_or_invalid(firm_id: i64, request: &DeadlineRequest) -> laravel::Result<Calculation> {
-    let calendar = calendar_for(firm_id, request).await?;
+    let calendar = Box::pin(calendar_for(firm_id, request)).await?;
     calendar.calculate(request).map_err(|error| {
         let field = match error {
             DeadlineError::ProceduralRequiresBusinessDays | DeadlineError::SubstantiveRequiresCalendarUnit => "unit",
@@ -185,12 +187,12 @@ pub async fn create_deadline_for_case_by(
     actor_id: Option<i64>,
     new: NewDeadline,
 ) -> laravel::Result<Deadline> {
-    let calculation = calculate_or_invalid(legal_case.firm_id, &new.request).await?;
+    let calculation = Box::pin(calculate_or_invalid(legal_case.firm_id, &new.request)).await?;
     let request = &new.request;
     let availability_date = (request.trigger_kind == TriggerKind::Availability).then_some(request.trigger_date);
     let stored_calculation = serde_json::to_value(&calculation)?;
 
-    let deadline = create!(Deadline {
+    let deadline = Box::pin(std::future::IntoFuture::into_future(create!(Deadline {
         firm_id: legal_case.firm_id,
         legal_case_id: legal_case.id,
         assignee_id: new.assignee_id,
@@ -213,10 +215,10 @@ pub async fn create_deadline_for_case_by(
         alternate_trigger_date: request.alternate_trigger.map(|a| a.date),
         calculation: Some(stored_calculation),
         soft_offset_days: i32::try_from(request.soft_offset_days).unwrap_or(0),
-    })
+    })))
     .await?;
 
-    record_activity(
+    Box::pin(record_activity(
         Some(deadline.firm_id),
         actor_id,
         "deadline.created",
@@ -230,7 +232,7 @@ pub async fn create_deadline_for_case_by(
             "rule_version": calculation.rule_version,
             "calendar_entries": calculation.calendar_entries,
         }),
-    )
+    ))
     .await?;
 
     Ok(deadline)

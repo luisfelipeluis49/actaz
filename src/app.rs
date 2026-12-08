@@ -1,11 +1,21 @@
+use std::sync::Arc;
+
 use laravel::foundation::ApplicationBuilder;
 use laravel::http::layer;
+use laravel::http::middleware::PreventRequestForgery;
 use laravel::{Application, inertia, model};
 use tower_http::compression::CompressionLayer;
 
-use crate::http::middleware::{HandleInertiaRequests, cache_build_assets, example_middleware};
+use crate::http::middleware::{HandleInertiaRequests, cache_build_assets, ensure_active_membership};
 use crate::models::User;
 use crate::routes;
+use crate::services::agent_runtime::RuntimeLlmOverride;
+use crate::services::agents::gemini::{GeminiTransport, NoNetworkGeminiTransport, ReqwestGeminiTransport};
+use crate::services::connectors::{ConnectorTransport, NoNetworkConnectorTransport, ReqwestConnectorTransport};
+use crate::services::whatsapp::{
+    NoNetworkWhatsappTransport, ReqwestWhatsappTransport, WhatsappClientOverride, WhatsappTransport,
+    WhatsappTransportOverride,
+};
 
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
@@ -18,6 +28,7 @@ pub fn configure() -> ApplicationBuilder {
             routing
                 .web(routes::web::routes)
                 .api(routes::api::routes)
+                .routes(routes::webhooks::routes)
                 .channels(routes::channels::routes)
                 .health("/up");
         })
@@ -28,6 +39,7 @@ pub fn configure() -> ApplicationBuilder {
                 "portal_login",
                 "portal_password",
                 "portal_notes",
+                "account_number",
                 // Domicílio API credentials and representatives' CPFs (#82)
                 "client_id",
                 "client_secret",
@@ -40,16 +52,83 @@ pub fn configure() -> ApplicationBuilder {
                 // Public CRM intake free text can include sensitive information (#112).
                 "message",
                 "summary",
+                "party_name",
+                "document",
+                "justification",
+                "waiver_reason",
+                // Proposal and fee-table forms carry confidential pricing and terms.
+                "terms",
+                "pricing",
+                "minimum_cents",
+                // Payment provider credentials and payer documents.
+                "api_key",
+                "client_secret",
+                "webhook_token",
+                "document",
+                // Client portal login tokens and OTP codes.
+                "code",
+                "token",
+                // 2FA & password fields (#74).
+                "recovery_code",
+                "current_password",
+                "new_password",
             ]);
         })
         .with_middleware(|middleware, _| {
             middleware
                 .append(cache_build_assets)
                 .append(layer(CompressionLayer::new()));
+            middleware.replace(PreventRequestForgery::new().except([
+                "/erp/juridico/documentos",
+                "/erp/juridico/prazos/*/protocolo",
+                "/adm/site-identity/*/theme/logo",
+                "/adm/site-identity/*/theme/favicon",
+                "/adm/lgpd/governanca/ripd",
+                "/portal/solicitacoes/*/upload",
+                "/webhooks/whatsapp",
+                "/webhooks/assinaturas/zapsign",
+            ]));
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests))
-                    .append(example_middleware);
+                    .append(ensure_active_membership);
             });
+        })
+        .with_services(|services| {
+            let transport: Arc<dyn GeminiTransport> =
+                if services.config().app.env == laravel::config::app::Environment::Testing {
+                    Arc::new(NoNetworkGeminiTransport)
+                } else {
+                    Arc::new(ReqwestGeminiTransport)
+                };
+            services.instance_as(transport);
+            let connector_transport: Arc<dyn ConnectorTransport> =
+                if services.config().app.env == laravel::config::app::Environment::Testing {
+                    Arc::new(NoNetworkConnectorTransport)
+                } else {
+                    Arc::new(ReqwestConnectorTransport)
+                };
+            services.instance_as(connector_transport);
+            services.instance(RuntimeLlmOverride(None));
+            let whatsapp_transport: Arc<dyn WhatsappTransport> =
+                if services.config().app.env == laravel::config::app::Environment::Testing {
+                    Arc::new(NoNetworkWhatsappTransport)
+                } else {
+                    Arc::new(ReqwestWhatsappTransport::new().expect("failed to build WhatsApp HTTP client"))
+                };
+            services.instance_as(whatsapp_transport);
+            services.instance(WhatsappClientOverride(None));
+            services.instance(WhatsappTransportOverride(None));
+            services.instance(crate::services::signing::SignerOverride::default());
+            if services.config().app.env == laravel::config::app::Environment::Production
+                && !services
+                    .config()
+                    .section::<crate::config::services::Whatsapp>()
+                    .is_meta_provider()
+            {
+                tracing::warn!(
+                    "WHATSAPP_PROVIDER is set to fake in production; WhatsApp Cloud API delivery is disabled"
+                );
+            }
         })
 }
 

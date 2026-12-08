@@ -62,6 +62,14 @@ pub struct Publication {
     pub last_seen_at: Timestamp,
     /// The text was scrubbed by the retention job, 5 years after the case's final archiving (#105, ADR 0019).
     pub content_purged_at: Option<Timestamp>,
+    #[default]
+    pub portal_visible: bool,
+    #[serde(skip)]
+    pub portal_summary_encrypted: Option<Encrypted<String>>,
+    #[serde(skip)]
+    pub portal_summary_draft_encrypted: Option<Encrypted<String>>,
+    pub portal_summary_approved_by_id: Option<i64>,
+    pub portal_summary_approved_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -193,6 +201,10 @@ impl Publication {
         if sealed != self.sealed_content.is_some() {
             let content = self.content();
             self.write_content(content, sealed).await?;
+        }
+        if sealed {
+            crate::services::rag::purge_source(self.firm_id, crate::models::rag_chunk::SOURCE_PUBLICATION, self.id)
+                .await?;
         }
         PublicationRevision::sync_sealing(self.firm_id, self.id, sealed).await
     }

@@ -1,6 +1,8 @@
 use app::models::{Contact, Firm, FirmUser, LegalCase, Profile, User};
 use app::seeders;
-use app::services::agents::{AgentMessage, FakeLlmProvider, LlmProvider, ModelTier};
+use app::services::agents::{
+    AgentMessage, AgentTurn, CompletionRequest, FakeLlmProvider, LlmProvider, MessageRole, ModelTier,
+};
 use app::services::whatsapp::{FakeWhatsappClient, WhatsappClient};
 use app::support::money::Money;
 use laravel::model::{create, update};
@@ -89,7 +91,10 @@ async fn cross_tenant_reads_and_writes_are_blocked(app: Application) -> laravel:
     // Firm A admin cannot mutate Firm B membership
     app.patch(format!("/adm/users/{}", membership_b.id))
         .acting_as(&admin_a)
-        .form([("profile_id", collaborator_profile.id.to_string())])
+        .form([
+            ("profile_id", collaborator_profile.id.to_string()),
+            ("revision", membership_b.revision.to_string()),
+        ])
         .await
         .assert_not_found();
 
@@ -132,7 +137,10 @@ async fn rbac_restricts_admin_users_page_and_logs_profile_updates(app: Applicati
     // Administrator can update collaborator's profile and activity_log is written
     app.patch(format!("/adm/users/{}", collaborator_membership.id))
         .acting_as(&admin_a)
-        .form([("profile_id", supervised_profile.id.to_string())])
+        .form([
+            ("profile_id", supervised_profile.id.to_string()),
+            ("revision", collaborator_membership.revision.to_string()),
+        ])
         .await
         .assert_redirect();
 
@@ -222,14 +230,14 @@ async fn login_dispatches_activity_log_event(app: Application) -> laravel::Resul
 async fn fake_services_and_money_formatting_work(_app: Application) -> laravel::Result<()> {
     let llm = FakeLlmProvider;
     let completion = llm
-        .complete(
-            ModelTier::Fast,
-            &[AgentMessage {
-                role: "user".into(),
-                content: "Olá".into(),
-            }],
-        )
-        .await?;
+        .complete(&CompletionRequest {
+            tier: ModelTier::Fast,
+            turns: vec![AgentTurn::Message(AgentMessage::text(MessageRole::User, "Olá"))],
+            tools: Vec::new(),
+            options: Default::default(),
+        })
+        .await
+        .map_err(|error| laravel::Error::msg(error.to_string()))?;
     assert_eq!(completion.model, "fake-fast-v1");
     assert!(completion.content.contains("Olá"));
 
@@ -857,11 +865,12 @@ async fn crm_interactions_limit_collaborators_to_administrative_work(app: Applic
             response.assert_invalid(&["kind"]);
         }
     }
+    // A supervised member must link the entry to an opportunity they assist (ADR 0032).
     app.post(&store)
         .acting_as(&supervised)
         .form(INTERACTION)
         .await
-        .assert_forbidden();
+        .assert_invalid(&["opportunity_id"]);
     let response = app.get(&detail).acting_as(&collaborator).await;
     let inertia = response.assert_ok().assert_inertia();
     inertia

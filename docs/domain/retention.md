@@ -38,7 +38,7 @@ Lei 13.709/2018 (LGPD), https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018
 or reopened (`active`, `suspended`) while keeping an old `closed_on`, is never purged.
 
 "Five years" is civil-calendar arithmetic (no court calendar, no business days; this is not a procedural deadline,
-so the deadline engine is not involved). A period anchored on 29/02 ends on 28/02. Data is kept through the last day of
+so the deadline engine is not involved). A period anchored on 29/02 ends on 01/03 when the destination year has no 29/02 (Civil Code art. 132 §3º). Data is kept through the last day of
 the period and purged from the next day on. Dates are America/Sao_Paulo; timestamps are compared by their São Paulo
 date.
 
@@ -54,6 +54,15 @@ date.
 | Domicílio communications with no case (#82, J6) | 5 years after the client contract ended (`domicilio_clients.contract_ended_on`) | Daily job, the same way. |
 | Domicílio API credentials (#82, J6) | none | Hard delete on revocation and when the contract end date is recorded; monitoring stops. |
 | Domicílio administrative log (`activity_log`, `domicilio.admin.*`) | 5 years after each operation | Daily job deletes those rows only. |
+| Case-linked Vault documents and filing proofs (#59, ADR 0047) | 5 years after the case's final archiving | The daily job and accepted case-erasure request finish pending legacy-source cleanup, then destroy wrapped keys and Vault metadata and mark linked filing proofs erased in the same transaction. Proof readers return `410 Documento eliminado`; migration and key rotation skip tombstones. The object is unlinked, then deleted; the daily orphan sweep retries a storage deletion that failed. A proof with pending migration cleanup remains linked for the next run. |
+| Client Portal tokens, sessions, and audit logs (#62, ADR 0058) | Tokens/sessions: 24h after expiry/revocation; audit log: 5 years | Daily job `SweepPortal` (`portal.sweep`) deletes expired/consumed `portal_login_tokens` and expired/revoked `portal_sessions` older than 24 hours, and purges `portal_audit_logs` older than 5 years under `actaz.erasure = 'on'`. |
+| WhatsApp webhook events, messages, and threads (#61, ADR 0060) | Processed webhook events: 30 days; messages and inactive threads: 24 months (documented default) | Daily job `SweepWhatsapp` (`whatsapp.sweep`) deletes processed `whatsapp_webhook_events` older than 30 days, `whatsapp_messages` older than 24 months, inactive `whatsapp_threads` older than 24 months with no remaining messages, and `whatsapp_hourly_turn_caps` buckets older than 24 hours. |
+| LGPD data-subject request register and export packages (#76, ADR 0063) | Export ZIP: 7 days; request register & responses: 5 years | Daily job `ApplyRetention` (`lgpd_requests::purge_expired`) expires and erases Vault export ZIPs past 7 days, and after 5 years pseudonymizes `data_subject_requests` (`contact_id = NULL`, clears encrypted verification/reason/response fields, sets `pseudonymized_at`) and clears `summary_encrypted` on `data_subject_request_events`. |
+| Firm member invitations (`firm_user.invite_token_hash`) | 7 days (expiry) or until accepted/cancelled | SHA-256 hash cleared on acceptance or cancellation ([ADR 0062](../adr/0062-user-lifecycle-revocation-sod.md)). |
+| Access reviews (`access_reviews`) | Append-only audit record | Trigger blocks `UPDATE`/`DELETE`/`TRUNCATE` ([ADR 0062](../adr/0062-user-lifecycle-revocation-sod.md)). |
+| Confidential access logs (`confidential_access_logs`, #74, ADR 0064) | 5 years after access or after the linked case's final archiving, whichever is later | Daily job `ApplyRetention` deletes expired rows under `actaz.erasure = 'on'`; member removal pseudonymizes `user_id` -> `NULL` and sets `user_pseudonym`. |
+| User 2FA secrets (`user_two_factor`, #74, ADR 0064) | Deleted on member removal when no active firm membership remains | `services::member_removal::remove` hard-deletes `user_two_factor` when `!still_active`. |
+| GED document categories (`vault_retention_policies`, #65, ADR 0065) | Per-category firm policy (`petition`, `evidence`, `power_of_attorney`, `contract`, `receipt`: 5-year legal floor; `other`: 1-year floor / 5-year default; case-linked documents keep the 5-year case-closure rule from ADR 0019). *Floors & defaults to be validated by a lawyer before launch.* | Computed at archiving or case closure (`retention_ends_on`); blocked by manual or case legal hold and open #76 LGPD erasure requests. Past due documents enter the `/adm/eliminacao-documentos` queue for two-person disposal (`documentos.descartar`), writing an immutable `vault_disposal_terms` record (IDs & SHA-256 hashes only) and erasing Vault objects, wrapped keys, and all `vault_document_versions` while keeping `vault_document_lifecycle_logs` and the disposal term. |
 
 Not covered by #81 F5, so kept for now: the rest of the activity log, case dossiers, deadlines, hearings, contacts.
 
@@ -64,13 +73,26 @@ registered yet. Once a lawyer links one to a case, that case's 5-year clock appl
 has no case to anchor the clock and is kept. `TODO(legal)`: a period for never-linked publications is not set by #81
 F5; it goes to the next AI review round.
 
+Obligation records for documents and contracts ([ADR 0067](../adr/0067-expiration-and-obligation-alerts.md), #68) follow their links:
+
+| Data | Period | How |
+| --- | --- | --- |
+| Obligations linked to a case (`document_obligations`, with history and alert claims) | Until the case is finally archived and its 5-year period ends | The retention job deletes them with the case; history and alert claims cascade. |
+| Obligations of a contact | Until the contact is erased | Erasure replaces the title and notes with `[removido]`, cuts the contact link and clears the history reasons. |
+| Obligations of an erased Vault document | Until the document is erased | Erasure replaces the title and notes with `[removido]` and cuts the document link; the date and status remain. |
+
+Electronic signature records ([ADR 0068](../adr/0068-electronic-signatures.md), #67) follow the document: the signed version is a Vault version (ADR 0065); the request keeps its status and digest after the document is erased; signer names and e-mails are scrubbed when their contact is erased. The provider keeps its own copy, which ActaZ cannot delete yet.
+| Obligations of a removed member | Until the firm's own retention or erasure | The member leaves responsibility (admins are told to reassign), and history actors become pseudonyms. |
+| In-app notifications of obligations (`in_app_notifications`) | As for in-app notifications | They carry only the kind, date and days left, never the title, notes or document content. |
+
 ## 3. The retention job
 
 `ApplyRetention` (`retention.apply`), daily at 08:00 UTC (05:00 in São Paulo), `on_one_runner`, without overlapping.
 It calls `services::retention::purge(today)`, which runs in **one transaction** with `set_config('actaz.erasure', 'on',
 true)` (transaction-local), and logs its counts through `tracing` (`publications_scrubbed`, `revisions_deleted`,
-`reveal_logs_deleted`, `views_deleted`, and the Domicílio's `domicilio_communications_deleted`,
-`domicilio_openings_deleted`, `domicilio_admin_logs_deleted`). Never content, sealed or not, and nothing in the activity log. It is
+`reveal_logs_deleted`, `views_deleted`, the Domicílio's `domicilio_communications_deleted`,
+`domicilio_openings_deleted`, `domicilio_admin_logs_deleted`, and `vault_documents_erased`). Never content, sealed or
+not, and nothing in the activity log. It is
 idempotent: a second run on the same day purges nothing.
 
 ## 4. Removing a member (soft delete and pseudonymization, F5 item 7, I11)
@@ -125,3 +147,26 @@ never holds the requester's identity or case text.
 2. An erasure request after the period purges the data that has a period (publication texts, views). Whether the case
    dossier itself (title, parties, deadlines) must then be erased is not decided in #81; it is kept.
 3. Periods for data not covered by #81 F5 (the rest of the activity log, dossiers, contacts and leads).
+
+## CRM contacts and conflict records
+
+The CRM sweep runs daily at 03:30 São Paulo time. It uses civil dates and acts on the due date or later. Civil Code art. 132 §3º uses the same day number or the following day when the destination month lacks that number.
+
+| Record | Due date | Treatment |
+| --- | --- | --- |
+| Lead with only lost opportunities | Six months after the latest loss | Erase CRM personal data. |
+| Lead with open opportunities | Six months after the later of contact creation and last interaction | Mark open opportunities lost with `sem_retorno`, then erase CRM personal data. |
+| Client with no open opportunities and all linked cases closed or archived with closure dates | Five years after the latest linked case closure | Anonymize the contact in place and erase CRM personal data. |
+| Lead erasure request | Immediately | An administrator or eligible lawyer can submit the request. A contact linked to Law or Domicílio is protected from deletion to preserve those records. |
+| Minimal ex-lead conflict record | Five years after erasure | Purge the record. |
+| Minimal ex-client conflict record | Indefinitely while the firm exists | Keep only for conflict screening when an opportunity has an opposing party or the client has a linked legal case. |
+
+A contact is a client for retention if its type is `client` or it has a won opportunity. A client without a linked case or with a case outside the final statuses has no computable due date. Client erasure requests are refused under LGPD arts. 7º VI and 16 I. The five-year client rule uses [EOAB arts. 25 and 25-A](https://www.planalto.gov.br/ccivil_03/leis/l8906.htm) and [Civil Code art. 206 §5º II](https://www.planalto.gov.br/ccivil_03/leis/2002/l10406compilada.htm).
+
+Erasure removes interactions, consent records, follow-ups, intake checklists, proposals, opposing parties and clearances. The client contact ID survives with a generic name, cleared personal fields and an anonymization timestamp. Linked legal records and M1 retention remain governed by their own retention rules. Audit events retain IDs, the processing basis and a conflict-record flag.
+
+When a lead disclosed an opposing party or had a proposal issued, CRM retains one conflict record with the encrypted subject and opposing-party names, encrypted document numbers and keyed indexes where available, normalized opposing-party name keys, triage date, erasure date and purge date. Administrators can open the record. Screening exposes the source and match type and withholds names. The record serves conflict screening under LGPD arts. 7º VI and 16 I and CED arts. 19–21. It carries no commercial contact details or follow-ups.
+
+When an anonymized former client had an opposing party on an opportunity or any linked legal case, CRM keeps one `ex_cliente` conflict record with the encrypted client identity, encrypted opposing-party names and documents with keyed indexes where available, normalized opposing-party name keys, triage and anonymization dates, and engagement start/end years. Sealed cases qualify the client but their counterparties are not copied; the existing case-screening path preserves visibility and disclosure controls. It has no purge date and is used only for conflict screening while the firm exists. This follows the #81 M3 round Q24 decision under CED arts. 19–21 and 35–36 and LGPD arts. 7º II and 16 I. The daily purge applies only to `ex_lead` records.
+
+The routine applies LGPD arts. 15 I and 16 I and IV at the end of processing and art. 18 VI for lead requests. Under LGPD arts. 12 and 16 IV, funnel reporting retains only aggregate counts grouped by firm, opportunity creation month, practice area, acquisition channel, outcome, structured loss reason and assignee membership.

@@ -1,3 +1,4 @@
+import IntakePracticeArea from '../../components/crm/IntakePracticeArea';
 import { useForm } from '@inertiajs/react';
 import { IntakeOptIn, PrivacyAcknowledgment, SensitiveDataNotice } from '../../components/crm/IntakeConsent';
 import { websiteIntakeOptions } from '../../i18n/crm';
@@ -29,6 +30,7 @@ const mapDirectionsUrl = `https://www.google.com/maps/dir/?api=1&destination=${m
 
 export default function Contact({ publicIdentity }: { publicIdentity: PublicIdentity | null }) {
     const form = useForm({
+        practice_area: 'outro',
         first_name: '',
         last_name: '',
         phone: '',
@@ -144,6 +146,11 @@ export default function Contact({ publicIdentity }: { publicIdentity: PublicIden
                                         />
                                     </Field>
                                 </div>
+                                <IntakePracticeArea
+                                    value={data.practice_area}
+                                    onChange={(value) => setData('practice_area', value)}
+                                    error={errors.practice_area}
+                                />
                                 <SensitiveDataNotice id="sensitive-data-notice" />
                                 <IntakeOptIn
                                     purpose="service_sensitive_data"

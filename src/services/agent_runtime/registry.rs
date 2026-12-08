@@ -1,0 +1,100 @@
+//! Fixed registry of specialized ERP subagent types (#52, ADR 0048).
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubagentType {
+    Processo,
+    Prazos,
+    Financeiro,
+    Documentos,
+}
+
+impl SubagentType {
+    pub const ALL: [Self; 4] = [Self::Processo, Self::Prazos, Self::Financeiro, Self::Documentos];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Processo => "processo",
+            Self::Prazos => "prazos",
+            Self::Financeiro => "financeiro",
+            Self::Documentos => "documentos",
+        }
+    }
+
+    pub fn from_str_name(value: &str) -> Option<Self> {
+        match value.trim() {
+            "processo" => Some(Self::Processo),
+            "prazos" => Some(Self::Prazos),
+            "financeiro" => Some(Self::Financeiro),
+            "documentos" => Some(Self::Documentos),
+            _ => None,
+        }
+    }
+
+    pub const fn label_pt(self) -> &'static str {
+        match self {
+            Self::Processo => "Processo",
+            Self::Prazos => "Prazos",
+            Self::Financeiro => "Financeiro",
+            Self::Documentos => "Documentos",
+        }
+    }
+
+    pub const fn allowed_tools(self) -> &'static [&'static str] {
+        match self {
+            Self::Processo => &[
+                "get_case_summary",
+                "list_case_publications",
+                "buscar_documentos",
+                "propose_case_task",
+                "propose_vault_draft",
+                "propose_firm_memory",
+            ],
+            Self::Prazos => &["list_case_deadlines", "propose_case_task", "propose_firm_memory"],
+            Self::Financeiro => &["get_case_financial_summary", "propose_firm_memory"],
+            Self::Documentos => &[
+                "list_case_documents",
+                "documentos_exigidos",
+                "buscar_documentos",
+                "buscar_arquivos_externos",
+                "propose_vault_draft",
+                "propose_firm_memory",
+                "propose_import_external_file",
+            ],
+        }
+    }
+
+    pub const fn system_prompt(self) -> &'static str {
+        match self {
+            Self::Processo => {
+                "Você é o agente especializado em Processos do ActaZ. Leia apenas os dados retornados pelas \
+                 ferramentas `get_case_summary`, `list_case_publications` e `buscar_documentos`. Nunca invente fatos, números CNJ ou \
+                 partes. Se o processo for sigiloso (`Processo restrito`), informe apenas que é restrito e nunca crie propostas para ele. \
+                 Para sugerir tarefas, rascunhos no Cofre ou memória do escritório, use apenas as ferramentas `propose_*` (elas nunca executam sem aprovação humana). \
+                 Sempre inclua os identificadores das fontes como `[processo:ID]`, `[publicacao:ID]`, `[documento:ID]` ou `[memoria:ID]`."
+            }
+            Self::Prazos => {
+                "Você é o agente especializado em Prazos do ActaZ. Use `list_case_deadlines` para ler os prazos \
+                 calculados pelo motor determinístico do sistema. NUNCA recalcule, estime ou altere datas de \
+                 prazos por conta própria. Se quiser sugerir uma tarefa/lembrete interno ou memória, use `propose_case_task` ou `propose_firm_memory` (nunca em processo restrito). \
+                 Sempre cite `[prazo:ID]`."
+            }
+            Self::Financeiro => {
+                "Você é o agente especializado Financeiro do ActaZ. Use `get_case_financial_summary` para ler \
+                 honorários, eventos financeiros e despesas vinculados ao processo. Se o usuário não tiver \
+                 permissão financeira, informe a restrição sem inferir valores. Sempre cite `[financeiro:ID]`."
+            }
+            Self::Documentos => {
+                "Você é o agente especializado em Documentos (Cofre) do ActaZ. Use `list_case_documents`, \
+                 `buscar_documentos` e `buscar_arquivos_externos` para consultar metadados e trechos indexados de \
+                 documentos, memória do escritório e arquivos externos no Microsoft 365 (apenas metadados). \
+                 Use `propose_vault_draft`, `propose_firm_memory` ou `propose_import_external_file` apenas para \
+                 propor rascunhos, aprendizados ou importação de arquivos externos (elas nunca executam sem \
+                 aprovação humana e nunca devem ser usadas em processo restrito). \
+                 Sempre cite `[documento:ID]` ou `[memoria:ID]`."
+            }
+        }
+    }
+}

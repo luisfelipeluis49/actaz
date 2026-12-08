@@ -11,7 +11,28 @@ interface Controller {
     uses_institutional_email: boolean;
 }
 
-export default function Privacy({ controller }: { controller: Controller | null }) {
+interface AssistantTransfer {
+    mechanism: string | null;
+    destination_countries: string | null;
+}
+
+interface DpoContact {
+    name: string | null;
+    email: string | null;
+    phone: string | null;
+}
+
+export default function Privacy({
+    controller,
+    dpo,
+    assistantEnabled,
+    assistantTransfer,
+}: {
+    controller: Controller | null;
+    dpo: DpoContact | null;
+    assistantEnabled: boolean;
+    assistantTransfer: AssistantTransfer | null;
+}) {
     const email = controller?.uses_institutional_email ? firm.email : controller?.email;
     const phone = controller?.phone;
     return (
@@ -27,21 +48,57 @@ export default function Privacy({ controller }: { controller: Controller | null 
                                 ? `${controller.name} recebe os dados enviados pelos formulários deste site.`
                                 : 'O escritório recebe os dados enviados pelos formulários deste site.'}
                         </p>
+                        {dpo && (dpo.name || dpo.email || dpo.phone) && (
+                            <p className="mt-4 text-sm text-ink">
+                                Encarregado pelo tratamento de dados (DPO):{' '}
+                                {[dpo.name, dpo.email, dpo.phone].filter(Boolean).join(' · ')}
+                            </p>
+                        )}
                     </section>
                     <section className="mb-10">
                         <h2 className={cx(type.h5, 'mb-4 text-ink-strong')}>Assistente do site</h2>
                         <p>
-                            Se você concluir a triagem no assistente, ele envia nome, e-mail, assunto e descrição para
-                            que o escritório responda à solicitação. Esses dados são registrados como contato do tipo
-                            lead. Os dados da triagem não são enviados ao provedor do modelo de linguagem.
+                            {assistantEnabled
+                                ? siteIdentityText.assistantPrivacy.enabled
+                                : siteIdentityText.assistantPrivacy.disabled}
                         </p>
                         <p className="mt-4">
-                            Para responder às perguntas, o servidor do escritório envia a pergunta e as últimas
-                            mensagens da conversa ao Gemini, modelo de linguagem do Google, junto com as informações
-                            públicas deste site. O Google trata esse conteúdo conforme os termos da API do Gemini e pode
-                            usá-lo para melhorar seus produtos. O escritório registra cada pergunta, a resposta e o
-                            modelo usado, para controle de qualidade e auditoria. Não escreva dados pessoais ou detalhes
-                            do seu caso no assistente; para isso, use o botão “Prefiro falar com a equipe”.
+                            {siteIdentityText.assistantPrivacy.disclosureLead}{' '}
+                            {siteIdentityText.assistantPrivacy.content} {siteIdentityText.assistantPrivacy.processor}{' '}
+                            {siteIdentityText.assistantPrivacy.destination}{' '}
+                            {assistantTransfer?.destination_countries
+                                ? siteIdentityText.assistantPrivacy.destinationConfigured +
+                                  ' ' +
+                                  assistantTransfer.destination_countries +
+                                  '.'
+                                : siteIdentityText.assistantPrivacy.destinationMissing}{' '}
+                            {assistantTransfer?.mechanism
+                                ? siteIdentityText.assistantPrivacy.transfer +
+                                  ' ' +
+                                  siteIdentityText.assistantSettings.mechanismOption
+                                : siteIdentityText.assistantPrivacy.transferMissing}{' '}
+                            {siteIdentityText.assistantPrivacy.audit} {siteIdentityText.assistantPrivacy.warning}
+                        </p>
+                        <p className="mt-4 text-sm">
+                            {siteIdentityText.assistantPrivacy.sources}{' '}
+                            <a className="underline" href="https://ai.google.dev/gemini-api/terms">
+                                {siteIdentityText.assistantPrivacy.paidTermsLink}
+                            </a>
+                            {' · '}
+                            <a className="underline" href="https://business.safety.google/processorterms/">
+                                {siteIdentityText.assistantPrivacy.processorTermsLink}
+                            </a>
+                            {' · '}
+                            <a className="underline" href="https://datacenters.google/locations/">
+                                {siteIdentityText.assistantPrivacy.destinationLocationsLink}
+                            </a>
+                            {' · '}
+                            <a
+                                className="underline"
+                                href="https://www.gov.br/anpd/pt-br/acesso-a-informacao/institucional/atos-normativos/regulamentacoes_anpd/resolucao-cd-anpd-no-19-de-23-de-agosto-de-2024"
+                            >
+                                {siteIdentityText.assistantPrivacy.anpdResolutionLink}
+                            </a>
                         </p>
                     </section>
                     <section className="mb-10">
@@ -94,6 +151,40 @@ export default function Privacy({ controller }: { controller: Controller | null 
                             )}
                             {!email && !phone && <> {siteIdentityText.fallbackRevocation}</>}
                         </p>
+                    </section>
+                    <section className="mb-10">
+                        <h2 className={cx(type.h5, 'mb-4 text-ink-strong')}>Seus direitos</h2>
+                        <p>
+                            Você pode exercer os direitos previstos nos arts. 17 e 18 da LGPD por estes canais de
+                            privacidade:
+                        </p>
+                        <ul className="mt-3 list-disc pl-6">
+                            {email && (
+                                <li>
+                                    <a
+                                        className="underline [overflow-wrap:anywhere]"
+                                        href={`mailto:${email.split('@').map(encodeURIComponent).join('@')}`}
+                                    >
+                                        {email}
+                                    </a>
+                                </li>
+                            )}
+                            {phone && (
+                                <li>
+                                    <a className="underline" href={`tel:${phone}`}>
+                                        {phone}
+                                    </a>
+                                </li>
+                            )}
+                            {!email && !phone && <li>{siteIdentityText.fallbackRevocation}</li>}
+                            <li>
+                                <a className="underline" href="/contato">
+                                    Formulário de contato do escritório
+                                </a>{' '}
+                                (ou, para clientes com acesso ativo, pela área «Meus dados» no Portal do Cliente).
+                            </li>
+                            <li>{siteIdentityText.assistantPrivacy.petition}</li>
+                        </ul>
                     </section>
                     <section className="mb-10">
                         <h2 className={cx(type.h5, 'mb-4 text-ink-strong')}>Mapa e conteúdo externo</h2>

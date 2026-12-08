@@ -16,7 +16,7 @@ pub async fn cancel_follow_ups_on_reply(event: Event<ContactInteractionLogged>) 
             event.firm_id,
             Scope::Contact(event.contact_id),
             CANCEL_REPLIED,
-            Some(event.actor_user_id),
+            event.actor_user_id,
         )
         .await?;
     }

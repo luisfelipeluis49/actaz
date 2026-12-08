@@ -42,7 +42,7 @@ case; and every view of a sealed case is logged. Behaviour: `docs/domain/sealed-
 4. **An append-only view log.** `sealed_case_views (firm_id, legal_case_id, user_id, surface, viewed_at)` holds ids
    and a surface name only, never case text. It is written by `SealedCaseView::record`: one insert per page view of a
    sealed case's own pages (dossier, edit form, deadline page, filing-proof download, publication, publication
-   review), after the visibility and policy checks, and never for unsealed cases. The insert is in the handlers, not
+   review, and authorized CRM conflict reports as described in [ADR 0025](0025-crm-conflict-check.md)), after the visibility and policy checks, and never for unsealed cases. The insert is in the handlers, not
    in `find_visible`, which also runs on POSTs and in loops. A trigger rejects `UPDATE` and `DELETE`, and the foreign
    keys have no `ON DELETE` action. The latest 50 views are shown on the dossier panel to whoever can see the case.
 

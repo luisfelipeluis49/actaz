@@ -52,6 +52,7 @@ pub async fn store(
 
     update!(legal_case {
         secrecy_lifted_on: Some(input.lifted_on),
+        secrecy_lifted_by_user_id: Some(user.id),
         secrecy_lift_decision: Some(input.decision),
     })
     .await?;

@@ -5,16 +5,19 @@
 use laravel::time::{Timestamp, civil};
 use serde::Serialize;
 
+use crate::models::confidentiality::{ConfidentialAccessLog, ConfidentialAccessRow};
 use crate::models::court_credential::{CourtCredential, CourtCredentialPolicy};
 use crate::models::sealed_case_view::ViewLogRow;
 use crate::models::{
-    CaseMember, CaseMemberPolicy, FirmUser, LegalCase, LegalCasePolicy, SealedCaseView, SealedCaseViewPolicy, User,
+    BreakGlassRequest, CaseMember, CaseMemberPolicy, ConfidentialAccessLogPolicy, FirmUser, LEVEL_CONFIDENCIAL,
+    LegalCase, LegalCasePolicy, SealedCaseView, SealedCaseViewPolicy, User,
 };
 use crate::services::retention;
 
 #[derive(Serialize)]
 pub struct Confidentiality {
     is_sealed: bool,
+    confidentiality_level: String,
     /// Sigilo estrito (#99): only the allow-list sees the case, partners included.
     strict_seal: bool,
     /// The user may turn strict secrecy on or off (`LegalCasePolicy::manage_strict_seal`).
@@ -23,6 +26,10 @@ pub struct Confidentiality {
     strict_needs_membership: bool,
     /// Latest views of the sealed case (newest first, ids resolved to names). Empty for an unsealed case.
     views: Vec<ViewLogRow>,
+    /// Latest confidential access logs (#74).
+    confidential_views: Vec<ConfidentialAccessRow>,
+    /// Pending break-glass requests for this case (empty if sealed).
+    break_glass_requests: Vec<BreakGlassCaseRow>,
     can_manage_members: bool,
     members: Vec<MemberRow>,
     /// Active firm members not yet on the allow-list; only filled for users who may manage it.
@@ -38,6 +45,17 @@ pub struct Confidentiality {
     can_handle_erasure: bool,
     /// Last day of the case's 5-year retention period, once it was finally archived (`services::retention`).
     retention_until: Option<civil::Date>,
+}
+
+#[derive(Serialize)]
+struct BreakGlassCaseRow {
+    id: i64,
+    requester_name: String,
+    justification: String,
+    status: String,
+    expires_at: Option<Timestamp>,
+    revision: i64,
+    created_at: Timestamp,
 }
 
 #[derive(Serialize)]
@@ -67,11 +85,41 @@ pub async fn for_case(user: &User, legal_case: &LegalCase) -> laravel::Result<Co
     let mut members = Vec::new();
     let mut candidates = Vec::new();
     let mut views = Vec::new();
+    let mut confidential_views = Vec::new();
+    let mut break_glass_requests = Vec::new();
     let can_manage_strict = LegalCasePolicy::manage_strict_seal(user, legal_case).await;
     let strict_needs_membership = legal_case.is_sealed
         && !can_manage_strict
         && LegalCasePolicy::manage_sealed(user, legal_case.firm_id).await
         && !CaseMember::is_member(legal_case.id, user.id).await?;
+    if !legal_case.is_sealed && legal_case.confidentiality_level == LEVEL_CONFIDENCIAL {
+        if ConfidentialAccessLogPolicy::view_for_case(user, legal_case).await {
+            confidential_views = ConfidentialAccessLog::latest_for_case(legal_case.firm_id, legal_case.id).await?;
+        }
+        let bg_rows = BreakGlassRequest::query()
+            .filter(
+                BreakGlassRequest::firm_id.eq(legal_case.firm_id) & BreakGlassRequest::legal_case_id.eq(legal_case.id),
+            )
+            .order_by(BreakGlassRequest::id.desc())
+            .limit(20)
+            .get()
+            .await?;
+        for bg in bg_rows {
+            let requester_name = User::find(bg.requester_user_id)
+                .await?
+                .map(|u| u.name)
+                .unwrap_or_else(|| "Usuário".to_string());
+            break_glass_requests.push(BreakGlassCaseRow {
+                id: bg.id,
+                requester_name,
+                justification: bg.justification_encrypted.as_str().to_string(),
+                status: bg.status,
+                expires_at: bg.expires_at,
+                revision: bg.revision,
+                created_at: bg.created_at,
+            });
+        }
+    }
     if legal_case.is_sealed {
         if SealedCaseViewPolicy::view_for_case(user, legal_case).await {
             views = SealedCaseView::latest_for(legal_case).await?;
@@ -126,10 +174,13 @@ pub async fn for_case(user: &User, legal_case: &LegalCase) -> laravel::Result<Co
 
     Ok(Confidentiality {
         is_sealed: legal_case.is_sealed,
+        confidentiality_level: legal_case.effective_confidentiality_level().to_string(),
         strict_seal: legal_case.strict_seal,
         can_manage_strict,
         strict_needs_membership,
         views,
+        confidential_views,
+        break_glass_requests,
         can_manage_members,
         members,
         candidates,

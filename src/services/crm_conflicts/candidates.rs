@@ -1,0 +1,168 @@
+use laravel::crypt::Encrypted;
+use laravel::db::{self, query};
+
+use crate::models::legal_case::CaseText;
+
+#[derive(db::FromRow)]
+pub(super) struct Candidate {
+    pub(super) id: i64,
+    pub(super) contact_id: Option<i64>,
+    pub(super) name: Option<String>,
+    pub(super) name_key: Option<String>,
+    pub(super) document_index: Option<String>,
+    pub(super) sealed: bool,
+    former_name: Option<Encrypted<String>>,
+    is_client: bool,
+    sealed_text: Option<Encrypted<CaseText>>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Source {
+    Contact,
+    LeadOpponent,
+    CaseOpponent,
+    CaseClient,
+    FormerLead,
+    FormerLeadOpponent,
+    FormerClient,
+    FormerClientOpponent,
+}
+
+impl Source {
+    pub(super) const ALL: [Self; 8] = [
+        Self::CaseClient,
+        Self::CaseOpponent,
+        Self::Contact,
+        Self::LeadOpponent,
+        Self::FormerLead,
+        Self::FormerLeadOpponent,
+        Self::FormerClient,
+        Self::FormerClientOpponent,
+    ];
+
+    pub(super) fn is_case(self) -> bool {
+        matches!(self, Self::CaseOpponent | Self::CaseClient)
+    }
+
+    pub(super) fn is_opponent(self) -> bool {
+        matches!(
+            self,
+            Self::LeadOpponent | Self::FormerLeadOpponent | Self::FormerClientOpponent
+        )
+    }
+
+    pub(super) fn is_record(self) -> bool {
+        matches!(
+            self,
+            Self::FormerLead | Self::FormerLeadOpponent | Self::FormerClient | Self::FormerClientOpponent
+        )
+    }
+
+    pub(super) fn label(self, candidate: &Candidate) -> &'static str {
+        match self {
+            Self::Contact if candidate.is_client => "client",
+            Self::Contact => "lead",
+            Self::LeadOpponent => "lead_opponent",
+            Self::CaseOpponent => "case_opponent",
+            Self::CaseClient => "case_client",
+            Self::FormerLead | Self::FormerLeadOpponent => "former_lead_record",
+            Self::FormerClient | Self::FormerClientOpponent => "former_client_record",
+        }
+    }
+}
+
+pub(super) async fn candidate_page(
+    source: Source,
+    firm_id: i64,
+    contact_id: i64,
+    cursor: i64,
+    limit: i64,
+) -> laravel::Result<Vec<Candidate>> {
+    match source {
+        Source::FormerLead => query!(
+            "SELECT id, NULL::bigint AS contact_id, NULL::text AS name, NULL::text AS name_key,
+                    subject_document_index AS document_index, false AS sealed, NULL::text AS sealed_text,
+                    false AS is_client, subject_name AS former_name
+             FROM crm_conflict_records WHERE firm_id = {firm_id} AND kind = 'ex_lead'
+               AND id > {cursor} ORDER BY id LIMIT {limit}"
+        ),
+        Source::FormerLeadOpponent => query!(
+            "SELECT r.id, NULL::bigint AS contact_id, NULL::text AS name, p.value->>'name_key' AS name_key,
+                    p.value->>'document_index' AS document_index, false AS sealed, NULL::text AS sealed_text,
+                    false AS is_client, NULL::text AS former_name
+             FROM (SELECT id, opposing_parties FROM crm_conflict_records
+                   WHERE firm_id = {firm_id} AND kind = 'ex_lead' AND id > {cursor}
+                     AND jsonb_array_length(opposing_parties) > 0
+                   ORDER BY id LIMIT {limit}) r
+             CROSS JOIN LATERAL jsonb_array_elements(r.opposing_parties) p
+             ORDER BY r.id"
+        ),
+        Source::FormerClient => query!(
+            "SELECT id, NULL::bigint AS contact_id, NULL::text AS name, NULL::text AS name_key,
+                    subject_document_index AS document_index, false AS sealed, NULL::text AS sealed_text,
+                    false AS is_client, subject_name AS former_name
+             FROM crm_conflict_records WHERE firm_id = {firm_id} AND kind = 'ex_cliente'
+               AND id > {cursor} ORDER BY id LIMIT {limit}"
+        ),
+        Source::FormerClientOpponent => query!(
+            "SELECT r.id, NULL::bigint AS contact_id, NULL::text AS name, p.value->>'name_key' AS name_key,
+                    p.value->>'document_index' AS document_index, false AS sealed, NULL::text AS sealed_text,
+                    false AS is_client, NULL::text AS former_name
+             FROM (SELECT id, opposing_parties FROM crm_conflict_records
+                   WHERE firm_id = {firm_id} AND kind = 'ex_cliente' AND id > {cursor}
+                     AND jsonb_array_length(opposing_parties) > 0 ORDER BY id LIMIT {limit}) r
+             CROSS JOIN LATERAL jsonb_array_elements(r.opposing_parties) p
+             ORDER BY r.id"
+        ),
+        Source::Contact => query!(
+            "SELECT c.id, c.id AS contact_id, c.name, NULL::text AS name_key, NULL::text AS document_index,
+                    false AS sealed, NULL::text AS sealed_text, NULL::text AS former_name, c.contact_type = 'client' AS is_client
+             FROM contacts c
+             WHERE c.firm_id = {firm_id} AND c.id > {cursor} AND c.id <> {contact_id} AND c.anonymized_at IS NULL AND (
+                 c.contact_type = 'client' OR (c.contact_type = 'lead' AND EXISTS (
+                     SELECT 1 FROM opportunities o JOIN opportunity_opposing_parties p
+                       ON p.firm_id = o.firm_id AND p.opportunity_id = o.id
+                     WHERE o.firm_id = c.firm_id AND o.contact_id = c.id
+                 ))
+             )
+             ORDER BY c.id LIMIT {limit}"
+        ),
+        Source::LeadOpponent => query!(
+            "SELECT p.id, NULL::bigint AS contact_id, p.name, p.name_key, p.document_index,
+                    false AS sealed, NULL::text AS sealed_text, NULL::text AS former_name, false AS is_client
+             FROM opportunity_opposing_parties p
+             JOIN opportunities o ON o.firm_id = p.firm_id AND o.id = p.opportunity_id
+             WHERE p.firm_id = {firm_id} AND p.id > {cursor} AND o.contact_id <> {contact_id}
+             ORDER BY p.id LIMIT {limit}"
+        ),
+        Source::CaseOpponent => query!(
+            "SELECT id, NULL::bigint AS contact_id, opposing_party AS name, NULL::text AS name_key,
+                    NULL::text AS document_index, is_sealed AS sealed, sealed_text, NULL::text AS former_name, false AS is_client
+             FROM legal_cases
+             WHERE firm_id = {firm_id} AND id > {cursor} AND (opposing_party IS NOT NULL OR is_sealed)
+             ORDER BY id LIMIT {limit}"
+        ),
+        Source::CaseClient => query!(
+            "SELECT lc.id, lc.contact_id, c.name, NULL::text AS name_key, NULL::text AS document_index,
+                    lc.is_sealed AS sealed, NULL::text AS sealed_text, NULL::text AS former_name, false AS is_client
+             FROM legal_cases lc JOIN contacts c ON c.firm_id = lc.firm_id AND c.id = lc.contact_id
+             WHERE lc.firm_id = {firm_id} AND lc.id > {cursor} AND c.id <> {contact_id} AND c.anonymized_at IS NULL
+             ORDER BY lc.id LIMIT {limit}"
+        ),
+    }
+    .select_as()
+    .await
+}
+
+pub(super) fn candidate_name(source: Source, candidate: &Candidate) -> Option<&str> {
+    if matches!(source, Source::FormerLead | Source::FormerClient) {
+        candidate.former_name.as_deref().map(String::as_str)
+    } else if source == Source::CaseOpponent && candidate.sealed {
+        candidate
+            .sealed_text
+            .as_deref()
+            .and_then(|text| text.opposing_party.as_deref())
+    } else {
+        candidate.name.as_deref()
+    }
+}

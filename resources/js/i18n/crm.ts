@@ -183,6 +183,7 @@ export const funnelText = {
     stageSaved: 'Etapas atualizadas.',
     noLinkedOpportunity: 'Sem vínculo',
     interactionOpportunity: 'Oportunidade (opcional)',
+    interactionOpportunityRequired: 'Oportunidade em que você atua',
     linkedOpportunity: 'Oportunidade',
     stage: 'Etapa',
     status: 'Situação',
@@ -252,6 +253,7 @@ export const followUpCancelReasons = {
     lost: 'oportunidade perdida',
     won: 'oportunidade ganha',
     manual: 'cancelado manualmente',
+    merged: 'contato mesclado',
 };
 
 export const followUpResponsibleFilters = {
@@ -260,3 +262,185 @@ export const followUpResponsibleFilters = {
     mine: 'Meus',
     unassigned: 'Sem responsável',
 };
+
+export const conflictText = {
+    details: 'Partes contrárias e conflitos',
+    loading: 'Carregando partes contrárias…',
+    emptyParties: 'Nenhuma parte contrária cadastrada.',
+    name: 'Nome da parte contrária',
+    document: 'CPF ou CNPJ (opcional)',
+    documentSaved: 'Documento registrado',
+    add: 'Adicionar parte',
+    remove: (name: string) => `Remover ${name}`,
+    check: 'Verificar conflitos',
+    review: 'Revise as possíveis correspondências antes de marcar a oportunidade como ganha.',
+    possible: 'Possível conflito de interesses',
+    noHits: 'Nenhum possível conflito encontrado.',
+    cleared: 'Liberado com justificativa',
+    clearedStatus: 'Liberação registrada. A oportunidade pode ser movida para Ganho.',
+    exact_name: 'Nome igual',
+    similar_name: 'Nome semelhante',
+    documentMatch: 'CPF ou CNPJ igual',
+    client: 'Cliente atual ou anterior',
+    lead: 'Lead de outra oportunidade',
+    lead_opponent: 'Parte contrária de outra oportunidade',
+    former_lead_record: 'Ex-lead (registro de conflito)',
+    former_client_record: 'Ex-cliente (registro de conflito)',
+    case_opponent: 'Parte contrária em processo',
+    case_client: 'Cliente vinculado a processo',
+    noSimilarity: 'A busca por nomes semelhantes está indisponível. A verificação compara nomes exatos e documentos.',
+    release: 'Liberar conflitos',
+    justification: 'Justificativa da liberação',
+    justificationHelp: 'Use pelo menos 20 caracteres. A justificativa será registrada no histórico de auditoria.',
+    saveClearance: 'Registrar liberação',
+    cancel: 'Cancelar',
+    failed: 'Não foi possível concluir a operação. Tente novamente.',
+    reopenParties: 'Reabra a oportunidade antes de alterar as partes contrárias.',
+    resultChanged: 'Os resultados mudaram. Verifique os conflitos novamente antes de liberar.',
+    forbidden: 'Seu perfil não permite esta operação.',
+} as const;
+
+export const checklistStatuses = {
+    pendente: 'Pendente',
+    recebido: 'Recebido',
+    dispensado: 'Dispensado',
+} as const;
+
+export const checklistKinds = {
+    documento: 'Documento',
+    tarefa: 'Tarefa',
+} as const;
+
+export const checklistText = {
+    templates: 'Modelos de checklist',
+    checklists: 'Checklists de entrada',
+    noChecklists: 'Nenhum checklist aplicado.',
+    noTemplates: 'Nenhum modelo disponível.',
+    selectTemplate: 'Selecione um modelo',
+    apply: 'Aplicar modelo',
+    applied: 'Checklist aplicado.',
+    progress: (received: number, total: number) => `${received} de ${total} recebidos`,
+    waived: (count: number) => `${count} ${count === 1 ? 'dispensado' : 'dispensados'}`,
+    requiredPending: (count: number) =>
+        count === 1 ? '1 item obrigatório pendente' : `${count} itens obrigatórios pendentes`,
+    winWarning: 'Oportunidade ganha com itens obrigatórios pendentes',
+    required: 'Obrigatório',
+    optional: 'Opcional',
+    status: 'Status',
+    updateStatus: 'Atualizar status',
+    reason: 'Motivo da dispensa',
+    reasonHelp: 'Descreva o motivo em até 160 caracteres. Não inclua dados pessoais.',
+    updatedBy: (name: string) => `Último registro por ${name}`,
+    statusSaved: 'Status salvo.',
+    newTemplate: 'Novo modelo',
+    templateName: 'Nome do modelo',
+    anyArea: 'Todas as áreas',
+    templateHelp: 'Use nomes e itens genéricos. As alterações valem para as próximas aplicações do modelo.',
+    item: (position: number) => `Item ${position}`,
+    itemLabel: 'Nome do item',
+    kind: 'Tipo',
+    addItem: 'Adicionar item',
+    removeItem: 'Remover item',
+    moveUp: 'Mover item para cima',
+    moveDown: 'Mover item para baixo',
+    save: 'Salvar',
+    templateSaved: 'Modelo salvo.',
+} as const;
+
+export const leadDistribution = {
+    subjectArea: 'Área do assunto',
+    unknownArea: 'Não sei / outro',
+    heading: 'Distribuição de novos leads',
+    enabled: 'Ativar distribuição automática',
+    description:
+        'Novos leads são encaminhados a advogados ativos conforme a área do assunto e a quantidade de oportunidades abertas.',
+    memberAreas: (name: string) => `Áreas de atuação de ${name}`,
+    saveSetting: 'Salvar configuração',
+    saveAreas: 'Salvar áreas de atuação',
+};
+
+export const retentionText = {
+    records: 'Registros de conflito',
+    empty: 'Nenhum registro de conflito.',
+    kind: 'Tipo',
+    formerLead: 'Ex-lead',
+    formerClient: 'Ex-cliente',
+    name: 'Nome',
+    opponents: 'Partes contrárias',
+    triagedOn: 'Triagem',
+    erasedOn: 'Eliminação',
+    erase: 'Eliminar dados (LGPD)',
+    confirm: 'Confirmar eliminação',
+    cancel: 'Cancelar',
+    deleted:
+        'A eliminação remove o contato, seus dados pessoais, interações, consentimentos, acompanhamentos, checklists e propostas.',
+    retained:
+        'Se houver parte contrária registrada ou proposta emitida, um registro mínimo de conflito poderá ser mantido por cinco anos, sem uso comercial.',
+    lost_lead: 'Eliminação após perda',
+    no_reply: 'Eliminação por falta de retorno',
+    client_closed: 'Anonimização após encerramento',
+    anonymized: 'Dados pessoais anonimizados',
+};
+
+export const contactMergeText = {
+    open: 'Mesclar com outro contato',
+    searchLabel: 'Nome, e-mail ou telefone do contato de destino',
+    search: 'Buscar',
+    searching: 'Buscando…',
+    empty: 'Nenhum contato encontrado.',
+    failed: 'Não foi possível buscar os contatos. Tente novamente.',
+    choose: 'Selecione o contato de destino',
+    confirm: 'Confirmar mesclagem',
+    notice: 'O contato atual será removido. Todos os registros vinculados serão transferidos para o contato selecionado.',
+    cancel: 'Cancelar',
+};
+
+export const chatbotOptionalPhone = 'Telefone (opcional)';
+
+export const supervisionText = {
+    notice: (name: string) =>
+        `A consultoria jurídica e a contratação de serviços advocatícios são privativas de advogados. Você atua sob a supervisão de ${name}.`,
+    assistant: 'Assistente',
+    noAssistant: 'Sem assistente',
+    supervisor: 'Advogado supervisor',
+    noSupervisor: 'Sem supervisor',
+    kind: 'Tipo de supervisão',
+    kinds: { estagiario: 'Estagiário', advogado_supervisionado: 'Advogado supervisionado' },
+    save: 'Salvar',
+    editTriage: 'Editar triagem',
+} as const;
+
+export const reportText = {
+    title: 'Relatórios de conversão',
+    intro: 'Conversão por mês de criação da oportunidade, com oportunidades ainda ativas e registros históricos anonimizados. Não há dados de contato neste relatório.',
+    adminOnly: 'Visível somente para administradores.',
+    filters: 'Filtros',
+    from: 'Mês inicial',
+    to: 'Mês final',
+    area: 'Área de atuação',
+    channel: 'Origem',
+    all: 'Todas',
+    apply: 'Aplicar filtros',
+    defaults: 'Sem filtros de período, o relatório mostra os últimos 12 meses.',
+    totals: 'Totais',
+    created: 'Criadas',
+    won: 'Ganhas',
+    lost: 'Perdidas',
+    open: 'Em aberto',
+    conversion: 'Taxa de conversão',
+    noOutcome: 'Sem desfecho',
+    empty: 'Nenhuma oportunidade no período selecionado.',
+    byMonth: 'Oportunidades por mês de criação',
+    byArea: 'Conversão por área de atuação',
+    byLossReason: 'Motivos de perda',
+    byLawyer: 'Conversão por responsável',
+    byChannel: 'Conversão por origem',
+    month: 'Mês',
+    areaColumn: 'Área',
+    reason: 'Motivo',
+    count: 'Quantidade',
+    lawyer: 'Responsável',
+    unassigned: 'Sem responsável',
+    removedMember: 'Membro removido',
+    noSource: 'Sem origem',
+} as const;

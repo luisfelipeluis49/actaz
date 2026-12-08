@@ -2,7 +2,7 @@ use laravel::auth::policy;
 use laravel::model::model;
 use laravel::time::Timestamp;
 
-use crate::models::{ContactPolicy, FirmUser, User};
+use crate::models::{ContactPolicy, FirmUser, Profile, User};
 
 pub const PRACTICE_AREAS: [&str; 9] = [
     "civel",
@@ -36,6 +36,7 @@ pub struct Opportunity {
     #[default]
     pub practice_area: String,
     pub responsible_member_id: Option<i64>,
+    pub assistant_membership_id: Option<i64>,
     #[default]
     pub status: String,
     pub won_at: Option<Timestamp>,
@@ -51,6 +52,54 @@ pub struct OpportunityPolicy;
 impl OpportunityPolicy {
     pub async fn view_any(user: &User, firm_id: i64) -> bool {
         ContactPolicy::view_any(user, firm_id).await
+    }
+
+    pub async fn assist(user: &User, opportunity: &Opportunity) -> bool {
+        Self::view_any(user, opportunity.firm_id).await
+            && FirmUser::active_in_firm(user.id, opportunity.firm_id)
+                .await
+                .ok()
+                .flatten()
+                .is_some_and(|member| {
+                    member.supervision_kind.is_some()
+                        && opportunity.assistant_membership_id == Some(member.id)
+                        && member.supervisor_membership_id.is_some()
+                        && member.supervisor_membership_id == opportunity.responsible_member_id
+                })
+    }
+
+    pub async fn set_assistant(user: &User, opportunity: &Opportunity) -> bool {
+        match Self::conflict_role(user, opportunity.firm_id).await {
+            Some((_, true)) => true,
+            Some((id, false)) => opportunity.responsible_member_id == Some(id),
+            None => false,
+        }
+    }
+
+    pub async fn manage_conflicts(user: &User, firm_id: i64) -> bool {
+        ContactPolicy::create(user, firm_id).await && Self::conflict_role(user, firm_id).await.is_some()
+    }
+
+    pub async fn clear_conflicts(user: &User, opportunity: &Opportunity) -> bool {
+        if !ContactPolicy::create(user, opportunity.firm_id).await {
+            return false;
+        }
+        match Self::conflict_role(user, opportunity.firm_id).await {
+            Some((_, true)) => true,
+            Some((membership_id, false)) => opportunity.responsible_member_id == Some(membership_id),
+            None => false,
+        }
+    }
+
+    async fn conflict_role(user: &User, firm_id: i64) -> Option<(i64, bool)> {
+        let membership = FirmUser::active_in_firm(user.id, firm_id).await.ok()??;
+        let profile = Profile::find_or_fail(membership.profile_id).await.ok()?;
+        match profile.name.as_str() {
+            "Administrator" => Some((membership.id, true)),
+            "AutonomousLawyer" => Some((membership.id, false)),
+            // TODO(#40): A registered intern needs a supervising lawyer and the required notice.
+            _ => None,
+        }
     }
 
     pub async fn manage(user: &User, firm_id: i64) -> bool {

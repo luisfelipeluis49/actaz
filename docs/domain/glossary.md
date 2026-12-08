@@ -7,6 +7,8 @@
 | Permissão | `Permission` | Granular capability key (`<area>.<resource>.<action>`) |
 | Contato | `Contact` | Lead or client (`type`: `lead` \| `client`) |
 | Oportunidade | `Opportunity` | One legal matter for a contact; a card on the service funnel (`status`: `open` \| `won` \| `lost`) |
+| Proposta de honorários | `Proposal` | Versioned offer tied to an opportunity, with terms, validity and a record of issuance and response (#34) |
+| Tabela seccional | `SeccionalFeeMinimum` | Firm-maintained minimum fee by service and UF, used during proposal pricing (#34) |
 | Etapa do funil | `FunnelStage` | Firm-defined funnel column (`kind`: `open` \| `won` \| `lost`) |
 | Motivo da perda | `loss_reason` | Fixed category recorded when an opportunity is lost; no free text (#35) |
 | Follow-up | `FollowUp` | Internal reminder to contact a lead who asked for service and hasn't replied; at most 3 per intake opportunity (rule 7, [ADR 0024](../adr/0024-crm-follow-ups.md)) |
@@ -92,3 +94,5 @@
 | Prazos legais de paralisação | `services::stall_periods` | Statutory stall alerts on top of the firm thresholds: CPC Art. 485 II (300/365 days stopped) and III (20/30 days of a pending plaintiff act), CPC Art. 921 and Lei 6.830/1980 Art. 40 (suspension and *prescrição intercorrente*) (#106) |
 | Ciência da primeira tentativa infrutífera | `LegalCase.unsuccessful_attempt_known_on` | Milestone of CPC Art. 921 §4º: start of the one-year suspension and then of the intercurrent prescription |
 | Execução / cumprimento de sentença / execução fiscal | `LegalCase.enforcement_kind` (`execution`, `sentence_enforcement`, `tax_enforcement`) | Kind of enforcement that decides which statute governs the stall alerts |
+
+- **Assinatura eletrônica (electronic signature request)**: a request to sign one approved Vault PDF through a hosted provider. Created and sent by a human with `assinaturas.gerir` ([ADR 0068](../adr/0068-electronic-signatures.md)). Not an ICP-Brasil A3 signature by itself.

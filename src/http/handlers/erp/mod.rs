@@ -3,11 +3,27 @@ use laravel::inertia::{self, Page, props};
 
 pub mod publication_ops;
 
+pub mod capture;
+pub mod client_funds;
 pub mod contact_interactions;
 pub mod contacts;
+pub mod crm_reports;
+mod crm_retention;
+pub mod expenses;
+pub mod finance;
+pub mod finance_books;
 pub mod follow_ups;
 pub mod funnel;
 mod funnel_stages;
+pub mod intake_checklists;
+pub mod invoicing;
+mod opportunity_conflicts;
+pub mod payment_charges;
+pub mod portal;
+mod proposal_settings;
+pub mod proposals;
+pub mod timesheets;
+pub mod whatsapp;
 
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::User;

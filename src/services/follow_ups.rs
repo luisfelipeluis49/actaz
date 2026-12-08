@@ -81,8 +81,8 @@ pub async fn schedule_for_intake(
 ) -> laravel::Result<()> {
     for (sequence, due_on) in (1_i16..).zip(follow_up_dates(requested_on)) {
         let id = query!(
-            "INSERT INTO follow_ups (firm_id, opportunity_id, contact_id, sequence, due_on)
-                SELECT {firm_id}, id, contact_id, {sequence}, {due_on} FROM opportunities
+            "INSERT INTO follow_ups (firm_id, opportunity_id, contact_id, sequence, due_on, responsible_member_id)
+                SELECT {firm_id}, id, contact_id, {sequence}, {due_on}, responsible_member_id FROM opportunities
                 WHERE firm_id = {firm_id} AND id = {opportunity_id} AND contact_id = {contact_id}
                 RETURNING id"
         )
@@ -176,6 +176,7 @@ pub struct SweepReport {
 
 #[derive(laravel::db::FromRow)]
 struct MarkedDue {
+    assistant_membership_id: Option<i64>,
     id: i64,
     opportunity_id: i64,
     contact_id: i64,
@@ -271,7 +272,6 @@ async fn sweep_firm(firm_id: i64, now: Timestamp, report: &mut SweepReport) -> l
         return Ok(());
     }
 
-    // TODO(#40): without a responsible lawyer, the reminder goes to the firm's Administrators.
     let administrators = query!(
         "SELECT member.id FROM firm_user AS member
             JOIN profiles ON profiles.id = member.profile_id
@@ -311,7 +311,7 @@ async fn mark_due(firm_id: i64, id: i64, today: Date, now: Timestamp, administra
                     WHERE matter.firm_id = follow_up.firm_id AND matter.contact_id = follow_up.contact_id
                 )
             RETURNING follow_up.id, follow_up.opportunity_id, follow_up.contact_id, follow_up.sequence,
-                follow_up.responsible_member_id"
+                follow_up.responsible_member_id, opportunity.assistant_membership_id"
     )
     .update_returning_as::<MarkedDue>()
     .await?;
@@ -319,7 +319,7 @@ async fn mark_due(firm_id: i64, id: i64, today: Date, now: Timestamp, administra
         return Ok(false);
     };
     let recipients = match row.responsible_member_id {
-        Some(id) => vec![id],
+        Some(id) => std::iter::once(id).chain(row.assistant_membership_id).collect(),
         None => administrators.to_vec(),
     };
     record_activity(

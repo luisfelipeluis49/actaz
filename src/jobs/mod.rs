@@ -28,7 +28,52 @@ mod sync_domicilio;
 
 pub use sync_domicilio::SyncDomicilio;
 
+// Expiration and obligation alerts (#68)
+mod sweep_document_obligations;
+
+pub use sweep_document_obligations::SweepDocumentObligations;
+
 // Follow-ups (#36)
 mod sweep_follow_ups;
 
 pub use sweep_follow_ups::SweepFollowUps;
+
+mod sweep_client_fund_deadlines;
+
+pub use sweep_client_fund_deadlines::SweepClientFundDeadlines;
+
+mod apply_crm_retention;
+
+pub use apply_crm_retention::ApplyCrmRetention;
+
+// Collection reminders (#48)
+mod sweep_collection_reminders;
+
+pub use sweep_collection_reminders::SweepCollectionReminders;
+mod process_payment_webhooks;
+
+pub use process_payment_webhooks::ProcessPaymentWebhooks;
+mod index_rag_source;
+
+pub use index_rag_source::IndexRagSource;
+mod run_agent_session;
+
+pub use run_agent_session::RunAgentSession;
+mod transcribe_vault_document;
+
+pub use transcribe_vault_document::TranscribeVaultDocument;
+mod validate_document_requirement;
+
+pub use validate_document_requirement::ValidateDocumentRequirement;
+mod sweep_portal;
+
+pub use sweep_portal::SweepPortal;
+mod process_whatsapp_webhook;
+
+pub use process_whatsapp_webhook::ProcessWhatsappWebhook;
+mod sweep_whatsapp;
+
+pub use sweep_whatsapp::SweepWhatsapp;
+mod generate_lgpd_export;
+
+pub use generate_lgpd_export::GenerateLgpdExport;

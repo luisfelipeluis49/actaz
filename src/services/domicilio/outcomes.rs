@@ -119,7 +119,17 @@ pub async fn apply(
                 }
                 Ok(Applied::NeedsCase)
             }
-            Some(legal_case) => create_deadline(communication, &legal_case, court, trigger, date, actor_id).await,
+            Some(legal_case) => {
+                Box::pin(create_deadline(
+                    communication,
+                    &legal_case,
+                    court,
+                    trigger,
+                    date,
+                    actor_id,
+                ))
+                .await
+            }
         },
     }
 }
@@ -140,7 +150,7 @@ pub async fn create_deadline(
 
     if let Some(publication) = &publication
         && let Some(existing) = open_deadline_of(publication).await?
-        && let Some(updated) = add_alternate_trigger(existing, portal, actor_id).await?
+        && let Some(updated) = Box::pin(add_alternate_trigger(existing, portal, actor_id)).await?
     {
         let id = updated.id;
         update!(communication {
@@ -201,7 +211,7 @@ pub async fn create_deadline(
         return Ok(Applied::DeadlineFailed);
     }
 
-    let deadline = create_deadline_for_case_by(legal_case, actor_id, new).await?;
+    let deadline = Box::pin(create_deadline_for_case_by(legal_case, actor_id, new)).await?;
     if let Some(publication) = &publication {
         create!(PublicationDeadline {
             firm_id: publication.firm_id,

@@ -5,7 +5,11 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::models::{FirmUser, Profile, User};
+use crate::services::agents::ModelTier;
 use crate::support::br_phone::normalize_phone;
+
+pub const DEFAULT_WEBSITE_TRANSFER_DESTINATION: &str =
+    "Estados Unidos e demais países onde o Google mantém infraestrutura";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, db::Json)]
 pub struct FaqItem {
@@ -15,11 +19,33 @@ pub struct FaqItem {
 
 /// Explicitly published settings, independent of the firm's legacy metadata and member records.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, db::Json)]
+#[serde(default)]
 pub struct PublicSiteIdentity {
     pub responsible_name: Option<String>,
     pub registrations: Vec<PublicOabRegistration>,
     pub revocation_email: Option<String>,
     pub revocation_phone: Option<String>,
+    pub website_assistant_enabled: bool,
+    pub transfer_basis_confirmed_on: Option<String>,
+    pub transfer_basis_confirmed_by: Option<i64>,
+    pub transfer_mechanism: Option<WebsiteTransferMechanism>,
+    pub transfer_destination_countries: Option<String>,
+    pub transfer_settings_revision: u64,
+    pub erp_ai_enabled: bool,
+    pub erp_ai_confirmed_on: Option<String>,
+    pub erp_ai_confirmed_by: Option<i64>,
+    pub erp_ai_auto_run_read_only: bool,
+    pub erp_ai_auto_run_confirmed_on: Option<String>,
+    pub erp_ai_auto_run_confirmed_by: Option<i64>,
+    pub microsoft_connector_enabled: bool,
+    pub microsoft_connector_confirmed_on: Option<String>,
+    pub microsoft_connector_confirmed_by: Option<i64>,
+    pub microsoft_connector_revision: u64,
+    pub ai_max_tier: Option<ModelTier>,
+    pub ai_monthly_token_budget: Option<u64>,
+    pub ai_classifier_enabled: bool,
+    pub ai_limits_confirmed_on: Option<String>,
+    pub ai_limits_confirmed_by: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,7 +54,62 @@ pub struct PublicOabRegistration {
     pub state: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WebsiteTransferMechanism {
+    AnpdStandardContractualClauses,
+}
+
+impl WebsiteTransferMechanism {
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::AnpdStandardContractualClauses => "anpd_standard_contractual_clauses",
+        }
+    }
+}
+
 impl PublicSiteIdentity {
+    pub fn website_assistant_is_enabled(&self) -> bool {
+        self.website_assistant_enabled
+            && self
+                .transfer_basis_confirmed_on
+                .as_deref()
+                .is_some_and(|date| !date.trim().is_empty())
+            && self.transfer_basis_confirmed_by.is_some_and(|user_id| user_id > 0)
+            && self.transfer_mechanism.is_some()
+            && self
+                .transfer_destination_countries
+                .as_deref()
+                .is_some_and(|countries| !countries.trim().is_empty())
+    }
+
+    pub fn erp_ai_is_enabled(&self) -> bool {
+        self.erp_ai_enabled
+            && self
+                .erp_ai_confirmed_on
+                .as_deref()
+                .is_some_and(|date| !date.trim().is_empty())
+            && self.erp_ai_confirmed_by.is_some_and(|user_id| user_id > 0)
+            && self.transfer_mechanism.is_some()
+            && self
+                .transfer_destination_countries
+                .as_deref()
+                .is_some_and(|countries| !countries.trim().is_empty())
+    }
+
+    pub fn microsoft_connector_is_enabled(&self) -> bool {
+        self.microsoft_connector_enabled
+            && self
+                .microsoft_connector_confirmed_on
+                .as_deref()
+                .is_some_and(|date| !date.trim().is_empty())
+            && self.microsoft_connector_confirmed_by.is_some_and(|user_id| user_id > 0)
+    }
+
+    pub fn effective_ai_max_tier(&self) -> ModelTier {
+        self.ai_max_tier.unwrap_or(ModelTier::Reasoning)
+    }
+
     pub fn missing(&self) -> Vec<&'static str> {
         let mut missing = Vec::new();
         if self.responsible_name.as_deref().is_none_or(str::is_empty) {
@@ -60,6 +141,8 @@ pub struct Firm {
     pub faq_items: serde_json::Value,
     #[serde(skip)]
     pub public_site_identity: Option<PublicSiteIdentity>,
+    #[default]
+    pub crm_auto_distribution_enabled: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

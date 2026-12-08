@@ -1,0 +1,67 @@
+# ADR 0060: WhatsApp Cloud API Integration and AI Assistant
+
+- **Status:** Accepted
+- **Date:** 2026-12-06
+- **Issue:** [#61](https://github.com/luisfelipeluis49/actaz/issues/61)
+- **Related:** [ADR 0021](0021-crm-intake-and-consent.md) (CRM intake & consent), [ADR 0030](0030-crm-retention-and-erasure.md) (CRM retention & erasure), [ADR 0046](0046-llm-provider-and-crates.md) (LLM provider & LGPD transfer gate), [ADR 0048](0048-agent-runtime.md) (Agent runtime), [ADR 0055](0055-automatic-model-routing.md) (Automatic model routing), [ADR 0057](0057-whatsapp-cloud-api-onboarding.md) (WhatsApp onboarding & webhook security), [ADR 0058](0058-client-portal.md) (Client portal visibility)
+
+## Context
+
+ActaZ needs its first live WhatsApp channel built on Meta's WhatsApp Business Platform (Cloud API) per the accepted decisions in [ADR 0057](0057-whatsapp-cloud-api-onboarding.md): manual per-firm WABA (BYO), a single ActaZ platform Meta App (one `WHATSAPP_APP_SECRET`), tenant routing by `phone_number_id`, and each firm storing its own System User access token. On top of this transport, ActaZ provides an AI assistant for initial lead intake and portal-scoped client case queries, plus a staff inbox for manual replies inside the 24-hour customer service window.
+
+## Decision
+
+### 1. Transport (`src/services/whatsapp/`)
+
+- Preserve `WhatsappClient` and `FakeWhatsappClient` for zero-network tests.
+- Add `MetaWhatsappClient` over `reqwest` with an injectable `WhatsappTransport` (`NoNetworkWhatsappTransport` in `testing` env, `ReqwestWhatsappTransport` in production), HTTP redirects disabled, and `Authorization: Bearer <token>` marked sensitive (`HeaderValue::set_sensitive(true)`).
+- Support `send_text`, `send_template` (`pt_BR`), and `download_media`.
+- Map Meta Graph API error codes (including `130429` throughput rate limit and `131056` pair rate limit) to typed `WhatsappError` variants with retryability and exponential backoff hints.
+
+### 2. Data Model (`2026_12_06_001100_create_whatsapp_assistant`)
+
+Four firm-scoped tables:
+
+- `whatsapp_connections`: one dedicated Cloud API number per firm (`firm_id` unique, `phone_number_id` unique, `waba_id`, `display_phone_number`, `access_token_encrypted`, `verify_token_encrypted`, `status`, `revision` optimistic lock, `configured_by_user_id`, `configured_at`, `last_webhook_at`, `last_error_code`). Tokens are encrypted with `laravel::crypt::Encrypted<String>` and never returned after save.
+- `whatsapp_webhook_events`: idempotent inbox keyed by `(firm_id, wamid)` storing `phone_number_id`, `payload_encrypted`, `event_timestamp`, `status` (`queued`, `processing`, `processed`, `failed`), `attempts`, `last_error`, `processed_at`.
+- `whatsapp_threads`: one thread per `(firm_id, phone_hash)` with `contact_id` (composite FK to `contacts(firm_id, id)`), `phone_encrypted`, `contact_name_encrypted`, `opted_in_at`, `opted_out_at`, `window_expires_at`, `last_inbound_at`, `last_message_at`, `needs_human_attention`, and `ai_intake_state_encrypted`.
+- `whatsapp_messages`: firm-scoped message log linked to `thread_id` and optionally `contact_id`, with `wamid` (unique per firm when present), `direction` (`inbound` | `outbound`), `message_type` (`text` | `template` | `fallback` | `media`), `sender_kind` (`contact` | `assistant` | `staff` | `system`), `sender_user_id`, `body_encrypted`, `template_name`, `window_expires_at`, `event_timestamp`, `delivery_status`, `error_code`.
+
+### 3. Webhook Pipeline & Security
+
+- `GET /webhooks/whatsapp`: validates `hub.mode == "subscribe"` and compares `hub.verify_token` in constant time (`subtle::ConstantTimeEq`) against `whatsapp_connections.verify_token_encrypted` (or configured fallback), returning `hub.challenge` as `text/plain` `200 OK` or `403`.
+- `POST /webhooks/whatsapp`: reads raw request bytes, validates `X-Hub-Signature-256` (`sha256=<hex>` HMAC-SHA256 over raw bytes using `WHATSAPP_APP_SECRET`) in constant time, looks up `whatsapp_connections` by `phone_number_id`, persists each message event into `whatsapp_webhook_events` (`ON CONFLICT (firm_id, wamid) DO NOTHING`), enqueues `ProcessWhatsappWebhook`, and returns `200 OK` immediately. Unknown `phone_number_id` returns `200 OK` and logs IDs only.
+- Only `/webhooks/whatsapp` is exempted from CSRF (`PreventRequestForgery`). Ingress is protected by `LimitBody::bytes(256 * 1024)` and `throttle_whatsapp_webhook`. Tokens, phone numbers, and message bodies are never logged.
+- `ProcessWhatsappWebhook` orders unprocessed events by `event_timestamp` and updates `window_expires_at = event_timestamp + 24h` monotonically.
+
+### 4. Window, Template, and Opt-In/Opt-Out Rules
+
+- **24h service window:** Free-form `send_text` (AI or staff) is permitted only when `window_expires_at > now` and the thread is not opted out.
+- **Templates:** Business-initiated messages outside the 24h window require an approved `pt_BR` template and an active opt-in (`opted_in_at IS NOT NULL` and not opted out).
+- **Opt-out:** Inbound messages matching `"SAIR"`, `"PARAR"`, `"STOP"`, `"CANCELAR"`, or `"DESCADASTRAR"` (case-insensitive, trimmed of whitespace/punctuation, accent-insensitive, whole-message match) immediately set `opted_out_at = now`, mirror to `contact_consents`, send a single deterministic confirmation inside the open window, and block all subsequent automated and template sends. Subsequent messages after opt-out are stored encrypted and flagged to staff (`needs_human_attention` + deduped `Task`) with no reply and no LLM call.
+
+### 5. Identity, AI Assistant Scope, and Fallbacks
+
+- **Identity matching:** Inbound sender phone is normalized via `support::br_phone::normalize_phone` and matched against non-anonymized `contacts` of that `firm_id`. Exactly one match identifies the contact; if more than one contact shares the phone, the sender is treated as unknown (intake flow, no case data) and flagged `potential_duplicate`.
+  - **Known contact (with active `portal_accesses` row):** Client flow. Case data is loaded exclusively through `agent_runtime::case_context::load_portal_visible_cases_for_contact(firm_id, contact_id)`, which requires an active (`convidado` or `ativo`) `portal_accesses` row and enforces `is_sealed = false` and `portal_enabled = true`, exposing only ADR 0058 portal-visible fields. Sealed cases, court credentials, finance data, and unapproved AI drafts never reach the LLM.
+  - **Unknown sender (or unlinked/ambiguous lead):** Intake flow. Before the first AI exchange, sends a deterministic `pt-BR` privacy notice (controller, third-party AI provider disclosure, `/privacidade` and revocation contact) and records `privacy_acknowledged` with the consent text version only after the sender replies to continue (no LLM call before acknowledgement). Collects name, subject, and urgency across turns and records/updates the lead and interaction via `channel_capture::capture` with `channel = "whatsapp"` (known contacts bypass the 30/hour new-contact cap; over-cap intake is skipped without linking `contact_id`).
+- **AI Gate, Flood Limit & Budget:** The assistant enforces an atomic per-phone hourly turn cap (20/hour) before any LLM call, and runs only when `effective_erp_ai_enabled(&gemini, Some(&firm))` is true and the firm's monthly token budget (ADR 0055) is not exhausted (`agent_routing::select(&RoutingPurpose::Outro, ...)` with `is_read_only: false`). Every LLM call is recorded in `ai_usage_events`.
+- **Guardrails & Handover:** The system prompt strictly prohibits legal advice or outcome promises (OAB Provimento 205/2021) and forbids writing any record other than intake lead/interaction via `channel_capture::capture`. When the user requests human assistance, the model signals low confidence / handover, or model output fails structured JSON parsing, `needs_human_attention` is set atomically on the thread and a single deduped `Task` (`area = "crm"`, `status = "todo"`) is created for firm staff; raw non-JSON model output is never sent to a client.
+- **Deterministic Fallback:** When the AI gate is off, the hourly turn limit is exceeded, the monthly budget is exhausted, or the LLM provider errors (on either known-contact or intake paths), the inbound message and lead/interaction are still recorded, `needs_human_attention` / deduped `Task` are flagged for staff, and a deterministic `pt-BR` fallback message pointing to the firm's human contact channel is sent inside the 24h window without calling any LLM.
+
+### 6. Staff UI, RBAC, and LGPD Retention
+
+- **ADM Settings (`/adm/whatsapp`):** Protected by `FirmPolicy::manage_site_identity`. Allows configuring `waba_id`, `phone_number_id`, `display_phone_number`, `access_token`, and `verify_token` with optimistic `revision` guard and `activity_log` (IDs/settings only).
+- **CRM Inbox (`/erp/crm/whatsapp`):** Protected by `whatsapp.gerir` (`WhatsappPolicy::manage`, seeded for `Administrator` and `AutonomousLawyer`? Seeded for `Administrator` by default per issue #61). Displays threads and messages with `encrypt_history(true)` and `Cache-Control: private, no-store`, and allows manual staff replies inside the 24h window (recording `sender_user_id` and `created_at`).
+- **Retention, Erasure, Export, and Key Rotation:**
+  - `sealed:rotate-keys` re-wraps all encrypted fields in `whatsapp_connections`, `whatsapp_webhook_events`, `whatsapp_threads`, and `whatsapp_messages`.
+  - `SweepWhatsapp` (`whatsapp.sweep`) daily deletes processed `whatsapp_webhook_events` older than 30 days and `whatsapp_messages` / inactive `whatsapp_threads` older than 24 months.
+  - `crm_retention::erase_contact` calls `whatsapp::retention::scrub_for_contact`, deleting or anonymizing threads, messages, and webhook payloads for the erased/anonymized contact.
+  - `whatsapp::retention::export_for_contact` is available as a service function only (no HTTP export endpoint yet; tracked in #76).
+  - Sealing a case (`LegalCase::write_text`) disables portal visibility (`portal_enabled = false`), immediately preventing the WhatsApp assistant from seeing that case.
+
+## Consequences
+
+- `src/services/agents/` stays at 2 files and data-agnostic; `tests/sealed_cases.rs` and `tests/llm_path_guard.rs` remain untouched.
+- All WhatsApp credentials, phone numbers, and message bodies are encrypted at rest and excluded from logs.
+- #64 (multichannel capture unification) can reuse `whatsapp_webhook_events`, `whatsapp_threads`, and `whatsapp_messages`.
