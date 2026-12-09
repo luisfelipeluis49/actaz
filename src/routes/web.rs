@@ -407,16 +407,15 @@ pub fn routes(route: &mut Router) {
             "/erp/juridico/domicilio/comunicacoes/{id}/tarefa",
             law::domicilio::justification_tasks::store,
         );
-        route.get("/erp/juridico/calculadoras", |u: Authenticated<User>| async move {
-            erp::module_placeholder(
-                u,
-                "law",
-                "calculadoras",
-                "Calculadoras Jurídicas",
-                "Atualização monetária, juros e cálculos trabalhistas/cíveis.",
-            )
-            .await
-        });
+        // Legal calculators (#69, ADR 0070): pure computation, nothing stored
+        route.get("/erp/juridico/calculadoras", law::calculators::index);
+        route.post("/erp/juridico/calculadoras/correcao", law::calculators::correction);
+        route.post(
+            "/erp/juridico/calculadoras/verbas-rescisorias",
+            law::calculators::severance,
+        );
+        route.post("/erp/juridico/calculadoras/honorarios", law::calculators::fee);
+        route.post("/erp/juridico/calculadoras/parcelas", law::calculators::installments);
         route.get("/erp/juridico/monitoramento", |u: Authenticated<User>| async move {
             erp::module_placeholder(
                 u,

@@ -149,6 +149,11 @@ async fn seed_permissions() -> laravel::Result<Vec<Permission>> {
             "Criar, editar e publicar modelos de documentos e cláusulas",
         ),
         ("modelos.usar", "law", "Gerar minutas a partir de modelos publicados"),
+        (
+            "calculadoras.usar",
+            "law",
+            "Usar calculadoras jurídicas (correção, verbas rescisórias, honorários, parcelas)",
+        ),
         ("agentes.usar", "law", "Usar o Assistente de IA no ERP"),
         (
             "agentes.auditar",
@@ -359,6 +364,7 @@ async fn seed_profile_permissions(profiles: &[Profile], permissions: &[Permissio
             "law.vault.manage",
             "modelos.gerir",
             "modelos.usar",
+            "calculadoras.usar",
             "law.billing.manage",
             "expense.log",
             "timesheet.log",
@@ -394,6 +400,7 @@ async fn seed_profile_permissions(profiles: &[Profile], permissions: &[Permissio
             "law.vault.view",
             "law.vault.manage",
             "modelos.usar",
+            "calculadoras.usar",
             "agenda.view",
             "agenda.manage",
             "law.calendar.view",
