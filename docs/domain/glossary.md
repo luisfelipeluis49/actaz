@@ -97,3 +97,5 @@
 
 - **Assinatura eletrônica (electronic signature request)**: a request to sign one approved Vault PDF through a hosted provider. Created and sent by a human with `assinaturas.gerir` ([ADR 0068](../adr/0068-electronic-signatures.md)). Not an ICP-Brasil A3 signature by itself.
 | Relatórios gerenciais | `services::reports` (`relatorios.ver`) | Read-only management figures (KPIs, tarefas, financeiro, conversão, perdas) over firm data, with sealed cases excluded ([ADR 0069](../adr/0069-management-reports.md)) |
+
+- **Apuração (tax assessment)**: the monthly estimate of the firm's own taxes. **DAS** is the Simples Nacional monthly guide; **RBT12** is the gross revenue of the 12 months before the period, which selects the Simples bracket; **Conferido** is the append-only snapshot a member stores after reviewing a month ([ADR 0072](../adr/0072-taxes.md), estimates only).

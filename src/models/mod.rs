@@ -47,6 +47,7 @@ pub mod publication;
 pub mod rag_chunk;
 pub mod seccional_fee_minimum;
 pub mod signature;
+pub mod tax;
 // Stagnation alerts (#31)
 pub mod document_obligation;
 pub mod document_template;
@@ -143,6 +144,7 @@ pub use signature::{SignatureRequest, SignatureRequestPolicy};
 pub use stagnation_alert::{StagnationAlert, StagnationAlertFactory, StagnationAlertPolicy};
 pub use stagnation_rule::{StagnationRule, StagnationRuleFactory, StagnationRulePolicy};
 pub use task::{Task, TaskFactory, TaskPolicy};
+pub use tax::TaxPolicy;
 pub use user::{User, UserFactory};
 pub use user_lifecycle::{AccessReview, SodOverride};
 pub use vault_document::{
