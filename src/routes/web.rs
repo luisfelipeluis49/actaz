@@ -114,6 +114,7 @@ pub fn routes(route: &mut Router) {
         erp::whatsapp::routes(route);
         erp::follow_ups::routes(route);
         erp::crm_reports::routes(route);
+        erp::reports::routes(route);
         erp::finance::routes(route);
         erp::finance_books::routes(route);
         erp::client_funds::routes(route);
@@ -564,16 +565,6 @@ pub fn routes(route: &mut Router) {
         route.post("/adm/eliminacao-documentos/solicitar", adm::disposal::store_request);
         route.post("/adm/eliminacao-documentos/{id}/aprovar", adm::disposal::approve);
         route.post("/adm/eliminacao-documentos/{id}/rejeitar", adm::disposal::reject);
-        route.get("/erp/adm/relatorios", |u: Authenticated<User>| async move {
-            erp::module_placeholder(
-                u,
-                "adm",
-                "relatorios",
-                "Relatórios",
-                "Conversão, perdas, KPIs, financeiro, taxa de êxito e tarefas.",
-            )
-            .await
-        });
     });
 
     route.fallback(async || laravel::abort(404));

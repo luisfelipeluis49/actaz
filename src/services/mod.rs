@@ -41,6 +41,7 @@ pub mod lgpd_requests;
 pub mod payments;
 pub mod portal;
 pub mod rag;
+pub mod reports;
 pub mod security_hardening;
 pub mod timesheets;
 pub mod user_lifecycle;

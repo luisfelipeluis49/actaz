@@ -130,6 +130,7 @@ async fn seed_permissions() -> laravel::Result<Vec<Permission>> {
             "law",
             "Enviar documentos do Cofre para assinatura eletrônica",
         ),
+        ("relatorios.ver", "adm", "Consultar relatórios gerenciais"),
         ("law.vault.view", "law", "Visualizar documentos do Cofre"),
         ("law.vault.manage", "law", "Adicionar e remover documentos do Cofre"),
         (

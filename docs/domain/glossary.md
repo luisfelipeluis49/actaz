@@ -96,3 +96,4 @@
 | Execução / cumprimento de sentença / execução fiscal | `LegalCase.enforcement_kind` (`execution`, `sentence_enforcement`, `tax_enforcement`) | Kind of enforcement that decides which statute governs the stall alerts |
 
 - **Assinatura eletrônica (electronic signature request)**: a request to sign one approved Vault PDF through a hosted provider. Created and sent by a human with `assinaturas.gerir` ([ADR 0068](../adr/0068-electronic-signatures.md)). Not an ICP-Brasil A3 signature by itself.
+| Relatórios gerenciais | `services::reports` (`relatorios.ver`) | Read-only management figures (KPIs, tarefas, financeiro, conversão, perdas) over firm data, with sealed cases excluded ([ADR 0069](../adr/0069-management-reports.md)) |

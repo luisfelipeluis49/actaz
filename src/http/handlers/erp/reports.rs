@@ -1,0 +1,91 @@
+//! Management reports page and CSV export (#73, ADR 0069). `relatorios.ver` gates every tab; Financeiro also needs
+//! `finance.view`. Both checks run before any filter is read, so a rejected viewer learns nothing from the query.
+
+use laravel::auth::Authenticated;
+use laravel::http::Download;
+use laravel::inertia::{self, Page, props};
+use laravel::prelude::*;
+use serde_json::json;
+
+use crate::http::middleware::resolve_firm::FirmContext;
+use crate::models::User;
+use crate::models::profile::FirmUserPolicy;
+use crate::services::reports::{self, ReportQuery};
+
+pub const PATH: &str = "/erp/relatorios";
+
+pub fn routes(route: &mut Router) {
+    route.get(PATH, index);
+    route.get("/erp/relatorios/{aba}/csv", export_csv);
+}
+
+/// Tab-level permission, checked after the page permission and before any data is read.
+async fn authorize_tab(user: &User, firm_id: i64, tab: &str) -> laravel::Result<()> {
+    if !reports::TABS.contains(&tab) {
+        return Err(laravel::abort(404));
+    }
+    if tab == "financeiro" {
+        user.authorize(FirmUserPolicy::view_finance_reports, firm_id).await?;
+    }
+    Ok(())
+}
+
+async fn index(Authenticated(user): Authenticated<User>, Query(raw): Query<ReportQuery>) -> laravel::Result<Page> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let firm_id = ctx.firm.id;
+    user.authorize(FirmUserPolicy::view_reports, firm_id).await?;
+    let tab = raw.aba.clone().unwrap_or_else(|| "kpis".to_owned());
+    authorize_tab(&user, firm_id, &tab).await?;
+    let period = reports::parse_period(&raw, crate::services::crm_reports::current_month()?)?;
+    let responsible = reports::parse_responsible(&raw)?;
+    let report = reports::build(user.id, firm_id, &tab, &period, responsible, reports::today()?).await?;
+    let members: Vec<_> = reports::members(firm_id)
+        .await?
+        .into_iter()
+        .map(|(id, name)| json!({ "id": id, "name": name }))
+        .collect();
+    Ok(inertia::render(
+        "Erp/Relatorios/Index",
+        props! {
+            firm => ctx.firm,
+            tabs => reports::TABS,
+            tab => tab,
+            filters => json!({
+                "de": period.filters.de(),
+                "ate": period.filters.ate(),
+                "responsavel": responsible,
+            }),
+            members => members,
+            report => report,
+        },
+    )
+    .without_ssr()
+    .encrypt_history(true)
+    .with_header("cache-control", "private, no-store"))
+}
+
+async fn export_csv(
+    Authenticated(user): Authenticated<User>,
+    Params(tab): Params<String>,
+    request: Request,
+) -> laravel::Result<Response> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let firm_id = ctx.firm.id;
+    user.authorize(FirmUserPolicy::view_reports, firm_id).await?;
+    authorize_tab(&user, firm_id, &tab).await?;
+    crate::services::export_guard::authorize_and_check_rate_limit(firm_id, user.id).await?;
+    let raw: ReportQuery = request.query().await?;
+    let period = reports::parse_period(&raw, crate::services::crm_reports::current_month()?)?;
+    let responsible = reports::parse_responsible(&raw)?;
+    let report = reports::build(user.id, firm_id, &tab, &period, responsible, reports::today()?).await?;
+    let row_count = report.rows.len();
+    let body = reports::to_csv(&report);
+    crate::services::export_guard::record_export(firm_id, user.id, &format!("reports_{tab}_csv"), row_count).await?;
+    Ok(Download::new(format!("relatorio-{tab}.csv"), body.into_bytes())
+        .content_type("text/csv; charset=utf-8")
+        .with_headers([
+            ("cache-control", "private, no-store"),
+            ("x-content-type-options", "nosniff"),
+        ])
+        .into_response())
+}

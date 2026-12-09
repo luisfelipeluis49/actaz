@@ -142,7 +142,7 @@ const NAV_SECTIONS: NavSection[] = [
             { label: 'Acesso emergencial', href: '/adm/acesso-emergencial' },
             { label: 'Minha conta (2FA)', href: '/seguranca/2fa' },
             { label: whatsappText.admTitle, href: '/adm/whatsapp', administratorOnly: true },
-            { label: 'Relatórios', href: '/erp/adm/relatorios' },
+            { label: 'Relatórios', href: '/erp/relatorios', permission: 'relatorios.ver' },
         ],
     },
 ];
