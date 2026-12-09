@@ -53,6 +53,8 @@ export const activityLabels: Record<string, string> = {
     'lgpd.erasure_fulfilled': 'Pedido de eliminação (LGPD) atendido',
     // #106
     'legal_case.stall_periods_updated': 'Prazos legais de paralisação atualizados',
+    // #71
+    'legal_case.outcome_updated': 'Desfecho do processo atualizado',
 };
 
 export const caseFieldLabels: Record<string, string> = {

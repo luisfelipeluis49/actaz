@@ -170,7 +170,7 @@ fn note_key(note: RegimeNote) -> &'static str {
 }
 
 /// A recorded milestone or pending act cannot be in the future (São Paulo date).
-struct NotInFutureRule;
+pub(super) struct NotInFutureRule;
 
 impl ValidationRule for NotInFutureRule {
     async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {

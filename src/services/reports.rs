@@ -15,13 +15,16 @@ use serde_json::{Value, json};
 use crate::models::{LegalCase, Task};
 use crate::services::crm_reports::{self, Filters, RawFilters};
 use crate::services::follow_ups::sao_paulo_date;
+use crate::services::jurimetrics;
 
 /// Permission for every report tab (seeded; Administrator holds it).
 pub const PERMISSION: &str = "relatorios.ver";
 /// The Financeiro tab also needs the finance read permission.
 pub const FINANCE_PERMISSION: &str = "finance.view";
-/// Tabs in display order. Taxa de êxito is not offered yet: `legal_cases` has no outcome column (see the PR gaps).
-pub const TABS: [&str; 5] = ["kpis", "tarefas", "financeiro", "conversao", "perdas"];
+/// The Taxa de êxito tab also needs the jurimetrics permission, since it shows the same aggregation (#71).
+pub const JURIMETRICS_PERMISSION: &str = "jurimetria.ver";
+/// Tabs in display order. `exito` is the Taxa de êxito tab (#71, ADR 0071).
+pub const TABS: [&str; 6] = ["kpis", "tarefas", "financeiro", "conversao", "perdas", "exito"];
 
 /// Raw query-string values. Blank values arrive as `None`.
 #[laravel::query]
@@ -120,6 +123,7 @@ pub async fn build(
         "financeiro" => finance(user_id, firm_id, period).await,
         "conversao" => conversion(firm_id, period).await,
         "perdas" => losses(firm_id, period).await,
+        "exito" => Box::pin(success_rate(user_id, firm_id, period, responsible)).await,
         _ => Err(laravel::abort(404)),
     }
 }
@@ -519,6 +523,100 @@ async fn losses(firm_id: i64, period: &Period) -> laravel::Result<TabReport> {
             Column {
                 label: "Oportunidades",
                 format: "int",
+            },
+        ],
+        rows,
+    })
+}
+
+/// Taxa de êxito (#71): the jurimetrics aggregation by practice area, over cases whose outcome date is in the period.
+/// Visible cases only and small groups dropped, exactly as on the jurimetrics page.
+async fn success_rate(
+    user_id: i64,
+    firm_id: i64,
+    period: &Period,
+    responsible: Option<i64>,
+) -> laravel::Result<TabReport> {
+    let facts = jurimetrics::filter(
+        jurimetrics::load_facts(user_id, firm_id).await?,
+        period.from,
+        period.until,
+        responsible,
+    );
+    let names: BTreeMap<i64, String> = members(firm_id).await?.into_iter().collect();
+    let overview = jurimetrics::overview(&facts, &names.into_iter().collect());
+    let total = overview.total.as_ref();
+    let metric = |label: &'static str, format: &'static str, value: Option<i64>| Metric {
+        label,
+        format,
+        value: value.map_or(Value::Null, |number| json!(number)),
+    };
+    let rows = overview
+        .dimensions
+        .iter()
+        .find(|table| table.key == "area")
+        .map(|table| {
+            table
+                .groups
+                .iter()
+                .map(|group| {
+                    let summary = &group.summary;
+                    vec![
+                        json!(group.label),
+                        json!(summary.n),
+                        json!(summary.success_bp),
+                        json!(summary.success_low_bp),
+                        json!(summary.success_high_bp),
+                        json!(summary.settlement_bp),
+                        json!(summary.average_days),
+                    ]
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(TabReport {
+        metrics: vec![
+            metric("Desfechos registrados", "int", total.map(|summary| summary.n)),
+            metric("Taxa de êxito", "pct_bp", total.and_then(|summary| summary.success_bp)),
+            metric(
+                "Taxa de acordo",
+                "pct_bp",
+                total.and_then(|summary| summary.settlement_bp),
+            ),
+            metric(
+                "Duração média (dias)",
+                "days",
+                total.and_then(|summary| summary.average_days),
+            ),
+        ],
+        columns: vec![
+            Column {
+                label: "Área de atuação",
+                format: "text",
+            },
+            Column {
+                label: "Processos",
+                format: "int",
+            },
+            Column {
+                label: "Êxito",
+                format: "pct_bp",
+            },
+            Column {
+                label: "Êxito (IC 95% inferior)",
+                format: "pct_bp",
+            },
+            Column {
+                label: "Êxito (IC 95% superior)",
+                format: "pct_bp",
+            },
+            Column {
+                label: "Acordos",
+                format: "pct_bp",
+            },
+            Column {
+                label: "Duração média (dias)",
+                format: "days",
             },
         ],
         rows,
