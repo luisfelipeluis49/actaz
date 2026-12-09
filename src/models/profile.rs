@@ -3,6 +3,7 @@ use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
 
 use crate::models::User;
+use crate::services::reports;
 
 #[model]
 pub struct Profile {
@@ -95,6 +96,21 @@ impl FirmUserPolicy {
 
     pub async fn view_crm_conflict_records(user: &User, firm_id: i64) -> bool {
         Self::is_administrator(user, firm_id).await
+    }
+
+    /// Management reports (#73): the page and its CSV exports need `relatorios.ver`.
+    pub async fn view_reports(user: &User, firm_id: i64) -> bool {
+        FirmUser::user_has_permission(user.id, firm_id, reports::PERMISSION)
+            .await
+            .unwrap_or(false)
+    }
+
+    /// The Financeiro tab (#73) also needs the finance read permission.
+    pub async fn view_finance_reports(user: &User, firm_id: i64) -> bool {
+        Self::view_reports(user, firm_id).await
+            && FirmUser::user_has_permission(user.id, firm_id, reports::FINANCE_PERMISSION)
+                .await
+                .unwrap_or(false)
     }
 
     /// Conversion reports by lawyer are admin-only (CRM rule 15, ADR 0033).

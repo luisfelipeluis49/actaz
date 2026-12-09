@@ -22,6 +22,7 @@ pub mod payment_charges;
 pub mod portal;
 mod proposal_settings;
 pub mod proposals;
+pub mod reports;
 pub mod timesheets;
 pub mod whatsapp;
 

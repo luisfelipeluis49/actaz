@@ -10,6 +10,7 @@
 - SEO: Inertia SSR, meta/OG tags, JSON-LD (`LegalService` / `Attorney`), `sitemap.xml`, `robots.txt`
 
 ## 2. ERP – CRM (`crm`)
+- **Management reports** (#73, [ADR 0069](../adr/0069-management-reports.md)): read-only KPIs, tasks, receivables, and the CRM conversion and loss views, behind `relatorios.ver`. Page `/erp/relatorios`.
 - **Conversion reports** (admin-only, rule 15): [live opportunities combined with retained funnel aggregates, by creation month, practice area, loss reason, responsible lawyer and channel](../adr/0033-crm-conversion-reports.md). Page `/erp/crm/relatorios`.
 - **Retention and erasure**: [CRM schedule, conflict records and anonymized funnel totals](retention.md#crm-contacts-and-conflict-records) ([ADR 0030](../adr/0030-crm-retention-and-erasure.md)).
 - **Agenda & Tasks** (shared board across CRM / Law / ADM; see `docs/domain/agenda.md`)
