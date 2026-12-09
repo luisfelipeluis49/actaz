@@ -4,6 +4,8 @@
 use laravel::db::AnyTransaction;
 
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    // TODO(legal): the informational `orgao_publico` withholding default copies the company values; federal bodies may
+    // follow a combined-rate regime (IN RFB 1.234/2012). Confirmed in the #81 round; informational only until then.
     // One profile row per firm, bumped by `revision`. Rates are integer basis points, money is integer cents.
     tx.query(
         "CREATE TABLE firm_tax_profiles (

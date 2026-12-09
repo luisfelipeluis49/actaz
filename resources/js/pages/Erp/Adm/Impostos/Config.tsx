@@ -39,7 +39,7 @@ interface Props {
 
 const PAGE = '/erp/adm/impostos';
 
-export default function ImpostosConfig({ firm, fiscal, profile, withholding_defaults, disclaimer }: Props) {
+export default function ImpostosConfig({ firm, fiscal, profile, withholding_defaults }: Props) {
     const { status, errors } = usePage<{ status?: string; errors?: Record<string, string> }>().props;
     const toast = typeof status === 'string' ? status : null;
     const pj = withholding_defaults.pessoa_juridica;
@@ -115,7 +115,7 @@ export default function ImpostosConfig({ firm, fiscal, profile, withholding_defa
                 role="note"
                 className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900"
             >
-                {disclaimer}
+                {t.disclaimer}
             </p>
             <p className="mb-4">
                 <Link className="text-sm text-indigo-700 underline" href={PAGE}>

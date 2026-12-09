@@ -780,7 +780,7 @@ pub async fn confirmations(firm_id: i64, month: Date) -> laravel::Result<Vec<Con
         "SELECT c.id, c.sequence, to_char(c.period_month, 'YYYY-MM') AS period, c.regime, c.basis,
             c.profile_revision, c.gross_revenue_cents, c.estimated_cents, c.credits_cents, c.net_due_cents,
             c.computed_sha256, COALESCE(u.name, c.confirmed_by_pseudonym) AS confirmed_by,
-            c.created_at::text AS confirmed_at
+            to_char(c.created_at AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') AS confirmed_at
          FROM tax_period_confirmations c LEFT JOIN users u ON u.id = c.confirmed_by_user_id
          WHERE c.firm_id = {firm_id} AND c.period_month = {month}::date ORDER BY c.sequence DESC"
     )
@@ -794,7 +794,7 @@ pub async fn confirmation(firm_id: i64, id: i64) -> laravel::Result<Option<(Conf
         "SELECT c.id, c.sequence, to_char(c.period_month, 'YYYY-MM') AS period, c.regime, c.basis,
             c.profile_revision, c.gross_revenue_cents, c.estimated_cents, c.credits_cents, c.net_due_cents,
             c.computed_sha256, COALESCE(u.name, c.confirmed_by_pseudonym) AS confirmed_by,
-            c.created_at::text AS confirmed_at
+            to_char(c.created_at AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') AS confirmed_at
          FROM tax_period_confirmations c LEFT JOIN users u ON u.id = c.confirmed_by_user_id
          WHERE c.firm_id = {firm_id} AND c.id = {id}"
     )

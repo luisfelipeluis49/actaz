@@ -93,7 +93,7 @@ export default function ImpostosIndex(props: Props) {
                 role="note"
                 className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900"
             >
-                {props.disclaimer}
+                {t.disclaimer}
             </p>
             <p className="mb-4 max-w-3xl text-sm text-slate-600">{t.intro}</p>
 
