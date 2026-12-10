@@ -1,0 +1,115 @@
+//! PII redaction gate on the WhatsApp assistant (#213, ADR 0075): the inbound text reaches the provider as
+//! placeholders and the JSON reply that comes back is restored before it is sent to the client.
+
+use std::sync::Arc;
+
+use app::models::firm::{DEFAULT_WEBSITE_TRANSFER_DESTINATION, WebsiteTransferMechanism};
+use app::models::{Contact, Firm, User, WhatsappConnection};
+use app::services::agent_runtime::RuntimeLlmOverride;
+use app::services::agents::LlmProvider;
+use app::services::whatsapp::{FakeWhatsappClient, WhatsappClientOverride};
+use hmac::{Hmac, KeyInit, Mac};
+use laravel::model::{create, update};
+use laravel::testing::prelude::*;
+use serde_json::json;
+use sha2::Sha256;
+
+#[path = "common/pii_support.rs"]
+mod pii_support;
+use pii_support::{CPF, Capture, completion, sentence};
+
+const SECRET: &str = "meta-app-secret-123";
+
+fn app_with_whatsapp_and_gemini() -> Application {
+    app::testing::configure()
+        .with_env("WHATSAPP_APP_SECRET", SECRET)
+        .with_env("GEMINI_API_KEY", "synthetic-key")
+        .with_env("GEMINI_PAID_SERVICES", "true")
+        .create()
+}
+
+fn signed_payload(from: &str, body: &str, ts: i64) -> (Vec<u8>, String) {
+    let payload = serde_json::to_vec(&json!({
+        "object": "whatsapp_business_account",
+        "entry": [{"id": "waba-1", "changes": [{"field": "messages", "value": {
+            "messaging_product": "whatsapp",
+            "metadata": {"display_phone_number": "+5511999990000", "phone_number_id": "pn-pii"},
+            "contacts": [{"profile": {"name": "Maria Silva"}, "wa_id": from}],
+            "messages": [{"from": from, "id": "wamid.pii1", "timestamp": ts.to_string(), "type": "text", "text": {"body": body}}]
+        }}]}]
+    }))
+    .unwrap();
+    let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(SECRET.as_bytes()).unwrap();
+    mac.update(&payload);
+    let signature = format!("sha256={}", hex::encode(mac.finalize().into_bytes()));
+    (payload, signature)
+}
+
+async fn firm_with_ai(admin: &User) -> laravel::Result<Firm> {
+    let mut firm = create!(Firm::factory() {}).await?;
+    let mut identity = firm.public_site_identity.clone().unwrap_or_default();
+    identity.revocation_phone = Some("+55 11 3333-4444".to_string());
+    identity.transfer_mechanism = Some(WebsiteTransferMechanism::AnpdStandardContractualClauses);
+    identity.transfer_destination_countries = Some(DEFAULT_WEBSITE_TRANSFER_DESTINATION.to_string());
+    identity.transfer_basis_confirmed_on = Some("2026-12-06".to_string());
+    identity.erp_ai_enabled = true;
+    identity.erp_ai_confirmed_on = Some("2026-12-06".to_string());
+    identity.erp_ai_confirmed_by = Some(admin.id);
+    update!(firm {
+        public_site_identity: Some(identity),
+    })
+    .await?;
+    Ok(firm)
+}
+
+#[laravel::test(app = app_with_whatsapp_and_gemini)]
+async fn inbound_text_is_redacted_and_the_reply_is_restored(app: Application) -> laravel::Result<()> {
+    let fake_wa = Arc::new(FakeWhatsappClient::new("verify-secret"));
+    let reply = r#"{"reply":"Anotei o CPF [CPF_1], obrigado.","handover":false,"confidence":"high"}"#;
+    let capture = Arc::new(Capture::scripted([completion(reply)]));
+    app.swap(WhatsappClientOverride(Some(fake_wa.clone())));
+    app.swap(RuntimeLlmOverride(Some(Arc::clone(&capture) as Arc<dyn LlmProvider>)));
+
+    let admin = create!(User::factory() {}).await?;
+    let firm = firm_with_ai(&admin).await?;
+    create!(WhatsappConnection {
+        firm_id: firm.id,
+        waba_id: "waba-pii".to_string(),
+        phone_number_id: "pn-pii".to_string(),
+        access_token_encrypted: "tok".to_string(),
+        verify_token_encrypted: "verify-secret".to_string(),
+        status: "connected".to_string(),
+        revision: 1,
+    })
+    .await?;
+    create!(Contact {
+        firm_id: firm.id,
+        contact_type: "client".to_string(),
+        is_company: false,
+        status: "converted".to_string(),
+        source: "manual".to_string(),
+        name: "Cliente PII".to_string(),
+        phone: Some("+55 11 94444-6666".to_string()),
+    })
+    .await?;
+
+    let (payload, signature) = signed_payload("5511944446666", &sentence(), laravel::now().timestamp().as_second());
+    app.post("/webhooks/whatsapp")
+        .header("content-type", "application/json")
+        .header("x-hub-signature-256", signature)
+        .body(payload)
+        .await
+        .assert_status(200);
+
+    assert_eq!(capture.requests().len(), 1);
+    capture.assert_clean();
+    assert!(capture.everything_sent().contains("[CPF_1]"));
+    let sent = fake_wa.sent.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1);
+    assert!(
+        sent[0].body.contains(&format!("Anotei o CPF {CPF}, obrigado.")),
+        "{}",
+        sent[0].body
+    );
+    Ok(())
+}

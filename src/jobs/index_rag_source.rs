@@ -28,16 +28,16 @@ impl IndexRagSource {
 
         match self.source_type.as_str() {
             SOURCE_VAULT_DOCUMENT => {
-                rag::index_vault_document(self.firm_id, self.source_id, &provider, &model, dims).await?;
+                rag::index_vault_document(self.firm_id, self.source_id, provider.as_ref(), &model, dims).await?;
             }
             SOURCE_LEGAL_CASE => {
-                rag::index_legal_case(self.firm_id, self.source_id, &provider, &model, dims).await?;
+                rag::index_legal_case(self.firm_id, self.source_id, provider.as_ref(), &model, dims).await?;
             }
             SOURCE_PUBLICATION => {
-                rag::index_publication(self.firm_id, self.source_id, &provider, &model, dims).await?;
+                rag::index_publication(self.firm_id, self.source_id, provider.as_ref(), &model, dims).await?;
             }
             SOURCE_FIRM_MEMORY => {
-                rag::index_firm_memory(self.firm_id, self.source_id, &provider, &model, dims).await?;
+                rag::index_firm_memory(self.firm_id, self.source_id, provider.as_ref(), &model, dims).await?;
             }
             _ => {}
         }

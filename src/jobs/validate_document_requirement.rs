@@ -7,8 +7,9 @@ use laravel::queue::{Queueable, job};
 use crate::config::services::Gemini;
 use crate::models::{DocumentRequirement, Firm, User, VaultDocument};
 use crate::services::agent_runtime::{RuntimeLlmOverride, effective_erp_ai_enabled};
-use crate::services::agents::gemini::{GeminiProvider, GeminiTransport};
+use crate::services::agents::gemini::GeminiTransport;
 use crate::services::document_validation;
+use crate::services::pii_redaction::factory;
 use crate::services::retention;
 
 #[derive(Queueable)]
@@ -74,7 +75,7 @@ impl ValidateDocumentRequirement {
 
         let today = retention::today()?;
 
-        if let Some(provider) = &override_provider.0 {
+        if let Some(provider) = override_provider.0.clone().map(factory::wrap) {
             Box::pin(document_validation::execute_validation(
                 provider.as_ref(),
                 user.as_ref(),
@@ -86,20 +87,13 @@ impl ValidateDocumentRequirement {
             return Ok(());
         }
 
-        let Some(api_key) = gemini.api_key.clone() else {
+        let Some(provider) = factory::gemini(&gemini, transport.into()) else {
             document_validation::fallback_manual_if_pending(self.user_id, &mut requirement, self.vault_document_id)
                 .await?;
             return Ok(());
         };
-        let provider = GeminiProvider::with_transport(
-            api_key,
-            [gemini.fast_model(), gemini.balanced_model(), gemini.reasoning_model()],
-            gemini.fallback_models(),
-            gemini.embedding_model(),
-            transport.into(),
-        );
         Box::pin(document_validation::execute_validation(
-            &provider,
+            provider.as_ref(),
             user.as_ref(),
             &mut requirement,
             &vault_document,
