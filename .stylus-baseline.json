@@ -250,7 +250,6 @@
         "resources/js/pages/Site/PracticeAreas.tsx": { "long_fns": 2 },
         "resources/js/pages/Site/Privacy.tsx": { "long_fns": 1 },
         "src/app.rs": { "long_fns": 1 },
-        "src/config/filesystems.rs": { "long_fns": 1 },
         "src/console/mod.rs": { "long_fns": 1 },
         "src/console/sealed_keys.rs": { "long_fns": 6 },
         "src/console/vault.rs": { "long_fns": 2 },
