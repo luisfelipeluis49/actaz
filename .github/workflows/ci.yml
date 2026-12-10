@@ -58,6 +58,18 @@ jobs:
             - name: Release build
               run: cargo build --release
 
+    stylus:
+        name: Stylus guard
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+
+            - name: Guard script tests
+              run: python3 -m unittest discover -s scripts -p 'test_*.py'
+
+            - name: File size and function length ratchet
+              run: python3 scripts/stylus-guard.py
+
     frontend:
         name: Frontend
         runs-on: ubuntu-latest
