@@ -29,3 +29,10 @@ Dated log of product decisions made by the owner that the ADRs don't fully captu
 - UI redesign mockups need owner approval before any code ([#207](https://github.com/luisfelipeluis49/actaz/issues/207)).
 - Milestones reorganized into M7–M11 with exit criteria in each milestone description; owner checkpoint between milestones.
 - Orchestration moves to Orca bots ([AGENTS.md §9](../AGENTS.md)).
+
+## 2026-12-10 — Stylus/Kisso conformance
+- Approved a wholesale refactor so the codebase follows [AGENTS.md §9](../AGENTS.md), tracked in [#231](https://github.com/luisfelipeluis49/actaz/issues/231), scheduled in M7.
+- Hard goal: every Rust file in `src/` and `tests/` is 500 lines or fewer. Function length (over 20 lines) and nesting (over 2) are ratcheted: they may not grow, new code complies, no forced zero in M7.
+- Exemptions, listed in the guard baseline with a reason: `tests/sealed_cases.rs`, `src/services/agents/gemini.rs`, `database/seeders/*`.
+- `resources/js` pages are ratcheted and fixed in M8 during the design-system migration ([#209](https://github.com/luisfelipeluis49/actaz/issues/209)).
+- Deadline code is moved only, with no logic change and no `rule_version` bump. Guard: [#232](https://github.com/luisfelipeluis49/actaz/issues/232).
