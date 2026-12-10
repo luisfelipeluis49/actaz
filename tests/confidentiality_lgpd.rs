@@ -550,6 +550,47 @@ async fn two_factor_enrol_login_recovery_rotation_and_member_removal(app: Applic
 }
 
 #[laravel::test]
+async fn login_lockout_is_per_client_so_a_stranger_cannot_lock_the_owner_out(app: Application) -> laravel::Result<()> {
+    let (_firm_a, _firm_b, _admin_a, lawyer_1, _lawyer_2, _admin_b) = setup_fixture(&app).await?;
+    let attacker = std::net::Ipv4Addr::new(203, 0, 113, 9);
+    let owner = std::net::Ipv4Addr::new(198, 51, 100, 4);
+
+    for _ in 0..6 {
+        app.post("/login")
+            .with_ip(attacker)
+            .from("/login")
+            .form(vec![
+                ("email", lawyer_1.email.clone()),
+                ("password", "wrong-pass".to_string()),
+            ])
+            .await
+            .assert_redirect_back_with_errors(&["email"]);
+    }
+    // The attacker is locked, even with the right password.
+    app.post("/login")
+        .with_ip(attacker)
+        .from("/login")
+        .form(vec![
+            ("email", lawyer_1.email.clone()),
+            ("password", "password".to_string()),
+        ])
+        .await
+        .assert_redirect_back_with_errors(&["email"]);
+    // The owner, from another address, still signs in.
+    app.post("/login")
+        .with_ip(owner)
+        .from("/login")
+        .form(vec![
+            ("email", lawyer_1.email.clone()),
+            ("password", "password".to_string()),
+        ])
+        .await
+        .assert_redirect();
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn login_throttling_session_limits_and_admin_2fa_enrolment_flow(app: Application) -> laravel::Result<()> {
     let (firm_a, _firm_b, admin_a, lawyer_1, _lawyer_2, _admin_b) = setup_fixture(&app).await?;
 
@@ -1063,6 +1104,84 @@ async fn security_routes_enforce_active_membership_and_start_2fa_rejects_active_
         .acting_as(&lawyer_2)
         .await
         .assert_status(403);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn break_glass_revocation_checks_revision_and_rejects_terminal_replays(app: Application) -> laravel::Result<()> {
+    let (firm_a, _firm_b, admin_a, _lawyer_1, lawyer_2, _admin_b) = setup_fixture(&app).await?;
+    let conf_case = create!(LegalCase::factory() {
+        firm_id: firm_a.id,
+        title: "Caso Revogação BreakGlass",
+        responsible_user_id: admin_a.id,
+        confidentiality_level: LEVEL_CONFIDENCIAL.to_string(),
+    })
+    .await?;
+    app.post(format!("/erp/juridico/cases/{}/acesso-emergencial", conf_case.id))
+        .acting_as(&lawyer_2)
+        .form(vec![("justification", "Acesso para revogação.")])
+        .await
+        .assert_redirect();
+    let bg = BreakGlassRequest::query()
+        .filter(BreakGlassRequest::firm_id.eq(firm_a.id) & BreakGlassRequest::requester_user_id.eq(lawyer_2.id))
+        .first()
+        .await?
+        .unwrap();
+
+    // Reject it: a terminal request cannot be revoked afterwards.
+    app.post(format!("/adm/acesso-emergencial/{}/recusar", bg.id))
+        .acting_as(&admin_a)
+        .json(json!({ "expected_revision": bg.revision }))
+        .await
+        .assert_redirect();
+    let rejected = BreakGlassRequest::find_or_fail(bg.id).await?;
+    app.post(format!("/adm/acesso-emergencial/{}/revogar", bg.id))
+        .acting_as(&admin_a)
+        .json(json!({ "expected_revision": rejected.revision }))
+        .await
+        .assert_status(409);
+    assert_eq!(BreakGlassRequest::find_or_fail(bg.id).await?.status, "rejected");
+
+    // A fresh approved grant: a stale revision is refused, the right one revokes, and a replay is refused.
+    app.post(format!("/erp/juridico/cases/{}/acesso-emergencial", conf_case.id))
+        .acting_as(&lawyer_2)
+        .form(vec![("justification", "Segundo acesso.")])
+        .await
+        .assert_redirect();
+    let second = BreakGlassRequest::query()
+        .filter(BreakGlassRequest::firm_id.eq(firm_a.id) & BreakGlassRequest::status.eq("pending"))
+        .first()
+        .await?
+        .unwrap();
+    app.post(format!("/adm/acesso-emergencial/{}/aprovar", second.id))
+        .acting_as(&admin_a)
+        .json(json!({ "expected_revision": second.revision }))
+        .await
+        .assert_redirect();
+    let approved = BreakGlassRequest::find_or_fail(second.id).await?;
+    assert_eq!(approved.status, "approved");
+
+    app.post(format!("/adm/acesso-emergencial/{}/revogar", second.id))
+        .acting_as(&admin_a)
+        .json(json!({ "expected_revision": approved.revision - 1 }))
+        .await
+        .assert_status(409);
+    assert_eq!(BreakGlassRequest::find_or_fail(second.id).await?.status, "approved");
+
+    app.post(format!("/adm/acesso-emergencial/{}/revogar", second.id))
+        .acting_as(&admin_a)
+        .json(json!({ "expected_revision": approved.revision }))
+        .await
+        .assert_redirect();
+    let revoked = BreakGlassRequest::find_or_fail(second.id).await?;
+    assert_eq!(revoked.status, "revoked");
+
+    app.post(format!("/adm/acesso-emergencial/{}/revogar", second.id))
+        .acting_as(&admin_a)
+        .json(json!({ "expected_revision": revoked.revision }))
+        .await
+        .assert_status(409);
 
     Ok(())
 }

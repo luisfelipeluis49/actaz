@@ -39,14 +39,15 @@ pub async fn show_login() -> Page {
 }
 
 pub async fn login(auth: Auth<User>, input: ValidRequest<LoginInput>) -> laravel::Result<Redirect> {
-    if check_login_locked(&input.email).await?.is_some() {
+    let client_ip = request_client_ip(input.request());
+    if check_login_locked(&input.email, &client_ip).await?.is_some() {
         invalid!(
             email => "Muitas tentativas de login sem sucesso. Sua conta foi temporariamente bloqueada por 15 minutos."
         );
     }
 
     let Some(user) = auth.validate(&input.email, &input.password).await? else {
-        let locked = record_failed_login(&input.email).await?;
+        let locked = record_failed_login(&input.email, &client_ip).await?;
         let _ = record_activity(
             None,
             None,
@@ -64,7 +65,7 @@ pub async fn login(auth: Auth<User>, input: ValidRequest<LoginInput>) -> laravel
         invalid!(email => "Essas credenciais não correspondem aos nossos registros.");
     };
 
-    clear_login_attempts(&input.email).await?;
+    clear_login_attempts(&input.email, &client_ip).await?;
 
     if user.deleted_at.is_some() {
         invalid!(email => "Sua conta está suspensa ou foi removida do escritório.");
@@ -75,14 +76,13 @@ pub async fn login(auth: Auth<User>, input: ValidRequest<LoginInput>) -> laravel
     };
 
     if user_has_enabled_2fa(user.id).await? {
-        if let Ok(session) = input.request().session() {
-            let now_secs = laravel::now().timestamp().as_second();
-            session.put("pending_2fa_user_id", user.id);
-            session.put("pending_2fa_firm_id", membership.firm_id);
-            session.put("pending_2fa_membership_id", membership.id);
-            session.put("pending_2fa_remember", input.remember.unwrap_or(false));
-            session.put("pending_2fa_expires_at", now_secs + 600);
-        }
+        start_two_factor_challenge(
+            input.request(),
+            user.id,
+            membership.firm_id,
+            membership.id,
+            input.remember.unwrap_or(false),
+        );
         return Ok(Redirect::to("/login/2fa"));
     }
 
@@ -95,6 +95,29 @@ pub async fn login(auth: Auth<User>, input: ValidRequest<LoginInput>) -> laravel
         input.remember.unwrap_or(false),
     )
     .await
+}
+
+/// Client address used to key the login lockout.
+pub(crate) fn request_client_ip(request: &Request) -> String {
+    request.ip().to_string()
+}
+
+/// Parks a password-verified user in the session until they pass the 2FA challenge.
+pub(crate) fn start_two_factor_challenge(
+    request: &Request,
+    user_id: i64,
+    firm_id: i64,
+    membership_id: i64,
+    remember: bool,
+) {
+    if let Ok(session) = request.session() {
+        let now_secs = laravel::now().timestamp().as_second();
+        session.put("pending_2fa_user_id", user_id);
+        session.put("pending_2fa_firm_id", firm_id);
+        session.put("pending_2fa_membership_id", membership_id);
+        session.put("pending_2fa_remember", remember);
+        session.put("pending_2fa_expires_at", now_secs + 600);
+    }
 }
 
 pub async fn show_two_factor_challenge(request: Request) -> laravel::Result<Response> {
@@ -157,7 +180,7 @@ pub async fn verify_two_factor_challenge(
     complete_login(&auth, input.request(), user, firm_id, membership_id, remember).await
 }
 
-async fn complete_login(
+pub(crate) async fn complete_login(
     auth: &Auth<User>,
     request: &Request,
     user: User,

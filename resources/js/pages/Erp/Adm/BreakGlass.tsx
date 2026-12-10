@@ -38,8 +38,8 @@ export default function BreakGlass({ requests, access_logs, can_view_logs }: Pro
         router.post(`/adm/acesso-emergencial/${id}/${action}`, { expected_revision: revision });
     }
 
-    function revoke(id: number) {
-        router.post(`/adm/acesso-emergencial/${id}/revogar`);
+    function revoke(id: number, revision: number) {
+        router.post(`/adm/acesso-emergencial/${id}/revogar`, { expected_revision: revision });
     }
 
     return (
@@ -92,7 +92,7 @@ export default function BreakGlass({ requests, access_logs, can_view_logs }: Pro
                                             {r.status === 'approved' && !r.is_expired && r.can_decide && (
                                                 <button
                                                     type="button"
-                                                    onClick={() => revoke(r.id)}
+                                                    onClick={() => revoke(r.id, r.revision)}
                                                     className="rounded border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700"
                                                 >
                                                     Revogar

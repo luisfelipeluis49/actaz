@@ -343,7 +343,8 @@ fn severance_worked_example_matches_the_hand_computation() {
     // Salary R$ 3.000,00. Admitted 10/03/2020, dismissed 20/12/2026, FGTS balance R$ 20.000,00.
     // Six full years, so notice = 30 + 3 × 5 = 45 days, projected end 03/02/2027.
     // Balance of salary: 20/30 × 3.000 = 2.000,00. Notice: 45/30 × 3.000 = 4.500,00.
-    // 13º: January 2027 counts, February 1 to 3 does not, so 1 month: 250,00.
+    // 13º: 12 avos of 2026 (dismissal year, notice projected to 31/12) plus January 2027 (February 1 to 3 does not
+    // count): 13 avos = 3.250,00.
     // Vacation: period from 10/03/2026 to 03/02/2027 has 11 months: 2.750,00, plus 1/3 = 916,67 (rounded).
     // FGTS fine: 40% of 20.000,00 = 8.000,00.
     let result = severance::severance(&SeveranceInput {
@@ -357,7 +358,7 @@ fn severance_worked_example_matches_the_hand_computation() {
     assert_eq!(result.full_years, 6);
     assert_eq!(result.notice_days, 45);
     assert_eq!(result.projected_end, "2027-02-03");
-    assert_eq!(result.thirteenth_months, 1);
+    assert_eq!(result.thirteenth_months, 13);
     assert_eq!(result.vacation_months, 11);
     assert_eq!(result.vacation_period_start, "2026-03-10");
 
@@ -367,13 +368,13 @@ fn severance_worked_example_matches_the_hand_computation() {
         vec![
             ("saldo_salario", 200_000),
             ("aviso_previo", 450_000),
-            ("decimo_terceiro", 25_000),
+            ("decimo_terceiro", 325_000),
             ("ferias_proporcionais", 275_000),
             ("terco_ferias", 91_667),
             ("multa_fgts", 800_000),
         ]
     );
-    assert_eq!(result.total, 1_841_667);
+    assert_eq!(result.total, 2_141_667);
 }
 
 #[test]

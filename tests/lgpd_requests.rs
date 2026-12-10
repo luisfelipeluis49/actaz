@@ -443,6 +443,78 @@ async fn export_package_excludes_sealed_credentials_and_expires_after_7_days(app
 }
 
 #[laravel::test]
+async fn export_excludes_confidential_cases_and_obligations_linked_to_hidden_cases(
+    app: Application,
+) -> laravel::Result<()> {
+    let f = setup_fixture(&app).await?;
+    let contact = create!(Contact::factory() {
+        firm_id: f.firm_a.id,
+        name: "Helena Export",
+        email: Some("helena@exemplo.com.br".to_string()),
+        contact_type: "client",
+    })
+    .await?;
+    let normal = create!(LegalCase::factory() {
+        firm_id: f.firm_a.id,
+        contact_id: Some(contact.id),
+        title: "Caso Normal Visivel",
+    })
+    .await?;
+    let confidential = create!(LegalCase::factory() {
+        firm_id: f.firm_a.id,
+        contact_id: Some(contact.id),
+        title: "Caso Confidencial Oculto",
+    })
+    .await?;
+    let sealed = create!(LegalCase::factory() {
+        firm_id: f.firm_a.id,
+        contact_id: Some(contact.id),
+        title: "Caso Sigiloso Oculto",
+    })
+    .await?;
+    let confidential_id = confidential.id;
+    db::query!("UPDATE legal_cases SET confidentiality_level = 'confidencial' WHERE id = {confidential_id}")
+        .update()
+        .await?;
+    let mut sealed = sealed;
+    sealed.seal(f.admin_a.id).await?;
+
+    for (case_id, title) in [
+        (None, "Obrigacao Avulsa Visivel"),
+        (Some(normal.id), "Obrigacao Caso Normal Visivel"),
+        (Some(confidential.id), "Obrigacao Caso Confidencial Oculta"),
+        (Some(sealed.id), "Obrigacao Caso Sigiloso Oculta"),
+    ] {
+        let firm_id = f.firm_a.id;
+        let contact_id = contact.id;
+        let encrypted = laravel::crypt::encrypt_string(title)?;
+        db::query!(
+            "INSERT INTO document_obligations (firm_id, kind, title_encrypted, legal_case_id, contact_id, due_on, series_start_on)
+             VALUES ({firm_id}, 'validade_procuracao', {encrypted}, {case_id}, {contact_id}, '2027-01-10', '2027-01-10')"
+        )
+        .update()
+        .await?;
+    }
+
+    let req = lgpd_requests::create_portal_request(f.firm_a.id, contact.id, "portabilidade").await?;
+    let _queue = queue::fake();
+    let req = lgpd_requests::enqueue_export(f.firm_a.id, req.id, f.admin_a.id, req.revision).await?;
+    Box::pin(export::process_export_job(f.firm_a.id, req.id)).await?;
+    let zip_bytes = lgpd_requests::download_export(f.firm_a.id, req.id, "staff", Some(f.admin_a.id)).await?;
+    let json_text = find_zip_entry(&zip_bytes, "dados-titular.json").expect("dados-titular.json");
+
+    assert!(json_text.contains("Caso Normal Visivel"));
+    assert!(json_text.contains("Obrigacao Avulsa Visivel"));
+    assert!(json_text.contains("Obrigacao Caso Normal Visivel"));
+    assert!(!json_text.contains("Caso Confidencial Oculto"));
+    assert!(!json_text.contains("Caso Sigiloso Oculto"));
+    assert!(!json_text.contains("Obrigacao Caso Confidencial Oculta"));
+    assert!(!json_text.contains("Obrigacao Caso Sigiloso Oculta"));
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn deletion_clean_lead_and_open_case_sod_and_idempotency(app: Application) -> laravel::Result<()> {
     let f = setup_fixture(&app).await?;
 
@@ -1036,9 +1108,22 @@ async fn pseudonymization_cutoff_boundary_and_zip_validation_and_terminal_guards
         .update()
         .await?;
 
+    // A request that is still open is never pseudonymized, however old.
+    let open = lgpd_requests::create_portal_request(f.firm_a.id, contact.id, "portabilidade").await?;
+    assert_eq!(open.status, "recebida");
+    db::query!("UPDATE data_subject_requests SET created_at = '2019-01-01T12:00:00Z' WHERE id = {open.id}")
+        .update()
+        .await?;
+
     let today: laravel::time::civil::Date = "2025-01-10".parse().expect("date");
     let count = lgpd_requests::purge_expired(today).await?;
     assert_eq!(count, 1);
+    assert!(
+        DataSubjectRequest::find_or_fail(open.id)
+            .await?
+            .pseudonymized_at
+            .is_none()
+    );
     assert!(
         DataSubjectRequest::find_or_fail(corr.id)
             .await?
