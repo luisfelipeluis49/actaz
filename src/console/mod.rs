@@ -85,6 +85,14 @@ fn schedule(schedule: &mut Schedule) {
         .daily_at("11:00")
         .on_one_runner()
         .without_overlapping_for(laravel::time::ToSpan::hours(1));
+    // Process monitoring (#70, ADR 0073): 12:00 UTC = 09:00 in São Paulo. The job returns early unless JUDIT_API_KEY is set;
+    // idempotent, rate limited, notifications only.
+    schedule
+        .job(crate::jobs::SweepProcessMonitors::default())
+        .name("process_monitoring.sweep")
+        .daily_at("12:00")
+        .on_one_runner()
+        .without_overlapping_for(laravel::time::ToSpan::hours(2));
     schedule
         .job(crate::jobs::SweepCollectionReminders)
         .name("finance.collection_reminders.sweep")

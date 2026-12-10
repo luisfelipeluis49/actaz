@@ -119,6 +119,7 @@ pub fn configure() -> ApplicationBuilder {
             services.instance(WhatsappClientOverride(None));
             services.instance(WhatsappTransportOverride(None));
             services.instance(crate::services::signing::SignerOverride::default());
+            services.instance(crate::services::process_monitoring::ProcessSourceOverride::default());
             if services.config().app.env == laravel::config::app::Environment::Production
                 && !services
                     .config()

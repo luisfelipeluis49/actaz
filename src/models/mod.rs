@@ -40,6 +40,7 @@ pub mod member_oab_registration;
 pub mod opportunity;
 pub mod payment;
 pub mod portal;
+pub mod process_monitor;
 pub mod profile;
 pub mod proposal;
 pub mod proposal_template;
@@ -136,6 +137,7 @@ pub use document_template::{
     CLAUSE_CATEGORIES, DocumentClause, DocumentClauseVersion, DocumentGeneration, DocumentTemplate,
     DocumentTemplatePolicy, DocumentTemplateVersion, MANAGE_TEMPLATES_PERMISSION, USE_TEMPLATES_PERMISSION,
 };
+pub use process_monitor::{ProcessMonitor, ProcessMonitorPolicy, ProcessMovement};
 pub use publication_review::{PublicationReview, PublicationReviewPolicy};
 pub use rag_chunk::RagChunk;
 pub use sealed_case_view::{SealedCaseView, SealedCaseViewPolicy};

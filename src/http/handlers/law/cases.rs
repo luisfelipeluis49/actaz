@@ -293,7 +293,12 @@ pub async fn store(
     Ok(Redirect::to(show_path(legal_case.id)).with("status", "Caso cadastrado com sucesso."))
 }
 
-pub async fn show(Authenticated(user): Authenticated<User>, Params(case_id): Params<i64>) -> laravel::Result<Page> {
+pub async fn show(
+    Authenticated(user): Authenticated<User>,
+    Params(case_id): Params<i64>,
+    process_config: laravel::config::Section<crate::config::services::ProcessMonitoring>,
+    process_override: laravel::container::Inject<crate::services::process_monitoring::ProcessSourceOverride>,
+) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
     user.authorize(LegalCasePolicy::view, &legal_case).await?;
@@ -394,6 +399,14 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(case_id): Par
         Some(&ctx.firm),
     );
     let can_manage_portal = crate::models::PortalAccessPolicy::manage(&user, ctx.firm.id).await;
+    // Court movements (#70): boxed, because this handler's future is already large.
+    let process_monitoring = Box::pin(super::process_monitoring::dossier_section(
+        &user,
+        &legal_case,
+        &process_config,
+        &process_override,
+    ))
+    .await?;
     let portal_publications = if !legal_case.is_sealed {
         crate::models::Publication::query()
             .filter(
@@ -452,6 +465,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(case_id): Par
             activity => activity,
             court_events => court_events,
             stall_periods => stall_periods,
+            process_monitoring => process_monitoring,
         },
     )
     .without_ssr()

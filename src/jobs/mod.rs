@@ -33,6 +33,11 @@ mod sweep_document_obligations;
 
 pub use sweep_document_obligations::SweepDocumentObligations;
 
+// Public data extraction and monitoring (#70)
+mod sweep_process_monitors;
+
+pub use sweep_process_monitors::SweepProcessMonitors;
+
 // Follow-ups (#36)
 mod sweep_follow_ups;
 

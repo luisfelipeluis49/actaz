@@ -12,11 +12,20 @@ use sha2::Sha256;
 use crate::support::cnj::CnjNumber;
 
 const CNJ_LABEL: &[u8] = b"actaz.legal-cases.cnj-index.v1";
+const MOVEMENT_LABEL: &[u8] = b"actaz.process-movements.raw-hash.v1";
 
 /// Blind index of a CNJ number in a firm. Masked and bare input give the same index, since both parse alike.
 pub fn cnj_index(firm_id: i64, number: &CnjNumber) -> laravel::Result<String> {
     let encrypter = Encrypter::from_config(&laravel::config().app)?;
     Ok(firm_index(encrypter.key(), CNJ_LABEL, firm_id, &number.to_string()))
+}
+
+/// Keyed digest of one court movement (#70, ADR 0073), so the stored `raw_sha256` cannot be used to guess the text of a
+/// sealed case. It only detects that the provider changed an item; no lookup depends on it, so rotating `APP_KEY`
+/// needs no re-computation.
+pub fn movement_digest(firm_id: i64, canonical: &str) -> laravel::Result<String> {
+    let encrypter = Encrypter::from_config(&laravel::config().app)?;
+    Ok(firm_index(encrypter.key(), MOVEMENT_LABEL, firm_id, canonical))
 }
 
 /// Domain-separated, firm-scoped keyed index. Callers supply a versioned label and canonical value.

@@ -123,7 +123,7 @@ const NAV_SECTIONS: NavSection[] = [
                 permission: 'law.credentials.view',
             },
             { label: 'Calculadoras Jurídicas', href: '/erp/juridico/calculadoras', permission: 'calculadoras.usar' },
-            { label: 'Monitoramento Público', href: '/erp/juridico/monitoramento' },
+            { label: 'Monitoramento Público', href: '/erp/juridico/monitoramento', permission: 'monitoramento.gerir' },
             { label: 'Analytics & Jurimetria', href: '/erp/juridico/jurimetria' },
             { label: 'Tributos', href: '/erp/juridico/tributos' },
         ],
