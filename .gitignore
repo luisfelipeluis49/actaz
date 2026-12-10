@@ -16,3 +16,4 @@
 .env
 .env.testing
 /.cargo/config.local.toml
+__pycache__/
