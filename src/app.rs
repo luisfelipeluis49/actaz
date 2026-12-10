@@ -122,17 +122,26 @@ pub fn configure() -> ApplicationBuilder {
             services.instance(WhatsappTransportOverride(None));
             services.instance(crate::services::signing::SignerOverride::default());
             services.instance(crate::services::process_monitoring::ProcessSourceOverride::default());
-            if services.config().app.env == laravel::config::app::Environment::Production
-                && !services
-                    .config()
-                    .section::<crate::config::services::Whatsapp>()
-                    .is_meta_provider()
-            {
-                tracing::warn!(
-                    "WHATSAPP_PROVIDER is set to fake in production; WhatsApp Cloud API delivery is disabled"
-                );
-            }
+            warn_production_misconfiguration(services.config());
         })
+}
+
+/// Logs production settings that silently lose data or disable delivery (WhatsApp fake provider, container-local disks).
+fn warn_production_misconfiguration(config: &laravel::config::Config) {
+    if config.app.env != laravel::config::app::Environment::Production {
+        return;
+    }
+    if !config.section::<crate::config::services::Whatsapp>().is_meta_provider() {
+        tracing::warn!("WHATSAPP_PROVIDER is set to fake in production; WhatsApp Cloud API delivery is disabled");
+    }
+    let filesystems = config.section::<laravel::config::filesystems::Filesystems>();
+    let local = crate::config::filesystems::ephemeral_durable_disks(filesystems, true);
+    if !local.is_empty() {
+        tracing::warn!(
+            disks = ?local,
+            "durable disks use container-local storage in production and are wiped on each deploy; set VAULT_STORAGE_DRIVER=s3 or PUBLIC_SITE_ASSETS_STORAGE_DRIVER=s3 (or attach a Laravel Cloud bucket)"
+        );
+    }
 }
 
 pub fn create() -> Application {

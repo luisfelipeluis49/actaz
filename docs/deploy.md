@@ -32,10 +32,40 @@ The release with `2026_12_04_000800_create_follow_ups` adds the hourly `follow_u
 1. **Database:** Serverless PostgreSQL (`database-postgres` feature enabled in `Cargo.toml`). Future `pgvector` extension for RAG.
 2. **Cache:** Valkey / Redis (`redis` feature enabled in `Cargo.toml`; set `CACHE_STORE=redis` in production).
 3. **Queue:** Laravel Cloud Managed Queue / SQS (`sqs` feature enabled in `Cargo.toml`; set `QUEUE_CONNECTION=sqs` in production).
-4. **Object Storage:** S3-compatible bucket (`FILESYSTEM_DISK=s3`) for GED documents, filing proofs, and firm assets.
+4. **Object Storage:** private S3-compatible buckets for the Vault (`vault` disk) and for firm logos and favicons (`public_site_assets` disk). See [Object storage](#object-storage) below.
 5. **Inertia SSR:** Enable the **Inertia SSR** toggle (`INERTIA_SSR=true`) so public website pages render server-side for SEO.
 6. **Scheduler:** Enable the **Scheduler** toggle so `schedule:work` runs scheduled jobs (deadline alerts, publication capture, stagnation checks, CRM follow-ups).
 7. **Custom Domain:** Attach the firm's institutional domain (e.g., `gammarogoncalves.com.br`) and store its lowercase hostname in `firms.domain`. Public pages and intake return 404 on unmatched hosts in production and staging. The `/up` health check and authenticated ERP use separate routing.
+
+## Object storage
+
+Container disks on Laravel Cloud are wiped on each deploy, so the `vault` and `public_site_assets` disks must not stay local in production. The app logs a warning at startup when either one resolves to a local disk. Pick one option per disk:
+
+- **Laravel Cloud bucket:** attach a bucket and name its disk `vault` or `public_site_assets`. It takes priority over the variables below.
+- **AWS S3 (or another S3-compatible store):** set the variables below.
+
+| Disk | Driver variable | Bucket variable |
+| --- | --- | --- |
+| `vault` ([ADR 0047](adr/0047-vault.md)) | `VAULT_STORAGE_DRIVER=s3` | `VAULT_S3_BUCKET` |
+| `public_site_assets` ([ADR 0059](adr/0059-multi-tenant-website-theming.md)) | `PUBLIC_SITE_ASSETS_STORAGE_DRIVER=s3` | `PUBLIC_SITE_ASSETS_S3_BUCKET` |
+
+Both S3 disks share `AWS_DEFAULT_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and the optional `AWS_ENDPOINT` and `AWS_USE_PATH_STYLE_ENDPOINT`. Any value other than `s3` for a driver keeps the local disk.
+
+**Region.** Create the AWS bucket in the project's selected AWS Region, and set `AWS_DEFAULT_REGION` to it. Confirm it in AWS Settings > View all projects > Overview > Additional Info > Region. Do not copy the `us-east-1` default from older examples.
+
+**The `public_site_assets` bucket stays private.** The app reads each logo and favicon and streams it with its own content type and cache headers, so no public-read policy or public URL is needed. The database stores only the relative key (`firms/{firm_id}/{logo|favicon}-{uuid}.png`).
+
+**`FILESYSTEM_DISK`.** It only sets the default disk. None of the dedicated disks (`vault`, `public_site_assets`, `filing_proofs`, `case_expense_receipts`) follow it, so `FILESYSTEM_DISK=s3` does not move them. `filing_proofs` and `case_expense_receipts` still need a Laravel Cloud bucket with the same disk name.
+
+### Copying existing local site assets to the bucket
+
+Do this once, after the bucket exists and before pointing production at it. Copy the contents of `storage/app/public/site-assets/` to the bucket root, keeping the `firms/{firm_id}/...` keys:
+
+```sh
+aws s3 sync storage/app/public/site-assets/ s3://<public-site-assets-bucket>/ --region <selected-region>
+```
+
+The database paths need no change. Then set the two `PUBLIC_SITE_ASSETS_*` variables, redeploy, and open a firm's public site and ADM site settings to check the logo and favicon load. Existing Vault objects are not migrated by this step.
 
 ## Production Environment Checklist
 
