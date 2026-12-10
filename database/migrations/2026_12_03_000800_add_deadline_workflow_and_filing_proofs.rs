@@ -1,9 +1,9 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// Deadline work workflow (#29, ADR 0015): triage → assigned → in_progress → filed → completed, with filing
 /// proofs and a double-check by a second user. `workflow_status` is nullable so `DeadlineFactory` and other
 /// branches keep working; a NULL is read as `assigned` / `triage` (see `models::deadline_workflow`).
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .alter("deadlines", |table| {
             table.string("workflow_status").nullable();

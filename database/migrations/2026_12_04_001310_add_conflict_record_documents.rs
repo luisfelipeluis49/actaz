@@ -1,6 +1,6 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     for statement in [
         "ALTER TABLE crm_conflict_records ADD COLUMN subject_document TEXT",
         "CREATE OR REPLACE FUNCTION protect_crm_conflict_record() RETURNS trigger LANGUAGE plpgsql AS $$

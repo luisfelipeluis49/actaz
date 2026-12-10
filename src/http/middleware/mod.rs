@@ -63,7 +63,7 @@ pub async fn secure_upload_csrf(request: Request, next: Next) -> laravel::Result
         token.as_deref(),
         &session_token,
     ) {
-        return Err(laravel::abort_with(419, "CSRF token mismatch."));
+        return Err(laravel::http::middleware::TokenMismatch.into());
     }
 
     Ok(next.run(request).await)

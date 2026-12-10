@@ -1,6 +1,6 @@
 //! Invoice queue, reservations, emission and cancellation (#45).
 use laravel::crypt::{self, Encrypted};
-use laravel::db::{self, AnyTransaction};
+use laravel::db::{self, Transaction};
 use laravel::validation::InvalidInput;
 use serde::Serialize;
 use serde_json::json;
@@ -134,7 +134,7 @@ pub fn calculate_withholding(
 /// facts, whether the client is a company, and the client's gross and CSRF already issued that month). Shared with the
 /// read-only preview (#72) so the preview can never drift from what `emit` stores.
 async fn withholding_for(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     client_contact_id: i64,
     gross_cents: i64,
@@ -376,7 +376,7 @@ pub async fn add_case_expense(
         tx.query("SELECT set_config('actaz.case_expense_invoice','off',true)").statement().await?;
         let description = crypt::encrypt_string("Reembolso de despesas")?;
         let item_id = tx.query("INSERT INTO invoice_items(firm_id,invoice_id,kind,case_expense_id,description,amount_cents,legal_case_id_snapshot,case_number_snapshot)
-            SELECT $1,$2,'despesa',$3,$4,$5,e.legal_case_id,CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE COALESCE(lc.case_number,lc.title) END
+            SELECT $1,$2,'despesa',$3,$4::text,$5,e.legal_case_id,CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE COALESCE(lc.case_number,lc.title) END
             FROM case_expenses e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
             WHERE e.firm_id=$1 AND e.id=$3 RETURNING id")
             .bind(firm_id).bind(invoice_id).bind(expense_id).bind(description).bind(expense.3)
@@ -471,7 +471,7 @@ pub async fn remove_draft_item(firm_id: i64, invoice_id: i64, item_id: i64, audi
     }).await
 }
 
-async fn refresh_draft_total(tx: &mut AnyTransaction<'_>, firm_id: i64, invoice_id: i64) -> laravel::Result<()> {
+async fn refresh_draft_total(tx: &mut Transaction<'_>, firm_id: i64, invoice_id: i64) -> laravel::Result<()> {
     tx.query("UPDATE invoices SET gross_cents=(SELECT COALESCE(sum(amount_cents),0) FROM invoice_items WHERE firm_id=$1 AND invoice_id=$2 AND kind IN ('tempo','manual')),
         expense_cents=(SELECT COALESCE(sum(amount_cents),0) FROM invoice_items WHERE firm_id=$1 AND invoice_id=$2 AND kind='despesa'),
         net_cents=(SELECT COALESCE(sum(amount_cents),0) FROM invoice_items WHERE firm_id=$1 AND invoice_id=$2)
@@ -481,7 +481,7 @@ async fn refresh_draft_total(tx: &mut AnyTransaction<'_>, firm_id: i64, invoice_
 }
 
 async fn case_visible_to_tx(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     user_id: i64,
     case_id: i64,
@@ -642,7 +642,7 @@ pub async fn create_draft_with_expenses(
             tx.query("SELECT set_config('actaz.case_expense_invoice','off',true)").statement().await?;
             let encrypted = crypt::encrypt_string("Reembolso de despesas")?;
             let item_id = tx.query("INSERT INTO invoice_items(firm_id,invoice_id,kind,case_expense_id,description,amount_cents,legal_case_id_snapshot,case_number_snapshot)
-                SELECT $1,$2,'despesa',$3,$4,$5,e.legal_case_id,
+                SELECT $1,$2,'despesa',$3,$4::text,$5,e.legal_case_id,
                     CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE COALESCE(lc.case_number,lc.title) END
                 FROM case_expenses e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
                 WHERE e.firm_id=$1 AND e.id=$3 RETURNING id")
@@ -691,7 +691,7 @@ pub async fn emit_with_input(
 }
 
 pub async fn emit_in_transaction(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     invoice_id: i64,
     category_id: Option<i64>,
@@ -1337,7 +1337,7 @@ fn month_ref(value: &str) -> String {
     let month = parts.next().unwrap_or("01");
     format!("{month}/{year}")
 }
-async fn lock_firm(tx: &mut AnyTransaction<'_>, firm_id: i64) -> laravel::Result<()> {
+async fn lock_firm(tx: &mut Transaction<'_>, firm_id: i64) -> laravel::Result<()> {
     tx.query("SELECT id FROM firms WHERE id=$1 FOR UPDATE")
         .bind(firm_id)
         .select_as::<(i64,)>()
@@ -1346,7 +1346,7 @@ async fn lock_firm(tx: &mut AnyTransaction<'_>, firm_id: i64) -> laravel::Result
         .ok_or_else(|| laravel::abort(404))
         .map(|_| ())
 }
-async fn member_id(tx: &mut AnyTransaction<'_>, firm_id: i64, user_id: i64) -> laravel::Result<i64> {
+async fn member_id(tx: &mut Transaction<'_>, firm_id: i64, user_id: i64) -> laravel::Result<i64> {
     tx.query("SELECT id FROM firm_user WHERE firm_id=$1 AND user_id=$2 AND active=true")
         .bind(firm_id)
         .bind(user_id)
@@ -1355,7 +1355,7 @@ async fn member_id(tx: &mut AnyTransaction<'_>, firm_id: i64, user_id: i64) -> l
         .ok_or_else(|| laravel::abort(404))
 }
 async fn audit_tx(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     user_id: i64,
     action: &str,
@@ -1368,7 +1368,7 @@ async fn audit_tx(
 }
 
 async fn audit_contact_classification_tx(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     user_id: i64,
     contact_id: i64,

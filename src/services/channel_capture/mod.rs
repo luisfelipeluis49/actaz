@@ -4,7 +4,7 @@ pub mod matching;
 use std::sync::OnceLock;
 
 use laravel::crypt;
-use laravel::db::{self, AnyTransaction, query};
+use laravel::db::{self, Transaction, query};
 use laravel::model::create;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -674,7 +674,7 @@ fn cap_source_key(firm_id: i64, sender: &CaptureSender) -> String {
 /// Atomically claims one slot in the per-firm, per-channel, per-source hourly cap.
 /// Returns `Ok(false)` when `cap <= 0` or the cap has been reached.
 async fn claim_hourly_cap(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     channel: &str,
     source_key: &str,
@@ -689,7 +689,7 @@ async fn claim_hourly_cap(
     let claimed = tx
         .query(
             "INSERT INTO channel_capture_hourly_caps (firm_id, channel, source_key, window_hour, created_count)
-             SELECT $1, $2, $3, $4, 1
+             SELECT $1, $2::text, $3::text, $4, 1
              WHERE $5 > 0
              ON CONFLICT (firm_id, channel, source_key, window_hour)
              DO UPDATE SET created_count = channel_capture_hourly_caps.created_count + 1
@@ -722,7 +722,7 @@ pub async fn mirror_whatsapp_opt_in(
 }
 
 async fn mirror_whatsapp_opt_in_tx(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     contact_id: i64,
     channel: &str,
@@ -781,7 +781,7 @@ pub async fn mirror_whatsapp_opt_out(
 }
 
 pub(crate) async fn mirror_whatsapp_opt_out_tx(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     contact_id: i64,
     channel: &str,
@@ -932,7 +932,7 @@ pub async fn scrub_for_contact(firm_id: i64, contact_id: i64) -> laravel::Result
 }
 
 /// Transaction-scoped variant of [`scrub_for_contact`].
-pub async fn scrub_for_contact_in(tx: &mut AnyTransaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+pub async fn scrub_for_contact_in(tx: &mut Transaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<()> {
     tx.query("DELETE FROM channel_capture_entries WHERE firm_id = $1 AND contact_id = $2")
         .bind(firm_id)
         .bind(contact_id)

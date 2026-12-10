@@ -2,7 +2,7 @@ use app::models::{Contact, Firm, LegalCase, User};
 use app::seeders;
 use app::services::{client_funds, finance, invoicing};
 use laravel::crypt::{self, Encrypted};
-use laravel::db::{self, query, sqlx::AssertSqlSafe};
+use laravel::db::{self, AssertSqlSafe, query};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 

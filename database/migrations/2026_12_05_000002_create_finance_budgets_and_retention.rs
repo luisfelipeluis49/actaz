@@ -1,7 +1,7 @@
 //! Budgets, accountant exports and financial document retention (#50).
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     for sql in [
         "ALTER TABLE firms ADD COLUMN finance_tax_proceeding_open BOOLEAN NOT NULL DEFAULT FALSE",
         "ALTER TABLE firms ADD COLUMN finance_tax_proceeding_note_encrypted TEXT",

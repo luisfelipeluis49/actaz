@@ -1,5 +1,5 @@
 use laravel::crypt::Encrypted;
-use laravel::db::{self, AnyTransaction};
+use laravel::db::{self, Transaction};
 
 use crate::models::contact_consent::normalize_email;
 use crate::support::br_phone::normalize_phone;
@@ -40,7 +40,7 @@ pub fn normalize_document(raw: &str) -> Option<String> {
 /// when more than one contact matches on the winning identifier.
 /// When `lock_primary` is true (verified identity), locks the primary contact `FOR UPDATE`.
 pub async fn find_matches(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     sender: &CaptureSender,
     open_leads_only: bool,

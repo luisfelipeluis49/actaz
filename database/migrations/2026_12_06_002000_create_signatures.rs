@@ -1,9 +1,9 @@
 //! Electronic signatures (#67, ADR 0068): signature requests for approved Vault documents, their signers (PII encrypted
 //! with APP_KEY) and the append-only event trail. Events carry no personal data, so erasure never has to touch them.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.query(
         "CREATE TABLE signature_requests (
             id BIGSERIAL PRIMARY KEY,

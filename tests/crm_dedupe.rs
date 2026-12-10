@@ -199,6 +199,7 @@ async fn matching_is_tenant_scoped_and_excludes_ineligible_contacts(app: Applica
     let id = contact(firm_id, email).await?.id;
     submission(&app, email, phone, "0")
         .header("Host", "second.example.test")
+        .from("http://second.example.test/contato")
         .await
         .assert_redirect_back_without_errors();
     contact(other, email).await?;

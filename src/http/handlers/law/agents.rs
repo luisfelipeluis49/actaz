@@ -1024,7 +1024,7 @@ async fn cleanup_prepared_objects(prepared: &[vault::PreparedDocument]) {
 
 #[inline(never)]
 async fn insert_run_attachments(
-    tx: &mut db::AnyTransaction<'_>,
+    tx: &mut db::Transaction<'_>,
     firm_id: i64,
     user_id: i64,
     session_id: i64,

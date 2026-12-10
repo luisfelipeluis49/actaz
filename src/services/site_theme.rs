@@ -6,7 +6,7 @@
 use std::io::Cursor;
 
 use image::{GenericImageView, ImageFormat, ImageReader, Limits};
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 use laravel::storage;
 use serde::Serialize;
 use uuid::Uuid;
@@ -576,7 +576,7 @@ pub async fn delete_public_asset(path: Option<&str>) {
     }
 }
 
-pub async fn load_or_default_for_update(tx: &mut AnyTransaction<'_>, firm_id: i64) -> laravel::Result<FirmSiteTheme> {
+pub async fn load_or_default_for_update(tx: &mut Transaction<'_>, firm_id: i64) -> laravel::Result<FirmSiteTheme> {
     if let Some(existing) = tx
         .query("SELECT * FROM firm_site_themes WHERE firm_id = $1 FOR UPDATE")
         .bind(firm_id)

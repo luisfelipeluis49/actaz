@@ -1,9 +1,9 @@
 //! Taxes module (#72, ADR 0072): the firm's tax profile (rates and due days; regime and revenue recognition stay on
 //! `firms`) and the append-only "conferido" snapshots of a month's estimated taxes. Estimates only.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     // TODO(legal): the informational `orgao_publico` withholding default copies the company values; federal bodies may
     // follow a combined-rate regime (IN RFB 1.234/2012). Confirmed in the #81 round; informational only until then.
     // One profile row per firm, bumped by `revision`. Rates are integer basis points, money is integer cents.

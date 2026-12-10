@@ -112,7 +112,8 @@ async fn secure_upload_csrf_rejects_before_framework_temp_staging(app: Applicati
         .form([("title", "Documento"), ("kind", "other")])
         .attach("file", Attachment::from_data(PDF.to_vec(), "prova.pdf"))
         .await
-        .assert_status(419);
+        .assert_status(403)
+        .assert_header("x-csrf-error", "token-mismatch");
     assert_eq!(staged_uploads(), before);
 
     app.post(format!("/erp/juridico/prazos/{}/protocolo", deadline.id))
@@ -121,7 +122,8 @@ async fn secure_upload_csrf_rejects_before_framework_temp_staging(app: Applicati
         .form([("protocol_number", "PJE-TEST"), ("filed_at", "2026-01-10T10:30")])
         .attach("proof", Attachment::from_data(PDF.to_vec(), "prova.pdf"))
         .await
-        .assert_status(419);
+        .assert_status(403)
+        .assert_header("x-csrf-error", "token-mismatch");
     assert_eq!(staged_uploads(), before);
     Ok(())
 }

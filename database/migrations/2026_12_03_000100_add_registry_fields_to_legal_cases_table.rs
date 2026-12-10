@@ -1,8 +1,8 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// Case registry fields (#23). Every new column is nullable or has a default so existing rows,
 /// factories and parallel branches keep working.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .alter("legal_cases", |table| {
             table.string("case_type").default("judicial");

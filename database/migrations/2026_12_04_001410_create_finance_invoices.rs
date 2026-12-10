@@ -1,7 +1,7 @@
 //! Consolidated invoices and their reservations (#45).
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     for sql in [
         "ALTER TABLE firms ADD COLUMN IF NOT EXISTS iss_fixo BOOLEAN NOT NULL DEFAULT FALSE",
         "ALTER TABLE firms ADD COLUMN IF NOT EXISTS iss_retention_bps INTEGER NOT NULL DEFAULT 0 CHECK (iss_retention_bps BETWEEN 0 AND 10000)",

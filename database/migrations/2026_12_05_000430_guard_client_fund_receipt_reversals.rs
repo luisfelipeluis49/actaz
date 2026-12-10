@@ -1,6 +1,6 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.query(
         "CREATE FUNCTION validate_client_fund_receipt_reversal() RETURNS trigger LANGUAGE plpgsql AS $$
             DECLARE receipt_entry BIGINT; receipt_amount BIGINT;

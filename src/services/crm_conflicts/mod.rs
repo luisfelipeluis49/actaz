@@ -174,10 +174,10 @@ pub async fn screen(opportunity: &Opportunity, actor: &User, redact_sealed: bool
         Ok(completed) => completed,
         Err(error)
             if error
-                .downcast_ref::<db::sqlx::Error>()
-                .and_then(db::sqlx::Error::as_database_error)
-                .and_then(|error| error.code())
-                .is_some_and(|code| matches!(code.as_ref(), "57014" | "55P03")) =>
+                .downcast_ref::<db::DatabaseError>()
+                .and_then(db::DatabaseError::as_server_error)
+                .and_then(|server| server.code.as_deref())
+                .is_some_and(|code| matches!(code, "57014" | "55P03")) =>
         {
             None
         }

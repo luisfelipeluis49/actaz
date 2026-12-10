@@ -1,8 +1,8 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// Deadline engine inputs and calculation trail (#24). Every column is nullable or defaulted so existing rows,
 /// `DeadlineFactory`, and other branches keep working.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .alter("deadlines", |table| {
             table.string("trigger_kind").nullable();

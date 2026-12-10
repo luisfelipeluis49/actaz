@@ -1,4 +1,4 @@
-use laravel::db::{AnyTransaction, query};
+use laravel::db::{Transaction, query};
 use laravel::time::civil::Date;
 use laravel::validation::InvalidInput;
 use serde_json::json;
@@ -18,7 +18,7 @@ pub fn field_error(field: &str, message: &str) -> laravel::Error {
 }
 
 /// Serialize stage configuration and writes that place opportunities into stages.
-pub async fn lock_funnel(tx: &mut AnyTransaction<'_>, firm_id: i64) -> laravel::Result<()> {
+pub async fn lock_funnel(tx: &mut Transaction<'_>, firm_id: i64) -> laravel::Result<()> {
     tx.query("SELECT id FROM firms WHERE id = $1 FOR NO KEY UPDATE")
         .bind(firm_id)
         .scalar::<i64>()
@@ -57,7 +57,7 @@ pub async fn find_stage(firm_id: i64, id: i64) -> laravel::Result<FunnelStage> {
 }
 
 pub async fn create_initial_opportunity(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     contact_id: i64,
     requested_on: Date,
@@ -294,7 +294,7 @@ struct DistributionCandidate {
 }
 
 async fn lock_distribution_candidate(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     practice_area: &str,
 ) -> laravel::Result<Option<DistributionCandidate>> {
@@ -333,7 +333,7 @@ async fn lock_distribution_candidate(
 }
 
 async fn record_auto_assignment(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     opportunity_id: i64,
     actor_user_id: Option<i64>,

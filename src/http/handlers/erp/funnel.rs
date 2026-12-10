@@ -278,7 +278,7 @@ struct OpportunityInput {
 }
 
 impl OpportunityInput {
-    async fn validate_fields(&self, tx: &mut db::AnyTransaction<'_>, firm_id: i64) -> laravel::Result<()> {
+    async fn validate_fields(&self, tx: &mut db::Transaction<'_>, firm_id: i64) -> laravel::Result<()> {
         if !PRACTICE_AREAS.contains(&self.practice_area.as_str()) {
             return Err(field_error("practice_area", "Selecione uma área de atuação válida."));
         }

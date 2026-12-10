@@ -1,6 +1,6 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     for statement in [
         "ALTER TABLE contact_consents ADD COLUMN authorized_address TEXT",
         "ALTER TABLE contact_consents DISABLE TRIGGER contact_consents_append_only",

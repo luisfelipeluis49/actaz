@@ -1,6 +1,6 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     for sql in [
         "ALTER TABLE firms ADD COLUMN boleto_liberado BOOLEAN NOT NULL DEFAULT FALSE,
             ADD COLUMN boleto_confirmed_on DATE,

@@ -1,6 +1,6 @@
 //! Finance operations for rules 8, 20 (data model), 21 and 22.
 use laravel::crypt::{self, Encrypted};
-use laravel::db::{self, AnyTransaction, FromRow};
+use laravel::db::{self, FromRow, Transaction};
 use laravel::time::ToSpan;
 use laravel::validation::InvalidInput;
 use serde::Serialize;
@@ -479,7 +479,7 @@ pub async fn create_entry(firm_id: i64, input: NewEntry<'_>) -> laravel::Result<
 }
 
 pub(crate) async fn ensure_manual_entry_category_allowed(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     category_id: i64,
 ) -> laravel::Result<()> {
@@ -507,7 +507,7 @@ pub(crate) async fn ensure_manual_entry_category_allowed(
 }
 
 pub(crate) async fn create_entry_tx(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     input: NewEntry<'_>,
 ) -> laravel::Result<i64> {
@@ -603,7 +603,7 @@ pub(crate) struct ReverseEntryText<'a> {
 }
 
 pub(crate) async fn reverse_entry_tx(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     id: i64,
     reason: &str,
@@ -627,7 +627,7 @@ pub(crate) async fn reverse_entry_tx(
 }
 
 pub(crate) async fn reverse_entry_tx_with_text(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     id: i64,
     text: ReverseEntryText<'_>,
@@ -1235,7 +1235,7 @@ fn expected_title_nature(kind: &str, category_code: &str) -> Option<&'static str
 }
 
 pub(crate) async fn create_titles_tx(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     input: NewTitle<'_>,
 ) -> laravel::Result<Vec<i64>> {
@@ -1408,7 +1408,7 @@ pub(crate) async fn create_titles_tx(
 }
 
 async fn initialize_receivable_collection(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     title_id: i64,
     due_on: laravel::time::civil::Date,
@@ -1471,7 +1471,7 @@ async fn initialize_receivable_collection(
 /// Creates one receivable through the finance-title rules inside a caller-owned transaction.
 /// Invoice emission uses this so title creation, title audit, invoice linkage, and billing commit together.
 pub async fn create_title_in_transaction(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     input: NewTitle<'_>,
 ) -> laravel::Result<i64> {
@@ -1689,7 +1689,7 @@ pub async fn settle_provider_charge(
 
 /// Books a provider receipt inside the caller's transaction so the receipt, fee, charge, and inbox commit together.
 pub async fn settle_provider_charge_in_transaction(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     title_id: i64,
     input: NewSettlement<'_>,
@@ -1699,7 +1699,7 @@ pub async fn settle_provider_charge_in_transaction(
 }
 
 pub(crate) async fn settle_title_tx(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     title_id: i64,
     input: NewSettlement<'_>,
@@ -1708,7 +1708,7 @@ pub(crate) async fn settle_title_tx(
 }
 
 pub(crate) async fn settle_title_from_opponent_tx(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     title_id: i64,
     expense_id: i64,
@@ -1731,7 +1731,7 @@ fn settlement_entry_id(outcome: ProviderSettlementOutcome) -> laravel::Result<i6
 }
 
 async fn settle_title_tx_source(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     title_id: i64,
     input: NewSettlement<'_>,
@@ -2056,7 +2056,7 @@ pub async fn cancel_title(firm_id: i64, title_id: i64, reason: &str, audit_user_
 
 /// Cancel a title inside a caller-owned transaction (used by atomic invoice cancellation).
 pub async fn cancel_title_in_transaction(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     title_id: i64,
     reason: &str,
@@ -2068,7 +2068,7 @@ pub async fn cancel_title_in_transaction(
 }
 
 pub(crate) async fn cancel_title_in_transaction_with_encrypted_reason(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     title_id: i64,
     reason: &str,
@@ -2180,7 +2180,7 @@ pub async fn undo_title_settlement(
 }
 
 pub(crate) async fn undo_title_settlement_tx(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     settlement_id: i64,
     created_by: i64,
@@ -2367,7 +2367,7 @@ struct AuditEvent<'a> {
     metadata: Value,
 }
 
-async fn audit_tx(tx: &mut AnyTransaction<'_>, event: AuditEvent<'_>) -> laravel::Result<()> {
+async fn audit_tx(tx: &mut Transaction<'_>, event: AuditEvent<'_>) -> laravel::Result<()> {
     tx.query(
         "INSERT INTO activity_log (firm_id, user_id, action, subject_type, subject_id, subject_key, metadata, created_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, now())",

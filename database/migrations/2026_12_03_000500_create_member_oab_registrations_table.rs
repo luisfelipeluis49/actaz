@@ -1,8 +1,8 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// Lawyers' OAB registrations (#27, spike 0007 draft 2). A lawyer may hold a principal registration and
 /// supplementary ones in other sections (Lei 8.906/1994, Art. 10 §2º); DJEN identifies lawyers by (number, state).
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("member_oab_registrations", |table| {
             table.id();

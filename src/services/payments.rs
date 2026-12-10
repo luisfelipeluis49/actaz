@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use hmac::{Hmac, KeyInit, Mac};
 use laravel::crypt::{self, Encrypted};
-use laravel::db::{self, AnyTransaction, FromRow};
+use laravel::db::{self, FromRow, Transaction};
 use laravel::http::client;
 use laravel::prelude::*;
 use laravel::validation::InvalidInput;
@@ -1017,7 +1017,7 @@ pub async fn regenerate_webhook_token(firm_id: i64, connection_id: i64, user_id:
 }
 
 async fn store_secret_reveal_tx(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     connection_id: i64,
     actor_user_id: i64,
@@ -1813,11 +1813,7 @@ async fn record_webhook_failure(inbox_id: i64, claim_token: &str, code: &str, te
     Ok(())
 }
 
-async fn require_webhook_claim_tx(
-    tx: &mut AnyTransaction<'_>,
-    inbox_id: i64,
-    claim_token: &str,
-) -> laravel::Result<()> {
+async fn require_webhook_claim_tx(tx: &mut Transaction<'_>, inbox_id: i64, claim_token: &str) -> laravel::Result<()> {
     tx.query("SELECT id FROM payment_webhook_inbox WHERE id=$1 AND status='processando' AND claim_token=$2::uuid AND processing_lease_until>now() FOR UPDATE")
         .bind(inbox_id)
         .bind(claim_token)
@@ -1852,14 +1848,14 @@ async fn create_refund_review_task(
     }).await
 }
 
-async fn payment_task_actor(tx: &mut AnyTransaction<'_>, firm_id: i64, connection_id: i64) -> laravel::Result<i64> {
+async fn payment_task_actor(tx: &mut Transaction<'_>, firm_id: i64, connection_id: i64) -> laravel::Result<i64> {
     tx.query("SELECT fu.user_id FROM payment_provider_connections p JOIN firm_user fu ON fu.firm_id=p.firm_id AND fu.id=p.created_by WHERE p.firm_id=$1 AND p.id=$2")
         .bind(firm_id).bind(connection_id).scalar::<i64>().await?.ok_or_else(|| laravel::abort(404))
 }
 
 #[allow(clippy::too_many_arguments)]
 async fn create_idempotent_payment_task(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     connection_id: i64,
     charge_id: i64,
@@ -1892,7 +1888,7 @@ async fn create_idempotent_payment_task(
 
 #[allow(clippy::too_many_arguments)]
 async fn create_reconciliation_task_tx(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     connection_id: i64,
     charge_id: i64,
@@ -2007,7 +2003,7 @@ fn next_charge_status(current: &str, proposed: &str) -> String {
 }
 
 pub(crate) async fn transition_charge_status_tx(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     charge_id: i64,
     proposed: &str,
@@ -2039,7 +2035,7 @@ pub(crate) async fn transition_charge_status_tx(
 }
 
 pub(crate) async fn cancel_title_charges_tx(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     title_id: i64,
 ) -> laravel::Result<()> {
@@ -2131,7 +2127,7 @@ async fn set_charge_failed(firm_id: i64, charge_id: i64, _error_code: &str) -> l
     Ok(())
 }
 
-async fn ensure_account(tx: &mut AnyTransaction<'_>, firm_id: i64, account_id: i64) -> laravel::Result<()> {
+async fn ensure_account(tx: &mut Transaction<'_>, firm_id: i64, account_id: i64) -> laravel::Result<()> {
     let account = tx
         .query("SELECT kind,active FROM finance_accounts WHERE firm_id=$1 AND id=$2 FOR SHARE")
         .bind(firm_id)
@@ -2146,7 +2142,7 @@ async fn ensure_account(tx: &mut AnyTransaction<'_>, firm_id: i64, account_id: i
 }
 
 async fn audit(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     user_id: i64,
     action: &str,

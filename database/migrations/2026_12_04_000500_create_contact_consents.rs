@@ -1,4 +1,4 @@
-use laravel::{crypt, db::AnyTransaction};
+use laravel::{crypt, db::Transaction};
 
 #[derive(laravel::db::FromRow)]
 struct LegacyContactText {
@@ -8,7 +8,7 @@ struct LegacyContactText {
     description: Option<String>,
 }
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.query("ALTER TABLE contacts RENAME COLUMN lgpd_consent_at TO privacy_acknowledged_at")
         .statement()
         .await?;

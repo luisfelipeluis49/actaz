@@ -132,7 +132,7 @@ async fn unconfigured_firm_blocks_all_site_intake_before_processing(app: Applica
         )],
     );
     for (path, payload) in submissions {
-        let response = app.post(path).from(path).header("Host", HOST).json(payload).await;
+        let response = app.post(path).header("Host", HOST).from(path).json(payload).await;
         if path == "/chatbot/messages" {
             response.assert_ok().assert_header("x-ratelimit-remaining", "19");
         } else {

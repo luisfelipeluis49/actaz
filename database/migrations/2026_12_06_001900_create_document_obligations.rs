@@ -2,9 +2,9 @@
 //! attorney, certificates, payment and filing obligations), their append-only history and the per-lead-time alert
 //! claims that make the daily sweep idempotent.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.query(
         "CREATE TABLE document_obligations (
             id BIGSERIAL PRIMARY KEY,

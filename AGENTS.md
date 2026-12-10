@@ -34,7 +34,7 @@ ActaZ is built on **Laravel for Rust (`laravel-rust`)**, NOT Laravel PHP. There 
   - `.agents/skills/queues-and-workflows/SKILL.md`
   - `.agents/skills/testing-laravel-rust-apps/SKILL.md`
   - `.agents/skills/inertia-frontend/SKILL.md`
-- **Pinned Version:** `laravel-rust = "=0.1.4"` in `Cargo.toml` with `Cargo.lock` committed and Rust `1.100.1` pinned in `rust-toolchain.toml`.
+- **Pinned Version:** `laravel-rust = "=0.3.0"` in `Cargo.toml` with `Cargo.lock` committed and Rust `1.100.1` pinned in `rust-toolchain.toml`.
 - **Upgrading Safely:** update `laravel-rust` in a dedicated PR, review the bundled `<docs>/documentation.md` diff, run `make check`, and document any breaking API changes in an ADR.
 
 ---

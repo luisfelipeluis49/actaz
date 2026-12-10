@@ -1,7 +1,7 @@
 //! Case-linked fee agreements, recognition events, ownership agreements, and destaque requests (#42).
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     for sql in [
         "ALTER TABLE firm_user ADD COLUMN vinculo TEXT NOT NULL DEFAULT 'empregado'
             CHECK (vinculo IN ('socio','associado','empregado','autonomo'))",

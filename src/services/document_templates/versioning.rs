@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use laravel::db::{self, AnyTransaction, FromRow};
+use laravel::db::{self, FromRow, Transaction};
 use serde_json::json;
 
 use crate::models::document_template::{CLAUSE_CATEGORIES, PUBLICATION_PUBLISHED, PUBLICATION_UNPUBLISHED};
@@ -528,7 +528,7 @@ struct NewTemplateVersion<'a> {
     actor_id: i64,
 }
 
-async fn insert_template_version(tx: &mut AnyTransaction<'_>, version: NewTemplateVersion<'_>) -> laravel::Result<i64> {
+async fn insert_template_version(tx: &mut Transaction<'_>, version: NewTemplateVersion<'_>) -> laravel::Result<i64> {
     let NewTemplateVersion {
         firm_id,
         template_id,
@@ -559,7 +559,7 @@ async fn insert_template_version(tx: &mut AnyTransaction<'_>, version: NewTempla
 }
 
 async fn insert_clause_version(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     clause_id: i64,
     number: i32,
@@ -587,7 +587,7 @@ async fn insert_clause_version(
     .ok_or_else(|| laravel::abort(500))
 }
 
-async fn lock_clause(tx: &mut AnyTransaction<'_>, firm_id: i64, clause_id: i64) -> laravel::Result<LockedClause> {
+async fn lock_clause(tx: &mut Transaction<'_>, firm_id: i64, clause_id: i64) -> laravel::Result<LockedClause> {
     tx.query("SELECT revision FROM document_clauses WHERE firm_id = $1 AND id = $2 FOR UPDATE")
         .bind(firm_id)
         .bind(clause_id)
@@ -598,7 +598,7 @@ async fn lock_clause(tx: &mut AnyTransaction<'_>, firm_id: i64, clause_id: i64) 
         .ok_or_else(|| laravel::abort(404))
 }
 
-async fn lock_template(tx: &mut AnyTransaction<'_>, firm_id: i64, template_id: i64) -> laravel::Result<LockedTemplate> {
+async fn lock_template(tx: &mut Transaction<'_>, firm_id: i64, template_id: i64) -> laravel::Result<LockedTemplate> {
     tx.query(
         "SELECT revision, published_version_id FROM document_templates
          WHERE firm_id = $1 AND id = $2 FOR UPDATE",
@@ -612,7 +612,7 @@ async fn lock_template(tx: &mut AnyTransaction<'_>, firm_id: i64, template_id: i
     .ok_or_else(|| laravel::abort(404))
 }
 
-async fn next_clause_version_number(tx: &mut AnyTransaction<'_>, clause_id: i64) -> laravel::Result<i32> {
+async fn next_clause_version_number(tx: &mut Transaction<'_>, clause_id: i64) -> laravel::Result<i32> {
     tx.query("SELECT COALESCE(MAX(version_number), 0) + 1 FROM document_clause_versions WHERE clause_id = $1")
         .bind(clause_id)
         .scalar::<i32>()
@@ -620,7 +620,7 @@ async fn next_clause_version_number(tx: &mut AnyTransaction<'_>, clause_id: i64)
         .ok_or_else(|| laravel::abort(500))
 }
 
-async fn next_template_version_number(tx: &mut AnyTransaction<'_>, template_id: i64) -> laravel::Result<i32> {
+async fn next_template_version_number(tx: &mut Transaction<'_>, template_id: i64) -> laravel::Result<i32> {
     tx.query("SELECT COALESCE(MAX(version_number), 0) + 1 FROM document_template_versions WHERE template_id = $1")
         .bind(template_id)
         .scalar::<i32>()

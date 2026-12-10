@@ -1,6 +1,6 @@
 //! Fee agreements, recognition events, and sucumbência ownership for case fees (#42).
 use laravel::crypt::{self, Encrypted};
-use laravel::db::{self, AnyTransaction, FromRow};
+use laravel::db::{self, FromRow, Transaction};
 use laravel::validation::InvalidInput;
 use serde::Serialize;
 use serde_json::json;
@@ -791,7 +791,7 @@ struct EventTitleSpec {
 }
 
 async fn title_specs(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     kind: &str,
     amount_cents: i64,
@@ -879,7 +879,7 @@ async fn title_specs(
 
 #[allow(clippy::too_many_arguments)]
 async fn create_event_receivable_title(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     event_id: i64,
     case_id: i64,
@@ -949,11 +949,7 @@ async fn create_event_receivable_title(
     Ok(title_id)
 }
 
-async fn current_event_title_ids(
-    tx: &mut AnyTransaction<'_>,
-    firm_id: i64,
-    event_id: i64,
-) -> laravel::Result<Vec<i64>> {
+async fn current_event_title_ids(tx: &mut Transaction<'_>, firm_id: i64, event_id: i64) -> laravel::Result<Vec<i64>> {
     let rows = tx.query("SELECT ft.finance_title_id FROM case_fee_event_titles ft JOIN finance_titles t ON t.firm_id=ft.firm_id AND t.id=ft.finance_title_id
         WHERE ft.firm_id=$1 AND ft.event_id=$2 AND t.status<>'cancelado'
         AND NOT EXISTS(SELECT 1 FROM case_fee_event_titles child WHERE child.firm_id=ft.firm_id AND child.supersedes_id=ft.id)
@@ -1126,7 +1122,7 @@ pub async fn reclassify_paid_pending_event(firm_id: i64, event_id: i64) -> larav
 }
 
 async fn reissue_unpaid_holding_events(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     member_id: i64,
     membership_id: i64,
@@ -1293,7 +1289,7 @@ pub async fn update_member_vinculo(firm_id: i64, member_id: i64, vinculo: &str, 
 }
 
 pub(crate) async fn sync_event_after_title_settlement_tx(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     title_id: i64,
     paid_on: &str,
@@ -1371,7 +1367,7 @@ pub(crate) async fn sync_event_after_title_settlement_tx(
 }
 
 pub(crate) async fn sync_event_after_title_reversal_tx(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     title_id: i64,
     reversed_on: &str,
@@ -1481,7 +1477,7 @@ pub(crate) async fn sync_event_after_title_reversal_tx(
 }
 
 async fn distribute_realized_sucumbencia(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     event_id: i64,
     case_id: i64,
@@ -1561,7 +1557,7 @@ struct DistributionDetails<'a> {
 }
 
 async fn record_distribution(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     event_id: i64,
     details: DistributionDetails<'_>,
@@ -1572,7 +1568,7 @@ async fn record_distribution(
 }
 
 async fn create_sucumbencia_payable_title(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     case_id: i64,
     amount_cents: i64,
@@ -1626,7 +1622,7 @@ async fn create_sucumbencia_payable_title(
 
 #[allow(clippy::too_many_arguments)]
 async fn record_transition(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     event_id: i64,
     from: Option<&str>,
@@ -1645,7 +1641,7 @@ async fn record_transition(
     Ok(())
 }
 
-async fn require_member(tx: &mut AnyTransaction<'_>, firm_id: i64, membership_id: i64) -> laravel::Result<()> {
+async fn require_member(tx: &mut Transaction<'_>, firm_id: i64, membership_id: i64) -> laravel::Result<()> {
     tx.query("SELECT id FROM firm_user WHERE firm_id=$1 AND id=$2 AND active")
         .bind(firm_id)
         .bind(membership_id)
@@ -1656,12 +1652,7 @@ async fn require_member(tx: &mut AnyTransaction<'_>, firm_id: i64, membership_id
     Ok(())
 }
 
-async fn require_contact(
-    tx: &mut AnyTransaction<'_>,
-    firm_id: i64,
-    contact_id: i64,
-    kind: &str,
-) -> laravel::Result<()> {
+async fn require_contact(tx: &mut Transaction<'_>, firm_id: i64, contact_id: i64, kind: &str) -> laravel::Result<()> {
     let contact = tx
         .query("SELECT contact_type FROM contacts WHERE firm_id=$1 AND id=$2")
         .bind(firm_id)
@@ -1675,7 +1666,7 @@ async fn require_contact(
     Ok(())
 }
 
-async fn lock_firm(tx: &mut AnyTransaction<'_>, firm_id: i64) -> laravel::Result<()> {
+async fn lock_firm(tx: &mut Transaction<'_>, firm_id: i64) -> laravel::Result<()> {
     tx.query("SELECT id FROM firms WHERE id=$1 FOR UPDATE")
         .bind(firm_id)
         .select_as::<(i64,)>()
@@ -1686,7 +1677,7 @@ async fn lock_firm(tx: &mut AnyTransaction<'_>, firm_id: i64) -> laravel::Result
 }
 
 async fn audit_tx(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     user_id: i64,
     action: &str,

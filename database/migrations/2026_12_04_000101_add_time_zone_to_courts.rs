@@ -1,4 +1,4 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// IANA time zone of a court and of a court unit (#103, G1; CPC Art. 213 parágrafo único: "O horário vigente no
 /// juízo perante o qual o ato deve ser praticado será considerado para fins de atendimento do prazo."). Nullable:
@@ -7,7 +7,7 @@ use laravel::db::AnyTransaction;
 /// Rows seeded before this migration are filled here, because the seeder never updates an existing court or unit:
 /// the TJSP, TRF3 and TRT2 seats are in São Paulo, and the TRF3's Turma Regional de Mato Grosso do Sul in Campo
 /// Grande (UTC−4, no daylight saving time).
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .alter("courts", |table| {
             table.string("time_zone").length(64).nullable();

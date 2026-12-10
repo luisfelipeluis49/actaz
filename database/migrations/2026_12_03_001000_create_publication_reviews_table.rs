@@ -1,9 +1,9 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// Reviews of deadlines whose source publication was cancelled or changed at the source (#91, ADR 0016), and the
 /// cancellation columns of `deadlines`. Every new `deadlines` column is nullable, so existing rows and factories keep
 /// working; a deadline is open while `completed_at IS NULL AND cancelled_at IS NULL`.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .alter("deadlines", |table| {
             table.timestamp("cancelled_at").nullable();

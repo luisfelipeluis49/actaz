@@ -1,8 +1,8 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// Sealed cases (#28, Art. 189 CPC, ADR 0014). New columns are nullable so existing rows, factories and
 /// parallel branches keep working. `case_members` is the allow-list of a sealed case.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .alter("legal_cases", |table| {
             // Encrypted JSON (APP_KEY, AES-256) of title, case number, subject, opposing party and description.

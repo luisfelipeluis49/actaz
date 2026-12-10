@@ -1,7 +1,7 @@
 //! Accounts payable and receivable titles and settlements (#47).
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     for sql in [
         "CREATE TABLE finance_titles (
             id BIGSERIAL PRIMARY KEY,

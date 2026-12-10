@@ -1,5 +1,5 @@
 use laravel::crypt;
-use laravel::db::{self, AnyTransaction, FromRow};
+use laravel::db::{self, FromRow, Transaction};
 use laravel::time::civil::Date;
 use serde::Serialize;
 
@@ -435,7 +435,7 @@ pub async fn execute_deletion_decision(
 }
 
 async fn partial_anonymize_contact_in(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     contact_id: i64,
     actor_user_id: i64,

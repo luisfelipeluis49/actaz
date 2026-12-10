@@ -12,7 +12,7 @@ ActaZ serves an institutional website, a multi-tenant ERP (CRM, Law, ADM), backg
 We adopt **Laravel for Rust (`laravel-rust`)** with **Inertia v3 + React 19 + TypeScript + Tailwind CSS v4 + Vite Plus**, backed by **PostgreSQL** (`database-postgres`), **Redis/Valkey** (`redis`), and **SQS** (`sqs` in production; database queue locally).
 
 Because `laravel-rust` is a pre-1.0 beta:
-- `Cargo.toml` pins the exact version: `laravel-rust = "=0.1.4"`.
+- `Cargo.toml` pins the exact version: `laravel-rust = "=0.3.0"`. The current pin comes from the upgrade in [ADR 0074](0074-laravel-rust-0-3-0-upgrade.md).
 - `Cargo.lock` is committed to version control.
 - `rust-toolchain.toml` pins Rust `1.100.1`.
 - Where `laravel-rust` lacks a capability, we wrap plain idiomatic Rust (`axum`, `tokio`, `sqlx`) behind small domain traits and document the workaround.

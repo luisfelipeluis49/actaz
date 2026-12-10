@@ -374,14 +374,15 @@ async fn logo_upload_enforces_csrf_rejects_svg_and_bad_images_strips_exif_and_is
     let _disk = storage::fake(PUBLIC_SITE_ASSETS_DISK)?;
     let (second_firm, second_admin) = second_firm_with_admin().await?;
 
-    // Cross-site CSRF rejected with 419
+    // Cross-site CSRF rejected with 403 and X-CSRF-Error
     app.post(format!("{SETTINGS}/{}/theme/logo", second_firm.id))
         .acting_as(&second_admin)
         .header("sec-fetch-site", "cross-site")
         .form([("theme_revision", "0")])
         .attach("logo", Attachment::from_data(valid_png_bytes(64, 64), "logo.png"))
         .await
-        .assert_status(419);
+        .assert_status(403)
+        .assert_header("x-csrf-error", "token-mismatch");
 
     // SVG rejected
     app.post(format!("{SETTINGS}/{}/theme/logo", second_firm.id))

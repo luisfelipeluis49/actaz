@@ -1,6 +1,7 @@
 import { Head } from '@inertiajs/react';
 
 import { ptBR } from '../i18n/pt-BR';
+import { errorMessage } from '../lib/error-message.js';
 
 interface Props {
     error: {
@@ -9,14 +10,8 @@ interface Props {
     };
 }
 
-/** A 403 keeps the server's message so a policy denial can explain itself; other statuses use pt-BR text. */
-function errorMessage({ status, message }: Props['error']): string {
-    if (status === 403) return message;
-    return ptBR.errors[status] ?? ptBR.errors.fallback;
-}
-
 export default function Error({ error }: Props) {
-    const message = errorMessage(error);
+    const message = errorMessage(error, ptBR.errors);
 
     return (
         <>

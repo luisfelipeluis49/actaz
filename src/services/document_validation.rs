@@ -553,7 +553,7 @@ struct LockedRequirementState {
 }
 
 async fn lock_is_current(
-    tx: &mut db::AnyTransaction<'_>,
+    tx: &mut db::Transaction<'_>,
     firm_id: i64,
     requirement_id: i64,
     expected_vault_document_id: i64,

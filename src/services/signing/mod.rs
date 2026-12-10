@@ -17,7 +17,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use laravel::crypt::Encrypted;
-use laravel::db::{self, AnyTransaction, FromRow, query};
+use laravel::db::{self, FromRow, Transaction, query};
 use serde::Serialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -238,7 +238,7 @@ fn validate_signers(signers: &[NewSigner<'_>]) -> laravel::Result<()> {
 /// would be discarded when the provider calls back. Callers hold the document's row lock, and
 /// [`create`] and `finalize_signed` take the same lock, so the check and the change cannot interleave.
 pub async fn ensure_no_open_request_in(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     document_id: i64,
 ) -> laravel::Result<()> {
@@ -961,7 +961,7 @@ pub async fn pseudonymize_member_in(firm_id: i64, user_id: i64, pseudonym: &str)
 }
 
 /// Erasure of the Vault document: the request keeps its status and hash, and loses the link to the document.
-pub async fn scrub_document_in(tx: &mut AnyTransaction<'_>, firm_id: i64, document_id: i64) -> laravel::Result<()> {
+pub async fn scrub_document_in(tx: &mut Transaction<'_>, firm_id: i64, document_id: i64) -> laravel::Result<()> {
     tx.query(
         "UPDATE signature_requests SET vault_document_id = NULL, updated_at = now()
             WHERE firm_id = $1 AND vault_document_id = $2",
@@ -974,7 +974,7 @@ pub async fn scrub_document_in(tx: &mut AnyTransaction<'_>, firm_id: i64, docume
 }
 
 /// Erasure of a contact: signer names and e-mails are scrubbed and the link is cut.
-pub async fn scrub_contact_in(tx: &mut AnyTransaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+pub async fn scrub_contact_in(tx: &mut Transaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<()> {
     let scrubbed = laravel::crypt::encrypt_string(SCRUBBED)?;
     tx.query(
         "UPDATE signature_signers SET name_encrypted = $3, email_encrypted = $3, contact_id = NULL, pii_scrubbed_at = COALESCE(pii_scrubbed_at, now())
@@ -990,7 +990,7 @@ pub async fn scrub_contact_in(tx: &mut AnyTransaction<'_>, firm_id: i64, contact
 
 /// Contact merge: the signers of the source contact follow the target.
 pub async fn merge_contact_in(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     source_id: i64,
     target_id: i64,

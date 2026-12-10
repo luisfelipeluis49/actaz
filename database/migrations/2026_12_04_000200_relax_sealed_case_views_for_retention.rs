@@ -1,4 +1,4 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// Retention and erasure of the sealed-case view log (#105, ADR 0019). `docs/domain/retention.md`.
 ///
@@ -12,7 +12,7 @@ use laravel::db::AnyTransaction;
 ///      `usuario_removido_…`, every other column unchanged;
 ///   2. the expiry: deleting a row whose view is more than 5 years old (America/Sao_Paulo dates) and whose case,
 ///      if it still exists, was finally archived (`status` closed/archived with `closed_on`) more than 5 years ago.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.query("ALTER TABLE sealed_case_views DROP CONSTRAINT IF EXISTS sealed_case_views_legal_case_id_foreign")
         .statement()
         .await?;

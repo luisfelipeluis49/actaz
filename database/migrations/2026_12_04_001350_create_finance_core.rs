@@ -1,7 +1,7 @@
 //! Finance schema for rules 8, 20 (data model), 21 and 22.
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     for sql in [
         "ALTER TABLE firms ADD COLUMN legal_form TEXT NOT NULL DEFAULT 'sociedade'
             CHECK (legal_form IN ('autonomo_pf', 'sociedade', 'sociedade_unipessoal'))",

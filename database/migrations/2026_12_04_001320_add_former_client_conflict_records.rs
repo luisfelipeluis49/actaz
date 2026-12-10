@@ -1,6 +1,6 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     for statement in [
         "ALTER TABLE crm_conflict_records ALTER COLUMN purge_on DROP NOT NULL",
         "ALTER TABLE crm_conflict_records ADD COLUMN kind TEXT NOT NULL DEFAULT 'ex_lead'
