@@ -947,6 +947,7 @@ pub async fn soft_delete(user_id: i64, document: &mut VaultDocument) -> laravel:
                 "Este documento está sujeito a prazo legal de guarda e não pode ser removido antes do término.",
             ));
         }
+        crate::services::signing::ensure_no_open_request_in(tx, document.firm_id, document.id).await?;
         let affected = tx
             .query("UPDATE vault_documents SET deleted_at=$1,updated_at=$1 WHERE firm_id=$2 AND id=$3 AND deleted_at IS NULL")
             .bind(deleted_at)

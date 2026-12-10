@@ -338,6 +338,8 @@ pub async fn transition_document(
             return Err(laravel::abort(404));
         };
 
+        crate::services::signing::ensure_no_open_request_in(tx, firm_id, document_id).await?;
+
         if doc.revision != input.expected_revision {
             return Err(laravel::abort_with(
                 409,
@@ -530,6 +532,8 @@ pub async fn reabrir_document(
             return Err(laravel::abort(404));
         };
 
+        crate::services::signing::ensure_no_open_request_in(tx, firm_id, document_id).await?;
+
         if doc.revision != expected_revision {
             return Err(laravel::abort_with(
                 409,
@@ -709,6 +713,8 @@ pub async fn upload_new_version(
             return Err(laravel::abort(404));
         };
 
+        crate::services::signing::ensure_no_open_request_in(tx, firm_id, document_id).await?;
+
         if doc.revision != expected_revision {
             return Err(laravel::abort_with(
                 409,
@@ -885,6 +891,8 @@ pub async fn restore_version(
         else {
             return Err(laravel::abort(404));
         };
+
+        crate::services::signing::ensure_no_open_request_in(tx, firm_id, document_id).await?;
 
         if doc.revision != expected_revision {
             return Err(laravel::abort_with(

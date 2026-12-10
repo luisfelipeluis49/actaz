@@ -83,3 +83,14 @@ ROPA row 25 and `retention.md` record the flow.
 - The Judit adapter cannot be trusted until a sandbox run confirms its shapes (known gap).
 - A provider that edits a movement after we stored it is not re-synchronised: the first stored version wins (known gap).
 - Court-site scraping and DataJud stay out. A different aggregator is a new adapter behind the same trait.
+
+## Amendment (2026-12-10): sealed cases are not monitored
+
+Sending the CNJ number of a sealed case (*segredo de justiça*, Art. 189 CPC) to a third-party aggregator is a disclosure
+the owner and legal have not approved. Until they decide, monitoring of sealed cases is **disabled**:
+
+- `enable()` rejects a sealed case with the same error as a non-judicial case (no existence leak); the candidate list
+  leaves sealed cases out.
+- The daily sweep skips every existing monitor whose case is sealed (for example, a case sealed after monitoring began).
+  The monitor stays, inactive in effect, and resumes if the case is unsealed.
+- Reversing this needs owner and legal sign-off, recorded here.

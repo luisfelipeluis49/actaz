@@ -13,15 +13,15 @@ use crate::models::{LegalCase, ProcessMonitor, record_activity};
 use crate::support::cnj::CnjNumber;
 
 pub const MAX_LIST: u64 = 500;
+const NOT_MONITORABLE: &str = "Este processo não pode ser monitorado.";
 
 /// Enables (or re-enables) monitoring of a case the caller may see. Atomic upsert on `(firm_id, legal_case_id)`: a
 /// second call for an already active monitor is a 409, never a duplicate row.
 pub async fn enable(firm_id: i64, actor_user_id: i64, legal_case: &LegalCase, provider: &str) -> laravel::Result<i64> {
-    if !legal_case.is_judicial() {
-        return Err(invalid(
-            "legal_case_id",
-            "Somente processos judiciais podem ser monitorados.",
-        ));
+    // Monitoring a sealed case would send its CNJ number to a third party (ADR 0073, amendment): disabled until the owner
+    // and legal decide. The error is the same as for a non-judicial case, so it reveals nothing about the case.
+    if !legal_case.is_judicial() || legal_case.is_sealed {
+        return Err(invalid("legal_case_id", NOT_MONITORABLE));
     }
     // A sealed case keeps its number in `sealed_text`; the caller already proved visibility.
     let number = legal_case
@@ -296,22 +296,32 @@ async fn fetch_monitors(firm_id: i64, case_ids: String) -> laravel::Result<Vec<M
 
 /// Monitors of the cases this user may see (case visibility is applied in SQL, so a hidden case's monitor is absent).
 pub async fn monitors_visible_to(user_id: i64, firm_id: i64) -> laravel::Result<Vec<MonitorView>> {
-    let visible: Vec<i64> = LegalCase::query()
-        .filter(LegalCase::visible_to(user_id, firm_id))
-        .limit(MAX_LIST)
-        .get()
-        .await?
-        .into_iter()
-        .map(|case| case.id)
-        .collect();
+    // Start from the monitored cases (ids only, ordered), then keep the ones this user may see. Filtering visible cases
+    // first with a LIMIT would drop monitors of every case past the first page.
+    let monitored: Vec<i64> = query!(
+        "SELECT legal_case_id FROM process_monitors WHERE firm_id = {firm_id}
+            ORDER BY active DESC, id DESC"
+    )
+    .select_as::<i64>()
+    .await?;
+    let mut visible: std::collections::HashSet<i64> = std::collections::HashSet::new();
+    for chunk in monitored.chunks(1000) {
+        let ids: Vec<i64> = chunk.to_vec();
+        let found = LegalCase::query()
+            .filter(LegalCase::visible_to(user_id, firm_id) & LegalCase::id.is_in(&ids))
+            .order_by(LegalCase::id.asc())
+            .get()
+            .await?;
+        visible.extend(found.into_iter().map(|case| case.id));
+    }
     if visible.is_empty() {
         return Ok(Vec::new());
     }
-    fetch_monitors(
-        firm_id,
-        visible.iter().map(i64::to_string).collect::<Vec<_>>().join(","),
-    )
-    .await
+    let mut ids: Vec<i64> = visible.into_iter().collect();
+    ids.sort_unstable();
+    let mut views = fetch_monitors(firm_id, ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",")).await?;
+    views.truncate(usize::try_from(MAX_LIST).unwrap_or(500));
+    Ok(views)
 }
 
 #[derive(FromRow)]
@@ -368,6 +378,7 @@ pub async fn candidate_cases(user_id: i64, firm_id: i64) -> laravel::Result<Vec<
         .filter(
             LegalCase::visible_to(user_id, firm_id)
                 & LegalCase::case_type.eq(crate::models::legal_case::CASE_TYPE_JUDICIAL)
+                & LegalCase::is_sealed.eq(false)
                 & LegalCase::id.is_not_in(
                     ProcessMonitor::query()
                         .filter(ProcessMonitor::firm_id.eq(firm_id) & ProcessMonitor::active.eq(true))
