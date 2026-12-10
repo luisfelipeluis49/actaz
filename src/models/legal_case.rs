@@ -84,6 +84,13 @@ pub struct LegalCase {
     pub portal_enabled: bool,
     #[serde(skip)]
     pub portal_status_summary_encrypted: Option<Encrypted<String>>,
+    /// Outcome from the client's side (#71, ADR 0071): one of [`OUTCOMES`], or `None` while undecided.
+    pub outcome: Option<String>,
+    pub outcome_at: Option<civil::Date>,
+    pub outcome_amount_cents: Option<i64>,
+    /// Stale-tab guard for the outcome form; bumped on every outcome write.
+    #[default]
+    pub revision: i64,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -166,6 +173,17 @@ pub const CASE_TYPES: &[&str] = &[CASE_TYPE_JUDICIAL, CASE_TYPE_EXTRAJUDICIAL];
 
 /// No hard delete: a case leaves the active list by moving to `closed` or `archived`.
 pub const CASE_STATUSES: &[&str] = &["active", "suspended", "closed", "archived"];
+
+/// Case outcomes, from the firm's client's side (#71, ADR 0071).
+pub const OUTCOMES: &[&str] = &[
+    "procedente",
+    "parcialmente_procedente",
+    "improcedente",
+    "acordo",
+    "desistencia",
+    "extinto_sem_merito",
+    "outro",
+];
 
 /// Instância: first instance, second instance (tribunais locais/regionais), superior courts.
 pub const CASE_INSTANCES: &[&str] = &["first", "second", "superior"];

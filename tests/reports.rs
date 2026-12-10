@@ -237,7 +237,7 @@ async fn csv_export_is_guarded_and_neutralises_formulas(app: Application) -> lar
 async fn every_tab_and_csv_answers(app: Application) -> laravel::Result<()> {
     seed(&app).await?;
     let admin = user("admin").await?;
-    for tab in ["kpis", "tarefas", "financeiro", "conversao", "perdas"] {
+    for tab in ["kpis", "tarefas", "financeiro", "conversao", "perdas", "exito"] {
         app.get(format!("{PATH}?aba={tab}&de=2026-01&ate=2026-12"))
             .acting_as(&admin)
             .await

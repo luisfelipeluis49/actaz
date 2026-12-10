@@ -335,6 +335,7 @@ pub fn routes(route: &mut Router) {
         route.post("/erp/juridico/cases/{id}/membros", law::case_members::store);
         route.delete("/erp/juridico/cases/{id}/membros/{user_id}", law::case_members::destroy);
         route.put("/erp/juridico/cases/{id}/sigilo-estrito", law::strict_seals::update);
+        route.put("/erp/juridico/cases/{id}/desfecho", law::case_outcomes::update);
         // Lifting the secrecy, releasing the case, and LGPD erasure requests (#105)
         route.post(
             "/erp/juridico/cases/{id}/levantamento-sigilo",
@@ -427,16 +428,9 @@ pub fn routes(route: &mut Router) {
             )
             .await
         });
-        route.get("/erp/juridico/jurimetria", |u: Authenticated<User>| async move {
-            erp::module_placeholder(
-                u,
-                "law",
-                "jurimetria",
-                "Analytics & Jurimetria",
-                "Previsões de êxito por cliente, matéria, parte, juiz e comarca.",
-            )
-            .await
-        });
+        // Jurimetrics (#71, ADR 0071): historical outcome statistics, no model
+        route.get("/erp/juridico/jurimetria", law::jurimetrics::index);
+
         // ADM (Administrativo) modules
         // Taxes (#72, ADR 0072)
         adm::taxes::routes(route);

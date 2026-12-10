@@ -113,6 +113,18 @@ impl FirmUserPolicy {
                 .unwrap_or(false)
     }
 
+    /// Jurimetrics (#71): the page and the Taxa de êxito report tab need `jurimetria.ver`.
+    pub async fn view_jurimetrics(user: &User, firm_id: i64) -> bool {
+        FirmUser::user_has_permission(user.id, firm_id, reports::JURIMETRICS_PERMISSION)
+            .await
+            .unwrap_or(false)
+    }
+
+    /// The Taxa de êxito tab (#71) needs the report permission and the jurimetrics permission.
+    pub async fn view_success_rate_report(user: &User, firm_id: i64) -> bool {
+        Self::view_reports(user, firm_id).await && Self::view_jurimetrics(user, firm_id).await
+    }
+
     /// Conversion reports by lawyer are admin-only (CRM rule 15, ADR 0033).
     pub async fn view_crm_reports(user: &User, firm_id: i64) -> bool {
         Self::is_administrator(user, firm_id).await

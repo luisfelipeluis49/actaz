@@ -32,7 +32,10 @@ interface Props {
     };
 }
 
-const brl = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+const brl = new Intl.NumberFormat('pt-BR', {
+    style: 'currency',
+    currency: 'BRL',
+});
 const integer = new Intl.NumberFormat('pt-BR');
 const percent = new Intl.NumberFormat('pt-BR', {
     style: 'percent',
@@ -77,7 +80,7 @@ export default function RelatoriosIndex({ firm, tabs, tab, filters, members, rep
         responsavel: filters.responsavel === null ? '' : String(filters.responsavel),
     });
     const fieldErrors = { ...errors, ...form.errors } as Record<string, string | undefined>;
-    const usesResponsible = tab === 'kpis' || tab === 'tarefas';
+    const usesResponsible = tab === 'kpis' || tab === 'tarefas' || tab === 'exito';
     const query = new URLSearchParams({ de: filters.de, ate: filters.ate });
     if (usesResponsible && filters.responsavel !== null) {
         query.set('responsavel', String(filters.responsavel));
@@ -86,7 +89,10 @@ export default function RelatoriosIndex({ firm, tabs, tab, filters, members, rep
 
     function submit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
-        form.get(`${PATH}?aba=${encodeURIComponent(tab)}`, { preserveScroll: true, preserveState: true });
+        form.get(`${PATH}?aba=${encodeURIComponent(tab)}`, {
+            preserveScroll: true,
+            preserveState: true,
+        });
     }
 
     return (
@@ -208,6 +214,8 @@ export default function RelatoriosIndex({ firm, tabs, tab, filters, members, rep
                             {reportsText.exportCsv}
                         </a>
                     </div>
+
+                    {tab === 'exito' && <p className="text-sm text-slate-600">{reportsText.successNote}</p>}
 
                     <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                         {report.metrics.map((metric) => (

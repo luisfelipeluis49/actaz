@@ -4,7 +4,9 @@ pub mod break_glass;
 pub mod calculators;
 pub mod case_fees;
 pub mod case_members;
+pub mod case_outcomes;
 pub mod cases;
+pub mod jurimetrics;
 pub mod signatures;
 // Court calendar (#25)
 pub mod calendar_entries;
