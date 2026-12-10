@@ -15,6 +15,7 @@ unit tests in `src/support/cnj.rs` and `src/support/money.rs`.
 | GET | `/erp/juridico/cases/{id}` | `law::cases::show` (dossier) | `law.cases.view` |
 | GET | `/erp/juridico/cases/{id}/editar` | `law::cases::edit` | `law.cases.manage` |
 | PUT | `/erp/juridico/cases/{id}` | `law::cases::update` | `law.cases.manage` |
+| PUT | `/erp/juridico/cases/{id}/desfecho` | `law::case_outcomes::update` | `law.cases.manage` (and the case must be visible) |
 
 There is no delete route. A case leaves the active list by moving to `closed` or `archived`.
 
@@ -168,6 +169,16 @@ search. The form's `ValidatesRequest::authorize` checks
 `law.cases.manage` before validating, so a member without it gets 403 rather than validation feedback.
 The Collaborator profile has `law.cases.view` but not `law.cases.manage`, so it can read cases but not
 create or edit them.
+
+### Outcome (desfecho, #71, #186)
+
+`outcome` (`procedente`, `parcialmente_procedente`, `improcedente`, `acordo`, `desistencia`, `extinto_sem_merito`,
+`outro`), `outcome_at` (date, not in the future) and the optional `outcome_amount_cents` record the result **from the
+firm's client's side**. They are set from the case page at any time, not only when the case closes, and cleared by
+choosing "Sem desfecho". The form carries the `revision` it was rendered with; the handler locks the row
+`FOR UPDATE`, answers 409 on a mismatch and bumps the revision on a change. Activity `legal_case.outcome_updated`
+lists field names only. The values are plain (no free text, no personal data) and are part of the LGPD export of
+non-sealed cases. Statistics over them: [ADR 0071](../adr/0071-jurimetrics-and-case-outcomes.md).
 
 ## Known limits
 

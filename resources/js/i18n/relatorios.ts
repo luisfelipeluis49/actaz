@@ -18,7 +18,10 @@ export const reportsText = {
         financeiro: 'Financeiro',
         conversao: 'Conversão',
         perdas: 'Perdas',
+        exito: 'Taxa de êxito',
     },
+    successNote:
+        'Estatística histórica do próprio escritório, sobre processos com desfecho registrado no período. Grupos com menos de 5 processos não são exibidos. Não é aconselhamento jurídico.',
     empty: '—',
     days: 'dias',
 } as const;
