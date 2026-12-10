@@ -16,7 +16,7 @@ pub const PUBLIC_SITE_ASSETS_DISK: &str = "public_site_assets";
 fn filesystems(env: &Env) -> Filesystems {
     let mut filesystems = Filesystems::from_env(env);
 
-    // A Laravel Cloud bucket with the same name (from `LARAVEL_CLOUD_DISK_CONFIG`) takes precedence...
+    // A Laravel Cloud bucket with the same name (from `LARAVEL_CLOUD_DISK_CONFIG`) takes precedence in both helpers below.
     add_local_disks(&mut filesystems);
     for disk in DURABLE_DISKS {
         add_durable_disk(&mut filesystems, env, disk);
@@ -149,11 +149,18 @@ mod tests {
         assert!(matches!(fs.disks[PUBLIC_SITE_ASSETS_DISK], DiskConfig::Local(_)));
     }
 
+    fn site_assets_disk() -> DurableDisk {
+        DURABLE_DISKS
+            .into_iter()
+            .find(|disk| disk.name == PUBLIC_SITE_ASSETS_DISK)
+            .expect("site assets disk is declared")
+    }
+
     #[test]
     fn laravel_cloud_bucket_wins_over_variables() {
         let mut fs = Filesystems::default();
         fs.add_disk(PUBLIC_SITE_ASSETS_DISK, S3Disk::new("cloud-bucket", "sa-east-1"));
-        add_durable_disk(&mut fs, &assets_s3_env(), DURABLE_DISKS[1]);
+        add_durable_disk(&mut fs, &assets_s3_env(), site_assets_disk());
         let DiskConfig::S3(disk) = &fs.disks[PUBLIC_SITE_ASSETS_DISK] else {
             panic!("expected the pre-existing S3 disk to stay");
         };
