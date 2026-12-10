@@ -1,0 +1,229 @@
+use laravel::db::{self, FromRow};
+use serde::Serialize;
+
+use crate::models::{LegalCase, SealedCaseView};
+use crate::services::client_funds::ClientFundSubledgerBalance;
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct BasisRow {
+    pub month: String,
+    pub direction: String,
+    pub total_cents: String,
+}
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct WithholdingRow {
+    pub month: String,
+    pub payer: String,
+    pub payer_id: i64,
+    pub payer_document_masked: String,
+    pub invoice_number: String,
+    pub irrf_cents: String,
+    pub csrf_cents: String,
+    pub iss_cents: String,
+    pub total_cents: String,
+}
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct WithholdingTotalRow {
+    pub month: String,
+    pub payer: String,
+    pub payer_id: i64,
+    pub payer_document_masked: String,
+    pub total_cents: String,
+}
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct AutonomoRow {
+    pub month: String,
+    pub payer_type: String,
+    pub direction: String,
+    pub total_cents: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct BooksReport {
+    pub legal_form: String,
+    pub recognition: String,
+    pub cash_book: Vec<crate::services::finance::BookRow>,
+    pub cash_basis: Vec<BasisRow>,
+    pub accrual_basis: Vec<BasisRow>,
+    pub withholding: Vec<WithholdingRow>,
+    pub withholding_totals: Vec<WithholdingTotalRow>,
+    pub autonomo: Vec<AutonomoRow>,
+    pub autonomo_year_summary: Vec<AutonomoRow>,
+    pub personal_expenses_cents: String,
+    pub third_party_subledger: Vec<ClientFundSubledgerBalance>,
+}
+
+pub async fn books_report(firm_id: i64, user_id: i64, from: &str, until: &str) -> laravel::Result<BooksReport> {
+    let fiscal = db::query!("SELECT legal_form,revenue_recognition FROM firms WHERE id={firm_id}")
+        .select_one_as::<(String, String)>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    let cash_book = crate::services::finance::book(firm_id, from, until).await?;
+    let (cash_basis, accrual_basis) = if fiscal.0 == "autonomo_pf" {
+        (Vec::new(), Vec::new())
+    } else {
+        (
+            basis_rows(firm_id, from, until, "cash").await?,
+            basis_rows(firm_id, from, until, "accrual").await?,
+        )
+    };
+    let withholding = db::query!(
+        "SELECT to_char(i.issued_on,'YYYY-MM') AS month,c.name AS payer,c.id AS payer_id,
+         COALESCE((SELECT '••••' || right(d.cnpj,4) FROM domicilio_clients d WHERE d.firm_id=c.firm_id AND d.contact_id=c.id LIMIT 1),'não informado') AS payer_document_masked,
+         COALESCE(i.invoice_number,'') AS invoice_number,i.irrf_cents::text AS irrf_cents,
+         i.csrf_cents::text AS csrf_cents,i.iss_cents::text AS iss_cents,
+         (i.irrf_cents+i.csrf_cents+i.iss_cents)::text AS total_cents
+         FROM invoices i JOIN contacts c ON c.firm_id=i.firm_id AND c.id=i.client_contact_id
+         WHERE i.firm_id={firm_id} AND i.status='emitida' AND i.issued_on >= ({from}||'-01')::date
+          AND i.issued_on < (({until}||'-01')::date + interval '1 month')
+          AND (i.irrf_cents+i.csrf_cents+i.iss_cents)>0 ORDER BY i.issued_on,c.id,i.invoice_number"
+    ).select_as::<WithholdingRow>().await?;
+    let withholding_totals = db::query!(
+        "SELECT to_char(i.issued_on,'YYYY-MM') AS month,c.name AS payer,c.id AS payer_id,
+         COALESCE((SELECT '••••' || right(d.cnpj,4) FROM domicilio_clients d WHERE d.firm_id=c.firm_id AND d.contact_id=c.id LIMIT 1),'não informado') AS payer_document_masked,
+         sum(i.irrf_cents+i.csrf_cents+i.iss_cents)::text AS total_cents
+         FROM invoices i JOIN contacts c ON c.firm_id=i.firm_id AND c.id=i.client_contact_id
+         WHERE i.firm_id={firm_id} AND i.status='emitida' AND i.issued_on >= ({from}||'-01')::date
+          AND i.issued_on < (({until}||'-01')::date + interval '1 month')
+          AND (i.irrf_cents+i.csrf_cents+i.iss_cents)>0 GROUP BY 1,c.id,c.name,c.firm_id ORDER BY 1,c.id"
+    ).select_as::<WithholdingTotalRow>().await?;
+    let autonomo = if fiscal.0 == "autonomo_pf" {
+        autonomo_rows(firm_id, from, until).await?
+    } else {
+        Vec::new()
+    };
+    let autonomo_year_summary = if fiscal.0 == "autonomo_pf" {
+        autonomo_summary(&autonomo)
+    } else {
+        Vec::new()
+    };
+    let personal_expenses_cents = db::query!(
+        "SELECT COALESCE(sum(CASE WHEN e.direction='saida' THEN e.amount_cents ELSE -e.amount_cents END),0)::text FROM finance_entries e JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id
+        WHERE e.firm_id={firm_id} AND c.nature='despesa_pessoal' AND e.occurred_on >= ({from}||'-01')::date
+          AND e.occurred_on < (({until}||'-01')::date + interval '1 month')"
+    ).scalar::<String>().await?.unwrap_or_else(|| "0".to_owned());
+    let third_party_subledger = visible_client_fund_subledger(firm_id, user_id).await?;
+    Ok(BooksReport {
+        legal_form: fiscal.0,
+        recognition: fiscal.1,
+        cash_book,
+        cash_basis,
+        accrual_basis,
+        withholding,
+        withholding_totals,
+        autonomo,
+        autonomo_year_summary,
+        personal_expenses_cents,
+        third_party_subledger,
+    })
+}
+
+/// Keep the liability subledger case-aware for the books page and accountant export.
+/// Inaccessible case balances are combined so their clients, case count and individual amounts stay hidden.
+pub(super) async fn visible_client_fund_subledger(
+    firm_id: i64,
+    user_id: i64,
+) -> laravel::Result<Vec<ClientFundSubledgerBalance>> {
+    let mut visible = Vec::new();
+    let mut restricted_balance = 0_i128;
+    let mut restricted_receipt_count = 0_i64;
+    for mut row in crate::services::client_funds::client_fund_subledger(firm_id).await? {
+        if let Some(case_id) = row.legal_case_id {
+            if !LegalCase::can_view_id(user_id, firm_id, Some(case_id)).await? {
+                restricted_balance += row.balance_cents.parse::<i128>().map_err(|_| laravel::abort(500))?;
+                restricted_receipt_count += row.receipt_count;
+                continue;
+            }
+            if row.sealed {
+                let case = LegalCase::find_visible(user_id, firm_id, case_id).await?;
+                SealedCaseView::record(user_id, &case, "finance_books_client_fund_subledger").await?;
+                row.case_reference = Some("Processo restrito".to_owned());
+            }
+        }
+        visible.push(row);
+    }
+    if restricted_balance != 0 {
+        visible.push(ClientFundSubledgerBalance {
+            contact_id: None,
+            client_name: "Processo restrito".to_owned(),
+            legal_case_id: None,
+            sealed: true,
+            case_reference: Some("Processo restrito".to_owned()),
+            receipt_count: restricted_receipt_count,
+            balance_cents: restricted_balance.to_string(),
+        });
+    }
+    Ok(visible)
+}
+
+async fn basis_rows(firm_id: i64, from: &str, until: &str, basis: &str) -> laravel::Result<Vec<BasisRow>> {
+    if basis == "cash" {
+        db::query!(
+            "SELECT to_char(e.occurred_on,'YYYY-MM') AS month,e.direction,sum(e.amount_cents)::text AS total_cents
+             FROM finance_entries e JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id
+             WHERE e.firm_id={firm_id} AND e.occurred_on >= ({from}||'-01')::date AND e.occurred_on < (({until}||'-01')::date + interval '1 month')
+              AND c.nature NOT IN ('transferencia','passivo_terceiros','despesa_pessoal') GROUP BY 1,2 ORDER BY 1,2"
+        ).select_as::<BasisRow>().await
+    } else {
+        db::query!(
+            "WITH recognized AS (
+               SELECT e.competence_month AS month,e.direction,e.amount_cents
+               FROM finance_entries e JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id
+               WHERE e.firm_id={firm_id} AND e.competence_month >= ({from}||'-01')::date AND e.competence_month < (({until}||'-01')::date + interval '1 month')
+                 AND c.nature NOT IN ('transferencia','passivo_terceiros','despesa_pessoal')
+                 AND NOT EXISTS (SELECT 1 FROM finance_title_settlements s WHERE s.firm_id=e.firm_id AND (s.entry_id=e.id OR s.reversed_by_entry_id=e.id))
+               UNION ALL
+               SELECT i.competence_month,'entrada',i.gross_cents FROM invoices i
+               WHERE i.firm_id={firm_id} AND i.status='emitida' AND i.competence_month >= ({from}||'-01')::date
+                 AND i.competence_month < (({until}||'-01')::date + interval '1 month')
+               UNION ALL
+               SELECT t.competence_month,CASE t.kind WHEN 'receber' THEN 'entrada' ELSE 'saida' END,t.amount_cents
+               FROM finance_titles t WHERE t.firm_id={firm_id} AND t.status<>'cancelado'
+                 AND t.competence_month >= ({from}||'-01')::date AND t.competence_month < (({until}||'-01')::date + interval '1 month')
+                 AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.firm_id=t.firm_id AND i.receivable_title_id=t.id AND i.status='emitida')
+             ) SELECT to_char(month,'YYYY-MM') AS month,direction,sum(amount_cents)::text AS total_cents
+               FROM recognized GROUP BY 1,2 ORDER BY 1,2"
+        ).select_as::<BasisRow>().await
+    }
+}
+
+async fn autonomo_rows(firm_id: i64, from: &str, until: &str) -> laravel::Result<Vec<AutonomoRow>> {
+    db::query!(
+        "SELECT to_char(e.occurred_on,'YYYY-MM') AS month,
+          CASE WHEN fc.nature='receita' THEN CASE WHEN c.id IS NULL OR c.tax_document_encrypted IS NULL THEN 'Não classificado'
+             WHEN c.is_company THEN 'PJ' ELSE 'PF' END ELSE '—' END AS payer_type,
+          CASE WHEN fc.nature='receita' THEN CASE WHEN e.direction='entrada' THEN 'entrada' ELSE 'saida' END
+               ELSE CASE WHEN e.direction='saida' THEN 'saida' ELSE 'entrada' END END AS direction,
+          sum(CASE
+            WHEN (fc.nature='receita' AND e.direction='entrada') OR (fc.nature='despesa' AND e.direction='saida') THEN e.amount_cents
+            ELSE -e.amount_cents END)::text AS total_cents
+         FROM finance_entries e JOIN finance_categories fc ON fc.firm_id=e.firm_id AND fc.id=e.category_id
+         LEFT JOIN finance_entry_links l ON l.firm_id=e.firm_id AND l.entry_id=COALESCE(e.reverses_entry_id,e.id)
+         LEFT JOIN contacts c ON c.firm_id=l.firm_id AND c.id=l.contact_id
+         WHERE e.firm_id={firm_id} AND e.occurred_on >= ({from}||'-01')::date AND e.occurred_on < (({until}||'-01')::date + interval '1 month')
+           AND ((e.direction='entrada' AND fc.nature='receita') OR (e.direction='saida' AND fc.nature='despesa')
+             OR (e.direction='saida' AND fc.nature='receita') OR (e.direction='entrada' AND fc.nature='despesa'))
+         GROUP BY 1,2,3 ORDER BY 1,2,3"
+    ).select_as::<AutonomoRow>().await
+}
+
+fn autonomo_summary(rows: &[AutonomoRow]) -> Vec<AutonomoRow> {
+    let mut totals = std::collections::BTreeMap::<(String, String, String), i128>::new();
+    for row in rows {
+        *totals
+            .entry((row.month[..4].to_owned(), row.payer_type.clone(), row.direction.clone()))
+            .or_default() += row.total_cents.parse::<i128>().unwrap_or(0);
+    }
+    totals
+        .into_iter()
+        .map(|((month, payer_type, direction), amount)| AutonomoRow {
+            month,
+            payer_type,
+            direction,
+            total_cents: amount.to_string(),
+        })
+        .collect()
+}

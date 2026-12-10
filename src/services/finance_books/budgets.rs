@@ -1,0 +1,199 @@
+use laravel::db::{self, FromRow};
+use serde::Serialize;
+use serde_json::json;
+
+use super::*;
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct BudgetSummary {
+    pub id: i64,
+    pub year: i16,
+}
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct BudgetLine {
+    pub id: i64,
+    pub category_id: i64,
+    pub category_name: String,
+    pub month: i16,
+    pub planned_cents: String,
+    pub actual_cents: String,
+    pub variance_cents: String,
+    pub variance_bps: Option<String>,
+}
+
+pub async fn budgets(firm_id: i64) -> laravel::Result<Vec<BudgetSummary>> {
+    db::query!("SELECT id, year FROM finance_budgets WHERE firm_id={firm_id} ORDER BY year DESC")
+        .select_as::<BudgetSummary>()
+        .await
+}
+
+pub async fn budget_lines(firm_id: i64, year: i16) -> laravel::Result<Vec<BudgetLine>> {
+    db::query!(
+        "WITH budget AS (
+            SELECT id FROM finance_budgets WHERE firm_id={firm_id} AND year={year}
+         ), actuals AS (
+            SELECT c.id AS category_id,
+                   EXTRACT(MONTH FROM CASE WHEN f.revenue_recognition='caixa' THEN e.occurred_on ELSE e.competence_month END)::smallint AS month,
+                   sum(CASE
+                     WHEN c.nature IN ('despesa','retirada_socio') THEN CASE WHEN e.direction='saida' THEN e.amount_cents ELSE -e.amount_cents END
+                     ELSE CASE WHEN e.direction='entrada' THEN e.amount_cents ELSE -e.amount_cents END
+                   END)::bigint AS actual
+            FROM finance_entries e JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id
+            JOIN firms f ON f.id=e.firm_id
+            WHERE e.firm_id={firm_id}
+              AND (CASE WHEN f.revenue_recognition='caixa' THEN e.occurred_on ELSE e.competence_month END) >= make_date({year}::int,1,1)
+              AND (CASE WHEN f.revenue_recognition='caixa' THEN e.occurred_on ELSE e.competence_month END) < make_date({year}::int+1,1,1)
+              AND c.nature NOT IN ('transferencia','passivo_terceiros','despesa_pessoal')
+            GROUP BY c.id, EXTRACT(MONTH FROM CASE WHEN f.revenue_recognition='caixa' THEN e.occurred_on ELSE e.competence_month END)
+         ), row_keys AS (
+            SELECT category_id,month FROM actuals
+            UNION
+            SELECT l.category_id,l.month FROM finance_budget_lines l JOIN budget b ON b.id=l.budget_id
+              WHERE l.firm_id={firm_id}
+         )
+         SELECT COALESCE(l.id,0)::bigint AS id,k.category_id,c.name AS category_name,k.month,COALESCE(l.planned_cents,0)::text AS planned_cents,
+            COALESCE(a.actual,0)::text AS actual_cents,
+            (COALESCE(a.actual,0)-COALESCE(l.planned_cents,0))::text AS variance_cents,
+            CASE WHEN COALESCE(l.planned_cents,0)=0 THEN NULL ELSE (((COALESCE(a.actual,0)-l.planned_cents)::numeric * 10000 /
+              l.planned_cents)::bigint)::text END AS variance_bps
+         FROM row_keys k JOIN finance_categories c ON c.firm_id={firm_id} AND c.id=k.category_id
+         LEFT JOIN budget b ON TRUE
+         LEFT JOIN finance_budget_lines l ON l.firm_id={firm_id} AND l.budget_id=b.id AND l.category_id=k.category_id AND l.month=k.month
+         LEFT JOIN actuals a ON a.category_id=k.category_id AND a.month=k.month ORDER BY k.month,c.name,c.id"
+    )
+    .select_as::<BudgetLine>()
+    .await
+}
+
+pub async fn personal_expenses(firm_id: i64, year: i16) -> laravel::Result<String> {
+    db::query!(
+        "SELECT COALESCE(sum(CASE WHEN e.direction='saida' THEN e.amount_cents ELSE -e.amount_cents END),0)::text FROM finance_entries e
+         JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id
+         JOIN firms f ON f.id=e.firm_id
+         WHERE e.firm_id={firm_id} AND c.nature='despesa_pessoal'
+          AND (CASE WHEN f.revenue_recognition='caixa' THEN e.occurred_on ELSE e.competence_month END) >= make_date({year}::int,1,1)
+          AND (CASE WHEN f.revenue_recognition='caixa' THEN e.occurred_on ELSE e.competence_month END) < make_date({year}::int+1,1,1)"
+    ).scalar::<String>().await.map(|value|value.unwrap_or_else(||"0".to_owned()))
+}
+
+pub async fn save_budget(
+    firm_id: i64,
+    year: i16,
+    lines: &[(i64, i16, i64)],
+    created_by: i64,
+    audit_user_id: i64,
+) -> laravel::Result<i64> {
+    if !(1900..=2200).contains(&year)
+        || lines
+            .iter()
+            .any(|(_, month, cents)| !(1..=12).contains(month) || *cents < 0)
+    {
+        return Err(laravel::abort(422));
+    }
+    db::transaction(async |tx| {
+        lock_firm(tx, firm_id).await?;
+        let budget_id = if let Some(id) = tx
+            .query("SELECT id FROM finance_budgets WHERE firm_id=$1 AND year=$2 FOR UPDATE")
+            .bind(firm_id)
+            .bind(year)
+            .scalar::<i64>()
+            .await?
+        {
+            id
+        } else {
+            tx.query("INSERT INTO finance_budgets (firm_id,year,created_by) VALUES ($1,$2,$3) RETURNING id")
+                .bind(firm_id)
+                .bind(year)
+                .bind(created_by)
+                .scalar::<i64>()
+                .await?
+                .ok_or_else(|| laravel::abort(500))?
+        };
+        tx.query("UPDATE finance_budgets SET updated_at=now() WHERE firm_id=$1 AND id=$2")
+            .bind(firm_id)
+            .bind(budget_id)
+            .update()
+            .await?;
+        for (category_id, month, cents) in lines {
+            let category = tx
+                .query("SELECT nature FROM finance_categories WHERE firm_id=$1 AND id=$2 FOR SHARE")
+                .bind(firm_id)
+                .bind(category_id)
+                .scalar::<String>()
+                .await?
+                .ok_or_else(|| laravel::abort(404))?;
+            if matches!(
+                category.as_str(),
+                "transferencia" | "passivo_terceiros" | "despesa_pessoal"
+            ) {
+                return Err(laravel::abort(422));
+            }
+            tx.query(
+                "INSERT INTO finance_budget_lines (firm_id,budget_id,category_id,month,planned_cents)
+                VALUES ($1,$2,$3,$4,$5) ON CONFLICT (firm_id,budget_id,category_id,month)
+                DO UPDATE SET planned_cents=EXCLUDED.planned_cents",
+            )
+            .bind(firm_id)
+            .bind(budget_id)
+            .bind(category_id)
+            .bind(month)
+            .bind(cents)
+            .insert()
+            .await?;
+        }
+        audit_tx(
+            tx,
+            firm_id,
+            audit_user_id,
+            "finance.budget.saved",
+            "FinanceBudget",
+            budget_id,
+            json!({"kind":"budget","line_count":lines.len()}),
+        )
+        .await?;
+        Ok(budget_id)
+    })
+    .await
+}
+
+pub async fn copy_budget(
+    firm_id: i64,
+    from_year: i16,
+    to_year: i16,
+    adjustment_bps: i32,
+    created_by: i64,
+    audit_user_id: i64,
+) -> laravel::Result<i64> {
+    if from_year == to_year
+        || !(1900..=2200).contains(&from_year)
+        || !(1900..=2200).contains(&to_year)
+        || !(-10_000..=100_000).contains(&adjustment_bps)
+    {
+        return Err(laravel::abort(422));
+    }
+    db::transaction(async |tx| {
+        lock_firm(tx, firm_id).await?;
+        let source = tx.query("SELECT id FROM finance_budgets WHERE firm_id=$1 AND year=$2 FOR SHARE")
+            .bind(firm_id).bind(from_year).scalar::<i64>().await?.ok_or_else(|| laravel::abort(404))?;
+        if tx.query("SELECT EXISTS(SELECT 1 FROM finance_budgets WHERE firm_id=$1 AND year=$2)")
+            .bind(firm_id).bind(to_year).scalar::<bool>().await?.unwrap_or(false) {
+            return Err(laravel::abort(422));
+        }
+        let target = tx.query("INSERT INTO finance_budgets (firm_id,year,created_by) VALUES ($1,$2,$3) RETURNING id")
+            .bind(firm_id).bind(to_year).bind(created_by).scalar::<i64>().await?;
+        let target = target.ok_or_else(|| laravel::abort(500))?;
+        let lines = tx.query("SELECT category_id,month,planned_cents FROM finance_budget_lines WHERE firm_id=$1 AND budget_id=$2 ORDER BY category_id,month")
+            .bind(firm_id).bind(source).select_as::<(i64,i16,i64)>().await?;
+        for (category_id, month, planned) in lines {
+            let numerator = i128::from(planned) * (10_000 + i128::from(adjustment_bps));
+            let adjusted = (numerator + 5_000) / 10_000;
+            let adjusted = i64::try_from(adjusted).map_err(|_| laravel::abort(422))?;
+            tx.query("INSERT INTO finance_budget_lines (firm_id,budget_id,category_id,month,planned_cents) VALUES ($1,$2,$3,$4,$5)")
+                .bind(firm_id).bind(target).bind(category_id).bind(month).bind(adjusted).insert().await?;
+        }
+        audit_tx(tx, firm_id, audit_user_id, "finance.budget.copied", "FinanceBudget", target,
+            json!({"kind":"budget_copy","from_year":from_year,"to_year":to_year})).await?;
+        Ok(target)
+    }).await
+}

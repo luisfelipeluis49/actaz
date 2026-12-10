@@ -1,0 +1,122 @@
+use serde_json::Value;
+
+use super::*;
+use crate::services::{crm_funnel::field_error, finance};
+
+pub(super) struct TitleFilters {
+    kind: Option<String>,
+    pub(super) status: Option<String>,
+    pub(super) overdue: Option<bool>,
+    pub(super) due_from: Option<String>,
+    pub(super) due_until: Option<String>,
+    pub(super) category_id: Option<i64>,
+    pub(super) contact_id: Option<i64>,
+}
+
+#[laravel::query]
+struct TitleFilterTargets {
+    kind: Option<Value>,
+    status: Option<Value>,
+    overdue: Option<Value>,
+    due_from: Option<Value>,
+    due_until: Option<Value>,
+    category_id: Option<Value>,
+    contact_id: Option<Value>,
+}
+
+pub(super) async fn title_filters(request: &Request, firm_id: i64) -> laravel::Result<(String, TitleFilters)> {
+    let raw: TitleFilterTargets = request.query().await?;
+    let category_id = target_id(raw.category_id.as_ref());
+    let contact_id = target_id(raw.contact_id.as_ref());
+    if let Some(id) = category_id {
+        ensure_exists(firm_id, "finance_categories", id).await?;
+    }
+    if let Some(id) = contact_id {
+        ensure_exists(firm_id, "contacts", id).await?;
+    }
+    if raw_target_is_present(raw.category_id.as_ref()) && category_id.is_none() {
+        return Err(field_error("category_id", "Informe uma categoria válida."));
+    }
+    if raw_target_is_present(raw.contact_id.as_ref()) && contact_id.is_none() {
+        return Err(field_error("contact_id", "Informe um contato válido."));
+    }
+    let kind = raw_filter_text(raw.kind.as_ref(), "kind")?;
+    let status = raw_filter_text(raw.status.as_ref(), "status")?;
+    let due_from = raw_filter_text(raw.due_from.as_ref(), "due_from")?;
+    let due_until = raw_filter_text(raw.due_until.as_ref(), "due_until")?;
+    let overdue = match raw_filter_text(raw.overdue.as_ref(), "overdue")?.as_deref() {
+        None => None,
+        Some("true") => Some(true),
+        Some("false") => Some(false),
+        Some(_) => return Err(field_error("overdue", "Selecione um filtro de vencimento válido.")),
+    };
+    let filters = TitleFilters {
+        kind,
+        status,
+        overdue,
+        due_from,
+        due_until,
+        category_id,
+        contact_id,
+    };
+    let kind = filters.kind.as_deref().unwrap_or("pagar");
+    if !["pagar", "receber"].contains(&kind) {
+        return Err(field_error("kind", "Selecione contas a pagar ou a receber."));
+    }
+    validate_title_filters(&filters)?;
+    Ok((kind.to_owned(), filters))
+}
+
+fn raw_filter_text(value: Option<&Value>, field: &str) -> laravel::Result<Option<String>> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) if value.is_empty() => Ok(None),
+        Some(Value::String(value)) => Ok(Some(value.clone())),
+        _ => Err(field_error(field, "Informe um valor válido para este filtro.")),
+    }
+}
+
+fn raw_target_is_present(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => false,
+        Some(Value::String(value)) => !value.is_empty(),
+        Some(_) => true,
+    }
+}
+
+fn validate_title_filters(filters: &TitleFilters) -> laravel::Result<()> {
+    if filters
+        .status
+        .as_deref()
+        .is_some_and(|value| !["aberto", "parcial", "quitado", "cancelado"].contains(&value))
+        || filters.due_from.as_deref().is_some_and(|value| !valid_date(value))
+        || filters.due_until.as_deref().is_some_and(|value| !valid_date(value))
+        || filters
+            .due_from
+            .as_ref()
+            .zip(filters.due_until.as_ref())
+            .is_some_and(|(from, until)| from > until)
+    {
+        return Err(field_error("due_from", "Confira os filtros de vencimento."));
+    }
+    Ok(())
+}
+
+pub(super) fn apply_title_filters(titles: &mut Vec<finance::FinanceTitle>, filters: &TitleFilters) {
+    titles.retain(|title| {
+        filters.status.as_deref().is_none_or(|status| title.status == status)
+            && filters.overdue.is_none_or(|overdue| title.overdue == overdue)
+            && filters
+                .due_from
+                .as_deref()
+                .is_none_or(|from| title.due_on.as_str() >= from)
+            && filters
+                .due_until
+                .as_deref()
+                .is_none_or(|until| title.due_on.as_str() <= until)
+            && filters.category_id.is_none_or(|category| title.category_id == category)
+            && filters
+                .contact_id
+                .is_none_or(|contact| title.contact_id == Some(contact))
+    });
+}

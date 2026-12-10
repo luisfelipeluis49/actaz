@@ -1,0 +1,193 @@
+use laravel::crypt::Encrypted;
+use laravel::db::{self, FromRow};
+use serde::Serialize;
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct FinanceTitle {
+    pub id: i64,
+    pub kind: String,
+    pub category_id: i64,
+    pub category_name: String,
+    pub default_account_id: Option<i64>,
+    pub description: String,
+    pub document_number: Option<String>,
+    pub issued_on: String,
+    pub due_on: String,
+    pub competence_month: String,
+    pub amount_cents: String,
+    pub paid_cents: String,
+    pub outstanding_cents: String,
+    pub status: String,
+    pub overdue: bool,
+    pub installment_index: Option<i16>,
+    pub installment_total: Option<i16>,
+    #[serde(skip)]
+    pub contact_id: Option<i64>,
+    pub contact_name: Option<String>,
+    pub contact_email_available: bool,
+    pub contact_phone_available: bool,
+    #[serde(skip)]
+    pub legal_case_id: Option<i64>,
+    pub case_reference: Option<String>,
+}
+
+#[derive(FromRow)]
+struct StoredFinanceTitle {
+    id: i64,
+    kind: String,
+    category_id: i64,
+    category_name: String,
+    default_account_id: Option<i64>,
+    description: Encrypted<String>,
+    document_number: Option<String>,
+    issued_on: String,
+    due_on: String,
+    competence_month: String,
+    amount_cents: i64,
+    paid_cents: i64,
+    status: String,
+    overdue: bool,
+    installment_index: Option<i16>,
+    installment_total: Option<i16>,
+    contact_id: Option<i64>,
+    contact_name: Option<String>,
+    contact_email_available: bool,
+    contact_phone_available: bool,
+    legal_case_id: Option<i64>,
+    case_reference: Option<String>,
+}
+
+pub struct NewTitle<'a> {
+    pub kind: &'a str,
+    pub category_id: i64,
+    pub default_account_id: Option<i64>,
+    pub contact_id: Option<i64>,
+    pub legal_case_id: Option<i64>,
+    pub description: &'a str,
+    pub document_number: Option<&'a str>,
+    pub issued_on: &'a str,
+    pub due_on: &'a str,
+    pub competence_month: &'a str,
+    pub amount_cents: i64,
+    pub installments: u8,
+    pub created_by: i64,
+    pub audit_user_id: i64,
+}
+
+pub struct NewSettlement<'a> {
+    pub account_id: i64,
+    pub principal_cents: i64,
+    pub acrescimo_cents: i64,
+    pub desconto_cents: i64,
+    pub paid_on: &'a str,
+    pub created_by: i64,
+    pub audit_user_id: i64,
+}
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct TitleSettlement {
+    pub id: i64,
+    pub title_id: i64,
+    pub entry_id: i64,
+    pub principal_cents: String,
+    pub acrescimo_cents: String,
+    pub desconto_cents: String,
+    pub entry_amount_cents: String,
+    pub paid_on: String,
+    pub reversed: bool,
+}
+
+#[derive(FromRow)]
+struct StoredTitleSettlement {
+    id: i64,
+    title_id: i64,
+    entry_id: i64,
+    principal_cents: i64,
+    acrescimo_cents: i64,
+    desconto_cents: i64,
+    entry_amount_cents: i64,
+    paid_on: String,
+    reversed: bool,
+}
+
+pub async fn title_settlements(firm_id: i64, kind: &str) -> laravel::Result<Vec<TitleSettlement>> {
+    let rows = db::query!(
+        "SELECT s.id,s.title_id,s.entry_id,s.principal_cents,s.acrescimo_cents,s.desconto_cents,
+        e.amount_cents AS entry_amount_cents,s.paid_on::text AS paid_on,s.reversed_by_entry_id IS NOT NULL AS reversed
+        FROM finance_title_settlements s JOIN finance_entries e ON e.firm_id=s.firm_id AND e.id=s.entry_id
+        JOIN finance_titles t ON t.firm_id=s.firm_id AND t.id=s.title_id
+        WHERE s.firm_id={firm_id} AND t.kind={kind} ORDER BY s.paid_on DESC,s.id DESC"
+    )
+    .select_as::<StoredTitleSettlement>()
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| TitleSettlement {
+            id: row.id,
+            title_id: row.title_id,
+            entry_id: row.entry_id,
+            principal_cents: row.principal_cents.to_string(),
+            acrescimo_cents: row.acrescimo_cents.to_string(),
+            desconto_cents: row.desconto_cents.to_string(),
+            entry_amount_cents: row.entry_amount_cents.to_string(),
+            paid_on: row.paid_on,
+            reversed: row.reversed,
+        })
+        .collect())
+}
+
+pub async fn titles(firm_id: i64, kind: &str) -> laravel::Result<Vec<FinanceTitle>> {
+    let today = laravel::now().in_tz("America/Sao_Paulo")?.date().to_string();
+    let rows = db::query!(
+        "SELECT t.id, t.kind, t.category_id, c.name AS category_name, t.default_account_id, t.description,
+         t.document_number, t.issued_on::text AS issued_on, t.due_on::text AS due_on,
+         t.competence_month::text AS competence_month, t.amount_cents,
+         COALESCE(sum(s.principal_cents) FILTER (WHERE s.reversed_by_entry_id IS NULL), 0)::bigint AS paid_cents,
+         t.status, (t.due_on < {today}::date AND t.status NOT IN ('quitado','cancelado')) AS overdue,
+         t.installment_index, t.installment_total, l.contact_id, ct.name AS contact_name,
+         (ct.email IS NOT NULL) AS contact_email_available,(ct.phone IS NOT NULL) AS contact_phone_available,l.legal_case_id,
+         NULL::text AS case_reference
+         FROM finance_titles t JOIN finance_categories c ON c.firm_id=t.firm_id AND c.id=t.category_id
+         LEFT JOIN finance_title_links l ON l.firm_id=t.firm_id AND l.title_id=t.id
+         LEFT JOIN contacts ct ON ct.firm_id=l.firm_id AND ct.id=l.contact_id
+         LEFT JOIN finance_title_settlements s ON s.firm_id=t.firm_id AND s.title_id=t.id
+         WHERE t.firm_id={firm_id} AND t.kind={kind}
+         GROUP BY t.id,c.name,l.contact_id,ct.name,ct.email,ct.phone,l.legal_case_id
+         ORDER BY t.due_on,t.id"
+    )
+    .select_as::<StoredFinanceTitle>()
+    .await?;
+    rows.into_iter()
+        .map(|row| {
+            let outstanding = row
+                .amount_cents
+                .checked_sub(row.paid_cents)
+                .ok_or_else(|| laravel::abort(500))?;
+            Ok(FinanceTitle {
+                id: row.id,
+                kind: row.kind,
+                category_id: row.category_id,
+                category_name: row.category_name,
+                default_account_id: row.default_account_id,
+                description: row.description.as_str().to_owned(),
+                document_number: row.document_number,
+                issued_on: row.issued_on,
+                due_on: row.due_on,
+                competence_month: row.competence_month,
+                amount_cents: row.amount_cents.to_string(),
+                paid_cents: row.paid_cents.to_string(),
+                outstanding_cents: outstanding.to_string(),
+                status: row.status,
+                overdue: row.overdue,
+                installment_index: row.installment_index,
+                installment_total: row.installment_total,
+                contact_id: row.contact_id,
+                contact_name: row.contact_name,
+                contact_email_available: row.contact_email_available,
+                contact_phone_available: row.contact_phone_available,
+                legal_case_id: row.legal_case_id,
+                case_reference: row.case_reference,
+            })
+        })
+        .collect()
+}
