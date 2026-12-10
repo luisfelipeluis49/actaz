@@ -134,8 +134,7 @@ fn warn_production_misconfiguration(config: &laravel::config::Config) {
     if !config.section::<crate::config::services::Whatsapp>().is_meta_provider() {
         tracing::warn!("WHATSAPP_PROVIDER is set to fake in production; WhatsApp Cloud API delivery is disabled");
     }
-    let filesystems = config.section::<laravel::config::filesystems::Filesystems>();
-    let local = crate::config::filesystems::ephemeral_durable_disks(filesystems, true);
+    let local = crate::config::filesystems::ephemeral_durable_disks(config.section());
     if !local.is_empty() {
         tracing::warn!(
             disks = ?local,

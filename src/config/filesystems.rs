@@ -17,40 +17,45 @@ fn filesystems(env: &Env) -> Filesystems {
     let mut filesystems = Filesystems::from_env(env);
 
     // A Laravel Cloud bucket with the same name (from `LARAVEL_CLOUD_DISK_CONFIG`) takes precedence...
-    if !filesystems.disks.contains_key(FILING_PROOFS_DISK) {
-        filesystems.add_disk(FILING_PROOFS_DISK, LocalDisk::new("storage/app/filing-proofs"));
+    add_local_disks(&mut filesystems);
+    for disk in DURABLE_DISKS {
+        add_durable_disk(&mut filesystems, env, disk);
     }
-    if !filesystems.disks.contains_key(CASE_EXPENSE_RECEIPTS_DISK) {
-        filesystems.add_disk(
-            CASE_EXPENSE_RECEIPTS_DISK,
-            LocalDisk::new("storage/app/private/case-expense-receipts"),
-        );
-    }
-    add_durable_disk(
-        &mut filesystems,
-        env,
-        DurableDisk {
-            name: VAULT_DISK,
-            driver_var: "VAULT_STORAGE_DRIVER",
-            bucket_var: "VAULT_S3_BUCKET",
-            local_root: "storage/app/private/vault",
-        },
-    );
-    add_durable_disk(
-        &mut filesystems,
-        env,
-        DurableDisk {
-            name: PUBLIC_SITE_ASSETS_DISK,
-            driver_var: "PUBLIC_SITE_ASSETS_STORAGE_DRIVER",
-            bucket_var: "PUBLIC_SITE_ASSETS_S3_BUCKET",
-            local_root: "storage/app/public/site-assets",
-        },
-    );
 
     filesystems
 }
 
+/// Adds the local-only private disks unless a Laravel Cloud bucket with the same name already exists.
+fn add_local_disks(filesystems: &mut Filesystems) {
+    let locals = [
+        (FILING_PROOFS_DISK, "storage/app/filing-proofs"),
+        (CASE_EXPENSE_RECEIPTS_DISK, "storage/app/private/case-expense-receipts"),
+    ];
+    for (name, root) in locals {
+        if !filesystems.disks.contains_key(name) {
+            filesystems.add_disk(name, LocalDisk::new(root));
+        }
+    }
+}
+
+/// The Vault (ADR 0047) and public site assets (ADR 0059) disks, each local by default and S3 on request.
+const DURABLE_DISKS: [DurableDisk; 2] = [
+    DurableDisk {
+        name: VAULT_DISK,
+        driver_var: "VAULT_STORAGE_DRIVER",
+        bucket_var: "VAULT_S3_BUCKET",
+        local_root: "storage/app/private/vault",
+    },
+    DurableDisk {
+        name: PUBLIC_SITE_ASSETS_DISK,
+        driver_var: "PUBLIC_SITE_ASSETS_STORAGE_DRIVER",
+        bucket_var: "PUBLIC_SITE_ASSETS_S3_BUCKET",
+        local_root: "storage/app/public/site-assets",
+    },
+];
+
 /// A disk that is local by default and S3 when `driver_var` is `s3` (ADR 0047, ADR 0059).
+#[derive(Clone, Copy)]
 struct DurableDisk {
     name: &'static str,
     driver_var: &'static str,
@@ -90,14 +95,12 @@ fn s3_disk_from_env(env: &Env, bucket_var: &str) -> S3Disk {
     disk
 }
 
-/// Names of the durable disks (Vault, public site assets) that resolve to a container-local disk. Outside
-/// production this is always empty, because local disks are fine for development and tests.
-pub fn ephemeral_durable_disks(filesystems: &Filesystems, production: bool) -> Vec<&'static str> {
-    if !production {
-        return Vec::new();
-    }
-    [VAULT_DISK, PUBLIC_SITE_ASSETS_DISK]
+/// Names of the durable disks (Vault, public site assets) that resolve to a container-local disk. The caller
+/// decides whether that matters (it does only in production).
+pub fn ephemeral_durable_disks(filesystems: &Filesystems) -> Vec<&'static str> {
+    DURABLE_DISKS
         .into_iter()
+        .map(|disk| disk.name)
         .filter(|name| matches!(filesystems.disks.get(*name), Some(DiskConfig::Local(_))))
         .collect()
 }
@@ -150,40 +153,37 @@ mod tests {
     fn laravel_cloud_bucket_wins_over_variables() {
         let mut fs = Filesystems::default();
         fs.add_disk(PUBLIC_SITE_ASSETS_DISK, S3Disk::new("cloud-bucket", "sa-east-1"));
-        add_durable_disk(&mut fs, &assets_s3_env(), site_assets_disk());
+        add_durable_disk(&mut fs, &assets_s3_env(), DURABLE_DISKS[1]);
         let DiskConfig::S3(disk) = &fs.disks[PUBLIC_SITE_ASSETS_DISK] else {
             panic!("expected the pre-existing S3 disk to stay");
         };
         assert_eq!(disk.bucket, "cloud-bucket");
     }
 
-    fn site_assets_disk() -> DurableDisk {
-        DurableDisk {
-            name: PUBLIC_SITE_ASSETS_DISK,
-            driver_var: "PUBLIC_SITE_ASSETS_STORAGE_DRIVER",
-            bucket_var: "PUBLIC_SITE_ASSETS_S3_BUCKET",
-            local_root: "storage/app/public/site-assets",
-        }
-    }
-
     #[test]
-    fn warning_lists_local_durable_disks_in_production() {
+    fn warning_lists_local_durable_disks() {
         let fs = filesystems(&env(&[]));
-        assert_eq!(
-            ephemeral_durable_disks(&fs, true),
-            vec![VAULT_DISK, PUBLIC_SITE_ASSETS_DISK]
-        );
+        assert_eq!(ephemeral_durable_disks(&fs), vec![VAULT_DISK, PUBLIC_SITE_ASSETS_DISK]);
     }
 
     #[test]
-    fn warning_is_empty_for_s3_disks_and_outside_production() {
+    fn warning_is_empty_for_s3_disks() {
         let s3 = filesystems(&env(&[
             ("VAULT_STORAGE_DRIVER", "s3"),
             ("VAULT_S3_BUCKET", "v"),
             ("PUBLIC_SITE_ASSETS_STORAGE_DRIVER", "s3"),
             ("PUBLIC_SITE_ASSETS_S3_BUCKET", "a"),
         ]));
-        assert!(ephemeral_durable_disks(&s3, true).is_empty());
-        assert!(ephemeral_durable_disks(&filesystems(&env(&[])), false).is_empty());
+        assert!(ephemeral_durable_disks(&s3).is_empty());
+    }
+
+    #[test]
+    fn warning_reports_only_the_local_disk_when_vault_is_a_cloud_bucket() {
+        let mut fs = Filesystems::default();
+        fs.add_disk(VAULT_DISK, S3Disk::new("cloud-vault", "sa-east-1"));
+        for disk in DURABLE_DISKS {
+            add_durable_disk(&mut fs, &env(&[]), disk);
+        }
+        assert_eq!(ephemeral_durable_disks(&fs), vec![PUBLIC_SITE_ASSETS_DISK]);
     }
 }
