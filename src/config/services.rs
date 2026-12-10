@@ -259,3 +259,20 @@ impl Signatures {
             .is_some_and(|token| !token.trim().is_empty())
     }
 }
+
+/// Court-movement aggregator (#70, ADR 0073). Without `JUDIT_API_KEY` process monitoring is disabled and the pages say
+/// "monitoramento não configurado". Deliberately no `Debug`: the key is never logged or rendered.
+#[derive(Clone, Section)]
+pub struct ProcessMonitoring {
+    #[env("JUDIT_API_KEY")]
+    pub judit_api_key: Option<String>,
+
+    #[env("JUDIT_REQUESTS_BASE_URL", default = "https://requests.prod.judit.io")]
+    pub judit_base_url: String,
+}
+
+impl ProcessMonitoring {
+    pub fn is_configured(&self) -> bool {
+        self.judit_api_key.as_deref().is_some_and(|key| !key.trim().is_empty())
+    }
+}

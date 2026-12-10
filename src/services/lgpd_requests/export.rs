@@ -34,6 +34,7 @@ pub struct ExportPackage {
     pub legal_cases: Vec<ExportedLegalCase>,
     pub obligations: Vec<ExportedObligation>,
     pub signatures: Vec<crate::services::signing::ExportedSignature>,
+    pub process_movements: Vec<crate::services::process_monitoring::ExportedMovement>,
 }
 
 /// An expiration or obligation record linked to the contact (#68, ADR 0067). Decrypted for the data subject's export.
@@ -404,6 +405,7 @@ pub async fn build_contact_export_package(firm_id: i64, contact_id: i64) -> lara
         .collect();
 
     let signatures = crate::services::signing::export_for_contact(firm_id, contact_id).await?;
+    let process_movements = crate::services::process_monitoring::export_for_contact(firm_id, contact_id).await?;
 
     Ok(ExportPackage {
         generated_at: laravel::now().timestamp().as_second(),
@@ -413,6 +415,7 @@ pub async fn build_contact_export_package(firm_id: i64, contact_id: i64) -> lara
         interactions,
         obligations,
         signatures,
+        process_movements,
         opportunities,
         proposals,
         whatsapp,
@@ -498,6 +501,14 @@ pub fn render_readable_summary(pkg: &ExportPackage) -> String {
             "- status do pedido: {} — signatário: {} — assinado em: {signed}",
             sig.request_status, sig.signer_status
         );
+    }
+    let _ = writeln!(
+        out,
+        "14. ANDAMENTOS DE PROCESSOS MONITORADOS: {}",
+        pkg.process_movements.len()
+    );
+    for movement in &pkg.process_movements {
+        let _ = writeln!(out, "- {} — {}", movement.occurred_at, movement.description);
     }
     let _ = writeln!(out);
     let _ = writeln!(

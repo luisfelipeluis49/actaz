@@ -418,16 +418,21 @@ pub fn routes(route: &mut Router) {
         );
         route.post("/erp/juridico/calculadoras/honorarios", law::calculators::fee);
         route.post("/erp/juridico/calculadoras/parcelas", law::calculators::installments);
-        route.get("/erp/juridico/monitoramento", |u: Authenticated<User>| async move {
-            erp::module_placeholder(
-                u,
-                "law",
-                "monitoramento",
-                "Extração & Monitoramento Público",
-                "Monitoramento automatizado de dados públicos e tribunais.",
-            )
-            .await
-        });
+        // Public data extraction and monitoring (#70, ADR 0073)
+        route.get("/erp/juridico/monitoramento", law::process_monitoring::index);
+        route.post("/erp/juridico/monitoramento", law::process_monitoring::enable);
+        route.post(
+            "/erp/juridico/monitoramento/{id}/desativar",
+            law::process_monitoring::disable,
+        );
+        route.post(
+            "/erp/juridico/cases/{case_id}/andamentos/{id}/leitura",
+            law::process_monitoring::read,
+        );
+        route.post(
+            "/erp/juridico/cases/{case_id}/andamentos/{id}/triagem",
+            law::process_monitoring::triage,
+        );
         // Jurimetrics (#71, ADR 0071): historical outcome statistics, no model
         route.get("/erp/juridico/jurimetria", law::jurimetrics::index);
 

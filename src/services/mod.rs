@@ -1,6 +1,7 @@
 pub mod agent_routing;
 pub mod agent_runtime;
 pub mod agents;
+pub mod process_monitoring;
 pub mod publications;
 pub mod signing;
 pub mod site_assistant;

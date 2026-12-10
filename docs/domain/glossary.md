@@ -97,6 +97,7 @@
 | Desfecho do processo | `LegalCase.outcome` (`procedente`, `parcialmente_procedente`, `improcedente`, `acordo`, `desistencia`, `extinto_sem_merito`, `outro`), `outcome_at`, `outcome_amount_cents` | Result of the case from the firm's client's side, set from the case page with a stale-tab `revision` ([ADR 0071](../adr/0071-jurimetrics-and-case-outcomes.md)) |
 | Jurimetria / taxa de êxito / estimativa | `services::jurimetrics` (`jurimetria.ver`) | Historical outcome statistics of the firm's own cases; êxito = (procedente + parcialmente procedente) over cases decided on the merits; estimate = observed rate among similar closed cases with a Wilson 95% interval, shown from 10 cases; groups under 5 are hidden ([ADR 0071](../adr/0071-jurimetrics-and-case-outcomes.md)) |
 
+- **Andamento (court movement)**: one event in a case's court history, received from a commercial aggregator for the cases the firm monitors. Status `nova`, `lida` or `triada`; a movement never creates a deadline ([ADR 0073](../adr/0073-public-process-monitoring.md)).
 - **Assinatura eletrônica (electronic signature request)**: a request to sign one approved Vault PDF through a hosted provider. Created and sent by a human with `assinaturas.gerir` ([ADR 0068](../adr/0068-electronic-signatures.md)). Not an ICP-Brasil A3 signature by itself.
 | Relatórios gerenciais | `services::reports` (`relatorios.ver`) | Read-only management figures (KPIs, tarefas, financeiro, conversão, perdas) over firm data, with sealed cases excluded ([ADR 0069](../adr/0069-management-reports.md)) |
 

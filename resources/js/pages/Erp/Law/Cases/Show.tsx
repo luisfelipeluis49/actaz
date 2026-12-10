@@ -10,6 +10,7 @@ import CaseDocumentRequirements, {
     type ExpectedKindOption,
 } from '../../../../components/law/CaseDocumentRequirements';
 import CaseCourtEvents from '../../../../components/hearings/CaseCourtEvents';
+import CaseMovements from '../../../../components/law/CaseMovements';
 import CaseOutcomePanel from '../../../../components/law/CaseOutcomePanel';
 import CaseStallPeriods from '../../../../components/stagnation/CaseStallPeriods';
 import StfLawyersNote from '../../../../components/law/StfLawyersNote';
@@ -384,6 +385,7 @@ export default function Show({
                         vaultDocuments={case_vault_documents}
                     />
                     <CaseCourtEvents caseId={legal_case.id} />
+                    {judicial && <CaseMovements caseId={legal_case.id} />}
                     {judicial && <CaseStallPeriods caseId={legal_case.id} />}
                     <CaseOutcomePanel caseId={legal_case.id} legalCase={legal_case} canManage={can_manage} />
                 </div>

@@ -175,6 +175,15 @@ async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) -> laravel::R
         )
         .delete()
         .await?;
+        // Process monitoring (#70, ADR 0073): the monitor and its movements (cascade) go with the finally archived case.
+        db::query!(
+            "DELETE FROM process_monitors m USING legal_cases c \
+             WHERE m.legal_case_id = c.id AND m.firm_id = c.firm_id \
+             AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL AND c.closed_on < {cutoff} \
+             AND ({case_id}::bigint IS NULL OR (c.id = {case_id} AND c.firm_id = {firm_id}))"
+        )
+        .delete()
+        .await?;
         let revisions_deleted = db::query!(
             "DELETE FROM publication_revisions r USING publications p, legal_cases c \
              WHERE r.publication_id = p.id AND p.legal_case_id = c.id AND p.firm_id = c.firm_id \
