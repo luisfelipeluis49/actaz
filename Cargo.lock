@@ -160,7 +160,7 @@ dependencies = [
  "laravel-rust",
  "mimalloc",
  "multer",
- "num-bigint 0.4.8",
+ "num-bigint 0.5.1",
  "num-integer",
  "serde",
  "serde_json",
