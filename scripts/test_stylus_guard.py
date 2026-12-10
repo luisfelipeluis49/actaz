@@ -104,7 +104,8 @@ class CheckTests(unittest.TestCase):
 
     def test_shrunk_below_500_but_listed_fails(self):
         out = self.problems({"a.rs": (480, 0)}, baseline({"a.rs": {"max_lines": 600}}))
-        self.assertTrue(any(p.startswith("STALE") for p in out))
+        self.assertEqual(len(out), 1)
+        self.assertTrue(out[0].startswith("STALE"))
 
     def test_shrunk_but_cap_not_lowered_fails(self):
         out = self.problems({"a.rs": (550, 0)}, baseline({"a.rs": {"max_lines": 600}}))
@@ -157,21 +158,21 @@ class EndToEndTests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()):
             return guard.main(["--root", root, *flags])
 
-    def test_init_then_check_then_regress(self):
+    def write_baseline(self, root, files):
+        data = {"exemptions": {}, "files": files}
+        Path(root, ".stylus-baseline.json").write_text(guard.format_baseline(data))
+
+    def test_check_then_regress(self):
         root = self.make_repo({"src/big.rs": filler(520), "src/a.rs": long_rust_fn()})
-        self.assertEqual(self.run_guard(root, "--init"), 0)
+        self.write_baseline(root, {"src/big.rs": {"max_lines": 520},
+                                   "src/a.rs": {"long_fns": 1}})
         self.assertEqual(self.run_guard(root), 0)
         Path(root, "src/big.rs").write_text(filler(521))
         self.assertEqual(self.run_guard(root), 1)
 
-    def test_init_refuses_to_overwrite(self):
-        root = self.make_repo({"src/a.rs": rust_fn("a")})
-        self.assertEqual(self.run_guard(root, "--init"), 0)
-        self.assertEqual(self.run_guard(root, "--init"), 2)
-
     def test_update_after_refactor_makes_check_pass(self):
         root = self.make_repo({"src/big.rs": filler(520)})
-        self.run_guard(root, "--init")
+        self.write_baseline(root, {"src/big.rs": {"max_lines": 520}})
         Path(root, "src/big.rs").write_text(filler(400))
         self.assertEqual(self.run_guard(root), 1)
         self.assertEqual(self.run_guard(root, "--update"), 0)
@@ -179,7 +180,7 @@ class EndToEndTests(unittest.TestCase):
 
     def test_update_does_not_hide_a_new_violation(self):
         root = self.make_repo({"src/a.rs": rust_fn("a")})
-        self.run_guard(root, "--init")
+        self.write_baseline(root, {})
         Path(root, "src/a.rs").write_text(long_rust_fn())
         self.assertEqual(self.run_guard(root, "--update"), 1)
 

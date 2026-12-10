@@ -4,7 +4,6 @@
 Usage:
     python3 scripts/stylus-guard.py            check (used by `make check` and CI)
     python3 scripts/stylus-guard.py --update   lower baseline entries after a refactor
-    python3 scripts/stylus-guard.py --init     create .stylus-baseline.json (once)
 
 Scope: src, tests, database (*.rs) and resources/js (*.ts, *.tsx). Python stdlib
 only, nothing is compiled. Limits: a file has at most 500 lines; a function has
@@ -45,11 +44,11 @@ lost long functions, or was deleted but its entry was not lowered or removed).
 an entry. Raising a cap by hand is not allowed: split the code instead.
 """
 import argparse
-import bisect
 import fnmatch
 import json
 import re
 import sys
+from itertools import chain
 from pathlib import Path
 
 MAX_LINES = 500
@@ -57,12 +56,6 @@ MAX_FN_LINES = 20
 BASELINE_NAME = ".stylus-baseline.json"
 ROOTS = {"src": (".rs",), "tests": (".rs",), "database": (".rs",),
          "resources/js": (".ts", ".tsx")}
-DEFAULT_EXEMPTIONS = {
-    "tests/sealed_cases.rs": "sealed legal cases: never edit",
-    "src/services/agents/gemini.rs": "agents dir stays at exactly 2 files; "
-                                     "#213 asserts no Gemini URL elsewhere",
-    "database/seeders/*": "seed data, not logic",
-}
 
 RUST_TOKENS = re.compile(r"""
     (?P<c>//[^\n]*)
@@ -77,8 +70,8 @@ TS_TOKENS = re.compile(r"""
   | (?P<s2>"[^"\\\n]*(?:\\.[^"\\\n]*)*")
   | (?P<t>`[^`\\]*(?:\\.[^`\\]*)*`)
 """, re.X | re.S)
-BLOCK_EDGE = re.compile(r"/\*|\*/")
-PAIRS = {"{": re.compile(r"[{}]"), "(": re.compile(r"[()]")}
+PAIRS = {"{": re.compile(r"[{}]"), "(": re.compile(r"[()]"), "/*": re.compile(r"/\*|\*/")}
+_WS = re.compile(r"\s*")
 RUST_FN = re.compile(r"\bfn\s+\w+")
 RUST_STOP = re.compile(r"[()\[\]{};]")
 TS_FN = re.compile(r"\bfunction\b[^(){};]*\(")
@@ -93,15 +86,6 @@ def blank(segment):
     return re.sub(r"[^\n]", " ", segment)
 
 
-def block_comment_end(text, start):
-    depth = 0
-    for m in BLOCK_EDGE.finditer(text, start):
-        depth += 1 if m.group() == "/*" else -1
-        if depth == 0:
-            return m.end()
-    return len(text)
-
-
 def mask(text, tokens):
     """Blank out comments and literals, keeping offsets and newlines."""
     out, pos = [], 0
@@ -111,7 +95,7 @@ def mask(text, tokens):
             break
         end = m.end()
         if m.groupdict().get("block"):
-            end = block_comment_end(text, m.start())
+            end = match_close(text, m.start(), "/*")
         out += [text[pos:m.start()], blank(text[m.start():end])]
         pos = end
     out.append(text[pos:])
@@ -181,8 +165,7 @@ def arrow_body_span(text, m):
         if not t:
             return None
         tail = t.end()
-    skip = len(text[tail:]) - len(text[tail:].lstrip())
-    start = tail + skip
+    start = _WS.match(text, tail).end()
     if text[start:start + 1] not in ("{", "("):
         return None
     return m.start(), match_close(text, start, text[start])
@@ -195,11 +178,6 @@ def ts_arrow_spans(text):
             yield span
 
 
-def ts_spans(text):
-    yield from ts_function_spans(text)
-    yield from ts_arrow_spans(text)
-
-
 def count_lines(text):
     return text.count("\n") + (0 if text.endswith("\n") or not text else 1)
 
@@ -207,11 +185,11 @@ def count_lines(text):
 def count_long_functions(text, ext):
     rust = ext == ".rs"
     masked = mask(text, RUST_TOKENS if rust else TS_TOKENS)
-    newlines = [m.start() for m in re.finditer("\n", masked)]
-    spans = rust_spans(masked) if rust else ts_spans(masked)
+    spans = rust_spans(masked) if rust else chain(ts_function_spans(masked),
+                                                  ts_arrow_spans(masked))
     long_count = 0
     for start, end in spans:
-        length = bisect.bisect_left(newlines, end - 1) - bisect.bisect_left(newlines, start) + 1
+        length = masked.count("\n", start, end - 1) + 1
         long_count += length > MAX_FN_LINES
     return long_count
 
@@ -233,23 +211,6 @@ def scan_repo(root):
 
 def is_exempt(path, exemptions):
     return any(fnmatch.fnmatchcase(path, pattern) for pattern in exemptions)
-
-
-def entry_for(lines, long_fns):
-    entry = {}
-    if lines > MAX_LINES:
-        entry["max_lines"] = lines
-    if long_fns:
-        entry["long_fns"] = long_fns
-    return entry
-
-
-def build_baseline(scan):
-    files = {}
-    for path, (lines, long_fns) in scan.items():
-        if not is_exempt(path, DEFAULT_EXEMPTIONS) and entry_for(lines, long_fns):
-            files[path] = entry_for(lines, long_fns)
-    return {"exemptions": dict(DEFAULT_EXEMPTIONS), "files": files}
 
 
 def lower_entry(entry, lines, long_fns):
@@ -286,10 +247,10 @@ def file_violations(path, lines, long_fns, entry):
 
 def stale_violations(path, lines, long_fns, entry):
     problems = []
-    if "max_lines" in entry and entry["max_lines"] > max(lines, MAX_LINES):
-        problems.append(f"STALE {path}: now {lines} lines, baseline says {entry['max_lines']}.")
     if "max_lines" in entry and lines <= MAX_LINES:
         problems.append(f"STALE {path}: now {lines} lines (<= {MAX_LINES}); drop max_lines.")
+    elif "max_lines" in entry and entry["max_lines"] > lines:
+        problems.append(f"STALE {path}: now {lines} lines, baseline says {entry['max_lines']}.")
     if entry.get("long_fns", 0) > long_fns:
         problems.append(f"STALE {path}: {long_fns} long functions, "
                         f"baseline says {entry['long_fns']}.")
@@ -336,18 +297,8 @@ def load_baseline(path):
 def parse_args(argv):
     parser = argparse.ArgumentParser(description="Stylus file-size and function-length ratchet.")
     parser.add_argument("--root", default=str(Path(__file__).resolve().parent.parent))
-    group = parser.add_mutually_exclusive_group()
-    group.add_argument("--update", action="store_true", help="lower baseline entries only")
-    group.add_argument("--init", action="store_true", help="create the baseline once")
+    parser.add_argument("--update", action="store_true", help="lower baseline entries only")
     return parser.parse_args(argv)
-
-
-def init_baseline(path, scan):
-    if path.exists():
-        print(f"{BASELINE_NAME} exists; use --update.", file=sys.stderr)
-        return 2
-    path.write_text(format_baseline(build_baseline(scan)), encoding="utf-8")
-    return 0
 
 
 def report(problems):
@@ -364,8 +315,6 @@ def run(args):
     root = Path(args.root)
     path = root / BASELINE_NAME
     scan = scan_repo(root)
-    if args.init:
-        return init_baseline(path, scan)
     baseline = load_baseline(path)
     if args.update:
         baseline = lower_baseline(baseline, scan)
