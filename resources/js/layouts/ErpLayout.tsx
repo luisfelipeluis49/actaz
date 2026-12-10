@@ -11,6 +11,7 @@ import { whatsappText } from '../i18n/whatsapp';
 import { vaultPtBR } from '../i18n/vault';
 import { documentTemplatesPtBR } from '../i18n/document-templates';
 import { signaturesPtBR } from '../i18n/signatures';
+import { impostosPtBR } from '../i18n/impostos';
 import { memoryPtBR } from '../i18n/memory';
 import { connectorsPtBR } from '../i18n/connectors';
 
@@ -124,8 +125,7 @@ const NAV_SECTIONS: NavSection[] = [
             },
             { label: 'Calculadoras Jurídicas', href: '/erp/juridico/calculadoras', permission: 'calculadoras.usar' },
             { label: 'Monitoramento Público', href: '/erp/juridico/monitoramento', permission: 'monitoramento.gerir' },
-            { label: 'Analytics & Jurimetria', href: '/erp/juridico/jurimetria' },
-            { label: 'Tributos', href: '/erp/juridico/tributos' },
+            { label: 'Analytics & Jurimetria', href: '/erp/juridico/jurimetria', permission: 'jurimetria.ver' },
         ],
     },
     {
@@ -133,6 +133,7 @@ const NAV_SECTIONS: NavSection[] = [
         items: [
             { label: 'Agenda & Tarefas', href: '/erp/adm/agenda' },
             { label: 'Finanças', href: '/erp/adm/financas' },
+            { label: impostosPtBR.pageTitle, href: '/erp/adm/impostos', permission: 'impostos.ver' },
             { label: 'Usuários & Perfis', href: '/adm/users' },
             { label: 'Solicitações LGPD', href: '/adm/lgpd', permission: 'lgpd.gerir' },
             { label: 'Governança LGPD', href: '/adm/lgpd/governanca', permission: 'lgpd.gerir' },

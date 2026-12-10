@@ -201,6 +201,23 @@ pub struct ExportedLegalCase {
     pub court: Option<String>,
     pub opened_on: Option<Date>,
     pub closed_on: Option<Date>,
+    /// Outcome from the client's side (#71): enum key, date and amount in cents. No free text.
+    pub outcome: Option<String>,
+    pub outcome_at: Option<Date>,
+    pub outcome_amount_cents: Option<i64>,
+}
+
+/// pt-BR label of a case outcome for the export text.
+fn outcome_label(outcome: &str) -> &'static str {
+    match outcome {
+        "procedente" => "procedente",
+        "parcialmente_procedente" => "parcialmente procedente",
+        "improcedente" => "improcedente",
+        "acordo" => "acordo",
+        "desistencia" => "desistência",
+        "extinto_sem_merito" => "extinto sem resolução do mérito",
+        _ => "outro",
+    }
 }
 
 /// Builds a firm-scoped LGPD portability/access package for a single contact.
@@ -359,7 +376,8 @@ pub async fn build_contact_export_package(firm_id: i64, contact_id: i64) -> lara
 
     // Sealed cases (is_sealed = TRUE) and court credentials are strictly excluded.
     let legal_cases = db::query!(
-        "SELECT id, title, case_number, status, court, opened_on, closed_on
+        "SELECT id, title, case_number, status, court, opened_on, closed_on,
+                outcome, outcome_at, outcome_amount_cents
          FROM legal_cases
          WHERE firm_id = {firm_id} AND contact_id = {contact_id} AND is_sealed = FALSE
          ORDER BY id ASC"
@@ -465,7 +483,11 @@ pub fn render_readable_summary(pkg: &ExportPackage) -> String {
     let _ = writeln!(out, "11. PROCESSOS NÃO SIGILOSOS: {}", pkg.legal_cases.len());
     for lc in &pkg.legal_cases {
         let number = lc.case_number.as_deref().unwrap_or("sem número CNJ");
-        let _ = writeln!(out, "- {} ({number}) — status: {}", lc.title, lc.status);
+        let outcome = lc
+            .outcome
+            .as_deref()
+            .map_or_else(String::new, |value| format!(" — desfecho: {}", outcome_label(value)));
+        let _ = writeln!(out, "- {} ({number}) — status: {}{outcome}", lc.title, lc.status);
     }
     let _ = writeln!(out, "12. VENCIMENTOS E OBRIGAÇÕES: {}", pkg.obligations.len());
     for ob in &pkg.obligations {

@@ -27,6 +27,10 @@ async fn authorize_tab(user: &User, firm_id: i64, tab: &str) -> laravel::Result<
     if tab == "financeiro" {
         user.authorize(FirmUserPolicy::view_finance_reports, firm_id).await?;
     }
+    if tab == "exito" {
+        user.authorize(FirmUserPolicy::view_success_rate_report, firm_id)
+            .await?;
+    }
     Ok(())
 }
 

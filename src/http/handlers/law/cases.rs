@@ -713,6 +713,11 @@ struct CaseView {
     description: Option<String>,
     contact_id: Option<i64>,
     responsible_user_id: Option<i64>,
+    /// Outcome (#71): the form posts back `revision` for the stale-tab check.
+    outcome: Option<String>,
+    outcome_at: Option<civil::Date>,
+    outcome_amount: Option<String>,
+    revision: i64,
     created_at: Timestamp,
     updated_at: Timestamp,
 }
@@ -746,6 +751,12 @@ impl From<LegalCase> for CaseView {
             description: text.description,
             contact_id: c.contact_id,
             responsible_user_id: c.responsible_user_id,
+            outcome_amount: c
+                .outcome_amount_cents
+                .map(|cents| Money::brl(cents).format_pt_br().trim_start_matches("R$ ").to_string()),
+            outcome: c.outcome,
+            outcome_at: c.outcome_at,
+            revision: c.revision,
             created_at: c.created_at,
             updated_at: c.updated_at,
         }
@@ -1013,7 +1024,7 @@ impl ValidationRule for PracticeAreaRule {
     }
 }
 
-struct BrlAmountRule;
+pub(super) struct BrlAmountRule;
 
 impl ValidationRule for BrlAmountRule {
     async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {

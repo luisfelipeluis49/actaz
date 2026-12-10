@@ -11,6 +11,7 @@ import CaseDocumentRequirements, {
 } from '../../../../components/law/CaseDocumentRequirements';
 import CaseCourtEvents from '../../../../components/hearings/CaseCourtEvents';
 import CaseMovements from '../../../../components/law/CaseMovements';
+import CaseOutcomePanel from '../../../../components/law/CaseOutcomePanel';
 import CaseStallPeriods from '../../../../components/stagnation/CaseStallPeriods';
 import StfLawyersNote from '../../../../components/law/StfLawyersNote';
 import { PublicationReviewWarning } from '../../../../components/deadlines/PublicationReviews';
@@ -49,6 +50,10 @@ interface CaseView {
     opened_on: string | null;
     closed_on: string | null;
     description: string | null;
+    outcome: string | null;
+    outcome_at: string | null;
+    outcome_amount: string | null;
+    revision: number;
 }
 
 interface DeadlineRow {
@@ -93,7 +98,12 @@ interface Props {
     case_vault_documents: CaseVaultOption[];
     practice_areas: { value: string; label: string }[];
     legal_case: CaseView;
-    client: { id: number; name: string; email: string | null; phone: string | null } | null;
+    client: {
+        id: number;
+        name: string;
+        email: string | null;
+        phone: string | null;
+    } | null;
     responsible: { id: number; name: string } | null;
     deadlines: DeadlineRow[];
     tasks: TaskRow[];
@@ -163,7 +173,9 @@ export default function Show({
     const toast = typeof status === 'string' ? status : null;
     const areaLabels = Object.fromEntries(practice_areas.map((area) => [area.value, area.label]));
     const judicial = legal_case.case_type === 'judicial';
-    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+    const today = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Sao_Paulo',
+    }).format(new Date());
 
     return (
         <ErpLayout firmName={firm.name} title={legal_case.title}>
@@ -375,6 +387,7 @@ export default function Show({
                     <CaseCourtEvents caseId={legal_case.id} />
                     {judicial && <CaseMovements caseId={legal_case.id} />}
                     {judicial && <CaseStallPeriods caseId={legal_case.id} />}
+                    <CaseOutcomePanel caseId={legal_case.id} legalCase={legal_case} canManage={can_manage} />
                 </div>
 
                 <div className="space-y-6">

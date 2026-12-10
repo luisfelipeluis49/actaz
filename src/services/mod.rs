@@ -9,6 +9,7 @@ pub mod site_theme;
 pub mod sod;
 pub mod stagnation;
 pub mod stall_periods;
+pub mod taxes;
 pub mod tjsp_calendar;
 pub mod whatsapp;
 // Retention, erasure and member removal (#105)
@@ -39,6 +40,7 @@ pub mod finance_books;
 pub mod finance_collection;
 pub mod ged;
 pub mod invoicing;
+pub mod jurimetrics;
 pub mod lgpd_requests;
 pub mod payments;
 pub mod portal;

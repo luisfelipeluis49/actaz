@@ -1,5 +1,14 @@
 export const invoicingText = {
     title: 'Faturamento',
+    withholdingPreview: {
+        title: 'Prévia das retenções (somente leitura)',
+        gross: 'Honorários',
+        irrf: 'IRRF',
+        csrf: 'CSRF (PIS/COFINS/CSLL)',
+        iss: 'ISS retido',
+        net: 'Líquido dos honorários',
+        note: 'Estimativa com as regras e a data de hoje; a emissão recalcula na data informada. Confirme com seu contador.',
+    },
     finance: 'Financeiro',
     subtitle: 'Fila de horas e despesas reembolsáveis, rascunhos e faturas emitidas.',
     backToFinance: 'Voltar ao financeiro',

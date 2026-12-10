@@ -136,6 +136,16 @@ async fn seed_permissions() -> laravel::Result<Vec<Permission>> {
             "Ligar e desligar o monitoramento de andamentos dos processos e acompanhar falhas",
         ),
         ("relatorios.ver", "adm", "Consultar relatórios gerenciais"),
+        (
+            "impostos.ver",
+            "adm",
+            "Ver a apuração mensal estimada de impostos do escritório",
+        ),
+        (
+            "impostos.gerir",
+            "adm",
+            "Gerenciar o perfil tributário e conferir a apuração mensal de impostos",
+        ),
         ("law.vault.view", "law", "Visualizar documentos do Cofre"),
         ("law.vault.manage", "law", "Adicionar e remover documentos do Cofre"),
         (
@@ -159,6 +169,11 @@ async fn seed_permissions() -> laravel::Result<Vec<Permission>> {
             "calculadoras.usar",
             "law",
             "Usar calculadoras jurídicas (correção, verbas rescisórias, honorários, parcelas)",
+        ),
+        (
+            "jurimetria.ver",
+            "law",
+            "Consultar a jurimetria do escritório (distribuição de desfechos e taxa de êxito)",
         ),
         ("agentes.usar", "law", "Usar o Assistente de IA no ERP"),
         (
@@ -372,6 +387,7 @@ async fn seed_profile_permissions(profiles: &[Profile], permissions: &[Permissio
             "modelos.gerir",
             "modelos.usar",
             "calculadoras.usar",
+            "jurimetria.ver",
             "law.billing.manage",
             "expense.log",
             "timesheet.log",
@@ -408,6 +424,7 @@ async fn seed_profile_permissions(profiles: &[Profile], permissions: &[Permissio
             "law.vault.manage",
             "modelos.usar",
             "calculadoras.usar",
+            "jurimetria.ver",
             "agenda.view",
             "agenda.manage",
             "law.calendar.view",
