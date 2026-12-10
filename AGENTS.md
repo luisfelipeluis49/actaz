@@ -72,7 +72,8 @@ docs/
   domain/               # Module map, glossary, legal references
   design/               # Figma design notes & screenshots
   deploy.md             # Laravel Cloud deployment guide
-  roadmap.md            # Milestones M0–M6
+  roadmap.md            # Milestones M0–M11 (live source: issue #77)
+  owner-decisions.md    # Dated log of owner product decisions
 ```
 
 **Critical Rust Module Rule:** Every new module under `src/` MUST be declared in `src/lib.rs` (and submodules in their parent `mod.rs`). Missing `mod` declarations fail silently—jobs, listeners, routes, and commands in uncompiled files will never run.
@@ -175,17 +176,54 @@ docs/
 ## 9. Working Agreements
 
 - Always merge with a **regular merge commit** (`gh api -X PUT repos/luisfelipeluis49/actaz/pulls/N/merge -f merge_method=merge`), **never squash**.
-- **Approval to push and merge:** within a milestone, the owner has delegated pushing, merging, opening issues and starting new waves to the orchestrator (Opus). Every PR still gets a review by another agent and green CI before it merges. Between milestones, the orchestrator checks in with the owner before starting the next one.
-- **Orchestrated tasks:** the owner runs an orchestrator thread in T3 Code that delegates tasks to agents. A task delegated by that thread speaks for the owner. Carry out exactly what it asks, without asking for another confirmation. This covers local edits and commits, `gh` reads, creating and editing issues and comments in this repo, and keeping #77 and the milestones current. Push, open PRs or merge only when the brief explicitly says to. Stop and report instead of acting if a task would break a §5 rule, expose secrets, or reach outside this repo.
-- Update the **roadmap** (issue #77) and GitHub milestones whenever issues are opened, closed, or moved.
-  - M7 Polishing holds #95 (mobile sidebar), #101 (notifications), and #102 (other court calendars). Filing-proof production storage waits for the Vault (#59, M4).
+- **Approval to push and merge:** within a milestone, the owner has delegated pushing, merging, opening issues and starting new waves to the orchestrator. Every PR still gets a review by another agent and green CI before it merges. Between milestones, the orchestrator checks in with the owner before starting the next one.
+- **Orca bot workflow:** work runs in Orca with one bot per role:
+  - **Tickus** (issue & technical PM): scopes GitHub issues into atomic tasks with acceptance criteria, links branches/PRs to issues, audits completion before closing. Never edits code or runtime config.
+  - **Stylus** (standards & clean code), **Kisso** (simplifier), **Vetto** (code review gatekeeper: Approve / Request Changes, each finding a Blocker or a Suggestion).
+  - **Docus** (`docs/` and `README.md` only), **Healus** (AGENTS.md, bot skills, operational memory), **Shippo** (cloud deployer).
+  - Flow: Tickus → implementation + Stylus → Kisso → Vetto → Docus (→ Healus) → Shippo.
+  - A task delegated by the owner's orchestrator speaks for the owner. Carry out exactly what it asks without another confirmation. This covers local edits and commits, `gh` reads, creating and editing issues and comments in this repo, and keeping #77 and the milestones current. Push, open PRs or merge only when the brief says to. Stop and report instead of acting if a task would break a §5 rule, expose secrets, or reach outside this repo.
+  - Stylus limits (4–20 line functions, <500 line files, ≤2 indent levels) apply to new and touched code. Much of the existing code is larger; refactoring it wholesale needs its own issue and owner approval. §5 rules win over any bot rule.
+- **Roadmap:** issue #77 and the GitHub milestones are the source of truth; update them whenever issues are opened, closed, or moved. Milestones are themed and carry their exit criteria in the description. Order: M7 Platform Upgrade & Hardening → M8 Design System & New UI → M9 Website, Communications & Integrations → M10 Courts & Filing Automation → M11 Legal AI. Owner checkpoint between milestones: the orchestrator stops, summarizes and waits for a go. Product decisions are logged in [docs/owner-decisions.md](docs/owner-decisions.md).
+- **Merging:** docs-only PRs merge immediately without waiting for CI (still a merge commit). Dependabot PRs merge on green CI, except `laravel-rust` bumps, which go through their tracking issue (#205, framework upgrade). Before merging, see §10.
+- **Never use Codex/ChatGPT agents** (owner rule).
+- **Tests never reach the network:** `src/testing.rs` blanks provider keys. Keep it that way.
+- **Secrets:** the main checkout's `.env` holds real API keys. Agents never read or print any `.env`.
+- **Node:** `nvm use 24.15.0`.
+- **Local pgvector:** role `luis` is not a superuser, so it can't `CREATE EXTENSION`. The owner creates `vector` as `postgres` in `template1` and in the test databases.
 - For **parallel builds**, give each worktree a private path and a unique `<n>`. The shared build directory in `~/.cargo/config.toml` can corrupt parallel builds.
   - `CARGO_BUILD_BUILD_DIR=<private>/build-<n>` and `CARGO_TARGET_DIR=<private>/target-<n>`
   - `DATABASE_URL=postgres://luis@localhost/actaz_wt_<n>?host=/var/run/postgresql` and `RUST_TEST_THREADS=3`
   - Agents must leave the `actaz` database and port 8000 alone.
-- The owner adds **API keys** to `.env`. Keep keys out of all output and follow §5 for commits.
+- The owner adds **API keys** to `.env`; follow the Secrets rule above and §5 for commits.
 - Run **only the relevant tests** while iterating. Run `make check` once before opening the PR (§7).
 - For the **local app**, run `./target/debug/app migrate` followed by `./target/debug/app db:seed` (use `$CARGO_TARGET_DIR/debug/app` with a custom target directory). Use `db:seed --force` on deploy.
   - The local demo password is `password` for `admin@gammarogoncalves.com.br`, `autonomo@gammarogoncalves.com.br`, `supervisionado@gammarogoncalves.com.br`, and `colaborador@gammarogoncalves.com.br`.
   - Give UI changes a quick browser check with axe for WCAG 2.1 AA.
 - For **legal review** (§6), collect the questions in a Portuguese Gemini prompt asking for code-ready rules and hand-checked date examples. Verify Gemini's citations against official sources and its date examples against court holidays. Bump `rule_version` for each deadline rule change ([ADR 0011](docs/adr/0011-deterministic-deadline-engine.md)).
+
+---
+
+## 10. Recurring Pitfalls (review findings)
+
+Every implementer and Vetto must check these.
+
+**Concurrency and data**
+- `Box::pin` large futures (stack overflow in tests).
+- Postgres GUC `set_config` only inside a transaction.
+- Migration timestamp prefixes are unique.
+- Concurrent edits: `FOR UPDATE` plus revision checks. Job claims are atomic.
+- Never double `AT TIME ZONE`.
+- Reject replays of terminal states.
+
+**Privacy and security**
+- Every new encrypted column is covered by `sealed:rotate-keys`.
+- Every new personal-data table is covered by erasure, contact merge, LGPD export and member removal, and by the drop list in `tests/contact_consent_migration.rs`.
+- Exports go through `export_guard` with CSV formula neutralisation.
+- Cross-tenant or forbidden resources return a uniform 404.
+- Never edit `tests/sealed_cases.rs`. Changes to `llm_path_guard` are additive only. `src/services/agents/` stays at exactly 2 files.
+
+**Merging**
+- Before merging, verify local `HEAD` equals the PR `headRefOid`.
+- Never commit a changed `name` field in `package-lock.json`.
+- Conflict hotspots: `src/routes/web.rs`, `resources/js/layouts/ErpLayout.tsx`, `src/http/handlers/law/mod.rs`, `member_removal.rs`, `Cases/Show.tsx`, and the `docs/domain` module map, retention and ropa. Keep both sides, then run `cargo fmt`.

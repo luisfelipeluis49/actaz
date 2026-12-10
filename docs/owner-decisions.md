@@ -1,0 +1,31 @@
+# Owner Decisions
+
+Dated log of product decisions made by the owner that the ADRs don't fully capture. Rules live in [AGENTS.md](../AGENTS.md); the plan lives in [roadmap #77](https://github.com/luisfelipeluis49/actaz/issues/77) and [docs/roadmap.md](roadmap.md).
+
+## Legal questions
+- Gemini's answers in [#81](https://github.com/luisfelipeluis49/actaz/issues/81) are the decisions and are implemented as given. A lawyer reviews only the finished product, so no work waits on counsel. `TODO(legal)` is a pointer for that final review, never a blocker.
+
+## 2026-12-05 — M4 Agents & Vault
+- LLM provider: Gemini API through an API key (ADR [0046](adr/0046-llm-provider-and-crates.md)).
+- Vault storage: S3-compatible abstraction, Laravel Cloud object storage first, AWS S3 otherwise, local disk in dev (ADR [0047](adr/0047-vault.md)).
+
+## 2026-12-06 — M5 Channels
+- WhatsApp: manual per-firm WABA under one ActaZ Meta app, dedicated number, neutral Utility-only collection reminders (ADR [0057](adr/0057-whatsapp-cloud-api-onboarding.md)).
+- Signing: cloud A3 only if free at the start, otherwise a hosted platform first (ADR [0056](adr/0056-icp-brasil-a3-cloud-signing.md), [0068](adr/0068-electronic-signatures.md)).
+- Client portal: e-mail magic link plus code, curated opt-in per case (ADR [0058](adr/0058-client-portal.md)).
+- Website theming: presets only, no custom CSS (ADR [0059](adr/0059-multi-tenant-website-theming.md)).
+
+## 2026-12-10 — M6 checkpoint
+- Sealed cases may be monitored through Judit with a per-case admin opt-in ([#204](https://github.com/luisfelipeluis49/actaz/issues/204)). Currently disabled.
+- Confidential cases and documents stay out of the LGPD data-subject export (ADR [0063](adr/0063-lgpd-data-subject-requests.md), `TODO(legal)`).
+- Dependabot PRs merge on green CI; `laravel-rust` bumps go through [#205](https://github.com/luisfelipeluis49/actaz/issues/205).
+
+## 2026-12-10 — Court filing bots
+- Approved, "like the market": official API where available, otherwise browser automation with the lawyer's own credentials. See [#211](https://github.com/luisfelipeluis49/actaz/issues/211); ADR 0073 (no scraping) and ADR 0056 (custody) are amended by its ADR.
+- A1 certificate custody only with firm opt-in and lawyer consent: per-firm envelope encryption, revocable, audited. Cloud A3 `signHash` is preferred.
+- Safeguards beyond the market: per-act lawyer confirmation, rate limits, full audit, no CAPTCHA solving, no bypassing explicit court blocks. Fallback is assisted filing ([#212](https://github.com/luisfelipeluis49/actaz/issues/212)).
+
+## 2026-12-10 — UI and milestones
+- UI redesign mockups need owner approval before any code ([#207](https://github.com/luisfelipeluis49/actaz/issues/207)).
+- Milestones reorganized into M7–M11 with exit criteria in each milestone description; owner checkpoint between milestones.
+- Orchestration moves to Orca bots ([AGENTS.md §9](../AGENTS.md)).

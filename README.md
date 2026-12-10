@@ -48,10 +48,17 @@ make check
 - [docs/domain/](./docs/domain/) — Module map, legal glossary, and Brazilian statutory references
 - [docs/design/website.md](./docs/design/website.md) — Institutional website design status and Figma reference
 - [docs/deploy.md](./docs/deploy.md) — Laravel Cloud deployment guide
-- [docs/roadmap.md](./docs/roadmap.md) — Milestones M0–M6
+- [docs/owner-decisions.md](./docs/owner-decisions.md) — Dated log of owner product decisions
+- [docs/roadmap.md](./docs/roadmap.md) — Milestones M0–M11 (live source: issue #77)
+
+## How Work Is Organized
+
+- The roadmap is issue [#77](https://github.com/luisfelipeluis49/actaz/issues/77); GitHub milestones are themed and list their exit criteria in the description.
+- [AGENTS.md](./AGENTS.md) holds all rules, including the recurring review pitfalls (§10).
+- Orca bots work in the flow Tickus → implementation + Stylus → Kisso → Vetto → Docus (→ Healus) → Shippo (AGENTS.md §9).
 
 ## Branch & Merge Rules
 
 - All work goes through Pull Requests targeting `main` — direct pushes to `main` are prohibited after initial bootstrap.
 - Every PR must pass the full GitHub Actions CI pipeline (`make check` equivalent + release build).
-- Squash merge is required; PR descriptions must reference and close their tracking issue (`Closes #N`).
+- Merge with a regular merge commit, never squash; PR descriptions must reference and close their tracking issue (`Closes #N`).

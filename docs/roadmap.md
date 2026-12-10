@@ -1,5 +1,7 @@
 # ActaZ Roadmap
 
+The live source is issue [#77](https://github.com/luisfelipeluis49/actaz/issues/77) and the GitHub milestones; this file is a summary. M0–M6 are complete. Each open milestone's exit criteria are in its GitHub milestone description. Order: M7 → M11, with an owner checkpoint between milestones.
+
 ## M0 — Foundation + Website
 - Repository, `AGENTS.md`, ADRs, CI/CD, and Laravel Cloud deploy guide
 - Multi-tenant `Firm` model & isolation middleware/tests
@@ -43,3 +45,23 @@
 - Electronic signatures & ICP-Brasil A1/A3 integration
 - LGPD export/delete workflows & retention automation
 - Executive KPIs, Jurimetrics & Win-rate analytics, Public data monitoring, Taxes
+
+## M7 — Platform Upgrade & Hardening
+Issues: #205 laravel-rust 0.3.0, #146 npm advisories, #213 PII redaction gate, #174 indexed contact matching, #177 durable site assets, #223 hardening review.
+Exit: CI green on 0.3, no high npm advisories, PII redaction gate live, restore drill documented.
+
+## M8 — Design System & New UI
+Issues: #206 liquid-glass epic, #207 tokens/dark mode/primitives, #208 app shell, #95 responsive sidebar, #209 page migration, #133 axe check.
+Exit: owner-approved mockups, all pages on the new system, axe checks pass, mobile layout fixed.
+
+## M9 — Website, Communications & Integrations
+Issues: #101 notifications, #176 portal outbox, #175 WhatsApp templates, #210 marketing site, #221 public API and webhooks, #222 scheduled reports.
+Exit: site live with verified link previews, notifications in-app and by e-mail, public API documented.
+
+## M10 — Courts & Filing Automation
+Issues: #211 filing spike, #212 assisted filing, #217 name monitoring (DJEN), #102 more court calendars, #204 sealed-case monitoring opt-in, #198 case polo.
+Exit: filing ADR approved, assisted filing live, bot executor live for the first court systems.
+
+## M11 — Legal AI
+Issues: #224 research tracker, #215 authority corpus, #216 legislation tools, #218 legal workflows, #214 NER spike, #219 pt-BR lint, #220 plain-language explanations.
+Exit: agents cite verifiable sources from ActaZ-owned corpora, all outputs behind lawyer approval.
