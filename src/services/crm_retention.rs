@@ -1,5 +1,5 @@
 use laravel::crypt::{self, Encrypted};
-use laravel::db::{self, AnyTransaction, query};
+use laravel::db::{self, Transaction, query};
 use laravel::time::civil::Date;
 use serde_json::json;
 
@@ -140,7 +140,7 @@ pub async fn request_erasure(firm_id: i64, contact_id: i64, actor_id: i64) -> la
 
 /// Transaction-scoped variant of [`request_erasure`] so callers can combine it atomically with other updates.
 pub async fn request_erasure_in(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     contact_id: i64,
     actor_id: i64,
@@ -235,7 +235,7 @@ pub async fn sweep_firm(firm_id: i64, today: Date) -> laravel::Result<u64> {
     Ok(changed)
 }
 
-async fn lock_contact(tx: &mut AnyTransaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<bool> {
+async fn lock_contact(tx: &mut Transaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<bool> {
     crm_funnel::lock_funnel(tx, firm_id).await?;
     Ok(tx
         .query("SELECT id FROM contacts WHERE firm_id = $1 AND id = $2 FOR UPDATE")

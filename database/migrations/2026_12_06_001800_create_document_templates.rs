@@ -1,7 +1,7 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// Document templates and the clause library with immutable versioning (#66, ADR 0066).
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     // 1. Clause library: the clause row holds mutable metadata; every content edit is a new immutable version.
     tx.query(
         "CREATE TABLE document_clauses (

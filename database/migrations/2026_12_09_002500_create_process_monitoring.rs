@@ -2,9 +2,9 @@
 //! the court movements (andamentos) an aggregator reports for it. Movement text is always encrypted, so sealing or
 //! unsealing a case later needs no data migration. Movements never create deadlines.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.query(
         "CREATE TABLE process_monitors (
             id BIGSERIAL PRIMARY KEY,

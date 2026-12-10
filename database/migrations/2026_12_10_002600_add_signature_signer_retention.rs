@@ -1,9 +1,9 @@
 //! Signer PII retention (#67, review batch B): signer names and e-mails are scrubbed 5 years after the request reaches a
 //! terminal state. `closed_at` is set by a trigger on that transition, so no code path can forget it.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.query("ALTER TABLE signature_requests ADD COLUMN closed_at TIMESTAMPTZ NULL")
         .statement()
         .await?;

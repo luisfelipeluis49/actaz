@@ -374,14 +374,15 @@ async fn logo_upload_enforces_csrf_rejects_svg_and_bad_images_strips_exif_and_is
     let _disk = storage::fake(PUBLIC_SITE_ASSETS_DISK)?;
     let (second_firm, second_admin) = second_firm_with_admin().await?;
 
-    // Cross-site CSRF rejected with 419
+    // Cross-site CSRF rejected with 403 and X-CSRF-Error
     app.post(format!("{SETTINGS}/{}/theme/logo", second_firm.id))
         .acting_as(&second_admin)
         .header("sec-fetch-site", "cross-site")
         .form([("theme_revision", "0")])
         .attach("logo", Attachment::from_data(valid_png_bytes(64, 64), "logo.png"))
         .await
-        .assert_status(419);
+        .assert_status(403)
+        .assert_header("x-csrf-error", "token-mismatch");
 
     // SVG rejected
     app.post(format!("{SETTINGS}/{}/theme/logo", second_firm.id))
@@ -529,4 +530,19 @@ async fn logo_upload_enforces_csrf_rejects_svg_and_bad_images_strips_exif_and_is
         .await
         .assert_status(404);
     Ok(())
+}
+
+/// Drift guard: `resources/js/lib/error-message.js` (used by `resources/js/pages/Error.tsx`) matches a 403 on this exact
+/// framework message to show the session-expired text. Update both together.
+#[test]
+fn csrf_token_mismatch_message_matches_the_frontend_error_page() {
+    let message = laravel::http::middleware::TokenMismatch.to_string();
+    assert_eq!(message, "CSRF token mismatch.");
+
+    let frontend = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/resources/js/lib/error-message.js"
+    ))
+    .expect("error-message.js is readable");
+    assert!(frontend.contains(&format!("CSRF_MISMATCH_MESSAGE = '{message}'")));
 }

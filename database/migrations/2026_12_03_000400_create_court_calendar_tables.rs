@@ -1,11 +1,11 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// Per-court holiday and suspension calendar (#25, ADR 0012).
 ///
 /// `courts`, `court_units`, `court_calendar_years` and the `calendar_entries` rows with `firm_id IS NULL` are global
 /// reference data (a documented exception to AGENTS.md rule 1). `calendar_entries` rows with a `firm_id` and every
 /// `deadline_reviews` row are tenant-owned.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("courts", |table| {
             table.id();

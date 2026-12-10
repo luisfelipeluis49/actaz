@@ -169,7 +169,7 @@ pub async fn migrate_one(firm_id: i64, proof_id: i64) -> laravel::Result<bool> {
 }
 
 async fn set_cleanup_pending(
-    tx: &mut db::AnyTransaction<'_>,
+    tx: &mut db::Transaction<'_>,
     proof: &FilingProof,
     document: &VaultDocument,
 ) -> laravel::Result<()> {

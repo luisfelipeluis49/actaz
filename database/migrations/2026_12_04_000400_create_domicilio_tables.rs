@@ -1,4 +1,4 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// Domicílio Judicial Eletrônico for client companies (#82, ADR 0020, `docs/domain/domicilio.md`).
 ///
@@ -11,7 +11,7 @@ use laravel::db::AnyTransaction;
 ///   log never blocks deleting a user or a communication; a trigger refuses UPDATE and DELETE except inside a
 ///   retention transaction (`actaz.erasure = 'on'`, ADR 0019): the retention delete, and re-encrypting the CPF after
 ///   a key rotation (no other column may change).
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("domicilio_clients", |table| {
             table.id();

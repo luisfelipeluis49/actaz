@@ -1,7 +1,7 @@
 //! Bank statement imports and append-only reconciliation history for issue #49.
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     for sql in [
         "CREATE TABLE bank_statement_imports (
             id BIGSERIAL PRIMARY KEY,

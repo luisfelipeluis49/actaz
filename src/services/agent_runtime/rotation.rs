@@ -1,7 +1,7 @@
 //! Key rotation for encrypted agent runtime tables (`sealed:rotate-keys`, ADR 0048).
 
 use laravel::crypt::{self, Encrypted};
-use laravel::db::{self, AnyTransaction, FromRow};
+use laravel::db::{self, FromRow, Transaction};
 
 #[derive(FromRow)]
 struct EncryptedSingle {
@@ -107,7 +107,7 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
 }
 
 async fn rotate_single_column(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     select: &'static str,
     update: &'static str,
 ) -> laravel::Result<u64> {
@@ -133,7 +133,7 @@ async fn rotate_single_column(
     }
 }
 
-async fn rotate_runs(tx: &mut AnyTransaction<'_>) -> laravel::Result<u64> {
+async fn rotate_runs(tx: &mut Transaction<'_>) -> laravel::Result<u64> {
     let mut after_id = 0;
     let mut rotated = 0;
     loop {
@@ -177,7 +177,7 @@ async fn rotate_runs(tx: &mut AnyTransaction<'_>) -> laravel::Result<u64> {
     }
 }
 
-async fn rotate_subtasks(tx: &mut AnyTransaction<'_>) -> laravel::Result<u64> {
+async fn rotate_subtasks(tx: &mut Transaction<'_>) -> laravel::Result<u64> {
     let mut after_id = 0;
     let mut rotated = 0;
     loop {
@@ -375,7 +375,7 @@ pub async fn scrub_runs_for_source(
 /// transaction MUST use this so `set_config('actaz.erasure', 'on', true)` applies to the same tx
 /// and commits atomically with the source deletion/erasure.
 pub async fn scrub_runs_for_source_in(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     source_type: &str,
     source_id: i64,
@@ -515,7 +515,7 @@ pub async fn scrub_runs_for_source_in(
     result
 }
 
-async fn rotate_plan_revisions(tx: &mut AnyTransaction<'_>) -> laravel::Result<u64> {
+async fn rotate_plan_revisions(tx: &mut Transaction<'_>) -> laravel::Result<u64> {
     let mut after_id = 0;
     let mut rotated = 0;
     loop {
@@ -553,7 +553,7 @@ async fn rotate_plan_revisions(tx: &mut AnyTransaction<'_>) -> laravel::Result<u
     }
 }
 
-async fn rotate_proposals(tx: &mut AnyTransaction<'_>) -> laravel::Result<u64> {
+async fn rotate_proposals(tx: &mut Transaction<'_>) -> laravel::Result<u64> {
     let mut after_id = 0;
     let mut rotated = 0;
     loop {

@@ -1,6 +1,6 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     for sql in [
         "CREATE TABLE client_fund_statement_fee_settlements (
             firm_id BIGINT NOT NULL, statement_id BIGINT NOT NULL, title_id BIGINT NOT NULL,

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use base64::Engine;
 use laravel::crypt::{self, Encrypted};
-use laravel::db::{self, AnyTransaction, FromRow};
+use laravel::db::{self, FromRow, Transaction};
 use serde::Serialize;
 
 use crate::config::services::Gemini;
@@ -745,11 +745,7 @@ async fn is_case_sealed_or_missing(firm_id: i64, case_id: i64) -> laravel::Resul
     Ok(sealed != Some(false))
 }
 
-async fn is_case_sealed_or_missing_in(
-    tx: &mut AnyTransaction<'_>,
-    firm_id: i64,
-    case_id: i64,
-) -> laravel::Result<bool> {
+async fn is_case_sealed_or_missing_in(tx: &mut Transaction<'_>, firm_id: i64, case_id: i64) -> laravel::Result<bool> {
     let sealed: Option<bool> = tx
         .query("SELECT is_sealed FROM legal_cases WHERE firm_id = $1 AND id = $2")
         .bind(firm_id)
@@ -874,7 +870,7 @@ async fn upsert_source_chunks(
 }
 
 pub async fn purge_source_in(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     source_type: &str,
     source_id: i64,
@@ -897,7 +893,7 @@ pub async fn purge_source(firm_id: i64, source_type: &str, source_id: i64) -> la
 
 /// Purges all chunks for a case and any Vault documents, publications, or firm memories
 /// linked to that case, and clears any stored Vault transcripts for that case.
-pub async fn purge_case_in(tx: &mut AnyTransaction<'_>, firm_id: i64, legal_case_id: i64) -> laravel::Result<u64> {
+pub async fn purge_case_in(tx: &mut Transaction<'_>, firm_id: i64, legal_case_id: i64) -> laravel::Result<u64> {
     tx.query(
         "UPDATE vault_documents
          SET transcript_encrypted = NULL, transcript_model = NULL, transcribed_at = NULL
@@ -963,7 +959,7 @@ pub fn purge_case(
     })
 }
 
-pub async fn purge_firm_in(tx: &mut AnyTransaction<'_>, firm_id: i64) -> laravel::Result<u64> {
+pub async fn purge_firm_in(tx: &mut Transaction<'_>, firm_id: i64) -> laravel::Result<u64> {
     tx.query(
         "UPDATE vault_documents
          SET transcript_encrypted = NULL, transcript_model = NULL, transcribed_at = NULL

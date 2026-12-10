@@ -1,6 +1,6 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     // Fix composite FKs on whatsapp_threads / whatsapp_messages so ON DELETE SET NULL
     // only clears contact_id instead of attempting to null NOT NULL firm_id.
     tx.query(

@@ -1,7 +1,7 @@
 //! Prevent an expense from being billed and retained in a client-fund statement (#145/#134).
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     for sql in [
         "ALTER TABLE case_expenses ADD COLUMN client_fund_statement_id BIGINT",
         "ALTER TABLE case_expenses ADD CONSTRAINT case_expenses_client_fund_statement_fk FOREIGN KEY (firm_id,client_fund_statement_id) REFERENCES client_fund_statements(firm_id,id) ON DELETE RESTRICT",

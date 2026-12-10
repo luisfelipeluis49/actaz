@@ -1,6 +1,6 @@
-use laravel::{crypt, db::AnyTransaction};
+use laravel::{crypt, db::Transaction};
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     for sql in [
         "ALTER TABLE finance_titles ADD COLUMN cancellation_reason_encrypted TEXT",
         "ALTER TABLE finance_entries ADD COLUMN reversal_reason_encrypted TEXT",

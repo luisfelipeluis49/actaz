@@ -1,7 +1,7 @@
 //! Bank statement parsing and reconciliation operations for issue #49.
 use laravel::crypt;
 use laravel::crypt::Encrypted;
-use laravel::db::{self, AnyTransaction, FromRow};
+use laravel::db::{self, FromRow, Transaction};
 use laravel::validation::InvalidInput;
 use serde::Serialize;
 use serde_json::json;
@@ -1124,7 +1124,7 @@ pub async fn rotate_memos() -> laravel::Result<u64> {
 }
 
 async fn audit(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     user_id: i64,
     action: &str,

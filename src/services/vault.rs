@@ -3,7 +3,7 @@
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
 use base64::Engine;
-use laravel::db::{self, AnyTransaction, FromRow};
+use laravel::db::{self, FromRow, Transaction};
 use laravel::storage;
 use sha2::{Digest, Sha256};
 
@@ -190,7 +190,7 @@ pub async fn store_export_zip(firm_id: i64, input: NewDocument<'_>, bytes: Vec<u
 
 /// Erases a Vault document and all its versions, returning storage paths to delete after commit.
 pub async fn erase_document_in(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     document_id: i64,
 ) -> laravel::Result<Option<String>> {
@@ -200,7 +200,7 @@ pub async fn erase_document_in(
 
 /// Erases a Vault document and all its encrypted versions inside `tx`, returning `(disk, storage_path)` pairs.
 pub async fn erase_document_and_versions_in(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     document_id: i64,
 ) -> laravel::Result<Vec<(String, String)>> {
@@ -503,7 +503,7 @@ pub async fn import_external_bytes(
 
 /// Inserts a prepared external document inside an existing transaction, idempotent on `(connector, drive_id, item_id, etag)`.
 pub async fn insert_external_prepared(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     prepared: &PreparedDocument,
     input: &NewDocument<'_>,
@@ -625,7 +625,7 @@ async fn by_external_source(
 }
 
 async fn insert_initial_version_in(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     prepared: &PreparedDocument,
     uploaded_by_id: Option<i64>,
 ) -> laravel::Result<()> {
@@ -742,7 +742,7 @@ pub async fn verify_object_integrity(
 }
 
 pub async fn insert_prepared(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     prepared: &PreparedDocument,
     input: &NewDocument<'_>,
     source_filing_proof_id: Option<i64>,
@@ -790,7 +790,7 @@ pub async fn insert_prepared(
     Err(laravel::abort(500))
 }
 
-async fn by_filing_proof_in(tx: &mut AnyTransaction<'_>, firm_id: i64, proof_id: i64) -> laravel::Result<Option<i64>> {
+async fn by_filing_proof_in(tx: &mut Transaction<'_>, firm_id: i64, proof_id: i64) -> laravel::Result<Option<i64>> {
     tx.query("SELECT id FROM vault_documents WHERE firm_id=$1 AND source_filing_proof_id=$2")
         .bind(firm_id)
         .bind(proof_id)
@@ -968,7 +968,7 @@ pub async fn soft_delete(user_id: i64, document: &mut VaultDocument) -> laravel:
 }
 
 async fn record_access_in(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     document_id: i64,
     user_id: i64,

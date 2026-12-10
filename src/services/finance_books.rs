@@ -1,6 +1,6 @@
 //! Budgeting, legal books, accountant exports and tax-document retention (#50).
 use laravel::crypt::{self, Encrypted};
-use laravel::db::{self, AnyTransaction, FromRow};
+use laravel::db::{self, FromRow, Transaction};
 use laravel::time::civil::Date;
 use serde::Serialize;
 use serde_json::json;
@@ -813,7 +813,7 @@ pub fn csv_text(value: &str) -> String {
     format!("\"{}\"", safe.replace('"', "\"\""))
 }
 
-async fn lock_firm(tx: &mut AnyTransaction<'_>, firm_id: i64) -> laravel::Result<()> {
+async fn lock_firm(tx: &mut Transaction<'_>, firm_id: i64) -> laravel::Result<()> {
     tx.query("SELECT id FROM firms WHERE id=$1 FOR UPDATE")
         .bind(firm_id)
         .select_as::<(i64,)>()
@@ -824,7 +824,7 @@ async fn lock_firm(tx: &mut AnyTransaction<'_>, firm_id: i64) -> laravel::Result
 }
 
 async fn audit_tx(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     user_id: i64,
     action: &str,

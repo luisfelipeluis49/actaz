@@ -1,7 +1,7 @@
 //! Hardening for invoice links, immutable client snapshots and atomic cancellation (#45 review).
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     for sql in [
         "ALTER TABLE invoices ADD COLUMN receivable_title_id BIGINT",
         "ALTER TABLE invoices ADD COLUMN cancellation_txid BIGINT",

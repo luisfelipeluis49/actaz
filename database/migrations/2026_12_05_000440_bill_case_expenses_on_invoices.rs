@@ -1,7 +1,7 @@
 //! Reimbursable case expenses on consolidated invoices (#145).
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     for sql in [
         "ALTER TABLE invoices ADD COLUMN expense_cents BIGINT NOT NULL DEFAULT 0 CHECK (expense_cents >= 0)",
         "ALTER TABLE invoices ADD COLUMN expense_receivable_title_id BIGINT",

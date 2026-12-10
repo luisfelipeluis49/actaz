@@ -1,6 +1,6 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     for sql in [
         "CREATE UNIQUE INDEX filing_proofs_firm_id_id_unique ON filing_proofs (firm_id,id)",
         "ALTER TABLE filing_proofs

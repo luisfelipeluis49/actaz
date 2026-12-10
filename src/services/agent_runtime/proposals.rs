@@ -742,7 +742,7 @@ async fn ensure_open_case(user: &User, firm_id: i64, case_id: i64) -> laravel::R
 }
 
 async fn lock_pending_proposal(
-    tx: &mut laravel::db::AnyTransaction<'_>,
+    tx: &mut laravel::db::Transaction<'_>,
     firm_id: i64,
     proposal_id: i64,
 ) -> laravel::Result<bool> {
@@ -758,7 +758,7 @@ async fn lock_pending_proposal(
 
 #[allow(clippy::too_many_arguments)]
 async fn mark_proposal_approved(
-    tx: &mut laravel::db::AnyTransaction<'_>,
+    tx: &mut laravel::db::Transaction<'_>,
     firm_id: i64,
     proposal_id: i64,
     user_id: i64,

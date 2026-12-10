@@ -1,6 +1,6 @@
 //! Case expenses and reimbursement operations for finance legal rules 9, 10, 17 and 22.
 use laravel::crypt::{self, Cipher, Encrypted, Encrypter};
-use laravel::db::{self, AnyTransaction, FromRow};
+use laravel::db::{self, FromRow, Transaction};
 use laravel::http::UploadedFile;
 use laravel::storage;
 use laravel::validation::InvalidInput;
@@ -728,7 +728,7 @@ pub async fn request_reimbursement(
 }
 
 pub(crate) async fn lock_title_expenses_tx(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     title_id: i64,
 ) -> laravel::Result<()> {
@@ -745,7 +745,7 @@ pub(crate) async fn lock_title_expenses_tx(
 
 /// Client settlements allocate oldest first; opposing-party receipts stay with their recorded expense.
 pub(crate) async fn allocate_settlement_tx(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     title_id: i64,
     settlement_id: i64,
@@ -843,7 +843,7 @@ pub(crate) async fn allocate_settlement_tx(
 
 /// Keep expense state in the same transaction as #47 title cancellation, settlement and undo operations.
 pub(crate) async fn sync_title_lifecycle_tx(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     title_id: i64,
 ) -> laravel::Result<()> {
@@ -893,7 +893,7 @@ pub(crate) async fn sync_title_lifecycle_tx(
 }
 
 pub(crate) async fn settle_client_fund_expense_tx(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     expense_id: i64,
 ) -> laravel::Result<()> {
@@ -909,7 +909,7 @@ pub(crate) async fn settle_client_fund_expense_tx(
 }
 
 pub(crate) async fn restore_client_fund_expense_tx(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     expense_id: i64,
     previous_status: &str,
@@ -1142,7 +1142,7 @@ fn validate_expense(input: &NewExpense<'_>) -> laravel::Result<()> {
     Ok(())
 }
 
-async fn require_expense_category(tx: &mut AnyTransaction<'_>, firm_id: i64, category_id: i64) -> laravel::Result<()> {
+async fn require_expense_category(tx: &mut Transaction<'_>, firm_id: i64, category_id: i64) -> laravel::Result<()> {
     let nature = tx
         .query("SELECT nature FROM finance_categories WHERE firm_id=$1 AND id=$2 AND active FOR SHARE")
         .bind(firm_id)
@@ -1156,7 +1156,7 @@ async fn require_expense_category(tx: &mut AnyTransaction<'_>, firm_id: i64, cat
     Ok(())
 }
 
-async fn case_contact(tx: &mut AnyTransaction<'_>, firm_id: i64, legal_case_id: i64) -> laravel::Result<Option<i64>> {
+async fn case_contact(tx: &mut Transaction<'_>, firm_id: i64, legal_case_id: i64) -> laravel::Result<Option<i64>> {
     tx.query("SELECT contact_id FROM legal_cases WHERE firm_id=$1 AND id=$2")
         .bind(firm_id)
         .bind(legal_case_id)
@@ -1166,7 +1166,7 @@ async fn case_contact(tx: &mut AnyTransaction<'_>, firm_id: i64, legal_case_id: 
 }
 
 async fn active_payment_entry(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     expense_id: i64,
 ) -> laravel::Result<Option<(i64, i64, i64, i64, String, String, Option<i64>, Option<i64>)>> {
@@ -1186,7 +1186,7 @@ async fn active_payment_entry(
     .await
 }
 
-async fn user_can_manage_tx(tx: &mut AnyTransaction<'_>, firm_id: i64, user_id: i64) -> laravel::Result<bool> {
+async fn user_can_manage_tx(tx: &mut Transaction<'_>, firm_id: i64, user_id: i64) -> laravel::Result<bool> {
     Ok(tx
         .query(
             "SELECT EXISTS(SELECT 1 FROM firm_user fu
@@ -1202,7 +1202,7 @@ async fn user_can_manage_tx(tx: &mut AnyTransaction<'_>, firm_id: i64, user_id: 
 }
 
 async fn audit(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     user_id: i64,
     action: &str,

@@ -1,6 +1,6 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     for sql in [
         "CREATE OR REPLACE FUNCTION finance_document_retention_until(p_firm_id BIGINT, p_contact_id BIGINT, p_additional_date DATE DEFAULT NULL)
          RETURNS DATE LANGUAGE plpgsql STABLE AS $$

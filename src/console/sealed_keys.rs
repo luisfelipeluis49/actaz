@@ -1,6 +1,6 @@
 use laravel::console::{Console, command};
 use laravel::crypt::{self, Encrypted};
-use laravel::db::{self, AnyTransaction};
+use laravel::db::{self, Transaction};
 use laravel::model::update;
 use laravel::stream::TryStreamExt;
 
@@ -234,6 +234,7 @@ async fn rotate_conflict_records() -> laravel::Result<u64> {
             .statement()
             .await?;
         let encrypter = crypt::Encrypter::from_config(&laravel::config().app)?;
+        let current_only = crypt::Encrypter::new(encrypter.key(), encrypter.cipher())?;
         let mut after_id = 0;
         let mut rotated = 0;
         loop {
@@ -262,10 +263,8 @@ async fn rotate_conflict_records() -> laravel::Result<u64> {
                 if let Some(parties) = row.opposing_parties.as_array_mut() {
                     for party in parties {
                         if let Some(ciphertext) = party["document"].as_str() {
-                            let (document, key) = encrypter
-                                .decrypt_string_with_key(ciphertext)
-                                .map_err(laravel::Error::from)?;
-                            if key != 0 {
+                            let document = encrypter.decrypt_string(ciphertext).map_err(laravel::Error::from)?;
+                            if current_only.decrypt_string(ciphertext).is_err() {
                                 party["document"] = crypt::encrypt_string(&document)?.into();
                                 party["document_index"] =
                                     crate::services::crm_conflicts::document_index(row.firm_id, &document)?.into();
@@ -331,7 +330,7 @@ async fn rotate_proposals() -> laravel::Result<(u64, u64)> {
 }
 
 async fn rotate_text_pairs(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     select: &'static str,
     update: &'static str,
 ) -> laravel::Result<u64> {

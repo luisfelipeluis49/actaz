@@ -1,6 +1,6 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     for sql in [
         "ALTER TABLE firms ADD COLUMN crm_auto_distribution_enabled BOOLEAN NOT NULL DEFAULT FALSE",
         "ALTER TABLE firm_user ADD COLUMN last_assigned_at TIMESTAMPTZ",

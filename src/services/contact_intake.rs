@@ -282,7 +282,7 @@ struct Candidate {
 }
 
 async fn find_duplicate(
-    tx: &mut db::AnyTransaction<'_>,
+    tx: &mut db::Transaction<'_>,
     firm_id: i64,
     intake: &LeadIntake,
 ) -> laravel::Result<Option<(i64, &'static str)>> {

@@ -1,7 +1,7 @@
 //! Guards fee-title cancellation and records late-protocol confirmations.
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     for sql in [
         "ALTER TABLE case_fee_destaque_requests
          ADD COLUMN IF NOT EXISTS issuance_already_recorded_confirmed BOOLEAN NOT NULL DEFAULT FALSE",

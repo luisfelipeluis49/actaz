@@ -1,9 +1,9 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// Case outcome (#186, #71, ADR 0071). The outcome is recorded from the firm's client's side. It holds no free text and
 /// no personal data, so it needs no encryption and erasure leaves it as an anonymous statistic. `revision` is the
 /// stale-tab guard for the outcome form: it starts at 1 and every outcome write bumps it.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.query(
         "ALTER TABLE legal_cases
          ADD COLUMN outcome VARCHAR(32) NULL,

@@ -1,6 +1,6 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     for sql in [
         "INSERT INTO permissions (key, area, description, created_at, updated_at)
          VALUES ('agentes.usar', 'law', 'Usar o Assistente de IA no ERP', now(), now())

@@ -1,8 +1,8 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// Retention, user removal and lifting the secrecy (#105, ADR 0019). Every new column is nullable, so existing rows,
 /// factories and parallel branches keep working.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     // Removing a member is a soft delete (#81 F5 item 7, I11). `deleted_at` is set when the person has no active
     // membership left; the row's name and email are then replaced by `usuario_removido_<uuid>`.
     tx.schema()

@@ -82,3 +82,11 @@ APP_KEY=<key that sealed the source> APP_BIN=./target/debug/app \
 ```
 
 The script dumps the source with `pg_dump -Fc`, restores it into a new scratch database, and checks that row counts match in every public table, that no migration is pending, that one Vault object decrypts with the key material (checking its size and SHA-256), and that no row links to a record of another firm. It holds no secrets: the connection comes from the source URL and the key from the environment. It refuses the `actaz` database as a target, refuses a target that exists, and drops the target after a pass (`KEEP_TARGET=1` keeps it). The source of a drill is a seeded `actaz_wt_<n>` database, never `actaz`. The Vault check needs `python3` with the `cryptography` package and at least one uploaded Vault document in the source.
+
+## Load balancer / idle timeout
+
+`laravel-rust` 0.3.0 closes a connection that sends no request for **75 seconds** (the `SERVER_IDLE_TIMEOUT` environment variable, in seconds; `0` disables it). Active requests, event streams and WebSocket upgrades stay open. See [ADR 0074](adr/0074-laravel-rust-0-3-0-upgrade.md).
+
+Any proxy or load balancer in front of `serve` must use an **upstream idle timeout (or keep-alive timeout) below 75 seconds**. Otherwise the proxy can reuse a connection the server is already closing and return intermittent 502 errors. Leave `SERVER_IDLE_TIMEOUT` at its default of 75 unless the proxy's value cannot be lowered. In that case raise `SERVER_IDLE_TIMEOUT` above the proxy value.
+
+On Laravel Cloud, check in the environment's networking or load balancer settings (or with Laravel Cloud support) that the upstream keep-alive/idle timeout is below 75 seconds, and that `SERVER_IDLE_TIMEOUT` is not set to a lower value in the environment variables. Laravel Cloud's own timeout is not documented here: **verify it before the first deploy on 0.3.0** and write the confirmed value in this section.

@@ -1,8 +1,8 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// Publications captured per firm (#27, ADR 0013). Each firm keeps its own copy of a source item, keyed on
 /// `(firm_id, source, source_id)`, so AGENTS.md rule 1 holds without a global table.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("publications", |table| {
             table.id();

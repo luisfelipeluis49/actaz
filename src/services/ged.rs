@@ -1,5 +1,5 @@
 use laravel::crypt::{self, Encrypted};
-use laravel::db::{self, AnyTransaction, FromRow};
+use laravel::db::{self, FromRow, Transaction};
 use laravel::time::civil;
 use serde::Serialize;
 use serde_json::json;
@@ -165,7 +165,7 @@ pub async fn upsert_retention_policy(
     Ok(())
 }
 
-async fn retention_years_for_kind_in(tx: &mut AnyTransaction<'_>, firm_id: i64, kind: &str) -> laravel::Result<i32> {
+async fn retention_years_for_kind_in(tx: &mut Transaction<'_>, firm_id: i64, kind: &str) -> laravel::Result<i32> {
     let custom = tx
         .query("SELECT retention_years FROM vault_retention_policies WHERE firm_id = $1 AND document_kind = $2")
         .bind(firm_id)
@@ -176,7 +176,7 @@ async fn retention_years_for_kind_in(tx: &mut AnyTransaction<'_>, firm_id: i64, 
 }
 
 async fn compute_retention_ends_on_in(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     kind: &str,
     legal_case_id: Option<i64>,
@@ -213,7 +213,7 @@ async fn compute_retention_ends_on_in(
 /// Recomputes `retention_ends_on` for all non-erased Vault documents linked to `legal_case_id`.
 /// Call inside the case update transaction when status or `closed_on` changes.
 pub async fn recompute_case_documents_retention_in(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     legal_case_id: i64,
     case_status: &str,
@@ -267,7 +267,7 @@ pub async fn recompute_case_documents_retention_in(
     Ok(())
 }
 
-async fn count_firm_approvers_in(tx: &mut AnyTransaction<'_>, firm_id: i64) -> laravel::Result<i64> {
+async fn count_firm_approvers_in(tx: &mut Transaction<'_>, firm_id: i64) -> laravel::Result<i64> {
     let count = tx
         .query(
             "SELECT COUNT(DISTINCT fu.user_id)
@@ -613,7 +613,7 @@ pub async fn reabrir_document(
 }
 
 async fn check_and_resolve_version_state_in(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     document_id: i64,
     actor_user_id: i64,
@@ -776,9 +776,9 @@ pub async fn upload_new_version(
                  size_bytes = $6,
                  sha256 = $7,
                  current_version_number = $8,
-                 lifecycle_state = $9,
+                 lifecycle_state = $9::text,
                  retention_ends_on = CASE WHEN $10 THEN NULL ELSE retention_ends_on END,
-                 draft_author_id = CASE WHEN $9 = 'rascunho' THEN $11 ELSE draft_author_id END,
+                 draft_author_id = CASE WHEN $9::text = 'rascunho' THEN $11 ELSE draft_author_id END,
                  transcript_encrypted = NULL,
                  transcript_model = NULL,
                  transcribed_at = NULL,
@@ -956,9 +956,9 @@ pub async fn restore_version(
                  size_bytes = $6,
                  sha256 = $7,
                  current_version_number = $8,
-                 lifecycle_state = $9,
+                 lifecycle_state = $9::text,
                  retention_ends_on = CASE WHEN $10 THEN NULL ELSE retention_ends_on END,
-                 draft_author_id = CASE WHEN $9 = 'rascunho' THEN $11 ELSE draft_author_id END,
+                 draft_author_id = CASE WHEN $9::text = 'rascunho' THEN $11 ELSE draft_author_id END,
                  transcript_encrypted = NULL,
                  transcript_model = NULL,
                  transcribed_at = NULL,
@@ -1233,7 +1233,7 @@ pub async fn set_legal_hold(
 }
 
 async fn disposal_blocker_in(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     doc: &VaultDocument,
     today: civil::Date,

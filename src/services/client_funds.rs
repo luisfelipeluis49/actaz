@@ -1,6 +1,6 @@
 //! Client funds, pass-on deadlines, and immutable accounting statements (#134).
 use laravel::crypt::{self, Encrypted};
-use laravel::db::{self, AnyTransaction, FromRow};
+use laravel::db::{self, FromRow, Transaction};
 use laravel::time::ToSpan;
 use laravel::time::civil::{Date, Weekday};
 use serde::Serialize;
@@ -230,7 +230,7 @@ pub async fn create_receipt(firm_id: i64, input: NewReceipt<'_>) -> laravel::Res
 }
 
 pub(crate) async fn create_receipt_tx(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     input: NewReceipt<'_>,
 ) -> laravel::Result<i64> {
@@ -967,7 +967,7 @@ pub async fn reverse_receipt(firm_id: i64, receipt_id: i64, input: NewReversal<'
         }, input.created_by, input.audit_user_id, input.reversed_on).await?;
         tx.query("SET LOCAL actaz.client_fund_reversal = 'off'").statement().await?;
         tx.query("INSERT INTO client_fund_receipt_reversals(firm_id,receipt_id,reversal_entry_id,reversed_on,reason_encrypted,created_by)
-            SELECT $1,$2,e.id,$3::date,$4,$5 FROM finance_entries e WHERE e.firm_id=$1 AND e.reverses_entry_id=$6")
+            SELECT $1,$2,e.id,$3::date,$4::text,$5 FROM finance_entries e WHERE e.firm_id=$1 AND e.reverses_entry_id=$6")
             .bind(firm_id).bind(receipt_id).bind(input.reversed_on).bind(encrypted_reason).bind(input.created_by).bind(receipt.0)
             .insert().await?;
         audit(tx, firm_id, input.audit_user_id, "finance.client_fund.receipt.reversed", "ClientFundReceipt", receipt_id,
@@ -1364,7 +1364,7 @@ fn validate_receipt(input: &NewReceipt<'_>) -> laravel::Result<()> {
     Ok(())
 }
 
-async fn lock_firm(tx: &mut AnyTransaction<'_>, firm_id: i64) -> laravel::Result<()> {
+async fn lock_firm(tx: &mut Transaction<'_>, firm_id: i64) -> laravel::Result<()> {
     tx.query("SELECT id FROM firms WHERE id=$1 FOR UPDATE")
         .bind(firm_id)
         .select_as::<(i64,)>()
@@ -1374,7 +1374,7 @@ async fn lock_firm(tx: &mut AnyTransaction<'_>, firm_id: i64) -> laravel::Result
     Ok(())
 }
 
-async fn ensure_client(tx: &mut AnyTransaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+async fn ensure_client(tx: &mut Transaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<()> {
     let kind = tx
         .query("SELECT contact_type FROM contacts WHERE firm_id=$1 AND id=$2 FOR SHARE")
         .bind(firm_id)
@@ -1389,7 +1389,7 @@ async fn ensure_client(tx: &mut AnyTransaction<'_>, firm_id: i64, contact_id: i6
 }
 
 async fn ensure_case_client(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     case_id: i64,
     contact_id: i64,
@@ -1419,7 +1419,7 @@ fn field_error(field: &str, message: &str) -> laravel::Error {
 }
 
 async fn audit(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     user_id: i64,
     action: &str,

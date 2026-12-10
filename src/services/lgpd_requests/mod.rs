@@ -3,7 +3,7 @@ pub mod export;
 pub mod zip;
 
 use laravel::crypt::{self, Encrypted};
-use laravel::db::{self, AnyTransaction, FromRow};
+use laravel::db::{self, FromRow, Transaction};
 use laravel::model::create;
 use laravel::time::ToSpan;
 use laravel::time::civil::Date;
@@ -18,7 +18,7 @@ use crate::services::{channel_capture, crm_funnel, retention, vault};
 pub const LEGAL_DUE_DAYS: i64 = 15;
 pub const PORTAL_HOURLY_REQUEST_CAP: i64 = 5;
 
-pub(crate) async fn enable_crm_erasure_in(tx: &mut AnyTransaction<'_>) -> laravel::Result<String> {
+pub(crate) async fn enable_crm_erasure_in(tx: &mut Transaction<'_>) -> laravel::Result<String> {
     let previous = tx
         .query("SELECT current_setting('actaz.crm_erasure', true)")
         .scalar::<Option<String>>()
@@ -31,7 +31,7 @@ pub(crate) async fn enable_crm_erasure_in(tx: &mut AnyTransaction<'_>) -> larave
     Ok(previous)
 }
 
-pub(crate) async fn restore_crm_erasure_in(tx: &mut AnyTransaction<'_>, previous: &str) -> laravel::Result<()> {
+pub(crate) async fn restore_crm_erasure_in(tx: &mut Transaction<'_>, previous: &str) -> laravel::Result<()> {
     tx.query("SELECT set_config('actaz.crm_erasure', $1, true)")
         .bind(previous)
         .select_one()
@@ -39,7 +39,7 @@ pub(crate) async fn restore_crm_erasure_in(tx: &mut AnyTransaction<'_>, previous
     Ok(())
 }
 
-async fn enable_key_rotation_in(tx: &mut AnyTransaction<'_>) -> laravel::Result<String> {
+async fn enable_key_rotation_in(tx: &mut Transaction<'_>) -> laravel::Result<String> {
     let previous = tx
         .query("SELECT current_setting('actaz.lgpd_key_rotation', true)")
         .scalar::<Option<String>>()
@@ -52,7 +52,7 @@ async fn enable_key_rotation_in(tx: &mut AnyTransaction<'_>) -> laravel::Result<
     Ok(previous)
 }
 
-async fn restore_key_rotation_in(tx: &mut AnyTransaction<'_>, previous: &str) -> laravel::Result<()> {
+async fn restore_key_rotation_in(tx: &mut Transaction<'_>, previous: &str) -> laravel::Result<()> {
     tx.query("SELECT set_config('actaz.lgpd_key_rotation', $1, true)")
         .bind(previous)
         .select_one()
@@ -62,7 +62,7 @@ async fn restore_key_rotation_in(tx: &mut AnyTransaction<'_>, previous: &str) ->
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn record_event_in(
-    tx: &mut AnyTransaction<'_>,
+    tx: &mut Transaction<'_>,
     firm_id: i64,
     request_id: i64,
     actor_user_id: Option<i64>,

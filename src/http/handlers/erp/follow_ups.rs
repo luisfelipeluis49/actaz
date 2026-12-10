@@ -208,7 +208,7 @@ async fn find_follow_up(firm_id: i64, id: i64) -> laravel::Result<FollowUp> {
         .ok_or_else(|| laravel::abort(404))
 }
 
-async fn lock_open(tx: &mut db::AnyTransaction<'_>, user: &User, firm_id: i64, id: i64) -> laravel::Result<()> {
+async fn lock_open(tx: &mut db::Transaction<'_>, user: &User, firm_id: i64, id: i64) -> laravel::Result<()> {
     let follow_up = find_follow_up(firm_id, id).await?;
     let opportunity = crate::services::crm_funnel::lock_opportunity(firm_id, follow_up.opportunity_id).await?;
     let locked = tx

@@ -1,8 +1,8 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// Audit rows of the DJEN caderno reconciliation (#89, ADR 0016): one per firm, tribunal and caderno date.
 /// Counts only; no publication content, no URL.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("caderno_runs", |table| {
             table.id();

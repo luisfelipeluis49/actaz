@@ -1,7 +1,7 @@
 //! Link client-fund fee retention to its immutable case fee agreement basis.
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     for sql in [
         "ALTER TABLE client_fund_statement_items ADD COLUMN case_fee_agreement_id BIGINT",
         "ALTER TABLE client_fund_statement_items

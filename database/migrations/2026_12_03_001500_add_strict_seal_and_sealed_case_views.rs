@@ -1,7 +1,7 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// Strict secrecy and the view log of sealed cases (#99, ADR 0017). `docs/domain/sealed-cases.md`.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     // Sigilo estrito: the partner exception of ADR 0014 no longer applies; only the allow-list sees the case.
     // Defaults to false so existing rows, factories and parallel branches keep working.
     tx.schema()
