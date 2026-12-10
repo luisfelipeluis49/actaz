@@ -43,3 +43,42 @@ The release with `2026_12_04_000800_create_follow_ups` adds the hourly `follow_u
 - `INERTIA_SSR=true`
 - Serve the ERP over HTTPS so Inertia can encrypt its history with Web Crypto.
 - `LLM_PROVIDER` and `WHATSAPP_PROVIDER` configured with production secrets in Laravel Cloud environment variables (never in git)
+
+## Backups and restore
+
+A backup is only useful together with the key material that opens it. Back up all of the following (ADR [0015](adr/0015-filing-proofs-and-segregation.md), [0047](adr/0047-vault.md)):
+
+| What | Where it lives | Notes |
+| --- | --- | --- |
+| PostgreSQL database | Laravel Cloud Serverless PostgreSQL | Includes pgvector data. Many columns are encrypted with `APP_KEY`. |
+| Vault objects | Private `vault` bucket (locally `storage/app/private/vault`) | Ciphertext only (AES-256-GCM). Filing proofs live here too once migrated. |
+| Legacy filing proofs | Private `filing_proofs` bucket (locally `storage/app/filing-proofs`) | Only proofs not yet moved by `vault:migrate-filing-proofs`. |
+| Case-expense receipts and site assets | `case_expense_receipts` and `public_site_assets` disks | Receipts are encrypted; site assets are public logos and favicons. |
+| Key material | `APP_KEY` and `APP_PREVIOUS_KEYS` | Without them the database columns and every Vault file key are unreadable. |
+
+**Encryption.** Database backups are encrypted at rest by the managed platform. Any copy taken by hand (`pg_dump`) must be encrypted before it leaves the machine, for example with `age` or `gpg`, and handled as client data. Vault objects are already encrypted by the application, so a bucket copy exposes no content, but it is still access-controlled.
+
+**Keys are stored apart from the backups.** Keep `APP_KEY` and `APP_PREVIOUS_KEYS` in the platform's secret store and in an offline copy held by the owner (a password manager or sealed record). Never put them in the same bucket, account or archive as the database dump or the Vault copy, and never in git. After a key rotation (`sealed:rotate-keys`), keep the old key in `APP_PREVIOUS_KEYS` until every backup that needs it has expired.
+
+### Targets
+
+| Target | Value | Basis |
+| --- | --- | --- |
+| RPO (maximum data loss) | 24 hours for the first release; 15 minutes once point-in-time recovery is confirmed | Daily snapshot is the floor. Deadlines, filing proofs and consent records make a day of loss costly, so aim for point-in-time recovery. |
+| RTO (time to serve again) | 4 hours | Restore the database, reattach the Vault bucket, set the key material, run `migrate --force` and `db:seed --force`, check `/up`. |
+
+Both are targets, not measured platform guarantees. The local drill below proves the procedure and gives a lower bound on restore time for a small database; it says nothing about production size.
+
+**To verify once a Laravel Cloud environment exists** (Shippo): automated backup schedule and retention for Serverless PostgreSQL, whether point-in-time recovery is available and its window, how a restore is started (in place or into a new database), whether the object storage buckets have versioning or backup, and where the platform keeps its backup encryption keys. Record the answers here and update the RPO and RTO above.
+
+### Restore drill
+
+Run `scripts/restore-drill.sh` monthly and after any change to backups, storage or encryption, and log the result in [docs/ops/restore-drills.md](ops/restore-drills.md).
+
+```sh
+APP_KEY=<key that sealed the source> APP_BIN=./target/debug/app \
+  VAULT_DIR=storage/app/private/vault \
+  scripts/restore-drill.sh 'postgres://user@host/actaz_wt_<n>?host=/var/run/postgresql' actaz_wt_<n>_restore
+```
+
+The script dumps the source with `pg_dump -Fc`, restores it into a new scratch database, and checks that row counts match in every public table, that no migration is pending, that one Vault object decrypts with the key material (checking its size and SHA-256), and that no row links to a record of another firm. It holds no secrets: the connection comes from the source URL and the key from the environment. It refuses the `actaz` database as a target, refuses a target that exists, and drops the target after a pass (`KEEP_TARGET=1` keeps it). The source of a drill is a seeded `actaz_wt_<n>` database, never `actaz`. The Vault check needs `python3` with the `cryptography` package and at least one uploaded Vault document in the source.
