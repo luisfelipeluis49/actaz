@@ -593,6 +593,89 @@ async fn existing_account_invite_prevents_takeover_and_throttles(app: Applicatio
     Ok(())
 }
 
+async fn invite_token_for(
+    app: &Application,
+    admin: &User,
+    invitee: &User,
+    profile: &Profile,
+) -> laravel::Result<String> {
+    let mail = laravel::mail::fake();
+    app.post("/adm/users/convites")
+        .acting_as(admin)
+        .form([
+            ("name", "Convidado".to_string()),
+            ("email", invitee.email.clone()),
+            ("profile_id", profile.id.to_string()),
+        ])
+        .await
+        .assert_redirect_to("/adm/users");
+    let sent = mail.sent::<MemberInviteMail>();
+    let accept_url = &sent.last().unwrap().mailable().accept_url;
+    Ok(accept_url.split("/convites/").nth(1).unwrap().to_string())
+}
+
+#[laravel::test]
+async fn existing_account_invite_accept_honours_the_login_lockout(app: Application) -> laravel::Result<()> {
+    let (_firm_a, firm_b, _admin_a, autonomous_a, admin_b, _admin_prof, autonomous_prof) = setup(&app).await?;
+    let token = invite_token_for(&app, &admin_b, &autonomous_a, &autonomous_prof).await?;
+
+    // Five wrong passwords lock this client out for the account; the right password is then refused too.
+    for _ in 0..5 {
+        app.post(format!("/convites/{token}"))
+            .form([("current_password", "wrong-password")])
+            .await
+            .assert_invalid(&["current_password"]);
+    }
+    app.post(format!("/convites/{token}"))
+        .form([("current_password", "password")])
+        .await
+        .assert_invalid(&["current_password"]);
+    let still_invited = FirmUser::active_in_firm(autonomous_a.id, firm_b.id).await?;
+    assert!(still_invited.is_none());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn existing_account_invite_accept_goes_through_the_two_factor_challenge(app: Application) -> laravel::Result<()> {
+    let (_firm_a, firm_b, _admin_a, autonomous_a, admin_b, _admin_prof, autonomous_prof) = setup(&app).await?;
+    let token = invite_token_for(&app, &admin_b, &autonomous_a, &autonomous_prof).await?;
+
+    // The invitee has 2FA enabled.
+    app.post("/seguranca/2fa/iniciar")
+        .acting_as(&autonomous_a)
+        .form([("current_password", "password")])
+        .await
+        .assert_redirect();
+    let row = app::models::UserTwoFactor::query()
+        .filter(app::models::UserTwoFactor::user_id.eq(autonomous_a.id))
+        .first()
+        .await?
+        .expect("pending 2fa row");
+    let step = (laravel::now().timestamp().as_second() / 30) as u64;
+    let code = app::services::security_hardening::compute_totp_code(row.totp_secret_encrypted.as_str(), step)
+        .expect("totp code");
+    app.post("/seguranca/2fa/confirmar")
+        .acting_as(&autonomous_a)
+        .form([("code", code)])
+        .await
+        .assert_redirect();
+
+    let res = app
+        .post(format!("/convites/{token}"))
+        .form([("current_password", "password")])
+        .await;
+    res.assert_redirect_to("/login/2fa");
+    assert_eq!(
+        res.session("pending_2fa_user_id").and_then(|v| v.as_i64()),
+        Some(autonomous_a.id)
+    );
+    assert!(res.session("current_firm_id").is_none());
+    assert!(FirmUser::active_in_firm(autonomous_a.id, firm_b.id).await?.is_some());
+
+    Ok(())
+}
+
 #[laravel::test]
 async fn last_admin_demotion_sequential_lock_and_required_revision(app: Application) -> laravel::Result<()> {
     let (_firm_a, firm_b, _admin_a, _autonomous_a, admin_b, admin_prof, _autonomous_prof) = setup(&app).await?;

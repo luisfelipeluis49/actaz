@@ -190,7 +190,11 @@ pub async fn remove(membership: &FirmUser) -> laravel::Result<RemovalReport> {
         Box::pin(user_lifecycle::revoke_member_access(firm_id, user_id)).await?;
 
         let still_active = FirmUser::query()
-            .filter(FirmUser::user_id.eq(user_id) & FirmUser::active.eq(true))
+            .filter(
+                FirmUser::user_id.eq(user_id)
+                    & FirmUser::removed_at.is_null()
+                    & FirmUser::status.ne(MEMBER_STATUS_REMOVED),
+            )
             .exists()
             .await?;
         let user_pseudonymized = !still_active;

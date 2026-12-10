@@ -59,3 +59,9 @@ A new firm-scoped table `data_subject_requests` (with an append-only `data_subje
 - `data_subject_requests` and `data_subject_request_events` are retained for **5 years** (`retention::purge` -> `lgpd_requests::purge_expired`), after which the request row is pseudonymized (`contact_id = NULL`, encrypted text fields cleared, `pseudonymized_at` set). *(5-year register retention to be validated by a lawyer before launch.)*
 - All encrypted columns (`identity_verification_method_encrypted`, `decision_reason_encrypted`, `response_text_encrypted`, `summary_encrypted`) are covered by `sealed:rotate-keys` with transaction-local GUC save/restore.
 - All ADM and Portal LGPD pages use `encrypt_history(true)` and `Cache-Control: private, no-store`.
+
+### Amendment: confidential material is excluded from the export
+
+The data-subject export excludes **confidential** (`confidencial`) and **sigiloso** cases and Vault documents, exactly like sealed cases (`is_sealed = TRUE`). Only `normal` cases and documents are exported. The same filter applies to `legal_cases`, `vault_documents`, `document_generations` and `document_obligations` (an obligation linked to a hidden case or document is omitted), and matches `process_monitoring::export_for_contact` ([ADR 0073](0073-public-process-monitoring.md)).
+
+TODO(legal): confirm in the #81 round how the Art. 18 LGPD right of access interacts with professional secrecy (Art. 7º, II and XIX of Law 8.906/1994) for confidential material. Until answered, the safer reading (exclusion) is used.

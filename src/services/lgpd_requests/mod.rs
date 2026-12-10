@@ -1239,6 +1239,7 @@ pub async fn purge_expired(today: Date) -> laravel::Result<u64> {
                      pseudonymized_at = COALESCE(pseudonymized_at, now()),
                      updated_at = now()
                  WHERE pseudonymized_at IS NULL
+                   AND status IN ('atendida', 'negada_parcial', 'negada', 'cancelada')
                    AND (created_at AT TIME ZONE 'America/Sao_Paulo')::date < $1",
             )
             .bind(cutoff)

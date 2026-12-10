@@ -102,8 +102,39 @@ pub fn email_hash(email: &str) -> String {
     hex::encode(Sha256::digest(normalized.as_bytes()))
 }
 
-pub async fn check_login_locked(email: &str) -> laravel::Result<Option<Timestamp>> {
-    let hash = email_hash(email);
+/// Failures across every client IP for one e-mail before the login is slowed down (never locked): a stranger who
+/// guesses a victim's address from elsewhere can only add a delay, not lock the real owner out.
+pub const GLOBAL_SLOWDOWN_THRESHOLD: i32 = 20;
+pub const GLOBAL_SLOWDOWN_SECONDS: u64 = 2;
+
+/// Lock key of one (e-mail, client IP) pair. The hard lock applies to this pair only.
+fn login_lock_key(email: &str, client_ip: &str) -> String {
+    let normalized = email.trim().to_lowercase();
+    hex::encode(Sha256::digest(format!("{normalized}|{}", client_ip.trim()).as_bytes()))
+}
+
+/// Counter key of an e-mail across all client IPs (slowdown only).
+fn login_global_key(email: &str) -> String {
+    let normalized = email.trim().to_lowercase();
+    hex::encode(Sha256::digest(format!("global|{normalized}").as_bytes()))
+}
+
+/// Whether this client is locked out for this e-mail. When many failures from other clients pile up on the same
+/// e-mail the call also waits briefly, which slows guessing without ever locking the account owner out.
+pub async fn check_login_locked(email: &str, client_ip: &str) -> laravel::Result<Option<Timestamp>> {
+    let global = login_global_key(email);
+    let recent_global = db::query!(
+        "SELECT failed_attempts FROM login_attempts
+         WHERE email_hash = {global} AND last_failed_at > NOW() - INTERVAL '15 minutes'"
+    )
+    .scalar::<i32>()
+    .await?
+    .unwrap_or(0);
+    if recent_global >= GLOBAL_SLOWDOWN_THRESHOLD {
+        tokio::time::sleep(std::time::Duration::from_secs(GLOBAL_SLOWDOWN_SECONDS)).await;
+    }
+
+    let hash = login_lock_key(email, client_ip);
     let locked_until = db::query!(
         "SELECT locked_until FROM login_attempts
          WHERE email_hash = {hash} AND locked_until IS NOT NULL AND locked_until > NOW()
@@ -114,8 +145,9 @@ pub async fn check_login_locked(email: &str) -> laravel::Result<Option<Timestamp
     Ok(locked_until)
 }
 
-pub async fn record_failed_login(email: &str) -> laravel::Result<bool> {
-    let hash = email_hash(email);
+/// Records a failed login. Returns whether this (e-mail, client IP) pair is now locked.
+pub async fn record_failed_login(email: &str, client_ip: &str) -> laravel::Result<bool> {
+    let hash = login_lock_key(email, client_ip);
     let locked = db::query!(
         "INSERT INTO login_attempts (email_hash, failed_attempts, locked_until, last_failed_at, created_at, updated_at)
          VALUES ({hash}, 1, NULL, NOW(), NOW(), NOW())
@@ -137,11 +169,28 @@ pub async fn record_failed_login(email: &str) -> laravel::Result<bool> {
     .scalar::<bool>()
     .await?
     .unwrap_or(false);
+
+    // The per-email counter never sets `locked_until`; it restarts when the last failure is older than the window.
+    let global = login_global_key(email);
+    db::query!(
+        "INSERT INTO login_attempts (email_hash, failed_attempts, locked_until, last_failed_at, created_at, updated_at)
+         VALUES ({global}, 1, NULL, NOW(), NOW(), NOW())
+         ON CONFLICT (email_hash) DO UPDATE SET
+             failed_attempts = CASE
+                 WHEN login_attempts.last_failed_at IS NULL OR login_attempts.last_failed_at <= NOW() - INTERVAL '15 minutes' THEN 1
+                 ELSE login_attempts.failed_attempts + 1
+             END,
+             last_failed_at = NOW(),
+             updated_at = NOW()"
+    )
+    .update()
+    .await?;
     Ok(locked)
 }
 
-pub async fn clear_login_attempts(email: &str) -> laravel::Result<()> {
-    let hash = email_hash(email);
+/// Clears the (e-mail, client IP) lock after a successful login. The per-email slowdown counter ages out on its own.
+pub async fn clear_login_attempts(email: &str, client_ip: &str) -> laravel::Result<()> {
+    let hash = login_lock_key(email, client_ip);
     db::query!("DELETE FROM login_attempts WHERE email_hash = {hash}")
         .delete()
         .await?;

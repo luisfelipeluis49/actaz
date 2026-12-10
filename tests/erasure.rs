@@ -266,6 +266,44 @@ async fn a_member_of_another_firm_keeps_their_user_row(app: Application) -> lara
     Ok(())
 }
 
+async fn keeps_user_row_for_other_firm_membership(app: &Application, status: &str) -> laravel::Result<()> {
+    let f = fixture(app).await?;
+    let firm_b = Firm::query()
+        .filter(Firm::slug.eq("outro-escritorio"))
+        .first()
+        .await?
+        .expect("firm b");
+    // A membership that is not active (suspended or still invited) is still a membership.
+    create!(FirmUser {
+        firm_id: firm_b.id,
+        user_id: f.member.id,
+        profile_id: profile("Collaborator").await?.id,
+        active: false,
+        status: status.to_string(),
+    })
+    .await?;
+
+    app.delete(format!("/adm/users/{}", f.member_membership.id))
+        .acting_as(&f.admin_a)
+        .await
+        .assert_redirect();
+
+    let user = User::find_or_fail(f.member.id).await?;
+    assert_eq!(user.name, f.member.name, "status {status}");
+    assert!(user.deleted_at.is_none(), "status {status}");
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_suspended_membership_elsewhere_keeps_the_user_row(app: Application) -> laravel::Result<()> {
+    keeps_user_row_for_other_firm_membership(&app, "suspenso").await
+}
+
+#[laravel::test]
+async fn an_invited_membership_elsewhere_keeps_the_user_row(app: Application) -> laravel::Result<()> {
+    keeps_user_row_for_other_firm_membership(&app, "convidado").await
+}
+
 #[laravel::test]
 async fn removal_is_firm_scoped_and_guarded(app: Application) -> laravel::Result<()> {
     let f = fixture(&app).await?;

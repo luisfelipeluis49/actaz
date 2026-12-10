@@ -139,13 +139,32 @@ pub fn severance(input: &SeveranceInput) -> CalcResult<SeveranceResult> {
 
     let notice_amount = share(salary, notice, NOTICE_BASE_DAYS)?;
 
-    let year_start = Date::new(projected_end.year(), 1, 1).unwrap_or(projected_end);
-    let thirteenth_start = if input.admission > year_start {
-        input.admission
-    } else {
-        year_start
+    // 13º avos run from admission (or 1 January) to the projected end of the notice. When the notice crosses into
+    // the next year, the dismissal year is counted up to 31 December and the next year's avos are added from 1 January.
+    let thirteenth_months = {
+        let mut months = 0;
+        let mut year = input.dismissal.year();
+        loop {
+            let year_start = Date::new(year, 1, 1).unwrap_or(projected_end);
+            let year_end = Date::new(year, 12, 31).unwrap_or(projected_end);
+            let from = if input.admission > year_start {
+                input.admission
+            } else {
+                year_start
+            };
+            let to = if projected_end < year_end {
+                projected_end
+            } else {
+                year_end
+            };
+            months += months_counted(from, to);
+            if year >= projected_end.year() {
+                break;
+            }
+            year += 1;
+        }
+        months
     };
-    let thirteenth_months = months_counted(thirteenth_start, projected_end);
     let thirteenth = share(salary, thirteenth_months, 12)?;
 
     let vacation_start = add_months_clamped(input.admission, 12 * completed_years(input.admission, projected_end));

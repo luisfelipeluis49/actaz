@@ -343,7 +343,8 @@ pub async fn build_contact_export_package(firm_id: i64, contact_id: i64) -> lara
         })
         .collect();
 
-    // Sealed cases (is_sealed = TRUE) and sigiloso documents are strictly excluded.
+    // Sealed cases (is_sealed = TRUE), and sigiloso/confidencial cases and documents are strictly excluded
+    // (ADR 0063 amendment, consistent with process monitoring, ADR 0073).
     let vault_documents = db::query!(
         "SELECT d.id, d.kind, d.lifecycle_state, d.current_version_number,
                 d.document_origin, d.digitized_at, d.digitization_document_type,
@@ -353,8 +354,8 @@ pub async fn build_contact_export_package(firm_id: i64, contact_id: i64) -> lara
          LEFT JOIN legal_cases lc ON lc.firm_id = d.firm_id AND lc.id = d.legal_case_id
          WHERE d.firm_id = {firm_id} AND d.contact_id = {contact_id}
            AND d.erased_at IS NULL AND d.deleted_at IS NULL
-           AND d.confidentiality_level <> 'sigiloso'
-           AND (d.legal_case_id IS NULL OR lc.is_sealed = FALSE)
+           AND d.confidentiality_level = 'normal'
+           AND (d.legal_case_id IS NULL OR (lc.is_sealed = FALSE AND lc.confidentiality_level = 'normal'))
          ORDER BY d.id ASC"
     )
     .select_as::<ExportedVaultDocument>()
@@ -368,28 +369,33 @@ pub async fn build_contact_export_package(firm_id: i64, contact_id: i64) -> lara
          JOIN document_template_versions v ON v.firm_id = g.firm_id AND v.id = g.template_version_id
          LEFT JOIN legal_cases lc ON lc.firm_id = g.firm_id AND lc.id = g.legal_case_id
          WHERE g.firm_id = {firm_id} AND g.contact_id = {contact_id}
-           AND (g.legal_case_id IS NULL OR (lc.is_sealed = FALSE AND lc.confidentiality_level <> 'sigiloso'))
+           AND (g.legal_case_id IS NULL OR (lc.is_sealed = FALSE AND lc.confidentiality_level = 'normal'))
          ORDER BY g.id ASC"
     )
     .select_as::<ExportedDocumentGeneration>()
     .await?;
 
-    // Sealed cases (is_sealed = TRUE) and court credentials are strictly excluded.
+    // Sealed and confidential cases and court credentials are strictly excluded.
     let legal_cases = db::query!(
         "SELECT id, title, case_number, status, court, opened_on, closed_on,
                 outcome, outcome_at, outcome_amount_cents
          FROM legal_cases
          WHERE firm_id = {firm_id} AND contact_id = {contact_id} AND is_sealed = FALSE
+           AND confidentiality_level = 'normal'
          ORDER BY id ASC"
     )
     .select_as::<ExportedLegalCase>()
     .await?;
 
     let obligation_rows = db::query!(
-        "SELECT kind, title_encrypted, notes_encrypted, due_on::text AS due_on, status
-         FROM document_obligations
-         WHERE firm_id = {firm_id} AND contact_id = {contact_id}
-         ORDER BY due_on ASC, id ASC"
+        "SELECT o.kind, o.title_encrypted, o.notes_encrypted, o.due_on::text AS due_on, o.status
+         FROM document_obligations o
+         LEFT JOIN legal_cases lc ON lc.firm_id = o.firm_id AND lc.id = o.legal_case_id
+         LEFT JOIN vault_documents vd ON vd.firm_id = o.firm_id AND vd.id = o.vault_document_id
+         WHERE o.firm_id = {firm_id} AND o.contact_id = {contact_id}
+           AND (o.legal_case_id IS NULL OR (lc.is_sealed = FALSE AND lc.confidentiality_level = 'normal'))
+           AND (o.vault_document_id IS NULL OR vd.confidentiality_level = 'normal')
+         ORDER BY o.due_on ASC, o.id ASC"
     )
     .select_as::<ExportedObligationRow>()
     .await?;

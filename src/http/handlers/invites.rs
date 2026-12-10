@@ -4,7 +4,11 @@ use laravel::inertia::{self, props};
 use laravel::prelude::*;
 use laravel::validation::invalid;
 
+use crate::http::handlers::auth as auth_handlers;
 use crate::models::{Firm, User};
+use crate::services::security_hardening::{
+    check_login_locked, clear_login_attempts, record_failed_login, user_has_enabled_2fa,
+};
 use crate::services::user_lifecycle;
 
 #[laravel::input]
@@ -77,19 +81,34 @@ pub async fn store(auth: Auth<User>, Params(token): Params<String>, request: Req
             return Ok(Redirect::to("/erp").with("status", "Convite aceito! Novo escritório vinculado à sua conta."));
         }
 
+        // Same gate as the login form: lockout, failed-attempt accounting, the 2FA challenge and the session set-up.
         let input: ExistingAccountAcceptInput = request.validate().await?;
+        let client_ip = auth_handlers::request_client_ip(&request);
+        if check_login_locked(&invitee.email, &client_ip).await?.is_some() {
+            invalid!(
+                current_password => "Muitas tentativas de login sem sucesso. Sua conta foi temporariamente bloqueada por 15 minutos."
+            );
+        }
         let Some(verified) = auth.validate(&invitee.email, &input.current_password).await? else {
+            let locked = record_failed_login(&invitee.email, &client_ip).await?;
+            if locked {
+                invalid!(
+                    current_password => "Muitas tentativas de login sem sucesso. Sua conta foi temporariamente bloqueada por 15 minutos."
+                );
+            }
             invalid!(current_password => "Senha atual incorreta. Autentique-se com sua conta existente para aceitar o convite.");
         };
-        if verified.id != invitee.id {
+        clear_login_attempts(&invitee.email, &client_ip).await?;
+        if verified.id != invitee.id || verified.deleted_at.is_some() {
             invalid!(current_password => "As credenciais informadas não correspondem à conta convidada.");
         }
         user_lifecycle::accept_existing_user_invite(&token, verified.id).await?;
-        auth.login(&verified).await?;
-        if let Ok(session) = request.session() {
-            session.put("current_firm_id", membership.firm_id);
+        if user_has_enabled_2fa(verified.id).await? {
+            auth_handlers::start_two_factor_challenge(&request, verified.id, membership.firm_id, membership.id, false);
+            return Ok(Redirect::to("/login/2fa"));
         }
-        return Ok(Redirect::to("/erp").with("status", "Convite aceito! Novo escritório vinculado à sua conta."));
+        return auth_handlers::complete_login(&auth, &request, verified, membership.firm_id, membership.id, false)
+            .await;
     }
 
     let input: NewAccountAcceptInput = request.validate().await?;

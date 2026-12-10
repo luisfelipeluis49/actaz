@@ -38,6 +38,13 @@ pub struct DecideBreakGlassInput {
     pub note: Option<String>,
 }
 
+#[laravel::input]
+#[validate(authenticated)]
+pub struct RevokeBreakGlassInput {
+    #[validate(required)]
+    pub expected_revision: i64,
+}
+
 #[derive(Serialize)]
 struct BreakGlassRow {
     id: i64,
@@ -377,9 +384,13 @@ async fn decide(user: User, id: i64, input: DecideBreakGlassInput, approve: bool
     Ok(Redirect::to("/adm/acesso-emergencial").with("status", msg))
 }
 
-pub async fn revoke(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Redirect> {
+pub async fn revoke(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<RevokeBreakGlassInput>,
+) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
-    let Some(mut req) = BreakGlassRequest::query()
+    let Some(req) = BreakGlassRequest::query()
         .filter(BreakGlassRequest::firm_id.eq(ctx.firm.id) & BreakGlassRequest::id.eq(id))
         .first()
         .await?
@@ -388,24 +399,48 @@ pub async fn revoke(Authenticated(user): Authenticated<User>, Params(id): Params
     };
     user.authorize(BreakGlassRequestPolicy::decide, &req).await?;
 
-    let now = laravel::now().timestamp();
-    let next_rev = req.revision + 1;
-    update!(req {
-        status: "revoked".to_string(),
-        revision: next_rev,
-        updated_at: now,
+    let legal_case_id = db::transaction(async |_| {
+        let Some(mut locked) = BreakGlassRequest::query()
+            .filter(BreakGlassRequest::firm_id.eq(ctx.firm.id) & BreakGlassRequest::id.eq(id))
+            .lock_for_update()
+            .first()
+            .await?
+        else {
+            return Err(laravel::abort(404));
+        };
+        if locked.revision != input.expected_revision {
+            return Err(laravel::abort_with(
+                409,
+                "A solicitação foi atualizada por outro usuário. Recarregue a página.",
+            ));
+        }
+        // Only a live grant (or a request still pending) can be revoked; terminal states never move again.
+        if locked.status != "approved" && locked.status != "pending" {
+            return Err(laravel::abort_with(409, "Esta solicitação já foi encerrada."));
+        }
+        let now = laravel::now().timestamp();
+        let next_rev = locked.revision + 1;
+        let legal_case_id = locked.legal_case_id;
+        update!(locked {
+            status: "revoked".to_string(),
+            revision: next_rev,
+            updated_at: now,
+        })
+        .await?;
+
+        record_activity(
+            Some(ctx.firm.id),
+            Some(user.id),
+            "break_glass.revoked",
+            Some("BreakGlassRequest"),
+            Some(locked.id),
+            json!({ "legal_case_id": legal_case_id }),
+        )
+        .await?;
+        Ok(legal_case_id)
     })
     .await?;
-
-    record_activity(
-        Some(ctx.firm.id),
-        Some(user.id),
-        "break_glass.revoked",
-        Some("BreakGlassRequest"),
-        Some(req.id),
-        json!({ "legal_case_id": req.legal_case_id }),
-    )
-    .await?;
+    let _ = legal_case_id;
 
     Ok(Redirect::to("/adm/acesso-emergencial").with("status", "Acesso emergencial revogado."))
 }
