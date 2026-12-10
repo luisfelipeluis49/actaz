@@ -33,6 +33,10 @@ fn sources() -> Vec<(String, String)> {
         .collect()
 }
 
+fn source_of(file: &str) -> String {
+    sources().into_iter().find(|(rel, _)| rel == file).expect(file).1
+}
+
 fn files_containing(needle: &str) -> Vec<String> {
     sources()
         .into_iter()
@@ -69,7 +73,7 @@ fn runtime_overrides_are_wrapped_before_use() {
     ] {
         let text = sources().into_iter().find(|(rel, _)| rel == job).expect(job).1;
         assert!(
-            text.contains("factory::wrap"),
+            text.contains("factory::resolve"),
             "{job} must wrap the RuntimeLlmOverride provider"
         );
     }
@@ -88,12 +92,16 @@ fn the_agents_directory_keeps_exactly_two_files() {
     assert_eq!(fs::read_dir(dir).unwrap().count(), 2);
 }
 
-#[test]
-fn the_gate_never_logs_or_prints_and_the_map_cannot_be_formatted_or_serialised() {
-    for (rel, text) in sources()
+fn gate_sources() -> Vec<(String, String)> {
+    sources()
         .into_iter()
         .filter(|(rel, _)| rel.starts_with("src/services/pii_redaction/"))
-    {
+        .collect()
+}
+
+#[test]
+fn the_gate_never_logs_or_prints() {
+    for (rel, text) in gate_sources() {
         for banned in [
             "tracing::",
             "log::",
@@ -109,11 +117,11 @@ fn the_gate_never_logs_or_prints_and_the_map_cannot_be_formatted_or_serialised()
             );
         }
     }
-    let map = sources()
-        .into_iter()
-        .find(|(rel, _)| rel == "src/services/pii_redaction/map.rs")
-        .unwrap()
-        .1;
+}
+
+#[test]
+fn the_map_cannot_be_formatted_cloned_or_serialised() {
+    let map = source_of("src/services/pii_redaction/map.rs");
     let declaration = map.split("pub struct PlaceholderMap").next().unwrap();
     let derives = declaration.rsplit("#[").next().unwrap_or_default();
     for forbidden in ["Debug", "Clone", "Serialize"] {

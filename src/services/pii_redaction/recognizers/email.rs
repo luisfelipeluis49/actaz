@@ -14,19 +14,14 @@ fn is_domain(byte: u8) -> bool {
 
 pub(super) fn find(text: &str) -> Vec<Span> {
     let bytes = text.as_bytes();
-    let mut spans = Vec::new();
-    let mut resume = 0;
-    for at in (0..bytes.len()).filter(|&i| bytes[i] == b'@') {
-        if let Some(span) = around(text, at).filter(|span| span.start >= resume) {
-            resume = span.end;
-            spans.push(span);
-        }
-    }
-    spans
+    (0..bytes.len())
+        .filter(|&i| bytes[i] == b'@')
+        .filter_map(|at| around(text, at))
+        .collect()
 }
 
-fn around(text: &str, at: usize) -> Option<Span> {
-    let bytes = text.as_bytes();
+/// Start of the local part: walks left over local characters, then skips leading dots and hyphens.
+fn local_start(bytes: &[u8], at: usize) -> usize {
     let mut start = at;
     while start > 0 && is_local(bytes[start - 1]) {
         start -= 1;
@@ -34,6 +29,11 @@ fn around(text: &str, at: usize) -> Option<Span> {
     while bytes.get(start).is_some_and(|b| matches!(b, b'.' | b'-')) {
         start += 1;
     }
+    start
+}
+
+/// End of the domain: walks right over domain characters, then drops trailing dots and hyphens.
+fn domain_end(bytes: &[u8], at: usize) -> usize {
     let mut end = at + 1;
     while end < bytes.len() && is_domain(bytes[end]) {
         end += 1;
@@ -41,11 +41,13 @@ fn around(text: &str, at: usize) -> Option<Span> {
     while end > at + 1 && matches!(bytes[end - 1], b'.' | b'-') {
         end -= 1;
     }
-    (start < at && valid_domain(&text[at + 1..end])).then_some(Span {
-        start,
-        end,
-        kind: Kind::Email,
-    })
+    end
+}
+
+fn around(text: &str, at: usize) -> Option<Span> {
+    let start = local_start(text.as_bytes(), at);
+    let end = domain_end(text.as_bytes(), at);
+    (start < at && valid_domain(&text[at + 1..end])).then(|| Span::new(start, end, Kind::Email))
 }
 
 fn valid_domain(domain: &str) -> bool {

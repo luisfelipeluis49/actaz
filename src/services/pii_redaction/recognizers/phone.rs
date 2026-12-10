@@ -14,22 +14,10 @@ fn is_phone_char(byte: u8) -> bool {
 pub(super) fn find(text: &str) -> Vec<Span> {
     let bytes = text.as_bytes();
     let opens = |i: usize| matches!(bytes[i], b'0'..=b'9' | b'+' | b'(');
-    let mut spans = Vec::new();
-    let mut resume = 0;
-    for start in (0..bytes.len()).filter(|&i| opens(i) && starts_run(bytes, i)) {
-        if start < resume {
-            continue;
-        }
-        if let Some(end) = longest_valid(text, start) {
-            spans.push(Span {
-                start,
-                end,
-                kind: Kind::Phone,
-            });
-            resume = end;
-        }
-    }
-    spans
+    (0..bytes.len())
+        .filter(|&i| opens(i) && starts_run(bytes, i))
+        .filter_map(|start| longest_valid(text, start).map(|end| Span::new(start, end, Kind::Phone)))
+        .collect()
 }
 
 /// Longest candidate from `start` that ends on a digit or `)`, is not glued to more digits, and validates.

@@ -75,19 +75,7 @@ impl ValidateDocumentRequirement {
 
         let today = retention::today()?;
 
-        if let Some(provider) = override_provider.0.clone().map(factory::wrap) {
-            Box::pin(document_validation::execute_validation(
-                provider.as_ref(),
-                user.as_ref(),
-                &mut requirement,
-                &vault_document,
-                today,
-            ))
-            .await?;
-            return Ok(());
-        }
-
-        let Some(provider) = factory::gemini(&gemini, transport.into()) else {
+        let Some(provider) = factory::resolve(override_provider.0.as_ref(), &gemini, transport.into()) else {
             document_validation::fallback_manual_if_pending(self.user_id, &mut requirement, self.vault_document_id)
                 .await?;
             return Ok(());

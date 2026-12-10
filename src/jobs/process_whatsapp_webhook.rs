@@ -58,10 +58,8 @@ impl ProcessWhatsappWebhook {
                 Arc::new(FakeWhatsappClient::default())
             };
 
-            let llm_provider: Option<Arc<dyn LlmProvider>> = if let Some(custom) = &override_llm.0 {
-                Some(factory::wrap(Arc::clone(custom)))
-            } else if gemini.is_configured() {
-                factory::gemini(&gemini, gemini_transport.into())
+            let llm_provider: Option<Arc<dyn LlmProvider>> = if override_llm.0.is_some() || gemini.is_configured() {
+                factory::resolve(override_llm.0.as_ref(), &gemini, gemini_transport.into())
             } else {
                 None
             };

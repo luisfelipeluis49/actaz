@@ -62,16 +62,7 @@ async fn firm_with_ai(admin: &User) -> laravel::Result<Firm> {
     Ok(firm)
 }
 
-#[laravel::test(app = app_with_whatsapp_and_gemini)]
-async fn inbound_text_is_redacted_and_the_reply_is_restored(app: Application) -> laravel::Result<()> {
-    let fake_wa = Arc::new(FakeWhatsappClient::new("verify-secret"));
-    let reply = r#"{"reply":"Anotei o CPF [CPF_1], obrigado.","handover":false,"confidence":"high"}"#;
-    let capture = Arc::new(Capture::scripted([completion(reply)]));
-    app.swap(WhatsappClientOverride(Some(fake_wa.clone())));
-    app.swap(RuntimeLlmOverride(Some(Arc::clone(&capture) as Arc<dyn LlmProvider>)));
-
-    let admin = create!(User::factory() {}).await?;
-    let firm = firm_with_ai(&admin).await?;
+async fn connect_whatsapp(firm: &Firm) -> laravel::Result<WhatsappConnection> {
     create!(WhatsappConnection {
         firm_id: firm.id,
         waba_id: "waba-pii".to_string(),
@@ -81,7 +72,13 @@ async fn inbound_text_is_redacted_and_the_reply_is_restored(app: Application) ->
         status: "connected".to_string(),
         revision: 1,
     })
-    .await?;
+    .await
+}
+
+async fn seed_client_firm() -> laravel::Result<Firm> {
+    let admin = create!(User::factory() {}).await?;
+    let firm = firm_with_ai(&admin).await?;
+    connect_whatsapp(&firm).await?;
     create!(Contact {
         firm_id: firm.id,
         contact_type: "client".to_string(),
@@ -92,24 +89,46 @@ async fn inbound_text_is_redacted_and_the_reply_is_restored(app: Application) ->
         phone: Some("+55 11 94444-6666".to_string()),
     })
     .await?;
+    Ok(firm)
+}
 
-    let (payload, signature) = signed_payload("5511944446666", &sentence(), laravel::now().timestamp().as_second());
+async fn post_inbound(app: &Application, text: &str) {
+    let (payload, signature) = signed_payload("5511944446666", text, laravel::now().timestamp().as_second());
     app.post("/webhooks/whatsapp")
         .header("content-type", "application/json")
         .header("x-hub-signature-256", signature)
         .body(payload)
         .await
         .assert_status(200);
+}
 
+/// Sends one inbound message that carries every identifier; the model replies with a CPF placeholder.
+async fn inbound_exchange(app: &Application) -> laravel::Result<(Arc<Capture>, Arc<FakeWhatsappClient>)> {
+    let fake_wa = Arc::new(FakeWhatsappClient::new("verify-secret"));
+    let reply = r#"{"reply":"Anotei o CPF [CPF_1], obrigado.","handover":false,"confidence":"high"}"#;
+    let capture = Arc::new(Capture::scripted([completion(reply)]));
+    app.swap(WhatsappClientOverride(Some(fake_wa.clone())));
+    app.swap(RuntimeLlmOverride(Some(Arc::clone(&capture) as Arc<dyn LlmProvider>)));
+    seed_client_firm().await?;
+    post_inbound(app, &sentence()).await;
+    Ok((capture, fake_wa))
+}
+
+#[laravel::test(app = app_with_whatsapp_and_gemini)]
+async fn inbound_text_reaches_the_provider_as_placeholders(app: Application) -> laravel::Result<()> {
+    let (capture, _) = inbound_exchange(&app).await?;
     assert_eq!(capture.requests().len(), 1);
     capture.assert_clean();
     assert!(capture.everything_sent().contains("[CPF_1]"));
+    Ok(())
+}
+
+#[laravel::test(app = app_with_whatsapp_and_gemini)]
+async fn the_json_reply_is_restored_before_it_is_sent(app: Application) -> laravel::Result<()> {
+    let (_, fake_wa) = inbound_exchange(&app).await?;
     let sent = fake_wa.sent.lock().unwrap().clone();
     assert_eq!(sent.len(), 1);
-    assert!(
-        sent[0].body.contains(&format!("Anotei o CPF {CPF}, obrigado.")),
-        "{}",
-        sent[0].body
-    );
+    let expected = format!("Anotei o CPF {CPF}, obrigado.");
+    assert!(sent[0].body.contains(&expected), "{}", sent[0].body);
     Ok(())
 }

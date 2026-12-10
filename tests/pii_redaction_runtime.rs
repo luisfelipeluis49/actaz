@@ -44,14 +44,19 @@ fn with_calls(
     done
 }
 
-async fn queued_run(user: &User, case: &LegalCase, prompt: &str, plan: Option<String>) -> laravel::Result<AgentRun> {
-    let session = create!(AgentSession {
+async fn session_for(user: &User, case: &LegalCase) -> laravel::Result<AgentSession> {
+    create!(AgentSession {
         firm_id: case.firm_id,
         user_id: user.id,
         legal_case_id: Some(case.id),
         title_encrypted: "Sessão PII".to_string(),
     })
-    .await?;
+    .await
+}
+
+/// A queued run; with a stored plan it is an already approved (resumed) run.
+async fn queued_run(user: &User, case: &LegalCase, prompt: &str, plan: Option<String>) -> laravel::Result<AgentRun> {
+    let session = session_for(user, case).await?;
     let approved = plan.as_ref().map(|_| laravel::now().timestamp());
     create!(AgentRun {
         firm_id: case.firm_id,
@@ -81,45 +86,42 @@ async fn messages_of(run: &AgentRun) -> laravel::Result<Vec<String>> {
         .collect())
 }
 
-#[laravel::test(app = app_with_gemini)]
-async fn orchestrator_subtask_and_synthesiser_see_placeholders_and_persist_real_values(
-    app: Application,
-) -> laravel::Result<()> {
-    let (firm, admin) = seeded_firm_and_admin(&app).await?;
-    let case = create!(LegalCase::factory() {
-        firm_id: firm.id,
-        title: format!("Caso do cliente CPF {CASE_CPF}"),
-    })
-    .await?;
-    let plan = json!({"subtasks": [{"agent_type": "processo", "objective": "Analisar [CNJ_1] do cliente [CPF_1]"}]});
-    let capture = Arc::new(Capture::scripted([
-        completion(&plan.to_string()),
-        with_calls(
-            completion(""),
-            vec![call("c1", "get_case_summary", json!({"legal_case_id": case.id}))],
-        ),
-        completion(&format!("Processo lido [processo:{}]", case.id)),
-        completion(&format!(
-            "Sobre [CNJ_1] e [CPF_1] ([CPF_9] inventado) [processo:{}]",
-            case.id
-        )),
-    ]));
-    let run = queued_run(&admin, &case, &sentence(), None).await?;
-
-    let finished = Box::pin(execute_run_with_budgets(
-        wrapped(&capture).as_ref(),
-        &admin,
+async fn execute(capture: &Arc<Capture>, user: &User, run: AgentRun) -> laravel::Result<AgentRun> {
+    let provider = wrapped(capture);
+    Box::pin(execute_run_with_budgets(
+        provider.as_ref(),
+        user,
         run,
         RuntimeBudgets::default(),
     ))
-    .await?;
+    .await
+}
 
+/// A fresh run (orchestrator, one tool step, subtask answer, synthesiser) over a case whose title holds a CPF.
+async fn fresh_run(app: &Application) -> laravel::Result<(Arc<Capture>, AgentRun)> {
+    let (firm, admin) = seeded_firm_and_admin(app).await?;
+    let title = format!("Caso do cliente CPF {CASE_CPF}");
+    let case = create!(LegalCase::factory() { firm_id: firm.id, title: title }).await?;
+    let plan = json!({"subtasks": [{"agent_type": "processo", "objective": "Analisar [CNJ_1] do cliente [CPF_1]"}]});
+    let summary = call("c1", "get_case_summary", json!({"legal_case_id": case.id}));
+    let id = case.id;
+    let capture = Arc::new(Capture::scripted([
+        completion(&plan.to_string()),
+        with_calls(completion(""), vec![summary]),
+        completion(&format!("Processo lido [processo:{id}]")),
+        completion(&format!("Sobre [CNJ_1] e [CPF_1] ([CPF_9] inventado) [processo:{id}]")),
+    ]));
+    let run = queued_run(&admin, &case, &sentence(), None).await?;
+    let finished = execute(&capture, &admin, run).await?;
+    Ok((capture, finished))
+}
+
+#[laravel::test(app = app_with_gemini)]
+async fn every_runtime_call_sees_placeholders_and_redacted_tool_results(app: Application) -> laravel::Result<()> {
+    let (capture, finished) = fresh_run(&app).await?;
     assert_eq!(finished.status, "completed");
-    assert_eq!(
-        capture.requests().len(),
-        4,
-        "orchestrator, tool step, subtask answer, synthesiser"
-    );
+    let calls = capture.requests().len();
+    assert_eq!(calls, 4, "orchestrator, tool step, subtask answer, synthesiser");
     capture.assert_clean();
     let sent = capture.everything_sent();
     assert!(sent.contains("[CPF_1]") && sent.contains("[CNJ_1]"));
@@ -128,17 +130,28 @@ async fn orchestrator_subtask_and_synthesiser_see_placeholders_and_persist_real_
         sent.contains("[CPF_2]"),
         "the case title CPF is the second distinct CPF"
     );
+    Ok(())
+}
 
+#[laravel::test(app = app_with_gemini)]
+async fn answer_and_plan_are_persisted_with_real_values(app: Application) -> laravel::Result<()> {
+    let (_, finished) = fresh_run(&app).await?;
     let answer = finished.answer_encrypted.as_ref().unwrap().as_str().to_string();
     assert!(
         answer.contains(CNJ) && answer.contains(CPF) && answer.contains("[CPF_9]"),
         "{answer}"
     );
-    let stored_plan = finished.plan_json_encrypted.as_ref().unwrap().as_str().to_string();
+    let plan = finished.plan_json_encrypted.as_ref().unwrap().as_str().to_string();
     assert!(
-        stored_plan.contains(CNJ) && stored_plan.contains(CPF) && !stored_plan.contains("[CNJ_"),
-        "{stored_plan}"
+        plan.contains(CNJ) && plan.contains(CPF) && !plan.contains("[CNJ_"),
+        "{plan}"
     );
+    Ok(())
+}
+
+#[laravel::test(app = app_with_gemini)]
+async fn agent_messages_never_hold_a_placeholder(app: Application) -> laravel::Result<()> {
+    let (_, finished) = fresh_run(&app).await?;
     for message in messages_of(&finished).await? {
         assert!(
             !message.contains("[CPF_1]") && !message.contains("[CNJ_1]"),
@@ -148,56 +161,50 @@ async fn orchestrator_subtask_and_synthesiser_see_placeholders_and_persist_real_
     Ok(())
 }
 
-#[laravel::test(app = app_with_gemini)]
-async fn resumed_run_rebuilds_the_same_numbering_and_restores_tool_arguments(app: Application) -> laravel::Result<()> {
-    let (firm, admin) = seeded_firm_and_admin(&app).await?;
+/// An approved run whose stored plan holds real values; the model proposes a task using placeholders.
+async fn resumed_run(app: &Application) -> laravel::Result<(Arc<Capture>, AgentRun)> {
+    let (firm, admin) = seeded_firm_and_admin(app).await?;
     let case = create!(LegalCase::factory() { firm_id: firm.id, title: "Caso retomado".to_string() }).await?;
-    // The stored plan holds real values; the second job sees only it and the prompt.
     let stored = json!([{"agent_type": "processo", "objective": format!("Contatar {EMAIL} sobre CPF {CPF}")}]);
-    let title = "Contatar [EMAIL_1] sobre [CPF_1]";
+    let arguments = json!({"legal_case_id": case.id, "title": "Contatar [EMAIL_1] sobre [CPF_1]", "priority": "high"});
+    let id = case.id;
     let capture = Arc::new(Capture::scripted([
-        with_calls(
-            completion(""),
-            vec![call(
-                "p1",
-                "propose_case_task",
-                json!({"legal_case_id": case.id, "title": title, "priority": "high"}),
-            )],
-        ),
-        completion(&format!("Proposta registrada [processo:{}]", case.id)),
-        completion(&format!("Concluído [processo:{}]", case.id)),
+        with_calls(completion(""), vec![call("p1", "propose_case_task", arguments)]),
+        completion(&format!("Proposta registrada [processo:{id}]")),
+        completion(&format!("Concluído [processo:{id}]")),
     ]));
     let run = queued_run(&admin, &case, &sentence(), Some(stored.to_string())).await?;
+    let finished = execute(&capture, &admin, run).await?;
+    Ok((capture, finished))
+}
 
-    let finished = Box::pin(execute_run_with_budgets(
-        wrapped(&capture).as_ref(),
-        &admin,
-        run,
-        RuntimeBudgets::default(),
-    ))
-    .await?;
-
+#[laravel::test(app = app_with_gemini)]
+async fn resumed_run_rebuilds_the_same_numbering(app: Application) -> laravel::Result<()> {
+    let (capture, finished) = resumed_run(&app).await?;
     assert_eq!(finished.status, "completed");
-    assert_eq!(
-        capture.requests().len(),
-        3,
-        "the orchestrator call is skipped after approval"
-    );
+    let calls = capture.requests().len();
+    assert_eq!(calls, 3, "the orchestrator call is skipped after approval");
     capture.assert_clean();
     let first = serde_json::to_string(&capture.requests()[0].turns).unwrap();
     assert!(
         first.contains("[EMAIL_1]") && first.contains("[CPF_1]"),
         "numbering rebuilt from stored real text"
     );
+    Ok(())
+}
+
+#[laravel::test(app = app_with_gemini)]
+async fn the_tool_runs_with_restored_arguments(app: Application) -> laravel::Result<()> {
+    let (_, finished) = resumed_run(&app).await?;
     let proposals = AgentProposal::query()
         .filter(AgentProposal::run_id.eq(finished.id))
         .get()
         .await?;
     assert_eq!(proposals.len(), 1);
-    let proposal_title = proposals[0].title_encrypted.as_str().to_string();
+    let title = proposals[0].title_encrypted.as_str().to_string();
     assert!(
-        proposal_title.contains(EMAIL) && proposal_title.contains(CPF),
-        "the tool ran with real values: {proposal_title}"
+        title.contains(EMAIL) && title.contains(CPF),
+        "the tool ran with real values: {title}"
     );
     Ok(())
 }

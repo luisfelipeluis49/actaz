@@ -197,63 +197,83 @@ async fn the_inner_provider_sees_placeholders_and_the_caller_gets_real_values_ba
     );
 }
 
-#[laravel::test]
-async fn tool_call_arguments_are_restored_and_tool_results_are_redacted_on_the_next_call() {
-    let call = ToolCall {
+const CASE: &str = "Processo 1017865-10.2023.8.26.0100";
+
+fn cnj_call() -> ToolCall {
+    ToolCall {
         id: "c1".into(),
         name: "get_case".into(),
         arguments: json!({"case_number": "[CNJ_1]", "n": 3}),
-    };
-    let capture = Capture::replying("", vec![call.clone()]);
-    let provider = wrapped(&capture);
-    let case = "Processo 1017865-10.2023.8.26.0100";
+    }
+}
 
-    let first = provider
-        .complete(&request(vec![user(case)], CompletionOptions::default()))
-        .await
-        .unwrap();
-    assert_eq!(
-        first.tool_calls[0].arguments,
-        json!({"case_number": "1017865-10.2023.8.26.0100", "n": 3})
-    );
-
-    let continuation = ProviderContinuation {
+fn continuation() -> ProviderContinuation {
+    ProviderContinuation {
         provider: "gemini".into(),
         model: "m".into(),
         opaque: vec![json!({"sig": "[CNJ_1]"})],
-    };
-    let turns = vec![
-        user(case),
+    }
+}
+
+/// The follow-up turns after a tool call: the case, the assistant call, and a tool result carrying a CPF.
+fn follow_up_turns(calls: Vec<ToolCall>) -> Vec<AgentTurn> {
+    vec![
+        user(CASE),
         AgentTurn::AssistantToolCalls {
             content: String::new(),
-            calls: first.tool_calls.clone(),
-            continuation: continuation.clone(),
+            calls,
+            continuation: continuation(),
         },
         AgentTurn::ToolResult {
             call_id: "c1".into(),
             name: "get_case".into(),
             result: json!({"cliente": {"cpf": "526.018.159-06"}}),
         },
-    ];
-    provider
-        .complete(&request(turns, CompletionOptions::default()))
-        .await
-        .unwrap();
+    ]
+}
 
-    let sent = capture.requests.lock().unwrap()[1].clone();
-    let text = serde_json::to_string(&sent.turns).unwrap();
-    assert!(!text.contains("526.018.159-06") && !text.contains("1017865-10"));
-    assert!(text.contains(r#""cpf":"[CPF_1]""#) && text.contains(r#""case_number":"[CNJ_1]""#));
+async fn complete_with(provider: &RedactingProvider<Capture>, turns: Vec<AgentTurn>) -> AgentCompletion {
+    let request = request(turns, CompletionOptions::default());
+    provider.complete(&request).await.unwrap()
+}
+
+#[laravel::test]
+async fn tool_call_arguments_are_restored_before_tools_run() {
+    let capture = Capture::replying("", vec![cnj_call()]);
+    let first = complete_with(&wrapped(&capture), vec![user(CASE)]).await;
+    assert_eq!(
+        first.tool_calls[0].arguments,
+        json!({"case_number": "1017865-10.2023.8.26.0100", "n": 3})
+    );
+}
+
+#[laravel::test]
+async fn tool_results_reach_the_next_call_redacted() {
+    let capture = Capture::replying("", vec![cnj_call()]);
+    let provider = wrapped(&capture);
+    let first = complete_with(&provider, vec![user(CASE)]).await;
+    complete_with(&provider, follow_up_turns(first.tool_calls)).await;
+    let sent = serde_json::to_string(&capture.requests.lock().unwrap()[1].turns).unwrap();
+    assert!(!sent.contains("526.018.159-06") && !sent.contains("1017865-10"));
+    assert!(sent.contains(r#""cpf":"[CPF_1]""#) && sent.contains(r#""case_number":"[CNJ_1]""#));
+}
+
+#[laravel::test]
+async fn gemini_continuation_data_passes_byte_for_byte() {
+    let capture = Capture::replying("", vec![cnj_call()]);
+    let provider = wrapped(&capture);
+    complete_with(&provider, follow_up_turns(vec![cnj_call()])).await;
+    let sent = capture.requests.lock().unwrap()[0].clone();
     let AgentTurn::AssistantToolCalls {
         continuation: sent_continuation,
         ..
     } = &sent.turns[1]
     else {
-        panic!()
+        panic!("expected the assistant tool-call turn")
     };
     assert_eq!(
         serde_json::to_string(sent_continuation).unwrap(),
-        serde_json::to_string(&continuation).unwrap()
+        serde_json::to_string(&continuation()).unwrap()
     );
 }
 
@@ -275,11 +295,9 @@ async fn json_output_stays_valid_after_restore() {
     assert!(parsed["objetivo"].as_str().unwrap().contains("joao@ex.com"));
 }
 
-#[laravel::test]
-async fn media_parts_pass_through_and_text_parts_are_redacted() {
+fn message_with_media() -> AgentMessage {
     use app::services::agents::ContentPart;
-    let capture = Capture::replying("ok", vec![]);
-    let message = AgentMessage {
+    AgentMessage {
         role: MessageRole::User,
         content: "CPF 526.018.159-06".into(),
         parts: vec![
@@ -291,14 +309,13 @@ async fn media_parts_pass_through_and_text_parts_are_redacted() {
                 data: "AAAA".into(),
             },
         ],
-    };
-    wrapped(&capture)
-        .complete(&request(
-            vec![AgentTurn::Message(message)],
-            CompletionOptions::default(),
-        ))
-        .await
-        .unwrap();
+    }
+}
+
+#[laravel::test]
+async fn media_parts_pass_through_and_text_parts_are_redacted() {
+    let capture = Capture::replying("ok", vec![]);
+    complete_with(&wrapped(&capture), vec![AgentTurn::Message(message_with_media())]).await;
     let sent = serde_json::to_string(&capture.requests.lock().unwrap()[0].turns).unwrap();
     assert!(!sent.contains("99987") && !sent.contains("526.018") && sent.contains("AAAA"));
 }

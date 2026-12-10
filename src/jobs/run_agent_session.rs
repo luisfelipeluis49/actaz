@@ -69,22 +69,7 @@ fn handle_inner(
             return Ok(());
         }
 
-        if let Some(provider) = override_provider.0.clone().map(factory::wrap) {
-            if let Err(err) = Box::pin(execute_run_with_connector(
-                provider.as_ref(),
-                &user,
-                run,
-                connector_transport.into(),
-            ))
-            .await
-            {
-                mark_run_failed_if_active(job.firm_id, job.run_id, "runtime_error").await;
-                return Err(err);
-            }
-            return Ok(());
-        }
-
-        let Some(provider) = factory::gemini(&gemini, transport.into()) else {
+        let Some(provider) = factory::resolve(override_provider.0.as_ref(), &gemini, transport.into()) else {
             update!(run {
                 status: RUN_STATUS_FAILED.to_string(),
                 error_code: Some("ai_disabled".to_string()),

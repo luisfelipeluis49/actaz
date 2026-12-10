@@ -10,11 +10,7 @@ pub(super) fn find(text: &str) -> Vec<Span> {
     let mut spans = Vec::new();
     for start in (0..bytes.len().saturating_sub(2)).filter(|&i| keyword_at(bytes, i)) {
         if let Some(end) = registration_end(text, start + 3) {
-            spans.push(Span {
-                start,
-                end,
-                kind: Kind::Oab,
-            });
+            spans.push(Span::new(start, end, Kind::Oab));
         }
     }
     spans
@@ -33,25 +29,34 @@ fn registration_end(text: &str, from: usize) -> Option<usize> {
 }
 
 /// Separators and the "nº" marker between the pieces.
-fn skip_noise(bytes: &[u8], mut i: usize) -> usize {
-    let is_sep = |b: &u8| matches!(b, b' ' | b'/' | b'-' | b':' | b'.');
-    while bytes.get(i).is_some_and(is_sep) {
+fn skip_noise(bytes: &[u8], i: usize) -> usize {
+    skip_separators(bytes, skip_numero_marker(bytes, skip_separators(bytes, i)))
+}
+
+fn skip_separators(bytes: &[u8], mut i: usize) -> usize {
+    while bytes
+        .get(i)
+        .is_some_and(|b| matches!(b, b' ' | b'/' | b'-' | b':' | b'.'))
+    {
         i += 1;
     }
-    if bytes.get(i).is_some_and(|b| matches!(b, b'n' | b'N')) {
-        i += 1;
-        while bytes
-            .get(i)
-            .is_some_and(|b| matches!(b, b'r' | b'R' | b'o' | b'O' | b'.'))
-        {
-            i += 1;
-        }
-        if text_starts(bytes, i, "º") || text_starts(bytes, i, "°") {
-            i += 2;
-        }
+    i
+}
+
+/// Skips `n`, `nº`, `no.`, `nr°` and similar; returns `i` unchanged when there is no marker.
+fn skip_numero_marker(bytes: &[u8], mut i: usize) -> usize {
+    if !bytes.get(i).is_some_and(|b| matches!(b, b'n' | b'N')) {
+        return i;
     }
-    while bytes.get(i).is_some_and(is_sep) {
+    i += 1;
+    while bytes
+        .get(i)
+        .is_some_and(|b| matches!(b, b'r' | b'R' | b'o' | b'O' | b'.'))
+    {
         i += 1;
+    }
+    if text_starts(bytes, i, "º") || text_starts(bytes, i, "°") {
+        i += 2;
     }
     i
 }

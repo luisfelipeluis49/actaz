@@ -17,6 +17,18 @@ pub fn wrap(inner: Arc<dyn LlmProvider>) -> Arc<dyn LlmProvider> {
     Arc::new(RedactingProvider::new(inner))
 }
 
+/// A test override (wrapped) when one is injected, otherwise the configured Gemini provider (wrapped).
+pub fn resolve(
+    override_provider: Option<&Arc<dyn LlmProvider>>,
+    config: &Gemini,
+    transport: Arc<dyn GeminiTransport>,
+) -> Option<Arc<dyn LlmProvider>> {
+    match override_provider {
+        Some(custom) => Some(wrap(Arc::clone(custom))),
+        None => gemini(config, transport),
+    }
+}
+
 /// Gemini from config and an injected transport, wrapped. `None` when no API key is set.
 pub fn gemini(config: &Gemini, transport: Arc<dyn GeminiTransport>) -> Option<Arc<dyn LlmProvider>> {
     let api_key = config.api_key.as_deref().map(str::trim).filter(|key| !key.is_empty())?;

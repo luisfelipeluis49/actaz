@@ -77,9 +77,5 @@ fn match_at(text: &str, start: usize, layout: &Layout) -> Option<Span> {
             _ => false,
         });
     let valid = fits && !is_digit_at(bytes, end) && (layout.valid)(&text[start..end]);
-    valid.then_some(Span {
-        start,
-        end,
-        kind: layout.kind,
-    })
+    valid.then(|| Span::new(start, end, layout.kind))
 }

@@ -7,11 +7,7 @@ use crate::services::pii_redaction::map::{ALL_KINDS, Kind};
 pub(super) fn find(text: &str) -> Vec<Span> {
     placeholder_spans(text)
         .into_iter()
-        .map(|(start, end)| Span {
-            start,
-            end,
-            kind: Kind::Literal,
-        })
+        .map(|(start, end)| Span::new(start, end, Kind::Literal))
         .collect()
 }
 

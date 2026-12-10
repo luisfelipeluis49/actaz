@@ -20,6 +20,10 @@ pub(super) struct Span {
 }
 
 impl Span {
+    pub(super) fn new(start: usize, end: usize, kind: Kind) -> Self {
+        Self { start, end, kind }
+    }
+
     fn len(&self) -> usize {
         self.end - self.start
     }
