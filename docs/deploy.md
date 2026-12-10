@@ -51,9 +51,9 @@ Container disks on Laravel Cloud are wiped on each deploy, so the `vault` and `p
 
 Both S3 disks share `AWS_DEFAULT_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and the optional `AWS_ENDPOINT` and `AWS_USE_PATH_STYLE_ENDPOINT`. Any value other than `s3` for a driver keeps the local disk.
 
-**Region.** Create the AWS bucket in the project's selected AWS Region, and set `AWS_DEFAULT_REGION` to it. Confirm it in AWS Settings > View all projects > Overview > Additional Info > Region.
+**Region.** Create the AWS bucket in the project's selected AWS Region, and set `AWS_DEFAULT_REGION` to it. `AWS_DEFAULT_REGION` is required when a driver is `s3`: an empty value gives an empty region. Confirm it in AWS Settings > View all projects > Overview > Additional Info > Region.
 
-**The `public_site_assets` bucket stays private:** the app streams each logo and favicon itself, so no public-read policy or public URL is needed. The database stores only the relative key (`firms/{firm_id}/{logo|favicon}-{uuid}.png`).
+**The `public_site_assets` bucket stays private (keep Block Public Access on):** the app streams each logo and favicon itself, so no public-read policy or public URL is needed. The database stores only the relative key (`firms/{firm_id}/{logo|favicon}-{uuid}.png`).
 
 **`FILESYSTEM_DISK`.** It only sets the default disk. None of the dedicated disks (`vault`, `public_site_assets`, `filing_proofs`, `case_expense_receipts`) follow it, so `FILESYSTEM_DISK=s3` does not move them. `filing_proofs` and `case_expense_receipts` still need a Laravel Cloud bucket with the same disk name.
 
@@ -61,7 +61,10 @@ Both S3 disks share `AWS_DEFAULT_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCES
 
 Do this once, after the bucket exists and before pointing production at it. Copy the contents of `storage/app/public/site-assets/` to the bucket root, keeping the `firms/{firm_id}/...` keys:
 
+Run the command on a machine that still holds the old files. A Laravel Cloud container disk is wiped on each deploy, so copy before the next deploy; if nothing remains there, there is nothing to copy. First preview with `--dryrun`, then run it for real. The sync never deletes (no `--delete`), so it is safe to rerun.
+
 ```sh
+aws s3 sync storage/app/public/site-assets/ s3://<public-site-assets-bucket>/ --region <selected-region> --dryrun
 aws s3 sync storage/app/public/site-assets/ s3://<public-site-assets-bucket>/ --region <selected-region>
 ```
 
