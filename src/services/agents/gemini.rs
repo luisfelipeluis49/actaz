@@ -227,7 +227,7 @@ impl GeminiProvider {
             body["system_instruction"] = json!(system_instruction);
         }
         if let Some(temperature) = request.options.temperature {
-            body["generation_config"]["temperature"] = json!(temperature);
+            body["generation_config"]["temperature"] = shortest_f32_json(temperature);
         }
         if let Some(mime_type) = request.options.response_mime_type.as_deref() {
             let mut response_format = json!({ "type": "text", "mime_type": mime_type });
@@ -749,4 +749,11 @@ fn retry_delay(error: &Value) -> Option<u64> {
         .find_map(|detail| detail.get("retryDelay").and_then(Value::as_str))?;
     let seconds = delay.trim().strip_suffix('s')?.parse::<f64>().ok()?;
     (seconds.is_finite() && seconds >= 0.0).then(|| seconds.ceil() as u64)
+}
+
+/// Serializes an `f32` as its shortest decimal (`0.2`, not `0.20000000298023224`).
+/// laravel-rust 0.2.0 stopped enabling serde_json `arbitrary_precision`, which used to do this.
+fn shortest_f32_json(value: f32) -> serde_json::Value {
+    let widened = value.to_string().parse::<f64>().unwrap_or_else(|_| f64::from(value));
+    json!(widened)
 }
