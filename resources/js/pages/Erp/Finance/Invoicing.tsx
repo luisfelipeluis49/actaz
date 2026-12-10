@@ -49,6 +49,13 @@ type DraftItem = {
     quantity_minutes: number | null;
     amount_cents: string;
 };
+type WithholdingPreview = {
+    gross_cents: string;
+    irrf_cents: string;
+    csrf_cents: string;
+    iss_cents: string;
+    net_cents: string;
+};
 type Category = { id: number; code: string; name: string; nature: string; active: boolean };
 type Props = {
     firm: { name: string };
@@ -58,6 +65,7 @@ type Props = {
     restricted_expenses: { client_id: number; client_name: string; count: number; amount_cents: string }[];
     invoices: Invoice[];
     drafts: Record<number, DraftItem[]>;
+    withholding_previews?: Record<number, WithholdingPreview>;
     categories: Category[];
     can_manage: boolean;
     can_add_manual: boolean;
@@ -74,6 +82,28 @@ const field = 'min-h-12 w-full rounded-md border border-slate-300 px-3 py-2 text
 const button =
     'inline-flex min-h-11 items-center justify-center rounded-md border border-slate-300 px-3 py-2 text-sm font-semibold hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60';
 const money = (value: string) => formatFinanceCents(value);
+
+function WithholdingPreviewBox({ preview }: { preview: WithholdingPreview }) {
+    const labels = text.withholdingPreview;
+    return (
+        <section aria-label={labels.title} className="rounded-md border border-slate-200 bg-slate-50 p-3 text-sm">
+            <h4 className="font-semibold">{labels.title}</h4>
+            <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1">
+                <dt>{labels.gross}</dt>
+                <dd className="text-right">{money(preview.gross_cents)}</dd>
+                <dt>{labels.irrf}</dt>
+                <dd className="text-right">{money(preview.irrf_cents)}</dd>
+                <dt>{labels.csrf}</dt>
+                <dd className="text-right">{money(preview.csrf_cents)}</dd>
+                <dt>{labels.iss}</dt>
+                <dd className="text-right">{money(preview.iss_cents)}</dd>
+                <dt className="font-semibold">{labels.net}</dt>
+                <dd className="text-right font-semibold">{money(preview.net_cents)}</dd>
+            </dl>
+            <p className="mt-2 text-xs text-slate-600">{labels.note}</p>
+        </section>
+    );
+}
 const shortMonth = (value: string) => value.slice(0, 7);
 const hours = (minutes: number) => `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`;
 const statusLabel = (status: string) =>
@@ -521,6 +551,11 @@ export default function InvoicingPage(props: Props) {
                                                             )}
                                                             canAddManual={props.can_add_manual}
                                                         />
+                                                        {props.withholding_previews?.[invoice.id] ? (
+                                                            <WithholdingPreviewBox
+                                                                preview={props.withholding_previews[invoice.id]}
+                                                            />
+                                                        ) : null}
                                                         <EmitForm
                                                             invoiceId={invoice.id}
                                                             categories={props.categories}

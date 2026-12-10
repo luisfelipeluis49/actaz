@@ -8,6 +8,7 @@ pub mod site_theme;
 pub mod sod;
 pub mod stagnation;
 pub mod stall_periods;
+pub mod taxes;
 pub mod tjsp_calendar;
 pub mod whatsapp;
 // Retention, erasure and member removal (#105)

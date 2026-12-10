@@ -430,18 +430,10 @@ pub fn routes(route: &mut Router) {
         });
         // Jurimetrics (#71, ADR 0071): historical outcome statistics, no model
         route.get("/erp/juridico/jurimetria", law::jurimetrics::index);
-        route.get("/erp/juridico/tributos", |u: Authenticated<User>| async move {
-            erp::module_placeholder(
-                u,
-                "law",
-                "tributos",
-                "Tributos",
-                "Apuração e acompanhamento tributário do escritório.",
-            )
-            .await
-        });
 
         // ADM (Administrativo) modules
+        // Taxes (#72, ADR 0072)
+        adm::taxes::routes(route);
         route.get("/erp/adm/financas", |u: Authenticated<User>| async move {
             erp::module_placeholder(
                 u,

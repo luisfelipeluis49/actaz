@@ -146,6 +146,13 @@ async fn index(Authenticated(user): Authenticated<User>, request: Request) -> la
     for invoice in invoices.iter().filter(|invoice| invoice.status == "rascunho") {
         drafts.insert(invoice.id, invoicing::draft_items(ctx.firm.id, invoice.id).await?);
     }
+    // Read-only withholding preview of each draft (#72): the same rules and inputs emission applies.
+    let mut withholding_previews = std::collections::BTreeMap::<i64, invoicing::WithholdingPreview>::new();
+    for invoice in invoices.iter().filter(|invoice| invoice.status == "rascunho") {
+        if let Some(preview) = invoicing::preview_withholding(ctx.firm.id, invoice.id).await? {
+            withholding_previews.insert(invoice.id, preview);
+        }
+    }
     let can_add_manual = FinancePolicy::administer_accounts(&user, ctx.firm.id).await;
     let categories = finance::categories(ctx.firm.id).await?;
     let fiscal =
@@ -158,7 +165,7 @@ async fn index(Authenticated(user): Authenticated<User>, request: Request) -> la
     Ok(inertia::render(
         "Erp/Finance/Invoicing",
         props! {firm=>ctx.firm,queue=>queue_visible,restricted=>restricted,expense_queue=>expense_queue,restricted_expenses=>restricted_expenses,
-        invoices=>invoices,drafts=>drafts,categories=>categories,can_manage=>can_manage,can_add_manual=>can_add_manual,month=>month,filters=>filters,
+        invoices=>invoices,drafts=>drafts,withholding_previews=>withholding_previews,categories=>categories,can_manage=>can_manage,can_add_manual=>can_add_manual,month=>month,filters=>filters,
         today=>now,legal_form=>fiscal.0,tax_regime=>fiscal.1,iss_retention_bps=>fiscal.2,iss_fixo=>fiscal.3},
     )
     .without_ssr()

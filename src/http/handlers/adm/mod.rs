@@ -6,5 +6,6 @@ pub mod oab_registrations;
 pub mod security;
 pub mod site_identity;
 pub mod site_theme;
+pub mod taxes;
 pub mod users;
 pub mod whatsapp;
