@@ -150,7 +150,10 @@ fn no_log_macro_in_the_llm_provider_or_runtime_code_can_carry_a_prompt() {
         let handles_prompts = rel.starts_with("src/services/agents/") || rel.starts_with("src/services/agent_runtime/");
         if handles_prompts {
             for banned in ["tracing::", "log::", "println!", "eprintln!", "dbg!"] {
-                assert!(!text.contains(banned), "{rel} must not log (`{banned}`): prompts and responses never reach logs");
+                assert!(
+                    !text.contains(banned),
+                    "{rel} must not log (`{banned}`): prompts and responses never reach logs"
+                );
             }
         }
     }
