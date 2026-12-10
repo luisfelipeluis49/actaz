@@ -600,3 +600,30 @@ async fn gemini_serializes_inline_document_audio_and_rejects_oversized_inline_pa
 
     Ok(())
 }
+
+#[laravel::test]
+async fn gemini_temperature_serialises_as_shortest_decimal(_app: Application) -> laravel::Result<()> {
+    let transport = Arc::new(FakeTransport::new([fake_response(
+        200,
+        json!({ "model": "m", "status": "completed", "steps": [{ "type": "model_output", "content": "ok" }] }),
+    )]));
+    let provider = configured_provider(transport.clone(), vec![]);
+    let request = CompletionRequest {
+        tier: ModelTier::Reasoning,
+        turns: vec![AgentTurn::Message(AgentMessage {
+            role: MessageRole::User,
+            content: "hi".into(),
+            parts: vec![ContentPart::Text { text: "hi".into() }],
+        })],
+        tools: vec![],
+        options: CompletionOptions {
+            temperature: Some(0.2),
+            ..Default::default()
+        },
+    };
+    provider.complete(&request).await.unwrap();
+    let wire = serde_json::to_string(&transport.requests()[0].body["generation_config"]).unwrap();
+    assert!(wire.contains("\"temperature\":0.2"), "{wire}");
+    assert!(!wire.contains("0.20000000298"), "{wire}");
+    Ok(())
+}
