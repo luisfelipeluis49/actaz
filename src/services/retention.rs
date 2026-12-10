@@ -13,6 +13,7 @@
 //! | Domicílio communications with no case (#82, J6) | 5 years after the client contract ended | [`purge`] |
 //! | Domicílio API credentials (#82, J6) | none: hard delete on revocation and at the end of the contract | `law::domicilio_credentials` |
 //! | Domicílio administrative log (`domicilio.admin.*`, #82, J6) | 5 years after each operation | [`purge`] |
+//! | Signature signer names and e-mails (#67) | 5 years after the request reached a terminal state | [`purge`] |
 //!
 //! Lei 13.709/2018 (LGPD) Art. 16: "Os dados pessoais serão eliminados após o término de seu tratamento, no âmbito e
 //! nos limites técnicos das atividades, autorizada a conservação para as seguintes finalidades: I - cumprimento de
@@ -111,6 +112,7 @@ pub struct PurgeReport {
     pub domicilio_openings_deleted: u64,
     pub domicilio_admin_logs_deleted: u64,
     pub vault_documents_erased: u64,
+    pub signers_scrubbed: u64,
 }
 
 /// Runs `callback` in a transaction where the sealed-case view log accepts its two erasure writes (ADR 0019):
@@ -286,7 +288,7 @@ async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) -> laravel::R
              JOIN legal_cases c ON c.id=d.legal_case_id AND c.firm_id=d.firm_id
              WHERE d.erased_at IS NULL AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL
                AND c.closed_on < {cutoff} AND ({case_id}::bigint IS NULL OR (c.id={case_id} AND c.firm_id={firm_id}))
-               AND fp.erased_at IS NULL
+               AND NOT d.legal_hold AND (d.retention_ends_on IS NULL OR d.retention_ends_on < {today}) AND fp.erased_at IS NULL
              ORDER BY fp.firm_id,fp.id FOR UPDATE OF fp"
         )
         .select_as::<(i64, i64)>()
@@ -300,6 +302,7 @@ async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) -> laravel::R
              WHERE d.erased_at IS NULL AND v.erased_at IS NULL
                AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL
                AND c.closed_on < {cutoff} AND ({case_id}::bigint IS NULL OR (c.id = {case_id} AND c.firm_id = {firm_id}))
+               AND NOT d.legal_hold AND (d.retention_ends_on IS NULL OR d.retention_ends_on < {today}) 
                AND (d.source_filing_proof_id IS NULL OR EXISTS (
                  SELECT 1 FROM filing_proofs fp WHERE fp.firm_id = d.firm_id AND fp.id = d.source_filing_proof_id
                    AND fp.erased_at IS NULL AND fp.source_cleanup_pending = FALSE
@@ -322,7 +325,7 @@ async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) -> laravel::R
                AND d.erased_at IS NULL AND v.erased_at IS NULL
                AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL
                AND c.closed_on < {cutoff} AND ({case_id}::bigint IS NULL OR (c.id = {case_id} AND c.firm_id = {firm_id}))
-               AND (d.source_filing_proof_id IS NULL OR EXISTS (
+               AND NOT d.legal_hold AND (d.retention_ends_on IS NULL OR d.retention_ends_on < {today}) AND (d.source_filing_proof_id IS NULL OR EXISTS (
                  SELECT 1 FROM filing_proofs fp WHERE fp.firm_id = d.firm_id AND fp.id = d.source_filing_proof_id
                    AND fp.erased_at IS NULL AND fp.source_cleanup_pending = FALSE
                    AND fp.disk = d.disk AND fp.storage_path = d.storage_path
@@ -338,7 +341,7 @@ async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) -> laravel::R
                 FROM vault_documents d JOIN legal_cases c ON c.id=d.legal_case_id AND c.firm_id=d.firm_id
                 WHERE d.erased_at IS NULL AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL
                   AND c.closed_on < {cutoff} AND ({case_id}::bigint IS NULL OR (c.id={case_id} AND c.firm_id={firm_id}))
-                  AND (d.source_filing_proof_id IS NULL OR EXISTS (
+                  AND NOT d.legal_hold AND (d.retention_ends_on IS NULL OR d.retention_ends_on < {today}) AND (d.source_filing_proof_id IS NULL OR EXISTS (
                     SELECT 1 FROM filing_proofs fp WHERE fp.firm_id=d.firm_id AND fp.id=d.source_filing_proof_id
                       AND fp.erased_at IS NULL AND fp.source_cleanup_pending=FALSE
                       AND fp.disk=d.disk AND fp.storage_path=d.storage_path
@@ -371,6 +374,20 @@ async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) -> laravel::R
              RETURNING e.disk,e.storage_path",
         )
         .select_as::<(String, String)>()
+        .await?;
+        // Drafts generated from templates keep merge-field values (client name, CPF/CNPJ) only while their Vault document
+        // exists, the same scrub `vault::erase_document_in` applies (ADR 0066). A draft with no document dies with its case.
+        db::query!(
+            "UPDATE document_generations g SET values_encrypted = NULL, scrubbed_at = now()
+             WHERE g.values_encrypted IS NOT NULL AND (
+                 EXISTS (SELECT 1 FROM vault_documents d WHERE d.firm_id = g.firm_id AND d.id = g.vault_document_id
+                     AND d.erased_at IS NOT NULL)
+                 OR (g.vault_document_id IS NULL AND EXISTS (SELECT 1 FROM legal_cases c WHERE c.id = g.legal_case_id
+                     AND c.firm_id = g.firm_id AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL
+                     AND c.closed_on < {cutoff} AND ({case_id}::bigint IS NULL OR (c.id = {case_id} AND c.firm_id = {firm_id}))))
+             )"
+        )
+        .update()
         .await?;
         let erased_doc_count = vault_objects.len() as u64;
         vault_objects.extend(version_objects);
@@ -579,6 +596,24 @@ async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) -> laravel::R
         .update()
         .await?;
 
+        // Electronic signatures (#67): signer names and e-mails are scrubbed 5 years after the request reached a terminal
+        // state (`signature_requests.closed_at`, set by a trigger). Firm-wide, so not part of a single case's erasure.
+        let signers_scrubbed = if case_id.is_none() {
+            let scrubbed_signer = laravel::crypt::encrypt_string("[removido]")?;
+            db::query!(
+                "UPDATE signature_signers s SET name_encrypted = {scrubbed_signer}, email_encrypted = {scrubbed_signer}, \
+                 contact_id = NULL, pii_scrubbed_at = now() \
+                 FROM signature_requests r \
+                 WHERE r.firm_id = s.firm_id AND r.id = s.request_id AND s.pii_scrubbed_at IS NULL \
+                 AND r.closed_at IS NOT NULL \
+                 AND (r.closed_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date < {cutoff}"
+            )
+            .update()
+            .await?
+        } else {
+            0
+        };
+
         Ok((
             PurgeReport {
                 publications_scrubbed,
@@ -589,6 +624,7 @@ async fn purge_scope(today: civil::Date, case: Option<(i64, i64)>) -> laravel::R
                 domicilio_openings_deleted,
                 domicilio_admin_logs_deleted,
                 vault_documents_erased: erased_doc_count,
+                signers_scrubbed,
             },
             vault_objects,
         ))

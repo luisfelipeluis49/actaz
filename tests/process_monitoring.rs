@@ -358,11 +358,23 @@ async fn without_a_configured_key_monitoring_is_disabled(_app: Application) -> l
 // --- Sealed cases and tenancy -----------------------------------------------------------------------------------------
 
 #[laravel::test]
-async fn a_sealed_case_is_monitored_but_hidden_from_users_outside_its_allow_list(
+async fn a_sealed_case_is_not_monitored_and_stays_hidden_from_users_outside_its_allow_list(
     app: Application,
 ) -> laravel::Result<()> {
     let w = world(&app).await?;
     let mut sealed = case(&w, CASE_NUMBER, &w.lawyer).await?;
+    // Monitored while still public: baseline, then one new movement for the admin.
+    let id = process_monitoring::enable(w.firm.id, w.admin.id, &sealed, "fake").await?;
+    let fake = FakeProcessDataSource::new();
+    fake.add(CNJ_DIGITS, movement("s-1", 1_790_000_000, SECRET_TEXT));
+    let (limiter, _) = limiter();
+    Box::pin(process_monitoring::sweep(&*fake, &limiter)).await?;
+    fake.add(CNJ_DIGITS, movement("s-2", 1_790_100_000, "Novo despacho"));
+    make_due(id).await?;
+    Box::pin(process_monitoring::sweep(&*fake, &limiter)).await?;
+
+    let lawyer_before = notifications(w.lawyer.id).await?.len();
+    let admin_before = notifications(w.admin.id).await?.len();
     sealed.seal(w.admin.id).await?;
     db::query!("UPDATE legal_cases SET strict_seal = TRUE WHERE id = {sealed.id}")
         .update()
@@ -371,26 +383,38 @@ async fn a_sealed_case_is_monitored_but_hidden_from_users_outside_its_allow_list
     db::query!("DELETE FROM case_members WHERE legal_case_id = {sealed.id} AND user_id = {w.lawyer.id}")
         .delete()
         .await?;
-    // The responsible lawyer is not on the allow-list of a strict sealed case, so the case is invisible to them.
     let outsider_sees = LegalCase::can_view_id(w.lawyer.id, w.firm.id, Some(sealed.id)).await?;
     assert!(!outsider_sees);
 
-    // The admin sees every case and enables it; the sealed number is read from the sealed text.
-    let id = process_monitoring::enable(w.firm.id, w.admin.id, &sealed, "fake").await?;
-    let fake = FakeProcessDataSource::new();
-    fake.add(CNJ_DIGITS, movement("s-1", 1_790_000_000, SECRET_TEXT));
-    let (limiter, _) = limiter();
-    Box::pin(process_monitoring::sweep(&*fake, &limiter)).await?;
-    fake.add(CNJ_DIGITS, movement("s-2", 1_790_100_000, "Novo despacho sigiloso"));
+    // Sealed cases are never monitored (ADR 0073 amendment): enabling is refused with the generic error, and the sweep
+    // skips the monitor that already existed, so the CNJ number never reaches the provider again.
+    let refused = process_monitoring::enable(w.firm.id, w.admin.id, &sealed, "fake").await;
+    assert!(refused.is_err());
+    let before = movement_count(id, "nova").await? + movement_count(id, "lida").await?;
+    fake.add(CNJ_DIGITS, movement("s-3", 1_790_200_000, "Despacho depois do sigilo"));
     make_due(id).await?;
     let report = Box::pin(process_monitoring::sweep(&*fake, &limiter)).await?;
+    assert_eq!(report.checked, 0);
+    assert_eq!(
+        movement_count(id, "nova").await? + movement_count(id, "lida").await?,
+        before
+    );
+    let other = case(&w, OTHER_CASE_NUMBER, &w.lawyer).await?;
+    let mut other_sealed = other.clone();
+    other_sealed.seal(w.admin.id).await?;
+    assert!(
+        process_monitoring::enable(w.firm.id, w.admin.id, &other_sealed, "fake")
+            .await
+            .is_err()
+    );
+    let candidates = process_monitoring::candidate_cases(w.admin.id, w.firm.id).await?;
+    assert!(candidates.iter().all(|(case_id, _)| *case_id != other_sealed.id));
 
-    // Only the admin (who sees every case) is notified; the invisible responsible lawyer is not, and no title leaks.
-    assert_eq!(report.notified, 1);
-    assert!(notifications(w.lawyer.id).await?.is_empty());
+    // Nobody was notified after the seal, and no title leaks.
+    assert_eq!(notifications(w.lawyer.id).await?.len(), lawyer_before);
     let sent = notifications(w.admin.id).await?;
-    assert_eq!(sent.len(), 1);
-    assert!(!sent[0].1.contains("sigiloso"));
+    assert_eq!(sent.len(), admin_before);
+    assert!(sent.iter().all(|(_, body)| !body.contains("sigiloso")));
 
     // Outside the allow-list every route is a plain 404.
     let (_, revision) = monitor_of(sealed.id).await?;
@@ -552,7 +576,6 @@ async fn export_includes_only_non_sealed_cases_and_member_removal_cuts_reference
         contact_id: Some(contact.id),
     })
     .await?;
-    sealed.seal(w.admin.id).await?;
     let open_monitor = process_monitoring::enable(w.firm.id, w.admin.id, &open, "fake").await?;
     process_monitoring::enable(w.firm.id, w.admin.id, &sealed, "fake").await?;
     let fake = FakeProcessDataSource::new();
@@ -560,6 +583,8 @@ async fn export_includes_only_non_sealed_cases_and_member_removal_cuts_reference
     fake.add(OTHER_DIGITS, movement("s-1", 1_790_000_000, SECRET_TEXT));
     let (limiter, _) = limiter();
     Box::pin(process_monitoring::sweep(&*fake, &limiter)).await?;
+    // Sealed after it was monitored (a sealed case cannot be enabled any more): its movements stay out of the export.
+    sealed.seal(w.admin.id).await?;
 
     let package = build_contact_export_package(w.firm.id, contact.id).await?;
     assert_eq!(package.process_movements.len(), 1);
@@ -722,4 +747,26 @@ fn llm_scanned_paths_never_touch_movements_and_the_module_has_no_llm_or_datajud_
     }
     let agents = fs::read_dir(root.join("src/services/agents")).expect("agents").count();
     assert_eq!(agents, 2, "src/services/agents stays exactly 2 files");
+}
+
+#[laravel::test]
+async fn the_status_list_keeps_every_monitor_even_past_five_hundred_cases(app: Application) -> laravel::Result<()> {
+    let w = world(&app).await?;
+    // 505 newer-or-older filler cases the admin can see; the monitored case is the last one created.
+    for index in 0..505 {
+        create!(LegalCase::factory() { firm_id: w.firm.id, title: format!("Filler {index}") }).await?;
+    }
+    let monitored = case(&w, CASE_NUMBER, &w.lawyer).await?;
+    let id = process_monitoring::enable(w.firm.id, w.admin.id, &monitored, "fake").await?;
+
+    let views = process_monitoring::monitors_visible_to(w.admin.id, w.firm.id).await?;
+    assert_eq!(views.len(), 1);
+    assert_eq!(views[0].id, id);
+    assert!(
+        process_monitoring::monitors_visible_to(w.colaborador.id, w.firm.id)
+            .await?
+            .len()
+            <= 1
+    );
+    Ok(())
 }

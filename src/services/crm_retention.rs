@@ -400,13 +400,15 @@ async fn process(
     )
     .update()
     .await?;
+    // A document under a legal hold (#65), or whose retention period has not ended, survives the purge: only its link
+    // to the lead is cut, like a document with a retention obligation.
     let erased_vault_paths = if !client {
         let version_paths = query!(
             "SELECT v.storage_path
              FROM vault_document_versions v
              JOIN vault_documents d ON d.firm_id = v.firm_id AND d.id = v.document_id
              WHERE d.firm_id = {firm_id} AND d.contact_id = {contact_id}
-               AND NOT d.retention_obligation AND v.erased_at IS NULL
+               AND NOT (d.retention_obligation OR d.legal_hold OR COALESCE(d.retention_ends_on >= (now() AT TIME ZONE 'America/Sao_Paulo')::date, FALSE)) AND v.erased_at IS NULL
              FOR UPDATE OF v"
         )
         .select_as::<(Option<String>,)>()
@@ -428,7 +430,7 @@ async fn process(
              FROM vault_documents d
              WHERE v.firm_id = d.firm_id AND v.document_id = d.id
                AND d.firm_id = {firm_id} AND d.contact_id = {contact_id}
-               AND NOT d.retention_obligation AND v.erased_at IS NULL"
+               AND NOT (d.retention_obligation OR d.legal_hold OR COALESCE(d.retention_ends_on >= (now() AT TIME ZONE 'America/Sao_Paulo')::date, FALSE)) AND v.erased_at IS NULL"
         )
         .update()
         .await?;
@@ -438,17 +440,17 @@ async fn process(
         let mut doc_paths = query!(
             "UPDATE vault_documents
              SET contact_id = NULL,
-                 title_encrypted = CASE WHEN NOT retention_obligation THEN '' ELSE title_encrypted END,
-                 data_key_encrypted = CASE WHEN NOT retention_obligation THEN '' ELSE data_key_encrypted END,
-                 digitized_by_name_encrypted = CASE WHEN NOT retention_obligation THEN NULL ELSE digitized_by_name_encrypted END,
-                 digitization_process_encrypted = CASE WHEN NOT retention_obligation THEN NULL ELSE digitization_process_encrypted END,
-                 legal_hold_reason_encrypted = CASE WHEN NOT retention_obligation THEN NULL ELSE legal_hold_reason_encrypted END,
-                 lifecycle_state = CASE WHEN NOT retention_obligation THEN 'descartado' ELSE lifecycle_state END,
-                 deleted_at = CASE WHEN NOT retention_obligation THEN COALESCE(deleted_at, now()) ELSE deleted_at END,
-                 erased_at = CASE WHEN NOT retention_obligation THEN COALESCE(erased_at, now()) ELSE erased_at END,
+                 title_encrypted = CASE WHEN NOT (retention_obligation OR legal_hold OR COALESCE(retention_ends_on >= (now() AT TIME ZONE 'America/Sao_Paulo')::date, FALSE)) THEN '' ELSE title_encrypted END,
+                 data_key_encrypted = CASE WHEN NOT (retention_obligation OR legal_hold OR COALESCE(retention_ends_on >= (now() AT TIME ZONE 'America/Sao_Paulo')::date, FALSE)) THEN '' ELSE data_key_encrypted END,
+                 digitized_by_name_encrypted = CASE WHEN NOT (retention_obligation OR legal_hold OR COALESCE(retention_ends_on >= (now() AT TIME ZONE 'America/Sao_Paulo')::date, FALSE)) THEN NULL ELSE digitized_by_name_encrypted END,
+                 digitization_process_encrypted = CASE WHEN NOT (retention_obligation OR legal_hold OR COALESCE(retention_ends_on >= (now() AT TIME ZONE 'America/Sao_Paulo')::date, FALSE)) THEN NULL ELSE digitization_process_encrypted END,
+                 legal_hold_reason_encrypted = CASE WHEN NOT (retention_obligation OR legal_hold OR COALESCE(retention_ends_on >= (now() AT TIME ZONE 'America/Sao_Paulo')::date, FALSE)) THEN NULL ELSE legal_hold_reason_encrypted END,
+                 lifecycle_state = CASE WHEN NOT (retention_obligation OR legal_hold OR COALESCE(retention_ends_on >= (now() AT TIME ZONE 'America/Sao_Paulo')::date, FALSE)) THEN 'descartado' ELSE lifecycle_state END,
+                 deleted_at = CASE WHEN NOT (retention_obligation OR legal_hold OR COALESCE(retention_ends_on >= (now() AT TIME ZONE 'America/Sao_Paulo')::date, FALSE)) THEN COALESCE(deleted_at, now()) ELSE deleted_at END,
+                 erased_at = CASE WHEN NOT (retention_obligation OR legal_hold OR COALESCE(retention_ends_on >= (now() AT TIME ZONE 'America/Sao_Paulo')::date, FALSE)) THEN COALESCE(erased_at, now()) ELSE erased_at END,
                  updated_at = now()
              WHERE firm_id = {firm_id} AND contact_id = {contact_id}
-             RETURNING CASE WHEN NOT retention_obligation THEN storage_path ELSE NULL END"
+             RETURNING CASE WHEN NOT (retention_obligation OR legal_hold OR COALESCE(retention_ends_on >= (now() AT TIME ZONE 'America/Sao_Paulo')::date, FALSE)) THEN storage_path ELSE NULL END"
         )
         .select_as::<(Option<String>,)>()
         .await?;

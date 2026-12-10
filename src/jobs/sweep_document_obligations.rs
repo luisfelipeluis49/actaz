@@ -13,7 +13,11 @@ impl SweepDocumentObligations {
     pub async fn handle(self) -> laravel::Result<()> {
         let report = Box::pin(document_obligations::sweep(laravel::now().timestamp())).await?;
 
+        // Signature requests stuck in `sending` (#67): marked failed so the member can create a new one.
+        let stale_signatures = Box::pin(crate::services::signing::sweep_stale_sending()).await?;
+
         tracing::info!(
+            stale_signatures,
             claimed = report.claimed,
             notified = report.notified,
             "document obligation sweep finished"

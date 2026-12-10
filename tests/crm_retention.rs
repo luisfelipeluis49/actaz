@@ -1306,3 +1306,58 @@ async fn merged_lead_retention_uses_moved_interaction_and_opposing_party(app: Ap
         .await;
     Ok(())
 }
+
+#[laravel::test]
+async fn erasing_a_lead_keeps_documents_under_legal_hold_or_inside_their_retention(
+    app: Application,
+) -> laravel::Result<()> {
+    let firm_id = seed(&app).await?;
+    let actor = member("admin").await?;
+    let _disk = laravel::storage::fake(app::config::filesystems::VAULT_DISK)?;
+    let (lead, _) = contact(firm_id, "open").await?;
+    let mut ids = Vec::new();
+    for title in ["Sem trava", "Em litígio", "Guarda vigente"] {
+        let document = app::services::vault::store_bytes(
+            firm_id,
+            app::services::vault::NewDocument {
+                title,
+                kind: "other",
+                legal_case_id: None,
+                contact_id: Some(lead),
+                uploaded_by_id: Some(actor.id),
+                retention_obligation: false,
+                source_filing_proof_id: None,
+                record_upload: true,
+            },
+            b"%PDF-1.7\n%binary\n%%EOF".to_vec(),
+        )
+        .await?;
+        ids.push(document.id);
+    }
+    let (held, inside) = (ids[1], ids[2]);
+    query!("UPDATE vault_documents SET legal_hold = TRUE WHERE id = {held}")
+        .update()
+        .await?;
+    query!("UPDATE vault_documents SET retention_ends_on = CURRENT_DATE + 30 WHERE id = {inside}")
+        .update()
+        .await?;
+
+    assert!(request_erasure(firm_id, lead, actor.id).await?);
+
+    let erased = |id: i64| async move {
+        Ok::<bool, laravel::Error>(
+            query!("SELECT erased_at IS NOT NULL FROM vault_documents WHERE id = {id}")
+                .scalar::<bool>()
+                .await?
+                .unwrap_or(false),
+        )
+    };
+    assert!(erased(ids[0]).await?);
+    assert!(!erased(held).await?, "legal hold (#65) blocks the lead purge");
+    assert!(!erased(inside).await?, "an unfinished retention period blocks it too");
+    let unlinked = query!("SELECT count(*) FROM vault_documents WHERE id IN ({held}, {inside}) AND contact_id IS NULL")
+        .scalar::<i64>()
+        .await?;
+    assert_eq!(unlinked, Some(2), "the link to the erased lead is still cut");
+    Ok(())
+}

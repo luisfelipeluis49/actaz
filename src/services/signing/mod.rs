@@ -39,6 +39,8 @@ pub const SUBJECT_TYPE: &str = "SignatureRequest";
 pub const SIGNED_REASON: &str = "Assinatura eletrônica concluída pelo provedor (#67)";
 const SCRUBBED: &str = "[removido]";
 const PDF_MIME: &str = "application/pdf";
+/// A request claimed for sending (`sending`) for longer than this is abandoned: its sender crashed before the provider call.
+pub const STALE_SENDING_MINUTES: i32 = 15;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -231,6 +233,34 @@ fn validate_signers(signers: &[NewSigner<'_>]) -> laravel::Result<()> {
     Ok(())
 }
 
+/// A Vault document with an open signature request (`pending`, `sending` or `sent`) is frozen: a lifecycle change, a
+/// new version, a restore, a reopening or a deletion would make the request's pinned bytes stale, and the signed PDF
+/// would be discarded when the provider calls back. Callers hold the document's row lock, and
+/// [`create`] and `finalize_signed` take the same lock, so the check and the change cannot interleave.
+pub async fn ensure_no_open_request_in(
+    tx: &mut AnyTransaction<'_>,
+    firm_id: i64,
+    document_id: i64,
+) -> laravel::Result<()> {
+    let open = tx
+        .query(
+            "SELECT EXISTS(SELECT 1 FROM signature_requests
+                WHERE firm_id = $1 AND vault_document_id = $2 AND status IN ('pending', 'sending', 'sent'))",
+        )
+        .bind(firm_id)
+        .bind(document_id)
+        .scalar::<bool>()
+        .await?
+        .unwrap_or(false);
+    if open {
+        return Err(invalid(
+            "document",
+            "Este documento tem uma solicitação de assinatura em aberto. Cancele ou conclua a solicitação antes de alterá-lo.",
+        ));
+    }
+    Ok(())
+}
+
 /// Reads a request without a lock (status checks that do not gate a mutation).
 async fn read_request(firm_id: i64, id: i64) -> laravel::Result<RequestRow> {
     query!(
@@ -333,6 +363,31 @@ async fn load_signers(firm_id: i64, request_id: i64) -> laravel::Result<Vec<(Str
         .collect())
 }
 
+/// The contact a signer belongs to, always of `firm_id`. An explicit id must exist in the firm (else a validation error,
+/// never a hint about other firms); with none, the oldest non-anonymized contact with the same e-mail is used.
+async fn resolve_signer_contact(
+    firm_id: i64,
+    explicit: Option<i64>,
+    email_lower: &str,
+) -> laravel::Result<Option<i64>> {
+    if let Some(contact_id) = explicit {
+        let found = query!("SELECT id FROM contacts WHERE firm_id = {firm_id} AND id = {contact_id}")
+            .scalar::<i64>()
+            .await?;
+        return match found {
+            Some(id) => Ok(Some(id)),
+            None => Err(invalid("signers", "Contato do signatário não encontrado.")),
+        };
+    }
+    query!(
+        "SELECT id FROM contacts
+            WHERE firm_id = {firm_id} AND anonymized_at IS NULL AND lower(email) = {email_lower}
+            ORDER BY id LIMIT 1"
+    )
+    .scalar::<i64>()
+    .await
+}
+
 /// Creates a pending request. The pinned SHA-256 and version number are the ones the member reviews before sending.
 pub async fn create(
     firm_id: i64,
@@ -350,6 +405,10 @@ pub async fn create(
         ));
     }
     let signer_count = signers.len();
+    let plain_emails: Vec<String> = signers
+        .iter()
+        .map(|signer| signer.email.trim().to_lowercase())
+        .collect();
 
     Box::pin(db::transaction(async |_| {
         let Some(doc) = lock_document(firm_id, document_id).await? else {
@@ -382,7 +441,9 @@ pub async fn create(
 
         for (index, (name, email, contact_id)) in sealed_signers.iter().enumerate() {
             let position = i32::try_from(index + 1).map_err(|_| laravel::abort(500))?;
-            let contact_id = *contact_id;
+            // Link the signer to a contact of the SAME firm, so merge, erasure and LGPD export follow it: the contact the
+            // caller named, else the one whose e-mail matches.
+            let contact_id = resolve_signer_contact(firm_id, *contact_id, plain_emails[index].as_str()).await?;
             query!(
                 "INSERT INTO signature_signers (firm_id, request_id, position, name_encrypted, email_encrypted, contact_id)
                     VALUES ({firm_id}, {id}, {position}, {name}, {email}, {contact_id})"
@@ -581,13 +642,60 @@ async fn mark_failed_in_tx(
     log_event(firm_id, id, reason, Some(from), Some(failed), actor_user_id).await
 }
 
+/// Marks every request stuck in `sending` for longer than [`STALE_SENDING_MINUTES`] as `failed` (terminal), logging the
+/// `envio_expirado` event. Idempotent: a request that moved on in the meantime is skipped under its row lock.
+pub async fn sweep_stale_sending() -> laravel::Result<u64> {
+    let minutes = STALE_SENDING_MINUTES;
+    let stale = query!(
+        "SELECT firm_id, id FROM signature_requests
+            WHERE status = 'sending' AND updated_at < now() - make_interval(mins => {minutes})
+            ORDER BY id LIMIT 500"
+    )
+    .select_as::<(i64, i64)>()
+    .await?;
+    let mut failed = 0_u64;
+    for (firm_id, id) in stale {
+        let marked = Box::pin(db::transaction(async |_| {
+            let row = lock_request(firm_id, id).await?;
+            let still_stale = row.status == STATUS_SENDING
+                && query!(
+                    "SELECT updated_at < now() - make_interval(mins => {minutes})
+                        FROM signature_requests WHERE firm_id = {firm_id} AND id = {id}"
+                )
+                .scalar::<bool>()
+                .await?
+                .unwrap_or(false);
+            if !still_stale {
+                return Ok(false);
+            }
+            mark_failed_in_tx(firm_id, id, STATUS_SENDING, "envio_expirado", None).await?;
+            Ok(true)
+        }))
+        .await?;
+        if marked {
+            failed += 1;
+        }
+    }
+    Ok(failed)
+}
+
 /// Cancels a pending or sent request. A sent request is cancelled locally only: the provider-side cancellation is a
 /// known gap (see the PR body).
 pub async fn cancel(firm_id: i64, actor_user_id: i64, id: i64, expected_revision: i64) -> laravel::Result<()> {
     Box::pin(db::transaction(async |_| {
         let row = lock_request(firm_id, id).await?;
         check_revision(&row, expected_revision)?;
-        if row.status != STATUS_PENDING && row.status != STATUS_SENT {
+        // A `sending` request is cancellable only once it is stale: a crash between the claim and the provider call
+        // leaves it there, and a live send still owns it for a few minutes.
+        let stale_sending = row.status == STATUS_SENDING
+            && query!(
+                "SELECT updated_at < now() - make_interval(mins => {STALE_SENDING_MINUTES})
+                    FROM signature_requests WHERE firm_id = {firm_id} AND id = {id}"
+            )
+            .scalar::<bool>()
+            .await?
+            .unwrap_or(false);
+        if row.status != STATUS_PENDING && row.status != STATUS_SENT && !stale_sending {
             return Err(conflict("Esta solicitação já foi encerrada."));
         }
         let cancelled = STATUS_CANCELLED;
@@ -869,7 +977,7 @@ pub async fn scrub_document_in(tx: &mut AnyTransaction<'_>, firm_id: i64, docume
 pub async fn scrub_contact_in(tx: &mut AnyTransaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<()> {
     let scrubbed = laravel::crypt::encrypt_string(SCRUBBED)?;
     tx.query(
-        "UPDATE signature_signers SET name_encrypted = $3, email_encrypted = $3, contact_id = NULL
+        "UPDATE signature_signers SET name_encrypted = $3, email_encrypted = $3, contact_id = NULL, pii_scrubbed_at = COALESCE(pii_scrubbed_at, now())
             WHERE firm_id = $1 AND contact_id = $2",
     )
     .bind(firm_id)

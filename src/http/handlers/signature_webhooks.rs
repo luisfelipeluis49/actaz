@@ -21,6 +21,15 @@ fn query_param(query: &str, key: &str) -> String {
     String::new()
 }
 
+/// The request target for logs: the path only. The `secret` query parameter authenticates the callback and must
+/// never reach a log line.
+pub fn redacted_target(path: &str, query: Option<&str>) -> String {
+    match query {
+        Some(_) => format!("{path}?[redacted]"),
+        None => path.to_string(),
+    }
+}
+
 pub async fn zapsign(
     config: Section<SignaturesConfig>,
     override_signer: Inject<SignerOverride>,
@@ -34,6 +43,21 @@ pub async fn zapsign(
         return Err(laravel::abort(404));
     }
     let signer = signing::resolve_signer(&override_signer, &config)?.ok_or_else(|| laravel::abort(404))?;
-    signing::handle_callback(provider_ref, &secret, &signer).await?;
+    if let Err(err) = signing::handle_callback(provider_ref, &secret, &signer).await {
+        tracing::warn!(target_uri = %redacted_target(request.uri().path(), request.uri().query()), "signature callback rejected");
+        return Err(err);
+    }
     Ok(Json(json!({ "received": true })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_callback_secret_is_never_in_the_logged_target() {
+        let logged = redacted_target("/webhooks/assinaturas/zapsign", Some("secret=abc123"));
+        assert!(!logged.contains("abc123") && !logged.contains("secret"));
+        assert_eq!(logged, "/webhooks/assinaturas/zapsign?[redacted]");
+    }
 }
