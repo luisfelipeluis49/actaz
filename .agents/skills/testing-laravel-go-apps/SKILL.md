@@ -3,6 +3,8 @@ name: testing-laravel-go-apps
 description: Writes straightforward, high-signal tests for Laravel for Go applications using HTTP feature tests, subsystem fakes, and direct tests for jobs, listeners, and scheduled logic. Use when adding or updating tests under tests/.
 ---
 
+> Copied from the `laravel new --go` scaffold (Laravel CLI 0.3.1) for `go.laravel.com v0.3.0`.
+
 > **ActaZ note:** this application's module path is `github.com/luisfelipeluis49/actaz`, so wherever the framework docs and examples import `app/...`, import `github.com/luisfelipeluis49/actaz/...` instead. Rust files under `src/` are the read-only oracle until the cutover (docs/adr/0077-laravel-go-toolchain.md).
 
 # Testing Laravel for Go Applications

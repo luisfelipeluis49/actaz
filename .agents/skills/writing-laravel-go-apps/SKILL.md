@@ -3,6 +3,8 @@ name: writing-laravel-go-apps
 description: Builds and refactors Laravel for Go application code using the installed framework's Markdown documentation, resource-oriented handlers, and idiomatic Laravel for Go patterns. Use when adding features, routes, handlers, models, migrations, validation, jobs, mail, events, scheduling, or any backend application code.
 ---
 
+> Copied from the `laravel new --go` scaffold (Laravel CLI 0.3.1) for `go.laravel.com v0.3.0`.
+
 > **ActaZ note:** this application's module path is `github.com/luisfelipeluis49/actaz`, so wherever the framework docs and examples import `app/...`, import `github.com/luisfelipeluis49/actaz/...` instead. Rust files under `src/` are the read-only oracle until the cutover (docs/adr/0077-laravel-go-toolchain.md).
 
 # Writing Laravel for Go Applications

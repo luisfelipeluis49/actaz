@@ -88,6 +88,18 @@ class CounterTests(unittest.TestCase):
         self.assertEqual(self.long_count(sig + lit + "\treturn nil\n}\n", ".go"), 1)
         self.assertEqual(self.long_count("func a[T any](v []T) {\n\tg(v)\n}\n", ".go"), 0)
 
+    def test_go_generic_method_and_generic_signatures(self):
+        body = "\tx := 1\n" * 19
+        method = "func (s *S[T]) M() {\n" + body + "}\n"
+        ret_map = "func f[K comparable, V any](m map[K]V) map[string]interface{} {\n" + body + "}\n"
+        self.assertEqual(self.long_count(method, ".go"), 1)
+        self.assertEqual(self.long_count(ret_map, ".go"), 1)
+
+    def test_go_function_returning_a_func_type(self):
+        text = "func f() func() {\n" + "\tx := 1\n" * 19 + "}\n"
+        self.assertEqual(self.long_count(text, ".go"), 1)
+        self.assertEqual(self.long_count("func g() func() {\n\treturn nil\n}\n", ".go"), 0)
+
     def test_go_declaration_without_body_is_skipped(self):
         self.assertEqual(self.long_count("func asm(x int) int\n" + "var y = 1\n" * 30, ".go"), 0)
 

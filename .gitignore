@@ -20,8 +20,3 @@ __pycache__/
 
 # Go
 /actaz
-/app
-/app.exe
-/coverage.out
-/storage/framework/air
-/storage/framework/air-queue

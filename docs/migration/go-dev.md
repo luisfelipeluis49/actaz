@@ -1,39 +1,34 @@
-# Go development quick reference
+# Go development
 
-Go port of ActaZ on laravel-go `go.laravel.com v0.3.0` ([ADR 0077](../adr/0077-laravel-go-toolchain.md)). The Rust app is still the oracle: use `make check` for Rust, `make check-go` for Go.
+Go port of ActaZ on `go.laravel.com v0.3.0` ([ADR 0077](../adr/0077-laravel-go-toolchain.md)). The Rust app is the oracle until CUTOVER: `make check` for Rust, `make check-go` for Go.
 
-## One-time setup
-
-Go 1.27.5, golangci-lint v2.16.0 and govulncheck v1.11.0: see "Local toolchain setup" in the ADR. Then:
+## Setup (no sudo)
 
 ```sh
-nvm use 24.15.0 && npm ci
-createdb actaz_go_<n>        # a private database; never use `actaz`
+# Go 1.27.5 from the official tarball; verify the sha256 listed at https://go.dev/dl/
+cd "$(mktemp -d)" && curl -sSLO https://go.dev/dl/go1.27.5.linux-amd64.tar.gz
+mkdir -p ~/.local/go-1.27.5.tmp && tar -C ~/.local/go-1.27.5.tmp -xzf go1.27.5.linux-amd64.tar.gz
+mv ~/.local/go-1.27.5.tmp/go ~/.local/go-1.27.5 && rmdir ~/.local/go-1.27.5.tmp
+export GOROOT=$HOME/.local/go-1.27.5 PATH=$HOME/.local/go-1.27.5/bin:$HOME/go/bin:$PATH GOTOOLCHAIN=local
+
+make tools-go    # golangci-lint and govulncheck at the versions pinned in the Makefile
+```
+
+A Go older than 1.27 also works: the `toolchain` line in `go.mod` makes it download go1.27.5.
+
+## Tests
+
+Tests need PostgreSQL and a role with `CREATEDB`; they build `<db>_test_<n>` copies and never touch the database `DATABASE_URL` names. Use a private database, never `actaz`:
+
+```sh
+createdb actaz_go_<n>
 export DATABASE_URL='postgres://<you>@localhost/actaz_go_<n>?host=/var/run/postgresql'
 ```
 
-The role needs `CREATEDB`: tests build `actaz_go_<n>_test_<k>` copies. Never read or print `.env`; the framework loads it by itself and a shell `DATABASE_URL` wins over it.
-
-## Commands
-
-| Task | Command |
-| --- | --- |
-| Whole Go gate | `make check-go` |
-| Format (check) | `find . \( -path ./node_modules -o -path ./target \) -prune -o -name '*.go' -print \| xargs gofmt -l` |
-| Lint | `golangci-lint run` (config `.golangci.yml`) |
-| Vet | `go vet ./...` |
-| Vulnerabilities | `govulncheck ./...` |
-| Tests | `go test -race ./...` (needs `DATABASE_URL` and gcc) |
-| File size and function length | `python3 scripts/stylus-guard.py` (Rust, TS and Go) |
-| Run the app | `APP_KEY=... SERVER_PORT=18099 go run .` (port 8000 belongs to the owner) |
-| Health | `GET /up` (framework), `GET /api/health` |
-| Framework docs | `.agents/skills/writing-laravel-go-apps/scripts/docs-path.sh` |
-
-`APP_KEY` can be any `base64:` 32-byte value for a throwaway run, for example `base64:$(head -c32 /dev/urandom | base64)`.
+Never read or print `.env`; the framework loads it itself and a shell `DATABASE_URL` wins. Run the app on a spare port (`SERVER_PORT=18099`; 8000 is the owner's) with any `APP_KEY=base64:<32 random bytes>`. The framework's health route is `GET /up`.
 
 ## Conventions
 
-- Module path `github.com/luisfelipeluis49/actaz`; read `app/...` imports in framework docs and skills accordingly.
-- Skills: `.agents/skills/writing-laravel-go-apps`, `testing-laravel-go-apps`, `upgrading-laravel-go`. The generically named Rust skills (`database-and-models`, `auth-and-authorization`, ...) keep their Rust content until their Go versions are ported in later waves.
-- New code obeys the Stylus limits from the first commit: files at most 500 lines, functions at most 20 lines. Go has no baseline entries.
-- Every package that holds routes, jobs, listeners, commands or features must be listed in `bootstrap.Options` (the framework scans nothing).
+- Framework docs: `.agents/skills/writing-laravel-go-apps/scripts/docs-path.sh`. Skills `writing-`, `testing-` and `upgrading-laravel-go` are in `.agents/skills/`; the generically named Rust skills keep their Rust content until their Go versions are ported.
+- New code obeys the Stylus limits from the first commit (Go has no baseline entries).
+- The framework scans nothing: a job, listener, command or feature must be listed in `bootstrap.Options`.

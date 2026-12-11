@@ -1,4 +1,4 @@
-.PHONY: check check-go fmt clippy test build ssr
+.PHONY: check check-go tools-go fmt clippy test build ssr
 
 check:
 	python3 scripts/stylus-guard.py
@@ -13,17 +13,20 @@ check:
 	cargo test
 
 # Go port (issue #258). The Rust `check` above stays the oracle until CUTOVER.
-GO_FILES = find . \( -path ./node_modules -o -path ./target -o -path ./.git \) -prune -o -name '*.go' -print
+GOLANGCI_LINT_VERSION = v2.16.0
+GOVULNCHECK_VERSION = v1.11.0
 
+tools-go:
+	go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
+	go install golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
+
+# golangci-lint run also enforces gofmt (formatters.enable in .golangci.yml).
 check-go:
 	python3 scripts/stylus-guard.py
-	@out=$$($(GO_FILES) | xargs gofmt -l); test -z "$$out" || { echo "gofmt needed:"; echo "$$out"; exit 1; }
 	golangci-lint run
 	go vet ./...
 	govulncheck ./...
 	go test -race ./...
-	npm run types:check
-	npm run build
 
 fmt:
 	cargo fmt

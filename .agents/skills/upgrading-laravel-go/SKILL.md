@@ -3,6 +3,8 @@ name: upgrading-laravel-go
 description: Upgrades a Laravel for Go application to the latest (or a specified) go.laravel.com release, reads the new version's bundled upgrade guide, applies all applicable breaking-change migrations, and verifies the build and test suite. Use when asked to upgrade, update, or bump Laravel for Go / go.laravel.com.
 ---
 
+> Copied from the `laravel new --go` scaffold (Laravel CLI 0.3.1) for `go.laravel.com v0.3.0`.
+
 > **ActaZ note:** this application's module path is `github.com/luisfelipeluis49/actaz`, so wherever the framework docs and examples import `app/...`, import `github.com/luisfelipeluis49/actaz/...` instead. Rust files under `src/` are the read-only oracle until the cutover (docs/adr/0077-laravel-go-toolchain.md).
 
 # Upgrading Laravel for Go

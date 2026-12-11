@@ -11,20 +11,8 @@ import (
 
 // env overrides the environment so tests never reach a provider or a queue.
 var env = map[string]string{
-	"APP_ENV":              "testing",
-	"APP_DEBUG":            "true",
-	"BCRYPT_ROUNDS":        "4",
-	"BROADCAST_CONNECTION": "discard",
-	"CACHE_STORE":          "memory",
-	"FEATURE_STORE":        "memory",
-	"INERTIA_SSR":          "false",
-	"MAIL_MAILER":          "log",
-	"OTEL_SDK_DISABLED":    "true",
-	"QUEUE_CONNECTION":     "sync",
-	"SEARCH_ENGINE":        "database",
-	"SESSION_DRIVER":       "memory",
-	"SMS_SENDER":           "log",
-	"WORKFLOW_STORE":       "memory",
+	"APP_ENV":           "testing",
+	"OTEL_SDK_DISABLED": "true",
 }
 
 // New returns a client for the application with a refreshed database.

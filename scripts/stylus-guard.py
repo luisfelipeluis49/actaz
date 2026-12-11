@@ -89,7 +89,8 @@ _WS = re.compile(r"\s*")
 RUST_FN = re.compile(r"\bfn\s+\w+")
 RUST_STOP = re.compile(r"[()\[\]{};]")
 GO_FN = re.compile(r"^func\b", re.M)
-GO_STOP = re.compile(r"[()\[\]{};]")
+# Go signatures may contain `struct{...}` and `interface{...}` types, whose braces
+# are not the function body; skip a `{` that directly follows either keyword.
 GO_TYPE_BRACE = re.compile(r"\b(?:struct|interface)\s*$")
 TS_FN = re.compile(r"\bfunction\b[^(){};]*\(")
 TS_ARROW = re.compile(r"\b(?:const|let|var)\s+\w+\s*(?::[^;]*?)?=(?!>)\s*"
@@ -129,23 +130,12 @@ def match_close(text, i, open_char):
     return len(text)
 
 
-def rust_body_start(text, i):
-    depth = 0
-    for m in RUST_STOP.finditer(text, i):
-        c = m.group()
-        if c in "([":
-            depth += 1
-        elif c in ")]":
-            depth -= 1
-        elif depth == 0:
-            return m.start() if c == "{" else None
-    return None
-
-
-def go_body_start(text, i):
+def body_start(text, i, go=False):
+    """Offset of the `{` that opens the body of the function whose signature
+    starts at i, or None for a declaration (`;` first)."""
     depth, pos = 0, i
     while True:
-        m = GO_STOP.search(text, pos)
+        m = RUST_STOP.search(text, pos)
         if not m:
             return None
         c, pos = m.group(), m.end()
@@ -154,7 +144,7 @@ def go_body_start(text, i):
         elif c in ")]":
             depth -= 1
         elif depth == 0 and c == "{":
-            if not GO_TYPE_BRACE.search(text, i, m.start()):
+            if not (go and GO_TYPE_BRACE.search(text, i, m.start())):
                 return m.start()
             pos = match_close(text, m.start(), "{")
         elif depth == 0 and c == ";":
@@ -180,14 +170,14 @@ def ts_body_start(text, i):
 
 def rust_spans(text):
     for m in RUST_FN.finditer(text):
-        body = rust_body_start(text, m.end())
+        body = body_start(text, m.end())
         if body is not None:
             yield m.start(), match_close(text, body, "{")
 
 
 def go_spans(text):
     for m in GO_FN.finditer(text):
-        body = go_body_start(text, m.end())
+        body = body_start(text, m.end(), go=True)
         if body is not None:
             yield m.start(), match_close(text, body, "{")
 
