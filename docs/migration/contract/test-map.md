@@ -340,15 +340,15 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/court_calendar_2027.rs` | 166 | `sao_paulo_city_holidays_are_covered_at_the_three_courts` | LAW-DEADLINES | domain |  | |
 | `tests/court_calendar_2027.rs` | 202 | `reseeding_turns_the_25_suggestions_into_revisions` | LAW-DEADLINES | contract |  | |
 | `tests/court_calendar_2027.rs` | 262 | `seeded_state_and_city_holidays_are_civil_and_old_rows_get_a_revision` | LAW-DEADLINES | contract |  | |
-| `tests/court_calendar_engine.rs` | 82 | `deadline_crossing_a_tjsp_local_holiday_skips_it` | LAW-DEADLINES | domain |  | |
-| `tests/court_calendar_engine.rs` | 125 | `a_suspension_range_stops_counting_but_not_publication` | LAW-DEADLINES | domain |  | |
-| `tests/court_calendar_engine.rs` | 174 | `an_outage_on_the_end_day_postpones_only_the_end_day` | LAW-DEADLINES | domain |  | |
-| `tests/court_calendar_engine.rs` | 188 | `an_outage_on_the_start_day_postpones_only_the_start_day` | LAW-DEADLINES | domain |  | |
-| `tests/court_calendar_engine.rs` | 203 | `an_outage_in_the_middle_of_the_period_is_still_counted` | LAW-DEADLINES | domain |  | |
-| `tests/court_calendar_engine.rs` | 220 | `partial_hours_on_a_weekend_have_no_effect` | LAW-DEADLINES | domain |  | |
-| `tests/court_calendar_engine.rs` | 243 | `a_year_without_a_complete_calendar_is_flagged` | LAW-DEADLINES | domain |  | |
-| `tests/court_calendar_engine.rs` | 274 | `a_court_without_a_complete_year_keeps_the_missing_calendar_warning` | LAW-DEADLINES | domain |  | |
-| `tests/court_calendar_engine.rs` | 287 | `records_specific_entries_are_not_applied_but_reported` | LAW-DEADLINES | domain |  | |
+| `tests/court_calendar_engine.rs` | 82 | `deadline_crossing_a_tjsp_local_holiday_skips_it` | LAW-DEADLINES | domain | `support/deadlines/court_calendar_engine_test.go::TestDeadlineCrossingATJSPLocalHolidaySkipsIt` |  |
+| `tests/court_calendar_engine.rs` | 125 | `a_suspension_range_stops_counting_but_not_publication` | LAW-DEADLINES | domain | `support/deadlines/court_calendar_engine_test.go::TestASuspensionRangeStopsCountingButNotPublication` |  |
+| `tests/court_calendar_engine.rs` | 174 | `an_outage_on_the_end_day_postpones_only_the_end_day` | LAW-DEADLINES | domain | `support/deadlines/court_calendar_engine_test.go::TestAnOutageOnTheEndDayPostponesOnlyTheEndDay` |  |
+| `tests/court_calendar_engine.rs` | 188 | `an_outage_on_the_start_day_postpones_only_the_start_day` | LAW-DEADLINES | domain | `support/deadlines/court_calendar_engine_test.go::TestAnOutageOnTheStartDayPostponesOnlyTheStartDay` |  |
+| `tests/court_calendar_engine.rs` | 203 | `an_outage_in_the_middle_of_the_period_is_still_counted` | LAW-DEADLINES | domain | `support/deadlines/court_calendar_engine_test.go::TestAnOutageInTheMiddleOfThePeriodIsStillCounted` |  |
+| `tests/court_calendar_engine.rs` | 220 | `partial_hours_on_a_weekend_have_no_effect` | LAW-DEADLINES | domain | `support/deadlines/court_calendar_engine_test.go::TestPartialHoursOnAWeekendHaveNoEffect` |  |
+| `tests/court_calendar_engine.rs` | 243 | `a_year_without_a_complete_calendar_is_flagged` | LAW-DEADLINES | domain | `support/deadlines/court_calendar_engine_test.go::TestAYearWithoutACompleteCalendarIsFlagged` |  |
+| `tests/court_calendar_engine.rs` | 274 | `a_court_without_a_complete_year_keeps_the_missing_calendar_warning` | LAW-DEADLINES | domain | `support/deadlines/court_calendar_engine_test.go::TestACourtWithoutACompleteYearKeepsTheMissingCalendarWarning` |  |
+| `tests/court_calendar_engine.rs` | 287 | `records_specific_entries_are_not_applied_but_reported` | LAW-DEADLINES | domain | `support/deadlines/court_calendar_engine_test.go::TestRecordsSpecificEntriesAreNotAppliedButReported` |  |
 | `tests/court_credentials.rs` | 89 | `storing_a_credential_encrypts_it_at_rest_and_logs_no_values` | LAW-CASES | contract | `tests/feature/court_credentials_test.go::TestStoringACredentialEncryptsItAtRestAndLogsNoValues` |  |
 | `tests/court_credentials.rs` | 132 | `the_vault_lists_labels_only` | LAW-CASES | RBAC 403 | contract | |
 | `tests/court_credentials.rs` | 166 | `revealing_requires_the_current_password_and_is_logged_without_values` | LAW-CASES | RBAC 403 | 422, contract | |
@@ -473,54 +473,54 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/db_role_check.rs` | 10 | `the_test_database_role_query_returns_a_row_that_feeds_the_decision` | PLATFORM | domain |  | |
 | `tests/db_role_check.rs` | 22 | `nothing_is_enforced_for_local_testing_or_console_commands` | PLATFORM | domain |  | |
 | `tests/db_role_check.rs` | 34 | `the_booted_hook_does_not_stop_the_testing_app` | PLATFORM | domain |  | |
-| `tests/deadline_engine.rs` | 74 | `procedural_deadlines_on_the_national_calendar` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine.rs` | 201 | `art_224_paragraph_1_postpones_only_start_and_end_days` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine.rs` | 267 | `start_day_postponed_into_the_recess_is_not_pushed_past_it` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine.rs` | 282 | `court_suspension_stops_counting_but_not_publication` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine.rs` | 299 | `federal_justice_holidays_change_the_publication_date` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine.rs` | 323 | `substantive_deadlines_follow_civil_code_article_132` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine.rs` | 373 | `add_months_uses_the_next_day_when_the_day_number_is_missing` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine.rs` | 384 | `substantive_extension_keeps_the_unextended_date_in_a_warning` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine.rs` | 399 | `invalid_combinations_are_rejected` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine.rs` | 433 | `doubling_is_explicit_and_warns_about_its_conditions` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine.rs` | 461 | `soft_deadline_is_business_days_before_and_never_after_the_fatal_date` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine.rs` | 503 | `calculation_trail_explains_each_step` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine.rs` | 537 | `missing_court_calendar_warns_that_the_date_is_conservative` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine.rs` | 558 | `national_calendar_cites_the_statutes` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine.rs` | 607 | `easter_and_derived_movable_dates` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine.rs` | 626 | `recess_and_court_reference_parsing` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine_corrections.rs` | 40 | `art_62_applies_to_the_higher_courts_and_the_stf_but_not_to_regional_courts` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine_corrections.rs` | 83 | `art_62_court_predicate` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine_corrections.rs` | 110 | `doubling_warnings_name_every_statutory_exception` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine_corrections.rs` | 167 | `doubling_is_never_applied_to_substantive_deadlines` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine_corrections.rs` | 200 | `substantive_recess_warning_separates_closed_courts_from_open_courts` | LAW-DEADLINES | domain |  | |
+| `tests/deadline_engine.rs` | 74 | `procedural_deadlines_on_the_national_calendar` | LAW-DEADLINES | domain | `support/deadlines/deadline_engine_test.go::TestProceduralDeadlinesOnTheNationalCalendar` |  |
+| `tests/deadline_engine.rs` | 201 | `art_224_paragraph_1_postpones_only_start_and_end_days` | LAW-DEADLINES | domain | `support/deadlines/deadline_engine_test.go::TestArt224Paragraph1PostponesOnlyStartAndEndDays` |  |
+| `tests/deadline_engine.rs` | 267 | `start_day_postponed_into_the_recess_is_not_pushed_past_it` | LAW-DEADLINES | domain | `support/deadlines/deadline_engine_test.go::TestStartDayPostponedIntoTheRecessIsNotPushedPastIt` |  |
+| `tests/deadline_engine.rs` | 282 | `court_suspension_stops_counting_but_not_publication` | LAW-DEADLINES | domain | `support/deadlines/deadline_engine_test.go::TestCourtSuspensionStopsCountingButNotPublication` |  |
+| `tests/deadline_engine.rs` | 299 | `federal_justice_holidays_change_the_publication_date` | LAW-DEADLINES | domain | `support/deadlines/deadline_engine_test.go::TestFederalJusticeHolidaysChangeThePublicationDate` |  |
+| `tests/deadline_engine.rs` | 323 | `substantive_deadlines_follow_civil_code_article_132` | LAW-DEADLINES | domain | `support/deadlines/deadline_engine_test.go::TestSubstantiveDeadlinesFollowCivilCodeArticle132` |  |
+| `tests/deadline_engine.rs` | 373 | `add_months_uses_the_next_day_when_the_day_number_is_missing` | LAW-DEADLINES | domain | `support/deadlines/deadline_engine_test.go::TestAddMonthsUsesTheNextDayWhenTheDayNumberIsMissing` |  |
+| `tests/deadline_engine.rs` | 384 | `substantive_extension_keeps_the_unextended_date_in_a_warning` | LAW-DEADLINES | domain | `support/deadlines/deadline_engine_test.go::TestSubstantiveExtensionKeepsTheUnextendedDateInAWarning` |  |
+| `tests/deadline_engine.rs` | 399 | `invalid_combinations_are_rejected` | LAW-DEADLINES | domain | `support/deadlines/deadline_engine_test.go::TestInvalidCombinationsAreRejected` |  |
+| `tests/deadline_engine.rs` | 433 | `doubling_is_explicit_and_warns_about_its_conditions` | LAW-DEADLINES | domain | `support/deadlines/deadline_engine_test.go::TestDoublingIsExplicitAndWarnsAboutItsConditions` |  |
+| `tests/deadline_engine.rs` | 461 | `soft_deadline_is_business_days_before_and_never_after_the_fatal_date` | LAW-DEADLINES | domain | `support/deadlines/deadline_engine_test.go::TestSoftDeadlineIsBusinessDaysBeforeAndNeverAfterTheFatalDate` |  |
+| `tests/deadline_engine.rs` | 503 | `calculation_trail_explains_each_step` | LAW-DEADLINES | domain | `support/deadlines/deadline_engine_test.go::TestCalculationTrailExplainsEachStep` |  |
+| `tests/deadline_engine.rs` | 537 | `missing_court_calendar_warns_that_the_date_is_conservative` | LAW-DEADLINES | domain | `support/deadlines/deadline_engine_test.go::TestMissingCourtCalendarWarnsThatTheDateIsConservative` |  |
+| `tests/deadline_engine.rs` | 558 | `national_calendar_cites_the_statutes` | LAW-DEADLINES | domain | `support/deadlines/national_calendar_test.go::TestNationalCalendarCitesTheStatutes` |  |
+| `tests/deadline_engine.rs` | 607 | `easter_and_derived_movable_dates` | LAW-DEADLINES | domain | `support/deadlines/national_calendar_test.go::TestEasterAndDerivedMovableDates` |  |
+| `tests/deadline_engine.rs` | 626 | `recess_and_court_reference_parsing` | LAW-DEADLINES | domain | `support/deadlines/national_calendar_test.go::TestRecessAndCourtReferenceParsing` |  |
+| `tests/deadline_engine_corrections.rs` | 40 | `art_62_applies_to_the_higher_courts_and_the_stf_but_not_to_regional_courts` | LAW-DEADLINES | domain | `support/deadlines/corrections_test.go::TestArt62AppliesToTheHigherCourtsAndTheSTFButNotToRegionalCourts` |  |
+| `tests/deadline_engine_corrections.rs` | 83 | `art_62_court_predicate` | LAW-DEADLINES | domain | `support/deadlines/corrections_test.go::TestArt62CourtPredicate` |  |
+| `tests/deadline_engine_corrections.rs` | 110 | `doubling_warnings_name_every_statutory_exception` | LAW-DEADLINES | domain | `support/deadlines/corrections_test.go::TestDoublingWarningsNameEveryStatutoryException` |  |
+| `tests/deadline_engine_corrections.rs` | 167 | `doubling_is_never_applied_to_substantive_deadlines` | LAW-DEADLINES | domain | `support/deadlines/corrections_test.go::TestDoublingIsNeverAppliedToSubstantiveDeadlines` |  |
+| `tests/deadline_engine_corrections.rs` | 200 | `substantive_recess_warning_separates_closed_courts_from_open_courts` | LAW-DEADLINES | domain | `support/deadlines/corrections_test.go::TestSubstantiveRecessWarningSeparatesClosedCourtsFromOpenCourts` |  |
 | `tests/deadline_engine_corrections.rs` | 261 | `extrajudicial_deadlines_are_not_extended_by_court_only_days` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine_corrections.rs` | 368 | `a_civil_holiday_entry_extends_an_extrajudicial_deadline` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine_corrections.rs` | 462 | `electronic_citation_confirmed_counts_from_the_fifth_business_day` | LAW-DEADLINES | domain |  | |
+| `tests/deadline_engine_corrections.rs` | 368 | `a_civil_holiday_entry_extends_an_extrajudicial_deadline` | LAW-DEADLINES | domain | `support/deadlines/corrections_test.go::TestACivilHolidayEntryExtendsAnExtrajudicialDeadline` |  |
+| `tests/deadline_engine_corrections.rs` | 462 | `electronic_citation_confirmed_counts_from_the_fifth_business_day` | LAW-DEADLINES | domain | `support/deadlines/corrections_test.go::TestElectronicCitationConfirmedCountsFromTheFifthBusinessDay` |  |
 | `tests/deadline_engine_corrections.rs` | 537 | `an_outage_extends_a_deadline_only_when_it_qualifies` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine_corrections.rs` | 595 | `consecutive_outage_days_extend_to_the_first_day_without_a_qualifying_outage` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine_corrections.rs` | 625 | `an_outage_on_the_start_day_shows_the_earlier_fatal_date` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine_round2.rs` | 143 | `rule_version_is_bumped_for_round_two` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine_round2.rs` | 152 | `electronic_citation_gemini_example_one` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine_round2.rs` | 174 | `electronic_citation_gemini_example_two_in_the_city_of_sao_paulo` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine_round2.rs` | 194 | `electronic_citation_fourth_business_day_is_never_protracted` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine_round2.rs` | 218 | `reduced_hours_on_the_end_day_recommend_the_original_date` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine_round2.rs` | 247 | `backward_gemini_example_one` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine_round2.rs` | 269 | `backward_gemini_example_two_across_the_recess` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine_round2.rs` | 290 | `backward_never_lands_on_a_reduced_hours_day` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine_round2.rs` | 301 | `backward_without_a_court_calendar_warns_that_the_date_may_be_later` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine_round2.rs` | 310 | `backward_rejects_doubling_and_substantive_kinds` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine_round2.rs` | 331 | `backward_calendar_window_reaches_before_the_event` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine_round2.rs` | 345 | `duplicate_channels_gemini_example` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine_round2.rs` | 375 | `duplicate_channels_adopt_the_portal_when_it_is_earlier` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine_round2.rs` | 393 | `duplicate_channels_need_a_gazette_primary_and_a_portal_alternate` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine_round2.rs` | 456 | `stf_dj_do_dia_is_the_publication_date` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine_round2.rs` | 472 | `stf_gemini_h2_example_skips_holy_week_under_art_62` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine_round2.rs` | 489 | `stf_july_vacation_suspends_until_the_second_of_august` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine_round2.rs` | 511 | `stf_january_vacation_resumes_in_february` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine_round2.rs` | 522 | `stf_portal_trigger_warns_about_personal_intimation` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine_round2.rs` | 539 | `stj_july_vacation_has_its_own_warning` | LAW-DEADLINES | domain |  | |
-| `tests/deadline_engine_round2.rs` | 561 | `vacation_windows` | LAW-DEADLINES | domain |  | |
+| `tests/deadline_engine_corrections.rs` | 595 | `consecutive_outage_days_extend_to_the_first_day_without_a_qualifying_outage` | LAW-DEADLINES | domain | `support/deadlines/corrections_test.go::TestConsecutiveOutageDaysExtendToTheFirstDayWithoutAQualifyingOutage` |  |
+| `tests/deadline_engine_corrections.rs` | 625 | `an_outage_on_the_start_day_shows_the_earlier_fatal_date` | LAW-DEADLINES | domain | `support/deadlines/corrections_test.go::TestAnOutageOnTheStartDayShowsTheEarlierFatalDate` |  |
+| `tests/deadline_engine_round2.rs` | 143 | `rule_version_is_bumped_for_round_two` | LAW-DEADLINES | domain | `support/deadlines/round2_test.go::TestRuleVersionIsBumpedForRoundTwo` |  |
+| `tests/deadline_engine_round2.rs` | 152 | `electronic_citation_gemini_example_one` | LAW-DEADLINES | domain | `support/deadlines/round2_test.go::TestElectronicCitationGeminiExampleOne` |  |
+| `tests/deadline_engine_round2.rs` | 174 | `electronic_citation_gemini_example_two_in_the_city_of_sao_paulo` | LAW-DEADLINES | domain | `support/deadlines/round2_test.go::TestElectronicCitationGeminiExampleTwoInTheCityOfSaoPaulo` |  |
+| `tests/deadline_engine_round2.rs` | 194 | `electronic_citation_fourth_business_day_is_never_protracted` | LAW-DEADLINES | domain | `support/deadlines/round2_test.go::TestElectronicCitationFourthBusinessDayIsNeverProtracted` |  |
+| `tests/deadline_engine_round2.rs` | 218 | `reduced_hours_on_the_end_day_recommend_the_original_date` | LAW-DEADLINES | domain | `support/deadlines/round2_test.go::TestReducedHoursOnTheEndDayRecommendTheOriginalDate` |  |
+| `tests/deadline_engine_round2.rs` | 247 | `backward_gemini_example_one` | LAW-DEADLINES | domain | `support/deadlines/round2_test.go::TestBackwardGeminiExampleOne` |  |
+| `tests/deadline_engine_round2.rs` | 269 | `backward_gemini_example_two_across_the_recess` | LAW-DEADLINES | domain | `support/deadlines/round2_test.go::TestBackwardGeminiExampleTwoAcrossTheRecess` |  |
+| `tests/deadline_engine_round2.rs` | 290 | `backward_never_lands_on_a_reduced_hours_day` | LAW-DEADLINES | domain | `support/deadlines/round2_test.go::TestBackwardNeverLandsOnAReducedHoursDay` |  |
+| `tests/deadline_engine_round2.rs` | 301 | `backward_without_a_court_calendar_warns_that_the_date_may_be_later` | LAW-DEADLINES | domain | `support/deadlines/round2_test.go::TestBackwardWithoutACourtCalendarWarnsThatTheDateMayBeLater` |  |
+| `tests/deadline_engine_round2.rs` | 310 | `backward_rejects_doubling_and_substantive_kinds` | LAW-DEADLINES | domain | `support/deadlines/round2_test.go::TestBackwardRejectsDoublingAndSubstantiveKinds` |  |
+| `tests/deadline_engine_round2.rs` | 331 | `backward_calendar_window_reaches_before_the_event` | LAW-DEADLINES | domain | `support/deadlines/round2_test.go::TestBackwardCalendarWindowReachesBeforeTheEvent` |  |
+| `tests/deadline_engine_round2.rs` | 345 | `duplicate_channels_gemini_example` | LAW-DEADLINES | domain | `support/deadlines/round2_test.go::TestDuplicateChannelsGeminiExample` |  |
+| `tests/deadline_engine_round2.rs` | 375 | `duplicate_channels_adopt_the_portal_when_it_is_earlier` | LAW-DEADLINES | domain | `support/deadlines/round2_test.go::TestDuplicateChannelsAdoptThePortalWhenItIsEarlier` |  |
+| `tests/deadline_engine_round2.rs` | 393 | `duplicate_channels_need_a_gazette_primary_and_a_portal_alternate` | LAW-DEADLINES | domain | `support/deadlines/round2_test.go::TestDuplicateChannelsNeedAGazettePrimaryAndAPortalAlternate` |  |
+| `tests/deadline_engine_round2.rs` | 456 | `stf_dj_do_dia_is_the_publication_date` | LAW-DEADLINES | domain | `support/deadlines/round2_test.go::TestSTFDJDoDiaIsThePublicationDate` |  |
+| `tests/deadline_engine_round2.rs` | 472 | `stf_gemini_h2_example_skips_holy_week_under_art_62` | LAW-DEADLINES | domain | `support/deadlines/round2_test.go::TestSTFGeminiH2ExampleSkipsHolyWeekUnderArt62` |  |
+| `tests/deadline_engine_round2.rs` | 489 | `stf_july_vacation_suspends_until_the_second_of_august` | LAW-DEADLINES | domain | `support/deadlines/round2_test.go::TestSTFJulyVacationSuspendsUntilTheSecondOfAugust` |  |
+| `tests/deadline_engine_round2.rs` | 511 | `stf_january_vacation_resumes_in_february` | LAW-DEADLINES | domain | `support/deadlines/round2_test.go::TestSTFJanuaryVacationResumesInFebruary` |  |
+| `tests/deadline_engine_round2.rs` | 522 | `stf_portal_trigger_warns_about_personal_intimation` | LAW-DEADLINES | domain | `support/deadlines/round2_test.go::TestSTFPortalTriggerWarnsAboutPersonalIntimation` |  |
+| `tests/deadline_engine_round2.rs` | 539 | `stj_july_vacation_has_its_own_warning` | LAW-DEADLINES | domain | `support/deadlines/round2_test.go::TestSTJJulyVacationHasItsOwnWarning` |  |
+| `tests/deadline_engine_round2.rs` | 561 | `vacation_windows` | LAW-DEADLINES | domain | `support/deadlines/round2_test.go::TestVacationWindows` |  |
 | `tests/deadline_round2_http.rs` | 133 | `an_instruction_hearing_creates_the_art_477_report_deadline` | LAW-DEADLINES | contract |  | |
 | `tests/deadline_round2_http.rs` | 180 | `the_art_334_deadline_skips_the_recess_backwards` | LAW-DEADLINES | contract |  | |
 | `tests/deadline_round2_http.rs` | 204 | `a_preset_must_match_the_hearing_type_and_the_hearing_must_stand` | LAW-DEADLINES | 422 |  | |
