@@ -20,7 +20,8 @@ Regenerate everything: `APP_BIN=<built app> scripts/migration/regenerate.sh [car
 | what | count |
 |---|---|
 | Routes (rows of `route:list`) | **486** (POST 235, GET 163, PUT 29, PATCH 29, DELETE 29, GET+POST 1) |
-| of which behind the web session stack | 479 (441 `Authenticate`, 4 guest-only, 34 public/portal/webhook), plus 7 framework or API routes (`/api/version`, `/broadcasting/auth`, `/_workflow/resume`, 4 fallbacks) |
+| of which behind the web session stack | 479 (441 `Authenticate`, 4 guest-only, 34 public or portal, including `/broadcasting/auth` and the web fallback) |
+| of which outside the session stack | 7 (`/api/version`, the 4 provider webhooks, `/_workflow/resume`, `/api/{fallback}`) |
 | Inertia page components | **114** (104 direct `inertia::render` literals, 10 more rendered through helpers) |
 | `inertia::render` call sites | 107 text matches, 104 with a literal name |
 | Database tables | **185** base tables (178 application, 7 framework: `cache`, `cache_locks`, `failed_jobs`, `job_batches`, `jobs`, `migrations`, `sessions`) + 1 view (`finance_account_balances`) |
