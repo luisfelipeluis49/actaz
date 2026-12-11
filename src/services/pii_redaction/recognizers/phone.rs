@@ -1,6 +1,6 @@
 //! Brazilian phone numbers, validated by `br_phone::normalize_phone` (assigned DDD, 8 or 9 digit subscriber).
 
-use super::{Span, starts_run};
+use super::{Span, is_digit_at, starts_run};
 use crate::services::pii_redaction::map::Kind;
 use crate::support::br_phone;
 
@@ -30,7 +30,7 @@ fn longest_valid(text: &str, start: usize) -> Option<usize> {
         .count();
     (MIN_LEN..=window).rev().map(|len| start + len).find(|&end| {
         let last = bytes[end - 1];
-        let ends_cleanly = (last.is_ascii_digit() || last == b')') && !bytes.get(end).is_some_and(u8::is_ascii_digit);
+        let ends_cleanly = (last.is_ascii_digit() || last == b')') && !is_digit_at(bytes, end);
         ends_cleanly && br_phone::normalize_phone(&text[start..end]).is_some()
     })
 }

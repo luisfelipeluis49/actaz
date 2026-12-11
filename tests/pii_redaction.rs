@@ -14,7 +14,7 @@ mod pii_fixture;
 use pii_fixture::{CNJ, CNPJ, CPF, EMAIL, NEGATIVES, OAB, PHONE, Positive};
 
 fn redacted(text: &str) -> String {
-    redact(text, &mut PlaceholderMap::new())
+    redact(text, &mut PlaceholderMap::default())
 }
 
 fn recall(label: &str, positives: &[Positive]) -> usize {
@@ -70,7 +70,7 @@ fn each_positive_uses_the_right_placeholder_kind() {
 
 #[test]
 fn numbering_follows_first_appearance_and_equal_values_share_a_placeholder() {
-    let mut map = PlaceholderMap::new();
+    let mut map = PlaceholderMap::default();
     let text = "A 526.018.159-06, B 083.016.613-05, de novo 526.018.159-06.";
     assert_eq!(redact(text, &mut map), "A [CPF_1], B [CPF_2], de novo [CPF_1].");
     assert_eq!(restore("[CPF_2] e [CPF_1]", &map), "083.016.613-05 e 526.018.159-06");
@@ -85,7 +85,7 @@ fn numbering_is_prefix_stable_when_text_is_appended() {
 
 #[test]
 fn literal_placeholders_in_the_input_never_restore_to_a_real_value() {
-    let mut map = PlaceholderMap::new();
+    let mut map = PlaceholderMap::default();
     let out = redact("Texto [CPF_1] e CPF 526.018.159-06 e [LIT_1]", &mut map);
     assert!(!out.contains("[CPF_1] e [CPF_1]"));
     assert_eq!(restore(&out, &map), "Texto [CPF_1] e CPF 526.018.159-06 e [LIT_1]");
@@ -93,7 +93,7 @@ fn literal_placeholders_in_the_input_never_restore_to_a_real_value() {
 
 #[test]
 fn unknown_and_restored_placeholders_are_left_alone() {
-    let mut map = PlaceholderMap::new();
+    let mut map = PlaceholderMap::default();
     redact("CPF 526.018.159-06", &mut map);
     assert_eq!(
         restore("[CPF_9] [CNJ_1] [CPF_1]", &map),
@@ -103,7 +103,7 @@ fn unknown_and_restored_placeholders_are_left_alone() {
 
 #[test]
 fn restoring_is_a_single_pass() {
-    let mut map = PlaceholderMap::new();
+    let mut map = PlaceholderMap::default();
     redact("[CPF_1] e CPF 526.018.159-06", &mut map);
     // The first original is the literal text "[CPF_1]"; restoring it must not chain into the real CPF.
     assert_eq!(restore("[LIT_1]", &map), "[CPF_1]");
@@ -175,8 +175,8 @@ fn user(text: &str) -> AgentTurn {
     AgentTurn::Message(AgentMessage::text(MessageRole::User, text))
 }
 
-fn wrapped(capture: &Arc<Capture>) -> RedactingProvider<Capture> {
-    RedactingProvider::new(Arc::clone(capture))
+fn wrapped(capture: &Arc<Capture>) -> RedactingProvider {
+    RedactingProvider::new(Arc::clone(capture) as Arc<dyn LlmProvider>)
 }
 
 #[laravel::test]
@@ -232,7 +232,7 @@ fn follow_up_turns(calls: Vec<ToolCall>) -> Vec<AgentTurn> {
     ]
 }
 
-async fn complete_with(provider: &RedactingProvider<Capture>, turns: Vec<AgentTurn>) -> AgentCompletion {
+async fn complete_with(provider: &RedactingProvider, turns: Vec<AgentTurn>) -> AgentCompletion {
     let request = request(turns, CompletionOptions::default());
     provider.complete(&request).await.unwrap()
 }

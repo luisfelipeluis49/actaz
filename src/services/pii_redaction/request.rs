@@ -3,15 +3,18 @@
 //! Walk order is fixed (turns in sequence; content, then text parts, then call arguments) so numbering
 //! is identical on every call and in a later job that rebuilds the map from the stored real text.
 
-use super::json::{redact_value, restore_value};
-use super::map::{PlaceholderMap, redact, restore_with};
+use serde_json::{Map, Value};
+
+use super::map::{PlaceholderMap, redact, restore, restore_with};
 use crate::services::agents::{AgentCompletion, AgentMessage, AgentTurn, CompletionRequest, ContentPart, ToolCall};
 
 pub(super) fn redact_request(request: &CompletionRequest, map: &mut PlaceholderMap) -> CompletionRequest {
     let turns = request.turns.iter().map(|turn| redact_turn(turn, map)).collect();
     CompletionRequest {
+        tier: request.tier,
         turns,
-        ..request.clone()
+        tools: request.tools.clone(),
+        options: request.options.clone(),
     }
 }
 
@@ -65,23 +68,43 @@ fn redact_call(call: &ToolCall, map: &mut PlaceholderMap) -> ToolCall {
 /// Restores content, citations and tool-call arguments in place. `json_mode` escapes the originals so
 /// structured output stays valid JSON. `continuation` is left untouched.
 pub(super) fn restore_completion(completion: &mut AgentCompletion, map: &PlaceholderMap, json_mode: bool) {
-    let transform = |original: &str| {
-        if json_mode {
-            json_escape(original)
-        } else {
-            original.to_string()
-        }
-    };
-    completion.content = restore_with(&completion.content, map, transform);
+    completion.content = restore_with(&completion.content, map, json_mode);
     for citation in &mut completion.citations {
-        *citation = restore_with(citation, map, |original| original.to_string());
+        *citation = restore_with(citation, map, false);
     }
     for call in &mut completion.tool_calls {
         call.arguments = restore_value(&call.arguments, map);
     }
 }
 
-fn json_escape(text: &str) -> String {
-    let quoted = serde_json::to_string(text).unwrap_or_default();
-    quoted.trim_matches('"').to_string()
+/// Every string value and object key goes through [`redact`]; numbers, booleans and null are kept.
+pub(super) fn redact_value(value: &Value, map: &mut PlaceholderMap) -> Value {
+    match value {
+        Value::String(text) => Value::String(redact(text, map)),
+        Value::Array(items) => Value::Array(items.iter().map(|item| redact_value(item, map)).collect()),
+        Value::Object(fields) => Value::Object(redact_fields(fields, map)),
+        other => other.clone(),
+    }
+}
+
+fn redact_fields(fields: &Map<String, Value>, map: &mut PlaceholderMap) -> Map<String, Value> {
+    fields
+        .iter()
+        .map(|(key, item)| (redact(key, map), redact_value(item, map)))
+        .collect()
+}
+
+/// Placeholders in string values and keys become the original text before a tool sees the arguments.
+pub(super) fn restore_value(value: &Value, map: &PlaceholderMap) -> Value {
+    match value {
+        Value::String(text) => Value::String(restore(text, map)),
+        Value::Array(items) => Value::Array(items.iter().map(|item| restore_value(item, map)).collect()),
+        Value::Object(fields) => Value::Object(
+            fields
+                .iter()
+                .map(|(key, item)| (restore(key, map), restore_value(item, map)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
 }
