@@ -54,7 +54,7 @@ func seedFinance(t *testing.T, ctx context.Context, old *crypt.Encrypter, firm, 
 func newMember(t *testing.T, ctx context.Context, firm int64) int64 {
 	t.Helper()
 	user := newActivityUser(t, ctx, "finance@example.test")
-	// The access-control reference data already holds the Administrator profile (tests.New seeds it once)...
+	// Reuse the seeded Administrator profile: tests.New commits the reference data once, so inserting a second one would collide on profiles_name_unique.
 	profile, err := db.SelectOne[int64](ctx, "select id from profiles where name = 'Administrator'")
 	if err != nil {
 		t.Fatal(err)
