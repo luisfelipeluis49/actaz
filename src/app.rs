@@ -124,6 +124,8 @@ pub fn configure() -> ApplicationBuilder {
             services.instance(crate::services::process_monitoring::ProcessSourceOverride::default());
             warn_production_misconfiguration(services.config());
         })
+        // Runs once after every provider boots, before the first request; an error stops the app (ADR 0076).
+        .booted(async |_| crate::services::db_role_check::boot_check().await)
 }
 
 /// Logs production settings that silently lose data or disable delivery (WhatsApp fake provider, container-local disks).
