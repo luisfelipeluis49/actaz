@@ -27,6 +27,10 @@ the privacy acknowledgment column and converts existing triage text to ciphertex
 
 The release with `2026_12_04_000800_create_follow_ups` adds the hourly `follow_ups.sweep` job (`SweepFollowUps`, [ADR 0024](adr/0024-crm-follow-ups.md)). It needs the scheduler and a queue worker. No flag or secret is needed. The job is idempotent and only updates `follow_ups` rows. It sends nothing to leads. The migration doesn't backfill: only leads created after the deploy get follow-ups.
 
+## Database role
+
+`DATABASE_URL` must use a role that is **not a superuser** and, ideally, has no `BYPASSRLS` or `CREATEROLE`. The role may own its tables: it is also the migration role. In production, when the app serves HTTP, it refuses to start for a superuser role and logs a warning for `BYPASSRLS` or `CREATEROLE`. `migrate` and `db:seed` skip the check. If the role query fails, the app logs it and keeps booting. Keep `APP_ENV=production` in the deployment (local development uses `APP_ENV=local`). See [ADR 0076](adr/0076-database-role-least-privilege.md).
+
 ## Required Laravel Cloud Resources
 
 1. **Database:** Serverless PostgreSQL (`database-postgres` feature enabled in `Cargo.toml`). Future `pgvector` extension for RAG.
