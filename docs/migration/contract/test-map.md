@@ -59,9 +59,9 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `src/services/calculators/fixed.rs` | 119 | `portion_of_cents_rounds_half_up` | LAW-CASES | domain |  | |
 | `src/services/calculators/fixed.rs` | 127 | `growth_factor_is_exact_for_simple_powers` | LAW-CASES | domain |  | |
 | `src/services/calculators/fixed.rs` | 134 | `growth_factor_reports_overflow_instead_of_wrapping` | LAW-CASES | domain |  | |
-| `src/services/crm_conflicts/matching.rs` | 82 | `normalizes_names_without_turning_suffixes_into_names` | CRM | domain |  | |
-| `src/services/crm_conflicts/matching.rs` | 92 | `identifiers_match_even_when_names_differ` | CRM | domain |  | |
-| `src/services/crm_conflicts/matching.rs` | 102 | `sealed_name_similarity_obeys_the_postgres_threshold` | CRM | domain |  | |
+| `src/services/crm_conflicts/matching.rs` | 82 | `normalizes_names_without_turning_suffixes_into_names` | CRM | domain |  | `services/crmconflicts/matching_test.go::TestNormalizesNamesWithoutTurningSuffixesIntoNames` |
+| `src/services/crm_conflicts/matching.rs` | 92 | `identifiers_match_even_when_names_differ` | CRM | domain |  | `services/crmconflicts/matching_test.go::TestIdentifiersMatchEvenWhenNamesDiffer` |
+| `src/services/crm_conflicts/matching.rs` | 102 | `sealed_name_similarity_obeys_the_postgres_threshold` | CRM | domain |  | `services/crmconflicts/matching_test.go::TestSealedNameSimilarityObeysThePostgresThreshold` |
 | `src/services/crm_conflicts/mod.rs` | 609 | `sealing_after_candidate_load_redacts_before_disclosure` | CRM | domain |  | |
 | `src/services/db_role_check.rs` | 143 | `all_sixteen_attribute_combinations_have_a_verdict` | PLATFORM | domain |  | |
 | `src/services/db_role_check.rs` | 150 | `named_cases` | PLATFORM | domain |  | |
@@ -318,7 +318,7 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/connectors.rs` | 1559 | `external_import_dedupe_is_scoped_by_case_and_contact_and_never_leaks_sealed_cases` | AGENTS | domain |  | |
 | `tests/connectors.rs` | 1684 | `graph_path_segment_validation_rejects_traversal_and_unsafe_ids_with_422` | AGENTS | 422 |  | |
 | `tests/connectors.rs` | 1740 | `daily_retention_sweeps_expired_and_used_connector_oauth_states` | AGENTS | domain |  | |
-| `tests/contact_consent_migration.rs` | 13 | `upgrades_legacy_contacts_across_firms` | CRM | domain |  | |
+| `tests/contact_consent_migration.rs` | 13 | `upgrades_legacy_contacts_across_firms` | CRM | domain |  | `tests/feature/crm_database_test.go::TestUpgradesLegacyContactsAcrossFirms` |
 | `tests/contact_key_rotation.rs` | 18 | `rotates_triage_and_consent_ciphertext_without_changing_evidence` | CRM | domain |  | |
 | `tests/contact_key_rotation.rs` | 81 | `rotates_interaction_summary_and_restores_append_only_guard` | CRM | domain |  | |
 | `tests/court_calendar.rs` | 155 | `seeding_is_idempotent_and_global` | LAW-DEADLINES | domain |  | |
@@ -393,7 +393,7 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/crm_funnel.rs` | 313 | `funnel_public_intake_opens_a_generic_card_in_the_first_open_stage` | CRM | contract |  | |
 | `tests/crm_funnel.rs` | 359 | `funnel_rejects_foreign_contacts_and_stage_changes_before_validation` | CRM | IDOR | contract | |
 | `tests/crm_funnel.rs` | 423 | `funnel_lets_collaborators_move_only_administrative_stages` | CRM | RBAC 403 | 422, contract | |
-| `tests/crm_funnel.rs` | 487 | `funnel_seeds_default_stages_for_new_firms` | CRM | domain |  | |
+| `tests/crm_funnel.rs` | 487 | `funnel_seeds_default_stages_for_new_firms` | CRM | domain |  | `tests/feature/crm_database_test.go::TestFunnelSeedsDefaultStagesForNewFirms` |
 | `tests/crm_funnel.rs` | 511 | `funnel_rejects_blank_stage_names_and_titles` | CRM | 422 |  | |
 | `tests/crm_funnel.rs` | 584 | `funnel_reopen_and_revocation_follow_the_facts_not_the_contact_type` | CRM | contract |  | |
 | `tests/crm_funnel.rs` | 722 | `funnel_logs_opportunity_and_stage_changes_with_ids_only` | CRM | contract |  | |
@@ -402,7 +402,7 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/crm_funnel.rs` | 884 | `funnel_stage_names_are_unique_per_firm_ignoring_case_and_accents` | CRM | 422 | contract | |
 | `tests/crm_funnel.rs` | 926 | `intake_distributes_by_area_and_open_load` | CRM | 422 | contract | |
 | `tests/crm_funnel.rs` | 1055 | `distribution_settings_and_candidate_pool_are_firm_scoped` | CRM | RBAC 403 | IDOR, 422, contract | |
-| `tests/crm_funnel_migration.rs` | 9 | `funnel_backfills_only_leads_without_an_opportunity_in_each_firm` | CRM | domain |  | |
+| `tests/crm_funnel_migration.rs` | 9 | `funnel_backfills_only_leads_without_an_opportunity_in_each_firm` | CRM | domain |  | `tests/feature/crm_database_test.go::TestFunnelBackfillsOnlyLeadsWithoutAnOpportunityInEachFirm` |
 | `tests/crm_intake_checklists.rs` | 79 | `intake_checklists_copy_templates_and_keep_previous_versions` | CRM | 422 | contract | |
 | `tests/crm_intake_checklists.rs` | 128 | `intake_checklist_status_and_rule_six_permissions` | CRM | RBAC 403 | 422, contract | |
 | `tests/crm_intake_checklists.rs` | 209 | `intake_checklists_scope_route_ids_before_validation` | CRM | IDOR | contract | |
@@ -421,7 +421,7 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/crm_reports.rs` | 262 | `filters_narrow_and_month_bounds_are_inclusive` | CRM | contract |  | |
 | `tests/crm_reports.rs` | 328 | `invalid_filters_answer_422` | CRM | 422 |  | |
 | `tests/crm_reports.rs` | 356 | `thirty_six_months_is_the_longest_range` | CRM | contract |  | |
-| `tests/crm_reports.rs` | 370 | `conversion_rounds_half_up_and_is_null_without_outcomes` | CRM | domain |  | |
+| `tests/crm_reports.rs` | 370 | `conversion_rounds_half_up_and_is_null_without_outcomes` | CRM | domain |  | `services/crmreports/conversion_test.go::TestConversionRoundsHalfUpAndIsNullWithoutOutcomes` |
 | `tests/crm_reports.rs` | 381 | `lawyer_rows_cover_unassigned_and_removed_members` | CRM | contract |  | |
 | `tests/crm_reports.rs` | 423 | `other_firms_are_never_counted` | CRM | contract |  | |
 | `tests/crm_reports.rs` | 483 | `contact_data_never_reaches_the_page` | CRM | contract |  | |
@@ -854,7 +854,7 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/follow_ups.rs` | 79 | `new_year_moves_but_court_recess_does_not` | CRM | domain |  | `support/crmdates/crmdates_test.go::TestNewYearMovesButCourtRecessDoesNot` |
 | `tests/follow_ups.rs` | 90 | `court_and_religious_days_are_ignored` | CRM | domain |  | `support/crmdates/crmdates_test.go::TestCourtAndReligiousDaysAreIgnored` |
 | `tests/follow_ups.rs` | 199 | `intake_creates_exactly_three_follow_ups` | CRM | contract |  | |
-| `tests/follow_ups.rs` | 271 | `the_database_allows_at_most_three_per_opportunity` | CRM | domain |  | |
+| `tests/follow_ups.rs` | 271 | `the_database_allows_at_most_three_per_opportunity` | CRM | domain |  | `tests/feature/crm_database_test.go::TestTheDatabaseAllowsAtMostThreePerOpportunity` |
 | `tests/follow_ups.rs` | 290 | `an_inbound_reply_cancels_the_follow_ups` | CRM | contract |  | |
 | `tests/follow_ups.rs` | 348 | `losing_or_winning_cancels_and_reopening_does_not_recreate` | CRM | contract |  | |
 | `tests/follow_ups.rs` | 381 | `cancellation_rolls_back_with_the_triggering_change` | CRM | domain |  | |

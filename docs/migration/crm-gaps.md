@@ -1,0 +1,32 @@
+# CRM port (issue #258, wave 1): status, skip-list and gaps
+
+Branch `feat/258-crm`. The Go target column of [test-map.md](contract/test-map.md) is the source of truth for which CRM rows are ported; this page explains what is not.
+
+## Ported (Go target filled)
+
+| group | Rust tests | Go |
+|---|---|---|
+| fee engine (`crm_fee_engine.rs`) | 5 | `support/fees`, `support/crmdates` |
+| follow-up date rule 7 (`follow_ups.rs`, pure) | 5 | `support/crmdates`, `support/businessday` |
+| conflict matching (`crm_conflicts/matching.rs`) | 3 | `services/crmconflicts` |
+| report conversion rounding | 1 | `services/crmreports` |
+| database invariants (funnel stages, three follow-ups) | 2 | `tests/feature/crm_database_test.go` |
+| Rust data migrations (see skip-list) | 2 | skipped tests |
+
+## Skip-list (test exists, `t.Skip`)
+
+| Rust test | Go test | blocker |
+|---|---|---|
+| `funnel_backfills_only_leads_without_an_opportunity_in_each_firm` | `TestFunnelBackfillsOnlyLeadsWithoutAnOpportunityInEachFirm` | Rust-only data migration; Go migrations are schema only ([schema-diff.md](schema-diff.md)) |
+| `upgrades_legacy_contacts_across_firms` | `TestUpgradesLegacyContactsAcrossFirms` | same |
+
+## Not started (no Go code, no Go target)
+
+Everything that needs the CRM handlers, services or jobs: `crm_funnel` (14), `crm_conflicts` (14 + 1 service test), `crm_dedupe` (11), `crm_intake_checklists` (4), `crm_proposals` (8), `crm_reports` (13), `crm_retention` (22), `crm_supervision` (20), `follow_ups` (14, HTTP, sweep and job tests), `channel_capture` (8), `client_portal` (6), `contact_key_rotation` (2). Total 140 of 154 rows. No CRM route is registered yet.
+
+## Notes for the next worker
+
+- Models `Contact`, `FunnelStage`, `Opportunity`, `FollowUp` are in `models/crm.go`; factories in `tests/factories_crm.go`. Consent, interaction, proposal, conflict and checklist models are still to write.
+- The national holiday table in `support/businessday` duplicates the Rust `NationalCalendar` holidays (Lei 662/1949, Lei 6.802/1980, Lei 14.759/2023). If LAW-DEADLINES ports a shared calendar, point `businessday` at it.
+- A statement refused by a constraint aborts the test transaction; wrap it in `db.Transaction` (a savepoint) as `refused` in `crm_database_test.go` does.
+- Stylus limits are strict (20 lines per function, tests included): write helpers from the start.
