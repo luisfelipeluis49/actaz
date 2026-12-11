@@ -98,18 +98,18 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `src/services/domicilio/mod.rs` | 312 | `sealed_flags_and_unknown_types` | LAW-PUBS | domain |  | |
 | `src/services/domicilio/sync.rs` | 272 | `windows_are_at_most_seven_days_and_overlap_the_watermark` | LAW-PUBS | domain |  | |
 | `src/services/invoicing.rs` | 1396 | `invoice_tax_thresholds_and_cumulative_month_are_exact` | ADM-BILLING | domain |  | |
-| `src/services/jurimetrics.rs` | 465 | `wilson_matches_the_published_values` | LAW-CASES | domain |  | |
-| `src/services/jurimetrics.rs` | 474 | `wilson_stays_inside_the_unit_interval_and_handles_empty` | LAW-CASES | domain |  | |
-| `src/services/jurimetrics.rs` | 481 | `rates_round_half_up_in_basis_points` | LAW-CASES | domain |  | |
-| `src/services/jurimetrics.rs` | 489 | `summary_defines_success_over_merits_and_settlement_over_all` | LAW-CASES | domain |  | |
-| `src/services/jurimetrics.rs` | 506 | `rates_are_withheld_below_the_small_cell_floor` | LAW-CASES | domain |  | |
-| `src/services/jurimetrics.rs` | 519 | `groups_below_five_cases_are_dropped_without_a_placeholder` | LAW-CASES | domain |  | |
-| `src/services/jurimetrics.rs` | 529 | `overview_reports_nothing_when_the_whole_history_is_tiny` | LAW-CASES | domain |  | |
-| `src/services/jurimetrics.rs` | 538 | `distribution_drops_small_cells_and_keeps_outcome_order` | LAW-CASES | domain |  | |
-| `src/services/jurimetrics.rs` | 547 | `estimate_needs_ten_merits_cases_and_prefers_area_and_court` | LAW-CASES | domain |  | |
-| `src/services/jurimetrics.rs` | 558 | `estimate_falls_back_to_the_area_and_never_reports_a_thin_sample` | LAW-CASES | domain |  | |
-| `src/services/jurimetrics.rs` | 570 | `estimate_excludes_the_selected_case_itself` | LAW-CASES | domain |  | |
-| `src/services/jurimetrics.rs` | 577 | `filter_applies_period_and_responsible` | LAW-CASES | domain |  | |
+| `src/services/jurimetrics.rs` | 465 | `wilson_matches_the_published_values` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestWilsonMatchesThePublishedValues` |  |
+| `src/services/jurimetrics.rs` | 474 | `wilson_stays_inside_the_unit_interval_and_handles_empty` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestWilsonStaysInsideTheUnitIntervalAndHandlesEmpty` |  |
+| `src/services/jurimetrics.rs` | 481 | `rates_round_half_up_in_basis_points` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestRatesRoundHalfUpInBasisPoints` |  |
+| `src/services/jurimetrics.rs` | 489 | `summary_defines_success_over_merits_and_settlement_over_all` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestSummaryDefinesSuccessOverMeritsAndSettlementOverAll` |  |
+| `src/services/jurimetrics.rs` | 506 | `rates_are_withheld_below_the_small_cell_floor` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestRatesAreWithheldBelowTheSmallCellFloor` |  |
+| `src/services/jurimetrics.rs` | 519 | `groups_below_five_cases_are_dropped_without_a_placeholder` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestGroupsBelowFiveCasesAreDroppedWithoutAPlaceholder` |  |
+| `src/services/jurimetrics.rs` | 529 | `overview_reports_nothing_when_the_whole_history_is_tiny` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestOverviewReportsNothingWhenTheWholeHistoryIsTiny` |  |
+| `src/services/jurimetrics.rs` | 538 | `distribution_drops_small_cells_and_keeps_outcome_order` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestDistributionDropsSmallCellsAndKeepsOutcomeOrder` |  |
+| `src/services/jurimetrics.rs` | 547 | `estimate_needs_ten_merits_cases_and_prefers_area_and_court` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestEstimateNeedsTenMeritsCasesAndPrefersAreaAndCourt` |  |
+| `src/services/jurimetrics.rs` | 558 | `estimate_falls_back_to_the_area_and_never_reports_a_thin_sample` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestEstimateFallsBackToTheAreaAndNeverReportsAThinSample` |  |
+| `src/services/jurimetrics.rs` | 570 | `estimate_excludes_the_selected_case_itself` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestEstimateExcludesTheSelectedCaseItself` |  |
+| `src/services/jurimetrics.rs` | 577 | `filter_applies_period_and_responsible` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestFilterAppliesPeriodAndResponsible` |  |
 | `src/services/process_monitoring/judit.rs` | 202 | `parses_the_assumed_shape_and_skips_incomplete_steps` | LAW-PUBS | domain |  | |
 | `src/services/process_monitoring/mod.rs` | 153 | `query_carries_only_digits_and_court` | LAW-PUBS | domain |  | |
 | `src/services/process_monitoring/mod.rs` | 161 | `error_codes_have_pt_br_labels` | LAW-PUBS | domain |  | |
