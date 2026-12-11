@@ -10,7 +10,7 @@ type Appointment struct {
 	LegalCaseID       *int64    `json:"legal_case_id"`
 	ResponsibleUserID *int64    `json:"responsible_user_id"`
 	CreatedByID       *int64    `json:"created_by_id"`
-	Area              string    `json:"area"`
+	Area              Area      `json:"area"`
 	Title             string    `json:"title"`
 	StartsAt          time.Time `json:"starts_at"`
 	EndsAt            time.Time `json:"ends_at"`

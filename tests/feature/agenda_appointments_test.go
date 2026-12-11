@@ -1,6 +1,7 @@
 package feature_test
 
 import (
+	"encoding/json"
 	"net/url"
 	"testing"
 	"time"
@@ -161,4 +162,35 @@ func TestAppointmentsRejectACaseFromAnotherFirm(t *testing.T) {
 	tests.AssertValidation422(t, client.PostJSON("/erp/agenda/appointments", foreignMember), "responsible_user_id")
 
 	mine.Client.AssertDatabaseMissing("appointments", db.Values{"title": "Compromisso invasor"})
+}
+
+// The audit entry of an update is written from the row model.Update reloaded,
+// so it carries the new period and area, not the values before the edit.
+func TestUpdatingAnAppointmentLogsTheNewPeriodAndArea(t *testing.T) {
+	t.Parallel()
+
+	firm := tests.NewFirm(t)
+	row := firm.Appointment(func(a *models.Appointment) { a.Area = models.AreaLaw })
+
+	agendaRedirected(t, agendaWriter(firm.Admin()).Put("/erp/agenda/appointments/"+agendaID(row.ID), url.Values{
+		"title": {"Reunião"}, "area": {"adm"}, "starts_at": {"2026-12-10T14:00"}, "ends_at": {"2026-12-10T15:30"},
+	}))
+
+	entry := agendaEntry(t, firm, "appointment.updated", row.ID)
+	want := `{"area":"adm","ends_at":"2026-12-10T18:30:00Z","legal_case_id":null,"responsible_user_id":null,"starts_at":"2026-12-10T17:00:00Z"}`
+	if got, _ := json.Marshal(entry.Metadata.V); string(got) != want {
+		t.Fatalf("audit metadata = %s, want %s", got, want)
+	}
+}
+
+func agendaEntry(t testing.TB, firm *tests.Firm, action string, subjectID int64) models.ActivityLog {
+	t.Helper()
+
+	entry, err := model.Query[models.ActivityLog]().WhereEq("action", action).WhereEq("subject_id", subjectID).
+		First(firm.Client.Context())
+	if err != nil {
+		t.Fatalf("no %s entry: %v", action, err)
+	}
+
+	return entry
 }

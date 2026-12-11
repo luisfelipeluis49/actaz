@@ -1,10 +1,9 @@
 package agenda
 
 import (
-	"go.laravel.com/model"
+	"go.laravel.com/auth"
 	"go.laravel.com/web"
 
-	"github.com/luisfelipeluis49/actaz/models"
 	support "github.com/luisfelipeluis49/actaz/support/agenda"
 	"github.com/luisfelipeluis49/actaz/support/tenancy"
 )
@@ -15,9 +14,7 @@ func ensureMember(r *web.Request, userID *int64, field string) *web.Response {
 	if userID == nil {
 		return nil
 	}
-	found, err := model.Query[models.FirmUser]().Scope(tenancy.InCurrentFirm[models.FirmUser](r)).
-		WhereEq("user_id", *userID).WhereEq("active", true).WhereEq("status", models.MemberActive).
-		WhereNull("removed_at").Exists(r)
+	found, err := support.IsActiveMember(r, tenancy.FirmID(r), *userID)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -32,7 +29,10 @@ func ensureMember(r *web.Request, userID *int64, field string) *web.Response {
 // is not allowed to see, or any case when they may not view cases. All get one
 // message, so the field cannot probe for sealed cases.
 func ensureLinkableCase(r *web.Request, caseID *int64) *web.Response {
-	viewer, _ := support.ViewerOf(r)
+	viewer, err := support.RequireViewer(r)
+	if err != nil {
+		return web.Fail(auth.Deny("Seu usuário não pertence a este escritório."))
+	}
 	visible, err := viewer.CanViewLinked(r, caseID)
 	if err != nil {
 		return web.Fail(err)

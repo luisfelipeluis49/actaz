@@ -30,16 +30,16 @@ func MoveTask(r *web.Request) *web.Response {
 	return web.Back()
 }
 
-func moveTask(r *web.Request, task models.Task, status string) error {
+func moveTask(r *web.Request, task models.Task, status models.TaskStatus) error {
 	from := task.Status
 	if err := model.Update(r, &task, db.Values{"status": status, "completed_at": completedAt(r, status)}); err != nil {
 		return err
 	}
 
-	return record(r, "task.status_changed", "Task", task.ID, map[string]any{"from": from, "to": task.Status})
+	return record(r, taskStatusChanged, subjectTask, task.ID, statusChangeMeta{From: from, To: task.Status})
 }
 
-func completedAt(r *web.Request, status string) any {
+func completedAt(r *web.Request, status models.TaskStatus) any {
 	if status != models.TaskDone {
 		return nil
 	}

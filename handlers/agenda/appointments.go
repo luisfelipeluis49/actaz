@@ -1,6 +1,7 @@
 package agenda
 
 import (
+	"errors"
 	"time"
 
 	"go.laravel.com/auth"
@@ -10,31 +11,57 @@ import (
 
 	"github.com/luisfelipeluis49/actaz/models"
 	"github.com/luisfelipeluis49/actaz/policies"
-	support "github.com/luisfelipeluis49/actaz/support/agenda"
 	"github.com/luisfelipeluis49/actaz/support/tenancy"
+	"github.com/luisfelipeluis49/actaz/support/zone"
 )
 
-// period returns the start and end as UTC instants. An all-day appointment
-// covers its local days from 00:00 to 23:59. The end must come after the start,
-// compared on the wall-clock values the member typed.
-func (f AppointmentForm) period() (time.Time, time.Time, *web.Response) {
-	starts, err := time.ParseInLocation(localDateTime, f.StartsAt, support.Location())
+// periodError is a bad appointment period: the form field to blame and why.
+type periodError struct{ field, message string }
+
+func (e periodError) Error() string { return e.field + ": " + e.message }
+
+// parseLocal reads a `datetime-local` value as São Paulo wall-clock time.
+func parseLocal(field, value string) (time.Time, error) {
+	t, err := time.ParseInLocation(localDateTime, value, zone.Location)
 	if err != nil {
-		return time.Time{}, time.Time{}, web.Invalid("starts_at", invalidMoment)
+		return t, periodError{field, invalidMoment}
 	}
-	ends, err := time.ParseInLocation(localDateTime, f.EndsAt, support.Location())
+
+	return t, nil
+}
+
+// period returns the start and end as UTC instants. An all-day appointment
+// covers its local days, from 00:00 of the first to 23:59 of the last. The end
+// must come after the start; both are compared on the wall-clock values the
+// member typed (after the all-day widening), before conversion to UTC.
+func (f AppointmentForm) period() (time.Time, time.Time, error) {
+	starts, err := parseLocal("starts_at", f.StartsAt)
 	if err != nil {
-		return time.Time{}, time.Time{}, web.Invalid("ends_at", invalidMoment)
+		return starts, starts, err
+	}
+	ends, err := parseLocal("ends_at", f.EndsAt)
+	if err != nil {
+		return starts, ends, err
 	}
 	if f.AllDay {
 		starts = time.Date(starts.Year(), starts.Month(), starts.Day(), 0, 0, 0, 0, starts.Location())
 		ends = time.Date(ends.Year(), ends.Month(), ends.Day(), 23, 59, 0, 0, ends.Location())
 	}
 	if !ends.After(starts) {
-		return time.Time{}, time.Time{}, web.Invalid("ends_at", "O término deve ser depois do início.")
+		return starts, ends, periodError{"ends_at", "O término deve ser depois do início."}
 	}
 
 	return starts.UTC(), ends.UTC(), nil
+}
+
+// invalidPeriod maps a period error to its 422 at the edge.
+func invalidPeriod(err error) *web.Response {
+	var bad periodError
+	if errors.As(err, &bad) {
+		return web.Invalid(bad.field, bad.message)
+	}
+
+	return web.Fail(err)
 }
 
 func refuseAppointmentLinks(r *web.Request, form AppointmentForm) *web.Response {
@@ -66,12 +93,12 @@ func StoreAppointment(r *web.Request) *web.Response {
 
 // checkedPeriod validates the period and the links, in the order Rust did.
 func checkedPeriod(r *web.Request, form AppointmentForm) (time.Time, time.Time, *web.Response) {
-	starts, ends, refusal := form.period()
-	if refusal == nil {
-		refusal = refuseAppointmentLinks(r, form)
+	starts, ends, err := form.period()
+	if err != nil {
+		return starts, ends, invalidPeriod(err)
 	}
 
-	return starts, ends, refusal
+	return starts, ends, refuseAppointmentLinks(r, form)
 }
 
 func createAppointment(r *web.Request, form AppointmentForm, starts, ends time.Time) error {
@@ -85,26 +112,18 @@ func createAppointment(r *web.Request, form AppointmentForm, starts, ends time.T
 		return err
 	}
 
-	return record(r, "appointment.created", "Appointment", row.ID, appointmentMetadata(row))
+	return record(r, appointmentCreated, subjectAppointment, row.ID, appointmentMetadata(row))
 }
 
-func appointmentMetadata(a models.Appointment) map[string]any {
-	return map[string]any{
-		"area": a.Area, "starts_at": a.StartsAt.UTC(), "ends_at": a.EndsAt.UTC(),
-		"responsible_user_id": a.ResponsibleUserID, "legal_case_id": a.LegalCaseID,
+func appointmentMetadata(a models.Appointment) appointmentMeta {
+	return appointmentMeta{
+		Area: a.Area, StartsAt: a.StartsAt.UTC(), EndsAt: a.EndsAt.UTC(),
+		ResponsibleUserID: a.ResponsibleUserID, LegalCaseID: a.LegalCaseID,
 	}
 }
 
 func findAppointment(r *web.Request) (models.Appointment, error) {
-	if err := auth.Authorize(r, policies.ManageAgenda()); err != nil {
-		return models.Appointment{}, err
-	}
-	row, err := model.Query[models.Appointment]().Scope(tenancy.InCurrentFirm[models.Appointment](r)).FromRoute(r, "id")
-	if err != nil {
-		return row, err
-	}
-
-	return row, auth.Authorize(r, policies.ManageAppointment(&row))
+	return findOwned(r, policies.OwnAppointment)
 }
 
 // UpdateAppointment edits an appointment.
@@ -133,7 +152,7 @@ func editAppointment(r *web.Request, row models.Appointment, values db.Values) e
 		return err
 	}
 
-	return record(r, "appointment.updated", "Appointment", row.ID, appointmentMetadata(row))
+	return record(r, appointmentUpdated, subjectAppointment, row.ID, appointmentMetadata(row))
 }
 
 func appointmentValues(f AppointmentForm, starts, ends time.Time) db.Values {
@@ -152,8 +171,8 @@ func DestroyAppointment(r *web.Request) *web.Response {
 	if err := model.Delete(r, &row); err != nil {
 		return web.Fail(err)
 	}
-	meta := map[string]any{"title": row.Title, "starts_at": row.StartsAt.UTC()}
-	if err := record(r, "appointment.deleted", "Appointment", row.ID, meta); err != nil {
+	meta := appointmentDeletedMeta{Title: row.Title, StartsAt: row.StartsAt.UTC()}
+	if err := record(r, appointmentDeleted, subjectAppointment, row.ID, meta); err != nil {
 		return web.Fail(err)
 	}
 

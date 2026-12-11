@@ -41,7 +41,7 @@ func createTask(r *web.Request, form TaskForm) error {
 		return err
 	}
 
-	return record(r, "task.created", "Task", task.ID, taskMetadata(task))
+	return record(r, taskCreated, subjectTask, task.ID, taskMetadata(task))
 }
 
 func refuseTaskLinks(r *web.Request, form TaskForm) *web.Response {
@@ -51,26 +51,17 @@ func refuseTaskLinks(r *web.Request, form TaskForm) *web.Response {
 	)
 }
 
-func taskMetadata(t models.Task) map[string]any {
-	return map[string]any{
-		"area": t.Area, "status": t.Status, "priority": t.Priority, "assignee_id": t.AssigneeID,
-		"legal_case_id": t.LegalCaseID, "due_on": t.DueOn,
+func taskMetadata(t models.Task) taskMeta {
+	return taskMeta{
+		Area: t.Area, Status: t.Status, Priority: t.Priority, AssigneeID: t.AssigneeID,
+		LegalCaseID: t.LegalCaseID, DueOn: t.DueOn,
 	}
 }
 
 // findTask loads the task named by the route inside the firm and authorizes
-// changing it. Another firm's task, or one linked to a case the member may not
-// see, answers 404 like a missing ID.
+// changing it (see findOwned).
 func findTask(r *web.Request) (models.Task, error) {
-	if err := auth.Authorize(r, policies.ManageAgenda()); err != nil {
-		return models.Task{}, err
-	}
-	task, err := model.Query[models.Task]().Scope(tenancy.InCurrentFirm[models.Task](r)).FromRoute(r, "id")
-	if err != nil {
-		return task, err
-	}
-
-	return task, auth.Authorize(r, policies.ManageTask(&task))
+	return findOwned(r, policies.OwnTask)
 }
 
 // UpdateTask edits a task. Editing never moves the card.
@@ -99,7 +90,7 @@ func editTask(r *web.Request, task models.Task, form TaskForm) error {
 		return err
 	}
 
-	return record(r, "task.updated", "Task", task.ID, map[string]any{"fields": changed})
+	return record(r, taskUpdated, subjectTask, task.ID, taskChangedMeta{Fields: changed})
 }
 
 func taskValues(form TaskForm) db.Values {
@@ -118,8 +109,7 @@ func DestroyTask(r *web.Request) *web.Response {
 	if err := model.Delete(r, &task); err != nil {
 		return web.Fail(err)
 	}
-	meta := map[string]any{"title": task.Title, "status": task.Status}
-	if err := record(r, "task.deleted", "Task", task.ID, meta); err != nil {
+	if err := record(r, taskDeleted, subjectTask, task.ID, taskDeletedMeta{Title: task.Title, Status: task.Status}); err != nil {
 		return web.Fail(err)
 	}
 

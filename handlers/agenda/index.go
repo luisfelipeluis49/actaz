@@ -6,21 +6,22 @@ import (
 	"go.laravel.com/web"
 
 	"github.com/luisfelipeluis49/actaz/http/pages"
+	"github.com/luisfelipeluis49/actaz/models"
 	"github.com/luisfelipeluis49/actaz/policies"
 	support "github.com/luisfelipeluis49/actaz/support/agenda"
 	"github.com/luisfelipeluis49/actaz/support/tenancy"
 )
 
 // CRM, Law and ADM open the one shared board with their area preselected.
-func CRM(r *web.Request) *web.Response { return index(r, "crm") }
+func CRM(r *web.Request) *web.Response { return index(r, models.AreaCRM) }
 
 // Law opens the board for the Jurídico area.
-func Law(r *web.Request) *web.Response { return index(r, "law") }
+func Law(r *web.Request) *web.Response { return index(r, models.AreaLaw) }
 
 // ADM opens the board for the ADM area.
-func ADM(r *web.Request) *web.Response { return index(r, "adm") }
+func ADM(r *web.Request) *web.Response { return index(r, models.AreaADM) }
 
-func index(r *web.Request, routeArea string) *web.Response {
+func index(r *web.Request, routeArea models.Area) *web.Response {
 	if err := auth.Authorize(r, policies.ViewAgenda()); err != nil {
 		return web.Fail(err)
 	}
@@ -37,7 +38,7 @@ func index(r *web.Request, routeArea string) *web.Response {
 }
 
 // buildPage loads the scope, the board and the merged items for one request.
-func buildPage(r *web.Request, f Filters, routeArea string) (pages.AgendaIndex, error) {
+func buildPage(r *web.Request, f Filters, routeArea models.Area) (pages.AgendaIndex, error) {
 	scope, picks, err := newScope(r, f, routeArea)
 	if err != nil {
 		return pages.AgendaIndex{}, err
@@ -50,7 +51,7 @@ func buildPage(r *web.Request, f Filters, routeArea string) (pages.AgendaIndex, 
 	}
 
 	return pages.AgendaIndex{
-		Firm: *tenancy.CurrentFirm(r), RouteArea: routeArea, Filters: applied(f, scope, routeArea),
+		Firm: *tenancy.CurrentFirm(r), RouteArea: string(routeArea), Filters: applied(f, scope, routeArea),
 		Range: pages.DateRange{Start: start, End: end}, Today: today, Tasks: tasks, Items: items,
 		Members: picks.members, Cases: picks.cases, CurrentUserID: scope.Viewer.UserID, Permissions: permissionsOf(r, scope),
 	}, nil
@@ -74,7 +75,7 @@ func permissionsOf(r *web.Request, scope support.Scope) pages.AgendaPermissions 
 }
 
 func rangeOf(f Filters, today date.Date) (date.Date, date.Date) {
-	if orDefault(f.View, "board") == "week" {
+	if f.layout() == viewWeek {
 		anchor := today
 		if f.Week != nil {
 			anchor = *f.Week
@@ -86,9 +87,9 @@ func rangeOf(f Filters, today date.Date) (date.Date, date.Date) {
 	return support.ListRange(f.From, f.To, today)
 }
 
-func applied(f Filters, scope support.Scope, routeArea string) pages.AgendaFilters {
+func applied(f Filters, scope support.Scope, routeArea models.Area) pages.AgendaFilters {
 	return pages.AgendaFilters{
-		Area: orDefault(f.Area, routeArea), View: orDefault(f.View, "board"), Assignee: f.Assignee,
+		Area: f.areaOr(routeArea), View: string(f.layout()), Assignee: f.Assignee,
 		From: f.From, To: f.To, LegalCaseID: scope.LegalCaseID, Week: f.Week,
 	}
 }

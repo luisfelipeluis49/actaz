@@ -5,23 +5,25 @@ import (
 
 	"go.laravel.com/date"
 	"go.laravel.com/db"
+
+	"github.com/luisfelipeluis49/actaz/models"
 )
 
 // DeadlineItem is a read-only date of a deadline: its internal target (soft)
 // or its fatal date. The deadline engine owns how the dates are computed.
 type DeadlineItem struct {
-	Kind                string    `json:"kind"`
-	ID                  int64     `json:"id"`
-	Title               string    `json:"title"`
-	Area                string    `json:"area"`
-	Date                date.Date `json:"date"`
-	DeadlineDate        string    `json:"deadline_date"`
-	DeadlineKind        string    `json:"deadline_kind"`
-	LegalCaseID         int64     `json:"legal_case_id"`
-	CaseTitle           *string   `json:"case_title"`
-	ResponsibleUserID   *int64    `json:"responsible_user_id"`
-	ResponsibleName     *string   `json:"responsible_name"`
-	PublicationReviewID *int64    `json:"publication_review_id"`
+	Kind                ItemKind    `json:"kind"`
+	ID                  int64       `json:"id"`
+	Title               string      `json:"title"`
+	Area                models.Area `json:"area"`
+	Date                date.Date   `json:"date"`
+	DeadlineDate        string      `json:"deadline_date"`
+	DeadlineKind        string      `json:"deadline_kind"`
+	LegalCaseID         int64       `json:"legal_case_id"`
+	CaseTitle           *string     `json:"case_title"`
+	ResponsibleUserID   *int64      `json:"responsible_user_id"`
+	ResponsibleName     *string     `json:"responsible_name"`
+	PublicationReviewID *int64      `json:"publication_review_id"`
 }
 
 func (i DeadlineItem) sortKey() (date.Date, int, string) { return i.Date, 0, "" }
@@ -89,7 +91,7 @@ func deadlineItems(s Scope, rows []deadlineRow, reviews map[int64]int64, start, 
 
 func newDeadlineItem(s Scope, d deadlineRow, name string, at date.Date, reviews map[int64]int64) DeadlineItem {
 	item := DeadlineItem{
-		Kind: "deadline", ID: d.ID, Title: d.Title, Area: "law", Date: at, DeadlineDate: name, DeadlineKind: d.Kind,
+		Kind: KindDeadline, ID: d.ID, Title: d.Title, Area: models.AreaLaw, Date: at, DeadlineDate: name, DeadlineKind: d.Kind,
 		LegalCaseID: d.LegalCaseID, CaseTitle: s.CaseTitle(&d.LegalCaseID),
 		ResponsibleUserID: d.AssigneeID, ResponsibleName: s.MemberName(d.AssigneeID),
 	}

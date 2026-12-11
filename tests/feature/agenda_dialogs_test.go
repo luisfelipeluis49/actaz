@@ -1,6 +1,7 @@
 package feature_test
 
 import (
+	"slices"
 	"testing"
 
 	"go.laravel.com/laraveltest"
@@ -98,7 +99,7 @@ func TestClosedAndArchivedCasesAreNotOfferedForNewLinks(t *testing.T) {
 
 	res := firm.Admin().Client().Get("/erp/juridico/agenda")
 	offered := agendaIDs(agendaProp(t, res, "cases"), "")
-	if !agendaHasID(offered, open.ID) || agendaHasID(offered, closed.ID) || agendaHasID(offered, archived.ID) {
+	if !slices.Contains(offered, open.ID) || slices.Contains(offered, closed.ID) || slices.Contains(offered, archived.ID) {
 		t.Fatalf("only the open case is offered, got %v", offered)
 	}
 	agendaWantCardTitle(t, agendaProp(t, res, "tasks"), linked.ID, closed.Title)

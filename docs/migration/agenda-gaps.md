@@ -13,6 +13,7 @@ None. Every one of the 20 tests is ported.
 | Case visibility (`LegalCase::visible_to`: allow-list, break-glass, strict seal, confidential levels, `law.cases.all.view`, `law.cases.sealed.manage`, `confidencial.ver_todos`) as one SQL fragment | `support/agenda/viewer.go` | LAW cases |
 | Read-only SQL rows of `legal_cases`, `deadlines`, `hearings`, `expert_examinations`, `publication_reviews` (no `models.*` types, so nothing clashes with those modules) | `support/agenda/cases.go`, `items_*.go` | LAW cases, deadlines, hearings |
 | Decrypting the title of a sealed case (`legal_cases.sealed_text`, `crypt.DecryptString` + JSON) | `support/agenda/cases.go` | LAW cases (the `sealed.ServiceRotator` for that column is still pending, see crypto-parity.md) |
+| Active member (`active = true AND status = 'ativo' AND removed_at IS NULL` on `firm_user`), one definition (`activeMembership`) shared by the assignee/responsible pickers (`Members`) and the link check (`IsActiveMember`) | `support/agenda/scope.go` | TEAM / members |
 | Test factories for cases and deadlines, named `AgendaCase` / `AgendaDeadline` / `AllowOnCase` | `tests/factories_agenda.go` | LAW cases, deadlines |
 
 When the cases module ships its visibility helper, make `Viewer.VisibleCaseIDs` call it and delete the copy.
@@ -22,7 +23,7 @@ When the cases module ships its visibility helper, make `Viewer.VisibleCaseIDs` 
 - **Authorization before validation.** Rust validated the form first (a member without `agenda.manage` sending an invalid body got 422). Go authorizes first (403), as the security checklist and the F5 matrix require. Valid requests behave the same.
 - **A member without `agenda.manage` who targets a task or appointment linked to a case they cannot see** gets 403 (Rust: 404), because the permission is checked before the lookup. The 403 does not depend on whether the record exists, so nothing leaks.
 - **Update, move and delete look the record up before validating the body**, so another firm's record is a 404 even with an invalid body.
-- **Invalid `?area=` / `?view=` values** are dropped by `r.Query` (laravel-go v0.3 reads optional query fields leniently, docs/requests.md) and the route's defaults apply; Rust's `one_of` rejected them. The `Rules()` stay in place for documentation. No test covers this.
+- **Invalid `?area=` / `?view=` values** are not rejected. `r.Query` reads optional fields leniently (laravel-go v0.3, docs/requests.md) and does not run `Rules()`, so the handler falls back to the route's area and to the `board` view (`Filters.areaOr`, `Filters.layout`); Rust's `one_of` answered 422. A non-numeric `?assignee=` means no assignee filter, as in Rust (`parse::<i64>().ok()`). Pinned by `TestTheBoardReadsUnknownFiltersLeniently`.
 - **`validation.Sometimes`** is not used: no route of this module is a partial PATCH (`PATCH /tasks/{id}/status` requires `status`).
 - **Time**: `timestamp without time zone` columns are written and read as UTC (`time.Time`); the São Paulo zone is applied only when building the page.
 

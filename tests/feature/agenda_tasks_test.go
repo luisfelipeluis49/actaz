@@ -114,7 +114,7 @@ func TestMembersWithoutAgendaManageCannotWrite(t *testing.T) {
 	t.Parallel()
 
 	firm := tests.NewFirm(t)
-	viewer := firm.UserWith(agendaViewerKeys...)
+	viewer := firm.UserWith(agendaViewerKeys()...)
 	task, appointment := firm.Task(), firm.Appointment()
 	client := viewer.Client()
 

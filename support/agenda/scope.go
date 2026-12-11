@@ -4,6 +4,8 @@ import (
 	"context"
 
 	"go.laravel.com/db"
+
+	"github.com/luisfelipeluis49/actaz/models"
 )
 
 // MemberOption is an active member of the firm, for the assignee pickers.
@@ -16,23 +18,37 @@ type MemberOption struct {
 // share it. Every query it builds is already limited to the viewer's firm.
 type Scope struct {
 	Viewer      Viewer
-	Area        string
+	Area        models.Area
 	AssigneeID  *int64
 	LegalCaseID *int64
 	MemberNames map[int64]string
 	CaseTitles  map[int64]string
 }
 
+// activeMembership is the one definition of an active member of a firm, for
+// every agenda query on firm_user: the flag, the status and not removed. It
+// matches tenancy.Resolve (a suspended or removed member is not offered as an
+// assignee and is refused as one).
+const activeMembership = "firm_user.active = true AND firm_user.status = 'ativo' AND firm_user.removed_at IS NULL"
+
 // Members lists the firm's active members by name.
 func Members(ctx context.Context, firmID int64) ([]MemberOption, error) {
 	members, err := db.Select[MemberOption](ctx, `SELECT users.id, users.name FROM users
 		JOIN firm_user ON firm_user.user_id = users.id
-		WHERE firm_user.firm_id = ? AND firm_user.active = true ORDER BY users.name, users.id`, firmID)
+		WHERE firm_user.firm_id = ? AND `+activeMembership+` ORDER BY users.name, users.id`, firmID)
 	if members == nil {
 		members = []MemberOption{}
 	}
 
 	return members, err
+}
+
+// IsActiveMember reports whether the user is an active member of the firm.
+func IsActiveMember(ctx context.Context, firmID, userID int64) (bool, error) {
+	rows, err := db.Select[idRow](ctx, `SELECT firm_user.id FROM firm_user
+		WHERE firm_user.firm_id = ? AND firm_user.user_id = ? AND `+activeMembership+` LIMIT 1`, firmID, userID)
+
+	return len(rows) > 0, err
 }
 
 // MemberName is the name of a member, or nil for an unknown or empty ID.

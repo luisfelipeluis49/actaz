@@ -5,29 +5,17 @@ import (
 	"time"
 
 	"go.laravel.com/date"
-)
 
-// Timezone is the firm's local time: every agenda date and time is shown in it
-// while storage stays in UTC.
-const Timezone = "America/Sao_Paulo"
+	"github.com/luisfelipeluis49/actaz/support/zone"
+)
 
 const (
 	defaultListDays = 30
 	maxRangeDays    = 366
 )
 
-// Location is the São Paulo zone (time/tzdata is linked in by the framework).
-func Location() *time.Location {
-	loc, err := time.LoadLocation(Timezone)
-	if err != nil {
-		return time.UTC
-	}
-
-	return loc
-}
-
 // Today is today's date in São Paulo, from the application's clock.
-func Today(ctx context.Context) date.Date { return date.TodayIn(ctx, Location()) }
+func Today(ctx context.Context) date.Date { return date.TodayIn(ctx, zone.Location) }
 
 // WeekOf returns the Monday and the Sunday of the week that holds anchor.
 func WeekOf(anchor date.Date) (date.Date, date.Date) {
@@ -60,5 +48,5 @@ func ListRange(from, to *date.Date, today date.Date) (date.Date, date.Date) {
 
 // DayStart is the first instant of a local day, in UTC.
 func DayStart(day date.Date) time.Time {
-	return day.In(Location()).UTC()
+	return day.In(zone.Location).UTC()
 }

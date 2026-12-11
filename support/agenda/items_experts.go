@@ -6,24 +6,28 @@ import (
 
 	"go.laravel.com/date"
 	"go.laravel.com/db"
+
+	"github.com/luisfelipeluis49/actaz/support/zone"
+
+	"github.com/luisfelipeluis49/actaz/models"
 )
 
 // ExpertExaminationItem is a dated event of an open expert examination: the
 // examination itself or the report due date the court set (shown as typed in).
 type ExpertExaminationItem struct {
-	Kind              string    `json:"kind"`
-	ID                int64     `json:"id"`
-	Title             string    `json:"title"`
-	Area              string    `json:"area"`
-	Date              date.Date `json:"date"`
-	ExaminationEvent  string    `json:"examination_event"`
-	Time              *string   `json:"time"`
-	Place             *string   `json:"place"`
-	Status            string    `json:"status"`
-	LegalCaseID       int64     `json:"legal_case_id"`
-	CaseTitle         *string   `json:"case_title"`
-	ResponsibleUserID *int64    `json:"responsible_user_id"`
-	ResponsibleName   *string   `json:"responsible_name"`
+	Kind              ItemKind    `json:"kind"`
+	ID                int64       `json:"id"`
+	Title             string      `json:"title"`
+	Area              models.Area `json:"area"`
+	Date              date.Date   `json:"date"`
+	ExaminationEvent  string      `json:"examination_event"`
+	Time              *string     `json:"time"`
+	Place             *string     `json:"place"`
+	Status            string      `json:"status"`
+	LegalCaseID       int64       `json:"legal_case_id"`
+	CaseTitle         *string     `json:"case_title"`
+	ResponsibleUserID *int64      `json:"responsible_user_id"`
+	ResponsibleName   *string     `json:"responsible_name"`
 }
 
 func (i ExpertExaminationItem) sortKey() (date.Date, int, string) {
@@ -65,7 +69,7 @@ func examinationItems(s Scope, rows []examinationRow, start, end date.Date) []It
 			continue
 		}
 		if e.ExaminationAt != nil {
-			local := e.ExaminationAt.In(Location())
+			local := e.ExaminationAt.In(zone.Location)
 			if day := date.Of(local); !day.Before(start) && !day.After(end) {
 				clock := local.Format("15:04")
 				items = append(items, examinationItem(s, e, day, "examination", &clock))
@@ -81,7 +85,7 @@ func examinationItems(s Scope, rows []examinationRow, start, end date.Date) []It
 
 func examinationItem(s Scope, e examinationRow, day date.Date, event string, clock *string) ExpertExaminationItem {
 	return ExpertExaminationItem{
-		Kind: "expert_examination", ID: e.ID, Title: "Perícia — " + e.ExpertName, Area: "law", Date: day,
+		Kind: KindExpertExamination, ID: e.ID, Title: "Perícia — " + e.ExpertName, Area: models.AreaLaw, Date: day,
 		ExaminationEvent: event, Time: clock, Place: e.ExaminationPlace, Status: e.Status,
 		LegalCaseID: e.LegalCaseID, CaseTitle: s.CaseTitle(&e.LegalCaseID),
 		ResponsibleUserID: e.ResponsibleUserID, ResponsibleName: s.MemberName(e.ResponsibleUserID),

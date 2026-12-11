@@ -8,11 +8,10 @@ import (
 	"go.laravel.com/webtest"
 )
 
-// Permission sets the Rust tests build members from.
-var (
-	agendaViewerKeys  = []string{"agenda.view", "law.cases.view"}
-	agendaNoCasesKeys = []string{"agenda.view", "agenda.manage"}
-)
+// The permission sets the Rust tests build members from. They are functions so
+// no test can change another's set (a package slice is shared and mutable).
+func agendaViewerKeys() []string  { return []string{"agenda.view", "law.cases.view"} }
+func agendaNoCasesKeys() []string { return []string{"agenda.view", "agenda.manage"} }
 
 func agendaDay(t testing.TB, text string) date.Date {
 	t.Helper()
@@ -33,7 +32,7 @@ func agendaDayPtr(t testing.TB, text string) *date.Date {
 	return &parsed
 }
 
-// prop reads one Inertia prop of a page as a list of objects.
+// agendaProp reads one Inertia prop of a page as a list of objects.
 func agendaProp(t testing.TB, res *webtest.Response, path string) []map[string]any {
 	t.Helper()
 
@@ -49,7 +48,7 @@ func agendaProp(t testing.TB, res *webtest.Response, path string) []map[string]a
 	return found
 }
 
-// idsOf lists the numeric IDs of the objects of one kind ("" for every kind).
+// agendaIDs lists the numeric IDs of the objects of one kind ("" for every kind).
 func agendaIDs(items []map[string]any, kind string) []int64 {
 	ids := []int64{}
 	for _, item := range items {
@@ -62,16 +61,6 @@ func agendaIDs(items []map[string]any, kind string) []int64 {
 	}
 
 	return ids
-}
-
-func agendaHasID(ids []int64, id int64) bool {
-	for _, have := range ids {
-		if have == id {
-			return true
-		}
-	}
-
-	return false
 }
 
 func agendaTaskIDs(t testing.TB, client *laraveltest.Client, url string) []int64 {

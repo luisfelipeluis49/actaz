@@ -6,8 +6,8 @@ import (
 	"strconv"
 
 	"go.laravel.com/date"
-	"go.laravel.com/validation"
-	"go.laravel.com/validation/rule"
+
+	"github.com/luisfelipeluis49/actaz/models"
 )
 
 // Filters is the board's query string. Every field is optional.
@@ -21,13 +21,42 @@ type Filters struct {
 	Week        *date.Date `json:"week"`
 }
 
-// Rules limits the choices as the Rust query struct did.
-func (f *Filters) Rules() validation.Rules {
-	return validation.For(f,
-		rule.Field(&f.Area, rule.In("all", "crm", "law", "adm")),
-		rule.Field(&f.View, rule.In("board", "week", "list")),
-		rule.Field(&f.Assignee, rule.Max(20)),
-	)
+// view is how the board is laid out.
+type view string
+
+const (
+	viewBoard view = "board"
+	viewWeek  view = "week"
+	viewList  view = "list"
+)
+
+// areaAll is the area filter that keeps every area.
+const areaAll = "all"
+
+// areaOr reads the area filter. The query string is lenient (Laravel Go binds
+// it without rules), so an unknown value falls back to the board's own area
+// instead of failing; the Rust app answered 422 (agenda-gaps.md).
+func (f Filters) areaOr(routeArea models.Area) string {
+	if f.Area != nil {
+		switch models.Area(*f.Area) {
+		case models.AreaCRM, models.AreaLaw, models.AreaADM, areaAll:
+			return *f.Area
+		}
+	}
+
+	return string(routeArea)
+}
+
+// layout reads the view filter; an unknown value is the board.
+func (f Filters) layout() view {
+	if f.View != nil {
+		switch v := view(*f.View); v {
+		case viewWeek, viewList:
+			return v
+		}
+	}
+
+	return viewBoard
 }
 
 // assigneeID reads `me` as the viewer and any other value as a member ID.
@@ -44,12 +73,4 @@ func (f Filters) assigneeID(userID int64) *int64 {
 	}
 
 	return &id
-}
-
-func orDefault(value *string, fallback string) string {
-	if value == nil {
-		return fallback
-	}
-
-	return *value
 }

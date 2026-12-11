@@ -2,6 +2,7 @@ package feature_test
 
 import (
 	"net/url"
+	"slices"
 	"testing"
 	"time"
 
@@ -79,7 +80,7 @@ func agendaWantNothingForeign(t testing.TB, res *webtest.Response, other agendaF
 func agendaNeither(t testing.TB, ids []int64, other int64, what string) {
 	t.Helper()
 
-	if agendaHasID(ids, other) {
+	if slices.Contains(ids, other) {
 		t.Fatalf("%s lists another firm's record %d", what, other)
 	}
 }
@@ -169,7 +170,7 @@ func TestUsersWithoutCaseAccessCannotLinkCasesOrSeeCaseLinkedItems(t *testing.T)
 	t.Parallel()
 
 	firm := tests.NewFirm(t)
-	noCases := firm.UserWith(agendaNoCasesKeys...)
+	noCases := firm.UserWith(agendaNoCasesKeys()...)
 	caseA := firm.AgendaCase()
 	linked := firm.Task(func(r *models.Task) { r.LegalCaseID, r.DueOn = &caseA.ID, agendaDayPtr(t, "2026-12-03") })
 	unlinked := firm.Task(func(r *models.Task) { r.DueOn = agendaDayPtr(t, "2026-12-03") })
@@ -193,7 +194,7 @@ func agendaWantBlindToCases(t testing.TB, res *webtest.Response, linked, unlinke
 		t.Fatalf("no cases are offered, got %v", cases)
 	}
 	tasks := agendaIDs(agendaProp(t, res, "tasks"), "")
-	if !agendaHasID(tasks, unlinked) || agendaHasID(tasks, linked) {
+	if !slices.Contains(tasks, unlinked) || slices.Contains(tasks, linked) {
 		t.Fatalf("only the unlinked task is listed, got %v", tasks)
 	}
 	items := agendaProp(t, res, "items")

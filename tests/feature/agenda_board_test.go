@@ -2,6 +2,7 @@ package feature_test
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
 	"go.laravel.com/laraveltest"
@@ -63,11 +64,11 @@ func TestTheBoardFiltersTasksByAreaAssigneeDueRangeAndCase(t *testing.T) {
 
 	fx := newAgendaBoardFixture(t)
 	byArea := agendaTaskIDs(t, fx.client, "/erp/juridico/agenda")
-	if !agendaHasID(byArea, fx.lawMine) || !agendaHasID(byArea, fx.lawAdmin) || agendaHasID(byArea, fx.crm) || agendaHasID(byArea, fx.other) {
+	if !slices.Contains(byArea, fx.lawMine) || !slices.Contains(byArea, fx.lawAdmin) || slices.Contains(byArea, fx.crm) || slices.Contains(byArea, fx.other) {
 		t.Fatalf("the law board lists the law tasks of the firm only, got %v", byArea)
 	}
 	all := agendaTaskIDs(t, fx.client, "/erp/juridico/agenda?area=all")
-	if !agendaHasID(all, fx.crm) || agendaHasID(all, fx.other) {
+	if !slices.Contains(all, fx.crm) || slices.Contains(all, fx.other) {
 		t.Fatalf("area=all lists CRM tasks and never another firm's, got %v", all)
 	}
 	agendaWantOnly(t, agendaTaskIDs(t, fx.client, "/erp/juridico/agenda?assignee=me"), fx.lawMine)
@@ -80,5 +81,21 @@ func agendaWantOnly(t testing.TB, got []int64, want int64) {
 
 	if len(got) != 1 || got[0] != want {
 		t.Fatalf("got task IDs %v, want only %d", got, want)
+	}
+}
+
+// Laravel Go binds the query string without enforcing choices, so an unknown
+// area or view falls back to the board's own and a non-numeric assignee means
+// no filter, as in Rust (which answered 422 for the area and view).
+func TestTheBoardReadsUnknownFiltersLeniently(t *testing.T) {
+	t.Parallel()
+
+	fx := newAgendaBoardFixture(t)
+	byRoute := agendaTaskIDs(t, fx.client, "/erp/juridico/agenda")
+	for _, query := range []string{"?area=bogus", "?view=bogus", "?assignee=abc"} {
+		got := agendaTaskIDs(t, fx.client, "/erp/juridico/agenda"+query)
+		if !slices.Equal(got, byRoute) {
+			t.Fatalf("%s lists %v, want the unfiltered %v", query, got, byRoute)
+		}
 	}
 }

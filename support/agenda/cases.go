@@ -36,13 +36,19 @@ type sealedText struct {
 	CaseNumber *string `json:"case_number"`
 }
 
-// CanViewCase reports whether the viewer may see the case with this ID.
+// CanViewCase reports whether the viewer may see the case with this ID. It
+// asks the database an existence question and loads no case column, so sealed
+// text never leaves the database for a yes or no.
 func (v Viewer) CanViewCase(ctx context.Context, caseID int64) (bool, error) {
 	sql, args := v.VisibleCaseIDs(ctx)
-	rows, err := db.Select[caseRow](ctx, "SELECT id, title, case_number, status, is_sealed, sealed_text FROM legal_cases WHERE id = ? AND id IN ("+sql+")",
+	rows, err := db.Select[idRow](ctx, "SELECT legal_cases.id FROM legal_cases WHERE legal_cases.id = ? AND legal_cases.id IN ("+sql+")",
 		append([]any{caseID}, args...)...)
 
 	return len(rows) > 0, err
+}
+
+type idRow struct {
+	ID int64 `db:"id"`
 }
 
 // CanViewLinked is the rule for a task or appointment: no case is visible; a
