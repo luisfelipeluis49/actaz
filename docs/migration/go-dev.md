@@ -76,3 +76,6 @@ Never read or print `.env`; the framework loads it itself and a shell `DATABASE_
 
 `tests.New` runs each test in one rolled-back transaction, so two goroutines cannot share its data. `tests/feature/team_concurrency_test.go` shows the pattern for a real concurrency test: create rows with `db.Outside(client.Context())`, run the goroutines, and delete the rows in `t.Cleanup` (with `context.WithoutCancel`, as the test context is cancelled by then).
 
+## Crypto and activity log (F4b)
+
+See [crypto-parity.md](crypto-parity.md): the cipher facts the deployment must confirm, the Vault envelope, blind indexes, `sealed:rotate-keys` and the golden vectors (`scripts/migration/crypto-vectors`). A new encrypted column goes in `support/sealed.Columns`; the registry test fails otherwise.

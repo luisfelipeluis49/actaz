@@ -1,0 +1,278 @@
+{
+  "_note": "TEST-ONLY keys. Rust-written vectors; regenerate with `cargo run --offline -- gen`.",
+  "keys": {
+    "current": "base64:VEVTVC1PTkxZLWN1cnJlbnQta2V5LTAxMjM0NTY3ODk=",
+    "previous": "base64:VEVTVC1PTkxZLXByZXZpb3VzLWtleS0wMTIzNDU2Nzg="
+  },
+  "columns": [
+    {
+      "cipher": "AES-256-CBC",
+      "key": "current",
+      "kind": "string",
+      "plaintext": "segredo ç ã é 123",
+      "payload": "eyJpdiI6IlBDd3FDejhtWVliWTFaTXRjTkV5ZVE9PSIsInZhbHVlIjoiZGYveWpHd0U1UGJ4QzNQVHd3RkdlaW5CUHE0Snk0R041OHBvOTB2Y29SQT0iLCJtYWMiOiJlODY3ZjdhNDMzOGI3ZDEyMjU2NGQ5N2EwODIzOGFmMTM1NjVmNGYzMThiYWNhMjIzZWJkY2QyMDM2ZTc5MmJiIiwidGFnIjoiIn0="
+    },
+    {
+      "cipher": "AES-256-CBC",
+      "key": "current",
+      "kind": "json",
+      "plaintext": "{\"title\":\"Processo de teste\",\"case_number\":\"0000001-02.2026.8.26.0100\",\"subject\":\"ação ç ã é\",\"opposing_party\":null,\"description\":\"line1\\nline2 \\\"quoted\\\"\"}",
+      "payload": "eyJpdiI6InlNWFpkQ2tQb1daUUxLbW4zNThPUUE9PSIsInZhbHVlIjoicGJhVzhZRW1DRzVaYVhIQ1pKVlJGZ0lNbWNVaFNoaW11bkxEbEVoWDB1WlRQSXFUVmxqOXlUWEZqZ3FOQzJFdHZFZEtKaC9UTnZGOUIxOGsxdHFMOGJnc2dzL3R0WnFjY056VENZQU1UY0NQOWZ5cmJSYUgzcWRrbTZRNThRb0JSdEtmVnRZNUhaSlhSTFNGT0dtL3l5TzRKMmpXNkZYcitNY2hVa3dTMDFLZjZ4WU1PU2tKMHl4SzVuSFpjYkN0WmtNaS9iS2hTMHU2b3pPdVJSVVZCdVAyd09Eem9iRGNwbWxFdEw4ZkJLYz0iLCJtYWMiOiI0N2M5NjA1NDY5ZTg0NGY1YWVhNTFlNTZhM2VkZmIwYTJmZDc3YWU1OTQ2MDlmYzhmNzE5YTBmMTQxNDA0ZTc2IiwidGFnIjoiIn0="
+    },
+    {
+      "cipher": "AES-256-CBC",
+      "key": "current",
+      "kind": "string",
+      "plaintext": "",
+      "payload": "eyJpdiI6IjIzRjV1anA0czlMZWdqYW5NNzZzNWc9PSIsInZhbHVlIjoialhpK2t3YU5NWEtwcDltYW1wVXRBdz09IiwibWFjIjoiN2YwMGMyOTFlN2IxYmY4ZmI5YWNiM2Q1YzZmZmI2Y2QxMWU4ODE4YmIzODdhNzE1MzNlYmQyYzVjNWZlMTg3YSIsInRhZyI6IiJ9"
+    },
+    {
+      "cipher": "AES-256-CBC",
+      "key": "current",
+      "kind": "serde",
+      "plaintext": "{\"login\":\"u\",\"password\":\"p\\\"ç\",\"notes\":null}",
+      "payload": "eyJpdiI6ImhxOXFLVEZKeVJQdXNORDU1dzE2c2c9PSIsInZhbHVlIjoibDlFN3E5RFlFTjhrN3duR3k5VUNYZFBMK0V1U3dEUzhFLytDcnBoazBiVUlJc0JzVmFjRUUxbG13WUVPSE8rKyIsIm1hYyI6IjBlYzk1ZjNhYzU4MzVjMmYzY2MyMmZlZDc5YmQ1OWE4ZDJmZWE5OGJkNzIyNmY3MTIwZWQxOTNmNmM0MWI4YjgiLCJ0YWciOiIifQ=="
+    },
+    {
+      "cipher": "AES-256-CBC",
+      "key": "previous",
+      "kind": "string",
+      "plaintext": "segredo ç ã é 123",
+      "payload": "eyJpdiI6InJSeXd0dWNrOUY2aVZVUDVvS2ZiQWc9PSIsInZhbHVlIjoib2lScytxcnV1SnhKZUJiUzBNeE5IK01MT3RUWGIvVXpyRm5qdGhzR3Rhdz0iLCJtYWMiOiIxMDY2ZWNiZjY2YzY5OGY4OTY2ZmNlMjc0MDU3MDE5NWNmYmNjOGRiYjE5NWU3M2MzZGU1YTViMzJkYzk4NWUwIiwidGFnIjoiIn0="
+    },
+    {
+      "cipher": "AES-256-CBC",
+      "key": "previous",
+      "kind": "json",
+      "plaintext": "{\"title\":\"Processo de teste\",\"case_number\":\"0000001-02.2026.8.26.0100\",\"subject\":\"ação ç ã é\",\"opposing_party\":null,\"description\":\"line1\\nline2 \\\"quoted\\\"\"}",
+      "payload": "eyJpdiI6IjVHbXFiajQ0bEJMYlpqZTJoczRPa3c9PSIsInZhbHVlIjoiQ2U0MXJxV2lFZGlnVDZnSzdJWmNtK2tPVTRtdUl3dGtZVTM0dmNTTURON0REdWJyNSs4YnR3OVFzZzRTRElJV1Y0MEJNOFZ4YWdOS21IaWYvbjFGd0ZtTHFsaUZCWGNHNWtJVmo0RFBPZ3RMajVIUG13Zk1MeVVJVUxnTzYyaDBZUFk4VWFPWDNObVZnaVhKSzVGMXlrWDM4Y1BZc0Q3WDdYWkRvYUkyVkNYd1gwTWhLYUdTd09rRkw3NHArazhNeGNoY1pnclZ2c1BHOVlIS2JNQ1JTQkFUZmp3TVBUZlR6ekY1dXRvdno3VT0iLCJtYWMiOiI4ZWViMGNlYTliZDAzNDRjNjYzODQ4OTJjNjk3MmE4YjQxYTYyMjc1ODc0ODAwNGE2NTM3NGY3ODIzMjJlYjE3IiwidGFnIjoiIn0="
+    },
+    {
+      "cipher": "AES-256-CBC",
+      "key": "previous",
+      "kind": "string",
+      "plaintext": "",
+      "payload": "eyJpdiI6Ik0zakhPcjJjNGgxY1pseWVHY3JlR2c9PSIsInZhbHVlIjoiT0grRjYrR3RTbHNEQXVBVXZXa2FPdz09IiwibWFjIjoiNGRmOWI4NzdhMzY1MjhjNjkwYzdhYTRlYzQxMDUwNWQ0NTkyZjM3YzI2NjU2N2I2ZWFjMGMwOTBmODY4Y2YzNiIsInRhZyI6IiJ9"
+    },
+    {
+      "cipher": "AES-256-CBC",
+      "key": "previous",
+      "kind": "serde",
+      "plaintext": "{\"login\":\"u\",\"password\":\"p\\\"ç\",\"notes\":null}",
+      "payload": "eyJpdiI6IkJ2ZGlwa0FnWXY5bStjRkVkMU14Zmc9PSIsInZhbHVlIjoiZUFsdlBtckNNWVdsU0JDRHNNbDF3NkM4bE56b3RaRUJEQnQvK0dFbXI5OXRZZW9yaXltUFFHRU51UWpOZVlCNSIsIm1hYyI6ImY1ZTFkMjA2MzFmM2Y5Yzk2OTU1MjdlY2M0YjExYTVlZmQ5NzU4NzAxNmE3YzBlZDMxNTY2ZGRiOTI0ZTQ2MDciLCJ0YWciOiIifQ=="
+    },
+    {
+      "cipher": "AES-256-GCM",
+      "key": "current",
+      "kind": "string",
+      "plaintext": "segredo ç ã é 123",
+      "payload": "eyJpdiI6InRuOEpLU3VQOWRieG5jTmMiLCJ2YWx1ZSI6InJLUGtlQThRNE9QTTlYMGV0TVRPcUJaS1Ruaz0iLCJtYWMiOiIiLCJ0YWciOiJnOFZtNGNjakJqVzVmK0p1Y0JPc0dRPT0ifQ=="
+    },
+    {
+      "cipher": "AES-256-GCM",
+      "key": "current",
+      "kind": "json",
+      "plaintext": "{\"title\":\"Processo de teste\",\"case_number\":\"0000001-02.2026.8.26.0100\",\"subject\":\"ação ç ã é\",\"opposing_party\":null,\"description\":\"line1\\nline2 \\\"quoted\\\"\"}",
+      "payload": "eyJpdiI6InpJVEJ4eE9rSHc5MWQwR2wiLCJ2YWx1ZSI6IitZQzRFQjY1M2tNS2Y2QXdkb2Z6S3NUVm9JSGpXQXEwSGVkR3VHNjdUZ3A5d1BJZVRBUzZwOFVvK2ZaNEJFdkMwVVdzYkU0U1dBNlhHM3RpeTlYUFUwQmlOQWxWWVpEL20zNlN1UzBCWndKRUlRTy81YTVnY2pOWkZIbWtTQjd3aHJsNStEQS8vUVhDVnZvWkQ0VlZ0ZjY5K1llcVBBU0dmcmRURXlTdTA2SkVLYTlsRGo2S1B4aUxWQVJzbEZZQmhpVktqbUFSZ1o0M3d5Q0JITUk1V2MwPSIsIm1hYyI6IiIsInRhZyI6Im8vc3FRbHZXeTJZeFc4cTAvdUhibVE9PSJ9"
+    },
+    {
+      "cipher": "AES-256-GCM",
+      "key": "current",
+      "kind": "string",
+      "plaintext": "",
+      "payload": "eyJpdiI6IlFhME5hTFhFVE55NDloU0oiLCJ2YWx1ZSI6IiIsIm1hYyI6IiIsInRhZyI6IkxJR1VnNzdwQXNZQTRUSzlhU2N2OFE9PSJ9"
+    },
+    {
+      "cipher": "AES-256-GCM",
+      "key": "current",
+      "kind": "serde",
+      "plaintext": "{\"login\":\"u\",\"password\":\"p\\\"ç\",\"notes\":null}",
+      "payload": "eyJpdiI6IkFpeTQrd0o2a2kvT3lyQ0wiLCJ2YWx1ZSI6InowYmJPd3J2S2luUHNka2tINE9nYjdBam9kMVdNWkFtcnB6VU5FaVRDdnU4OVc2SVdkNWwxNUN2c3pQUyIsIm1hYyI6IiIsInRhZyI6IkMzNEVyN2xrMFQ5bGpRaHlmM0FYdUE9PSJ9"
+    },
+    {
+      "cipher": "AES-256-GCM",
+      "key": "previous",
+      "kind": "string",
+      "plaintext": "segredo ç ã é 123",
+      "payload": "eyJpdiI6Im9SYkFqUTduRFAxeU9iMGYiLCJ2YWx1ZSI6IjZNMzdNbG9HWjAzTnZTbFB0djQ3VC9RaldzND0iLCJtYWMiOiIiLCJ0YWciOiJrZjJ5aVlXY3RoR0swOE1xN1hZamxRPT0ifQ=="
+    },
+    {
+      "cipher": "AES-256-GCM",
+      "key": "previous",
+      "kind": "json",
+      "plaintext": "{\"title\":\"Processo de teste\",\"case_number\":\"0000001-02.2026.8.26.0100\",\"subject\":\"ação ç ã é\",\"opposing_party\":null,\"description\":\"line1\\nline2 \\\"quoted\\\"\"}",
+      "payload": "eyJpdiI6ImdKb252eTY2LzB1RmZ2MEoiLCJ2YWx1ZSI6Iko0K2prZnBlV1lZR09nQTZUVDVSc1BHSU8yc2JjUlRHaVg4Rm9vV3kvM1BqMjlWZUVULzJmS2NDNzl5d0VaN1lWaXJOTGFoQ3Vnd2JaanJSZm9TOEN1dGd1dkthNWhQWFRSNTZ6OW91dzRJeDJkbzZTRWZsSUJZZWVNOEoxZVEzcTdOSDZLL21MTzVzaFY1VWdJdUlYaCtOUUZjd1ZDRkVRNHVmcXhPLzYyaU1teURZYWgrT284bjhrY1NSZXo0VmpNelVzejBnN2o1TXFjRTkxNEYvUEQ0PSIsIm1hYyI6IiIsInRhZyI6InV3cFU3bUlielpCV2lhZHBzb0ZJRFE9PSJ9"
+    },
+    {
+      "cipher": "AES-256-GCM",
+      "key": "previous",
+      "kind": "string",
+      "plaintext": "",
+      "payload": "eyJpdiI6ImVVY0hjYXVWTldoUGZ5djIiLCJ2YWx1ZSI6IiIsIm1hYyI6IiIsInRhZyI6ImJlbFRqTjMySjN6Nit4a2JXUFVLRGc9PSJ9"
+    },
+    {
+      "cipher": "AES-256-GCM",
+      "key": "previous",
+      "kind": "serde",
+      "plaintext": "{\"login\":\"u\",\"password\":\"p\\\"ç\",\"notes\":null}",
+      "payload": "eyJpdiI6Ikk0ZzhhbXRYWWY0Y0lnUTMiLCJ2YWx1ZSI6InhvWE9FTk5uanovYWdYc25icFRxalNZTXRVR243R3J1eitPNmp4MzdJWVdTYkU2RHd3WUVvZ0QwbDZyaSIsIm1hYyI6IiIsInRhZyI6IkJyTldpZm9MdkdSQm5GdjRyWVUwNUE9PSJ9"
+    }
+  ],
+  "vault": {
+    "envelopes": [
+      {
+        "purpose": "title",
+        "firm_id": 42,
+        "id": 9001,
+        "data_key_hex": "0707070707070707070707070707070707070707070707070707070707070707",
+        "aad_hex": "616374617a2d7661756c740001000000000000002a000000000000232900057469746c65",
+        "plaintext_hex": "7661756c74207469746c6520c3a7",
+        "envelope_hex": "414354415a564c54010101010101010101010101010080fcdbe49f9867a5b8b901b390edffa4da620a857d8d90b94d59f6c25f",
+        "db": "v1:QUNUQVpWTFQBAQEBAQEBAQEBAQEBAID82+SfmGeluLkBs5Dt/6TaYgqFfY2QuU1Z9sJf"
+      },
+      {
+        "purpose": "content",
+        "firm_id": 42,
+        "id": 9001,
+        "data_key_hex": "0707070707070707070707070707070707070707070707070707070707070707",
+        "aad_hex": "616374617a2d7661756c740001000000000000002a00000000000023290007636f6e74656e74",
+        "plaintext_hex": "7661756c7420636f6e74656e7420c3a7",
+        "envelope_hex": "414354415a564c54010202020202020202020202026cd59c6b2fcbd6487424e3d996a20fdd8913eb0534899c4e6e58cfb14e493b2d",
+        "db": "v1:QUNUQVpWTFQBAgICAgICAgICAgICbNWcay/L1kh0JOPZlqIP3YkT6wU0iZxObljPsU5JOy0="
+      },
+      {
+        "purpose": "wrapped-key",
+        "firm_id": 42,
+        "id": 9001,
+        "data_key_hex": "0707070707070707070707070707070707070707070707070707070707070707",
+        "aad_hex": "616374617a2d7661756c740001000000000000002a0000000000002329000b777261707065642d6b6579",
+        "plaintext_hex": "7661756c7420777261707065642d6b657920c3a7",
+        "envelope_hex": "414354415a564c5401030303030303030303030303539fd66f2e0829301b3033398f7a9469941c2348688807a88607e29e277bb0715925e0d3",
+        "db": "v1:QUNUQVpWTFQBAwMDAwMDAwMDAwMDU5/Wby4IKTAbMDM5j3qUaZQcI0hoiAeohgfinid7sHFZJeDT"
+      }
+    ],
+    "wrapped_keys": [
+      {
+        "key": "current",
+        "firm_id": 42,
+        "id": 9001,
+        "data_key_hex": "0707070707070707070707070707070707070707070707070707070707070707",
+        "wrapped": "v1:QUNUQVpWTFQBCQkJCQkJCQkJCQkJ1OKRHLR4FemznwBmPUJvwtYf4o9+xIplXcJW7mPZ/ISFiTFQ9mEYKQPDCD6qDuKB"
+      },
+      {
+        "key": "previous",
+        "firm_id": 42,
+        "id": 9001,
+        "data_key_hex": "0707070707070707070707070707070707070707070707070707070707070707",
+        "wrapped": "v1:QUNUQVpWTFQBCQkJCQkJCQkJCQkJUKioa2xa4SMfwBI/XsKEcUV3w7HZM4Ie+tYhkzLVIZpXrLr8mnZH8HntAlfKrgOx"
+      }
+    ]
+  },
+  "blind_indexes": [
+    {
+      "label": "actaz.legal-cases.cnj-index.v1",
+      "firm_id": 1,
+      "value": "0000001-02.2026.8.26.0100",
+      "index": "20b1b234b3b2332db0c1a59e082ddc95003c046b0f7f2ea4f7ecb621a7e6a2d9"
+    },
+    {
+      "label": "actaz.legal-cases.cnj-index.v1",
+      "firm_id": 2,
+      "value": "0000001-02.2026.8.26.0100",
+      "index": "6f32f5622ec555d55d94d7649e37c69233dfe779b11d638b0f2efb952baad698"
+    },
+    {
+      "label": "actaz.legal-cases.cnj-index.v1",
+      "firm_id": 1,
+      "value": "12345678901",
+      "index": "b179d9ab27aae441ca258ed6f4409859179130ff8332f3a4a5853d707949698c"
+    },
+    {
+      "label": "actaz.process-movements.raw-hash.v1",
+      "firm_id": 1,
+      "value": "0000001-02.2026.8.26.0100",
+      "index": "0dea5ec03a989cc88d9f5c7a7238e730c82e8c4828d64937bf7f74f1ecb51548"
+    },
+    {
+      "label": "actaz.process-movements.raw-hash.v1",
+      "firm_id": 2,
+      "value": "0000001-02.2026.8.26.0100",
+      "index": "257db185326c53162af91b915e9235265f856517f2b87b180bb24bf8039d2b1d"
+    },
+    {
+      "label": "actaz.process-movements.raw-hash.v1",
+      "firm_id": 1,
+      "value": "12345678901",
+      "index": "a339ad30d122f97415319e5ca1da6026cd4b762e23fe0a87b4dce1c6f6314113"
+    },
+    {
+      "label": "actaz.crm.conflict-document.v1",
+      "firm_id": 1,
+      "value": "0000001-02.2026.8.26.0100",
+      "index": "4a061630707a4199f103e6a84707abcd1916bd35560cc157991b98e029bbc6b5"
+    },
+    {
+      "label": "actaz.crm.conflict-document.v1",
+      "firm_id": 2,
+      "value": "0000001-02.2026.8.26.0100",
+      "index": "8e9ec6920a9a65b904e7ed60be00159ffef06882221b2b66ddd5786a64bbd1a9"
+    },
+    {
+      "label": "actaz.crm.conflict-document.v1",
+      "firm_id": 1,
+      "value": "12345678901",
+      "index": "b7bfd58274b886e0f45470a2e3c6ae6bc37e5501d266e8d0e0d2bc557645fc3c"
+    },
+    {
+      "label": "actaz.crm.conflict-hit.v1",
+      "firm_id": 1,
+      "value": "0000001-02.2026.8.26.0100",
+      "index": "b37be993105ce1499fe3746fed4a252898c6dd7bbbebdeba943765c4f36fb476"
+    },
+    {
+      "label": "actaz.crm.conflict-hit.v1",
+      "firm_id": 2,
+      "value": "0000001-02.2026.8.26.0100",
+      "index": "39b7064ccde91ef81332170f88e08970409c52a95d0fd276abf175194e54c51a"
+    },
+    {
+      "label": "actaz.crm.conflict-hit.v1",
+      "firm_id": 1,
+      "value": "12345678901",
+      "index": "b5197a98c7bd744867b266c3ad885812b0dcbb1adea081f912eb0f5d3ce8ac04"
+    },
+    {
+      "label": "actaz.crm.conflict-snapshot.v1",
+      "firm_id": 1,
+      "value": "0000001-02.2026.8.26.0100",
+      "index": "14f63665de17cf53df3b09fe0dba8d2d87a3b0f695343e9303fbca318534c169"
+    },
+    {
+      "label": "actaz.crm.conflict-snapshot.v1",
+      "firm_id": 2,
+      "value": "0000001-02.2026.8.26.0100",
+      "index": "d4514ee60e03721cff176f54173af035358de05b124d6fd4d17f3beecac7e379"
+    },
+    {
+      "label": "actaz.crm.conflict-snapshot.v1",
+      "firm_id": 1,
+      "value": "12345678901",
+      "index": "72be99c45e966bb03297e015bdd5e635a2c6682f87c7b0d35fe524e59002aea0"
+    }
+  ],
+  "legacy_sha256": {
+    "phone_hash": [
+      {
+        "firm_id": 1,
+        "phone": "5511999998888",
+        "hash": "b4c85fbd9c8e210b7c358158b93ed922b5698b5137033242dc27a69973f78959"
+      }
+    ],
+    "text_hash": [
+      {
+        "text": "Consinto com o tratamento",
+        "hash": "79e8dedea1491c848d8bac4b009e7f6129e7c8f0ad84869f486770bc269001ca"
+      }
+    ]
+  }
+}
