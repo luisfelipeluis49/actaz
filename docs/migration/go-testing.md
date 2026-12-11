@@ -63,7 +63,7 @@ Rules for parallel tests (`t.Parallel()` at the top of the test):
 | first run after a code change (rebuilds the database copy) | 30.9 s | 18.9 s |
 | warm | 13.2 s | 10.0 s |
 
-Inside the full `go test -race -count=1 ./...` the feature package took 11.9 s before and 8.7 s after (median of 3). The `after` run has more tests (the security matrix adds four, the harness has its own package). The whole `./...` run is dominated by `database/migrations` (17 to 65 s from run to run, with other work on the machine), which F5 does not touch, so its total is not a fair comparison: 18.4 s before and 27.0 s after, all of the difference in that package.
+The whole `go test -race -count=1 ./...`, base and after interleaved three times on a busy machine (other worktrees were running): base 31.5, 31.1 and 25.9 s, after 32.4, 26.9 and 31.6 s. **The total did not improve**: the critical path is `database/migrations` (25 to 31 s in both), which F5 does not touch and which runs next to the feature package for the whole time. In the same runs the feature package took 22.4, 21.8 and 19.8 s before and 19.0, 18.7 and 19.1 s after, with more tests (the security matrix adds four, and the harness has a package of its own). The harness did not make the whole suite slower, but the whole suite will not get faster until the migrations package does.
 
 What remains in the feature package is one test that verifies two cost-12 bcrypt hashes of the Rust app (5.3 s under `-race`, in parallel with the rest) and the tests that seed the whole demo (0.17 s each).
 

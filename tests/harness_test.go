@@ -279,31 +279,39 @@ func wrongShapes(route *routing.Router, _ *fw.Config) {
 	route.Get("/_test/denies", func(*web.Request) *web.Response { return web.Abort(http.StatusUnauthorized) })
 }
 
+// shapeFailures returns how many failures AssertUnauthenticated reports.
+func shapeFailures(r *recorder, res *webtest.Response) int {
+	before := len(r.failures)
+	tests.AssertUnauthenticated(r, res)
+
+	return len(r.failures) - before
+}
+
+type shapeCase struct {
+	name   string
+	res    *webtest.Response
+	failed bool
+}
+
+func shapeCases(client *laraveltest.Client) []shapeCase {
+	api := tests.JSON(client)
+
+	return []shapeCase{
+		{"a JSON guest gets 401", api.GetJSON("/_test/denies"), false},
+		{"a browser guest is redirected to the login", client.Get("/_test/redirects"), false},
+		{"a JSON guest sent to the login page", api.GetJSON("/_test/redirects"), true},
+		{"a browser guest that gets a bare 401", client.Get("/_test/denies"), true},
+	}
+}
+
 func TestAssertUnauthenticatedDemandsTheShapeOfTheRequest(t *testing.T) {
 	t.Parallel()
 
 	r := &recorder{TB: t} // the client reports the framework's failures here
-	client := tests.NewWithRoutes(r, wrongShapes)
-	check := func(res *webtest.Response) int {
-		before := len(r.failures)
-		tests.AssertUnauthenticated(r, res)
 
-		return len(r.failures) - before
-	}
-
-	if check(tests.JSON(client).GetJSON("/_test/denies")) != 0 {
-		t.Errorf("a JSON guest gets 401: %v", r.failures)
-	}
-
-	if check(client.Get("/_test/redirects")) != 0 {
-		t.Errorf("a browser guest is redirected to the login: %v", r.failures)
-	}
-
-	if check(tests.JSON(client).GetJSON("/_test/redirects")) == 0 {
-		t.Error("a JSON guest sent to the login page must fail")
-	}
-
-	if check(client.Get("/_test/denies")) == 0 {
-		t.Error("a browser guest that gets a bare 401 must fail")
+	for _, c := range shapeCases(tests.NewWithRoutes(r, wrongShapes)) {
+		if got := shapeFailures(r, c.res) > 0; got != c.failed {
+			t.Errorf("%s: failed=%v, want %v", c.name, got, c.failed)
+		}
 	}
 }
