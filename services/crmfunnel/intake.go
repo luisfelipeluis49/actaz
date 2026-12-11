@@ -59,7 +59,7 @@ LIMIT 1`
 // pickCandidate is the automatic distribution of rule 5: a lawyer who handles
 // the area (or "outro"), with the fewest open opportunities, least recently
 // assigned. Nil when the firm does not distribute automatically.
-func pickCandidate(ctx context.Context, firmID int64, area string) (*candidate, error) {
+func pickCandidate(ctx context.Context, firmID int64, area models.PracticeArea) (*candidate, error) {
 	rows, err := db.Select[candidate](ctx, candidateSQL, area, area, firmID, firmID)
 	if err != nil || len(rows) == 0 {
 		return nil, err
@@ -71,7 +71,7 @@ func pickCandidate(ctx context.Context, firmID int64, area string) (*candidate, 
 // CreateInitialOpportunity opens the intake card of a new lead in the first
 // open stage, assigns a lawyer when the firm distributes automatically, and
 // schedules the three follow-ups of rule 7. It runs in the intake transaction.
-func CreateInitialOpportunity(ctx context.Context, firmID, contactID int64, requestedOn time.Time, actor *int64, area string) error {
+func CreateInitialOpportunity(ctx context.Context, firmID, contactID int64, requestedOn time.Time, actor *int64, area models.PracticeArea) error {
 	pick, err := pickCandidate(ctx, firmID, area)
 	if err != nil {
 		return err
@@ -89,7 +89,7 @@ func CreateInitialOpportunity(ctx context.Context, firmID, contactID int64, requ
 	return recordAutoAssignment(ctx, firmID, card.ID, actor, pick)
 }
 
-func openCard(ctx context.Context, firmID, contactID int64, area string, pick *candidate, actor *int64) (models.Opportunity, error) {
+func openCard(ctx context.Context, firmID, contactID int64, area models.PracticeArea, pick *candidate, actor *int64) (models.Opportunity, error) {
 	stageID, err := db.SelectOne[int64](ctx, "SELECT id FROM funnel_stages WHERE firm_id = ? AND kind = 'open' ORDER BY position LIMIT 1", firmID)
 	if err != nil {
 		return models.Opportunity{}, err

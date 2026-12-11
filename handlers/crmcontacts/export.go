@@ -56,7 +56,7 @@ func csvResponse(rows []models.Contact) *web.Response {
 	for _, c := range rows {
 		lines = append(lines, strings.Join([]string{
 			strconv.FormatInt(c.ID, 10), exportguard.Cell(c.Name), exportguard.Cell(deref(c.Email)), exportguard.Cell(deref(c.Phone)),
-			exportguard.Cell(c.ContactType), exportguard.Cell(c.Status), exportguard.Cell(c.Source),
+			exportguard.Cell(string(c.ContactType)), exportguard.Cell(string(c.Status)), exportguard.Cell(string(c.Source)),
 		}, ","))
 	}
 

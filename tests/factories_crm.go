@@ -12,7 +12,7 @@ func (f *Firm) Contact(change ...func(*models.Contact)) models.Contact {
 
 	email := Unique("contato") + "@example.test"
 	row := models.Contact{
-		FirmID: f.Model.ID, ContactType: "lead", Status: "new", Source: "manual",
+		FirmID: f.Model.ID, ContactType: models.ContactLead, Status: models.ContactNew, Source: models.SourceManual,
 		Name: Unique("Contato"), Email: &email,
 	}
 	for _, apply := range change {
@@ -36,12 +36,27 @@ func (f *Firm) Stage(name string) models.FunnelStage {
 	return stage
 }
 
-// Opportunity opens a card for the contact in the "Novo" stage.
+// FirstOpenStage is the leftmost open stage of the firm's funnel. Tests that
+// only need "a stage" use it so they do not depend on the seeded stage names.
+func (f *Firm) FirstOpenStage() models.FunnelStage {
+	f.T.Helper()
+
+	stage, err := model.Query[models.FunnelStage]().
+		WhereEq("firm_id", f.Model.ID).WhereEq("kind", models.StageOpen).
+		OrderBy("position").First(f.Client.Context())
+	if err != nil {
+		f.T.Fatalf("first open stage: %v", err)
+	}
+
+	return stage
+}
+
+// Opportunity opens a card for the contact in the firm's first open stage.
 func (f *Firm) Opportunity(contact models.Contact, change ...func(*models.Opportunity)) models.Opportunity {
 	f.T.Helper()
 
 	row := models.Opportunity{
-		FirmID: f.Model.ID, ContactID: contact.ID, StageID: f.Stage("Novo").ID, Title: Unique("Atendimento"),
+		FirmID: f.Model.ID, ContactID: contact.ID, StageID: f.FirstOpenStage().ID, Title: Unique("Atendimento"),
 	}
 	for _, apply := range change {
 		apply(&row)

@@ -9,6 +9,7 @@ import (
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 
+	"github.com/luisfelipeluis49/actaz/models"
 	"github.com/luisfelipeluis49/actaz/services/crmfunnel"
 	"github.com/luisfelipeluis49/actaz/support/consent"
 	"github.com/luisfelipeluis49/actaz/support/httperr"
@@ -73,12 +74,12 @@ func checkInput(p Payload) error {
 	return nil
 }
 
-func (r *run) area() string {
+func (r *run) area() models.PracticeArea {
 	if r.payload.PracticeArea == "" {
-		return "outro"
+		return models.AreaOutro
 	}
 
-	return r.payload.PracticeArea
+	return models.PracticeArea(r.payload.PracticeArea)
 }
 
 func (r *run) inTransaction() (Outcome, error) {

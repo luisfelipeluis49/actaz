@@ -2,10 +2,21 @@
 // proposal validity) may land on: Monday to Friday and not a national
 // holiday. Court calendars, Lei 5.010/1966 art. 62 days and court suspensions
 // do not apply because a reminder is an office act, not a court filing (owner
-// decision on issue #36). Dates are civil dates carried as UTC midnights.
+// decision on issue #36). Dates are civil dates carried as UTC midnights; every
+// entry point reads the wall-clock year, month and day of its argument and
+// ignores its time zone, so a São Paulo timestamp and a UTC midnight on the
+// same calendar day give the same answer.
+//
+// Good Friday, Carnival and Corpus Christi are intentionally NOT holidays here:
+// they are movable, have no national statute (they are optional points or
+// state and municipal holidays), and the owner chose the fixed national list
+// of Lei 662/1949, Lei 6.802/1980 and Lei 14.759/2023 only.
 package businessday
 
-import "time"
+import (
+	"strconv"
+	"time"
+)
 
 // holiday is a fixed-date national holiday and its legal basis.
 type holiday struct {
@@ -32,6 +43,11 @@ var nationalHolidays = []holiday{
 // effect on publication (DOU 22/12/2023).
 const zumbiFirstYear = 2024
 
+// civil is the calendar day of date as a UTC midnight, whatever its zone.
+func civil(date time.Time) time.Time {
+	return Date(date.Year(), date.Month(), date.Day())
+}
+
 // Date builds a civil date.
 func Date(year int, month time.Month, day int) time.Time {
 	return time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
@@ -44,6 +60,7 @@ func Parse(text string) (time.Time, error) {
 
 // NationalHoliday returns the name of the national holiday on date, if any.
 func NationalHoliday(date time.Time) (string, bool) {
+	date = civil(date)
 	for _, h := range nationalHolidays {
 		if date.Month() == h.month && date.Day() == h.day {
 			return h.name, true
@@ -59,6 +76,7 @@ func NationalHoliday(date time.Time) (string, bool) {
 
 // IsBusinessDay is Monday to Friday and not a national holiday.
 func IsBusinessDay(date time.Time) bool {
+	date = civil(date)
 	if date.Weekday() == time.Saturday || date.Weekday() == time.Sunday {
 		return false
 	}
@@ -68,11 +86,17 @@ func IsBusinessDay(date time.Time) bool {
 	return !holiday
 }
 
-// OnOrAfter is the date itself when it is a business day, otherwise the next.
+// searchDays bounds OnOrAfter. The table holds fixed single-day holidays, so no
+// fortnight can be free of business days.
+const searchDays = 14
+
+// OnOrAfter is the date itself when it is a business day, otherwise the next,
+// as a UTC midnight. It panics if no business day shows up within searchDays
+// days: that can only mean the holiday table is broken, and returning a
+// non-business day silently would put a wrong deadline in front of a lawyer.
 func OnOrAfter(date time.Time) time.Time {
-	day := date
-	// A fortnight always holds a business day; the bound guards a broken table...
-	for range 14 {
+	day := civil(date)
+	for range searchDays {
 		if IsBusinessDay(day) {
 			return day
 		}
@@ -80,5 +104,5 @@ func OnOrAfter(date time.Time) time.Time {
 		day = day.AddDate(0, 0, 1)
 	}
 
-	return day
+	panic("businessday: no business day within " + strconv.Itoa(searchDays) + " days (holiday table broken)")
 }

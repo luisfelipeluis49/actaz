@@ -114,7 +114,7 @@ func (r *run) newContact() models.Contact {
 	}
 
 	contact := models.Contact{
-		FirmID: r.firmID, ContactType: "lead", Status: "new", Source: string(r.channel), Name: name,
+		FirmID: r.firmID, ContactType: models.ContactLead, Status: models.ContactNew, Source: models.ContactSource(r.channel), Name: name,
 		Email: optional(r.sender.Email), Phone: optional(r.sender.Phone), LegalBasis: ptr("lgpd_7_v"),
 	}
 	contact.Subject, contact.Description = sealedText(r.payload.Subject), sealedText(r.payload.Description)

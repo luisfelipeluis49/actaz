@@ -3,10 +3,16 @@
 // are deterministic code, never an LLM (AGENTS.md section 5).
 package fees
 
-// Bounds keep rate times quantity exact in the browser's JSON numbers.
+// Bounds on money and quantity. They guard two different overflows:
+//
+//  1. The browser: the proposal travels as JSON and JavaScript numbers are exact
+//     only to 2^53 (about 9.007e15). MaxCents*MaxUnits is 1.2e15, so the largest
+//     rate times quantity is still an exact integer on screen.
+//  2. int64: percentage multiplies cents by basis points, at most 1e12*1e4 =
+//     1e16, far below int64's 9.2e18, so no intermediate product wraps.
 const (
-	MaxCents int64 = 1_000_000_000_000
-	MaxUnits int64 = 1_200
+	MaxCents int64 = 1_000_000_000_000 // R$ 10 billion
+	MaxUnits int64 = 1_200             // 100 years of monthly installments
 )
 
 // Mode is how the firm charges (EOAB art. 22).
@@ -21,6 +27,12 @@ const (
 	MensalPartido             Mode = "mensal_partido"
 	Hibrido                   Mode = "hibrido"
 )
+
+// HasSuccessFee reports whether the mode carries a success (êxito) fee, which
+// brings CED arts. 49 and 50 into play.
+func (m Mode) HasSuccessFee() bool {
+	return m == Exito || m == Hibrido
+}
 
 // Input is what the proposal form sends. A nil pointer is a value the lawyer
 // did not fill.
@@ -56,6 +68,12 @@ type Finding struct {
 
 // Assessment is the computed fee and every finding. Findings is never nil so
 // it serializes as [].
+//
+// The money fields are pointers because nil and zero mean different things: nil
+// is "could not be computed" (a value is missing, out of range, or the mode is
+// unknown) and renders as an empty cell, while a pointer to 0 is a real fee of
+// zero, which is valid for pro bono. Collapsing them would show R$ 0,00 for a
+// proposal that has no price yet.
 type Assessment struct {
 	ContractualCents *int64    `json:"contractual_cents"`
 	SuccessCents     *int64    `json:"success_cents"`
@@ -86,8 +104,9 @@ func (a Assessment) Has(code string) bool {
 	return false
 }
 
+// add records a finding with its legal citation.
 func (a *Assessment) add(severity Severity, code, message, citation string) {
-	a.Findings = append(a.Findings, Finding{severity, code, message, citation})
+	a.Findings = append(a.Findings, Finding{Severity: severity, Code: code, Message: message, Citation: citation})
 }
 
 // percentage rounds cents*bps/10000 to the nearest cent, an exact half cent up

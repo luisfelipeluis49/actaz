@@ -92,7 +92,7 @@ func query(f Filters) url.Values {
 }
 
 func listRow(c models.Contact) pages.ContactRow {
-	return pages.ContactRow{ID: c.ID, Name: c.Name, Email: c.Email, Phone: c.Phone, ContactType: c.ContactType, Status: c.Status, Source: c.Source}
+	return pages.ContactRow{ID: c.ID, Name: c.Name, Email: c.Email, Phone: c.Phone, ContactType: string(c.ContactType), Status: string(c.Status), Source: string(c.Source)}
 }
 
 func trim(text string) string { return strings.TrimSpace(text) }

@@ -99,3 +99,26 @@ func TestCcArt132GeminiValidityExamplesAndWeekdayHoliday(t *testing.T) {
 		}
 	}
 }
+
+// The validity limits are inclusive (1 and 3650); one past either side is
+// refused with the message the proposal form shows.
+func TestValidUntilBoundariesAndMessage(t *testing.T) {
+	t.Parallel()
+
+	sent := day(t, "2027-03-08")
+	for _, days := range []int{1, crmdates.MaxValidityDays} {
+		if _, err := crmdates.ValidUntil(sent, days); err != nil {
+			t.Errorf("%d days must be accepted: %v", days, err)
+		}
+	}
+
+	for _, days := range []int{-1, 0, crmdates.MaxValidityDays + 1} {
+		if _, err := crmdates.ValidUntil(sent, days); err == nil {
+			t.Errorf("%d days must be refused", days)
+		}
+	}
+
+	if crmdates.ValidityMessage != "Informe a validade entre 1 e 3.650 dias." {
+		t.Fatalf("message = %q", crmdates.ValidityMessage)
+	}
+}

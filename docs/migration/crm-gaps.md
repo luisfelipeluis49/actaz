@@ -20,6 +20,15 @@ Branch `feat/258-crm`. The Go target column of [test-map.md](contract/test-map.m
 | `funnel_backfills_only_leads_without_an_opportunity_in_each_firm` | `TestFunnelBackfillsOnlyLeadsWithoutAnOpportunityInEachFirm` | Rust-only data migration; Go migrations are schema only ([schema-diff.md](schema-diff.md)) |
 | `upgrades_legacy_contacts_across_firms` | `TestUpgradesLegacyContactsAcrossFirms` | same |
 
+Both skipped tests are real `t.Skip` tests (they appear in `go test -v` as SKIP with the reason), so the 154-row count stays honest.
+
+## Behaviour fixed in review (PR #273)
+
+- `fees.Assess` blocks an unknown mode with a `fee_mode` finding that names the value; the Rust `match` was exhaustive over an enum, so Go needs the explicit default.
+- `crmconflicts.NormalizeName` drops `sa` and `me` after folding, as `normalize_name` in the Rust oracle does (`src/services/crm_conflicts/matching.rs`). `IsSimilar` is false when either set is empty.
+- `businessday.OnOrAfter` panics when no business day is found in 14 days (a broken holiday table), and every entry point reads the calendar day in UTC.
+- Good Friday, Carnival and Corpus Christi are intentionally not holidays (package doc).
+
 ## Slice 2 (contacts and intake, branch feat/258-crm-contacts)
 
 Routes done: `GET /erp/crm/contacts`, `/erp/crm/clientes`, `/erp/crm/contacts.csv`, `/erp/crm/triagem`, `POST /erp/crm/contacts`. The unified capture pipeline (`services/crmcapture`: replay by external ID, hourly caps, email/phone/document matching, attach or create, consent evidence, WhatsApp opt-in/out mirror, inbox entry) and the intake funnel (`services/crmfunnel`, `services/crmfollowups`, `services/crmevents`) run under `tests/feature/crm_capture_test.go` and `crm_contacts_test.go`. These tests are Go-only checks of the pipeline; the Rust `channel_capture` rows stay unported until the capture slice.

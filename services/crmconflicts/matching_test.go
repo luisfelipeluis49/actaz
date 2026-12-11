@@ -60,3 +60,15 @@ func TestSealedNameSimilarityObeysThePostgresThreshold(t *testing.T) {
 		t.Fatal("ana dias must be fuzzy")
 	}
 }
+
+// Two empty sets share no trigram, and 0/0 must not read as a perfect match.
+func TestANilOrEmptyTrigramSetIsNeverSimilar(t *testing.T) {
+	t.Parallel()
+
+	mirante := crmconflicts.NewFuzzyName("escritorio mirante")
+	var empty crmconflicts.FuzzyName
+
+	if mirante.IsSimilar(nil) || empty.IsSimilar(mirante) || empty.IsSimilar(empty) || mirante.IsSimilar(crmconflicts.FuzzyName{}) {
+		t.Fatal("a nil or empty set is never similar")
+	}
+}

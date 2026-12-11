@@ -4,24 +4,26 @@
 package crmconflicts
 
 import (
+	"slices"
 	"strings"
-	"unicode"
 
-	"golang.org/x/text/unicode/norm"
+	"github.com/luisfelipeluis49/actaz/support/textfold"
 )
 
-// NormalizeName lower-cases a name, strips accents and punctuation and drops
-// corporate suffixes (Ltda, S/A, ME, EPP, Eireli), so "Árvore Comércio S/A."
-// and "arvore comercio" are the same party.
-func NormalizeName(name string) string {
-	var spaced strings.Builder
-	for _, r := range norm.NFKD.String(name) {
-		if folded := foldRune(r); folded >= 0 {
-			spaced.WriteRune(folded)
-		}
-	}
+// corporateSuffixes are removed from the end of a folded name, longest first.
+// Folding turns "S/A." into "s a" and "L.T.D.A." into "l t d a", so those
+// spellings are word sequences; "SA", "ME", "EPP" and "Ltda" fold to one word.
+// This is the Rust oracle's list (normalize_name), checked word for word.
+var corporateSuffixes = [][]string{
+	{"l", "t", "d", "a"}, {"sociedade", "anonima"}, {"s", "a"},
+	{"ltda"}, {"limitada"}, {"sa"}, {"me"}, {"epp"}, {"eireli"},
+}
 
-	words := strings.Fields(spaced.String())
+// NormalizeName folds a name and drops corporate suffixes (Ltda, S/A, SA, ME,
+// EPP, Eireli), repeatedly, so "Árvore Comércio S/A." and "arvore comercio"
+// are the same party. A name that is only suffixes folds to "".
+func NormalizeName(name string) string {
+	words := textfold.Words(name)
 	for {
 		trimmed, ok := dropSuffix(words)
 		if !ok {
@@ -32,41 +34,15 @@ func NormalizeName(name string) string {
 	}
 }
 
-// foldRune keeps letters and digits lower-cased, drops combining marks and
-// turns everything else into a space.
-func foldRune(r rune) rune {
-	switch {
-	case unicode.Is(unicode.Mn, r):
-		return -1
-	case unicode.IsLetter(r) || unicode.IsNumber(r):
-		return unicode.ToLower(r)
-	}
-
-	return ' '
-}
-
 // dropSuffix removes one trailing corporate suffix.
 func dropSuffix(words []string) ([]string, bool) {
-	n := len(words)
-	switch {
-	case n >= 4 && strings.Join(words[n-4:], " ") == "l t d a":
-		return words[:n-4], true
-	case n >= 2 && (strings.Join(words[n-2:], " ") == "s a" || strings.Join(words[n-2:], " ") == "sociedade anonima"):
-		return words[:n-2], true
-	case n >= 1 && isSuffix(words[n-1]):
-		return words[:n-1], true
+	for _, suffix := range corporateSuffixes {
+		if len(words) >= len(suffix) && slices.Equal(words[len(words)-len(suffix):], suffix) {
+			return words[:len(words)-len(suffix)], true
+		}
 	}
 
 	return words, false
-}
-
-func isSuffix(word string) bool {
-	switch word {
-	case "ltda", "limitada", "sa", "me", "epp", "eireli":
-		return true
-	}
-
-	return false
 }
 
 // MatchKind says why two parties match.
@@ -123,6 +99,10 @@ func NewFuzzyName(name string) FuzzyName {
 
 // IsSimilar applies the pg_trgm default threshold: shared/total >= 0.6.
 func (f FuzzyName) IsSimilar(other FuzzyName) bool {
+	if len(f) == 0 || len(other) == 0 {
+		return false
+	}
+
 	shared := 0
 	for t := range f {
 		if _, ok := other[t]; ok {

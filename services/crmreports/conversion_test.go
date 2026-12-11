@@ -16,7 +16,9 @@ func TestConversionRoundsHalfUpAndIsNullWithoutOutcomes(t *testing.T) {
 		}
 	}
 
-	if crmreports.ConversionBp(0, 0) != nil {
-		t.Fatal("no outcome must give nil")
+	for _, c := range [][2]int64{{0, 0}, {-1, 5}, {5, -1}, {-3, 3}} {
+		if crmreports.ConversionBp(c[0], c[1]) != nil {
+			t.Fatalf("ConversionBp(%d,%d) must be nil", c[0], c[1])
+		}
 	}
 }

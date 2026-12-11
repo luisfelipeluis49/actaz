@@ -145,5 +145,5 @@ func (r *run) flagDuplicate(contactID int64, candidates []int64, by *MatchedBy) 
 }
 
 func (r *run) logContactCreated(contact models.Contact) error {
-	return crmevents.ContactCreated(r.ctx, r.firmID, r.payload.ActorUserID, contact.ID, contact.Source)
+	return crmevents.ContactCreated(r.ctx, r.firmID, r.payload.ActorUserID, contact.ID, string(contact.Source))
 }
