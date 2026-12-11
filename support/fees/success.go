@@ -1,12 +1,14 @@
 package fees
 
+import "github.com/luisfelipeluis49/actaz/models"
+
 // assessSuccess covers the success-fee rules of CED arts. 48 to 50.
-func assessSuccess(input *Input, mode Mode, area string, bps *int64, result *Assessment) {
+func assessSuccess(input *Input, mode Mode, area models.PracticeArea, bps *int64, result *Assessment) {
 	if input.SuccessInMoney == nil || !*input.SuccessInMoney {
 		result.add(Block, "success_in_money", "Confirme o pagamento dos honorários de êxito em dinheiro.", "CED, art. 50")
 	}
 
-	nonEconomic := mode == Exito && (area == "criminal" || (area == "familia" && input.FamilyWithoutEconomicGain))
+	nonEconomic := mode == Exito && (area == models.AreaCriminal || (area == models.AreaFamilia && input.FamilyWithoutEconomicGain))
 	successAmount(input, nonEconomic, bps, result)
 
 	if within(input.SucumbenciaCents, 0, MaxCents) == nil {
@@ -16,12 +18,12 @@ func assessSuccess(input *Input, mode Mode, area string, bps *int64, result *Ass
 	successModeration(area, bps, nonEconomic, result)
 }
 
-func successModeration(area string, bps *int64, nonEconomic bool, result *Assessment) {
+func successModeration(area models.PracticeArea, bps *int64, nonEconomic bool, result *Assessment) {
 	if bps != nil && *bps > 3000 {
 		result.add(Warn, "success_moderation", "O percentual de êxito supera 30%. Confirme a moderação dos honorários.", "CED, art. 49")
 	}
 
-	if (area == "previdenciario" || area == "trabalhista") && bps != nil && *bps > 2000 {
+	if (area == models.AreaPrevidenciario || area == models.AreaTrabalhista) && bps != nil && *bps > 2000 {
 		result.add(Warn, "practice_moderation", "Revise a moderação dos honorários de êxito nesta área. A faixa usual de moderação é de 20% a 30%.", "CED, arts. 48–50; EOAB, art. 22")
 	}
 

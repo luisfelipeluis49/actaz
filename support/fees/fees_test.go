@@ -3,6 +3,7 @@ package fees_test
 import (
 	"testing"
 
+	"github.com/luisfelipeluis49/actaz/models"
 	"github.com/luisfelipeluis49/actaz/support/fees"
 )
 
@@ -82,11 +83,11 @@ func assertAreaFindings(t *testing.T) {
 	t.Helper()
 
 	input := success(3000, 0)
-	for area, code := range map[string]string{
-		"trabalhista": "practice_moderation", "previdenciario": "practice_moderation",
-		"criminal": "pure_success_ethics", "familia": "pure_success_ethics",
+	for area, code := range map[models.PracticeArea]string{
+		models.AreaTrabalhista: "practice_moderation", models.AreaPrevidenciario: "practice_moderation",
+		models.AreaCriminal: "pure_success_ethics", models.AreaFamilia: "pure_success_ethics",
 	} {
-		input.FamilyWithoutEconomicGain = area == "familia"
+		input.FamilyWithoutEconomicGain = area == models.AreaFamilia
 		result := fees.Assess(input, area, ptr(int64(3_000_001)))
 		if !result.Has(code) || !result.Has("below_minimum") {
 			t.Fatalf("%s: findings %+v", area, result.Findings)
@@ -97,7 +98,7 @@ func assertAreaFindings(t *testing.T) {
 func assertPracticeBands(t *testing.T) {
 	t.Helper()
 
-	for _, area := range []string{"trabalhista", "previdenciario"} {
+	for _, area := range []models.PracticeArea{models.AreaTrabalhista, models.AreaPrevidenciario} {
 		for _, mode := range []fees.Mode{fees.Exito, fees.Hibrido} {
 			for bps, warns := range map[int64]bool{1000: false, 2000: false, 2001: true} {
 				fee := success(bps, 0)

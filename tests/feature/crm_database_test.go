@@ -6,6 +6,7 @@ import (
 
 	"go.laravel.com/db"
 
+	"github.com/luisfelipeluis49/actaz/models"
 	"github.com/luisfelipeluis49/actaz/tests"
 )
 
@@ -86,4 +87,20 @@ func TestFunnelBackfillsOnlyLeadsWithoutAnOpportunityInEachFirm(t *testing.T) {
 // Skipped for the same reason: a Rust migration that upgrades legacy consents.
 func TestUpgradesLegacyContactsAcrossFirms(t *testing.T) {
 	t.Skip("see docs/migration/crm-gaps.md: Rust-only data migration, no Go equivalent")
+}
+
+// The factory applies the caller's change func after its defaults.
+func TestOpportunityFactoryHonoursTheChangeFunc(t *testing.T) {
+	t.Parallel()
+
+	firm := tests.NewFirm(t)
+	contact := firm.Contact()
+	opportunity := firm.Opportunity(contact, func(o *models.Opportunity) {
+		o.Title = "Título escolhido"
+		o.PracticeArea = models.AreaFamilia
+	})
+
+	if opportunity.Title != "Título escolhido" || opportunity.PracticeArea != models.AreaFamilia || opportunity.StageID != firm.FirstOpenStage().ID {
+		t.Fatalf("change func ignored: %+v", opportunity)
+	}
 }

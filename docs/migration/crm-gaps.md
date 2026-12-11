@@ -20,6 +20,15 @@ Branch `feat/258-crm`. The Go target column of [test-map.md](contract/test-map.m
 | `funnel_backfills_only_leads_without_an_opportunity_in_each_firm` | `TestFunnelBackfillsOnlyLeadsWithoutAnOpportunityInEachFirm` | Rust-only data migration; Go migrations are schema only ([schema-diff.md](schema-diff.md)) |
 | `upgrades_legacy_contacts_across_firms` | `TestUpgradesLegacyContactsAcrossFirms` | same |
 
+Both skipped tests are real `t.Skip` tests (they appear in `go test -v` as SKIP with the reason), so the 154-row count stays honest.
+
+## Behaviour fixed in review (PR #273)
+
+- `fees.Assess` blocks an unknown mode with a `fee_mode` finding that names the value; the Rust `match` was exhaustive over an enum, so Go needs the explicit default.
+- `crmconflicts.NormalizeName` drops `sa` and `me` after folding, as `normalize_name` in the Rust oracle does (`src/services/crm_conflicts/matching.rs`). `IsSimilar` is false when either set is empty.
+- `businessday.OnOrAfter` panics when no business day is found in 14 days (a broken holiday table), and every entry point reads the calendar day in UTC.
+- Good Friday, Carnival and Corpus Christi are intentionally not holidays (package doc).
+
 ## Not started (no Go code, no Go target)
 
 Everything that needs the CRM handlers, services or jobs: `crm_funnel` (14), `crm_conflicts` (14 + 1 service test), `crm_dedupe` (11), `crm_intake_checklists` (4), `crm_proposals` (8), `crm_reports` (13), `crm_retention` (22), `crm_supervision` (20), `follow_ups` (14, HTTP, sweep and job tests), `channel_capture` (8), `client_portal` (6), `contact_key_rotation` (2). Total 140 of 154 rows. No CRM route is registered yet.
