@@ -349,13 +349,13 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/court_calendar_engine.rs` | 243 | `a_year_without_a_complete_calendar_is_flagged` | LAW-DEADLINES | domain |  | |
 | `tests/court_calendar_engine.rs` | 274 | `a_court_without_a_complete_year_keeps_the_missing_calendar_warning` | LAW-DEADLINES | domain |  | |
 | `tests/court_calendar_engine.rs` | 287 | `records_specific_entries_are_not_applied_but_reported` | LAW-DEADLINES | domain |  | |
-| `tests/court_credentials.rs` | 89 | `storing_a_credential_encrypts_it_at_rest_and_logs_no_values` | LAW-CASES | contract |  | |
+| `tests/court_credentials.rs` | 89 | `storing_a_credential_encrypts_it_at_rest_and_logs_no_values` | LAW-CASES | contract | `tests/feature/court_credentials_test.go::TestStoringACredentialEncryptsItAtRestAndLogsNoValues` |  |
 | `tests/court_credentials.rs` | 132 | `the_vault_lists_labels_only` | LAW-CASES | RBAC 403 | contract | |
 | `tests/court_credentials.rs` | 166 | `revealing_requires_the_current_password_and_is_logged_without_values` | LAW-CASES | RBAC 403 | 422, contract | |
 | `tests/court_credentials.rs` | 212 | `credentials_of_a_sealed_case_follow_its_allow_list` | LAW-CASES | IDOR | 422, contract | |
 | `tests/court_credentials.rs` | 261 | `other_firms_credentials_are_not_found` | LAW-CASES | IDOR | contract | |
-| `tests/court_credentials.rs` | 289 | `updating_keeps_login_password_and_notes_when_left_blank` | LAW-CASES | contract |  | |
-| `tests/court_credentials.rs` | 329 | `a_password_is_required_when_creating` | LAW-CASES | 422 |  | |
+| `tests/court_credentials.rs` | 289 | `updating_keeps_login_password_and_notes_when_left_blank` | LAW-CASES | contract | `tests/feature/court_credentials_test.go::TestUpdatingKeepsLoginPasswordAndNotesWhenLeftBlank` |  |
+| `tests/court_credentials.rs` | 329 | `a_password_is_required_when_creating` | LAW-CASES | 422 | `tests/feature/court_credentials_test.go::TestAPasswordIsRequiredWhenCreating` |  |
 | `tests/court_credentials.rs` | 346 | `the_vault_link_is_only_offered_to_profiles_that_may_open_it` | LAW-CASES | RBAC 403 | contract | |
 | `tests/crm_conflicts.rs` | 64 | `win_requires_clearance_for_each_current_hit` | CRM | RBAC 403 | contract | |
 | `tests/crm_conflicts.rs` | 146 | `matching_is_firm_scoped_and_editor_is_legal_triage` | CRM | RBAC 403 | IDOR, contract | |
