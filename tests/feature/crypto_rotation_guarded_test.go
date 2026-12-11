@@ -54,7 +54,12 @@ func seedFinance(t *testing.T, ctx context.Context, old *crypt.Encrypter, firm, 
 func newMember(t *testing.T, ctx context.Context, firm int64) int64 {
 	t.Helper()
 	user := newActivityUser(t, ctx, "finance@example.test")
-	profile := insertID(t, ctx, "insert into profiles (name, label_pt, description) values ('Administrator', 'Administrador', 'x')")
+	// The access-control reference data already holds the Administrator profile (tests.New seeds it once)...
+	profile, err := db.SelectOne[int64](ctx, "select id from profiles where name = 'Administrator'")
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	band, err := db.SelectOne[int64](ctx, "select id from rate_bands where firm_id = ? order by id limit 1", firm)
 	if err != nil {
 		t.Fatal(err)
