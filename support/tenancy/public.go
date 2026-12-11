@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"strings"
 
-	fw "go.laravel.com/config"
 	"go.laravel.com/model"
 	"go.laravel.com/web"
 
@@ -15,7 +14,8 @@ import (
 )
 
 // PublicFirm resolves the firm of a public website request by the request's
-// host. Only in the local and testing environments does an unknown host fall
+// host (a trailing dot and the port are dropped, the case folded). Only when
+// Settings.Site.DefaultFirmFallback is on (APP_ENV local or testing) does an unknown host fall
 // back to the firm named by ACTAZ_DEFAULT_FIRM_SLUG; everywhere else it is a
 // 404. It returns a nil firm and no error when the fallback names no firm.
 func PublicFirm(r *web.Request) (*models.Firm, error) {
@@ -26,12 +26,12 @@ func PublicFirm(r *web.Request) (*models.Firm, error) {
 		return firm, err
 	}
 
-	env := fw.From(r).App.Env
-	if env != fw.Local && env != fw.Testing {
+	settings := services.From(r).Settings
+	if !settings.Site.DefaultFirmFallback {
 		return nil, &web.Error{Status: http.StatusNotFound}
 	}
 
-	return firmBy(r, "slug", services.From(r).Settings.DefaultFirmSlug)
+	return firmBy(r, "slug", settings.DefaultFirmSlug)
 }
 
 func firmBy(r *web.Request, column, value string) (*models.Firm, error) {
