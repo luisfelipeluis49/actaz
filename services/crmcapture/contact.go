@@ -20,7 +20,7 @@ const SiteIntakeUnavailable = "O atendimento on-line está indisponível no mome
 // checkPublicConsentContact refuses a public consent when the firm has no way
 // for the lead to revoke it (LGPD art. 8 §5).
 func (r *run) checkPublicConsentContact() error {
-	if r.payload.ActorUserID != nil || !(r.payload.Consents.SensitiveData || r.payload.Consents.Newsletter) {
+	if r.payload.ActorUserID != nil || (!r.payload.Consents.SensitiveData && !r.payload.Consents.Newsletter) {
 		return nil
 	}
 
