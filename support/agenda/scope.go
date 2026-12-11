@@ -86,3 +86,8 @@ func (s Scope) RequiredCaseClause(ctx context.Context, column string) (string, [
 
 	return column + " IN (" + sql + ")", args
 }
+
+// idRow is a query that selects one id.
+type idRow struct {
+	ID int64 `db:"id"`
+}
