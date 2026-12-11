@@ -33,7 +33,7 @@ type Auth struct {
 // (copyrightYear next to supervisor_name), which the frontend reads.
 func Props(r *web.Request) (inertia.Props, error) {
 	return inertia.Props{
-		"siteIdentity":    nil,
+		"siteIdentity":    siteIdentity(r),
 		"supervisor_name": nil,
 		"notifications":   []Notification{},
 		"copyrightYear":   copyrightYear(r),

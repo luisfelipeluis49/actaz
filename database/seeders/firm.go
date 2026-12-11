@@ -66,8 +66,8 @@ func firm(ctx context.Context) error {
 	return model.Create(ctx, &demo)
 }
 
-func demoIdentity() *db.JSON[models.SiteIdentity] {
-	identity := db.NewJSON(models.SiteIdentity{
+func demoIdentity() *db.JSON[models.PublicSiteIdentity] {
+	identity := db.NewJSON(models.PublicSiteIdentity{
 		ResponsibleName: ptr("Escritório de Demonstração"),
 		Registrations:   []models.OabRegistration{{Number: "9999999", State: "SP"}},
 		RevocationEmail: ptr("privacidade@example.test"),

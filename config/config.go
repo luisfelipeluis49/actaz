@@ -18,6 +18,7 @@ const DefaultFirmSlug = "gammaro-goncalves"
 // Settings is every ActaZ-specific setting, read once while the application boots.
 type Settings struct {
 	DefaultFirmSlug   string
+	Site              Site
 	Sentry            Sentry
 	Microsoft         Microsoft
 	Gemini            Gemini
@@ -35,6 +36,7 @@ type Settings struct {
 func Load(env *fw.Env) Settings {
 	return Settings{
 		DefaultFirmSlug:   strings.TrimSpace(env.String("ACTAZ_DEFAULT_FIRM_SLUG", DefaultFirmSlug)),
+		Site:              loadSite(env),
 		Sentry:            Sentry{DSN: env.String("SENTRY_DSN", "")},
 		Microsoft:         loadMicrosoft(env),
 		Gemini:            loadGemini(env),
