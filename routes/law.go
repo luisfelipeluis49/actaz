@@ -6,6 +6,7 @@ import (
 	"github.com/luisfelipeluis49/actaz/handlers/calculators"
 	"github.com/luisfelipeluis49/actaz/handlers/cases"
 	"github.com/luisfelipeluis49/actaz/handlers/credentials"
+	"github.com/luisfelipeluis49/actaz/handlers/jurimetrics"
 	"github.com/luisfelipeluis49/actaz/handlers/stagnation"
 )
 
@@ -16,6 +17,7 @@ func registerLawRoutes(route *routing.Router) {
 	registerVaultRoutes(route)
 	registerCaseRoutes(route)
 	registerStagnationRoutes(route)
+	route.Get("/erp/juridico/jurimetria", jurimetrics.Index)
 }
 
 func registerCalculatorRoutes(route *routing.Router) {

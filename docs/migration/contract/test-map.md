@@ -898,11 +898,11 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/jurimetrics.rs` | 217 | `outcome_input_is_validated` | LAW-CASES | 422 | `tests/feature/case_outcomes_test.go::TestOutcomeInputIsValidated` |  |
 | `tests/jurimetrics.rs` | 256 | `outcome_edit_hides_sealed_and_foreign_cases` | LAW-CASES | IDOR | `tests/feature/case_outcomes_test.go::TestOutcomeEditHidesSealedAndForeignCases` |  |
 | `tests/jurimetrics.rs` | 291 | `jurimetrics_page_needs_jurimetria_ver` | LAW-CASES | RBAC 403 | contract | |
-| `tests/jurimetrics.rs` | 320 | `sealed_cases_the_viewer_cannot_see_change_no_count` | LAW-CASES | contract |  | |
-| `tests/jurimetrics.rs` | 369 | `other_firms_outcomes_never_count` | LAW-CASES | contract |  | |
+| `tests/jurimetrics.rs` | 320 | `sealed_cases_the_viewer_cannot_see_change_no_count` | LAW-CASES | contract | `tests/feature/jurimetrics_test.go::TestSealedCasesTheViewerCannotSeeChangeNoCount` |  |
+| `tests/jurimetrics.rs` | 369 | `other_firms_outcomes_never_count` | LAW-CASES | contract | `tests/feature/jurimetrics_test.go::TestOtherFirmsOutcomesNeverCount` |  |
 | `tests/jurimetrics.rs` | 390 | `small_groups_are_suppressed_in_the_report_and_its_csv` | LAW-CASES | contract |  | |
 | `tests/jurimetrics.rs` | 430 | `estimate_needs_ten_similar_cases_and_hides_unseen_cases` | LAW-CASES | IDOR | contract | |
-| `tests/jurimetrics.rs` | 477 | `estimate_for_another_firms_case_is_not_found` | LAW-CASES | IDOR |  | |
+| `tests/jurimetrics.rs` | 477 | `estimate_for_another_firms_case_is_not_found` | LAW-CASES | IDOR | `tests/feature/jurimetrics_test.go::TestEstimateForAnotherFirmsCaseIsNotFound` |  |
 | `tests/jurimetrics.rs` | 492 | `lgpd_export_includes_the_outcome_of_non_sealed_cases` | LAW-CASES | domain |  | |
 | `tests/legal_cases.rs` | 111 | `guests_are_redirected_to_login` | LAW-CASES | contract | `tests/feature/legal_cases_test.go::TestGuestsAreRedirectedToLogin` |  |
 | `tests/legal_cases.rs` | 118 | `index_lists_only_the_current_firms_cases` | LAW-CASES | contract | `tests/feature/legal_cases_test.go::TestIndexListsOnlyTheCurrentFirmsCases` |  |
