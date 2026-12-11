@@ -12,7 +12,7 @@ Source map (all `database/seeders/mod.rs`): `database()` entry point mod.rs:11, 
 - **Environment-dependent branches:** `public_site_identity` (responsible name, a fake OAB `9999999/SP`, `privacidade@example.test`) is written only when `APP_ENV` is `local` or `testing`; the supervised demo opportunity (`Triagem supervisionada`, contact `triagem-demo@example.test`) is skipped when `APP_ENV=testing`. In production the demo firm is created without a site identity.
 - **Rows created by database triggers, not by the seeder:** `AFTER INSERT ON firms` triggers seed `funnel_stages` (6), `rate_bands` (6), `firm_tax_profiles` (1) and most `finance_categories`, so the Go seeder inserts the firm and lets the same triggers run (they are in `schema.sql`). The seeder additionally calls `seed_finance_categories(id)` for every firm and inserts `tarifas_bancarias`.
 - **Non-deterministic values:** `calendar_entries.entry_key` is a random UUID per run; timestamps are `now()`; user password hashes are salted. Compare seeded data by natural keys, never by id or uuid.
-- Demo password for all four users is `password` (`User::factory`, `src/models/user.rs:33`). Nothing in the seeder forces a password change.
+- Demo password for all four users is `password` (`User::factory`, `src/models/user.rs:33`). Nothing in the seeder forces a password change. **This password is for local demo use only: the Go port must not carry it (or these demo users) into production.** The `gammarogoncalves.com.br` addresses belong to the owner's documented demo firm and stay as they are.
 
 ## Row counts after one seed run (scratch database, excluding `migrations`)
 

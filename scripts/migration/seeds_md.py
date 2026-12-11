@@ -83,7 +83,8 @@ def build_seeds_doc():
              "- **Non-deterministic values:** `calendar_entries.entry_key` is a random UUID per run; timestamps are `now()`; user password hashes are salted. "
              "Compare seeded data by natural keys, never by id or uuid.",
              "- Demo password for all four users is `password` (`User::factory`, `src/models/user.rs:33`). "
-             "Nothing in the seeder forces a password change.", "",
+             "Nothing in the seeder forces a password change. **This password is for local demo use only: the Go port must not carry it (or these demo users) into production.** "
+             "The `gammarogoncalves.com.br` addresses belong to the owner's documented demo firm and stay as they are.", "",
              "## Row counts after one seed run (scratch database, excluding `migrations`)", ""]
     lines += table(["table", "rows"], [(c["t"], exact[c["t"]]) for c in counts]) + ["",
              "## Demo firm", "", f"- name `{firm['name']}`, slug `{firm['slug']}`", f"- OAB: `{firm['oab_registration']}`; address `{firm['address']}`",

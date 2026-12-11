@@ -138,6 +138,7 @@ def build_inertia_doc(capture_path):
             f"- Direct `inertia::render(\"...\")` call sites: **{sum(len(v) for k, v in sites.items() if k not in helper_sites)}** for **{len(sites) - len(helper_sites)}** component names; "
             f"{len(helper_sites)} more pages are rendered through helpers that receive the name as a string (listed per page).",
             f"- Components with a live sample: {len(by_comp)} (parameter-free GET routes only; pages behind `{{id}}` routes need seeded data and are described statically).",
+            "- **Authority:** the TypeScript `Props` declarations in `resources/js/pages/**` and the Rust `inertia::render` sites are authoritative; the live samples come from a nearly empty database, so empty arrays and `null` in them are not reliable shapes.",
             f"- Components rendered but with no page file: {sorted(set(sites) - set(files)) or 'none'}.",
             f"- Pages with no reference to their name anywhere in `src/`: {sorted(set(files) - set(sites)) or 'none'}.", "",
             "## Page object envelope", "",

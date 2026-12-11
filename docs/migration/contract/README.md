@@ -14,7 +14,7 @@ Read-only extraction of the Rust app at tag `rust-final` (commit `857837d`) into
 | [schedule.md](schedule.md) | the 19 scheduled tasks: cron (UTC), source line, one-runner, overlap lock, env guards | `schedule_md.py` from `schedule:list --json` + `src/console/mod.rs` |
 | [test-map.md](test-map.md) | one row per Rust test with module, kind and an empty Go target column | `test_map.py` (one-off; **hand-owned from now on**, see below) |
 
-Regenerate everything except `test-map.md`: `APP_BIN=<built app> scripts/migration/regenerate.sh` (see the header of the script; it drops and recreates the scratch database `actaz_f0_contract`, serves on port 8123, never touches `actaz` or port 8000, and never reads a `.env`). A second full run on a fresh database produced byte-identical files.
+Regenerate everything except `test-map.md`: `APP_BIN=<built app> scripts/migration/regenerate.sh` (see the header of the script; it drops and recreates the scratch database `actaz_f0_contract`, serves on port 8123, never touches `actaz` or port 8000, requires the scratch database name to match `^actaz_f0_[a-z0-9_]+$` before any `DROP DATABASE`, refuses to run if `./.env` exists in the repo root, and runs the app from an empty temp directory under `env -i` with an explicit environment, so no `.env` can be loaded; `scripts/migration/test_env_isolation.sh` proves it). A second full run on a fresh database produced byte-identical files.
 
 **`test-map.md` is hand-owned after F0.** Port waves fill its blank Go target column, so `regenerate.sh` does not touch it, and `test_map.py` refuses to overwrite an existing file without `--force` (use `--force` only to rebuild it from scratch; it discards filled cells). The counts in this README are from the one-off generation.
 
