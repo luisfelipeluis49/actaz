@@ -4,7 +4,9 @@ package tests
 import (
 	"testing"
 
+	laravel "go.laravel.com"
 	fw "go.laravel.com/config"
+	"go.laravel.com/httpclient"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/routing"
 
@@ -23,6 +25,7 @@ var env = map[string]string{
 	"DJEN_IMPORT_ENABLED":          "false",
 	"DOMICILIO_SYNC_ENABLED":       "false",
 	"TJSP_CALENDAR_IMPORT_ENABLED": "false",
+	"BCRYPT_ROUNDS":                "4",
 	"INERTIA_SSR":                  "false",
 	"JUDIT_API_KEY":                "",
 	"GEMINI_API_KEY":               "",
@@ -37,7 +40,15 @@ var env = map[string]string{
 }
 
 // New returns a client for the application with a refreshed database.
+//
+// The database holds the committed reference data (profiles, permissions and
+// their grants) and every test runs in a transaction that rolls back, so tests
+// may run in parallel as long as they create rows with unique keys (the
+// factories do). Create one New per test: a second one blocks on the first
+// one's transaction, so use client.NewBrowser() for a second visitor.
 func New(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
+	t.Helper()
+
 	return NewWithRoutes(t, nil, with...)
 }
 
@@ -47,17 +58,47 @@ func New(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
 func NewWithRoutes(
 	t testing.TB, extra func(*routing.Router, *fw.Config), with ...laraveltest.Option,
 ) *laraveltest.Client {
-	options := bootstrap.Options()
+	t.Helper()
+	requireDatabase(t)
+	failOnStrayDials(t)
 
-	if extra != nil {
-		shipped := options.Routes.Web
-		options.Routes.Web = func(route *routing.Router, cfg *fw.Config) {
-			extra(route, cfg)
-			shipped(route, cfg)
-		}
+	options := bootstrap.Options()
+	options.HTTP = guardHTTP(options.HTTP)
+	addRoutes(&options, extra)
+
+	// The same SeedOnce for every test of a package: the framework refuses a mix.
+	base := []laraveltest.Option{
+		laraveltest.Env(env), laraveltest.RefreshDatabase, laraveltest.SeedOnce(baselineSeeders...),
 	}
 
-	base := []laraveltest.Option{laraveltest.Env(env), laraveltest.RefreshDatabase}
-
 	return laraveltest.New(t, options, append(base, with...)...)
+}
+
+// addRoutes registers extra before the shipped routes.
+func addRoutes(options *laravel.Options, extra func(*routing.Router, *fw.Config)) {
+	if extra == nil {
+		return
+	}
+
+	shipped := options.Routes.Web
+	options.Routes.Web = func(route *routing.Router, cfg *fw.Config) {
+		extra(route, cfg)
+		shipped(route, cfg)
+	}
+}
+
+// baselineSeeders are committed once into each test database copy: global
+// reference data every test may rely on, and nothing that depends on the
+// environment (no demo firm or users, which tests that seed them add).
+var baselineSeeders = []string{"access-control"}
+
+// guardHTTP makes the application's HTTP client dial only this machine.
+func guardHTTP(next func(*httpclient.Client) *httpclient.Client) func(*httpclient.Client) *httpclient.Client {
+	return func(client *httpclient.Client) *httpclient.Client {
+		if next != nil {
+			client = next(client)
+		}
+
+		return client.Transport(guardedTransport())
+	}
 }

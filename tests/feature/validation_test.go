@@ -46,19 +46,22 @@ func formRoutes(route *routing.Router, _ *fw.Config) {
 }
 
 func TestAnInertiaFormGetsOneStringPerField(t *testing.T) {
-	client := visiting(t, tests.NewWithRoutes(t, formRoutes))
+	client := tests.Visit(tests.NewWithRoutes(t, formRoutes))
 
-	client.From("/form").Post("/form", url.Values{}).
+	res := client.From("/form").Post("/form", url.Values{}).
 		AssertInertia("Auth/Login").
 		AssertProp("errors.enabled", "The enabled field is required.").
 		AssertProp("errors.name", "The name field is required.")
+
+	tests.AssertValidation422(t, res, "enabled")
 }
 
 func TestAJSONRequestGetsA422WithArrays(t *testing.T) {
 	client := tests.NewWithRoutes(t, formRoutes).WithHeader("Accept", "application/json")
 
-	client.PostJSON("/form", map[string]any{"name": "x"}).
-		AssertUnprocessable().
+	res := client.PostJSON("/form", map[string]any{"name": "x"})
+	tests.AssertValidation422(t, res, "enabled")
+	res.AssertUnprocessable().
 		AssertExactJSON(map[string]any{
 			"message": "The enabled field is required.",
 			"errors":  map[string][]string{"enabled": {"The enabled field is required."}},
@@ -66,7 +69,7 @@ func TestAJSONRequestGetsA422WithArrays(t *testing.T) {
 }
 
 func TestTheStatusFlashReachesTheNextPage(t *testing.T) {
-	client := visiting(t, tests.NewWithRoutes(t, formRoutes))
+	client := tests.Visit(tests.NewWithRoutes(t, formRoutes))
 
 	client.From("/form").Post("/form", url.Values{"enabled": {"true"}, "name": {"x"}}).
 		AssertInertia("Auth/Login").
@@ -77,7 +80,7 @@ func TestAHandlerFieldErrorKeepsItsPortugueseMessageInBothShapes(t *testing.T) {
 	client := tests.NewWithRoutes(t, formRoutes)
 	form := url.Values{"enabled": {"true"}, "name": {"x"}}
 
-	visiting(t, client).From("/form").Post("/form?taken=1", form).
+	tests.Visit(client).From("/form").Post("/form?taken=1", form).
 		AssertInertia("Auth/Login").
 		AssertProp("errors.email", "Este e-mail já está em uso.")
 
@@ -90,7 +93,7 @@ func TestAHandlerFieldErrorKeepsItsPortugueseMessageInBothShapes(t *testing.T) {
 }
 
 func TestAnInertiaFlashArrivesInTheFlashFieldNotInProps(t *testing.T) {
-	client := visiting(t, tests.NewWithRoutes(t, formRoutes))
+	client := tests.Visit(tests.NewWithRoutes(t, formRoutes))
 
 	client.From("/form").Post("/toast", url.Values{}).
 		AssertInertia("Auth/Login").
