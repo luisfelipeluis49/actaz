@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """F0 (#258): one row per Rust test, written to docs/migration/contract/test-map.md.
 
-Usage: python3 scripts/migration/test_map.py OUT.md [CARGO_LIST.txt]
+Usage: python3 scripts/migration/test_map.py OUT.md [CARGO_LIST.txt] [--force]
+Not part of regenerate.sh: once the Go target column is filled the file is hand-owned, so an existing OUT.md is only overwritten with --force.
 Finds every `#[laravel::test]`, `#[test]` and `#[tokio::test]` function under tests/, src/ and database/.
 Module comes from the explicit MODULES table below (an unmapped file is an error, so nothing is silently lost).
 Kind is read from the assertions in the body, priority RBAC 403 > IDOR > 422 > contract > domain; `also` lists the
@@ -85,7 +86,7 @@ def scan(path):
     return rows
 
 
-def main(out, list_path=None):
+def build_test_map(list_path=None):
     rows = []
     for sub in ("tests", "src", "database"):
         for path in sorted((rs.ROOT / sub).rglob("*.rs")):
@@ -114,8 +115,15 @@ def main(out, list_path=None):
             "A test with 403 and 404 assertions is counted once, as RBAC 403.", "",
             "| file | line | test | module | kind | also | Go target |", "|---|---|---|---|---|---|---|"]
     body = [f"| `{r['file']}` | {r['line']} | `{r['name']}` | {r['module']} | {r['kind']} | {', '.join(r['also'])} | |" for r in rows]
-    Path(out).write_text("\n".join(head + body) + "\n")
     print(len(rows), dict(by_mod), dict(by_kind))
+    return "\n".join(head + body) + "\n"
 
 
-main(*sys.argv[1:3])
+def main(out, list_path=None):
+    Path(out).write_text(build_test_map(list_path))
+
+
+args = [a for a in sys.argv[1:] if a != "--force"]
+if Path(args[0]).exists() and "--force" not in sys.argv:
+    raise SystemExit(f"{args[0]} exists and is hand-owned (Go target column); pass --force to overwrite it")
+main(*args[:2])

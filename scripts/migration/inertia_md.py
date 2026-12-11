@@ -116,8 +116,9 @@ def page_section(comp, sites, cap):
 SHARED = {"errors", "siteIdentity", "supervisor_name", "notifications", "copyrightYear", "name", "status", "auth", "head"}
 
 
-def main(capture_path, out):
-    cap = json.load(open(capture_path))
+def build_inertia_doc(capture_path):
+    with open(capture_path) as fh:
+        cap = json.load(fh)
     sites = rust_renders()
     files = sorted(str(p.relative_to(PAGES))[:-4] for p in PAGES.rglob("*.tsx"))
     helper_sites = literal_refs(files, sites)
@@ -177,7 +178,7 @@ def main(capture_path, out):
     body = ["", "## Pages", ""]
     for comp in files:
         body += page_section(comp, sites, by_comp.get(comp, []))
-    Path(out).write_text("\n".join(head + body + pagination_section(cap)) + "\n")
+    return "\n".join(head + body + pagination_section(cap)) + "\n"
 
 
 def pagination_section(cap):
@@ -189,11 +190,13 @@ def pagination_section(cap):
                 if "current_page" in v and not full:
                     full = ["", f"Full paginator object (from `{url}` prop `{k}`): keys `{list(v)}`; "
                             f"`links[0]` = `{json.dumps(v['links'][0]) if v.get('links') else 'n/a'}`; `per_page` = {v.get('per_page')}.", ""]
-    code = [f"- `{m.group(0)[:100]}` at `{rs.rel(p)}`" for p in sorted((rs.ROOT / 'src').rglob('*.rs'))
-            for m in re.finditer(r"\.paginate\([^)]*\)|\bpage_size\b|PER_PAGE", p.read_text())][:15]
     return ["", "## Pagination shapes", "",
-            "Framework `paginate` objects found in the live samples:" if hits else "No framework paginator object appears in the live samples (demo data is small).", ""] + hits + full + [
-            "", "Pagination-related code in `src/` (first 15 matches):", ""] + (code or ["- none"])
+            "Framework `paginate` objects found in the live samples:" if hits else "No framework paginator object appears in the live samples (demo data is small).", ""] + hits + full
+
+
+
+def main(capture_path, out):
+    Path(out).write_text(build_inertia_doc(capture_path))
 
 
 main(sys.argv[1], sys.argv[2])

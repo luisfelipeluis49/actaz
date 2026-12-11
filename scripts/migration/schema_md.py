@@ -32,8 +32,7 @@ QUERIES = {
     "extensions": "select extname name, extversion v from pg_extension order by 1",
 }
 
-FRAMEWORK = ("migrations", "sessions", "jobs", "job_batches", "job_batch_jobs", "failed_jobs", "cache", "cache_locks",
-             "workflow_", "notifications", "features", "password_reset_tokens", "pulse_")
+FRAMEWORK = {"cache", "cache_locks", "failed_jobs", "job_batch_jobs", "job_batches", "jobs", "migrations", "sessions"}
 
 
 def run(sql):
@@ -87,12 +86,12 @@ def group(rows):
     return out
 
 
-def main(path):
+def build_schema_doc():
     q = {k: run(v) for k, v in QUERIES.items()}
     data = {"cols": group(q["columns"]), "cons": group(q["constraints"]), "idx": group(q["indexes"]),
             "trg": group(q["triggers"]), "kind": {r["t"]: r["k"] for r in q["kinds"]}}
     tables = sorted(data["kind"])
-    fw = [t for t in tables if t.startswith(FRAMEWORK)]
+    fw = [t for t in tables if t in FRAMEWORK]
     app = [t for t in tables if t not in fw]
     ncons = {k: sum(1 for r in q["constraints"] if r["ty"] == k) for k in "pufc"}
     head = ["# Database schema (Rust migrations, tag `rust-final`)", "",
@@ -131,8 +130,12 @@ def main(path):
         body += section(t, data, made)
     body += ["## Functions", "", "| function | args | language |", "|---|---|---|"]
     body += [f"| `{f['name']}` | `{esc(f['args'])}` | {f['lang']} |" for f in q["functions"]]
-    with open(path, "w") as fh:
-        fh.write("\n".join(head + body) + "\n")
+    return "\n".join(head + body) + "\n"
+
+
+
+def main(path):
+    Path(path).write_text(build_schema_doc())
 
 
 main(sys.argv[1])

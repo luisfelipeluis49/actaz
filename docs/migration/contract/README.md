@@ -12,9 +12,11 @@ Read-only extraction of the Rust app at tag `rust-final` (commit `857837d`) into
 | [seeds.md](seeds.md) | permissions, profiles, 119-grant matrix, demo firm and users, FAQ, reference data, `db:seed` / `--force` semantics | `seeds_md.py` (reads the seeded DB; each key, profile and user cites its seeder line) |
 | [capabilities.md](capabilities.md) | 56 framework or third-party capabilities mapped to laravel-go v0.3.0 features or std/Go packages; Go version facts; risks | hand-written from source and the laravel-go docs |
 | [schedule.md](schedule.md) | the 19 scheduled tasks: cron (UTC), source line, one-runner, overlap lock, env guards | `schedule_md.py` from `schedule:list --json` + `src/console/mod.rs` |
-| [test-map.md](test-map.md) | one row per Rust test with module, kind and an empty Go target column | `test_map.py` |
+| [test-map.md](test-map.md) | one row per Rust test with module, kind and an empty Go target column | `test_map.py` (one-off; **hand-owned from now on**, see below) |
 
-Regenerate everything: `APP_BIN=<built app> scripts/migration/regenerate.sh [cargo-test-list.txt]` (see the header of the script; it drops and recreates the scratch database `actaz_f0_contract`, serves on port 8123, never touches `actaz` or port 8000, and never reads a `.env`). A second full run on a fresh database produced byte-identical files.
+Regenerate everything except `test-map.md`: `APP_BIN=<built app> scripts/migration/regenerate.sh` (see the header of the script; it drops and recreates the scratch database `actaz_f0_contract`, serves on port 8123, never touches `actaz` or port 8000, and never reads a `.env`). A second full run on a fresh database produced byte-identical files.
+
+**`test-map.md` is hand-owned after F0.** Port waves fill its blank Go target column, so `regenerate.sh` does not touch it, and `test_map.py` refuses to overwrite an existing file without `--force` (use `--force` only to rebuild it from scratch; it discards filled cells). The counts in this README are from the one-off generation.
 
 ## Totals
 
@@ -40,7 +42,7 @@ Regenerate everything: `APP_BIN=<built app> scripts/migration/regenerate.sh [car
 
 ## Spot check of 10 random routes
 
-Seed: `random.Random(258).sample(rows, 10)` over the table rows (`python3 scripts/migration/spot_check.py docs/migration/contract/routes.md 10 258`). For each pick the registration line, the handler line and the policy/render facts were read in the source.
+Seed: `random.Random(258).sample(rows, 10)` over the rows of `routes.md` (the helper script was dropped after use). For each pick the registration line, the handler line and the policy/render facts were read in the source.
 
 | # | route | result |
 |---|---|---|

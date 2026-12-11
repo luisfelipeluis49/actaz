@@ -2,15 +2,14 @@
 """F0 (#258): capture real Inertia page objects from the Rust app running against a scratch database.
 
 Usage: python3 scripts/migration/capture_inertia.py BASE_URL ROUTES.json OUT.json
-Logs in as the seeded demo administrator, then GETs every parameter-free GET route with `X-Inertia: true`
-and stores the page object (component, props, url, version) or the HTTP status. Also records the
-validation-error payload (a bad login) and a flash message (a successful password-less POST is not needed:
-`status` is read from the shared props after a redirect that sets it, when one is found).
+Logs in as the seeded demo administrator, then GETs every parameter-free authenticated GET route with
+`X-Inertia: true` and stores the page object (component, props, url, version) or the HTTP status. It also records
+a failed login (validation error), a flash message (PATCH /adm/lead-distribution, then the redirected page's
+`status` prop) and the JSON 422 shape.
 Output is sorted by URL so reruns on the same database are comparable. Not for production data.
 """
 import http.cookiejar
 import json
-import re
 import sys
 import urllib.error
 import urllib.parse
@@ -95,7 +94,8 @@ def probes(client):
 
 
 def main(base, routes_path, out):
-    routes = json.load(open(routes_path))
+    with open(routes_path) as fh:
+        routes = json.load(fh)
     client = Client(base)
     bad = login(client, "admin@gammarogoncalves.com.br", "wrong-password")
     bad_follow = client.call("GET", "/login")
@@ -104,7 +104,8 @@ def main(base, routes_path, out):
                                 "followed": parse(bad_follow[2])},
               "login_success": {"status": status, "location": headers.get("Location") or headers.get("location")},
               "probes": probes(client), "pages": capture(client, routes)}
-    json.dump(result, open(out, "w"), indent=1, ensure_ascii=False, sort_keys=False)
+    with open(out, "w") as fh:
+        json.dump(result, fh, indent=1, ensure_ascii=False)
     ok = sum(1 for p in result["pages"].values() if "page" in p)
     print(f"captured {ok} pages of {len(result['pages'])} parameter-free authenticated GET routes")
 

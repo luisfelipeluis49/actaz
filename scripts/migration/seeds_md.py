@@ -43,7 +43,7 @@ def matrix():
     return profiles, rows, totals
 
 
-def main(out):
+def build_seeds_doc():
     profiles, rows, totals = matrix()
     counts = q("select relname t, n_live_tup n from pg_stat_user_tables where n_live_tup > 0 and relname <> 'migrations' order by 1")
     exact = {c["t"]: q(f"select count(*) n from {c['t']}")[0]["n"] for c in counts}
@@ -104,7 +104,12 @@ def main(out):
     lines += table(["court", "year", "entries"], [(c["acronym"], c["y"], c["n"]) for c in cal])
     lines += ["", "### Intake checklist templates", ""] + table(["seed_key", "name", "items"], [(t["seed_key"], t["name"], len(t["items"])) for t in q("select seed_key, name, items from intake_checklist_templates order by id")])
     lines += ["", "### Stagnation rule", "", "One firm-wide rule (`practice_area IS NULL`) of **60 days** (`seed_stagnation_rule`).", ""]
-    Path(out).write_text("\n".join(lines) + "\n")
+    return "\n".join(lines) + "\n"
+
+
+
+def main(out):
+    Path(out).write_text(build_seeds_doc())
 
 
 main(sys.argv[1])

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # F0 (#258): regenerate every file under docs/migration/contract/ from the Rust oracle (tag rust-final).
 #
-#   APP_BIN=/path/to/debug/app SCRATCH_DB=actaz_f0_contract PORT=8123 scripts/migration/regenerate.sh [CARGO_LIST.txt]
+#   APP_BIN=/path/to/debug/app SCRATCH_DB=actaz_f0_contract PORT=8123 scripts/migration/regenerate.sh
+# test-map.md is hand-owned and is not regenerated (see test_map.py).
 #
 # Needs: a built `app` binary (cargo build --bin app, with a private CARGO_TARGET_DIR), a local PostgreSQL where the
 # `vector` extension is already available (the owner creates it in template1), python3, curl.
@@ -26,7 +27,7 @@ psql -h /var/run/postgresql -d postgres -qc "DROP DATABASE IF EXISTS ${DB}" -c "
 python3 scripts/migration/seeds_md.py "$OUT/seeds.md"          # before any request touches the data
 scripts/migration/dump_schema.sh "$OUT/schema.sql"
 python3 scripts/migration/schema_md.py "$OUT/schema.md"
-"$APP_BIN" route:list --json > "$OUT/routes.json"
+"$APP_BIN" route:list --json | python3 -c 'import json,sys; json.dump(json.load(sys.stdin), sys.stdout, indent=1, sort_keys=True, ensure_ascii=False); print()' > "$OUT/routes.json"
 "$APP_BIN" serve --host 127.0.0.1 --port "$PORT" >"$tmp/serve.log" 2>&1 & server=$!
 for _ in $(seq 1 30); do curl -sf "http://127.0.0.1:${PORT}/up" >/dev/null && break; sleep 1; done
 python3 scripts/migration/capture_inertia.py "http://127.0.0.1:${PORT}" "$OUT/routes.json" "$tmp/capture.json"
@@ -34,5 +35,6 @@ python3 scripts/migration/inertia_md.py "$tmp/capture.json" "$OUT/inertia.md"
 python3 scripts/migration/routes_md.py "$OUT/routes.json" "$OUT/routes.md"
 "$APP_BIN" schedule:list --json 2>/dev/null > "$tmp/schedule.json"
 python3 scripts/migration/schedule_md.py "$tmp/schedule.json" "$OUT/schedule.md"
-python3 scripts/migration/test_map.py "$OUT/test-map.md" ${1:+"$1"}
+# test-map.md is hand-owned after F0 (the Go target column gets filled in), so it is NOT regenerated here.
+# To rebuild it from scratch: python3 scripts/migration/test_map.py docs/migration/contract/test-map.md [cargo-list.txt] --force
 echo "done: $(ls "$OUT" | wc -l) files in $OUT"

@@ -2812,15 +2812,3 @@ Framework `paginate` objects found in the live samples:
 
 Full paginator object (from `/erp/crm/clientes` prop `contacts`): keys `['current_page', 'data', 'first_page_url', 'from', 'last_page', 'last_page_url', 'links', 'next_page_url', 'path', 'per_page', 'prev_page_url', 'to', 'total']`; `links[0]` = `{"url": null, "label": "&laquo; Previous", "page": null, "active": false}`; `per_page` = 25.
 
-
-Pagination-related code in `src/` (first 15 matches):
-
-- `PER_PAGE` at `src/http/handlers/erp/follow_ups.rs`
-- `PER_PAGE` at `src/http/handlers/erp/follow_ups.rs`
-- `PER_PAGE` at `src/http/handlers/law/cases.rs`
-- `.paginate(PER_PAGE)` at `src/http/handlers/law/cases.rs`
-- `PER_PAGE` at `src/http/handlers/law/publications/mod.rs`
-- `.paginate(PER_PAGE)` at `src/http/handlers/law/publications/mod.rs`
-- `PER_PAGE` at `src/http/handlers/law/stagnation_alerts.rs`
-- `.paginate(PER_PAGE)` at `src/http/handlers/law/stagnation_alerts.rs`
-- `page_size` at `src/services/process_monitoring/judit.rs`

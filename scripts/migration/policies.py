@@ -52,7 +52,10 @@ def _index_impl(table, keys, consts, path, text, owner, pos):
 
 
 def resolve(table, name, depth=4, seen=None):
-    """Permission keys required by policy method `name`, following delegated policy calls."""
+    """Permission keys required by policy method `name`, following delegated policy calls.
+
+    WHY: many policies only delegate (`OpportunityPolicy::view_any` -> `ContactPolicy::view_any`), so the key a route
+    needs is only visible at the end of the chain; `seen` and `depth` stop cycles between mutually calling policies."""
     seen = seen or set()
     entry = table.get(name)
     if not entry or name in seen or depth == 0:

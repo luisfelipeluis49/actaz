@@ -28,7 +28,7 @@ def statements():
     return out
 
 
-def main(src, out):
+def build_schedule_doc(src):
     tasks, stmts = json.load(open(src)), statements()
     if len(tasks) != len(stmts):
         raise SystemExit(f"{len(tasks)} scheduled tasks but {len(stmts)} source statements: update schedule_md.py")
@@ -42,7 +42,12 @@ def main(src, out):
             "all evaluated in UTC (São Paulo is UTC-3, so `0 8 * * *` is 05:00 local). Several jobs return early unless an env flag is on "
             "(`DJEN_IMPORT_ENABLED`, `DJEN_FRESHNESS_ENABLED`, `DJEN_CADERNO_ENABLED`, `DOMICILIO_SYNC_ENABLED`, `TJSP_CALENDAR_IMPORT_ENABLED`, `JUDIT_API_KEY`).",
             "The `memory` cache store cannot hold overlap locks across processes; production needs `CACHE_STORE=database` (or Redis) for `on_one_runner`.", ""]
-    Path(out).write_text("\n".join(head + rows) + "\n")
+    return "\n".join(head + rows) + "\n"
+
+
+
+def main(src, out):
+    Path(out).write_text(build_schedule_doc(src))
 
 
 main(*sys.argv[1:3])

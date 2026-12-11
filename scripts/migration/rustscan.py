@@ -6,7 +6,10 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def mask(text):
-    """Blank comments and string/char literal contents (keeps newlines and length) so braces can be counted."""
+    """Blank comments and string/char literal contents (keeps newlines and length) so braces can be counted.
+
+    WHY: a `{` inside a string, comment or char literal would unbalance `find_block`, and positions must stay
+    identical to the original text so line numbers and slices still line up."""
     out, i, n = [], 0, len(text)
     while i < n:
         c = text[i]
@@ -25,7 +28,7 @@ def mask(text):
             out.append('"' + re.sub(r"[^\n]", " ", text[i + 1:j - 1]) + '"')
             i = j
         elif c == "'" and re.match(r"'(\\.|[^\\'])'", text[i:i + 6]):
-            j = text.find("'", i + 2 if text[i + 1] == "\\" else i + 2)
+            j = text.find("'", i + 3 if text[i + 1] == "\\" else i + 2)
             out.append("'" + " " * (j - i - 1) + "'")
             i = j + 1
         else:
@@ -75,8 +78,7 @@ def find_fn(text, masked, name):
     semi = masked.find(";", m.end())
     if brace < 0 or (0 <= semi < brace and "(" not in masked[m.end():brace]):
         return None
-    depth_pos = brace
-    return line_of(text, m.start()), text[m.start():find_block(masked, depth_pos)], m.start()
+    return line_of(text, m.start()), text[m.start():find_block(masked, brace)], m.start()
 
 
 def rel(path):
