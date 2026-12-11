@@ -21,21 +21,18 @@ func testDataKey(t *testing.T) *[crypto.KeySize]byte {
 	return &key
 }
 
+type moved struct {
+	firm, id int64
+	purpose  crypto.Purpose
+}
+
 func TestVaultEnvelopeIsBoundToFirmIDAndPurpose(t *testing.T) {
 	key := testDataKey(t)
 	sealed, err := crypto.SealFor(key, 1, 10, crypto.PurposeContent, []byte("sealed text"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	cases := map[string]struct {
-		firm, id int64
-		purpose  crypto.Purpose
-	}{
-		"other firm":    {2, 10, crypto.PurposeContent},
-		"other id":      {1, 11, crypto.PurposeContent},
-		"other purpose": {1, 10, crypto.PurposeTitle},
-	}
-	for name, c := range cases {
+	for name, c := range map[string]moved{"other firm": {2, 10, crypto.PurposeContent}, "other id": {1, 11, crypto.PurposeContent}, "other purpose": {1, 10, crypto.PurposeTitle}} {
 		if _, err := crypto.OpenFor(key, c.firm, c.id, c.purpose, sealed); !errors.Is(err, crypto.ErrDecrypt) {
 			t.Errorf("%s: err = %v, want ErrDecrypt", name, err)
 		}

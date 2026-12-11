@@ -101,13 +101,9 @@ type scanRow struct {
 }
 
 func scan(ctx context.Context, col Column, opts Options) (int64, error) {
-	keys, err := AppKeys(ctx)
+	k, err := loadKeys(ctx)
 	if err != nil {
 		return 0, err
-	}
-	encrypter, err := crypt.From(ctx)
-	if err != nil {
-		return 0, ErrKey
 	}
 	total, after := int64(0), col.firstID()
 	for {
@@ -115,17 +111,41 @@ func scan(ctx context.Context, col Column, opts Options) (int64, error) {
 		if err != nil || len(rows) == 0 {
 			return total, err
 		}
-		for _, row := range rows {
-			after = row.ID
-			changed, err := rotateRow(ctx, col, row, rowKeys{encrypter, keys}, opts.DryRun)
-			if err != nil {
-				return total, fmt.Errorf("crypto: %s row %d: %w", col.Key(), row.ID, err)
-			}
-			if changed {
-				total++
-			}
+		n, err := rotateBatch(ctx, col, rows, k, opts.DryRun)
+		total += n
+		if err != nil {
+			return total, err
+		}
+		after = rows[len(rows)-1].ID
+	}
+}
+
+func loadKeys(ctx context.Context) (rowKeys, error) {
+	keys, err := AppKeys(ctx)
+	if err != nil {
+		return rowKeys{}, err
+	}
+	encrypter, err := crypt.From(ctx)
+	if err != nil {
+		return rowKeys{}, ErrKey
+	}
+
+	return rowKeys{encrypter, keys}, nil
+}
+
+func rotateBatch(ctx context.Context, col Column, rows []scanRow, k rowKeys, dryRun bool) (int64, error) {
+	var n int64
+	for _, row := range rows {
+		changed, err := rotateRow(ctx, col, row, k, dryRun)
+		if err != nil {
+			return n, fmt.Errorf("crypto: %s row %s: %w", col.Key(), row.ID, err)
+		}
+		if changed {
+			n++
 		}
 	}
+
+	return n, nil
 }
 
 type rowKeys struct {
@@ -159,11 +179,8 @@ func rotateRow(ctx context.Context, col Column, row scanRow, k rowKeys, dryRun b
 	if err := value.Decrypt(k.encrypter, row.Value); err != nil {
 		return false, ErrDecrypt
 	}
-	if !value.UsesPreviousKey() {
-		return false, nil
-	}
-	if dryRun {
-		return true, nil
+	if !value.UsesPreviousKey() || dryRun {
+		return value.UsesPreviousKey(), nil
 	}
 	payload, err := value.Encrypt(k.encrypter)
 	if err != nil {

@@ -72,16 +72,22 @@ func goVault(t *testing.T, keys [][]byte) ([]envVector, []wrapVector) {
 			AADHex: hex.EncodeToString(crypto.AssociatedData(42, 9001, p)), PlaintextHex: hex.EncodeToString(plain),
 			EnvelopeHex: hex.EncodeToString(sealed), DB: crypto.EncodeEnvelope(sealed)})
 	}
+
+	return envs, goWrapped(t, keys, &dataKey)
+}
+
+func goWrapped(t *testing.T, keys [][]byte, dataKey *[crypto.KeySize]byte) []wrapVector {
+	t.Helper()
 	wrapped := []wrapVector{}
 	for i, which := range []string{"current", "previous"} {
-		w, err := crypto.WrapDataKey([][]byte{keys[i]}, 42, 9001, &dataKey)
+		w, err := crypto.WrapDataKey([][]byte{keys[i]}, 42, 9001, dataKey)
 		if err != nil {
 			t.Fatal(err)
 		}
 		wrapped = append(wrapped, wrapVector{Key: which, FirmID: 42, ID: 9001, DataKeyHex: hex.EncodeToString(dataKey[:]), Wrapped: w})
 	}
 
-	return envs, wrapped
+	return wrapped
 }
 
 func goBlind(key []byte) []blindVector {

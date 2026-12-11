@@ -43,24 +43,28 @@ func (c *SealedRotateKeys) Run(ctx context.Context, out *console.Console) error 
 	return nil
 }
 
+func verbFor(dryRun bool) string {
+	if dryRun {
+		return "a recriptografar (simulação)"
+	}
+
+	return "recriptografados"
+}
+
 func report(out *console.Console, results []crypto.Result, dryRun bool) {
 	var rewritten int64
-	var pending []string
+	pending := 0
 	for _, r := range results {
 		rewritten += r.Rewritten
 		if r.Pending {
-			pending = append(pending, r.Name)
+			pending++
 		}
 		if r.Rewritten > 0 {
 			out.Linef("%s\t%d", r.Name, r.Rewritten)
 		}
 	}
-	verb := "recriptografados"
-	if dryRun {
-		verb = "a recriptografar (simulação)"
-	}
-	out.Successf("%d valores %s.", rewritten, verb)
-	if len(pending) > 0 {
-		out.Warnf("%d colunas ainda dependem do serviço que as possui e não foram rotacionadas: mantenha a chave antiga em APP_PREVIOUS_KEYS.", len(pending))
+	out.Successf("%d valores %s.", rewritten, verbFor(dryRun))
+	if pending > 0 {
+		out.Warnf("%d colunas ainda dependem do serviço que as possui e não foram rotacionadas: mantenha a chave antiga em APP_PREVIOUS_KEYS.", pending)
 	}
 }

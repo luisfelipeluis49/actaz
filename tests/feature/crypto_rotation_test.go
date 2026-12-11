@@ -64,18 +64,24 @@ func seed(t *testing.T, ctx context.Context, old *crypt.Encrypter) seeded {
 		values (?, 'lead', 'novo', 'manual', 'Contato', ?)`, s.firm, old.EncryptString(secretText))
 	s.interaction = insertID(t, ctx, `insert into contact_interactions (firm_id, contact_id, kind, direction, occurred_at, summary)
 		values (?, ?, 'ligacao', 'saida', now(), ?)`, s.firm, s.contact, old.EncryptString(secretText))
+	s.party = seedParty(t, ctx, old, s)
+
+	s.vault = seedVault(t, ctx, old, s.firm)
+
+	return s
+}
+
+func seedParty(t *testing.T, ctx context.Context, old *crypt.Encrypter, s seeded) int64 {
+	t.Helper()
 	stage, err := db.SelectOne[int64](ctx, "select id from funnel_stages where firm_id = ? and kind = 'open' order by position limit 1", s.firm)
 	if err != nil {
 		t.Fatal(err)
 	}
 	opp := insertID(t, ctx, "insert into opportunities (firm_id, contact_id, stage_id, title) values (?, ?, ?, 'Caso')", s.firm, s.contact, stage)
 	oldIndex := crypto.Index(old.Keys()[0], crypto.LabelConflictDocument, s.firm, "12345678909")
-	s.party = insertID(t, ctx, `insert into opportunity_opposing_parties (firm_id, opportunity_id, name, name_key, document, document_index)
+
+	return insertID(t, ctx, `insert into opportunity_opposing_parties (firm_id, opportunity_id, name, name_key, document, document_index)
 		values (?, ?, 'Parte', 'parte', ?, ?)`, s.firm, opp, old.EncryptString("12345678909"), oldIndex)
-
-	s.vault = seedVault(t, ctx, old, s.firm)
-
-	return s
 }
 
 // seedVault stores a document whose data key is wrapped under the previous key, as Rust wrote it before a rotation.
@@ -107,22 +113,27 @@ func TestRotationMovesEveryModeToTheCurrentKey(t *testing.T) {
 			s := seed(t, ctx, old)
 
 			dry, err := crypto.Rotate(ctx, crypto.Options{DryRun: true})
-			if err != nil || count(dry) < 3 {
+			if err != nil || count(dry) < 4 {
 				t.Fatalf("dry run: %v, counted %d", err, count(dry))
 			}
 			assertOnlyPrevious(t, ctx, current, s) // a dry run writes nothing
-
-			if _, err := crypto.Rotate(ctx, crypto.Options{}); err != nil {
-				t.Fatal(err)
-			}
-			assertMoved(t, ctx, current, s)
-			again, err := crypto.Rotate(ctx, crypto.Options{})
-			if err != nil || count(again) != 0 {
-				t.Errorf("a second run must rewrite nothing: %v, %d", err, count(again))
-			}
-			assertGuardsRestored(t, ctx)
+			rotateAndCheck(t, ctx, current, s)
 		})
 	}
+}
+
+func rotateAndCheck(t *testing.T, ctx context.Context, current *crypt.Encrypter, s seeded) {
+	t.Helper()
+	if _, err := crypto.Rotate(ctx, crypto.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	assertMoved(t, ctx, current, s)
+	assertVaultMoved(t, ctx, current, s)
+	again, err := crypto.Rotate(ctx, crypto.Options{})
+	if err != nil || count(again) != 0 {
+		t.Errorf("a second run must rewrite nothing: %v, %d", err, count(again))
+	}
+	assertGuardsRestored(t, ctx)
 }
 
 func count(results []crypto.Result) (n int64) {

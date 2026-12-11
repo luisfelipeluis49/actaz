@@ -93,22 +93,23 @@ func TestRotationModesMatchTheDatabaseTriggers(t *testing.T) {
 		if c.Mode == crypto.ModeService {
 			continue
 		}
-		triggers := updateTriggers(t, ctx, c.Table)
-		switch c.Mode {
-		case crypto.ModeDirect:
-			if len(triggers) > 0 {
-				t.Errorf("%s: ModeDirect, but %s guards UPDATE", c.Key(), triggers[0].Name)
-			}
-		case crypto.ModeSetting, crypto.ModeWrappedKey:
-			if c.Guard != "" && !anySource(triggers, c.Guard) {
-				t.Errorf("%s: no UPDATE trigger honours %s", c.Key(), c.Guard)
-			}
-		case crypto.ModeTrigger:
-			if !anyNamed(triggers, c.Guard) {
-				t.Errorf("%s: no UPDATE trigger named %s", c.Key(), c.Guard)
-			}
+		if msg := guardProblem(c, updateTriggers(t, ctx, c.Table)); msg != "" {
+			t.Errorf("%s: %s", c.Key(), msg)
 		}
 	}
+}
+
+func guardProblem(c crypto.Column, triggers []triggerInfo) string {
+	switch {
+	case c.Mode == crypto.ModeDirect && len(triggers) > 0:
+		return "ModeDirect, but " + triggers[0].Name + " guards UPDATE"
+	case c.Mode == crypto.ModeTrigger && !anyNamed(triggers, c.Guard):
+		return "no UPDATE trigger named " + c.Guard
+	case (c.Mode == crypto.ModeSetting || c.Mode == crypto.ModeWrappedKey) && c.Guard != "" && !anySource(triggers, c.Guard):
+		return "no UPDATE trigger honours " + c.Guard
+	}
+
+	return ""
 }
 
 func anySource(triggers []triggerInfo, setting string) bool {

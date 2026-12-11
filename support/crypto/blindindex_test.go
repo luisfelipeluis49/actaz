@@ -13,11 +13,10 @@ func TestBlindIndexIsFirmScopedLabelScopedAndKeyed(t *testing.T) {
 	if len(a) != 64 || a != strings.ToLower(a) {
 		t.Fatalf("want 64 lowercase hex characters, got %q", a)
 	}
+	const n = "0000001-02.2026.8.26.0100"
 	others := []string{
-		crypto.Index(keys[0], crypto.LabelCNJ, 2, "0000001-02.2026.8.26.0100"),
-		crypto.Index(keys[0], crypto.LabelConflictDocument, 1, "0000001-02.2026.8.26.0100"),
-		crypto.Index(keys[1], crypto.LabelCNJ, 1, "0000001-02.2026.8.26.0100"),
-		crypto.Index(keys[0], crypto.LabelCNJ, 1, "0000001-02.2026.8.26.0101"),
+		crypto.Index(keys[0], crypto.LabelCNJ, 2, n), crypto.Index(keys[0], crypto.LabelConflictDocument, 1, n),
+		crypto.Index(keys[1], crypto.LabelCNJ, 1, n), crypto.Index(keys[0], crypto.LabelCNJ, 1, "0000001-02.2026.8.26.0101"),
 	}
 	for i, o := range others {
 		if crypto.Equal(a, o) {

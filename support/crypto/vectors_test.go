@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"reflect"
 	"testing"
 
 	"go.laravel.com/crypt"
@@ -181,4 +182,27 @@ func rawKeys(t *testing.T, v vectors) [][]byte {
 	t.Helper()
 
 	return encrypterFor(t, v, "aes-256-gcm").Keys()
+}
+
+// A non-string Encrypted<T> stores JSON. Rust (serde) and Go must agree on what that JSON means, key order aside.
+func TestRustJSONColumnsDecodeAsStructsInGo(t *testing.T) {
+	v := loadRust(t)
+	seen := 0
+	for _, c := range v.Cols {
+		if c.Kind != "serde" {
+			continue
+		}
+		var got crypt.Encrypted[map[string]any]
+		if err := got.Decrypt(encrypterFor(t, v, c.Cipher), c.Payload); err != nil {
+			t.Fatalf("%s %s: %v", c.Cipher, c.Key, err)
+		}
+		var want map[string]any
+		if err := json.Unmarshal([]byte(c.Plaintext), &want); err != nil || !reflect.DeepEqual(got.Value, want) {
+			t.Errorf("%s %s: decoded %v, want %v", c.Cipher, c.Key, got.Value, want)
+		}
+		seen++
+	}
+	if seen != 4 {
+		t.Fatalf("expected 4 serde vectors, got %d", seen)
+	}
 }

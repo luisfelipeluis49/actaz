@@ -56,3 +56,7 @@ Never read or print `.env`; the framework loads it itself and a shell `DATABASE_
 ## Migrations and schema diff
 
 `migrations.All` holds the baseline cut from `docs/migration/contract/schema.sql` ([schema-diff.md](schema-diff.md)). Run them with a built app from a directory with no `.env`: `DATABASE_URL=... ./actaz migrate:fresh --force`. `scripts/migration/schema_diff.sh` proves the result still matches the snapshot. The `vector` extension must exist (the owner creates it in `template1`). `go test ./database/...` migrates private scratch databases next to `DATABASE_URL`'s.
+
+## Crypto and activity log (F4b)
+
+See [crypto-parity.md](crypto-parity.md): the cipher facts the deployment must confirm, the Vault envelope, blind indexes, `sealed:rotate-keys` and the golden vectors (`scripts/migration/crypto-vectors`). A new encrypted column goes in `support/crypto.Columns`; the registry test fails otherwise.
