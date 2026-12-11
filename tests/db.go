@@ -1,11 +1,9 @@
 package tests
 
 import (
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 )
 
@@ -16,15 +14,10 @@ import (
 func requireDatabase(t testing.TB) {
 	t.Helper()
 
-	raw := os.Getenv("DATABASE_URL")
-	if raw == "" && !fileExists(".env") {
+	if os.Getenv("DATABASE_URL") == "" && !fileExists(".env") {
 		t.Fatal("DATABASE_URL is not set. Tests need PostgreSQL and a private database, never `actaz`: " +
 			"createdb actaz_go_<n> && export DATABASE_URL='postgres://<you>@localhost/actaz_go_<n>?host=/var/run/postgresql' " +
 			"(docs/migration/go-dev.md, docs/migration/go-testing.md)")
-	}
-
-	if parsed, err := url.Parse(raw); err == nil && strings.TrimPrefix(parsed.Path, "/") == "actaz" {
-		t.Fatal("DATABASE_URL names the `actaz` database; tests use a private database such as actaz_go_<n> (docs/migration/go-dev.md)")
 	}
 }
 

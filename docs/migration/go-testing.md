@@ -45,7 +45,7 @@ Module rows are created by a factory in `tests/factories_<module>.go`; see Exten
 - Each test binary claims one copy of the database (`<db>_test_<n>`), migrated once and rebuilt only when the test binary changes. Different packages hold different copies, so packages run in parallel.
 - Every test runs in one transaction that rolls back. The copy also holds, committed once, the **reference data** that every module needs and nothing environment dependent: the four profiles, the 58 permissions and the 119 grants (`tests.New` passes `SeedOnce("access-control")`). So `firm.User(tests.Collaborator)` has its real permissions without seeding the demo.
 - Tests that need the demo firm and users call `client.Seed()`. That commits nothing and costs about 0.17 s, so prefer factories.
-- A missing `DATABASE_URL` fails the test with a message that says what to export. The URL is never printed. A `DATABASE_URL` naming the `actaz` database is refused.
+- A missing `DATABASE_URL` fails the test with a message that says what to export. The URL is never printed. The tests only ever write to the `<db>_test_<n>` copies; `make check-go` refuses a local `DATABASE_URL` that names `actaz` (CI's service database has that name, so the harness itself does not).
 
 Rules for parallel tests (`t.Parallel()` at the top of the test):
 
