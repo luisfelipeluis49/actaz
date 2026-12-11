@@ -382,11 +382,11 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/crm_dedupe.rs` | 489 | `phone_match_records_consent_for_submitted_email` | CRM | contract |  | |
 | `tests/crm_dedupe.rs` | 530 | `won_opportunity_excludes_a_lead_with_an_open_opportunity` | CRM | contract |  | |
 | `tests/crm_dedupe.rs` | 558 | `merge_moves_whatsapp_threads_messages_portal_access_and_capture_entries` | CRM | contract |  | |
-| `tests/crm_fee_engine.rs` | 17 | `ced_arts_49_50_gemini_examples_and_inclusive_boundaries` | CRM | domain |  | |
-| `tests/crm_fee_engine.rs` | 33 | `eoab_art_22_calculates_all_six_modes_and_rounds_half_a_cent_up` | CRM | domain |  | |
-| `tests/crm_fee_engine.rs` | 58 | `ced_arts_30_48_49_50_money_minimum_and_practice_findings` | CRM | domain |  | |
-| `tests/crm_fee_engine.rs` | 131 | `ced_art_50_uses_the_rounded_fee_and_exact_half_of_an_odd_benefit` | CRM | domain |  | |
-| `tests/crm_fee_engine.rs` | 145 | `cc_art_132_gemini_validity_examples_and_weekday_holiday` | CRM | domain |  | |
+| `tests/crm_fee_engine.rs` | 17 | `ced_arts_49_50_gemini_examples_and_inclusive_boundaries` | CRM | domain |  | `support/fees/fees_test.go::TestCedArts4950GeminiExamplesAndInclusiveBoundaries` |
+| `tests/crm_fee_engine.rs` | 33 | `eoab_art_22_calculates_all_six_modes_and_rounds_half_a_cent_up` | CRM | domain |  | `support/fees/fees_test.go::TestEoabArt22CalculatesAllSixModesAndRoundsHalfACentUp` |
+| `tests/crm_fee_engine.rs` | 58 | `ced_arts_30_48_49_50_money_minimum_and_practice_findings` | CRM | domain |  | `support/fees/fees_test.go::TestCedArts30484950MoneyMinimumAndPracticeFindings` |
+| `tests/crm_fee_engine.rs` | 131 | `ced_art_50_uses_the_rounded_fee_and_exact_half_of_an_odd_benefit` | CRM | domain |  | `support/fees/fees_test.go::TestCedArt50UsesTheRoundedFeeAndExactHalfOfAnOddBenefit` |
+| `tests/crm_fee_engine.rs` | 145 | `cc_art_132_gemini_validity_examples_and_weekday_holiday` | CRM | domain |  | `support/crmdates/crmdates_test.go::TestCcArt132GeminiValidityExamplesAndWeekdayHoliday` |
 | `tests/crm_funnel.rs` | 55 | `funnel_moves_validate_loss_convert_and_reopen` | CRM | 422 | contract | |
 | `tests/crm_funnel.rs` | 155 | `funnel_scopes_board_stages_opportunities_and_interactions` | CRM | IDOR | contract | |
 | `tests/crm_funnel.rs` | 232 | `funnel_roles_and_stage_invariants` | CRM | RBAC 403 | 422, contract | |
@@ -848,11 +848,11 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/finance_reconciliation.rs` | 1216 | `unauthorized_user_and_cross_firm_ids_are_hidden` | ADM-FINANCE | RBAC 403 | IDOR, contract | |
 | `tests/finance_reconciliation.rs` | 1302 | `restricted_case_descriptions_are_redacted_in_suggestions_and_matches` | ADM-FINANCE | contract |  | |
 | `tests/finance_reconciliation.rs` | 1387 | `encrypted_memos_rotate_to_the_current_key` | ADM-FINANCE | domain |  | |
-| `tests/follow_ups.rs` | 32 | `rule_7_example_without_weekends` | CRM | domain |  | |
-| `tests/follow_ups.rs` | 46 | `rule_7_example_with_weekends` | CRM | domain |  | |
-| `tests/follow_ups.rs` | 59 | `national_holiday_moves_the_reminder` | CRM | domain |  | |
-| `tests/follow_ups.rs` | 79 | `new_year_moves_but_court_recess_does_not` | CRM | domain |  | |
-| `tests/follow_ups.rs` | 90 | `court_and_religious_days_are_ignored` | CRM | domain |  | |
+| `tests/follow_ups.rs` | 32 | `rule_7_example_without_weekends` | CRM | domain |  | `support/crmdates/crmdates_test.go::TestRule7ExampleWithoutWeekends` |
+| `tests/follow_ups.rs` | 46 | `rule_7_example_with_weekends` | CRM | domain |  | `support/crmdates/crmdates_test.go::TestRule7ExampleWithWeekends` |
+| `tests/follow_ups.rs` | 59 | `national_holiday_moves_the_reminder` | CRM | domain |  | `support/crmdates/crmdates_test.go::TestNationalHolidayMovesTheReminder` |
+| `tests/follow_ups.rs` | 79 | `new_year_moves_but_court_recess_does_not` | CRM | domain |  | `support/crmdates/crmdates_test.go::TestNewYearMovesButCourtRecessDoesNot` |
+| `tests/follow_ups.rs` | 90 | `court_and_religious_days_are_ignored` | CRM | domain |  | `support/crmdates/crmdates_test.go::TestCourtAndReligiousDaysAreIgnored` |
 | `tests/follow_ups.rs` | 199 | `intake_creates_exactly_three_follow_ups` | CRM | contract |  | |
 | `tests/follow_ups.rs` | 271 | `the_database_allows_at_most_three_per_opportunity` | CRM | domain |  | |
 | `tests/follow_ups.rs` | 290 | `an_inbound_reply_cancels_the_follow_ups` | CRM | contract |  | |
