@@ -25,6 +25,8 @@ createdb actaz_go_<n>
 export DATABASE_URL='postgres://<you>@localhost/actaz_go_<n>?host=/var/run/postgresql'
 ```
 
+`make check-go` refuses a shell `DATABASE_URL` whose database is `actaz` (outside CI; `scripts/guard-go-database.sh`). It cannot see a URL that only lives in `.env`, so keep `actaz` out of `.env` too.
+
 Never read or print `.env`; the framework loads it itself and a shell `DATABASE_URL` wins. Run the app on a spare port (`SERVER_PORT=18099`; 8000 is the owner's) with any `APP_KEY=base64:<32 random bytes>`. The framework's health route is `GET /up`.
 
 ## Conventions
@@ -32,3 +34,19 @@ Never read or print `.env`; the framework loads it itself and a shell `DATABASE_
 - Framework docs: `.agents/skills/writing-laravel-go-apps/scripts/docs-path.sh`. Skills `writing-`, `testing-` and `upgrading-laravel-go` are in `.agents/skills/`; the generically named Rust skills keep their Rust content until their Go versions are ported.
 - New code obeys the Stylus limits from the first commit (Go has no baseline entries).
 - The framework scans nothing: a job, listener, command or feature must be listed in `bootstrap.Options`.
+
+## Bootstrap (F2)
+
+- **Config:** `config/` (package `config`, imported as `appconfig` next to `go.laravel.com/config`) holds the ActaZ settings; `services.From(r).Settings` reads them. App, database and session settings stay with the framework (`APP_*`, `DATABASE_URL`, `SESSION_*`). Provider keys default to blank, and `tests/tests.go` blanks them again so no test reaches a provider.
+- **Inertia:** `inertia.Middleware` is appended to the `web` group in `bootstrap/middleware.go`; shared props live in `http/shared`, typed pages in `http/pages`. Render with `pages.Render(r, page)`: it calls `inertia.WithoutSSR` for everything but `Site/*`, the Go form of `.without_ssr()`.
+- **Views and assets:** the root view is `resources/go-views/app.html`, embedded in the binary; CUTOVER moves it over `resources/views/app.html`. `public/` and `public/build/` are served from disk by the framework (`go build` embeds views only), so deploy `public/` next to the binary. Restart after `npm run build`: the manifest is read once outside debug mode. Build with Node 22.18+ or 24 (`npm ci` first on a fresh worktree).
+- **Debug mode reads `resources/views` from disk**, which still holds the Rust template. Run the Go app and its tests with `APP_DEBUG=false` until CUTOVER (`tests/tests.go` does).
+- **Validation errors:** `r.Validate` plus `web.Fail`, or `web.Invalid(field, message)`, already produce both contract shapes: an Inertia visit gets a redirect back and `props.errors = {field: "first message"}`; a JSON request gets `422 {message, errors: {field: [..]}}`. `tests/feature/validation_test.go` pins both. Flash: `web.Redirect(..).With("status", text)` reaches the next page as the `status` prop, as in Rust.
+- **Run by hand:** `APP_ENV=local APP_DEBUG=false SERVER_PORT=18262 APP_KEY=base64:<32 bytes> DATABASE_URL=<private db> go run . serve`.
+
+### Gaps against laravel-go v0.3.0
+
+- CORS `max_age: 0s` cannot be expressed (`MaxAge` zero means the browser default).
+- Debug mode ignores the embedded `Views` when `resources/views` exists (see above).
+- No `locale` shared prop: the contract has none. `firm`, `stagnation_alerts` and `publication_ops` are page props in Rust, not shared props.
+- `sharedProps` and `head` in the page object come from the framework; the key order differs from Rust (Go sorts keys).
