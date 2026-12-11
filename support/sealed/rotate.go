@@ -3,16 +3,22 @@ package sealed
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
+	"strconv"
+	"strings"
 
 	"go.laravel.com/crypt"
 	"go.laravel.com/db"
 )
 
+// DefaultBatchSize is the rows-per-query used when Options.BatchSize is not positive.
+const DefaultBatchSize = 100
+
 // Options tunes a rotation run.
 type Options struct {
 	DryRun    bool // count what would change, write nothing
-	BatchSize int  // rows per query; 100 by default
+	BatchSize int  // rows per query; DefaultBatchSize when not positive
 	// Services rotate the ModeService columns, each in its own transaction. A service port adds its Rotator here.
 	Services []ServiceRotator
 }
@@ -30,20 +36,32 @@ type Result struct {
 	Pending   bool // a ModeService column no Rotator handled
 }
 
+// run is what one Rotate call shares across every column: its options and the keys, loaded once.
+type run struct {
+	opts Options
+	keys rowKeys
+}
+
 // Rotate re-encrypts, with the current APP_KEY, every registered value that only a previous key opens. It rewrites
 // ciphertext and recomputed blind indexes, never plaintext. Each column runs in its own transaction, so a failure
 // leaves the earlier columns rotated and the command can simply be run again. Remove the old key from
-// APP_PREVIOUS_KEYS only when no Result is Pending and a second run rewrites nothing.
+// APP_PREVIOUS_KEYS only when no Result is Pending and a second run rewrites nothing. A dry run only reads: it never
+// lifts a guard, disables a trigger or writes a row.
 func Rotate(ctx context.Context, opts Options) ([]Result, error) {
 	if opts.BatchSize <= 0 {
-		opts.BatchSize = 100
+		opts.BatchSize = DefaultBatchSize
 	}
+	keys, err := loadKeys(ctx)
+	if err != nil {
+		return nil, err
+	}
+	r := run{opts: opts, keys: keys}
 	var results []Result
 	for _, col := range Columns {
 		if col.Mode == ModeService {
 			continue
 		}
-		n, err := db.TransactionValue(ctx, func(ctx context.Context) (int64, error) { return rotateColumn(ctx, col, opts) })
+		n, err := db.TransactionValue(ctx, func(ctx context.Context) (int64, error) { return r.rotateColumn(ctx, col) })
 		if err != nil {
 			return results, err
 		}
@@ -55,12 +73,15 @@ func Rotate(ctx context.Context, opts Options) ([]Result, error) {
 	return append(results, services...), err
 }
 
+// rotateServices runs the service rotators. A service error is replaced by a message naming only the service: those
+// errors come from code that handles plaintext (names, documents), and an error string can carry a row value into
+// the console, a log or a CI transcript.
 func rotateServices(ctx context.Context, opts Options) ([]Result, error) {
 	var results []Result
 	for _, s := range opts.Services {
 		n, err := db.TransactionValue(ctx, func(ctx context.Context) (int64, error) { return s.Run(ctx, opts.DryRun) })
 		if err != nil {
-			return results, fmt.Errorf("crypto: service rotator %s failed", s.Name)
+			return results, fmt.Errorf("sealed: service rotator %s failed", s.Name)
 		}
 		results = append(results, Result{Name: s.Name, Rewritten: n})
 	}
@@ -80,12 +101,15 @@ func pendingColumnResults(opts Options) []Result {
 	return results
 }
 
-func rotateColumn(ctx context.Context, col Column, opts Options) (int64, error) {
+func (r run) rotateColumn(ctx context.Context, col Column) (int64, error) {
+	if r.opts.DryRun {
+		return r.scan(ctx, col)
+	}
 	restore, err := lift(ctx, col)
 	if err != nil {
 		return 0, err
 	}
-	n, err := scan(ctx, col, opts)
+	n, err := r.scan(ctx, col)
 	if err != nil {
 		return n, err
 	}
@@ -100,18 +124,14 @@ type scanRow struct {
 	Value  string `db:"value"`
 }
 
-func scan(ctx context.Context, col Column, opts Options) (int64, error) {
-	k, err := loadKeys(ctx)
-	if err != nil {
-		return 0, err
-	}
+func (r run) scan(ctx context.Context, col Column) (int64, error) {
 	total, after := int64(0), col.firstID()
 	for {
-		rows, err := db.Select[scanRow](ctx, selectSQL(col), after, opts.BatchSize)
+		rows, err := db.Select[scanRow](ctx, selectSQL(col), after, r.opts.BatchSize)
 		if err != nil || len(rows) == 0 {
 			return total, err
 		}
-		n, err := rotateBatch(ctx, col, rows, k, opts.DryRun)
+		n, err := r.rotateBatch(ctx, col, rows)
 		total += n
 		if err != nil {
 			return total, err
@@ -120,6 +140,7 @@ func scan(ctx context.Context, col Column, opts Options) (int64, error) {
 	}
 }
 
+// loadKeys reads the encrypter and the APP_KEY list once; an unusable key list is an ErrKey.
 func loadKeys(ctx context.Context) (rowKeys, error) {
 	keys, err := AppKeys(ctx)
 	if err != nil {
@@ -133,12 +154,12 @@ func loadKeys(ctx context.Context) (rowKeys, error) {
 	return rowKeys{encrypter, keys}, nil
 }
 
-func rotateBatch(ctx context.Context, col Column, rows []scanRow, k rowKeys, dryRun bool) (int64, error) {
+func (r run) rotateBatch(ctx context.Context, col Column, rows []scanRow) (int64, error) {
 	var n int64
 	for _, row := range rows {
-		changed, err := rotateRow(ctx, col, row, k, dryRun)
+		changed, err := r.rotateRow(ctx, col, row)
 		if err != nil {
-			return n, fmt.Errorf("crypto: %s row %s: %w", col.Key(), row.ID, err)
+			return n, fmt.Errorf("sealed: %s row %s: %w", col.Key(), row.ID, err)
 		}
 		if changed {
 			n++
@@ -148,73 +169,98 @@ func rotateBatch(ctx context.Context, col Column, rows []scanRow, k rowKeys, dry
 	return n, nil
 }
 
+// rowKeys is what a row needs to be opened and rewritten: the framework encrypter, which decrypts with any configured
+// key and encrypts with the current one, and the raw APP_KEY list (current first) for the Vault and blind-index
+// derivations that do not go through the encrypter.
 type rowKeys struct {
 	encrypter *crypt.Encrypter
 	app       [][]byte
 }
 
-// selectSQL names only registry identifiers, never input; registry_test.go checks they are plain snake_case.
+// selectSQL interpolates only registry identifiers, each through quoteIdent, never input.
 func selectSQL(col Column) string {
 	firm, aad := "0", "id"
 	if col.Index != nil || col.Mode == ModeWrappedKey {
 		firm = "firm_id"
 	}
 	if col.AADIDColumn != "" {
-		aad = col.AADIDColumn
+		aad = quoteIdent(col.AADIDColumn)
 	}
 	filter := ""
 	if col.Filter != "" {
-		filter = " and " + col.Filter
+		filter = " and " + col.Filter // a fixed predicate from registry_data.go
 	}
+	column := quoteIdent(col.Column)
 
 	return fmt.Sprintf("select id::text as id, %s as firm_id, %s as aad_id, %s as value from %s where id > ?::%s and %s is not null%s order by id limit ? for update",
-		firm, aad, col.Column, col.Table, col.idType(), col.Column, filter)
+		firm, aad, column, quoteIdent(col.Table), col.idType(), column, filter)
 }
 
-func rotateRow(ctx context.Context, col Column, row scanRow, k rowKeys, dryRun bool) (bool, error) {
+var identPattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+
+// quoteIdent double-quotes a table, column or trigger name. Registry names are plain snake_case; anything else is a
+// programming error, so it panics instead of reaching the database.
+func quoteIdent(name string) string {
+	if !identPattern.MatchString(name) {
+		panic("sealed: unsafe SQL identifier " + strconv.Quote(name))
+	}
+
+	return `"` + name + `"`
+}
+
+func (r run) rotateRow(ctx context.Context, col Column, row scanRow) (bool, error) {
 	if col.Mode == ModeWrappedKey {
-		return rotateWrapped(ctx, col, row, k.app, dryRun)
+		return r.rotateWrapped(ctx, col, row)
 	}
 	var value crypt.Encrypted[string]
-	if err := value.Decrypt(k.encrypter, row.Value); err != nil {
+	if err := value.Decrypt(r.keys.encrypter, row.Value); err != nil {
 		return false, ErrDecrypt
 	}
-	if !value.UsesPreviousKey() || dryRun {
+	if !value.UsesPreviousKey() || r.opts.DryRun {
 		return value.UsesPreviousKey(), nil
 	}
-	payload, err := value.Encrypt(k.encrypter)
+	payload, err := value.Encrypt(r.keys.encrypter)
 	if err != nil {
 		return false, err
 	}
+	set := []assignment{{col.Column, payload}}
+	if col.Index != nil {
+		set = append(set, assignment{col.Index.Column, Index(r.keys.app[0], col.Index.Label, row.FirmID, value.Value)})
+	}
 
-	return true, write(ctx, col, row, payload, k.app[0], value.Value)
+	return true, updateColumns(ctx, col, row.ID, set...)
 }
 
-func write(ctx context.Context, col Column, row scanRow, payload string, current []byte, plain string) error {
-	if col.Index == nil {
-		_, err := db.Exec(ctx, fmt.Sprintf("update %s set %s = ? where id = ?::%s", col.Table, col.Column, col.idType()), payload, row.ID)
+type assignment struct {
+	column string
+	value  any
+}
 
-		return err
+// updateColumns is the one UPDATE the rotation issues: set the given columns of one row, found by primary key.
+func updateColumns(ctx context.Context, col Column, id string, set ...assignment) error {
+	parts, args := make([]string, 0, len(set)), make([]any, 0, len(set)+1)
+	for _, a := range set {
+		parts = append(parts, quoteIdent(a.column)+" = ?")
+		args = append(args, a.value)
 	}
-	index := Index(current, col.Index.Label, row.FirmID, plain)
-	_, err := db.Exec(ctx, fmt.Sprintf("update %s set %s = ?, %s = ? where id = ?::%s", col.Table, col.Column, col.Index.Column, col.idType()), payload, index, row.ID)
+	query := fmt.Sprintf("update %s set %s where id = ?::%s", quoteIdent(col.Table), strings.Join(parts, ", "), col.idType())
+	_, err := db.Exec(ctx, query, append(args, id)...)
 
 	return err
 }
 
-func rotateWrapped(ctx context.Context, col Column, row scanRow, keys [][]byte, dryRun bool) (bool, error) {
-	key, usedPrevious, err := UnwrapDataKey(keys, row.FirmID, row.AADID, row.Value)
+func (r run) rotateWrapped(ctx context.Context, col Column, row scanRow) (bool, error) {
+	key, usedPrevious, err := UnwrapDataKey(r.keys.app, row.FirmID, row.AADID, row.Value)
 	if err != nil || !usedPrevious {
 		return false, err
 	}
-	if dryRun {
+	if r.opts.DryRun {
 		return true, nil
 	}
-	wrapped, err := WrapDataKey(keys, row.FirmID, row.AADID, &key)
+	wrapped, err := WrapDataKey(r.keys.app, row.FirmID, row.AADID, &key)
 	if err != nil {
 		return false, err
 	}
-	_, err = db.Exec(ctx, fmt.Sprintf("update %s set %s = ? where id = ?::%s", col.Table, col.Column, col.idType()), wrapped, row.ID)
 
-	return true, err
+	return true, updateColumns(ctx, col, row.ID, assignment{col.Column, wrapped})
 }

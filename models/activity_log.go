@@ -1,7 +1,9 @@
 package models
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -29,14 +31,15 @@ type ActivityLog struct {
 // TableName is `activity_log`, singular, as in the Rust schema.
 func (ActivityLog) TableName() string { return "activity_log" }
 
-// Activity describes an entry. Metadata holds identifiers and enumerated values only.
+// Activity describes an entry. Metadata is a typed struct per action (or a map), holding identifiers and enumerated
+// values only; RecordActivity converts it to JSON once.
 type Activity struct {
 	FirmID      *int64
 	UserID      *int64
 	Action      string
 	SubjectType string
 	SubjectID   *int64
-	Metadata    map[string]any
+	Metadata    any
 }
 
 // ErrSensitiveMetadata is returned when metadata has a key that names sealed or secret data. The message never carries
@@ -52,33 +55,63 @@ var sensitiveKeys = map[string]bool{
 	"case_number": true, "content": true, "plaintext": true,
 }
 
-func checkMetadata(metadata map[string]any) error {
-	for key := range metadata {
-		if sensitiveKeys[strings.ToLower(key)] {
-			return ErrSensitiveMetadata
+// checkMetadata walks the whole document, so a sensitive key nested in an object or in an array is refused too.
+func checkMetadata(value any) error {
+	switch v := value.(type) {
+	case map[string]any:
+		for key, inner := range v {
+			if sensitiveKeys[strings.ToLower(key)] || checkMetadata(inner) != nil {
+				return ErrSensitiveMetadata
+			}
+		}
+	case []any:
+		for _, inner := range v {
+			if checkMetadata(inner) != nil {
+				return ErrSensitiveMetadata
+			}
 		}
 	}
 
 	return nil
 }
 
+// metadataDocument converts the typed metadata to the JSON object stored in the row. Numbers stay exact (json.Number).
+func metadataDocument(metadata any) (map[string]any, error) {
+	if metadata == nil {
+		return map[string]any{}, nil
+	}
+	raw, err := json.Marshal(metadata)
+	if err != nil {
+		return nil, err
+	}
+	doc := map[string]any{}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&doc); err != nil {
+		return nil, err
+	}
+
+	return doc, nil
+}
+
 // RecordActivity appends an entry. created_at is written in UTC, as `timestamp without time zone` expects.
 func RecordActivity(ctx context.Context, a Activity) (ActivityLog, error) {
-	if err := checkMetadata(a.Metadata); err != nil {
+	doc, err := metadataDocument(a.Metadata)
+	if err != nil {
 		return ActivityLog{}, err
 	}
-	if a.Metadata == nil {
-		a.Metadata = map[string]any{}
+	if err := checkMetadata(doc); err != nil {
+		return ActivityLog{}, err
 	}
 	entry := ActivityLog{
 		FirmID: a.FirmID, UserID: a.UserID, Action: a.Action, SubjectID: a.SubjectID,
-		Metadata: db.JSON[map[string]any]{V: a.Metadata}, CreatedAt: date.Now(ctx).UTC(),
+		Metadata: db.JSON[map[string]any]{V: doc}, CreatedAt: date.Now(ctx).UTC(),
 	}
 	if a.SubjectType != "" {
 		entry.SubjectType = &a.SubjectType
 	}
 
-	err := model.Create(ctx, &entry)
+	err = model.Create(ctx, &entry)
 
 	return entry, err
 }

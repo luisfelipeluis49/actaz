@@ -38,12 +38,12 @@ func liftSetting(ctx context.Context, name string) (func(context.Context) error,
 }
 
 func liftTrigger(ctx context.Context, col Column) (func(context.Context) error, error) {
-	if _, err := db.Exec(ctx, fmt.Sprintf("alter table %s disable trigger %s", col.Table, col.Guard)); err != nil {
+	if _, err := db.Exec(ctx, fmt.Sprintf("alter table %s disable trigger %s", quoteIdent(col.Table), quoteIdent(col.Guard))); err != nil {
 		return nil, err
 	}
 
 	return func(ctx context.Context) error {
-		_, err := db.Exec(ctx, fmt.Sprintf("alter table %s enable trigger %s", col.Table, col.Guard))
+		_, err := db.Exec(ctx, fmt.Sprintf("alter table %s enable trigger %s", quoteIdent(col.Table), quoteIdent(col.Guard)))
 
 		return err
 	}, nil

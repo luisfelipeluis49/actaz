@@ -19,45 +19,51 @@ var All = []laravel.Listener{
 	laravel.ListenAtDispatch(LogContactInteraction),
 }
 
-// LogUserLoggedIn writes `auth.login`. The email is in the metadata for parity with Rust.
-func LogUserLoggedIn(ctx context.Context, e events.UserLoggedIn) error {
+// Typed metadata, one struct per action: the JSON keys are the ones the Rust listeners write, and a field is the only
+// way to add a key, so no free text reaches the log.
+type (
+	loginMetadata struct {
+		Email string `json:"email"`
+	}
+	profileUpdatedMetadata struct {
+		ProfileID int64 `json:"profile_id"`
+	}
+	contactCreatedMetadata struct {
+		Source string `json:"source"`
+	}
+	interactionMetadata struct {
+		ContactID             int64  `json:"contact_id"`
+		Direction             string `json:"direction"`
+		CorrectsInteractionID *int64 `json:"corrects_interaction_id"`
+	}
+)
+
+// record appends one entry; every listener below reduces to it.
+func record(ctx context.Context, firm, user *int64, action, subjectType string, subject *int64, metadata any) error {
 	_, err := models.RecordActivity(ctx, models.Activity{
-		FirmID: e.FirmID, UserID: &e.UserID, Action: "auth.login", SubjectType: "User", SubjectID: &e.UserID,
-		Metadata: map[string]any{"email": e.Email},
+		FirmID: firm, UserID: user, Action: action, SubjectType: subjectType, SubjectID: subject, Metadata: metadata,
 	})
 
 	return err
+}
+
+// LogUserLoggedIn writes `auth.login`. The email is in the metadata for parity with Rust (see #228).
+func LogUserLoggedIn(ctx context.Context, e events.UserLoggedIn) error {
+	return record(ctx, e.FirmID, &e.UserID, "auth.login", "User", &e.UserID, loginMetadata{e.Email})
 }
 
 // LogUserProfileUpdated writes `firm_user.profile_updated`.
 func LogUserProfileUpdated(ctx context.Context, e events.UserProfileUpdated) error {
-	_, err := models.RecordActivity(ctx, models.Activity{
-		FirmID: &e.FirmID, UserID: &e.ActorUserID, Action: "firm_user.profile_updated", SubjectType: "User",
-		SubjectID: &e.TargetUserID, Metadata: map[string]any{"profile_id": e.ProfileID},
-	})
-
-	return err
+	return record(ctx, &e.FirmID, &e.ActorUserID, "firm_user.profile_updated", "User", &e.TargetUserID, profileUpdatedMetadata{e.ProfileID})
 }
 
 // LogContactCreated writes `contact.created`.
 func LogContactCreated(ctx context.Context, e events.ContactCreated) error {
-	_, err := models.RecordActivity(ctx, models.Activity{
-		FirmID: &e.FirmID, UserID: e.ActorUserID, Action: "contact.created", SubjectType: "Contact",
-		SubjectID: &e.ContactID, Metadata: map[string]any{"source": e.Source},
-	})
-
-	return err
+	return record(ctx, &e.FirmID, e.ActorUserID, "contact.created", "Contact", &e.ContactID, contactCreatedMetadata{e.Source})
 }
 
 // LogContactInteraction writes `contact.interaction_logged`.
 func LogContactInteraction(ctx context.Context, e events.ContactInteractionLogged) error {
-	_, err := models.RecordActivity(ctx, models.Activity{
-		FirmID: &e.FirmID, UserID: e.ActorUserID, Action: "contact.interaction_logged", SubjectType: "ContactInteraction",
-		SubjectID: &e.InteractionID,
-		Metadata: map[string]any{
-			"contact_id": e.ContactID, "direction": e.Direction, "corrects_interaction_id": e.CorrectsInteractionID,
-		},
-	})
-
-	return err
+	return record(ctx, &e.FirmID, e.ActorUserID, "contact.interaction_logged", "ContactInteraction", &e.InteractionID,
+		interactionMetadata{e.ContactID, e.Direction, e.CorrectsInteractionID})
 }

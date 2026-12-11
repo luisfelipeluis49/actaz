@@ -109,6 +109,28 @@ func TestActivityMetadataRefusesSealedAndSecretKeys(t *testing.T) {
 	}
 }
 
+func TestActivityMetadataRefusesSensitiveKeysNestedAnywhere(t *testing.T) {
+	ctx := tests.New(t).Context()
+	nested := []any{
+		map[string]any{"detail": map[string]any{"password": secretText}},
+		map[string]any{"items": []any{map[string]any{"ok": 1}, map[string]any{"CPF": secretText}}},
+		map[string]any{"a": []any{[]any{map[string]any{"sealed_text": secretText}}}},
+		struct {
+			Inner struct {
+				Token string `json:"token"`
+			} `json:"inner"`
+		}{},
+	}
+	for i, metadata := range nested {
+		if _, err := models.RecordActivity(ctx, models.Activity{Action: "x.nested", Metadata: metadata}); err != models.ErrSensitiveMetadata {
+			t.Errorf("case %d: err = %v", i, err)
+		}
+	}
+	if n, _ := db.SelectOne[int64](ctx, "select count(*) from activity_log where action = 'x.nested'"); n != 0 {
+		t.Errorf("a refused entry must not be written, found %d", n)
+	}
+}
+
 // Keys the Rust app really logs (grep of record_activity at rust-final) must keep working: a listener that returns an
 // error stops the event, so a too eager filter would fail requests after the port.
 func TestActivityMetadataAcceptsTheKeysRustLogs(t *testing.T) {
@@ -142,7 +164,7 @@ func TestActivityLogHoldsNoSealedPlaintextAfterRotationAndEvents(t *testing.T) {
 	s := seed(t, ctx, old)
 	_ = event.Dispatch(ctx, events.ContactCreated{FirmID: s.firm, ContactID: s.contact, Source: "manual"})
 	_ = event.Dispatch(ctx, events.ContactInteractionLogged{FirmID: s.firm, ContactID: s.contact, InteractionID: s.interaction, Direction: "saida"})
-	client.Command("sealed:rotate-keys").AssertSuccessful()
+	client.Command("sealed:rotate-keys --allow-pending").AssertSuccessful()
 
 	all, err := db.SelectOne[string](ctx, "select coalesce(string_agg(metadata::text || action || coalesce(subject_type, ''), ' '), '') from activity_log")
 	if err != nil {

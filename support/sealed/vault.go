@@ -80,7 +80,8 @@ func sealWithNonce(key *[KeySize]byte, nonce [nonceSize]byte, aad, plaintext []b
 	return gcm.Seal(out, nonce[:], plaintext, aad), nil
 }
 
-// Open decrypts an envelope. Any failure, whatever its cause, is ErrFormat or ErrDecrypt.
+// Open decrypts an envelope. Any failure, whatever its cause, is ErrFormat or ErrDecrypt. ErrKey cannot occur here: the
+// [KeySize]byte type is always a valid AES-256 key, so newGCM never rejects it.
 func Open(key *[KeySize]byte, aad, envelope []byte) ([]byte, error) {
 	if len(envelope) < headerSize+tagSize || string(envelope[:len(envelopePrefix)]) != envelopePrefix ||
 		envelope[len(envelopePrefix)] != formatVersion {
