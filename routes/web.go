@@ -4,11 +4,15 @@ package routes
 import (
 	"net/http"
 
+	"go.laravel.com/auth"
 	fw "go.laravel.com/config"
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
+	"github.com/luisfelipeluis49/actaz/handlers/dashboard"
 	"github.com/luisfelipeluis49/actaz/handlers/home"
+	"github.com/luisfelipeluis49/actaz/handlers/members"
+	"github.com/luisfelipeluis49/actaz/handlers/sessions"
 )
 
 // Web registers the browser routes. The health route (/up) is registered by
@@ -16,7 +20,29 @@ import (
 func Web(route *routing.Router, _ *fw.Config) {
 	route.Get("/", home.Show).Name("home")
 
+	guests(route)
+	staff(route)
+
 	route.Fallback(func(*web.Request) *web.Response {
 		return web.Abort(http.StatusNotFound)
+	})
+}
+
+// guests holds the pages only signed-out visitors see.
+func guests(route *routing.Router) {
+	route.Middleware(auth.RedirectIfAuthenticated{}).Group(func(route *routing.Router) {
+		route.Get("/login", sessions.Create).Name("login")
+		route.Post("/login", sessions.Store)
+	})
+}
+
+// staff holds the routes behind the login. The active-membership check runs
+// for every web route (bootstrap/middleware.go).
+func staff(route *routing.Router) {
+	route.Middleware(auth.Authenticate{}).Group(func(route *routing.Router) {
+		route.Post("/logout", sessions.Destroy)
+		route.Get("/erp", dashboard.Show).Name("dashboard")
+		route.Post("/adm/users/{member_id}/suspender", members.Pause)
+		route.Post("/adm/users/{member_id}/reativar", members.Resume)
 	})
 }

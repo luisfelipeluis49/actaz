@@ -33,6 +33,7 @@ Never read or print `.env`; the framework loads it itself and a shell `DATABASE_
 
 - Framework docs: `.agents/skills/writing-laravel-go-apps/scripts/docs-path.sh`. Skills `writing-`, `testing-` and `upgrading-laravel-go` are in `.agents/skills/`; the generically named Rust skills keep their Rust content until their Go versions are ported.
 - New code obeys the Stylus limits from the first commit (Go has no baseline entries).
+- Every Go PR is reviewed against the [Go security checklist](go-security-checklist.md).
 - The framework scans nothing: a job, listener, command or feature must be listed in `bootstrap.Options`.
 
 ## Bootstrap (F2)
@@ -56,6 +57,24 @@ Never read or print `.env`; the framework loads it itself and a shell `DATABASE_
 ## Migrations and schema diff
 
 `migrations.All` holds the baseline cut from `docs/migration/contract/schema.sql` ([schema-diff.md](schema-diff.md)). Run them with a built app from a directory with no `.env`: `DATABASE_URL=... ./actaz migrate:fresh --force`. `scripts/migration/schema_diff.sh` proves the result still matches the snapshot. The `vector` extension must exist (the owner creates it in `template1`). `go test ./database/...` migrates private scratch databases next to `DATABASE_URL`'s.
+
+## Seeders, auth and tenancy (F4a)
+
+- **Seeders** (`database/seeders/`, order in `seeders.go`): firm, finance categories, profiles, permissions (58, data generated from `seeds.md`), grants (119), demo users, demo opportunity, court calendar (`court_calendar.json`, exported from the Rust-seeded oracle database), stagnation rule, intake checklists. All are additive: they look up the natural key and never update, so a second `db:seed` changes nothing and edits survive. Demo users and the `password` demo password exist only when `APP_ENV` is `local` or `testing`; the demo opportunity only in `local`; the demo firm's public site identity only in `local`/`testing`. Per-firm rows (funnel stages, rate bands, tax profile) come from the database triggers.
+- **Auth:** `handlers/sessions` (login with the Rust messages, `login_attempts` lockout in `support/loginlock`, logout), bcrypt hashes of the Rust app (`$2y$`, `$2b$`) verify unchanged. A user with 2FA enabled is refused (no second factor yet).
+- **Tenancy:** `support/tenancy.ActiveMember` (web group, after `auth.Session`) resolves the membership, firm and permission keys; `tenancy.InFirm`/`InCurrentFirm` scope ID lookups by `firm_id`; `tenancy.PublicFirm` resolves by host with the `ACTAZ_DEFAULT_FIRM_SLUG` fallback only in local/testing. Policies in `policies/`: 403 for a missing permission, 404 for another firm's record.
+- **Tests in one test:** create only one `tests.New` client per test; a second one blocks on the first one's transaction. Use `client.NewBrowser()` for a second visitor.
+
+### Known gaps after F4a (owned by M-PLATFORM)
+
+- **2FA:** a user with two-factor authentication enabled **cannot sign in** until the 2FA wave ships. The login refuses them with a clear message instead of skipping the second factor.
+- **Session policy:** no idle timeout or maximum session age yet; the session lasts what the framework session config says.
+- **`/adm/users`:** the users administration page does not exist yet. Only the suspend and resume actions (`POST /adm/users/{member_id}/suspender` and `/reativar`) are ported; they serialize on the firm row (`support/team`) so the last manager is never suspended.
+- **Access tokens:** suspension ends the web session at once; API access tokens arrive with their wave.
+
+### Tests that need committed rows
+
+`tests.New` runs each test in one rolled-back transaction, so two goroutines cannot share its data. `tests/feature/team_concurrency_test.go` shows the pattern for a real concurrency test: create rows with `db.Outside(client.Context())`, run the goroutines, and delete the rows in `t.Cleanup` (with `context.WithoutCancel`, as the test context is cancelled by then).
 
 ## Crypto and activity log (F4b)
 

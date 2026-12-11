@@ -10,6 +10,9 @@ import (
 	"go.laravel.com/date"
 	"go.laravel.com/inertia"
 	"go.laravel.com/web"
+
+	"github.com/luisfelipeluis49/actaz/models"
+	"github.com/luisfelipeluis49/actaz/support/tenancy"
 )
 
 // Timezone is the zone of the copyright year, as in the Rust middleware.
@@ -23,21 +26,10 @@ type Notification struct {
 
 // Auth is the shared `auth` prop: a guest has no user and no permissions.
 type Auth struct {
-	User                *User    `json:"user"`
-	Permissions         []string `json:"permissions"`
-	CanReceiveFollowUps bool     `json:"can_receive_follow_ups"`
-	IsAdministrator     bool     `json:"is_administrator"`
-}
-
-// User is the signed-in user, serialized without hidden columns.
-type User struct {
-	ID              int64      `json:"id"`
-	Name            string     `json:"name"`
-	Email           string     `json:"email"`
-	EmailVerifiedAt *time.Time `json:"email_verified_at"`
-	DeletedAt       *time.Time `json:"deleted_at"`
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
+	User                *models.User `json:"user"`
+	Permissions         []string     `json:"permissions"`
+	CanReceiveFollowUps bool         `json:"can_receive_follow_ups"`
+	IsAdministrator     bool         `json:"is_administrator"`
 }
 
 // Props returns the shared props of a request. Keys keep the Rust casing
@@ -50,12 +42,36 @@ func Props(r *web.Request) (inertia.Props, error) {
 		"copyrightYear":   copyrightYear(r),
 		"name":            fw.From(r).App.Name,
 		"status":          status(r),
-		"auth":            guest(),
+		"auth":            authProp(r),
 	}, nil
 }
 
-func guest() Auth {
-	return Auth{Permissions: []string{}}
+// authProp is the `auth` prop: the user and the permission keys of the
+// membership the request acts as. A user without an active membership shows as
+// a guest, as in the Rust middleware.
+func authProp(r *web.Request) Auth {
+	member := tenancy.From(r)
+	if member == nil {
+		return Auth{Permissions: []string{}}
+	}
+
+	return Auth{
+		User:                models.CurrentUser(r),
+		Permissions:         member.Permissions,
+		CanReceiveFollowUps: canReceiveFollowUps(member),
+		IsAdministrator:     member.Profile.Name == models.ProfileAdministrator,
+	}
+}
+
+// canReceiveFollowUps is true for administrators, autonomous lawyers and
+// supervised members.
+func canReceiveFollowUps(member *tenancy.Member) bool {
+	switch member.Profile.Name {
+	case models.ProfileAdministrator, models.ProfileAutonomousLawyer:
+		return true
+	}
+
+	return member.Membership.SupervisorMembershipID != nil
 }
 
 func copyrightYear(ctx context.Context) int {

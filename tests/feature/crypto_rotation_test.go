@@ -53,12 +53,12 @@ func insertID(t *testing.T, ctx context.Context, query string, args ...any) int6
 	return id
 }
 
-type seeded struct{ firm, contact, interaction, party, vault int64 }
+type rotationSeed struct{ firm, contact, interaction, party, vault int64 }
 
 // seed writes one row of each rotation mode, encrypted under the PREVIOUS key as a database would be after a key change.
-func seed(t *testing.T, ctx context.Context, old *crypt.Encrypter) seeded {
+func seed(t *testing.T, ctx context.Context, old *crypt.Encrypter) rotationSeed {
 	t.Helper()
-	var s seeded
+	var s rotationSeed
 	s.firm = insertID(t, ctx, "insert into firms (name, slug) values ('Firma de teste', 'firma-de-teste')")
 	s.contact = insertID(t, ctx, `insert into contacts (firm_id, contact_type, status, source, name, subject)
 		values (?, 'lead', 'novo', 'manual', 'Contato', ?)`, s.firm, old.EncryptString(secretText))
@@ -71,7 +71,7 @@ func seed(t *testing.T, ctx context.Context, old *crypt.Encrypter) seeded {
 	return s
 }
 
-func seedParty(t *testing.T, ctx context.Context, old *crypt.Encrypter, s seeded) int64 {
+func seedParty(t *testing.T, ctx context.Context, old *crypt.Encrypter, s rotationSeed) int64 {
 	t.Helper()
 	stage, err := db.SelectOne[int64](ctx, "select id from funnel_stages where firm_id = ? and kind = 'open' order by position limit 1", s.firm)
 	if err != nil {
@@ -113,8 +113,8 @@ func TestRotationMovesEveryModeToTheCurrentKey(t *testing.T) {
 			s := seed(t, ctx, old)
 
 			dry, err := sealed.Rotate(ctx, sealed.Options{DryRun: true})
-			if err != nil || count(dry) < 4 {
-				t.Fatalf("dry run: %v, counted %d", err, count(dry))
+			if err != nil || rewrittenCount(dry) < 4 {
+				t.Fatalf("dry run: %v, counted %d", err, rewrittenCount(dry))
 			}
 			assertOnlyPrevious(t, ctx, current, s) // a dry run writes nothing
 			rotateAndCheck(t, ctx, current, s)
@@ -122,7 +122,7 @@ func TestRotationMovesEveryModeToTheCurrentKey(t *testing.T) {
 	}
 }
 
-func rotateAndCheck(t *testing.T, ctx context.Context, current *crypt.Encrypter, s seeded) {
+func rotateAndCheck(t *testing.T, ctx context.Context, current *crypt.Encrypter, s rotationSeed) {
 	t.Helper()
 	if _, err := sealed.Rotate(ctx, sealed.Options{}); err != nil {
 		t.Fatal(err)
@@ -130,13 +130,13 @@ func rotateAndCheck(t *testing.T, ctx context.Context, current *crypt.Encrypter,
 	assertMoved(t, ctx, current, s)
 	assertVaultMoved(t, ctx, current, s)
 	again, err := sealed.Rotate(ctx, sealed.Options{})
-	if err != nil || count(again) != 0 {
-		t.Errorf("a second run must rewrite nothing: %v, %d", err, count(again))
+	if err != nil || rewrittenCount(again) != 0 {
+		t.Errorf("a second run must rewrite nothing: %v, %d", err, rewrittenCount(again))
 	}
 	assertGuardsRestored(t, ctx)
 }
 
-func count(results []sealed.Result) (n int64) {
+func rewrittenCount(results []sealed.Result) (n int64) {
 	for _, r := range results {
 		n += r.Rewritten
 	}
@@ -154,14 +154,14 @@ func stored(t *testing.T, ctx context.Context, column, table string, id int64) s
 	return v
 }
 
-func assertOnlyPrevious(t *testing.T, ctx context.Context, current *crypt.Encrypter, s seeded) {
+func assertOnlyPrevious(t *testing.T, ctx context.Context, current *crypt.Encrypter, s rotationSeed) {
 	t.Helper()
 	if _, err := current.DecryptString(stored(t, ctx, "subject", "contacts", s.contact)); err == nil {
 		t.Error("a dry run must not rewrite")
 	}
 }
 
-func assertMoved(t *testing.T, ctx context.Context, current *crypt.Encrypter, s seeded) {
+func assertMoved(t *testing.T, ctx context.Context, current *crypt.Encrypter, s rotationSeed) {
 	t.Helper()
 	for table, id := range map[string]int64{"contacts": s.contact} {
 		got, err := current.DecryptString(stored(t, ctx, "subject", table, id))
@@ -179,7 +179,7 @@ func assertMoved(t *testing.T, ctx context.Context, current *crypt.Encrypter, s 
 	}
 }
 
-func assertVaultMoved(t *testing.T, ctx context.Context, current *crypt.Encrypter, s seeded) {
+func assertVaultMoved(t *testing.T, ctx context.Context, current *crypt.Encrypter, s rotationSeed) {
 	t.Helper()
 	key, previous, err := sealed.UnwrapDataKey(current.Keys(), s.firm, s.vault, stored(t, ctx, "data_key_encrypted", "vault_documents", s.vault))
 	if err != nil || previous {

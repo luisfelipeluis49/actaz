@@ -23,7 +23,7 @@ func newFirm(t *testing.T, ctx context.Context, slug string) int64 {
 	return insertID(t, ctx, "insert into firms (name, slug) values (?, ?)", "Firma "+slug, slug)
 }
 
-func newUser(t *testing.T, ctx context.Context, email string) int64 {
+func newActivityUser(t *testing.T, ctx context.Context, email string) int64 {
 	t.Helper()
 
 	return insertID(t, ctx, "insert into users (name, email, password) values ('Usuário', ?, 'x')", email)
@@ -32,7 +32,7 @@ func newUser(t *testing.T, ctx context.Context, email string) int64 {
 func TestEventsWriteActivityRowsWithTheRustShape(t *testing.T) {
 	ctx := tests.New(t).Context()
 	firm := newFirm(t, ctx, "a")
-	actor, target := newUser(t, ctx, "a@example.test"), newUser(t, ctx, "b@example.test")
+	actor, target := newActivityUser(t, ctx, "a@example.test"), newActivityUser(t, ctx, "b@example.test")
 	dispatchAll(t, ctx,
 		events.UserLoggedIn{FirmID: &firm, UserID: actor, Email: "a@example.test"},
 		events.UserProfileUpdated{FirmID: firm, ActorUserID: actor, TargetUserID: target, ProfileID: 2},

@@ -10,6 +10,7 @@ import (
 	"github.com/luisfelipeluis49/actaz/database/migrations"
 	"github.com/luisfelipeluis49/actaz/database/seeders"
 	"github.com/luisfelipeluis49/actaz/listeners/activitylog"
+	"github.com/luisfelipeluis49/actaz/models"
 	"github.com/luisfelipeluis49/actaz/resources"
 	"github.com/luisfelipeluis49/actaz/routes"
 	"github.com/luisfelipeluis49/actaz/services"
@@ -31,5 +32,6 @@ func Options() laravel.Options {
 		Commands:   commands.All,
 		Listeners:  activitylog.All,
 		Services:   laravel.BuildServices(services.New),
+		Users:      []laravel.UserProvider{laravel.Users[models.User](models.Users{})},
 	}
 }

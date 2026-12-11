@@ -53,7 +53,7 @@ func seedFinance(t *testing.T, ctx context.Context, old *crypt.Encrypter, firm, 
 // newMember returns a firm_user id, the author the finance tables point at.
 func newMember(t *testing.T, ctx context.Context, firm int64) int64 {
 	t.Helper()
-	user := newUser(t, ctx, "finance@example.test")
+	user := newActivityUser(t, ctx, "finance@example.test")
 	profile := insertID(t, ctx, "insert into profiles (name, label_pt, description) values ('Administrator', 'Administrador', 'x')")
 	band, err := db.SelectOne[int64](ctx, "select id from rate_bands where firm_id = ? order by id limit 1", firm)
 	if err != nil {

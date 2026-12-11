@@ -48,3 +48,4 @@ Go packages sit at the repository root as the framework's directory guide prescr
 - Two stacks build in one repository until CUTOVER; `make check` and `make check-go` both stay green.
 - The Go job does not build the frontend; the `frontend` job still does. Add npm steps to the Go job when a Go test needs `public/build`.
 - Setup and day-to-day commands live in [go-dev.md](../migration/go-dev.md).
+- The Go security checklist every Go PR is reviewed against lives in [go-security-checklist.md](../migration/go-security-checklist.md).
