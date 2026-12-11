@@ -9,10 +9,23 @@ import (
 )
 
 // seedFirm inserts a firm and a user so tenant rows can reference them.
-func seedFirm(t *testing.T, ctx context.Context, conn *db.DB) {
+func seedFirm(t *testing.T, ctx context.Context, conn *db.DB) (firm, user int) {
 	t.Helper()
-	exec(t, ctx, conn, "insert into firms (name, slug) values ('Firm', 'firm')")
-	exec(t, ctx, conn, "insert into users (name, email, password) values ('U', 'u@example.test', 'x')")
+	firm = insertID(t, ctx, conn, "insert into firms (name, slug) values ('Firm', 'firm') returning id")
+	user = insertID(t, ctx, conn,
+		"insert into users (name, email, password) values ('U', 'u@example.test', 'x') returning id")
+
+	return firm, user
+}
+
+func insertID(t *testing.T, ctx context.Context, conn *db.DB, query string) int {
+	t.Helper()
+	ids, err := conn.Select[int](ctx, query)
+	if err != nil || len(ids) != 1 {
+		t.Fatalf("%s: %v %v", query, ids, err)
+	}
+
+	return ids[0]
 }
 
 // mustReject runs a statement the schema has to refuse and checks the message.
@@ -29,13 +42,13 @@ func TestInvariantTriggersFire(t *testing.T) {
 	if _, err := migrator.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	seedFirm(t, ctx, conn)
+	firm, user := seedFirm(t, ctx, conn)
 
 	t.Run("a new firm gets its funnel, categories and rate bands", func(t *testing.T) { firmIsSeeded(t, ctx, conn) })
 	t.Run("terminal funnel stages are protected", func(t *testing.T) {
 		mustReject(t, ctx, conn, "Terminal funnel stages", "delete from funnel_stages where kind = 'won'")
 	})
-	t.Run("access reviews are append-only", func(t *testing.T) { accessReviewsAppendOnly(t, ctx, conn) })
+	t.Run("access reviews are append-only", func(t *testing.T) { accessReviewsAppendOnly(t, ctx, conn, firm, user) })
 }
 
 func firmIsSeeded(t *testing.T, ctx context.Context, conn *db.DB) {
@@ -46,8 +59,10 @@ func firmIsSeeded(t *testing.T, ctx context.Context, conn *db.DB) {
 	}
 }
 
-func accessReviewsAppendOnly(t *testing.T, ctx context.Context, conn *db.DB) {
-	exec(t, ctx, conn, "insert into access_reviews (firm_id, reviewed_by_user_id, member_count, dormant_count, over_privileged_count) values (1, 1, 1, 0, 0)")
+func accessReviewsAppendOnly(t *testing.T, ctx context.Context, conn *db.DB, firm, user int) {
+	exec(t, ctx, conn, "insert into access_reviews "+
+		"(firm_id, reviewed_by_user_id, member_count, dormant_count, over_privileged_count) "+
+		"values (?, ?, 1, 0, 0)", firm, user)
 	mustReject(t, ctx, conn, "append-only", "update access_reviews set notes = 'x'")
 	mustReject(t, ctx, conn, "append-only", "delete from access_reviews")
 }

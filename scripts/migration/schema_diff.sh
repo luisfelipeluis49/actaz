@@ -12,6 +12,7 @@
 # 3. `<prefix>_ref`: docs/migration/contract/schema.sql replayed with psql;
 # 4. pg_dump --schema-only both (scripts/migration/dump_schema.sh) and diff.
 #
+# Run by hand (make schema-diff) before CUTOVER; see docs/migration/schema-diff.md.
 # Exit 0 only when the two dumps are identical. The raw diff against schema.sql
 # itself is printed as a count: it holds only CHECK/WHERE expressions that
 # PostgreSQL deparses differently after a round trip (docs/migration/schema-diff.md).
@@ -34,15 +35,25 @@ for d in "$go_db" "$ref_db"; do dropdb -h "$host" --if-exists "$d"; createdb -h 
 app="${APP_BIN:-}"
 if [ -z "$app" ]; then go build -o "$work/actaz" . && app="$work/actaz"; fi
 mkdir "$work/run"
-(cd "$work/run" && env -i HOME="$HOME" PATH="$PATH" APP_ENV=local OTEL_SDK_DISABLED=true \
-  APP_KEY="base64:$(head -c32 /dev/urandom | base64)" DATABASE_URL="$(url "$go_db")" "$app" migrate --force) >"$work/migrate.log"
+app_key="base64:$(head -c32 /dev/urandom | base64)"
+(
+  cd "$work/run"
+  env -i HOME="$HOME" PATH="$PATH" APP_ENV=local OTEL_SDK_DISABLED=true \
+    APP_KEY="$app_key" DATABASE_URL="$(url "$go_db")" \
+    "$app" migrate --force
+) >"$work/migrate.log"
 tail -1 "$work/migrate.log"
 
 psql -h "$host" -d "$ref_db" -X -q -v ON_ERROR_STOP=1 -f docs/migration/contract/schema.sql >/dev/null
 DATABASE_URL="$(url "$go_db")" scripts/migration/dump_schema.sh "$work/go.sql"
 DATABASE_URL="$(url "$ref_db")" scripts/migration/dump_schema.sh "$work/ref.sql"
 
-raw=$(diff docs/migration/contract/schema.sql "$work/go.sql" | grep -c '^[<>]' || true)
+# diff exits 1 when the files differ and grep -c exits 1 on zero matches; both are
+# fine, any other status (2: trouble) stops the script.
+rc=0; diff docs/migration/contract/schema.sql "$work/go.sql" >"$work/raw.diff" || rc=$?
+[ "$rc" -le 1 ] || { echo "diff failed ($rc)" >&2; exit "$rc"; }
+rc=0; raw=$(grep -c '^[<>]' "$work/raw.diff") || rc=$?
+[ "$rc" -le 1 ] || { echo "grep failed ($rc)" >&2; exit "$rc"; }
 echo "raw diff schema.sql vs Go dump: $raw changed lines (deparse-only, see docs/migration/schema-diff.md)"
 if diff -u "$work/ref.sql" "$work/go.sql" >"$work/final.diff"; then
   echo "schema diff: EMPTY (snapshot replayed through PostgreSQL == Go migrations)"

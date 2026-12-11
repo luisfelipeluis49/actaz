@@ -1,4 +1,4 @@
-.PHONY: check check-go tools-go fmt clippy test build ssr
+.PHONY: schema-diff check check-go tools-go fmt clippy test build ssr
 
 check:
 	python3 scripts/stylus-guard.py
@@ -21,7 +21,12 @@ tools-go:
 	go install golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
 
 # golangci-lint run also enforces gofmt (formatters.enable in .golangci.yml).
+# Proves the Go migrations still build the F0 snapshot (needs PostgreSQL with vector; see docs/migration/schema-diff.md).
+schema-diff:
+	scripts/migration/schema_diff.sh
+
 check-go:
+	@if [ -z "$$DATABASE_URL" ]; then echo "NOTICE: DATABASE_URL is unset, so the database tests (database/migrations) are skipped"; fi
 	python3 scripts/stylus-guard.py
 	golangci-lint run
 	go vet ./...

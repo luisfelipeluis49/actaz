@@ -2,12 +2,12 @@ package migrations_test
 
 import (
 	"context"
-	"fmt"
+	"crypto/rand"
+	"encoding/hex"
 	"net/url"
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"go.laravel.com/db"
 	"go.laravel.com/db/postgres"
@@ -37,14 +37,30 @@ func scratch(t *testing.T) (context.Context, *db.DB, db.Migrator) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	name := fmt.Sprintf("%s_mig_%d", strings.TrimPrefix(u.Path, "/"), time.Now().UnixNano()%1_000_000)
+	name := strings.TrimPrefix(u.Path, "/") + "_mig_" + randomHex(t)
 	admin := open(t, base)
-	exec(t, ctx, admin, "create database "+name)
-	t.Cleanup(func() { _, _ = admin.Exec(ctx, "drop database if exists "+name+" with (force)") })
+	exec(t, ctx, admin, "create database "+quoteIdent(name))
+	t.Cleanup(func() { _, _ = admin.Exec(ctx, "drop database if exists "+quoteIdent(name)+" with (force)") })
 	u.Path = "/" + name
 	conn := open(t, u.String())
 
 	return ctx, conn, db.Migrator{DB: conn, Migrations: migrations.All}
+}
+
+// randomHex returns 8 random bytes as hex, so concurrent runs never share a name.
+func randomHex(t *testing.T) string {
+	t.Helper()
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		t.Fatal(err)
+	}
+
+	return hex.EncodeToString(b)
+}
+
+// quoteIdent quotes a PostgreSQL identifier.
+func quoteIdent(name string) string {
+	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
 }
 
 func open(t *testing.T, rawURL string) *db.DB {
@@ -80,11 +96,18 @@ var snapshotChecks = map[string]struct {
 	want  int
 	query string
 }{
-	"tables":       {snapshotTables, "select count(*) from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE'"},
-	"views":        {snapshotViews, "select count(*) from information_schema.views where table_schema = 'public'"},
-	"triggers":     {snapshotTriggers, "select count(*) from pg_trigger where not tgisinternal"},
-	"functions":    {snapshotFunctions, "select count(*) from pg_proc p where pronamespace = 'public'::regnamespace and not exists (select 1 from pg_depend d where d.objid = p.oid and d.deptype = 'e')"},
-	"foreign keys": {snapshotFKs, "select count(*) from pg_constraint where contype = 'f' and connamespace = 'public'::regnamespace"},
+	"tables": {snapshotTables,
+		"select count(*) from information_schema.tables " +
+			"where table_schema = 'public' and table_type = 'BASE TABLE'"},
+	"views": {snapshotViews,
+		"select count(*) from information_schema.views where table_schema = 'public'"},
+	"triggers": {snapshotTriggers,
+		"select count(*) from pg_trigger where not tgisinternal"},
+	"functions": {snapshotFunctions,
+		"select count(*) from pg_proc p where pronamespace = 'public'::regnamespace " +
+			"and not exists (select 1 from pg_depend d where d.objid = p.oid and d.deptype = 'e')"},
+	"foreign keys": {snapshotFKs,
+		"select count(*) from pg_constraint where contype = 'f' and connamespace = 'public'::regnamespace"},
 }
 
 func TestMigrationsBuildTheSnapshot(t *testing.T) {
@@ -105,13 +128,23 @@ func TestMigratorIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Run("fresh twice runs every migration again", func(t *testing.T) { freshAgain(t, ctx, migrator, first) })
+	t.Run("migrate after fresh has nothing to run", func(t *testing.T) { migrateIsNoop(t, ctx, migrator) })
+	t.Run("the migrations table has one row per migration", func(t *testing.T) {
+		if rows := count(t, ctx, conn, "select count(*) from migrations"); rows != first {
+			t.Fatalf("migrations table has %d rows, want %d", rows, first)
+		}
+	})
+}
+
+func freshAgain(t *testing.T, ctx context.Context, migrator db.Migrator, first int) {
 	if second, err := migrator.Fresh(ctx); err != nil || second != first {
 		t.Fatalf("second fresh: ran %d (first %d), err %v", second, first, err)
 	}
+}
+
+func migrateIsNoop(t *testing.T, ctx context.Context, migrator db.Migrator) {
 	if again, err := migrator.Migrate(ctx); err != nil || again != 0 {
 		t.Fatalf("migrate after fresh: ran %d, err %v", again, err)
-	}
-	if rows := count(t, ctx, conn, "select count(*) from migrations"); rows != first {
-		t.Fatalf("migrations table has %d rows, want %d", rows, first)
 	}
 }

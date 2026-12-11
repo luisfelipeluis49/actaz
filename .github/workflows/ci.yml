@@ -89,6 +89,12 @@ jobs:
                   make tools-go
                   echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
+            - name: Baseline SQL matches the snapshot
+              run: |
+                  python3 scripts/migration/split_schema.py
+                  test -z "$(git status --porcelain -- database/migrations/sql)" \
+                    || { git status --short -- database/migrations/sql; exit 1; }
+
             - name: Check
               run: make check-go
 

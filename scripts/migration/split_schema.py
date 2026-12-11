@@ -16,10 +16,14 @@ Placement rules:
   * the view goes with the migration that holds its tables;
   * the eight framework tables are NOT written here: the platform migration calls
     the framework helpers (see docs/migration/schema-diff.md).
+
+An unknown table or foreign-key target raises ValueError naming it. CI reruns this
+script and fails on any change under database/migrations/sql.
 """
 import re
 import sys
 from pathlib import Path
+from typing import Optional
 
 ROOT = Path(__file__).resolve().parents[2]
 FRAMEWORK = {"cache", "cache_locks", "failed_jobs", "job_batch_jobs", "job_batches", "jobs", "migrations", "sessions"}
@@ -89,7 +93,7 @@ BLOCK = re.compile(r"^--\n-- Name: (?P<name>.*?); Type: (?P<kind>[A-Z ]+); Schem
                    re.M | re.S)
 
 
-def owner_table(kind, name, body, seq_owner):
+def owner_table(kind: str, name: str, body: str, seq_owner: dict[str, str]) -> str:
     if kind in ("TABLE", "VIEW"):
         return name
     if kind == "SEQUENCE":
@@ -104,11 +108,21 @@ def owner_table(kind, name, body, seq_owner):
     raise ValueError(f"unhandled block kind {kind}: {name}")
 
 
-def seq_owners(text):
+def seq_owners(text: str) -> dict[str, str]:
     return {m.group(1): m.group(2) for m in re.finditer(r"ALTER SEQUENCE public\.(\w+) OWNED BY public\.(\w+)\.", text)}
 
 
-def place(kind, name, body, seq_owner):
+def domain_of(table: str, context: str) -> str:
+    """The migration that creates `table`; unknown tables are a loud error."""
+    try:
+        return TABLE_DOMAIN[table]
+    except KeyError:
+        raise ValueError(
+            f"table {table!r} ({context}) is not assigned to a migration: "
+            f"add it to DOMAINS in scripts/migration/split_schema.py") from None
+
+
+def place(kind: str, name: str, body: str, seq_owner: dict[str, str]) -> Optional[str]:
     """Return the migration name for a block, or None for framework tables."""
     if kind == "EXTENSION":
         return EXTENSIONS
@@ -117,15 +131,15 @@ def place(kind, name, body, seq_owner):
     table = owner_table(kind, name, body, seq_owner)
     if table in FRAMEWORK:
         return None
-    target = TABLE_DOMAIN[table]
+    target = domain_of(table, f"{kind} {name}")
     if kind == "FK CONSTRAINT":
         ref = re.search(r"REFERENCES public\.(\w+)\(", body).group(1)
         if ref not in FRAMEWORK:
-            target = max(target, TABLE_DOMAIN[ref], key=RANK.get)
+            target = max(target, domain_of(ref, f"FK target of {name}"), key=RANK.get)
     return target
 
 
-def main():
+def main() -> None:
     src = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "docs/migration/contract/schema.sql"
     out = Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT / "database/migrations/sql"
     text = src.read_text()
