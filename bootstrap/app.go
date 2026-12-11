@@ -5,6 +5,7 @@ import (
 	laravel "go.laravel.com"
 	"go.laravel.com/db"
 	"go.laravel.com/db/postgres"
+	"go.laravel.com/web"
 
 	"github.com/luisfelipeluis49/actaz/commands"
 	"github.com/luisfelipeluis49/actaz/database/migrations"
@@ -34,5 +35,12 @@ func Options() laravel.Options {
 		Listeners:  activitylog.All,
 		Services:   laravel.BuildServices(services.New),
 		Users:      []laravel.UserProvider{laravel.Users[models.User](models.Users{})},
+		Errors:     web.Errors{DontFlash: sealedTextFields},
 	}
 }
+
+// sealedTextFields is the free text of a case, which is encrypted at rest when
+// the case is sealed (ADR 0014): a rejected form must not copy it into the
+// session as old input. The pages keep their own form state, so no page needs
+// the flash.
+var sealedTextFields = []string{"title", "case_number", "subject", "opposing_party", "description"}

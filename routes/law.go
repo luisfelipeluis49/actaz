@@ -4,21 +4,46 @@ import (
 	"go.laravel.com/routing"
 
 	"github.com/luisfelipeluis49/actaz/handlers/calculators"
+	"github.com/luisfelipeluis49/actaz/handlers/cases"
 	"github.com/luisfelipeluis49/actaz/handlers/credentials"
 )
 
 // registerLawRoutes registers the law vertical's routes. It runs inside the
 // authenticated group.
 func registerLawRoutes(route *routing.Router) {
+	registerCalculatorRoutes(route)
+	registerVaultRoutes(route)
+	registerCaseRoutes(route)
+}
+
+func registerCalculatorRoutes(route *routing.Router) {
 	route.Get("/erp/juridico/calculadoras", calculators.Index)
 	route.Post("/erp/juridico/calculadoras/correcao", calculators.Correction)
 	route.Post("/erp/juridico/calculadoras/verbas-rescisorias", calculators.Severance)
 	route.Post("/erp/juridico/calculadoras/honorarios", calculators.Fee)
 	route.Post("/erp/juridico/calculadoras/parcelas", calculators.Installments)
+}
 
+func registerVaultRoutes(route *routing.Router) {
 	route.Get("/erp/juridico/cofre", credentials.Index)
 	route.Post("/erp/juridico/cofre", credentials.Store)
 	route.Put("/erp/juridico/cofre/{id}", credentials.Update)
 	route.Delete("/erp/juridico/cofre/{id}", credentials.Destroy)
 	route.Post("/erp/juridico/cofre/{id}/revelacao", credentials.Reveal)
+}
+
+func registerCaseRoutes(route *routing.Router) {
+	route.Get("/erp/juridico/processos", cases.Index)
+	route.Get("/erp/juridico/processos/novo", cases.Create)
+	route.Post("/erp/juridico/processos", cases.Store)
+	route.Get("/erp/juridico/cases/{id}", cases.Show)
+	route.Get("/erp/juridico/cases/{id}/editar", cases.Edit)
+	route.Put("/erp/juridico/cases/{id}", cases.Update)
+	route.Put("/erp/juridico/cases/{id}/confidencialidade", cases.UpdateConfidentiality)
+	route.Post("/erp/juridico/cases/{id}/membros", cases.AddMember)
+	route.Delete("/erp/juridico/cases/{id}/membros/{user_id}", cases.RemoveMember)
+	route.Put("/erp/juridico/cases/{id}/sigilo-estrito", cases.SetStrict)
+	route.Put("/erp/juridico/cases/{id}/desfecho", cases.UpdateOutcome)
+	route.Post("/erp/juridico/cases/{id}/levantamento-sigilo", cases.LiftSecrecy)
+	route.Post("/erp/juridico/cases/{id}/liberacao", cases.Release)
 }
