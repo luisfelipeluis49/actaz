@@ -36,7 +36,9 @@ pub fn associated_data(firm_id: i64, id: i64, purpose: &[u8]) -> Vec<u8> {
 pub fn encrypt_envelope(key: &[u8; 32], nonce_bytes: &[u8; NONCE_BYTES], aad: &[u8], plaintext: &[u8]) -> Vec<u8> {
     let cipher = Aes256Gcm::new_from_slice(key).expect("key");
     let nonce = Nonce::from(*nonce_bytes);
-    let ciphertext = cipher.encrypt(&nonce, Payload { msg: plaintext, aad }).expect("encrypts");
+    let ciphertext = cipher
+        .encrypt(&nonce, Payload { msg: plaintext, aad })
+        .expect("encrypts");
     let mut envelope = Vec::with_capacity(ENVELOPE_HEADER_BYTES + ciphertext.len());
     envelope.extend_from_slice(ENVELOPE_PREFIX);
     envelope.push(FORMAT_VERSION);
@@ -57,21 +59,38 @@ pub fn decrypt_envelope(key: &[u8; 32], aad: &[u8], envelope: &[u8]) -> Option<V
     let nonce_bytes: [u8; NONCE_BYTES] = envelope[nonce_start..nonce_end].try_into().ok()?;
     let nonce = Nonce::from(nonce_bytes);
     let cipher = Aes256Gcm::new_from_slice(key).ok()?;
-    cipher.decrypt(&nonce, Payload { msg: &envelope[nonce_end..], aad }).ok()
+    cipher
+        .decrypt(
+            &nonce,
+            Payload {
+                msg: &envelope[nonce_end..],
+                aad,
+            },
+        )
+        .ok()
 }
 
 pub fn encode(envelope: &[u8]) -> String {
-    format!("{WRAPPED_KEY_PREFIX}{}", base64::engine::general_purpose::STANDARD.encode(envelope))
+    format!(
+        "{WRAPPED_KEY_PREFIX}{}",
+        base64::engine::general_purpose::STANDARD.encode(envelope)
+    )
 }
 
 pub fn unwrap(wrap_key: &[u8; 32], firm_id: i64, id: i64, db: &str) -> Option<Vec<u8>> {
-    let envelope = base64::engine::general_purpose::STANDARD.decode(db.strip_prefix(WRAPPED_KEY_PREFIX)?).ok()?;
+    let envelope = base64::engine::general_purpose::STANDARD
+        .decode(db.strip_prefix(WRAPPED_KEY_PREFIX)?)
+        .ok()?;
     decrypt_envelope(wrap_key, &associated_data(firm_id, id, b"wrapped-key"), &envelope)
 }
 
 pub fn firm_index(key: &[u8], label: &[u8], firm_id: i64, value: &str) -> String {
     let subkey = mac(key, [label]).finalize().into_bytes();
-    hex::encode(mac(&subkey, [&firm_id.to_be_bytes()[..], value.as_bytes()]).finalize().into_bytes())
+    hex::encode(
+        mac(&subkey, [&firm_id.to_be_bytes()[..], value.as_bytes()])
+            .finalize()
+            .into_bytes(),
+    )
 }
 
 fn mac<'a>(key: &[u8], parts: impl IntoIterator<Item = &'a [u8]>) -> Hmac<Sha256> {

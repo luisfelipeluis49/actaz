@@ -189,20 +189,24 @@ func TestRustJSONColumnsDecodeAsStructsInGo(t *testing.T) {
 	v := loadRust(t)
 	seen := 0
 	for _, c := range v.Cols {
-		if c.Kind != "serde" {
-			continue
+		if c.Kind == "serde" {
+			checkSerde(t, v, c)
+			seen++
 		}
-		var got crypt.Encrypted[map[string]any]
-		if err := got.Decrypt(encrypterFor(t, v, c.Cipher), c.Payload); err != nil {
-			t.Fatalf("%s %s: %v", c.Cipher, c.Key, err)
-		}
-		var want map[string]any
-		if err := json.Unmarshal([]byte(c.Plaintext), &want); err != nil || !reflect.DeepEqual(got.Value, want) {
-			t.Errorf("%s %s: decoded %v, want %v", c.Cipher, c.Key, got.Value, want)
-		}
-		seen++
 	}
 	if seen != 4 {
 		t.Fatalf("expected 4 serde vectors, got %d", seen)
+	}
+}
+
+func checkSerde(t *testing.T, v vectors, c colVector) {
+	t.Helper()
+	var got crypt.Encrypted[map[string]any]
+	if err := got.Decrypt(encrypterFor(t, v, c.Cipher), c.Payload); err != nil {
+		t.Fatalf("%s %s: %v", c.Cipher, c.Key, err)
+	}
+	var want map[string]any
+	if err := json.Unmarshal([]byte(c.Plaintext), &want); err != nil || !reflect.DeepEqual(got.Value, want) {
+		t.Errorf("%s %s: decoded %v, want %v", c.Cipher, c.Key, got.Value, want)
 	}
 }

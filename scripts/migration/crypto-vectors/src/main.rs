@@ -45,12 +45,8 @@ fn generate() -> Value {
         for (which, key) in [("current", CURRENT), ("previous", PREVIOUS)] {
             let e = encrypter(key, cipher);
             for (kind, plain) in [("string", "segredo ç ã é 123"), ("json", CASE_TEXT), ("string", "")] {
-                let payload = if kind == "string" {
-                    e.encrypt_string(plain)
-                } else {
-                    e.encrypt_string(plain) // Encrypted<CaseText> stores the JSON text; the app encodes it before.
-                }
-                .expect("encrypts");
+                // `Encrypted<String>` encrypts the raw text, and `Encrypted<CaseText>` the JSON text the app encodes first.
+                let payload = e.encrypt_string(plain).expect("encrypts");
                 columns.push(json!({"cipher": cipher.to_string(), "key": which, "kind": kind, "plaintext": plain, "payload": payload}));
             }
             // `encrypt::<T>` (serde JSON) is what a non-string Encrypted<T> field uses.
@@ -103,7 +99,11 @@ fn blind_vectors() -> Value {
     let key = raw_key(CURRENT);
     let mut out = Vec::new();
     for label in LABELS {
-        for (firm, value) in [(1i64, "0000001-02.2026.8.26.0100"), (2, "0000001-02.2026.8.26.0100"), (1, "12345678901")] {
+        for (firm, value) in [
+            (1i64, "0000001-02.2026.8.26.0100"),
+            (2, "0000001-02.2026.8.26.0100"),
+            (1, "12345678901"),
+        ] {
             out.push(json!({"label": label, "firm_id": firm, "value": value, "index": firm_index(&key, label.as_bytes(), firm, value)}));
         }
     }
@@ -133,27 +133,50 @@ fn verify(path: &str) {
         let cipher: Cipher = c["cipher"].as_str().expect("cipher").parse().expect("cipher name");
         let key = if c["key"] == "previous" { PREVIOUS } else { CURRENT };
         // A rotated row is decrypted by an encrypter holding the current key, then the previous one.
-        let plain = encrypter(key, cipher).decrypt_string(c["payload"].as_str().expect("payload")).expect("Rust decrypts the Go column");
+        let plain = encrypter(key, cipher)
+            .decrypt_string(c["payload"].as_str().expect("payload"))
+            .expect("Rust decrypts the Go column");
         assert_eq!(plain, c["plaintext"].as_str().expect("plaintext"), "column plaintext");
         checked += 1;
     }
     for e in doc["vault"]["envelopes"].as_array().expect("envelopes") {
-        let data_key: [u8; 32] = hex::decode(e["data_key_hex"].as_str().expect("k")).expect("hex").try_into().expect("32");
+        let data_key: [u8; 32] = hex::decode(e["data_key_hex"].as_str().expect("k"))
+            .expect("hex")
+            .try_into()
+            .expect("32");
         let aad = hex::decode(e["aad_hex"].as_str().expect("aad")).expect("hex");
         let envelope = hex::decode(e["envelope_hex"].as_str().expect("env")).expect("hex");
         let plain = decrypt_envelope(&data_key, &aad, &envelope).expect("Rust opens the Go envelope");
-        assert_eq!(hex::encode(plain), e["plaintext_hex"].as_str().expect("p"), "envelope plaintext");
+        assert_eq!(
+            hex::encode(plain),
+            e["plaintext_hex"].as_str().expect("p"),
+            "envelope plaintext"
+        );
         checked += 1;
     }
     for w in doc["vault"]["wrapped_keys"].as_array().expect("wrapped") {
         let key = if w["key"] == "previous" { PREVIOUS } else { CURRENT };
-        let wrapped = unwrap(&derive_app_key(&raw_key(key)), w["firm_id"].as_i64().expect("f"), w["id"].as_i64().expect("i"), w["wrapped"].as_str().expect("w"));
-        assert_eq!(hex::encode(wrapped.expect("Rust unwraps the Go key")), w["data_key_hex"].as_str().expect("d"), "wrapped key");
+        let wrapped = unwrap(
+            &derive_app_key(&raw_key(key)),
+            w["firm_id"].as_i64().expect("f"),
+            w["id"].as_i64().expect("i"),
+            w["wrapped"].as_str().expect("w"),
+        );
+        assert_eq!(
+            hex::encode(wrapped.expect("Rust unwraps the Go key")),
+            w["data_key_hex"].as_str().expect("d"),
+            "wrapped key"
+        );
         checked += 1;
     }
     let key = raw_key(CURRENT);
     for b in doc["blind_indexes"].as_array().expect("blind") {
-        let index = firm_index(&key, b["label"].as_str().expect("l").as_bytes(), b["firm_id"].as_i64().expect("f"), b["value"].as_str().expect("v"));
+        let index = firm_index(
+            &key,
+            b["label"].as_str().expect("l").as_bytes(),
+            b["firm_id"].as_i64().expect("f"),
+            b["value"].as_str().expect("v"),
+        );
         assert_eq!(index, b["index"].as_str().expect("i"), "blind index");
         checked += 1;
     }
