@@ -28,21 +28,21 @@ func (r *run) replay() (Outcome, bool, error) {
 	}
 
 	state, err := LoadConsentState(r.ctx, r.firmID, entry.ContactID)
-	if err != nil {
-		return Outcome{}, false, err
-	}
 
+	return outcomeOf(entry, state), err == nil, err
+}
+
+func outcomeOf(entry models.ChannelCaptureEntry, state ConsentState) Outcome {
 	out := Outcome{
 		EntryID: entry.ID, ContactID: entry.ContactID, InteractionID: entry.InteractionID,
-		PotentialDuplicate: entry.PotentialDuplicate, DuplicateCandidateIDs: entry.DuplicateCandidateID.V,
-		ConsentState: state,
+		PotentialDuplicate: entry.PotentialDuplicate, DuplicateCandidateIDs: entry.DuplicateCandidateID.V, ConsentState: state,
 	}
 	if entry.MatchedBy != nil {
 		by := MatchedBy(*entry.MatchedBy)
 		out.MatchedBy = &by
 	}
 
-	return out, true, nil
+	return out
 }
 
 // overCap claims a slot in the source's and the firm's hourly caps before any

@@ -21,25 +21,27 @@ const (
 // hash of the exact wording shown and the sealed IP and user agent.
 func (r *run) recordConsents(contact models.Contact) error {
 	texts := consent.Current()
-	grants := []struct {
-		on             bool
-		purpose, words string
-	}{
-		{r.payload.Consents.SensitiveData, PurposeSensitiveData, texts.ServiceSensitiveData},
-		{r.payload.Consents.Newsletter, PurposeNewsletter, texts.Newsletter},
-	}
-
-	for _, grant := range grants {
-		if !grant.on {
-			continue
-		}
-
-		if err := r.recordGrant(contact, grant.purpose, grant.words, texts.Version); err != nil {
+	for purpose, words := range r.ticked(texts) {
+		if err := r.recordGrant(contact, purpose, words, texts.Version); err != nil {
 			return err
 		}
 	}
 
 	return r.mirrorWhatsapp(contact.ID)
+}
+
+// ticked maps each purpose the lead authorized to its wording.
+func (r *run) ticked(texts consent.Texts) map[string]string {
+	ticked := map[string]string{}
+	if r.payload.Consents.SensitiveData {
+		ticked[PurposeSensitiveData] = texts.ServiceSensitiveData
+	}
+
+	if r.payload.Consents.Newsletter {
+		ticked[PurposeNewsletter] = texts.Newsletter
+	}
+
+	return ticked
 }
 
 func (r *run) recordGrant(contact models.Contact, purpose, words, version string) error {
@@ -107,10 +109,11 @@ func Current(ctx context.Context, firmID, contactID int64, purpose string) (*mod
 func NewsletterStates(ctx context.Context, firmID, contactID int64) ([]models.ContactConsent, error) {
 	rows, err := model.Query[models.ContactConsent]().WhereEq("firm_id", firmID).WhereEq("contact_id", contactID).
 		WhereEq("purpose", PurposeNewsletter).Latest("id").Get(ctx)
-	if err != nil {
-		return nil, err
-	}
 
+	return newestPerAddress(rows), err
+}
+
+func newestPerAddress(rows []models.ContactConsent) []models.ContactConsent {
 	seen, states := map[string]bool{}, []models.ContactConsent{}
 	for _, row := range rows {
 		key := ""
@@ -124,7 +127,7 @@ func NewsletterStates(ctx context.Context, firmID, contactID int64) ([]models.Co
 		}
 	}
 
-	return states, nil
+	return states
 }
 
 // LoadConsentState summarizes what a contact has agreed to.

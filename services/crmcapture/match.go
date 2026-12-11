@@ -69,29 +69,16 @@ func NormalizeDocument(raw string) (string, bool) {
 // findMatches looks for contacts of the firm by email, then phone, then
 // document, never by name alone. A verified sender locks the primary contact.
 func findMatches(ctx context.Context, firmID int64, s Sender, openLeadsOnly, verified bool) (*matchResult, error) {
-	email, hasEmail := NormalizeEmail(s.Email)
-	phone, hasPhone := brphone.Normalize(s.Phone)
-	doc, hasDoc := NormalizeDocument(s.Document)
-	if !hasEmail && !hasPhone && !hasDoc {
+	want := wanted(s)
+	if want.empty() {
 		return nil, nil
 	}
 
-	query := anyContactSQL
-	if openLeadsOnly {
-		query = openLeadsSQL
-	}
-
-	rows, err := db.Select[candidateRow](ctx, query, firmID)
+	by, ids, err := lookup(ctx, firmID, want, openLeadsOnly)
 	if err != nil {
 		return nil, err
 	}
 
-	encrypter, err := crypt.From(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	by, ids := chooseMatch(rows, encrypter, email, phone, doc)
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -99,20 +86,50 @@ func findMatches(ctx context.Context, firmID int64, s Sender, openLeadsOnly, ver
 	return finishMatch(ctx, firmID, by, ids, verified)
 }
 
-func chooseMatch(rows []candidateRow, enc *crypt.Encrypter, email, phone, doc string) (MatchedBy, []int64) {
+func lookup(ctx context.Context, firmID int64, want identifiers, openLeadsOnly bool) (MatchedBy, []int64, error) {
+	rows, err := candidates(ctx, firmID, openLeadsOnly)
+	if err != nil {
+		return "", nil, err
+	}
+
+	encrypter, err := crypt.From(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+
+	by, ids := chooseMatch(rows, encrypter, want)
+
+	return by, ids, nil
+}
+
+// identifiers are the normalized values a sender can match on.
+type identifiers struct{ email, phone, doc string }
+
+func (i identifiers) empty() bool { return i.email == "" && i.phone == "" && i.doc == "" }
+
+func wanted(s Sender) identifiers {
+	email, _ := NormalizeEmail(s.Email)
+	phone, _ := brphone.Normalize(s.Phone)
+	doc, _ := NormalizeDocument(s.Document)
+
+	return identifiers{email, phone, doc}
+}
+
+func candidates(ctx context.Context, firmID int64, openLeadsOnly bool) ([]candidateRow, error) {
+	if openLeadsOnly {
+		return db.Select[candidateRow](ctx, openLeadsSQL, firmID)
+	}
+
+	return db.Select[candidateRow](ctx, anyContactSQL, firmID)
+}
+
+// chooseMatch picks the first identifier, in priority order, that matched.
+func chooseMatch(rows []candidateRow, enc *crypt.Encrypter, want identifiers) (MatchedBy, []int64) {
 	var byEmail, byPhone, byDoc []int64
 	for _, row := range rows {
-		if email != "" && normalizedEmail(row.Email) == email {
-			byEmail = append(byEmail, row.ID)
-		}
-
-		if phone != "" && normalizedPhone(row.Phone) == phone {
-			byPhone = append(byPhone, row.ID)
-		}
-
-		if doc != "" && (documentOf(enc, row.TaxDocument) == doc || documentOf(enc, row.FinanceDocument) == doc) {
-			byDoc = append(byDoc, row.ID)
-		}
+		byEmail = appendIf(byEmail, want.email != "" && normalizedEmail(row.Email) == want.email, row.ID)
+		byPhone = appendIf(byPhone, want.phone != "" && normalizedPhone(row.Phone) == want.phone, row.ID)
+		byDoc = appendIf(byDoc, want.doc != "" && row.hasDocument(enc, want.doc), row.ID)
 	}
 
 	switch {
@@ -123,6 +140,18 @@ func chooseMatch(rows []candidateRow, enc *crypt.Encrypter, email, phone, doc st
 	}
 
 	return ByDocument, byDoc
+}
+
+func appendIf(ids []int64, ok bool, id int64) []int64 {
+	if ok {
+		return append(ids, id)
+	}
+
+	return ids
+}
+
+func (c candidateRow) hasDocument(enc *crypt.Encrypter, doc string) bool {
+	return documentOf(enc, c.TaxDocument) == doc || documentOf(enc, c.FinanceDocument) == doc
 }
 
 func normalizedEmail(address *string) string {

@@ -29,16 +29,19 @@ func (r *run) checkPublicConsentContact() error {
 		return err
 	}
 
-	if identity := firm.PublicSiteIdentity; identity != nil &&
-		(identity.V.RevocationEmail != nil || identity.V.RevocationPhone != nil) {
-		return nil
-	}
-
-	if hasUsablePhone(firm.Phone) || firm.Slug == "gammaro-goncalves" {
+	if hasRevocationContact(firm) {
 		return nil
 	}
 
 	return &web.Error{Status: http.StatusForbidden, Message: SiteIntakeUnavailable}
+}
+
+func hasRevocationContact(firm models.Firm) bool {
+	if identity := firm.PublicSiteIdentity; identity != nil && (identity.V.RevocationEmail != nil || identity.V.RevocationPhone != nil) {
+		return true
+	}
+
+	return hasUsablePhone(firm.Phone) || firm.Slug == "gammaro-goncalves"
 }
 
 // attach records the message on the matched contact's open opportunity. The
@@ -82,21 +85,26 @@ func (r *run) create(res resolved) (resolved, error) {
 		return resolved{}, err
 	}
 
-	if err := r.sealDocument(contact.ID); err != nil {
-		return resolved{}, err
-	}
-
-	err := crmfunnel.CreateInitialOpportunity(r.ctx, r.firmID, contact.ID, r.requestedOn, r.payload.ActorUserID, r.area())
-	if err != nil {
+	if err := r.openIntake(contact); err != nil {
 		return resolved{}, err
 	}
 
 	res.contact, res.created = contact, true
-	if err := r.logContactCreated(contact); err != nil {
-		return resolved{}, err
-	}
 
 	return res, r.flagDuplicate(contact.ID, res.candidates, nil)
+}
+
+func (r *run) openIntake(contact models.Contact) error {
+	if err := r.sealDocument(contact.ID); err != nil {
+		return err
+	}
+
+	err := crmfunnel.CreateInitialOpportunity(r.ctx, r.firmID, contact.ID, r.requestedOn, r.payload.ActorUserID, r.area())
+	if err != nil {
+		return err
+	}
+
+	return r.logContactCreated(contact)
 }
 
 func (r *run) newContact() models.Contact {

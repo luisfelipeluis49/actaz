@@ -19,25 +19,26 @@ var geographicDDDs = []int{
 // landline or mobile number, and false for anything else.
 func Normalize(input string) (string, bool) {
 	input = strings.TrimSpace(input)
-	international := strings.HasPrefix(input, "+")
 	digits, ok := digitsOf(strings.TrimPrefix(input, "+"))
 	if !ok {
 		return "", false
 	}
 
-	national := digits
-	if international || len(digits) > 11 {
-		var found bool
-		if national, found = strings.CutPrefix(digits, "55"); !found {
-			return "", false
-		}
-	}
-
-	if !validNational(national) {
+	national, ok := nationalPart(digits, strings.HasPrefix(input, "+"))
+	if !ok || !validNational(national) {
 		return "", false
 	}
 
 	return "+55" + national, true
+}
+
+// nationalPart drops the country code when the number carries one.
+func nationalPart(digits string, international bool) (string, bool) {
+	if !international && len(digits) <= 11 {
+		return digits, true
+	}
+
+	return strings.CutPrefix(digits, "55")
 }
 
 // digitsOf keeps the digits of a string made only of digits, spaces, hyphens

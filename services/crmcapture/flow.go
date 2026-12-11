@@ -24,17 +24,8 @@ func (r *run) capture() (Outcome, error) {
 		return Outcome{}, err
 	}
 
-	hit, err := r.findMatch()
+	res, err := r.resolveContact()
 	if err != nil {
-		return Outcome{}, err
-	}
-
-	res, err := r.attachOrCreate(hit)
-	if err != nil {
-		return Outcome{}, err
-	}
-
-	if err := r.recordConsents(res.contact); err != nil {
 		return Outcome{}, err
 	}
 
@@ -45,10 +36,29 @@ func (r *run) capture() (Outcome, error) {
 
 	state, err := LoadConsentState(r.ctx, r.firmID, res.contact.ID)
 
+	return res.outcome(entry.ID, state), err
+}
+
+func (res resolved) outcome(entryID int64, state ConsentState) Outcome {
 	return Outcome{
-		EntryID: entry.ID, ContactID: res.contact.ID, InteractionID: res.interactionID, CreatedContact: res.created,
+		EntryID: entryID, ContactID: res.contact.ID, InteractionID: res.interactionID, CreatedContact: res.created,
 		MatchedBy: res.matchedBy, PotentialDuplicate: res.duplicate, DuplicateCandidateIDs: res.candidates, ConsentState: state,
-	}, err
+	}
+}
+
+// resolveContact ends on a contact (matched or new) with its consent evidence.
+func (r *run) resolveContact() (resolved, error) {
+	hit, err := r.findMatch()
+	if err != nil {
+		return resolved{}, err
+	}
+
+	res, err := r.attachOrCreate(hit)
+	if err != nil {
+		return resolved{}, err
+	}
+
+	return res, r.recordConsents(res.contact)
 }
 
 func (r *run) findMatch() (*matchResult, error) {

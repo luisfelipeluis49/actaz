@@ -25,57 +25,67 @@ func TestManualCaptureOpensALeadWithItsCardFollowUpsAndConsent(t *testing.T) {
 	t.Parallel()
 
 	firm := tests.NewFirm(t)
-	actor := firm.Admin().User.ID
-	out, err := crmcapture.Capture(firm.Client.Context(), firm.Model.ID, crmcapture.Manual,
-		crmcapture.Sender{Name: "Maria", Email: "Maria@Example.test", EmailVerified: true, Phone: "11999876543", PhoneVerified: true},
-		crmcapture.Payload{
-			EntryPoint: "staff_triage", Subject: "Assunto", ActorUserID: &actor, ConsentChannel: "telefone",
-			Consents: crmcapture.Consents{SensitiveData: true, TextVersion: consent.Current().Version},
-		})
-	if err != nil {
-		t.Fatal(err)
-	}
+	out := manualTriage(t, firm)
 
 	if !out.CreatedContact || !out.ConsentState.ServiceSensitiveData {
 		t.Fatalf("outcome %+v", out)
 	}
 
-	id := out.ContactID
-	if n := crmCount(t, firm, "select count(*) from follow_ups where contact_id = ?", id); n != 3 {
-		t.Fatalf("follow-ups = %d", n)
+	for query, want := range map[string]int64{
+		"select count(*) from follow_ups where contact_id = ?":                                      3,
+		"select count(*) from opportunities where contact_id = ? and title = 'Atendimento inicial'": 1,
+		"select count(*) from contact_consents where contact_id = ? and channel = 'telefone'":       1,
+	} {
+		if n := crmCount(t, firm, query, out.ContactID); n != want {
+			t.Fatalf("%s = %d, want %d", query, n, want)
+		}
+	}
+}
+
+func manualTriage(t *testing.T, firm *tests.Firm) crmcapture.Outcome {
+	t.Helper()
+
+	actor := firm.Admin().User.ID
+	sender := crmcapture.Sender{Name: "Maria", Email: "Maria@Example.test", EmailVerified: true, Phone: "11999876543", PhoneVerified: true}
+	out, err := crmcapture.Capture(firm.Client.Context(), firm.Model.ID, crmcapture.Manual, sender, crmcapture.Payload{
+		EntryPoint: "staff_triage", Subject: "Assunto", ActorUserID: &actor, ConsentChannel: "telefone",
+		Consents: crmcapture.Consents{SensitiveData: true, TextVersion: consent.Current().Version},
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	if n := crmCount(t, firm, "select count(*) from opportunities where contact_id = ? and title = 'Atendimento inicial'", id); n != 1 {
-		t.Fatalf("opportunities = %d", n)
-	}
-
-	if n := crmCount(t, firm, "select count(*) from contact_consents where contact_id = ? and channel = 'telefone'", id); n != 1 {
-		t.Fatalf("consents = %d", n)
-	}
+	return out
 }
 
 func TestAnInboundMatchAttachesToTheOpenLeadAndRepliesCancelFollowUps(t *testing.T) {
 	t.Parallel()
 
 	firm := tests.NewFirm(t)
-	actor := firm.Admin().User.ID
-	ctx := firm.Client.Context()
-	sender := crmcapture.Sender{Name: "Ana", Email: "ana@example.test", EmailVerified: true}
-	first, err := crmcapture.Capture(ctx, firm.Model.ID, crmcapture.Manual, sender, crmcapture.Payload{ActorUserID: &actor})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	again, err := crmcapture.Capture(ctx, firm.Model.ID, crmcapture.Manual, sender, crmcapture.Payload{ActorUserID: &actor, Subject: "Resposta"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	first := capturePing(t, firm, "")
+	again := capturePing(t, firm, "Resposta")
 
 	if again.CreatedContact || again.ContactID != first.ContactID || again.InteractionID == nil {
 		t.Fatalf("second capture %+v", again)
 	}
 
-	if n := crmCount(t, firm, "select count(*) from follow_ups where contact_id = ? and status = 'cancelled' and cancel_reason = 'replied'", first.ContactID); n != 3 {
+	query := "select count(*) from follow_ups where contact_id = ? and status = 'cancelled' and cancel_reason = 'replied'"
+	if n := crmCount(t, firm, query, first.ContactID); n != 3 {
 		t.Fatalf("cancelled = %d", n)
 	}
+}
+
+// capturePing captures the same verified sender again, as the staff would.
+func capturePing(t *testing.T, firm *tests.Firm, subject string) crmcapture.Outcome {
+	t.Helper()
+
+	actor := firm.Admin().User.ID
+	sender := crmcapture.Sender{Name: "Ana", Email: "ana@example.test", EmailVerified: true}
+	out, err := crmcapture.Capture(firm.Client.Context(), firm.Model.ID, crmcapture.Manual, sender,
+		crmcapture.Payload{ActorUserID: &actor, Subject: subject})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return out
 }

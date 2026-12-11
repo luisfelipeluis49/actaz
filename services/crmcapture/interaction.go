@@ -19,14 +19,9 @@ const openCardSQL = `SELECT o.id FROM opportunities o
 // most recently active open opportunity. The manual channel needs one: a lead
 // without an open card is a 404.
 func (r *run) recordInteraction(res *resolved, hit matchResult) error {
-	cards, err := db.Select[int64](r.ctx, openCardSQL, r.firmID, res.contact.ID)
+	cardID, err := r.openCardID(res.contact.ID)
 	if err != nil {
 		return err
-	}
-
-	var cardID *int64
-	if len(cards) > 0 {
-		cardID = &cards[0]
 	}
 
 	if r.channel.matchesOpenLeadsOnly() && cardID == nil {
@@ -37,17 +32,36 @@ func (r *run) recordInteraction(res *resolved, hit matchResult) error {
 		return nil
 	}
 
+	return r.logInbound(res, cardID, hit.By)
+}
+
+func (r *run) logInbound(res *resolved, cardID *int64, by MatchedBy) error {
 	entry, err := r.createInteraction(res.contact.ID, cardID)
 	if err != nil {
 		return err
 	}
 
 	res.interactionID = &entry.ID
-	if r.channel.matchesOpenLeadsOnly() {
-		return r.logAttached(res.contact.ID, cardID, entry.ID, hit.By)
+
+	return r.logAttachedOnManual(res.contact.ID, cardID, entry.ID, by)
+}
+
+// logAttachedOnManual audits only the staff's own attach, never a public one.
+func (r *run) logAttachedOnManual(contactID int64, cardID *int64, entryID int64, by MatchedBy) error {
+	if !r.channel.matchesOpenLeadsOnly() {
+		return nil
 	}
 
-	return nil
+	return r.logAttached(contactID, cardID, entryID, by)
+}
+
+func (r *run) openCardID(contactID int64) (*int64, error) {
+	cards, err := db.Select[int64](r.ctx, openCardSQL, r.firmID, contactID)
+	if err != nil || len(cards) == 0 {
+		return nil, err
+	}
+
+	return &cards[0], nil
 }
 
 func (r *run) createInteraction(contactID int64, cardID *int64) (models.ContactInteraction, error) {

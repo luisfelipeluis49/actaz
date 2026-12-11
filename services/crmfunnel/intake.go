@@ -77,17 +77,8 @@ func CreateInitialOpportunity(ctx context.Context, firmID, contactID int64, requ
 		return err
 	}
 
-	stageID, err := db.SelectOne[int64](ctx, "SELECT id FROM funnel_stages WHERE firm_id = ? AND kind = 'open' ORDER BY position LIMIT 1", firmID)
+	card, err := openCard(ctx, firmID, contactID, area, pick, actor)
 	if err != nil {
-		return err
-	}
-
-	card := models.Opportunity{FirmID: firmID, ContactID: contactID, StageID: stageID, Title: IntakeTitle, PracticeArea: area}
-	if pick != nil {
-		card.ResponsibleMemberID = &pick.ID
-	}
-
-	if err := createCard(ctx, &card, actor); err != nil {
 		return err
 	}
 
@@ -96,4 +87,18 @@ func CreateInitialOpportunity(ctx context.Context, firmID, contactID int64, requ
 	}
 
 	return recordAutoAssignment(ctx, firmID, card.ID, actor, pick)
+}
+
+func openCard(ctx context.Context, firmID, contactID int64, area string, pick *candidate, actor *int64) (models.Opportunity, error) {
+	stageID, err := db.SelectOne[int64](ctx, "SELECT id FROM funnel_stages WHERE firm_id = ? AND kind = 'open' ORDER BY position LIMIT 1", firmID)
+	if err != nil {
+		return models.Opportunity{}, err
+	}
+
+	card := models.Opportunity{FirmID: firmID, ContactID: contactID, StageID: stageID, Title: IntakeTitle, PracticeArea: area}
+	if pick != nil {
+		card.ResponsibleMemberID = &pick.ID
+	}
+
+	return card, createCard(ctx, &card, actor)
 }
