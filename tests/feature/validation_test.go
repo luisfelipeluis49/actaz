@@ -4,7 +4,7 @@ import (
 	"net/url"
 	"testing"
 
-	"go.laravel.com/config"
+	fw "go.laravel.com/config"
 	"go.laravel.com/inertia"
 	"go.laravel.com/routing"
 	"go.laravel.com/validation"
@@ -25,7 +25,7 @@ func (f *enabledForm) Rules() validation.Rules {
 	return validation.For(f, rule.Field(&f.Enabled, rule.Required), rule.Field(&f.Name, rule.Required))
 }
 
-func formRoutes(route *routing.Router, _ *config.Config) {
+func formRoutes(route *routing.Router, _ *fw.Config) {
 	route.Get("/form", func(*web.Request) *web.Response { return inertia.Render("Auth/Login") })
 	route.Post("/toast", func(r *web.Request) *web.Response {
 		inertia.Flash(r, "toast", "Salvo.")

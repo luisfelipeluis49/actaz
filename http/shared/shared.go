@@ -6,7 +6,7 @@ import (
 	"context"
 	"time"
 
-	cfg "go.laravel.com/config"
+	fw "go.laravel.com/config"
 	"go.laravel.com/date"
 	"go.laravel.com/inertia"
 	"go.laravel.com/web"
@@ -48,7 +48,7 @@ func Props(r *web.Request) (inertia.Props, error) {
 		"supervisor_name": nil,
 		"notifications":   []Notification{},
 		"copyrightYear":   copyrightYear(r),
-		"name":            cfg.From(r).App.Name,
+		"name":            fw.From(r).App.Name,
 		"status":          status(r),
 		"auth":            guest(),
 	}, nil
@@ -59,19 +59,24 @@ func guest() Auth {
 }
 
 func copyrightYear(ctx context.Context) int {
-	return date.Now(ctx).In(location()).Year()
+	return date.Now(ctx).In(zone).Year()
 }
 
-func location() *time.Location {
-	zone, err := time.LoadLocation(Timezone)
+// zone is loaded once; the embedded tzdata makes the lookup succeed on any host.
+var zone = loadZone()
+
+func loadZone() *time.Location {
+	loaded, err := time.LoadLocation(Timezone)
 	if err != nil {
+		// Unreachable with time/tzdata embedded; UTC keeps the year right except around New Year...
 		return time.UTC
 	}
 
-	return zone
+	return loaded
 }
 
-// status is the session's flash message, set with Redirect...With("status", text) in Rust.
+// status returns any because a missing flash must encode as null, not "".
+// It is the session's flash message, set with Redirect...With("status", text) in Rust.
 func status(r *web.Request) any {
 	if !r.HasSession() {
 		return nil

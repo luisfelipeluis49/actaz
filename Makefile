@@ -23,6 +23,7 @@ tools-go:
 # golangci-lint run also enforces gofmt (formatters.enable in .golangci.yml).
 check-go:
 	@scripts/guard-go-database.sh
+	@sh scripts/test_guard_go_database.sh
 	python3 scripts/stylus-guard.py
 	golangci-lint run
 	go vet ./...

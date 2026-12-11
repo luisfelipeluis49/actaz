@@ -16,11 +16,11 @@ const DefaultShortName = "Gammaro & Gonçalves"
 // canonical origin; an invalid origin leaves canonicalUrl out.
 func NewSiteSEO(firmName, appURL, path string) SiteSEO {
 	origin := canonicalOrigin(appURL)
-	service := map[string]any{"@context": "https://schema.org", "@type": "LegalService", "name": firmName}
+	service := legalService{Context: "https://schema.org", Type: "LegalService", Name: firmName}
 	seo := SiteSEO{FirmName: firmName}
 
 	if origin != "" {
-		service["url"] = origin + "/"
+		service.URL = origin + "/"
 		seo.CanonicalURL = origin + path
 	}
 
@@ -45,13 +45,22 @@ func canonicalOrigin(appURL string) string {
 	return origin
 }
 
-// jsonLD encodes service for a <script type="application/ld+json"> element,
-// escaping the characters that could close the element, like site.rs does.
-func jsonLD(service map[string]any) string {
+// jsonLD encodes service for a <script type="application/ld+json"> element.
+// json.Marshal already escapes <, > and & as \u003c, \u003e and \u0026, so a
+// firm name cannot close the element; TestTheJSONLDCannotCloseItsScriptElement pins it.
+func jsonLD(service legalService) string {
 	encoded, err := json.Marshal(service)
 	if err != nil {
 		return "{}"
 	}
 
-	return strings.NewReplacer("<", `<`, ">", `>`, "&", `&`).Replace(string(encoded))
+	return string(encoded)
+}
+
+// legalService is the schema.org LegalService of a firm.
+type legalService struct {
+	Context string `json:"@context"`
+	Type    string `json:"@type"`
+	Name    string `json:"name"`
+	URL     string `json:"url,omitempty"`
 }

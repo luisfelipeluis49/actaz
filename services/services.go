@@ -5,7 +5,7 @@ import (
 	"context"
 
 	laravel "go.laravel.com"
-	"go.laravel.com/config"
+	fw "go.laravel.com/config"
 
 	appconfig "github.com/luisfelipeluis49/actaz/config"
 )
@@ -17,7 +17,7 @@ type Services struct {
 }
 
 // New builds Services once, while the application boots.
-func New(env *config.Env, _ *laravel.App) Services {
+func New(env *fw.Env, _ *laravel.App) Services {
 	return Services{Settings: appconfig.Load(env)}
 }
 

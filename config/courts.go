@@ -13,6 +13,7 @@ type TJSPCalendar struct {
 func loadTJSPCalendar(env *fw.Env) TJSPCalendar {
 	municipalities := trimmed(env.List("TJSP_CALENDAR_MUNICIPALITIES"))
 	if len(municipalities) == 0 {
+		// WHY São Paulo: this is the TJSP feed (São Paulo state court) and Rust defaults to its capital.
 		municipalities = []string{"São Paulo"}
 	}
 

@@ -5,11 +5,11 @@ import (
 
 	fw "go.laravel.com/config"
 
-	"github.com/luisfelipeluis49/actaz/config"
+	appconfig "github.com/luisfelipeluis49/actaz/config"
 )
 
-func load(vars map[string]string) config.Settings {
-	return config.Load(fw.NewEnv(vars))
+func load(vars map[string]string) appconfig.Settings {
+	return appconfig.Load(fw.NewEnv(vars))
 }
 
 func TestAnEmptyEnvironmentGivesTheRustDefaults(t *testing.T) {
@@ -23,7 +23,7 @@ func TestAnEmptyEnvironmentGivesTheRustDefaults(t *testing.T) {
 		t.Fatalf("whatsapp = %+v", s.WhatsApp)
 	}
 
-	if s.Gemini.FastModel != config.DefaultFastModel || s.Gemini.EmbeddingModel != "gemini-embedding-001" {
+	if s.Gemini.FastModel != appconfig.DefaultFastModel || s.Gemini.EmbeddingModel != "gemini-embedding-001" {
 		t.Fatalf("gemini = %+v", s.Gemini)
 	}
 }
@@ -73,5 +73,23 @@ func TestListsAreTrimmedAndOverridesWin(t *testing.T) {
 
 	if s.Djen.ImportEnabled || len(s.TJSPCalendar.Municipalities) != 2 {
 		t.Fatalf("settings = %+v", s)
+	}
+}
+
+func TestTheTestEnvironmentLeavesEveryProviderUnconfiguredAndEveryImportOff(t *testing.T) {
+	s := load(map[string]string{
+		"GEMINI_API_KEY": "", "GEMINI_PAID_SERVICES": "false", "MICROSOFT_CLIENT_ID": "", "MICROSOFT_CLIENT_SECRET": "",
+		"WHATSAPP_PROVIDER": "fake", "WHATSAPP_APP_SECRET": "", "ZAPSIGN_API_TOKEN": "", "JUDIT_API_KEY": "",
+		"SENTRY_DSN": "", "DJEN_IMPORT_ENABLED": "false", "DJEN_FRESHNESS_ENABLED": "false",
+		"DOMICILIO_SYNC_ENABLED": "false", "TJSP_CALENDAR_IMPORT_ENABLED": "false",
+	})
+
+	if s.Gemini.IsConfigured() || s.Microsoft.IsConfigured() || s.WhatsApp.IsMetaProvider() ||
+		s.Signatures.IsConfigured() || s.ProcessMonitoring.IsConfigured() || s.Sentry.DSN != "" {
+		t.Fatalf("a provider is configured: %+v", s)
+	}
+
+	if s.Djen.ImportEnabled || s.Djen.FreshnessEnabled || s.Domicilio.SyncEnabled || s.TJSPCalendar.ImportEnabled {
+		t.Fatalf("an import is on: %+v %+v %+v", s.Djen, s.Domicilio, s.TJSPCalendar)
 	}
 }

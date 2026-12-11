@@ -7,10 +7,19 @@ set -eu
 [ -n "${CI:-}" ] && exit 0
 [ -n "${DATABASE_URL:-}" ] || exit 0
 
-path="${DATABASE_URL%%\?*}"
+url=$(printf '%s' "$DATABASE_URL" | tr '[:upper:]' '[:lower:]')
+
+# dbname=actaz in a key=value DSN or in the query string.
+case "$url" in
+*dbname=actaz | *dbname=actaz[\&\ \#]* | *\?dbname=actaz*) found=actaz ;;
+esac
+
+# The last path segment, without query, fragment or trailing slashes.
+path="${url%%[\?#]*}"
+path="${path%"${path##*[!/]}"}"
 name="${path##*/}"
 
-if [ "$name" = "actaz" ]; then
+if [ "${found:-}" = actaz ] || [ "$name" = actaz ]; then
 	echo "check-go: DATABASE_URL names the 'actaz' database, which belongs to the owner." >&2
 	echo "Create a private one (createdb actaz_go_<n>) and point DATABASE_URL at it." >&2
 	exit 1

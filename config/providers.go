@@ -37,6 +37,7 @@ type WhatsApp struct {
 
 func loadWhatsApp(env *fw.Env) WhatsApp {
 	return WhatsApp{
+		// WHY fake: a missing setting must never send real messages; only "meta" goes live.
 		Provider:     env.String("WHATSAPP_PROVIDER", "fake"),
 		AppSecret:    env.String("WHATSAPP_APP_SECRET", ""),
 		VerifyToken:  env.String("WHATSAPP_VERIFY_TOKEN", ""),
@@ -53,14 +54,12 @@ func (w WhatsApp) IsMetaProvider() bool {
 type Signatures struct {
 	ZapSignAPIToken string
 	ZapSignBaseURL  string
-	AppURL          string
 }
 
 func loadSignatures(env *fw.Env) Signatures {
 	return Signatures{
 		ZapSignAPIToken: env.String("ZAPSIGN_API_TOKEN", ""),
 		ZapSignBaseURL:  env.String("ZAPSIGN_BASE_URL", "https://api.zapsign.com.br"),
-		AppURL:          env.String("APP_URL", "http://localhost:8000"),
 	}
 }
 
