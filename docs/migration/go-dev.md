@@ -52,3 +52,7 @@ Never read or print `.env`; the framework loads it itself and a shell `DATABASE_
 - `sharedProps` and `head` in the page object come from the framework; the key order differs from Rust (Go sorts keys).
 - `Site/Home` is the example page and differs from Rust on purpose: `siteTheme` is `null` where Rust sends `ResolvedSiteTheme::default_theme()` (deferred to the site port, F3+), and the canonical origin comes from the framework's `App.URL` (`APP_URL`, default `http://localhost`, Rust `http://localhost:8000`; it is the only APP_URL reader, so `Signatures` has no copy and the ZapSign callback URL must use `App.URL` too) with a looser host check than `is_trusted_domain`.
 - Inertia flash (`inertia.Flash`, the Rust `toast` and `intake_pending_items`) arrives in the page's `flash` field, not in props; `tests/feature/validation_test.go` pins it.
+
+## Migrations and schema diff
+
+`migrations.All` holds the baseline cut from `docs/migration/contract/schema.sql` ([schema-diff.md](schema-diff.md)). Run them with a built app from a directory with no `.env`: `DATABASE_URL=... ./actaz migrate:fresh --force`. `scripts/migration/schema_diff.sh` proves the result still matches the snapshot. The `vector` extension must exist (the owner creates it in `template1`). `go test ./database/...` migrates private scratch databases next to `DATABASE_URL`'s.
