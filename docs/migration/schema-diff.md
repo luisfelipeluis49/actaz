@@ -25,6 +25,8 @@ Placement: a table's sequences, defaults, constraints, indexes and triggers trav
 
 All of it runs in the migrator's transaction (one per migration, PostgreSQL), so a failed migration leaves nothing behind. `NoTransaction` is not used. The raw SQL goes through `Unprepared`, which skips `?` rebinding and allows several statements. If `vector` cannot be created (it needs a superuser; locally the owner creates it in `template1`), the first migration fails with a message that names the extension and the fix.
 
+The Rust build is unaffected: `migrations!` includes only the `.rs` files of `database/migrations` and skips subdirectories. `laravel schema:dump --prune` would delete every migration file in that directory except `migrations.go` and `_test.go` files, `sql.go` included, so do not prune this baseline. The diff was run on PostgreSQL 16.15 (CI runs the pgvector pg18 image; the Go tests assert counts and trigger messages only).
+
 ## Counts
 
 | object | snapshot | Go migrations |
