@@ -8,7 +8,7 @@ import (
 
 	"go.laravel.com/db"
 
-	"github.com/luisfelipeluis49/actaz/support/crypto"
+	"github.com/luisfelipeluis49/actaz/support/sealed"
 	"github.com/luisfelipeluis49/actaz/tests"
 )
 
@@ -38,16 +38,16 @@ func schemaColumns(t *testing.T, ctx context.Context, where string) map[string]b
 func TestEveryEncryptedColumnIsInTheRegistry(t *testing.T) {
 	ctx := tests.New(t).Context()
 	registered := map[string]bool{}
-	for _, c := range crypto.Columns {
+	for _, c := range sealed.Columns {
 		if registered[c.Key()] {
 			t.Errorf("%s is registered twice", c.Key())
 		}
 		registered[c.Key()] = true
 	}
 	for key := range schemaColumns(t, ctx, `column_name like '%\_encrypted'`) {
-		_, excluded := crypto.Excluded[key]
+		_, excluded := sealed.Excluded[key]
 		if !registered[key] && !excluded {
-			t.Errorf("%s is not in crypto.Columns or crypto.Excluded", key)
+			t.Errorf("%s is not in sealed.Columns or sealed.Excluded", key)
 		}
 	}
 }
@@ -55,11 +55,11 @@ func TestEveryEncryptedColumnIsInTheRegistry(t *testing.T) {
 func TestEveryRegisteredColumnExistsAndIsRotatableById(t *testing.T) {
 	ctx := tests.New(t).Context()
 	all := schemaColumns(t, ctx, "true")
-	for _, c := range crypto.Columns {
+	for _, c := range sealed.Columns {
 		if !identifier.MatchString(c.Table) || !identifier.MatchString(c.Column) {
 			t.Fatalf("%s: identifiers must be plain snake_case", c.Key())
 		}
-		hasID := all[c.Table+".id"] || c.Mode == crypto.ModeService // service-rotated tables may use a composite key
+		hasID := all[c.Table+".id"] || c.Mode == sealed.ModeService // service-rotated tables may use a composite key
 		if !all[c.Key()] || !hasID {
 			t.Errorf("%s: the column or the table's id does not exist", c.Key())
 		}
@@ -89,8 +89,8 @@ func updateTriggers(t *testing.T, ctx context.Context, table string) []triggerIn
 // The registry's rotation mode must match what the database enforces, or sealed:rotate-keys fails in production.
 func TestRotationModesMatchTheDatabaseTriggers(t *testing.T) {
 	ctx := tests.New(t).Context()
-	for _, c := range crypto.Columns {
-		if c.Mode == crypto.ModeService {
+	for _, c := range sealed.Columns {
+		if c.Mode == sealed.ModeService {
 			continue
 		}
 		if msg := guardProblem(c, updateTriggers(t, ctx, c.Table)); msg != "" {
@@ -99,13 +99,13 @@ func TestRotationModesMatchTheDatabaseTriggers(t *testing.T) {
 	}
 }
 
-func guardProblem(c crypto.Column, triggers []triggerInfo) string {
+func guardProblem(c sealed.Column, triggers []triggerInfo) string {
 	switch {
-	case c.Mode == crypto.ModeDirect && len(triggers) > 0:
+	case c.Mode == sealed.ModeDirect && len(triggers) > 0:
 		return "ModeDirect, but " + triggers[0].Name + " guards UPDATE"
-	case c.Mode == crypto.ModeTrigger && !anyNamed(triggers, c.Guard):
+	case c.Mode == sealed.ModeTrigger && !anyNamed(triggers, c.Guard):
 		return "no UPDATE trigger named " + c.Guard
-	case (c.Mode == crypto.ModeSetting || c.Mode == crypto.ModeWrappedKey) && c.Guard != "" && !anySource(triggers, c.Guard):
+	case (c.Mode == sealed.ModeSetting || c.Mode == sealed.ModeWrappedKey) && c.Guard != "" && !anySource(triggers, c.Guard):
 		return "no UPDATE trigger honours " + c.Guard
 	}
 
@@ -150,12 +150,12 @@ var plainNamedEncrypted = []string{
 
 func TestEncryptedColumnsWithoutTheSuffixAreRegistered(t *testing.T) {
 	registered := map[string]bool{}
-	for _, c := range crypto.Columns {
+	for _, c := range sealed.Columns {
 		registered[c.Key()] = true
 	}
 	for _, key := range plainNamedEncrypted {
 		if !registered[key] {
-			t.Errorf("%s is encrypted in Rust but missing from crypto.Columns", key)
+			t.Errorf("%s is encrypted in Rust but missing from sealed.Columns", key)
 		}
 	}
 }

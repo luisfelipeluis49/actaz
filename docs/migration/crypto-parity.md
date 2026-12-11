@@ -1,6 +1,6 @@
 # Crypto parity: Rust ↔ Go (issue #258, F4b)
 
-Oracle: tag `rust-final`. Go: `go.laravel.com v0.3.0` plus `support/crypto`, `commands/sealed_rotate_keys.go`, `models/activity_log.go`, `listeners/activitylog`. This is the "decrypt spike" of `contract/README.md` open question 2.
+Oracle: tag `rust-final`. Go: `go.laravel.com v0.3.0` plus `support/sealed`, `commands/sealed_rotate_keys.go`, `models/activity_log.go`, `listeners/activitylog`. This is the "decrypt spike" of `contract/README.md` open question 2.
 
 ## The cipher, and what the deployment must confirm
 
@@ -16,9 +16,9 @@ Oracle: tag `rust-final`. Go: `go.laravel.com v0.3.0` plus `support/crypto`, `co
 
 The task text asked for AAD binding "as the Rust code does". The Rust code does not bind columns: the framework encrypts with an empty AAD, ADR 0074 and 0076 say so, and `tests/column_encryption_binding.rs` pins it. Binding is issue #254 (open, no ADR, "no re-encryption in M7"). Go therefore uses `go.laravel.com/crypt.Encrypted[T]` as the column type, because any other format would not read Rust's rows. `TestColumnCiphertextIsNotBoundToFirmOrColumn` pins the current behaviour; #254 flips it.
 
-The **Vault envelope does bind** firm, object id and purpose, and `support/crypto` implements it byte for byte (below). Its tamper tests cover AAD mismatch.
+The **Vault envelope does bind** firm, object id and purpose, and `support/sealed` implements it byte for byte (below). Its tamper tests cover AAD mismatch.
 
-Guidance for a model field: `X *crypt.Encrypted[string] \`json:"-" db:"x_encrypted"\``. Always `json:"-"`: `Encrypted` refuses to marshal and prints `Encrypted([redacted])`. Never put `.Value` in a log line, an error, an Inertia prop or an activity-log entry. `support/crypto` errors are sentinels (`ErrDecrypt`, `ErrFormat`, `ErrKey`) and name no value or key.
+Guidance for a model field: `X *crypt.Encrypted[string] \`json:"-" db:"x_encrypted"\``. Always `json:"-"`: `Encrypted` refuses to marshal and prints `Encrypted([redacted])`. Never put `.Value` in a log line, an error, an Inertia prop or an activity-log entry. `support/sealed` errors are sentinels (`ErrDecrypt`, `ErrFormat`, `ErrKey`) and name no value or key.
 
 ## Vault envelope (`src/services/vault.rs`)
 
@@ -53,14 +53,14 @@ Other things derived from the key: `case_expense_receipts` encrypt the file with
 
 ## Golden vectors
 
-- Fixture: `support/crypto/testdata/rust_vectors.json`, written by the Rust oracle (`scripts/migration/crypto-vectors`, a standalone Cargo project on `laravel-rust-core =0.3.0`, with the vault and blind-index functions copied from `rust-final`; **test-only keys**). It holds 16 column payloads (AES-256-CBC and AES-256-GCM, current and previous key, string, JSON text, empty string, serde JSON), 3 vault envelopes, 2 wrapped keys and 15 blind indexes. Go CI decrypts all of them on every run.
-- Regenerate: `cd scripts/migration/crypto-vectors && CARGO_TARGET_DIR=<private> cargo run --offline -q -- gen > ../../../support/crypto/testdata/rust_vectors.json`
-- Go → Rust: `CRYPTO_GO_VECTORS_OUT=$PWD/go_vectors.json go test ./support/crypto -run TestWriteGoVectors`, then `cargo run --offline -q --manifest-path scripts/migration/crypto-vectors/Cargo.toml -- verify go_vectors.json`.
+- Fixture: `support/sealed/testdata/rust_vectors.json`, written by the Rust oracle (`scripts/migration/crypto-vectors`, a standalone Cargo project on `laravel-rust-core =0.3.0`, with the vault and blind-index functions copied from `rust-final`; **test-only keys**). It holds 16 column payloads (AES-256-CBC and AES-256-GCM, current and previous key, string, JSON text, empty string, serde JSON), 3 vault envelopes, 2 wrapped keys and 15 blind indexes. Go CI decrypts all of them on every run.
+- Regenerate: `cd scripts/migration/crypto-vectors && CARGO_TARGET_DIR=<private> cargo run --offline -q -- gen > ../../../support/sealed/testdata/rust_vectors.json`
+- Go → Rust: `CRYPTO_GO_VECTORS_OUT=$PWD/go_vectors.json go test ./support/sealed -run TestWriteGoVectors`, then `cargo run --offline -q --manifest-path scripts/migration/crypto-vectors/Cargo.toml -- verify go_vectors.json`.
 
 Result of the run for this PR:
 
 ```text
-Rust → Go   go test -race ./support/crypto
+Rust → Go   go test -race ./support/sealed
   PASS TestRustColumnCiphertextsDecryptInGo     (16 payloads, CBC+GCM, current+previous key; UsesPreviousKey correct)
   PASS TestRustJSONColumnsDecodeAsStructsInGo
   PASS TestRustVaultEnvelopesOpenInGo           (AAD bytes identical to Rust)
@@ -73,14 +73,14 @@ Go → Rust   crypto-vectors verify go_vectors.json
 
 ## Key rotation: `sealed:rotate-keys`
 
-`laravel sealed:rotate-keys [--dry-run] [--batch=100]` (`commands/sealed_rotate_keys.go`, registered in `bootstrap.Options.Commands`). `support/crypto.Columns` is the one list of encrypted columns (141 entries); `crypto.Rotate` walks it, one transaction per column:
+`laravel sealed:rotate-keys [--dry-run] [--batch=100]` (`commands/sealed_rotate_keys.go`, registered in `bootstrap.Options.Commands`). `support/sealed.Columns` is the one list of encrypted columns (141 entries); `sealed.Rotate` walks it, one transaction per column:
 
 - Decrypts as a raw string and re-encrypts with the current key only when a previous key was needed, so plaintext bytes never change and Rust can still read rotated rows. `--dry-run` counts and writes nothing. A second run rewrites nothing.
 - Modes: `Direct` (plain UPDATE), `Setting` (an immutability trigger honours a transaction-local `actaz.*_rotation` setting, restored afterwards), `Trigger` (the append-only trigger is disabled and re-enabled in the same transaction: `contact_consents`, `contact_interactions`, `conflict_clearances`, `proposals`), `WrappedKey` (Vault data keys, re-wrapped), `Service`.
 - Blind indexes recomputed with the column: opposing-party and conflict-record documents.
 - **How the list was audited.** Columns named `*_encrypted` come from the schema snapshot (111 minus the `filing_proofs.is_encrypted` flag and the Vault title). Columns without the suffix come from the `Encrypted<` fields of `src/models` and from every `UPDATE` in the Rust rotate functions; that audit found five the first pass missed (`finance_entries.description`, `finance_titles.description`, `invoices.service_description`, `invoice_items.description`, `invoice_items.member_name_snapshot`). They are pinned in `plainNamedEncrypted`. Seeded rows prove that the real immutability triggers accept the rotation UPDATE for `finance_titles`, `finance_entries` and `crm_conflict_records` (with its blind index); the other guarded tables are checked by trigger name or setting, not with data.
 - **Every new encrypted column must be added to `Columns`.** `tests/feature/crypto_registry_test.go` fails when a `*_encrypted` column of the migrated schema is neither registered nor in `Excluded`, when a registered column does not exist, and when a mode does not match the database triggers.
-- **Pending (`ModeService`): 16 columns** that need their owning service ported first, because they recompute a CNJ index, run inside an erasure transaction, rewrite a sealed case or use a composite key: `legal_cases.{sealed_text,secrecy_lift_decision,portal_status_summary_encrypted}`, `publications.*`, `publication_revisions.sealed_payload`, `domicilio_communications.{source_process,content}`, `domicilio_openings.cpf`, `process_monitors.cnj_number_encrypted`, `crm_conflict_records.opposing_parties` (JSON-embedded), `firms.finance_tax_proceeding_note_encrypted`, `security_incident_events.summary_encrypted`, `client_fund_bank_details`, `finance_contact_documents`. The command prints a warning while any is pending; keep the old key in `APP_PREVIOUS_KEYS` until a service port adds its `crypto.ServiceRotator` (`commands.serviceRotators`).
+- **Pending (`ModeService`): 16 columns** that need their owning service ported first, because they recompute a CNJ index, run inside an erasure transaction, rewrite a sealed case or use a composite key: `legal_cases.{sealed_text,secrecy_lift_decision,portal_status_summary_encrypted}`, `publications.*`, `publication_revisions.sealed_payload`, `domicilio_communications.{source_process,content}`, `domicilio_openings.cpf`, `process_monitors.cnj_number_encrypted`, `crm_conflict_records.opposing_parties` (JSON-embedded), `firms.finance_tax_proceeding_note_encrypted`, `security_incident_events.summary_encrypted`, `client_fund_bank_details`, `finance_contact_documents`. The command prints a warning while any is pending; keep the old key in `APP_PREVIOUS_KEYS` until a service port adds its `sealed.ServiceRotator` (`commands.serviceRotators`).
 - Services of the Rust app that rotate their own tables in `sealed_keys.rs` are covered by the registry instead of per-service functions; `UPDATE` by primary key `id` (a uuid for `payment_secret_reveals`), scanning every tenant, as Rust's key maintenance does.
 - Run it with the table owner's role in a maintenance window (it uses `ALTER TABLE … DISABLE TRIGGER`). Between the key change and the run, blind-index lookups of rotated rows miss; use `Candidates` for lookups in that window.
 

@@ -10,7 +10,7 @@ import (
 	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
 
-	"github.com/luisfelipeluis49/actaz/support/crypto"
+	"github.com/luisfelipeluis49/actaz/support/sealed"
 	"github.com/luisfelipeluis49/actaz/tests"
 )
 
@@ -78,7 +78,7 @@ func seedParty(t *testing.T, ctx context.Context, old *crypt.Encrypter, s seeded
 		t.Fatal(err)
 	}
 	opp := insertID(t, ctx, "insert into opportunities (firm_id, contact_id, stage_id, title) values (?, ?, ?, 'Caso')", s.firm, s.contact, stage)
-	oldIndex := crypto.Index(old.Keys()[0], crypto.LabelConflictDocument, s.firm, "12345678909")
+	oldIndex := sealed.Index(old.Keys()[0], sealed.LabelConflictDocument, s.firm, "12345678909")
 
 	return insertID(t, ctx, `insert into opportunity_opposing_parties (firm_id, opportunity_id, name, name_key, document, document_index)
 		values (?, ?, 'Parte', 'parte', ?, ?)`, s.firm, opp, old.EncryptString("12345678909"), oldIndex)
@@ -87,18 +87,18 @@ func seedParty(t *testing.T, ctx context.Context, old *crypt.Encrypter, s seeded
 // seedVault stores a document whose data key is wrapped under the previous key, as Rust wrote it before a rotation.
 func seedVault(t *testing.T, ctx context.Context, old *crypt.Encrypter, firm int64) int64 {
 	t.Helper()
-	dataKey, _ := crypto.NewDataKey()
+	dataKey, _ := sealed.NewDataKey()
 	id := insertID(t, ctx, `insert into vault_documents (firm_id, title_encrypted, kind, disk, storage_path, data_key_encrypted, mime_type, size_bytes, sha256)
 		values (?, 'x', 'other', 'vault', 'firms/1/documents/a.v1.enc', 'x', 'application/pdf', 1, repeat('a', 64))`, firm)
-	title, err := crypto.SealFor(&dataKey, firm, id, crypto.PurposeTitle, []byte(secretText))
+	title, err := sealed.SealFor(&dataKey, firm, id, sealed.PurposeTitle, []byte(secretText))
 	if err != nil {
 		t.Fatal(err)
 	}
-	wrapped, err := crypto.WrapDataKey(old.Keys(), firm, id, &dataKey)
+	wrapped, err := sealed.WrapDataKey(old.Keys(), firm, id, &dataKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(ctx, "update vault_documents set title_encrypted = ?, data_key_encrypted = ? where id = ?", crypto.EncodeEnvelope(title), wrapped, id); err != nil {
+	if _, err := db.Exec(ctx, "update vault_documents set title_encrypted = ?, data_key_encrypted = ? where id = ?", sealed.EncodeEnvelope(title), wrapped, id); err != nil {
 		t.Fatal(err)
 	}
 
@@ -112,7 +112,7 @@ func TestRotationMovesEveryModeToTheCurrentKey(t *testing.T) {
 			ctx := client.Context()
 			s := seed(t, ctx, old)
 
-			dry, err := crypto.Rotate(ctx, crypto.Options{DryRun: true})
+			dry, err := sealed.Rotate(ctx, sealed.Options{DryRun: true})
 			if err != nil || count(dry) < 4 {
 				t.Fatalf("dry run: %v, counted %d", err, count(dry))
 			}
@@ -124,19 +124,19 @@ func TestRotationMovesEveryModeToTheCurrentKey(t *testing.T) {
 
 func rotateAndCheck(t *testing.T, ctx context.Context, current *crypt.Encrypter, s seeded) {
 	t.Helper()
-	if _, err := crypto.Rotate(ctx, crypto.Options{}); err != nil {
+	if _, err := sealed.Rotate(ctx, sealed.Options{}); err != nil {
 		t.Fatal(err)
 	}
 	assertMoved(t, ctx, current, s)
 	assertVaultMoved(t, ctx, current, s)
-	again, err := crypto.Rotate(ctx, crypto.Options{})
+	again, err := sealed.Rotate(ctx, sealed.Options{})
 	if err != nil || count(again) != 0 {
 		t.Errorf("a second run must rewrite nothing: %v, %d", err, count(again))
 	}
 	assertGuardsRestored(t, ctx)
 }
 
-func count(results []crypto.Result) (n int64) {
+func count(results []sealed.Result) (n int64) {
 	for _, r := range results {
 		n += r.Rewritten
 	}
@@ -173,23 +173,23 @@ func assertMoved(t *testing.T, ctx context.Context, current *crypt.Encrypter, s 
 		t.Errorf("append-only table: %v", err)
 	}
 	doc, err := current.DecryptString(stored(t, ctx, "document", "opportunity_opposing_parties", s.party))
-	wantIndex := crypto.Index(current.Keys()[0], crypto.LabelConflictDocument, s.firm, "12345678909")
-	if err != nil || doc != "12345678909" || !crypto.Equal(stored(t, ctx, "document_index", "opportunity_opposing_parties", s.party), wantIndex) {
+	wantIndex := sealed.Index(current.Keys()[0], sealed.LabelConflictDocument, s.firm, "12345678909")
+	if err != nil || doc != "12345678909" || !sealed.Equal(stored(t, ctx, "document_index", "opportunity_opposing_parties", s.party), wantIndex) {
 		t.Errorf("blind index must be recomputed with the current key (%v)", err)
 	}
 }
 
 func assertVaultMoved(t *testing.T, ctx context.Context, current *crypt.Encrypter, s seeded) {
 	t.Helper()
-	key, previous, err := crypto.UnwrapDataKey(current.Keys(), s.firm, s.vault, stored(t, ctx, "data_key_encrypted", "vault_documents", s.vault))
+	key, previous, err := sealed.UnwrapDataKey(current.Keys(), s.firm, s.vault, stored(t, ctx, "data_key_encrypted", "vault_documents", s.vault))
 	if err != nil || previous {
 		t.Fatalf("the data key must open with the current key alone: %v", err)
 	}
-	title, err := crypto.DecodeEnvelope(stored(t, ctx, "title_encrypted", "vault_documents", s.vault))
+	title, err := sealed.DecodeEnvelope(stored(t, ctx, "title_encrypted", "vault_documents", s.vault))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := crypto.OpenFor(&key, s.firm, s.vault, crypto.PurposeTitle, title); err != nil || string(got) != secretText {
+	if got, err := sealed.OpenFor(&key, s.firm, s.vault, sealed.PurposeTitle, title); err != nil || string(got) != secretText {
 		t.Errorf("the title stays under the data key and still opens: %v", err)
 	}
 }

@@ -1,4 +1,4 @@
-package crypto_test
+package sealed_test
 
 import "fmt"
 

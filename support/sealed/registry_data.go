@@ -1,4 +1,4 @@
-package crypto
+package sealed
 
 // Registry data: every encrypted column of the schema snapshot (docs/migration/contract/schema.sql). The Rust app kept the
 // same list as the calls in src/console/sealed_keys.rs; here it is one list, and registry_test.go compares it to the

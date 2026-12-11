@@ -1,4 +1,4 @@
-package crypto
+package sealed
 
 // WrapDataKey wraps a document's data key under the current application key (keys[0]), bound to the firm and the
 // document id. The result is the `v1:` string stored in `data_key_encrypted`.

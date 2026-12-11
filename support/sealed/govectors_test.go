@@ -1,4 +1,4 @@
-package crypto_test
+package sealed_test
 
 import (
 	"encoding/hex"
@@ -8,14 +8,14 @@ import (
 
 	"go.laravel.com/crypt"
 
-	"github.com/luisfelipeluis49/actaz/support/crypto"
+	"github.com/luisfelipeluis49/actaz/support/sealed"
 )
 
 const goVectorsEnv = "CRYPTO_GO_VECTORS_OUT"
 
 // TestWriteGoVectors writes Go-produced ciphertexts for the Rust verifier when CRYPTO_GO_VECTORS_OUT names a file:
 //
-//	CRYPTO_GO_VECTORS_OUT=$PWD/go_vectors.json go test ./support/crypto -run TestWriteGoVectors
+//	CRYPTO_GO_VECTORS_OUT=$PWD/go_vectors.json go test ./support/sealed -run TestWriteGoVectors
 //	cargo run --offline --manifest-path scripts/migration/crypto-vectors/Cargo.toml -- verify go_vectors.json
 //
 // Without the variable it only checks that Go reads back what it wrote.
@@ -60,27 +60,27 @@ func goColumns(t *testing.T, rust vectors) []colVector {
 
 func goVault(t *testing.T, keys [][]byte) ([]envVector, []wrapVector) {
 	t.Helper()
-	dataKey := [crypto.KeySize]byte{7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7}
+	dataKey := [sealed.KeySize]byte{7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7}
 	var envs []envVector
-	for _, p := range []crypto.Purpose{crypto.PurposeTitle, crypto.PurposeContent, crypto.PurposeWrappedKey} {
+	for _, p := range []sealed.Purpose{sealed.PurposeTitle, sealed.PurposeContent, sealed.PurposeWrappedKey} {
 		plain := []byte("vault " + string(p) + " ç")
-		sealed, err := crypto.SealFor(&dataKey, 42, 9001, p, plain)
+		box, err := sealed.SealFor(&dataKey, 42, 9001, p, plain)
 		if err != nil {
 			t.Fatal(err)
 		}
 		envs = append(envs, envVector{Purpose: string(p), FirmID: 42, ID: 9001, DataKeyHex: hex.EncodeToString(dataKey[:]),
-			AADHex: hex.EncodeToString(crypto.AssociatedData(42, 9001, p)), PlaintextHex: hex.EncodeToString(plain),
-			EnvelopeHex: hex.EncodeToString(sealed), DB: crypto.EncodeEnvelope(sealed)})
+			AADHex: hex.EncodeToString(sealed.AssociatedData(42, 9001, p)), PlaintextHex: hex.EncodeToString(plain),
+			EnvelopeHex: hex.EncodeToString(box), DB: sealed.EncodeEnvelope(box)})
 	}
 
 	return envs, goWrapped(t, keys, &dataKey)
 }
 
-func goWrapped(t *testing.T, keys [][]byte, dataKey *[crypto.KeySize]byte) []wrapVector {
+func goWrapped(t *testing.T, keys [][]byte, dataKey *[sealed.KeySize]byte) []wrapVector {
 	t.Helper()
 	wrapped := []wrapVector{}
 	for i, which := range []string{"current", "previous"} {
-		w, err := crypto.WrapDataKey([][]byte{keys[i]}, 42, 9001, dataKey)
+		w, err := sealed.WrapDataKey([][]byte{keys[i]}, 42, 9001, dataKey)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -91,11 +91,11 @@ func goWrapped(t *testing.T, keys [][]byte, dataKey *[crypto.KeySize]byte) []wra
 }
 
 func goBlind(key []byte) []blindVector {
-	labels := []string{crypto.LabelCNJ, crypto.LabelMovementDigest, crypto.LabelConflictDocument, crypto.LabelConflictHit, crypto.LabelConflictSnapshot}
+	labels := []string{sealed.LabelCNJ, sealed.LabelMovementDigest, sealed.LabelConflictDocument, sealed.LabelConflictHit, sealed.LabelConflictSnapshot}
 	var out []blindVector
 	for _, l := range labels {
 		for _, firm := range []int64{1, 2} {
-			out = append(out, blindVector{Label: l, FirmID: firm, Value: "0000001-02.2026.8.26.0100", Index: crypto.Index(key, l, firm, "0000001-02.2026.8.26.0100")})
+			out = append(out, blindVector{Label: l, FirmID: firm, Value: "0000001-02.2026.8.26.0100", Index: sealed.Index(key, l, firm, "0000001-02.2026.8.26.0100")})
 		}
 	}
 

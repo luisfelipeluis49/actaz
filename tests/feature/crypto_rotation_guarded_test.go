@@ -7,7 +7,7 @@ import (
 	"go.laravel.com/crypt"
 	"go.laravel.com/db"
 
-	"github.com/luisfelipeluis49/actaz/support/crypto"
+	"github.com/luisfelipeluis49/actaz/support/sealed"
 )
 
 // Tables whose immutability trigger accepts the UPDATE only while a transaction-local setting is on. The trigger tests
@@ -34,7 +34,7 @@ func seedConflict(t *testing.T, ctx context.Context, old *crypt.Encrypter, firm 
 	return insertID(t, ctx, `insert into crm_conflict_records (firm_id, kind, subject_name, opposing_parties, opposing_party_names, triage_date, erased_on, purge_on, subject_document, subject_document_index)
 		values (?, 'ex_lead', ?, '[]'::jsonb, ?, current_date, current_date, current_date + 30, ?, ?)`,
 		firm, old.EncryptString(secretText), old.EncryptString("Parte"), old.EncryptString("98765432100"),
-		crypto.Index(old.Keys()[0], crypto.LabelConflictDocument, firm, "98765432100"))
+		sealed.Index(old.Keys()[0], sealed.LabelConflictDocument, firm, "98765432100"))
 }
 
 func seedFinance(t *testing.T, ctx context.Context, old *crypt.Encrypter, firm, category, member int64) (title, entry int64) {
@@ -69,7 +69,7 @@ func TestRotationPassesTheImmutabilityTriggersOfGuardedTables(t *testing.T) {
 	firm := newFirm(t, ctx, "guarded")
 	g := seedGuarded(t, ctx, old, firm)
 
-	if _, err := crypto.Rotate(ctx, crypto.Options{}); err != nil {
+	if _, err := sealed.Rotate(ctx, sealed.Options{}); err != nil {
 		t.Fatalf("rotation must pass every immutability trigger: %v", err)
 	}
 	for table, id := range map[string]int64{"finance_titles": g.title, "finance_entries": g.entry} {
@@ -83,7 +83,7 @@ func TestRotationPassesTheImmutabilityTriggersOfGuardedTables(t *testing.T) {
 func assertConflictRotated(t *testing.T, ctx context.Context, current *crypt.Encrypter, firm, id int64) {
 	t.Helper()
 	doc, err := current.DecryptString(stored(t, ctx, "subject_document", "crm_conflict_records", id))
-	want := crypto.Index(current.Keys()[0], crypto.LabelConflictDocument, firm, "98765432100")
+	want := sealed.Index(current.Keys()[0], sealed.LabelConflictDocument, firm, "98765432100")
 	if err != nil || doc != "98765432100" || stored(t, ctx, "subject_document_index", "crm_conflict_records", id) != want {
 		t.Errorf("crm_conflict_records: document and index must move together (%v)", err)
 	}

@@ -1,4 +1,4 @@
-package crypto_test
+package sealed_test
 
 import (
 	"encoding/hex"
@@ -9,7 +9,7 @@ import (
 
 	"go.laravel.com/crypt"
 
-	"github.com/luisfelipeluis49/actaz/support/crypto"
+	"github.com/luisfelipeluis49/actaz/support/sealed"
 )
 
 // vectors is the schema of testdata/rust_vectors.json (scripts/migration/crypto-vectors), written by the Rust code with
@@ -124,16 +124,16 @@ func TestRustColumnCiphertextsDecryptInGo(t *testing.T) {
 func TestRustVaultEnvelopesOpenInGo(t *testing.T) {
 	v := loadRust(t)
 	for _, e := range v.Vlt.Envelopes {
-		key := [crypto.KeySize]byte(mustHex(t, e.DataKeyHex))
-		aad := crypto.AssociatedData(e.FirmID, e.ID, crypto.Purpose(e.Purpose))
+		key := [sealed.KeySize]byte(mustHex(t, e.DataKeyHex))
+		aad := sealed.AssociatedData(e.FirmID, e.ID, sealed.Purpose(e.Purpose))
 		if hex.EncodeToString(aad) != e.AADHex {
 			t.Fatalf("%s: AAD layout differs from Rust", e.Purpose)
 		}
-		got, err := crypto.Open(&key, aad, mustHex(t, e.EnvelopeHex))
+		got, err := sealed.Open(&key, aad, mustHex(t, e.EnvelopeHex))
 		if err != nil || hex.EncodeToString(got) != e.PlaintextHex {
 			t.Errorf("%s: open = %v", e.Purpose, err)
 		}
-		if raw, err := crypto.DecodeEnvelope(e.DB); err != nil || hex.EncodeToString(raw) != e.EnvelopeHex {
+		if raw, err := sealed.DecodeEnvelope(e.DB); err != nil || hex.EncodeToString(raw) != e.EnvelopeHex {
 			t.Errorf("%s: database form differs from Rust", e.Purpose)
 		}
 	}
@@ -143,7 +143,7 @@ func TestRustWrappedDataKeysUnwrapInGo(t *testing.T) {
 	v := loadRust(t)
 	keys := rawKeys(t, v)
 	for _, w := range v.Vlt.Wrapped {
-		key, previous, err := crypto.UnwrapDataKey(keys, w.FirmID, w.ID, w.Wrapped)
+		key, previous, err := sealed.UnwrapDataKey(keys, w.FirmID, w.ID, w.Wrapped)
 		if err != nil || hex.EncodeToString(key[:]) != w.DataKeyHex {
 			t.Fatalf("%s: unwrap = %v", w.Key, err)
 		}
@@ -157,7 +157,7 @@ func TestRustBlindIndexesMatchGo(t *testing.T) {
 	v := loadRust(t)
 	key := rawKeys(t, v)[0]
 	for _, b := range v.Blind {
-		if got := crypto.Index(key, b.Label, b.FirmID, b.Value); got != b.Index {
+		if got := sealed.Index(key, b.Label, b.FirmID, b.Value); got != b.Index {
 			t.Errorf("%s firm %d: index differs from Rust", b.Label, b.FirmID)
 		}
 	}
@@ -169,11 +169,11 @@ func TestRustBlindIndexesMatchGo(t *testing.T) {
 func TestRustUnkeyedHashesMatchGo(t *testing.T) {
 	v := loadRust(t)
 	p := v.Legacy.Phone[0]
-	if got := crypto.PhoneHash(int64(p["firm_id"].(float64)), p["phone"].(string)); got != p["hash"] {
+	if got := sealed.PhoneHash(int64(p["firm_id"].(float64)), p["phone"].(string)); got != p["hash"] {
 		t.Errorf("phone_hash differs from Rust: %s", got)
 	}
 	x := v.Legacy.Text[0]
-	if got := crypto.TextHash(x["text"].(string)); got != x["hash"] {
+	if got := sealed.TextHash(x["text"].(string)); got != x["hash"] {
 		t.Errorf("text_hash differs from Rust: %s", got)
 	}
 }

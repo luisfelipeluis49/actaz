@@ -6,7 +6,7 @@
 // Value, and never put it in an error message (AGENTS.md rule 3).
 //
 // Nothing here logs, formats or returns key material or plaintext in an error: failures are the sentinel errors below.
-package crypto
+package sealed
 
 import "errors"
 

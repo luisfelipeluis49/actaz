@@ -59,4 +59,4 @@ Never read or print `.env`; the framework loads it itself and a shell `DATABASE_
 
 ## Crypto and activity log (F4b)
 
-See [crypto-parity.md](crypto-parity.md): the cipher facts the deployment must confirm, the Vault envelope, blind indexes, `sealed:rotate-keys` and the golden vectors (`scripts/migration/crypto-vectors`). A new encrypted column goes in `support/crypto.Columns`; the registry test fails otherwise.
+See [crypto-parity.md](crypto-parity.md): the cipher facts the deployment must confirm, the Vault envelope, blind indexes, `sealed:rotate-keys` and the golden vectors (`scripts/migration/crypto-vectors`). A new encrypted column goes in `support/sealed.Columns`; the registry test fails otherwise.

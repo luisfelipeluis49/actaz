@@ -1,4 +1,4 @@
-package crypto_test
+package sealed_test
 
 import (
 	"bytes"
@@ -8,12 +8,12 @@ import (
 
 	"go.laravel.com/crypt"
 
-	"github.com/luisfelipeluis49/actaz/support/crypto"
+	"github.com/luisfelipeluis49/actaz/support/sealed"
 )
 
-func testDataKey(t *testing.T) *[crypto.KeySize]byte {
+func testDataKey(t *testing.T) *[sealed.KeySize]byte {
 	t.Helper()
-	key, err := crypto.NewDataKey()
+	key, err := sealed.NewDataKey()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,39 +23,39 @@ func testDataKey(t *testing.T) *[crypto.KeySize]byte {
 
 type moved struct {
 	firm, id int64
-	purpose  crypto.Purpose
+	purpose  sealed.Purpose
 }
 
 func TestVaultEnvelopeIsBoundToFirmIDAndPurpose(t *testing.T) {
 	key := testDataKey(t)
-	sealed, err := crypto.SealFor(key, 1, 10, crypto.PurposeContent, []byte("sealed text"))
+	box, err := sealed.SealFor(key, 1, 10, sealed.PurposeContent, []byte("sealed text"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, c := range map[string]moved{"other firm": {2, 10, crypto.PurposeContent}, "other id": {1, 11, crypto.PurposeContent}, "other purpose": {1, 10, crypto.PurposeTitle}} {
-		if _, err := crypto.OpenFor(key, c.firm, c.id, c.purpose, sealed); !errors.Is(err, crypto.ErrDecrypt) {
+	for name, c := range map[string]moved{"other firm": {2, 10, sealed.PurposeContent}, "other id": {1, 11, sealed.PurposeContent}, "other purpose": {1, 10, sealed.PurposeTitle}} {
+		if _, err := sealed.OpenFor(key, c.firm, c.id, c.purpose, box); !errors.Is(err, sealed.ErrDecrypt) {
 			t.Errorf("%s: err = %v, want ErrDecrypt", name, err)
 		}
 	}
-	if got, err := crypto.OpenFor(key, 1, 10, crypto.PurposeContent, sealed); err != nil || string(got) != "sealed text" {
+	if got, err := sealed.OpenFor(key, 1, 10, sealed.PurposeContent, box); err != nil || string(got) != "sealed text" {
 		t.Errorf("the right binding must open: %v", err)
 	}
 }
 
 func TestVaultEnvelopeRejectsWrongKeysAndDamage(t *testing.T) {
 	key, other := testDataKey(t), testDataKey(t)
-	sealed, _ := crypto.SealFor(key, 1, 10, crypto.PurposeTitle, []byte("x"))
-	aad := crypto.AssociatedData(1, 10, crypto.PurposeTitle)
-	if _, err := crypto.Open(other, aad, sealed); !errors.Is(err, crypto.ErrDecrypt) {
+	box, _ := sealed.SealFor(key, 1, 10, sealed.PurposeTitle, []byte("x"))
+	aad := sealed.AssociatedData(1, 10, sealed.PurposeTitle)
+	if _, err := sealed.Open(other, aad, box); !errors.Is(err, sealed.ErrDecrypt) {
 		t.Errorf("wrong key: %v", err)
 	}
-	flipped := bytes.Clone(sealed)
+	flipped := bytes.Clone(box)
 	flipped[len(flipped)-1] ^= 1
-	if _, err := crypto.Open(key, aad, flipped); !errors.Is(err, crypto.ErrDecrypt) {
+	if _, err := sealed.Open(key, aad, flipped); !errors.Is(err, sealed.ErrDecrypt) {
 		t.Errorf("changed tag: %v", err)
 	}
-	for _, bad := range [][]byte{nil, sealed[:20], append([]byte("XXXXXXXX"), sealed[8:]...)} {
-		if _, err := crypto.Open(key, aad, bad); !errors.Is(err, crypto.ErrFormat) {
+	for _, bad := range [][]byte{nil, box[:20], append([]byte("XXXXXXXX"), box[8:]...)} {
+		if _, err := sealed.Open(key, aad, bad); !errors.Is(err, sealed.ErrFormat) {
 			t.Errorf("malformed envelope: %v", err)
 		}
 	}
@@ -63,8 +63,8 @@ func TestVaultEnvelopeRejectsWrongKeysAndDamage(t *testing.T) {
 
 func TestEnvelopesNeverRepeatANonce(t *testing.T) {
 	key := testDataKey(t)
-	a, _ := crypto.Seal(key, nil, []byte("same"))
-	b, _ := crypto.Seal(key, nil, []byte("same"))
+	a, _ := sealed.Seal(key, nil, []byte("same"))
+	b, _ := sealed.Seal(key, nil, []byte("same"))
 	if bytes.Equal(a, b) {
 		t.Fatal("two seals of one plaintext must differ")
 	}
@@ -73,15 +73,15 @@ func TestEnvelopesNeverRepeatANonce(t *testing.T) {
 func TestWrongApplicationKeyCannotUnwrap(t *testing.T) {
 	keys := rawKeys(t, loadRust(t))
 	dk := testDataKey(t)
-	wrapped, err := crypto.WrapDataKey(keys[:1], 1, 10, dk)
+	wrapped, err := sealed.WrapDataKey(keys[:1], 1, 10, dk)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := crypto.UnwrapDataKey(keys[1:], 1, 10, wrapped); !errors.Is(err, crypto.ErrDecrypt) {
+	if _, _, err := sealed.UnwrapDataKey(keys[1:], 1, 10, wrapped); !errors.Is(err, sealed.ErrDecrypt) {
 		t.Errorf("wrong app key: %v", err)
 	}
 	for _, c := range [][2]int64{{2, 10}, {1, 11}} {
-		if _, _, err := crypto.UnwrapDataKey(keys[:1], c[0], c[1], wrapped); !errors.Is(err, crypto.ErrDecrypt) {
+		if _, _, err := sealed.UnwrapDataKey(keys[:1], c[0], c[1], wrapped); !errors.Is(err, sealed.ErrDecrypt) {
 			t.Errorf("a wrapped key moved to firm %d id %d must fail: %v", c[0], c[1], err)
 		}
 	}
@@ -90,13 +90,13 @@ func TestWrongApplicationKeyCannotUnwrap(t *testing.T) {
 func TestRotationRewrapsUnderTheCurrentKey(t *testing.T) {
 	keys := rawKeys(t, loadRust(t)) // current, previous
 	dk := testDataKey(t)
-	old, _ := crypto.WrapDataKey(keys[1:], 5, 6, dk) // written before the rotation
-	got, usedPrevious, err := crypto.UnwrapDataKey(keys, 5, 6, old)
+	old, _ := sealed.WrapDataKey(keys[1:], 5, 6, dk) // written before the rotation
+	got, usedPrevious, err := sealed.UnwrapDataKey(keys, 5, 6, old)
 	if err != nil || !usedPrevious || got != *dk {
 		t.Fatalf("before rotation: %v previous=%v", err, usedPrevious)
 	}
-	fresh, _ := crypto.WrapDataKey(keys, 5, 6, &got)
-	again, usedPrevious, err := crypto.UnwrapDataKey(keys[:1], 5, 6, fresh) // the old key is gone
+	fresh, _ := sealed.WrapDataKey(keys, 5, 6, &got)
+	again, usedPrevious, err := sealed.UnwrapDataKey(keys[:1], 5, 6, fresh) // the old key is gone
 	if err != nil || usedPrevious || again != *dk {
 		t.Fatalf("after rotation: %v previous=%v", err, usedPrevious)
 	}
