@@ -892,11 +892,11 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/hearings.rs` | 858 | `art_465_deadline_is_created_through_the_engine` | LAW-DEADLINES | contract |  | |
 | `tests/hearings.rs` | 922 | `art_477_deadline_supports_doubling_and_keeps_its_citation` | LAW-DEADLINES | 422 |  | |
 | `tests/hearings.rs` | 972 | `a_firm_without_cases_gets_an_empty_page` | LAW-DEADLINES | contract |  | |
-| `tests/jurimetrics.rs` | 106 | `outcome_edit_needs_case_edit_permission` | LAW-CASES | RBAC 403 |  | |
-| `tests/jurimetrics.rs` | 125 | `outcome_is_saved_with_revision_and_activity_without_values` | LAW-CASES | contract |  | |
-| `tests/jurimetrics.rs` | 188 | `a_stale_tab_is_refused_with_409` | LAW-CASES | contract |  | |
-| `tests/jurimetrics.rs` | 217 | `outcome_input_is_validated` | LAW-CASES | 422 |  | |
-| `tests/jurimetrics.rs` | 256 | `outcome_edit_hides_sealed_and_foreign_cases` | LAW-CASES | IDOR |  | |
+| `tests/jurimetrics.rs` | 106 | `outcome_edit_needs_case_edit_permission` | LAW-CASES | RBAC 403 | `tests/feature/case_outcomes_test.go::TestOutcomeEditNeedsCaseEditPermission` |  |
+| `tests/jurimetrics.rs` | 125 | `outcome_is_saved_with_revision_and_activity_without_values` | LAW-CASES | contract | `tests/feature/case_outcomes_test.go::TestOutcomeIsSavedWithRevisionAndActivityWithoutValues` |  |
+| `tests/jurimetrics.rs` | 188 | `a_stale_tab_is_refused_with_409` | LAW-CASES | contract | `tests/feature/case_outcomes_test.go::TestAStaleTabIsRefusedWith409` |  |
+| `tests/jurimetrics.rs` | 217 | `outcome_input_is_validated` | LAW-CASES | 422 | `tests/feature/case_outcomes_test.go::TestOutcomeInputIsValidated` |  |
+| `tests/jurimetrics.rs` | 256 | `outcome_edit_hides_sealed_and_foreign_cases` | LAW-CASES | IDOR | `tests/feature/case_outcomes_test.go::TestOutcomeEditHidesSealedAndForeignCases` |  |
 | `tests/jurimetrics.rs` | 291 | `jurimetrics_page_needs_jurimetria_ver` | LAW-CASES | RBAC 403 | contract | |
 | `tests/jurimetrics.rs` | 320 | `sealed_cases_the_viewer_cannot_see_change_no_count` | LAW-CASES | contract |  | |
 | `tests/jurimetrics.rs` | 369 | `other_firms_outcomes_never_count` | LAW-CASES | contract |  | |
@@ -904,10 +904,10 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/jurimetrics.rs` | 430 | `estimate_needs_ten_similar_cases_and_hides_unseen_cases` | LAW-CASES | IDOR | contract | |
 | `tests/jurimetrics.rs` | 477 | `estimate_for_another_firms_case_is_not_found` | LAW-CASES | IDOR |  | |
 | `tests/jurimetrics.rs` | 492 | `lgpd_export_includes_the_outcome_of_non_sealed_cases` | LAW-CASES | domain |  | |
-| `tests/legal_cases.rs` | 111 | `guests_are_redirected_to_login` | LAW-CASES | contract |  | |
-| `tests/legal_cases.rs` | 118 | `index_lists_only_the_current_firms_cases` | LAW-CASES | contract |  | |
-| `tests/legal_cases.rs` | 153 | `index_searches_by_cnj_number_title_and_client_name` | LAW-CASES | contract |  | |
-| `tests/legal_cases.rs` | 211 | `index_filters_by_status_type_area_and_responsible` | LAW-CASES | contract |  | |
+| `tests/legal_cases.rs` | 111 | `guests_are_redirected_to_login` | LAW-CASES | contract | `tests/feature/legal_cases_test.go::TestGuestsAreRedirectedToLogin` |  |
+| `tests/legal_cases.rs` | 118 | `index_lists_only_the_current_firms_cases` | LAW-CASES | contract | `tests/feature/legal_cases_test.go::TestIndexListsOnlyTheCurrentFirmsCases` |  |
+| `tests/legal_cases.rs` | 153 | `index_searches_by_cnj_number_title_and_client_name` | LAW-CASES | contract | `tests/feature/legal_cases_test.go::TestIndexSearchesByCnjNumberTitleAndClientName` |  |
+| `tests/legal_cases.rs` | 211 | `index_filters_by_status_type_area_and_responsible` | LAW-CASES | contract | `tests/feature/legal_cases_test.go::TestIndexFiltersByStatusTypeAreaAndResponsible` |  |
 | `tests/legal_cases.rs` | 258 | `viewing_cases_requires_the_view_permission` | LAW-CASES | RBAC 403 | contract | |
 | `tests/legal_cases.rs` | 284 | `other_firms_cases_are_not_found` | LAW-CASES | IDOR | `tests/feature/legal_cases_test.go::TestOtherFirmsCasesAreNotFound` |  |
 | `tests/legal_cases.rs` | 316 | `dossier_shows_client_deadlines_tasks_and_timeline_of_the_case` | LAW-CASES | contract |  | |
@@ -1190,14 +1190,14 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/stall_periods.rs` | 373 | `validation_messages_are_pt_br` | LAW-DEADLINES | 422 |  | |
 | `tests/stall_periods.rs` | 400 | `editing_needs_manage_and_other_firms_get_404` | LAW-DEADLINES | RBAC 403 | IDOR | |
 | `tests/strict_secrecy.rs` | 230 | `a_partner_off_the_list_gets_404_everywhere_on_a_strict_case` | LAW-CASES | IDOR | contract | |
-| `tests/strict_secrecy.rs` | 329 | `partners_still_see_sealed_cases_that_are_not_strict` | LAW-CASES | contract |  | |
+| `tests/strict_secrecy.rs` | 329 | `partners_still_see_sealed_cases_that_are_not_strict` | LAW-CASES | contract | `tests/feature/strict_secrecy_test.go::TestPartnersStillSeeSealedCasesThatAreNotStrict` |  |
 | `tests/strict_secrecy.rs` | 361 | `only_someone_on_the_allow_list_may_turn_strict_secrecy_on` | LAW-CASES | RBAC 403 | IDOR, contract | |
-| `tests/strict_secrecy.rs` | 462 | `unsealing_turns_strict_secrecy_off_and_logs_it` | LAW-CASES | contract |  | |
+| `tests/strict_secrecy.rs` | 462 | `unsealing_turns_strict_secrecy_off_and_logs_it` | LAW-CASES | contract | `tests/feature/strict_secrecy_test.go::TestUnsealingTurnsStrictSecrecyOffAndLogsIt` |  |
 | `tests/strict_secrecy.rs` | 512 | `opening_a_sealed_dossier_logs_one_view_with_ids_only` | LAW-CASES | IDOR | contract | |
 | `tests/strict_secrecy.rs` | 578 | `the_deadline_proof_and_publication_pages_log_their_surface` | LAW-CASES | contract |  | |
 | `tests/strict_secrecy.rs` | 606 | `other_firms_never_see_or_toggle_a_strict_case` | LAW-CASES | IDOR | contract | |
 | `tests/strict_secrecy.rs` | 653 | `sealing_makes_a_case_strict_by_default` | LAW-CASES | domain | `tests/feature/strict_secrecy_test.go::TestSealingMakesACaseStrictByDefault` |  |
-| `tests/strict_secrecy.rs` | 664 | `administrators_see_every_strict_case_and_their_views_are_logged` | LAW-CASES | contract |  | |
+| `tests/strict_secrecy.rs` | 664 | `administrators_see_every_strict_case_and_their_views_are_logged` | LAW-CASES | contract | `tests/feature/strict_secrecy_test.go::TestAdministratorsSeeEveryStrictCaseAndTheirViewsAreLogged` |  |
 | `tests/taxes.rs` | 26 | `simples_without_history_uses_the_first_bracket_nominal_rate` | ADM-FINANCE | domain |  | |
 | `tests/taxes.rs` | 40 | `simples_effective_rate_applies_the_deduction_in_one_expression` | ADM-FINANCE | domain |  | |
 | `tests/taxes.rs` | 53 | `simples_crossing_a_band_is_continuous_and_the_limit_is_flagged` | ADM-FINANCE | domain |  | |

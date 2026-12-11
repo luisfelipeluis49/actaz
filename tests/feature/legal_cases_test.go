@@ -49,13 +49,13 @@ func caseTitled(t testing.TB, firm *tests.Firm, title string) models.LegalCase {
 	return row
 }
 
-func TestGuestsAreRedirectedToTheLoginFromTheCases(t *testing.T) {
+func TestGuestsAreRedirectedToLogin(t *testing.T) {
 	t.Parallel()
 
 	tests.NewFirm(t).Client.WithoutRedirects().Get(casesPath).AssertRedirect("/login")
 }
 
-func TestCaseIndexListsOnlyTheCurrentFirmsCases(t *testing.T) {
+func TestIndexListsOnlyTheCurrentFirmsCases(t *testing.T) {
 	t.Parallel()
 
 	home, other := tests.TwoFirms(t)
@@ -75,7 +75,7 @@ func otherFirmCase(other *tests.Firm) {
 	})
 }
 
-func TestCaseIndexSearchesByCNJNumberTitleAndClientName(t *testing.T) {
+func TestIndexSearchesByCnjNumberTitleAndClientName(t *testing.T) {
 	t.Parallel()
 
 	home, other := tests.TwoFirms(t)
@@ -100,7 +100,7 @@ func wantSearchFinds(t testing.TB, client *laraveltest.Client, wants map[string]
 	}
 }
 
-func TestCaseIndexFiltersByStatusTypeAreaAndResponsible(t *testing.T) {
+func TestIndexFiltersByStatusTypeAreaAndResponsible(t *testing.T) {
 	t.Parallel()
 
 	firm := tests.NewFirm(t)

@@ -43,6 +43,7 @@ func registerCaseRoutes(route *routing.Router) {
 	route.Post("/erp/juridico/cases/{id}/membros", cases.AddMember)
 	route.Delete("/erp/juridico/cases/{id}/membros/{user_id}", cases.RemoveMember)
 	route.Put("/erp/juridico/cases/{id}/sigilo-estrito", cases.SetStrict)
+	route.Put("/erp/juridico/cases/{id}/desfecho", cases.UpdateOutcome)
 	route.Post("/erp/juridico/cases/{id}/levantamento-sigilo", cases.LiftSecrecy)
 	route.Post("/erp/juridico/cases/{id}/liberacao", cases.Release)
 }

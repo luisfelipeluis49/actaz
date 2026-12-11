@@ -89,3 +89,53 @@ func TestOtherFirmsNeverToggleAStrictCase(t *testing.T) {
 		t.Error("another firm must not change the case")
 	}
 }
+
+// partnerOf is a partner (law.cases.sealed.manage) without the all-cases key.
+func partnerOf(firm *tests.Firm) *tests.Member {
+	return firm.UserWith("law.cases.view", "law.cases.manage", "law.cases.sealed.manage")
+}
+
+func TestPartnersStillSeeSealedCasesThatAreNotStrict(t *testing.T) {
+	t.Parallel()
+
+	firm := tests.NewFirm(t)
+	admin, partner := firm.Admin(), partnerOf(firm)
+	row := secretCase(firm, admin)
+	edit := fmt.Sprintf("%s%d/editar", casePath, row.ID)
+
+	partner.Client().Get(edit).AssertNotFound()
+	admin.Client().WithoutRedirects().Put(strictPath(row.ID), url.Values{"strict": {"0"}}).AssertFound()
+	partner.Client().Get(edit).AssertOK()
+	admin.Client().WithoutRedirects().Put(strictPath(row.ID), url.Values{"strict": {"1"}}).AssertFound()
+	partner.Client().Get(edit).AssertNotFound()
+}
+
+func TestUnsealingTurnsStrictSecrecyOffAndLogsIt(t *testing.T) {
+	t.Parallel()
+
+	firm := tests.NewFirm(t)
+	admin := firm.Admin()
+	row := secretCase(firm, admin)
+	client := admin.Client().WithoutRedirects()
+	path := dossierPath(row.ID)
+
+	client.Post(path+"/levantamento-sigilo", url.Values{"lifted_on": {"2026-11-30"}, "decision": {"Decisão"}}).AssertFound()
+	client.Post(path+"/liberacao", url.Values{"confirm": {"1"}}).AssertFound()
+
+	if strictOf(t, firm, row.ID) {
+		t.Error("an unsealed case is not strict")
+	}
+	firm.Client.AssertDatabaseHas("activity_log", db.Values{"action": "legal_case.strict_seal_disabled", "subject_id": row.ID, "user_id": admin.User.ID})
+}
+
+func TestAdministratorsSeeEveryStrictCaseAndTheirViewsAreLogged(t *testing.T) {
+	t.Parallel()
+
+	firm := tests.NewFirm(t)
+	owner, administrator := firm.Lawyer(), firm.Admin()
+	row := secretCase(firm, owner)
+
+	administrator.Client().Get(dossierPath(row.ID)).AssertOK()
+	firm.Client.AssertDatabaseHas("sealed_case_views", db.Values{"legal_case_id": row.ID, "user_id": administrator.User.ID, "surface": "dossier"})
+	partnerOf(firm).Client().Get(dossierPath(row.ID)).AssertNotFound()
+}

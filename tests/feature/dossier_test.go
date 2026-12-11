@@ -25,7 +25,7 @@ func TestTheDossierRequiresTheViewPermission(t *testing.T) {
 	firm.Staff().Client().Get(dossierPath(row.ID)).AssertOK().AssertInertia("Erp/Law/Cases/Show").AssertProp("can_manage", false)
 }
 
-func TestTheDossierShowsTheClientTasksAndTimelineOfTheCase(t *testing.T) {
+func TestDossierShowsClientTasksAndTimelineOfTheCase(t *testing.T) {
 	t.Parallel()
 
 	firm := tests.NewFirm(t)
