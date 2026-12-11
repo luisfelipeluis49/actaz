@@ -6,7 +6,7 @@ package crypto
 
 // Plain re-encryption: no trigger stands in the way of an UPDATE.
 var directColumns = []Column{
-		{Table: "vault_documents", Column: "transcript_encrypted", Mode: ModeDirect},
+	{Table: "vault_documents", Column: "transcript_encrypted", Mode: ModeDirect},
 	{Table: "vault_documents", Column: "digitized_by_name_encrypted", Mode: ModeDirect},
 	{Table: "vault_documents", Column: "digitization_process_encrypted", Mode: ModeDirect},
 	{Table: "vault_documents", Column: "legal_hold_reason_encrypted", Mode: ModeDirect},
