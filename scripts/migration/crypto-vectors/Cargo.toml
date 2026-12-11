@@ -1,0 +1,17 @@
+[package]
+name = "crypto-vectors"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Standalone: not part of the app crate. Mirrors the app's pinned versions (Cargo.lock at tag rust-final).
+[workspace]
+
+[dependencies]
+aes-gcm = "0.11"
+base64 = "0.23"
+hex = "0.4"
+hmac = "0.13"
+laravel-rust-core = "=0.3.0"
+serde_json = "1"
+sha2 = "0.11"

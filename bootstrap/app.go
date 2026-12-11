@@ -6,6 +6,7 @@ import (
 	"go.laravel.com/db"
 	"go.laravel.com/db/postgres"
 
+	"github.com/luisfelipeluis49/actaz/commands"
 	"github.com/luisfelipeluis49/actaz/database/migrations"
 	"github.com/luisfelipeluis49/actaz/database/seeders"
 	"github.com/luisfelipeluis49/actaz/resources"
@@ -26,6 +27,7 @@ func Options() laravel.Options {
 		Drivers:    []db.Driver{postgres.Driver},
 		Migrations: migrations.All,
 		Seeders:    seeders.All,
+		Commands:   commands.All,
 		Services:   laravel.BuildServices(services.New),
 	}
 }
