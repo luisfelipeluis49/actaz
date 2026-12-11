@@ -17,3 +17,6 @@
 .env.testing
 /.cargo/config.local.toml
 __pycache__/
+
+# Go
+/actaz

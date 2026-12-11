@@ -58,6 +58,44 @@ jobs:
             - name: Release build
               run: cargo build --release
 
+    go:
+        name: Go
+        runs-on: ubuntu-latest
+        services:
+            postgres:
+                image: pgvector/pgvector:pg18
+                env:
+                    POSTGRES_PASSWORD: password
+                    POSTGRES_DB: actaz
+                ports:
+                    - 5432:5432
+                options: >-
+                    --health-cmd "pg_isready -U postgres"
+                    --health-interval 5s
+                    --health-timeout 5s
+                    --health-retries 10
+        env:
+            DATABASE_URL: postgres://postgres:password@127.0.0.1:5432/actaz
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: actions/setup-go@v7
+              with:
+                  go-version-file: go.mod
+                  cache: true
+
+            - name: Install Go tools
+              run: |
+                  make tools-go
+                  echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+            - name: Check
+              run: make check-go
+
+            - name: Build binary
+              if: github.ref == 'refs/heads/main'
+              run: go build -trimpath -o actaz .
+
     stylus:
         name: Stylus guard
         runs-on: ubuntu-latest
