@@ -189,26 +189,26 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `src/support/oab.rs` | 118 | `normalizes_sections` | PLATFORM | domain |  | |
 | `src/support/tribunals.rs` | 48 | `maps_state_courts_by_alphabetical_state_order` | LAW-PUBS | domain |  | |
 | `src/support/tribunals.rs` | 59 | `maps_federal_labour_electoral_military_and_superior_courts` | LAW-PUBS | domain |  | |
-| `tests/agenda.rs` | 121 | `each_area_route_opens_the_shared_board_with_its_area_preselected` | AGENDA | contract |  | |
-| `tests/agenda.rs` | 153 | `the_board_requires_agenda_view` | AGENDA | RBAC 403 |  | |
-| `tests/agenda.rs` | 168 | `the_board_filters_tasks_by_area_assignee_due_range_and_case` | AGENDA | domain |  | |
-| `tests/agenda.rs` | 232 | `members_create_tasks_in_their_firm_and_the_creation_is_logged` | AGENDA | contract |  | |
-| `tests/agenda.rs` | 279 | `task_validation_errors_are_in_portuguese` | AGENDA | 422 |  | |
-| `tests/agenda.rs` | 301 | `tasks_reject_a_case_or_assignee_from_another_firm` | AGENDA | 422 |  | |
-| `tests/agenda.rs` | 334 | `members_without_agenda_manage_cannot_write` | AGENDA | RBAC 403 | contract | |
-| `tests/agenda.rs` | 377 | `updating_and_deleting_a_task_are_logged` | AGENDA | contract |  | |
-| `tests/agenda.rs` | 426 | `moving_a_card_tracks_completion_and_logs_the_move` | AGENDA | 422 |  | |
-| `tests/agenda.rs` | 479 | `appointments_are_stored_in_utc_and_shown_on_the_sao_paulo_day` | AGENDA | contract |  | |
-| `tests/agenda.rs` | 536 | `appointments_must_end_after_they_start` | AGENDA | 422 |  | |
-| `tests/agenda.rs` | 565 | `all_day_appointments_cover_the_whole_sao_paulo_day` | AGENDA | contract |  | |
-| `tests/agenda.rs` | 595 | `updating_and_deleting_appointments_are_logged` | AGENDA | contract |  | |
-| `tests/agenda.rs` | 640 | `appointments_reject_a_case_from_another_firm` | AGENDA | 422 |  | |
-| `tests/agenda.rs` | 677 | `another_firms_tasks_and_appointments_return_404_and_are_never_listed` | AGENDA | IDOR | contract | |
-| `tests/agenda.rs` | 763 | `the_agenda_merges_appointments_task_due_dates_and_deadline_dates` | AGENDA | contract |  | |
-| `tests/agenda.rs` | 829 | `users_without_case_access_cannot_link_cases_or_see_case_linked_items` | AGENDA | IDOR | 422, contract | |
-| `tests/agenda.rs` | 895 | `the_task_dialog_json_payload_is_accepted` | AGENDA | contract |  | |
-| `tests/agenda.rs` | 953 | `the_appointment_dialog_json_payload_is_accepted` | AGENDA | contract |  | |
-| `tests/agenda.rs` | 1008 | `closed_and_archived_cases_are_not_offered_for_new_links` | AGENDA | contract |  | |
+| `tests/agenda.rs` | 121 | `each_area_route_opens_the_shared_board_with_its_area_preselected` | AGENDA | contract |  | `tests/feature/agenda_board_test.go::TestEachAreaRouteOpensTheSharedBoardWithItsAreaPreselected` |
+| `tests/agenda.rs` | 153 | `the_board_requires_agenda_view` | AGENDA | RBAC 403 |  | `tests/feature/agenda_board_test.go::TestTheBoardRequiresAgendaView` |
+| `tests/agenda.rs` | 168 | `the_board_filters_tasks_by_area_assignee_due_range_and_case` | AGENDA | domain |  | `tests/feature/agenda_board_test.go::TestTheBoardFiltersTasksByAreaAssigneeDueRangeAndCase` |
+| `tests/agenda.rs` | 232 | `members_create_tasks_in_their_firm_and_the_creation_is_logged` | AGENDA | contract |  | `tests/feature/agenda_tasks_test.go::TestMembersCreateTasksInTheirFirmAndTheCreationIsLogged` |
+| `tests/agenda.rs` | 279 | `task_validation_errors_are_in_portuguese` | AGENDA | 422 |  | `tests/feature/agenda_tasks_test.go::TestTaskValidationErrorsAreInPortuguese` |
+| `tests/agenda.rs` | 301 | `tasks_reject_a_case_or_assignee_from_another_firm` | AGENDA | 422 |  | `tests/feature/agenda_tasks_test.go::TestTasksRejectACaseOrAssigneeFromAnotherFirm` |
+| `tests/agenda.rs` | 334 | `members_without_agenda_manage_cannot_write` | AGENDA | RBAC 403 | contract | `tests/feature/agenda_tasks_test.go::TestMembersWithoutAgendaManageCannotWrite` |
+| `tests/agenda.rs` | 377 | `updating_and_deleting_a_task_are_logged` | AGENDA | contract |  | `tests/feature/agenda_tasks_test.go::TestUpdatingAndDeletingATaskAreLogged` |
+| `tests/agenda.rs` | 426 | `moving_a_card_tracks_completion_and_logs_the_move` | AGENDA | 422 |  | `tests/feature/agenda_tasks_test.go::TestMovingACardTracksCompletionAndLogsTheMove` |
+| `tests/agenda.rs` | 479 | `appointments_are_stored_in_utc_and_shown_on_the_sao_paulo_day` | AGENDA | contract |  | `tests/feature/agenda_appointments_test.go::TestAppointmentsAreStoredInUTCAndShownOnTheSaoPauloDay` |
+| `tests/agenda.rs` | 536 | `appointments_must_end_after_they_start` | AGENDA | 422 |  | `tests/feature/agenda_appointments_test.go::TestAppointmentsMustEndAfterTheyStart` |
+| `tests/agenda.rs` | 565 | `all_day_appointments_cover_the_whole_sao_paulo_day` | AGENDA | contract |  | `tests/feature/agenda_appointments_test.go::TestAllDayAppointmentsCoverTheWholeSaoPauloDay` |
+| `tests/agenda.rs` | 595 | `updating_and_deleting_appointments_are_logged` | AGENDA | contract |  | `tests/feature/agenda_appointments_test.go::TestUpdatingAndDeletingAppointmentsAreLogged` |
+| `tests/agenda.rs` | 640 | `appointments_reject_a_case_from_another_firm` | AGENDA | 422 |  | `tests/feature/agenda_appointments_test.go::TestAppointmentsRejectACaseFromAnotherFirm` |
+| `tests/agenda.rs` | 677 | `another_firms_tasks_and_appointments_return_404_and_are_never_listed` | AGENDA | IDOR | contract | `tests/feature/agenda_merged_test.go::TestAnotherFirmsTasksAndAppointmentsReturn404AndAreNeverListed` |
+| `tests/agenda.rs` | 763 | `the_agenda_merges_appointments_task_due_dates_and_deadline_dates` | AGENDA | contract |  | `tests/feature/agenda_merged_test.go::TestTheAgendaMergesAppointmentsTaskDueDatesAndDeadlineDates` |
+| `tests/agenda.rs` | 829 | `users_without_case_access_cannot_link_cases_or_see_case_linked_items` | AGENDA | IDOR | 422, contract | `tests/feature/agenda_merged_test.go::TestUsersWithoutCaseAccessCannotLinkCasesOrSeeCaseLinkedItems` |
+| `tests/agenda.rs` | 895 | `the_task_dialog_json_payload_is_accepted` | AGENDA | contract |  | `tests/feature/agenda_dialogs_test.go::TestTheTaskDialogJSONPayloadIsAccepted` |
+| `tests/agenda.rs` | 953 | `the_appointment_dialog_json_payload_is_accepted` | AGENDA | contract |  | `tests/feature/agenda_dialogs_test.go::TestTheAppointmentDialogJSONPayloadIsAccepted` |
+| `tests/agenda.rs` | 1008 | `closed_and_archived_cases_are_not_offered_for_new_links` | AGENDA | contract |  | `tests/feature/agenda_dialogs_test.go::TestClosedAndArchivedCasesAreNotOfferedForNewLinks` |
 | `tests/agent_routing.rs` | 139 | `agent_routing_cannot_reach_case_or_credential_data` | AGENTS | domain |  | |
 | `tests/agent_routing.rs` | 168 | `default_routing_rules_per_purpose_and_multimodal_safety` | AGENTS | domain |  | |
 | `tests/agent_routing.rs` | 235 | `explicit_mode_cap_budget_and_escalation_rules` | AGENTS | domain |  | |
