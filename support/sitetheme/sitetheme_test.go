@@ -41,15 +41,7 @@ func TestAllNonDefaultPresetsPassWCAGAAContrast(t *testing.T) {
 	white := sitetheme.RGB{R: 255, G: 255, B: 255}
 
 	for _, preset := range sitetheme.PalettePresets[1:] {
-		c := preset.Colors
-		checks := map[string]bool{
-			"text on surface":           sitetheme.ContrastRatio(rgb(t, c.Text), rgb(t, c.Surface)) >= 4.5,
-			"white on primary":          sitetheme.ContrastRatio(white, rgb(t, c.Primary)) >= 4.5,
-			"accent on surface":         sitetheme.ContrastRatio(rgb(t, c.Accent), rgb(t, c.Surface)) >= 3.0,
-			"text_strong on accent":     sitetheme.ContrastRatio(rgb(t, c.TextStrong), rgb(t, c.Accent)) >= 4.5,
-			"accent_on_primary/primary": sitetheme.ContrastRatio(rgb(t, c.AccentOnPrimary), rgb(t, c.Primary)) >= 4.5,
-		}
-		for name, ok := range checks {
+		for name, ok := range contrastChecks(t, preset.Colors, white) {
 			if !ok {
 				t.Errorf("preset %s: %s failed", preset.Key, name)
 			}
@@ -57,19 +49,23 @@ func TestAllNonDefaultPresetsPassWCAGAAContrast(t *testing.T) {
 	}
 }
 
+func contrastChecks(t *testing.T, c sitetheme.Colors, white sitetheme.RGB) map[string]bool {
+	t.Helper()
+
+	return map[string]bool{
+		"text on surface":           sitetheme.ContrastRatio(rgb(t, c.Text), rgb(t, c.Surface)) >= 4.5,
+		"white on primary":          sitetheme.ContrastRatio(white, rgb(t, c.Primary)) >= 4.5,
+		"accent on surface":         sitetheme.ContrastRatio(rgb(t, c.Accent), rgb(t, c.Surface)) >= 3.0,
+		"text_strong on accent":     sitetheme.ContrastRatio(rgb(t, c.TextStrong), rgb(t, c.Accent)) >= 4.5,
+		"accent_on_primary/primary": sitetheme.ContrastRatio(rgb(t, c.AccentOnPrimary), rgb(t, c.Primary)) >= 4.5,
+	}
+}
+
 // Rust: custom_hex_validation_rejects_css_injection_and_low_contrast.
 func TestCustomHexValidationRejectsCSSInjectionAndLowContrast(t *testing.T) {
 	t.Parallel()
 
-	for _, bad := range []string{"#1e2e45; background: url(x)", "red", "#fff"} {
-		if sitetheme.NormalizeHex(bad) != "" {
-			t.Fatalf("%q accepted", bad)
-		}
-	}
-
-	if sitetheme.NormalizeHex(" #1E2E45 ") != "#1e2e45" {
-		t.Fatal("normalize failed")
-	}
+	assertHexNormalizing(t)
 
 	cases := []sitetheme.CustomInput{
 		{Primary: "#1e2e45", Accent: "#7a6830", Surface: "#ffffff", Text: "#cccccc"}, // text on surface
@@ -81,6 +77,20 @@ func TestCustomHexValidationRejectsCSSInjectionAndLowContrast(t *testing.T) {
 		if _, err := sitetheme.ValidateColors("custom", input); err == nil {
 			t.Fatalf("%+v accepted", input)
 		}
+	}
+}
+
+func assertHexNormalizing(t *testing.T) {
+	t.Helper()
+
+	for _, bad := range []string{"#1e2e45; background: url(x)", "red", "#fff"} {
+		if sitetheme.NormalizeHex(bad) != "" {
+			t.Fatalf("%q accepted", bad)
+		}
+	}
+
+	if sitetheme.NormalizeHex(" #1E2E45 ") != "#1e2e45" {
+		t.Fatal("normalize failed")
 	}
 }
 

@@ -61,22 +61,9 @@ func parseCustom(in CustomInput) (pickedColors, error) {
 }
 
 func deriveCustom(c pickedColors) (Colors, error) {
-	white := RGB{255, 255, 255}
-	if ContrastRatio(c.text, c.surface) < 4.5 {
-		return Colors{}, &FieldError{"text_color", MsgContrastTextBg}
-	}
-
-	if ContrastRatio(white, c.primary) < 4.5 {
-		return Colors{}, &FieldError{"primary_color", MsgContrastTextPrim}
-	}
-
-	if ContrastRatio(c.accent, c.surface) < 3.0 {
-		return Colors{}, &FieldError{"accent_color", MsgContrastAccentBg}
-	}
-
 	strong := scale(c.text, 0.5)
-	if ContrastRatio(strong, c.accent) < 4.5 {
-		return Colors{}, &FieldError{"accent_color", MsgContrastTextAccnt}
+	if invalid := checkContrast(c, strong); invalid != nil {
+		return Colors{}, invalid
 	}
 
 	return Colors{
@@ -84,6 +71,22 @@ func deriveCustom(c pickedColors) (Colors, error) {
 		AccentOnPrimary: accentOnPrimary(c).Hex(), Surface: c.surface.Hex(), Text: c.text.Hex(),
 		TextStrong: strong.Hex(), Field: scale(c.primary, 0.85).Hex(), Muted: muted(c).Hex(),
 	}, nil
+}
+
+// checkContrast applies the WCAG AA minimums the four custom colors must meet.
+func checkContrast(c pickedColors, strong RGB) *FieldError {
+	switch {
+	case ContrastRatio(c.text, c.surface) < 4.5:
+		return &FieldError{"text_color", MsgContrastTextBg}
+	case ContrastRatio(RGB{255, 255, 255}, c.primary) < 4.5:
+		return &FieldError{"primary_color", MsgContrastTextPrim}
+	case ContrastRatio(c.accent, c.surface) < 3.0:
+		return &FieldError{"accent_color", MsgContrastAccentBg}
+	case ContrastRatio(strong, c.accent) < 4.5:
+		return &FieldError{"accent_color", MsgContrastTextAccnt}
+	}
+
+	return nil
 }
 
 // muted lightens the text by 35% while it still reads on the surface.

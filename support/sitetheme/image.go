@@ -66,35 +66,45 @@ func Sniff(data []byte) string {
 // a single pixel (a decompression bomb declares a huge size in a tiny file),
 // and re-encodes it as PNG, which drops every EXIF, GPS, XMP and text chunk.
 func Sanitize(data []byte, kind Kind) (Sanitized, *FieldError) {
-	fail := func(message string) (Sanitized, *FieldError) { return Sanitized{}, &FieldError{kind.Field, message} }
-
-	if len(data) == 0 {
-		return fail(MsgImageEmpty)
-	}
-
-	if len(data) > kind.MaxBytes {
-		return fail(MsgImageTooLarge)
-	}
-
-	if Sniff(data) == "" {
-		return fail(MsgImageFormat)
-	}
-
-	config, _, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil {
-		return fail(MsgImageCorrupt)
-	}
-
-	if config.Width < minImageDim || config.Height < minImageDim || config.Width > kind.MaxDim || config.Height > kind.MaxDim {
-		return fail(MsgImageDimensions)
+	config, message := inspect(data, kind)
+	if message != "" {
+		return Sanitized{}, &FieldError{kind.Field, message}
 	}
 
 	out, err := reencode(data)
 	if err != nil {
-		return fail(MsgImageCorrupt)
+		return Sanitized{}, &FieldError{kind.Field, MsgImageCorrupt}
 	}
 
 	return Sanitized{out, "image/png", config.Width, config.Height}, nil
+}
+
+// inspect checks size, format and declared dimensions from the header alone,
+// returning the refusal message or "".
+func inspect(data []byte, kind Kind) (image.Config, string) {
+	switch {
+	case len(data) == 0:
+		return image.Config{}, MsgImageEmpty
+	case len(data) > kind.MaxBytes:
+		return image.Config{}, MsgImageTooLarge
+	case Sniff(data) == "":
+		return image.Config{}, MsgImageFormat
+	}
+
+	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	switch {
+	case err != nil:
+		return config, MsgImageCorrupt
+	case !withinDimensions(config, kind):
+		return config, MsgImageDimensions
+	}
+
+	return config, ""
+}
+
+func withinDimensions(config image.Config, kind Kind) bool {
+	return config.Width >= minImageDim && config.Height >= minImageDim &&
+		config.Width <= kind.MaxDim && config.Height <= kind.MaxDim
 }
 
 func reencode(data []byte) ([]byte, error) {

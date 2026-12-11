@@ -45,18 +45,22 @@ func FromModel(row *models.FirmSiteTheme, publicRoutes bool, firmID int64) Resol
 		font = FontPairPresets[0]
 	}
 
-	palette := DefaultPaletteKey
-	if _, known := FindPalette(row.PaletteKey); known || row.PaletteKey == CustomPaletteKey {
-		palette = row.PaletteKey
-	}
-
 	return Resolved{
-		PaletteKey: palette, Colors: colors, FontPairKey: font.Key, FontDisplay: font.Display, FontBody: font.Body,
+		PaletteKey: knownPalette(row.PaletteKey), Colors: colors, FontPairKey: font.Key, FontDisplay: font.Display, FontBody: font.Body,
 		LogoURL:   assetURL(row.LogoPath, "logo", row.Revision, publicRoutes, firmID),
 		LogoWidth: row.LogoWidth, LogoHeight: row.LogoHeight,
 		FaviconURL: assetURL(row.FaviconPath, "favicon", row.Revision, publicRoutes, firmID),
 		Revision:   row.Revision, UpdatedOn: row.UpdatedOn,
 	}
+}
+
+// knownPalette keeps a stored key only when it is a preset or the custom one.
+func knownPalette(key string) string {
+	if _, known := FindPalette(key); known || key == CustomPaletteKey {
+		return key
+	}
+
+	return DefaultPaletteKey
 }
 
 func assetURL(path *string, kind string, revision int64, public bool, firmID int64) *string {

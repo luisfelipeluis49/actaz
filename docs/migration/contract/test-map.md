@@ -45,8 +45,8 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `src/config/filesystems.rs` | 188 | `warning_reports_only_the_local_disk_when_vault_is_a_cloud_bucket` | PLATFORM | domain |  | |
 | `src/http/handlers/law/vault.rs` | 1031 | `a_linked_document_is_skipped_when_case_recheck_denies_visibility` | DOCS | domain |  | |
 | `src/http/handlers/signature_webhooks.rs` | 58 | `the_callback_secret_is_never_in_the_logged_target` | DOCS | domain |  | |
-| `src/http/handlers/site.rs` | 284 | `json_ld_escapes_html_significant_characters` | SITE | domain |  | |
-| `src/http/handlers/site.rs` | 291 | `placeholder_phone_numbers_are_not_public_metadata` | SITE | domain |  | |
+| `src/http/handlers/site.rs` | 284 | `json_ld_escapes_html_significant_characters` | SITE | domain |  | http/pages/seo_test.go::TestJSONLDEscapesHTMLSignificantCharacters |
+| `src/http/handlers/site.rs` | 291 | `placeholder_phone_numbers_are_not_public_metadata` | SITE | domain |  | http/pages/seo_test.go::TestPlaceholderPhoneNumbersAreNotPublicMetadata |
 | `src/http/middleware/mod.rs` | 124 | `secure_upload_accepts_a_header_token_without_fetch_site` | PLATFORM | domain |  | |
 | `src/http/middleware/mod.rs` | 135 | `xsrf_header_decrypts_only_with_its_cookie_name_binding` | PLATFORM | domain |  | |
 | `src/jobs/import_publications.rs` | 60 | `runs_only_in_the_three_oclock_hour_in_sao_paulo` | LAW-PUBS | domain |  | |
@@ -148,10 +148,10 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `src/services/retention.rs` | 652 | `five_years_is_civil_arithmetic` | PLATFORM | domain |  | |
 | `src/services/signing/zapsign.rs` | 221 | `only_https_zapsign_and_s3_hosts_are_fetched` | DOCS | domain |  | |
 | `src/services/signing/zapsign.rs` | 247 | `download_stops_at_the_cap` | DOCS | domain |  | |
-| `src/services/site_theme.rs` | 620 | `default_theme_matches_figma_tokens` | SITE | domain |  | |
-| `src/services/site_theme.rs` | 635 | `all_non_default_presets_pass_wcag_aa_contrast` | SITE | domain |  | |
-| `src/services/site_theme.rs` | 673 | `custom_hex_validation_rejects_css_injection_and_low_contrast` | SITE | domain |  | |
-| `src/services/site_theme.rs` | 721 | `decompression_bomb_png_is_rejected_before_pixel_allocation` | SITE | domain |  | |
+| `src/services/site_theme.rs` | 620 | `default_theme_matches_figma_tokens` | SITE | domain |  | support/sitetheme/sitetheme_test.go::TestTheDefaultThemeMatchesTheFigmaTokens |
+| `src/services/site_theme.rs` | 635 | `all_non_default_presets_pass_wcag_aa_contrast` | SITE | domain |  | support/sitetheme/sitetheme_test.go::TestAllNonDefaultPresetsPassWCAGAAContrast |
+| `src/services/site_theme.rs` | 673 | `custom_hex_validation_rejects_css_injection_and_low_contrast` | SITE | domain |  | support/sitetheme/sitetheme_test.go::TestCustomHexValidationRejectsCSSInjectionAndLowContrast |
+| `src/services/site_theme.rs` | 721 | `decompression_bomb_png_is_rejected_before_pixel_allocation` | SITE | domain |  | support/sitetheme/sitetheme_test.go::TestADecompressionBombPNGIsRejectedBeforePixelAllocation |
 | `src/services/stall_periods.rs` | 326 | `years_end_on_the_same_day_number_or_the_next_day_when_it_is_missing` | LAW-DEADLINES | domain |  | |
 | `src/services/stall_periods.rs` | 336 | `art_485_ii_alerts_at_300_and_365_days_without_movement_in_the_knowledge_phase` | LAW-DEADLINES | domain |  | |
 | `src/services/stall_periods.rs` | 359 | `art_485_ii_needs_an_active_judicial_case_in_the_knowledge_phase` | LAW-DEADLINES | domain |  | |
@@ -1119,44 +1119,44 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/signatures.rs` | 497 | `a_document_with_an_open_request_is_frozen_until_the_request_ends` | DOCS | domain |  | |
 | `tests/signatures.rs` | 568 | `signers_are_linked_to_the_firms_contact_with_the_same_email` | DOCS | domain |  | |
 | `tests/signatures.rs` | 628 | `a_request_stuck_in_sending_can_be_cancelled_or_swept_only_when_stale` | DOCS | domain |  | |
-| `tests/site.rs` | 24 | `every_public_page_renders` | SITE | contract |  | |
-| `tests/site.rs` | 31 | `privacy_page_uses_the_resolved_firms_revocation_channel` | SITE | contract |  | |
-| `tests/site.rs` | 85 | `unknown_practice_area_is_not_found` | SITE | IDOR |  | |
-| `tests/site.rs` | 90 | `contact_form_records_precontract_basis_and_separate_consent` | SITE | contract |  | |
-| `tests/site.rs` | 159 | `contact_form_requires_privacy_acknowledgment` | SITE | 422 |  | |
-| `tests/site.rs` | 180 | `public_intake_rejects_opt_in_under_an_unknown_text_version` | SITE | 422 |  | |
-| `tests/site.rs` | 196 | `public_intake_validates_subject_area` | SITE | 422 |  | |
-| `tests/site.rs` | 221 | `honeypot_submissions_are_discarded` | SITE | contract |  | |
-| `tests/site.rs` | 244 | `booking_form_records_area_date_and_time` | SITE | contract |  | |
-| `tests/site.rs` | 314 | `chatbot_lead_is_saved_with_acknowledgment_and_chatbot_source` | SITE | contract |  | |
-| `tests/site.rs` | 356 | `chatbot_lead_requires_valid_email_and_privacy_acknowledgment` | SITE | 422 |  | |
-| `tests/site.rs` | 376 | `website_form_errors_are_in_brazilian_portuguese` | SITE | 422 |  | |
-| `tests/site.rs` | 434 | `chatbot_answers_from_site_content_and_logs_the_exchange` | SITE | contract |  | |
-| `tests/site.rs` | 499 | `chatbot_falls_back_to_the_next_model` | SITE | contract |  | |
-| `tests/site.rs` | 527 | `chatbot_without_a_token_reports_not_configured_and_offers_the_team` | SITE | contract |  | |
-| `tests/site.rs` | 545 | `chatbot_with_key_but_without_paid_services_reports_not_configured` | SITE | contract |  | |
-| `tests/site.rs` | 559 | `chatbot_rejects_empty_and_tampered_messages` | SITE | 422 |  | |
-| `tests/site_identity.rs` | 57 | `unconfigured_firm_blocks_all_site_intake_before_processing` | SITE | RBAC 403 | contract | |
-| `tests/site_identity.rs` | 148 | `website_assistant_transfer_confirmation_is_firm_scoped_and_audited` | SITE | RBAC 403 | 422, contract | |
-| `tests/site_identity.rs` | 294 | `stale_identity_save_cannot_reenable_assistant_after_another_admin_disables_it` | SITE | contract |  | |
-| `tests/site_identity.rs` | 371 | `only_current_firm_administrators_can_view_and_save_identity` | SITE | RBAC 403 | IDOR, contract | |
-| `tests/site_identity.rs` | 510 | `invalid_oab_sections_and_revocation_contacts_are_rejected` | SITE | 422 |  | |
-| `tests/site_identity.rs` | 562 | `production_public_routes_require_a_matching_domain_but_erp_uses_membership` | SITE | IDOR | contract | |
-| `tests/site_identity.rs` | 624 | `local_site_normalizes_hosts_and_falls_back_to_the_demo_firm` | SITE | contract |  | |
-| `tests/site_identity.rs` | 646 | `privacy_keeps_the_previously_published_channel_while_intake_is_closed` | SITE | contract |  | |
-| `tests/site_identity.rs` | 679 | `settings_cannot_remove_the_last_revocation_channel_for_existing_consents` | SITE | 422 | contract | |
-| `tests/site_identity.rs` | 756 | `stale_transfer_revision_rejects_assistant_enable_without_recording_or_sending` | SITE | 422 | contract | |
-| `tests/site_identity.rs` | 842 | `clearing_transfer_destination_clears_privacy_disclosure_and_blocks_enable` | SITE | 422 | contract | |
-| `tests/site_identity.rs` | 913 | `only_current_firm_administrators_can_toggle_website_assistant` | SITE | RBAC 403 | IDOR | |
-| `tests/site_identity.rs` | 964 | `identity_settings_reject_unknown_keys` | SITE | 422 | contract | |
-| `tests/site_seo.rs` | 4 | `public_sitemap_lists_canonical_site_pages_and_practice_areas` | SITE | contract |  | |
-| `tests/site_seo.rs` | 17 | `robots_points_to_sitemap_and_excludes_private_areas` | SITE | contract |  | |
-| `tests/site_seo.rs` | 32 | `public_site_pages_receive_canonical_and_structured_metadata` | SITE | contract |  | |
-| `tests/site_theme.rs` | 103 | `default_theme_snapshot_is_unchanged_and_admin_page_has_security_headers` | SITE | contract |  | |
-| `tests/site_theme.rs` | 146 | `non_admin_cannot_manage_theme_and_cross_firm_returns_404` | SITE | RBAC 403 | IDOR | |
-| `tests/site_theme.rs` | 218 | `validation_rejects_bad_contrast_invalid_hex_keys_and_stale_revision` | SITE | 422 |  | |
-| `tests/site_theme.rs` | 370 | `logo_upload_enforces_csrf_rejects_svg_and_bad_images_strips_exif_and_isolates_by_host` | SITE | RBAC 403 | IDOR, 422, contract | |
-| `tests/site_theme.rs` | 538 | `csrf_token_mismatch_message_matches_the_frontend_error_page` | SITE | domain |  | |
+| `tests/site.rs` | 24 | `every_public_page_renders` | SITE | contract |  | tests/feature/site_public_test.go::TestEveryPublicPageRenders |
+| `tests/site.rs` | 31 | `privacy_page_uses_the_resolved_firms_revocation_channel` | SITE | contract |  | tests/feature/site_public_test.go::TestPrivacyPageUsesTheResolvedFirmsRevocationChannel |
+| `tests/site.rs` | 85 | `unknown_practice_area_is_not_found` | SITE | IDOR |  | tests/feature/site_public_test.go::TestUnknownPracticeAreaIsNotFound |
+| `tests/site.rs` | 90 | `contact_form_records_precontract_basis_and_separate_consent` | SITE | contract |  | tests/feature/site_intake_test.go::TestContactFormHandsOverThePrecontractBasisAndSeparateConsent (skips at the stored rows: CRM) |
+| `tests/site.rs` | 159 | `contact_form_requires_privacy_acknowledgment` | SITE | 422 |  | tests/feature/site_intake_test.go::TestContactFormRequiresPrivacyAcknowledgment |
+| `tests/site.rs` | 180 | `public_intake_rejects_opt_in_under_an_unknown_text_version` | SITE | 422 |  | tests/feature/site_intake_test.go::TestPublicIntakeRejectsOptInUnderAnUnknownTextVersion |
+| `tests/site.rs` | 196 | `public_intake_validates_subject_area` | SITE | 422 |  | tests/feature/site_intake_test.go::TestPublicIntakeValidatesTheSubjectArea |
+| `tests/site.rs` | 221 | `honeypot_submissions_are_discarded` | SITE | contract |  | tests/feature/site_intake_test.go::TestHoneypotSubmissionsAreDiscarded |
+| `tests/site.rs` | 244 | `booking_form_records_area_date_and_time` | SITE | contract |  | tests/feature/site_intake_test.go::TestBookingFormHandsOverAreaDateAndTime (skips at the stored rows: CRM) |
+| `tests/site.rs` | 314 | `chatbot_lead_is_saved_with_acknowledgment_and_chatbot_source` | SITE | contract |  | tests/feature/site_intake_test.go::TestChatbotLeadIsHandedOverWithAcknowledgmentAndChatbotChannel (skips at the stored rows: CRM) |
+| `tests/site.rs` | 356 | `chatbot_lead_requires_valid_email_and_privacy_acknowledgment` | SITE | 422 |  | tests/feature/site_intake_test.go::TestChatbotLeadRequiresValidEmailAndPrivacyAcknowledgment |
+| `tests/site.rs` | 376 | `website_form_errors_are_in_brazilian_portuguese` | SITE | 422 |  | tests/feature/site_intake_test.go::TestWebsiteFormErrorsAreInBrazilianPortuguese |
+| `tests/site.rs` | 434 | `chatbot_answers_from_site_content_and_logs_the_exchange` | SITE | contract |  | tests/feature/site_chatbot_test.go::TestChatbotAnswersFromSiteContentAndLogsTheExchange (skips at the Gemini transport: AGENTS) |
+| `tests/site.rs` | 499 | `chatbot_falls_back_to_the_next_model` | SITE | contract |  | tests/feature/site_chatbot_test.go::TestChatbotFallsBackToTheNextModel (skipped: AGENTS) |
+| `tests/site.rs` | 527 | `chatbot_without_a_token_reports_not_configured_and_offers_the_team` | SITE | contract |  | tests/feature/site_chatbot_test.go::TestChatbotWithoutATokenReportsNotConfiguredAndOffersTheTeam |
+| `tests/site.rs` | 545 | `chatbot_with_key_but_without_paid_services_reports_not_configured` | SITE | contract |  | tests/feature/site_chatbot_test.go::TestChatbotWithKeyButWithoutPaidServicesReportsNotConfigured |
+| `tests/site.rs` | 559 | `chatbot_rejects_empty_and_tampered_messages` | SITE | 422 |  | tests/feature/site_chatbot_test.go::TestChatbotRejectsEmptyAndTamperedMessages |
+| `tests/site_identity.rs` | 57 | `unconfigured_firm_blocks_all_site_intake_before_processing` | SITE | RBAC 403 | contract | tests/feature/site_assistant_test.go::TestUnconfiguredFirmBlocksAllSiteIntakeBeforeProcessing |
+| `tests/site_identity.rs` | 148 | `website_assistant_transfer_confirmation_is_firm_scoped_and_audited` | SITE | RBAC 403 | 422, contract | tests/feature/site_assistant_test.go::TestWebsiteAssistantTransferConfirmationIsFirmScopedAndAudited |
+| `tests/site_identity.rs` | 294 | `stale_identity_save_cannot_reenable_assistant_after_another_admin_disables_it` | SITE | contract |  | tests/feature/site_assistant_test.go::TestStaleIdentitySaveCannotReEnableTheAssistantAfterAnotherAdminDisablesIt |
+| `tests/site_identity.rs` | 371 | `only_current_firm_administrators_can_view_and_save_identity` | SITE | RBAC 403 | IDOR, contract | tests/feature/site_identity_test.go::TestOnlyCurrentFirmAdministratorsCanViewAndSaveIdentity |
+| `tests/site_identity.rs` | 510 | `invalid_oab_sections_and_revocation_contacts_are_rejected` | SITE | 422 |  | tests/feature/site_identity_test.go::TestInvalidOabSectionsAndRevocationContactsAreRejected |
+| `tests/site_identity.rs` | 562 | `production_public_routes_require_a_matching_domain_but_erp_uses_membership` | SITE | IDOR | contract | tests/feature/site_host_test.go::TestProductionPublicRoutesRequireAMatchingDomainButErpUsesMembership |
+| `tests/site_identity.rs` | 624 | `local_site_normalizes_hosts_and_falls_back_to_the_demo_firm` | SITE | contract |  | tests/feature/site_host_test.go::TestLocalSiteNormalizesHostsAndFallsBackToTheDefaultFirm |
+| `tests/site_identity.rs` | 646 | `privacy_keeps_the_previously_published_channel_while_intake_is_closed` | SITE | contract |  | tests/feature/site_identity_test.go::TestPrivacyKeepsThePreviouslyPublishedChannelWhileIntakeIsClosed |
+| `tests/site_identity.rs` | 679 | `settings_cannot_remove_the_last_revocation_channel_for_existing_consents` | SITE | 422 | contract | tests/feature/site_identity_test.go::TestSettingsCannotRemoveTheLastRevocationChannelForExistingConsents |
+| `tests/site_identity.rs` | 756 | `stale_transfer_revision_rejects_assistant_enable_without_recording_or_sending` | SITE | 422 | contract | tests/feature/site_assistant_test.go::TestStaleTransferRevisionRejectsAssistantEnableWithoutRecordingOrSending |
+| `tests/site_identity.rs` | 842 | `clearing_transfer_destination_clears_privacy_disclosure_and_blocks_enable` | SITE | 422 | contract | tests/feature/site_identity_test.go::TestClearingTransferDestinationClearsThePrivacyDisclosureAndBlocksEnable |
+| `tests/site_identity.rs` | 913 | `only_current_firm_administrators_can_toggle_website_assistant` | SITE | RBAC 403 | IDOR | tests/feature/site_assistant_test.go::TestOnlyCurrentFirmAdministratorsCanToggleTheWebsiteAssistant |
+| `tests/site_identity.rs` | 964 | `identity_settings_reject_unknown_keys` | SITE | 422 | contract | tests/feature/site_identity_test.go::TestIdentitySettingsRejectUnknownKeys |
+| `tests/site_seo.rs` | 4 | `public_sitemap_lists_canonical_site_pages_and_practice_areas` | SITE | contract |  | tests/feature/site_seo_test.go::TestPublicSitemapListsCanonicalSitePagesAndPracticeAreas |
+| `tests/site_seo.rs` | 17 | `robots_points_to_sitemap_and_excludes_private_areas` | SITE | contract |  | tests/feature/site_seo_test.go::TestRobotsPointsToTheSitemapAndExcludesPrivateAreas |
+| `tests/site_seo.rs` | 32 | `public_site_pages_receive_canonical_and_structured_metadata` | SITE | contract |  | tests/feature/site_seo_test.go::TestPublicSitePagesReceiveCanonicalAndStructuredMetadata |
+| `tests/site_theme.rs` | 103 | `default_theme_snapshot_is_unchanged_and_admin_page_has_security_headers` | SITE | contract |  | tests/feature/site_theme_test.go::TestDefaultThemeSnapshotIsUnchangedAndAdminPageHasSecurityHeaders |
+| `tests/site_theme.rs` | 146 | `non_admin_cannot_manage_theme_and_cross_firm_returns_404` | SITE | RBAC 403 | IDOR | tests/feature/site_theme_test.go::TestNonAdminCannotManageThemeAndCrossFirmReturns404 |
+| `tests/site_theme.rs` | 218 | `validation_rejects_bad_contrast_invalid_hex_keys_and_stale_revision` | SITE | 422 |  | tests/feature/site_theme_test.go::TestThemeValidationRejectsBadContrastInvalidHexKeysAndStaleRevision |
+| `tests/site_theme.rs` | 370 | `logo_upload_enforces_csrf_rejects_svg_and_bad_images_strips_exif_and_isolates_by_host` | SITE | RBAC 403 | IDOR, 422, contract | tests/feature/site_theme_test.go::TestLogoUploadRejectsCrossSiteSvgAndBadImagesStripsMetadataAndIsolatesByHost and TestThemeIsolatedPerHostAndResetDeletesTheLogo |
+| `tests/site_theme.rs` | 538 | `csrf_token_mismatch_message_matches_the_frontend_error_page` | SITE | domain |  | tests/feature/site_theme_test.go::TestCSRFTokenMismatchMessageMatchesTheFrontendErrorPage |
 | `tests/stagnation_alerts.rs` | 166 | `the_page_needs_login_and_law_cases_view` | LAW-CASES | RBAC 403 |  | |
 | `tests/stagnation_alerts.rs` | 179 | `mine_lists_the_users_alerts_and_all_lists_every_visible_one` | LAW-CASES | contract |  | |
 | `tests/stagnation_alerts.rs` | 217 | `sealed_cases_and_other_firms_alerts_are_never_listed` | LAW-CASES | contract |  | |

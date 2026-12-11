@@ -3,6 +3,10 @@
 // WCAG 2.1 AA contrast validation and EXIF-stripping image re-encoding.
 package sitetheme
 
+// DiskName is the storage disk of the public logos and favicons (#63, ADR 0059),
+// separate from the Vault.
+const DiskName = "public_site_assets"
+
 // Palette and font keys the theme tables and the forms use.
 const (
 	DefaultPaletteKey  = "default"

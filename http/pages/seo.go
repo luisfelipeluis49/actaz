@@ -22,28 +22,38 @@ func NewSiteSEO(firm *models.Firm, appURL, path string) SiteSEO {
 	service := legalService{Context: "https://schema.org", Type: "LegalService"}
 
 	if firm != nil {
-		name = firm.Name
-		if firm.Domain != nil && trustedDomain(*firm.Domain) {
-			origin = "https://" + *firm.Domain
-		}
-
-		service.Telephone = publicValue(firm.Phone, isPublicPhone)
-		if address := publicValue(firm.Address, isPublicMetadata); address != "" {
-			service.Address = &postalAddress{Type: "PostalAddress", StreetAddress: address}
-		}
+		name, origin = firm.Name, firmOrigin(firm, origin)
+		fillContact(&service, firm)
 	}
 
 	service.Name = name
 	seo := SiteSEO{FirmName: name}
 
 	if origin != "" {
-		service.URL = origin + "/"
-		seo.CanonicalURL = origin + path
+		service.URL, seo.CanonicalURL = origin+"/", origin+path
 	}
 
 	seo.JSONLD = jsonLD(service)
 
 	return seo
+}
+
+// firmOrigin is the firm's own domain when it is a trusted one, else fallback.
+func firmOrigin(firm *models.Firm, fallback string) string {
+	if firm.Domain != nil && trustedDomain(*firm.Domain) {
+		return "https://" + *firm.Domain
+	}
+
+	return fallback
+}
+
+// fillContact adds the telephone and address the firm made public.
+func fillContact(service *legalService, firm *models.Firm) {
+	service.Telephone = publicValue(firm.Phone, isPublicPhone)
+
+	if address := publicValue(firm.Address, isPublicMetadata); address != "" {
+		service.Address = &postalAddress{Type: "PostalAddress", StreetAddress: address}
+	}
 }
 
 // canonicalOrigin returns appURL without a trailing slash when it is a plain

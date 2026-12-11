@@ -25,18 +25,24 @@ func Normalize(input string) string {
 		return ""
 	}
 
-	national := digits
-	if international || len(digits) > 11 {
-		if national = strings.TrimPrefix(digits, "55"); national == digits {
-			return ""
-		}
-	}
-
-	if !validNational(national) {
+	national, ok := nationalPart(digits, international)
+	if !ok || !validNational(national) {
 		return ""
 	}
 
 	return "+55" + national
+}
+
+// nationalPart drops the country code of an international number (or of any
+// number too long to be domestic), which must then be Brazil's 55.
+func nationalPart(digits string, international bool) (string, bool) {
+	if !international && len(digits) <= 11 {
+		return digits, true
+	}
+
+	national := strings.TrimPrefix(digits, "55")
+
+	return national, national != digits
 }
 
 // digitsOnly strips the separators a person types; any other byte fails.

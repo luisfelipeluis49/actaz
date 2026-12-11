@@ -18,7 +18,7 @@ func TestTheHomePageRendersTheSiteHomeComponent(t *testing.T) {
 		AssertInertia("Site/Home").
 		AssertProp("seo.firmName", "Gammaro & Gonçalves Advogados").
 		AssertProp("publicIdentity", nil).
-		AssertProp("siteTheme", nil).
+		AssertProp("siteTheme.palette_key", "default").
 		AssertTitle("Home | Gammaro & Gonçalves")
 }
 

@@ -22,17 +22,20 @@ func NormalizeSection(input string) string {
 	return ""
 }
 
+// dropSeparators removes the punctuation people type inside a number.
+func dropSeparators(r rune) rune {
+	if strings.ContainsRune(".-/ ", r) {
+		return -1
+	}
+
+	return r
+}
+
 // NormalizeNumber returns the canonical matching form: digits without leading
 // zeros plus one optional trailing letter, uppercase (DJEN keeps the suffix
 // significant, #81 B11). It returns "" for anything that is not a number.
 func NormalizeNumber(input string) string {
-	compact := strings.ToUpper(strings.Map(func(r rune) rune {
-		if strings.ContainsRune(".-/ ", r) {
-			return -1
-		}
-
-		return r
-	}, strings.TrimSpace(input)))
+	compact := strings.ToUpper(strings.Map(dropSeparators, strings.TrimSpace(input)))
 
 	digits, suffix := compact, ""
 	if last := len(compact) - 1; last >= 0 && compact[last] >= 'A' && compact[last] <= 'Z' {
