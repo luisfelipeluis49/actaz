@@ -32,3 +32,7 @@ Never read or print `.env`; the framework loads it itself and a shell `DATABASE_
 - Framework docs: `.agents/skills/writing-laravel-go-apps/scripts/docs-path.sh`. Skills `writing-`, `testing-` and `upgrading-laravel-go` are in `.agents/skills/`; the generically named Rust skills keep their Rust content until their Go versions are ported.
 - New code obeys the Stylus limits from the first commit (Go has no baseline entries).
 - The framework scans nothing: a job, listener, command or feature must be listed in `bootstrap.Options`.
+
+## Migrations and schema diff
+
+`migrations.All` holds the baseline cut from `docs/migration/contract/schema.sql` ([schema-diff.md](schema-diff.md)). Run them with a built app from a directory with no `.env`: `DATABASE_URL=... ./actaz migrate:fresh --force`. `scripts/migration/schema_diff.sh` proves the result still matches the snapshot. The `vector` extension must exist (the owner creates it in `template1`). `go test ./database/...` migrates private scratch databases next to `DATABASE_URL`'s.
