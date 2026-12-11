@@ -22,6 +22,7 @@ func Options() laravel.Options {
 			Health: "/up",
 		},
 		Views:      resources.Views,
+		Middleware: middleware,
 		Drivers:    []db.Driver{postgres.Driver},
 		Migrations: migrations.All,
 		Seeders:    seeders.All,
