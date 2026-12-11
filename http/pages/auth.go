@@ -10,8 +10,8 @@ func (Login) Component() string { return "Auth/Login" }
 
 // DashboardAlerts is the `stagnation_alerts` prop of the ERP dashboard.
 type DashboardAlerts struct {
-	OpenCount int   `json:"open_count"`
-	Top       []any `json:"top"`
+	OpenCount int        `json:"open_count"`
+	Top       []AlertRow `json:"top"`
 }
 
 // PublicationOps is the `publication_ops` prop of the ERP dashboard.
@@ -23,9 +23,9 @@ type PublicationOps struct {
 
 // Dashboard is the props of `Erp/Dashboard`.
 type Dashboard struct {
-	Firm             models.Firm     `json:"firm"`
-	StagnationAlerts DashboardAlerts `json:"stagnation_alerts"`
-	PublicationOps   PublicationOps  `json:"publication_ops"`
+	Firm             models.Firm      `json:"firm"`
+	StagnationAlerts *DashboardAlerts `json:"stagnation_alerts"`
+	PublicationOps   PublicationOps   `json:"publication_ops"`
 }
 
 // Component is the page file under resources/js/pages.

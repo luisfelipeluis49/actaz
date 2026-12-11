@@ -6,4 +6,5 @@ import laravel "go.laravel.com"
 // All lists the application's commands; bootstrap.Options registers them.
 var All = []laravel.Command{
 	NewSealedRotateKeys(nil),
+	StagnationSweep{},
 }
