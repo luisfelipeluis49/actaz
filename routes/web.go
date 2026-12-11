@@ -43,5 +43,6 @@ func staff(route *routing.Router) {
 		route.Get("/erp", dashboard.Show).Name("dashboard")
 		route.Post("/adm/users/{member_id}/suspender", members.Pause)
 		route.Post("/adm/users/{member_id}/reativar", members.Resume)
+		registerAgendaRoutes(route)
 	})
 }

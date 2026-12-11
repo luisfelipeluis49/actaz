@@ -4,7 +4,6 @@ package shared
 
 import (
 	"context"
-	"time"
 
 	fw "go.laravel.com/config"
 	"go.laravel.com/date"
@@ -13,10 +12,8 @@ import (
 
 	"github.com/luisfelipeluis49/actaz/models"
 	"github.com/luisfelipeluis49/actaz/support/tenancy"
+	"github.com/luisfelipeluis49/actaz/support/zone"
 )
-
-// Timezone is the zone of the copyright year, as in the Rust middleware.
-const Timezone = "America/Sao_Paulo"
 
 // Notification is one unread in-app notification. The table arrives with the
 // ERP port; until then the list is always empty.
@@ -75,20 +72,7 @@ func canReceiveFollowUps(member *tenancy.Member) bool {
 }
 
 func copyrightYear(ctx context.Context) int {
-	return date.Now(ctx).In(zone).Year()
-}
-
-// zone is loaded once; the embedded tzdata makes the lookup succeed on any host.
-var zone = loadZone()
-
-func loadZone() *time.Location {
-	loaded, err := time.LoadLocation(Timezone)
-	if err != nil {
-		// Unreachable with time/tzdata embedded; UTC keeps the year right except around New Year...
-		return time.UTC
-	}
-
-	return loaded
+	return date.Now(ctx).In(zone.Location).Year()
 }
 
 // status returns any because a missing flash must encode as null, not "".
