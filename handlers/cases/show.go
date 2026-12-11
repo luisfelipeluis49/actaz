@@ -10,6 +10,7 @@ import (
 	"go.laravel.com/model"
 	"go.laravel.com/web"
 
+	"github.com/luisfelipeluis49/actaz/handlers/stagnation"
 	"github.com/luisfelipeluis49/actaz/http/pages"
 	"github.com/luisfelipeluis49/actaz/models"
 	"github.com/luisfelipeluis49/actaz/policies"
@@ -96,7 +97,10 @@ func related(r *web.Request, row *models.LegalCase, page pages.Dossier) (pages.D
 	if page.Tasks, err = tasksOf(r, row); err != nil {
 		return page, err
 	}
-	page.Activity, err = timeline(r, row)
+	if page.Activity, err = timeline(r, row); err != nil {
+		return page, err
+	}
+	page.StallPeriods, err = stagnation.DossierSection(r, row)
 
 	return page, err
 }

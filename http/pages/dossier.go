@@ -131,6 +131,7 @@ type Dossier struct {
 	Deadlines            []DeadlineRow   `json:"deadlines"`
 	Tasks                []TaskRow       `json:"tasks"`
 	Activity             []ActivityRow   `json:"activity"`
+	StallPeriods         *StallPeriods   `json:"stall_periods"`
 }
 
 // Component is the page file under resources/js/pages.

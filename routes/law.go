@@ -6,6 +6,7 @@ import (
 	"github.com/luisfelipeluis49/actaz/handlers/calculators"
 	"github.com/luisfelipeluis49/actaz/handlers/cases"
 	"github.com/luisfelipeluis49/actaz/handlers/credentials"
+	"github.com/luisfelipeluis49/actaz/handlers/stagnation"
 )
 
 // registerLawRoutes registers the law vertical's routes. It runs inside the
@@ -14,6 +15,7 @@ func registerLawRoutes(route *routing.Router) {
 	registerCalculatorRoutes(route)
 	registerVaultRoutes(route)
 	registerCaseRoutes(route)
+	registerStagnationRoutes(route)
 }
 
 func registerCalculatorRoutes(route *routing.Router) {
@@ -46,4 +48,14 @@ func registerCaseRoutes(route *routing.Router) {
 	route.Put("/erp/juridico/cases/{id}/desfecho", cases.UpdateOutcome)
 	route.Post("/erp/juridico/cases/{id}/levantamento-sigilo", cases.LiftSecrecy)
 	route.Post("/erp/juridico/cases/{id}/liberacao", cases.Release)
+}
+
+func registerStagnationRoutes(route *routing.Router) {
+	route.Get("/erp/juridico/processos-parados", stagnation.Index)
+	route.Post("/erp/juridico/processos-parados/{id}/descarte", stagnation.Dismiss)
+	route.Get("/erp/juridico/processos-parados/regras", stagnation.Rules)
+	route.Post("/erp/juridico/processos-parados/regras", stagnation.StoreRule)
+	route.Put("/erp/juridico/processos-parados/regras/{id}", stagnation.UpdateRule)
+	route.Delete("/erp/juridico/processos-parados/regras/{id}", stagnation.DestroyRule)
+	route.Put("/erp/juridico/cases/{id}/prazos-legais-paralisacao", stagnation.UpdateStallPeriods)
 }

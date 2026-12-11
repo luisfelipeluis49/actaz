@@ -152,19 +152,19 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `src/services/site_theme.rs` | 635 | `all_non_default_presets_pass_wcag_aa_contrast` | SITE | domain |  | support/sitetheme/sitetheme_test.go::TestAllNonDefaultPresetsPassWCAGAAContrast |
 | `src/services/site_theme.rs` | 673 | `custom_hex_validation_rejects_css_injection_and_low_contrast` | SITE | domain |  | support/sitetheme/sitetheme_test.go::TestCustomHexValidationRejectsCSSInjectionAndLowContrast |
 | `src/services/site_theme.rs` | 721 | `decompression_bomb_png_is_rejected_before_pixel_allocation` | SITE | domain |  | support/sitetheme/sitetheme_test.go::TestADecompressionBombPNGIsRejectedBeforePixelAllocation |
-| `src/services/stall_periods.rs` | 326 | `years_end_on_the_same_day_number_or_the_next_day_when_it_is_missing` | LAW-DEADLINES | domain |  | |
-| `src/services/stall_periods.rs` | 336 | `art_485_ii_alerts_at_300_and_365_days_without_movement_in_the_knowledge_phase` | LAW-DEADLINES | domain |  | |
-| `src/services/stall_periods.rs` | 359 | `art_485_ii_needs_an_active_judicial_case_in_the_knowledge_phase` | LAW-DEADLINES | domain |  | |
-| `src/services/stall_periods.rs` | 387 | `art_485_iii_alerts_at_20_and_30_days_of_a_pending_plaintiff_act` | LAW-DEADLINES | domain |  | |
-| `src/services/stall_periods.rs` | 411 | `the_issue_example_milestone_08_03_2027` | LAW-DEADLINES | domain |  | |
-| `src/services/stall_periods.rs` | 424 | `suspension_alerts_at_330_days_and_at_one_year` | LAW-DEADLINES | domain |  | |
+| `src/services/stall_periods.rs` | 326 | `years_end_on_the_same_day_number_or_the_next_day_when_it_is_missing` | LAW-DEADLINES | domain | `support/stallperiods/stallperiods_test.go::TestYearsEndOnTheSameDayNumberOrTheNextDayWhenItIsMissing` |  |
+| `src/services/stall_periods.rs` | 336 | `art_485_ii_alerts_at_300_and_365_days_without_movement_in_the_knowledge_phase` | LAW-DEADLINES | domain | `support/stallperiods/stallperiods_test.go::TestArt485IiAlertsAt300And365DaysWithoutMovementInTheKnowledgePhase` |  |
+| `src/services/stall_periods.rs` | 359 | `art_485_ii_needs_an_active_judicial_case_in_the_knowledge_phase` | LAW-DEADLINES | domain | `support/stallperiods/stallperiods_test.go::TestArt485IiNeedsAnActiveJudicialCaseInTheKnowledgePhase` |  |
+| `src/services/stall_periods.rs` | 387 | `art_485_iii_alerts_at_20_and_30_days_of_a_pending_plaintiff_act` | LAW-DEADLINES | domain | `support/stallperiods/stallperiods_test.go::TestArt485IiiAlertsAt20And30DaysOfAPendingPlaintiffAct` |  |
+| `src/services/stall_periods.rs` | 411 | `the_issue_example_milestone_08_03_2027` | LAW-DEADLINES | domain | `support/stallperiods/stallperiods_test.go::TestTheIssueExampleMilestone08032027` |  |
+| `src/services/stall_periods.rs` | 424 | `suspension_alerts_at_330_days_and_at_one_year` | LAW-DEADLINES | domain | `support/stallperiods/stallperiods_test.go::TestSuspensionAlertsAt330DaysAndAtOneYear` |  |
 | `src/services/stall_periods.rs` | 446 | `prescription_alerts_at_180_90_and_30_days_before_one_year_plus_n` | LAW-DEADLINES | domain |  | |
-| `src/services/stall_periods.rs` | 461 | `tax_enforcement_defaults_to_five_years_and_others_need_n` | LAW-DEADLINES | domain |  | |
-| `src/services/stall_periods.rs` | 478 | `enforcement_alerts_keep_running_while_the_case_is_suspended_or_archived` | LAW-DEADLINES | domain |  | |
-| `src/services/stall_periods.rs` | 497 | `art_921_cases_started_before_lei_14195_get_a_warning_instead_of_alerts` | LAW-DEADLINES | domain |  | |
-| `src/services/stall_periods.rs` | 511 | `tax_enforcement_is_not_affected_by_lei_14195` | LAW-DEADLINES | domain |  | |
-| `src/services/stall_periods.rs` | 521 | `a_missing_start_date_still_alerts_but_asks_for_it` | LAW-DEADLINES | domain |  | |
-| `src/services/stall_periods.rs` | 530 | `no_milestone_no_enforcement_alerts` | LAW-DEADLINES | domain |  | |
+| `src/services/stall_periods.rs` | 461 | `tax_enforcement_defaults_to_five_years_and_others_need_n` | LAW-DEADLINES | domain | `support/stallperiods/stallperiods_test.go::TestTaxEnforcementDefaultsToFiveYearsAndOthersNeedN` |  |
+| `src/services/stall_periods.rs` | 478 | `enforcement_alerts_keep_running_while_the_case_is_suspended_or_archived` | LAW-DEADLINES | domain | `support/stallperiods/stallperiods_test.go::TestEnforcementAlertsKeepRunningWhileTheCaseIsSuspendedOrArchived` |  |
+| `src/services/stall_periods.rs` | 497 | `art_921_cases_started_before_lei_14195_get_a_warning_instead_of_alerts` | LAW-DEADLINES | domain | `support/stallperiods/stallperiods_test.go::TestArt921CasesStartedBeforeLei14195GetAWarningInsteadOfAlerts` |  |
+| `src/services/stall_periods.rs` | 511 | `tax_enforcement_is_not_affected_by_lei_14195` | LAW-DEADLINES | domain | `support/stallperiods/stallperiods_test.go::TestTaxEnforcementIsNotAffectedByLei14195` |  |
+| `src/services/stall_periods.rs` | 521 | `a_missing_start_date_still_alerts_but_asks_for_it` | LAW-DEADLINES | domain | `support/stallperiods/stallperiods_test.go::TestAMissingStartDateStillAlertsButAsksForIt` |  |
+| `src/services/stall_periods.rs` | 530 | `no_milestone_no_enforcement_alerts` | LAW-DEADLINES | domain | `support/stallperiods/stallperiods_test.go::TestNoMilestoneNoEnforcementAlerts` |  |
 | `src/services/timesheets.rs` | 172 | `strict_duration_formats_and_bounds` | ADM-BILLING | domain |  | |
 | `src/services/timesheets.rs` | 189 | `half_up_amount_rounding_uses_integer_math` | ADM-BILLING | domain |  | |
 | `src/services/timesheets.rs` | 196 | `csv_cells_escape_formula_prefixes_and_quotes` | ADM-BILLING | domain |  | |
@@ -1157,37 +1157,37 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/site_theme.rs` | 218 | `validation_rejects_bad_contrast_invalid_hex_keys_and_stale_revision` | SITE | 422 |  | tests/feature/site_theme_test.go::TestThemeValidationRejectsBadContrastInvalidHexKeysAndStaleRevision |
 | `tests/site_theme.rs` | 370 | `logo_upload_enforces_csrf_rejects_svg_and_bad_images_strips_exif_and_isolates_by_host` | SITE | RBAC 403 | IDOR, 422, contract | tests/feature/site_theme_test.go::TestLogoUploadRejectsCrossSiteSvgAndBadImagesStripsMetadataAndIsolatesByHost |
 | `tests/site_theme.rs` | 538 | `csrf_token_mismatch_message_matches_the_frontend_error_page` | SITE | domain |  | tests/feature/site_theme_test.go::TestCSRFTokenMismatchMessageMatchesTheFrontendErrorPage |
-| `tests/stagnation_alerts.rs` | 166 | `the_page_needs_login_and_law_cases_view` | LAW-CASES | RBAC 403 |  | |
-| `tests/stagnation_alerts.rs` | 179 | `mine_lists_the_users_alerts_and_all_lists_every_visible_one` | LAW-CASES | contract |  | |
-| `tests/stagnation_alerts.rs` | 217 | `sealed_cases_and_other_firms_alerts_are_never_listed` | LAW-CASES | contract |  | |
-| `tests/stagnation_alerts.rs` | 240 | `the_dashboard_shows_the_users_open_alerts` | LAW-CASES | contract |  | |
-| `tests/stagnation_alerts.rs` | 274 | `the_responsible_lawyer_dismisses_with_a_reason_and_snooze` | LAW-CASES | 422 |  | |
-| `tests/stagnation_alerts.rs` | 328 | `dismissing_needs_manage_or_being_responsible` | LAW-CASES | RBAC 403 |  | |
-| `tests/stagnation_alerts.rs` | 359 | `other_firms_and_sealed_alerts_return_404` | LAW-CASES | IDOR |  | |
+| `tests/stagnation_alerts.rs` | 166 | `the_page_needs_login_and_law_cases_view` | LAW-CASES | RBAC 403 | `tests/feature/stagnation_alerts_test.go::TestThePageNeedsLoginAndLawCasesView` |  |
+| `tests/stagnation_alerts.rs` | 179 | `mine_lists_the_users_alerts_and_all_lists_every_visible_one` | LAW-CASES | contract | `tests/feature/stagnation_alerts_test.go::TestMineListsTheUsersAlertsAndAllListsEveryVisibleOne` |  |
+| `tests/stagnation_alerts.rs` | 217 | `sealed_cases_and_other_firms_alerts_are_never_listed` | LAW-CASES | contract | `tests/feature/stagnation_alerts_test.go::TestSealedCasesAndOtherFirmsAlertsAreNeverListed` |  |
+| `tests/stagnation_alerts.rs` | 240 | `the_dashboard_shows_the_users_open_alerts` | LAW-CASES | contract | `tests/feature/stagnation_alerts_test.go::TestTheDashboardShowsTheUsersOpenAlerts` |  |
+| `tests/stagnation_alerts.rs` | 274 | `the_responsible_lawyer_dismisses_with_a_reason_and_snooze` | LAW-CASES | 422 | `tests/feature/stagnation_alerts_test.go::TestTheResponsibleLawyerDismissesWithAReasonAndSnooze` |  |
+| `tests/stagnation_alerts.rs` | 328 | `dismissing_needs_manage_or_being_responsible` | LAW-CASES | RBAC 403 | `tests/feature/stagnation_alerts_test.go::TestDismissingNeedsManageOrBeingResponsible` |  |
+| `tests/stagnation_alerts.rs` | 359 | `other_firms_and_sealed_alerts_return_404` | LAW-CASES | IDOR | `tests/feature/stagnation_alerts_test.go::TestOtherFirmsAndSealedAlertsReturn404` |  |
 | `tests/stagnation_alerts.rs` | 386 | `rules_need_law_stagnation_manage` | LAW-CASES | RBAC 403 | contract | |
-| `tests/stagnation_alerts.rs` | 410 | `admins_add_update_and_delete_area_overrides` | LAW-CASES | 422 |  | |
+| `tests/stagnation_alerts.rs` | 410 | `admins_add_update_and_delete_area_overrides` | LAW-CASES | 422 | `tests/feature/stagnation_rules_test.go::TestAdminsAddUpdateAndDeleteAreaOverrides` |  |
 | `tests/stagnation_alerts.rs` | 482 | `another_firms_rules_return_404` | LAW-CASES | IDOR | contract | |
-| `tests/stagnation_job.rs` | 67 | `a_case_without_anything_else_moved_when_it_was_registered` | LAW-CASES | domain |  | |
-| `tests/stagnation_job.rs` | 76 | `every_source_counts_as_movement` | LAW-CASES | domain |  | |
-| `tests/stagnation_job.rs` | 262 | `future_moments_and_own_alert_logs_are_not_movement` | LAW-CASES | domain |  | |
-| `tests/stagnation_job.rs` | 314 | `movement_dates_are_sao_paulo_dates` | LAW-CASES | domain |  | |
-| `tests/stagnation_job.rs` | 351 | `the_firm_default_alerts_from_the_threshold_day_on` | LAW-CASES | domain |  | |
-| `tests/stagnation_job.rs` | 373 | `a_practice_area_override_beats_the_firm_default` | LAW-CASES | domain |  | |
-| `tests/stagnation_job.rs` | 404 | `without_any_rule_a_firm_gets_no_alerts` | LAW-CASES | domain |  | |
-| `tests/stagnation_job.rs` | 416 | `only_active_cases_alert` | LAW-CASES | domain |  | |
-| `tests/stagnation_job.rs` | 428 | `the_job_is_idempotent_and_keeps_its_alert_open` | LAW-CASES | domain |  | |
-| `tests/stagnation_job.rs` | 471 | `movement_resolves_the_open_alert` | LAW-CASES | domain |  | |
-| `tests/stagnation_job.rs` | 503 | `closing_the_case_or_raising_the_threshold_resolves_the_alert` | LAW-CASES | domain |  | |
-| `tests/stagnation_job.rs` | 525 | `a_dismissed_alert_does_not_come_back_until_movement` | LAW-CASES | domain |  | |
-| `tests/stagnation_job.rs` | 562 | `a_snoozed_alert_comes_back_when_the_snooze_ends` | LAW-CASES | domain |  | |
-| `tests/stall_periods.rs` | 126 | `art_485_ii_alerts_at_300_then_365_days_without_a_firm_rule` | LAW-DEADLINES | domain |  | |
-| `tests/stall_periods.rs` | 161 | `a_dismissal_silences_only_its_own_stage` | LAW-DEADLINES | domain |  | |
-| `tests/stall_periods.rs` | 186 | `art_485_iii_alerts_while_an_act_is_pending_on_the_plaintiff` | LAW-DEADLINES | domain |  | |
-| `tests/stall_periods.rs` | 216 | `enforcement_alerts_run_on_suspended_and_archived_cases_and_ignore_movement` | LAW-DEADLINES | domain |  | |
-| `tests/stall_periods.rs` | 264 | `art_921_cases_started_before_lei_14195_get_no_alerts` | LAW-DEADLINES | contract |  | |
-| `tests/stall_periods.rs` | 287 | `alert_logs_hold_no_case_text` | LAW-DEADLINES | contract |  | |
-| `tests/stall_periods.rs` | 321 | `the_case_page_edits_the_fields_and_it_is_not_movement` | LAW-DEADLINES | contract |  | |
-| `tests/stall_periods.rs` | 373 | `validation_messages_are_pt_br` | LAW-DEADLINES | 422 |  | |
+| `tests/stagnation_job.rs` | 67 | `a_case_without_anything_else_moved_when_it_was_registered` | LAW-CASES | domain | `tests/feature/stagnation_job_test.go::TestACaseWithoutAnythingElseMovedWhenItWasRegistered` |  |
+| `tests/stagnation_job.rs` | 76 | `every_source_counts_as_movement` | LAW-CASES | domain | `tests/feature/stagnation_job_test.go::TestEverySourceCountsAsMovement` |  |
+| `tests/stagnation_job.rs` | 262 | `future_moments_and_own_alert_logs_are_not_movement` | LAW-CASES | domain | `tests/feature/stagnation_job_test.go::TestFutureMomentsAndOwnAlertLogsAreNotMovement` |  |
+| `tests/stagnation_job.rs` | 314 | `movement_dates_are_sao_paulo_dates` | LAW-CASES | domain | `tests/feature/stagnation_job_test.go::TestMovementDatesAreSaoPauloDates` |  |
+| `tests/stagnation_job.rs` | 351 | `the_firm_default_alerts_from_the_threshold_day_on` | LAW-CASES | domain | `tests/feature/stagnation_sweep_test.go::TestTheFirmDefaultAlertsFromTheThresholdDayOn` |  |
+| `tests/stagnation_job.rs` | 373 | `a_practice_area_override_beats_the_firm_default` | LAW-CASES | domain | `tests/feature/stagnation_sweep_test.go::TestAPracticeAreaOverrideBeatsTheFirmDefault` |  |
+| `tests/stagnation_job.rs` | 404 | `without_any_rule_a_firm_gets_no_alerts` | LAW-CASES | domain | `tests/feature/stagnation_sweep_test.go::TestWithoutAnyRuleAFirmGetsNoAlerts` |  |
+| `tests/stagnation_job.rs` | 416 | `only_active_cases_alert` | LAW-CASES | domain | `tests/feature/stagnation_sweep_test.go::TestOnlyActiveCasesAlert` |  |
+| `tests/stagnation_job.rs` | 428 | `the_job_is_idempotent_and_keeps_its_alert_open` | LAW-CASES | domain | `tests/feature/stagnation_sweep_test.go::TestTheJobIsIdempotentAndKeepsItsAlertOpen` |  |
+| `tests/stagnation_job.rs` | 471 | `movement_resolves_the_open_alert` | LAW-CASES | domain | `tests/feature/stagnation_sweep_test.go::TestMovementResolvesTheOpenAlert` |  |
+| `tests/stagnation_job.rs` | 503 | `closing_the_case_or_raising_the_threshold_resolves_the_alert` | LAW-CASES | domain | `tests/feature/stagnation_sweep_test.go::TestClosingTheCaseOrRaisingTheThresholdResolvesTheAlert` |  |
+| `tests/stagnation_job.rs` | 525 | `a_dismissed_alert_does_not_come_back_until_movement` | LAW-CASES | domain | `tests/feature/stagnation_sweep_test.go::TestADismissedAlertDoesNotComeBackUntilMovement` |  |
+| `tests/stagnation_job.rs` | 562 | `a_snoozed_alert_comes_back_when_the_snooze_ends` | LAW-CASES | domain | `tests/feature/stagnation_sweep_test.go::TestASnoozedAlertComesBackWhenTheSnoozeEnds` |  |
+| `tests/stall_periods.rs` | 126 | `art_485_ii_alerts_at_300_then_365_days_without_a_firm_rule` | LAW-DEADLINES | domain | `tests/feature/stall_periods_test.go::TestArt485IiAlertsAt300Then365DaysWithoutAFirmRule` |  |
+| `tests/stall_periods.rs` | 161 | `a_dismissal_silences_only_its_own_stage` | LAW-DEADLINES | domain | `tests/feature/stall_periods_test.go::TestADismissalSilencesOnlyItsOwnStage` |  |
+| `tests/stall_periods.rs` | 186 | `art_485_iii_alerts_while_an_act_is_pending_on_the_plaintiff` | LAW-DEADLINES | domain | `tests/feature/stall_periods_test.go::TestArt485IiiAlertsWhileAnActIsPendingOnThePlaintiff` |  |
+| `tests/stall_periods.rs` | 216 | `enforcement_alerts_run_on_suspended_and_archived_cases_and_ignore_movement` | LAW-DEADLINES | domain | `tests/feature/stall_periods_test.go::TestEnforcementAlertsRunOnSuspendedAndArchivedCasesAndIgnoreMovement` |  |
+| `tests/stall_periods.rs` | 264 | `art_921_cases_started_before_lei_14195_get_no_alerts` | LAW-DEADLINES | contract | `tests/feature/stall_periods_test.go::TestArt921CasesStartedBeforeLei14195GetNoAlerts` |  |
+| `tests/stall_periods.rs` | 287 | `alert_logs_hold_no_case_text` | LAW-DEADLINES | contract | `tests/feature/stall_periods_test.go::TestAlertLogsHoldNoCaseText` |  |
+| `tests/stall_periods.rs` | 321 | `the_case_page_edits_the_fields_and_it_is_not_movement` | LAW-DEADLINES | contract | `tests/feature/stall_periods_test.go::TestTheCasePageEditsTheFieldsAndItIsNotMovement` |  |
+| `tests/stall_periods.rs` | 373 | `validation_messages_are_pt_br` | LAW-DEADLINES | 422 | `tests/feature/stall_periods_test.go::TestValidationMessagesArePtBr` |  |
 | `tests/stall_periods.rs` | 400 | `editing_needs_manage_and_other_firms_get_404` | LAW-DEADLINES | RBAC 403 | IDOR | |
 | `tests/strict_secrecy.rs` | 230 | `a_partner_off_the_list_gets_404_everywhere_on_a_strict_case` | LAW-CASES | IDOR | contract | |
 | `tests/strict_secrecy.rs` | 329 | `partners_still_see_sealed_cases_that_are_not_strict` | LAW-CASES | contract | `tests/feature/strict_secrecy_test.go::TestPartnersStillSeeSealedCasesThatAreNotStrict` |  |
