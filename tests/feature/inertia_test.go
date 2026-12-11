@@ -33,8 +33,8 @@ func TestTheRootViewCarriesThePageObjectAndTheBuiltAssets(t *testing.T) {
 }
 
 func TestEveryPageReceivesTheSharedPropsOfAGuest(t *testing.T) {
-	client := tests.New(t, laraveltest.Env(map[string]string{"APP_NAME": "ActaZ"}))
-	year := time.Now().In(location(t)).Year()
+	client := tests.New(t, laraveltest.Env(map[string]string{"APP_NAME": "ActaZ"})).Freeze()
+	year := client.Now().In(location(t)).Year()
 
 	client.Get("/").AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
 		props.Equals("errors", map[string]any{}).
