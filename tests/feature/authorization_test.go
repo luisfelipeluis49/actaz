@@ -6,7 +6,7 @@ import (
 
 	"go.laravel.com/auth"
 	fw "go.laravel.com/config"
-	"go.laravel.com/laraveltest"
+	"go.laravel.com/db"
 	"go.laravel.com/model"
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
@@ -16,72 +16,80 @@ import (
 	"github.com/luisfelipeluis49/actaz/tests"
 )
 
-// asJSON makes the client ask for JSON, as an API client does.
-func asJSON(c *laraveltest.Client) *laraveltest.Client {
-	return c.WithHeader("Accept", "application/json")
+func suspension(revision int64) map[string]any {
+	return map[string]any{"revision": revision, "reason": "Férias prolongadas"}
 }
 
 func suspendPath(memberID int64) string {
 	return fmt.Sprintf("/adm/users/%d/suspender", memberID)
 }
 
-func suspension(revision int64) map[string]any {
-	return map[string]any{"revision": revision, "reason": "Férias prolongadas"}
+// suspendTarget creates the member to suspend in the given firm.
+func suspendTarget(_ testing.TB, firm *tests.Firm) tests.Target {
+	member := firm.Staff().Membership
+
+	return tests.Target{ID: member.ID, Body: suspension(member.Revision)}
 }
 
-func TestAGuestGets401OnAProtectedJSONRoute(t *testing.T) {
-	client := asJSON(seeded(t))
-	member := membershipOf(t, client, userNamed(t, client, demoCollaborator))
-
-	client.PostJSON(suspendPath(member.ID), suspension(member.Revision)).AssertUnauthorized()
-}
-
-func TestAMemberWithoutThePermissionGets403(t *testing.T) {
-	client := seeded(t)
-	collaborator := userNamed(t, client, demoCollaborator)
-	member := membershipOf(t, client, collaborator)
-
-	asJSON(client.ActingAs(&collaborator)).
-		PostJSON(suspendPath(member.ID), suspension(member.Revision)).AssertForbidden()
-}
-
-func TestAnotherFirmsMemberAnswersLikeAnIDThatDoesNotExist(t *testing.T) {
-	client := seeded(t)
-	rival := otherFirm(t, client)
-	admin := userNamed(t, client, demoAdmin)
-	acting := asJSON(client.ActingAs(&admin))
-
-	foreign := acting.PostJSON(suspendPath(rival.Member.ID), suspension(1)).AssertNotFound()
-	missing := acting.PostJSON(suspendPath(999_999), suspension(1)).AssertNotFound()
-
-	if foreign.Body != missing.Body {
-		t.Fatalf("a foreign member answers %q, a missing one %q", foreign.Body, missing.Body)
+// memberState is what a refused suspension must leave untouched.
+func memberState(t testing.TB, firm *tests.Firm, id int64) any {
+	member, err := model.Find[models.FirmUser](firm.Client.Context(), id)
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	client.AssertDatabaseHas("firm_user", map[string]any{"id": rival.Member.ID, "status": "ativo"})
+	return member
+}
+
+// The matrix is the whole guest, no-permission, wrong-firm and permitted
+// contract of a route in one row.
+func TestTheMemberRoutesObeyTheSecurityMatrix(t *testing.T) {
+	tests.RunSecurityMatrix(t, []tests.Endpoint{{
+		Name:       "suspend a member",
+		Method:     tests.MethodPost,
+		Path:       "/adm/users/{id}/suspender",
+		Permission: policies.PermissionManageUsers,
+		Create:     suspendTarget,
+		State:      memberState,
+	}})
+}
+
+func TestAnotherFirmsMemberIsNotSuspended(t *testing.T) {
+	t.Parallel()
+
+	mine, theirs := tests.TwoFirms(t)
+	foreign := theirs.Staff().Membership
+
+	acting := tests.JSON(mine.Admin().Client())
+	tests.AssertNotFound(t,
+		acting.PostJSON(suspendPath(foreign.ID), suspension(foreign.Revision)),
+		acting.PostJSON(suspendPath(999_999_999), suspension(1)))
+
+	mine.Client.AssertDatabaseHas("firm_user", db.Values{"id": foreign.ID, "status": models.MemberActive})
 }
 
 func TestSuspendingAMemberBumpsTheRevisionAndEndsTheirAccess(t *testing.T) {
-	client := seeded(t)
-	admin := userNamed(t, client, demoAdmin)
-	collaborator := userNamed(t, client, demoCollaborator)
-	member := membershipOf(t, client, collaborator)
+	t.Parallel()
 
-	client.ActingAs(&admin).Post(suspendPath(member.ID), nil).AssertInvalid("revision")
-	client.ActingAs(&admin).PostJSON(suspendPath(member.ID), suspension(member.Revision)).
-		AssertRedirect("/adm/users")
+	firm := tests.NewFirm(t)
+	admin, staff := firm.Admin(), firm.Staff()
+	member := staff.Membership
 
-	client.AssertDatabaseHas("firm_user", map[string]any{"id": member.ID, "status": "suspenso", "revision": 2})
-	client.NewBrowser().Post("/login", login(demoCollaborator, demoPassword)).AssertGuest()
-	client.ActingAs(&collaborator).Get("/erp").AssertForbidden()
+	admin.Client().Post(suspendPath(member.ID), nil).AssertInvalid("revision")
+	admin.Client().PostJSON(suspendPath(member.ID), suspension(member.Revision)).AssertRedirect("/adm/users")
+
+	firm.Client.AssertDatabaseHas("firm_user", db.Values{"id": member.ID, "status": "suspenso", "revision": 2})
+	firm.Guest().Post("/login", login(staff.User.Email, tests.Password)).AssertGuest()
+	staff.Client().Get("/erp").AssertForbidden()
 }
 
 func TestASuspensionWithAStaleRevisionIsRefused(t *testing.T) {
-	client := seeded(t)
-	admin := userNamed(t, client, demoAdmin)
-	member := membershipOf(t, client, userNamed(t, client, demoCollaborator))
+	t.Parallel()
 
-	client.ActingAs(&admin).PostJSON(suspendPath(member.ID), suspension(member.Revision+5)).
+	firm := tests.NewFirm(t)
+	member := firm.Staff().Membership
+
+	firm.Admin().Client().PostJSON(suspendPath(member.ID), suspension(member.Revision+5)).
 		AssertInvalidMessage("member", "Os dados deste membro foram alterados em outra aba. Atualize a página e tente novamente.")
 }
 
@@ -102,47 +110,57 @@ func userRoutes(route *routing.Router, _ *fw.Config) {
 
 func userPath(id int64) string { return fmt.Sprintf("/_test/users/%d", id) }
 
+// userFirms returns two firms of an application that serves /_test/users/{user}.
+func userFirms(t *testing.T) (*tests.Firm, *tests.Firm) {
+	t.Helper()
+
+	mine := tests.FirmIn(t, tests.NewWithRoutes(t, userRoutes))
+
+	return mine, mine.Another()
+}
+
 func TestAUserOfAnotherFirmIsNotFoundForAnAdministrator(t *testing.T) {
-	client := tests.NewWithRoutes(t, userRoutes).Seed()
-	rival := otherFirm(t, client)
-	admin := userNamed(t, client, demoAdmin)
-	acting := asJSON(client.ActingAs(&admin))
+	t.Parallel()
 
-	foreign := acting.Get(userPath(rival.Admin.ID)).AssertNotFound()
-	missing := acting.Get(userPath(999_999)).AssertNotFound()
+	mine, theirs := userFirms(t)
+	acting := tests.JSON(mine.Admin().Client())
 
-	if foreign.Body != missing.Body {
-		t.Fatalf("a foreign user answers %q, a missing one %q", foreign.Body, missing.Body)
-	}
+	tests.AssertNotFound(t, acting.Get(userPath(theirs.Admin().User.ID)), acting.Get(userPath(999_999_999)))
 }
 
 func TestOnlyTeamManagersAndTheUserThemselvesSeeAUser(t *testing.T) {
-	client := tests.NewWithRoutes(t, userRoutes).Seed()
-	admin := userNamed(t, client, demoAdmin)
-	collaborator := userNamed(t, client, demoCollaborator)
+	t.Parallel()
 
-	asJSON(client.ActingAs(&admin)).Get(userPath(collaborator.ID)).AssertOK()
-	asJSON(client.ActingAs(&collaborator)).Get(userPath(collaborator.ID)).AssertOK()
-	asJSON(client.ActingAs(&collaborator)).Get(userPath(admin.ID)).AssertNotFound()
+	firm, _ := userFirms(t)
+	admin, staff := firm.Admin(), firm.Staff()
+
+	tests.JSON(admin.Client()).Get(userPath(staff.User.ID)).AssertOK()
+	tests.JSON(staff.Client()).Get(userPath(staff.User.ID)).AssertOK()
+	tests.JSON(staff.Client()).Get(userPath(admin.User.ID)).AssertNotFound()
 }
 
 func TestAUserResponseNeverCarriesTheHashOrTheRememberToken(t *testing.T) {
-	client := tests.NewWithRoutes(t, userRoutes).Seed()
-	admin := userNamed(t, client, demoAdmin)
-	collaborator := userNamed(t, client, demoCollaborator)
-	setColumn(t, client, "users", collaborator.ID, "remember_token", "segredo-do-token")
+	t.Parallel()
 
-	asJSON(client.ActingAs(&admin)).Get(userPath(collaborator.ID)).AssertOK().
-		AssertDontSee(collaborator.Password).AssertDontSee("segredo-do-token").
+	firm, _ := userFirms(t)
+	staff := firm.Staff()
+	setColumn(t, firm.Client, "users", staff.User.ID, "remember_token", "segredo-do-token")
+
+	res := tests.JSON(firm.Admin().Client()).Get(userPath(staff.User.ID)).AssertOK().
+		AssertDontSee(staff.User.Password).AssertDontSee("segredo-do-token").
 		AssertDontSee(`"password"`).AssertDontSee("remember_token")
+	tests.AssertNoLeak(t, res, "password", "remember_token", staff.User.Password, "segredo-do-token")
 }
 
 func TestInertiaPropsNeverCarryTheHashOrTheRememberToken(t *testing.T) {
-	client := seeded(t)
-	admin := userNamed(t, client, demoAdmin)
-	setColumn(t, client, "users", admin.ID, "remember_token", "segredo-do-token")
+	t.Parallel()
 
-	client.ActingAs(&admin).Get("/erp").AssertOK().
+	firm := tests.NewFirm(t)
+	admin := firm.Admin()
+	setColumn(t, firm.Client, "users", admin.User.ID, "remember_token", "segredo-do-token")
+
+	res := admin.Client().Get("/erp").AssertOK().
 		AssertPropMissing("auth.user.password").AssertPropMissing("auth.user.remember_token").
-		AssertDontSee(admin.Password).AssertDontSee("segredo-do-token")
+		AssertDontSee(admin.User.Password).AssertDontSee("segredo-do-token")
+	tests.AssertNoLeak(t, res, "password", "remember_token", admin.User.Password, "segredo-do-token")
 }

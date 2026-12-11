@@ -15,7 +15,7 @@ import (
 )
 
 func TestACrossSiteFormWithoutATokenIsRefusedWithTheCSRFAnswer(t *testing.T) {
-	client := asJSON(seeded(t)).WithHeader("Sec-Fetch-Site", "cross-site")
+	client := tests.JSON(seeded(t)).WithHeader("Sec-Fetch-Site", "cross-site")
 
 	client.Post("/login", login(demoAdmin, demoPassword)).
 		AssertForbidden().
@@ -74,7 +74,7 @@ func flashRoutes(route *routing.Router, _ *fw.Config) {
 }
 
 func TestTheFlashMessageIsShownOnceThenGone(t *testing.T) {
-	client := visiting(t, tests.NewWithRoutes(t, flashRoutes))
+	client := tests.Visit(tests.NewWithRoutes(t, flashRoutes))
 
 	client.Post("/_test/flash", url.Values{}).AssertInertia("Auth/Login").AssertProp("status", "Salvo.")
 	client.Get("/login").AssertInertia("Auth/Login").AssertProp("status", nil)
