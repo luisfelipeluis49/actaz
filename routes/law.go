@@ -36,10 +36,13 @@ func registerCaseRoutes(route *routing.Router) {
 	route.Get("/erp/juridico/processos", cases.Index)
 	route.Get("/erp/juridico/processos/novo", cases.Create)
 	route.Post("/erp/juridico/processos", cases.Store)
+	route.Get("/erp/juridico/cases/{id}", cases.Show)
 	route.Get("/erp/juridico/cases/{id}/editar", cases.Edit)
 	route.Put("/erp/juridico/cases/{id}", cases.Update)
 	route.Put("/erp/juridico/cases/{id}/confidencialidade", cases.UpdateConfidentiality)
 	route.Post("/erp/juridico/cases/{id}/membros", cases.AddMember)
 	route.Delete("/erp/juridico/cases/{id}/membros/{user_id}", cases.RemoveMember)
 	route.Put("/erp/juridico/cases/{id}/sigilo-estrito", cases.SetStrict)
+	route.Post("/erp/juridico/cases/{id}/levantamento-sigilo", cases.LiftSecrecy)
+	route.Post("/erp/juridico/cases/{id}/liberacao", cases.Release)
 }

@@ -51,6 +51,19 @@ func UpdateCase(c *models.LegalCase) auth.Ability[models.User] {
 	}
 }
 
+// LiftSecrecy records the lifting of a sealed case's secrecy and releases it to
+// the firm (#81 F6): editing the case and managing sealed cases, on a sealed case
+// the member may see.
+func LiftSecrecy(c *models.LegalCase) auth.Ability[models.User] {
+	return func(ctx context.Context, user *models.User) error {
+		if !c.IsSealed || !tenancy.Can(ctx, PermissionSealedManage) {
+			return auth.Deny("Você não tem permissão para esta ação.")
+		}
+
+		return UpdateCase(c)(ctx, user)
+	}
+}
+
 // ManageCaseMembers edits the allow-list: `law.cases.sealed.manage` on a case
 // the member may see (handlers load it with FindVisible first, so a non-member
 // gets 404).

@@ -1094,7 +1094,7 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/sealed_cases.rs` | 401 | `a_sealed_cases_deadline_keeps_the_court_from_its_encrypted_cnj_number` | LAW-CASES | contract |  | |
 | `tests/sealed_cases.rs` | 419 | `the_agenda_hides_items_linked_to_sealed_cases` | LAW-CASES | IDOR | 422, contract | |
 | `tests/sealed_cases.rs` | 496 | `a_member_without_sealed_manage_edits_without_unsealing` | LAW-CASES | contract | `tests/feature/sealed_cases_test.go::TestAMemberWithoutSealedManageEditsWithoutUnsealing` |  |
-| `tests/sealed_cases.rs` | 536 | `unsealing_restores_plain_columns_and_keeps_the_allow_list` | LAW-CASES | contract |  | |
+| `tests/sealed_cases.rs` | 536 | `unsealing_restores_plain_columns_and_keeps_the_allow_list` | LAW-CASES | contract | `tests/feature/dossier_test.go::TestUnsealingRestoresPlainColumnsAndKeepsTheAllowList` |  |
 | `tests/sealed_cases.rs` | 575 | `the_allow_list_is_managed_with_the_sealed_manage_permission` | LAW-CASES | RBAC 403 | IDOR, 422, contract | |
 | `tests/sealed_cases.rs` | 625 | `partners_with_sealed_manage_see_every_sealed_case` | LAW-CASES | IDOR | `tests/feature/sealed_cases_test.go::TestPartnersWithSealedManageSeeEverySealedCase` |  |
 | `tests/sealed_cases.rs` | 680 | `only_sealed_managers_may_seal_a_case` | LAW-CASES | contract | `tests/feature/sealed_cases_test.go::TestOnlySealedManagersMaySealACase` |  |
