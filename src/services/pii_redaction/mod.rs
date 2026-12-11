@@ -6,11 +6,10 @@
 //! or `Serialize` implementation so it cannot leak by accident.
 
 pub mod factory;
-mod json;
 mod map;
-pub mod provider;
+mod provider;
 mod recognizers;
 mod request;
 
-pub use map::{Kind, PlaceholderMap, redact, restore};
+pub use map::{PlaceholderMap, redact, restore};
 pub use provider::RedactingProvider;

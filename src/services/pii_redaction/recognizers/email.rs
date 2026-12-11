@@ -51,9 +51,8 @@ fn around(text: &str, at: usize) -> Option<Span> {
 }
 
 fn valid_domain(domain: &str) -> bool {
-    let labels: Vec<&str> = domain.split('.').collect();
-    let tld_ok = labels
-        .last()
-        .is_some_and(|tld| tld.len() >= 2 && tld.bytes().all(|b| b.is_ascii_alphabetic()));
-    labels.len() >= 2 && tld_ok && labels.iter().all(|label| !label.is_empty() && !label.starts_with('-'))
+    let mut labels = domain.split('.');
+    let tld = labels.clone().next_back().unwrap_or_default();
+    let tld_ok = tld.len() >= 2 && tld.bytes().all(|b| b.is_ascii_alphabetic());
+    domain.contains('.') && tld_ok && labels.all(|label| !label.is_empty() && !label.starts_with('-'))
 }

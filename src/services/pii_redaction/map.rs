@@ -6,7 +6,7 @@ use super::recognizers::{self, Span};
 
 /// What a placeholder stands for. `Literal` escapes placeholder-shaped text that was already in the input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Kind {
+pub(super) enum Kind {
     Cpf,
     Cnpj,
     Oab,
@@ -50,14 +50,6 @@ pub struct PlaceholderMap {
 }
 
 impl PlaceholderMap {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.originals.is_empty()
-    }
-
     pub(super) fn original(&self, placeholder: &str) -> Option<&str> {
         self.originals.get(placeholder).map(String::as_str)
     }
@@ -92,14 +84,11 @@ pub fn redact(text: &str, map: &mut PlaceholderMap) -> String {
 /// Single pass: placeholders known to `map` become their original text. Unknown ones (a model invention)
 /// stay untouched, and restored text is never scanned again.
 pub fn restore(text: &str, map: &PlaceholderMap) -> String {
-    restore_with(text, map, |original| original.to_string())
+    restore_with(text, map, false)
 }
 
-/// Like [`restore`], with each original passed through `transform` (JSON string escaping).
-pub(super) fn restore_with(text: &str, map: &PlaceholderMap, transform: impl Fn(&str) -> String) -> String {
-    if map.is_empty() {
-        return text.to_string();
-    }
+/// Like [`restore`]; with `json_mode` each original is JSON string-escaped so structured output stays valid.
+pub(super) fn restore_with(text: &str, map: &PlaceholderMap, json_mode: bool) -> String {
     let mut out = String::with_capacity(text.len());
     let mut cursor = 0;
     for (start, end) in recognizers::placeholder_spans(text) {
@@ -107,9 +96,18 @@ pub(super) fn restore_with(text: &str, map: &PlaceholderMap, transform: impl Fn(
             continue;
         };
         out.push_str(&text[cursor..start]);
-        out.push_str(&transform(original));
+        push_original(&mut out, original, json_mode);
         cursor = end;
     }
     out.push_str(&text[cursor..]);
     out
+}
+
+fn push_original(out: &mut String, original: &str, json_mode: bool) {
+    if !json_mode {
+        out.push_str(original);
+        return;
+    }
+    let quoted = serde_json::to_string(original).unwrap_or_default();
+    out.push_str(quoted.trim_matches('"'));
 }
