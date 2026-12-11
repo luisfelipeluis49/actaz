@@ -102,8 +102,10 @@ func mustHex(t *testing.T, s string) []byte {
 	return b
 }
 
-func TestRustColumnCiphertextsDecryptInGo(t *testing.T) {
-	v := loadRust(t)
+func TestRustColumnCiphertextsDecryptInGo(t *testing.T) { checkColumns(t, loadRust(t)) }
+
+func checkColumns(t *testing.T, v vectors) {
+	t.Helper()
 	if len(v.Cols) == 0 {
 		t.Fatal("no column vectors")
 	}
@@ -121,8 +123,10 @@ func TestRustColumnCiphertextsDecryptInGo(t *testing.T) {
 	}
 }
 
-func TestRustVaultEnvelopesOpenInGo(t *testing.T) {
-	v := loadRust(t)
+func TestRustVaultEnvelopesOpenInGo(t *testing.T) { checkEnvelopes(t, loadRust(t)) }
+
+func checkEnvelopes(t *testing.T, v vectors) {
+	t.Helper()
 	for _, e := range v.Vlt.Envelopes {
 		key := [sealed.KeySize]byte(mustHex(t, e.DataKeyHex))
 		aad := sealed.AssociatedData(e.FirmID, e.ID, sealed.Purpose(e.Purpose))
@@ -139,8 +143,10 @@ func TestRustVaultEnvelopesOpenInGo(t *testing.T) {
 	}
 }
 
-func TestRustWrappedDataKeysUnwrapInGo(t *testing.T) {
-	v := loadRust(t)
+func TestRustWrappedDataKeysUnwrapInGo(t *testing.T) { checkWrapped(t, loadRust(t)) }
+
+func checkWrapped(t *testing.T, v vectors) {
+	t.Helper()
 	keys := rawKeys(t, v)
 	for _, w := range v.Vlt.Wrapped {
 		key, previous, err := sealed.UnwrapDataKey(keys, w.FirmID, w.ID, w.Wrapped)
@@ -153,8 +159,10 @@ func TestRustWrappedDataKeysUnwrapInGo(t *testing.T) {
 	}
 }
 
-func TestRustBlindIndexesMatchGo(t *testing.T) {
-	v := loadRust(t)
+func TestRustBlindIndexesMatchGo(t *testing.T) { checkBlind(t, loadRust(t)) }
+
+func checkBlind(t *testing.T, v vectors) {
+	t.Helper()
 	key := rawKeys(t, v)[0]
 	for _, b := range v.Blind {
 		if got := sealed.Index(key, b.Label, b.FirmID, b.Value); got != b.Index {

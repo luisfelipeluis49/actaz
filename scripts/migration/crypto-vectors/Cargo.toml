@@ -4,7 +4,8 @@ version = "0.0.0"
 edition = "2024"
 publish = false
 
-# Standalone: not part of the app crate. Mirrors the app's pinned versions (Cargo.lock at tag rust-final).
+# Standalone: not part of the app crate. INTENTIONALLY PINNED to the versions of Cargo.lock at tag rust-final (note the
+# exact `=0.3.0`): the oracle must not drift from what production wrote, so do not bump these.
 [workspace]
 
 [dependencies]

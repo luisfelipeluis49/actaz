@@ -2,7 +2,9 @@ package feature_test
 
 import (
 	"context"
+	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -158,4 +160,49 @@ func TestEncryptedColumnsWithoutTheSuffixAreRegistered(t *testing.T) {
 			t.Errorf("%s is encrypted in Rust but missing from sealed.Columns", key)
 		}
 	}
+}
+
+// rawSQLEncrypted are the plain-named registry columns with no typed `Encrypted<` struct field in Rust: they are
+// written through raw SQL (invoicing, sealed_keys), as a JSON document (`proposals.*`, `proposal_templates.defaults`)
+// or embedded in JSON (`crm_conflict_records.opposing_parties`). Each was found in an UPDATE of sealed:rotate-keys or a
+// service rotate function.
+var rawSQLEncrypted = map[string]bool{
+	"proposals.terms": true, "proposals.issuance": true, "proposal_templates.defaults": true,
+	"crm_conflict_records.opposing_parties": true, "invoices.service_description": true, "invoice_items.member_name_snapshot": true,
+}
+
+// V2: every registry column without the `_encrypted` suffix is a field Rust types as Encrypted<..> (the committed
+// list is `scripts/migration/rust-encrypted-fields.py` run at rust-final), or one of the documented raw-SQL columns.
+func TestPlainNamedRegistryColumnsMatchTheRustEncryptedFields(t *testing.T) {
+	fields := rustEncryptedFields(t)
+	for _, c := range sealed.Columns {
+		if strings.HasSuffix(c.Column, "_encrypted") {
+			continue
+		}
+		switch {
+		case rawSQLEncrypted[c.Key()]:
+		case fields[c.Column] || fields[c.Column+"_encrypted"]:
+		default:
+			t.Errorf("%s has no Encrypted<..> field in Rust and is not a documented raw-SQL column", c.Key())
+		}
+	}
+	for key := range rawSQLEncrypted {
+		if !slices.ContainsFunc(sealed.Columns, func(c sealed.Column) bool { return c.Key() == key }) {
+			t.Errorf("%s is listed as raw SQL but is not registered", key)
+		}
+	}
+}
+
+func rustEncryptedFields(t *testing.T) map[string]bool {
+	t.Helper()
+	raw, err := os.ReadFile("../../support/sealed/testdata/rust_encrypted_fields.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := map[string]bool{}
+	for _, name := range strings.Fields(string(raw)) {
+		fields[name] = true
+	}
+
+	return fields
 }

@@ -55,7 +55,16 @@ func Rotate(ctx context.Context, opts Options) ([]Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := run{opts: opts, keys: keys}
+	results, err := run{opts: opts, keys: keys}.rotateColumns(ctx)
+	if err != nil {
+		return results, err
+	}
+	services, err := rotateServices(ctx, opts)
+
+	return append(results, services...), err
+}
+
+func (r run) rotateColumns(ctx context.Context) ([]Result, error) {
 	var results []Result
 	for _, col := range Columns {
 		if col.Mode == ModeService {
@@ -68,9 +77,7 @@ func Rotate(ctx context.Context, opts Options) ([]Result, error) {
 		results = append(results, Result{Name: col.Key(), Rewritten: n})
 	}
 
-	services, err := rotateServices(ctx, opts)
-
-	return append(results, services...), err
+	return results, nil
 }
 
 // rotateServices runs the service rotators. A service error is replaced by a message naming only the service: those
@@ -219,16 +226,22 @@ func (r run) rotateRow(ctx context.Context, col Column, row scanRow) (bool, erro
 	if !value.UsesPreviousKey() || r.opts.DryRun {
 		return value.UsesPreviousKey(), nil
 	}
+
+	return true, r.reencrypt(ctx, col, row, value)
+}
+
+// reencrypt writes the value under the current key, with its blind index recomputed when the column has one.
+func (r run) reencrypt(ctx context.Context, col Column, row scanRow, value crypt.Encrypted[string]) error {
 	payload, err := value.Encrypt(r.keys.encrypter)
 	if err != nil {
-		return false, err
+		return err
 	}
 	set := []assignment{{col.Column, payload}}
 	if col.Index != nil {
 		set = append(set, assignment{col.Index.Column, Index(r.keys.app[0], col.Index.Label, row.FirmID, value.Value)})
 	}
 
-	return true, updateColumns(ctx, col, row.ID, set...)
+	return updateColumns(ctx, col, row.ID, set...)
 }
 
 type assignment struct {

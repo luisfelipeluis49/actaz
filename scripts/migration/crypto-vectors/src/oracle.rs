@@ -1,5 +1,7 @@
-//! Verbatim copies of the app's private helpers at tag `rust-final` (`src/services/vault.rs`, `src/support/blind_index.rs`),
-//! except that `encrypt_envelope` takes the nonce instead of drawing a random one.
+//! FROZEN ORACLE COPIES of the app's private helpers at tag `rust-final` (`src/services/vault.rs`,
+//! `src/support/blind_index.rs`). They are copied, not imported, because the app crate is deleted after the Go port;
+//! do not "improve" them, they define what the Go code must match. The only change is that `encrypt_envelope` takes
+//! the nonce instead of drawing a random one, so the output is reproducible.
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};

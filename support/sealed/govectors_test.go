@@ -2,8 +2,6 @@ package sealed_test
 
 import (
 	"encoding/hex"
-	"encoding/json"
-	"os"
 	"testing"
 
 	"go.laravel.com/crypt"
@@ -11,32 +9,27 @@ import (
 	"github.com/luisfelipeluis49/actaz/support/sealed"
 )
 
-const goVectorsEnv = "CRYPTO_GO_VECTORS_OUT"
+// TestGoWrittenVectorsReadBackInGo builds the vectors the Go code writes (the ones the Rust verifier checks, see
+// govectors_write_test.go) and reads every one back: a regression in Seal, Wrap, Index or the column encrypter fails
+// here, in the normal run, without the Rust toolchain.
+func TestGoWrittenVectorsReadBackInGo(t *testing.T) {
+	v := buildGoVectors(t)
+	checkColumns(t, v)
+	checkEnvelopes(t, v)
+	checkWrapped(t, v)
+	checkBlind(t, v)
+}
 
-// TestWriteGoVectors writes Go-produced ciphertexts for the Rust verifier when CRYPTO_GO_VECTORS_OUT names a file:
-//
-//	CRYPTO_GO_VECTORS_OUT=$PWD/go_vectors.json go test ./support/sealed -run TestWriteGoVectors
-//	cargo run --offline --manifest-path scripts/migration/crypto-vectors/Cargo.toml -- verify go_vectors.json
-//
-// Without the variable it only checks that Go reads back what it wrote.
-func TestWriteGoVectors(t *testing.T) {
+// buildGoVectors produces Go ciphertexts under the same test-only keys as the Rust fixture.
+func buildGoVectors(t *testing.T) vectors {
+	t.Helper()
 	rust := loadRust(t)
 	out := vectors{Note: "TEST-ONLY keys. Go-written vectors.", Keys: rust.Keys}
 	out.Cols = goColumns(t, rust)
 	out.Vlt.Envelopes, out.Vlt.Wrapped = goVault(t, rawKeys(t, rust))
 	out.Blind = goBlind(rawKeys(t, rust)[0])
 
-	path := os.Getenv(goVectorsEnv)
-	if path == "" {
-		t.Skip(goVectorsEnv + " is not set")
-	}
-	raw, err := json.MarshalIndent(out, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	return out
 }
 
 func goColumns(t *testing.T, rust vectors) []colVector {

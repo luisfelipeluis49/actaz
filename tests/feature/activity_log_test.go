@@ -109,19 +109,20 @@ func TestActivityMetadataRefusesSealedAndSecretKeys(t *testing.T) {
 	}
 }
 
+var nestedSensitive = []any{
+	map[string]any{"detail": map[string]any{"password": secretText}},
+	map[string]any{"items": []any{map[string]any{"ok": 1}, map[string]any{"CPF": secretText}}},
+	map[string]any{"a": []any{[]any{map[string]any{"sealed_text": secretText}}}},
+	struct {
+		Inner struct {
+			Token string `json:"token"`
+		} `json:"inner"`
+	}{},
+}
+
 func TestActivityMetadataRefusesSensitiveKeysNestedAnywhere(t *testing.T) {
 	ctx := tests.New(t).Context()
-	nested := []any{
-		map[string]any{"detail": map[string]any{"password": secretText}},
-		map[string]any{"items": []any{map[string]any{"ok": 1}, map[string]any{"CPF": secretText}}},
-		map[string]any{"a": []any{[]any{map[string]any{"sealed_text": secretText}}}},
-		struct {
-			Inner struct {
-				Token string `json:"token"`
-			} `json:"inner"`
-		}{},
-	}
-	for i, metadata := range nested {
+	for i, metadata := range nestedSensitive {
 		if _, err := models.RecordActivity(ctx, models.Activity{Action: "x.nested", Metadata: metadata}); err != models.ErrSensitiveMetadata {
 			t.Errorf("case %d: err = %v", i, err)
 		}

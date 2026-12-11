@@ -3,8 +3,11 @@
 //! `crypto-vectors gen`            prints Rust-written ciphertexts as JSON (the committed fixture).
 //! `crypto-vectors verify <file>`  decrypts a Go-written fixture with the Rust code and exits non-zero on a mismatch.
 //!
-//! The vault and blind-index functions are copied from `src/services/vault.rs` and `src/support/blind_index.rs` at tag
-//! `rust-final`; only the random nonce is passed in so the output is reproducible. Column encryption is the framework's
+//! INTENTIONALLY PINNED: `laravel-rust-core =0.3.0` and the crates in Cargo.lock are the versions of `rust-final`, so the
+//! oracle cannot drift from what production wrote. Do not bump them.
+//!
+//! The vault and blind-index functions are frozen oracle copies (see oracle.rs) of `src/services/vault.rs` and
+//! `src/support/blind_index.rs` at tag `rust-final`; only the random nonce is passed in so the output is reproducible. Column encryption is the framework's
 //! `laravel::crypt::Encrypter` (laravel-rust-core 0.3.0), unchanged.
 
 mod oracle;
@@ -91,7 +94,6 @@ fn vault_vectors() -> Value {
         let envelope = encrypt_envelope(&wrap_key, &[9u8; 12], &aad, &data_key);
         wrapped.push(json!({"key": which, "firm_id": 42, "id": 9001, "data_key_hex": hex::encode(data_key), "wrapped": encode(&envelope)}));
     }
-    let _ = decrypt_envelope; // used by `verify`
     json!({"envelopes": envelopes, "wrapped_keys": wrapped})
 }
 
