@@ -68,6 +68,37 @@ class CounterTests(unittest.TestCase):
     def test_non_arrow_assignment_is_not_a_function(self):
         self.assertEqual(self.long_count("const a = (1 + 2) * 3;\n", ".ts"), 0)
 
+    def test_go_functions_and_methods(self):
+        body = "\tx := 1\n" * 19
+        fn = "func Big() {\n" + body + "}\n"
+        method = "func (s *S) Big() error {\n" + body + "\treturn nil\n}\n"
+        ok = "func Ok() {\n" + "\tx := 1\n" * 18 + "}\n"
+        self.assertEqual(self.long_count(fn, ".go"), 1)
+        self.assertEqual(self.long_count(method, ".go"), 1)
+        self.assertEqual(self.long_count(ok, ".go"), 0)
+
+    def test_go_braces_in_strings_runes_and_comments_are_ignored(self):
+        text = ('func a() {\n\ts := "}}}"\n\tr := \'}\'\n\tq := `}\n}`\n'
+                '\t// }\n\t/* } */\n}\n' + "func big() {\n" + "\tx := 1\n" * 19 + "}\n")
+        self.assertEqual(self.long_count(text, ".go"), 1)
+
+    def test_go_signature_types_and_literals(self):
+        sig = "func a(m map[string]struct{}) interface{ M() } {\n"
+        lit = "\tf := func() {\n\t\tg()\n\t}\n" * 7
+        self.assertEqual(self.long_count(sig + lit + "\treturn nil\n}\n", ".go"), 1)
+        self.assertEqual(self.long_count("func a[T any](v []T) {\n\tg(v)\n}\n", ".go"), 0)
+
+    def test_go_declaration_without_body_is_skipped(self):
+        self.assertEqual(self.long_count("func asm(x int) int\n" + "var y = 1\n" * 30, ".go"), 0)
+
+    def test_go_files_are_scanned_but_dependency_dirs_are_not(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("main.go", "pkg/a.go", "node_modules/x/y.go", "target/z.go"):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text("package p\n")
+            self.assertEqual(sorted(guard.scan_repo(root)), ["main.go", "pkg/a.go"])
+
     def test_line_count(self):
         self.assertEqual(guard.count_lines("a\nb\n"), 2)
         self.assertEqual(guard.count_lines("a\nb"), 2)

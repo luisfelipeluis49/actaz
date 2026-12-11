@@ -5,7 +5,8 @@ Usage:
     python3 scripts/stylus-guard.py            check (used by `make check` and CI)
     python3 scripts/stylus-guard.py --update   lower baseline entries after a refactor
 
-Scope: src, tests, database (*.rs) and resources/js (*.ts, *.tsx). Python stdlib
+Scope: src, tests, database (*.rs), resources/js (*.ts, *.tsx) and every Go file
+(*.go) in the repo outside node_modules, target, vendor and .git. Python stdlib
 only, nothing is compiled. Limits: a file has at most 500 lines; a function has
 at most 20 lines. Existing violations are recorded in .stylus-baseline.json and
 may only shrink; new code must comply.
@@ -19,6 +20,11 @@ Counting method (deterministic, text based, not a parser):
     (an unterminated quote ends at the line end, so JSX text apostrophes are
     harmless) and template literals (nested templates and regex literals are
     not understood).
+  * Go: `//`, `/* */` (not nested), "..." and raw `...` strings, rune literals.
+  * Go functions: every `func` declaration at the start of a line (methods
+    included) with a body. The body starts at the first `{` outside `()` and
+    `[]` that does not follow `struct` or `interface`; function literals are
+    part of their enclosing function. Test functions are counted like any other.
   * Rust functions: every `fn name` with a body. The body starts at the first
     `{` outside `()` and `[]`; a `;` first means a declaration, which is skipped.
   * TS/TSX functions: `function` declarations and expressions, and
@@ -46,6 +52,7 @@ an entry. Raising a cap by hand is not allowed: split the code instead.
 import argparse
 import fnmatch
 import json
+import os
 import re
 import sys
 from itertools import chain
@@ -70,10 +77,20 @@ TS_TOKENS = re.compile(r"""
   | (?P<s2>"[^"\\\n]*(?:\\.[^"\\\n]*)*")
   | (?P<t>`[^`\\]*(?:\\.[^`\\]*)*`)
 """, re.X | re.S)
+GO_TOKENS = re.compile(r"""
+    (?P<c>//[^\n]*|/\*.*?\*/)
+  | (?P<raw>`[^`]*`)
+  | (?P<s>"[^"\\\n]*(?:\\.[^"\\\n]*)*")
+  | (?P<ch>'(?:\\(?:u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|x[0-9a-fA-F]{2}|[0-7]{3}|.)|[^\\'\n])')
+""", re.X | re.S)
+GO_SKIP_DIRS = {"node_modules", "target", "vendor", ".git"}
 PAIRS = {"{": re.compile(r"[{}]"), "(": re.compile(r"[()]"), "/*": re.compile(r"/\*|\*/")}
 _WS = re.compile(r"\s*")
 RUST_FN = re.compile(r"\bfn\s+\w+")
 RUST_STOP = re.compile(r"[()\[\]{};]")
+GO_FN = re.compile(r"^func\b", re.M)
+GO_STOP = re.compile(r"[()\[\]{};]")
+GO_TYPE_BRACE = re.compile(r"\b(?:struct|interface)\s*$")
 TS_FN = re.compile(r"\bfunction\b[^(){};]*\(")
 TS_ARROW = re.compile(r"\b(?:const|let|var)\s+\w+\s*(?::[^;]*?)?=(?!>)\s*"
                       r"(?:async\s+)?(\w+\s*=>|\()")
@@ -125,6 +142,25 @@ def rust_body_start(text, i):
     return None
 
 
+def go_body_start(text, i):
+    depth, pos = 0, i
+    while True:
+        m = GO_STOP.search(text, pos)
+        if not m:
+            return None
+        c, pos = m.group(), m.end()
+        if c in "([":
+            depth += 1
+        elif c in ")]":
+            depth -= 1
+        elif depth == 0 and c == "{":
+            if not GO_TYPE_BRACE.search(text, i, m.start()):
+                return m.start()
+            pos = match_close(text, m.start(), "{")
+        elif depth == 0 and c == ";":
+            return None
+
+
 def prev_char(text, i):
     i -= 1
     while i >= 0 and text[i].isspace():
@@ -145,6 +181,13 @@ def ts_body_start(text, i):
 def rust_spans(text):
     for m in RUST_FN.finditer(text):
         body = rust_body_start(text, m.end())
+        if body is not None:
+            yield m.start(), match_close(text, body, "{")
+
+
+def go_spans(text):
+    for m in GO_FN.finditer(text):
+        body = go_body_start(text, m.end())
         if body is not None:
             yield m.start(), match_close(text, body, "{")
 
@@ -182,11 +225,19 @@ def count_lines(text):
     return text.count("\n") + (0 if text.endswith("\n") or not text else 1)
 
 
+def mask_and_spans(text, ext):
+    if ext == ".rs":
+        masked = mask(text, RUST_TOKENS)
+        return masked, rust_spans(masked)
+    if ext == ".go":
+        masked = mask(text, GO_TOKENS)
+        return masked, go_spans(masked)
+    masked = mask(text, TS_TOKENS)
+    return masked, chain(ts_function_spans(masked), ts_arrow_spans(masked))
+
+
 def count_long_functions(text, ext):
-    rust = ext == ".rs"
-    masked = mask(text, RUST_TOKENS if rust else TS_TOKENS)
-    spans = rust_spans(masked) if rust else chain(ts_function_spans(masked),
-                                                  ts_arrow_spans(masked))
+    masked, spans = mask_and_spans(text, ext)
     long_count = 0
     for start, end in spans:
         length = masked.count("\n", start, end - 1) + 1
@@ -199,6 +250,15 @@ def analyse(path):
     return count_lines(text), count_long_functions(text, path.suffix)
 
 
+def go_files(root):
+    """Every *.go file under root, pruning dependency and build directories."""
+    for here, dirs, names in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in GO_SKIP_DIRS)
+        for name in sorted(names):
+            if name.endswith(".go"):
+                yield Path(here) / name
+
+
 def scan_repo(root):
     """Map repo-relative path -> (lines, long_fns) for every scanned file."""
     result = {}
@@ -206,6 +266,8 @@ def scan_repo(root):
         for path in sorted((root / sub).rglob("*")):
             if path.suffix in exts and path.is_file():
                 result[path.relative_to(root).as_posix()] = analyse(path)
+    for path in go_files(root):
+        result[path.relative_to(root).as_posix()] = analyse(path)
     return result
 
 

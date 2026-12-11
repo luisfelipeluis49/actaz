@@ -12,3 +12,10 @@ updates:
       directory: /
       schedule:
           interval: weekly
+    - package-ecosystem: gomod
+      directory: /
+      schedule:
+          interval: weekly
+      ignore:
+          # go.laravel.com bumps go through the framework upgrade issue and an ADR.
+          - dependency-name: go.laravel.com
