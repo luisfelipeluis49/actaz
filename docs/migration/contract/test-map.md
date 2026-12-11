@@ -53,12 +53,12 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `src/models/deadline_workflow.rs` | 428 | `every_status_and_action_pair_follows_the_table` | LAW-DEADLINES | domain |  | |
 | `src/models/deadline_workflow.rs` | 452 | `completed_is_terminal_and_filed_cannot_be_reassigned` | LAW-DEADLINES | domain |  | |
 | `src/models/deadline_workflow.rs` | 460 | `new_deadlines_start_in_triage_without_an_assignee` | LAW-DEADLINES | domain |  | |
-| `src/services/calculators/fixed.rs` | 93 | `parses_pt_br_percentages_into_ppm` | LAW-CASES | domain |  | |
-| `src/services/calculators/fixed.rs` | 102 | `rejects_malformed_percentages` | LAW-CASES | domain |  | |
-| `src/services/calculators/fixed.rs` | 109 | `rounds_exact_half_up_and_below` | LAW-CASES | domain |  | |
-| `src/services/calculators/fixed.rs` | 119 | `portion_of_cents_rounds_half_up` | LAW-CASES | domain |  | |
-| `src/services/calculators/fixed.rs` | 127 | `growth_factor_is_exact_for_simple_powers` | LAW-CASES | domain |  | |
-| `src/services/calculators/fixed.rs` | 134 | `growth_factor_reports_overflow_instead_of_wrapping` | LAW-CASES | domain |  | |
+| `src/services/calculators/fixed.rs` | 93 | `parses_pt_br_percentages_into_ppm` | LAW-CASES | domain | `support/calculators/fixed_test.go::TestParsesPtBrPercentagesIntoPpm` |  |
+| `src/services/calculators/fixed.rs` | 102 | `rejects_malformed_percentages` | LAW-CASES | domain | `support/calculators/fixed_test.go::TestRejectsMalformedPercentages` |  |
+| `src/services/calculators/fixed.rs` | 109 | `rounds_exact_half_up_and_below` | LAW-CASES | domain | `support/calculators/fixed_test.go::TestRoundsExactHalfUpAndBelow` |  |
+| `src/services/calculators/fixed.rs` | 119 | `portion_of_cents_rounds_half_up` | LAW-CASES | domain | `support/calculators/fixed_test.go::TestPortionOfCentsRoundsHalfUp` |  |
+| `src/services/calculators/fixed.rs` | 127 | `growth_factor_is_exact_for_simple_powers` | LAW-CASES | domain | `support/calculators/fixed_test.go::TestGrowthFactorIsExactForSimplePowers` |  |
+| `src/services/calculators/fixed.rs` | 134 | `growth_factor_reports_overflow_instead_of_wrapping` | LAW-CASES | domain | `support/calculators/fixed_test.go::TestGrowthFactorReportsOverflowInsteadOfWrapping` |  |
 | `src/services/crm_conflicts/matching.rs` | 82 | `normalizes_names_without_turning_suffixes_into_names` | CRM | domain |  | |
 | `src/services/crm_conflicts/matching.rs` | 92 | `identifiers_match_even_when_names_differ` | CRM | domain |  | |
 | `src/services/crm_conflicts/matching.rs` | 102 | `sealed_name_similarity_obeys_the_postgres_threshold` | CRM | domain |  | |
@@ -173,15 +173,15 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `src/support/br_phone.rs` | 40 | `accepts_the_67_geographic_ddds_and_rejects_unassigned_codes` | PLATFORM | domain |  | |
 | `src/support/br_phone.rs` | 53 | `normalizes_domestic_and_international_numbers` | PLATFORM | domain |  | |
 | `src/support/civil_periods.rs` | 27 | `civil_periods` | LAW-DEADLINES | domain |  | |
-| `src/support/cnj.rs` | 143 | `accepts_valid_masked_numbers_res_cnj_65_2008_anexo_viii_item_vi` | LAW-CASES | domain |  | |
-| `src/support/cnj.rs` | 151 | `normalizes_unmasked_digits_to_the_art_1_mask` | LAW-CASES | domain |  | |
-| `src/support/cnj.rs` | 158 | `trims_surrounding_whitespace` | LAW-CASES | domain |  | |
-| `src/support/cnj.rs` | 163 | `rejects_wrong_check_digits_anexo_viii_item_vi` | LAW-CASES | domain |  | |
-| `src/support/cnj.rs` | 176 | `rejects_malformed_layouts_art_1` | LAW-CASES | domain |  | |
-| `src/support/cnj.rs` | 194 | `computes_check_digits_per_anexo_viii_items_ii_to_iv` | LAW-CASES | domain |  | |
-| `src/support/money.rs` | 81 | `parses_pt_br_amounts_into_cents` | PLATFORM | domain |  | |
-| `src/support/money.rs` | 91 | `rejects_ambiguous_or_invalid_amounts` | PLATFORM | domain |  | |
-| `src/support/money.rs` | 100 | `formats_cents_round_trip` | PLATFORM | domain |  | |
+| `src/support/cnj.rs` | 143 | `accepts_valid_masked_numbers_res_cnj_65_2008_anexo_viii_item_vi` | LAW-CASES | domain | `support/cnj/cnj_test.go::TestAcceptsValidMaskedNumbersResCnj652008AnexoVIIIItemVI` |  |
+| `src/support/cnj.rs` | 151 | `normalizes_unmasked_digits_to_the_art_1_mask` | LAW-CASES | domain | `support/cnj/cnj_test.go::TestNormalizesUnmaskedDigitsToTheArt1Mask` |  |
+| `src/support/cnj.rs` | 158 | `trims_surrounding_whitespace` | LAW-CASES | domain | `support/cnj/cnj_test.go::TestTrimsSurroundingWhitespace` |  |
+| `src/support/cnj.rs` | 163 | `rejects_wrong_check_digits_anexo_viii_item_vi` | LAW-CASES | domain | `support/cnj/cnj_test.go::TestRejectsWrongCheckDigitsAnexoVIIIItemVI` |  |
+| `src/support/cnj.rs` | 176 | `rejects_malformed_layouts_art_1` | LAW-CASES | domain | `support/cnj/cnj_test.go::TestRejectsMalformedLayoutsArt1` |  |
+| `src/support/cnj.rs` | 194 | `computes_check_digits_per_anexo_viii_items_ii_to_iv` | LAW-CASES | domain | `support/cnj/cnj_test.go::TestComputesCheckDigitsPerAnexoVIIIItemsIIToIV` |  |
+| `src/support/money.rs` | 81 | `parses_pt_br_amounts_into_cents` | PLATFORM | domain | `support/money/money_test.go::TestParsesPtBrAmountsIntoCents` |  |
+| `src/support/money.rs` | 91 | `rejects_ambiguous_or_invalid_amounts` | PLATFORM | domain | `support/money/money_test.go::TestRejectsAmbiguousOrInvalidAmounts` |  |
+| `src/support/money.rs` | 100 | `formats_cents_round_trip` | PLATFORM | domain | `support/money/money_test.go::TestFormatsCentsRoundTrip` |  |
 | `src/support/oab.rs` | 63 | `there_are_27_sections_one_per_state_and_the_federal_district` | PLATFORM | domain |  | |
 | `src/support/oab.rs` | 72 | `normalizes_numbers_for_matching` | PLATFORM | domain |  | |
 | `src/support/oab.rs` | 85 | `keeps_the_registration_suffix_seen_in_djen` | PLATFORM | domain |  | |
@@ -254,30 +254,30 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/caderno_reconciliation.rs` | 240 | `tribunals_come_from_each_firms_active_cases` | LAW-PUBS | contract |  | |
 | `tests/caderno_reconciliation.rs` | 272 | `turning_the_import_on_never_downloads_cadernos` | LAW-PUBS | domain |  | |
 | `tests/caderno_reconciliation.rs` | 286 | `administrators_see_their_firms_runs` | LAW-PUBS | RBAC 403 | contract | |
-| `tests/calculators.rs` | 31 | `simple_interest_is_pro_rata_on_a_thirty_day_month` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 45 | `compound_interest_compounds_whole_months_and_pro_rates_the_rest` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 59 | `interest_rounds_an_exact_half_cent_up` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 68 | `zero_rate_and_zero_days_produce_no_interest` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 75 | `compound_power_overflow_is_reported_not_wrapped` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 96 | `correction_worked_example_matches_the_hand_computation` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 121 | `a_start_and_end_in_the_same_month_need_no_index` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 136 | `correction_rejects_missing_duplicate_and_extra_index_months` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 157 | `correction_rejects_negative_absurd_and_backwards_inputs` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 199 | `percentage_fee_is_base_times_percent_rounded_to_cents` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 206 | `percentage_fee_rejects_zero_and_above_one_hundred_percent` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 215 | `price_matches_the_textbook_instalment` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 225 | `sac_matches_the_hand_schedule` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 238 | `price_rounds_a_half_cent_instalment_up` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 247 | `instalment_plans_keep_the_invariants_for_both_systems` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 281 | `price_instalments_are_constant_except_the_last_residual` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 294 | `installment_rejections_cover_months_rates_and_overflow` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 322 | `notice_grows_three_days_per_full_year_after_the_first_up_to_ninety` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 332 | `the_fifteen_day_fraction_rule_decides_whether_a_month_counts` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 342 | `severance_worked_example_matches_the_hand_computation` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 381 | `a_dismissal_inside_the_first_year_uses_thirty_days_and_the_fraction_rule` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 402 | `severance_rejects_zero_salary_reversed_dates_and_absurd_service` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 442 | `members_with_the_permission_compute_and_others_are_refused` | LAW-CASES | RBAC 403 |  | |
-| `tests/calculators.rs` | 472 | `the_permission_is_scoped_to_the_firm_of_the_membership` | LAW-CASES | domain |  | |
+| `tests/calculators.rs` | 31 | `simple_interest_is_pro_rata_on_a_thirty_day_month` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestSimpleInterestIsProRataOnAThirtyDayMonth` |  |
+| `tests/calculators.rs` | 45 | `compound_interest_compounds_whole_months_and_pro_rates_the_rest` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestCompoundInterestCompoundsWholeMonthsAndProRatesTheRest` |  |
+| `tests/calculators.rs` | 59 | `interest_rounds_an_exact_half_cent_up` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestInterestRoundsAnExactHalfCentUp` |  |
+| `tests/calculators.rs` | 68 | `zero_rate_and_zero_days_produce_no_interest` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestZeroRateAndZeroDaysProduceNoInterest` |  |
+| `tests/calculators.rs` | 75 | `compound_power_overflow_is_reported_not_wrapped` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestCompoundPowerOverflowIsReportedNotWrapped` |  |
+| `tests/calculators.rs` | 96 | `correction_worked_example_matches_the_hand_computation` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestCorrectionWorkedExampleMatchesTheHandComputation` |  |
+| `tests/calculators.rs` | 121 | `a_start_and_end_in_the_same_month_need_no_index` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestAStartAndEndInTheSameMonthNeedNoIndex` |  |
+| `tests/calculators.rs` | 136 | `correction_rejects_missing_duplicate_and_extra_index_months` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestCorrectionRejectsMissingDuplicateAndExtraIndexMonths` |  |
+| `tests/calculators.rs` | 157 | `correction_rejects_negative_absurd_and_backwards_inputs` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestCorrectionRejectsNegativeAbsurdAndBackwardsInputs` |  |
+| `tests/calculators.rs` | 199 | `percentage_fee_is_base_times_percent_rounded_to_cents` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestPercentageFeeIsBaseTimesPercentRoundedToCents` |  |
+| `tests/calculators.rs` | 206 | `percentage_fee_rejects_zero_and_above_one_hundred_percent` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestPercentageFeeRejectsZeroAndAboveOneHundredPercent` |  |
+| `tests/calculators.rs` | 215 | `price_matches_the_textbook_instalment` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestPriceMatchesTheTextbookInstalment` |  |
+| `tests/calculators.rs` | 225 | `sac_matches_the_hand_schedule` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestSACMatchesTheHandSchedule` |  |
+| `tests/calculators.rs` | 238 | `price_rounds_a_half_cent_instalment_up` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestPriceRoundsAHalfCentInstalmentUp` |  |
+| `tests/calculators.rs` | 247 | `instalment_plans_keep_the_invariants_for_both_systems` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestInstalmentPlansKeepTheInvariantsForBothSystems` |  |
+| `tests/calculators.rs` | 281 | `price_instalments_are_constant_except_the_last_residual` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestPriceInstalmentsAreConstantExceptTheLastResidual` |  |
+| `tests/calculators.rs` | 294 | `installment_rejections_cover_months_rates_and_overflow` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestInstallmentRejectionsCoverMonthsRatesAndOverflow` |  |
+| `tests/calculators.rs` | 322 | `notice_grows_three_days_per_full_year_after_the_first_up_to_ninety` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestNoticeGrowsThreeDaysPerFullYearAfterTheFirstUpToNinety` |  |
+| `tests/calculators.rs` | 332 | `the_fifteen_day_fraction_rule_decides_whether_a_month_counts` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestTheFifteenDayFractionRuleDecidesWhetherAMonthCounts` |  |
+| `tests/calculators.rs` | 342 | `severance_worked_example_matches_the_hand_computation` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestSeveranceWorkedExampleMatchesTheHandComputation` |  |
+| `tests/calculators.rs` | 381 | `a_dismissal_inside_the_first_year_uses_thirty_days_and_the_fraction_rule` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestADismissalInsideTheFirstYearUsesThirtyDaysAndTheFractionRule` |  |
+| `tests/calculators.rs` | 402 | `severance_rejects_zero_salary_reversed_dates_and_absurd_service` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestSeveranceRejectsZeroSalaryReversedDatesAndAbsurdService` |  |
+| `tests/calculators.rs` | 442 | `members_with_the_permission_compute_and_others_are_refused` | LAW-CASES | RBAC 403 | `tests/feature/calculators_test.go::TestMembersWithThePermissionComputeAndOthersAreRefused` |  |
+| `tests/calculators.rs` | 472 | `the_permission_is_scoped_to_the_firm_of_the_membership` | LAW-CASES | domain | `tests/feature/calculators_test.go::TestThePermissionIsScopedToTheFirmOfTheMembership` |  |
 | `tests/channel_capture.rs` | 38 | `captures_all_five_channels_and_reports_per_channel` | CRM | domain |  | |
 | `tests/channel_capture.rs` | 167 | `matches_by_email_phone_document_and_never_by_name_alone` | CRM | domain |  | |
 | `tests/channel_capture.rs` | 267 | `ambiguous_match_flags_potential_duplicate_without_auto_merge` | CRM | domain |  | |
