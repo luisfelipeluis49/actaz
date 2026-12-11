@@ -43,17 +43,19 @@ type Activity struct {
 // the key or the value.
 var ErrSensitiveMetadata = errors.New("activity log: metadata must not carry sealed or secret data")
 
-// sensitiveKeys are fragments of metadata key names that must never reach the log (AGENTS.md rule 3). Metadata holds
-// ids and enumerated values; a key like these means a caller is about to log content.
-var sensitiveKeys = []string{"password", "secret", "token", "credential", "sealed", "cpf", "cnpj", "case_number", "document", "content", "plaintext"}
+// sensitiveKeys are exact metadata key names that must never reach the log (AGENTS.md rule 3): a key like these means a
+// caller is about to log a secret or sealed content. Names are matched exactly, because the Rust app logs keys such as
+// `vault_document_id`, `document_kind`, `credentials_deleted` and `monthly_token_budget`, which hold ids and counts.
+var sensitiveKeys = map[string]bool{
+	"password": true, "new_password": true, "secret": true, "token": true, "access_token": true, "refresh_token": true,
+	"api_key": true, "sealed_text": true, "sealed_content": true, "sealed_payload": true, "cpf": true, "cnpj": true,
+	"case_number": true, "content": true, "plaintext": true,
+}
 
 func checkMetadata(metadata map[string]any) error {
 	for key := range metadata {
-		lower := strings.ToLower(key)
-		for _, fragment := range sensitiveKeys {
-			if strings.Contains(lower, fragment) {
-				return ErrSensitiveMetadata
-			}
+		if sensitiveKeys[strings.ToLower(key)] {
+			return ErrSensitiveMetadata
 		}
 	}
 

@@ -131,3 +131,31 @@ func anyNamed(triggers []triggerInfo, name string) bool {
 
 	return false
 }
+
+// Encrypted columns whose names do not end in `_encrypted`, from the Rust inventory (the `Encrypted<` fields of
+// src/models and the UPDATE statements of sealed:rotate-keys and the service rotate functions at tag rust-final). The
+// naming test cannot find these, so this list pins them; a Rust column missing here is a column the command would skip.
+var plainNamedEncrypted = []string{
+	"contacts.subject", "contacts.description", "contact_consents.ip_address", "contact_consents.user_agent",
+	"contact_interactions.summary", "legal_cases.sealed_text", "legal_cases.secrecy_lift_decision",
+	"court_credentials.login", "court_credentials.password", "court_credentials.notes", "proposals.terms",
+	"proposals.issuance", "proposal_templates.defaults", "opportunity_opposing_parties.document",
+	"conflict_clearances.justification", "crm_conflict_records.subject_name", "crm_conflict_records.opposing_party_names",
+	"crm_conflict_records.subject_document", "crm_conflict_records.opposing_parties", "publications.sealed_content",
+	"publication_revisions.sealed_payload", "time_entries.description", "domicilio_representatives.cpf",
+	"domicilio_credentials.secret", "domicilio_communications.source_process", "domicilio_communications.content",
+	"domicilio_openings.cpf", "finance_entries.description", "finance_titles.description", "invoices.service_description",
+	"invoice_items.description", "invoice_items.member_name_snapshot",
+}
+
+func TestEncryptedColumnsWithoutTheSuffixAreRegistered(t *testing.T) {
+	registered := map[string]bool{}
+	for _, c := range crypto.Columns {
+		registered[c.Key()] = true
+	}
+	for _, key := range plainNamedEncrypted {
+		if !registered[key] {
+			t.Errorf("%s is encrypted in Rust but missing from crypto.Columns", key)
+		}
+	}
+}

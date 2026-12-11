@@ -98,7 +98,7 @@ func TestActivityLogIsTenantScoped(t *testing.T) {
 
 func TestActivityMetadataRefusesSealedAndSecretKeys(t *testing.T) {
 	ctx := tests.New(t).Context()
-	for _, key := range []string{"password", "sealed_text", "court_token", "CPF", "case_number", "document", "content"} {
+	for _, key := range []string{"password", "sealed_text", "token", "CPF", "case_number", "content", "access_token"} {
 		_, err := models.RecordActivity(ctx, models.Activity{Action: "x.y", Metadata: map[string]any{key: secretText}})
 		if err != models.ErrSensitiveMetadata {
 			t.Errorf("%s: err = %v", key, err)
@@ -106,6 +106,18 @@ func TestActivityMetadataRefusesSealedAndSecretKeys(t *testing.T) {
 	}
 	if n, _ := db.SelectOne[int64](ctx, "select count(*) from activity_log where action = 'x.y'"); n != 0 {
 		t.Errorf("a refused entry must not be written, found %d", n)
+	}
+}
+
+// Keys the Rust app really logs (grep of record_activity at rust-final) must keep working: a listener that returns an
+// error stops the event, so a too eager filter would fail requests after the port.
+func TestActivityMetadataAcceptsTheKeysRustLogs(t *testing.T) {
+	ctx := tests.New(t).Context()
+	keys := []string{"vault_document_id", "document_kind", "document_count", "document_id", "credentials_deleted", "monthly_token_budget", "export_kind", "profile_id"}
+	for _, key := range keys {
+		if _, err := models.RecordActivity(ctx, models.Activity{Action: "x.ok", Metadata: map[string]any{key: 1}}); err != nil {
+			t.Errorf("%s: %v", key, err)
+		}
 	}
 }
 

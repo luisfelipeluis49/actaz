@@ -6,7 +6,7 @@ package crypto
 
 // Plain re-encryption: no trigger stands in the way of an UPDATE.
 var directColumns = []Column{
-	{Table: "vault_documents", Column: "transcript_encrypted", Mode: ModeDirect},
+		{Table: "vault_documents", Column: "transcript_encrypted", Mode: ModeDirect},
 	{Table: "vault_documents", Column: "digitized_by_name_encrypted", Mode: ModeDirect},
 	{Table: "vault_documents", Column: "digitization_process_encrypted", Mode: ModeDirect},
 	{Table: "vault_documents", Column: "legal_hold_reason_encrypted", Mode: ModeDirect},
@@ -82,6 +82,11 @@ var directColumns = []Column{
 
 // An immutability trigger accepts the UPDATE while the transaction-local setting is on.
 var guardedColumns = []Column{
+	{Table: "invoice_items", Column: "description", Mode: ModeSetting, Guard: "actaz.invoice_key_rotation"},
+	{Table: "invoice_items", Column: "member_name_snapshot", Mode: ModeSetting, Guard: "actaz.invoice_key_rotation"},
+	{Table: "finance_entries", Column: "description", Mode: ModeSetting, Guard: "actaz.finance_description_rotation"},
+	{Table: "finance_titles", Column: "description", Mode: ModeSetting, Guard: "actaz.finance_title_description_rotation"},
+	{Table: "invoices", Column: "service_description", Mode: ModeSetting, Guard: "actaz.invoice_key_rotation"},
 	{Table: "agent_plan_revisions", Column: "before_plan_encrypted", Mode: ModeSetting, Guard: "actaz.agent_key_rotation"},
 	{Table: "agent_plan_revisions", Column: "after_plan_encrypted", Mode: ModeSetting, Guard: "actaz.agent_key_rotation"},
 	{Table: "agent_tool_calls", Column: "result_encrypted", Mode: ModeSetting, Guard: "actaz.agent_key_rotation"},
