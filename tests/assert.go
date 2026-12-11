@@ -40,14 +40,34 @@ func AssertForbidden(_ testing.TB, res *webtest.Response) *webtest.Response {
 	return res.AssertForbidden()
 }
 
-// AssertUnauthenticated checks what a guest gets: 401 for a JSON client, a
+// AssertUnauthenticated checks what a guest gets, by the kind of request that
+// was sent: 401 for a JSON client (Accept: application/json, no X-Inertia), a
 // redirect to the login page for a browser or an Inertia visit.
 func AssertUnauthenticated(_ testing.TB, res *webtest.Response) *webtest.Response {
-	if res.Status == http.StatusUnauthorized {
+	first := res
+	if len(res.Redirects) > 0 {
+		first = res.Redirects[0]
+	}
+
+	if wantsJSON(first) {
+		first.AssertUnauthorized()
+
 		return res
 	}
 
 	return res.AssertRedirect("/login")
+}
+
+// wantsJSON reports whether the request behind res asked for JSON, as an API
+// client does, rather than for a page.
+func wantsJSON(res *webtest.Response) bool {
+	if res.Request == nil {
+		return false
+	}
+
+	header := res.Request.Header
+
+	return strings.Contains(header.Get("Accept"), "application/json") && header.Get("X-Inertia") == ""
 }
 
 // AssertNotFound checks the uniform 404: a record of another firm answers
@@ -89,10 +109,10 @@ func AssertValidation422(_ testing.TB, res *webtest.Response, field string) *web
 	return res
 }
 
-// payload decodes what a response carries: the props of an Inertia page (an
-// X-Inertia response or the data-page attribute of a full page), else the JSON
-// body. ok is false for anything else.
-func payload(res *webtest.Response) (value any, ok bool) {
+// decode decodes what a response carries: the JSON body, the page object of
+// an X-Inertia response, or the page object of a full page (the framework's
+// script tag, or the data-page attribute). ok is false for anything else.
+func decode(res *webtest.Response) (value any, ok bool) {
 	raw := res.Body
 
 	if match := pageScript.FindStringSubmatch(raw); match != nil {
@@ -101,30 +121,28 @@ func payload(res *webtest.Response) (value any, ok bool) {
 		raw = html.UnescapeString(match[1])
 	}
 
-	if json.Unmarshal([]byte(raw), &value) != nil {
-		return nil, false
-	}
+	return value, json.Unmarshal([]byte(raw), &value) == nil
+}
 
-	if page, isMap := value.(map[string]any); isMap && page["component"] != nil && page["props"] != nil {
+// payload is the JSON body, or the props of an Inertia page.
+func payload(res *webtest.Response) (value any, ok bool) {
+	value, ok = decode(res)
+	if page, isMap := value.(map[string]any); ok && isMap && page["component"] != nil && page["props"] != nil {
 		return page["props"], true
 	}
 
-	return value, true
+	return value, ok
 }
 
 // AssertNoLeak fails when any forbidden name appears as a key, or any
-// forbidden text appears in a value, anywhere in the JSON or Inertia props:
-// pass the key names ("password", "remember_token") and the secrets
-// themselves (the hash, the token), because a secret may leak under a renamed
-// key. Matching ignores case; a body that is not JSON is scanned as text,
-// raw and HTML-unescaped.
+// forbidden text appears in a value, anywhere in the response: the JSON body,
+// or all of an Inertia page object (props, flash, everything). Pass the key
+// names ("password", "remember_token") and the secrets themselves (the hash,
+// the token), because a secret may leak under a renamed key. Matching ignores
+// case; a body that is not JSON is scanned as text, raw and HTML-unescaped.
 func AssertNoLeak(t testing.TB, res *webtest.Response, forbidden ...string) *webtest.Response {
 	for _, token := range forbidden {
-		if token == "" {
-			continue
-		}
-
-		if found := leakOf(res, strings.ToLower(token)); found != "" {
+		if found := leakOf(res, strings.ToLower(token)); token != "" && found != "" {
 			t.Helper()
 			t.Errorf("the response leaks %q %s", token, found)
 		}
@@ -134,14 +152,14 @@ func AssertNoLeak(t testing.TB, res *webtest.Response, forbidden ...string) *web
 }
 
 func leakOf(res *webtest.Response, token string) string {
-	value, ok := payload(res)
-	if !ok {
-		raw := strings.ToLower(res.Body + " " + html.UnescapeString(res.Body))
-
-		return where(strings.Contains(raw, token), "in the body")
+	value, ok := decode(res)
+	if ok {
+		return findToken(value, token, "")
 	}
 
-	return findToken(value, token, "")
+	raw := strings.ToLower(res.Body + " " + html.UnescapeString(res.Body))
+
+	return where(strings.Contains(raw, token), "in the body")
 }
 
 func where(found bool, place string) string {
@@ -157,13 +175,19 @@ func findToken(value any, token, path string) string {
 	case map[string]any:
 		return findInMap(v, token, path)
 	case []any:
-		for _, item := range v {
-			if found := findToken(item, token, path+"[]"); found != "" {
-				return found
-			}
-		}
+		return findInList(v, token, path+"[]")
 	case string:
 		return where(strings.Contains(strings.ToLower(v), token), "as a value at "+path)
+	}
+
+	return ""
+}
+
+func findInList(items []any, token, path string) string {
+	for _, item := range items {
+		if found := findToken(item, token, path); found != "" {
+			return found
+		}
 	}
 
 	return ""

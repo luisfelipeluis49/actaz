@@ -83,15 +83,17 @@ A module adds `tests/factories_<module>.go` in package `tests` and hangs its fac
 
 ```go
 // tests/factories_crm.go
+package tests
+
 func (f *Firm) Contact(change ...func(*models.Contact)) models.Contact {
 	f.T.Helper()
 
-	row := models.Contact{FirmID: f.Model.ID, Name: tests.Unique("Contato"), Type: "lead"}
+	row := models.Contact{FirmID: f.Model.ID, Name: Unique("Contato"), Type: "lead"}
 	for _, apply := range change {
 		apply(&row)
 	}
 
-	return *tests.Insert(f.T, f.Client, &row)
+	return *Insert(f.T, f.Client, &row)
 }
 ```
 
@@ -106,7 +108,7 @@ tests.JSON(client).GetJSON("/api/x")                // asks for JSON: errors are
 tests.Visit(client).Get("/erp")                      // sends an Inertia visit (X-Inertia)
 ```
 
-Derive every acting client from the firm (`member.Client()`, `firm.ActingAs(m)`, `firm.Guest()`), never from another acting client: clients made from one share a cookie jar.
+Every acting client comes from the firm (`member.Client()`, `firm.ActingAs(m)`), and each one sets the member and the member's firm for its requests. Acting as a member of one firm and then of another through one application works, so an IDOR test may alternate (`TestActingAsSwitchesBetweenFirmsOfOneApplication`). The framework shares one cookie jar between clients made with `ActingAs`, `WithHeader` or `WithSession`, so a login through one is seen by the others; `firm.Guest()` is a new browser with a jar of its own.
 
 ## Contract assertions
 
@@ -116,15 +118,16 @@ All take the test and the response first (`t`, `res`) and return the response.
 tests.AssertInertia(t, res, "Erp/Dashboard", map[string]any{"auth.is_administrator": false}) // component + subset of props (dot paths)
 tests.AssertValidation422(t, res, "email")        // both shapes, see below
 tests.AssertForbidden(t, res)                     // 403
-tests.AssertUnauthenticated(t, res)               // 401 for JSON; redirect to /login for a browser or Inertia visit
+tests.AssertUnauthenticated(t, res)               // 401 for a JSON request; redirect to /login for a browser or an Inertia visit
 tests.AssertNotFound(t, foreign, missing)         // both 404, and byte-identical bodies
 tests.AssertNoLeak(t, res, "password", "remember_token", user.Password, "segredo")
-tests.AssertEmptyArrayNotNull(t, res, "data.rows", "props.items")
+tests.AssertEmptyArrayNotNull(t, res, "data.rows", "items")
 ```
 
 - **`AssertValidation422`** takes the shape from the response. A JSON client gets `422 {message, errors: {field: ["..."]}}` and the helper checks that `errors.field` is an array with at least one message. An Inertia visit gets a redirect back and the page with `props.errors.field` as **one string**; the helper checks that it is a string, not an array ([inertia.md](contract/inertia.md)). Pass the exact message with the framework's `AssertInvalidMessage` or `AssertExactJSON` when the message matters.
 - **`AssertNotFound(t, foreign, missing)`** is the uniform 404 rule (AGENTS.md section 10): ask for a record of another firm and for an ID that does not exist, and the two answers must be identical. Use one acting client for both.
-- **`AssertNoLeak`** reads the JSON body, the Inertia props of an XHR response, or the page object of a full page, and walks every level. A name fails if it is a key (any case) and also if it is contained in any value, so pass the key names and the secret values themselves: a secret can leak under a renamed key. A body that is not JSON is scanned as text, raw and HTML-unescaped.
+- **`AssertUnauthenticated`** picks the shape from the request that was sent: `Accept: application/json` without `X-Inertia` must get 401, anything else must redirect to `/login`. A JSON guest sent to the login page fails, and so does a browser guest that gets a bare 401.
+- **`AssertNoLeak`** reads the JSON body or the whole Inertia page object (props, flash and the rest), from an XHR response or a full page, and walks every level. A name fails if it is a key (any case) and also if it is contained in any value, so pass the key names and the secret values themselves: a secret can leak under a renamed key. A body that is not JSON is scanned as text, raw and HTML-unescaped.
 - **`AssertEmptyArrayNotNull`** paths are dot paths relative to the JSON body or the Inertia props. A `null` or a missing path fails; `[]` passes. Make the Go side serialize `[]T{}`, never a nil slice.
 
 ## Endpoint security matrix
@@ -156,7 +159,7 @@ Each row runs, as parallel subtests with an application of their own:
 | wrong firm (a member with the key, the record in the other firm) | 404, with the same body as an ID that does not exist |
 | permission | not 401, 403, 404 or 5xx on the route's own answer (a redirect it sends counts, wherever it lands); give `Allowed` to assert the exact outcome |
 
-`Create` makes the record in the firm it is given and may be nil for a route with no record (the wrong-firm case is skipped). `With` adds options, for example extra routes. Requests are JSON so each refusal is a status code; test the browser redirect separately with `AssertUnauthenticated`.
+`Create` makes the record in the firm it is given and may be nil for a route with no record (the wrong-firm case is skipped). `Routes` registers extra routes in the application of every case and `With` adds `laraveltest` options. Requests are JSON so each refusal is a status code; test the browser redirect separately with `AssertUnauthenticated`. `tests.SecurityCases(row)` lists the checks of a row; `tests/harness_test.go` runs them against a route with no permission check and a route with no firm scope and requires the right cases to fail.
 
 ## Network guard
 

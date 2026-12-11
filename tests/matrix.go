@@ -5,7 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	fw "go.laravel.com/config"
 	"go.laravel.com/laraveltest"
+	"go.laravel.com/routing"
 	"go.laravel.com/webtest"
 )
 
@@ -37,8 +39,10 @@ type Endpoint struct {
 	// (judged on the route's own answer, before any redirect it sends).
 	Allowed func(t testing.TB, res *webtest.Response)
 
-	// With adds options to the application of every case (extra routes).
-	With []laraveltest.Option
+	// Routes registers extra routes in the application of every case, for a
+	// route the application does not ship. With adds options to it.
+	Routes func(*routing.Router, *fw.Config)
+	With   []laraveltest.Option
 }
 
 // RunSecurityMatrix runs the four cases of every row, each in its own
@@ -54,27 +58,44 @@ func RunSecurityMatrix(t *testing.T, rows []Endpoint) {
 	t.Helper()
 
 	for _, row := range rows {
-		t.Run(row.Name, func(t *testing.T) { runRow(t, row) })
+		t.Run(row.Name, func(t *testing.T) {
+			for _, c := range SecurityCases(row) {
+				t.Run(c.Name, func(t *testing.T) {
+					t.Parallel()
+					c.Run(t, row)
+				})
+			}
+		})
 	}
 }
 
-func runRow(t *testing.T, row Endpoint) {
-	cases := map[string]func(t *testing.T, row Endpoint){
-		"guest gets 401":           caseGuest,
-		"no permission is refused": caseNoPermission,
-		"permission is allowed":    casePermitted,
+// Case is one of the checks of a row.
+type Case struct {
+	Name string
+	Run  func(t testing.TB, row Endpoint)
+}
+
+// SecurityCases lists the checks of a row; the harness tests run them under a
+// recorder to prove that each one fails on a route that breaks its rule.
+func SecurityCases(row Endpoint) []Case {
+	cases := []Case{
+		{"guest gets 401", caseGuest},
+		{"no permission is refused", caseNoPermission},
+		{"permission is allowed", casePermitted},
 	}
 
 	if row.Create != nil {
-		cases["wrong firm is a uniform 404"] = caseWrongFirm
+		cases = append(cases, Case{"wrong firm is a uniform 404", caseWrongFirm})
 	}
 
-	for name, run := range cases {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			run(t, row)
-		})
-	}
+	return cases
+}
+
+// firms builds the application of a case and its firm.
+func firms(t testing.TB, row Endpoint) *Firm {
+	t.Helper()
+
+	return FirmIn(t, NewWithRoutes(t, row.Routes, row.With...))
 }
 
 // send issues the row's request as client, against the target.
@@ -96,7 +117,7 @@ func send(client *laraveltest.Client, row Endpoint, target Target) *webtest.Resp
 	return client.PostJSON(path, target.Body)
 }
 
-func target(t *testing.T, row Endpoint, firm *Firm) Target {
+func target(t testing.TB, row Endpoint, firm *Firm) Target {
 	if row.Create == nil {
 		return Target{}
 	}
@@ -104,14 +125,14 @@ func target(t *testing.T, row Endpoint, firm *Firm) Target {
 	return row.Create(t, firm)
 }
 
-func caseGuest(t *testing.T, row Endpoint) {
-	firm := NewFirm(t, row.With...)
+func caseGuest(t testing.TB, row Endpoint) {
+	firm := firms(t, row)
 
 	send(firm.Guest(), row, target(t, row, firm)).AssertUnauthorized()
 }
 
-func caseNoPermission(t *testing.T, row Endpoint) {
-	firm := NewFirm(t, row.With...)
+func caseNoPermission(t testing.TB, row Endpoint) {
+	firm := firms(t, row)
 	res := send(firm.WithPermissions(), row, target(t, row, firm))
 
 	if row.NoPermissionStatus == http.StatusNotFound {
@@ -121,8 +142,9 @@ func caseNoPermission(t *testing.T, row Endpoint) {
 	}
 }
 
-func caseWrongFirm(t *testing.T, row Endpoint) {
-	mine, theirs := TwoFirms(t, row.With...)
+func caseWrongFirm(t testing.TB, row Endpoint) {
+	mine := firms(t, row)
+	theirs := mine.Another()
 	client := mine.WithPermissions(permissions(row)...)
 
 	foreign := send(client, row, row.Create(t, theirs))
@@ -130,8 +152,8 @@ func caseWrongFirm(t *testing.T, row Endpoint) {
 	AssertNotFound(t, foreign, missing)
 }
 
-func casePermitted(t *testing.T, row Endpoint) {
-	firm := NewFirm(t, row.With...)
+func casePermitted(t testing.TB, row Endpoint) {
+	firm := firms(t, row)
 	res := send(firm.WithPermissions(permissions(row)...), row, target(t, row, firm))
 
 	if row.Allowed != nil {

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"go.laravel.com/auth"
 	fw "go.laravel.com/config"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
@@ -15,6 +16,7 @@ import (
 	"go.laravel.com/webtest"
 
 	"github.com/luisfelipeluis49/actaz/models"
+	"github.com/luisfelipeluis49/actaz/support/tenancy"
 	"github.com/luisfelipeluis49/actaz/tests"
 )
 
@@ -185,5 +187,123 @@ func TestAssertNotFoundDemandsTheSameBody(t *testing.T) {
 	other := client.Get("/_test/gone/b")
 	if got := failures(func(r testing.TB) { tests.AssertNotFound(r, other, missing) }); len(got) != 1 {
 		t.Errorf("a 404 that differs must fail: %v", got)
+	}
+}
+
+func TestActingAsSwitchesBetweenFirmsOfOneApplication(t *testing.T) {
+	t.Parallel()
+
+	mine, theirs := tests.TwoFirms(t)
+	first, second := mine.Admin(), theirs.Admin()
+
+	for _, member := range []*tests.Member{first, second, first, second} {
+		member.Client().Get("/erp").AssertOK().AssertProp("firm.slug", member.Firm.Model.Slug)
+	}
+}
+
+// brokenRoutes serves two routes that break one rule each:
+// /_test/open/{id} never checks a permission or a firm; /_test/unscoped/{id}
+// checks the permission but loads the member by ID in any firm.
+func brokenRoutes(route *routing.Router, _ *fw.Config) {
+	signedIn := route.Middleware(auth.Authenticate{})
+
+	signedIn.Get("/_test/open/{id}", func(*web.Request) *web.Response { return web.Text("ok") })
+	signedIn.Get("/_test/unscoped/{id}", func(r *web.Request) *web.Response {
+		if !tenancy.Can(r, "agenda.view") {
+			return web.Abort(http.StatusForbidden)
+		}
+
+		member, err := model.FromRoute[models.FirmUser](r, "id")
+		if err != nil {
+			return web.Fail(err)
+		}
+
+		return web.JSON(member)
+	})
+}
+
+func membership(_ testing.TB, firm *tests.Firm) tests.Target {
+	return tests.Target{ID: firm.Staff().Membership.ID}
+}
+
+// failedCases runs the cases of a row under a recorder and returns the names
+// of those that reported a failure.
+func failedCases(t *testing.T, row tests.Endpoint) []string {
+	t.Helper()
+
+	var failed []string
+
+	for _, c := range tests.SecurityCases(row) {
+		r := &recorder{TB: t}
+		c.Run(r, row)
+
+		if len(r.failures) > 0 {
+			failed = append(failed, c.Name)
+		}
+	}
+
+	slices.Sort(failed)
+
+	return failed
+}
+
+func TestTheMatrixCatchesARouteWithNoPermissionCheckAndNoFirmScope(t *testing.T) {
+	t.Parallel()
+
+	got := failedCases(t, tests.Endpoint{
+		Name: "open", Method: http.MethodGet, Path: "/_test/open/{id}",
+		Permission: "agenda.view", Create: membership, Routes: brokenRoutes,
+	})
+
+	want := []string{"no permission is refused", "wrong firm is a uniform 404"}
+	if !slices.Equal(got, want) {
+		t.Errorf("an open route failed %v, want %v", got, want)
+	}
+}
+
+func TestTheMatrixCatchesARouteThatLoadsRecordsOfAnotherFirm(t *testing.T) {
+	t.Parallel()
+
+	got := failedCases(t, tests.Endpoint{
+		Name: "unscoped", Method: http.MethodGet, Path: "/_test/unscoped/{id}",
+		Permission: "agenda.view", Create: membership, Routes: brokenRoutes,
+	})
+
+	if want := []string{"wrong firm is a uniform 404"}; !slices.Equal(got, want) {
+		t.Errorf("an unscoped route failed %v, want %v", got, want)
+	}
+}
+
+func wrongShapes(route *routing.Router, _ *fw.Config) {
+	route.Get("/_test/redirects", func(*web.Request) *web.Response { return web.Redirect("/login") })
+	route.Get("/_test/denies", func(*web.Request) *web.Response { return web.Abort(http.StatusUnauthorized) })
+}
+
+func TestAssertUnauthenticatedDemandsTheShapeOfTheRequest(t *testing.T) {
+	t.Parallel()
+
+	r := &recorder{TB: t} // the client reports the framework's failures here
+	client := tests.NewWithRoutes(r, wrongShapes)
+	check := func(res *webtest.Response) int {
+		before := len(r.failures)
+		tests.AssertUnauthenticated(r, res)
+
+		return len(r.failures) - before
+	}
+
+	if check(tests.JSON(client).GetJSON("/_test/denies")) != 0 {
+		t.Errorf("a JSON guest gets 401: %v", r.failures)
+	}
+
+	if check(client.Get("/_test/redirects")) != 0 {
+		t.Errorf("a browser guest is redirected to the login: %v", r.failures)
+	}
+
+	if check(tests.JSON(client).GetJSON("/_test/redirects")) == 0 {
+		t.Error("a JSON guest sent to the login page must fail")
+	}
+
+	if check(client.Get("/_test/denies")) == 0 {
+		t.Error("a browser guest that gets a bare 401 must fail")
 	}
 }

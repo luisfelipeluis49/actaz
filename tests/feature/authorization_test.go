@@ -136,7 +136,9 @@ func TestAUserResponseNeverCarriesTheHashOrTheRememberToken(t *testing.T) {
 	staff := firm.Staff()
 	setColumn(t, firm.Client, "users", staff.User.ID, "remember_token", "segredo-do-token")
 
-	res := tests.JSON(firm.Admin().Client()).Get(userPath(staff.User.ID)).AssertOK()
+	res := tests.JSON(firm.Admin().Client()).Get(userPath(staff.User.ID)).AssertOK().
+		AssertDontSee(staff.User.Password).AssertDontSee("segredo-do-token").
+		AssertDontSee(`"password"`).AssertDontSee("remember_token")
 	tests.AssertNoLeak(t, res, "password", "remember_token", staff.User.Password, "segredo-do-token")
 }
 
@@ -147,6 +149,8 @@ func TestInertiaPropsNeverCarryTheHashOrTheRememberToken(t *testing.T) {
 	admin := firm.Admin()
 	setColumn(t, firm.Client, "users", admin.User.ID, "remember_token", "segredo-do-token")
 
-	res := admin.Client().Get("/erp").AssertOK()
+	res := admin.Client().Get("/erp").AssertOK().
+		AssertPropMissing("auth.user.password").AssertPropMissing("auth.user.remember_token").
+		AssertDontSee(admin.User.Password).AssertDontSee("segredo-do-token")
 	tests.AssertNoLeak(t, res, "password", "remember_token", admin.User.Password, "segredo-do-token")
 }
