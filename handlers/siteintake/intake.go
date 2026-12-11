@@ -6,6 +6,7 @@ import (
 
 	"go.laravel.com/web"
 
+	"github.com/luisfelipeluis49/actaz/services"
 	"github.com/luisfelipeluis49/actaz/support/practiceareas"
 	"github.com/luisfelipeluis49/actaz/support/siteintake"
 )
@@ -76,7 +77,7 @@ func submit(r *web.Request, channel string, sender siteintake.Sender, payload si
 		}
 	}
 
-	err := siteintake.Current().Capture(r, intakeFirm(r).ID, channel, sender, payload)
+	err := services.From(r).SiteCapturer.Capture(r, intakeFirm(r).ID, channel, sender, payload)
 	if errors.Is(err, siteintake.ErrUnavailable) {
 		return web.Abortf(http.StatusServiceUnavailable, "%s", siteintake.MsgUnavailable)
 	}

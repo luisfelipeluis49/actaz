@@ -56,8 +56,20 @@ func finish(result outcome, status string) *web.Response {
 	return web.Redirect(settingsPath).With("status", status)
 }
 
+// revisionAudit is the metadata of a theme reset or asset change.
+type revisionAudit struct {
+	Revision int64 `json:"revision"`
+}
+
+// themeAudit is the metadata of a palette and font change.
+type themeAudit struct {
+	PaletteKey  string `json:"palette_key"`
+	FontPairKey string `json:"font_pair_key"`
+	Revision    int64  `json:"revision"`
+}
+
 // log appends the audit entry of a theme change in the change's transaction.
-func log(ctx context.Context, firmID, user int64, action string, metadata map[string]any) error {
+func log(ctx context.Context, firmID, user int64, action string, metadata any) error {
 	_, err := models.RecordActivity(ctx, models.Activity{
 		FirmID: &firmID, UserID: &user, Action: action, SubjectType: "Firm", SubjectID: &firmID, Metadata: metadata,
 	})

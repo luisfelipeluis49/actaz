@@ -58,5 +58,5 @@ func resetRow(ctx context.Context, firmID, user, next int64) error {
 		return err
 	}
 
-	return log(ctx, firmID, user, "firm.site_theme_reset", map[string]any{"revision": next})
+	return log(ctx, firmID, user, "firm.site_theme_reset", revisionAudit{Revision: next})
 }

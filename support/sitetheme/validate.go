@@ -25,7 +25,7 @@ func ValidateColors(paletteKey string, custom CustomInput) (Colors, error) {
 	if paletteKey != CustomPaletteKey {
 		preset, found := FindPalette(paletteKey)
 		if !found {
-			return Colors{}, &FieldError{"palette_key", MsgInvalidPalette}
+			return Colors{}, &FieldError{Field: "palette_key", Message: MsgInvalidPalette}
 		}
 
 		return preset.Colors, nil
@@ -51,7 +51,7 @@ func parseCustom(in CustomInput) (pickedColors, error) {
 	for _, field := range fields {
 		color, ok := ParseHex(field.value)
 		if !ok {
-			return pickedColors{}, &FieldError{field.name, MsgInvalidHex}
+			return pickedColors{}, &FieldError{Field: field.name, Message: MsgInvalidHex}
 		}
 
 		parsed = append(parsed, color)
@@ -77,13 +77,13 @@ func deriveCustom(c pickedColors) (Colors, error) {
 func checkContrast(c pickedColors, strong RGB) *FieldError {
 	switch {
 	case ContrastRatio(c.text, c.surface) < 4.5:
-		return &FieldError{"text_color", MsgContrastTextBg}
+		return &FieldError{Field: "text_color", Message: MsgContrastTextBg}
 	case ContrastRatio(RGB{255, 255, 255}, c.primary) < 4.5:
-		return &FieldError{"primary_color", MsgContrastTextPrim}
+		return &FieldError{Field: "primary_color", Message: MsgContrastTextPrim}
 	case ContrastRatio(c.accent, c.surface) < 3.0:
-		return &FieldError{"accent_color", MsgContrastAccentBg}
+		return &FieldError{Field: "accent_color", Message: MsgContrastAccentBg}
 	case ContrastRatio(strong, c.accent) < 4.5:
-		return &FieldError{"accent_color", MsgContrastTextAccnt}
+		return &FieldError{Field: "accent_color", Message: MsgContrastTextAccnt}
 	}
 
 	return nil

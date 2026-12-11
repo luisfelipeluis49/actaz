@@ -3,15 +3,29 @@ package siteintake_test
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/luisfelipeluis49/actaz/support/siteintake"
 )
 
+// consentPath locates the bundled text from this file, not the working directory.
+func consentPath(t *testing.T) string {
+	t.Helper()
+
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("cannot locate the test file")
+	}
+
+	return filepath.Join(filepath.Dir(file), "..", "..", "resources", "consent", siteintake.ConsentTextVersion+".json")
+}
+
 func TestTheConsentVersionMatchesTheBundledText(t *testing.T) {
 	t.Parallel()
 
-	raw, err := os.ReadFile("../../resources/consent/" + siteintake.ConsentTextVersion + ".json")
+	raw, err := os.ReadFile(consentPath(t))
 	if err != nil {
 		t.Fatal(err)
 	}

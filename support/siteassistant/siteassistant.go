@@ -2,14 +2,14 @@
 // visitor questions from the public site's content. It gives institutional
 // information only, never legal advice.
 //
-// The provider call goes through the Gemini transport of the AGENTS wave;
-// until it registers a Provider, the site reports the assistant as not
-// configured.
+// The provider call goes through the Gemini transport of the AGENTS wave. The
+// application holds it on the services container
+// (services.Services.SiteAssistant); while that is nil the site reports the
+// assistant as not configured.
 package siteassistant
 
 import (
 	"context"
-	"sync"
 
 	"github.com/luisfelipeluis49/actaz/models"
 )
@@ -29,13 +29,21 @@ type Turn struct {
 	Content     string
 }
 
+// Usage is the token accounting a provider reports; zero fields are omitted
+// from the audit entry.
+type Usage struct {
+	PromptTokens     int `json:"prompt_tokens,omitempty"`
+	CompletionTokens int `json:"completion_tokens,omitempty"`
+	TotalTokens      int `json:"total_tokens,omitempty"`
+}
+
 // Completion is a model reply with the metadata the audit log keeps.
 type Completion struct {
 	Content      string
 	Provider     string
 	Model        string
 	FinishReason string
-	Usage        map[string]any
+	Usage        Usage
 	RequestID    string
 }
 
@@ -56,25 +64,4 @@ func EnabledFor(providerConfigured bool, firm *models.Firm) bool {
 	identity, published := firm.PublishedSiteIdentity()
 
 	return published && identity.WebsiteAssistantIsEnabled()
-}
-
-var (
-	mutex    sync.RWMutex
-	provider Provider
-)
-
-// Register installs the provider; nil removes it.
-func Register(next Provider) {
-	mutex.Lock()
-	defer mutex.Unlock()
-
-	provider = next
-}
-
-// Current is the registered provider, or nil.
-func Current() Provider {
-	mutex.RLock()
-	defer mutex.RUnlock()
-
-	return provider
 }

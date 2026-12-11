@@ -27,7 +27,7 @@ func SetAssistant(ctx context.Context, firmID, userID int64, enable bool, revisi
 			return nil
 		}
 
-		return store(ctx, firmID, userID, identity, "firm."+action, map[string]any{"kind": action})
+		return store(ctx, firmID, userID, identity, "firm."+action, assistantAudit{Kind: action})
 	})
 
 	return
@@ -62,11 +62,11 @@ func confirmed(ctx context.Context, identity models.PublicSiteIdentity, userID i
 
 func checkEnable(identity models.PublicSiteIdentity, revision *uint64) *Refusal {
 	if !identity.Published() || identity.TransferMechanism == nil || !filledText(identity.TransferDestinationCountries) {
-		return &Refusal{"transfer_destination_countries", MsgAssistantTransfer}
+		return &Refusal{Field: "transfer_destination_countries", Message: MsgAssistantTransfer}
 	}
 
 	if revision == nil || *revision != identity.TransferSettingsRevision {
-		return &Refusal{"transfer_destination_countries", MsgAssistantStale}
+		return &Refusal{Field: "transfer_destination_countries", Message: MsgAssistantStale}
 	}
 
 	return nil

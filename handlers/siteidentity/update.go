@@ -82,8 +82,8 @@ func authorizeFirm(r *web.Request, allowed ...string) (int64, *web.Response) {
 		return 0, web.Fail(err)
 	}
 
-	if key := strictform.Unknown(r, allowed...); key != "" {
-		return 0, web.Invalid(key, "Campo desconhecido.")
+	if refused := strictform.Reject(r, allowed...); refused != nil {
+		return 0, refused
 	}
 
 	return firmID, nil

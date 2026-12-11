@@ -88,8 +88,8 @@ func authorizeKeys(r *web.Request, allowed ...string) (int64, *web.Response) {
 		return 0, refused
 	}
 
-	if key := strictform.Unknown(r, allowed...); key != "" {
-		return 0, web.Invalid(key, "Campo desconhecido.")
+	if refused := strictform.Reject(r, allowed...); refused != nil {
+		return 0, refused
 	}
 
 	return firmID, nil
@@ -153,7 +153,7 @@ func saveColors(ctx context.Context, firmID, user int64, form ThemeForm, colors 
 		return err
 	}
 
-	return log(ctx, firmID, user, "firm.site_theme_updated", map[string]any{"palette_key": palette, "font_pair_key": font, "revision": next})
+	return log(ctx, firmID, user, "firm.site_theme_updated", themeAudit{PaletteKey: palette, FontPairKey: font, Revision: next})
 }
 
 func trim(value string) string { return strings.TrimSpace(value) }

@@ -8,6 +8,7 @@ import (
 	"go.laravel.com/db"
 	"go.laravel.com/model"
 
+	"github.com/luisfelipeluis49/actaz/config"
 	"github.com/luisfelipeluis49/actaz/models"
 	"github.com/luisfelipeluis49/actaz/support/brphone"
 )
@@ -71,7 +72,7 @@ func saveLocked(ctx context.Context, firm *models.Firm, userID int64, change Cha
 		return refused, nil
 	}
 
-	return nil, store(ctx, firm.ID, userID, identity, "firm.site_identity_updated", map[string]any{"published": identity.Published()})
+	return nil, store(ctx, firm.ID, userID, identity, "firm.site_identity_updated", identityAudit{Published: identity.Published()})
 }
 
 // lockFirm reads the firm with its row locked.
@@ -116,10 +117,10 @@ func withTransferRevision(previous, next models.PublicSiteIdentity) (models.Publ
 
 func transferLocked(previous models.PublicSiteIdentity) *Refusal {
 	if previous.ErpAIEnabled {
-		return &Refusal{"transfer_destination_countries", MsgDisableErpAIFirst}
+		return &Refusal{Field: "transfer_destination_countries", Message: MsgDisableErpAIFirst}
 	}
 
-	return &Refusal{"transfer_destination_countries", MsgDisableAssistantFirst}
+	return &Refusal{Field: "transfer_destination_countries", Message: MsgDisableAssistantFirst}
 }
 
 func sameText(a, b *string) bool {
@@ -130,6 +131,21 @@ func sameText(a, b *string) bool {
 	return *a == *b
 }
 
+// identityAudit is the metadata of an identity save.
+type identityAudit struct {
+	Published bool `json:"published"`
+}
+
+// assistantAudit is the metadata of enabling or disabling the assistant.
+type assistantAudit struct {
+	Kind string `json:"kind"`
+}
+
+// consentProbe is the row of the existence query in checkRevocation.
+type consentProbe struct {
+	One int
+}
+
 // checkRevocation keeps a channel for consent revocation while consents exist:
 // removing the last one would leave visitors no way to withdraw.
 func checkRevocation(ctx context.Context, firm *models.Firm, next models.PublicSiteIdentity) (*Refusal, error) {
@@ -137,18 +153,31 @@ func checkRevocation(ctx context.Context, firm *models.Firm, next models.PublicS
 		return nil, nil
 	}
 
-	rows, err := db.Select[struct{ One int }](ctx, "SELECT 1 AS one FROM contact_consents WHERE firm_id = ? LIMIT 1", firm.ID)
+	rows, err := db.Select[consentProbe](ctx, "SELECT 1 AS one FROM contact_consents WHERE firm_id = ? LIMIT 1", firm.ID)
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
 
-	return &Refusal{"revocation_email", MsgRevocationRequired}, nil
+	return &Refusal{Field: "revocation_email", Message: MsgRevocationRequired}, nil
 }
 
-// HasLegacyRevocationContact is true for the firm whose privacy page showed
-// the institutional e-mail before identities, and for a firm with a valid phone.
+// IsLegacyInstitutionalFirm is true for the one firm whose privacy page showed
+// the institutional e-mail before public identities existed.
+//
+// WHY: the Rust app hard-coded this firm's slug in its privacy controller and
+// settings save (the `legacy_institutional_email` rule). Behaviour must match
+// until that firm saves an explicit revocation channel; the slug is the
+// config constant, not a literal, so there is one place to change.
+// TODO(site-gaps.md "Remove the legacy firm rule"): replace by a firm setting
+// and delete this function once the firm has its own revocation e-mail.
+func IsLegacyInstitutionalFirm(firm *models.Firm) bool {
+	return firm.Slug == config.DefaultFirmSlug
+}
+
+// HasLegacyRevocationContact is true for the legacy institutional firm and for
+// a firm with a valid phone.
 func HasLegacyRevocationContact(firm *models.Firm) bool {
-	return firm.Slug == "gammaro-goncalves" || (firm.Phone != nil && brphone.Normalize(*firm.Phone) != "")
+	return IsLegacyInstitutionalFirm(firm) || (firm.Phone != nil && brphone.Normalize(*firm.Phone) != "")
 }
 
 // store writes the identity and its audit entry in the caller's transaction.

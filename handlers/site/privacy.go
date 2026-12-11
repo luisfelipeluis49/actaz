@@ -9,6 +9,7 @@ import (
 	"github.com/luisfelipeluis49/actaz/services"
 	"github.com/luisfelipeluis49/actaz/support/brphone"
 	"github.com/luisfelipeluis49/actaz/support/siteassistant"
+	"github.com/luisfelipeluis49/actaz/support/sitesettings"
 	"github.com/luisfelipeluis49/actaz/support/tenancy"
 )
 
@@ -65,7 +66,7 @@ func controller(firm *models.Firm) *pages.PrivacyController {
 }
 
 func legacyContact(firm *models.Firm, result *pages.PrivacyController) {
-	if firm.Slug == "gammaro-goncalves" {
+	if sitesettings.IsLegacyInstitutionalFirm(firm) {
 		result.UsesInstitutionalEmail = true
 
 		return

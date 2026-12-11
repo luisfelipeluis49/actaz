@@ -12,8 +12,10 @@ import (
 )
 
 func TestOnlyCurrentFirmAdministratorsCanViewAndSaveIdentity(t *testing.T) {
-	captures := tests.RecordCaptures(t)
+	t.Parallel()
+
 	firm, other := tests.TwoFirms(t)
+	captures := tests.RecordCaptures(t, firm.Client)
 	site, otherSite := firm.PublishedSite(), other.WithDomain(tests.Unique("other")+".example.test")
 	firm.SetIdentity(models.PublicSiteIdentity{})
 

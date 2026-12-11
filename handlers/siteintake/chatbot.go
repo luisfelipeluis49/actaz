@@ -66,7 +66,7 @@ func ChatbotMessage(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	provider := siteassistant.Current()
+	provider := services.From(r).SiteAssistant
 	if provider == nil {
 		return notConfigured()
 	}
@@ -92,13 +92,23 @@ func reply(r *web.Request, provider siteassistant.Provider, firm *models.Firm, f
 	return web.JSON(map[string]any{"reply": completion.Content})
 }
 
+// replyAudit is the metadata of a chatbot reply: never the text itself.
+type replyAudit struct {
+	Kind         string              `json:"kind"`
+	Provider     string              `json:"provider"`
+	Model        string              `json:"model"`
+	FinishReason string              `json:"finish_reason"`
+	Usage        siteassistant.Usage `json:"usage"`
+	RequestID    string              `json:"request_id"`
+}
+
 // audit logs the exchange without its text: model, usage and request id only.
 func audit(r *web.Request, firmID int64, completion siteassistant.Completion) error {
 	_, err := models.RecordActivity(r, models.Activity{
 		FirmID: &firmID, Action: "website_chatbot.reply",
-		Metadata: map[string]any{
-			"kind": "assistant_reply", "provider": completion.Provider, "model": completion.Model,
-			"finish_reason": completion.FinishReason, "usage": completion.Usage, "request_id": completion.RequestID,
+		Metadata: replyAudit{
+			Kind: "assistant_reply", Provider: completion.Provider, Model: completion.Model,
+			FinishReason: completion.FinishReason, Usage: completion.Usage, RequestID: completion.RequestID,
 		},
 	})
 

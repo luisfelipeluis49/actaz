@@ -68,15 +68,15 @@ func Sniff(data []byte) string {
 func Sanitize(data []byte, kind Kind) (Sanitized, *FieldError) {
 	config, message := inspect(data, kind)
 	if message != "" {
-		return Sanitized{}, &FieldError{kind.Field, message}
+		return Sanitized{}, &FieldError{Field: kind.Field, Message: message}
 	}
 
 	out, err := reencode(data)
 	if err != nil {
-		return Sanitized{}, &FieldError{kind.Field, MsgImageCorrupt}
+		return Sanitized{}, &FieldError{Field: kind.Field, Message: MsgImageCorrupt}
 	}
 
-	return Sanitized{out, "image/png", config.Width, config.Height}, nil
+	return Sanitized{Bytes: out, Mime: "image/png", Width: config.Width, Height: config.Height}, nil
 }
 
 // inspect checks size, format and declared dimensions from the header alone,

@@ -24,13 +24,14 @@ func registerSiteRoutes(route *routing.Router) {
 }
 
 func publicSite(route *routing.Router) {
-	route.Get("/", site.Page("Site/Home", "/", "Home")).Name("home")
-	route.Get("/escritorio", site.Page("Site/Office", "/escritorio", "Escritório"))
-	route.Get("/atuacao", site.Page("Site/PracticeAreas", "/atuacao", "Áreas de Atuação"))
+	for _, spec := range site.Pages {
+		registered := route.Get(spec.Path, site.Page(spec))
+		if spec.Path == "/" {
+			registered.Name("home")
+		}
+	}
+
 	route.Get("/atuacao/{slug}", site.PracticeArea)
-	route.Get("/agendamento", site.Page("Site/Booking", "/agendamento", "Agendamento"))
-	route.Get("/clientes", site.Page("Site/Clients", "/clientes", "Clientes"))
-	route.Get("/contato", site.Page("Site/Contact", "/contato", "Contato"))
 	route.Get("/privacidade", site.Privacy)
 	route.Get("/site-assets/logo", site.Logo)
 	route.Get("/site-assets/favicon", site.Favicon)
@@ -38,15 +39,23 @@ func publicSite(route *routing.Router) {
 	route.Get("/robots.txt", site.Robots)
 }
 
+// Throttle limits per client and minute, from the Rust routes
+// (src/routes/web.rs: Throttle::per_minute on the four public intake posts).
+// The Rust app shared one bucket; each form has its own here.
+const (
+	formsPerMinute    = 5  // /contato, /agendamento, /chatbot/leads
+	messagesPerMinute = 20 // /chatbot/messages
+)
+
 // publicIntake closes every submission while the firm has not published its
 // identity (403) before the throttle counts the request, so a refusal never
 // shows a rate-limit header.
 func publicIntake(route *routing.Router) {
 	route.Middleware(siteintake.Gate{}).Group(func(route *routing.Router) {
-		route.Post("/contato", siteintake.Contact).Middleware(middleware.ThrottlePerMinute(5).WithBucket("site-contact"))
-		route.Post("/agendamento", siteintake.Booking).Middleware(middleware.ThrottlePerMinute(5).WithBucket("site-booking"))
-		route.Post("/chatbot/leads", siteintake.ChatbotLead).Middleware(middleware.ThrottlePerMinute(5).WithBucket("site-chatbot-lead"))
-		route.Post("/chatbot/messages", siteintake.ChatbotMessage).Middleware(middleware.ThrottlePerMinute(20).WithBucket("site-chatbot"))
+		route.Post("/contato", siteintake.Contact).Middleware(middleware.ThrottlePerMinute(formsPerMinute).WithBucket("site-contact"))
+		route.Post("/agendamento", siteintake.Booking).Middleware(middleware.ThrottlePerMinute(formsPerMinute).WithBucket("site-booking"))
+		route.Post("/chatbot/leads", siteintake.ChatbotLead).Middleware(middleware.ThrottlePerMinute(formsPerMinute).WithBucket("site-chatbot-lead"))
+		route.Post("/chatbot/messages", siteintake.ChatbotMessage).Middleware(middleware.ThrottlePerMinute(messagesPerMinute).WithBucket("site-chatbot"))
 	})
 }
 

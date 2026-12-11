@@ -159,7 +159,7 @@ func swapAsset(ctx context.Context, firmID, user int64, kind sitetheme.Kind, pat
 		return err
 	}
 
-	return log(ctx, firmID, user, action, map[string]any{"revision": next})
+	return log(ctx, firmID, user, action, revisionAudit{Revision: next})
 }
 
 // ShowLogo serves the firm's logo to its administrators, never cached.

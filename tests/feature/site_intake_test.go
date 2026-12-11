@@ -1,6 +1,7 @@
 package feature_test
 
 import (
+	"net/http"
 	"net/url"
 	"testing"
 
@@ -18,13 +19,15 @@ const crmCapture = "persisted contacts and consent rows belong to the CRM channe
 func publishedSite(t *testing.T) (*tests.Firm, string, *tests.Captures) {
 	t.Helper()
 
-	captures := tests.RecordCaptures(t)
 	firm := tests.NewFirm(t)
+	captures := tests.RecordCaptures(t, firm.Client)
 
 	return firm, firm.PublishedSite(), captures
 }
 
 func TestContactFormHandsOverThePrecontractBasisAndSeparateConsent(t *testing.T) {
+	t.Parallel()
+
 	firm, site, captures := publishedSite(t)
 
 	firm.Client.From(site+"/contato").WithIP("192.0.2.7").WithHeader("User-Agent", "ActaZ test browser").
@@ -58,6 +61,8 @@ func assertConsentEvidence(t *testing.T, call tests.Capture) {
 }
 
 func TestContactFormRequiresPrivacyAcknowledgment(t *testing.T) {
+	t.Parallel()
+
 	firm, site, captures := publishedSite(t)
 
 	firm.Client.From(site+"/contato").Post(site+"/contato", url.Values{
@@ -68,6 +73,8 @@ func TestContactFormRequiresPrivacyAcknowledgment(t *testing.T) {
 }
 
 func TestPublicIntakeRejectsOptInUnderAnUnknownTextVersion(t *testing.T) {
+	t.Parallel()
+
 	firm, site, captures := publishedSite(t)
 
 	firm.Client.PostJSON(site+"/contato", map[string]any{
@@ -79,6 +86,8 @@ func TestPublicIntakeRejectsOptInUnderAnUnknownTextVersion(t *testing.T) {
 }
 
 func TestPublicIntakeValidatesTheSubjectArea(t *testing.T) {
+	t.Parallel()
+
 	firm, site, captures := publishedSite(t)
 	forms := map[string]map[string]any{
 		"/contato":     {"first_name": "Joana", "last_name": "Prado"},
@@ -97,6 +106,8 @@ func TestPublicIntakeValidatesTheSubjectArea(t *testing.T) {
 }
 
 func TestHoneypotSubmissionsAreDiscarded(t *testing.T) {
+	t.Parallel()
+
 	firm, site, captures := publishedSite(t)
 
 	firm.Client.From(site+"/contato").Post(site+"/contato", url.Values{
@@ -107,14 +118,20 @@ func TestHoneypotSubmissionsAreDiscarded(t *testing.T) {
 	captures.AssertNone(t)
 }
 
-func TestBookingFormHandsOverAreaDateAndTime(t *testing.T) {
-	firm, site, captures := publishedSite(t)
-
+func book(firm *tests.Firm, site string) {
 	firm.Client.From(site+"/agendamento").Post(site+"/agendamento", url.Values{
 		"name": {"Carlos Lima"}, "email": {"carlos@exemplo.com.br"}, "phone": {"(11) 99999-0000"},
 		"area": {"direito-do-trabalho"}, "date": {"2027-01-16"}, "time": {"11:30"},
 		"message": {"Gostaria de discutir meu contrato."}, "privacy_acknowledged": {"1"},
 	}).AssertRedirectBackWithoutErrors()
+}
+
+func TestBookingFormHandsOverAreaDateAndTime(t *testing.T) {
+	t.Parallel()
+
+	firm, site, captures := publishedSite(t)
+
+	book(firm, site)
 
 	payload := captures.One(t).Payload
 	if payload.EntryPoint != "booking_form" || payload.Description != "Gostaria de discutir meu contrato." {
@@ -128,13 +145,19 @@ func TestBookingFormHandsOverAreaDateAndTime(t *testing.T) {
 	t.Skip(crmCapture + ": contacts.source website_form, channel_capture_entries.potential_duplicate on the second booking")
 }
 
-func TestChatbotLeadIsHandedOverWithAcknowledgmentAndChatbotChannel(t *testing.T) {
-	firm, site, captures := publishedSite(t)
-
+func sendLead(firm *tests.Firm, site string) {
 	firm.Client.From(site+"/").Post(site+"/chatbot/leads", url.Values{
 		"name": {"Marina Alves"}, "email": {"marina@example.com"}, "subject": {"Dúvida sobre contrato"},
 		"description": {"Gostaria de conversar com a equipe."}, "privacy_acknowledged": {"1"},
 	}).AssertRedirectBackWithoutErrors()
+}
+
+func TestChatbotLeadIsHandedOverWithAcknowledgmentAndChatbotChannel(t *testing.T) {
+	t.Parallel()
+
+	firm, site, captures := publishedSite(t)
+
+	sendLead(firm, site)
 
 	call := captures.One(t)
 	if call.Channel != siteintake.ChannelWebsiteChatbot || call.Sender.Phone != "" || !call.Payload.PrivacyAcknowledged {
@@ -149,6 +172,8 @@ func TestChatbotLeadIsHandedOverWithAcknowledgmentAndChatbotChannel(t *testing.T
 }
 
 func TestChatbotLeadRequiresValidEmailAndPrivacyAcknowledgment(t *testing.T) {
+	t.Parallel()
+
 	firm, site, captures := publishedSite(t)
 
 	firm.Client.From(site+"/").Post(site+"/chatbot/leads", url.Values{
@@ -195,4 +220,26 @@ func assertLeadErrors(t *testing.T, firm *tests.Firm, site string) {
 		AssertInvalidMessage("subject", "Informe o assunto.").
 		AssertInvalidMessage("description", "Descreva sua solicitação.").
 		AssertInvalidMessage("privacy_acknowledged", "Confirme que leu o aviso de privacidade.")
+}
+
+// Until the CRM wave sets the capture pipeline, a published firm's intake
+// answers 503 and stores nothing; a closed firm still gets the Gate's 403, so
+// the Gate runs before the unavailable pipeline.
+func TestIntakeWithoutACapturePipelineIsUnavailableBehindTheGate(t *testing.T) {
+	t.Parallel()
+
+	firm := tests.NewFirm(t)
+	closed := "http://" + *firm.WithDomain(tests.Unique("closed") + ".example.test").Model.Domain
+	form := map[string]any{
+		"first_name": "Joana", "last_name": "Silva", "email": "joana@example.test", "phone": "11912345678",
+		"privacy_acknowledged": true,
+	}
+
+	firm.Client.PostJSON(closed+"/contato", form).AssertStatus(http.StatusForbidden)
+
+	open := firm.PublishedSite()
+	firm.Client.PostJSON(open+"/contato", form).AssertStatus(http.StatusServiceUnavailable)
+	firm.Client.PostJSON(open+"/chatbot/leads", map[string]any{
+		"name": "Paula", "email": "paula@example.test", "subject": "Contato", "description": "Oi", "privacy_acknowledged": true,
+	}).AssertStatus(http.StatusServiceUnavailable)
 }

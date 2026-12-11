@@ -45,19 +45,25 @@ func enableAssistant(t *testing.T, firm *tests.Firm) {
 		AssertRedirect("/adm/site-identity")
 }
 
-func TestChatbotAnswersFromSiteContentAndLogsTheExchange(t *testing.T) {
-	assistant := tests.RegisterAssistant(t, siteassistant.Completion{
-		Content: "Atendemos de segunda a sexta, das 09:00 às 18:00.", Provider: "gemini", Model: "model-a",
-		FinishReason: "completed", Usage: map[string]any{"total_tokens": 12}, RequestID: "interaction-1",
-	})
-	firm := tests.NewFirm(t, withGemini()).WithFaq("Como acompanhar meu processo?", "Pelo portal do cliente.")
-	site := firm.PublishedSite()
-	enableAssistant(t, firm)
-
+func askAboutTheSchedule(firm *tests.Firm, site string) {
 	firm.Client.PostJSON(site+"/chatbot/messages", map[string]any{
 		"message": "Qual o horário de atendimento?",
 		"history": []map[string]string{{"role": "assistant", "content": "Olá! Como posso ajudar?"}},
 	}).AssertOK().AssertExactJSON(map[string]any{"reply": "Atendemos de segunda a sexta, das 09:00 às 18:00."})
+}
+
+func TestChatbotAnswersFromSiteContentAndLogsTheExchange(t *testing.T) {
+	t.Parallel()
+
+	firm := tests.NewFirm(t, withGemini()).WithFaq("Como acompanhar meu processo?", "Pelo portal do cliente.")
+	assistant := tests.RegisterAssistant(t, firm.Client, siteassistant.Completion{
+		Content: "Atendemos de segunda a sexta, das 09:00 às 18:00.", Provider: "gemini", Model: "model-a",
+		FinishReason: "completed", Usage: siteassistant.Usage{TotalTokens: 12}, RequestID: "interaction-1",
+	})
+	site := firm.PublishedSite()
+	enableAssistant(t, firm)
+
+	askAboutTheSchedule(firm, site)
 
 	assertProviderInput(t, assistant)
 	firm.Client.AssertDatabaseHas("activity_log", map[string]any{"action": "website_chatbot.reply", "firm_id": firm.Model.ID})
@@ -107,12 +113,16 @@ func assertChatbotAuditHasNoText(t *testing.T, firm *tests.Firm) {
 }
 
 func TestChatbotFallsBackToTheNextModel(t *testing.T) {
+	t.Parallel()
+
 	t.Skip(geminiTransport + ": the 503 of model-a, then the answer of model-b, is Provider.Complete's job")
 }
 
 func TestChatbotWithoutATokenReportsNotConfiguredAndOffersTheTeam(t *testing.T) {
-	assistant := tests.RegisterAssistant(t, siteassistant.Completion{})
+	t.Parallel()
+
 	firm := tests.NewFirm(t)
+	assistant := tests.RegisterAssistant(t, firm.Client, siteassistant.Completion{})
 	site := firm.PublishedSite()
 
 	firm.Client.PostJSON(site+"/chatbot/messages", map[string]any{"message": "Olá"}).
@@ -125,6 +135,8 @@ func TestChatbotWithoutATokenReportsNotConfiguredAndOffersTheTeam(t *testing.T) 
 }
 
 func TestChatbotWithKeyButWithoutPaidServicesReportsNotConfigured(t *testing.T) {
+	t.Parallel()
+
 	env := laraveltest.Env(map[string]string{"GEMINI_API_KEY": "test-token", "GEMINI_PAID_SERVICES": "false"})
 	firm := tests.NewFirm(t, env)
 	site := firm.PublishedSite()
@@ -135,8 +147,10 @@ func TestChatbotWithKeyButWithoutPaidServicesReportsNotConfigured(t *testing.T) 
 }
 
 func TestChatbotRejectsEmptyAndTamperedMessages(t *testing.T) {
-	assistant := tests.RegisterAssistant(t, siteassistant.Completion{Content: "não deve ser usado"})
+	t.Parallel()
+
 	firm := tests.NewFirm(t, withGemini())
+	assistant := tests.RegisterAssistant(t, firm.Client, siteassistant.Completion{Content: "não deve ser usado"})
 	site := firm.PublishedSite()
 	enableAssistant(t, firm)
 
@@ -153,9 +167,11 @@ func TestChatbotRejectsEmptyAndTamperedMessages(t *testing.T) {
 }
 
 func TestChatbotReportsUnavailableWhenTheProviderFails(t *testing.T) {
-	assistant := tests.RegisterAssistant(t, siteassistant.Completion{})
-	assistant.Err = errors.New("upstream down")
+	t.Parallel()
+
 	firm := tests.NewFirm(t, withGemini())
+	assistant := tests.RegisterAssistant(t, firm.Client, siteassistant.Completion{})
+	assistant.Err = errors.New("upstream down")
 	site := firm.PublishedSite()
 	enableAssistant(t, firm)
 
@@ -163,4 +179,18 @@ func TestChatbotReportsUnavailableWhenTheProviderFails(t *testing.T) {
 		AssertStatus(503).
 		AssertJSONPath("unavailable", true).
 		AssertJSONPath("reply", siteassistant.MsgUnavailable)
+}
+
+// A firm with the whole opt-in and a configured key still gets "not configured"
+// while no provider is set on the services (the AGENTS wave sets it).
+func TestChatbotWithoutAProviderReportsNotConfigured(t *testing.T) {
+	t.Parallel()
+
+	firm := tests.NewFirm(t, withGemini())
+	site := firm.PublishedSite()
+	enableAssistant(t, firm)
+
+	firm.Client.PostJSON(site+"/chatbot/messages", map[string]any{"message": "Olá"}).
+		AssertStatus(503).
+		AssertExactJSON(map[string]any{"unavailable": true, "reply": notConfiguredReply})
 }

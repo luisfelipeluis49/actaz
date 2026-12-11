@@ -19,11 +19,11 @@ func ParseRegistrations(text string) ([]models.OabRegistration, *Refusal) {
 	for _, line := range nonEmptyLines(text) {
 		registration, ok := parseRegistration(line)
 		if !ok {
-			return nil, &Refusal{"registrations", MsgOABFormat}
+			return nil, &Refusal{Field: "registrations", Message: MsgOABFormat}
 		}
 
 		if registrations = appendUnique(registrations, registration); len(registrations) > maxRegistrations {
-			return nil, &Refusal{"registrations", MsgOABLimit}
+			return nil, &Refusal{Field: "registrations", Message: MsgOABLimit}
 		}
 	}
 

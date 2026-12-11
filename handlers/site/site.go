@@ -19,9 +19,29 @@ import (
 	"github.com/luisfelipeluis49/actaz/support/tenancy"
 )
 
-// Page returns the handler of a plain public page: the component, its path
-// (for the canonical URL) and the title shown before the firm's name.
-func Page(component, path, title string) func(*web.Request) *web.Response {
+// PageSpec declares a plain public page once: the route registers Path and the
+// canonical URL and sitemap use the same value, so they cannot drift.
+type PageSpec struct {
+	Path      string
+	Component string
+	Title     string // shown before the firm's name
+}
+
+// Pages are the plain public pages, in sitemap order. /atuacao/{slug} and
+// /privacidade have their own handlers and are added to the sitemap by name.
+var Pages = []PageSpec{
+	{Path: "/", Component: "Site/Home", Title: "Home"},
+	{Path: "/escritorio", Component: "Site/Office", Title: "Escritório"},
+	{Path: "/atuacao", Component: "Site/PracticeAreas", Title: "Áreas de Atuação"},
+	{Path: "/agendamento", Component: "Site/Booking", Title: "Agendamento"},
+	{Path: "/clientes", Component: "Site/Clients", Title: "Clientes"},
+	{Path: "/contato", Component: "Site/Contact", Title: "Contato"},
+}
+
+// Page returns the handler of a plain public page.
+func Page(spec PageSpec) func(*web.Request) *web.Response {
+	component, path, title := spec.Component, spec.Path, spec.Title
+
 	return func(r *web.Request) *web.Response {
 		firm, err := tenancy.PublicFirm(r)
 		if err != nil {

@@ -3,14 +3,16 @@
 // the seam to the CRM capture pipeline.
 //
 // The pipeline itself (contacts, consents, duplicate matching, hourly caps)
-// is CRM's channel_capture service. Until the CRM wave registers it, the
+// is CRM's channel_capture service. The application holds it on the services
+// container (services.Services.SiteCapturer); until the CRM wave sets it, the
 // site answers intake with "unavailable" and never stores a lead.
 package siteintake
 
 import (
 	"context"
 	"errors"
-	"sync"
+
+	"github.com/luisfelipeluis49/actaz/support/practiceareas"
 )
 
 // ConsentTextVersion is the bundled consent text (resources/consent). A drift
@@ -29,11 +31,6 @@ const (
 	MsgPracticeArea   = "Selecione uma área do assunto válida."
 	MsgUnavailable    = "O atendimento on-line está indisponível no momento."
 )
-
-// OpportunityAreas are the subject areas of a lead (models::opportunity::PRACTICE_AREAS).
-var OpportunityAreas = []string{
-	"civel", "trabalhista", "previdenciario", "criminal", "familia", "tributario", "empresarial", "consumidor", "outro",
-}
 
 // Consents are the purpose-specific opt-ins the visitor ticked.
 type Consents struct {
@@ -71,7 +68,7 @@ func (e *FieldError) Error() string { return e.Field + ": " + e.Message }
 // ticked, so no authorization is recorded against a text the visitor did not see.
 func ValidateConsents(consents Consents) *FieldError {
 	if (consents.SensitiveData || consents.Newsletter) && consents.TextVersion != ConsentTextVersion {
-		return &FieldError{"consent_text_version", MsgConsentVersion}
+		return &FieldError{Field: "consent_text_version", Message: MsgConsentVersion}
 	}
 
 	return nil
@@ -79,17 +76,11 @@ func ValidateConsents(consents Consents) *FieldError {
 
 // ValidateArea checks the optional subject area; an empty one means "outro".
 func ValidateArea(area string) *FieldError {
-	if area == "" {
-		return nil
+	if _, known := practiceareas.ParseOpportunity(area); area != "" && !known {
+		return &FieldError{Field: "practice_area", Message: MsgPracticeArea}
 	}
 
-	for _, known := range OpportunityAreas {
-		if known == area {
-			return nil
-		}
-	}
-
-	return &FieldError{"practice_area", MsgPracticeArea}
+	return nil
 }
 
 // Capturer stores a submission in the CRM. Implementations scope everything
@@ -98,36 +89,15 @@ type Capturer interface {
 	Capture(ctx context.Context, firmID int64, channel string, sender Sender, payload Payload) error
 }
 
-// ErrUnavailable is what the default capturer returns.
-var ErrUnavailable = errors.New("siteintake: no capture pipeline is registered")
+// ErrUnavailable is what Unavailable returns.
+var ErrUnavailable = errors.New("siteintake: no capture pipeline is configured")
 
-type unavailable struct{}
+// Unavailable is the capturer the application starts with. The public intake
+// answers 503 through it and stores nothing, so SITE intake must not go live
+// before the CRM capture pipeline replaces it (docs/migration/site-gaps.md).
+type Unavailable struct{}
 
-func (unavailable) Capture(context.Context, int64, string, Sender, Payload) error {
+// Capture always fails with ErrUnavailable.
+func (Unavailable) Capture(context.Context, int64, string, Sender, Payload) error {
 	return ErrUnavailable
-}
-
-var (
-	mutex    sync.RWMutex
-	capturer Capturer = unavailable{}
-)
-
-// Register installs the capture pipeline; a nil Capturer restores the default.
-func Register(next Capturer) {
-	mutex.Lock()
-	defer mutex.Unlock()
-
-	if next == nil {
-		next = unavailable{}
-	}
-
-	capturer = next
-}
-
-// Current is the registered capture pipeline.
-func Current() Capturer {
-	mutex.RLock()
-	defer mutex.RUnlock()
-
-	return capturer
 }

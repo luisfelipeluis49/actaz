@@ -11,7 +11,15 @@ import (
 	"github.com/luisfelipeluis49/actaz/support/tenancy"
 )
 
-var sitemapPaths = []string{"/", "/escritorio", "/atuacao", "/agendamento", "/clientes", "/contato", "/privacidade"}
+// sitemapPaths is every plain page plus the privacy page, which has its own handler.
+func sitemapPaths() []string {
+	paths := make([]string, 0, len(Pages)+1)
+	for _, spec := range Pages {
+		paths = append(paths, spec.Path)
+	}
+
+	return append(paths, "/privacidade")
+}
 
 // Sitemap lists the canonical public pages and practice areas of the firm the
 // host resolves to. Without a valid origin the urlset is empty.
@@ -33,7 +41,7 @@ func sitemapEntries(origin string) string {
 		return ""
 	}
 
-	for _, path := range sitemapPaths {
+	for _, path := range sitemapPaths() {
 		urls.WriteString("<url><loc>" + origin + path + "</loc></url>")
 	}
 

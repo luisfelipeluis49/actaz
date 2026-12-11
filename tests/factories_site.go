@@ -6,9 +6,11 @@ import (
 	"testing"
 
 	"go.laravel.com/db"
+	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
 
 	"github.com/luisfelipeluis49/actaz/models"
+	"github.com/luisfelipeluis49/actaz/services"
 	"github.com/luisfelipeluis49/actaz/support/siteassistant"
 	"github.com/luisfelipeluis49/actaz/support/siteintake"
 )
@@ -96,14 +98,14 @@ type Captures struct {
 	calls []Capture
 }
 
-// RecordCaptures installs a recording capturer until the test ends. The
-// registry is process-wide, so tests that use it must not run in parallel.
-func RecordCaptures(t testing.TB) *Captures {
+// RecordCaptures puts a recording capturer on the services of client's
+// application. Every test builds its own application, so tests that use it
+// still run in parallel.
+func RecordCaptures(t testing.TB, client *laraveltest.Client) *Captures {
 	t.Helper()
 
-	captures, previous := &Captures{}, siteintake.Current()
-	siteintake.Register(captures)
-	t.Cleanup(func() { siteintake.Register(previous) })
+	captures := &Captures{}
+	services.From(client.Context()).SiteCapturer = captures
 
 	return captures
 }
@@ -135,22 +137,25 @@ type FakeAssistant struct {
 	Turns  []siteassistant.Turn
 	Asked  string
 	Calls  int
+
+	mutex sync.Mutex
 }
 
-// RegisterAssistant installs a fake provider until the test ends. The
-// registry is process-wide, so tests that use it must not run in parallel.
-func RegisterAssistant(t testing.TB, reply siteassistant.Completion) *FakeAssistant {
+// RegisterAssistant puts a fake provider on the services of client's application.
+func RegisterAssistant(t testing.TB, client *laraveltest.Client, reply siteassistant.Completion) *FakeAssistant {
 	t.Helper()
 
-	fake, previous := &FakeAssistant{Reply: reply}, siteassistant.Current()
-	siteassistant.Register(fake)
-	t.Cleanup(func() { siteassistant.Register(previous) })
+	fake := &FakeAssistant{Reply: reply}
+	services.From(client.Context()).SiteAssistant = fake
 
 	return fake
 }
 
 // Complete implements siteassistant.Provider.
 func (a *FakeAssistant) Complete(_ context.Context, system string, history []siteassistant.Turn, question string) (siteassistant.Completion, error) {
+	a.mutex.Lock()
+	defer a.mutex.Unlock()
+
 	a.Calls++
 	a.System, a.Turns, a.Asked = system, history, question
 
@@ -252,6 +257,9 @@ func (c *Captures) AssertNone(t testing.TB) {
 // AssertCalls fails the test unless the provider was asked exactly n times.
 func (a *FakeAssistant) AssertCalls(t testing.TB, n int) {
 	t.Helper()
+
+	a.mutex.Lock()
+	defer a.mutex.Unlock()
 
 	if a.Calls != n {
 		t.Fatalf("the provider was asked %d times, want %d", a.Calls, n)

@@ -23,7 +23,14 @@ Everything SITE owns runs before the skip: the Gate, validation, honeypot, the e
 | `TestChatbotAnswersFromSiteContentAndLogsTheExchange` | Gemini request shape (`/v1beta/interactions`, `x-goog-api-key`, `store=false`, `thinking_level=low`) | AGENTS (Gemini transport) |
 | `TestChatbotFallsBackToTheNextModel` | whole test (model-a 503, then model-b) | AGENTS (`Provider.Complete` does the fallback) |
 
-To close them: the CRM wave calls `siteintake.Register(capturer)` (`support/siteintake`, interface `Capturer`) and the AGENTS wave calls `siteassistant.Register(provider)` (`support/siteassistant`, interface `Provider`); then replace `RecordCaptures` / `RegisterAssistant` in these tests with the real pipeline and assert the stored rows. Until then, a real submission answers 503 `O atendimento on-line está indisponível no momento.` and the assistant answers 503 "not configured".
+To close them: the CRM wave sets `services.Services.SiteCapturer` (`support/siteintake`, interface `Capturer`) and the AGENTS wave sets `services.Services.SiteAssistant` (`support/siteassistant`, interface `Provider`), both in `services.New`; then replace `RecordCaptures` / `RegisterAssistant` in these tests (they set the same fields on the test app's own container, so the tests run in parallel) with the real pipeline and assert the stored rows. Until then the default capturer is `siteintake.Unavailable`: a real submission answers 503 `O atendimento on-line está indisponível no momento.` and the assistant answers 503 "not configured". `TestIntakeWithoutACapturePipelineIsUnavailableBehindTheGate` covers that path.
+
+## Cutover checklist (read before enabling SITE in production)
+
+- **SITE intake must not go live before CRM capture registers.** Until `services.New` sets a real `SiteCapturer`, `/contato`, `/agendamento` and `/chatbot/leads` answer 503 to every visitor: a published site would show forms that cannot be submitted. Keep the firm's identity unpublished (the Gate then answers 403 and the forms stay closed) or hold the cutover until the CRM wave lands.
+- The AGENTS provider is optional: without `SiteAssistant` the chatbot answers 503 "not configured".
+- Remove the legacy firm rule: `support/sitesettings.IsLegacyInstitutionalFirm` (Rust: the hard-coded `gammaro-goncalves` privacy/settings rule) compares with `config.DefaultFirmSlug`. Replace it by a firm setting and delete it once that firm saves its own revocation e-mail.
+- `support/practiceareas.Opportunity` is a temporary type; alias it to `models.PracticeArea` when CRM (#273/#276) lands.
 
 The intake checks that sit in front of the pipeline (consent text version `2026-12-04.v1`, subject area incl. `outro`) are SITE code (`support/siteintake`), with a drift guard against `resources/consent/2026-12-04.v1.json`.
 

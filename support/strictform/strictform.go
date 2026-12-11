@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"io"
 	"maps"
+	"mime"
+	"net/http"
 	"net/url"
 	"slices"
 
@@ -17,41 +19,93 @@ import (
 // ignored are the framework's own keys, never part of a form's contract.
 var ignored = []string{"_token", "_method"}
 
-// Unknown returns the first body key that is not in allowed, or "". It reads
-// JSON and URL-encoded bodies; the framework keeps the body bytes in place.
-func Unknown(r *web.Request, allowed ...string) string {
-	if r.Body == nil {
-		return ""
-	}
-
-	raw, err := io.ReadAll(r.Body)
-	r.Body = io.NopCloser(bytes.NewReader(raw))
-
+// FirstUndeclaredKey returns the first top-level body key that is not in
+// allowed, and whether there was one. Keys are checked in alphabetical order,
+// so the answer does not depend on map iteration.
+//
+// It reads JSON objects and URL-encoded forms. It finds nothing in an empty
+// body, in malformed JSON (the form validation answers that with its own
+// error), in a JSON array or scalar (no named keys), or in a multipart body:
+// multipart carries files, whose route declares its own limits, and its text
+// fields are the form struct's to validate. The body is read up to the
+// request's Limits().Body; a larger one is a 413 error, never read whole.
+// r.Body stays readable for the handler.
+func FirstUndeclaredKey(r *web.Request, allowed ...string) (string, bool, error) {
+	raw, err := readBounded(r)
 	if err != nil || len(raw) == 0 {
-		return ""
+		return "", false, err
 	}
 
-	for _, key := range keys(r, raw) {
+	for _, key := range sortedKeys(r, raw) {
 		if !slices.Contains(allowed, key) && !slices.Contains(ignored, key) {
-			return key
+			return key, true, nil
 		}
 	}
 
-	return ""
+	return "", false, nil
 }
 
-func keys(r *web.Request, raw []byte) []string {
-	if r.IsJSON() {
-		var object map[string]json.RawMessage
-		_ = json.Unmarshal(raw, &object) // a malformed body has no keys; validation answers it
-
-		return slices.Collect(maps.Keys(object))
-	}
-
-	values, err := url.ParseQuery(string(raw))
+// Reject answers the request when its body holds a key outside allowed (422
+// naming the key) or cannot be read (its own status); nil lets it through.
+func Reject(r *web.Request, allowed ...string) *web.Response {
+	key, found, err := FirstUndeclaredKey(r, allowed...)
 	if err != nil {
-		return nil
+		return web.Fail(err)
 	}
 
-	return slices.Collect(maps.Keys(values))
+	if found {
+		return web.Invalid(key, "Campo desconhecido.")
+	}
+
+	return nil
+}
+
+// readBounded reads at most the body limit plus one byte, so an oversized body
+// is refused before it is held in memory, and puts the bytes back. A negative
+// limit (web.NoLimit) reads everything.
+func readBounded(r *web.Request) ([]byte, error) {
+	if r.Body == nil || r.Body == http.NoBody {
+		return nil, nil
+	}
+
+	limit := r.Limits().Body
+
+	raw, err := io.ReadAll(bounded(r.Body, limit))
+	if err != nil {
+		return nil, err
+	}
+
+	if limit >= 0 && int64(len(raw)) > limit {
+		return nil, &web.Error{Status: http.StatusRequestEntityTooLarge, Message: "The request body is too large."}
+	}
+
+	r.Body = io.NopCloser(bytes.NewReader(raw))
+
+	return raw, nil
+}
+
+func bounded(body io.Reader, limit int64) io.Reader {
+	if limit < 0 {
+		return body
+	}
+
+	return io.LimitReader(body, limit+1)
+}
+
+func sortedKeys(r *web.Request, raw []byte) []string {
+	mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+
+	switch {
+	case r.IsJSON():
+		var object map[string]json.RawMessage
+		_ = json.Unmarshal(raw, &object) // malformed or not an object: no keys
+
+		return slices.Sorted(maps.Keys(object))
+	case mediaType == "application/x-www-form-urlencoded":
+		values, _ := url.ParseQuery(string(raw))
+
+		return slices.Sorted(maps.Keys(values))
+	}
+
+	return nil
 }

@@ -56,16 +56,21 @@ var closedIntake = map[string]struct {
 	"/chatbot/messages": {map[string]any{"message": "Olá"}, 20},
 }
 
-func TestUnconfiguredFirmBlocksAllSiteIntakeBeforeProcessing(t *testing.T) {
-	captures := tests.RecordCaptures(t)
-	assistant := tests.RegisterAssistant(t, siteassistant.Completion{Content: "Olá, como posso ajudar?", Model: "m", RequestID: "r"})
-	firm := tests.NewFirm(t, withGemini())
-	base := "http://" + *firm.WithDomain(tests.Unique("blocked") + ".example.test").Model.Domain
-
+func assertPagesHideTheIdentity(firm *tests.Firm, base string) {
 	for _, path := range []string{"/", "/contato", "/agendamento", "/privacidade"} {
 		firm.Client.Get(base+path).AssertOK().AssertProp("publicIdentity", nil)
 	}
+}
 
+func TestUnconfiguredFirmBlocksAllSiteIntakeBeforeProcessing(t *testing.T) {
+	t.Parallel()
+
+	firm := tests.NewFirm(t, withGemini())
+	assistant := tests.RegisterAssistant(t, firm.Client, siteassistant.Completion{Content: "Olá, como posso ajudar?", Model: "m", RequestID: "r"})
+	captures := tests.RecordCaptures(t, firm.Client)
+	base := "http://" + *firm.WithDomain(tests.Unique("blocked") + ".example.test").Model.Domain
+
+	assertPagesHideTheIdentity(firm, base)
 	assertGateRunsBeforeTheThrottle(firm, base)
 	captures.AssertNone(t)
 	assistant.AssertCalls(t, 0)
@@ -100,17 +105,23 @@ func assertOpenIntake(firm *tests.Firm, base string) {
 	}
 }
 
-func TestWebsiteAssistantTransferConfirmationIsFirmScopedAndAudited(t *testing.T) {
-	assistant := tests.RegisterAssistant(t, siteassistant.Completion{Content: "Olá!", Model: "m", RequestID: "firm-a-chat"})
-	firmA, firmB := tests.TwoFirms(t, withGemini())
-	siteA, siteB := firmA.PublishedSite(), firmB.PublishedSite()
-	admin, target := adminClient(firmA), identityPathOf(firmA)
-
+func enableThroughTheForm(admin *laraveltest.Client, target string) {
 	admin.PostJSON(target+"/website-assistant", map[string]any{"action": "enable"}).
 		AssertStatus(http.StatusUnprocessableEntity).AssertInvalidMessage("transfer_destination_countries", needsTransfer)
 	saveTransferForm(admin, target)
 	admin.Get(identitySettings).AssertOK().AssertProp("identity.transfer_settings_revision", 1)
 	admin.Post(target+"/website-assistant", enableForm("1")).AssertRedirect(identitySettings)
+}
+
+func TestWebsiteAssistantTransferConfirmationIsFirmScopedAndAudited(t *testing.T) {
+	t.Parallel()
+
+	firmA, firmB := tests.TwoFirms(t, withGemini())
+	assistant := tests.RegisterAssistant(t, firmA.Client, siteassistant.Completion{Content: "Olá!", Model: "m", RequestID: "firm-a-chat"})
+	siteA, siteB := firmA.PublishedSite(), firmB.PublishedSite()
+	admin, target := adminClient(firmA), identityPathOf(firmA)
+
+	enableThroughTheForm(admin, target)
 
 	enabled := firmA.Identity()
 	if !enabled.WebsiteAssistantIsEnabled() || enabled.TransferBasisConfirmedBy == nil {
@@ -224,13 +235,7 @@ func assertEnableThenDisableAudit(t *testing.T, firm *tests.Firm, enabler, disab
 	}
 }
 
-func TestStaleTransferRevisionRejectsAssistantEnableWithoutRecordingOrSending(t *testing.T) {
-	assistant := tests.RegisterAssistant(t, siteassistant.Completion{})
-	firm := tests.NewFirm(t, withGemini())
-	site := firm.PublishedSite()
-	adminA, adminB := adminClient(firm), adminClient(firm)
-	target := identityPathOf(firm)
-
+func staleEnable(adminA, adminB *laraveltest.Client, target string) {
 	adminA.PatchJSON(target, validSettings()).AssertRedirect(identitySettings)
 	adminA.Get(identitySettings).AssertOK().AssertProp("identity.transfer_settings_revision", 1)
 
@@ -238,6 +243,18 @@ func TestStaleTransferRevisionRejectsAssistantEnableWithoutRecordingOrSending(t 
 
 	adminA.PostJSON(target+"/website-assistant", map[string]any{"action": "enable", "transfer_settings_revision": 1}).
 		AssertStatus(http.StatusUnprocessableEntity).AssertInvalidMessage("transfer_destination_countries", staleTransfer)
+}
+
+func TestStaleTransferRevisionRejectsAssistantEnableWithoutRecordingOrSending(t *testing.T) {
+	t.Parallel()
+
+	firm := tests.NewFirm(t, withGemini())
+	assistant := tests.RegisterAssistant(t, firm.Client, siteassistant.Completion{})
+	site := firm.PublishedSite()
+	adminA, adminB := adminClient(firm), adminClient(firm)
+	target := identityPathOf(firm)
+
+	staleEnable(adminA, adminB, target)
 
 	assertNothingEnabled(t, firm)
 	firm.Client.PostJSON(site+"/chatbot/messages", map[string]any{"message": "Olá"}).AssertStatus(http.StatusServiceUnavailable)
