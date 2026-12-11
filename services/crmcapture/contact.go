@@ -153,7 +153,5 @@ func hasUsablePhone(phone *string) bool {
 		return false
 	}
 
-	_, ok := brphone.Normalize(*phone)
-
-	return ok
+	return brphone.Normalize(*phone) != ""
 }

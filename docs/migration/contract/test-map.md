@@ -45,20 +45,20 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `src/config/filesystems.rs` | 188 | `warning_reports_only_the_local_disk_when_vault_is_a_cloud_bucket` | PLATFORM | domain |  | |
 | `src/http/handlers/law/vault.rs` | 1031 | `a_linked_document_is_skipped_when_case_recheck_denies_visibility` | DOCS | domain |  | |
 | `src/http/handlers/signature_webhooks.rs` | 58 | `the_callback_secret_is_never_in_the_logged_target` | DOCS | domain |  | |
-| `src/http/handlers/site.rs` | 284 | `json_ld_escapes_html_significant_characters` | SITE | domain |  | |
-| `src/http/handlers/site.rs` | 291 | `placeholder_phone_numbers_are_not_public_metadata` | SITE | domain |  | |
+| `src/http/handlers/site.rs` | 284 | `json_ld_escapes_html_significant_characters` | SITE | domain |  | http/pages/seo_test.go::TestJSONLDEscapesHTMLSignificantCharacters |
+| `src/http/handlers/site.rs` | 291 | `placeholder_phone_numbers_are_not_public_metadata` | SITE | domain |  | http/pages/seo_test.go::TestPlaceholderPhoneNumbersAreNotPublicMetadata |
 | `src/http/middleware/mod.rs` | 124 | `secure_upload_accepts_a_header_token_without_fetch_site` | PLATFORM | domain |  | |
 | `src/http/middleware/mod.rs` | 135 | `xsrf_header_decrypts_only_with_its_cookie_name_binding` | PLATFORM | domain |  | |
 | `src/jobs/import_publications.rs` | 60 | `runs_only_in_the_three_oclock_hour_in_sao_paulo` | LAW-PUBS | domain |  | |
 | `src/models/deadline_workflow.rs` | 428 | `every_status_and_action_pair_follows_the_table` | LAW-DEADLINES | domain |  | |
 | `src/models/deadline_workflow.rs` | 452 | `completed_is_terminal_and_filed_cannot_be_reassigned` | LAW-DEADLINES | domain |  | |
 | `src/models/deadline_workflow.rs` | 460 | `new_deadlines_start_in_triage_without_an_assignee` | LAW-DEADLINES | domain |  | |
-| `src/services/calculators/fixed.rs` | 93 | `parses_pt_br_percentages_into_ppm` | LAW-CASES | domain |  | |
-| `src/services/calculators/fixed.rs` | 102 | `rejects_malformed_percentages` | LAW-CASES | domain |  | |
-| `src/services/calculators/fixed.rs` | 109 | `rounds_exact_half_up_and_below` | LAW-CASES | domain |  | |
-| `src/services/calculators/fixed.rs` | 119 | `portion_of_cents_rounds_half_up` | LAW-CASES | domain |  | |
-| `src/services/calculators/fixed.rs` | 127 | `growth_factor_is_exact_for_simple_powers` | LAW-CASES | domain |  | |
-| `src/services/calculators/fixed.rs` | 134 | `growth_factor_reports_overflow_instead_of_wrapping` | LAW-CASES | domain |  | |
+| `src/services/calculators/fixed.rs` | 93 | `parses_pt_br_percentages_into_ppm` | LAW-CASES | domain | `support/calculators/fixed_test.go::TestParsesPtBrPercentagesIntoPpm` |  |
+| `src/services/calculators/fixed.rs` | 102 | `rejects_malformed_percentages` | LAW-CASES | domain | `support/calculators/fixed_test.go::TestRejectsMalformedPercentages` |  |
+| `src/services/calculators/fixed.rs` | 109 | `rounds_exact_half_up_and_below` | LAW-CASES | domain | `support/calculators/fixed_test.go::TestRoundsExactHalfUpAndBelow` |  |
+| `src/services/calculators/fixed.rs` | 119 | `portion_of_cents_rounds_half_up` | LAW-CASES | domain | `support/calculators/fixed_test.go::TestPortionOfCentsRoundsHalfUp` |  |
+| `src/services/calculators/fixed.rs` | 127 | `growth_factor_is_exact_for_simple_powers` | LAW-CASES | domain | `support/calculators/fixed_test.go::TestGrowthFactorIsExactForSimplePowers` |  |
+| `src/services/calculators/fixed.rs` | 134 | `growth_factor_reports_overflow_instead_of_wrapping` | LAW-CASES | domain | `support/calculators/fixed_test.go::TestGrowthFactorReportsOverflowInsteadOfWrapping` |  |
 | `src/services/crm_conflicts/matching.rs` | 82 | `normalizes_names_without_turning_suffixes_into_names` | CRM | domain |  | `services/crmconflicts/matching_test.go::TestNormalizesNamesWithoutTurningSuffixesIntoNames` |
 | `src/services/crm_conflicts/matching.rs` | 92 | `identifiers_match_even_when_names_differ` | CRM | domain |  | `services/crmconflicts/matching_test.go::TestIdentifiersMatchEvenWhenNamesDiffer` |
 | `src/services/crm_conflicts/matching.rs` | 102 | `sealed_name_similarity_obeys_the_postgres_threshold` | CRM | domain |  | `services/crmconflicts/matching_test.go::TestSealedNameSimilarityObeysThePostgresThreshold` |
@@ -98,18 +98,18 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `src/services/domicilio/mod.rs` | 312 | `sealed_flags_and_unknown_types` | LAW-PUBS | domain |  | |
 | `src/services/domicilio/sync.rs` | 272 | `windows_are_at_most_seven_days_and_overlap_the_watermark` | LAW-PUBS | domain |  | |
 | `src/services/invoicing.rs` | 1396 | `invoice_tax_thresholds_and_cumulative_month_are_exact` | ADM-BILLING | domain |  | |
-| `src/services/jurimetrics.rs` | 465 | `wilson_matches_the_published_values` | LAW-CASES | domain |  | |
-| `src/services/jurimetrics.rs` | 474 | `wilson_stays_inside_the_unit_interval_and_handles_empty` | LAW-CASES | domain |  | |
-| `src/services/jurimetrics.rs` | 481 | `rates_round_half_up_in_basis_points` | LAW-CASES | domain |  | |
-| `src/services/jurimetrics.rs` | 489 | `summary_defines_success_over_merits_and_settlement_over_all` | LAW-CASES | domain |  | |
-| `src/services/jurimetrics.rs` | 506 | `rates_are_withheld_below_the_small_cell_floor` | LAW-CASES | domain |  | |
-| `src/services/jurimetrics.rs` | 519 | `groups_below_five_cases_are_dropped_without_a_placeholder` | LAW-CASES | domain |  | |
-| `src/services/jurimetrics.rs` | 529 | `overview_reports_nothing_when_the_whole_history_is_tiny` | LAW-CASES | domain |  | |
-| `src/services/jurimetrics.rs` | 538 | `distribution_drops_small_cells_and_keeps_outcome_order` | LAW-CASES | domain |  | |
-| `src/services/jurimetrics.rs` | 547 | `estimate_needs_ten_merits_cases_and_prefers_area_and_court` | LAW-CASES | domain |  | |
-| `src/services/jurimetrics.rs` | 558 | `estimate_falls_back_to_the_area_and_never_reports_a_thin_sample` | LAW-CASES | domain |  | |
-| `src/services/jurimetrics.rs` | 570 | `estimate_excludes_the_selected_case_itself` | LAW-CASES | domain |  | |
-| `src/services/jurimetrics.rs` | 577 | `filter_applies_period_and_responsible` | LAW-CASES | domain |  | |
+| `src/services/jurimetrics.rs` | 465 | `wilson_matches_the_published_values` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestWilsonMatchesThePublishedValues` |  |
+| `src/services/jurimetrics.rs` | 474 | `wilson_stays_inside_the_unit_interval_and_handles_empty` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestWilsonStaysInsideTheUnitIntervalAndHandlesEmpty` |  |
+| `src/services/jurimetrics.rs` | 481 | `rates_round_half_up_in_basis_points` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestRatesRoundHalfUpInBasisPoints` |  |
+| `src/services/jurimetrics.rs` | 489 | `summary_defines_success_over_merits_and_settlement_over_all` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestSummaryDefinesSuccessOverMeritsAndSettlementOverAll` |  |
+| `src/services/jurimetrics.rs` | 506 | `rates_are_withheld_below_the_small_cell_floor` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestRatesAreWithheldBelowTheSmallCellFloor` |  |
+| `src/services/jurimetrics.rs` | 519 | `groups_below_five_cases_are_dropped_without_a_placeholder` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestGroupsBelowFiveCasesAreDroppedWithoutAPlaceholder` |  |
+| `src/services/jurimetrics.rs` | 529 | `overview_reports_nothing_when_the_whole_history_is_tiny` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestOverviewReportsNothingWhenTheWholeHistoryIsTiny` |  |
+| `src/services/jurimetrics.rs` | 538 | `distribution_drops_small_cells_and_keeps_outcome_order` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestDistributionDropsSmallCellsAndKeepsOutcomeOrder` |  |
+| `src/services/jurimetrics.rs` | 547 | `estimate_needs_ten_merits_cases_and_prefers_area_and_court` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestEstimateNeedsTenMeritsCasesAndPrefersAreaAndCourt` |  |
+| `src/services/jurimetrics.rs` | 558 | `estimate_falls_back_to_the_area_and_never_reports_a_thin_sample` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestEstimateFallsBackToTheAreaAndNeverReportsAThinSample` |  |
+| `src/services/jurimetrics.rs` | 570 | `estimate_excludes_the_selected_case_itself` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestEstimateExcludesTheSelectedCaseItself` |  |
+| `src/services/jurimetrics.rs` | 577 | `filter_applies_period_and_responsible` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestFilterAppliesPeriodAndResponsible` |  |
 | `src/services/process_monitoring/judit.rs` | 202 | `parses_the_assumed_shape_and_skips_incomplete_steps` | LAW-PUBS | domain |  | |
 | `src/services/process_monitoring/mod.rs` | 153 | `query_carries_only_digits_and_court` | LAW-PUBS | domain |  | |
 | `src/services/process_monitoring/mod.rs` | 161 | `error_codes_have_pt_br_labels` | LAW-PUBS | domain |  | |
@@ -148,10 +148,10 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `src/services/retention.rs` | 652 | `five_years_is_civil_arithmetic` | PLATFORM | domain |  | |
 | `src/services/signing/zapsign.rs` | 221 | `only_https_zapsign_and_s3_hosts_are_fetched` | DOCS | domain |  | |
 | `src/services/signing/zapsign.rs` | 247 | `download_stops_at_the_cap` | DOCS | domain |  | |
-| `src/services/site_theme.rs` | 620 | `default_theme_matches_figma_tokens` | SITE | domain |  | |
-| `src/services/site_theme.rs` | 635 | `all_non_default_presets_pass_wcag_aa_contrast` | SITE | domain |  | |
-| `src/services/site_theme.rs` | 673 | `custom_hex_validation_rejects_css_injection_and_low_contrast` | SITE | domain |  | |
-| `src/services/site_theme.rs` | 721 | `decompression_bomb_png_is_rejected_before_pixel_allocation` | SITE | domain |  | |
+| `src/services/site_theme.rs` | 620 | `default_theme_matches_figma_tokens` | SITE | domain |  | support/sitetheme/sitetheme_test.go::TestTheDefaultThemeMatchesTheFigmaTokens |
+| `src/services/site_theme.rs` | 635 | `all_non_default_presets_pass_wcag_aa_contrast` | SITE | domain |  | support/sitetheme/sitetheme_test.go::TestAllNonDefaultPresetsPassWCAGAAContrast |
+| `src/services/site_theme.rs` | 673 | `custom_hex_validation_rejects_css_injection_and_low_contrast` | SITE | domain |  | support/sitetheme/sitetheme_test.go::TestCustomHexValidationRejectsCSSInjectionAndLowContrast |
+| `src/services/site_theme.rs` | 721 | `decompression_bomb_png_is_rejected_before_pixel_allocation` | SITE | domain |  | support/sitetheme/sitetheme_test.go::TestADecompressionBombPNGIsRejectedBeforePixelAllocation |
 | `src/services/stall_periods.rs` | 326 | `years_end_on_the_same_day_number_or_the_next_day_when_it_is_missing` | LAW-DEADLINES | domain |  | |
 | `src/services/stall_periods.rs` | 336 | `art_485_ii_alerts_at_300_and_365_days_without_movement_in_the_knowledge_phase` | LAW-DEADLINES | domain |  | |
 | `src/services/stall_periods.rs` | 359 | `art_485_ii_needs_an_active_judicial_case_in_the_knowledge_phase` | LAW-DEADLINES | domain |  | |
@@ -173,15 +173,15 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `src/support/br_phone.rs` | 40 | `accepts_the_67_geographic_ddds_and_rejects_unassigned_codes` | PLATFORM | domain |  | |
 | `src/support/br_phone.rs` | 53 | `normalizes_domestic_and_international_numbers` | PLATFORM | domain |  | |
 | `src/support/civil_periods.rs` | 27 | `civil_periods` | LAW-DEADLINES | domain |  | |
-| `src/support/cnj.rs` | 143 | `accepts_valid_masked_numbers_res_cnj_65_2008_anexo_viii_item_vi` | LAW-CASES | domain |  | |
-| `src/support/cnj.rs` | 151 | `normalizes_unmasked_digits_to_the_art_1_mask` | LAW-CASES | domain |  | |
-| `src/support/cnj.rs` | 158 | `trims_surrounding_whitespace` | LAW-CASES | domain |  | |
-| `src/support/cnj.rs` | 163 | `rejects_wrong_check_digits_anexo_viii_item_vi` | LAW-CASES | domain |  | |
-| `src/support/cnj.rs` | 176 | `rejects_malformed_layouts_art_1` | LAW-CASES | domain |  | |
-| `src/support/cnj.rs` | 194 | `computes_check_digits_per_anexo_viii_items_ii_to_iv` | LAW-CASES | domain |  | |
-| `src/support/money.rs` | 81 | `parses_pt_br_amounts_into_cents` | PLATFORM | domain |  | |
-| `src/support/money.rs` | 91 | `rejects_ambiguous_or_invalid_amounts` | PLATFORM | domain |  | |
-| `src/support/money.rs` | 100 | `formats_cents_round_trip` | PLATFORM | domain |  | |
+| `src/support/cnj.rs` | 143 | `accepts_valid_masked_numbers_res_cnj_65_2008_anexo_viii_item_vi` | LAW-CASES | domain | `support/cnj/cnj_test.go::TestAcceptsValidMaskedNumbersResCnj652008AnexoVIIIItemVI` |  |
+| `src/support/cnj.rs` | 151 | `normalizes_unmasked_digits_to_the_art_1_mask` | LAW-CASES | domain | `support/cnj/cnj_test.go::TestNormalizesUnmaskedDigitsToTheArt1Mask` |  |
+| `src/support/cnj.rs` | 158 | `trims_surrounding_whitespace` | LAW-CASES | domain | `support/cnj/cnj_test.go::TestTrimsSurroundingWhitespace` |  |
+| `src/support/cnj.rs` | 163 | `rejects_wrong_check_digits_anexo_viii_item_vi` | LAW-CASES | domain | `support/cnj/cnj_test.go::TestRejectsWrongCheckDigitsAnexoVIIIItemVI` |  |
+| `src/support/cnj.rs` | 176 | `rejects_malformed_layouts_art_1` | LAW-CASES | domain | `support/cnj/cnj_test.go::TestRejectsMalformedLayoutsArt1` |  |
+| `src/support/cnj.rs` | 194 | `computes_check_digits_per_anexo_viii_items_ii_to_iv` | LAW-CASES | domain | `support/cnj/cnj_test.go::TestComputesCheckDigitsPerAnexoVIIIItemsIIToIV` |  |
+| `src/support/money.rs` | 81 | `parses_pt_br_amounts_into_cents` | PLATFORM | domain | `support/money/money_test.go::TestParsesPtBrAmountsIntoCents` |  |
+| `src/support/money.rs` | 91 | `rejects_ambiguous_or_invalid_amounts` | PLATFORM | domain | `support/money/money_test.go::TestRejectsAmbiguousOrInvalidAmounts` |  |
+| `src/support/money.rs` | 100 | `formats_cents_round_trip` | PLATFORM | domain | `support/money/money_test.go::TestFormatsCentsRoundTrip` |  |
 | `src/support/oab.rs` | 63 | `there_are_27_sections_one_per_state_and_the_federal_district` | PLATFORM | domain |  | |
 | `src/support/oab.rs` | 72 | `normalizes_numbers_for_matching` | PLATFORM | domain |  | |
 | `src/support/oab.rs` | 85 | `keeps_the_registration_suffix_seen_in_djen` | PLATFORM | domain |  | |
@@ -254,30 +254,30 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/caderno_reconciliation.rs` | 240 | `tribunals_come_from_each_firms_active_cases` | LAW-PUBS | contract |  | |
 | `tests/caderno_reconciliation.rs` | 272 | `turning_the_import_on_never_downloads_cadernos` | LAW-PUBS | domain |  | |
 | `tests/caderno_reconciliation.rs` | 286 | `administrators_see_their_firms_runs` | LAW-PUBS | RBAC 403 | contract | |
-| `tests/calculators.rs` | 31 | `simple_interest_is_pro_rata_on_a_thirty_day_month` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 45 | `compound_interest_compounds_whole_months_and_pro_rates_the_rest` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 59 | `interest_rounds_an_exact_half_cent_up` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 68 | `zero_rate_and_zero_days_produce_no_interest` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 75 | `compound_power_overflow_is_reported_not_wrapped` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 96 | `correction_worked_example_matches_the_hand_computation` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 121 | `a_start_and_end_in_the_same_month_need_no_index` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 136 | `correction_rejects_missing_duplicate_and_extra_index_months` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 157 | `correction_rejects_negative_absurd_and_backwards_inputs` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 199 | `percentage_fee_is_base_times_percent_rounded_to_cents` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 206 | `percentage_fee_rejects_zero_and_above_one_hundred_percent` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 215 | `price_matches_the_textbook_instalment` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 225 | `sac_matches_the_hand_schedule` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 238 | `price_rounds_a_half_cent_instalment_up` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 247 | `instalment_plans_keep_the_invariants_for_both_systems` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 281 | `price_instalments_are_constant_except_the_last_residual` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 294 | `installment_rejections_cover_months_rates_and_overflow` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 322 | `notice_grows_three_days_per_full_year_after_the_first_up_to_ninety` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 332 | `the_fifteen_day_fraction_rule_decides_whether_a_month_counts` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 342 | `severance_worked_example_matches_the_hand_computation` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 381 | `a_dismissal_inside_the_first_year_uses_thirty_days_and_the_fraction_rule` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 402 | `severance_rejects_zero_salary_reversed_dates_and_absurd_service` | LAW-CASES | domain |  | |
-| `tests/calculators.rs` | 442 | `members_with_the_permission_compute_and_others_are_refused` | LAW-CASES | RBAC 403 |  | |
-| `tests/calculators.rs` | 472 | `the_permission_is_scoped_to_the_firm_of_the_membership` | LAW-CASES | domain |  | |
+| `tests/calculators.rs` | 31 | `simple_interest_is_pro_rata_on_a_thirty_day_month` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestSimpleInterestIsProRataOnAThirtyDayMonth` |  |
+| `tests/calculators.rs` | 45 | `compound_interest_compounds_whole_months_and_pro_rates_the_rest` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestCompoundInterestCompoundsWholeMonthsAndProRatesTheRest` |  |
+| `tests/calculators.rs` | 59 | `interest_rounds_an_exact_half_cent_up` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestInterestRoundsAnExactHalfCentUp` |  |
+| `tests/calculators.rs` | 68 | `zero_rate_and_zero_days_produce_no_interest` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestZeroRateAndZeroDaysProduceNoInterest` |  |
+| `tests/calculators.rs` | 75 | `compound_power_overflow_is_reported_not_wrapped` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestCompoundPowerOverflowIsReportedNotWrapped` |  |
+| `tests/calculators.rs` | 96 | `correction_worked_example_matches_the_hand_computation` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestCorrectionWorkedExampleMatchesTheHandComputation` |  |
+| `tests/calculators.rs` | 121 | `a_start_and_end_in_the_same_month_need_no_index` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestAStartAndEndInTheSameMonthNeedNoIndex` |  |
+| `tests/calculators.rs` | 136 | `correction_rejects_missing_duplicate_and_extra_index_months` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestCorrectionRejectsMissingDuplicateAndExtraIndexMonths` |  |
+| `tests/calculators.rs` | 157 | `correction_rejects_negative_absurd_and_backwards_inputs` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestCorrectionRejectsNegativeAbsurdAndBackwardsInputs` |  |
+| `tests/calculators.rs` | 199 | `percentage_fee_is_base_times_percent_rounded_to_cents` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestPercentageFeeIsBaseTimesPercentRoundedToCents` |  |
+| `tests/calculators.rs` | 206 | `percentage_fee_rejects_zero_and_above_one_hundred_percent` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestPercentageFeeRejectsZeroAndAboveOneHundredPercent` |  |
+| `tests/calculators.rs` | 215 | `price_matches_the_textbook_instalment` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestPriceMatchesTheTextbookInstalment` |  |
+| `tests/calculators.rs` | 225 | `sac_matches_the_hand_schedule` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestSACMatchesTheHandSchedule` |  |
+| `tests/calculators.rs` | 238 | `price_rounds_a_half_cent_instalment_up` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestPriceRoundsAHalfCentInstalmentUp` |  |
+| `tests/calculators.rs` | 247 | `instalment_plans_keep_the_invariants_for_both_systems` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestInstalmentPlansKeepTheInvariantsForBothSystems` |  |
+| `tests/calculators.rs` | 281 | `price_instalments_are_constant_except_the_last_residual` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestPriceInstalmentsAreConstantExceptTheLastResidual` |  |
+| `tests/calculators.rs` | 294 | `installment_rejections_cover_months_rates_and_overflow` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestInstallmentRejectionsCoverMonthsRatesAndOverflow` |  |
+| `tests/calculators.rs` | 322 | `notice_grows_three_days_per_full_year_after_the_first_up_to_ninety` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestNoticeGrowsThreeDaysPerFullYearAfterTheFirstUpToNinety` |  |
+| `tests/calculators.rs` | 332 | `the_fifteen_day_fraction_rule_decides_whether_a_month_counts` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestTheFifteenDayFractionRuleDecidesWhetherAMonthCounts` |  |
+| `tests/calculators.rs` | 342 | `severance_worked_example_matches_the_hand_computation` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestSeveranceWorkedExampleMatchesTheHandComputation` |  |
+| `tests/calculators.rs` | 381 | `a_dismissal_inside_the_first_year_uses_thirty_days_and_the_fraction_rule` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestADismissalInsideTheFirstYearUsesThirtyDaysAndTheFractionRule` |  |
+| `tests/calculators.rs` | 402 | `severance_rejects_zero_salary_reversed_dates_and_absurd_service` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestSeveranceRejectsZeroSalaryReversedDatesAndAbsurdService` |  |
+| `tests/calculators.rs` | 442 | `members_with_the_permission_compute_and_others_are_refused` | LAW-CASES | RBAC 403 | `tests/feature/calculators_test.go::TestMembersWithThePermissionComputeAndOthersAreRefused` |  |
+| `tests/calculators.rs` | 472 | `the_permission_is_scoped_to_the_firm_of_the_membership` | LAW-CASES | domain | `tests/feature/calculators_test.go::TestThePermissionIsScopedToTheFirmOfTheMembership` |  |
 | `tests/channel_capture.rs` | 38 | `captures_all_five_channels_and_reports_per_channel` | CRM | domain |  | |
 | `tests/channel_capture.rs` | 167 | `matches_by_email_phone_document_and_never_by_name_alone` | CRM | domain |  | |
 | `tests/channel_capture.rs` | 267 | `ambiguous_match_flags_potential_duplicate_without_auto_merge` | CRM | domain |  | |
@@ -349,13 +349,13 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/court_calendar_engine.rs` | 243 | `a_year_without_a_complete_calendar_is_flagged` | LAW-DEADLINES | domain |  | |
 | `tests/court_calendar_engine.rs` | 274 | `a_court_without_a_complete_year_keeps_the_missing_calendar_warning` | LAW-DEADLINES | domain |  | |
 | `tests/court_calendar_engine.rs` | 287 | `records_specific_entries_are_not_applied_but_reported` | LAW-DEADLINES | domain |  | |
-| `tests/court_credentials.rs` | 89 | `storing_a_credential_encrypts_it_at_rest_and_logs_no_values` | LAW-CASES | contract |  | |
+| `tests/court_credentials.rs` | 89 | `storing_a_credential_encrypts_it_at_rest_and_logs_no_values` | LAW-CASES | contract | `tests/feature/court_credentials_test.go::TestStoringACredentialEncryptsItAtRestAndLogsNoValues` |  |
 | `tests/court_credentials.rs` | 132 | `the_vault_lists_labels_only` | LAW-CASES | RBAC 403 | contract | |
 | `tests/court_credentials.rs` | 166 | `revealing_requires_the_current_password_and_is_logged_without_values` | LAW-CASES | RBAC 403 | 422, contract | |
 | `tests/court_credentials.rs` | 212 | `credentials_of_a_sealed_case_follow_its_allow_list` | LAW-CASES | IDOR | 422, contract | |
 | `tests/court_credentials.rs` | 261 | `other_firms_credentials_are_not_found` | LAW-CASES | IDOR | contract | |
-| `tests/court_credentials.rs` | 289 | `updating_keeps_login_password_and_notes_when_left_blank` | LAW-CASES | contract |  | |
-| `tests/court_credentials.rs` | 329 | `a_password_is_required_when_creating` | LAW-CASES | 422 |  | |
+| `tests/court_credentials.rs` | 289 | `updating_keeps_login_password_and_notes_when_left_blank` | LAW-CASES | contract | `tests/feature/court_credentials_test.go::TestUpdatingKeepsLoginPasswordAndNotesWhenLeftBlank` |  |
+| `tests/court_credentials.rs` | 329 | `a_password_is_required_when_creating` | LAW-CASES | 422 | `tests/feature/court_credentials_test.go::TestAPasswordIsRequiredWhenCreating` |  |
 | `tests/court_credentials.rs` | 346 | `the_vault_link_is_only_offered_to_profiles_that_may_open_it` | LAW-CASES | RBAC 403 | contract | |
 | `tests/crm_conflicts.rs` | 64 | `win_requires_clearance_for_each_current_hit` | CRM | RBAC 403 | contract | |
 | `tests/crm_conflicts.rs` | 146 | `matching_is_firm_scoped_and_editor_is_legal_triage` | CRM | RBAC 403 | IDOR, contract | |
@@ -1119,44 +1119,44 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/signatures.rs` | 497 | `a_document_with_an_open_request_is_frozen_until_the_request_ends` | DOCS | domain |  | |
 | `tests/signatures.rs` | 568 | `signers_are_linked_to_the_firms_contact_with_the_same_email` | DOCS | domain |  | |
 | `tests/signatures.rs` | 628 | `a_request_stuck_in_sending_can_be_cancelled_or_swept_only_when_stale` | DOCS | domain |  | |
-| `tests/site.rs` | 24 | `every_public_page_renders` | SITE | contract |  | |
-| `tests/site.rs` | 31 | `privacy_page_uses_the_resolved_firms_revocation_channel` | SITE | contract |  | |
-| `tests/site.rs` | 85 | `unknown_practice_area_is_not_found` | SITE | IDOR |  | |
-| `tests/site.rs` | 90 | `contact_form_records_precontract_basis_and_separate_consent` | SITE | contract |  | |
-| `tests/site.rs` | 159 | `contact_form_requires_privacy_acknowledgment` | SITE | 422 |  | |
-| `tests/site.rs` | 180 | `public_intake_rejects_opt_in_under_an_unknown_text_version` | SITE | 422 |  | |
-| `tests/site.rs` | 196 | `public_intake_validates_subject_area` | SITE | 422 |  | |
-| `tests/site.rs` | 221 | `honeypot_submissions_are_discarded` | SITE | contract |  | |
-| `tests/site.rs` | 244 | `booking_form_records_area_date_and_time` | SITE | contract |  | |
-| `tests/site.rs` | 314 | `chatbot_lead_is_saved_with_acknowledgment_and_chatbot_source` | SITE | contract |  | |
-| `tests/site.rs` | 356 | `chatbot_lead_requires_valid_email_and_privacy_acknowledgment` | SITE | 422 |  | |
-| `tests/site.rs` | 376 | `website_form_errors_are_in_brazilian_portuguese` | SITE | 422 |  | |
-| `tests/site.rs` | 434 | `chatbot_answers_from_site_content_and_logs_the_exchange` | SITE | contract |  | |
-| `tests/site.rs` | 499 | `chatbot_falls_back_to_the_next_model` | SITE | contract |  | |
-| `tests/site.rs` | 527 | `chatbot_without_a_token_reports_not_configured_and_offers_the_team` | SITE | contract |  | |
-| `tests/site.rs` | 545 | `chatbot_with_key_but_without_paid_services_reports_not_configured` | SITE | contract |  | |
-| `tests/site.rs` | 559 | `chatbot_rejects_empty_and_tampered_messages` | SITE | 422 |  | |
-| `tests/site_identity.rs` | 57 | `unconfigured_firm_blocks_all_site_intake_before_processing` | SITE | RBAC 403 | contract | |
-| `tests/site_identity.rs` | 148 | `website_assistant_transfer_confirmation_is_firm_scoped_and_audited` | SITE | RBAC 403 | 422, contract | |
-| `tests/site_identity.rs` | 294 | `stale_identity_save_cannot_reenable_assistant_after_another_admin_disables_it` | SITE | contract |  | |
-| `tests/site_identity.rs` | 371 | `only_current_firm_administrators_can_view_and_save_identity` | SITE | RBAC 403 | IDOR, contract | |
-| `tests/site_identity.rs` | 510 | `invalid_oab_sections_and_revocation_contacts_are_rejected` | SITE | 422 |  | |
-| `tests/site_identity.rs` | 562 | `production_public_routes_require_a_matching_domain_but_erp_uses_membership` | SITE | IDOR | contract | |
-| `tests/site_identity.rs` | 624 | `local_site_normalizes_hosts_and_falls_back_to_the_demo_firm` | SITE | contract |  | |
-| `tests/site_identity.rs` | 646 | `privacy_keeps_the_previously_published_channel_while_intake_is_closed` | SITE | contract |  | |
-| `tests/site_identity.rs` | 679 | `settings_cannot_remove_the_last_revocation_channel_for_existing_consents` | SITE | 422 | contract | |
-| `tests/site_identity.rs` | 756 | `stale_transfer_revision_rejects_assistant_enable_without_recording_or_sending` | SITE | 422 | contract | |
-| `tests/site_identity.rs` | 842 | `clearing_transfer_destination_clears_privacy_disclosure_and_blocks_enable` | SITE | 422 | contract | |
-| `tests/site_identity.rs` | 913 | `only_current_firm_administrators_can_toggle_website_assistant` | SITE | RBAC 403 | IDOR | |
-| `tests/site_identity.rs` | 964 | `identity_settings_reject_unknown_keys` | SITE | 422 | contract | |
-| `tests/site_seo.rs` | 4 | `public_sitemap_lists_canonical_site_pages_and_practice_areas` | SITE | contract |  | |
-| `tests/site_seo.rs` | 17 | `robots_points_to_sitemap_and_excludes_private_areas` | SITE | contract |  | |
-| `tests/site_seo.rs` | 32 | `public_site_pages_receive_canonical_and_structured_metadata` | SITE | contract |  | |
-| `tests/site_theme.rs` | 103 | `default_theme_snapshot_is_unchanged_and_admin_page_has_security_headers` | SITE | contract |  | |
-| `tests/site_theme.rs` | 146 | `non_admin_cannot_manage_theme_and_cross_firm_returns_404` | SITE | RBAC 403 | IDOR | |
-| `tests/site_theme.rs` | 218 | `validation_rejects_bad_contrast_invalid_hex_keys_and_stale_revision` | SITE | 422 |  | |
-| `tests/site_theme.rs` | 370 | `logo_upload_enforces_csrf_rejects_svg_and_bad_images_strips_exif_and_isolates_by_host` | SITE | RBAC 403 | IDOR, 422, contract | |
-| `tests/site_theme.rs` | 538 | `csrf_token_mismatch_message_matches_the_frontend_error_page` | SITE | domain |  | |
+| `tests/site.rs` | 24 | `every_public_page_renders` | SITE | contract |  | tests/feature/site_public_test.go::TestEveryPublicPageRenders |
+| `tests/site.rs` | 31 | `privacy_page_uses_the_resolved_firms_revocation_channel` | SITE | contract |  | tests/feature/site_public_test.go::TestPrivacyPageUsesTheResolvedFirmsRevocationChannel |
+| `tests/site.rs` | 85 | `unknown_practice_area_is_not_found` | SITE | IDOR |  | tests/feature/site_public_test.go::TestUnknownPracticeAreaIsNotFound |
+| `tests/site.rs` | 90 | `contact_form_records_precontract_basis_and_separate_consent` | SITE | contract |  | tests/feature/site_intake_test.go::TestContactFormHandsOverThePrecontractBasisAndSeparateConsent |
+| `tests/site.rs` | 159 | `contact_form_requires_privacy_acknowledgment` | SITE | 422 |  | tests/feature/site_intake_test.go::TestContactFormRequiresPrivacyAcknowledgment |
+| `tests/site.rs` | 180 | `public_intake_rejects_opt_in_under_an_unknown_text_version` | SITE | 422 |  | tests/feature/site_intake_test.go::TestPublicIntakeRejectsOptInUnderAnUnknownTextVersion |
+| `tests/site.rs` | 196 | `public_intake_validates_subject_area` | SITE | 422 |  | tests/feature/site_intake_test.go::TestPublicIntakeValidatesTheSubjectArea |
+| `tests/site.rs` | 221 | `honeypot_submissions_are_discarded` | SITE | contract |  | tests/feature/site_intake_test.go::TestHoneypotSubmissionsAreDiscarded |
+| `tests/site.rs` | 244 | `booking_form_records_area_date_and_time` | SITE | contract |  | tests/feature/site_intake_test.go::TestBookingFormHandsOverAreaDateAndTime |
+| `tests/site.rs` | 314 | `chatbot_lead_is_saved_with_acknowledgment_and_chatbot_source` | SITE | contract |  | tests/feature/site_intake_test.go::TestChatbotLeadIsHandedOverWithAcknowledgmentAndChatbotChannel |
+| `tests/site.rs` | 356 | `chatbot_lead_requires_valid_email_and_privacy_acknowledgment` | SITE | 422 |  | tests/feature/site_intake_test.go::TestChatbotLeadRequiresValidEmailAndPrivacyAcknowledgment |
+| `tests/site.rs` | 376 | `website_form_errors_are_in_brazilian_portuguese` | SITE | 422 |  | tests/feature/site_intake_test.go::TestWebsiteFormErrorsAreInBrazilianPortuguese |
+| `tests/site.rs` | 434 | `chatbot_answers_from_site_content_and_logs_the_exchange` | SITE | contract |  | tests/feature/site_chatbot_test.go::TestChatbotAnswersFromSiteContentAndLogsTheExchange |
+| `tests/site.rs` | 499 | `chatbot_falls_back_to_the_next_model` | SITE | contract |  | tests/feature/site_chatbot_test.go::TestChatbotFallsBackToTheNextModel |
+| `tests/site.rs` | 527 | `chatbot_without_a_token_reports_not_configured_and_offers_the_team` | SITE | contract |  | tests/feature/site_chatbot_test.go::TestChatbotWithoutATokenReportsNotConfiguredAndOffersTheTeam |
+| `tests/site.rs` | 545 | `chatbot_with_key_but_without_paid_services_reports_not_configured` | SITE | contract |  | tests/feature/site_chatbot_test.go::TestChatbotWithKeyButWithoutPaidServicesReportsNotConfigured |
+| `tests/site.rs` | 559 | `chatbot_rejects_empty_and_tampered_messages` | SITE | 422 |  | tests/feature/site_chatbot_test.go::TestChatbotRejectsEmptyAndTamperedMessages |
+| `tests/site_identity.rs` | 57 | `unconfigured_firm_blocks_all_site_intake_before_processing` | SITE | RBAC 403 | contract | tests/feature/site_assistant_test.go::TestUnconfiguredFirmBlocksAllSiteIntakeBeforeProcessing |
+| `tests/site_identity.rs` | 148 | `website_assistant_transfer_confirmation_is_firm_scoped_and_audited` | SITE | RBAC 403 | 422, contract | tests/feature/site_assistant_test.go::TestWebsiteAssistantTransferConfirmationIsFirmScopedAndAudited |
+| `tests/site_identity.rs` | 294 | `stale_identity_save_cannot_reenable_assistant_after_another_admin_disables_it` | SITE | contract |  | tests/feature/site_assistant_test.go::TestStaleIdentitySaveCannotReEnableTheAssistantAfterAnotherAdminDisablesIt |
+| `tests/site_identity.rs` | 371 | `only_current_firm_administrators_can_view_and_save_identity` | SITE | RBAC 403 | IDOR, contract | tests/feature/site_identity_test.go::TestOnlyCurrentFirmAdministratorsCanViewAndSaveIdentity |
+| `tests/site_identity.rs` | 510 | `invalid_oab_sections_and_revocation_contacts_are_rejected` | SITE | 422 |  | tests/feature/site_identity_test.go::TestInvalidOabSectionsAndRevocationContactsAreRejected |
+| `tests/site_identity.rs` | 562 | `production_public_routes_require_a_matching_domain_but_erp_uses_membership` | SITE | IDOR | contract | tests/feature/site_host_test.go::TestProductionPublicRoutesRequireAMatchingDomainButErpUsesMembership |
+| `tests/site_identity.rs` | 624 | `local_site_normalizes_hosts_and_falls_back_to_the_demo_firm` | SITE | contract |  | tests/feature/site_host_test.go::TestLocalSiteNormalizesHostsAndFallsBackToTheDefaultFirm |
+| `tests/site_identity.rs` | 646 | `privacy_keeps_the_previously_published_channel_while_intake_is_closed` | SITE | contract |  | tests/feature/site_identity_test.go::TestPrivacyKeepsThePreviouslyPublishedChannelWhileIntakeIsClosed |
+| `tests/site_identity.rs` | 679 | `settings_cannot_remove_the_last_revocation_channel_for_existing_consents` | SITE | 422 | contract | tests/feature/site_identity_test.go::TestSettingsCannotRemoveTheLastRevocationChannelForExistingConsents |
+| `tests/site_identity.rs` | 756 | `stale_transfer_revision_rejects_assistant_enable_without_recording_or_sending` | SITE | 422 | contract | tests/feature/site_assistant_test.go::TestStaleTransferRevisionRejectsAssistantEnableWithoutRecordingOrSending |
+| `tests/site_identity.rs` | 842 | `clearing_transfer_destination_clears_privacy_disclosure_and_blocks_enable` | SITE | 422 | contract | tests/feature/site_identity_test.go::TestClearingTransferDestinationClearsThePrivacyDisclosureAndBlocksEnable |
+| `tests/site_identity.rs` | 913 | `only_current_firm_administrators_can_toggle_website_assistant` | SITE | RBAC 403 | IDOR | tests/feature/site_assistant_test.go::TestOnlyCurrentFirmAdministratorsCanToggleTheWebsiteAssistant |
+| `tests/site_identity.rs` | 964 | `identity_settings_reject_unknown_keys` | SITE | 422 | contract | tests/feature/site_identity_test.go::TestIdentitySettingsRejectUnknownKeys |
+| `tests/site_seo.rs` | 4 | `public_sitemap_lists_canonical_site_pages_and_practice_areas` | SITE | contract |  | tests/feature/site_seo_test.go::TestPublicSitemapListsCanonicalSitePagesAndPracticeAreas |
+| `tests/site_seo.rs` | 17 | `robots_points_to_sitemap_and_excludes_private_areas` | SITE | contract |  | tests/feature/site_seo_test.go::TestRobotsPointsToTheSitemapAndExcludesPrivateAreas |
+| `tests/site_seo.rs` | 32 | `public_site_pages_receive_canonical_and_structured_metadata` | SITE | contract |  | tests/feature/site_seo_test.go::TestPublicSitePagesReceiveCanonicalAndStructuredMetadata |
+| `tests/site_theme.rs` | 103 | `default_theme_snapshot_is_unchanged_and_admin_page_has_security_headers` | SITE | contract |  | tests/feature/site_theme_test.go::TestDefaultThemeSnapshotIsUnchangedAndAdminPageHasSecurityHeaders |
+| `tests/site_theme.rs` | 146 | `non_admin_cannot_manage_theme_and_cross_firm_returns_404` | SITE | RBAC 403 | IDOR | tests/feature/site_theme_test.go::TestNonAdminCannotManageThemeAndCrossFirmReturns404 |
+| `tests/site_theme.rs` | 218 | `validation_rejects_bad_contrast_invalid_hex_keys_and_stale_revision` | SITE | 422 |  | tests/feature/site_theme_test.go::TestThemeValidationRejectsBadContrastInvalidHexKeysAndStaleRevision |
+| `tests/site_theme.rs` | 370 | `logo_upload_enforces_csrf_rejects_svg_and_bad_images_strips_exif_and_isolates_by_host` | SITE | RBAC 403 | IDOR, 422, contract | tests/feature/site_theme_test.go::TestLogoUploadRejectsCrossSiteSvgAndBadImagesStripsMetadataAndIsolatesByHost |
+| `tests/site_theme.rs` | 538 | `csrf_token_mismatch_message_matches_the_frontend_error_page` | SITE | domain |  | tests/feature/site_theme_test.go::TestCSRFTokenMismatchMessageMatchesTheFrontendErrorPage |
 | `tests/stagnation_alerts.rs` | 166 | `the_page_needs_login_and_law_cases_view` | LAW-CASES | RBAC 403 |  | |
 | `tests/stagnation_alerts.rs` | 179 | `mine_lists_the_users_alerts_and_all_lists_every_visible_one` | LAW-CASES | contract |  | |
 | `tests/stagnation_alerts.rs` | 217 | `sealed_cases_and_other_firms_alerts_are_never_listed` | LAW-CASES | contract |  | |

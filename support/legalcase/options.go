@@ -1,8 +1,10 @@
-package agenda
+package legalcase
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"go.laravel.com/crypt"
@@ -102,13 +104,8 @@ func optionOf(ctx context.Context, row caseRow) CaseOption {
 }
 
 func sortCases(options []CaseOption) {
-	sortBy(options, func(a, b CaseOption) bool {
-		la, lb := strings.ToLower(a.Title), strings.ToLower(b.Title)
-		if la != lb {
-			return la < lb
-		}
-
-		return a.ID < b.ID
+	slices.SortStableFunc(options, func(a, b CaseOption) int {
+		return cmp.Or(cmp.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title)), cmp.Compare(a.ID, b.ID))
 	})
 }
 

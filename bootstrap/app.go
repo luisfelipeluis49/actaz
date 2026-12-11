@@ -26,6 +26,7 @@ func Options() laravel.Options {
 		},
 		Views:      resources.Views,
 		Middleware: middleware,
+		Configure:  configureDisks,
 		Drivers:    []db.Driver{postgres.Driver},
 		Migrations: migrations.All,
 		Seeders:    seeders.All,

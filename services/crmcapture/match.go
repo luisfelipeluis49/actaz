@@ -109,7 +109,7 @@ func (i identifiers) empty() bool { return i.email == "" && i.phone == "" && i.d
 
 func wanted(s Sender) identifiers {
 	email, _ := NormalizeEmail(s.Email)
-	phone, _ := brphone.Normalize(s.Phone)
+	phone := brphone.Normalize(s.Phone)
 	doc, _ := NormalizeDocument(s.Document)
 
 	return identifiers{email, phone, doc}
@@ -169,7 +169,7 @@ func normalizedPhone(phone *string) string {
 		return ""
 	}
 
-	normalized, _ := brphone.Normalize(*phone)
+	normalized := brphone.Normalize(*phone)
 
 	return normalized
 }

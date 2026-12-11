@@ -10,7 +10,6 @@ import (
 	"go.laravel.com/web"
 
 	"github.com/luisfelipeluis49/actaz/handlers/dashboard"
-	"github.com/luisfelipeluis49/actaz/handlers/home"
 	"github.com/luisfelipeluis49/actaz/handlers/members"
 	"github.com/luisfelipeluis49/actaz/handlers/sessions"
 )
@@ -18,7 +17,7 @@ import (
 // Web registers the browser routes. The health route (/up) is registered by
 // the framework from bootstrap.Options.
 func Web(route *routing.Router, _ *fw.Config) {
-	route.Get("/", home.Show).Name("home")
+	registerSiteRoutes(route)
 
 	guests(route)
 	staff(route)
@@ -41,6 +40,7 @@ func guests(route *routing.Router) {
 func staff(route *routing.Router) {
 	route.Middleware(auth.Authenticate{}).Group(func(route *routing.Router) {
 		route.Post("/logout", sessions.Destroy)
+		registerLawRoutes(route)
 		route.Get("/erp", dashboard.Show).Name("dashboard")
 		route.Post("/adm/users/{member_id}/suspender", members.Pause)
 		route.Post("/adm/users/{member_id}/reativar", members.Resume)

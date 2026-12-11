@@ -1,55 +1,58 @@
-// Package brphone normalizes Brazilian phone numbers so two spellings of one
-// number match (contact deduplication, WhatsApp threads).
+// Package brphone normalizes Brazilian landline and mobile numbers.
 package brphone
 
-import (
-	"slices"
-	"strings"
-)
+import "strings"
 
-// geographicDDDs are the 67 area codes of Anatel's Plano Geral de Códigos
-// Nacionais.
-var geographicDDDs = []int{
-	11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 24, 27, 28, 31, 32, 33, 34, 35, 37, 38, 41, 42, 43, 44, 45, 46, 47, 48,
-	49, 51, 53, 54, 55, 61, 62, 63, 64, 65, 66, 67, 68, 69, 71, 73, 74, 75, 77, 79, 81, 82, 83, 84, 85, 86, 87, 88, 89,
-	91, 92, 93, 94, 95, 96, 97, 98, 99,
+// ddds are the geographic area codes of Anatel's Plano Geral de Códigos Nacionais.
+var ddds = map[string]bool{}
+
+func init() {
+	for _, ddd := range strings.Fields("11 12 13 14 15 16 17 18 19 21 22 24 27 28 31 32 33 34 35 37 38 41 42 43 44 45 46 47 48 " +
+		"49 51 53 54 55 61 62 63 64 65 66 67 68 69 71 73 74 75 77 79 81 82 83 84 85 86 87 88 89 91 92 93 94 95 96 97 98 99") {
+		ddds[ddd] = true
+	}
 }
 
-// Normalize returns +55<ddd><number> for a domestic or country-code prefixed
-// landline or mobile number, and false for anything else.
-func Normalize(input string) (string, bool) {
+// Normalize accepts domestic or country-code-prefixed numbers and returns
+// "+55" plus the national number, or "" when the input is not a valid number.
+func Normalize(input string) string {
 	input = strings.TrimSpace(input)
-	digits, ok := digitsOf(strings.TrimPrefix(input, "+"))
+	international := strings.HasPrefix(input, "+")
+	input = strings.TrimPrefix(input, "+")
+
+	digits, ok := digitsOnly(input)
 	if !ok {
-		return "", false
+		return ""
 	}
 
-	national, ok := nationalPart(digits, strings.HasPrefix(input, "+"))
+	national, ok := nationalPart(digits, international)
 	if !ok || !validNational(national) {
-		return "", false
+		return ""
 	}
 
-	return "+55" + national, true
+	return "+55" + national
 }
 
-// nationalPart drops the country code when the number carries one.
+// nationalPart drops the country code of an international number (or of any
+// number too long to be domestic), which must then be Brazil's 55.
 func nationalPart(digits string, international bool) (string, bool) {
 	if !international && len(digits) <= 11 {
 		return digits, true
 	}
 
-	return strings.CutPrefix(digits, "55")
+	national := strings.TrimPrefix(digits, "55")
+
+	return national, national != digits
 }
 
-// digitsOf keeps the digits of a string made only of digits, spaces, hyphens
-// and parentheses.
-func digitsOf(text string) (string, bool) {
+// digitsOnly strips the separators a person types; any other byte fails.
+func digitsOnly(input string) (string, bool) {
 	var digits strings.Builder
-	for _, r := range text {
+	for _, char := range []byte(input) {
 		switch {
-		case r >= '0' && r <= '9':
-			digits.WriteRune(r)
-		case r == ' ' || r == '(' || r == ')' || r == '-':
+		case char >= '0' && char <= '9':
+			digits.WriteByte(char)
+		case char == ' ' || char == '(' || char == ')' || char == '-':
 		default:
 			return "", false
 		}
@@ -58,17 +61,16 @@ func digitsOf(text string) (string, bool) {
 	return digits.String(), true
 }
 
-// validNational checks the area code and the 8 digit (landline, starts 2 to
-// 5) or 9 digit (mobile, starts 9) subscriber number.
+// validNational checks the area code and the 8-digit landline or 9-digit mobile shape.
 func validNational(national string) bool {
-	if len(national) < 2 {
+	if len(national) < 10 || !ddds[national[:2]] {
 		return false
 	}
 
-	ddd := int(national[0]-'0')*10 + int(national[1]-'0')
-	number := national[2:]
-	landline := len(number) == 8 && number[0] >= '2' && number[0] <= '5'
-	mobile := len(number) == 9 && number[0] == '9'
+	rest := national[2:]
+	if len(rest) == 8 {
+		return rest[0] >= '2' && rest[0] <= '5'
+	}
 
-	return slices.Contains(geographicDDDs, ddd) && (landline || mobile)
+	return len(rest) == 9 && rest[0] == '9'
 }
