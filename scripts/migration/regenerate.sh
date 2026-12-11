@@ -32,5 +32,7 @@ for _ in $(seq 1 30); do curl -sf "http://127.0.0.1:${PORT}/up" >/dev/null && br
 python3 scripts/migration/capture_inertia.py "http://127.0.0.1:${PORT}" "$OUT/routes.json" "$tmp/capture.json"
 python3 scripts/migration/inertia_md.py "$tmp/capture.json" "$OUT/inertia.md"
 python3 scripts/migration/routes_md.py "$OUT/routes.json" "$OUT/routes.md"
+"$APP_BIN" schedule:list --json 2>/dev/null > "$tmp/schedule.json"
+python3 scripts/migration/schedule_md.py "$tmp/schedule.json" "$OUT/schedule.md"
 python3 scripts/migration/test_map.py "$OUT/test-map.md" ${1:+"$1"}
 echo "done: $(ls "$OUT" | wc -l) files in $OUT"

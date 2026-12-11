@@ -6,8 +6,10 @@ Reads only the PostgreSQL catalogs through `psql`; output is sorted, so it is de
 """
 import json
 import os
+import re
 import subprocess
 import sys
+from pathlib import Path
 
 QUERIES = {
     "columns": """select c.relname t, a.attnum n, a.attname col, format_type(a.atttypid,a.atttypmod) typ,
@@ -30,7 +32,7 @@ QUERIES = {
     "extensions": "select extname name, extversion v from pg_extension order by 1",
 }
 
-FRAMEWORK = ("migrations", "sessions", "jobs", "job_batches", "failed_jobs", "cache", "cache_locks",
+FRAMEWORK = ("migrations", "sessions", "jobs", "job_batches", "job_batch_jobs", "failed_jobs", "cache", "cache_locks",
              "workflow_", "notifications", "features", "password_reset_tokens", "pulse_")
 
 
@@ -45,8 +47,28 @@ def esc(s):
     return str(s).replace("|", "\\|").replace("\n", " ")
 
 
-def section(t, data):
+def creations():
+    """table or view name -> first `database/migrations/<file>.rs:line` that creates it (raw SQL or the schema builder)."""
+    root = Path(__file__).resolve().parents[2]
+    pats = [re.compile(r'CREATE\s+(?:OR\s+REPLACE\s+)?(?:UNLOGGED\s+)?(?:TABLE|VIEW)\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:public\.)?"?(\w+)', re.I),
+            re.compile(r'\.create\(\s*"(\w+)"')]
+    found = {}
+    for path in sorted((root / "database/migrations").glob("*.rs")):
+        text = path.read_text()
+        for pat in pats:
+            for m in pat.finditer(text):
+                found.setdefault(m.group(1), f"{path.relative_to(root)}:{text.count(chr(10), 0, m.start()) + 1}")
+    for name in ("cache", "cache_locks"):
+        found.setdefault(name, "database/migrations/0001_01_01_000001_create_cache_table.rs:1 (`laravel::cache::tables!()` macro)")
+    for name in ("jobs", "failed_jobs", "job_batches", "job_batch_jobs"):
+        found.setdefault(name, "database/migrations/0001_01_01_000002_create_jobs_table.rs:1 (`laravel::queue::tables!()` macro)")
+    found.setdefault("migrations", "the framework migrator itself (not in a migration file)")
+    return found
+
+
+def section(t, data, made):
     lines = [f"### `{t}`" + (" (view)" if data["kind"][t] == "v" else ""), "",
+             f"Created in `{made.get(t, 'not found by text search (created dynamically or renamed)')}`.", "",
              "| # | column | type | null | default |", "|---|---|---|---|---|"]
     for c in data["cols"][t]:
         default = esc(c["def"] or "")
@@ -100,12 +122,13 @@ def main(path):
             "A role that owns its tables is expected.",
             "- The 103 migrations are Rust files (`database/migrations/*.rs`) holding raw SQL; the Go port should replay `schema.sql`, not translate them.",
             "- Multi-tenancy: tenant tables carry `firm_id bigint NOT NULL REFERENCES firms(id)`.", ""]
+    made = creations()
     body = ["## Application tables", ""]
     for t in app:
-        body += section(t, data)
+        body += section(t, data, made)
     body += ["## Framework tables", ""]
     for t in fw:
-        body += section(t, data)
+        body += section(t, data, made)
     body += ["## Functions", "", "| function | args | language |", "|---|---|---|"]
     body += [f"| `{f['name']}` | `{esc(f['args'])}` | {f['lang']} |" for f in q["functions"]]
     with open(path, "w") as fh:

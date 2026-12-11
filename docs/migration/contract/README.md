@@ -8,9 +8,10 @@ Read-only extraction of the Rust app at tag `rust-final` (commit `857837d`) into
 |---|---|---|
 | [routes.md](routes.md) / [routes.json](routes.json) | every route: method, path, middleware, handler `file:line`, registration `file:line`, policy and permission keys, Inertia component, `without_ssr` | `app route:list --json` + source scan (`routes_md.py`, `policies.py`) |
 | [inertia.md](inertia.md) | 114 pages: Rust render sites, prop keys, TypeScript `Props`, live JSON shapes, shared props, flash, validation, pagination | `capture_inertia.py` against a running scratch app + `inertia_md.py` |
-| [schema.sql](schema.sql) / [schema.md](schema.md) | `pg_dump --schema-only` of the migrated scratch DB; per-table columns, constraints, indexes, triggers, functions, extension notes | `dump_schema.sh`, `schema_md.py` |
-| [seeds.md](seeds.md) | permissions, profiles, 119-grant matrix, demo firm and users, FAQ, reference data, `db:seed` / `--force` semantics | `seeds_md.py` (reads the seeded DB) |
+| [schema.sql](schema.sql) / [schema.md](schema.md) | `pg_dump --schema-only` of the migrated scratch DB; per-table columns, constraints, indexes, triggers, the migration file:line that creates each table, functions, extension notes | `dump_schema.sh`, `schema_md.py` |
+| [seeds.md](seeds.md) | permissions, profiles, 119-grant matrix, demo firm and users, FAQ, reference data, `db:seed` / `--force` semantics | `seeds_md.py` (reads the seeded DB; each key, profile and user cites its seeder line) |
 | [capabilities.md](capabilities.md) | 56 framework or third-party capabilities mapped to laravel-go v0.3.0 features or std/Go packages; Go version facts; risks | hand-written from source and the laravel-go docs |
+| [schedule.md](schedule.md) | the 19 scheduled tasks: cron (UTC), source line, one-runner, overlap lock, env guards | `schedule_md.py` from `schedule:list --json` + `src/console/mod.rs` |
 | [test-map.md](test-map.md) | one row per Rust test with module, kind and an empty Go target column | `test_map.py` |
 
 Regenerate everything: `APP_BIN=<built app> scripts/migration/regenerate.sh [cargo-test-list.txt]` (see the header of the script; it drops and recreates the scratch database `actaz_f0_contract`, serves on port 8123, never touches `actaz` or port 8000, and never reads a `.env`). A second full run on a fresh database produced byte-identical files.
@@ -24,7 +25,7 @@ Regenerate everything: `APP_BIN=<built app> scripts/migration/regenerate.sh [car
 | of which outside the session stack | 7 (`/api/version`, the 4 provider webhooks, `/_workflow/resume`, `/api/{fallback}`) |
 | Inertia page components | **114** (104 direct `inertia::render` literals, 10 more rendered through helpers) |
 | `inertia::render` call sites | 107 text matches, 104 with a literal name |
-| Database tables | **185** base tables (178 application, 7 framework: `cache`, `cache_locks`, `failed_jobs`, `job_batches`, `jobs`, `migrations`, `sessions`) + 1 view (`finance_account_balances`) |
+| Database tables | **185** base tables (177 application, 8 framework: `cache`, `cache_locks`, `failed_jobs`, `job_batch_jobs`, `job_batches`, `jobs`, `migrations`, `sessions`) + 1 view (`finance_account_balances`) |
 | Migrations | 103 (Rust files holding raw SQL) |
 | Constraints, indexes | 184 PKs, 162 uniques, 501 FKs, 347 CHECKs, 555 indexes |
 | Triggers / functions | 148 triggers, 112 PL/pgSQL functions |
@@ -66,9 +67,9 @@ Seed: `random.Random(258).sample(rows, 10)` over the table rows (`python3 script
 ## Open questions
 
 1. The issue text says `go.laravel.com/laravel@v0.3.0`; that path does not resolve. Confirm the corrected module path `go.laravel.com@v0.3.0` and the Go 1.27 floor for CI, Docker and Laravel Cloud.
-2. **Encrypted data compatibility:** does `go.laravel.com/crypt` read what `laravel-rust` wrote in `Encrypted<T>` columns and in the `sessions` payload (cipher, envelope, `APP_PREVIOUS_KEYS`)? Needs a spike before any module with sealed cases or credentials is ported.
+2. **Encrypted data compatibility:** both frameworks default to AES-256-CBC, but the cipher in the deployed Rust env (`APP_CIPHER`) is unknown to F0 (no `.env` access); some Rust tests pin CBC, one test builds a GCM encrypter. Does `go.laravel.com/crypt` read what `laravel-rust` wrote in `Encrypted<T>` columns and in the `sessions` payload (cipher, envelope, `APP_PREVIOUS_KEYS`)? Needs a spike, and the owner's confirmation of `APP_CIPHER`, before any module with sealed cases or credentials is ported.
 3. **Validation message locale:** the Rust app mixes pt-BR custom messages with English framework messages (`The enabled field is required.`). Keep this, or translate all messages in Go?
-4. **Per-route SSR opt-out:** the Rust app server-renders only `Site/*` and calls `.without_ssr()` on the other 100+ renders. laravel-go documents `INERTIA_SSR` globally; confirm a per-response opt-out exists, or the ERP pages will be sent to the SSR server.
+4. **Closed (kept for the record): per-route SSR opt-out.** The Rust app server-renders only `Site/*` and calls `.without_ssr()` on the other pages; laravel-go has `inertia.WithoutSSR(r)` (`inertia/page.go:394`), so the same split is possible.
 5. **Mail transport:** laravel-go ships `log`, Resend and SES only (no SMTP). Which provider for invites and portal codes?
 6. **Authorization the scanner could not see** (15 authenticated routes listed at the end of `routes.md`, for example `/erp/horas/{id}/aprovacao`, `/erp/juridico/vencimentos/{id}/acao`): checks live in helpers outside the handler file or are SQL scoping. A human must read them when porting; each needs an RBAC or IDOR test.
 7. **Policy methods with no seeded permission key** (23, for example supervision and case-membership rules) are pure code; the port must read them, not infer a key.

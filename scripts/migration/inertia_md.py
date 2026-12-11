@@ -161,7 +161,7 @@ def main(capture_path, out):
              "## Flash, validation and pagination", "",
              f"- **Flash message:** `Redirect::to(url).with(\"status\", \"text\")` stores session key `status`; the next page exposes it as shared prop `status` "
              f"(probe: `PATCH /adm/lead-distribution` answered **{fl['write_status']}** then `/adm/users` carried `status = \"{fl['status_prop']}\"`). "
-             "Two call sites use the framework's `inertia::flash(key, value)` instead (`toast`, `intake_pending_items`), which lands in a top-level page-object `flash` key.",
+             "Two call sites use the framework's `inertia::flash(key, value)` instead (`toast`, `intake_pending_items`), which the laravel-rust docs (`docs/inertia.md`, \"Flash data\") say is delivered in the page object's `flash` field rather than in props. No probe here observed it (neither call site is on a parameter-free GET).",
              f"- **Redirect codes observed:** `PATCH` answered `{fl['write_status']}` (Inertia needs 303 after PUT/PATCH/DELETE); a failed `POST /login` answered `{cap['login_failure']['status']}`.",
              "- **Validation, Inertia request:** the handler redirects back (302/303) and flashes `errors`; the next page has "
              f"`props.errors = {{field: \"first message\"}}` (a single string per field, not an array). Probe: `{json.dumps(probes['validation_inertia']['errors_prop'], ensure_ascii=False)}`.",

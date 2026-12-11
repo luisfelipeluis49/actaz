@@ -122,6 +122,8 @@ def analyze_handler(handler):
         return {"where": f"{rs.rel(path)}:?", "unresolved": True}
     line, body, _ = found
     info = analyze_body(text, masked, body)
+    ret = re.search(r"->\s*([^{]+?)\s*(?:where\b|\{)", body[:600], re.S)
+    info["ret"] = re.sub(r"\s+", " ", ret.group(1)).replace("laravel::Result<", "").rstrip(">") if ret else ""
     info["where"] = f"{rs.rel(path)}:{line}"
     info["guards"] = find_guards(body, text, masked, path)
     if not (info["policies"] or info["perms"] or info["guards"]):
@@ -199,6 +201,8 @@ def describe(route, info, table, reg=None):
     for flag, label in (("json", "JSON"), ("redirect", "redirect"), ("other", "file/other")):
         if info[flag]:
             resp.append(label)
+    if not resp and info.get("ret"):
+        resp.append("Inertia page (component chosen in a helper outside the handler)" if info["ret"] == "Page" else f"returns `{info['ret']}`")
     return info["where"], auth or "-", ", ".join(resp) or "-", ssr
 
 
