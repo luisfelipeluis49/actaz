@@ -21,6 +21,7 @@ type Contact struct {
 	Timezone              string                   `json:"timezone" db:",default"`
 	Subject               *crypt.Encrypted[string] `json:"-"`
 	Description           *crypt.Encrypted[string] `json:"-"`
+	TaxDocument           *crypt.Encrypted[string] `json:"-" db:"tax_document_encrypted"`
 	PrivacyAcknowledgedAt *time.Time               `json:"privacy_acknowledged_at"`
 	LegalBasis            *string                  `json:"legal_basis"`
 	AnonymizedAt          *time.Time               `json:"anonymized_at"`
