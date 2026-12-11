@@ -1,0 +1,375 @@
+use laravel::crypt::{self, Encrypted};
+use laravel::db::{self, FromRow};
+use laravel::validation::InvalidInput;
+use serde_json::json;
+
+use super::*;
+
+#[derive(FromRow)]
+struct StoredEntry {
+    id: i64,
+    account_id: i64,
+    account_name: String,
+    category_id: i64,
+    category_name: String,
+    nature: String,
+    amount_cents: i64,
+    direction: String,
+    occurred_on: String,
+    competence_month: String,
+    description: Encrypted<String>,
+    contact_id: Option<i64>,
+    legal_case_id: Option<i64>,
+    reverses_entry_id: Option<i64>,
+    reversal_reason: Option<Encrypted<String>>,
+    active_title_settlement_id: Option<i64>,
+    transfer_group_id: Option<String>,
+}
+
+pub async fn accounts(firm_id: i64) -> laravel::Result<Vec<Account>> {
+    db::query!(
+        "SELECT a.id, a.kind, a.name, a.bank_code, a.branch, a.account_number_last4,
+        a.account_number_encrypted IS NOT NULL AS account_number_present,
+        a.active, a.opening_balance_cents::text AS opening_balance_cents,
+        a.opened_on::text AS opened_on, b.balance_cents::text AS balance_cents
+        FROM finance_accounts a JOIN finance_account_balances b ON b.firm_id = a.firm_id AND b.account_id = a.id
+        WHERE a.firm_id = {firm_id} ORDER BY a.active DESC, a.name, a.id"
+    )
+    .select_as::<Account>()
+    .await
+}
+
+pub async fn categories(firm_id: i64) -> laravel::Result<Vec<Category>> {
+    db::query!(
+        "SELECT id, code, name, nature, active FROM finance_categories
+        WHERE firm_id = {firm_id} ORDER BY active DESC, nature, name, id"
+    )
+    .select_as::<Category>()
+    .await
+}
+
+pub async fn entries(firm_id: i64) -> laravel::Result<Vec<Entry>> {
+    let rows = db::query!(
+        "SELECT e.id, e.account_id, a.name AS account_name, e.category_id, c.name AS category_name,
+        c.nature, e.amount_cents, e.direction, e.occurred_on::text AS occurred_on,
+        e.competence_month::text AS competence_month, e.description,
+        l.contact_id, l.legal_case_id, e.reverses_entry_id, e.reversal_reason_encrypted AS reversal_reason,
+        ts.id AS active_title_settlement_id, e.transfer_group_id::text AS transfer_group_id
+        FROM finance_entries e JOIN finance_accounts a ON a.firm_id = e.firm_id AND a.id = e.account_id
+        JOIN finance_categories c ON c.firm_id = e.firm_id AND c.id = e.category_id
+        LEFT JOIN finance_entry_links l ON l.firm_id = e.firm_id AND l.entry_id = e.id
+        LEFT JOIN finance_title_settlements ts ON ts.firm_id = e.firm_id AND ts.entry_id = e.id
+            AND ts.reversed_by_entry_id IS NULL
+        WHERE e.firm_id = {firm_id} ORDER BY e.occurred_on DESC, e.id DESC LIMIT 500"
+    )
+    .select_as::<StoredEntry>()
+    .await?;
+    rows.into_iter()
+        .map(|row| {
+            Ok(Entry {
+                id: row.id,
+                account_id: row.account_id,
+                account_name: row.account_name,
+                category_id: row.category_id,
+                category_name: row.category_name,
+                nature: row.nature,
+                amount_cents: row.amount_cents.to_string(),
+                direction: row.direction,
+                occurred_on: row.occurred_on,
+                competence_month: row.competence_month,
+                description: row.description.as_str().to_owned(),
+                contact_id: row.contact_id,
+                legal_case_id: row.legal_case_id,
+                case_reference: None,
+                reverses_entry_id: row.reverses_entry_id,
+                reversal_reason: row.reversal_reason.map(|value| value.as_str().to_owned()),
+                active_title_settlement_id: row.active_title_settlement_id,
+                transfer_group_id: row.transfer_group_id,
+            })
+        })
+        .collect()
+}
+
+pub async fn create_account(firm_id: i64, input: NewAccount<'_>) -> laravel::Result<i64> {
+    let NewAccount {
+        kind,
+        name,
+        bank_code,
+        branch,
+        account_number,
+        opening_balance_cents,
+        opened_on,
+        audit_user_id,
+    } = input;
+    let encrypted = account_number.map(crypt::encrypt_string).transpose()?;
+    let last4: Option<String> = account_number.and_then(|number| {
+        (number.len() >= 6).then(|| {
+            number
+                .chars()
+                .rev()
+                .take(4)
+                .collect::<String>()
+                .chars()
+                .rev()
+                .collect::<String>()
+        })
+    });
+    db::transaction(async |tx| {
+        tx.query("SELECT id FROM firms WHERE id = $1 FOR UPDATE")
+            .bind(firm_id)
+            .select_as::<(i64,)>()
+            .await?
+            .first()
+            .ok_or_else(|| laravel::abort(404))?;
+        let id = tx
+            .query(
+                "INSERT INTO finance_accounts (firm_id, kind, name, bank_code, branch,
+                account_number_encrypted, account_number_last4, opening_balance_cents, opened_on)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::date) RETURNING id",
+            )
+            .bind(firm_id)
+            .bind(kind)
+            .bind(name)
+            .bind(bank_code)
+            .bind(branch)
+            .bind(encrypted)
+            .bind(last4)
+            .bind(opening_balance_cents)
+            .bind(opened_on)
+            .scalar::<i64>()
+            .await?
+            .ok_or_else(|| laravel::abort(500))?;
+        audit_tx(
+            tx,
+            AuditEvent {
+                firm_id,
+                user_id: audit_user_id,
+                action: "finance.account.created",
+                subject_type: "FinanceAccount",
+                subject_id: Some(id),
+                subject_key: None,
+                metadata: json!({"kind": kind}),
+            },
+        )
+        .await?;
+        Ok(id)
+    })
+    .await
+}
+
+pub async fn deactivate_account(firm_id: i64, id: i64, audit_user_id: i64) -> laravel::Result<()> {
+    set_account_active(firm_id, id, false, audit_user_id).await
+}
+
+pub async fn reactivate_account(firm_id: i64, id: i64, audit_user_id: i64) -> laravel::Result<()> {
+    set_account_active(firm_id, id, true, audit_user_id).await
+}
+
+async fn set_account_active(firm_id: i64, id: i64, active: bool, audit_user_id: i64) -> laravel::Result<()> {
+    db::transaction(async |tx| {
+        tx.query("SELECT id FROM firms WHERE id = $1 FOR UPDATE")
+            .bind(firm_id)
+            .select_as::<(i64,)>()
+            .await?
+            .first()
+            .ok_or_else(|| laravel::abort(404))?;
+        tx.query("SELECT id FROM finance_accounts WHERE firm_id = $1 AND id = $2 FOR UPDATE")
+            .bind(firm_id)
+            .bind(id)
+            .select_as::<(i64,)>()
+            .await?
+            .first()
+            .ok_or_else(|| laravel::abort(404))?;
+        tx.query("UPDATE finance_accounts SET active = $1, updated_at = now() WHERE firm_id = $2 AND id = $3")
+            .bind(active)
+            .bind(firm_id)
+            .bind(id)
+            .update()
+            .await?;
+        audit_tx(
+            tx,
+            AuditEvent {
+                firm_id,
+                user_id: audit_user_id,
+                action: if active {
+                    "finance.account.reactivated"
+                } else {
+                    "finance.account.deactivated"
+                },
+                subject_type: "FinanceAccount",
+                subject_id: Some(id),
+                subject_key: None,
+                metadata: json!({}),
+            },
+        )
+        .await?;
+        Ok(())
+    })
+    .await
+}
+
+pub async fn create_category(
+    firm_id: i64,
+    code: &str,
+    name: &str,
+    nature: &str,
+    audit_user_id: i64,
+) -> laravel::Result<i64> {
+    db::transaction(async |tx| {
+        tx.query("SELECT id FROM firms WHERE id = $1 FOR UPDATE")
+            .bind(firm_id)
+            .select_as::<(i64,)>()
+            .await?
+            .first()
+            .ok_or_else(|| laravel::abort(404))?;
+        let id = tx
+            .query("INSERT INTO finance_categories (firm_id, code, name, nature) VALUES ($1, $2, $3, $4) RETURNING id")
+            .bind(firm_id)
+            .bind(code)
+            .bind(name)
+            .bind(nature)
+            .scalar::<i64>()
+            .await?
+            .ok_or_else(|| laravel::abort(500))?;
+        audit_tx(
+            tx,
+            AuditEvent {
+                firm_id,
+                user_id: audit_user_id,
+                action: "finance.category.created",
+                subject_type: "FinanceCategory",
+                subject_id: Some(id),
+                subject_key: None,
+                metadata: json!({"nature": nature}),
+            },
+        )
+        .await?;
+        Ok(id)
+    })
+    .await
+}
+
+pub async fn update_category(
+    firm_id: i64,
+    id: i64,
+    name: &str,
+    active: bool,
+    nature: &str,
+    audit_user_id: i64,
+) -> laravel::Result<()> {
+    db::transaction(async |tx| {
+        let exists = tx
+            .query("SELECT id FROM firms WHERE id = $1 FOR UPDATE")
+            .bind(firm_id)
+            .select_as::<(i64,)>()
+            .await?;
+        if exists.is_empty() {
+            return Err(laravel::abort(404));
+        }
+        let current = tx
+            .query("SELECT nature FROM finance_categories WHERE firm_id = $1 AND id = $2 FOR UPDATE")
+            .bind(firm_id)
+            .bind(id)
+            .scalar::<String>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+        if current != nature
+            && !tx
+                .query("SELECT EXISTS (SELECT 1 FROM finance_entries WHERE firm_id = $1 AND category_id = $2)")
+                .bind(firm_id)
+                .bind(id)
+                .scalar::<bool>()
+                .await?
+                .unwrap_or(false)
+        {
+            tx.query(
+                "UPDATE finance_categories SET name = $1, active = $2, nature = $3 WHERE firm_id = $4 AND id = $5",
+            )
+            .bind(name)
+            .bind(active)
+            .bind(nature)
+            .bind(firm_id)
+            .bind(id)
+            .update()
+            .await?;
+        } else if current != nature {
+            let mut errors = InvalidInput::new();
+            errors.add(
+                "nature",
+                "A natureza não pode ser alterada após o primeiro lançamento nesta categoria.",
+            );
+            return Err(errors.into());
+        } else {
+            tx.query("UPDATE finance_categories SET name = $1, active = $2 WHERE firm_id = $3 AND id = $4")
+                .bind(name)
+                .bind(active)
+                .bind(firm_id)
+                .bind(id)
+                .update()
+                .await?;
+        }
+        audit_tx(
+            tx,
+            AuditEvent {
+                firm_id,
+                user_id: audit_user_id,
+                action: "finance.category.updated",
+                subject_type: "FinanceCategory",
+                subject_id: Some(id),
+                subject_key: None,
+                metadata: json!({}),
+            },
+        )
+        .await?;
+        Ok(())
+    })
+    .await
+}
+
+pub async fn update_fiscal_profile(
+    firm_id: i64,
+    legal_form: &str,
+    tax_regime: &str,
+    revenue_recognition: &str,
+    explicit_recognition_override: bool,
+    audit_user_id: i64,
+) -> laravel::Result<()> {
+    db::transaction(async |tx| {
+        tx.query("SELECT id FROM firms WHERE id = $1 FOR UPDATE")
+            .bind(firm_id)
+            .select_as::<(i64,)>()
+            .await?
+            .first()
+            .ok_or_else(|| laravel::abort(404))?;
+        if explicit_recognition_override {
+            tx.query("SET LOCAL actaz.finance_recognition_override = 'on'")
+                .statement()
+                .await?;
+        }
+        tx.query(
+            "UPDATE firms SET legal_form = $1, tax_regime = $2, revenue_recognition = $3, updated_at = now()
+             WHERE id = $4",
+        )
+        .bind(legal_form)
+        .bind(tax_regime)
+        .bind(revenue_recognition)
+        .bind(firm_id)
+        .update()
+        .await?;
+        audit_tx(
+            tx,
+            AuditEvent {
+                firm_id,
+                user_id: audit_user_id,
+                action: "finance.fiscal_profile.updated",
+                subject_type: "Firm",
+                subject_id: Some(firm_id),
+                subject_key: None,
+                metadata: json!({"kind": tax_regime}),
+            },
+        )
+        .await?;
+        Ok(())
+    })
+    .await
+}

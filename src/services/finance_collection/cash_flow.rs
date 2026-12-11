@@ -1,0 +1,248 @@
+use std::collections::BTreeMap;
+use std::str::FromStr;
+
+use laravel::crypt::Encrypted;
+use laravel::db::{self, FromRow};
+use laravel::time::civil::{Date, Weekday};
+use laravel::time::{Dates, ToSpan};
+use serde::Serialize;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CashFlowRow {
+    pub period: String,
+    pub bucket: String,
+    pub realized_in_cents: String,
+    pub realized_out_cents: String,
+    pub projected_in_cents: String,
+    pub projected_out_cents: String,
+    pub personal_expense_cents: String,
+    pub running_balance_cents: String,
+}
+
+#[derive(Default)]
+struct FlowTotals {
+    realized_in: i128,
+    realized_out: i128,
+    projected_in: i128,
+    projected_out: i128,
+    personal_expense: i128,
+}
+
+#[derive(FromRow)]
+struct FlowEntry {
+    amount_cents: i64,
+    direction: String,
+    occurred_on: String,
+    nature: String,
+}
+
+#[derive(FromRow)]
+struct FlowTitle {
+    id: i64,
+    amount_cents: i64,
+    paid_cents: i64,
+    kind: String,
+    due_on: String,
+    status: String,
+    nature: String,
+    category_code: String,
+}
+
+#[derive(FromRow, Serialize)]
+pub struct AgingRow {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contact_id: Option<i64>,
+    pub client_name: Option<String>,
+    pub due_on: String,
+    pub overdue_days: i64,
+    pub bucket: String,
+    pub outstanding_cents: String,
+    pub description: String,
+    pub case_reference: Option<String>,
+    #[serde(skip_serializing)]
+    pub legal_case_id: Option<i64>,
+}
+
+#[derive(FromRow)]
+struct StoredAgingRow {
+    title_id: i64,
+    contact_id: Option<i64>,
+    client_name: Option<String>,
+    due_on: String,
+    overdue_days: i64,
+    bucket: String,
+    outstanding_cents: String,
+    description: Encrypted<String>,
+    legal_case_id: Option<i64>,
+}
+
+pub async fn cash_flow(
+    firm_id: i64,
+    from: &str,
+    until: &str,
+    grouping: &str,
+    account_id: Option<i64>,
+) -> laravel::Result<Vec<CashFlowRow>> {
+    let personal_allowed = db::query!("SELECT legal_form='autonomo_pf' FROM firms WHERE id={firm_id}")
+        .scalar::<bool>()
+        .await?
+        .unwrap_or(false);
+    let entries = db::query!(
+        "SELECT e.amount_cents, e.direction, e.occurred_on::text AS occurred_on,c.nature
+        FROM finance_entries e JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id
+        WHERE e.firm_id={firm_id} AND e.occurred_on BETWEEN {from}::date AND {until}::date
+          AND ({account_id}::bigint IS NULL OR e.account_id={account_id})
+          AND c.nature NOT IN ('transferencia','passivo_terceiros')
+          AND (c.nature <> 'despesa_pessoal' OR {personal_allowed})"
+    )
+    .select_as::<FlowEntry>()
+    .await?;
+    let titles = db::query!("SELECT t.id,t.amount_cents,COALESCE(sum(s.principal_cents) FILTER (WHERE s.reversed_by_entry_id IS NULL),0)::bigint AS paid_cents,
+        t.kind,t.due_on::text AS due_on,t.status,c.nature,c.code AS category_code
+        FROM finance_titles t JOIN finance_categories c ON c.firm_id=t.firm_id AND c.id=t.category_id
+        LEFT JOIN finance_title_settlements s ON s.firm_id=t.firm_id AND s.title_id=t.id
+        WHERE t.firm_id={firm_id} AND t.due_on BETWEEN {from}::date AND {until}::date
+          AND ({account_id}::bigint IS NULL OR t.default_account_id={account_id})
+          AND c.nature NOT IN ('transferencia','passivo_terceiros')
+        GROUP BY t.id,c.nature,c.code ORDER BY t.due_on,t.id")
+        .select_as::<FlowTitle>().await?;
+    let current = db::query!(
+        "SELECT COALESCE(sum(CASE WHEN a.kind='transitoria_terceiros' THEN 0
+                ELSE b.balance_cents-COALESCE(held.balance_cents,0) END),0)::text
+        FROM finance_account_balances b
+        JOIN finance_accounts a ON a.firm_id=b.firm_id AND a.id=b.account_id
+        LEFT JOIN LATERAL (
+            SELECT sum(CASE WHEN e.direction='entrada' THEN e.amount_cents ELSE -e.amount_cents END)::bigint AS balance_cents
+            FROM finance_entries e JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id
+            WHERE e.firm_id=b.firm_id AND e.account_id=b.account_id AND c.nature='passivo_terceiros'
+        ) held ON TRUE
+        WHERE b.firm_id={firm_id} AND ({account_id}::bigint IS NULL OR b.account_id={account_id})"
+    )
+    .scalar::<String>()
+    .await?
+    .unwrap_or_else(|| "0".into())
+    .parse::<i128>()
+    .unwrap_or(0);
+    let mut grouped: BTreeMap<(String, String), FlowTotals> = BTreeMap::new();
+    for entry in entries {
+        let date = Date::from_str(&entry.occurred_on).map_err(|_| laravel::abort(500))?;
+        let key = period_key(date, grouping);
+        let personal = personal_allowed && entry.nature == "despesa_pessoal";
+        let slot = grouped
+            .entry((key, if personal { "Pessoal" } else { "Realizado" }.into()))
+            .or_default();
+        if personal {
+            let amount = i128::from(entry.amount_cents);
+            slot.personal_expense += if entry.direction == "entrada" { -amount } else { amount };
+        } else if entry.direction == "entrada" {
+            slot.realized_in += i128::from(entry.amount_cents);
+        } else {
+            slot.realized_out += i128::from(entry.amount_cents);
+        }
+    }
+    let today = laravel::now().in_tz("America/Sao_Paulo")?.date();
+    for title in titles {
+        if !matches!(title.status.as_str(), "aberto" | "parcial") {
+            continue;
+        }
+        let due = Date::from_str(&title.due_on).map_err(|_| laravel::abort(500))?;
+        let outstanding = title.amount_cents.saturating_sub(title.paid_cents);
+        if outstanding <= 0 {
+            continue;
+        }
+        let bucket = if due < today { "Vencidos" } else { "Projetado" };
+        let key = if due < today {
+            "Vencidos".to_owned()
+        } else {
+            period_key(due, grouping)
+        };
+        let slot = grouped.entry((key, bucket.into())).or_default();
+        if title.kind == "receber" {
+            slot.projected_in += i128::from(outstanding);
+        } else if personal_allowed && title.nature == "despesa_pessoal" {
+            slot.personal_expense += i128::from(outstanding);
+        } else {
+            slot.projected_out += i128::from(outstanding);
+        }
+        let _ = (title.id, title.category_code);
+    }
+    let mut balance = current;
+    let mut rows = grouped.into_iter().collect::<Vec<_>>();
+    rows.sort_by_key(|((period, bucket), _)| {
+        if bucket == "Vencidos" {
+            (0, String::new())
+        } else {
+            (1, period.clone())
+        }
+    });
+    Ok(rows
+        .into_iter()
+        .map(|((period, bucket), row)| {
+            balance += row.projected_in - row.projected_out;
+            CashFlowRow {
+                period,
+                bucket,
+                realized_in_cents: row.realized_in.to_string(),
+                realized_out_cents: row.realized_out.to_string(),
+                projected_in_cents: row.projected_in.to_string(),
+                projected_out_cents: row.projected_out.to_string(),
+                personal_expense_cents: row.personal_expense.to_string(),
+                running_balance_cents: balance.to_string(),
+            }
+        })
+        .collect())
+}
+
+fn period_key(date: Date, grouping: &str) -> String {
+    match grouping {
+        "month" => format!("{:04}-{:02}", date.year(), date.month()),
+        "week" => {
+            let offset = match date.weekday() {
+                Weekday::Monday => 0,
+                Weekday::Tuesday => 1,
+                Weekday::Wednesday => 2,
+                Weekday::Thursday => 3,
+                Weekday::Friday => 4,
+                Weekday::Saturday => 5,
+                Weekday::Sunday => 6,
+            };
+            date.checked_sub(offset.days())
+                .unwrap_or(date)
+                .format("%Y-%m-%d")
+                .to_string()
+        }
+        _ => date.to_string(),
+    }
+}
+
+pub async fn aging(firm_id: i64, today: Date) -> laravel::Result<Vec<AgingRow>> {
+    let rows = db::query!("SELECT t.id AS title_id,l.contact_id,c.name AS client_name,t.due_on::text AS due_on,
+        ({today}::date-t.due_on)::bigint AS overdue_days,
+        CASE WHEN ({today}::date-t.due_on) <= 30 THEN '1–30' WHEN ({today}::date-t.due_on) <= 60 THEN '31–60'
+             WHEN ({today}::date-t.due_on) <= 90 THEN '61–90' ELSE '>90' END AS bucket,
+        (t.amount_cents-COALESCE(sum(s.principal_cents) FILTER (WHERE s.reversed_by_entry_id IS NULL),0))::text AS outstanding_cents,
+        t.description,l.legal_case_id
+        FROM finance_titles t LEFT JOIN finance_title_links l ON l.firm_id=t.firm_id AND l.title_id=t.id
+        LEFT JOIN contacts c ON c.firm_id=l.firm_id AND c.id=l.contact_id
+        LEFT JOIN finance_title_settlements s ON s.firm_id=t.firm_id AND s.title_id=t.id
+        WHERE t.firm_id={firm_id} AND t.kind='receber' AND t.status IN ('aberto','parcial') AND t.due_on<{today}::date
+        GROUP BY t.id,l.contact_id,c.name,l.legal_case_id ORDER BY c.name,t.due_on,t.id")
+        .select_as::<StoredAgingRow>().await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| AgingRow {
+            title_id: Some(row.title_id),
+            contact_id: row.contact_id,
+            client_name: row.client_name.or_else(|| Some("Sem cliente vinculado".into())),
+            due_on: row.due_on,
+            overdue_days: row.overdue_days,
+            bucket: row.bucket,
+            outstanding_cents: row.outstanding_cents,
+            description: row.description.as_str().to_owned(),
+            case_reference: None,
+            legal_case_id: row.legal_case_id,
+        })
+        .collect())
+}
