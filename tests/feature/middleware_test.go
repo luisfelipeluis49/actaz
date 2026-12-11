@@ -7,6 +7,7 @@ import (
 	"time"
 
 	fw "go.laravel.com/config"
+	"go.laravel.com/laraveltest"
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
@@ -39,6 +40,15 @@ func TestTheSessionCookieIsHttpOnlyAndSameSiteLax(t *testing.T) {
 		if !strings.Contains(line, flag) {
 			t.Errorf("session cookie %q lacks %s", line, flag)
 		}
+	}
+}
+
+func TestTheSessionCookieIsSecureOverHTTPSInProduction(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{"APP_ENV": "production"}))
+	line := sessionCookie(t, client.Get("https://localhost/login").AssertOK().Header.Values("Set-Cookie"))
+
+	if !strings.Contains(line, "Secure") {
+		t.Errorf("production session cookie %q lacks Secure over https", line)
 	}
 }
 

@@ -24,6 +24,10 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	if err := loginlock.Slowdown(r, form.Email, loginlock.Wait); err != nil {
+		return web.Fail(err)
+	}
+
 	if locked, err := loginlock.Locked(r, form.Email, r.IP()); err != nil || locked {
 		return lockedOrFail(err)
 	}

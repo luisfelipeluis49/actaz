@@ -15,15 +15,19 @@ import (
 const (
 	// MaxFailures is how many failed logins lock an (email, IP) pair.
 	MaxFailures = 5
-	// Window is how long the lock and the slowdown counter last.
+	// Window is how long a lock and the slowdown counter last.
 	Window = 15 * time.Minute
-	// slowdownThreshold is the failures across all IPs before logins are slowed.
-	slowdownThreshold = 20
-	slowdown          = 2 * time.Second
+	// SlowdownThreshold is the failures across all IPs before logins are slowed.
+	SlowdownThreshold = 20
+	// SlowdownDelay is how long a slowed login waits.
+	SlowdownDelay = 2 * time.Second
 )
 
 // Message is shown for a locked pair, in pt-BR as the Rust app does.
 const Message = "Muitas tentativas de login sem sucesso. Sua conta foi temporariamente bloqueada por 15 minutos."
+
+// Sleeper waits d, or until ctx ends. Slowdown takes one so tests need not wait.
+type Sleeper func(ctx context.Context, d time.Duration)
 
 func sum(text string) string {
 	digest := sha256.Sum256([]byte(text))
@@ -39,8 +43,8 @@ func pairKey(email, ip string) string { return sum(normalize(email) + "|" + stri
 // globalKey identifies an email across all IPs; it only slows logins down.
 func globalKey(email string) string { return sum("global|" + normalize(email)) }
 
-// sleep waits d, or until ctx ends.
-func sleep(ctx context.Context, d time.Duration) {
+// Wait is the Sleeper the login uses: a timer that stops when ctx ends.
+func Wait(ctx context.Context, d time.Duration) {
 	timer := time.NewTimer(d)
 	defer timer.Stop()
 

@@ -21,19 +21,26 @@ func demoEnvironment(ctx context.Context) bool {
 	return env == fw.Local || env == fw.Testing
 }
 
-func ptr(s string) *string { return &s }
+func ptr[T any](v T) *T { return &v }
 
-var demoFaq = []models.FaqItem{
-	{
-		Question: "Como acompanhar meu processo?",
-		Answer:   "Clientes cadastrados podem acompanhar andamentos e prazos pelo Portal do Cliente ou pelo WhatsApp oficial do escritório.",
-	},
-	{
-		Question: "Quais áreas o escritório atende?",
-		Answer:   "Atuamos em Direito Empresarial, do Trabalho, Tributário, Societário, Recuperação Judicial e Falência, do Consumidor, Imobiliário e Administrativo.",
-	},
+// demoFaq is the two-question FAQ of the demo firm, as in the Rust seeder.
+func demoFaq() []models.FaqItem {
+	return []models.FaqItem{
+		{
+			Question: "Como acompanhar meu processo?",
+			Answer:   "Clientes cadastrados podem acompanhar andamentos e prazos pelo Portal do Cliente ou pelo WhatsApp oficial do escritório.",
+		},
+		{
+			Question: "Quais áreas o escritório atende?",
+			Answer:   "Atuamos em Direito Empresarial, do Trabalho, Tributário, Societário, Recuperação Judicial e Falência, do Consumidor, Imobiliário e Administrativo.",
+		},
+	}
 }
 
+// The OAB registration and address below are placeholders on purpose: the
+// Rust seeder ships them (seeds.md, "firms") until the partners and the Figma
+// supply the real values, and the parity check compares them as they are.
+//
 // firm creates the demo firm unless its slug exists. An existing firm is left
 // untouched: its name, identity and FAQ are never refreshed. The database
 // triggers seed its funnel stages, rate bands, tax profile and categories.
@@ -50,7 +57,7 @@ func firm(ctx context.Context) error {
 		Address:         ptr("São Paulo, SP (placeholder — confirmar com Figma)"),
 		Phone:           ptr("+55 11 0000-0000"),
 		WhatsappNumber:  ptr("5511900000000"),
-		FaqItems:        db.NewJSON(demoFaq),
+		FaqItems:        db.NewJSON(demoFaq()),
 	}
 	if demoEnvironment(ctx) {
 		demo.PublicSiteIdentity = demoIdentity()

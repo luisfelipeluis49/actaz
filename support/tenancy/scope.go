@@ -20,12 +20,7 @@ func InFirm[T any](firmID int64) func(*model.Builder[T]) *model.Builder[T] {
 }
 
 // InCurrentFirm is InFirm for the firm the request acts for. With no firm in
-// ctx it matches nothing, so a missing tenant never widens a query.
+// ctx it matches nothing (see FirmID).
 func InCurrentFirm[T any](ctx context.Context) func(*model.Builder[T]) *model.Builder[T] {
-	firm := CurrentFirm(ctx)
-	if firm == nil {
-		return func(q *model.Builder[T]) *model.Builder[T] { return q.WhereEq("firm_id", 0) }
-	}
-
-	return InFirm[T](firm.ID)
+	return InFirm[T](FirmID(ctx))
 }

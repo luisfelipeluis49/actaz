@@ -2,6 +2,7 @@ package seeders
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"go.laravel.com/date"
@@ -22,55 +23,86 @@ var profileSeeds = []profileSeed{
 	{models.ProfileCollaborator, "Colaborador", "Apoio operacional em agenda, tarefas e triagem inicial."},
 }
 
-// profiles creates the missing profiles, matched by name.
-func profiles(ctx context.Context) error {
+type keyRow struct{ Key string }
+
+// accessControl seeds profiles, permission keys and grants together, because a
+// grant is only owed for what this run created: a grant an administrator
+// revoked must stay revoked on a reseed (seeds.md: only new keys get granted).
+// So it learns which profiles and keys are new from INSERT ... RETURNING and
+// grants only those.
+func accessControl(ctx context.Context) error {
 	now := date.Now(ctx)
-	rows := make([]db.Values, 0, len(profileSeeds))
 
-	for _, p := range profileSeeds {
-		rows = append(rows, db.Values{
-			"name": p.Name, "label_pt": p.Label, "description": p.Description,
-			"created_at": now, "updated_at": now,
-		})
-	}
-
-	_, err := db.Table("profiles").InsertOrIgnore(ctx, rows...)
-
-	return err
-}
-
-// permissions creates the missing permission keys. An existing key keeps its
-// stored area and description.
-func permissions(ctx context.Context) error {
-	now := date.Now(ctx)
-	rows := make([]db.Values, 0, len(permissionSeeds))
-
-	for _, p := range permissionSeeds {
-		rows = append(rows, db.Values{
-			"key": p.Key, "area": p.Area, "description": p.Description,
-			"created_at": now, "updated_at": now,
-		})
-	}
-
-	_, err := db.Table("permissions").InsertOrIgnore(ctx, rows...)
-
-	return err
-}
-
-// grants gives the Administrator every permission that exists and the other
-// profiles their listed keys. It only adds: a key removed from the seeder
-// stays granted.
-func grants(ctx context.Context) error {
-	const everyKey = `INSERT INTO profile_permission (profile_id, permission_id)
-		SELECT profiles.id, permissions.id FROM profiles CROSS JOIN permissions
-		WHERE profiles.name = ? ON CONFLICT (profile_id, permission_id) DO NOTHING`
-
-	if _, err := db.Exec(ctx, everyKey, models.ProfileAdministrator); err != nil {
+	newProfiles, err := insertNew(ctx, "profiles", "name", "name, label_pt, description, created_at, updated_at", profileRows(now))
+	if err != nil {
 		return err
 	}
 
-	for name, keys := range profileGrants {
-		if err := grantKeys(ctx, name, keys); err != nil {
+	newKeys, err := insertNew(ctx, "permissions", "key", "key, area, description, created_at, updated_at", permissionRows(now))
+	if err != nil {
+		return err
+	}
+
+	return grantNew(ctx, newProfiles, newKeys)
+}
+
+func profileRows(now any) [][]any {
+	rows := make([][]any, 0, len(profileSeeds))
+
+	for _, p := range profileSeeds {
+		rows = append(rows, []any{p.Name, p.Label, p.Description, now, now})
+	}
+
+	return rows
+}
+
+func permissionRows(now any) [][]any {
+	rows := make([][]any, 0, len(permissionSeeds))
+
+	for _, p := range permissionSeeds {
+		rows = append(rows, []any{p.Key, p.Area, p.Description, now, now})
+	}
+
+	return rows
+}
+
+// insertNew inserts the rows that do not exist yet and returns the natural
+// keys of the ones it created. An existing row keeps its stored content.
+func insertNew(ctx context.Context, table, keyColumn, columns string, rows [][]any) ([]string, error) {
+	marks := make([]string, 0, len(rows))
+	args := make([]any, 0, len(rows)*5)
+
+	for _, row := range rows {
+		marks = append(marks, "("+strings.TrimSuffix(strings.Repeat("?, ", len(row)), ", ")+")")
+		args = append(args, row...)
+	}
+
+	created, err := db.Select[keyRow](ctx, "INSERT INTO "+table+" ("+columns+") VALUES "+strings.Join(marks, ", ")+
+		" ON CONFLICT DO NOTHING RETURNING "+keyColumn+` AS "key"`, args...)
+	if err != nil {
+		return nil, err
+	}
+
+	keys := make([]string, 0, len(created))
+	for _, row := range created {
+		keys = append(keys, row.Key)
+	}
+
+	return keys, nil
+}
+
+// grantNew gives each profile the keys it is owed from this run: all it is
+// entitled to when the profile is new, otherwise only the entitled keys that
+// are new too.
+func grantNew(ctx context.Context, newProfiles, newKeys []string) error {
+	for _, p := range profileSeeds {
+		owed := entitled(p.Name)
+
+		if !slices.Contains(newProfiles, p.Name) {
+			owed = slices.DeleteFunc(slices.Clone(owed), func(key string) bool { return !slices.Contains(newKeys, key) })
+		}
+
+		if err := grantKeys(ctx, p.Name, owed); err != nil {
 			return err
 		}
 	}
@@ -78,7 +110,26 @@ func grants(ctx context.Context) error {
 	return nil
 }
 
+// entitled lists the keys a profile holds in seeds.md: the Administrator
+// holds every key, the others the keys of their column.
+func entitled(profile string) []string {
+	if profile != models.ProfileAdministrator {
+		return profileGrants[profile]
+	}
+
+	keys := make([]string, 0, len(permissionSeeds))
+	for _, p := range permissionSeeds {
+		keys = append(keys, p.Key)
+	}
+
+	return keys
+}
+
 func grantKeys(ctx context.Context, profile string, keys []string) error {
+	if len(keys) == 0 {
+		return nil
+	}
+
 	marks := strings.TrimSuffix(strings.Repeat("?, ", len(keys)), ", ")
 	args := []any{profile}
 

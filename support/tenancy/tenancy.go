@@ -41,6 +41,17 @@ func CurrentFirm(ctx context.Context) *models.Firm {
 	return nil
 }
 
+// FirmID is the ID of the firm the request acts for. With no firm in ctx it is
+// 0, which matches no row, so a missing tenant never widens a query: every
+// firm_id filter and comparison goes through this one fail-closed value.
+func FirmID(ctx context.Context) int64 {
+	if firm := CurrentFirm(ctx); firm != nil {
+		return firm.ID
+	}
+
+	return 0
+}
+
 // Can reports whether the member's profile holds at least one of keys.
 func (m *Member) Can(keys ...string) bool {
 	for _, key := range keys {

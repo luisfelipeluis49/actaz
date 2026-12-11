@@ -36,17 +36,7 @@ func holds(keys ...string) auth.Ability[models.User] {
 // inCurrentFirm reports whether a record owned by firmID belongs to the firm
 // the request acts for.
 func inCurrentFirm(ctx context.Context, firmID int64) bool {
-	firm := tenancy.CurrentFirm(ctx)
+	id := tenancy.FirmID(ctx)
 
-	return firm != nil && firm.ID == firmID
-}
-
-// inFirmID is the ID of the firm the request acts for, or 0 for none, which
-// matches no row.
-func inFirmID(ctx context.Context) int64 {
-	if firm := tenancy.CurrentFirm(ctx); firm != nil {
-		return firm.ID
-	}
-
-	return 0
+	return id != 0 && id == firmID
 }

@@ -22,6 +22,10 @@ var tablesSeeded = map[string]int{
 	"finance_categories": 18, "courts": 5, "court_units": 6, "court_calendar_years": 8, "calendar_entries": 107, "stagnation_rules": 1, "intake_checklist_templates": 2,
 }
 
+// seedsContract is the contract the counts and the matrix come from, relative
+// to this package (go test runs in tests/feature).
+const seedsContract = "../../docs/migration/contract/seeds.md"
+
 func count(t *testing.T, client *laraveltest.Client, table string) int {
 	t.Helper()
 
@@ -38,7 +42,7 @@ func assertCounts(t *testing.T, client *laraveltest.Client, want map[string]int)
 
 	for table, rows := range want {
 		if got := count(t, client, table); got != rows {
-			t.Errorf("%s has %d rows, want %d", table, got, rows)
+			t.Errorf("table %s has %d rows, want %d (contract: %s)", table, got, rows, seedsContract)
 		}
 	}
 }
@@ -56,24 +60,34 @@ func TestSeedingASecondTimeChangesNoRowCount(t *testing.T) {
 	assertCounts(t, client, tablesSeeded)
 }
 
+var matrixProfiles = []string{"Administrator", "AutonomousLawyer", "SupervisedLawyer", "Collaborator"}
+
+// readContract returns seeds.md, failing with the path it tried.
+func readContract(t *testing.T) string {
+	t.Helper()
+
+	body, err := os.ReadFile(seedsContract)
+	if err != nil {
+		t.Fatalf("the seeds contract %s cannot be read: %v", seedsContract, err)
+	}
+
+	return string(body)
+}
+
 // matrix parses the grants matrix of seeds.md, the contract the seeder must meet:
 // profile name -> permission keys it holds.
 func matrix(t *testing.T) map[string][]string {
 	t.Helper()
 
-	body, err := os.ReadFile("../../docs/migration/contract/seeds.md")
-	fatal(t, err)
-
-	profiles := []string{"Administrator", "AutonomousLawyer", "SupervisedLawyer", "Collaborator"}
 	grants := map[string][]string{}
 
-	for line := range strings.SplitSeq(string(body), "\n") {
+	for line := range strings.SplitSeq(readContract(t), "\n") {
 		cells := strings.Split(line, "|")
 		if len(cells) != 11 || !strings.HasPrefix(strings.TrimSpace(cells[2]), "`") {
 			continue
 		}
 
-		addRow(grants, profiles, cells)
+		addRow(grants, matrixProfiles, cells)
 	}
 
 	return grants
@@ -138,16 +152,29 @@ func TestASecondSeedKeepsEditedContent(t *testing.T) {
 	fatal(t, err)
 	_, err = db.Exec(ctx, `UPDATE permissions SET description = 'Descrição editada' WHERE key = 'agenda.view'`)
 	fatal(t, err)
-	_, err = db.Exec(ctx, `DELETE FROM profile_permission WHERE permission_id =
+
+	client.Seed()
+
+	client.AssertDatabaseHas("firms", db.Values{"name": "Nome editado"}).
+		AssertDatabaseHas("permissions", db.Values{"key": "agenda.view", "description": "Descrição editada"})
+	assertCounts(t, client, map[string]int{"firms": 1, "permissions": 58})
+}
+
+// A grant revoked by hand stays revoked: a reseed only grants new keys.
+func TestARevokedGrantStaysRevokedAfterAReseed(t *testing.T) {
+	client := seeded(t)
+
+	_, err := db.Exec(client.Context(), `DELETE FROM profile_permission WHERE permission_id =
 		(SELECT id FROM permissions WHERE key = 'agenda.view') AND profile_id =
 		(SELECT id FROM profiles WHERE name = 'Collaborator')`)
 	fatal(t, err)
 
 	client.Seed()
 
-	client.AssertDatabaseHas("firms", db.Values{"name": "Nome editado"}).
-		AssertDatabaseHas("permissions", db.Values{"key": "agenda.view", "description": "Descrição editada"})
-	assertCounts(t, client, map[string]int{"firms": 1, "permissions": 58, "profile_permission": 119})
+	got, total := seededGrants(t, client)
+	if slices.Contains(got["Collaborator"], "agenda.view") || total != 118 {
+		t.Errorf("a reseed re-added the revoked grant (%d grants, want 118)", total)
+	}
 }
 
 func TestTheDemoUsersCarryTheDemoPasswordInTesting(t *testing.T) {

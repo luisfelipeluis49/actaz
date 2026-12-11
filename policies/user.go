@@ -7,6 +7,7 @@ import (
 	"go.laravel.com/model"
 
 	"github.com/luisfelipeluis49/actaz/models"
+	"github.com/luisfelipeluis49/actaz/support/tenancy"
 )
 
 // ViewUser allows a user to see their own account, and a team manager to see
@@ -35,7 +36,7 @@ func ViewUser(target *models.User) auth.Ability[models.User] {
 
 // isMember reports whether the user has a membership in the current firm.
 func isMember(ctx context.Context, userID int64) (bool, error) {
-	firm := inFirmID(ctx)
+	firm := tenancy.FirmID(ctx)
 
 	return model.Query[models.FirmUser]().WhereEq("firm_id", firm).WhereEq("user_id", userID).Exists(ctx)
 }

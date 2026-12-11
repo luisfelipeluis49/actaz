@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
-	"time"
 
 	"go.laravel.com/date"
 	"go.laravel.com/db"
@@ -21,9 +20,6 @@ const (
 	SessionStartedAt    = "session_started_at"
 	SessionLastActivity = "session_last_activity_at"
 )
-
-// accessWindow is how often last_accessed_at is refreshed.
-const accessWindow = 15 * time.Minute
 
 // ActiveMember resolves the firm and membership of the signed-in user for the
 // rest of the request. A signed-in user without an active membership
@@ -99,8 +95,11 @@ func load(ctx context.Context, membership models.FirmUser) (*Member, error) {
 	}
 
 	keys, err := PermissionKeys(ctx, profile.ID)
+	if err != nil {
+		return nil, err
+	}
 
-	return &Member{Firm: firm, Membership: membership, Profile: profile, Permissions: keys}, err
+	return &Member{Firm: firm, Membership: membership, Profile: profile, Permissions: keys}, nil
 }
 
 type keyRow struct {
@@ -127,11 +126,7 @@ func touch(r *web.Request, member *Member) {
 	now := date.Now(r)
 	r.Session().Put(SessionLastActivity, now.Unix())
 
-	last := member.Membership.LastAccessedAt
-	if last != nil && now.Sub(*last) < accessWindow {
-		return
+	if AccessDue(member.Membership.LastAccessedAt, now) {
+		RecordAccess(r, member.Membership.ID, now)
 	}
-
-	_, _ = db.Exec(r, `UPDATE firm_user SET last_accessed_at = ? WHERE id = ? AND status = 'ativo'`,
-		now, member.Membership.ID)
 }

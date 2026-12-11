@@ -7,18 +7,26 @@
 // seeder needs the rows of those before it.
 package seeders
 
-import laravel "go.laravel.com"
+import (
+	"context"
+
+	laravel "go.laravel.com"
+)
+
+// quiet builds a seeder that fires no model events: seeding must not trigger
+// the app's listeners (audit, notifications) for reference data.
+func quiet(name string, run func(context.Context) error) laravel.Seeder {
+	return laravel.Seeder{Name: name, Run: run, WithoutEvents: true}
+}
 
 // All lists the seeders in run order.
 var All = []laravel.Seeder{
-	{Name: "firm", Run: firm, WithoutEvents: true},
-	{Name: "finance-categories", Run: financeCategories, WithoutEvents: true},
-	{Name: "profiles", Run: profiles, WithoutEvents: true},
-	{Name: "permissions", Run: permissions, WithoutEvents: true},
-	{Name: "grants", Run: grants, WithoutEvents: true},
-	{Name: "demo-users", Run: demoUsers, WithoutEvents: true},
-	{Name: "demo-opportunity", Run: demoOpportunity, WithoutEvents: true},
-	{Name: "court-calendar", Run: courtCalendar, WithoutEvents: true},
-	{Name: "stagnation-rule", Run: stagnationRule, WithoutEvents: true},
-	{Name: "intake-checklists", Run: intakeChecklists, WithoutEvents: true},
+	quiet("firm", firm),
+	quiet("finance-categories", financeCategories),
+	quiet("access-control", accessControl),
+	quiet("demo-users", demoUsers),
+	quiet("demo-opportunity", demoOpportunity),
+	quiet("court-calendar", courtCalendar),
+	quiet("stagnation-rule", stagnationRule),
+	quiet("intake-checklists", intakeChecklists),
 }
