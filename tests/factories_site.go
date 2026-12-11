@@ -101,9 +101,9 @@ type Captures struct {
 func RecordCaptures(t testing.TB) *Captures {
 	t.Helper()
 
-	captures := &Captures{}
+	captures, previous := &Captures{}, siteintake.Current()
 	siteintake.Register(captures)
-	t.Cleanup(func() { siteintake.Register(nil) })
+	t.Cleanup(func() { siteintake.Register(previous) })
 
 	return captures
 }
@@ -142,9 +142,9 @@ type FakeAssistant struct {
 func RegisterAssistant(t testing.TB, reply siteassistant.Completion) *FakeAssistant {
 	t.Helper()
 
-	fake := &FakeAssistant{Reply: reply}
+	fake, previous := &FakeAssistant{Reply: reply}, siteassistant.Current()
 	siteassistant.Register(fake)
-	t.Cleanup(func() { siteassistant.Register(nil) })
+	t.Cleanup(func() { siteassistant.Register(previous) })
 
 	return fake
 }

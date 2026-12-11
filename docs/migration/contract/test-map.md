@@ -1122,17 +1122,17 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/site.rs` | 24 | `every_public_page_renders` | SITE | contract |  | tests/feature/site_public_test.go::TestEveryPublicPageRenders |
 | `tests/site.rs` | 31 | `privacy_page_uses_the_resolved_firms_revocation_channel` | SITE | contract |  | tests/feature/site_public_test.go::TestPrivacyPageUsesTheResolvedFirmsRevocationChannel |
 | `tests/site.rs` | 85 | `unknown_practice_area_is_not_found` | SITE | IDOR |  | tests/feature/site_public_test.go::TestUnknownPracticeAreaIsNotFound |
-| `tests/site.rs` | 90 | `contact_form_records_precontract_basis_and_separate_consent` | SITE | contract |  | tests/feature/site_intake_test.go::TestContactFormHandsOverThePrecontractBasisAndSeparateConsent (skips at the stored rows: CRM) |
+| `tests/site.rs` | 90 | `contact_form_records_precontract_basis_and_separate_consent` | SITE | contract |  | tests/feature/site_intake_test.go::TestContactFormHandsOverThePrecontractBasisAndSeparateConsent |
 | `tests/site.rs` | 159 | `contact_form_requires_privacy_acknowledgment` | SITE | 422 |  | tests/feature/site_intake_test.go::TestContactFormRequiresPrivacyAcknowledgment |
 | `tests/site.rs` | 180 | `public_intake_rejects_opt_in_under_an_unknown_text_version` | SITE | 422 |  | tests/feature/site_intake_test.go::TestPublicIntakeRejectsOptInUnderAnUnknownTextVersion |
 | `tests/site.rs` | 196 | `public_intake_validates_subject_area` | SITE | 422 |  | tests/feature/site_intake_test.go::TestPublicIntakeValidatesTheSubjectArea |
 | `tests/site.rs` | 221 | `honeypot_submissions_are_discarded` | SITE | contract |  | tests/feature/site_intake_test.go::TestHoneypotSubmissionsAreDiscarded |
-| `tests/site.rs` | 244 | `booking_form_records_area_date_and_time` | SITE | contract |  | tests/feature/site_intake_test.go::TestBookingFormHandsOverAreaDateAndTime (skips at the stored rows: CRM) |
-| `tests/site.rs` | 314 | `chatbot_lead_is_saved_with_acknowledgment_and_chatbot_source` | SITE | contract |  | tests/feature/site_intake_test.go::TestChatbotLeadIsHandedOverWithAcknowledgmentAndChatbotChannel (skips at the stored rows: CRM) |
+| `tests/site.rs` | 244 | `booking_form_records_area_date_and_time` | SITE | contract |  | tests/feature/site_intake_test.go::TestBookingFormHandsOverAreaDateAndTime |
+| `tests/site.rs` | 314 | `chatbot_lead_is_saved_with_acknowledgment_and_chatbot_source` | SITE | contract |  | tests/feature/site_intake_test.go::TestChatbotLeadIsHandedOverWithAcknowledgmentAndChatbotChannel |
 | `tests/site.rs` | 356 | `chatbot_lead_requires_valid_email_and_privacy_acknowledgment` | SITE | 422 |  | tests/feature/site_intake_test.go::TestChatbotLeadRequiresValidEmailAndPrivacyAcknowledgment |
 | `tests/site.rs` | 376 | `website_form_errors_are_in_brazilian_portuguese` | SITE | 422 |  | tests/feature/site_intake_test.go::TestWebsiteFormErrorsAreInBrazilianPortuguese |
-| `tests/site.rs` | 434 | `chatbot_answers_from_site_content_and_logs_the_exchange` | SITE | contract |  | tests/feature/site_chatbot_test.go::TestChatbotAnswersFromSiteContentAndLogsTheExchange (skips at the Gemini transport: AGENTS) |
-| `tests/site.rs` | 499 | `chatbot_falls_back_to_the_next_model` | SITE | contract |  | tests/feature/site_chatbot_test.go::TestChatbotFallsBackToTheNextModel (skipped: AGENTS) |
+| `tests/site.rs` | 434 | `chatbot_answers_from_site_content_and_logs_the_exchange` | SITE | contract |  | tests/feature/site_chatbot_test.go::TestChatbotAnswersFromSiteContentAndLogsTheExchange |
+| `tests/site.rs` | 499 | `chatbot_falls_back_to_the_next_model` | SITE | contract |  | tests/feature/site_chatbot_test.go::TestChatbotFallsBackToTheNextModel |
 | `tests/site.rs` | 527 | `chatbot_without_a_token_reports_not_configured_and_offers_the_team` | SITE | contract |  | tests/feature/site_chatbot_test.go::TestChatbotWithoutATokenReportsNotConfiguredAndOffersTheTeam |
 | `tests/site.rs` | 545 | `chatbot_with_key_but_without_paid_services_reports_not_configured` | SITE | contract |  | tests/feature/site_chatbot_test.go::TestChatbotWithKeyButWithoutPaidServicesReportsNotConfigured |
 | `tests/site.rs` | 559 | `chatbot_rejects_empty_and_tampered_messages` | SITE | 422 |  | tests/feature/site_chatbot_test.go::TestChatbotRejectsEmptyAndTamperedMessages |
@@ -1155,7 +1155,7 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/site_theme.rs` | 103 | `default_theme_snapshot_is_unchanged_and_admin_page_has_security_headers` | SITE | contract |  | tests/feature/site_theme_test.go::TestDefaultThemeSnapshotIsUnchangedAndAdminPageHasSecurityHeaders |
 | `tests/site_theme.rs` | 146 | `non_admin_cannot_manage_theme_and_cross_firm_returns_404` | SITE | RBAC 403 | IDOR | tests/feature/site_theme_test.go::TestNonAdminCannotManageThemeAndCrossFirmReturns404 |
 | `tests/site_theme.rs` | 218 | `validation_rejects_bad_contrast_invalid_hex_keys_and_stale_revision` | SITE | 422 |  | tests/feature/site_theme_test.go::TestThemeValidationRejectsBadContrastInvalidHexKeysAndStaleRevision |
-| `tests/site_theme.rs` | 370 | `logo_upload_enforces_csrf_rejects_svg_and_bad_images_strips_exif_and_isolates_by_host` | SITE | RBAC 403 | IDOR, 422, contract | tests/feature/site_theme_test.go::TestLogoUploadRejectsCrossSiteSvgAndBadImagesStripsMetadataAndIsolatesByHost and TestThemeIsolatedPerHostAndResetDeletesTheLogo |
+| `tests/site_theme.rs` | 370 | `logo_upload_enforces_csrf_rejects_svg_and_bad_images_strips_exif_and_isolates_by_host` | SITE | RBAC 403 | IDOR, 422, contract | tests/feature/site_theme_test.go::TestLogoUploadRejectsCrossSiteSvgAndBadImagesStripsMetadataAndIsolatesByHost |
 | `tests/site_theme.rs` | 538 | `csrf_token_mismatch_message_matches_the_frontend_error_page` | SITE | domain |  | tests/feature/site_theme_test.go::TestCSRFTokenMismatchMessageMatchesTheFrontendErrorPage |
 | `tests/stagnation_alerts.rs` | 166 | `the_page_needs_login_and_law_cases_view` | LAW-CASES | RBAC 403 |  | |
 | `tests/stagnation_alerts.rs` | 179 | `mine_lists_the_users_alerts_and_all_lists_every_visible_one` | LAW-CASES | contract |  | |

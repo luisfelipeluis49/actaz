@@ -9,7 +9,7 @@ Wave 1, module SITE: the public site and intake, the site theme and the identity
 - 4 domain tests of `services/site_theme.rs` -> `support/sitetheme/sitetheme_test.go`.
 - 2 SEO domain tests of `handlers/site.rs` -> `http/pages/seo_test.go`.
 - 38 HTTP tests of `tests/site*.rs` -> `tests/feature/site_*_test.go`.
-- `logo_upload_enforces_csrf_...` is two Go tests (`TestLogoUpload...` and `TestThemeIsolatedPerHostAndResetDeletesTheLogo`) to stay under the 20-line limit.
+- `logo_upload_enforces_csrf_...` is split in two Go tests to stay under the 20-line limit: `TestLogoUploadRejectsCrossSiteSvgAndBadImagesStripsMetadataAndIsolatesByHost` (the map target) and `TestThemeIsolatedPerHostAndResetDeletesTheLogo` (its second half).
 
 ### Skip list (ported, skipped only at the blocked step)
 
