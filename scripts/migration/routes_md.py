@@ -22,7 +22,7 @@ AUTH_RE = re.compile(r"\.authorize\(\s*([A-Z]\w*Policy::\w+)")
 PERM_RE = re.compile(r'(?:require_permission|user_has_permission|has_permission)\(\s*(?:[^,"()]+,\s*)*"([^"]+)"')
 RENDER_RE = re.compile(r'inertia::render\(\s*"([^"]+)"')
 AREAS = [("/portal", "Client portal"), ("/webhooks", "Provider webhooks"), ("/erp/crm", "ERP CRM"),
-         ("/erp/juridico", "ERP Law (Jurídico)"), ("/erp/adm", "ERP ADM"), ("/erp", "ERP shell"), ("/adm", "ADM"),
+         ("/erp/juridico", "ERP Law (Jurídico)"), ("/erp/adm", "ERP ADM"), ("/erp", "ERP shared (dashboard, agenda, financeiro, horas, relatórios)"), ("/adm", "ADM"),
          ("/seguranca", "Account security"), ("/login", "Auth"), ("/logout", "Auth"), ("/convites", "Invites")]
 
 
