@@ -40,6 +40,7 @@ func guests(route *routing.Router) {
 func staff(route *routing.Router) {
 	route.Middleware(auth.Authenticate{}).Group(func(route *routing.Router) {
 		route.Post("/logout", sessions.Destroy)
+		registerLawRoutes(route)
 		route.Get("/erp", dashboard.Show).Name("dashboard")
 		route.Post("/adm/users/{member_id}/suspender", members.Pause)
 		route.Post("/adm/users/{member_id}/reativar", members.Resume)

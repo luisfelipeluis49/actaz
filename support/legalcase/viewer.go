@@ -1,11 +1,10 @@
-// Package agenda holds the read side of the shared Agenda & Tasks board: who
-// may see which case, the date ranges of the views and the merged agenda
-// items. The write side lives in handlers/agenda.
-//
-// The case visibility rule here is a stand-in for the helper of the cases
-// module (Rust LegalCase::visible_to). It is a faithful copy; replace it when
-// that module is ported (docs/migration/agenda-gaps.md).
-package agenda
+// Package legalcase holds the one rule every case-linked query goes through:
+// which cases a member may know exist (Rust LegalCase::visible_to, #28, #99).
+// A case the member can see is in the current firm and either not sealed (and
+// normal, or confidential with a grant), or sealed with the member on its
+// allow-list, or sealed without strict secrecy with `law.cases.sealed.manage`,
+// or the member holds `law.cases.all.view`. Anything else must look like a 404.
+package legalcase
 
 import (
 	"context"
@@ -18,7 +17,7 @@ import (
 
 // Permission keys the agenda reads for the viewer.
 const (
-	PermissionCasesView       = "law.cases.view"
+	PermissionView            = "law.cases.view"
 	permissionAllCases        = "law.cases.all.view"
 	permissionSealedManage    = "law.cases.sealed.manage"
 	permissionConfidentialAll = "confidencial.ver_todos"
@@ -37,7 +36,7 @@ type Viewer struct {
 // ErrNoMember means the request has no active membership. The web group's
 // tenancy.ActiveMember middleware ends such a session before any handler
 // runs, so this is a defence in depth: a handler that reaches it refuses.
-var ErrNoMember = errors.New("agenda: the request has no active membership")
+var ErrNoMember = errors.New("legalcase: the request has no active membership")
 
 // ViewerOf reads the viewer from the request's membership. It is false for a
 // guest or a user without an active membership, who can see nothing.
@@ -50,7 +49,7 @@ func ViewerOf(ctx context.Context) (Viewer, bool) {
 	return Viewer{
 		UserID:          member.Membership.UserID,
 		FirmID:          member.Firm.ID,
-		CanViewCases:    member.Can(PermissionCasesView),
+		CanViewCases:    member.Can(PermissionView),
 		allCases:        member.Can(permissionAllCases),
 		sealedManage:    member.Can(permissionSealedManage),
 		confidentialAll: member.Can(permissionConfidentialAll),
