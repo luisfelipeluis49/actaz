@@ -26,14 +26,14 @@ impl TranscribeVaultDocument {
         if Box::pin(rag::transcribe_vault_document(
             self.firm_id,
             self.document_id,
-            &provider,
+            provider.as_ref(),
         ))
         .await?
         {
             Box::pin(rag::index_vault_document(
                 self.firm_id,
                 self.document_id,
-                &provider,
+                provider.as_ref(),
                 &model,
                 DEFAULT_EMBEDDING_DIMENSIONS,
             ))

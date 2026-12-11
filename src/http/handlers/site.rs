@@ -16,10 +16,10 @@ use crate::config::services::Gemini;
 use crate::http::middleware::resolve_firm::{intake_firm, resolve_public_firm};
 use crate::models::firm::LegacyRevocationContact;
 use crate::models::{FaqItem, Firm, FirmSiteTheme, record_activity};
-use crate::services::agents::gemini::GeminiProvider;
 use crate::services::agents::gemini::GeminiTransport;
 use crate::services::channel_capture::{self, CaptureChannel, CapturePayload, CaptureSender};
 use crate::services::contact_intake::ConsentChoices;
+use crate::services::pii_redaction::factory;
 use crate::services::site_assistant::{self, Turn};
 use crate::services::site_theme::{self, AssetKind};
 use crate::support::br_phone::normalize_phone;
@@ -402,17 +402,9 @@ pub async fn store_chatbot_message(
         return Ok(chatbot_not_configured());
     }
     let form: ChatbotMessageForm = request.validate().await?;
-    let Some(api_key) = gemini.api_key.clone() else {
+    let Some(provider) = factory::gemini(&gemini, transport.into()) else {
         return Ok(chatbot_not_configured());
     };
-
-    let provider = GeminiProvider::with_transport(
-        api_key,
-        [gemini.fast_model(), gemini.balanced_model(), gemini.reasoning_model()],
-        gemini.fallback_models(),
-        gemini.embedding_model(),
-        transport.into(),
-    );
     let faq: Vec<FaqItem> = serde_json::from_value(firm.faq_items.clone()).unwrap_or_default();
     let history: Vec<Turn> = form
         .history
@@ -423,7 +415,7 @@ pub async fn store_chatbot_message(
         })
         .collect();
     let completion = match site_assistant::reply(
-        &provider,
+        provider.as_ref(),
         site_assistant::system_prompt(PRACTICE_AREAS, &faq),
         &history,
         &form.message,

@@ -16,7 +16,6 @@ use crate::models::{
     VaultDocumentPolicy,
 };
 use crate::services::agent_routing::{self, FirmMonthlyUsage, FirmRoutingSettings, RoutingFeatures, RoutingPurpose};
-use crate::services::agents::gemini::{GeminiProvider, GeminiTransport};
 use crate::services::agents::{
     AgentMessage, AgentTurn, CompletionOptions, CompletionRequest, ContentPart, DEFAULT_EMBEDDING_DIMENSIONS,
     EmbeddingPurpose, EmbeddingRequest, LlmProvider, MessageRole, ModelTier,
@@ -39,28 +38,9 @@ pub async fn is_ai_enabled(gemini: &Gemini, firm_id: i64) -> bool {
     crate::services::agent_runtime::effective_erp_ai_enabled(gemini, Some(&firm))
 }
 
-/// Builds a `GeminiProvider` from config and an explicit or environment-appropriate transport.
-pub fn gemini_provider_from_env() -> Option<(GeminiProvider, String)> {
-    let config = laravel::config();
-    let gemini = config.section::<Gemini>();
-    if !gemini.is_configured() {
-        return None;
-    }
-    let api_key = gemini.api_key.clone()?;
-    let transport: Arc<dyn GeminiTransport> = if config.app.env == laravel::config::app::Environment::Testing {
-        Arc::new(crate::services::agents::gemini::NoNetworkGeminiTransport)
-    } else {
-        Arc::new(crate::services::agents::gemini::ReqwestGeminiTransport)
-    };
-    let model = gemini.embedding_model();
-    let provider = GeminiProvider::with_transport(
-        api_key,
-        [gemini.fast_model(), gemini.balanced_model(), gemini.reasoning_model()],
-        gemini.fallback_models(),
-        model.clone(),
-        transport,
-    );
-    Some((provider, model))
+/// The wrapped (redacting) Gemini provider from config, plus the embedding model name (ADR 0075).
+pub fn gemini_provider_from_env() -> Option<(Arc<dyn LlmProvider>, String)> {
+    crate::services::pii_redaction::factory::gemini_from_env()
 }
 
 #[derive(Clone, Debug, Default)]

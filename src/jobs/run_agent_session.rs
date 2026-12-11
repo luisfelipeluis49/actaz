@@ -9,8 +9,9 @@ use crate::config::services::Gemini;
 use crate::models::agent_runtime::RUN_STATUS_FAILED;
 use crate::models::{AgentRun, Firm, FirmUser, User};
 use crate::services::agent_runtime::{RuntimeLlmOverride, effective_erp_ai_enabled, execute_run_with_connector};
-use crate::services::agents::gemini::{GeminiProvider, GeminiTransport};
+use crate::services::agents::gemini::GeminiTransport;
 use crate::services::connectors::ConnectorTransport;
+use crate::services::pii_redaction::factory;
 
 #[derive(Queueable)]
 pub struct RunAgentSession {
@@ -68,22 +69,7 @@ fn handle_inner(
             return Ok(());
         }
 
-        if let Some(provider) = &override_provider.0 {
-            if let Err(err) = Box::pin(execute_run_with_connector(
-                provider.as_ref(),
-                &user,
-                run,
-                connector_transport.into(),
-            ))
-            .await
-            {
-                mark_run_failed_if_active(job.firm_id, job.run_id, "runtime_error").await;
-                return Err(err);
-            }
-            return Ok(());
-        }
-
-        let Some(api_key) = gemini.api_key.clone() else {
+        let Some(provider) = factory::resolve(override_provider.0.as_ref(), &gemini, transport.into()) else {
             update!(run {
                 status: RUN_STATUS_FAILED.to_string(),
                 error_code: Some("ai_disabled".to_string()),
@@ -92,15 +78,8 @@ fn handle_inner(
             .await?;
             return Ok(());
         };
-        let provider = GeminiProvider::with_transport(
-            api_key,
-            [gemini.fast_model(), gemini.balanced_model(), gemini.reasoning_model()],
-            gemini.fallback_models(),
-            gemini.embedding_model(),
-            transport.into(),
-        );
         if let Err(err) = Box::pin(execute_run_with_connector(
-            &provider,
+            provider.as_ref(),
             &user,
             run,
             connector_transport.into(),

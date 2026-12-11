@@ -10,7 +10,8 @@ use crate::config::services::{Gemini, Whatsapp as WhatsappConfig};
 use crate::models::WhatsappConnection;
 use crate::services::agent_runtime::RuntimeLlmOverride;
 use crate::services::agents::LlmProvider;
-use crate::services::agents::gemini::{GeminiProvider, GeminiTransport};
+use crate::services::agents::gemini::GeminiTransport;
+use crate::services::pii_redaction::factory;
 use crate::services::whatsapp::{
     FakeWhatsappClient, MetaWhatsappClient, WhatsappClient, WhatsappClientOverride, WhatsappTransport, webhook,
 };
@@ -57,23 +58,8 @@ impl ProcessWhatsappWebhook {
                 Arc::new(FakeWhatsappClient::default())
             };
 
-            let llm_provider: Option<Arc<dyn LlmProvider>> = if let Some(custom) = &override_llm.0 {
-                Some(Arc::clone(custom))
-            } else if gemini.is_configured() {
-                gemini
-                    .api_key
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|k| !k.is_empty())
-                    .map(|api_key| {
-                        Arc::new(GeminiProvider::with_transport(
-                            api_key,
-                            [gemini.fast_model(), gemini.balanced_model(), gemini.reasoning_model()],
-                            gemini.fallback_models(),
-                            gemini.embedding_model(),
-                            gemini_transport.into(),
-                        )) as Arc<dyn LlmProvider>
-                    })
+            let llm_provider: Option<Arc<dyn LlmProvider>> = if override_llm.0.is_some() || gemini.is_configured() {
+                factory::resolve(override_llm.0.as_ref(), &gemini, gemini_transport.into())
             } else {
                 None
             };
