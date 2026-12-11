@@ -909,16 +909,16 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/legal_cases.rs` | 153 | `index_searches_by_cnj_number_title_and_client_name` | LAW-CASES | contract |  | |
 | `tests/legal_cases.rs` | 211 | `index_filters_by_status_type_area_and_responsible` | LAW-CASES | contract |  | |
 | `tests/legal_cases.rs` | 258 | `viewing_cases_requires_the_view_permission` | LAW-CASES | RBAC 403 | contract | |
-| `tests/legal_cases.rs` | 284 | `other_firms_cases_are_not_found` | LAW-CASES | IDOR |  | |
+| `tests/legal_cases.rs` | 284 | `other_firms_cases_are_not_found` | LAW-CASES | IDOR | `tests/feature/legal_cases_test.go::TestOtherFirmsCasesAreNotFound` |  |
 | `tests/legal_cases.rs` | 316 | `dossier_shows_client_deadlines_tasks_and_timeline_of_the_case` | LAW-CASES | contract |  | |
-| `tests/legal_cases.rs` | 382 | `creating_a_judicial_case_normalizes_the_cnj_number_and_logs_activity` | LAW-CASES | contract |  | |
-| `tests/legal_cases.rs` | 435 | `invalid_cnj_check_digits_are_rejected_in_pt_br` | LAW-CASES | 422 |  | |
-| `tests/legal_cases.rs` | 460 | `a_judicial_case_may_be_registered_before_filing` | LAW-CASES | contract |  | |
-| `tests/legal_cases.rs` | 479 | `store_validates_required_fields_and_choices` | LAW-CASES | 422 |  | |
-| `tests/legal_cases.rs` | 509 | `extrajudicial_cases_require_a_subject_and_drop_court_fields` | LAW-CASES | 422 |  | |
-| `tests/legal_cases.rs` | 547 | `a_collaborator_without_manage_permission_cannot_create_or_update` | LAW-CASES | RBAC 403 |  | |
-| `tests/legal_cases.rs` | 583 | `client_and_responsible_must_belong_to_the_firm` | LAW-CASES | 422 |  | |
-| `tests/legal_cases.rs` | 623 | `updating_a_case_logs_changes_and_status_transitions` | LAW-CASES | contract |  | |
+| `tests/legal_cases.rs` | 382 | `creating_a_judicial_case_normalizes_the_cnj_number_and_logs_activity` | LAW-CASES | contract | `tests/feature/legal_cases_test.go::TestCreatingAJudicialCaseNormalizesTheCNJNumberAndLogsActivity` |  |
+| `tests/legal_cases.rs` | 435 | `invalid_cnj_check_digits_are_rejected_in_pt_br` | LAW-CASES | 422 | `tests/feature/legal_cases_test.go::TestInvalidCNJCheckDigitsAreRejectedInPtBR` |  |
+| `tests/legal_cases.rs` | 460 | `a_judicial_case_may_be_registered_before_filing` | LAW-CASES | contract | `tests/feature/legal_cases_test.go::TestAJudicialCaseMayBeRegisteredBeforeFiling` |  |
+| `tests/legal_cases.rs` | 479 | `store_validates_required_fields_and_choices` | LAW-CASES | 422 | `tests/feature/legal_cases_test.go::TestStoreValidatesRequiredFieldsAndChoices` |  |
+| `tests/legal_cases.rs` | 509 | `extrajudicial_cases_require_a_subject_and_drop_court_fields` | LAW-CASES | 422 | `tests/feature/legal_cases_test.go::TestExtrajudicialCasesRequireASubjectAndDropCourtFields` |  |
+| `tests/legal_cases.rs` | 547 | `a_collaborator_without_manage_permission_cannot_create_or_update` | LAW-CASES | RBAC 403 | `tests/feature/legal_cases_test.go::TestACollaboratorWithoutManagePermissionCannotCreateOrUpdate` |  |
+| `tests/legal_cases.rs` | 583 | `client_and_responsible_must_belong_to_the_firm` | LAW-CASES | 422 | `tests/feature/legal_cases_test.go::TestClientAndResponsibleMustBelongToTheFirm` |  |
+| `tests/legal_cases.rs` | 623 | `updating_a_case_logs_changes_and_status_transitions` | LAW-CASES | contract | `tests/feature/legal_cases_test.go::TestUpdatingACaseLogsChangesAndStatusTransitions` |  |
 | `tests/legal_cases.rs` | 695 | `editing_keeps_a_deactivated_responsible_but_rejects_assigning_one` | LAW-CASES | 422 | contract | |
 | `tests/lgpd_requests.rs` | 126 | `staff_lifecycle_due_date_permissions_cross_firm_and_stale_guard` | PLATFORM | RBAC 403 | IDOR | |
 | `tests/lgpd_requests.rs` | 200 | `portal_request_requires_session_and_isolates_contacts` | PLATFORM | IDOR | 422, contract | |

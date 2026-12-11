@@ -36,7 +36,7 @@ type Stored struct {
 // for every numbered case, sealed or not, so a sealed case can be found by its
 // number without its number being stored in the clear.
 func StoredText(ctx context.Context, firmID int64, text models.CaseText, sealedCase bool) (Stored, error) {
-	index, err := cnjIndex(ctx, firmID, text.CaseNumber)
+	index, err := CNJIndex(ctx, firmID, text.CaseNumber)
 	if err != nil {
 		return Stored{}, err
 	}
@@ -50,9 +50,9 @@ func StoredText(ctx context.Context, firmID int64, text models.CaseText, sealedC
 	return Stored{Title: models.SealedTitle, SealedText: &text, CaseNumberIndex: index}, nil
 }
 
-// cnjIndex is the keyed index of a valid CNJ number, nil for none or an
+// CNJIndex is the keyed index of a valid CNJ number, nil for none or an
 // unparsable one.
-func cnjIndex(ctx context.Context, firmID int64, number *string) (*string, error) {
+func CNJIndex(ctx context.Context, firmID int64, number *string) (*string, error) {
 	if number == nil {
 		return nil, nil
 	}

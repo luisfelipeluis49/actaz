@@ -4,6 +4,7 @@ import (
 	"go.laravel.com/routing"
 
 	"github.com/luisfelipeluis49/actaz/handlers/calculators"
+	"github.com/luisfelipeluis49/actaz/handlers/cases"
 	"github.com/luisfelipeluis49/actaz/handlers/credentials"
 )
 
@@ -21,4 +22,11 @@ func registerLawRoutes(route *routing.Router) {
 	route.Put("/erp/juridico/cofre/{id}", credentials.Update)
 	route.Delete("/erp/juridico/cofre/{id}", credentials.Destroy)
 	route.Post("/erp/juridico/cofre/{id}/revelacao", credentials.Reveal)
+
+	route.Get("/erp/juridico/processos", cases.Index)
+	route.Get("/erp/juridico/processos/novo", cases.Create)
+	route.Post("/erp/juridico/processos", cases.Store)
+	route.Get("/erp/juridico/cases/{id}/editar", cases.Edit)
+	route.Put("/erp/juridico/cases/{id}", cases.Update)
+	route.Put("/erp/juridico/cases/{id}/confidencialidade", cases.UpdateConfidentiality)
 }
