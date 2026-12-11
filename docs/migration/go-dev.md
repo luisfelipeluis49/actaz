@@ -50,3 +50,5 @@ Never read or print `.env`; the framework loads it itself and a shell `DATABASE_
 - Debug mode ignores the embedded `Views` when `resources/views` exists (see above).
 - No `locale` shared prop: the contract has none. `firm`, `stagnation_alerts` and `publication_ops` are page props in Rust, not shared props.
 - `sharedProps` and `head` in the page object come from the framework; the key order differs from Rust (Go sorts keys).
+- `Site/Home` is the example page and differs from Rust on purpose: `siteTheme` is `null` where Rust sends `ResolvedSiteTheme::default_theme()` (deferred to the site port, F3+), and the canonical origin comes from `APP_URL` (default `http://localhost`, Rust `http://localhost:8000`) with a looser host check than `is_trusted_domain`.
+- Inertia flash (`inertia.Flash`, the Rust `toast` and `intake_pending_items`) arrives in the page's `flash` field, not in props; `tests/feature/validation_test.go` pins it.

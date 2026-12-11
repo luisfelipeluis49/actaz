@@ -9,6 +9,9 @@ import (
 // DefaultFirmName names the firm when no firm resolves, as in site.rs.
 const DefaultFirmName = "Gammaro & Gonçalves Advogados"
 
+// DefaultShortName is the firm name in page titles when no firm resolves.
+const DefaultShortName = "Gammaro & Gonçalves"
+
 // NewSiteSEO builds the SEO metadata of a public page at path. appURL is the
 // canonical origin; an invalid origin leaves canonicalUrl out.
 func NewSiteSEO(firmName, appURL, path string) SiteSEO {

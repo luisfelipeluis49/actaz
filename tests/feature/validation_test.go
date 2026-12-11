@@ -27,6 +27,11 @@ func (f *enabledForm) Rules() validation.Rules {
 
 func formRoutes(route *routing.Router, _ *config.Config) {
 	route.Get("/form", func(*web.Request) *web.Response { return inertia.Render("Auth/Login") })
+	route.Post("/toast", func(r *web.Request) *web.Response {
+		inertia.Flash(r, "toast", "Salvo.")
+
+		return web.Redirect("/form")
+	})
 	route.Post("/form", func(r *web.Request) *web.Response {
 		if _, err := r.Validate[enabledForm](); err != nil {
 			return web.Fail(err)
@@ -82,4 +87,13 @@ func TestAHandlerFieldErrorKeepsItsPortugueseMessageInBothShapes(t *testing.T) {
 			"message": "Este e-mail já está em uso.",
 			"errors":  map[string][]string{"email": {"Este e-mail já está em uso."}},
 		})
+}
+
+func TestAnInertiaFlashArrivesInTheFlashFieldNotInProps(t *testing.T) {
+	client := visiting(t, tests.NewWithRoutes(t, formRoutes))
+
+	client.From("/form").Post("/toast", url.Values{}).
+		AssertInertia("Auth/Login").
+		AssertFlash("toast", "Salvo.").
+		AssertPropMissing("toast")
 }

@@ -1,6 +1,7 @@
 package feature_test
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -32,10 +33,9 @@ func newSSRServer(t *testing.T) *ssrServer {
 
 	server := &ssrServer{}
 	server.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body := make([]byte, 512)
-		n, _ := r.Body.Read(body)
+		body, _ := io.ReadAll(r.Body)
 		server.mu.Lock()
-		server.components = append(server.components, string(body[:n]))
+		server.components = append(server.components, string(body))
 		server.mu.Unlock()
 		_, _ = w.Write([]byte(`{"head":[],"body":"<div id=\"ssr\"></div>"}`))
 	}))
