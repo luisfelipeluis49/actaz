@@ -13,10 +13,10 @@ import (
 	"github.com/luisfelipeluis49/actaz/tests"
 )
 
-// foreignRecords are what another firm owns and this firm must never see.
-type foreignRecords struct{ task, appointment, caseID, deadline, member int64 }
+// agendaForeignRecords are what another firm owns and this firm must never see.
+type agendaForeignRecords struct{ task, appointment, caseID, deadline, member int64 }
 
-func newForeignRecords(t *testing.T, theirs *tests.Firm) foreignRecords {
+func newAgendaForeignRecords(t *testing.T, theirs *tests.Firm) agendaForeignRecords {
 	task := theirs.Task(func(r *models.Task) { r.DueOn = agendaDayPtr(t, "2026-12-03") })
 	appointment := theirs.Appointment(func(r *models.Appointment) {
 		r.StartsAt, r.EndsAt = agendaUTC(t, "2026-12-03T13:00:00Z"), agendaUTC(t, "2026-12-03T14:00:00Z")
@@ -24,7 +24,7 @@ func newForeignRecords(t *testing.T, theirs *tests.Firm) foreignRecords {
 	caseB := theirs.AgendaCase()
 	deadline := theirs.AgendaDeadline(caseB.ID, agendaDay(t, "2026-12-02"), agendaDay(t, "2026-12-04"), nil)
 
-	return foreignRecords{task.ID, appointment.ID, caseB.ID, deadline.ID, theirs.Admin().User.ID}
+	return agendaForeignRecords{task.ID, appointment.ID, caseB.ID, deadline.ID, theirs.Admin().User.ID}
 }
 
 // agendaWantUniform404 asks for another firm's record and for a missing ID: the answers must be identical.
@@ -38,7 +38,7 @@ func TestAnotherFirmsTasksAndAppointmentsReturn404AndAreNeverListed(t *testing.T
 	t.Parallel()
 
 	mine, theirs := tests.TwoFirms(t)
-	admin, other := mine.Admin(), newForeignRecords(t, theirs)
+	admin, other := mine.Admin(), newAgendaForeignRecords(t, theirs)
 
 	agendaWantForeign404s(t, tests.JSON(mine.ActingAs(admin)), other)
 	mine.Client.AssertDatabaseHas("tasks", db.Values{"id": other.task, "status": "todo"})
@@ -48,22 +48,22 @@ func TestAnotherFirmsTasksAndAppointmentsReturn404AndAreNeverListed(t *testing.T
 	}
 }
 
-func agendaWantForeign404s(t testing.TB, client *laraveltest.Client, other foreignRecords) {
+func agendaWantForeign404s(t testing.TB, client *laraveltest.Client, other agendaForeignRecords) {
 	t.Helper()
 
-	task, appt, missing := "/erp/agenda/tasks/", "/erp/agenda/appointments/", id(other.task+100000)
+	task, appt, missing := "/erp/agenda/tasks/", "/erp/agenda/appointments/", agendaID(other.task+100000)
 	taskForm := map[string]any{"title": "Sequestro", "area": "law", "priority": "normal"}
 	apptForm := map[string]any{"title": "Sequestro", "area": "law", "starts_at": "2026-12-03T10:00", "ends_at": "2026-12-03T11:00"}
 	done := map[string]any{"status": "done"}
 
-	agendaWantUniform404(t, client.PutJSON(task+id(other.task), taskForm), client.PutJSON(task+missing, taskForm))
-	agendaWantUniform404(t, client.PatchJSON(task+id(other.task)+"/status", done), client.PatchJSON(task+missing+"/status", done))
-	agendaWantUniform404(t, client.DeleteJSON(task+id(other.task)), client.DeleteJSON(task+missing))
-	agendaWantUniform404(t, client.PutJSON(appt+id(other.appointment), apptForm), client.PutJSON(appt+missing, apptForm))
-	agendaWantUniform404(t, client.DeleteJSON(appt+id(other.appointment)), client.DeleteJSON(appt+missing))
+	agendaWantUniform404(t, client.PutJSON(task+agendaID(other.task), taskForm), client.PutJSON(task+missing, taskForm))
+	agendaWantUniform404(t, client.PatchJSON(task+agendaID(other.task)+"/status", done), client.PatchJSON(task+missing+"/status", done))
+	agendaWantUniform404(t, client.DeleteJSON(task+agendaID(other.task)), client.DeleteJSON(task+missing))
+	agendaWantUniform404(t, client.PutJSON(appt+agendaID(other.appointment), apptForm), client.PutJSON(appt+missing, apptForm))
+	agendaWantUniform404(t, client.DeleteJSON(appt+agendaID(other.appointment)), client.DeleteJSON(appt+missing))
 }
 
-func agendaWantNothingForeign(t testing.TB, res *webtest.Response, other foreignRecords) {
+func agendaWantNothingForeign(t testing.TB, res *webtest.Response, other agendaForeignRecords) {
 	t.Helper()
 
 	res.AssertInertia("Erp/Agenda/Index")
@@ -84,13 +84,13 @@ func agendaNeither(t testing.TB, ids []int64, other int64, what string) {
 	}
 }
 
-// mergedFixture is one firm with a task, an appointment and two deadlines on a case, all in the first week of December 2026.
-type mergedFixture struct {
+// agendaMergedFixture is one firm with a task, an appointment and two deadlines on a case, all in the first week of December 2026.
+type agendaMergedFixture struct {
 	client                                         *laraveltest.Client
 	task, appointment, deadline, completedDeadline int64
 }
 
-func newMergedFixture(t *testing.T) mergedFixture {
+func newAgendaMergedFixture(t *testing.T) agendaMergedFixture {
 	firm := tests.NewFirm(t)
 	caseA := firm.AgendaCase()
 	task := firm.Task(func(r *models.Task) { r.DueOn = agendaDayPtr(t, "2026-12-04") })
@@ -101,13 +101,13 @@ func newMergedFixture(t *testing.T) mergedFixture {
 	open := firm.AgendaDeadline(caseA.ID, agendaDay(t, "2026-12-01"), agendaDay(t, "2026-12-03"), nil)
 	completed := firm.AgendaDeadline(caseA.ID, agendaDay(t, "2026-12-01"), agendaDay(t, "2026-12-03"), &done)
 
-	return mergedFixture{firm.Staff().Client(), task.ID, appointment.ID, open.ID, completed.ID}
+	return agendaMergedFixture{firm.Staff().Client(), task.ID, appointment.ID, open.ID, completed.ID}
 }
 
 func TestTheAgendaMergesAppointmentsTaskDueDatesAndDeadlineDates(t *testing.T) {
 	t.Parallel()
 
-	fx := newMergedFixture(t)
+	fx := newAgendaMergedFixture(t)
 	res := fx.client.Get("/erp/juridico/agenda?view=list&from=2026-12-01&to=2026-12-07")
 	res.AssertProp("filters.view", "list")
 	items := agendaProp(t, res, "items")
@@ -181,8 +181,8 @@ func TestUsersWithoutCaseAccessCannotLinkCasesOrSeeCaseLinkedItems(t *testing.T)
 	json := tests.JSON(firm.ActingAs(noCases))
 	tests.AssertValidation422(t, json.PostJSON("/erp/agenda/tasks",
 		agendaTaskBody(map[string]any{"title": "Vincular processo", "legal_case_id": caseA.ID})), "legal_case_id")
-	json.PatchJSON("/erp/agenda/tasks/"+id(linked.ID)+"/status", map[string]any{"status": "done"}).AssertNotFound()
-	agendaRedirected(t, agendaWriter(noCases).Patch("/erp/agenda/tasks/"+id(unlinked.ID)+"/status", url.Values{"status": {"done"}}))
+	json.PatchJSON("/erp/agenda/tasks/"+agendaID(linked.ID)+"/status", map[string]any{"status": "done"}).AssertNotFound()
+	agendaRedirected(t, agendaWriter(noCases).Patch("/erp/agenda/tasks/"+agendaID(unlinked.ID)+"/status", url.Values{"status": {"done"}}))
 }
 
 func agendaWantBlindToCases(t testing.TB, res *webtest.Response, linked, unlinked int64) {

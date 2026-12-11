@@ -20,14 +20,19 @@ When the cases module ships its visibility helper, make `Viewer.VisibleCaseIDs` 
 ## Deviations from the Rust oracle
 
 - **Authorization before validation.** Rust validated the form first (a member without `agenda.manage` sending an invalid body got 422). Go authorizes first (403), as the security checklist and the F5 matrix require. Valid requests behave the same.
+- **A member without `agenda.manage` who targets a task or appointment linked to a case they cannot see** gets 403 (Rust: 404), because the permission is checked before the lookup. The 403 does not depend on whether the record exists, so nothing leaks.
 - **Update, move and delete look the record up before validating the body**, so another firm's record is a 404 even with an invalid body.
 - **Invalid `?area=` / `?view=` values** are dropped by `r.Query` (laravel-go v0.3 reads optional query fields leniently, docs/requests.md) and the route's defaults apply; Rust's `one_of` rejected them. The `Rules()` stay in place for documentation. No test covers this.
 - **`validation.Sometimes`** is not used: no route of this module is a partial PATCH (`PATCH /tasks/{id}/status` requires `status`).
 - **Time**: `timestamp without time zone` columns are written and read as UTC (`time.Time`); the São Paulo zone is applied only when building the page.
 
+## Seeders
+
+The F4 checklist in schema-diff.md assigns no seeded rows to AGENDA (only the migration `000500_create_agenda_tables`), so there is no seeder.
+
 ## Extras beyond the Rust tests
 
-`tests/feature/agenda_security_test.go`: the security matrix over all 10 routes (guest 401, no permission 403 even for an invalid body, other firm 404 with an identical body, state unchanged), the empty-array contract of the board props, and a sealed case that reaches the agenda only through its allow-list.
+`tests/feature/agenda_security_test.go`: the security matrix over all 10 routes (guest 401, no permission 403 even for an invalid body, other firm 404 with an identical body, state unchanged), the empty-array contract of the board props, a sealed case that reaches the agenda only through its allow-list, and `agenda_events_test.go`, which pins the hearing, expert-examination and pending-review items the page renders for the LAW modules (ported from the agenda assertions of Rust `hearings.rs` and `publication_reviews.rs`; the LAW ports own the rest of those tests).
 
 ## laravel-go v0.3 notes
 

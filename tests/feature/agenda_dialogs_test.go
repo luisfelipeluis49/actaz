@@ -36,13 +36,13 @@ func TestTheTaskDialogJSONPayloadIsAccepted(t *testing.T) {
 
 	blank := agendaPostBlankTask(t, firm, client)
 
-	agendaRedirected(t, client.PutJSON("/erp/agenda/tasks/"+id(blank.ID), map[string]any{
+	agendaRedirected(t, client.PutJSON("/erp/agenda/tasks/"+agendaID(blank.ID), map[string]any{
 		"title": "Tarefa com vínculos", "description": "Detalhes", "area": "law", "priority": "high",
-		"assignee_id": id(staff.User.ID), "due_on": "2026-12-15", "legal_case_id": id(caseA.ID),
+		"assignee_id": agendaID(staff.User.ID), "due_on": "2026-12-15", "legal_case_id": agendaID(caseA.ID),
 	}))
 	agendaWantLinkedTask(t, firm, blank.ID, staff.User.ID, caseA.ID)
 
-	agendaRedirected(t, client.PatchJSON("/erp/agenda/tasks/"+id(blank.ID)+"/status", map[string]any{"status": "in_progress"}))
+	agendaRedirected(t, client.PatchJSON("/erp/agenda/tasks/"+agendaID(blank.ID)+"/status", map[string]any{"status": "in_progress"}))
 	if moved, _ := model.Find[models.Task](firm.Client.Context(), blank.ID); moved.Status != "in_progress" {
 		t.Fatalf("status %q", moved.Status)
 	}
@@ -74,13 +74,13 @@ func TestTheAppointmentDialogJSONPayloadIsAccepted(t *testing.T) {
 	staff, caseA := firm.Staff(), firm.AgendaCase()
 	client := agendaWriter(firm.Admin())
 
-	agendaRedirected(t, client.PostJSON("/erp/agenda/appointments", agendaDialog(false, "", id(staff.User.ID), id(caseA.ID))))
+	agendaRedirected(t, client.PostJSON("/erp/agenda/appointments", agendaDialog(false, "", agendaID(staff.User.ID), agendaID(caseA.ID))))
 	row := agendaAppointmentByTitle(t, firm, "Reunião pelo diálogo")
 	if *row.ResponsibleUserID != staff.User.ID || *row.LegalCaseID != caseA.ID || row.Location != nil || row.AllDay {
 		t.Fatalf("unexpected appointment %+v", row)
 	}
 
-	agendaRedirected(t, client.PutJSON("/erp/agenda/appointments/"+id(row.ID), agendaDialog(true, "Sala 1", "", "")))
+	agendaRedirected(t, client.PutJSON("/erp/agenda/appointments/"+agendaID(row.ID), agendaDialog(true, "Sala 1", "", "")))
 	updated, err := model.Find[models.Appointment](firm.Client.Context(), row.ID)
 	if err != nil || !updated.AllDay || updated.ResponsibleUserID != nil || updated.LegalCaseID != nil {
 		t.Fatalf("blank links must clear: %+v (%v)", updated, err)

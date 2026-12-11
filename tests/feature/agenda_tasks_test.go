@@ -14,7 +14,7 @@ import (
 	"github.com/luisfelipeluis49/actaz/tests"
 )
 
-func id(value int64) string { return strconv.FormatInt(value, 10) }
+func agendaID(value int64) string { return strconv.FormatInt(value, 10) }
 
 // agendaWriter is a member's client that does not follow the redirect back.
 func agendaWriter(m *tests.Member) *laraveltest.Client { return m.Client().WithoutRedirects() }
@@ -49,7 +49,7 @@ func TestMembersCreateTasksInTheirFirmAndTheCreationIsLogged(t *testing.T) {
 
 	agendaRedirected(t, agendaWriter(staff).Post("/erp/agenda/tasks", url.Values{
 		"title": {"Protocolar petição inicial"}, "description": {"Conferir documentos"}, "area": {"law"},
-		"priority": {"high"}, "assignee_id": {id(admin.User.ID)}, "due_on": {"2026-12-15"}, "legal_case_id": {id(caseA.ID)},
+		"priority": {"high"}, "assignee_id": {agendaID(admin.User.ID)}, "due_on": {"2026-12-15"}, "legal_case_id": {agendaID(caseA.ID)},
 	}))
 
 	task := agendaTaskByTitle(t, firm, "Protocolar petição inicial")
@@ -120,8 +120,8 @@ func TestMembersWithoutAgendaManageCannotWrite(t *testing.T) {
 
 	client.Get("/erp/juridico/agenda").AssertOK().AssertProp("permissions.can_manage", false)
 	client.Post("/erp/agenda/tasks", url.Values{"title": {"Sem permissão"}, "area": {"law"}, "priority": {"normal"}}).AssertForbidden()
-	client.Patch("/erp/agenda/tasks/"+id(task.ID)+"/status", url.Values{"status": {"done"}}).AssertForbidden()
-	client.Delete("/erp/agenda/appointments/" + id(appointment.ID)).AssertForbidden()
+	client.Patch("/erp/agenda/tasks/"+agendaID(task.ID)+"/status", url.Values{"status": {"done"}}).AssertForbidden()
+	client.Delete("/erp/agenda/appointments/" + agendaID(appointment.ID)).AssertForbidden()
 
 	firm.Client.AssertDatabaseMissing("tasks", db.Values{"title": "Sem permissão"})
 	firm.Client.AssertDatabaseHas("tasks", db.Values{"id": task.ID, "status": "todo"})
@@ -135,15 +135,15 @@ func TestUpdatingAndDeletingATaskAreLogged(t *testing.T) {
 	task := firm.Task(func(r *models.Task) { r.Title = "Ligar para cliente" })
 	client := agendaWriter(admin)
 
-	agendaRedirected(t, client.Put("/erp/agenda/tasks/"+id(task.ID), url.Values{
+	agendaRedirected(t, client.Put("/erp/agenda/tasks/"+agendaID(task.ID), url.Values{
 		"title": {"Ligar para cliente (retorno)"}, "area": {"crm"}, "priority": {"low"},
-		"assignee_id": {id(staff.User.ID)}, "due_on": {"2026-12-20"},
+		"assignee_id": {agendaID(staff.User.ID)}, "due_on": {"2026-12-20"},
 	}))
 
 	agendaWantEditedTask(t, firm, task.ID, staff.User.ID)
 	firm.Client.AssertDatabaseHas("activity_log", db.Values{"action": "task.updated", "subject_id": task.ID, "user_id": admin.User.ID})
 
-	agendaRedirected(t, client.Delete("/erp/agenda/tasks/"+id(task.ID)))
+	agendaRedirected(t, client.Delete("/erp/agenda/tasks/"+agendaID(task.ID)))
 	agendaWantDeletedTask(firm, task.ID)
 }
 
@@ -170,7 +170,7 @@ func agendaMover(t testing.TB, firm *tests.Firm, client *laraveltest.Client, tas
 	return func(status string) models.Task {
 		t.Helper()
 
-		agendaRedirected(t, client.Patch("/erp/agenda/tasks/"+id(taskID)+"/status", url.Values{"status": {status}}))
+		agendaRedirected(t, client.Patch("/erp/agenda/tasks/"+agendaID(taskID)+"/status", url.Values{"status": {status}}))
 		row, err := model.Find[models.Task](firm.Client.Context(), taskID)
 		if err != nil {
 			t.Fatal(err)
@@ -207,7 +207,7 @@ func TestMovingACardTracksCompletionAndLogsTheMove(t *testing.T) {
 	if err != nil || !agendaLoggedMove(entries, "in_progress", "done") {
 		t.Fatalf("the move from in_progress to done is not in the activity log (%v)", err)
 	}
-	invalid := tests.JSON(firm.ActingAs(staff)).PatchJSON("/erp/agenda/tasks/"+id(task.ID)+"/status", map[string]any{"status": "archived"})
+	invalid := tests.JSON(firm.ActingAs(staff)).PatchJSON("/erp/agenda/tasks/"+agendaID(task.ID)+"/status", map[string]any{"status": "archived"})
 	tests.AssertValidation422(t, invalid, "status")
 }
 

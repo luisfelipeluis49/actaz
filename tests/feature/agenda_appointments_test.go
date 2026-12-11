@@ -43,7 +43,7 @@ func TestAppointmentsAreStoredInUTCAndShownOnTheSaoPauloDay(t *testing.T) {
 
 	agendaRedirected(t, agendaWriter(admin).Post("/erp/agenda/appointments", url.Values{
 		"title": {"Reunião com cliente"}, "area": {"crm"}, "starts_at": {"2026-12-03T23:30"}, "ends_at": {"2026-12-04T00:15"},
-		"location": {"https://meet.example.com/abc"}, "responsible_user_id": {id(staff.User.ID)}, "notes": {"Levar contrato"},
+		"location": {"https://meet.example.com/abc"}, "responsible_user_id": {agendaID(staff.User.ID)}, "notes": {"Levar contrato"},
 	}))
 
 	row := agendaAppointmentByTitle(t, firm, "Reunião com cliente")
@@ -115,7 +115,7 @@ func TestUpdatingAndDeletingAppointmentsAreLogged(t *testing.T) {
 	client := agendaWriter(firm.Admin())
 	row := firm.Appointment()
 
-	agendaRedirected(t, client.Put("/erp/agenda/appointments/"+id(row.ID), url.Values{
+	agendaRedirected(t, client.Put("/erp/agenda/appointments/"+agendaID(row.ID), url.Values{
 		"title": {"Reunião remarcada"}, "area": {"adm"}, "starts_at": {"2026-12-10T14:00"},
 		"ends_at": {"2026-12-10T15:00"}, "location": {"Sala 2"},
 	}))
@@ -123,7 +123,7 @@ func TestUpdatingAndDeletingAppointmentsAreLogged(t *testing.T) {
 	agendaWantMovedAppointment(t, firm, row.ID)
 	firm.Client.AssertDatabaseHas("activity_log", db.Values{"action": "appointment.updated", "subject_id": row.ID})
 
-	agendaRedirected(t, client.Delete("/erp/agenda/appointments/"+id(row.ID)))
+	agendaRedirected(t, client.Delete("/erp/agenda/appointments/"+agendaID(row.ID)))
 
 	firm.Client.AssertDatabaseMissing("appointments", db.Values{"id": row.ID})
 	firm.Client.AssertDatabaseHas("activity_log", db.Values{"action": "appointment.deleted", "subject_id": row.ID})

@@ -84,7 +84,7 @@ func TestASealedCaseReachesTheAgendaOnlyThroughItsAllowList(t *testing.T) {
 	res := outsider.Client().Get("/erp/juridico/agenda?area=all")
 	agendaNeither(t, agendaIDs(agendaProp(t, res, "cases"), ""), sealed.ID, "cases")
 	agendaNeither(t, agendaIDs(agendaProp(t, res, "tasks"), ""), linked.ID, "tasks")
-	tests.JSON(firm.ActingAs(outsider)).PatchJSON("/erp/agenda/tasks/"+id(linked.ID)+"/status",
+	tests.JSON(firm.ActingAs(outsider)).PatchJSON("/erp/agenda/tasks/"+agendaID(linked.ID)+"/status",
 		map[string]any{"status": "done"}).AssertNotFound()
 
 	seen := agendaProp(t, insider.Client().Get("/erp/juridico/agenda?area=all"), "cases")

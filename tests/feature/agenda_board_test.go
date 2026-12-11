@@ -37,13 +37,13 @@ func TestTheBoardRequiresAgendaView(t *testing.T) {
 	tests.AssertUnauthenticated(t, firm.Guest().Get("/erp/juridico/agenda"))
 }
 
-type boardFixture struct {
+type agendaBoardFixture struct {
 	client                        *laraveltest.Client
 	caseID                        int64
 	lawMine, lawAdmin, crm, other int64
 }
 
-func newBoardFixture(t *testing.T) boardFixture {
+func newAgendaBoardFixture(t *testing.T) agendaBoardFixture {
 	firm := tests.NewFirm(t)
 	staff, admin := firm.Staff(), firm.Admin()
 	caseA := firm.AgendaCase()
@@ -53,7 +53,7 @@ func newBoardFixture(t *testing.T) boardFixture {
 	theirs := firm.Task(func(r *models.Task) { r.AssigneeID, r.DueOn = &admin.User.ID, agendaDayPtr(t, "2027-02-01") })
 	crm := firm.Task(func(r *models.Task) { r.Area = "crm" })
 
-	return boardFixture{
+	return agendaBoardFixture{
 		client: staff.Client(), caseID: caseA.ID, lawMine: mine.ID, lawAdmin: theirs.ID, crm: crm.ID, other: firm.Another().Task().ID,
 	}
 }
@@ -61,7 +61,7 @@ func newBoardFixture(t *testing.T) boardFixture {
 func TestTheBoardFiltersTasksByAreaAssigneeDueRangeAndCase(t *testing.T) {
 	t.Parallel()
 
-	fx := newBoardFixture(t)
+	fx := newAgendaBoardFixture(t)
 	byArea := agendaTaskIDs(t, fx.client, "/erp/juridico/agenda")
 	if !agendaHasID(byArea, fx.lawMine) || !agendaHasID(byArea, fx.lawAdmin) || agendaHasID(byArea, fx.crm) || agendaHasID(byArea, fx.other) {
 		t.Fatalf("the law board lists the law tasks of the firm only, got %v", byArea)

@@ -25,7 +25,7 @@ type AgendaCase struct {
 	Sealed bool
 }
 
-type idRow struct {
+type agendaIDRow struct {
 	ID int64 `db:"id"`
 }
 
@@ -38,7 +38,7 @@ func (f *Firm) AgendaCase(change ...func(*AgendaCase)) AgendaCase {
 		apply(&row)
 	}
 	stored, sealedText := f.caseText(row)
-	ids, err := db.Select[idRow](f.Client.Context(),
+	ids, err := db.Select[agendaIDRow](f.Client.Context(),
 		`INSERT INTO legal_cases (firm_id, title, status, is_sealed, strict_seal, sealed_text, created_at, updated_at)
 		 VALUES (?, ?, ?, ?, ?, ?, now(), now()) RETURNING id`,
 		row.FirmID, stored, row.Status, row.Sealed, row.Sealed, sealedText)
@@ -77,7 +77,7 @@ type AgendaDeadline struct {
 func (f *Firm) AgendaDeadline(legalCaseID int64, soft, fatal date.Date, completed *time.Time) AgendaDeadline {
 	f.T.Helper()
 
-	ids, err := db.Select[idRow](f.Client.Context(),
+	ids, err := db.Select[agendaIDRow](f.Client.Context(),
 		`INSERT INTO deadlines (firm_id, legal_case_id, kind, title, soft_deadline, fatal_deadline, completed_at, created_at, updated_at)
 		 VALUES (?, ?, 'procedural', ?, ?, ?, ?, now(), now()) RETURNING id`,
 		f.Model.ID, legalCaseID, Unique("Prazo"), soft, fatal, completed)
