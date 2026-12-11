@@ -1,8 +1,10 @@
 package feature_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/url"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -294,7 +296,7 @@ func wantChangeLogs(t testing.TB, firm *tests.Firm, id int64) {
 
 	status, err := db.Select[logRow](firm.Client.Context(),
 		"SELECT metadata::text AS metadata FROM activity_log WHERE action = 'legal_case.status_changed' AND subject_id = ?", id)
-	if err != nil || len(status) != 1 || strings.ReplaceAll(status[0].Metadata, " ", "") != `{"from":"active","to":"archived"}` {
+	if err != nil || len(status) != 1 || !sameJSON(status[0].Metadata, `{"from":"active","to":"archived"}`) {
 		t.Fatalf("status log %v: %v", status, err)
 	}
 	updated, err := db.Select[logRow](firm.Client.Context(),
@@ -302,6 +304,14 @@ func wantChangeLogs(t testing.TB, firm *tests.Firm, id int64) {
 	if err != nil || len(updated) != 1 || strings.Contains(updated[0].Metadata, "Depois") {
 		t.Fatalf("the update log lists field names, never values: %v %v", updated, err)
 	}
+}
+
+// sameJSON compares two JSON objects whatever the key order: a jsonb column
+// reorders keys (shorter first), a json column keeps the written order.
+func sameJSON(got, want string) bool {
+	var a, b map[string]any
+
+	return json.Unmarshal([]byte(got), &a) == nil && json.Unmarshal([]byte(want), &b) == nil && reflect.DeepEqual(a, b)
 }
 
 func wantMarkedInactive(t testing.TB, page *webtest.Response) {
