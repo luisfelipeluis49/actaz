@@ -14,16 +14,28 @@ def permission_keys():
     return set(SEEDER_KEY_RE.findall(text))
 
 
+CONST_RE = re.compile(r'const\s+([A-Z][A-Z0-9_]+)\s*:\s*&(?:\'static\s+)?str\s*=\s*"([^"]+)"')
+
+
+def key_consts(keys):
+    """`const NAME: &str = "perm.key"` anywhere in src, so policies that name a permission through a constant resolve."""
+    out = {}
+    for path in (rs.ROOT / "src").rglob("*.rs"):
+        out.update({n: v for n, v in CONST_RE.findall(path.read_text()) if v in keys})
+    return out
+
+
 def load():
     keys, table = permission_keys(), {}
+    consts = key_consts(keys)
     for path in sorted((rs.ROOT / "src").rglob("*.rs")):
         text = path.read_text()
         for m in re.finditer(r"#\[policy\]\s*impl\s+(\w+)", text):
-            _index_impl(table, keys, path, text, m.group(1), m.end())
+            _index_impl(table, keys | set(consts), consts, path, text, m.group(1), m.end())
     return table
 
 
-def _index_impl(table, keys, path, text, owner, pos):
+def _index_impl(table, keys, consts, path, text, owner, pos):
     masked = rs.mask(text)
     start = masked.find("{", pos)
     end = rs.find_block(masked, start)
@@ -33,7 +45,7 @@ def _index_impl(table, keys, path, text, owner, pos):
         body = text[at:body_end]
         table[f"{owner}::{fm.group(1)}"] = {
             "where": f"{rs.rel(path)}:{rs.line_of(text, at)}",
-            "keys": sorted({k for k in KEY_RE.findall(body) if k in keys}),
+            "keys": sorted({consts.get(k, k) for k in KEY_RE.findall(body) + re.findall(r"\b([A-Z][A-Z0-9_]{3,})\b", body) if k in keys}),
             "calls": sorted({f"{a}::{b}" for a, b in DELEGATE_RE.findall(body)} - {f"{owner}::{fm.group(1)}"}),
             "self_calls": sorted({f"{owner}::{n}" for n in re.findall(r"Self::(\w+)", body)}),
         }

@@ -40,7 +40,7 @@ class Client:
             data, headers["Content-Type"] = json.dumps(body).encode(), "application/json"
         req = urllib.request.Request(self.base + path, data=data, method=method, headers=headers)
         try:
-            resp = self.opener.open(req, timeout=30)
+            resp = self.opener.open(req, timeout=180)
         except urllib.error.HTTPError as err:
             resp = err
         raw = resp.read().decode("utf-8", "replace")
@@ -82,7 +82,7 @@ def probes(client):
     json_req = urllib.request.Request(client.base + "/adm/lead-distribution", data=b"{}", method="PATCH", headers={
         "Accept": "application/json", "Content-Type": "application/json", "X-XSRF-TOKEN": client.xsrf()})
     try:
-        jr = client.opener.open(json_req, timeout=30)
+        jr = client.opener.open(json_req, timeout=180)
     except urllib.error.HTTPError as err:
         jr = err
     page = lambda t: (parse(t[2]) or {})
