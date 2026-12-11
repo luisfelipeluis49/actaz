@@ -1085,21 +1085,21 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/retention.rs` | 608 | `the_case_purge_skips_documents_under_legal_hold_or_inside_their_retention` | PLATFORM | domain |  | |
 | `tests/retention.rs` | 671 | `the_case_purge_scrubs_template_generation_values_of_erased_documents` | PLATFORM | domain |  | |
 | `tests/retention.rs` | 702 | `signer_names_and_emails_are_scrubbed_five_years_after_the_request_closes` | PLATFORM | domain |  | |
-| `tests/sealed_cases.rs` | 141 | `sealing_from_the_form_encrypts_the_text_and_fills_the_allow_list` | LAW-CASES | contract |  | |
-| `tests/sealed_cases.rs` | 180 | `encryption_at_rest_leaves_no_plaintext_in_any_column` | LAW-CASES | domain |  | |
-| `tests/sealed_cases.rs` | 212 | `members_see_the_real_text_and_find_it_by_cnj_number` | LAW-CASES | contract |  | |
+| `tests/sealed_cases.rs` | 141 | `sealing_from_the_form_encrypts_the_text_and_fills_the_allow_list` | LAW-CASES | contract | `tests/feature/sealed_cases_test.go::TestSealingFromTheFormEncryptsTheTextAndFillsTheAllowList` |  |
+| `tests/sealed_cases.rs` | 180 | `encryption_at_rest_leaves_no_plaintext_in_any_column` | LAW-CASES | domain | `tests/feature/sealed_cases_test.go::TestEncryptionAtRestLeavesNoPlaintextInAnyColumn` |  |
+| `tests/sealed_cases.rs` | 212 | `members_see_the_real_text_and_find_it_by_cnj_number` | LAW-CASES | contract | `tests/feature/sealed_cases_test.go::TestMembersSeeTheRealTextAndFindItByCNJNumber` |  |
 | `tests/sealed_cases.rs` | 251 | `non_members_get_404_and_never_see_the_case_in_the_registry` | LAW-CASES | IDOR | contract | |
 | `tests/sealed_cases.rs` | 305 | `other_firms_never_see_a_sealed_case` | LAW-CASES | IDOR | 422 | |
 | `tests/sealed_cases.rs` | 327 | `deadlines_of_sealed_cases_are_hidden_from_non_members` | LAW-CASES | IDOR | contract | |
 | `tests/sealed_cases.rs` | 401 | `a_sealed_cases_deadline_keeps_the_court_from_its_encrypted_cnj_number` | LAW-CASES | contract |  | |
 | `tests/sealed_cases.rs` | 419 | `the_agenda_hides_items_linked_to_sealed_cases` | LAW-CASES | IDOR | 422, contract | |
-| `tests/sealed_cases.rs` | 496 | `a_member_without_sealed_manage_edits_without_unsealing` | LAW-CASES | contract |  | |
+| `tests/sealed_cases.rs` | 496 | `a_member_without_sealed_manage_edits_without_unsealing` | LAW-CASES | contract | `tests/feature/sealed_cases_test.go::TestAMemberWithoutSealedManageEditsWithoutUnsealing` |  |
 | `tests/sealed_cases.rs` | 536 | `unsealing_restores_plain_columns_and_keeps_the_allow_list` | LAW-CASES | contract |  | |
 | `tests/sealed_cases.rs` | 575 | `the_allow_list_is_managed_with_the_sealed_manage_permission` | LAW-CASES | RBAC 403 | IDOR, 422, contract | |
-| `tests/sealed_cases.rs` | 625 | `partners_with_sealed_manage_see_every_sealed_case` | LAW-CASES | IDOR |  | |
-| `tests/sealed_cases.rs` | 680 | `only_sealed_managers_may_seal_a_case` | LAW-CASES | contract |  | |
-| `tests/sealed_cases.rs` | 705 | `sealed_text_is_not_flashed_as_old_input` | LAW-CASES | 422 |  | |
-| `tests/sealed_cases.rs` | 725 | `the_blind_index_differs_between_firms` | LAW-CASES | domain |  | |
+| `tests/sealed_cases.rs` | 625 | `partners_with_sealed_manage_see_every_sealed_case` | LAW-CASES | IDOR | `tests/feature/sealed_cases_test.go::TestPartnersWithSealedManageSeeEverySealedCase` |  |
+| `tests/sealed_cases.rs` | 680 | `only_sealed_managers_may_seal_a_case` | LAW-CASES | contract | `tests/feature/sealed_cases_test.go::TestOnlySealedManagersMaySealACase` |  |
+| `tests/sealed_cases.rs` | 705 | `sealed_text_is_not_flashed_as_old_input` | LAW-CASES | 422 | `tests/feature/sealed_cases_test.go::TestSealedTextIsNotFlashedAsOldInput` |  |
+| `tests/sealed_cases.rs` | 725 | `the_blind_index_differs_between_firms` | LAW-CASES | domain | `tests/feature/sealed_cases_test.go::TestTheBlindIndexDiffersBetweenFirms` |  |
 | `tests/sealed_cases.rs` | 741 | `llm_paths_cannot_reach_case_or_credential_data` | LAW-CASES | domain |  | |
 | `tests/sealed_cases.rs` | 785 | `the_key_rotation_command_rewrites_sealed_text_and_indexes` | LAW-CASES | domain |  | |
 | `tests/sealed_publications.rs` | 130 | `an_imported_publication_of_a_sealed_case_is_encrypted_at_rest` | LAW-PUBS | IDOR |  | |
@@ -1196,7 +1196,7 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/strict_secrecy.rs` | 512 | `opening_a_sealed_dossier_logs_one_view_with_ids_only` | LAW-CASES | IDOR | contract | |
 | `tests/strict_secrecy.rs` | 578 | `the_deadline_proof_and_publication_pages_log_their_surface` | LAW-CASES | contract |  | |
 | `tests/strict_secrecy.rs` | 606 | `other_firms_never_see_or_toggle_a_strict_case` | LAW-CASES | IDOR | contract | |
-| `tests/strict_secrecy.rs` | 653 | `sealing_makes_a_case_strict_by_default` | LAW-CASES | domain |  | |
+| `tests/strict_secrecy.rs` | 653 | `sealing_makes_a_case_strict_by_default` | LAW-CASES | domain | `tests/feature/strict_secrecy_test.go::TestSealingMakesACaseStrictByDefault` |  |
 | `tests/strict_secrecy.rs` | 664 | `administrators_see_every_strict_case_and_their_views_are_logged` | LAW-CASES | contract |  | |
 | `tests/taxes.rs` | 26 | `simples_without_history_uses_the_first_bracket_nominal_rate` | ADM-FINANCE | domain |  | |
 | `tests/taxes.rs` | 40 | `simples_effective_rate_applies_the_deduction_in_one_expression` | ADM-FINANCE | domain |  | |
