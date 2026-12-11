@@ -9,6 +9,7 @@ import (
 
 	"go.laravel.com/auth"
 	fw "go.laravel.com/config"
+	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
 	"go.laravel.com/routing"
@@ -20,11 +21,19 @@ import (
 	"github.com/luisfelipeluis49/actaz/tests"
 )
 
-// recorder stands in for *testing.T to prove an assertion fails.
+// recorder stands in for *testing.T to prove an assertion fails. With a real
+// T inside (TB set) it records Errorf and Error and hands everything else to
+// that T, so laraveltest.New(recorder) still cleans up and a framework Fatal
+// still stops the test. Without one (the zero recorder) nothing may reach a
+// nil TB: Fatalf and FailNow record and stop the run with stopped, Cleanup
+// keeps the function for finish, and Name answers.
 type recorder struct {
 	testing.TB
 	failures []string
+	cleanups []func()
 }
+
+type stopped struct{}
 
 func (r *recorder) Helper() {}
 
@@ -34,15 +43,61 @@ func (r *recorder) Errorf(format string, args ...any) {
 
 func (r *recorder) Error(args ...any) { r.failures = append(r.failures, fmt.Sprint(args...)) }
 
+func (r *recorder) Fatalf(format string, args ...any) {
+	if r.TB != nil {
+		r.TB.Fatalf(format, args...)
+	}
+
+	r.Errorf(format, args...)
+	panic(stopped{})
+}
+
+func (r *recorder) FailNow() {
+	if r.TB != nil {
+		r.TB.FailNow()
+	}
+
+	panic(stopped{})
+}
+
+func (r *recorder) Cleanup(run func()) {
+	if r.TB != nil {
+		r.TB.Cleanup(run)
+
+		return
+	}
+
+	r.cleanups = append(r.cleanups, run)
+}
+
+func (r *recorder) Name() string {
+	if r.TB != nil {
+		return r.TB.Name()
+	}
+
+	return "recorder"
+}
+
+// finish runs the cleanups of a zero recorder, newest first.
+func (r *recorder) finish() {
+	for i := len(r.cleanups) - 1; i >= 0; i-- {
+		r.cleanups[i]()
+	}
+}
+
+// pinnedGrants are the grants of docs/migration/contract/seeds.md (119 in
+// total). WHY pinned: a change to a profile's permissions is a contract
+// change and must fail here, so the module tests that rely on a profile's
+// reach are reviewed with it.
+var pinnedGrants = map[string]int{
+	tests.Administrator: 58, tests.AutonomousLawyer: 31, tests.SupervisedLawyer: 20, tests.Collaborator: 10,
+}
+
 func TestTheDemoProfilesCarryTheirSeededPermissions(t *testing.T) {
 	t.Parallel()
 
 	firm := tests.NewFirm(t)
-	want := map[string]int{
-		tests.Administrator: 58, tests.AutonomousLawyer: 31, tests.SupervisedLawyer: 20, tests.Collaborator: 10,
-	}
-
-	for profile, count := range want {
+	for profile, count := range pinnedGrants {
 		if got := len(firm.User(profile).Permissions); got != count {
 			t.Errorf("%s holds %d permissions, want %d (seeds.md)", profile, got, count)
 		}
@@ -111,9 +166,34 @@ func TestTheFrozenClockSpeaksSaoPaulo(t *testing.T) {
 
 func failures(run func(t testing.TB)) []string {
 	r := &recorder{}
-	run(r)
+
+	func() {
+		defer func() {
+			if p := recover(); p != nil && p != (stopped{}) {
+				panic(p)
+			}
+		}()
+		defer r.finish()
+		run(r)
+	}()
 
 	return r.failures
+}
+
+func TestTheRecorderSurvivesCleanupNameAndFatal(t *testing.T) {
+	t.Parallel()
+
+	cleaned := false
+	got := failures(func(r testing.TB) {
+		r.Cleanup(func() { cleaned = true })
+		_ = r.Name()
+		r.Fatalf("stop %d", 1)
+		r.Errorf("never reached")
+	})
+
+	if !cleaned || len(got) != 1 || got[0] != "stop 1" {
+		t.Errorf("cleaned %v, failures %v", cleaned, got)
+	}
 }
 
 // jsonResponse serves body as JSON and returns the response to GET /_test/json.
@@ -205,6 +285,7 @@ func TestActingAsSwitchesBetweenFirmsOfOneApplication(t *testing.T) {
 // /_test/open/{id} never checks a permission or a firm; /_test/unscoped/{id}
 // checks the permission but loads the member by ID in any firm.
 func brokenRoutes(route *routing.Router, _ *fw.Config) {
+	mutateFirst(route)
 	signedIn := route.Middleware(auth.Authenticate{})
 
 	signedIn.Get("/_test/open/{id}", func(*web.Request) *web.Response { return web.Text("ok") })
@@ -220,6 +301,42 @@ func brokenRoutes(route *routing.Router, _ *fw.Config) {
 
 		return web.JSON(member)
 	})
+}
+
+// mutateFirst bumps the revision and only then checks permission and firm.
+func mutateFirst(route *routing.Router) {
+	route.Middleware(auth.Authenticate{}).Get("/_test/mutates/{id}", func(r *web.Request) *web.Response {
+		member, err := model.FromRoute[models.FirmUser](r, "id")
+		if err != nil {
+			return web.Fail(err)
+		}
+
+		if _, err = db.Exec(r, "UPDATE firm_user SET revision = revision + 1 WHERE id = ?", member.ID); err != nil {
+			return web.Fail(err)
+		}
+
+		return refuseAfterWriting(r, member)
+	})
+}
+
+func refuseAfterWriting(r *web.Request, member models.FirmUser) *web.Response {
+	switch {
+	case !tenancy.Can(r, "agenda.view"):
+		return web.Abort(http.StatusForbidden)
+	case member.FirmID != tenancy.FirmID(r):
+		return web.Abort(http.StatusNotFound)
+	}
+
+	return web.Text("ok")
+}
+
+func revisionOf(t testing.TB, firm *tests.Firm, id int64) any {
+	member, err := model.Find[models.FirmUser](firm.Client.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return member.Revision
 }
 
 func membership(_ testing.TB, firm *tests.Firm) tests.Target {
@@ -251,7 +368,7 @@ func TestTheMatrixCatchesARouteWithNoPermissionCheckAndNoFirmScope(t *testing.T)
 	t.Parallel()
 
 	got := failedCases(t, tests.Endpoint{
-		Name: "open", Method: http.MethodGet, Path: "/_test/open/{id}",
+		Name: "open", Method: tests.MethodGet, Path: "/_test/open/{id}",
 		Permission: "agenda.view", Create: membership, Routes: brokenRoutes,
 	})
 
@@ -265,7 +382,7 @@ func TestTheMatrixCatchesARouteThatLoadsRecordsOfAnotherFirm(t *testing.T) {
 	t.Parallel()
 
 	got := failedCases(t, tests.Endpoint{
-		Name: "unscoped", Method: http.MethodGet, Path: "/_test/unscoped/{id}",
+		Name: "unscoped", Method: tests.MethodGet, Path: "/_test/unscoped/{id}",
 		Permission: "agenda.view", Create: membership, Routes: brokenRoutes,
 	})
 
@@ -313,5 +430,25 @@ func TestAssertUnauthenticatedDemandsTheShapeOfTheRequest(t *testing.T) {
 		if got := shapeFailures(r, c.res) > 0; got != c.failed {
 			t.Errorf("%s: failed=%v, want %v", c.name, got, c.failed)
 		}
+	}
+}
+
+func TestTheMatrixCatchesARouteThatWritesBeforeItRefuses(t *testing.T) {
+	t.Parallel()
+
+	row := tests.Endpoint{
+		Name: "mutates", Method: tests.MethodGet, Path: "/_test/mutates/{id}",
+		Permission: "agenda.view", Create: membership, Routes: brokenRoutes,
+	}
+
+	if got := failedCases(t, row); len(got) != 0 {
+		t.Fatalf("without State the refusals look right, got %v", got)
+	}
+
+	row.State = revisionOf
+	want := []string{"no permission is refused", "wrong firm is a uniform 404"}
+
+	if got := failedCases(t, row); !slices.Equal(got, want) {
+		t.Errorf("with State failed %v, want %v", got, want)
 	}
 }

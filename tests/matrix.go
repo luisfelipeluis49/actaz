@@ -2,6 +2,8 @@ package tests
 
 import (
 	"net/http"
+	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -9,6 +11,19 @@ import (
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/routing"
 	"go.laravel.com/webtest"
+)
+
+// Method is the HTTP method of a row: one of the constants below, so a typo
+// does not compile and an unknown value fails the test.
+type Method string
+
+// The methods a row can use.
+const (
+	MethodGet    Method = "GET"
+	MethodPost   Method = "POST"
+	MethodPut    Method = "PUT"
+	MethodPatch  Method = "PATCH"
+	MethodDelete Method = "DELETE"
 )
 
 // missingID answers like a record that does not exist.
@@ -23,7 +38,7 @@ type Target struct {
 // Endpoint is one row of the security matrix.
 type Endpoint struct {
 	Name       string
-	Method     string // GET, POST, PUT, PATCH or DELETE
+	Method     Method
 	Path       string // may hold {id}
 	Permission string // the key the route requires; "" for any signed-in member
 
@@ -33,6 +48,11 @@ type Endpoint struct {
 
 	// NoPermissionStatus is 403 (default) or 404 for routes that hide themselves.
 	NoPermissionStatus int
+
+	// State, when set, reads the stored state of the record (a row, a count).
+	// The no-permission and wrong-firm cases require it unchanged after the
+	// refusal, so a route that writes and then answers 403 or 404 fails.
+	State func(t testing.TB, firm *Firm, id int64) any
 
 	// Allowed checks the answer to a member who holds the permission. Default:
 	// not a 401, 403 or 404 and not a server error
@@ -98,19 +118,34 @@ func firms(t testing.TB, row Endpoint) *Firm {
 	return FirmIn(t, NewWithRoutes(t, row.Routes, row.With...))
 }
 
+// requireMethod fails the test on a Method that is not one of the constants.
+func requireMethod(t testing.TB, row Endpoint) {
+	t.Helper()
+
+	switch row.Method {
+	case MethodGet, MethodPost, MethodPut, MethodPatch, MethodDelete:
+		return
+	}
+
+	t.Fatalf("tests.Endpoint %q: unknown method %q (use tests.MethodGet, MethodPost, ...)", row.Name, row.Method)
+}
+
 // send issues the row's request as client, against the target.
-func send(client *laraveltest.Client, row Endpoint, target Target) *webtest.Response {
-	path := strings.ReplaceAll(row.Path, "{id}", itoa(target.ID))
+func send(t testing.TB, client *laraveltest.Client, row Endpoint, target Target) *webtest.Response {
+	t.Helper()
+	requireMethod(t, row)
+
+	path := strings.ReplaceAll(row.Path, "{id}", strconv.FormatInt(target.ID, 10))
 	client = JSON(client)
 
 	switch row.Method {
-	case http.MethodGet:
+	case MethodGet:
 		return client.GetJSON(path)
-	case http.MethodPut:
+	case MethodPut:
 		return client.PutJSON(path, target.Body)
-	case http.MethodPatch:
+	case MethodPatch:
 		return client.PatchJSON(path, target.Body)
-	case http.MethodDelete:
+	case MethodDelete:
 		return client.DeleteJSON(path, target.Body)
 	}
 
@@ -125,15 +160,34 @@ func target(t testing.TB, row Endpoint, firm *Firm) Target {
 	return row.Create(t, firm)
 }
 
+// refused sends the request and, when the row has a State, requires the
+// stored state of the record in owner to be the same after the refusal.
+func refused(t testing.TB, row Endpoint, owner *Firm, client *laraveltest.Client, to Target) *webtest.Response {
+	t.Helper()
+
+	if row.State == nil || row.Create == nil {
+		return send(t, client, row, to)
+	}
+
+	before := row.State(t, owner, to.ID)
+	res := send(t, client, row, to)
+
+	if after := row.State(t, owner, to.ID); !reflect.DeepEqual(before, after) {
+		t.Errorf("a refused request changed the record: before %+v, after %+v", before, after)
+	}
+
+	return res
+}
+
 func caseGuest(t testing.TB, row Endpoint) {
 	firm := firms(t, row)
 
-	send(firm.Guest(), row, target(t, row, firm)).AssertUnauthorized()
+	send(t, firm.Guest(), row, target(t, row, firm)).AssertUnauthorized()
 }
 
 func caseNoPermission(t testing.TB, row Endpoint) {
 	firm := firms(t, row)
-	res := send(firm.WithPermissions(), row, target(t, row, firm))
+	res := refused(t, row, firm, firm.WithPermissions(), target(t, row, firm))
 
 	if row.NoPermissionStatus == http.StatusNotFound {
 		res.AssertNotFound()
@@ -146,15 +200,16 @@ func caseWrongFirm(t testing.TB, row Endpoint) {
 	mine := firms(t, row)
 	theirs := mine.Another()
 	client := mine.WithPermissions(permissions(row)...)
+	record := row.Create(t, theirs)
 
-	foreign := send(client, row, row.Create(t, theirs))
-	missing := send(client, row, Target{ID: missingID, Body: row.Create(t, mine).Body})
+	foreign := refused(t, row, theirs, client, record)
+	missing := send(t, client, row, Target{ID: missingID, Body: record.Body})
 	AssertNotFound(t, foreign, missing)
 }
 
 func casePermitted(t testing.TB, row Endpoint) {
 	firm := firms(t, row)
-	res := send(firm.WithPermissions(permissions(row)...), row, target(t, row, firm))
+	res := send(t, firm.WithPermissions(permissions(row)...), row, target(t, row, firm))
 
 	if row.Allowed != nil {
 		row.Allowed(t, res)

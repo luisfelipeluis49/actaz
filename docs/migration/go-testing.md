@@ -45,7 +45,7 @@ Module rows are created by a factory in `tests/factories_<module>.go`; see Exten
 - Each test binary claims one copy of the database (`<db>_test_<n>`), migrated once and rebuilt only when the test binary changes. Different packages hold different copies, so packages run in parallel.
 - Every test runs in one transaction that rolls back. The copy also holds, committed once, the **reference data** that every module needs and nothing environment dependent: the four profiles, the 58 permissions and the 119 grants (`tests.New` passes `SeedOnce("access-control")`). So `firm.User(tests.Collaborator)` has its real permissions without seeding the demo.
 - Tests that need the demo firm and users call `client.Seed()`. That commits nothing and costs about 0.17 s, so prefer factories.
-- A missing `DATABASE_URL` fails the test with a message that says what to export. The URL is never printed. The tests only ever write to the `<db>_test_<n>` copies; `make check-go` refuses a local `DATABASE_URL` that names `actaz` (CI's service database has that name, so the harness itself does not).
+- A missing `DATABASE_URL` fails the test with a message that says what to export. The URL is never printed. The tests only ever write to the `<db>_test_<n>` copies. Outside CI, `tests.New` also refuses a `DATABASE_URL` that names the `actaz` database, by the rule of `scripts/guard-go-database.sh` that `make check-go` runs; `sh scripts/test_guard_go_database.sh` proves that rule (and `tests/db_test.go` proves its Go copy on the same URLs). CI is exempt because its service database has that name.
 
 Rules for parallel tests (`t.Parallel()` at the top of the test):
 
@@ -54,18 +54,7 @@ Rules for parallel tests (`t.Parallel()` at the top of the test):
 - One `tests.New` per test: a second one waits on the first one's transaction. `TwoFirms`, `Guest()` and every acting client come from one application.
 - Postgres `max_connections` bounds the parallel tests. If a machine hits it, run with `go test -parallel 4`.
 
-### Timing
-
-`go test -race -count=1`, same machine and Postgres, before F5 (`origin/main`) and after. The `tests/feature` package, run alone, median of 3 warm runs:
-
-| | before | after |
-| --- | --- | --- |
-| first run after a code change (rebuilds the database copy) | 30.9 s | 18.9 s |
-| warm | 13.2 s | 10.0 s |
-
-The whole `go test -race -count=1 ./...`, base and after interleaved three times on a busy machine (other worktrees were running): base 31.5, 31.1 and 25.9 s, after 32.4, 26.9 and 31.6 s. **The total did not improve**: the critical path is `database/migrations` (25 to 31 s in both), which F5 does not touch and which runs next to the feature package for the whole time. In the same runs the feature package took 22.4, 21.8 and 19.8 s before and 19.0, 18.7 and 19.1 s after, with more tests (the security matrix adds four, and the harness has a package of its own). The harness did not make the whole suite slower, but the whole suite will not get faster until the migrations package does.
-
-What remains in the feature package is one test that verifies two cost-12 bcrypt hashes of the Rust app (5.3 s under `-race`, in parallel with the rest) and the tests that seed the whole demo (0.17 s each).
+Timings of one machine are not kept here (they go stale); the numbers of the F5 change are in the description of PR #272.
 
 ## Factories
 
@@ -112,7 +101,7 @@ Every acting client comes from the firm (`member.Client()`, `firm.ActingAs(m)`),
 
 ## Contract assertions
 
-All take the test and the response first (`t`, `res`) and return the response.
+All take the test and the response first (`t`, `res`) and return the response. `t` is there for uniformity and failure lines (`t.Helper`): `AssertInertia`, `AssertForbidden` and `AssertUnauthenticated` delegate to the framework, which reports on the test the client was built with, so they do not use `t` for a failure of their own.
 
 ```go
 tests.AssertInertia(t, res, "Erp/Dashboard", map[string]any{"auth.is_administrator": false}) // component + subset of props (dot paths)
@@ -121,13 +110,14 @@ tests.AssertForbidden(t, res)                     // 403
 tests.AssertUnauthenticated(t, res)               // 401 for a JSON request; redirect to /login for a browser or an Inertia visit
 tests.AssertNotFound(t, foreign, missing)         // both 404, and byte-identical bodies
 tests.AssertNoLeak(t, res, "password", "remember_token", user.Password, "segredo")
+tests.AssertNoLeakLike(t, res, "password") // any key containing it: user_password, passwordHash
 tests.AssertEmptyArrayNotNull(t, res, "data.rows", "items")
 ```
 
 - **`AssertValidation422`** takes the shape from the response. A JSON client gets `422 {message, errors: {field: ["..."]}}` and the helper checks that `errors.field` is an array with at least one message. An Inertia visit gets a redirect back and the page with `props.errors.field` as **one string**; the helper checks that it is a string, not an array ([inertia.md](contract/inertia.md)). Pass the exact message with the framework's `AssertInvalidMessage` or `AssertExactJSON` when the message matters.
 - **`AssertNotFound(t, foreign, missing)`** is the uniform 404 rule (AGENTS.md section 10): ask for a record of another firm and for an ID that does not exist, and the two answers must be identical. Use one acting client for both.
 - **`AssertUnauthenticated`** picks the shape from the request that was sent: `Accept: application/json` without `X-Inertia` must get 401, anything else must redirect to `/login`. A JSON guest sent to the login page fails, and so does a browser guest that gets a bare 401.
-- **`AssertNoLeak`** reads the JSON body or the whole Inertia page object (props, flash and the rest), from an XHR response or a full page, and walks every level. A name fails if it is a key (any case) and also if it is contained in any value, so pass the key names and the secret values themselves: a secret can leak under a renamed key. A body that is not JSON is scanned as text, raw and HTML-unescaped.
+- **`AssertNoLeak`** reads the JSON body or the whole Inertia page object (props, flash and the rest), from an XHR response or a full page, and walks every level. A name fails if it is a key (the whole key, any case: `password` does not catch `user_password`; use `AssertNoLeakLike` for keys that contain it, which also flags harmless keys such as `password_label`) and also if it is contained in any value, so pass the key names and the secret values themselves: a secret can leak under a renamed key. A body that is not JSON is scanned as text, raw and HTML-unescaped.
 - **`AssertEmptyArrayNotNull`** paths are dot paths relative to the JSON body or the Inertia props. A `null` or a missing path fails; `[]` passes. Make the Go side serialize `[]T{}`, never a nil slice.
 
 ## Endpoint security matrix
@@ -138,7 +128,7 @@ One row per route replaces four hand-written tests:
 func TestTheMemberRoutesObeyTheSecurityMatrix(t *testing.T) {
 	tests.RunSecurityMatrix(t, []tests.Endpoint{{
 		Name:       "suspend a member",
-		Method:     http.MethodPost,
+		Method:     tests.MethodPost, // a typed constant; an unknown value fails the row
 		Path:       "/adm/users/{id}/suspender",
 		Permission: policies.PermissionManageUsers,
 		Create: func(_ testing.TB, firm *tests.Firm) tests.Target {
@@ -159,16 +149,16 @@ Each row runs, as parallel subtests with an application of their own:
 | wrong firm (a member with the key, the record in the other firm) | 404, with the same body as an ID that does not exist |
 | permission | not 401, 403, 404 or 5xx on the route's own answer (a redirect it sends counts, wherever it lands); give `Allowed` to assert the exact outcome |
 
-`Create` makes the record in the firm it is given and may be nil for a route with no record (the wrong-firm case is skipped). `Routes` registers extra routes in the application of every case and `With` adds `laraveltest` options. Requests are JSON so each refusal is a status code; test the browser redirect separately with `AssertUnauthenticated`. `tests.SecurityCases(row)` lists the checks of a row; `tests/harness_test.go` runs them against a route with no permission check and a route with no firm scope and requires the right cases to fail.
+`State` (optional) reads the stored state of the record; the no-permission and wrong-firm cases require it unchanged after the refusal, so a route that writes and then answers 403 or 404 fails. `Create` makes the record in the firm it is given and may be nil for a route with no record (the wrong-firm case is skipped). `Routes` registers extra routes in the application of every case and `With` adds `laraveltest` options. Requests are JSON so each refusal is a status code; test the browser redirect separately with `AssertUnauthenticated`. `tests.SecurityCases(row)` lists the checks of a row; `tests/harness_test.go` runs them against a route with no permission check and a route with no firm scope and requires the right cases to fail.
 
 ## Network guard
 
 Tests never reach the network (AGENTS.md section 9). Two layers:
 
-- `http.DefaultTransport` is replaced at package init, for code that calls `net/http` directly.
-- `tests.New` wraps the application's own HTTP client (`httpclient`, which builds a dialer of its own), through `Options.HTTP`.
+- `tests.New` wraps the application's own HTTP client (`httpclient`, which builds a dialer of its own), through `Options.HTTP`, with a transport that has **a log per test**, so the test that dialed is the one that fails.
+- `tests.New` also replaces `http.DefaultTransport` once per binary (not at import), for code that calls `net/http` directly. It has no per-test owner: it refuses the dial and returns the error, and records it only when the request context names a test log, so a swallowed raw `net/http` dial is not reported.
 
-A dial to anything but a loopback address, `localhost` or a unix socket is refused before it resolves or connects, and the test **fails when it ends** even if the code under test swallowed the error, with the address in the message. `httptest.NewServer` (127.0.0.1) keeps working. The failure can land on a parallel sibling of the test that dialed. For side effects use the framework fakes (`httpclienttest.New(client)`, `queuetest`, `mailtest`); the guard is the safety net.
+A dial to anything but a loopback address, `localhost` or a unix socket is refused before it resolves or connects, and the test **fails when it ends** even if the code under test swallowed the error, with the address in the message. `httptest.NewServer` (127.0.0.1) keeps working. For side effects use the framework fakes (`httpclienttest.New(client)`, `queuetest`, `mailtest`); the guard is the safety net.
 
 Not covered: raw `net.Dial`, SMTP and the AWS SDK transports. Keep the provider keys blank (`tests/tests.go` does).
 
@@ -185,4 +175,4 @@ tests.At(t, "2026-12-24")                                        // a time to co
 
 ## Tests of the harness
 
-`tests/harness_test.go` and `tests/netguard_test.go` test the harness itself, including that the assertions fail when they should.
+`tests/harness_test.go`, `matrix_test.go`, `netguard_test.go` and `db_test.go` test the harness itself, including that the assertions fail when they should. `tests/sourcescan_test.go` fails when a test outside `tests/` calls the framework's own `laraveltest.New`, which would skip the guard, the reference data and the database check: build the application with `tests.New`.

@@ -1,14 +1,17 @@
 package tests
 
 import (
+	"sync"
+
 	"go.laravel.com/laraveltest"
+	"go.laravel.com/webtest"
 
 	"github.com/luisfelipeluis49/actaz/support/tenancy"
 )
 
 // ActingAs returns a client whose requests are the member's, in the member's
-// firm. Derive every acting client from the firm's base client (as these
-// helpers do), never from another acting client: they share one cookie jar.
+// firm. A test may alternate between members of different firms of one
+// application (TestActingAsSwitchesBetweenFirmsOfOneApplication).
 func (f *Firm) ActingAs(m *Member) *laraveltest.Client {
 	f.T.Helper()
 
@@ -37,15 +40,25 @@ func JSON(client *laraveltest.Client) *laraveltest.Client {
 	return client.WithHeader("Accept", "application/json")
 }
 
-// Visit makes a client send Inertia visits (X-Inertia): the shape the React
-// pages receive. The asset version is read from a full page load.
-func Visit(client *laraveltest.Client) *laraveltest.Client {
-	match := pageVersion.FindStringSubmatch(client.Get("/").Body)
-	version := ""
+var assetVersions sync.Map // *laraveltest.Client -> string
 
-	if match != nil {
-		version = match[1]
+// Visit makes a client send Inertia visits (X-Inertia): the shape the React
+// pages receive. The asset version is read once per client from the page
+// object of a full page load, not from any "version" text in the body.
+func Visit(client *laraveltest.Client) *laraveltest.Client {
+	version, ok := assetVersions.Load(client)
+	if !ok {
+		version, _ = assetVersions.LoadOrStore(client, pageVersion(client.Get("/")))
 	}
 
-	return client.WithHeader("X-Inertia", "true").WithHeader("X-Inertia-Version", version)
+	return client.WithHeader("X-Inertia", "true").WithHeader("X-Inertia-Version", version.(string))
+}
+
+// pageVersion is the version member of the page object of a response.
+func pageVersion(res *webtest.Response) string {
+	page, _ := decode(res)
+	values, _ := page.(map[string]any)
+	version, _ := values["version"].(string)
+
+	return version
 }

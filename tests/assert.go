@@ -11,12 +11,17 @@ import (
 	"go.laravel.com/webtest"
 )
 
+// Every helper takes the test first, even where it has no failure of its own
+// to report (AssertInertia, AssertForbidden, AssertUnauthenticated delegate to
+// the framework, which reports on the test the client was built with): the
+// uniform signature keeps call sites alike and t.Helper keeps failure lines on
+// the caller.
+//
 // These helpers take a response and return it, so calls chain like the
 // framework's own assertions. Failures are reported on the test with the
 // response summary.
 
 var (
-	pageVersion = regexp.MustCompile(`"version":"([^"]*)"`)
 	// pageScript and pageAttr are the two places a full page carries its page
 	// object: the framework's script tag and the Inertia default attribute.
 	pageScript = regexp.MustCompile(`(?s)<script data-page="app"[^>]*>(.*?)</script>`)
@@ -25,7 +30,9 @@ var (
 
 // AssertInertia checks the page component and that each prop path (dot
 // notation, as in webtest) holds the wanted value: a subset of the props.
-func AssertInertia(_ testing.TB, res *webtest.Response, component string, props map[string]any) *webtest.Response {
+func AssertInertia(t testing.TB, res *webtest.Response, component string, props map[string]any) *webtest.Response {
+	t.Helper()
+
 	res.AssertInertia(component)
 
 	for path, want := range props {
@@ -36,14 +43,18 @@ func AssertInertia(_ testing.TB, res *webtest.Response, component string, props 
 }
 
 // AssertForbidden checks the 403 of a signed-in member who lacks the permission.
-func AssertForbidden(_ testing.TB, res *webtest.Response) *webtest.Response {
+func AssertForbidden(t testing.TB, res *webtest.Response) *webtest.Response {
+	t.Helper()
+
 	return res.AssertForbidden()
 }
 
 // AssertUnauthenticated checks what a guest gets, by the kind of request that
 // was sent: 401 for a JSON client (Accept: application/json, no X-Inertia), a
 // redirect to the login page for a browser or an Inertia visit.
-func AssertUnauthenticated(_ testing.TB, res *webtest.Response) *webtest.Response {
+func AssertUnauthenticated(t testing.TB, res *webtest.Response) *webtest.Response {
+	t.Helper()
+
 	first := res
 	if len(res.Redirects) > 0 {
 		first = res.Redirects[0]
@@ -73,11 +84,12 @@ func wantsJSON(res *webtest.Response) bool {
 // AssertNotFound checks the uniform 404: a record of another firm answers
 // exactly like an ID that does not exist, so nothing reveals it is there.
 func AssertNotFound(t testing.TB, foreign, missing *webtest.Response) *webtest.Response {
+	t.Helper()
+
 	foreign.AssertNotFound()
 	missing.AssertNotFound()
 
 	if foreign.Body != missing.Body {
-		t.Helper()
 		t.Errorf("a record of another firm answers %q, a missing one %q: the 404 must be uniform",
 			excerpt(foreign.Body), excerpt(missing.Body))
 	}
@@ -96,7 +108,9 @@ func excerpt(body string) string {
 // AssertValidation422 checks that a field failed validation in the shape of
 // the request: a JSON client gets 422 {message, errors: {field: [..]}}; an
 // Inertia visit gets the page back with props.errors = {field: "message"}.
-func AssertValidation422(_ testing.TB, res *webtest.Response, field string) *webtest.Response {
+func AssertValidation422(t testing.TB, res *webtest.Response, field string) *webtest.Response {
+	t.Helper()
+
 	res.AssertInvalid(field)
 
 	if res.Status == http.StatusUnprocessableEntity {
@@ -134,16 +148,39 @@ func payload(res *webtest.Response) (value any, ok bool) {
 	return value, ok
 }
 
-// AssertNoLeak fails when any forbidden name appears as a key, or any
-// forbidden text appears in a value, anywhere in the response: the JSON body,
-// or all of an Inertia page object (props, flash, everything). Pass the key
-// names ("password", "remember_token") and the secrets themselves (the hash,
-// the token), because a secret may leak under a renamed key. Matching ignores
-// case; a body that is not JSON is scanned as text, raw and HTML-unescaped.
+// AssertNoLeak fails when any forbidden name is a key, or any forbidden text
+// is contained in a value, anywhere in the response: the JSON body, or all of
+// an Inertia page object (props, flash, everything). Pass the key names
+// ("password", "remember_token") and the secrets themselves (the hash, the
+// token), because a secret may leak under a renamed key. Keys match the whole
+// name, ignoring case: "password" does not catch "user_password" (use
+// AssertNoLeakLike for that). A body that is not JSON is scanned as text, raw
+// and HTML-unescaped.
 func AssertNoLeak(t testing.TB, res *webtest.Response, forbidden ...string) *webtest.Response {
+	t.Helper()
+
+	return scanLeaks(t, res, forbidden, false)
+}
+
+// AssertNoLeakLike is AssertNoLeak where a key matches when it contains the
+// name (ignoring case): "password" catches "password", "user_password" and
+// "passwordHash". It is broader, so it may flag a harmless key such as
+// "password_confirmation_label"; choose exact names when that matters.
+func AssertNoLeakLike(t testing.TB, res *webtest.Response, forbidden ...string) *webtest.Response {
+	t.Helper()
+
+	return scanLeaks(t, res, forbidden, true)
+}
+
+func scanLeaks(t testing.TB, res *webtest.Response, forbidden []string, like bool) *webtest.Response {
+	t.Helper()
+
 	for _, token := range forbidden {
-		if found := leakOf(res, strings.ToLower(token)); token != "" && found != "" {
-			t.Helper()
+		if token == "" {
+			continue
+		}
+
+		if found := leakOf(res, strings.ToLower(token), like); found != "" {
 			t.Errorf("the response leaks %q %s", token, found)
 		}
 	}
@@ -151,18 +188,18 @@ func AssertNoLeak(t testing.TB, res *webtest.Response, forbidden ...string) *web
 	return res
 }
 
-func leakOf(res *webtest.Response, token string) string {
+func leakOf(res *webtest.Response, token string, like bool) string {
 	value, ok := decode(res)
 	if ok {
-		return findToken(value, token, "")
+		return findToken(value, token, "", like)
 	}
 
 	raw := strings.ToLower(res.Body + " " + html.UnescapeString(res.Body))
 
-	return where(strings.Contains(raw, token), "in the body")
+	return placeIf(strings.Contains(raw, token), "in the body")
 }
 
-func where(found bool, place string) string {
+func placeIf(found bool, place string) string {
 	if found {
 		return place
 	}
@@ -170,22 +207,22 @@ func where(found bool, place string) string {
 	return ""
 }
 
-func findToken(value any, token, path string) string {
+func findToken(value any, token, path string, like bool) string {
 	switch v := value.(type) {
 	case map[string]any:
-		return findInMap(v, token, path)
+		return findInMap(v, token, path, like)
 	case []any:
-		return findInList(v, token, path+"[]")
+		return findInList(v, token, path+"[]", like)
 	case string:
-		return where(strings.Contains(strings.ToLower(v), token), "as a value at "+path)
+		return placeIf(strings.Contains(strings.ToLower(v), token), "as a value at "+path)
 	}
 
 	return ""
 }
 
-func findInList(items []any, token, path string) string {
+func findInList(items []any, token, path string, like bool) string {
 	for _, item := range items {
-		if found := findToken(item, token, path); found != "" {
+		if found := findToken(item, token, path, like); found != "" {
 			return found
 		}
 	}
@@ -193,18 +230,26 @@ func findInList(items []any, token, path string) string {
 	return ""
 }
 
-func findInMap(values map[string]any, token, path string) string {
+func findInMap(values map[string]any, token, path string, like bool) string {
 	for key, item := range values {
-		if strings.EqualFold(key, token) {
+		if keyMatches(key, token, like) {
 			return "as the key " + path + "." + key
 		}
 
-		if found := findToken(item, token, path+"."+key); found != "" {
+		if found := findToken(item, token, path+"."+key, like); found != "" {
 			return found
 		}
 	}
 
 	return ""
+}
+
+func keyMatches(key, token string, like bool) bool {
+	if like {
+		return strings.Contains(strings.ToLower(key), token)
+	}
+
+	return strings.EqualFold(key, token)
 }
 
 // AssertEmptyArrayNotNull checks that each path (dot notation, relative to

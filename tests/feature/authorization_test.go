@@ -2,7 +2,6 @@ package feature_test
 
 import (
 	"fmt"
-	"net/http"
 	"testing"
 
 	"go.laravel.com/auth"
@@ -32,15 +31,26 @@ func suspendTarget(_ testing.TB, firm *tests.Firm) tests.Target {
 	return tests.Target{ID: member.ID, Body: suspension(member.Revision)}
 }
 
+// memberState is what a refused suspension must leave untouched.
+func memberState(t testing.TB, firm *tests.Firm, id int64) any {
+	member, err := model.Find[models.FirmUser](firm.Client.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return member
+}
+
 // The matrix is the whole guest, no-permission, wrong-firm and permitted
 // contract of a route in one row.
 func TestTheMemberRoutesObeyTheSecurityMatrix(t *testing.T) {
 	tests.RunSecurityMatrix(t, []tests.Endpoint{{
 		Name:       "suspend a member",
-		Method:     http.MethodPost,
+		Method:     tests.MethodPost,
 		Path:       "/adm/users/{id}/suspender",
 		Permission: policies.PermissionManageUsers,
 		Create:     suspendTarget,
+		State:      memberState,
 	}})
 }
 

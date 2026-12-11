@@ -157,5 +157,3 @@ func newUser(t testing.TB, client *laraveltest.Client) models.User {
 
 	return *Insert(t, client, &user)
 }
-
-func itoa(n int64) string { return fmt.Sprint(n) }
