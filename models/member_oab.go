@@ -23,7 +23,7 @@ type MemberOABRegistration struct {
 	Number    string    `json:"number"`
 	State     string    `json:"state"`
 	Kind      string    `json:"kind"`
-	Active    bool      `json:"active" db:",default"`
+	Active    bool      `json:"active"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
