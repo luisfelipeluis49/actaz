@@ -321,18 +321,18 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/contact_consent_migration.rs` | 13 | `upgrades_legacy_contacts_across_firms` | CRM | domain |  | `tests/feature/crm_database_test.go::TestUpgradesLegacyContactsAcrossFirms` |
 | `tests/contact_key_rotation.rs` | 18 | `rotates_triage_and_consent_ciphertext_without_changing_evidence` | CRM | domain |  | |
 | `tests/contact_key_rotation.rs` | 81 | `rotates_interaction_summary_and_restores_append_only_guard` | CRM | domain |  | |
-| `tests/court_calendar.rs` | 155 | `seeding_is_idempotent_and_global` | LAW-DEADLINES | domain |  | |
-| `tests/court_calendar.rs` | 188 | `a_new_deadline_skips_the_seeded_tjsp_holidays` | LAW-DEADLINES | contract |  | |
+| `tests/court_calendar.rs` | 155 | `seeding_is_idempotent_and_global` | LAW-DEADLINES | domain | `tests/feature/court_calendar_test.go::TestSeedingIsIdempotentAndGlobal` |  |
+| `tests/court_calendar.rs` | 188 | `a_new_deadline_skips_the_seeded_tjsp_holidays` | LAW-DEADLINES | contract | `tests/feature/court_calendar_test.go::TestANewDeadlineSkipsTheSeededTjspHolidays` |  |
 | `tests/court_calendar.rs` | 216 | `a_revoked_entry_produces_a_pending_review_that_is_never_auto_applied` | LAW-DEADLINES | RBAC 403 | IDOR, contract | |
-| `tests/court_calendar.rs` | 306 | `a_new_entry_proposes_a_later_date_and_dismissal_keeps_the_stored_one` | LAW-DEADLINES | contract |  | |
-| `tests/court_calendar.rs` | 347 | `revising_an_entry_keeps_the_old_revision` | LAW-DEADLINES | 422 |  | |
+| `tests/court_calendar.rs` | 306 | `a_new_entry_proposes_a_later_date_and_dismissal_keeps_the_stored_one` | LAW-DEADLINES | contract | `tests/feature/court_calendar_test.go::TestANewEntryProposesALaterDateAndDismissalKeepsTheStoredOne` |  |
+| `tests/court_calendar.rs` | 347 | `revising_an_entry_keeps_the_old_revision` | LAW-DEADLINES | 422 | `tests/feature/court_calendar_test.go::TestRevisingAnEntryKeepsTheOldRevision` |  |
 | `tests/court_calendar.rs` | 391 | `firm_entries_are_isolated_across_tenants` | LAW-DEADLINES | IDOR | contract | |
-| `tests/court_calendar.rs` | 444 | `global_entries_are_read_only_for_firms` | LAW-DEADLINES | RBAC 403 |  | |
+| `tests/court_calendar.rs` | 444 | `global_entries_are_read_only_for_firms` | LAW-DEADLINES | RBAC 403 | `tests/feature/court_calendar_rules_test.go::TestGlobalEntriesAreReadOnlyForFirms` |  |
 | `tests/court_calendar.rs` | 473 | `calendar_permissions_follow_the_profiles` | LAW-DEADLINES | RBAC 403 | contract | |
-| `tests/court_calendar.rs` | 503 | `entries_require_a_source_and_valid_ranges` | LAW-DEADLINES | 422 |  | |
+| `tests/court_calendar.rs` | 503 | `entries_require_a_source_and_valid_ranges` | LAW-DEADLINES | 422 | `tests/feature/court_calendar_rules_test.go::TestEntriesRequireASourceAndValidRanges` |  |
 | `tests/court_calendar.rs` | 544 | `suggestions_are_approved_or_rejected_per_firm` | LAW-DEADLINES | RBAC 403 | contract | |
-| `tests/court_calendar.rs` | 631 | `unit_entries_apply_only_to_that_unit_and_its_descendants` | LAW-DEADLINES | contract |  | |
-| `tests/court_calendar.rs` | 687 | `outage_entries_record_their_details_and_extend_only_when_they_qualify` | LAW-DEADLINES | 422 |  | |
+| `tests/court_calendar.rs` | 631 | `unit_entries_apply_only_to_that_unit_and_its_descendants` | LAW-DEADLINES | contract | `tests/feature/court_calendar_units_test.go::TestUnitEntriesApplyOnlyToThatUnitAndItsDescendants` |  |
+| `tests/court_calendar.rs` | 687 | `outage_entries_record_their_details_and_extend_only_when_they_qualify` | LAW-DEADLINES | 422 | `tests/feature/court_calendar_units_test.go::TestOutageEntriesRecordTheirDetailsAndExtendOnlyWhenTheyQualify` |  |
 | `tests/court_calendar_2027.rs` | 72 | `a_2027_trf3_deadline_skips_holy_week_and_the_corpus_christi_bridge` | LAW-DEADLINES | domain |  | |
 | `tests/court_calendar_2027.rs` | 90 | `trf3_unit_days_stay_on_their_unit` | LAW-DEADLINES | domain |  | |
 | `tests/court_calendar_2027.rs` | 120 | `a_2027_trt2_deadline_follows_its_portaria` | LAW-DEADLINES | domain |  | |

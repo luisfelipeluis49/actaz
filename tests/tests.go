@@ -110,8 +110,9 @@ func addRoutes(options *laravel.Options, extra func(*routing.Router, *fw.Config)
 
 // baselineSeeders are committed once into each test database copy: global
 // reference data every test may rely on, and nothing that depends on the
-// environment (no demo firm or users, which tests that seed them add).
-func baselineSeeders() []string { return []string{"access-control"} }
+// environment (no demo firm or users, which tests that seed them add). The court
+// calendar is global reference data too: the deadline tests rely on its TJSP holidays.
+func baselineSeeders() []string { return []string{"access-control", "court-calendar"} }
 
 // guardHTTP makes the application's HTTP client dial only this machine.
 func guardHTTP(next func(*httpclient.Client) *httpclient.Client, log *dialLog) func(*httpclient.Client) *httpclient.Client {

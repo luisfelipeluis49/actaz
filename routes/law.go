@@ -4,8 +4,10 @@ import (
 	"go.laravel.com/routing"
 
 	"github.com/luisfelipeluis49/actaz/handlers/calculators"
+	"github.com/luisfelipeluis49/actaz/handlers/calendar"
 	"github.com/luisfelipeluis49/actaz/handlers/cases"
 	"github.com/luisfelipeluis49/actaz/handlers/credentials"
+	"github.com/luisfelipeluis49/actaz/handlers/deadlinereviews"
 	"github.com/luisfelipeluis49/actaz/handlers/jurimetrics"
 	"github.com/luisfelipeluis49/actaz/handlers/stagnation"
 )
@@ -17,6 +19,7 @@ func registerLawRoutes(route *routing.Router) {
 	registerVaultRoutes(route)
 	registerCaseRoutes(route)
 	registerStagnationRoutes(route)
+	registerCalendarRoutes(route)
 	route.Get("/erp/juridico/jurimetria", jurimetrics.Index)
 }
 
@@ -60,4 +63,19 @@ func registerStagnationRoutes(route *routing.Router) {
 	route.Put("/erp/juridico/processos-parados/regras/{id}", stagnation.UpdateRule)
 	route.Delete("/erp/juridico/processos-parados/regras/{id}", stagnation.DestroyRule)
 	route.Put("/erp/juridico/cases/{id}/prazos-legais-paralisacao", stagnation.UpdateStallPeriods)
+}
+
+func registerCalendarRoutes(route *routing.Router) {
+	route.Get("/erp/juridico/calendario", calendar.Index)
+	route.Get("/erp/juridico/calendario/novo", calendar.Create)
+	route.Post("/erp/juridico/calendario", calendar.Store)
+	route.Get("/erp/juridico/calendario/sugestoes", calendar.Suggestions)
+	route.Get("/erp/juridico/calendario/sugestoes/{id}/aprovacao", calendar.ApprovalForm)
+	route.Post("/erp/juridico/calendario/sugestoes/{id}/aprovacao", calendar.Approve)
+	route.Post("/erp/juridico/calendario/sugestoes/{id}/rejeicao", calendar.Reject)
+	route.Get("/erp/juridico/calendario/{id}/editar", calendar.Edit)
+	route.Put("/erp/juridico/calendario/{id}", calendar.Update)
+	route.Post("/erp/juridico/calendario/{id}/revogacao", calendar.Revoke)
+	route.Post("/erp/juridico/prazos/revisoes/{id}/aceite", deadlinereviews.Accept)
+	route.Post("/erp/juridico/prazos/revisoes/{id}/descarte", deadlinereviews.Dismiss)
 }
