@@ -1,11 +1,13 @@
 package feature_test
 
 import (
+	"slices"
 	"testing"
 	"time"
 
 	"go.laravel.com/date"
 	"go.laravel.com/model"
+	"go.laravel.com/webtest"
 
 	"github.com/luisfelipeluis49/actaz/models"
 	"github.com/luisfelipeluis49/actaz/support/courtref"
@@ -151,4 +153,18 @@ func (w calendarWorld) deadlineWith(t testing.TB, trigger date.Date, length int,
 	}
 
 	return row
+}
+
+// wantDeadlineTitles checks the titles of the deadlines on an index page.
+func wantDeadlineTitles(t testing.TB, res *webtest.Response, want ...string) {
+	t.Helper()
+
+	rows := res.Prop[[]map[string]any]("deadlines")
+	got := make([]string, 0, len(rows))
+	for _, row := range rows {
+		got = append(got, row["title"].(string))
+	}
+	if len(got) != len(want) || (len(got) > 0 && !slices.Equal(got, want)) {
+		t.Fatalf("deadlines = %q, want %q", got, want)
+	}
 }

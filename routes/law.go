@@ -8,6 +8,7 @@ import (
 	"github.com/luisfelipeluis49/actaz/handlers/cases"
 	"github.com/luisfelipeluis49/actaz/handlers/credentials"
 	"github.com/luisfelipeluis49/actaz/handlers/deadlinereviews"
+	"github.com/luisfelipeluis49/actaz/handlers/deadlines"
 	"github.com/luisfelipeluis49/actaz/handlers/jurimetrics"
 	"github.com/luisfelipeluis49/actaz/handlers/stagnation"
 )
@@ -20,6 +21,7 @@ func registerLawRoutes(route *routing.Router) {
 	registerCaseRoutes(route)
 	registerStagnationRoutes(route)
 	registerCalendarRoutes(route)
+	registerDeadlineRoutes(route)
 	route.Get("/erp/juridico/jurimetria", jurimetrics.Index)
 }
 
@@ -78,4 +80,11 @@ func registerCalendarRoutes(route *routing.Router) {
 	route.Post("/erp/juridico/calendario/{id}/revogacao", calendar.Revoke)
 	route.Post("/erp/juridico/prazos/revisoes/{id}/aceite", deadlinereviews.Accept)
 	route.Post("/erp/juridico/prazos/revisoes/{id}/descarte", deadlinereviews.Dismiss)
+}
+
+func registerDeadlineRoutes(route *routing.Router) {
+	route.Get("/erp/juridico/prazos", deadlines.Index)
+	route.Get("/erp/juridico/prazos/novo", deadlines.Create)
+	route.Get("/erp/juridico/prazos/calculo", deadlines.Preview)
+	route.Post("/erp/juridico/prazos", deadlines.Store)
 }

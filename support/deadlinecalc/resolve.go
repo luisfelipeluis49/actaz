@@ -2,6 +2,8 @@ package deadlinecalc
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"time"
 
 	"go.laravel.com/date"
@@ -91,4 +93,14 @@ func Dismiss(ctx context.Context, review *models.DeadlineReview, actorID int64) 
 
 func resolve(ctx context.Context, review *models.DeadlineReview, status string, actorID int64) error {
 	return model.Update(ctx, review, db.Values{"status": status, "resolved_by_id": actorID, "resolved_at": time.Now().UTC()})
+}
+
+// DeadlineOf is the deadline a review proposes a date for; false when it is gone.
+func DeadlineOf(ctx context.Context, review models.DeadlineReview) (models.Deadline, bool, error) {
+	d, err := model.Query[models.Deadline]().WhereEq("id", review.DeadlineID).WhereEq("firm_id", review.FirmID).First(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return d, false, nil
+	}
+
+	return d, err == nil, err
 }

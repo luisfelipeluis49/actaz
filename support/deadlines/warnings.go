@@ -179,7 +179,7 @@ func lastCountedDate(trail []Step) (date.Date, bool) {
 // themselves are court-calendar entries seeded from each court's acts; these
 // are the warnings that go with them.
 const (
-	segmentSTF = 1
+	segmentSTF = STFSegment
 	segmentSTJ = 3
 
 	// stfVacation is H4, the text decided in #81 round 2, verbatim.

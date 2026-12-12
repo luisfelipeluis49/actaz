@@ -50,9 +50,9 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `src/http/middleware/mod.rs` | 124 | `secure_upload_accepts_a_header_token_without_fetch_site` | PLATFORM | domain |  | |
 | `src/http/middleware/mod.rs` | 135 | `xsrf_header_decrypts_only_with_its_cookie_name_binding` | PLATFORM | domain |  | |
 | `src/jobs/import_publications.rs` | 60 | `runs_only_in_the_three_oclock_hour_in_sao_paulo` | LAW-PUBS | domain |  | |
-| `src/models/deadline_workflow.rs` | 428 | `every_status_and_action_pair_follows_the_table` | LAW-DEADLINES | domain |  | |
-| `src/models/deadline_workflow.rs` | 452 | `completed_is_terminal_and_filed_cannot_be_reassigned` | LAW-DEADLINES | domain |  | |
-| `src/models/deadline_workflow.rs` | 460 | `new_deadlines_start_in_triage_without_an_assignee` | LAW-DEADLINES | domain |  | |
+| `src/models/deadline_workflow.rs` | 428 | `every_status_and_action_pair_follows_the_table` | LAW-DEADLINES | domain | `models/deadline_workflow_test.go::TestEveryStatusAndActionPairFollowsTheTable` |  |
+| `src/models/deadline_workflow.rs` | 452 | `completed_is_terminal_and_filed_cannot_be_reassigned` | LAW-DEADLINES | domain | `models/deadline_workflow_test.go::TestCompletedIsTerminalAndFiledCannotBeReassigned` |  |
+| `src/models/deadline_workflow.rs` | 460 | `new_deadlines_start_in_triage_without_an_assignee` | LAW-DEADLINES | domain | `models/deadline_workflow_test.go::TestNewDeadlinesStartInTriageWithoutAnAssignee` |  |
 | `src/services/calculators/fixed.rs` | 93 | `parses_pt_br_percentages_into_ppm` | LAW-CASES | domain | `support/calculators/fixed_test.go::TestParsesPtBrPercentagesIntoPpm` |  |
 | `src/services/calculators/fixed.rs` | 102 | `rejects_malformed_percentages` | LAW-CASES | domain | `support/calculators/fixed_test.go::TestRejectsMalformedPercentages` |  |
 | `src/services/calculators/fixed.rs` | 109 | `rounds_exact_half_up_and_below` | LAW-CASES | domain | `support/calculators/fixed_test.go::TestRoundsExactHalfUpAndBelow` |  |
@@ -547,17 +547,17 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/deadline_workflow.rs` | 793 | `new_deadlines_without_an_assignee_land_in_triage_and_the_list_filters_by_status` | LAW-DEADLINES | contract |  | |
 | `tests/deadline_workflow.rs` | 898 | `the_filer_cannot_return_their_own_filing` | LAW-DEADLINES | 422 |  | |
 | `tests/deadline_workflow.rs` | 922 | `sealing_a_case_reencrypts_proof_metadata_without_changing_vault_ciphertext` | LAW-DEADLINES | contract |  | |
-| `tests/deadlines.rs` | 102 | `storing_a_deadline_runs_the_engine_and_keeps_the_trail` | LAW-DEADLINES | contract |  | |
-| `tests/deadlines.rs` | 166 | `index_lists_only_open_deadlines_of_the_firm` | LAW-DEADLINES | contract |  | |
-| `tests/deadlines.rs` | 206 | `guests_and_users_without_permission_are_rejected` | LAW-DEADLINES | RBAC 403 |  | |
-| `tests/deadlines.rs` | 244 | `another_firms_cases_and_deadlines_are_not_found` | LAW-DEADLINES | IDOR |  | |
-| `tests/deadlines.rs` | 274 | `assignee_must_belong_to_the_firm` | LAW-DEADLINES | 422 |  | |
-| `tests/deadlines.rs` | 291 | `invalid_rule_combinations_return_field_errors` | LAW-DEADLINES | 422 |  | |
-| `tests/deadlines.rs` | 330 | `preview_returns_the_calculation_without_storing` | LAW-DEADLINES | contract |  | |
+| `tests/deadlines.rs` | 102 | `storing_a_deadline_runs_the_engine_and_keeps_the_trail` | LAW-DEADLINES | contract | `tests/feature/deadlines_test.go::TestStoringADeadlineRunsTheEngineAndKeepsTheTrail` |  |
+| `tests/deadlines.rs` | 166 | `index_lists_only_open_deadlines_of_the_firm` | LAW-DEADLINES | contract | `tests/feature/deadlines_test.go::TestIndexListsOnlyOpenDeadlinesOfTheFirm` |  |
+| `tests/deadlines.rs` | 206 | `guests_and_users_without_permission_are_rejected` | LAW-DEADLINES | RBAC 403 | `tests/feature/deadlines_rules_test.go::TestGuestsAndUsersWithoutPermissionAreRejected` |  |
+| `tests/deadlines.rs` | 244 | `another_firms_cases_and_deadlines_are_not_found` | LAW-DEADLINES | IDOR | `tests/feature/deadlines_rules_test.go::TestAnotherFirmsCasesAndDeadlinesAreNotFound` |  |
+| `tests/deadlines.rs` | 274 | `assignee_must_belong_to_the_firm` | LAW-DEADLINES | 422 | `tests/feature/deadlines_rules_test.go::TestAssigneeMustBelongToTheFirm` |  |
+| `tests/deadlines.rs` | 291 | `invalid_rule_combinations_return_field_errors` | LAW-DEADLINES | 422 | `tests/feature/deadlines_rules_test.go::TestInvalidRuleCombinationsReturnFieldErrors` |  |
+| `tests/deadlines.rs` | 330 | `preview_returns_the_calculation_without_storing` | LAW-DEADLINES | contract | `tests/feature/deadlines_rules_test.go::TestPreviewReturnsTheCalculationWithoutStoring` |  |
 | `tests/deadlines.rs` | 359 | `completing_a_deadline_needs_a_filed_proof_and_logs_it` | LAW-DEADLINES | 422 | contract | |
-| `tests/deadlines.rs` | 390 | `create_form_offers_only_the_firms_cases_that_are_not_closed` | LAW-DEADLINES | contract |  | |
-| `tests/deadlines.rs` | 423 | `the_page_json_payload_is_accepted` | LAW-DEADLINES | contract |  | |
-| `tests/deadlines.rs` | 479 | `substantive_deadlines_store_their_nature_and_default_to_judicial` | LAW-DEADLINES | contract |  | |
+| `tests/deadlines.rs` | 390 | `create_form_offers_only_the_firms_cases_that_are_not_closed` | LAW-DEADLINES | contract | `tests/feature/deadlines_rules_test.go::TestCreateFormOffersOnlyTheFirmsCasesThatAreNotClosed` |  |
+| `tests/deadlines.rs` | 423 | `the_page_json_payload_is_accepted` | LAW-DEADLINES | contract | `tests/feature/deadlines_rules_test.go::TestThePageJSONPayloadIsAccepted` |  |
+| `tests/deadlines.rs` | 479 | `substantive_deadlines_store_their_nature_and_default_to_judicial` | LAW-DEADLINES | contract | `tests/feature/deadlines_nature_test.go::TestSubstantiveDeadlinesStoreTheirNatureAndDefaultToJudicial` |  |
 | `tests/djen_source.rs` | 54 | `queries_by_oab_number_and_state_with_pages_of_100` | LAW-PUBS | domain |  | |
 | `tests/djen_source.rs` | 85 | `queries_by_cnj_number` | LAW-PUBS | domain |  | |
 | `tests/djen_source.rs` | 104 | `follows_pages_until_count_is_reached` | LAW-PUBS | domain |  | |
