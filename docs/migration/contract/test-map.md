@@ -128,9 +128,9 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `src/services/publications/freshness.rs` | 298 | `parses_brazilian_dates_only` | LAW-PUBS | domain |  | |
 | `src/services/publications/import.rs` | 599 | `the_recheck_window_spans_three_business_days` | LAW-PUBS | domain |  | |
 | `src/services/publications/import.rs` | 609 | `consecutive_weekly_case_catch_ups_leave_no_gap` | LAW-PUBS | domain |  | |
-| `src/services/publications/mod.rs` | 262 | `strips_tags_and_decodes_entities` | LAW-PUBS | domain |  | |
-| `src/services/publications/mod.rs` | 268 | `keeps_unknown_entities_and_bare_ampersands` | LAW-PUBS | domain |  | |
-| `src/services/publications/mod.rs` | 273 | `redacts_query_keys` | LAW-PUBS | domain |  | |
+| `src/services/publications/mod.rs` | 262 | `strips_tags_and_decodes_entities` | LAW-PUBS | domain | `support/publications/source_test.go::TestStripsTagsAndDecodesEntities` |  |
+| `src/services/publications/mod.rs` | 268 | `keeps_unknown_entities_and_bare_ampersands` | LAW-PUBS | domain | `support/publications/source_test.go::TestKeepsUnknownEntitiesAndBareAmpersands` |  |
+| `src/services/publications/mod.rs` | 273 | `redacts_query_keys` | LAW-PUBS | domain | `support/publications/source_test.go::TestRedactsQueryKeys` |  |
 | `src/services/publications/rate_limiter.rs` | 190 | `requests_with_budget_left_do_not_wait` | LAW-PUBS | domain |  | |
 | `src/services/publications/rate_limiter.rs` | 201 | `waits_sixty_seconds_after_a_429_as_the_djen_spec_advises` | LAW-PUBS | domain |  | |
 | `src/services/publications/rate_limiter.rs` | 211 | `waits_when_x_ratelimit_remaining_reaches_zero` | LAW-PUBS | domain |  | |
@@ -1037,18 +1037,18 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/publication_reviews.rs` | 740 | `a_corrected_communication_keeps_the_original_date_and_offers_the_corrected_one` | LAW-PUBS | contract |  | |
 | `tests/publication_reviews.rs` | 770 | `a_cancelled_communication_offers_no_corrected_date_and_changes_nothing` | LAW-PUBS | contract |  | |
 | `tests/publication_reviews.rs` | 792 | `only_availability_triggered_deadlines_get_a_corrected_date` | LAW-PUBS | contract |  | |
-| `tests/publications.rs` | 130 | `guests_are_redirected_to_login` | LAW-PUBS | contract |  | |
-| `tests/publications.rs` | 138 | `the_inbox_lists_only_the_firms_publications` | LAW-PUBS | contract |  | |
-| `tests/publications.rs` | 163 | `each_inbox_filter_selects_its_own_set` | LAW-PUBS | contract |  | |
-| `tests/publications.rs` | 215 | `the_detail_shows_plain_text_and_marks_the_publication_seen` | LAW-PUBS | contract |  | |
-| `tests/publications.rs` | 238 | `other_firms_publications_are_not_found` | LAW-PUBS | IDOR |  | |
-| `tests/publications.rs` | 271 | `linking_to_a_case_marks_it_matched_by_hand` | LAW-PUBS | contract |  | |
-| `tests/publications.rs` | 295 | `another_firms_case_cannot_be_linked` | LAW-PUBS | 422 |  | |
-| `tests/publications.rs` | 311 | `dismissing_needs_a_reason_and_can_be_undone` | LAW-PUBS | 422 |  | |
-| `tests/publications.rs` | 344 | `a_deadline_from_a_publication_runs_the_engine_from_the_availability_date` | LAW-PUBS | contract |  | |
-| `tests/publications.rs` | 424 | `deadlines_need_a_linked_active_publication` | LAW-PUBS | 422 |  | |
-| `tests/publications.rs` | 463 | `viewers_cannot_triage` | LAW-PUBS | RBAC 403 |  | |
-| `tests/publications.rs` | 486 | `the_inbox_works_for_a_firm_without_cases` | LAW-PUBS | contract |  | |
+| `tests/publications.rs` | 130 | `guests_are_redirected_to_login` | LAW-PUBS | contract | `tests/feature/legal_cases_test.go::TestGuestsAreRedirectedToLogin` | `tests/feature/publications_test.go::TestPublicationsGuestsAreRedirectedToLogin` |  |
+| `tests/publications.rs` | 138 | `the_inbox_lists_only_the_firms_publications` | LAW-PUBS | contract | `tests/feature/publications_test.go::TestTheInboxListsOnlyTheFirmsPublications` |  |
+| `tests/publications.rs` | 163 | `each_inbox_filter_selects_its_own_set` | LAW-PUBS | contract | `tests/feature/publications_test.go::TestEachInboxFilterSelectsItsOwnSet` |  |
+| `tests/publications.rs` | 215 | `the_detail_shows_plain_text_and_marks_the_publication_seen` | LAW-PUBS | contract |  | `tests/feature/publications_test.go::TestThePublicationDetailShowsPlainTextAndMarksItSeen` |  |
+| `tests/publications.rs` | 238 | `other_firms_publications_are_not_found` | LAW-PUBS | IDOR | `tests/feature/publications_triage_test.go::TestOtherFirmsPublicationsAreNotFound` |  |
+| `tests/publications.rs` | 271 | `linking_to_a_case_marks_it_matched_by_hand` | LAW-PUBS | contract | `tests/feature/publications_triage_test.go::TestLinkingToACaseMarksItMatchedByHand` |  |
+| `tests/publications.rs` | 295 | `another_firms_case_cannot_be_linked` | LAW-PUBS | 422 | `tests/feature/publications_triage_test.go::TestAnotherFirmsCaseCannotBeLinked` |  |
+| `tests/publications.rs` | 311 | `dismissing_needs_a_reason_and_can_be_undone` | LAW-PUBS | 422 | `tests/feature/publications_triage_test.go::TestDismissingNeedsAReasonAndCanBeUndone` |  |
+| `tests/publications.rs` | 344 | `a_deadline_from_a_publication_runs_the_engine_from_the_availability_date` | LAW-PUBS | contract | `tests/feature/publications_triage_test.go::TestADeadlineFromAPublicationRunsTheEngineFromTheAvailabilityDate` |  |
+| `tests/publications.rs` | 424 | `deadlines_need_a_linked_active_publication` | LAW-PUBS | 422 |  | `tests/feature/publications_triage_test.go::TestPublicationDeadlinesNeedALinkedActivePublication` |  |
+| `tests/publications.rs` | 463 | `viewers_cannot_triage` | LAW-PUBS | RBAC 403 |  | `tests/feature/publications_triage_test.go::TestPublicationViewersCannotTriage` |  |
+| `tests/publications.rs` | 486 | `the_inbox_works_for_a_firm_without_cases` | LAW-PUBS | contract | `tests/feature/publications_triage_test.go::TestTheInboxWorksForAFirmWithoutCases` |  |
 | `tests/publications_import.rs` | 91 | `matches_by_cnj_number_first_then_by_oab_pair` | LAW-PUBS | domain |  | |
 | `tests/publications_import.rs` | 117 | `publication_date_is_the_first_business_day_after_availability` | LAW-PUBS | domain |  | |
 | `tests/publications_import.rs` | 136 | `items_matching_nothing_leave_no_trace` | LAW-PUBS | contract |  | |
