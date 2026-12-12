@@ -124,3 +124,39 @@ type DeadlineReview struct {
 
 // TableName is the plural table's real name.
 func (DeadlineReview) TableName() string { return "deadline_reviews" }
+
+// WorkflowAction is a step of the work workflow.
+type WorkflowAction string
+
+// The workflow actions.
+const (
+	ActionAssign  WorkflowAction = "assign"
+	ActionStart   WorkflowAction = "start"
+	ActionFile    WorkflowAction = "file"
+	ActionApprove WorkflowAction = "approve"
+	ActionReturn  WorkflowAction = "return"
+)
+
+// Label is the pt-BR name of the status.
+func (s WorkflowStatus) Label() string {
+	return map[WorkflowStatus]string{
+		WorkflowTriage: "Em triagem", WorkflowAssigned: "Atribuído", WorkflowInProgress: "Em andamento",
+		WorkflowFiled: "Protocolado", WorkflowCompleted: "Cumprido",
+	}[s]
+}
+
+// workflowTable is the state machine: the status after an action, by status.
+var workflowTable = map[WorkflowStatus]map[WorkflowAction]WorkflowStatus{
+	WorkflowTriage:     {ActionAssign: WorkflowAssigned},
+	WorkflowAssigned:   {ActionAssign: WorkflowAssigned, ActionStart: WorkflowInProgress},
+	WorkflowInProgress: {ActionAssign: WorkflowInProgress, ActionFile: WorkflowFiled},
+	WorkflowFiled:      {ActionApprove: WorkflowCompleted, ActionReturn: WorkflowInProgress},
+}
+
+// After is the status after the action, or false when the action is not allowed
+// from this status.
+func (s WorkflowStatus) After(action WorkflowAction) (WorkflowStatus, bool) {
+	next, ok := workflowTable[s][action]
+
+	return next, ok
+}

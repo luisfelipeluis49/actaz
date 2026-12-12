@@ -109,29 +109,30 @@ type Confidentiality struct {
 // monitoring, portal publications, deadlines) stay empty until their module is
 // ported.
 type Dossier struct {
-	Firm                 models.Firm     `json:"firm"`
-	CanManagePortal      bool            `json:"can_manage_portal"`
-	PortalEnabled        bool            `json:"portal_enabled"`
-	PortalStatusSummary  *string         `json:"portal_status_summary"`
-	PortalPublications   []any           `json:"portal_publications"`
-	Confidentiality      Confidentiality `json:"confidentiality"`
-	CanManage            bool            `json:"can_manage"`
-	CanLogExpenses       bool            `json:"can_log_expenses"`
-	CanViewFees          bool            `json:"can_view_fees"`
-	CanValidateDocuments bool            `json:"can_validate_documents"`
-	AIValidationEnabled  bool            `json:"ai_validation_enabled"`
-	DocumentKinds        []any           `json:"document_expected_kinds"`
-	DocumentRequirements []any           `json:"document_requirements"`
-	CaseContacts         []any           `json:"case_contacts"`
-	CaseVaultDocuments   []any           `json:"case_vault_documents"`
-	PracticeAreas        []SelectOption  `json:"practice_areas"`
-	LegalCase            CaseView        `json:"legal_case"`
-	Client               *Client         `json:"client"`
-	Responsible          *Person         `json:"responsible"`
-	Deadlines            []DeadlineRow   `json:"deadlines"`
-	Tasks                []TaskRow       `json:"tasks"`
-	Activity             []ActivityRow   `json:"activity"`
-	StallPeriods         *StallPeriods   `json:"stall_periods"`
+	Firm                 models.Firm        `json:"firm"`
+	CanManagePortal      bool               `json:"can_manage_portal"`
+	PortalEnabled        bool               `json:"portal_enabled"`
+	PortalStatusSummary  *string            `json:"portal_status_summary"`
+	PortalPublications   []any              `json:"portal_publications"`
+	Confidentiality      Confidentiality    `json:"confidentiality"`
+	CanManage            bool               `json:"can_manage"`
+	CanLogExpenses       bool               `json:"can_log_expenses"`
+	CanViewFees          bool               `json:"can_view_fees"`
+	CanValidateDocuments bool               `json:"can_validate_documents"`
+	AIValidationEnabled  bool               `json:"ai_validation_enabled"`
+	DocumentKinds        []any              `json:"document_expected_kinds"`
+	DocumentRequirements []any              `json:"document_requirements"`
+	CaseContacts         []any              `json:"case_contacts"`
+	CaseVaultDocuments   []any              `json:"case_vault_documents"`
+	PracticeAreas        []SelectOption     `json:"practice_areas"`
+	LegalCase            CaseView           `json:"legal_case"`
+	Client               *Client            `json:"client"`
+	Responsible          *Person            `json:"responsible"`
+	Deadlines            []DeadlineRow      `json:"deadlines"`
+	Tasks                []TaskRow          `json:"tasks"`
+	Activity             []ActivityRow      `json:"activity"`
+	StallPeriods         *StallPeriods      `json:"stall_periods"`
+	CourtEvents          CourtEventsSection `json:"court_events"`
 }
 
 // Component is the page file under resources/js/pages.

@@ -35,6 +35,9 @@ const maxWalkDays = 20_000
 // MaxLength is the longest deadline the engine accepts, in its own unit.
 const MaxLength = 3_650
 
+// STFSegment is the CNJ segment (J) of the Supremo Tribunal Federal.
+const STFSegment = 1
+
 // maxYear and minYear are the supported calendar range (the Rust engine's
 // civil-date range, kept so stored calculations stay reproducible).
 const (

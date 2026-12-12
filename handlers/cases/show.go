@@ -10,6 +10,7 @@ import (
 	"go.laravel.com/model"
 	"go.laravel.com/web"
 
+	"github.com/luisfelipeluis49/actaz/handlers/courtevents"
 	"github.com/luisfelipeluis49/actaz/handlers/stagnation"
 	"github.com/luisfelipeluis49/actaz/http/pages"
 	"github.com/luisfelipeluis49/actaz/models"
@@ -100,7 +101,18 @@ func related(r *web.Request, row *models.LegalCase, page pages.Dossier) (pages.D
 	if page.Activity, err = timeline(r, row); err != nil {
 		return page, err
 	}
-	page.StallPeriods, err = stagnation.DossierSection(r, row)
+
+	return withSections(r, row, page)
+}
+
+// withSections adds the sections other modules own: stall periods, hearings and
+// expert examinations.
+func withSections(r *web.Request, row *models.LegalCase, page pages.Dossier) (pages.Dossier, error) {
+	var err error
+	if page.StallPeriods, err = stagnation.DossierSection(r, row); err != nil {
+		return page, err
+	}
+	page.CourtEvents, err = courtevents.DossierSection(r, row)
 
 	return page, err
 }

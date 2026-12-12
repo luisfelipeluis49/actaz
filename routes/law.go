@@ -6,8 +6,10 @@ import (
 	"github.com/luisfelipeluis49/actaz/handlers/calculators"
 	"github.com/luisfelipeluis49/actaz/handlers/calendar"
 	"github.com/luisfelipeluis49/actaz/handlers/cases"
+	"github.com/luisfelipeluis49/actaz/handlers/courtevents"
 	"github.com/luisfelipeluis49/actaz/handlers/credentials"
 	"github.com/luisfelipeluis49/actaz/handlers/deadlinereviews"
+	"github.com/luisfelipeluis49/actaz/handlers/deadlines"
 	"github.com/luisfelipeluis49/actaz/handlers/jurimetrics"
 	"github.com/luisfelipeluis49/actaz/handlers/stagnation"
 )
@@ -20,6 +22,8 @@ func registerLawRoutes(route *routing.Router) {
 	registerCaseRoutes(route)
 	registerStagnationRoutes(route)
 	registerCalendarRoutes(route)
+	registerDeadlineRoutes(route)
+	registerCourtEventRoutes(route)
 	route.Get("/erp/juridico/jurimetria", jurimetrics.Index)
 }
 
@@ -78,4 +82,23 @@ func registerCalendarRoutes(route *routing.Router) {
 	route.Post("/erp/juridico/calendario/{id}/revogacao", calendar.Revoke)
 	route.Post("/erp/juridico/prazos/revisoes/{id}/aceite", deadlinereviews.Accept)
 	route.Post("/erp/juridico/prazos/revisoes/{id}/descarte", deadlinereviews.Dismiss)
+}
+
+func registerDeadlineRoutes(route *routing.Router) {
+	route.Get("/erp/juridico/prazos", deadlines.Index)
+	route.Get("/erp/juridico/prazos/novo", deadlines.Create)
+	route.Get("/erp/juridico/prazos/calculo", deadlines.Preview)
+	route.Post("/erp/juridico/prazos", deadlines.Store)
+}
+
+func registerCourtEventRoutes(route *routing.Router) {
+	route.Get("/erp/juridico/audiencias-pericias", courtevents.Index)
+	route.Post("/erp/juridico/audiencias", courtevents.StoreHearing)
+	route.Put("/erp/juridico/audiencias/{id}", courtevents.UpdateHearing)
+	route.Delete("/erp/juridico/audiencias/{id}", courtevents.DestroyHearing)
+	route.Post("/erp/juridico/audiencias/{id}/prazos", courtevents.StoreHearingDeadline)
+	route.Post("/erp/juridico/pericias", courtevents.StoreExamination)
+	route.Put("/erp/juridico/pericias/{id}", courtevents.UpdateExamination)
+	route.Delete("/erp/juridico/pericias/{id}", courtevents.DestroyExamination)
+	route.Post("/erp/juridico/pericias/{id}/prazos", courtevents.StoreExaminationDeadline)
 }
