@@ -11,6 +11,7 @@ import (
 	"github.com/luisfelipeluis49/actaz/handlers/deadlinereviews"
 	"github.com/luisfelipeluis49/actaz/handlers/deadlines"
 	"github.com/luisfelipeluis49/actaz/handlers/jurimetrics"
+	"github.com/luisfelipeluis49/actaz/handlers/publications"
 	"github.com/luisfelipeluis49/actaz/handlers/stagnation"
 )
 
@@ -24,6 +25,7 @@ func registerLawRoutes(route *routing.Router) {
 	registerCalendarRoutes(route)
 	registerDeadlineRoutes(route)
 	registerCourtEventRoutes(route)
+	registerPublicationRoutes(route)
 	route.Get("/erp/juridico/jurimetria", jurimetrics.Index)
 }
 
@@ -101,4 +103,13 @@ func registerCourtEventRoutes(route *routing.Router) {
 	route.Put("/erp/juridico/pericias/{id}", courtevents.UpdateExamination)
 	route.Delete("/erp/juridico/pericias/{id}", courtevents.DestroyExamination)
 	route.Post("/erp/juridico/pericias/{id}/prazos", courtevents.StoreExaminationDeadline)
+}
+
+func registerPublicationRoutes(route *routing.Router) {
+	route.Get("/erp/juridico/publicacoes", publications.Index)
+	route.Get("/erp/juridico/publicacoes/{id}", publications.Show)
+	route.Post("/erp/juridico/publicacoes/{id}/processo", publications.Link)
+	route.Post("/erp/juridico/publicacoes/{id}/descarte", publications.Dismiss)
+	route.Delete("/erp/juridico/publicacoes/{id}/descarte", publications.Restore)
+	route.Post("/erp/juridico/publicacoes/{id}/prazos", publications.StoreDeadline)
 }

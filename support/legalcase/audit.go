@@ -12,6 +12,8 @@ import (
 const (
 	SurfaceDossier  = "dossier"
 	SurfaceCaseEdit = "case_edit"
+	// SurfacePublication is a publication linked to a sealed case being opened.
+	SurfacePublication = "publication"
 )
 
 // RecordView logs one view of a sealed case by the user: ids, a surface name
