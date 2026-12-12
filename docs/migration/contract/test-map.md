@@ -521,11 +521,11 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/deadline_engine_round2.rs` | 522 | `stf_portal_trigger_warns_about_personal_intimation` | LAW-DEADLINES | domain | `support/deadlines/round2_test.go::TestSTFPortalTriggerWarnsAboutPersonalIntimation` |  |
 | `tests/deadline_engine_round2.rs` | 539 | `stj_july_vacation_has_its_own_warning` | LAW-DEADLINES | domain | `support/deadlines/round2_test.go::TestSTJJulyVacationHasItsOwnWarning` |  |
 | `tests/deadline_engine_round2.rs` | 561 | `vacation_windows` | LAW-DEADLINES | domain | `support/deadlines/round2_test.go::TestVacationWindows` |  |
-| `tests/deadline_round2_http.rs` | 133 | `an_instruction_hearing_creates_the_art_477_report_deadline` | LAW-DEADLINES | contract |  | |
-| `tests/deadline_round2_http.rs` | 180 | `the_art_334_deadline_skips_the_recess_backwards` | LAW-DEADLINES | contract |  | |
-| `tests/deadline_round2_http.rs` | 204 | `a_preset_must_match_the_hearing_type_and_the_hearing_must_stand` | LAW-DEADLINES | 422 |  | |
+| `tests/deadline_round2_http.rs` | 133 | `an_instruction_hearing_creates_the_art_477_report_deadline` | LAW-DEADLINES | contract | `tests/feature/court_event_presets_test.go::TestAnInstructionHearingCreatesTheArt477ReportDeadline` |  |
+| `tests/deadline_round2_http.rs` | 180 | `the_art_334_deadline_skips_the_recess_backwards` | LAW-DEADLINES | contract | `tests/feature/court_event_presets_test.go::TestTheArt334DeadlineSkipsTheRecessBackwards` |  |
+| `tests/deadline_round2_http.rs` | 204 | `a_preset_must_match_the_hearing_type_and_the_hearing_must_stand` | LAW-DEADLINES | 422 | `tests/feature/court_event_presets_test.go::TestAPresetMustMatchTheHearingTypeAndTheHearingMustStand` |  |
 | `tests/deadline_round2_http.rs` | 238 | `hearing_presets_need_permission_and_stay_in_the_firm` | LAW-DEADLINES | RBAC 403 | IDOR | |
-| `tests/deadline_round2_http.rs` | 281 | `a_sealed_cases_hearing_is_not_found_for_non_members` | LAW-DEADLINES | IDOR |  | |
+| `tests/deadline_round2_http.rs` | 281 | `a_sealed_cases_hearing_is_not_found_for_non_members` | LAW-DEADLINES | IDOR | `tests/feature/court_event_presets_test.go::TestASealedCasesHearingIsNotFoundForNonMembers` |  |
 | `tests/deadline_round2_http.rs` | 327 | `time_zones_come_from_the_unit_then_the_court_then_sao_paulo` | LAW-DEADLINES | domain |  | |
 | `tests/deadline_round2_http.rs` | 370 | `reseeding_keeps_zones_and_entries_without_duplicates` | LAW-DEADLINES | domain |  | |
 | `tests/deadline_round2_http.rs` | 392 | `a_filing_in_campo_grande_is_read_in_campo_grande_time` | LAW-DEADLINES | contract |  | |
@@ -879,19 +879,19 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/ged_lifecycle.rs` | 861 | `due_documents_redact_inaccessible_confidencial_and_sigiloso_titles` | DOCS | contract |  | |
 | `tests/ged_lifecycle.rs` | 930 | `small_firm_single_approver_logs_sod_small_firm_relaxed` | DOCS | domain |  | |
 | `tests/ged_lifecycle.rs` | 987 | `rotate_keys_preserves_multiversion_titles_and_content` | DOCS | domain |  | |
-| `tests/hearings.rs` | 169 | `hearings_are_created_in_utc_updated_and_deleted_with_activity` | LAW-DEADLINES | contract |  | |
-| `tests/hearings.rs` | 248 | `hearing_validation_messages_are_in_portuguese` | LAW-DEADLINES | 422 |  | |
-| `tests/hearings.rs` | 306 | `expert_examinations_store_fees_in_cents_and_log_status_changes` | LAW-DEADLINES | contract |  | |
-| `tests/hearings.rs` | 360 | `expert_examination_validation_messages_are_in_portuguese` | LAW-DEADLINES | 422 |  | |
-| `tests/hearings.rs` | 385 | `the_dialog_json_payloads_with_blank_optionals_are_accepted` | LAW-DEADLINES | contract |  | |
-| `tests/hearings.rs` | 444 | `members_without_case_management_can_read_but_not_write` | LAW-DEADLINES | RBAC 403 | contract | |
-| `tests/hearings.rs` | 506 | `another_firms_records_return_404_and_are_never_listed` | LAW-DEADLINES | IDOR | 422, contract | |
-| `tests/hearings.rs` | 611 | `the_page_lists_upcoming_items_across_cases_with_filters` | LAW-DEADLINES | contract |  | |
-| `tests/hearings.rs` | 690 | `the_case_dossier_shows_its_hearings_and_examinations` | LAW-DEADLINES | contract |  | |
-| `tests/hearings.rs` | 745 | `hearings_and_examinations_appear_on_the_agenda_week_and_list_views` | LAW-DEADLINES | contract |  | |
-| `tests/hearings.rs` | 858 | `art_465_deadline_is_created_through_the_engine` | LAW-DEADLINES | contract |  | |
-| `tests/hearings.rs` | 922 | `art_477_deadline_supports_doubling_and_keeps_its_citation` | LAW-DEADLINES | 422 |  | |
-| `tests/hearings.rs` | 972 | `a_firm_without_cases_gets_an_empty_page` | LAW-DEADLINES | contract |  | |
+| `tests/hearings.rs` | 169 | `hearings_are_created_in_utc_updated_and_deleted_with_activity` | LAW-DEADLINES | contract | `tests/feature/court_events_test.go::TestHearingsAreCreatedInUtcUpdatedAndDeletedWithActivity` |  |
+| `tests/hearings.rs` | 248 | `hearing_validation_messages_are_in_portuguese` | LAW-DEADLINES | 422 | `tests/feature/court_events_test.go::TestHearingValidationMessagesAreInPortuguese` |  |
+| `tests/hearings.rs` | 306 | `expert_examinations_store_fees_in_cents_and_log_status_changes` | LAW-DEADLINES | contract | `tests/feature/court_events_test.go::TestExpertExaminationsStoreFeesInCentsAndLogStatusChanges` |  |
+| `tests/hearings.rs` | 360 | `expert_examination_validation_messages_are_in_portuguese` | LAW-DEADLINES | 422 | `tests/feature/court_events_test.go::TestExpertExaminationValidationMessagesAreInPortuguese` |  |
+| `tests/hearings.rs` | 385 | `the_dialog_json_payloads_with_blank_optionals_are_accepted` | LAW-DEADLINES | contract | `tests/feature/court_events_test.go::TestTheDialogJsonPayloadsWithBlankOptionalsAreAccepted` |  |
+| `tests/hearings.rs` | 444 | `members_without_case_management_can_read_but_not_write` | LAW-DEADLINES | RBAC 403 | contract | `tests/feature/court_events_access_test.go::TestMembersWithoutCaseManagementCanReadButNotWrite` |
+| `tests/hearings.rs` | 506 | `another_firms_records_return_404_and_are_never_listed` | LAW-DEADLINES | IDOR | 422, contract | `tests/feature/court_events_access_test.go::TestAnotherFirmsRecordsReturn404AndAreNeverListed` |
+| `tests/hearings.rs` | 611 | `the_page_lists_upcoming_items_across_cases_with_filters` | LAW-DEADLINES | contract | `tests/feature/court_events_access_test.go::TestThePageListsUpcomingItemsAcrossCasesWithFilters` |  |
+| `tests/hearings.rs` | 690 | `the_case_dossier_shows_its_hearings_and_examinations` | LAW-DEADLINES | contract | `tests/feature/court_events_access_test.go::TestTheCaseDossierShowsItsHearingsAndExaminations` |  |
+| `tests/hearings.rs` | 745 | `hearings_and_examinations_appear_on_the_agenda_week_and_list_views` | LAW-DEADLINES | contract |  | `tests/feature/agenda_events_test.go::TestHearingsExaminationsAndReviewsAppearOnTheAgenda` |
+| `tests/hearings.rs` | 858 | `art_465_deadline_is_created_through_the_engine` | LAW-DEADLINES | contract | `tests/feature/court_event_deadlines_test.go::TestArt465DeadlineIsCreatedThroughTheEngine` |  |
+| `tests/hearings.rs` | 922 | `art_477_deadline_supports_doubling_and_keeps_its_citation` | LAW-DEADLINES | 422 | `tests/feature/court_event_deadlines_test.go::TestArt477DeadlineSupportsDoublingAndKeepsItsCitation` |  |
+| `tests/hearings.rs` | 972 | `a_firm_without_cases_gets_an_empty_page` | LAW-DEADLINES | contract | `tests/feature/court_events_access_test.go::TestAFirmWithoutCasesGetsAnEmptyPage` |  |
 | `tests/jurimetrics.rs` | 106 | `outcome_edit_needs_case_edit_permission` | LAW-CASES | RBAC 403 | `tests/feature/case_outcomes_test.go::TestOutcomeEditNeedsCaseEditPermission` |  |
 | `tests/jurimetrics.rs` | 125 | `outcome_is_saved_with_revision_and_activity_without_values` | LAW-CASES | contract | `tests/feature/case_outcomes_test.go::TestOutcomeIsSavedWithRevisionAndActivityWithoutValues` |  |
 | `tests/jurimetrics.rs` | 188 | `a_stale_tab_is_refused_with_409` | LAW-CASES | contract | `tests/feature/case_outcomes_test.go::TestAStaleTabIsRefusedWith409` |  |

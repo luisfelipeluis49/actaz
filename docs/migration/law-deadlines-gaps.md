@@ -27,6 +27,15 @@ Rule version of the engine is unchanged: `2026-12-04.7`.
 - Deadline details page and the work workflow (assign, start, file with proof, double-check, return, `/conclusao`):
   filing proofs are stored in the Vault, so they follow DOCS (#287). The state machine itself is ported and tested.
 - The `publication_reviews` prop of the deadline list is an empty list until LAW-PUBS (#283) lands.
-- Hearings and expert examinations with their deadlines.
 - The TJSP calendar importer and its job, and the 2027 seed tests (the Go seeder never revises a row, so the
   "reseeding turns suggestions into revisions" tests of Rust have no Go counterpart until the importer lands).
+
+## Hearings and expert examinations (ported)
+
+- `Erp/Law/Hearings/Index`, the dialogs, the derived deadlines and the dossier's `court_events` section are in
+  `handlers/courtevents`. A hearing or examination of a case the member may not see answers 404 (sealed cases, #28).
+- The hearing and expert-examination rules (`models.HearingRules`, `models.ExaminationRules`) are static tables; the
+  engine counts every date (AGENTS.md rule 5).
+- Not yet covered: the time-zone tests (`time_zones_come_from_the_unit_then_the_court_then_sao_paulo`,
+  `a_filing_in_campo_grande_is_read_in_campo_grande_time`) and `a_new_closure_before_a_hearing_proposes_an_earlier_backward_date`
+  need the court-unit seeder and the TJSP importer.
