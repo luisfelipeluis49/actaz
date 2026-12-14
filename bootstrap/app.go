@@ -10,6 +10,7 @@ import (
 	"github.com/luisfelipeluis49/actaz/commands"
 	"github.com/luisfelipeluis49/actaz/database/migrations"
 	"github.com/luisfelipeluis49/actaz/database/seeders"
+	"github.com/luisfelipeluis49/actaz/jobs"
 	"github.com/luisfelipeluis49/actaz/listeners/activitylog"
 	"github.com/luisfelipeluis49/actaz/models"
 	"github.com/luisfelipeluis49/actaz/resources"
@@ -32,6 +33,7 @@ func Options() laravel.Options {
 		Migrations: migrations.All,
 		Seeders:    seeders.All,
 		Commands:   commands.All,
+		Jobs:       []any{jobs.CheckTribunalFreshness{}, jobs.ReconcileCadernos{}},
 		Listeners:  activitylog.All,
 		Services:   laravel.BuildServices(services.New),
 		Users:      []laravel.UserProvider{laravel.Users[models.User](models.Users{})},

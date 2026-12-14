@@ -3,6 +3,7 @@ package routes
 import (
 	"go.laravel.com/routing"
 
+	"github.com/luisfelipeluis49/actaz/handlers/cadernoruns"
 	"github.com/luisfelipeluis49/actaz/handlers/calculators"
 	"github.com/luisfelipeluis49/actaz/handlers/calendar"
 	"github.com/luisfelipeluis49/actaz/handlers/cases"
@@ -109,6 +110,7 @@ func registerCourtEventRoutes(route *routing.Router) {
 
 func registerPublicationRoutes(route *routing.Router) {
 	route.Get("/erp/juridico/publicacoes", publications.Index)
+	route.Get("/erp/juridico/reconciliacao-cadernos", cadernoruns.Index)
 	route.Get("/erp/juridico/publicacoes/{id}", publications.Show)
 	route.Post("/erp/juridico/publicacoes/{id}/processo", publications.Link)
 	route.Post("/erp/juridico/publicacoes/{id}/descarte", publications.Dismiss)

@@ -11,6 +11,7 @@ import (
 	"github.com/luisfelipeluis49/actaz/http/pages"
 	"github.com/luisfelipeluis49/actaz/models"
 	"github.com/luisfelipeluis49/actaz/policies"
+	"github.com/luisfelipeluis49/actaz/services"
 	"github.com/luisfelipeluis49/actaz/support/legalcase"
 	pubs "github.com/luisfelipeluis49/actaz/support/publications"
 	"github.com/luisfelipeluis49/actaz/support/tenancy"
@@ -52,12 +53,25 @@ func indexPage(r *web.Request, f Filters) (pages.Publications, error) {
 	if err != nil {
 		return pages.Publications{}, err
 	}
+
+	return buildPublicationsPage(r, f, cases, counts, list)
+}
+
+func buildPublicationsPage(r *web.Request, f Filters, cases []legalcase.CaseOption, counts []pages.PublicationFilterCount, list *pagination.Paginator[models.Publication]) (pages.Publications, error) {
 	rows, err := rowsOf(r, list.Items(), cases)
+	if err != nil {
+		return pages.Publications{}, err
+	}
+	threshold := services.From(r).Settings.Djen.FreshnessBusinessDays
+	stale, err := pubs.StaleTribunalsToday(r, models.CurrentUser(r).ID, tenancy.FirmID(r), threshold)
+	if err != nil {
+		return pages.Publications{}, err
+	}
 
 	return pages.Publications{
-		Firm: *tenancy.CurrentFirm(r), Publications: list.Map(rowAt(rows)), Counts: counts, StaleTribunals: []any{},
-		Filters: pages.PublicationFilters{Status: f.Status, Page: r.Page(perPage).Number},
-	}, err
+		Firm: *tenancy.CurrentFirm(r), Publications: list.Map(rowAt(rows)), Counts: counts, StaleTribunals: stale,
+		CanAudit: tenancy.Can(r, models.PermissionPublicationsAudit), Filters: pages.PublicationFilters{Status: f.Status, Page: r.Page(perPage).Number},
+	}, nil
 }
 
 func listing(r *web.Request, filter string) (*pagination.Paginator[models.Publication], error) {

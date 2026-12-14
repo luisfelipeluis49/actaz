@@ -7,6 +7,7 @@ import (
 	"go.laravel.com/pagination"
 
 	"github.com/luisfelipeluis49/actaz/models"
+	"github.com/luisfelipeluis49/actaz/support/publications"
 	"github.com/luisfelipeluis49/actaz/support/team"
 )
 
@@ -46,9 +47,18 @@ type Publications struct {
 	Publications   *pagination.Paginator[PublicationRow] `json:"publications"`
 	Filters        PublicationFilters                    `json:"filters"`
 	Counts         []PublicationFilterCount              `json:"counts"`
-	StaleTribunals []any                                 `json:"stale_tribunals"`
+	StaleTribunals []publications.StaleTribunal          `json:"stale_tribunals"`
 	CanAudit       bool                                  `json:"can_audit"`
 }
+
+// Cadernos is the props of `Erp/Law/Publications/Cadernos`.
+type Cadernos struct {
+	Firm models.Firm         `json:"firm"`
+	Runs []models.CadernoRun `json:"runs"`
+}
+
+// Component is the page file under resources/js/pages.
+func (Cadernos) Component() string { return "Erp/Law/Publications/Cadernos" }
 
 // Component is the page file under resources/js/pages.
 func (Publications) Component() string { return "Erp/Law/Publications/Index" }

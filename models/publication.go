@@ -31,6 +31,7 @@ var PublicationPending = []string{PublicationMatched, PublicationUnmatched}
 const (
 	PermissionPublicationsView   = "law.publications.view"
 	PermissionPublicationsManage = "law.publications.manage"
+	PermissionPublicationsAudit  = "law.publications.audit"
 )
 
 // Publication is a court communication captured for one firm (ADR 0013). The
