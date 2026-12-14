@@ -65,7 +65,7 @@ func buildDetailPage(r *web.Request, contact models.Contact) (pages.ContactDetai
 	legal := policies.CanPerformLegalTriage(r) || len(assistedIDs) > 0
 	page := initDetailPage(r, member, contact, assistedIDs, legal)
 
-	return fillDetailRelations(r, firmID, contact, memberID, legal, page)
+	return fillDetailRelations(r, firmID, contact, memberID, page)
 }
 
 func initDetailPage(r *web.Request, member *tenancy.Member, contact models.Contact, assistedIDs []int64, legal bool) pages.ContactDetail {
@@ -85,7 +85,7 @@ func initDetailPage(r *web.Request, member *tenancy.Member, contact models.Conta
 	}
 }
 
-func fillDetailRelations(r *web.Request, firmID int64, contact models.Contact, memberID int64, legal bool, page pages.ContactDetail) (pages.ContactDetail, error) {
+func fillDetailRelations(r *web.Request, firmID int64, contact models.Contact, memberID int64, page pages.ContactDetail) (pages.ContactDetail, error) {
 	var err error
 	if page.Consents, err = loadConsents(r, firmID, contact.ID); err != nil {
 		return page, err

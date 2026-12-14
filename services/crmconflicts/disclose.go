@@ -60,7 +60,7 @@ func loadSealStates(ctx context.Context, firmID int64, viewer legalcase.Viewer, 
 	var rows []disclosureRow
 	err := db.Table("legal_cases").WhereEq("firm_id", firmID).WhereIn("id", ids).
 		Select("id", "is_sealed").SelectRaw("id IN ("+visSQL+") AS visible", visArgs...).
-		SharedLock().SkipLocked().GetInto(ctx, &rows)
+		SharedLock().NoWait().GetInto(ctx, &rows)
 	if err != nil {
 		return nil, err
 	}
