@@ -22,6 +22,11 @@ func middleware(m *laravel.Middleware, _ *fw.Config) {
 	// production rule (only APP_URL and subdomains, else 400) would take their
 	// public sites down. Tenancy answers an unknown host with a 404 instead.
 	m.Replace(fwmiddleware.TrustHosts{Hosts: []string{"*"}})
+	// Upload endpoints validate CSRF headers via secureupload.CSRF before body staging.
+	m.Replace(fwmiddleware.ValidateCSRFToken{Except: []string{
+		"erp/juridico/documentos",
+		"erp/juridico/documentos/*/versoes",
+	}})
 	// Order matters: the session finds the user, the membership check resolves
 	// the firm, and Inertia reads both when it builds the shared props.
 	m.Web.Append(auth.Session[models.User]{}, tenancy.ActiveMember{}, inertiaMiddleware())

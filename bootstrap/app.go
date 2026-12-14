@@ -2,6 +2,8 @@
 package bootstrap
 
 import (
+	"sync"
+
 	laravel "go.laravel.com"
 	"go.laravel.com/db"
 	"go.laravel.com/db/postgres"
@@ -15,11 +17,16 @@ import (
 	"github.com/luisfelipeluis49/actaz/resources"
 	"github.com/luisfelipeluis49/actaz/routes"
 	"github.com/luisfelipeluis49/actaz/services"
+	"github.com/luisfelipeluis49/actaz/support/legalcase"
+	"github.com/luisfelipeluis49/actaz/support/vault"
 )
+
+var registerHooksOnce sync.Once
 
 // Options returns the application's configuration. Production and tests both
 // start from it, so tests run the application that ships.
 func Options() laravel.Options {
+	registerHooks()
 	return laravel.Options{
 		Routes: laravel.Routes{
 			Web:    routes.Web,
@@ -37,6 +44,12 @@ func Options() laravel.Options {
 		Users:      []laravel.UserProvider{laravel.Users[models.User](models.Users{})},
 		Errors:     web.Errors{DontFlash: sealedTextFields},
 	}
+}
+
+func registerHooks() {
+	registerHooksOnce.Do(func() {
+		legalcase.OnSealChange(vault.ResealForCase)
+	})
 }
 
 // sealedTextFields is the free text of a case, which is encrypted at rest when

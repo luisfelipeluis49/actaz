@@ -2,6 +2,7 @@ package routes
 
 import (
 	"go.laravel.com/routing"
+	"go.laravel.com/web"
 
 	"github.com/luisfelipeluis49/actaz/handlers/calculators"
 	"github.com/luisfelipeluis49/actaz/handlers/calendar"
@@ -12,6 +13,8 @@ import (
 	"github.com/luisfelipeluis49/actaz/handlers/deadlines"
 	"github.com/luisfelipeluis49/actaz/handlers/jurimetrics"
 	"github.com/luisfelipeluis49/actaz/handlers/stagnation"
+	"github.com/luisfelipeluis49/actaz/handlers/vault"
+	"github.com/luisfelipeluis49/actaz/support/secureupload"
 )
 
 // registerLawRoutes registers the law vertical's routes. It runs inside the
@@ -19,6 +22,7 @@ import (
 func registerLawRoutes(route *routing.Router) {
 	registerCalculatorRoutes(route)
 	registerVaultRoutes(route)
+	registerDocumentVaultRoutes(route)
 	registerCaseRoutes(route)
 	registerStagnationRoutes(route)
 	registerCalendarRoutes(route)
@@ -41,6 +45,16 @@ func registerVaultRoutes(route *routing.Router) {
 	route.Put("/erp/juridico/cofre/{id}", credentials.Update)
 	route.Delete("/erp/juridico/cofre/{id}", credentials.Destroy)
 	route.Post("/erp/juridico/cofre/{id}/revelacao", credentials.Reveal)
+}
+
+func registerDocumentVaultRoutes(route *routing.Router) {
+	route.Get("/erp/juridico/documentos", vault.Index)
+	route.Post("/erp/juridico/documentos", vault.Store).
+		Limits(web.Limits{Uploads: 11 << 20}).
+		Middleware(secureupload.CSRF{})
+	route.Get("/erp/juridico/documentos/arquivos/{id}", vault.Download)
+	route.Patch("/erp/juridico/documentos/{id}/confidencialidade", vault.UpdateConfidentiality)
+	route.Delete("/erp/juridico/documentos/{id}", vault.Destroy)
 }
 
 func registerCaseRoutes(route *routing.Router) {
