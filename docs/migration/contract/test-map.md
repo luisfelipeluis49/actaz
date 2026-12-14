@@ -114,18 +114,18 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `src/services/process_monitoring/mod.rs` | 153 | `query_carries_only_digits_and_court` | LAW-PUBS | domain |  | |
 | `src/services/process_monitoring/mod.rs` | 161 | `error_codes_have_pt_br_labels` | LAW-PUBS | domain |  | |
 | `src/services/process_monitoring/rate_limiter.rs` | 69 | `spaces_fetches_and_pauses_after_429` | LAW-PUBS | domain |  | |
-| `src/services/publications/caderno.rs` | 375 | `scans_every_item_of_every_page_and_hashes_the_whole_file` | LAW-PUBS | domain |  | |
-| `src/services/publications/caderno.rs` | 392 | `reads_byte_by_byte_streams` | LAW-PUBS | domain |  | |
-| `src/services/publications/caderno.rs` | 413 | `refuses_what_it_cannot_stream_safely` | LAW-PUBS | domain |  | |
-| `src/services/publications/caderno.rs` | 434 | `parses_metadata_with_and_without_a_file` | LAW-PUBS | domain |  | |
+| `src/services/publications/caderno.rs` | 375 | `scans_every_item_of_every_page_and_hashes_the_whole_file` | LAW-PUBS | domain |  | `support/publications/caderno_test.go::TestScansEveryItemOfEveryPageAndHashesTheWholeFile` |
+| `src/services/publications/caderno.rs` | 392 | `reads_byte_by_byte_streams` | LAW-PUBS | domain |  | `support/publications/caderno_test.go::TestReadsByteByByteStreams` |
+| `src/services/publications/caderno.rs` | 413 | `refuses_what_it_cannot_stream_safely` | LAW-PUBS | domain |  | `support/publications/caderno_test.go::TestRefusesWhatItCannotStreamSafely` |
+| `src/services/publications/caderno.rs` | 434 | `parses_metadata_with_and_without_a_file` | LAW-PUBS | domain |  | `support/publications/caderno_test.go::TestParsesMetadataWithAndWithoutAFile` |
 | `src/services/publications/djen.rs` | 330 | `parses_the_documented_fields` | LAW-PUBS | domain |  | `support/publications/djen_parse_test.go::TestParsesTheDocumentedFields` |
 | `src/services/publications/djen.rs` | 344 | `falls_back_to_the_brazilian_date_field` | LAW-PUBS | domain |  | `support/publications/djen_parse_test.go::TestItFallsBackToTheBrazilianDateField` |
 | `src/services/publications/djen.rs` | 352 | `detects_cancellation` | LAW-PUBS | domain |  | `support/publications/djen_parse_test.go::TestItDetectsCancellation` |
 | `src/services/publications/djen.rs` | 364 | `bookkeeping_fields_do_not_change_the_content_hash` | LAW-PUBS | domain |  | `support/publications/djen_parse_test.go::TestBookkeepingFieldsDoNotChangeTheContentHash` |
 | `src/services/publications/djen.rs` | 377 | `skips_items_without_id_or_date` | LAW-PUBS | domain |  | `support/publications/djen_parse_test.go::TestItSkipsItemsWithoutIDOrDate` |
 | `src/services/publications/djen.rs` | 389 | `masks_numbers_whose_check_digits_fail` | LAW-PUBS | domain |  | `support/publications/djen_parse_test.go::TestItMasksNumbersWhoseCheckDigitsFail` |
-| `src/services/publications/freshness.rs` | 272 | `parses_the_tribunal_list_and_dedupes_tribunals_listed_in_several_states` | LAW-PUBS | domain |  | |
-| `src/services/publications/freshness.rs` | 298 | `parses_brazilian_dates_only` | LAW-PUBS | domain |  | |
+| `src/services/publications/freshness.rs` | 272 | `parses_the_tribunal_list_and_dedupes_tribunals_listed_in_several_states` | LAW-PUBS | domain |  | `support/publications/freshness_test.go::TestParsesTheTribunalListAndDedupesTribunalsListedInSeveralStates` |
+| `src/services/publications/freshness.rs` | 298 | `parses_brazilian_dates_only` | LAW-PUBS | domain |  | `support/publications/freshness_test.go::TestParsesBrazilianDatesOnly` |
 | `src/services/publications/import.rs` | 599 | `the_recheck_window_spans_three_business_days` | LAW-PUBS | domain |  | `support/publications/plan_test.go::TestTheRecheckWindowSpansThreeBusinessDays` |
 | `src/services/publications/import.rs` | 609 | `consecutive_weekly_case_catch_ups_leave_no_gap` | LAW-PUBS | domain |  | `support/publications/plan_test.go::TestConsecutiveWeeklyCaseCatchUpsLeaveNoGap` |
 | `src/services/publications/mod.rs` | 262 | `strips_tags_and_decodes_entities` | LAW-PUBS | domain |  | `support/publications/source_test.go::TestStripsTagsAndDecodesEntities` |
@@ -187,8 +187,8 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `src/support/oab.rs` | 85 | `keeps_the_registration_suffix_seen_in_djen` | PLATFORM | domain |  | |
 | `src/support/oab.rs` | 100 | `normalizes_the_formats_seen_in_the_djen_sample` | PLATFORM | domain |  | |
 | `src/support/oab.rs` | 118 | `normalizes_sections` | PLATFORM | domain |  | |
-| `src/support/tribunals.rs` | 48 | `maps_state_courts_by_alphabetical_state_order` | LAW-PUBS | domain |  | |
-| `src/support/tribunals.rs` | 59 | `maps_federal_labour_electoral_military_and_superior_courts` | LAW-PUBS | domain |  | |
+| `src/support/tribunals.rs` | 48 | `maps_state_courts_by_alphabetical_state_order` | LAW-PUBS | domain |  | `support/tribunals/tribunals_test.go::TestMapsStateCourtsByAlphabeticalStateOrder` |
+| `src/support/tribunals.rs` | 59 | `maps_federal_labour_electoral_military_and_superior_courts` | LAW-PUBS | domain |  | `support/tribunals/tribunals_test.go::TestMapsFederalLabourElectoralMilitaryAndSuperiorCourts` |
 | `tests/agenda.rs` | 121 | `each_area_route_opens_the_shared_board_with_its_area_preselected` | AGENDA | contract |  | `tests/feature/agenda_board_test.go::TestEachAreaRouteOpensTheSharedBoardWithItsAreaPreselected` |
 | `tests/agenda.rs` | 153 | `the_board_requires_agenda_view` | AGENDA | RBAC 403 |  | `tests/feature/agenda_board_test.go::TestTheBoardRequiresAgendaView` |
 | `tests/agenda.rs` | 168 | `the_board_filters_tasks_by_area_assignee_due_range_and_case` | AGENDA | domain |  | `tests/feature/agenda_board_test.go::TestTheBoardFiltersTasksByAreaAssigneeDueRangeAndCase` |
@@ -246,14 +246,14 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/agent_runtime.rs` | 3819 | `session_show_redacts_run_when_case_access_is_revoked_or_sealed` | AGENTS | contract |  | |
 | `tests/agent_runtime.rs` | 3970 | `concurrent_record_proposal_dedupes_and_enforces_cap` | AGENTS | domain |  | |
 | `tests/api.rs` | 4 | `the_api_reports_laravels_version` | PLATFORM | contract |  | |
-| `tests/caderno_reconciliation.rs` | 127 | `imports_only_what_the_targeted_queries_missed_and_discards_the_rest` | LAW-PUBS | domain |  | |
-| `tests/caderno_reconciliation.rs` | 177 | `a_caderno_copy_never_revises_an_already_imported_publication` | LAW-PUBS | domain |  | |
-| `tests/caderno_reconciliation.rs` | 192 | `a_hash_mismatch_imports_nothing` | LAW-PUBS | domain |  | |
-| `tests/caderno_reconciliation.rs` | 208 | `a_broken_file_or_an_empty_day_is_recorded` | LAW-PUBS | domain |  | |
-| `tests/caderno_reconciliation.rs` | 227 | `sealed_cases_still_match_by_cnj_number` | LAW-PUBS | domain |  | |
-| `tests/caderno_reconciliation.rs` | 240 | `tribunals_come_from_each_firms_active_cases` | LAW-PUBS | contract |  | |
-| `tests/caderno_reconciliation.rs` | 272 | `turning_the_import_on_never_downloads_cadernos` | LAW-PUBS | domain |  | |
-| `tests/caderno_reconciliation.rs` | 286 | `administrators_see_their_firms_runs` | LAW-PUBS | RBAC 403 | contract | |
+| `tests/caderno_reconciliation.rs` | 127 | `imports_only_what_the_targeted_queries_missed_and_discards_the_rest` | LAW-PUBS | domain |  | `tests/feature/caderno_reconciliation_test.go::TestImportsOnlyWhatTheTargetedQueriesMissedAndDiscardsTheRest` |
+| `tests/caderno_reconciliation.rs` | 177 | `a_caderno_copy_never_revises_an_already_imported_publication` | LAW-PUBS | domain |  | `tests/feature/caderno_reconciliation_test.go::TestACadernoCopyNeverRevisesAnAlreadyImportedPublication` |
+| `tests/caderno_reconciliation.rs` | 192 | `a_hash_mismatch_imports_nothing` | LAW-PUBS | domain |  | `tests/feature/caderno_reconciliation_test.go::TestAHashMismatchImportsNothing` |
+| `tests/caderno_reconciliation.rs` | 208 | `a_broken_file_or_an_empty_day_is_recorded` | LAW-PUBS | domain |  | `tests/feature/caderno_reconciliation_test.go::TestABrokenFileOrAnEmptyDayIsRecorded` |
+| `tests/caderno_reconciliation.rs` | 227 | `sealed_cases_still_match_by_cnj_number` | LAW-PUBS | domain |  | `tests/feature/caderno_reconciliation_test.go::TestSealedCasesStillMatchByCNJNumber` |
+| `tests/caderno_reconciliation.rs` | 240 | `tribunals_come_from_each_firms_active_cases` | LAW-PUBS | contract |  | `tests/feature/caderno_reconciliation_test.go::TestTribunalsComeFromEachFirmsActiveCases` |
+| `tests/caderno_reconciliation.rs` | 272 | `turning_the_import_on_never_downloads_cadernos` | LAW-PUBS | domain |  | `tests/feature/caderno_reconciliation_test.go::TestTurningTheImportOnNeverDownloadsCadernos` |
+| `tests/caderno_reconciliation.rs` | 286 | `administrators_see_their_firms_runs` | LAW-PUBS | RBAC 403 | contract | `tests/feature/caderno_reconciliation_test.go::TestAdministratorsSeeTheirFirmsRuns` |
 | `tests/calculators.rs` | 31 | `simple_interest_is_pro_rata_on_a_thirty_day_month` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestSimpleInterestIsProRataOnAThirtyDayMonth` |  |
 | `tests/calculators.rs` | 45 | `compound_interest_compounds_whole_months_and_pro_rates_the_rest` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestCompoundInterestCompoundsWholeMonthsAndProRatesTheRest` |  |
 | `tests/calculators.rs` | 59 | `interest_rounds_an_exact_half_cent_up` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestInterestRoundsAnExactHalfCentUp` |  |
@@ -1262,13 +1262,13 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/tjsp_calendar_import.rs` | 90 | `import_creates_global_suggestions_and_dedupes` | LAW-DEADLINES | contract |  | |
 | `tests/tjsp_calendar_import.rs` | 156 | `rows_already_seeded_as_active_are_not_suggested_again` | LAW-DEADLINES | domain |  | |
 | `tests/tjsp_calendar_import.rs` | 176 | `the_job_does_nothing_while_disabled` | LAW-DEADLINES | domain |  | |
-| `tests/tribunal_freshness.rs` | 65 | `fetches_the_tribunal_list_through_the_limiter` | LAW-PUBS | domain |  | |
-| `tests/tribunal_freshness.rs` | 81 | `a_failed_check_reports_no_url_or_body` | LAW-PUBS | domain |  | |
-| `tests/tribunal_freshness.rs` | 95 | `storing_is_an_upsert_into_the_global_table` | LAW-PUBS | domain |  | |
-| `tests/tribunal_freshness.rs` | 112 | `the_scheduled_check_does_nothing_while_the_flags_are_off` | LAW-PUBS | domain |  | |
-| `tests/tribunal_freshness.rs` | 125 | `counts_business_days_with_the_court_calendar` | LAW-PUBS | domain |  | |
-| `tests/tribunal_freshness.rs` | 169 | `flags_only_stale_tribunals_of_the_users_active_visible_cases` | LAW-PUBS | domain |  | |
-| `tests/tribunal_freshness.rs` | 207 | `the_inbox_and_dashboard_show_the_warning_per_firm` | LAW-PUBS | contract |  | |
+| `tests/tribunal_freshness.rs` | 65 | `fetches_the_tribunal_list_through_the_limiter` | LAW-PUBS | domain |  | `tests/feature/tribunal_freshness_test.go::TestFetchesTheTribunalListThroughTheLimiter` |
+| `tests/tribunal_freshness.rs` | 81 | `a_failed_check_reports_no_url_or_body` | LAW-PUBS | domain |  | `tests/feature/tribunal_freshness_test.go::TestAFailedCheckReportsNoURLOrBody` |
+| `tests/tribunal_freshness.rs` | 95 | `storing_is_an_upsert_into_the_global_table` | LAW-PUBS | domain |  | `tests/feature/tribunal_freshness_test.go::TestStoringIsAnUpsertIntoTheGlobalTable` |
+| `tests/tribunal_freshness.rs` | 112 | `the_scheduled_check_does_nothing_while_the_flags_are_off` | LAW-PUBS | domain |  | `tests/feature/tribunal_freshness_test.go::TestTheScheduledCheckDoesNothingWhileTheFlagsAreOff` |
+| `tests/tribunal_freshness.rs` | 125 | `counts_business_days_with_the_court_calendar` | LAW-PUBS | domain |  | `tests/feature/tribunal_freshness_test.go::TestCountsBusinessDaysWithTheCourtCalendar` |
+| `tests/tribunal_freshness.rs` | 169 | `flags_only_stale_tribunals_of_the_users_active_visible_cases` | LAW-PUBS | domain |  | `tests/feature/tribunal_freshness_test.go::TestFlagsOnlyStaleTribunalsOfTheUsersActiveVisibleCases` |
+| `tests/tribunal_freshness.rs` | 207 | `the_inbox_and_dashboard_show_the_warning_per_firm` | LAW-PUBS | contract |  | `tests/feature/tribunal_freshness_test.go::TestTheInboxAndDashboardShowTheWarningPerFirm` |
 | `tests/user_lifecycle.rs` | 70 | `lifecycle_invite_resend_cancel_accept_and_expiry` | PLATFORM | 422 | contract | |
 | `tests/user_lifecycle.rs` | 222 | `suspend_reactivate_last_admin_self_and_instant_revocation` | PLATFORM | RBAC 403 | 422, contract | |
 | `tests/user_lifecycle.rs` | 337 | `sod_rules_overrides_and_profile_save_warning` | PLATFORM | RBAC 403 | IDOR, 422, contract | |

@@ -9,9 +9,12 @@ package legalcase
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"go.laravel.com/date"
+	"go.laravel.com/model"
 
+	"github.com/luisfelipeluis49/actaz/models"
 	"github.com/luisfelipeluis49/actaz/support/tenancy"
 )
 
@@ -92,4 +95,27 @@ func RequireViewer(ctx context.Context) (Viewer, error) {
 	}
 
 	return viewer, nil
+}
+
+// ViewerFor resolves the case viewer for an explicit user and firm when there
+// is no request membership on ctx (for background checks and tests).
+func ViewerFor(ctx context.Context, userID, firmID int64) (Viewer, error) {
+	if v, ok := ViewerOf(ctx); ok && v.UserID == userID && v.FirmID == firmID {
+		return v, nil
+	}
+	rows, err := model.Query[models.FirmUser]().WhereEq("firm_id", firmID).WhereEq("user_id", userID).
+		WhereEq("active", true).WhereEq("status", models.MemberActive).WhereNull("removed_at").Limit(1).Get(ctx)
+	if err != nil || len(rows) == 0 {
+		return Viewer{}, err
+	}
+	keys, err := tenancy.PermissionKeys(ctx, rows[0].ProfileID)
+	if err != nil {
+		return Viewer{}, err
+	}
+
+	return Viewer{
+		UserID: userID, FirmID: firmID, CanViewCases: slices.Contains(keys, PermissionView),
+		allCases: slices.Contains(keys, permissionAllCases), sealedManage: slices.Contains(keys, permissionSealedManage),
+		confidentialAll: slices.Contains(keys, permissionConfidentialAll),
+	}, nil
 }

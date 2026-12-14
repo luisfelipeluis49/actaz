@@ -1,6 +1,9 @@
 package pages
 
-import "github.com/luisfelipeluis49/actaz/models"
+import (
+	"github.com/luisfelipeluis49/actaz/models"
+	"github.com/luisfelipeluis49/actaz/support/publications"
+)
 
 // Login is the props of `Auth/Login`: none.
 type Login struct{}
@@ -18,10 +21,9 @@ type DashboardAlerts struct {
 type PublicationOps struct {
 	// MyPendingReviews counts the pending publication reviews of deadlines
 	// assigned to the user (#91); MyReviews lists the first by fatal date.
-	MyPendingReviews int                    `json:"my_pending_reviews"`
-	MyReviews        []PublicationReviewRow `json:"my_reviews"`
-	// StaleTribunals needs the freshness module (#90); empty until then.
-	StaleTribunals []any `json:"stale_tribunals"`
+	MyPendingReviews int                          `json:"my_pending_reviews"`
+	MyReviews        []PublicationReviewRow       `json:"my_reviews"`
+	StaleTribunals   []publications.StaleTribunal `json:"stale_tribunals"`
 }
 
 // Dashboard is the props of `Erp/Dashboard`.

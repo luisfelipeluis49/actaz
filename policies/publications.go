@@ -18,6 +18,11 @@ func ManagePublications() auth.Ability[models.User] {
 	return holds(models.PermissionPublicationsManage)
 }
 
+// AuditPublications views the caderno reconciliation audit: `law.publications.audit`.
+func AuditPublications() auth.Ability[models.User] {
+	return holds(models.PermissionPublicationsAudit)
+}
+
 // ViewReview opens a publication review (and lists them): `law.cases.view`;
 // the deadline's case is checked again, so a sealed case stays hidden.
 func ViewReview() auth.Ability[models.User] { return holds(PermissionCasesView) }
