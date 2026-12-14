@@ -14,6 +14,8 @@ const (
 	SurfaceCaseEdit = "case_edit"
 	// SurfacePublication is a publication linked to a sealed case being opened.
 	SurfacePublication = "publication"
+	// SurfacePublicationReview is a publication review page (#91).
+	SurfacePublicationReview = "publication_review"
 )
 
 // RecordView logs one view of a sealed case by the user: ids, a surface name

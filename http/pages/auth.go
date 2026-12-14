@@ -16,16 +16,19 @@ type DashboardAlerts struct {
 
 // PublicationOps is the `publication_ops` prop of the ERP dashboard.
 type PublicationOps struct {
-	MyPendingReviews int   `json:"my_pending_reviews"`
-	MyReviews        []any `json:"my_reviews"`
-	StaleTribunals   []any `json:"stale_tribunals"`
+	// MyPendingReviews counts the pending publication reviews of deadlines
+	// assigned to the user (#91); MyReviews lists the first by fatal date.
+	MyPendingReviews int                    `json:"my_pending_reviews"`
+	MyReviews        []PublicationReviewRow `json:"my_reviews"`
+	// StaleTribunals needs the freshness module (#90); empty until then.
+	StaleTribunals []any `json:"stale_tribunals"`
 }
 
 // Dashboard is the props of `Erp/Dashboard`.
 type Dashboard struct {
 	Firm             models.Firm      `json:"firm"`
 	StagnationAlerts *DashboardAlerts `json:"stagnation_alerts"`
-	PublicationOps   PublicationOps   `json:"publication_ops"`
+	PublicationOps   *PublicationOps  `json:"publication_ops"`
 }
 
 // Component is the page file under resources/js/pages.

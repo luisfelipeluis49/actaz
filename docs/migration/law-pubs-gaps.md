@@ -1,6 +1,6 @@
 # LAW-PUBS (#283): ported so far, and what is still open
 
-## Ported in PR #297
+## Ported in PR #297 & PR #298 (publication reviews)
 
 | Slice | Where |
 | --- | --- |
@@ -8,6 +8,7 @@
 | DJEN import pipeline: daily/catch-up plan, CNJ blind-index + OAB matcher, store/refresh with revisions, court-calendar `publication_date`, audit runs with redacted query keys, sealed-case encryption & `OnSealChange` hook | `support/publications`, `services/publicationimport` |
 | DJEN HTTP source, process-wide rate limiter, fake source, `publications:import` command | `support/publications/{djen,djen_parse,ratelimit,fake}.go`, `commands/publications_import.go` |
 | Sealed-case publications tests | `tests/feature/publications_sealed_test.go` |
+| Publication reviews (`Erp/Law/PublicationReviews/Show`), preview, keep/recalculate/cancel decisions, correction card, dashboard `publication_ops` pending reviews, Prazos & case dossier deadline rows | `handlers/publicationreviews`, `handlers/cases/deadlines.go`, `handlers/dashboard/dashboard.go`, `handlers/deadlines/index.go`, `support/deadlinecalc/pubreview.go`, `support/publications/reviews.go`, `tests/feature/publication_reviews_*_test.go` |
 
 ## Stand-ins for other modules / later slices (replace when they land)
 
@@ -21,7 +22,6 @@
 
 ## Not yet ported (next slices of #283)
 
-- Publication reviews UI, decisions and dashboard/dossier/deadline-list wiring (`tests/publication_reviews.rs`)
 - Tribunal freshness check (`tests/tribunal_freshness.rs`, `src/services/publications/freshness.rs`)
 - DJEN caderno reconciliation (`tests/caderno_reconciliation.rs`, `src/services/publications/caderno.rs`)
 - Domicílio Judicial Eletrônico (`tests/domicilio.rs`, `src/services/domicilio/*`)

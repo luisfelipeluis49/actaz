@@ -8,6 +8,7 @@ import (
 	"go.laravel.com/model"
 	"go.laravel.com/web"
 
+	"github.com/luisfelipeluis49/actaz/handlers/publicationreviews"
 	"github.com/luisfelipeluis49/actaz/http/pages"
 	"github.com/luisfelipeluis49/actaz/models"
 	"github.com/luisfelipeluis49/actaz/policies"
@@ -71,11 +72,15 @@ func assemble(r *web.Request, filters Filters, rows []models.Deadline, cases []p
 		return pages.Deadlines{}, err
 	}
 	reviews, err := reviewRows(r, cases)
+	if err != nil {
+		return pages.Deadlines{}, err
+	}
+	flagged, err := publicationreviews.PendingRows(r)
 
 	return pages.Deadlines{
 		Firm: *tenancy.CurrentFirm(r), Deadlines: list, Cases: cases, Members: members,
 		Filters: pages.DeadlineFilters(filters), Today: today, CanManage: auth.Authorize(r, policies.CreateDeadline()) == nil,
-		Reviews: reviews, PublicationReviews: []any{},
+		Reviews: reviews, PublicationReviews: flagged,
 	}, err
 }
 

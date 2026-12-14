@@ -106,13 +106,16 @@ func related(r *web.Request, row *models.LegalCase, page pages.Dossier) (pages.D
 }
 
 // withSections adds the sections other modules own: stall periods, hearings and
-// expert examinations.
+// expert examinations and deadlines.
 func withSections(r *web.Request, row *models.LegalCase, page pages.Dossier) (pages.Dossier, error) {
 	var err error
 	if page.StallPeriods, err = stagnation.DossierSection(r, row); err != nil {
 		return page, err
 	}
-	page.CourtEvents, err = courtevents.DossierSection(r, row)
+	if page.CourtEvents, err = courtevents.DossierSection(r, row); err != nil {
+		return page, err
+	}
+	page.Deadlines, err = deadlineRows(r, row)
 
 	return page, err
 }
