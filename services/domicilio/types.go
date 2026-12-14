@@ -64,8 +64,8 @@ func VisibleCommunications(ctx context.Context, userID, firmID int64, clientID *
 
 // RepresentativeForListing returns the oldest registered representative who is still active.
 func RepresentativeForListing(ctx context.Context, c *models.DomicilioClient) (*models.DomicilioRepresentative, error) {
-	reps, err := model.Query[models.DomicilioRepresentative]().WhereEq("domicilio_client_id", c.ID).
-		OrderBy("id").Get(ctx)
+	reps, err := model.Query[models.DomicilioRepresentative]().WhereEq("firm_id", c.FirmID).
+		WhereEq("domicilio_client_id", c.ID).OrderBy("id").Get(ctx)
 	if err != nil {
 		return nil, err
 	}

@@ -154,10 +154,10 @@ type DomicilioRepresentative struct {
 // TableName returns the database table.
 func (DomicilioRepresentative) TableName() string { return "domicilio_representatives" }
 
-// RepresentativeForUser loads the representative row for userID on clientID.
-func RepresentativeForUser(ctx context.Context, clientID, userID int64) (*DomicilioRepresentative, error) {
-	found, err := model.Query[DomicilioRepresentative]().WhereEq("domicilio_client_id", clientID).
-		WhereEq("user_id", userID).First(ctx)
+// RepresentativeForUser loads the representative row for userID on clientID in firmID.
+func RepresentativeForUser(ctx context.Context, firmID, clientID, userID int64) (*DomicilioRepresentative, error) {
+	found, err := model.Query[DomicilioRepresentative]().WhereEq("firm_id", firmID).
+		WhereEq("domicilio_client_id", clientID).WhereEq("user_id", userID).First(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -194,9 +194,10 @@ type DomicilioCredential struct {
 // TableName returns the database table.
 func (DomicilioCredential) TableName() string { return "domicilio_credentials" }
 
-// CredentialForClient returns the stored credential row for clientID, or nil.
-func CredentialForClient(ctx context.Context, clientID int64) (*DomicilioCredential, error) {
-	found, err := model.Query[DomicilioCredential]().WhereEq("domicilio_client_id", clientID).First(ctx)
+// CredentialForClient returns the stored credential row for clientID in firmID, or nil.
+func CredentialForClient(ctx context.Context, firmID, clientID int64) (*DomicilioCredential, error) {
+	found, err := model.Query[DomicilioCredential]().WhereEq("firm_id", firmID).
+		WhereEq("domicilio_client_id", clientID).First(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -274,6 +275,12 @@ func (c *DomicilioCommunication) OpenedContent() *CommunicationContent {
 		return nil
 	}
 	v := c.Content.Value
+	if v.Links == nil {
+		v.Links = []string{}
+	}
+	if v.AdditionalLinks == nil {
+		v.AdditionalLinks = []string{}
+	}
 
 	return &v
 }

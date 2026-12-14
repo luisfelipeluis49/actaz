@@ -81,17 +81,24 @@ func (c *Client) fetchAllPages(ctx context.Context, auth *APIAuth, token string,
 		if err != nil {
 			return nil, err
 		}
-		for _, raw := range data {
-			if parsed, ok := ParseItem(raw); ok {
-				items = append(items, parsed)
-			}
-		}
+		items = append(items, collectParsedItems(data)...)
 		if len(data) < pageSize || page+1 >= totalPages {
 			break
 		}
 	}
 
 	return items, nil
+}
+
+func collectParsedItems(data []map[string]any) []ListedCommunication {
+	var out []ListedCommunication
+	for _, raw := range data {
+		if parsed, ok := ParseItem(raw); ok {
+			out = append(out, parsed)
+		}
+	}
+
+	return out
 }
 
 func (c *Client) fetchPage(ctx context.Context, auth *APIAuth, token string, q ListQuery, page int) ([]map[string]any, int, error) {
@@ -156,6 +163,12 @@ func decodeOpenedBody(status int, body []byte) (OpenResult, error) {
 	}
 	if err := json.Unmarshal(body, &doc); err != nil {
 		return OpenResult{}, apiErr("open", &status, "invalid JSON")
+	}
+	if doc.Links == nil {
+		doc.Links = []string{}
+	}
+	if doc.AdditionalLinks == nil {
+		doc.AdditionalLinks = []string{}
 	}
 
 	return OpenResult{Content: &models.CommunicationContent{Links: doc.Links, AdditionalLinks: doc.AdditionalLinks}}, nil

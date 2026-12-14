@@ -19,6 +19,8 @@ func TestGuestsAndMembersWithoutThePermissionAreKeptOut(t *testing.T) {
 	w := newDomicilioWorld(t)
 	w.firmA.Client.WithoutRedirects().Get(domPath).AssertRedirect("/login")
 	tests.AssertForbidden(t, w.as(w.collaborator).Get(domPath))
+	tests.AssertForbidden(t, w.as(w.collaborator).PutJSON(domPath+"/comunicacoes/999999", map[string]any{"legal_case_id": 1}))
+	tests.AssertForbidden(t, w.as(w.collaborator).PostJSON(domPath+"/comunicacoes/999999/tarefa", map[string]any{}))
 	w.as(w.supervised).Get(domPath).AssertInertia("Erp/Law/Domicilio/Index").AssertProp("can_manage", false)
 	tests.AssertForbidden(t, w.as(w.supervised).PutJSON(fmt.Sprintf("%s/%d/monitoramento", domPath, w.client.ID), map[string]any{"enabled": false}))
 }
@@ -118,7 +120,7 @@ func assertConnectionTestAndRevoke(t *testing.T, w domicilioWorld, path string) 
 	t.Helper()
 	ctx := w.firmA.Client.Context()
 	wantDomRedirect(t, w.as(w.admin).Post(path+"/teste-conexao", nil))
-	cred, err := models.CredentialForClient(ctx, w.client.ID)
+	cred, err := models.CredentialForClient(ctx, w.firmA.Model.ID, w.client.ID)
 	if err != nil || cred == nil || cred.TestOK == nil || !*cred.TestOK || cred.TenantID == nil {
 		t.Fatalf("credential after test = %+v, err = %v", cred, err)
 	}

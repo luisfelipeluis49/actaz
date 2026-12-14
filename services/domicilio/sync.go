@@ -98,7 +98,7 @@ func loadClientAuth(ctx context.Context, api API, client *models.DomicilioClient
 	if rep == nil {
 		return nil, APIAuth{}, "Nenhum representante ativo cadastrado.", nil
 	}
-	cred, err := models.CredentialForClient(ctx, client.ID)
+	cred, err := models.CredentialForClient(ctx, client.FirmID, client.ID)
 	if err != nil {
 		return nil, APIAuth{}, "", err
 	}
@@ -133,19 +133,27 @@ func listAllWindows(ctx context.Context, api API, client *models.DomicilioClient
 		if err != nil {
 			return errMessagePT(err), nil
 		}
-		for _, item := range items {
-			summary.Listed++
-			isNew, err := storeListed(ctx, client, item)
-			if err != nil {
-				return "", err
-			}
-			if isNew {
-				summary.New++
-			}
+		if err := storeWindowItems(ctx, client, items, summary); err != nil {
+			return "", err
 		}
 	}
 
 	return "", nil
+}
+
+func storeWindowItems(ctx context.Context, client *models.DomicilioClient, items []ListedCommunication, summary *SyncSummary) error {
+	for _, item := range items {
+		summary.Listed++
+		isNew, err := storeListed(ctx, client, item)
+		if err != nil {
+			return err
+		}
+		if isNew {
+			summary.New++
+		}
+	}
+
+	return nil
 }
 
 func markClientListed(ctx context.Context, client *models.DomicilioClient, today date.Date) error {
@@ -157,8 +165,8 @@ func markClientListed(ctx context.Context, client *models.DomicilioClient, today
 }
 
 func evaluatePendingForClient(ctx context.Context, client *models.DomicilioClient, summary *SyncSummary) error {
-	pending, err := model.Query[models.DomicilioCommunication]().WhereEq("domicilio_client_id", client.ID).
-		WhereEq("outcome", models.DomicilioOutcomePending).OrderBy("id").Get(ctx)
+	pending, err := model.Query[models.DomicilioCommunication]().WhereEq("firm_id", client.FirmID).
+		WhereEq("domicilio_client_id", client.ID).WhereEq("outcome", models.DomicilioOutcomePending).OrderBy("id").Get(ctx)
 	if err != nil {
 		return err
 	}
@@ -242,7 +250,7 @@ func storeListed(ctx context.Context, client *models.DomicilioClient, item Liste
 	if err != nil {
 		return false, err
 	}
-	existing, err := findCommunicationBySource(ctx, client.ID, item.SourceID)
+	existing, err := findCommunicationBySource(ctx, client.FirmID, client.ID, item.SourceID)
 	if err != nil {
 		return false, err
 	}
@@ -293,9 +301,9 @@ func matchCaseByProcess(ctx context.Context, firmID int64, process string) (*str
 	return &idx, caseID, nil
 }
 
-func findCommunicationBySource(ctx context.Context, clientID int64, sourceID string) (*models.DomicilioCommunication, error) {
-	found, err := model.Query[models.DomicilioCommunication]().WhereEq("domicilio_client_id", clientID).
-		WhereEq("source_id", sourceID).First(ctx)
+func findCommunicationBySource(ctx context.Context, firmID, clientID int64, sourceID string) (*models.DomicilioCommunication, error) {
+	found, err := model.Query[models.DomicilioCommunication]().WhereEq("firm_id", firmID).
+		WhereEq("domicilio_client_id", clientID).WhereEq("source_id", sourceID).First(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

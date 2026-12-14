@@ -194,27 +194,40 @@ func UpdateMonitoring(r *web.Request) *web.Response {
 }
 
 func applyMonitoring(r *web.Request, client *models.DomicilioClient, enabled bool) error {
+	userID := models.CurrentUser(r).ID
+
+	return db.Transaction(r, func(ctx context.Context) error {
+		locked, err := lockClientForUpdate(ctx, client.FirmID, client.ID)
+		if err != nil {
+			return err
+		}
+
+		return toggleMonitoringInTx(ctx, &locked, userID, enabled)
+	})
+}
+
+func toggleMonitoringInTx(ctx context.Context, locked *models.DomicilioClient, userID int64, enabled bool) error {
 	if enabled {
-		if err := validateCanEnableMonitoring(r, client); err != nil {
+		if err := validateCanEnableMonitoring(ctx, locked); err != nil {
 			return err
 		}
 	}
-	if client.MonitoringEnabled == enabled {
+	if locked.MonitoringEnabled == enabled {
 		return nil
 	}
-	now := date.Now(r)
-	if err := model.Update(r, client, db.Values{"monitoring_enabled": enabled, "monitoring_changed_at": &now}); err != nil {
+	now := date.Now(ctx)
+	if err := model.Update(ctx, locked, db.Values{"monitoring_enabled": enabled, "monitoring_changed_at": &now}); err != nil {
 		return err
 	}
 
-	return logAdmin(r, client, models.CurrentUser(r).ID, "monitoring_changed", map[string]any{"enabled": enabled})
+	return logAdmin(ctx, locked, userID, "monitoring_changed", map[string]any{"enabled": enabled})
 }
 
 func validateCanEnableMonitoring(ctx context.Context, client *models.DomicilioClient) error {
 	if !client.ChecklistComplete() {
 		return refuse("enabled", "Complete a autorização (os três itens do checklist) antes de ligar o monitoramento.")
 	}
-	cred, err := models.CredentialForClient(ctx, client.ID)
+	cred, err := models.CredentialForClient(ctx, client.FirmID, client.ID)
 	if err != nil {
 		return err
 	}

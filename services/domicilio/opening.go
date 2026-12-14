@@ -26,7 +26,7 @@ type Opened struct {
 // Open claims, calls API.Open (registering ciência), writes the immutable
 // DomicilioOpening log, and runs Apply. Returns non-empty reason on portal/setup refusal.
 func Open(ctx context.Context, api API, client *models.DomicilioClient, comm *models.DomicilioCommunication, user *models.User, rep *models.DomicilioRepresentative, confirmText string) (Opened, string, error) {
-	cred, err := models.CredentialForClient(ctx, client.ID)
+	cred, err := models.CredentialForClient(ctx, client.FirmID, client.ID)
 	if err != nil {
 		return Opened{}, "", err
 	}
@@ -57,7 +57,7 @@ func executeOpen(ctx context.Context, api API, client *models.DomicilioClient, c
 func ensureTenantForOpen(ctx context.Context, api API, cred *models.DomicilioCredential, auth *APIAuth, comm *models.DomicilioCommunication) (string, error) {
 	reason, err := ensureTenant(ctx, api, cred, auth)
 	if err != nil || reason != "" {
-		_ = releaseOpening(ctx, comm.ID)
+		_ = releaseOpening(ctx, comm.FirmID, comm.ID)
 	}
 
 	return reason, err
@@ -89,7 +89,7 @@ func handleFailedOpen(ctx context.Context, comm *models.DomicilioCommunication, 
 	if _, err := models.RecordDomicilioOpening(ctx, entry); err != nil {
 		return Opened{}, "", err
 	}
-	_ = releaseOpening(ctx, comm.ID)
+	_ = releaseOpening(ctx, comm.FirmID, comm.ID)
 	_ = logComm(ctx, comm, &user.ID, "domicilio.opening_failed", map[string]any{"http_status": entry.HTTPStatus})
 
 	return Opened{}, errMessagePT(openErr), nil
@@ -191,8 +191,8 @@ func claimOpening(ctx context.Context, comm *models.DomicilioCommunication) (boo
 	return affected == 1, err
 }
 
-func releaseOpening(ctx context.Context, commID int64) error {
-	_, err := db.Exec(ctx, "UPDATE domicilio_communications SET opening_claimed_at = NULL WHERE id = ? AND opened_at IS NULL", commID)
+func releaseOpening(ctx context.Context, firmID, commID int64) error {
+	_, err := db.Exec(ctx, "UPDATE domicilio_communications SET opening_claimed_at = NULL WHERE id = ? AND firm_id = ? AND opened_at IS NULL", commID, firmID)
 
 	return err
 }
@@ -203,16 +203,24 @@ func cienciaTakenElsewhere(ctx context.Context, api API, auth *APIAuth, comm *mo
 	}
 	items, err := api.List(ctx, auth, ListQuery{From: comm.SentOn, To: comm.SentOn.AddDays(6)})
 	if err == nil {
-		for _, item := range items {
-			if item.SourceID == comm.SourceID && item.Aware != nil {
-				d := item.Aware.DateIn(zoneName)
-				return &d
-			}
+		if aware := findAwareDate(items, comm.SourceID, zoneName); aware != nil {
+			return aware
 		}
 	}
 	fallback := comm.SentOn
 
 	return &fallback
+}
+
+func findAwareDate(items []ListedCommunication, sourceID, zoneName string) *date.Date {
+	for _, item := range items {
+		if item.SourceID == sourceID && item.Aware != nil {
+			d := item.Aware.DateIn(zoneName)
+			return &d
+		}
+	}
+
+	return nil
 }
 
 var _ = courtref.Ref{}

@@ -33,19 +33,30 @@ func OpenDomicilioCommunication(c *models.DomicilioCommunication) auth.Ability[m
 
 func domicileCaseAbility(c *models.DomicilioCommunication, permissions ...string) auth.Ability[models.User] {
 	return func(ctx context.Context, user *models.User) error {
-		if !inCurrentFirm(ctx, c.FirmID) {
+		if !hasAllPermissions(ctx, permissions) {
 			return auth.Allow(false)
 		}
-		for _, perm := range permissions {
-			if !tenancy.Can(ctx, perm) {
-				return auth.Allow(false)
-			}
+		if !inCurrentFirm(ctx, c.FirmID) {
+			return auth.DenyAsNotFound()
 		}
 		visible, err := legalcase.CanViewID(ctx, user.ID, c.FirmID, c.LegalCaseID)
 		if err != nil {
 			return err
 		}
+		if !visible {
+			return auth.DenyAsNotFound()
+		}
 
-		return auth.Allow(visible)
+		return nil
 	}
+}
+
+func hasAllPermissions(ctx context.Context, permissions []string) bool {
+	for _, perm := range permissions {
+		if !tenancy.Can(ctx, perm) {
+			return false
+		}
+	}
+
+	return true
 }

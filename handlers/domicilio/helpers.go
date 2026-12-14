@@ -243,18 +243,18 @@ func appendSetupBlockers(ctx context.Context, userID int64, client *models.Domic
 		blockers = append(blockers, "Vincule a comunicação a um processo: o prazo é criado no momento da abertura.")
 	}
 
-	return appendCredentialBlockers(ctx, userID, client.ID, blockers)
+	return appendCredentialBlockers(ctx, userID, client.FirmID, client.ID, blockers)
 }
 
-func appendCredentialBlockers(ctx context.Context, userID, clientID int64, blockers []string) ([]string, error) {
-	rep, err := models.RepresentativeForUser(ctx, clientID, userID)
+func appendCredentialBlockers(ctx context.Context, userID, firmID, clientID int64, blockers []string) ([]string, error) {
+	rep, err := models.RepresentativeForUser(ctx, firmID, clientID, userID)
 	if err != nil {
 		return nil, err
 	}
 	if rep == nil {
 		blockers = append(blockers, "Você não está cadastrado como representante desta empresa no Domicílio.")
 	}
-	cred, err := models.CredentialForClient(ctx, clientID)
+	cred, err := models.CredentialForClient(ctx, firmID, clientID)
 	if err == nil && cred == nil {
 		blockers = append(blockers, "A empresa ainda não tem credenciais da API cadastradas.")
 	}

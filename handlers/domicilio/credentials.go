@@ -107,7 +107,7 @@ func validateRepresentative(ctx context.Context, clientID, firmID, targetUserID 
 	if !ok {
 		return "", refuse("cpf", "CPF inválido: confira os dígitos verificadores.")
 	}
-	existing, err := models.RepresentativeForUser(ctx, clientID, targetUserID)
+	existing, err := models.RepresentativeForUser(ctx, firmID, clientID, targetUserID)
 	if err == nil && existing != nil {
 		return "", refuse("user_id", "Este membro já é representante desta empresa.")
 	}
@@ -175,18 +175,25 @@ func saveCredential(r *web.Request, client *models.DomicilioClient, in Credentia
 	sec := models.DomicilioSecret{ClientID: strings.TrimSpace(in.ClientID), ClientSecret: strings.TrimSpace(in.ClientSecret)}
 
 	return db.Transaction(r, func(ctx context.Context) error {
-		action, err := upsertCredentialRow(ctx, client, userID, sec)
+		locked, err := lockClientForUpdate(ctx, client.FirmID, client.ID)
+		if err != nil {
+			return err
+		}
+		if locked.ContractEndedOn != nil {
+			return refuse("client_id", "O contrato desta empresa terminou.")
+		}
+		action, err := upsertCredentialRow(ctx, &locked, userID, sec)
 		if err != nil {
 			return err
 		}
 
-		return logAdmin(ctx, client, userID, action, map[string]any{})
+		return logAdmin(ctx, &locked, userID, action, map[string]any{})
 	})
 }
 
 func upsertCredentialRow(ctx context.Context, client *models.DomicilioClient, userID int64, sec models.DomicilioSecret) (string, error) {
-	existing, err := model.Query[models.DomicilioCredential]().WhereEq("domicilio_client_id", client.ID).
-		LockForUpdate().First(ctx)
+	existing, err := model.Query[models.DomicilioCredential]().WhereEq("firm_id", client.FirmID).
+		WhereEq("domicilio_client_id", client.ID).LockForUpdate().First(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		row := models.DomicilioCredential{
 			FirmID: client.FirmID, DomicilioClientID: client.ID, Secret: crypt.NewEncrypted(sec), SetByID: &userID,
@@ -260,7 +267,7 @@ func runConnectionTest(r *web.Request, client *models.DomicilioClient) (string, 
 }
 
 func loadTestAuthInputs(r *web.Request, client *models.DomicilioClient) (*models.DomicilioCredential, *models.DomicilioRepresentative, error) {
-	cred, err := models.CredentialForClient(r, client.ID)
+	cred, err := models.CredentialForClient(r, client.FirmID, client.ID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -279,7 +286,7 @@ func loadTestAuthInputs(r *web.Request, client *models.DomicilioClient) (*models
 }
 
 func pickRepresentativeForTest(r *web.Request, client *models.DomicilioClient) (*models.DomicilioRepresentative, error) {
-	rep, err := models.RepresentativeForUser(r, client.ID, models.CurrentUser(r).ID)
+	rep, err := models.RepresentativeForUser(r, client.FirmID, client.ID, models.CurrentUser(r).ID)
 	if err != nil || rep != nil {
 		return rep, err
 	}
@@ -293,10 +300,32 @@ func recordConnectionTest(r *web.Request, client *models.DomicilioClient, cred *
 	if ok {
 		nextTenant = &tenant
 	}
-	now := date.Now(r)
-	if err := model.Update(r, cred, db.Values{"tested_at": now, "test_ok": ok, "tenant_id": nextTenant}); err != nil {
+	affected, err := persistConnectionTest(r, client.FirmID, cred, nextTenant, ok)
+	if err != nil {
 		return "", err
 	}
+	if affected == 0 {
+		return "As credenciais foram alteradas durante o teste. Execute o teste novamente.", nil
+	}
+
+	return finishConnectionTest(r, client, ok, apiErr)
+}
+
+func persistConnectionTest(r *web.Request, firmID int64, cred *models.DomicilioCredential, nextTenant *string, ok bool) (int64, error) {
+	now := date.Now(r)
+	res, err := db.Exec(r,
+		`UPDATE domicilio_credentials SET tested_at = ?, test_ok = ?, tenant_id = ?, updated_at = ?
+		 WHERE id = ? AND firm_id = ? AND updated_at = ?`,
+		now, ok, nextTenant, now, cred.ID, firmID, cred.UpdatedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+
+	return res.RowsAffected()
+}
+
+func finishConnectionTest(r *web.Request, client *models.DomicilioClient, ok bool, apiErr error) (string, error) {
 	if err := logAdmin(r, client, models.CurrentUser(r).ID, "connection_tested", map[string]any{"ok": ok}); err != nil {
 		return "", err
 	}

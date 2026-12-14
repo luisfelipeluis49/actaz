@@ -132,11 +132,12 @@ func buildClientRows(ctx context.Context, firmID int64) ([]pages.DomicilioClient
 }
 
 func toClientRow(ctx context.Context, c *models.DomicilioClient) (pages.DomicilioClientRow, error) {
-	reps, err := model.Query[models.DomicilioRepresentative]().WhereEq("domicilio_client_id", c.ID).Count(ctx)
+	reps, err := model.Query[models.DomicilioRepresentative]().WhereEq("firm_id", c.FirmID).
+		WhereEq("domicilio_client_id", c.ID).Count(ctx)
 	if err != nil {
 		return pages.DomicilioClientRow{}, err
 	}
-	cred, err := models.CredentialForClient(ctx, c.ID)
+	cred, err := models.CredentialForClient(ctx, c.FirmID, c.ID)
 
 	return pages.DomicilioClientRow{
 		ID: c.ID, LegalName: c.LegalName, CNPJ: c.FormattedCNPJ(), LegalNature: c.LegalNature,
@@ -244,7 +245,7 @@ func buildShowPage(r *web.Request, client *models.DomicilioClient) (pages.Domici
 	if err != nil {
 		return pages.DomicilioShow{}, err
 	}
-	cred, err := loadCredentialStatus(r, client.ID)
+	cred, err := loadCredentialStatus(r, firmID, client.ID)
 	members, err2 := showMembers(r, firmID, canManage)
 	comms, err3 := communicationRows(r, userID, firmID, &client.ID, canManage)
 	page := pages.DomicilioShow{
@@ -266,7 +267,8 @@ func firstErr(errs ...error) error {
 }
 
 func loadShowRepsAndNames(ctx context.Context, client *models.DomicilioClient) ([]pages.DomicilioRepresentativeRow, map[int64]string, error) {
-	reps, err := model.Query[models.DomicilioRepresentative]().WhereEq("domicilio_client_id", client.ID).OrderBy("id").Get(ctx)
+	reps, err := model.Query[models.DomicilioRepresentative]().WhereEq("firm_id", client.FirmID).
+		WhereEq("domicilio_client_id", client.ID).OrderBy("id").Get(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -327,8 +329,8 @@ func userNameMap(ctx context.Context, ids []int64) (map[int64]string, error) {
 	return out, err
 }
 
-func loadCredentialStatus(ctx context.Context, clientID int64) (pages.DomicilioCredentialStatus, error) {
-	cred, err := models.CredentialForClient(ctx, clientID)
+func loadCredentialStatus(ctx context.Context, firmID, clientID int64) (pages.DomicilioCredentialStatus, error) {
+	cred, err := models.CredentialForClient(ctx, firmID, clientID)
 	if err != nil || cred == nil {
 		return pages.DomicilioCredentialStatus{}, err
 	}
