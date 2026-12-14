@@ -43,7 +43,7 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `src/config/filesystems.rs` | 171 | `warning_lists_local_durable_disks` | PLATFORM | domain |  | |
 | `src/config/filesystems.rs` | 177 | `warning_is_empty_for_s3_disks` | PLATFORM | domain |  | |
 | `src/config/filesystems.rs` | 188 | `warning_reports_only_the_local_disk_when_vault_is_a_cloud_bucket` | PLATFORM | domain |  | |
-| `src/http/handlers/law/vault.rs` | 1031 | `a_linked_document_is_skipped_when_case_recheck_denies_visibility` | DOCS | domain |  | |
+| `src/http/handlers/law/vault.rs` | 1031 | `a_linked_document_is_skipped_when_case_recheck_denies_visibility` | DOCS | domain |  | `handlers/vault/vault_test.go::TestALinkedDocumentIsSkippedWhenCaseRecheckDeniesVisibility` |
 | `src/http/handlers/signature_webhooks.rs` | 58 | `the_callback_secret_is_never_in_the_logged_target` | DOCS | domain |  | |
 | `src/http/handlers/site.rs` | 284 | `json_ld_escapes_html_significant_characters` | SITE | domain |  | http/pages/seo_test.go::TestJSONLDEscapesHTMLSignificantCharacters |
 | `src/http/handlers/site.rs` | 291 | `placeholder_phone_numbers_are_not_public_metadata` | SITE | domain |  | http/pages/seo_test.go::TestPlaceholderPhoneNumbersAreNotPublicMetadata |
@@ -1279,21 +1279,21 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/user_lifecycle.rs` | 680 | `last_admin_demotion_sequential_lock_and_required_revision` | PLATFORM | 422 |  | |
 | `tests/user_lifecycle.rs` | 746 | `multi_firm_revocation_both_directions` | PLATFORM | RBAC 403 |  | |
 | `tests/user_lifecycle.rs` | 788 | `erasure_decision_and_client_funds_no_auth_sod` | PLATFORM | 422 |  | |
-| `tests/vault.rs` | 97 | `secure_upload_csrf_rejects_before_framework_temp_staging` | DOCS | RBAC 403 | contract | |
-| `tests/vault.rs` | 132 | `secure_upload_accepts_a_header_token_without_a_valid_fetch_site` | DOCS | contract |  | |
-| `tests/vault.rs` | 150 | `uploads_encrypt_files_and_log_access_without_leaking_plaintext` | DOCS | IDOR | contract | |
-| `tests/vault.rs` | 246 | `sealed_case_views_are_logged_once_for_listing_and_successful_download_only` | DOCS | contract |  | |
-| `tests/vault.rs` | 306 | `strictly_hidden_case_documents_are_filtered_before_limit_and_direct_actions_are_404` | DOCS | IDOR | contract | |
-| `tests/vault.rs` | 373 | `other_firms_documents_and_manage_only_actions_are_hidden` | DOCS | RBAC 403 | IDOR | |
-| `tests/vault.rs` | 419 | `upload_sniffs_content_and_enforces_the_ten_megabyte_limit` | DOCS | domain |  | |
-| `tests/vault.rs` | 442 | `maximum_size_document_uses_a_compact_binary_ciphertext_and_round_trips` | DOCS | domain |  | |
-| `tests/vault.rs` | 458 | `encrypted_fields_cannot_be_substituted_between_firms_or_documents` | DOCS | domain |  | |
-| `tests/vault.rs` | 482 | `eligible_case_erasure_destroys_vault_keys_and_preserves_id_only_access_logs` | DOCS | domain |  | |
-| `tests/vault.rs` | 534 | `filing_proof_erasure_is_a_safe_tombstone_and_finishes_pending_source_cleanup` | DOCS | contract |  | |
-| `tests/vault.rs` | 607 | `migration_and_case_resealing_serialize_for_a_linked_legacy_proof` | DOCS | contract |  | |
-| `tests/vault.rs` | 672 | `filing_proof_migration_is_resumable_and_verifies_plaintext_hash` | DOCS | 422 |  | |
-| `tests/vault.rs` | 746 | `filing_proof_migration_recovers_after_link_commit_and_serializes_concurrent_runs` | DOCS | contract |  | |
-| `tests/vault.rs` | 839 | `download_maps_multimodal_mime_extensions_and_oversized_body_returns_413` | DOCS | contract |  | |
+| `tests/vault.rs` | 97 | `secure_upload_csrf_rejects_before_framework_temp_staging` | DOCS | RBAC 403 | contract | `tests/feature/docs_vault_test.go::TestSecureUploadCSRFRejectsBeforeFrameworkTempStaging` |
+| `tests/vault.rs` | 132 | `secure_upload_accepts_a_header_token_without_a_valid_fetch_site` | DOCS | contract |  | `tests/feature/docs_vault_test.go::TestSecureUploadAcceptsAHeaderTokenWithoutAValidFetchSite` |
+| `tests/vault.rs` | 150 | `uploads_encrypt_files_and_log_access_without_leaking_plaintext` | DOCS | IDOR | contract | `tests/feature/docs_vault_test.go::TestUploadsEncryptFilesAndLogAccessWithoutLeakingPlaintext` |
+| `tests/vault.rs` | 246 | `sealed_case_views_are_logged_once_for_listing_and_successful_download_only` | DOCS | contract |  | `tests/feature/docs_vault_test.go::TestSealedCaseViewsAreLoggedOnceForListingAndSuccessfulDownloadOnly` |
+| `tests/vault.rs` | 306 | `strictly_hidden_case_documents_are_filtered_before_limit_and_direct_actions_are_404` | DOCS | IDOR | contract | `tests/feature/docs_vault_test.go::TestStrictlyHiddenCaseDocumentsAreFilteredBeforeLimitAndDirectActionsAre404` |
+| `tests/vault.rs` | 373 | `other_firms_documents_and_manage_only_actions_are_hidden` | DOCS | RBAC 403 | IDOR | `tests/feature/docs_vault_test.go::TestOtherFirmsDocumentsAndManageOnlyActionsAreHidden` |
+| `tests/vault.rs` | 419 | `upload_sniffs_content_and_enforces_the_ten_megabyte_limit` | DOCS | domain |  | `tests/feature/docs_vault_test.go::TestUploadSniffsContentAndEnforcesTheTenMegabyteLimit` |
+| `tests/vault.rs` | 442 | `maximum_size_document_uses_a_compact_binary_ciphertext_and_round_trips` | DOCS | domain |  | `tests/feature/docs_vault_test.go::TestMaximumSizeDocumentUsesACompactBinaryCiphertextAndRoundTrips` |
+| `tests/vault.rs` | 458 | `encrypted_fields_cannot_be_substituted_between_firms_or_documents` | DOCS | domain |  | `tests/feature/docs_vault_test.go::TestEncryptedFieldsCannotBeSubstitutedBetweenFirmsOrDocuments` |
+| `tests/vault.rs` | 482 | `eligible_case_erasure_destroys_vault_keys_and_preserves_id_only_access_logs` | DOCS | domain |  | `tests/feature/docs_vault_proofs_test.go::TestEligibleCaseErasureDestroysVaultKeysAndPreservesIDOnlyAccessLogs` |
+| `tests/vault.rs` | 534 | `filing_proof_erasure_is_a_safe_tombstone_and_finishes_pending_source_cleanup` | DOCS | contract |  | `tests/feature/docs_vault_proofs_test.go::TestFilingProofErasureIsASafeTombstoneAndFinishesPendingSourceCleanup` |
+| `tests/vault.rs` | 607 | `migration_and_case_resealing_serialize_for_a_linked_legacy_proof` | DOCS | contract |  | `tests/feature/docs_vault_proofs_test.go::TestMigrationAndCaseResealingSerializeForALinkedLegacyProof` |
+| `tests/vault.rs` | 672 | `filing_proof_migration_is_resumable_and_verifies_plaintext_hash` | DOCS | 422 |  | `tests/feature/docs_vault_proofs_test.go::TestFilingProofMigrationIsResumableAndVerifiesPlaintextHash` |
+| `tests/vault.rs` | 746 | `filing_proof_migration_recovers_after_link_commit_and_serializes_concurrent_runs` | DOCS | contract |  | `tests/feature/docs_vault_proofs_test.go::TestFilingProofMigrationRecoversAfterLinkCommitAndSerializesConcurrentRuns` |
+| `tests/vault.rs` | 839 | `download_maps_multimodal_mime_extensions_and_oversized_body_returns_413` | DOCS | contract |  | `tests/feature/docs_vault_test.go::TestDownloadMapsMultimodalMimeExtensionsAndOversizedBodyReturns413` |
 | `tests/whatsapp_assistant.rs` | 198 | `webhook_challenge_signature_replay_and_unknown_number` | AGENTS | RBAC 403 |  | |
 | `tests/whatsapp_assistant.rs` | 303 | `adm_settings_policy_and_cross_firm_isolation` | AGENTS | RBAC 403 | IDOR, 422 | |
 | `tests/whatsapp_assistant.rs` | 386 | `window_template_and_opt_out_rules` | AGENTS | 422 |  | |

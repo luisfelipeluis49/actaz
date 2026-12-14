@@ -7,5 +7,7 @@ import laravel "go.laravel.com"
 var All = []laravel.Command{
 	NewSealedRotateKeys(nil),
 	StagnationSweep{},
+	VaultMigrateFilingProofs{},
+	VaultSweepOrphans{},
 	PublicationsImport{},
 }
