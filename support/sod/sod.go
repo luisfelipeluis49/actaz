@@ -25,6 +25,12 @@ var SecrecyLiftDecide = Rule{
 	Refusal: "Segregação de funções: quem registrou o levantamento do sigilo não pode liberar o processo.",
 }
 
+// ProposalApprove: the author of a fee proposal may not approve it themselves.
+var ProposalApprove = Rule{
+	Key:     "proposal_approve",
+	Refusal: "Segregação de funções: o autor da proposta de honorários não pode aprová-la.",
+}
+
 // ErrRefused is wrapped by the error Enforce returns when the rule applies.
 var ErrRefused = errors.New("sod: refused")
 

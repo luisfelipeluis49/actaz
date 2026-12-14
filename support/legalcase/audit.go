@@ -16,6 +16,8 @@ const (
 	SurfacePublication = "publication"
 	// SurfacePublicationReview is a publication review page (#91).
 	SurfacePublicationReview = "publication_review"
+	// SurfaceCrmConflicts is conflict-screening results disclosing a sealed case.
+	SurfaceCrmConflicts = "crm_conflicts"
 )
 
 // RecordView logs one view of a sealed case by the user: ids, a surface name
@@ -25,8 +27,14 @@ func RecordView(ctx context.Context, c *models.LegalCase, userID int64, surface 
 	if !c.IsSealed {
 		return nil
 	}
+
+	return RecordDisclosure(ctx, c.FirmID, c.ID, userID, surface)
+}
+
+// RecordDisclosure logs a disclosure after a query verified the case is sealed and visible.
+func RecordDisclosure(ctx context.Context, firmID, caseID, userID int64, surface string) error {
 	_, err := db.Exec(ctx, `INSERT INTO sealed_case_views (firm_id, legal_case_id, user_id, surface, viewed_at)
-		VALUES (?, ?, ?, ?, now() AT TIME ZONE 'utc')`, c.FirmID, c.ID, userID, surface)
+		VALUES (?, ?, ?, ?, now() AT TIME ZONE 'utc')`, firmID, caseID, userID, surface)
 
 	return err
 }

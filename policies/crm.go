@@ -112,6 +112,24 @@ func CanManageConflicts(ctx context.Context) bool {
 	return tenancy.Can(ctx, PermissionManageContacts) && CanPerformLegalTriage(ctx)
 }
 
+// ManageConflicts allows screening and managing conflict parties (crm.contacts.manage + legal triage).
+func ManageConflicts() auth.Ability[models.User] {
+	return func(ctx context.Context, _ *models.User) error {
+		return auth.Allow(CanManageConflicts(ctx))
+	}
+}
+
+// ClearConflicts allows clearing conflict hits on opportunity.
+func ClearConflicts(opportunity *models.Opportunity) auth.Ability[models.User] {
+	return func(ctx context.Context, _ *models.User) error {
+		if !inCurrentFirm(ctx, opportunity.FirmID) {
+			return auth.DenyAsNotFound()
+		}
+
+		return auth.Allow(CanClearConflicts(ctx, opportunity))
+	}
+}
+
 // CanClearConflicts reports whether the member may record a conflict clearance for opportunity.
 func CanClearConflicts(ctx context.Context, opportunity *models.Opportunity) bool {
 	member := tenancy.From(ctx)

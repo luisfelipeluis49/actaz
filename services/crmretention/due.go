@@ -88,6 +88,17 @@ func ForContact(ctx context.Context, firmID, contactID int64) (*Due, error) {
 	return computeDue(row), nil
 }
 
+// IsClient reports whether contact is a client or has a won opportunity.
+func IsClient(ctx context.Context, firmID, contactID int64) (bool, error) {
+	return db.SelectOne[bool](ctx, `SELECT EXISTS (
+		SELECT 1 FROM contacts WHERE firm_id = ? AND id = ? AND (
+			contact_type = 'client' OR EXISTS (
+				SELECT 1 FROM opportunities WHERE firm_id = contacts.firm_id AND contact_id = contacts.id AND status = 'won'
+			)
+		)
+	)`, firmID, contactID)
+}
+
 func computeDue(s stateRow) *Due {
 	if s.Anonymized || s.FinanceObligationLive || s.ClientFundOutstanding {
 		return nil

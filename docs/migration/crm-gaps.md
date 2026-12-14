@@ -44,8 +44,22 @@ Routes done and registered under `routes/crm.go` + `routes/web.go`:
 Supporting pieces ported: `models/crm_checklists.go`, `models/portal.go`, `events/crm.go` (`OpportunityStageChanged`, `OpportunityWon`, `OpportunityLost`), `listeners/activitylog/crm.go` follow-up cancellation listeners on reply/win/loss, `services/crmcapture/revoke.go` & `site.go` (`SiteCapturer`), `services/crmretention/due.go`, `services/crmconflicts/` conflict screening engine, `http/pages/crm_detail.go` & `crm_funnel.go`, and `tests/feature/crm_funnel_*.go`, `crm_intake_checklists_test.go`, `crm_contact_detail_test.go`, `crm_interactions_test.go`.
 
 Still to do in CRM / related slices:
-- `crm_contacts` / `crm_dedupe` / erasure / portal: `GET /erp/crm/contatos/{id}/destinos`, `POST /erp/crm/contatos/{id}/mesclar`, `POST /erp/crm/contatos/{id}/eliminacao`, and `client_portal` (6).
-- Remaining CRM modules: `crm_conflicts` clearance/endpoints (14 + 1), `crm_dedupe` (11), `crm_proposals` (8), `crm_reports` (13), `crm_retention` jobs/commands (22), `crm_supervision` (20), `follow_ups` HTTP/sweep/jobs (14), `channel_capture` (8), `contact_key_rotation` (2). Total remaining: 122 of 154 CRM rows (plus 8 CRM rows from `tenancy_and_rbac.rs` ported in `crm_contact_detail_test.go` and `crm_interactions_test.go`).
+- `crm_contacts` / erasure / portal: `POST /erp/crm/contatos/{id}/eliminacao`, and `client_portal` (6).
+- Remaining CRM modules: `crm_reports` (13), `crm_retention` jobs/commands (22), `crm_supervision` (20), `follow_ups` HTTP/sweep/jobs (14), `channel_capture` (8), `contact_key_rotation` (2). Total remaining: 88 of 154 CRM rows (plus 8 CRM rows from `tenancy_and_rbac.rs` ported in `crm_contact_detail_test.go` and `crm_interactions_test.go`).
+
+## Slice 4 (conflicts, dedupe/merge, proposals — branch feat/279-crm-dedupe-conflicts-proposals)
+
+Routes done and registered under `routes/crm.go`:
+- Conflict screening & clearances (`handlers/crmconflicts/`): `GET /erp/crm/funil/oportunidades/{id}/partes-contrarias`, `POST /erp/crm/funil/oportunidades/{id}/partes-contrarias`, `DELETE /erp/crm/funil/oportunidades/{id}/partes-contrarias/{party_id}`, `POST /erp/crm/funil/oportunidades/{id}/verificacoes-de-conflito`, `POST /erp/crm/funil/oportunidades/{id}/liberacoes-de-conflito`.
+- Contact merge (`handlers/crmcontacts/merge.go`): `GET /erp/crm/contatos/{id}/destinos`, `POST /erp/crm/contatos/{id}/mesclar`.
+- Proposals & settings (`handlers/crmproposals/`): `GET|POST /erp/crm/oportunidades/{opportunity}/propostas`, `POST .../propostas/calculo`, `GET|PATCH .../propostas/{version}`, `POST .../enviar`, `.../revisar`, `.../aceitar`, `.../recusar`, `GET .../imprimir`, plus `/erp/crm/propostas/modelos`, `/erp/crm/propostas/tabela-seccional`, and `/erp/crm/propostas/uf-padrao`.
+
+Supporting pieces ported: `support/brdocuments` (CPF/CNPJ check digits), `support/legalcase.SurfaceCrmConflicts` disclosure logging, `services/crmconflicts` clearance/parties/document-index helpers & `disclose_test.go`, `services/crmdedupe` transactional merge, `services/crmretention.IsClient`, `models/proposals.go`, `events.ProposalChanged`, `sod.ProposalApprove`, `services/crmproposals`, `http/pages/crm_proposals.go`, `DontFlash` for `terms` and `pricing`, and 34 tests across `services/crmconflicts/disclose_test.go` (1), `tests/feature/crm_conflicts_test.go` (14), `tests/feature/crm_dedupe_test.go` (11), and `tests/feature/crm_proposals_test.go` (8).
+
+Deferred cross-module boundaries in Slice 4:
+- `services/signing` (`signature_signers`) and `services/casefees` (`case_fee_agreements`): not yet ported in Go; `services/crmdedupe` updates `signature_signers.contact_id` directly in SQL during contact merge, and `TestMergeRefusesCaseFeeAgreementsAndNamesTheBlockingKind` inserts the `case_fee_agreements` fixture directly via SQL.
+- `services.Services.SiteCapturer` remains `siteintake.Unavailable{}` at boot until cutover (`site_intake_test.go` pins the pre-wiring state); `crm_dedupe_test.go` wires `crmcapture.SiteCapturer{}` per test client, matching `crm_funnel_test.go`.
+- `crm_proposals` listeners (e.g., `ProposalChanged` downstream consumers in `law`/`adm` or agent plan approval) remain deferred to their owning waves.
 
 Deviations and gaps so far: the list filters drop an invalid `type` value instead of answering 422 (`r.Query` is lenient); `Authorize` of the triage form runs before validation, so a member without the permission gets 403, not 422; `support/exportguard` and `support/consent` are new shared helpers (the consent JSON is copied from `resources/consent/`, to be removed at cutover).
 

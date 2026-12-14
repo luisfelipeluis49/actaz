@@ -104,6 +104,11 @@ func (a Assessment) Has(code string) bool {
 	return false
 }
 
+// AddFinding records a finding with its legal citation.
+func (a *Assessment) AddFinding(severity Severity, code, message, citation string) {
+	a.add(severity, code, message, citation)
+}
+
 // add records a finding with its legal citation.
 func (a *Assessment) add(severity Severity, code, message, citation string) {
 	a.Findings = append(a.Findings, Finding{Severity: severity, Code: code, Message: message, Citation: citation})
