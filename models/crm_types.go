@@ -86,3 +86,35 @@ const (
 	FollowUpDone      FollowUpStatus = "done"
 	FollowUpCancelled FollowUpStatus = "cancelled"
 )
+
+// PracticeAreas lists the nine areas allowed by opportunities_practice_area_check.
+var PracticeAreas = []string{
+	string(AreaCivel), string(AreaTrabalhista), string(AreaPrevidenciario),
+	string(AreaCriminal), string(AreaFamilia), string(AreaTributario),
+	string(AreaEmpresarial), string(AreaConsumidor), string(AreaOutro),
+}
+
+// LossReasons lists the seven predefined loss categories (LGPD art. 6 I, III).
+var LossReasons = []string{
+	"preco", "concorrencia", "fora_do_escopo", "conflito_interesses",
+	"sem_retorno", "desistencia", "outro",
+}
+
+// ConsentPurposes lists the three LGPD consent purposes tracked on contacts.
+var ConsentPurposes = []string{
+	"service_sensitive_data", "newsletter", "whatsapp_messaging",
+}
+
+// InteractionKinds lists the seven interaction types allowed by contact_interactions_kind_check.
+var InteractionKinds = []string{
+	"ligacao", "email", "reuniao", "whatsapp", "nota", "agendamento", "documentos",
+}
+
+// InteractionDirections lists the three interaction directions.
+var InteractionDirections = []string{"entrada", "saida", "interna"}
+
+// ChecklistItemKinds lists the two intake checklist item kinds.
+var ChecklistItemKinds = []string{"documento", "tarefa"}
+
+// ChecklistItemStatuses lists the three intake checklist item statuses.
+var ChecklistItemStatuses = []string{"pendente", "recebido", "dispensado"}

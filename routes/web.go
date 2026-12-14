@@ -44,6 +44,8 @@ func staff(route *routing.Router) {
 		route.Get("/erp", dashboard.Show).Name("dashboard")
 		route.Post("/adm/users/{member_id}/suspender", members.Pause)
 		route.Post("/adm/users/{member_id}/reativar", members.Resume)
+		route.Patch("/adm/lead-distribution", members.UpdateDistribution)
+		route.Patch("/adm/users/{member_id}/practice-areas", members.UpdatePracticeAreas)
 		registerCrmRoutes(route)
 		registerAgendaRoutes(route)
 	})
