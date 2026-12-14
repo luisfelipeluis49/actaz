@@ -16,6 +16,8 @@ const (
 	SurfacePublication = "publication"
 	// SurfacePublicationReview is a publication review page (#91).
 	SurfacePublicationReview = "publication_review"
+	// SurfaceDomicilioCommunication is a Domicílio communication page (#82).
+	SurfaceDomicilioCommunication = "domicilio_communication"
 )
 
 // RecordView logs one view of a sealed case by the user: ids, a surface name

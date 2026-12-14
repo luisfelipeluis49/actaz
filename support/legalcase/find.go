@@ -10,6 +10,7 @@ import (
 	"go.laravel.com/model"
 
 	"github.com/luisfelipeluis49/actaz/models"
+	"github.com/luisfelipeluis49/actaz/support/sealed"
 )
 
 // FindVisible loads the case when the member may see it, otherwise a 404
@@ -41,6 +42,35 @@ func (v Viewer) CanView(ctx context.Context, c *models.LegalCase) (bool, error) 
 	}
 
 	return v.CanViewCase(ctx, c.ID)
+}
+
+// CanViewID reports whether userID in firmID may see caseID (true when nil).
+func CanViewID(ctx context.Context, userID, firmID int64, caseID *int64) (bool, error) {
+	if caseID == nil {
+		return true, nil
+	}
+	viewer, err := ViewerFor(ctx, userID, firmID)
+	if err != nil || viewer.FirmID == 0 {
+		return false, err
+	}
+
+	return viewer.CanViewCase(ctx, *caseID)
+}
+
+// FindByCNJ looks up a firm case by its canonical CNJ string (matching either
+// plain or blinded sealed numbers).
+func FindByCNJ(ctx context.Context, firmID int64, formatted string) (*models.LegalCase, error) {
+	index, err := sealed.IndexOf(ctx, sealed.LabelCNJ, firmID, formatted)
+	if err != nil {
+		return nil, err
+	}
+	found, err := model.Query[models.LegalCase]().WhereEq("firm_id", firmID).
+		WhereRaw("(case_number = ? OR case_number_index = ?)", formatted, index).OrderBy("id").First(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+
+	return &found, err
 }
 
 // IsMember reports whether the user is on the case's allow-list.

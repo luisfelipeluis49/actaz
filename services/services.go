@@ -8,6 +8,7 @@ import (
 	fw "go.laravel.com/config"
 
 	appconfig "github.com/luisfelipeluis49/actaz/config"
+	"github.com/luisfelipeluis49/actaz/support/domicilioapi"
 	"github.com/luisfelipeluis49/actaz/support/siteassistant"
 	"github.com/luisfelipeluis49/actaz/support/siteintake"
 )
@@ -23,11 +24,19 @@ type Services struct {
 	// SiteAssistant answers the website chat. Nil until the AGENTS wave sets
 	// the Gemini provider; the chat then reports "not configured".
 	SiteAssistant siteassistant.Provider
+	// DomicilioAPI talks to CNJ Domicílio Judicial Eletrônico (swapped in tests).
+	DomicilioAPI domicilioapi.API
 }
 
 // New builds Services once, while the application boots.
 func New(env *fw.Env, _ *laravel.App) Services {
-	return Services{Settings: appconfig.Load(env), SiteCapturer: siteintake.Unavailable{}}
+	cfg := appconfig.Load(env)
+
+	return Services{
+		Settings:     cfg,
+		SiteCapturer: siteintake.Unavailable{},
+		DomicilioAPI: domicilioapi.NewClient(cfg.Domicilio.BaseURL, cfg.Domicilio.TokenURL),
+	}
 }
 
 // From returns the Services of the application that serves ctx.
