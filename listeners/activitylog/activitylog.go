@@ -17,6 +17,9 @@ var All = []laravel.Listener{
 	laravel.Listen(LogContactCreated),
 	// At dispatch, so the entry commits or rolls back with the interaction, as `#[listener(at_dispatch)]` in Rust.
 	laravel.ListenAtDispatch(LogContactInteraction),
+	laravel.ListenAtDispatch(cancelFollowUpsOnReply),
+	laravel.ListenAtDispatch(cancelFollowUpsOnWin),
+	laravel.ListenAtDispatch(cancelFollowUpsOnLoss),
 }
 
 // Typed metadata, one struct per action: the JSON keys are the ones the Rust listeners write, and a field is the only

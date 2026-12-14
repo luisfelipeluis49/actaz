@@ -33,13 +33,21 @@ Both skipped tests are real `t.Skip` tests (they appear in `go test -v` as SKIP 
 
 Routes done: `GET /erp/crm/contacts`, `/erp/crm/clientes`, `/erp/crm/contacts.csv`, `/erp/crm/triagem`, `POST /erp/crm/contacts`. The unified capture pipeline (`services/crmcapture`: replay by external ID, hourly caps, email/phone/document matching, attach or create, consent evidence, WhatsApp opt-in/out mirror, inbox entry) and the intake funnel (`services/crmfunnel`, `services/crmfollowups`, `services/crmevents`) run under `tests/feature/crm_capture_test.go` and `crm_contacts_test.go`. These tests are Go-only checks of the pipeline; the Rust `channel_capture` rows stay unported until the capture slice.
 
-Routes of the contacts file still to do: `GET /erp/crm/contacts/{id}` (detail, needs interactions, funnel cards, checklists, portal, retention props), `PATCH /erp/crm/oportunidades/{id}/triagem`, `GET /erp/crm/contatos/{id}/destinos`, `POST /erp/crm/contatos/{id}/mesclar`, `POST /erp/crm/contacts/{id}/interactions`, `DELETE /erp/crm/contacts/{id}/consents/{purpose}`, `POST /erp/crm/contatos/{id}/eliminacao`.
+## Slice 3 (funnel, intake checklists, contact detail, triage, interactions, consent revocation — branch feat/279-crm-contacts-detail)
+
+Routes done and registered under `routes/crm.go` + `routes/web.go`:
+- Contact detail, legal triage, interactions & consent revocation (`handlers/crmcontacts/`): `GET /erp/crm/contacts/{id}`, `PATCH /erp/crm/oportunidades/{id}/triagem`, `POST /erp/crm/contacts/{id}/interactions`, `DELETE /erp/crm/contacts/{id}/consents/{purpose}`.
+- Funnel (`handlers/crmfunnel/`): `GET /erp/crm/funil`, `PATCH /erp/crm/funil/oportunidades/{id}/etapa` (including conflict-screening check via `services/crmconflicts` and required intake-checklist flash warning), `POST /erp/crm/contacts/{id}/opportunities`, `PATCH /erp/crm/funil/oportunidades/{id}`, `POST /erp/crm/funil/etapas`, `PATCH /erp/crm/funil/etapas/{id}`, `PATCH /erp/crm/funil/etapas/{id}/posicao`, `DELETE /erp/crm/funil/etapas/{id}`.
+- Intake checklists (`handlers/crmchecklists/`): `GET /erp/crm/checklist-templates`, `POST /erp/crm/checklist-templates`, `PATCH /erp/crm/checklist-templates/{id}`, `POST /erp/crm/opportunities/{opportunity_id}/checklists/{template_id}`, `PATCH /erp/crm/checklist-items/{id}`.
+- Distribution settings (`handlers/members/`): `PATCH /adm/lead-distribution`, `PATCH /adm/users/{member_id}/practice-areas`.
+
+Supporting pieces ported: `models/crm_checklists.go`, `models/portal.go`, `events/crm.go` (`OpportunityStageChanged`, `OpportunityWon`, `OpportunityLost`), `listeners/activitylog/crm.go` follow-up cancellation listeners on reply/win/loss, `services/crmcapture/revoke.go` & `site.go` (`SiteCapturer`), `services/crmretention/due.go`, `services/crmconflicts/` conflict screening engine, `http/pages/crm_detail.go` & `crm_funnel.go`, and `tests/feature/crm_funnel_*.go`, `crm_intake_checklists_test.go`, `crm_contact_detail_test.go`, `crm_interactions_test.go`.
+
+Still to do in CRM / related slices:
+- `crm_contacts` / `crm_dedupe` / erasure / portal: `GET /erp/crm/contatos/{id}/destinos`, `POST /erp/crm/contatos/{id}/mesclar`, `POST /erp/crm/contatos/{id}/eliminacao`, and `client_portal` (6).
+- Remaining CRM modules: `crm_conflicts` clearance/endpoints (14 + 1), `crm_dedupe` (11), `crm_proposals` (8), `crm_reports` (13), `crm_retention` jobs/commands (22), `crm_supervision` (20), `follow_ups` HTTP/sweep/jobs (14), `channel_capture` (8), `contact_key_rotation` (2). Total remaining: 122 of 154 CRM rows (plus 8 CRM rows from `tenancy_and_rbac.rs` ported in `crm_contact_detail_test.go` and `crm_interactions_test.go`).
 
 Deviations and gaps so far: the list filters drop an invalid `type` value instead of answering 422 (`r.Query` is lenient); `Authorize` of the triage form runs before validation, so a member without the permission gets 403, not 422; `support/exportguard` and `support/consent` are new shared helpers (the consent JSON is copied from `resources/consent/`, to be removed at cutover).
-
-## Not started (no Go code, no Go target)
-
-Everything that needs the CRM handlers, services or jobs: `crm_funnel` (14), `crm_conflicts` (14 + 1 service test), `crm_dedupe` (11), `crm_intake_checklists` (4), `crm_proposals` (8), `crm_reports` (13), `crm_retention` (22), `crm_supervision` (20), `follow_ups` (14, HTTP, sweep and job tests), `channel_capture` (8), `client_portal` (6), `contact_key_rotation` (2). Total 140 of 154 rows. No CRM route is registered yet.
 
 ## Notes for the next worker
 

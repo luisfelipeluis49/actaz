@@ -387,26 +387,26 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/crm_fee_engine.rs` | 58 | `ced_arts_30_48_49_50_money_minimum_and_practice_findings` | CRM | domain |  | `support/fees/fees_test.go::TestCedArts30484950MoneyMinimumAndPracticeFindings` |
 | `tests/crm_fee_engine.rs` | 131 | `ced_art_50_uses_the_rounded_fee_and_exact_half_of_an_odd_benefit` | CRM | domain |  | `support/fees/fees_test.go::TestCedArt50UsesTheRoundedFeeAndExactHalfOfAnOddBenefit` |
 | `tests/crm_fee_engine.rs` | 145 | `cc_art_132_gemini_validity_examples_and_weekday_holiday` | CRM | domain |  | `support/crmdates/crmdates_test.go::TestCcArt132GeminiValidityExamplesAndWeekdayHoliday` |
-| `tests/crm_funnel.rs` | 55 | `funnel_moves_validate_loss_convert_and_reopen` | CRM | 422 | contract | |
-| `tests/crm_funnel.rs` | 155 | `funnel_scopes_board_stages_opportunities_and_interactions` | CRM | IDOR | contract | |
-| `tests/crm_funnel.rs` | 232 | `funnel_roles_and_stage_invariants` | CRM | RBAC 403 | 422, contract | |
-| `tests/crm_funnel.rs` | 313 | `funnel_public_intake_opens_a_generic_card_in_the_first_open_stage` | CRM | contract |  | |
-| `tests/crm_funnel.rs` | 359 | `funnel_rejects_foreign_contacts_and_stage_changes_before_validation` | CRM | IDOR | contract | |
-| `tests/crm_funnel.rs` | 423 | `funnel_lets_collaborators_move_only_administrative_stages` | CRM | RBAC 403 | 422, contract | |
+| `tests/crm_funnel.rs` | 55 | `funnel_moves_validate_loss_convert_and_reopen` | CRM | 422 | contract | `tests/feature/crm_funnel_test.go::TestFunnelMovesValidateLossConvertAndReopen` |
+| `tests/crm_funnel.rs` | 155 | `funnel_scopes_board_stages_opportunities_and_interactions` | CRM | IDOR | contract | `tests/feature/crm_funnel_test.go::TestFunnelScopesBoardStagesOpportunitiesAndInteractions` |
+| `tests/crm_funnel.rs` | 232 | `funnel_roles_and_stage_invariants` | CRM | RBAC 403 | 422, contract | `tests/feature/crm_funnel_test.go::TestFunnelRolesAndStageInvariants` |
+| `tests/crm_funnel.rs` | 313 | `funnel_public_intake_opens_a_generic_card_in_the_first_open_stage` | CRM | contract |  | `tests/feature/crm_funnel_test.go::TestFunnelPublicIntakeOpensAGenericCardInTheFirstOpenStage` |
+| `tests/crm_funnel.rs` | 359 | `funnel_rejects_foreign_contacts_and_stage_changes_before_validation` | CRM | IDOR | contract | `tests/feature/crm_funnel_test.go::TestFunnelRejectsForeignContactsAndStageChangesBeforeValidation` |
+| `tests/crm_funnel.rs` | 423 | `funnel_lets_collaborators_move_only_administrative_stages` | CRM | RBAC 403 | 422, contract | `tests/feature/crm_funnel_test.go::TestFunnelLetsCollaboratorsMoveOnlyAdministrativeStages` |
 | `tests/crm_funnel.rs` | 487 | `funnel_seeds_default_stages_for_new_firms` | CRM | domain |  | `tests/feature/crm_database_test.go::TestFunnelSeedsDefaultStagesForNewFirms` |
-| `tests/crm_funnel.rs` | 511 | `funnel_rejects_blank_stage_names_and_titles` | CRM | 422 |  | |
-| `tests/crm_funnel.rs` | 584 | `funnel_reopen_and_revocation_follow_the_facts_not_the_contact_type` | CRM | contract |  | |
-| `tests/crm_funnel.rs` | 722 | `funnel_logs_opportunity_and_stage_changes_with_ids_only` | CRM | contract |  | |
-| `tests/crm_funnel.rs` | 815 | `funnel_board_shows_recent_outcomes_and_counts_older_ones` | CRM | contract |  | |
-| `tests/crm_funnel.rs` | 868 | `funnel_interactions_resolve_the_opportunity_before_validation` | CRM | IDOR |  | |
-| `tests/crm_funnel.rs` | 884 | `funnel_stage_names_are_unique_per_firm_ignoring_case_and_accents` | CRM | 422 | contract | |
-| `tests/crm_funnel.rs` | 926 | `intake_distributes_by_area_and_open_load` | CRM | 422 | contract | |
-| `tests/crm_funnel.rs` | 1055 | `distribution_settings_and_candidate_pool_are_firm_scoped` | CRM | RBAC 403 | IDOR, 422, contract | |
+| `tests/crm_funnel.rs` | 511 | `funnel_rejects_blank_stage_names_and_titles` | CRM | 422 |  | `tests/feature/crm_funnel_test.go::TestFunnelRejectsBlankStageNamesAndTitles` |
+| `tests/crm_funnel.rs` | 584 | `funnel_reopen_and_revocation_follow_the_facts_not_the_contact_type` | CRM | contract |  | `tests/feature/crm_funnel_test.go::TestFunnelReopenAndRevocationFollowTheFactsNotTheContactType` |
+| `tests/crm_funnel.rs` | 722 | `funnel_logs_opportunity_and_stage_changes_with_ids_only` | CRM | contract |  | `tests/feature/crm_funnel_distribution_test.go::TestFunnelLogsOpportunityAndStageChangesWithIdsOnly` |
+| `tests/crm_funnel.rs` | 815 | `funnel_board_shows_recent_outcomes_and_counts_older_ones` | CRM | contract |  | `tests/feature/crm_funnel_distribution_test.go::TestFunnelBoardShowsRecentOutcomesAndCountsOlderOnes` |
+| `tests/crm_funnel.rs` | 868 | `funnel_interactions_resolve_the_opportunity_before_validation` | CRM | IDOR |  | `tests/feature/crm_funnel_distribution_test.go::TestFunnelInteractionsResolveTheOpportunityBeforeValidation` |
+| `tests/crm_funnel.rs` | 884 | `funnel_stage_names_are_unique_per_firm_ignoring_case_and_accents` | CRM | 422 | contract | `tests/feature/crm_funnel_distribution_test.go::TestFunnelStageNamesAreUniquePerFirmIgnoringCaseAndAccents` |
+| `tests/crm_funnel.rs` | 926 | `intake_distributes_by_area_and_open_load` | CRM | 422 | contract | `tests/feature/crm_funnel_distribution_test.go::TestIntakeDistributesByAreaAndOpenLoad` |
+| `tests/crm_funnel.rs` | 1055 | `distribution_settings_and_candidate_pool_are_firm_scoped` | CRM | RBAC 403 | IDOR, 422, contract | `tests/feature/crm_funnel_distribution_test.go::TestDistributionSettingsAndCandidatePoolAreFirmScoped` |
 | `tests/crm_funnel_migration.rs` | 9 | `funnel_backfills_only_leads_without_an_opportunity_in_each_firm` | CRM | domain |  | `tests/feature/crm_database_test.go::TestFunnelBackfillsOnlyLeadsWithoutAnOpportunityInEachFirm` |
-| `tests/crm_intake_checklists.rs` | 79 | `intake_checklists_copy_templates_and_keep_previous_versions` | CRM | 422 | contract | |
-| `tests/crm_intake_checklists.rs` | 128 | `intake_checklist_status_and_rule_six_permissions` | CRM | RBAC 403 | 422, contract | |
-| `tests/crm_intake_checklists.rs` | 209 | `intake_checklists_scope_route_ids_before_validation` | CRM | IDOR | contract | |
-| `tests/crm_intake_checklists.rs` | 260 | `intake_checklist_warns_on_win_without_blocking_conversion` | CRM | contract |  | |
+| `tests/crm_intake_checklists.rs` | 79 | `intake_checklists_copy_templates_and_keep_previous_versions` | CRM | 422 | contract | `tests/feature/crm_intake_checklists_test.go::TestIntakeChecklistsCopyTemplatesAndKeepPreviousVersions` |
+| `tests/crm_intake_checklists.rs` | 128 | `intake_checklist_status_and_rule_six_permissions` | CRM | RBAC 403 | 422, contract | `tests/feature/crm_intake_checklists_test.go::TestIntakeChecklistStatusAndRuleSixPermissions` |
+| `tests/crm_intake_checklists.rs` | 209 | `intake_checklists_scope_route_ids_before_validation` | CRM | IDOR | contract | `tests/feature/crm_intake_checklists_test.go::TestIntakeChecklistsScopeRouteIdsBeforeValidation` |
+| `tests/crm_intake_checklists.rs` | 260 | `intake_checklist_warns_on_win_without_blocking_conversion` | CRM | contract |  | `tests/feature/crm_intake_checklists_test.go::TestIntakeChecklistWarnsOnWinWithoutBlockingConversion` |
 | `tests/crm_proposals.rs` | 94 | `ced_art_48_and_eoab_arts_22_to_24a_block_missing_terms_and_oab` | CRM | 422 | contract | |
 | `tests/crm_proposals.rs` | 130 | `ced_art_48_and_cc_art_132_issue_snapshot_confirmations_acceptance_and_revision` | CRM | IDOR | 422, contract | |
 | `tests/crm_proposals.rs` | 253 | `cc_arts_427_428_expire_after_last_local_day_and_log_once` | CRM | 422 | contract | |
@@ -1229,14 +1229,14 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/tenancy_and_rbac.rs` | 208 | `login_dispatches_activity_log_event` | PLATFORM | contract |  | |
 | `tests/tenancy_and_rbac.rs` | 230 | `fake_services_and_money_formatting_work` | PLATFORM | domain |  | |
 | `tests/tenancy_and_rbac.rs` | 255 | `crm_lists_only_matching_contacts_from_the_active_firm` | PLATFORM | RBAC 403 | contract | |
-| `tests/tenancy_and_rbac.rs` | 299 | `legal_triage_fields_are_restricted_to_lawyer_profiles` | PLATFORM | RBAC 403 | contract | |
-| `tests/tenancy_and_rbac.rs` | 355 | `consent_revocation_preserves_grant_and_is_firm_scoped` | PLATFORM | RBAC 403 | IDOR, contract | |
-| `tests/tenancy_and_rbac.rs` | 531 | `sensitive_consent_revocation_retains_text_for_clients_and_case_contacts` | PLATFORM | contract |  | |
-| `tests/tenancy_and_rbac.rs` | 614 | `crm_encrypts_history_on_sensitive_pages_and_clears_it_on_logout` | PLATFORM | contract |  | |
-| `tests/tenancy_and_rbac.rs` | 653 | `crm_interactions_are_scoped_and_corrections_are_append_only` | PLATFORM | IDOR | 422, contract | |
-| `tests/tenancy_and_rbac.rs` | 786 | `crm_interactions_reject_nonunique_local_times` | PLATFORM | 422 | contract | |
-| `tests/tenancy_and_rbac.rs` | 816 | `crm_interactions_limit_collaborators_to_administrative_work` | PLATFORM | IDOR | 422, contract | |
-| `tests/tenancy_and_rbac.rs` | 913 | `crm_interactions_paginate_and_signal_inbound_replies` | PLATFORM | contract |  | |
+| `tests/tenancy_and_rbac.rs` | 299 | `legal_triage_fields_are_restricted_to_lawyer_profiles` | PLATFORM | RBAC 403 | contract | `tests/feature/crm_contact_detail_test.go::TestLegalTriageFieldsAreRestrictedToLawyerProfiles` |
+| `tests/tenancy_and_rbac.rs` | 355 | `consent_revocation_preserves_grant_and_is_firm_scoped` | PLATFORM | RBAC 403 | IDOR, contract | `tests/feature/crm_contact_detail_test.go::TestConsentRevocationPreservesGrantAndIsFirmScoped` |
+| `tests/tenancy_and_rbac.rs` | 531 | `sensitive_consent_revocation_retains_text_for_clients_and_case_contacts` | PLATFORM | contract |  | `tests/feature/crm_contact_detail_test.go::TestSensitiveConsentRevocationRetainsTextForClientsAndCaseContacts` |
+| `tests/tenancy_and_rbac.rs` | 614 | `crm_encrypts_history_on_sensitive_pages_and_clears_it_on_logout` | PLATFORM | contract |  | `tests/feature/crm_contact_detail_test.go::TestCrmEncryptsHistoryOnSensitivePagesAndClearsItOnLogout` |
+| `tests/tenancy_and_rbac.rs` | 653 | `crm_interactions_are_scoped_and_corrections_are_append_only` | PLATFORM | IDOR | 422, contract | `tests/feature/crm_interactions_test.go::TestCrmInteractionsAreScopedAndCorrectionsAreAppendOnly` |
+| `tests/tenancy_and_rbac.rs` | 786 | `crm_interactions_reject_nonunique_local_times` | PLATFORM | 422 | contract | `tests/feature/crm_interactions_test.go::TestCrmInteractionsRejectNonuniqueLocalTimes` |
+| `tests/tenancy_and_rbac.rs` | 816 | `crm_interactions_limit_collaborators_to_administrative_work` | PLATFORM | IDOR | 422, contract | `tests/feature/crm_interactions_test.go::TestCrmInteractionsLimitCollaboratorsToAdministrativeWork` |
+| `tests/tenancy_and_rbac.rs` | 913 | `crm_interactions_paginate_and_signal_inbound_replies` | PLATFORM | contract |  | `tests/feature/crm_interactions_test.go::TestCrmInteractionsPaginateAndSignalInboundReplies` |
 | `tests/timesheets.rs` | 142 | `duration_parser_and_half_up_amounts_are_exact` | ADM-BILLING | domain |  | |
 | `tests/timesheets.rs` | 160 | `csv_formula_prefixes_are_escaped` | ADM-BILLING | domain |  | |
 | `tests/timesheets.rs` | 170 | `duration_validation_and_daily_1440_minute_limit_are_enforced` | ADM-BILLING | 422 | contract | |

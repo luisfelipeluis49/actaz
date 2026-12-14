@@ -16,10 +16,12 @@ func createCard(ctx context.Context, card *models.Opportunity, actor *int64) err
 		return err
 	}
 
-	return logCreated(ctx, card, actor)
+	return LogCreated(ctx, card, actor)
 }
 
-func logCreated(ctx context.Context, card *models.Opportunity, actor *int64) error {
+// LogCreated appends the opportunity creation entry with IDs only, keeping
+// firm-entered titles out of activity_log.
+func LogCreated(ctx context.Context, card *models.Opportunity, actor *int64) error {
 	_, err := models.RecordActivity(ctx, models.Activity{
 		FirmID: &card.FirmID, UserID: actor, Action: "opportunity.created", SubjectType: "Opportunity", SubjectID: &card.ID,
 		Metadata: map[string]any{

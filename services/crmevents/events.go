@@ -1,13 +1,14 @@
-// Package crmevents holds the audit and follow-up effects the Rust app ran as
-// event listeners. They run in the caller's transaction, so the effect commits
-// or rolls back with the change that caused it.
+// Package crmevents dispatches CRM domain events so their audit and follow-up
+// effects run in the caller's transaction and can be faked in tests.
 package crmevents
 
 import (
 	"context"
 
+	"go.laravel.com/event"
+
+	"github.com/luisfelipeluis49/actaz/events"
 	"github.com/luisfelipeluis49/actaz/models"
-	"github.com/luisfelipeluis49/actaz/services/crmfollowups"
 )
 
 // ContactCreated logs the new contact with its source only.
@@ -30,19 +31,11 @@ type Interaction struct {
 	CorrectsID *int64
 }
 
-// InteractionLogged logs the entry (ids and direction, never the summary) and,
-// when it is the lead's inbound reply and not a correction, cancels the open
-// follow-ups of the contact (ADR 0022).
+// InteractionLogged dispatches events.ContactInteractionLogged at dispatch,
+// logging the entry and cancelling open follow-ups on an inbound reply.
 func InteractionLogged(ctx context.Context, e Interaction) error {
-	_, err := models.RecordActivity(ctx, models.Activity{
-		FirmID: &e.FirmID, UserID: e.Actor, Action: "contact.interaction_logged", SubjectType: "ContactInteraction", SubjectID: &e.ID,
-		Metadata: map[string]any{"contact_id": e.ContactID, "direction": e.Direction, "corrects_interaction_id": e.CorrectsID},
+	return event.Dispatch(ctx, events.ContactInteractionLogged{
+		FirmID: e.FirmID, ActorUserID: e.Actor, ContactID: e.ContactID,
+		InteractionID: e.ID, Direction: e.Direction, CorrectsInteractionID: e.CorrectsID,
 	})
-	if err != nil || e.Direction != "entrada" || e.CorrectsID != nil {
-		return err
-	}
-
-	_, err = crmfollowups.CancelOpen(ctx, e.FirmID, crmfollowups.Scope{ContactID: e.ContactID}, crmfollowups.CancelReplied, e.Actor)
-
-	return err
 }

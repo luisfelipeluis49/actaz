@@ -2,6 +2,7 @@ package crmcontacts
 
 import (
 	"go.laravel.com/auth"
+	"go.laravel.com/inertia"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
@@ -58,6 +59,7 @@ func Create(r *web.Request) *web.Response {
 	if err := auth.Authorize(r, policies.ManageContacts()); err != nil {
 		return web.Fail(err)
 	}
+	inertia.EncryptHistory(r)
 
 	return pages.Render(r, pages.Triage{Firm: *tenancy.CurrentFirm(r), LegalTriage: policies.CanPerformLegalTriage(r)}).
 		WithHeader("Cache-Control", "private, no-store")
