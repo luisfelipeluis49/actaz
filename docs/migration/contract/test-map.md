@@ -49,7 +49,7 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `src/http/handlers/site.rs` | 291 | `placeholder_phone_numbers_are_not_public_metadata` | SITE | domain |  | http/pages/seo_test.go::TestPlaceholderPhoneNumbersAreNotPublicMetadata |
 | `src/http/middleware/mod.rs` | 124 | `secure_upload_accepts_a_header_token_without_fetch_site` | PLATFORM | domain |  | |
 | `src/http/middleware/mod.rs` | 135 | `xsrf_header_decrypts_only_with_its_cookie_name_binding` | PLATFORM | domain |  | |
-| `src/jobs/import_publications.rs` | 60 | `runs_only_in_the_three_oclock_hour_in_sao_paulo` | LAW-PUBS | domain |  | |
+| `src/jobs/import_publications.rs` | 60 | `runs_only_in_the_three_oclock_hour_in_sao_paulo` | LAW-PUBS | domain |  | `tests/feature/publications_import_run_test.go::TestTheImportRunsOnlyInTheThreeOClockHourInSaoPaulo` |
 | `src/models/deadline_workflow.rs` | 428 | `every_status_and_action_pair_follows_the_table` | LAW-DEADLINES | domain | `models/deadline_workflow_test.go::TestEveryStatusAndActionPairFollowsTheTable` |  |
 | `src/models/deadline_workflow.rs` | 452 | `completed_is_terminal_and_filed_cannot_be_reassigned` | LAW-DEADLINES | domain | `models/deadline_workflow_test.go::TestCompletedIsTerminalAndFiledCannotBeReassigned` |  |
 | `src/models/deadline_workflow.rs` | 460 | `new_deadlines_start_in_triage_without_an_assignee` | LAW-DEADLINES | domain | `models/deadline_workflow_test.go::TestNewDeadlinesStartInTriageWithoutAnAssignee` |  |
@@ -118,28 +118,28 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `src/services/publications/caderno.rs` | 392 | `reads_byte_by_byte_streams` | LAW-PUBS | domain |  | |
 | `src/services/publications/caderno.rs` | 413 | `refuses_what_it_cannot_stream_safely` | LAW-PUBS | domain |  | |
 | `src/services/publications/caderno.rs` | 434 | `parses_metadata_with_and_without_a_file` | LAW-PUBS | domain |  | |
-| `src/services/publications/djen.rs` | 330 | `parses_the_documented_fields` | LAW-PUBS | domain |  | |
-| `src/services/publications/djen.rs` | 344 | `falls_back_to_the_brazilian_date_field` | LAW-PUBS | domain |  | |
-| `src/services/publications/djen.rs` | 352 | `detects_cancellation` | LAW-PUBS | domain |  | |
-| `src/services/publications/djen.rs` | 364 | `bookkeeping_fields_do_not_change_the_content_hash` | LAW-PUBS | domain |  | |
-| `src/services/publications/djen.rs` | 377 | `skips_items_without_id_or_date` | LAW-PUBS | domain |  | |
-| `src/services/publications/djen.rs` | 389 | `masks_numbers_whose_check_digits_fail` | LAW-PUBS | domain |  | |
+| `src/services/publications/djen.rs` | 330 | `parses_the_documented_fields` | LAW-PUBS | domain |  | `support/publications/djen_parse_test.go::TestParsesTheDocumentedFields` |
+| `src/services/publications/djen.rs` | 344 | `falls_back_to_the_brazilian_date_field` | LAW-PUBS | domain |  | `support/publications/djen_parse_test.go::TestItFallsBackToTheBrazilianDateField` |
+| `src/services/publications/djen.rs` | 352 | `detects_cancellation` | LAW-PUBS | domain |  | `support/publications/djen_parse_test.go::TestItDetectsCancellation` |
+| `src/services/publications/djen.rs` | 364 | `bookkeeping_fields_do_not_change_the_content_hash` | LAW-PUBS | domain |  | `support/publications/djen_parse_test.go::TestBookkeepingFieldsDoNotChangeTheContentHash` |
+| `src/services/publications/djen.rs` | 377 | `skips_items_without_id_or_date` | LAW-PUBS | domain |  | `support/publications/djen_parse_test.go::TestItSkipsItemsWithoutIDOrDate` |
+| `src/services/publications/djen.rs` | 389 | `masks_numbers_whose_check_digits_fail` | LAW-PUBS | domain |  | `support/publications/djen_parse_test.go::TestItMasksNumbersWhoseCheckDigitsFail` |
 | `src/services/publications/freshness.rs` | 272 | `parses_the_tribunal_list_and_dedupes_tribunals_listed_in_several_states` | LAW-PUBS | domain |  | |
 | `src/services/publications/freshness.rs` | 298 | `parses_brazilian_dates_only` | LAW-PUBS | domain |  | |
-| `src/services/publications/import.rs` | 599 | `the_recheck_window_spans_three_business_days` | LAW-PUBS | domain |  | |
-| `src/services/publications/import.rs` | 609 | `consecutive_weekly_case_catch_ups_leave_no_gap` | LAW-PUBS | domain |  | |
-| `src/services/publications/mod.rs` | 262 | `strips_tags_and_decodes_entities` | LAW-PUBS | domain | `support/publications/source_test.go::TestStripsTagsAndDecodesEntities` |  |
-| `src/services/publications/mod.rs` | 268 | `keeps_unknown_entities_and_bare_ampersands` | LAW-PUBS | domain | `support/publications/source_test.go::TestKeepsUnknownEntitiesAndBareAmpersands` |  |
-| `src/services/publications/mod.rs` | 273 | `redacts_query_keys` | LAW-PUBS | domain | `support/publications/source_test.go::TestRedactsQueryKeys` |  |
-| `src/services/publications/rate_limiter.rs` | 190 | `requests_with_budget_left_do_not_wait` | LAW-PUBS | domain |  | |
-| `src/services/publications/rate_limiter.rs` | 201 | `waits_sixty_seconds_after_a_429_as_the_djen_spec_advises` | LAW-PUBS | domain |  | |
-| `src/services/publications/rate_limiter.rs` | 211 | `waits_when_x_ratelimit_remaining_reaches_zero` | LAW-PUBS | domain |  | |
-| `src/services/publications/rate_limiter.rs` | 221 | `waits_only_for_what_remains_of_the_pause` | LAW-PUBS | domain |  | |
-| `src/services/publications/rate_limiter.rs` | 232 | `a_pause_that_already_elapsed_costs_nothing` | LAW-PUBS | domain |  | |
-| `src/services/publications/rate_limiter.rs` | 243 | `consecutive_429s_back_off_exponentially_and_success_resets` | LAW-PUBS | domain |  | |
-| `src/services/publications/rate_limiter.rs` | 258 | `the_backoff_starts_at_one_minute_and_is_capped` | LAW-PUBS | domain |  | |
-| `src/services/publications/rate_limiter.rs` | 267 | `the_bucket_spaces_requests_without_a_rate_header` | LAW-PUBS | domain |  | |
-| `src/services/publications/rate_limiter.rs` | 289 | `parses_the_remaining_header` | LAW-PUBS | domain |  | |
+| `src/services/publications/import.rs` | 599 | `the_recheck_window_spans_three_business_days` | LAW-PUBS | domain |  | `support/publications/plan_test.go::TestTheRecheckWindowSpansThreeBusinessDays` |
+| `src/services/publications/import.rs` | 609 | `consecutive_weekly_case_catch_ups_leave_no_gap` | LAW-PUBS | domain |  | `support/publications/plan_test.go::TestConsecutiveWeeklyCaseCatchUpsLeaveNoGap` |
+| `src/services/publications/mod.rs` | 262 | `strips_tags_and_decodes_entities` | LAW-PUBS | domain |  | `support/publications/source_test.go::TestStripsTagsAndDecodesEntities` |
+| `src/services/publications/mod.rs` | 268 | `keeps_unknown_entities_and_bare_ampersands` | LAW-PUBS | domain |  | `support/publications/source_test.go::TestKeepsUnknownEntitiesAndBareAmpersands` |
+| `src/services/publications/mod.rs` | 273 | `redacts_query_keys` | LAW-PUBS | domain |  | `support/publications/source_test.go::TestRedactsQueryKeys` |
+| `src/services/publications/rate_limiter.rs` | 190 | `requests_with_budget_left_do_not_wait` | LAW-PUBS | domain |  | `support/publications/ratelimit_test.go::TestRequestsWithBudgetLeftDoNotWait` |
+| `src/services/publications/rate_limiter.rs` | 201 | `waits_sixty_seconds_after_a_429_as_the_djen_spec_advises` | LAW-PUBS | domain |  | `support/publications/ratelimit_test.go::TestItWaitsSixtySecondsAfterA429AsTheDJENSpecAdvises` |
+| `src/services/publications/rate_limiter.rs` | 211 | `waits_when_x_ratelimit_remaining_reaches_zero` | LAW-PUBS | domain |  | `support/publications/ratelimit_test.go::TestItWaitsWhenTheRemainingHeaderReachesZeroButOnlyForWhatIsLeft` |
+| `src/services/publications/rate_limiter.rs` | 221 | `waits_only_for_what_remains_of_the_pause` | LAW-PUBS | domain |  | `support/publications/ratelimit_test.go::TestItWaitsWhenTheRemainingHeaderReachesZeroButOnlyForWhatIsLeft` |
+| `src/services/publications/rate_limiter.rs` | 232 | `a_pause_that_already_elapsed_costs_nothing` | LAW-PUBS | domain |  | `support/publications/ratelimit_test.go::TestAPauseThatAlreadyElapsedCostsNothing` |
+| `src/services/publications/rate_limiter.rs` | 243 | `consecutive_429s_back_off_exponentially_and_success_resets` | LAW-PUBS | domain |  | `support/publications/ratelimit_test.go::TestConsecutive429sBackOffExponentiallyAndSuccessResets` |
+| `src/services/publications/rate_limiter.rs` | 258 | `the_backoff_starts_at_one_minute_and_is_capped` | LAW-PUBS | domain |  | `support/publications/ratelimit_test.go::TestTheBackoffStartsAtOneMinuteAndIsCapped` |
+| `src/services/publications/rate_limiter.rs` | 267 | `the_bucket_spaces_requests_without_a_rate_header` | LAW-PUBS | domain |  | `support/publications/ratelimit_test.go::TestTheBucketSpacesRequestsWithoutARateHeader` |
+| `src/services/publications/rate_limiter.rs` | 289 | `parses_the_remaining_header` | LAW-PUBS | domain |  | `support/publications/ratelimit_test.go::TestTheRemainingHeaderIsParsedLeniently` |
 | `src/services/rag/chunk.rs` | 107 | `chunk_text_splits_with_overlap_and_handles_unicode` | AGENTS | domain |  | |
 | `src/services/rag/chunk.rs` | 119 | `normalize_l2_produces_unit_vector_and_rejects_zero` | AGENTS | domain |  | |
 | `src/services/rag/extract.rs` | 325 | `extracts_plain_text_and_skips_images` | AGENTS | domain |  | |
@@ -558,16 +558,16 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/deadlines.rs` | 390 | `create_form_offers_only_the_firms_cases_that_are_not_closed` | LAW-DEADLINES | contract | `tests/feature/deadlines_rules_test.go::TestCreateFormOffersOnlyTheFirmsCasesThatAreNotClosed` |  |
 | `tests/deadlines.rs` | 423 | `the_page_json_payload_is_accepted` | LAW-DEADLINES | contract | `tests/feature/deadlines_rules_test.go::TestThePageJSONPayloadIsAccepted` |  |
 | `tests/deadlines.rs` | 479 | `substantive_deadlines_store_their_nature_and_default_to_judicial` | LAW-DEADLINES | contract | `tests/feature/deadlines_nature_test.go::TestSubstantiveDeadlinesStoreTheirNatureAndDefaultToJudicial` |  |
-| `tests/djen_source.rs` | 54 | `queries_by_oab_number_and_state_with_pages_of_100` | LAW-PUBS | domain |  | |
-| `tests/djen_source.rs` | 85 | `queries_by_cnj_number` | LAW-PUBS | domain |  | |
-| `tests/djen_source.rs` | 104 | `follows_pages_until_count_is_reached` | LAW-PUBS | domain |  | |
-| `tests/djen_source.rs` | 127 | `waits_sixty_seconds_after_a_429_and_retries` | LAW-PUBS | domain |  | |
-| `tests/djen_source.rs` | 149 | `pauses_when_the_window_budget_is_spent` | LAW-PUBS | domain |  | |
-| `tests/djen_source.rs` | 168 | `gives_up_after_repeated_429s` | LAW-PUBS | domain |  | |
-| `tests/djen_source.rs` | 183 | `errors_never_carry_the_url_or_the_body` | LAW-PUBS | domain |  | |
-| `tests/djen_source.rs` | 207 | `connection_failures_are_reported_without_details` | LAW-PUBS | domain |  | |
-| `tests/djen_source.rs` | 225 | `the_import_is_on_by_default_and_queries_only_the_firms_keys` | LAW-PUBS | contract |  | |
-| `tests/djen_source.rs` | 346 | `the_import_can_still_be_turned_off` | LAW-PUBS | domain |  | |
+| `tests/djen_source.rs` | 54 | `queries_by_oab_number_and_state_with_pages_of_100` | LAW-PUBS | domain |  | `tests/feature/djen_source_test.go::TestDJENQueriesByOABNumberAndStateWithPagesOf100` |
+| `tests/djen_source.rs` | 85 | `queries_by_cnj_number` | LAW-PUBS | domain |  | `tests/feature/djen_source_test.go::TestDJENQueriesByCNJNumber` |
+| `tests/djen_source.rs` | 104 | `follows_pages_until_count_is_reached` | LAW-PUBS | domain |  | `tests/feature/djen_source_test.go::TestDJENFollowsPagesUntilCountIsReached` |
+| `tests/djen_source.rs` | 127 | `waits_sixty_seconds_after_a_429_and_retries` | LAW-PUBS | domain |  | `tests/feature/djen_source_test.go::TestDJENWaitsSixtySecondsAfterA429AndRetries` |
+| `tests/djen_source.rs` | 149 | `pauses_when_the_window_budget_is_spent` | LAW-PUBS | domain |  | `tests/feature/djen_source_test.go::TestDJENPausesWhenTheWindowBudgetIsSpent` |
+| `tests/djen_source.rs` | 168 | `gives_up_after_repeated_429s` | LAW-PUBS | domain |  | `tests/feature/djen_source_test.go::TestDJENGivesUpAfterRepeated429s` |
+| `tests/djen_source.rs` | 183 | `errors_never_carry_the_url_or_the_body` | LAW-PUBS | domain |  | `tests/feature/djen_source_test.go::TestDJENErrorsNeverCarryTheURLOrTheBody` |
+| `tests/djen_source.rs` | 207 | `connection_failures_are_reported_without_details` | LAW-PUBS | domain |  | `tests/feature/djen_source_test.go::TestDJENConnectionFailuresAreReportedWithoutDetails` |
+| `tests/djen_source.rs` | 225 | `the_import_is_on_by_default_and_queries_only_the_firms_keys` | LAW-PUBS | contract |  | `tests/feature/publications_import_run_test.go::TestTheImportIsOnByDefaultAndQueriesOnlyTheFirmsKeys` |
+| `tests/djen_source.rs` | 346 | `the_import_can_still_be_turned_off` | LAW-PUBS | domain |  | `tests/feature/publications_import_run_test.go::TestTheImportCanStillBeTurnedOff` |
 | `tests/document_obligations.rs` | 33 | `monthly_recurrence_clamps_to_month_end_and_never_drifts` | DOCS | domain |  | |
 | `tests/document_obligations.rs` | 57 | `yearly_recurrence_handles_29_february` | DOCS | domain |  | |
 | `tests/document_obligations.rs` | 72 | `recurrence_stops_after_its_end_and_custom_days_count_civil_days` | DOCS | domain |  | |
@@ -1037,27 +1037,27 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/publication_reviews.rs` | 740 | `a_corrected_communication_keeps_the_original_date_and_offers_the_corrected_one` | LAW-PUBS | contract |  | |
 | `tests/publication_reviews.rs` | 770 | `a_cancelled_communication_offers_no_corrected_date_and_changes_nothing` | LAW-PUBS | contract |  | |
 | `tests/publication_reviews.rs` | 792 | `only_availability_triggered_deadlines_get_a_corrected_date` | LAW-PUBS | contract |  | |
-| `tests/publications.rs` | 130 | `guests_are_redirected_to_login` | LAW-PUBS | contract | `tests/feature/legal_cases_test.go::TestGuestsAreRedirectedToLogin` | `tests/feature/publications_test.go::TestPublicationsGuestsAreRedirectedToLogin` |  |
-| `tests/publications.rs` | 138 | `the_inbox_lists_only_the_firms_publications` | LAW-PUBS | contract | `tests/feature/publications_test.go::TestTheInboxListsOnlyTheFirmsPublications` |  |
-| `tests/publications.rs` | 163 | `each_inbox_filter_selects_its_own_set` | LAW-PUBS | contract | `tests/feature/publications_test.go::TestEachInboxFilterSelectsItsOwnSet` |  |
-| `tests/publications.rs` | 215 | `the_detail_shows_plain_text_and_marks_the_publication_seen` | LAW-PUBS | contract |  | `tests/feature/publications_test.go::TestThePublicationDetailShowsPlainTextAndMarksItSeen` |  |
-| `tests/publications.rs` | 238 | `other_firms_publications_are_not_found` | LAW-PUBS | IDOR | `tests/feature/publications_triage_test.go::TestOtherFirmsPublicationsAreNotFound` |  |
-| `tests/publications.rs` | 271 | `linking_to_a_case_marks_it_matched_by_hand` | LAW-PUBS | contract | `tests/feature/publications_triage_test.go::TestLinkingToACaseMarksItMatchedByHand` |  |
-| `tests/publications.rs` | 295 | `another_firms_case_cannot_be_linked` | LAW-PUBS | 422 | `tests/feature/publications_triage_test.go::TestAnotherFirmsCaseCannotBeLinked` |  |
-| `tests/publications.rs` | 311 | `dismissing_needs_a_reason_and_can_be_undone` | LAW-PUBS | 422 | `tests/feature/publications_triage_test.go::TestDismissingNeedsAReasonAndCanBeUndone` |  |
-| `tests/publications.rs` | 344 | `a_deadline_from_a_publication_runs_the_engine_from_the_availability_date` | LAW-PUBS | contract | `tests/feature/publications_triage_test.go::TestADeadlineFromAPublicationRunsTheEngineFromTheAvailabilityDate` |  |
-| `tests/publications.rs` | 424 | `deadlines_need_a_linked_active_publication` | LAW-PUBS | 422 |  | `tests/feature/publications_triage_test.go::TestPublicationDeadlinesNeedALinkedActivePublication` |  |
-| `tests/publications.rs` | 463 | `viewers_cannot_triage` | LAW-PUBS | RBAC 403 |  | `tests/feature/publications_triage_test.go::TestPublicationViewersCannotTriage` |  |
-| `tests/publications.rs` | 486 | `the_inbox_works_for_a_firm_without_cases` | LAW-PUBS | contract | `tests/feature/publications_triage_test.go::TestTheInboxWorksForAFirmWithoutCases` |  |
-| `tests/publications_import.rs` | 91 | `matches_by_cnj_number_first_then_by_oab_pair` | LAW-PUBS | domain |  | |
-| `tests/publications_import.rs` | 117 | `publication_date_is_the_first_business_day_after_availability` | LAW-PUBS | domain |  | |
-| `tests/publications_import.rs` | 136 | `items_matching_nothing_leave_no_trace` | LAW-PUBS | contract |  | |
-| `tests/publications_import.rs` | 170 | `re_imports_are_idempotent` | LAW-PUBS | domain |  | |
-| `tests/publications_import.rs` | 200 | `a_cancellation_is_detected_and_the_previous_text_kept_as_a_revision` | LAW-PUBS | contract |  | |
-| `tests/publications_import.rs` | 239 | `each_firm_keeps_its_own_copy` | LAW-PUBS | domain |  | |
-| `tests/publications_import.rs` | 264 | `an_unmatched_publication_is_linked_once_its_case_is_registered` | LAW-PUBS | domain |  | |
-| `tests/publications_import.rs` | 286 | `queries_use_active_members_pairs_and_case_numbers_only_when_planned` | LAW-PUBS | domain |  | |
-| `tests/publications_import.rs` | 332 | `every_query_writes_an_audit_row_even_when_it_fails` | LAW-PUBS | contract |  | |
+| `tests/publications.rs` | 130 | `guests_are_redirected_to_login` | LAW-PUBS | contract |  | `tests/feature/publications_test.go::TestPublicationsGuestsAreRedirectedToLogin` |
+| `tests/publications.rs` | 138 | `the_inbox_lists_only_the_firms_publications` | LAW-PUBS | contract |  | `tests/feature/publications_test.go::TestTheInboxListsOnlyTheFirmsPublications` |
+| `tests/publications.rs` | 163 | `each_inbox_filter_selects_its_own_set` | LAW-PUBS | contract |  | `tests/feature/publications_test.go::TestEachInboxFilterSelectsItsOwnSet` |
+| `tests/publications.rs` | 215 | `the_detail_shows_plain_text_and_marks_the_publication_seen` | LAW-PUBS | contract |  | `tests/feature/publications_test.go::TestThePublicationDetailShowsPlainTextAndMarksItSeen` |
+| `tests/publications.rs` | 238 | `other_firms_publications_are_not_found` | LAW-PUBS | IDOR |  | `tests/feature/publications_triage_test.go::TestOtherFirmsPublicationsAreNotFound` |
+| `tests/publications.rs` | 271 | `linking_to_a_case_marks_it_matched_by_hand` | LAW-PUBS | contract |  | `tests/feature/publications_triage_test.go::TestLinkingToACaseMarksItMatchedByHand` |
+| `tests/publications.rs` | 295 | `another_firms_case_cannot_be_linked` | LAW-PUBS | 422 |  | `tests/feature/publications_triage_test.go::TestAnotherFirmsCaseCannotBeLinked` |
+| `tests/publications.rs` | 311 | `dismissing_needs_a_reason_and_can_be_undone` | LAW-PUBS | 422 |  | `tests/feature/publications_triage_test.go::TestDismissingNeedsAReasonAndCanBeUndone` |
+| `tests/publications.rs` | 344 | `a_deadline_from_a_publication_runs_the_engine_from_the_availability_date` | LAW-PUBS | contract |  | `tests/feature/publications_triage_test.go::TestADeadlineFromAPublicationRunsTheEngineFromTheAvailabilityDate` |
+| `tests/publications.rs` | 424 | `deadlines_need_a_linked_active_publication` | LAW-PUBS | 422 |  | `tests/feature/publications_triage_test.go::TestPublicationDeadlinesNeedALinkedActivePublication` |
+| `tests/publications.rs` | 463 | `viewers_cannot_triage` | LAW-PUBS | RBAC 403 |  | `tests/feature/publications_triage_test.go::TestPublicationViewersCannotTriage` |
+| `tests/publications.rs` | 486 | `the_inbox_works_for_a_firm_without_cases` | LAW-PUBS | contract |  | `tests/feature/publications_triage_test.go::TestTheInboxWorksForAFirmWithoutCases` |
+| `tests/publications_import.rs` | 91 | `matches_by_cnj_number_first_then_by_oab_pair` | LAW-PUBS | domain |  | `tests/feature/publications_import_test.go::TestImportMatchesByCNJNumberFirstThenByOABPair` |
+| `tests/publications_import.rs` | 117 | `publication_date_is_the_first_business_day_after_availability` | LAW-PUBS | domain |  | `tests/feature/publications_import_test.go::TestPublicationDateIsTheFirstBusinessDayAfterAvailability` |
+| `tests/publications_import.rs` | 136 | `items_matching_nothing_leave_no_trace` | LAW-PUBS | contract |  | `tests/feature/publications_import_test.go::TestItemsMatchingNothingLeaveNoTrace` |
+| `tests/publications_import.rs` | 170 | `re_imports_are_idempotent` | LAW-PUBS | domain |  | `tests/feature/publications_import_test.go::TestReImportsAreIdempotent` |
+| `tests/publications_import.rs` | 200 | `a_cancellation_is_detected_and_the_previous_text_kept_as_a_revision` | LAW-PUBS | contract |  | `tests/feature/publications_import_test.go::TestACancellationIsDetectedAndThePreviousTextKeptAsARevision` |
+| `tests/publications_import.rs` | 239 | `each_firm_keeps_its_own_copy` | LAW-PUBS | domain |  | `tests/feature/publications_import_test.go::TestEachFirmKeepsItsOwnCopy` |
+| `tests/publications_import.rs` | 264 | `an_unmatched_publication_is_linked_once_its_case_is_registered` | LAW-PUBS | domain |  | `tests/feature/publications_import_test.go::TestAnUnmatchedPublicationIsLinkedOnceItsCaseIsRegistered` |
+| `tests/publications_import.rs` | 286 | `queries_use_active_members_pairs_and_case_numbers_only_when_planned` | LAW-PUBS | domain |  | `tests/feature/publications_import_test.go::TestQueriesUseActiveMembersPairsAndCaseNumbersOnlyWhenPlanned` |
+| `tests/publications_import.rs` | 332 | `every_query_writes_an_audit_row_even_when_it_fails` | LAW-PUBS | contract |  | `tests/feature/publications_import_test.go::TestEveryQueryWritesAnAuditRowEvenWhenItFails` |
 | `tests/rag_memory.rs` | 153 | `rag_enforces_tenant_isolation_and_sealed_case_exclusion` | AGENTS | domain |  | |
 | `tests/rag_memory.rs` | 272 | `rag_respects_ai_gate_off_with_zero_embed_requests` | AGENTS | domain |  | |
 | `tests/rag_memory.rs` | 310 | `rag_respects_firm_opt_in_off_with_zero_embed_requests` | AGENTS | domain |  | |
@@ -1102,9 +1102,9 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/sealed_cases.rs` | 725 | `the_blind_index_differs_between_firms` | LAW-CASES | domain | `tests/feature/sealed_cases_test.go::TestTheBlindIndexDiffersBetweenFirms` |  |
 | `tests/sealed_cases.rs` | 741 | `llm_paths_cannot_reach_case_or_credential_data` | LAW-CASES | domain |  | |
 | `tests/sealed_cases.rs` | 785 | `the_key_rotation_command_rewrites_sealed_text_and_indexes` | LAW-CASES | domain |  | |
-| `tests/sealed_publications.rs` | 130 | `an_imported_publication_of_a_sealed_case_is_encrypted_at_rest` | LAW-PUBS | IDOR |  | |
-| `tests/sealed_publications.rs` | 188 | `sealing_and_unsealing_a_case_encrypts_and_restores_its_publications` | LAW-PUBS | domain |  | |
-| `tests/sealed_publications.rs` | 209 | `linking_a_publication_to_a_sealed_case_encrypts_it` | LAW-PUBS | contract |  | |
+| `tests/sealed_publications.rs` | 130 | `an_imported_publication_of_a_sealed_case_is_encrypted_at_rest` | LAW-PUBS | IDOR |  | `tests/feature/publications_sealed_test.go::TestAnImportedPublicationOfASealedCaseIsEncryptedAtRest` |
+| `tests/sealed_publications.rs` | 188 | `sealing_and_unsealing_a_case_encrypts_and_restores_its_publications` | LAW-PUBS | domain |  | `tests/feature/publications_sealed_test.go::TestSealingAndUnsealingACaseEncryptsAndRestoresItsPublications` |
+| `tests/sealed_publications.rs` | 209 | `linking_a_publication_to_a_sealed_case_encrypts_it` | LAW-PUBS | contract |  | `tests/feature/publications_sealed_test.go::TestLinkingAPublicationToASealedCaseEncryptsIt` |
 | `tests/signatures.rs` | 120 | `send_pins_the_reviewed_bytes_and_stores_only_a_hash_of_the_callback_secret` | DOCS | domain |  | |
 | `tests/signatures.rs` | 160 | `a_wrong_digest_or_a_stale_revision_sends_nothing` | DOCS | contract |  | |
 | `tests/signatures.rs` | 217 | `sigiloso_confidencial_and_sealed_case_documents_are_plain_not_found` | DOCS | IDOR |  | |

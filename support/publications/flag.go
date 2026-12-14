@@ -53,7 +53,7 @@ func openDerivedDeadlines(ctx context.Context, p *models.Publication) ([]models.
 // flag opens a pending review for the deadline, or updates the one already open.
 // A cancellation outranks a content change; the original "before" hash is kept.
 func flag(ctx context.Context, p *models.Publication, d *models.Deadline, previousSHA, kind string) error {
-	pending, err := pendingReview(ctx, d.ID)
+	pending, err := pendingReview(ctx, d.FirmID, d.ID)
 	if err != nil {
 		return err
 	}
@@ -80,8 +80,8 @@ func openReview(ctx context.Context, p *models.Publication, d *models.Deadline, 
 	return recordFlag(ctx, d, &review, "deadline.publication_review_opened")
 }
 
-func pendingReview(ctx context.Context, deadlineID int64) ([]models.PublicationReview, error) {
-	return model.Query[models.PublicationReview]().WhereEq("deadline_id", deadlineID).WhereEq("status", models.PubReviewPending).Limit(1).Get(ctx)
+func pendingReview(ctx context.Context, firmID, deadlineID int64) ([]models.PublicationReview, error) {
+	return model.Query[models.PublicationReview]().WhereEq("firm_id", firmID).WhereEq("deadline_id", deadlineID).WhereEq("status", models.PubReviewPending).Limit(1).Get(ctx)
 }
 
 func updateReview(ctx context.Context, review *models.PublicationReview, p *models.Publication, kind string) error {

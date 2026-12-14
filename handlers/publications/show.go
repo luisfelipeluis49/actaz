@@ -5,6 +5,7 @@ import (
 
 	"go.laravel.com/auth"
 	"go.laravel.com/date"
+	"go.laravel.com/inertia"
 	"go.laravel.com/model"
 	"go.laravel.com/web"
 
@@ -25,10 +26,10 @@ const purgedText = "Texto eliminado: prazo de retenção de 5 anos após o arqui
 
 // Show renders Erp/Law/Publications/Show and marks the publication seen.
 func Show(r *web.Request) *web.Response {
-	row, err := findPublication(r)
-	if err == nil {
-		err = auth.Authorize(r, policies.ViewPublications())
+	if err := auth.Authorize(r, policies.ViewPublications()); err != nil {
+		return web.Fail(err)
 	}
+	row, err := findPublication(r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -36,8 +37,9 @@ func Show(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	inertia.EncryptHistory(r)
 
-	return pages.Render(r, page)
+	return pages.Render(r, page).WithHeader("Cache-Control", "private, no-store")
 }
 
 func showPage(r *web.Request, p *models.Publication) (pages.PublicationShow, error) {
@@ -153,6 +155,9 @@ func linkedDeadlines(ctx context.Context, p *models.Publication) ([]pages.Linked
 
 func viewOf(ctx context.Context, p *models.Publication) (pages.PublicationView, error) {
 	revisions, err := model.Query[models.PublicationRevision]().WhereEq("firm_id", p.FirmID).WhereEq("publication_id", p.ID).Count(ctx)
+	if err != nil {
+		return pages.PublicationView{}, err
+	}
 	content := pubs.ContentOf(p)
 	text := pubs.HTMLToText(content.RawText)
 	if p.ContentPurgedAt != nil {
@@ -166,7 +171,7 @@ func viewOf(ctx context.Context, p *models.Publication) (pages.PublicationView, 
 		PublicationDate: p.PublicationDate, PublicationRuleVersion: p.PublicationRuleVersion, Status: p.Status, MatchReason: p.MatchReason,
 		DismissedReason: p.DismissedReason, Cancelled: p.IsCancelled(), CancelledOn: p.CancelledOn, CancellationReason: p.CancellationReason,
 		FirstSeenAt: p.FirstSeenAt, LastSeenAt: p.LastSeenAt, Revisions: int64(revisions), Text: text, Lawyers: lawyersOf(content.RawPayload),
-	}, err
+	}, nil
 }
 
 func courtRefOf(number *string) *string {

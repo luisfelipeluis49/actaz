@@ -55,6 +55,13 @@ func (c *counts) countChange(newlyCancelled bool) {
 func revise(ctx context.Context, p *models.Publication, item Raw, c *counts, now time.Time) error {
 	newlyCancelled := item.IsCancelled() && !p.IsCancelled()
 	c.countChange(newlyCancelled)
+
+	return db.Transaction(ctx, func(ctx context.Context) error {
+		return applyRevision(ctx, p, item, newlyCancelled, now)
+	})
+}
+
+func applyRevision(ctx context.Context, p *models.Publication, item Raw, newlyCancelled bool, now time.Time) error {
 	previousSHA, sealed := p.ContentSHA256, p.SealedContent != nil
 	if err := keepRevision(ctx, p, sealed); err != nil {
 		return err
@@ -115,16 +122,18 @@ func afterRevision(ctx context.Context, p *models.Publication, previousSHA strin
 }
 
 func linkLate(ctx context.Context, p *models.Publication, caseID int64, now time.Time) error {
-	reason := models.MatchCNJNumber
-	err := model.Update(ctx, p, db.Values{
-		"legal_case_id": caseID, "match_reason": reason, "status": models.PublicationMatched, "last_seen_at": now,
-	})
-	if err != nil {
-		return err
-	}
-	if err := SyncSealing(ctx, p); err != nil {
-		return err
-	}
+	return db.Transaction(ctx, func(ctx context.Context) error {
+		reason := models.MatchCNJNumber
+		err := model.Update(ctx, p, db.Values{
+			"legal_case_id": caseID, "match_reason": reason, "status": models.PublicationMatched, "last_seen_at": now,
+		})
+		if err != nil {
+			return err
+		}
+		if err := SyncSealing(ctx, p); err != nil {
+			return err
+		}
 
-	return recordPublication(ctx, p, "publication.matched", map[string]any{"legal_case_id": caseID, "match_reason": reason})
+		return recordPublication(ctx, p, "publication.matched", map[string]any{"legal_case_id": caseID, "match_reason": reason})
+	})
 }
