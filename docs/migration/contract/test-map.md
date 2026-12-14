@@ -1018,25 +1018,25 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/process_monitoring.rs` | 658 | `key_rotation_rewraps_the_cnj_and_the_movement_text` | LAW-PUBS | domain |  | |
 | `tests/process_monitoring.rs` | 707 | `llm_scanned_paths_never_touch_movements_and_the_module_has_no_llm_or_datajud_code` | LAW-PUBS | domain |  | |
 | `tests/process_monitoring.rs` | 753 | `the_status_list_keeps_every_monitor_even_past_five_hundred_cases` | LAW-PUBS | domain |  | |
-| `tests/publication_reviews.rs` | 210 | `a_cancelled_publication_flags_its_open_deadline_without_touching_it` | LAW-PUBS | domain |  | |
-| `tests/publication_reviews.rs` | 240 | `changed_content_flags_the_deadline_as_changed` | LAW-PUBS | domain |  | |
-| `tests/publication_reviews.rs` | 251 | `reimporting_while_pending_does_not_duplicate_and_a_cancellation_wins` | LAW-PUBS | domain |  | |
-| `tests/publication_reviews.rs` | 272 | `closed_deadlines_are_not_flagged` | LAW-PUBS | domain |  | |
-| `tests/publication_reviews.rs` | 290 | `keeping_leaves_the_deadline_as_it_was` | LAW-PUBS | contract |  | |
-| `tests/publication_reviews.rs` | 321 | `recalculating_reruns_the_engine_with_the_confirmed_trigger_date` | LAW-PUBS | contract |  | |
-| `tests/publication_reviews.rs` | 366 | `a_fatal_date_the_user_did_not_see_is_refused` | LAW-PUBS | 422 |  | |
-| `tests/publication_reviews.rs` | 396 | `cancelling_requires_a_reason_and_closes_the_deadline` | LAW-PUBS | 422 | contract | |
-| `tests/publication_reviews.rs` | 473 | `a_decided_review_cannot_be_decided_again` | LAW-PUBS | 422 |  | |
-| `tests/publication_reviews.rs` | 502 | `a_deadline_closed_meanwhile_can_only_be_kept` | LAW-PUBS | 422 |  | |
-| `tests/publication_reviews.rs` | 529 | `a_publication_decision_supersedes_a_pending_calendar_review` | LAW-PUBS | contract |  | |
-| `tests/publication_reviews.rs` | 563 | `pending_reviews_show_on_prazos_the_case_page_and_the_agenda` | LAW-PUBS | contract |  | |
-| `tests/publication_reviews.rs` | 612 | `viewers_see_reviews_but_only_case_managers_decide` | LAW-PUBS | RBAC 403 | contract | |
-| `tests/publication_reviews.rs` | 639 | `other_firms_never_see_or_decide_a_review` | LAW-PUBS | IDOR | contract | |
-| `tests/publication_reviews.rs` | 670 | `a_sealed_case_review_is_flagged_but_hidden_from_non_members` | LAW-PUBS | IDOR | contract | |
-| `tests/publication_reviews.rs` | 710 | `the_dashboard_counts_the_assignees_pending_reviews` | LAW-PUBS | contract |  | |
-| `tests/publication_reviews.rs` | 740 | `a_corrected_communication_keeps_the_original_date_and_offers_the_corrected_one` | LAW-PUBS | contract |  | |
-| `tests/publication_reviews.rs` | 770 | `a_cancelled_communication_offers_no_corrected_date_and_changes_nothing` | LAW-PUBS | contract |  | |
-| `tests/publication_reviews.rs` | 792 | `only_availability_triggered_deadlines_get_a_corrected_date` | LAW-PUBS | contract |  | |
+| `tests/publication_reviews.rs` | 210 | `a_cancelled_publication_flags_its_open_deadline_without_touching_it` | LAW-PUBS | domain |  | `tests/feature/publication_reviews_flag_test.go::TestACancelledPublicationFlagsItsOpenDeadlineWithoutTouchingIt` |
+| `tests/publication_reviews.rs` | 240 | `changed_content_flags_the_deadline_as_changed` | LAW-PUBS | domain |  | `tests/feature/publication_reviews_flag_test.go::TestChangedContentFlagsTheDeadlineAsChanged` |
+| `tests/publication_reviews.rs` | 251 | `reimporting_while_pending_does_not_duplicate_and_a_cancellation_wins` | LAW-PUBS | domain |  | `tests/feature/publication_reviews_flag_test.go::TestReimportingWhilePendingDoesNotDuplicateAndACancellationWins` |
+| `tests/publication_reviews.rs` | 272 | `closed_deadlines_are_not_flagged` | LAW-PUBS | domain |  | `tests/feature/publication_reviews_flag_test.go::TestClosedDeadlinesAreNotFlagged` |
+| `tests/publication_reviews.rs` | 290 | `keeping_leaves_the_deadline_as_it_was` | LAW-PUBS | contract |  | `tests/feature/publication_reviews_decide_test.go::TestKeepingLeavesTheDeadlineAsItWas` |
+| `tests/publication_reviews.rs` | 321 | `recalculating_reruns_the_engine_with_the_confirmed_trigger_date` | LAW-PUBS | contract |  | `tests/feature/publication_reviews_decide_test.go::TestRecalculatingRerunsTheEngineWithTheConfirmedTriggerDate` |
+| `tests/publication_reviews.rs` | 366 | `a_fatal_date_the_user_did_not_see_is_refused` | LAW-PUBS | 422 |  | `tests/feature/publication_reviews_decide_test.go::TestAFatalDateTheUserDidNotSeeIsRefused` |
+| `tests/publication_reviews.rs` | 396 | `cancelling_requires_a_reason_and_closes_the_deadline` | LAW-PUBS | 422 | contract | `tests/feature/publication_reviews_decide_test.go::TestCancellingRequiresAReasonAndClosesTheDeadline` |
+| `tests/publication_reviews.rs` | 473 | `a_decided_review_cannot_be_decided_again` | LAW-PUBS | 422 |  | `tests/feature/publication_reviews_decide_test.go::TestADecidedReviewCannotBeDecidedAgain` |
+| `tests/publication_reviews.rs` | 502 | `a_deadline_closed_meanwhile_can_only_be_kept` | LAW-PUBS | 422 |  | `tests/feature/publication_reviews_decide_test.go::TestADeadlineClosedMeanwhileCanOnlyBeKept` |
+| `tests/publication_reviews.rs` | 529 | `a_publication_decision_supersedes_a_pending_calendar_review` | LAW-PUBS | contract |  | `tests/feature/publication_reviews_decide_test.go::TestAPublicationDecisionSupersedesAPendingCalendarReview` |
+| `tests/publication_reviews.rs` | 563 | `pending_reviews_show_on_prazos_the_case_page_and_the_agenda` | LAW-PUBS | contract |  | `tests/feature/publication_reviews_visibility_test.go::TestPendingReviewsShowOnPrazosTheCasePageAndTheAgenda` |
+| `tests/publication_reviews.rs` | 612 | `viewers_see_reviews_but_only_case_managers_decide` | LAW-PUBS | RBAC 403 | contract | `tests/feature/publication_reviews_visibility_test.go::TestViewersSeeReviewsButOnlyCaseManagersDecide` |
+| `tests/publication_reviews.rs` | 639 | `other_firms_never_see_or_decide_a_review` | LAW-PUBS | IDOR | contract | `tests/feature/publication_reviews_visibility_test.go::TestOtherFirmsNeverSeeOrDecideAReview` |
+| `tests/publication_reviews.rs` | 670 | `a_sealed_case_review_is_flagged_but_hidden_from_non_members` | LAW-PUBS | IDOR | contract | `tests/feature/publication_reviews_visibility_test.go::TestASealedCaseReviewIsFlaggedButHiddenFromNonMembers` |
+| `tests/publication_reviews.rs` | 710 | `the_dashboard_counts_the_assignees_pending_reviews` | LAW-PUBS | contract |  | `tests/feature/publication_reviews_visibility_test.go::TestTheDashboardCountsTheAssigneesPendingReviews` |
+| `tests/publication_reviews.rs` | 740 | `a_corrected_communication_keeps_the_original_date_and_offers_the_corrected_one` | LAW-PUBS | contract |  | `tests/feature/publication_reviews_visibility_test.go::TestACorrectedCommunicationKeepsTheOriginalDateAndOffersTheCorrectedOne` |
+| `tests/publication_reviews.rs` | 770 | `a_cancelled_communication_offers_no_corrected_date_and_changes_nothing` | LAW-PUBS | contract |  | `tests/feature/publication_reviews_visibility_test.go::TestACancelledCommunicationOffersNoCorrectedDateAndChangesNothing` |
+| `tests/publication_reviews.rs` | 792 | `only_availability_triggered_deadlines_get_a_corrected_date` | LAW-PUBS | contract |  | `tests/feature/publication_reviews_visibility_test.go::TestOnlyAvailabilityTriggeredDeadlinesGetACorrectedDate` |
 | `tests/publications.rs` | 130 | `guests_are_redirected_to_login` | LAW-PUBS | contract | `tests/feature/legal_cases_test.go::TestGuestsAreRedirectedToLogin` | `tests/feature/publications_test.go::TestPublicationsGuestsAreRedirectedToLogin` |  |
 | `tests/publications.rs` | 138 | `the_inbox_lists_only_the_firms_publications` | LAW-PUBS | contract | `tests/feature/publications_test.go::TestTheInboxListsOnlyTheFirmsPublications` |  |
 | `tests/publications.rs` | 163 | `each_inbox_filter_selects_its_own_set` | LAW-PUBS | contract | `tests/feature/publications_test.go::TestEachInboxFilterSelectsItsOwnSet` |  |

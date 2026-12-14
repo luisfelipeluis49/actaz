@@ -56,15 +56,15 @@ type ReviewRow struct {
 
 // Deadlines is the props of `Erp/Law/Deadlines/Index`.
 type Deadlines struct {
-	Firm               models.Firm         `json:"firm"`
-	Deadlines          []DeadlineListRow   `json:"deadlines"`
-	Cases              []DeadlineCase      `json:"cases"`
-	Members            []team.MemberOption `json:"members"`
-	Filters            DeadlineFilters     `json:"filters"`
-	Today              date.Date           `json:"today"`
-	CanManage          bool                `json:"can_manage"`
-	Reviews            []ReviewRow         `json:"reviews"`
-	PublicationReviews []any               `json:"publication_reviews"`
+	Firm               models.Firm            `json:"firm"`
+	Deadlines          []DeadlineListRow      `json:"deadlines"`
+	Cases              []DeadlineCase         `json:"cases"`
+	Members            []team.MemberOption    `json:"members"`
+	Filters            DeadlineFilters        `json:"filters"`
+	Today              date.Date              `json:"today"`
+	CanManage          bool                   `json:"can_manage"`
+	Reviews            []ReviewRow            `json:"reviews"`
+	PublicationReviews []PublicationReviewRow `json:"publication_reviews"`
 }
 
 // Component is the page file under resources/js/pages.

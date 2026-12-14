@@ -1,6 +1,8 @@
 package policies
 
 import (
+	"context"
+
 	"go.laravel.com/auth"
 
 	"github.com/luisfelipeluis49/actaz/models"
@@ -14,4 +16,20 @@ func ViewPublications() auth.Ability[models.User] { return holds(models.Permissi
 // `law.publications.manage`.
 func ManagePublications() auth.Ability[models.User] {
 	return holds(models.PermissionPublicationsManage)
+}
+
+// ViewReview opens a publication review (and lists them): `law.cases.view`;
+// the deadline's case is checked again, so a sealed case stays hidden.
+func ViewReview() auth.Ability[models.User] { return holds(PermissionCasesView) }
+
+// DecideReview keeps, recalculates or cancels a flagged deadline: only a pending
+// review, once, with `law.cases.manage`.
+func DecideReview(rv *models.PublicationReview) auth.Ability[models.User] {
+	return func(ctx context.Context, user *models.User) error {
+		if !rv.IsPending() {
+			return auth.Allow(false)
+		}
+
+		return holds(PermissionCasesManage)(ctx, user)
+	}
 }
