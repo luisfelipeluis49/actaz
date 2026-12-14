@@ -1,6 +1,6 @@
 # LAW-PUBS (#283): ported so far, and what is still open
 
-## Ported in PR #297 & PR #298 (publication reviews)
+## Ported in PR #297, PR #298 & PR #301
 
 | Slice | Where |
 | --- | --- |

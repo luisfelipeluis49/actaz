@@ -104,7 +104,7 @@ func ViewerFor(ctx context.Context, userID, firmID int64) (Viewer, error) {
 		return v, nil
 	}
 	rows, err := model.Query[models.FirmUser]().WhereEq("firm_id", firmID).WhereEq("user_id", userID).
-		WhereEq("active", true).WhereNull("removed_at").Limit(1).Get(ctx)
+		WhereEq("active", true).WhereEq("status", models.MemberActive).WhereNull("removed_at").Limit(1).Get(ctx)
 	if err != nil || len(rows) == 0 {
 		return Viewer{}, err
 	}

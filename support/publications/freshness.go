@@ -196,20 +196,20 @@ func StoreStatuses(ctx context.Context, statuses []TribunalStatus, checkedAt tim
 }
 
 func upsertTribunal(ctx context.Context, st TribunalStatus, checkedAt time.Time) error {
-	rows, err := model.Query[models.DjenTribunal]().WhereEq("acronym", st.Acronym).Limit(1).Get(ctx)
-	if err != nil {
-		return err
-	}
-	if len(rows) > 0 {
-		return model.Update(ctx, &rows[0], db.Values{
-			"name": st.Name, "state": st.State, "last_sent_on": st.LastSentOn, "checked_at": checkedAt,
-		})
-	}
-	row := models.DjenTribunal{
-		Acronym: st.Acronym, Name: st.Name, State: st.State, LastSentOn: st.LastSentOn, CheckedAt: checkedAt,
-	}
+	now := date.Now(ctx)
+	_, err := db.Exec(ctx, `
+		INSERT INTO djen_tribunals (acronym, name, state, last_sent_on, checked_at, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (acronym) DO UPDATE SET
+			name = EXCLUDED.name,
+			state = EXCLUDED.state,
+			last_sent_on = EXCLUDED.last_sent_on,
+			checked_at = EXCLUDED.checked_at,
+			updated_at = EXCLUDED.updated_at`,
+		st.Acronym, st.Name, st.State, st.LastSentOn, checkedAt, now, now,
+	)
 
-	return model.Create(ctx, &row)
+	return err
 }
 
 // StaleTribunalsToday returns stale tribunals for today in America/Sao_Paulo.
@@ -283,7 +283,8 @@ func caseAcronym(c *models.LegalCase) (string, courtref.Ref, bool) {
 	if !ok {
 		return "", courtref.Ref{}, false
 	}
-	court := courtref.Ref{Segment: parsed.Segment, Tribunal: parsed.Tribunal}
+	court := parsed
+	court.Unit = ""
 	acronym, ok := tribunals.DJENAcronym(court)
 
 	return acronym, court, ok

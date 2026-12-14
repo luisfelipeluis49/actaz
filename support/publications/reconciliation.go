@@ -391,19 +391,27 @@ func scanAndVerify(rc io.Reader, meta *CadernoMeta, keys []FirmKeys) scanOutcome
 func collectMatches(item map[string]any, keys []FirmKeys, matches []firmMatches) {
 	var parsed *Raw
 	for i, fk := range keys {
-		matched, byCNJ := fk.matches(item)
-		if !matched {
-			continue
+		if collectFirmMatch(item, fk, &matches[i], &parsed) {
+			return
 		}
-		if parsed == nil {
-			raw, ok := ParseItem(item)
-			if !ok {
-				return
-			}
-			parsed = &raw
-		}
-		recordMatch(&matches[i], *parsed, byCNJ)
 	}
+}
+
+func collectFirmMatch(item map[string]any, fk FirmKeys, out *firmMatches, parsed **Raw) bool {
+	matched, byCNJ := fk.matches(item)
+	if !matched {
+		return false
+	}
+	if *parsed == nil {
+		raw, ok := ParseItem(item)
+		if !ok {
+			return true
+		}
+		*parsed = &raw
+	}
+	recordMatch(out, **parsed, byCNJ)
+
+	return false
 }
 
 func recordMatch(m *firmMatches, raw Raw, byCNJ bool) {

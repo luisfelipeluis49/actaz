@@ -172,8 +172,13 @@ func TestFlagsOnlyStaleTribunalsOfTheUsersActiveVisibleCases(t *testing.T) {
 
 func wantStaleAcronyms(t *testing.T, firm *tests.Firm, userID int64, threshold int, want []string, wantDays, wantCases int) {
 	t.Helper()
+	wantStaleAcronymsOn(t, firm, userID, date.Date{Year: 2026, Month: 12, Day: 4}, threshold, want, wantDays, wantCases)
+}
 
-	stale, err := publications.StaleTribunals(firm.Client.Context(), userID, firm.Model.ID, date.Date{Year: 2026, Month: 12, Day: 4}, threshold)
+func wantStaleAcronymsOn(t *testing.T, firm *tests.Firm, userID int64, today date.Date, threshold int, want []string, wantDays, wantCases int) {
+	t.Helper()
+
+	stale, err := publications.StaleTribunals(firm.Client.Context(), userID, firm.Model.ID, today, threshold)
 	if err != nil || len(stale) != len(want) {
 		t.Fatalf("stale = %+v, %v", stale, err)
 	}
@@ -201,4 +206,19 @@ func TestTheInboxAndDashboardShowTheWarningPerFirm(t *testing.T) {
 		AssertProp("publication_ops.stale_tribunals.0.acronym", "TRT2")
 	adminB.Client().Get("/erp/juridico/publicacoes").AssertPropMissing("stale_tribunals.0")
 	adminB.Client().Get("/erp").AssertPropMissing("publication_ops.stale_tribunals.0")
+}
+
+func TestFederalTribunalFreshnessSkipsArt62Holidays(t *testing.T) {
+	t.Parallel()
+	firm := tests.NewFirm(t)
+	admin := firm.Admin()
+	last := date.Date{Year: 2026, Month: 12, Day: 4}
+	tests.Insert(t, firm.Client, &models.DjenTribunal{
+		Acronym: "TRF3", Name: "TRF 3ª Região", LastSentOn: &last, CheckedAt: date.Now(firm.Client.Context()),
+	})
+	activeCaseWithCNJ(firm, "0005678-10.2024.4.03.6100")
+
+	// Dec 7 (Mon) is 1 business day; Dec 8 (Tue, Art. 62 IV) is excluded for Federal courts (4.03).
+	wantStaleAcronymsOn(t, firm, admin.User.ID, date.Date{Year: 2026, Month: 12, Day: 9}, 2, nil, 0, 0)
+	wantStaleAcronymsOn(t, firm, admin.User.ID, date.Date{Year: 2026, Month: 12, Day: 10}, 2, []string{"TRF3"}, 2, 1)
 }
