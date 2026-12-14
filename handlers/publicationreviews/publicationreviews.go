@@ -34,14 +34,13 @@ func find(r *web.Request) (models.PublicationReview, error) {
 	return review, err
 }
 
-// viewable is find plus the view permission.
+// viewable authorizes the view permission first and then loads the review.
 func viewable(r *web.Request) (models.PublicationReview, error) {
-	review, err := find(r)
-	if err != nil {
-		return review, err
+	if err := auth.Authorize(r, policies.ViewReview()); err != nil {
+		return models.PublicationReview{}, err
 	}
 
-	return review, auth.Authorize(r, policies.ViewReview())
+	return find(r)
 }
 
 func deadlineOf(r *web.Request, review models.PublicationReview) (models.Deadline, error) {

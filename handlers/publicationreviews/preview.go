@@ -37,6 +37,9 @@ func Preview(r *web.Request) *web.Response {
 }
 
 func previewable(r *web.Request) (models.PublicationReview, error) {
+	if err := auth.Authorize(r, policies.ManageReview()); err != nil {
+		return models.PublicationReview{}, err
+	}
 	review, err := find(r)
 	if err != nil {
 		return review, err

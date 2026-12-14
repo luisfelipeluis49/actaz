@@ -22,6 +22,9 @@ func ManagePublications() auth.Ability[models.User] {
 // the deadline's case is checked again, so a sealed case stays hidden.
 func ViewReview() auth.Ability[models.User] { return holds(PermissionCasesView) }
 
+// ManageReview checks the case-management permission before loading a review.
+func ManageReview() auth.Ability[models.User] { return holds(PermissionCasesManage) }
+
 // DecideReview keeps, recalculates or cancels a flagged deadline: only a pending
 // review, once, with `law.cases.manage`.
 func DecideReview(rv *models.PublicationReview) auth.Ability[models.User] {

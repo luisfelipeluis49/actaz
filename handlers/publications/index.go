@@ -121,17 +121,20 @@ func pending() []string { return models.PublicationPending }
 
 // rowsOf builds the page's rows in order, naming cases and suggested members.
 func rowsOf(ctx context.Context, items []models.Publication, cases []legalcase.CaseOption) ([]pages.PublicationRow, error) {
+	names, err := memberNames(ctx, items)
+	if err != nil {
+		return nil, err
+	}
 	titles := make(map[int64]string, len(cases))
 	for _, c := range cases {
 		titles[c.ID] = c.Title
 	}
-	names, err := memberNames(ctx, items)
 	rows := make([]pages.PublicationRow, 0, len(items))
 	for i := range items {
 		rows = append(rows, rowOf(&items[i], titles, names))
 	}
 
-	return rows, err
+	return rows, nil
 }
 
 func rowOf(p *models.Publication, titles, names map[int64]string) pages.PublicationRow {

@@ -50,7 +50,8 @@ func loadMatcher(ctx context.Context, firmID int64) (*matcher, error) {
 // cases. Sealed cases' numbers are read through their text: the plain column is
 // null.
 func queriedCaseNumbers(ctx context.Context, firmID int64) ([]string, error) {
-	rows, err := model.Query[models.LegalCase]().WhereEq("firm_id", firmID).WhereIn("status", queriedCaseStatuses).OrderBy("id").Get(ctx)
+	rows, err := model.Query[models.LegalCase]().WhereEq("firm_id", firmID).WhereIn("status", queriedCaseStatuses).
+		WhereRaw("(case_number IS NOT NULL OR is_sealed = true)").OrderBy("id").Get(ctx)
 	if err != nil {
 		return nil, err
 	}

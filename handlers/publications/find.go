@@ -44,6 +44,21 @@ func findPublication(r *web.Request) (models.Publication, error) {
 	return row, err
 }
 
+// lockPublication locks the firm's publication row inside a transaction and
+// re-checks case visibility against concurrent sealing.
+func lockPublication(ctx context.Context, firmID, id int64) (models.Publication, error) {
+	row, err := model.Query[models.Publication]().WhereEq("firm_id", firmID).WhereEq("id", id).LockForUpdate().First(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return row, auth.DenyAsNotFound()
+	}
+	if err != nil || row.LegalCaseID == nil {
+		return row, err
+	}
+	_, err = legalcase.FindVisible(ctx, *row.LegalCaseID)
+
+	return row, err
+}
+
 // visibleCases are the cases the member may see, by title (sealed-case allow-list, #28).
 func visibleCases(ctx context.Context) ([]legalcase.CaseOption, error) {
 	viewer, err := legalcase.RequireViewer(ctx)

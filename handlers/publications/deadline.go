@@ -1,7 +1,10 @@
 package publications
 
 import (
+	"context"
+
 	"go.laravel.com/auth"
+	"go.laravel.com/db"
 	"go.laravel.com/model"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
@@ -49,10 +52,10 @@ func (f *DeadlineInput) Rules() validation.Rules {
 
 // StoreDeadline runs the engine from the publication's availability date.
 func StoreDeadline(r *web.Request) *web.Response {
-	row, err := manageable(r)
-	if err == nil {
-		err = auth.Authorize(r, policies.CreateDeadline())
+	if err := auth.Authorize(r, policies.CreateDeadline()); err != nil {
+		return web.Fail(err)
 	}
+	row, err := manageable(r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -68,28 +71,42 @@ func StoreDeadline(r *web.Request) *web.Response {
 }
 
 func storeDeadline(r *web.Request, p *models.Publication, in DeadlineInput) error {
-	if p.IsCancelled() {
-		return refuse("title", "A publicação foi cancelada na fonte; não é possível gerar prazo a partir dela.")
-	}
-	if p.LegalCaseID == nil {
-		return refuse("legal_case_id", "Vincule a publicação a um processo antes de gerar o prazo.")
-	}
-	c, err := legalcase.FindVisible(r, *p.LegalCaseID)
-	if err == nil {
-		err = checkAssignee(r, in.AssigneeID)
-	}
-	if err != nil {
-		return err
-	}
+	userID := models.CurrentUser(r).ID
 
-	return createFrom(r, p, c, in)
+	return db.Transaction(r, func(ctx context.Context) error {
+		locked, err := lockPublication(ctx, p.FirmID, p.ID)
+		if err != nil {
+			return err
+		}
+		c, err := validateDeadlineTarget(ctx, &locked, in)
+		if err != nil {
+			return err
+		}
+
+		return createFrom(ctx, &locked, c, userID, in)
+	})
 }
 
-func checkAssignee(r *web.Request, id *int64) error {
+func validateDeadlineTarget(ctx context.Context, p *models.Publication, in DeadlineInput) (*models.LegalCase, error) {
+	if p.IsCancelled() {
+		return nil, refuse("title", "A publicação foi cancelada na fonte; não é possível gerar prazo a partir dela.")
+	}
+	if p.LegalCaseID == nil {
+		return nil, refuse("legal_case_id", "Vincule a publicação a um processo antes de gerar o prazo.")
+	}
+	c, err := legalcase.FindVisible(ctx, *p.LegalCaseID)
+	if err == nil {
+		err = checkAssignee(ctx, in.AssigneeID)
+	}
+
+	return c, err
+}
+
+func checkAssignee(ctx context.Context, id *int64) error {
 	if id == nil {
 		return nil
 	}
-	active, err := team.IsActiveMember(r, tenancy.FirmID(r), *id)
+	active, err := team.IsActiveMember(ctx, tenancy.FirmID(ctx), *id)
 	if err != nil || active {
 		return err
 	}
@@ -97,21 +114,20 @@ func checkAssignee(r *web.Request, id *int64) error {
 	return refuse("assignee_id", "Selecione um responsável ativo do escritório.")
 }
 
-func createFrom(r *web.Request, p *models.Publication, c *models.LegalCase, in DeadlineInput) error {
-	userID := models.CurrentUser(r).ID
-	deadline, err := deadlinecalc.Create(r, c, &userID, deadlinecalc.New{Title: in.Title, AssigneeID: in.AssigneeID, Request: requestOf(p, c, in)})
+func createFrom(ctx context.Context, p *models.Publication, c *models.LegalCase, userID int64, in DeadlineInput) error {
+	deadline, err := deadlinecalc.Create(ctx, c, &userID, deadlinecalc.New{Title: in.Title, AssigneeID: in.AssigneeID, Request: requestOf(p, c, in)})
 	if err != nil {
 		return err
 	}
 	link := models.PublicationDeadline{FirmID: p.FirmID, PublicationID: p.ID, DeadlineID: deadline.ID, CreatedByID: &userID}
-	if err := model.Create(r, &link); err != nil {
+	if err := model.Create(ctx, &link); err != nil {
 		return err
 	}
-	if err := model.Update(r, p, map[string]any{"status": models.PublicationProcessed}); err != nil {
+	if err := model.Update(ctx, p, map[string]any{"status": models.PublicationProcessed}); err != nil {
 		return err
 	}
 
-	return record(r, "publication.deadline_created", p.ID, map[string]any{"deadline_id": deadline.ID, "legal_case_id": c.ID})
+	return record(ctx, "publication.deadline_created", p.ID, map[string]any{"deadline_id": deadline.ID, "legal_case_id": c.ID})
 }
 
 // requestOf counts from the availability date: the engine derives the

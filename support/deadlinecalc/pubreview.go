@@ -27,12 +27,28 @@ type ReviewDecision struct {
 	Reason *string
 }
 
-// DecideReview applies the decision and logs it (ids and dates only: sealed
-// cases, #28).
+// DecideReview applies the decision inside a locked transaction and logs it
+// (ids and dates only: sealed cases, #28).
 func DecideReview(ctx context.Context, review *models.PublicationReview, actorID int64, in ReviewDecision) error {
-	if !review.IsPending() {
-		return invalid("decision", "Esta revisão já foi decidida.")
-	}
+	return db.Transaction(ctx, func(ctx context.Context) error {
+		locked, err := lockReview(ctx, review.FirmID, review.ID)
+		if err != nil {
+			return err
+		}
+		*review = locked
+		if !review.IsPending() {
+			return invalid("decision", "Esta revisão já foi decidida.")
+		}
+
+		return applyDecision(ctx, review, actorID, in)
+	})
+}
+
+func lockReview(ctx context.Context, firmID, id int64) (models.PublicationReview, error) {
+	return model.Query[models.PublicationReview]().WhereEq("firm_id", firmID).WhereEq("id", id).LockForUpdate().First(ctx)
+}
+
+func applyDecision(ctx context.Context, review *models.PublicationReview, actorID int64, in ReviewDecision) error {
 	reason := trimmed(in.Reason)
 	switch in.Kind {
 	case models.DecisionKeep:
@@ -187,9 +203,9 @@ func markDeadlineCancelled(ctx context.Context, d *models.Deadline, actorID int6
 	return SupersedePending(ctx, d.ID)
 }
 
-// reviewDeadline is the flagged deadline, scoped to the review's firm.
+// reviewDeadline is the flagged deadline, scoped to the review's firm and locked.
 func reviewDeadline(ctx context.Context, review *models.PublicationReview) (models.Deadline, error) {
-	return model.Query[models.Deadline]().WhereEq("id", review.DeadlineID).WhereEq("firm_id", review.FirmID).First(ctx)
+	return model.Query[models.Deadline]().WhereEq("id", review.DeadlineID).WhereEq("firm_id", review.FirmID).LockForUpdate().First(ctx)
 }
 
 // openReviewDeadline is the deadline if still open: recalculating or cancelling

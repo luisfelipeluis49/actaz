@@ -26,7 +26,7 @@ Rule version of the engine is unchanged: `2026-12-04.7`.
 
 - Deadline details page and the work workflow (assign, start, file with proof, double-check, return, `/conclusao`):
   filing proofs are stored in the Vault, so they follow DOCS (#287). The state machine itself is ported and tested.
-- The `publication_reviews` prop of the deadline list is an empty list until LAW-PUBS (#283) lands.
+  Note: the workflow/detail assertions at the end of `cancelling_requires_a_reason_and_closes_the_deadline` in `tests/publication_reviews.rs` will be completed once `/erp/juridico/prazos/{id}` and `/inicio` land.
 - The TJSP calendar importer and its job, and the 2027 seed tests (the Go seeder never revises a row, so the
   "reseeding turns suggestions into revisions" tests of Rust have no Go counterpart until the importer lands).
 
