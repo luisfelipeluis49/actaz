@@ -49,6 +49,9 @@ func (f *StoreDocumentForm) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.Title, rule.Required.Message("Informe um título para o documento."), rule.Max(255).Message("Use até 255 caracteres.")),
 		rule.Field(&f.Kind, rule.Required.Message("Selecione um tipo de documento."), rule.In(models.DocumentKinds...).Message("Selecione um tipo de documento válido.")),
+		rule.Field(&f.DigitizedByName, rule.Max(255).Message("Use até 255 caracteres.")),
+		rule.Field(&f.DigitizationDocumentType, rule.Max(120).Message("Use até 120 caracteres.")),
+		rule.Field(&f.DigitizationProcess, rule.Max(1000).Message("Use até 1000 caracteres.")),
 		rule.Field(&f.File, rule.Required.Message("Anexe o arquivo do documento.")),
 	)
 }
@@ -109,14 +112,14 @@ func findCaseLink(r *web.Request, caseID *int64) (*models.LegalCase, error) {
 }
 
 func validateContactLink(r *web.Request, contactID int64, legalCase *models.LegalCase) error {
+	if err := auth.Authorize(r, policies.ViewContacts()); err != nil {
+		return err
+	}
 	contact, err := model.Query[models.Contact]().Scope(tenancy.InCurrentFirm[models.Contact](r)).WhereEq("id", contactID).First(r)
 	if errors.Is(err, sql.ErrNoRows) {
 		return httperr.NotFound()
 	}
 	if err != nil {
-		return err
-	}
-	if err := auth.Authorize(r, policies.ViewContacts()); err != nil {
 		return err
 	}
 	if legalCase != nil && legalCase.ContactID != nil && *legalCase.ContactID != contactID {
@@ -199,12 +202,38 @@ func persistUpload(r *web.Request, form StoreDocumentForm, legalCase *models.Leg
 	if err != nil {
 		return err
 	}
-	doc, err := svc.StoreBytes(r, firmID, newDocInput(form, legalCase, userID), data)
+	prep, err := prepareUploadObject(r, firmID, form.Title, data)
 	if err != nil {
 		return err
 	}
+	if err := commitUploadTransaction(r, prep, form, legalCase, firmID, userID, defaultLevel, state, origin); err != nil {
+		_ = svc.DiscardObject(r, prep.StoragePath)
+		return err
+	}
 
-	return finalizeStoredUpload(r, form, &doc, legalCase, firmID, userID, defaultLevel, state, origin)
+	return nil
+}
+
+func prepareUploadObject(ctx context.Context, firmID int64, title string, data []byte) (svc.PreparedDocument, error) {
+	id, err := svc.ReserveDocumentID(ctx)
+	if err != nil {
+		return svc.PreparedDocument{}, err
+	}
+
+	return svc.PrepareDocument(ctx, firmID, id, title, data)
+}
+
+func commitUploadTransaction(r *web.Request, prep svc.PreparedDocument, form StoreDocumentForm, legalCase *models.LegalCase, firmID, userID int64, defaultLevel, state, origin string) error {
+	in := newDocInput(form, legalCase, userID)
+
+	return db.Transaction(r, func(ctx context.Context) error {
+		docID, err := svc.InsertPrepared(ctx, prep, in, nil)
+		if err != nil {
+			return err
+		}
+
+		return finalizeStoredUpload(ctx, form, docID, legalCase, firmID, userID, defaultLevel, state, origin)
+	})
 }
 
 func newDocInput(form StoreDocumentForm, legalCase *models.LegalCase, userID int64) svc.NewDocument {
@@ -219,28 +248,28 @@ func newDocInput(form StoreDocumentForm, legalCase *models.LegalCase, userID int
 	}
 }
 
-func finalizeStoredUpload(r *web.Request, form StoreDocumentForm, doc *models.VaultDocument, legalCase *models.LegalCase, firmID, userID int64, defaultLevel, state, origin string) error {
-	if err := applyUploadDefaults(r, firmID, doc.ID, userID, defaultLevel, state, form.RequiresReview); err != nil {
+func finalizeStoredUpload(ctx context.Context, form StoreDocumentForm, docID int64, legalCase *models.LegalCase, firmID, userID int64, defaultLevel, state, origin string) error {
+	if err := applyUploadDefaults(ctx, firmID, docID, userID, defaultLevel, state, form.RequiresReview); err != nil {
 		return err
 	}
 	if origin == models.OriginDigitalizado {
-		if err := svc.SaveDigitizationMetadata(r, firmID, doc.ID, digitizationOf(form, origin)); err != nil {
+		if err := svc.SaveDigitizationMetadata(ctx, firmID, docID, digitizationOf(form, origin)); err != nil {
 			return err
 		}
 	}
-	if err := recomputeClosedCaseRetention(r, firmID, legalCase, state); err != nil {
+	if err := recomputeClosedCaseRetention(ctx, firmID, legalCase, state); err != nil {
 		return err
 	}
 	if legalCase != nil {
-		return legalcase.RecordView(r, legalCase, userID, models.SurfaceVault)
+		return legalcase.RecordView(ctx, legalCase, userID, models.SurfaceVault)
 	}
 
 	return nil
 }
 
-func applyUploadDefaults(r *web.Request, firmID, docID, userID int64, defaultLevel, state string, requiresReview bool) error {
+func applyUploadDefaults(ctx context.Context, firmID, docID, userID int64, defaultLevel, state string, requiresReview bool) error {
 	if defaultLevel != models.LevelNormal {
-		if _, err := db.Exec(r, "UPDATE vault_documents SET confidentiality_level = ? WHERE firm_id = ? AND id = ?", defaultLevel, firmID, docID); err != nil {
+		if _, err := db.Exec(ctx, "UPDATE vault_documents SET confidentiality_level = ? WHERE firm_id = ? AND id = ?", defaultLevel, firmID, docID); err != nil {
 			return err
 		}
 	}
@@ -251,7 +280,7 @@ func applyUploadDefaults(r *web.Request, firmID, docID, userID int64, defaultLev
 	if state == models.StateRascunho {
 		authorID = &userID
 	}
-	_, err := db.Exec(r, "UPDATE vault_documents SET lifecycle_state = ?, requires_review = ?, draft_author_id = ? WHERE firm_id = ? AND id = ?",
+	_, err := db.Exec(ctx, "UPDATE vault_documents SET lifecycle_state = ?, requires_review = ?, draft_author_id = ? WHERE firm_id = ? AND id = ?",
 		state, requiresReview, authorID, firmID, docID)
 
 	return err
@@ -264,12 +293,10 @@ func digitizationOf(form StoreDocumentForm, origin string) svc.DigitizationInput
 	}
 }
 
-func recomputeClosedCaseRetention(r *web.Request, firmID int64, c *models.LegalCase, state string) error {
+func recomputeClosedCaseRetention(ctx context.Context, firmID int64, c *models.LegalCase, state string) error {
 	if state != models.StateArquivado || c == nil || c.ClosedOn == nil || (c.Status != "closed" && c.Status != "archived") {
 		return nil
 	}
 
-	return db.Transaction(r, func(ctx context.Context) error {
-		return svc.RecomputeCaseRetention(ctx, firmID, c.ID, c.Status, c.ClosedOn)
-	})
+	return svc.RecomputeCaseRetention(ctx, firmID, c.ID, c.Status, c.ClosedOn)
 }

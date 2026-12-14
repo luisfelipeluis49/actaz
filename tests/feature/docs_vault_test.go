@@ -216,6 +216,7 @@ func TestStrictlyHiddenCaseDocumentsAreFilteredBeforeLimitAndDirectActionsAre404
 	}
 	staff.Client().Get(fmt.Sprintf("%s/arquivos/%d", vaultDocsPath, doc.ID)).AssertNotFound()
 	staff.Client().Delete(fmt.Sprintf("%s/%d", vaultDocsPath, doc.ID)).AssertNotFound()
+	tests.JSON(staff.Client()).PatchJSON(fmt.Sprintf("%s/%d/confidencialidade", vaultDocsPath, doc.ID), map[string]any{"confidentiality_level": models.LevelNormal}).AssertNotFound()
 }
 
 func seedStrictHiddenVaultFixture(t *testing.T, firm *tests.Firm, admin *tests.Member) models.VaultDocument {
@@ -387,6 +388,7 @@ func TestTheVaultRoutesObeyTheSecurityMatrix(t *testing.T) {
 	tests.RunSecurityMatrix(t, []tests.Endpoint{
 		{Name: "vault index", Method: tests.MethodGet, Path: vaultDocsPath, Permission: policies.PermissionVaultView, With: diskOpt},
 		{Name: "vault download", Method: tests.MethodGet, Path: vaultDocsPath + "/arquivos/{id}", Permission: policies.PermissionVaultView, Create: createMatrixDoc, With: diskOpt},
+		{Name: "vault confidentiality", Method: tests.MethodPatch, Path: vaultDocsPath + "/{id}/confidencialidade", Permission: policies.PermissionVaultManage, Create: createMatrixConfidentiality, With: diskOpt},
 		{Name: "vault delete", Method: tests.MethodDelete, Path: vaultDocsPath + "/{id}", Permission: policies.PermissionVaultManage, Create: createMatrixDoc, With: diskOpt},
 	})
 }
@@ -395,4 +397,41 @@ func createMatrixDoc(_ testing.TB, firm *tests.Firm) tests.Target {
 	doc := firm.VaultDocument("Matriz", firm.Admin(), samplePDF)
 
 	return tests.Target{ID: doc.ID}
+}
+
+func createMatrixConfidentiality(t testing.TB, firm *tests.Firm) tests.Target {
+	target := createMatrixDoc(t, firm)
+	target.Body = map[string]any{"confidentiality_level": models.LevelConfidential}
+
+	return target
+}
+
+func TestConfidentialityDowngradeRequiresReasonAndLogsActivity(t *testing.T) {
+	t.Parallel()
+
+	firm := tests.NewFirm(t, withVaultDisks())
+	admin, staff := firm.Admin(), firm.Staff()
+	doc := firm.VaultDocument("Documento com sigilo ajustável", admin, samplePDF)
+	patchPath := fmt.Sprintf("%s/%d/confidencialidade", vaultDocsPath, doc.ID)
+
+	tests.JSON(staff.Client()).PatchJSON(patchPath, map[string]any{"confidentiality_level": models.LevelConfidential}).AssertForbidden()
+	tests.JSON(admin.Client()).PatchJSON(patchPath, map[string]any{"confidentiality_level": models.LevelConfidential}).AssertRedirect(vaultDocsPath)
+	noReason := tests.JSON(admin.Client()).PatchJSON(patchPath, map[string]any{"confidentiality_level": models.LevelNormal})
+	tests.AssertValidation422(t, noReason, "reason")
+	tests.JSON(admin.Client()).PatchJSON(patchPath, map[string]any{"confidentiality_level": models.LevelNormal, "reason": "Levantamento autorizado"}).AssertRedirect(vaultDocsPath)
+	assertConfidentialityActivityLogged(t, firm, doc.ID)
+}
+
+func assertConfidentialityActivityLogged(t *testing.T, firm *tests.Firm, docID int64) {
+	t.Helper()
+
+	updated, err := model.Find[models.VaultDocument](firm.Client.Context(), docID)
+	if err != nil || updated.ConfidentialityLevel != models.LevelNormal {
+		t.Fatalf("level = %q (%v), want normal", updated.ConfidentialityLevel, err)
+	}
+	count, err := db.Table("activity_log").Where("firm_id", "=", firm.Model.ID).
+		Where("action", "=", "vault_document.confidentiality_changed").Where("subject_id", "=", docID).Count(firm.Client.Context())
+	if err != nil || count != 2 {
+		t.Fatalf("activity_logs count = %d (%v), want 2", count, err)
+	}
 }

@@ -9,4 +9,5 @@ var All = []laravel.Command{
 	StagnationSweep{},
 	VaultMigrateFilingProofs{},
 	VaultSweepOrphans{},
+	PublicationsImport{},
 }

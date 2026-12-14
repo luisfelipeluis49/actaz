@@ -59,7 +59,7 @@ func headerToken(r *web.Request) string {
 	}
 	encrypter, err := crypt.From(r)
 	if err != nil {
-		return xsrf
+		return ""
 	}
 	value, _ := cookie.Decrypt(encrypter, "XSRF-TOKEN", xsrf)
 

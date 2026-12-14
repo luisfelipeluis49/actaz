@@ -296,7 +296,11 @@ const updateEraseVersionsSQL = `UPDATE vault_document_versions v
 	WHERE v.firm_id = d.firm_id AND v.document_id = d.id AND c.id = d.legal_case_id AND c.firm_id = d.firm_id
 	  AND d.erased_at IS NULL AND v.erased_at IS NULL AND c.status IN ('closed', 'archived') AND c.closed_on IS NOT NULL
 	  AND c.closed_on < ? AND c.id = ? AND c.firm_id = ? AND NOT d.legal_hold
-	  AND (d.retention_ends_on IS NULL OR d.retention_ends_on < ?)`
+	  AND (d.retention_ends_on IS NULL OR d.retention_ends_on < ?)
+	  AND (d.source_filing_proof_id IS NULL OR EXISTS (
+		SELECT 1 FROM filing_proofs fp WHERE fp.firm_id = d.firm_id AND fp.id = d.source_filing_proof_id
+		  AND fp.erased_at IS NULL AND fp.source_cleanup_pending = FALSE AND fp.disk = d.disk AND fp.storage_path = d.storage_path
+	  ))`
 
 func eraseCaseDocuments(ctx context.Context, firmID, caseID int64, cutoff, today date.Date) ([]storedObject, error) {
 	now := date.Now(ctx).UTC()
@@ -340,11 +344,9 @@ func purgeRelatedDraftsAndRag(ctx context.Context, firmID, caseID int64, cutoff 
 	if err := scrubTemplateGenerations(ctx, firmID, caseID, cutoff, now); err != nil {
 		return err
 	}
-	_, err := db.Exec(ctx, `DELETE FROM rag_chunks rc WHERE (
-		rc.source_type = 'vault_document' AND EXISTS (
-			SELECT 1 FROM vault_documents d WHERE d.firm_id = rc.firm_id AND d.id = rc.source_id AND (d.erased_at IS NOT NULL OR d.deleted_at IS NOT NULL)
-		))`,
-	)
+	_, err := db.Exec(ctx, `DELETE FROM rag_chunks rc WHERE rc.firm_id = ? AND rc.source_type = 'vault_document' AND EXISTS (
+		SELECT 1 FROM vault_documents d WHERE d.firm_id = rc.firm_id AND d.id = rc.source_id AND (d.erased_at IS NOT NULL OR d.deleted_at IS NOT NULL)
+	)`, firmID)
 
 	return err
 }

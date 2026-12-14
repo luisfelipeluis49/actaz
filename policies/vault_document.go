@@ -21,6 +21,11 @@ const (
 // ViewVaultDocuments checks `law.vault.view` in the current firm.
 func ViewVaultDocuments() auth.Ability[models.User] { return holds(PermissionVaultView) }
 
+// AccessVaultDocuments checks `law.vault.view` or `law.vault.manage` in the current firm.
+func AccessVaultDocuments() auth.Ability[models.User] {
+	return holds(PermissionVaultView, PermissionVaultManage)
+}
+
 // UploadVaultDocument checks `law.vault.manage` in the current firm.
 func UploadVaultDocument() auth.Ability[models.User] { return holds(PermissionVaultManage) }
 
