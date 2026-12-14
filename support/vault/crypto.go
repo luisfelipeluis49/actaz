@@ -194,6 +194,110 @@ func buildPrepared(firmID, docID int64, titleEnv []byte, wrapped, mimeType strin
 	}
 }
 
+// PreparedVersion holds a newly encrypted version object written to storage.
+type PreparedVersion struct {
+	Disk             string
+	StoragePath      string
+	DataKeyEncrypted string
+	MimeType         string
+	SizeBytes        int64
+	Sha256           string
+}
+
+// VerifyObjectIntegrity decrypts and verifies an object's size and SHA-256, returning false on tamper.
+func VerifyObjectIntegrity(ctx context.Context, firmID, docID int64, disk, storagePath, wrappedKey string, expectedSize int64, expectedSha256 string) (bool, error) {
+	if disk != DiskName && disk != FilingProofsDisk {
+		return false, nil
+	}
+	encrypted, err := storage.Use(disk).GetWithLimit(ctx, storagePath, MaxCiphertextBytes)
+	if err != nil {
+		return false, nil
+	}
+	plain, err := decryptContent(ctx, firmID, docID, wrappedKey, encrypted)
+	if err != nil || int64(len(plain)) != expectedSize {
+		return false, nil
+	}
+	digest := sha256.Sum256(plain)
+
+	return hex.EncodeToString(digest[:]) == expectedSha256, nil
+}
+
+// PrepareVersionBytes encrypts new version content under a fresh data key bound to (firmID, docID).
+func PrepareVersionBytes(ctx context.Context, firmID, docID int64, mimeType string, data []byte) (PreparedVersion, error) {
+	if len(data) == 0 || len(data) > MaxDocumentBytes {
+		return PreparedVersion{}, httperr.Field("file", "O documento deve ter até 10 MB.")
+	}
+	dataKey, wrapped, err := newWrappedDataKey(ctx, firmID, docID)
+	if err != nil {
+		return PreparedVersion{}, err
+	}
+	contentEnv, err := sealed.SealFor(&dataKey, firmID, docID, sealed.PurposeContent, data)
+	if err != nil {
+		return PreparedVersion{}, err
+	}
+	prep := buildVersionPrepared(firmID, wrapped, mimeType, data)
+	if err := storage.Use(DiskName).Put(ctx, prep.StoragePath, contentEnv); err != nil {
+		return PreparedVersion{}, err
+	}
+
+	return prep, nil
+}
+
+// RewrapTitleForNewDataKey decrypts title under oldWrappedKey and re-encrypts it under newWrappedKey.
+func RewrapTitleForNewDataKey(ctx context.Context, firmID, docID int64, oldWrappedKey, oldTitleEnc, newWrappedKey string) (string, error) {
+	appKeys, err := sealed.AppKeys(ctx)
+	if err != nil {
+		return "", err
+	}
+	oldKey, _, err := sealed.UnwrapDataKey(appKeys, firmID, docID, oldWrappedKey)
+	if err != nil {
+		return "", err
+	}
+	newKey, _, err := sealed.UnwrapDataKey(appKeys, firmID, docID, newWrappedKey)
+	if err != nil {
+		return "", err
+	}
+	return reencryptTitleEnvelope(&oldKey, &newKey, firmID, docID, oldTitleEnc)
+}
+
+func reencryptTitleEnvelope(oldKey, newKey *[32]byte, firmID, docID int64, oldTitleEnc string) (string, error) {
+	envelope, err := sealed.DecodeEnvelope(oldTitleEnc)
+	if err != nil {
+		return "", err
+	}
+	plain, err := sealed.OpenFor(oldKey, firmID, docID, sealed.PurposeTitle, envelope)
+	if err != nil {
+		return "", err
+	}
+	nextEnv, err := sealed.SealFor(newKey, firmID, docID, sealed.PurposeTitle, plain)
+
+	return sealed.EncodeEnvelope(nextEnv), err
+}
+
+func newWrappedDataKey(ctx context.Context, firmID, docID int64) ([32]byte, string, error) {
+	appKeys, err := sealed.AppKeys(ctx)
+	if err != nil {
+		return [32]byte{}, "", err
+	}
+	dataKey, err := sealed.NewDataKey()
+	if err != nil {
+		return [32]byte{}, "", err
+	}
+	wrapped, err := sealed.WrapDataKey(appKeys, firmID, docID, &dataKey)
+
+	return dataKey, wrapped, err
+}
+
+func buildVersionPrepared(firmID int64, wrapped, mimeType string, data []byte) PreparedVersion {
+	sum := sha256.Sum256(data)
+	path := fmt.Sprintf("firms/%d/documents/%s.v1.enc", firmID, strings.ReplaceAll(uuid.NewString(), "-", ""))
+
+	return PreparedVersion{
+		Disk: DiskName, StoragePath: path, DataKeyEncrypted: wrapped,
+		MimeType: mimeType, SizeBytes: int64(len(data)), Sha256: hex.EncodeToString(sum[:]),
+	}
+}
+
 // RotateEncryptedFields delegates Vault column and wrapped-key rotation to support/sealed.
 func RotateEncryptedFields(ctx context.Context) (int64, error) {
 	results, err := sealed.Rotate(ctx, sealed.Options{})

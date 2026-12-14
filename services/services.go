@@ -8,6 +8,7 @@ import (
 	fw "go.laravel.com/config"
 
 	appconfig "github.com/luisfelipeluis49/actaz/config"
+	docvalprovider "github.com/luisfelipeluis49/actaz/support/docvalidation/provider"
 	"github.com/luisfelipeluis49/actaz/support/siteassistant"
 	"github.com/luisfelipeluis49/actaz/support/siteintake"
 )
@@ -23,6 +24,9 @@ type Services struct {
 	// SiteAssistant answers the website chat. Nil until the AGENTS wave sets
 	// the Gemini provider; the chat then reports "not configured".
 	SiteAssistant siteassistant.Provider
+	// DocumentValidator completes multimodal client document checks. Nil until
+	// the AGENTS wave wires Gemini or a test installs a scripted provider.
+	DocumentValidator docvalprovider.Provider
 }
 
 // New builds Services once, while the application boots.
