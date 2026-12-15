@@ -9,6 +9,7 @@ import (
 
 	appconfig "github.com/luisfelipeluis49/actaz/config"
 	"github.com/luisfelipeluis49/actaz/support/domicilioapi"
+	"github.com/luisfelipeluis49/actaz/support/processmonitoringapi"
 	"github.com/luisfelipeluis49/actaz/support/siteassistant"
 	"github.com/luisfelipeluis49/actaz/support/siteintake"
 )
@@ -26,16 +27,23 @@ type Services struct {
 	SiteAssistant siteassistant.Provider
 	// DomicilioAPI talks to CNJ Domicílio Judicial Eletrônico (swapped in tests).
 	DomicilioAPI domicilioapi.API
+	// ProcessDataSource fetches court movements for monitored cases (nil when unconfigured).
+	ProcessDataSource processmonitoringapi.Source
 }
 
 // New builds Services once, while the application boots.
 func New(env *fw.Env, _ *laravel.App) Services {
 	cfg := appconfig.Load(env)
+	var processSource processmonitoringapi.Source
+	if cfg.ProcessMonitoring.IsConfigured() {
+		processSource = processmonitoringapi.NewJuditSource(cfg.ProcessMonitoring.JuditBaseURL, cfg.ProcessMonitoring.JuditAPIKey)
+	}
 
 	return Services{
-		Settings:     cfg,
-		SiteCapturer: siteintake.Unavailable{},
-		DomicilioAPI: domicilioapi.NewClient(cfg.Domicilio.BaseURL, cfg.Domicilio.TokenURL),
+		Settings:          cfg,
+		SiteCapturer:      siteintake.Unavailable{},
+		DomicilioAPI:      domicilioapi.NewClient(cfg.Domicilio.BaseURL, cfg.Domicilio.TokenURL),
+		ProcessDataSource: processSource,
 	}
 }
 
