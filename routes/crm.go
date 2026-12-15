@@ -6,8 +6,10 @@ import (
 	"github.com/luisfelipeluis49/actaz/handlers/crmchecklists"
 	"github.com/luisfelipeluis49/actaz/handlers/crmconflicts"
 	"github.com/luisfelipeluis49/actaz/handlers/crmcontacts"
+	"github.com/luisfelipeluis49/actaz/handlers/crmfollowups"
 	"github.com/luisfelipeluis49/actaz/handlers/crmfunnel"
 	"github.com/luisfelipeluis49/actaz/handlers/crmproposals"
+	"github.com/luisfelipeluis49/actaz/handlers/crmreports"
 )
 
 // registerCrmRoutes holds the CRM routes behind the login. It is the only CRM
@@ -26,9 +28,17 @@ func registerCrmRoutes(route *routing.Router) {
 	route.Delete("/erp/crm/contacts/{id}/consents/{purpose}", crmcontacts.RevokeConsent)
 
 	registerCrmFunnelRoutes(route)
+	registerCrmFollowUpRoutes(route)
 	registerCrmConflictRoutes(route)
 	registerCrmChecklistRoutes(route)
 	registerCrmProposalRoutes(route)
+}
+
+func registerCrmFollowUpRoutes(route *routing.Router) {
+	route.Get("/erp/crm/follow-ups", crmfollowups.Index)
+	route.Post("/erp/crm/follow-ups/{id}/completion", crmfollowups.Complete)
+	route.Post("/erp/crm/follow-ups/{id}/cancellation", crmfollowups.Cancel)
+	route.Get("/erp/crm/relatorios", crmreports.Index)
 }
 
 func registerCrmConflictRoutes(route *routing.Router) {

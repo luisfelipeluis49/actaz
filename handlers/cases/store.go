@@ -11,6 +11,7 @@ import (
 
 	"github.com/luisfelipeluis49/actaz/models"
 	"github.com/luisfelipeluis49/actaz/policies"
+	"github.com/luisfelipeluis49/actaz/services/crmfollowups"
 	"github.com/luisfelipeluis49/actaz/support/legalcase"
 	"github.com/luisfelipeluis49/actaz/support/tenancy"
 )
@@ -84,19 +85,35 @@ func persist(ctx context.Context, r *web.Request, row *models.LegalCase, sealed 
 		return err
 	}
 	actor := models.CurrentUser(r).ID
-	if sealed || row.ConfidentialityLevel == models.LevelConfidential {
-		if err := legalcase.AddInitialMembers(ctx, row, actor); err != nil {
-			return err
-		}
+	if err := addInitialMembersIfRestricted(ctx, row, sealed, actor); err != nil {
+		return err
 	}
 	if err := record(ctx, row, actor, "legal_case.created", CreatedMeta{CaseType: row.CaseType, Status: row.Status}); err != nil {
+		return err
+	}
+	if err := cancelLinkedFollowUps(ctx, row.FirmID, row.ContactID); err != nil {
 		return err
 	}
 	if !sealed {
 		return nil
 	}
-
 	return record(ctx, row, actor, "legal_case.sealed", struct{}{})
+}
+
+func addInitialMembersIfRestricted(ctx context.Context, row *models.LegalCase, sealed bool, actor int64) error {
+	if !sealed && row.ConfidentialityLevel != models.LevelConfidential {
+		return nil
+	}
+	return legalcase.AddInitialMembers(ctx, row, actor)
+}
+
+func cancelLinkedFollowUps(ctx context.Context, firmID int64, contactID *int64) error {
+	if contactID == nil {
+		return nil
+	}
+	_, err := crmfollowups.CancelOpen(ctx, firmID, crmfollowups.Scope{ContactID: *contactID}, crmfollowups.CancelCaseOpened, nil)
+
+	return err
 }
 
 func newCase(firmID int64, sealed bool, level string, a attributes, s legalcase.Stored) models.LegalCase {

@@ -152,12 +152,19 @@ func ContactFollowUps(ctx context.Context, firmID, contactID int64) ([]FollowUpR
 
 func flagFollowUps(ctx context.Context, rows []FollowUpRow) {
 	for i := range rows {
-		if rows[i].CancelReason != nil && *rows[i].CancelReason == "case_opened" {
-			rows[i].CancelReason = nil
-		}
-		open := rows[i].Status == "pending" || rows[i].Status == "due"
-		rows[i].CanHandle = open && canHandleFollowUp(ctx, rows[i].ResponsibleMemberID, rows[i].AssistantMembershipID)
+		rows[i] = FlagFollowUp(ctx, rows[i])
 	}
+}
+
+// FlagFollowUp hides sealed case-link reasons and sets the viewer's can_handle flag.
+func FlagFollowUp(ctx context.Context, row FollowUpRow) FollowUpRow {
+	if row.CancelReason != nil && *row.CancelReason == "case_opened" {
+		row.CancelReason = nil
+	}
+	open := row.Status == "pending" || row.Status == "due"
+	row.CanHandle = open && canHandleFollowUp(ctx, row.ResponsibleMemberID, row.AssistantMembershipID)
+
+	return row
 }
 
 func canHandleFollowUp(ctx context.Context, responsibleID, assistantID *int64) bool {

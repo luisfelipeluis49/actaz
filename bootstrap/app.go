@@ -37,7 +37,7 @@ func Options() laravel.Options {
 		Migrations: migrations.All,
 		Seeders:    seeders.All,
 		Commands:   commands.All,
-		Jobs:       []any{jobs.CheckTribunalFreshness{}, jobs.ReconcileCadernos{}, jobs.SyncDomicilio{}, jobs.ImportTJSPCalendar{}},
+		Jobs:       []any{jobs.CheckTribunalFreshness{}, jobs.ReconcileCadernos{}, jobs.SyncDomicilio{}, jobs.SweepFollowUps{}, jobs.ImportTJSPCalendar{}},
 		Listeners:  activitylog.All,
 		Services:   laravel.BuildServices(services.New),
 		Users:      []laravel.UserProvider{laravel.Users[models.User](models.Users{})},
@@ -55,4 +55,4 @@ func registerHooks() {
 // the case is sealed (ADR 0014): a rejected form must not copy it into the
 // session as old input. The pages keep their own form state, so no page needs
 // the flash.
-var sealedTextFields = []string{"title", "case_number", "subject", "opposing_party", "description", "terms", "pricing"}
+var sealedTextFields = []string{"title", "case_number", "subject", "opposing_party", "description", "terms", "pricing", "party_name", "document", "justification", "minimum_cents"}

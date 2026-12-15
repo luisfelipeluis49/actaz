@@ -319,8 +319,8 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/connectors.rs` | 1684 | `graph_path_segment_validation_rejects_traversal_and_unsafe_ids_with_422` | AGENTS | 422 |  | |
 | `tests/connectors.rs` | 1740 | `daily_retention_sweeps_expired_and_used_connector_oauth_states` | AGENTS | domain |  | |
 | `tests/contact_consent_migration.rs` | 13 | `upgrades_legacy_contacts_across_firms` | CRM | domain |  | `tests/feature/crm_database_test.go::TestUpgradesLegacyContactsAcrossFirms` |
-| `tests/contact_key_rotation.rs` | 18 | `rotates_triage_and_consent_ciphertext_without_changing_evidence` | CRM | domain |  | |
-| `tests/contact_key_rotation.rs` | 81 | `rotates_interaction_summary_and_restores_append_only_guard` | CRM | domain |  | |
+| `tests/contact_key_rotation.rs` | 18 | `rotates_triage_and_consent_ciphertext_without_changing_evidence` | CRM | domain |  | `tests/feature/crm_contact_key_rotation_test.go::TestRotatesTriageAndConsentCiphertextWithoutChangingEvidence` |
+| `tests/contact_key_rotation.rs` | 81 | `rotates_interaction_summary_and_restores_append_only_guard` | CRM | domain |  | `tests/feature/crm_contact_key_rotation_test.go::TestRotatesInteractionSummaryAndRestoresAppendOnlyGuard` |
 | `tests/court_calendar.rs` | 155 | `seeding_is_idempotent_and_global` | LAW-DEADLINES | domain | `tests/feature/court_calendar_test.go::TestSeedingIsIdempotentAndGlobal` | `tests/feature/court_calendar_test.go::TestSeedingIsIdempotentAndGlobal` |
 | `tests/court_calendar.rs` | 188 | `a_new_deadline_skips_the_seeded_tjsp_holidays` | LAW-DEADLINES | contract | `tests/feature/court_calendar_test.go::TestANewDeadlineSkipsTheSeededTjspHolidays` | `tests/feature/court_calendar_test.go::TestANewDeadlineSkipsTheSeededTjspHolidays` |
 | `tests/court_calendar.rs` | 216 | `a_revoked_entry_produces_a_pending_review_that_is_never_auto_applied` | LAW-DEADLINES | RBAC 403 | IDOR, contract | `tests/feature/court_calendar_test.go::TestARevokedEntryProducesAPendingReviewThatIsNeverAutoApplied` |
@@ -415,19 +415,19 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/crm_proposals.rs` | 532 | `proposal_validation_does_not_flash_fee_payloads` | CRM | 422 |  | `tests/feature/crm_proposals_test.go::TestProposalValidationDoesNotFlashFeePayloads` |
 | `tests/crm_proposals.rs` | 551 | `issuance_applies_gemini_examples_and_requires_client_and_sucumbencia_clause` | CRM | 422 | contract | `tests/feature/crm_proposals_test.go::TestIssuanceAppliesGeminiExamplesAndRequiresClientAndSucumbenciaClause` |
 | `tests/crm_proposals.rs` | 633 | `rotates_proposal_ciphertext_and_restores_issued_version_guard` | CRM | domain |  | `tests/feature/crm_proposals_test.go::TestRotatesProposalCiphertextAndRestoresIssuedVersionGuard` |
-| `tests/crm_reports.rs` | 122 | `reports_are_admin_only` | CRM | RBAC 403 | contract | |
-| `tests/crm_reports.rs` | 141 | `live_and_retained_rows_sum_per_dimension` | CRM | contract |  | |
-| `tests/crm_reports.rs` | 228 | `cohort_is_the_creation_month` | CRM | contract |  | |
-| `tests/crm_reports.rs` | 262 | `filters_narrow_and_month_bounds_are_inclusive` | CRM | contract |  | |
-| `tests/crm_reports.rs` | 328 | `invalid_filters_answer_422` | CRM | 422 |  | |
-| `tests/crm_reports.rs` | 356 | `thirty_six_months_is_the_longest_range` | CRM | contract |  | |
+| `tests/crm_reports.rs` | 122 | `reports_are_admin_only` | CRM | RBAC 403 | contract | `tests/feature/crm_reports_test.go::TestReportsAreAdminOnly` |
+| `tests/crm_reports.rs` | 141 | `live_and_retained_rows_sum_per_dimension` | CRM | contract |  | `tests/feature/crm_reports_test.go::TestLiveAndRetainedRowsSumPerDimension` |
+| `tests/crm_reports.rs` | 228 | `cohort_is_the_creation_month` | CRM | contract |  | `tests/feature/crm_reports_test.go::TestCohortIsTheCreationMonth` |
+| `tests/crm_reports.rs` | 262 | `filters_narrow_and_month_bounds_are_inclusive` | CRM | contract |  | `tests/feature/crm_reports_test.go::TestFiltersNarrowAndMonthBoundsAreInclusive` |
+| `tests/crm_reports.rs` | 328 | `invalid_filters_answer_422` | CRM | 422 |  | `tests/feature/crm_reports_test.go::TestInvalidFiltersAnswer422` |
+| `tests/crm_reports.rs` | 356 | `thirty_six_months_is_the_longest_range` | CRM | contract |  | `tests/feature/crm_reports_test.go::TestThirtySixMonthsIsTheLongestRange` |
 | `tests/crm_reports.rs` | 370 | `conversion_rounds_half_up_and_is_null_without_outcomes` | CRM | domain |  | `services/crmreports/conversion_test.go::TestConversionRoundsHalfUpAndIsNullWithoutOutcomes` |
-| `tests/crm_reports.rs` | 381 | `lawyer_rows_cover_unassigned_and_removed_members` | CRM | contract |  | |
-| `tests/crm_reports.rs` | 423 | `other_firms_are_never_counted` | CRM | contract |  | |
-| `tests/crm_reports.rs` | 483 | `contact_data_never_reaches_the_page` | CRM | contract |  | |
-| `tests/crm_reports.rs` | 560 | `defaults_to_the_last_twelve_months` | CRM | contract |  | |
-| `tests/crm_reports.rs` | 579 | `foreign_membership_ids_show_as_one_removed_row` | CRM | contract |  | |
-| `tests/crm_reports.rs` | 651 | `retention_erasure_is_counted_once` | CRM | contract |  | |
+| `tests/crm_reports.rs` | 381 | `lawyer_rows_cover_unassigned_and_removed_members` | CRM | contract |  | `tests/feature/crm_reports_test.go::TestLawyerRowsCoverUnassignedAndRemovedMembers` |
+| `tests/crm_reports.rs` | 423 | `other_firms_are_never_counted` | CRM | contract |  | `tests/feature/crm_reports_test.go::TestOtherFirmsAreNeverCounted` |
+| `tests/crm_reports.rs` | 483 | `contact_data_never_reaches_the_page` | CRM | contract |  | `tests/feature/crm_reports_test.go::TestContactDataNeverReachesThePage` |
+| `tests/crm_reports.rs` | 560 | `defaults_to_the_last_twelve_months` | CRM | contract |  | `tests/feature/crm_reports_test.go::TestDefaultsToTheLastTwelveMonths` |
+| `tests/crm_reports.rs` | 579 | `foreign_membership_ids_show_as_one_removed_row` | CRM | contract |  | `tests/feature/crm_reports_test.go::TestForeignMembershipIDsShowAsOneRemovedRow` |
+| `tests/crm_reports.rs` | 651 | `retention_erasure_is_counted_once` | CRM | contract |  | `tests/feature/crm_reports_test.go::TestRetentionErasureIsCountedOnce` |
 | `tests/crm_retention.rs` | 90 | `due_leads_roll_up_by_outcome_and_firm` | CRM | domain |  | |
 | `tests/crm_retention.rs` | 135 | `erasure_retains_conflict_evidence_and_purges_on_due_date` | CRM | contract |  | |
 | `tests/crm_retention.rs` | 227 | `erasing_a_lead_cancels_its_collection_schedule_without_queuing` | CRM | domain |  | |
@@ -853,21 +853,21 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/follow_ups.rs` | 59 | `national_holiday_moves_the_reminder` | CRM | domain |  | `support/crmdates/crmdates_test.go::TestNationalHolidayMovesTheReminder` |
 | `tests/follow_ups.rs` | 79 | `new_year_moves_but_court_recess_does_not` | CRM | domain |  | `support/crmdates/crmdates_test.go::TestNewYearMovesButCourtRecessDoesNot` |
 | `tests/follow_ups.rs` | 90 | `court_and_religious_days_are_ignored` | CRM | domain |  | `support/crmdates/crmdates_test.go::TestCourtAndReligiousDaysAreIgnored` |
-| `tests/follow_ups.rs` | 199 | `intake_creates_exactly_three_follow_ups` | CRM | contract |  | |
+| `tests/follow_ups.rs` | 199 | `intake_creates_exactly_three_follow_ups` | CRM | contract |  | `tests/feature/crm_follow_ups_test.go::TestIntakeCreatesExactlyThreeFollowUps` |
 | `tests/follow_ups.rs` | 271 | `the_database_allows_at_most_three_per_opportunity` | CRM | domain |  | `tests/feature/crm_database_test.go::TestTheDatabaseAllowsAtMostThreePerOpportunity` |
-| `tests/follow_ups.rs` | 290 | `an_inbound_reply_cancels_the_follow_ups` | CRM | contract |  | |
-| `tests/follow_ups.rs` | 348 | `losing_or_winning_cancels_and_reopening_does_not_recreate` | CRM | contract |  | |
-| `tests/follow_ups.rs` | 381 | `cancellation_rolls_back_with_the_triggering_change` | CRM | domain |  | |
-| `tests/follow_ups.rs` | 420 | `the_sweep_marks_due_once_in_sao_paulo_time` | CRM | domain |  | |
-| `tests/follow_ups.rs` | 489 | `the_sweep_guards_against_missed_events` | CRM | domain |  | |
-| `tests/follow_ups.rs` | 545 | `the_responsible_lawyer_follows_the_opportunity` | CRM | domain |  | |
-| `tests/follow_ups.rs` | 572 | `only_the_responsible_lawyer_or_an_administrator_handles_a_follow_up` | CRM | RBAC 403 | 422, contract | |
-| `tests/follow_ups.rs` | 653 | `pages_list_follow_ups_by_role` | CRM | contract |  | |
-| `tests/follow_ups.rs` | 721 | `follow_ups_are_isolated_per_firm` | CRM | IDOR | contract | |
-| `tests/follow_ups.rs` | 757 | `intake_just_before_midnight_uses_the_sao_paulo_date` | CRM | domain |  | |
-| `tests/follow_ups.rs` | 770 | `sweep_rolls_back_a_transition_when_its_audit_insert_fails` | CRM | domain |  | |
-| `tests/follow_ups.rs` | 821 | `a_sweep_skips_work_when_another_connection_holds_its_lock` | CRM | domain |  | |
-| `tests/follow_ups.rs` | 851 | `creating_or_updating_a_case_cancels_follow_ups_for_the_linked_contact` | CRM | contract |  | |
+| `tests/follow_ups.rs` | 290 | `an_inbound_reply_cancels_the_follow_ups` | CRM | contract |  | `tests/feature/crm_follow_ups_test.go::TestAnInboundReplyCancelsTheFollowUps` |
+| `tests/follow_ups.rs` | 348 | `losing_or_winning_cancels_and_reopening_does_not_recreate` | CRM | contract |  | `tests/feature/crm_follow_ups_test.go::TestLosingOrWinningCancelsAndReopeningDoesNotRecreate` |
+| `tests/follow_ups.rs` | 381 | `cancellation_rolls_back_with_the_triggering_change` | CRM | domain |  | `tests/feature/crm_follow_ups_test.go::TestCancellationRollsBackWithTheTriggeringChange` |
+| `tests/follow_ups.rs` | 420 | `the_sweep_marks_due_once_in_sao_paulo_time` | CRM | domain |  | `tests/feature/crm_follow_ups_test.go::TestTheSweepMarksDueOnceInSaoPauloTime` |
+| `tests/follow_ups.rs` | 489 | `the_sweep_guards_against_missed_events` | CRM | domain |  | `tests/feature/crm_follow_ups_test.go::TestTheSweepGuardsAgainstMissedEvents` |
+| `tests/follow_ups.rs` | 545 | `the_responsible_lawyer_follows_the_opportunity` | CRM | domain |  | `tests/feature/crm_follow_ups_test.go::TestTheResponsibleLawyerFollowsTheOpportunity` |
+| `tests/follow_ups.rs` | 572 | `only_the_responsible_lawyer_or_an_administrator_handles_a_follow_up` | CRM | RBAC 403 | 422, contract | `tests/feature/crm_follow_ups_test.go::TestOnlyTheResponsibleLawyerOrAnAdministratorHandlesAFollowUp` |
+| `tests/follow_ups.rs` | 653 | `pages_list_follow_ups_by_role` | CRM | contract |  | `tests/feature/crm_follow_ups_test.go::TestPagesListFollowUpsByRole` |
+| `tests/follow_ups.rs` | 721 | `follow_ups_are_isolated_per_firm` | CRM | IDOR | contract | `tests/feature/crm_follow_ups_test.go::TestFollowUpsAreIsolatedPerFirm` |
+| `tests/follow_ups.rs` | 757 | `intake_just_before_midnight_uses_the_sao_paulo_date` | CRM | domain |  | `tests/feature/crm_follow_ups_test.go::TestIntakeJustBeforeMidnightUsesTheSaoPauloDate` |
+| `tests/follow_ups.rs` | 770 | `sweep_rolls_back_a_transition_when_its_audit_insert_fails` | CRM | domain |  | `tests/feature/crm_follow_ups_test.go::TestSweepRollsBackATransitionWhenItsAuditInsertFails` |
+| `tests/follow_ups.rs` | 821 | `a_sweep_skips_work_when_another_connection_holds_its_lock` | CRM | domain |  | `tests/feature/crm_follow_ups_test.go::TestASweepSkipsWorkWhenAnotherConnectionHoldsItsLock` |
+| `tests/follow_ups.rs` | 851 | `creating_or_updating_a_case_cancels_follow_ups_for_the_linked_contact` | CRM | contract |  | `tests/feature/crm_follow_ups_test.go::TestCreatingOrUpdatingACaseCancelsFollowUpsForTheLinkedContact` |
 | `tests/ged_lifecycle.rs` | 91 | `lifecycle_transitions_review_gate_outside_signing_and_terminal_rejection` | DOCS | 422 |  | |
 | `tests/ged_lifecycle.rs` | 287 | `requires_review_cannot_start_in_arquivado` | DOCS | 422 |  | |
 | `tests/ged_lifecycle.rs` | 321 | `versioning_restore_integrity_check_and_tamper_detection` | DOCS | 422 |  | |

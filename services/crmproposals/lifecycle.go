@@ -142,14 +142,17 @@ func Expire(ctx context.Context, firmID, opportunityID int64, today date.Date) e
 		if err != nil {
 			return err
 		}
-		for _, id := range ids {
-			if err := logEvent(ctx, firmID, opportunityID, id, nil, models.ProposalExpired, map[string]any{}); err != nil {
-				return err
-			}
-		}
-
-		return nil
+		return logExpiredProposals(ctx, firmID, opportunityID, ids)
 	})
+}
+
+func logExpiredProposals(ctx context.Context, firmID, opportunityID int64, ids []int64) error {
+	for _, id := range ids {
+		if err := logEvent(ctx, firmID, opportunityID, id, nil, models.ProposalExpired, map[string]any{}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Resolve records client acceptance or rejection of a valid sent proposal.
