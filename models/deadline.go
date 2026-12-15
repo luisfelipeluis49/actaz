@@ -160,3 +160,14 @@ func (s WorkflowStatus) After(action WorkflowAction) (WorkflowStatus, bool) {
 
 	return next, ok
 }
+
+// FiledAfter reports whether filedAt is after fatal when read in timeZone
+// (CPC Art. 213, parágrafo único).
+func FiledAfter(filedAt time.Time, fatal date.Date, timeZone string) (bool, error) {
+	loc, err := time.LoadLocation(timeZone)
+	if err != nil {
+		return false, err
+	}
+
+	return date.Of(filedAt.In(loc)).After(fatal), nil
+}
