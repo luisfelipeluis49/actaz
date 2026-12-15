@@ -67,24 +67,24 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `src/services/db_role_check.rs` | 150 | `named_cases` | PLATFORM | domain |  | |
 | `src/services/db_role_check.rs` | 164 | `only_serving_counts_as_http` | PLATFORM | domain |  | |
 | `src/services/db_role_check.rs` | 174 | `enforced_only_in_production_while_serving` | PLATFORM | domain |  | |
-| `src/services/document_templates/fields.rs` | 253 | `masks_documents_to_last_four` | DOCS | domain |  | |
-| `src/services/document_templates/fields.rs` | 258 | `catalogue_names_are_unique_and_known` | DOCS | domain |  | |
-| `src/services/document_templates/grammar.rs` | 254 | `parses_fields_conditionals_and_clause_refs` | DOCS | domain |  | |
-| `src/services/document_templates/grammar.rs` | 266 | `rejects_unknown_fields_and_bad_markers` | DOCS | domain |  | |
-| `src/services/document_templates/grammar.rs` | 275 | `rejects_unbalanced_conditionals` | DOCS | domain |  | |
-| `src/services/document_templates/grammar.rs` | 282 | `caps_nesting_depth` | DOCS | domain |  | |
-| `src/services/document_templates/grammar.rs` | 290 | `clauses_cannot_reference_clauses` | DOCS | domain |  | |
-| `src/services/document_templates/grammar.rs` | 297 | `caps_size_and_node_count` | DOCS | domain |  | |
-| `src/services/document_templates/grammar.rs` | 305 | `values_are_escaped_and_never_reparsed` | DOCS | domain |  | |
-| `src/services/document_templates/grammar.rs` | 313 | `conditionals_hide_blocks_without_values` | DOCS | domain |  | |
-| `src/services/document_templates/grammar.rs` | 325 | `lists_missing_fields_but_not_absent_conditionals` | DOCS | domain |  | |
-| `src/services/document_templates/grammar.rs` | 339 | `sanitizes_control_characters_and_length` | DOCS | domain |  | |
-| `src/services/document_templates/grammar.rs` | 345 | `clause_bodies_render_inline` | DOCS | domain |  | |
-| `src/services/document_templates/pdf.rs` | 218 | `output_is_a_pdf_with_xref_and_eof` | DOCS | domain |  | |
-| `src/services/document_templates/pdf.rs` | 226 | `escapes_pdf_delimiters_and_maps_latin_text` | DOCS | domain |  | |
-| `src/services/document_templates/pdf.rs` | 235 | `injected_pdf_syntax_stays_literal` | DOCS | domain |  | |
-| `src/services/document_templates/pdf.rs` | 243 | `wraps_long_paragraphs_and_paginates` | DOCS | domain |  | |
-| `src/services/document_templates/pdf.rs` | 251 | `hard_cuts_overlong_words` | DOCS | domain |  | |
+| `src/services/document_templates/fields.rs` | 253 | `masks_documents_to_last_four` | DOCS | domain | `services/doctemplates/fields_test.go` | `TestMasksDocumentsToLastFour` |
+| `src/services/document_templates/fields.rs` | 258 | `catalogue_names_are_unique_and_known` | DOCS | domain | `services/doctemplates/fields_test.go` | `TestCatalogueNamesAreUniqueAndKnown` |
+| `src/services/document_templates/grammar.rs` | 254 | `parses_fields_conditionals_and_clause_refs` | DOCS | domain | `services/doctemplates/grammar_test.go` | `TestParsesFieldsConditionalsAndClauseRefs` |
+| `src/services/document_templates/grammar.rs` | 266 | `rejects_unknown_fields_and_bad_markers` | DOCS | domain | `services/doctemplates/grammar_test.go` | `TestRejectsUnknownFieldsAndBadMarkers` |
+| `src/services/document_templates/grammar.rs` | 275 | `rejects_unbalanced_conditionals` | DOCS | domain | `services/doctemplates/grammar_test.go` | `TestRejectsUnbalancedConditionals` |
+| `src/services/document_templates/grammar.rs` | 282 | `caps_nesting_depth` | DOCS | domain | `services/doctemplates/grammar_test.go` | `TestCapsNestingDepth` |
+| `src/services/document_templates/grammar.rs` | 290 | `clauses_cannot_reference_clauses` | DOCS | domain | `services/doctemplates/grammar_test.go` | `TestClausesCannotReferenceClauses` |
+| `src/services/document_templates/grammar.rs` | 297 | `caps_size_and_node_count` | DOCS | domain | `services/doctemplates/grammar_test.go` | `TestCapsSizeAndNodeCount` |
+| `src/services/document_templates/grammar.rs` | 305 | `values_are_escaped_and_never_reparsed` | DOCS | domain | `services/doctemplates/grammar_test.go` | `TestValuesAreEscapedAndNeverReparsed` |
+| `src/services/document_templates/grammar.rs` | 313 | `conditionals_hide_blocks_without_values` | DOCS | domain | `services/doctemplates/grammar_test.go` | `TestConditionalsHideBlocksWithoutValues` |
+| `src/services/document_templates/grammar.rs` | 325 | `lists_missing_fields_but_not_absent_conditionals` | DOCS | domain | `services/doctemplates/grammar_test.go` | `TestListsMissingFieldsButNotAbsentConditionals` |
+| `src/services/document_templates/grammar.rs` | 339 | `sanitizes_control_characters_and_length` | DOCS | domain | `services/doctemplates/grammar_test.go` | `TestSanitizesControlCharactersAndLength` |
+| `src/services/document_templates/grammar.rs` | 345 | `clause_bodies_render_inline` | DOCS | domain | `services/doctemplates/grammar_test.go` | `TestClauseBodiesRenderInline` |
+| `src/services/document_templates/pdf.rs` | 218 | `output_is_a_pdf_with_xref_and_eof` | DOCS | domain | `services/doctemplates/pdf_test.go` | `TestOutputIsAPdfWithXrefAndEof` |
+| `src/services/document_templates/pdf.rs` | 226 | `escapes_pdf_delimiters_and_maps_latin_text` | DOCS | domain | `services/doctemplates/pdf_test.go` | `TestEscapesPdfDelimitersAndMapsLatinText` |
+| `src/services/document_templates/pdf.rs` | 235 | `injected_pdf_syntax_stays_literal` | DOCS | domain | `services/doctemplates/pdf_test.go` | `TestInjectedPdfSyntaxStaysLiteral` |
+| `src/services/document_templates/pdf.rs` | 243 | `wraps_long_paragraphs_and_paginates` | DOCS | domain | `services/doctemplates/pdf_test.go` | `TestWrapsLongParagraphsAndPaginates` |
+| `src/services/document_templates/pdf.rs` | 251 | `hard_cuts_overlong_words` | DOCS | domain | `services/doctemplates/pdf_test.go` | `TestHardCutsOverlongWords` |
 | `src/services/domicilio/client.rs` | 310 | `the_open_path_keeps_only_safe_characters` | LAW-PUBS | domain |  | `support/domicilioapi/domicilioapi_test.go::TestTheOpenPathKeepsOnlySafeCharacters` |
 | `src/services/domicilio/client.rs` | 318 | `the_tenant_is_the_profile_of_the_companys_cnpj` | LAW-PUBS | domain |  | `support/domicilioapi/domicilioapi_test.go::TestTheTenantIsTheProfileOfTheCompanysCNPJ` |
 | `src/services/domicilio/evaluation.rs` | 169 | `j4_a_private_companys_citation_alerts_after_three_business_days` | LAW-PUBS | domain |  | `services/domicilio/evaluation_test.go::TestJ4APrivateCompanysCitationAlertsAfterThreeBusinessDays` |
@@ -590,13 +590,13 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/document_obligations.rs` | 626 | `the_page_needs_membership_and_creation_needs_the_permission` | DOCS | RBAC 403 | `tests/feature/docs_document_obligations_http_test.go` | `TestObligationsPageNeedsMembershipAndCreationNeedsPermission` |
 | `tests/document_obligations.rs` | 648 | `an_administrator_creates_lists_and_exports_obligations` | DOCS | contract | `tests/feature/docs_document_obligations_http_test.go` | `TestAdministratorCreatesListsAndExportsObligations` |
 | `tests/document_obligations.rs` | 674 | `foreign_items_are_404_and_stale_tabs_get_409` | DOCS | IDOR | `tests/feature/docs_document_obligations_http_test.go` | `TestForeignObligationsAre404AndStaleTabsGet409` |
-| `tests/document_templates.rs` | 129 | `clause_versions_are_immutable_and_stale_tabs_get_409` | DOCS | contract |  | |
-| `tests/document_templates.rs` | 176 | `publish_and_unpublish_follow_revisions_and_keep_history` | DOCS | 422 |  | |
-| `tests/document_templates.rs` | 228 | `saved_templates_reject_unknown_fields_recursion_and_oversize` | DOCS | 422 |  | |
-| `tests/document_templates.rs` | 276 | `generation_resolves_gates_sealed_cases_records_versions_and_is_idempotent` | DOCS | RBAC 403 | IDOR, 422 | |
-| `tests/document_templates.rs` | 471 | `starter_content_loads_once_and_is_marked` | DOCS | domain |  | |
-| `tests/document_templates.rs` | 498 | `document_template_modules_make_no_model_or_agent_calls` | DOCS | domain |  | |
-| `tests/document_templates.rs` | 526 | `contact_erasure_and_vault_disposal_scrub_generated_values` | DOCS | contract |  | |
+| `tests/document_templates.rs` | 129 | `clause_versions_are_immutable_and_stale_tabs_get_409` | DOCS | contract | `tests/feature/docs_document_templates_test.go` | `TestClauseVersionsAreImmutableAndStaleTabsGet409` |
+| `tests/document_templates.rs` | 176 | `publish_and_unpublish_follow_revisions_and_keep_history` | DOCS | 422 | `tests/feature/docs_document_templates_test.go` | `TestPublishAndUnpublishFollowRevisionsAndKeepHistory` |
+| `tests/document_templates.rs` | 228 | `saved_templates_reject_unknown_fields_recursion_and_oversize` | DOCS | 422 | `tests/feature/docs_document_templates_test.go` | `TestSavedTemplatesRejectUnknownFieldsRecursionAndOversize` |
+| `tests/document_templates.rs` | 276 | `generation_resolves_gates_sealed_cases_records_versions_and_is_idempotent` | DOCS | RBAC 403 | IDOR, 422 | `tests/feature/docs_document_templates_test.go::TestGenerationResolvesGatesSealedCasesRecordsVersionsAndIsIdempotent` |
+| `tests/document_templates.rs` | 471 | `starter_content_loads_once_and_is_marked` | DOCS | domain | `tests/feature/docs_document_templates_test.go` | `TestStarterContentLoadsOnceAndIsMarked` |
+| `tests/document_templates.rs` | 498 | `document_template_modules_make_no_model_or_agent_calls` | DOCS | domain | `tests/feature/docs_document_templates_test.go` | `TestDocumentTemplateModulesMakeNoModelOrAgentCalls` |
+| `tests/document_templates.rs` | 526 | `contact_erasure_and_vault_disposal_scrub_generated_values` | DOCS | contract | `tests/feature/docs_document_templates_test.go` | `TestVaultDisposalAndKeyRotationScrubGeneratedValues` |
 | `tests/document_validation.rs` | 235 | `deterministic_age_kind_and_indeterminado_evaluation` | DOCS | domain |  | `tests/feature/docs_document_validation_test.go::TestDeterministicAgeKindAndIndeterminadoEvaluation` |
 | `tests/document_validation.rs` | 325 | `policy_and_cross_firm_isolation_are_enforced` | DOCS | RBAC 403 | IDOR | `tests/feature/docs_document_validation_test.go::TestPolicyAndCrossFirmIsolationAreEnforced` |
 | `tests/document_validation.rs` | 380 | `ai_gate_off_uses_manual_validation_with_zero_provider_calls` | DOCS | domain |  | `tests/feature/docs_document_validation_test.go::TestAiGateOffUsesManualValidationWithZeroProviderCalls` |

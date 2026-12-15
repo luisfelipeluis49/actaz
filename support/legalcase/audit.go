@@ -20,6 +20,8 @@ const (
 	SurfaceDomicilioCommunication = "domicilio_communication"
 	// SurfaceCrmConflicts is conflict-screening results disclosing a sealed case.
 	SurfaceCrmConflicts = "crm_conflicts"
+	// SurfaceVault is a Vault draft or document disclosing a sealed case.
+	SurfaceVault = "vault"
 )
 
 // RecordView logs one view of a sealed case by the user: ids, a surface name
