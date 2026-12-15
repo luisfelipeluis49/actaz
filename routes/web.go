@@ -18,6 +18,7 @@ import (
 // the framework from bootstrap.Options.
 func Web(route *routing.Router, _ *fw.Config) {
 	registerSiteRoutes(route)
+	registerPublicPortalRoutes(route)
 
 	guests(route)
 	staff(route)
@@ -48,6 +49,7 @@ func staff(route *routing.Router) {
 		route.Patch("/adm/lead-distribution", members.UpdateDistribution)
 		route.Patch("/adm/users/{member_id}/practice-areas", members.UpdatePracticeAreas)
 		registerCrmRoutes(route)
+		registerErpPortalRoutes(route)
 		registerAgendaRoutes(route)
 	})
 }

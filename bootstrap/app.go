@@ -18,6 +18,7 @@ import (
 	"github.com/luisfelipeluis49/actaz/resources"
 	"github.com/luisfelipeluis49/actaz/routes"
 	"github.com/luisfelipeluis49/actaz/services"
+	"github.com/luisfelipeluis49/actaz/services/portal"
 	"github.com/luisfelipeluis49/actaz/support/legalcase"
 	"github.com/luisfelipeluis49/actaz/support/vault"
 )
@@ -37,7 +38,7 @@ func Options() laravel.Options {
 		Migrations: migrations.All,
 		Seeders:    seeders.All,
 		Commands:   commands.All,
-		Jobs:       []any{jobs.CheckTribunalFreshness{}, jobs.ReconcileCadernos{}, jobs.SyncDomicilio{}, jobs.SweepFollowUps{}, jobs.ApplyCrmRetention{}},
+		Jobs:       []any{jobs.CheckTribunalFreshness{}, jobs.ReconcileCadernos{}, jobs.SyncDomicilio{}, jobs.SweepFollowUps{}, jobs.ApplyCrmRetention{}, jobs.SweepPortal{}},
 		Listeners:  activitylog.All,
 		Services:   laravel.BuildServices(services.New),
 		Users:      []laravel.UserProvider{laravel.Users[models.User](models.Users{})},
@@ -48,6 +49,8 @@ func Options() laravel.Options {
 func registerHooks() {
 	registerHooksOnce.Do(func() {
 		legalcase.OnSealChange(vault.ResealForCase)
+		legalcase.OnSealChange(portal.OnCaseSealChange)
+		legalcase.OnPortalReset(portal.DisableForCase)
 	})
 }
 

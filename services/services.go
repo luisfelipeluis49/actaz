@@ -9,6 +9,7 @@ import (
 
 	appconfig "github.com/luisfelipeluis49/actaz/config"
 	"github.com/luisfelipeluis49/actaz/support/domicilioapi"
+	"github.com/luisfelipeluis49/actaz/support/portalmail"
 	"github.com/luisfelipeluis49/actaz/support/processmonitoringapi"
 	"github.com/luisfelipeluis49/actaz/support/siteassistant"
 	"github.com/luisfelipeluis49/actaz/support/siteintake"
@@ -29,6 +30,8 @@ type Services struct {
 	DomicilioAPI domicilioapi.API
 	// ProcessDataSource fetches court movements for monitored cases (nil when unconfigured).
 	ProcessDataSource processmonitoringapi.Source
+	// PortalMailer sends client-portal login and document-request emails (swapped in tests).
+	PortalMailer portalmail.Mailer
 }
 
 // New builds Services once, while the application boots.
@@ -44,6 +47,7 @@ func New(env *fw.Env, _ *laravel.App) Services {
 		SiteCapturer:      siteintake.Unavailable{},
 		DomicilioAPI:      domicilioapi.NewClient(cfg.Domicilio.BaseURL, cfg.Domicilio.TokenURL),
 		ProcessDataSource: processSource,
+		PortalMailer:      portalmail.DefaultMailer{},
 	}
 }
 

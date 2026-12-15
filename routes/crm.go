@@ -3,6 +3,7 @@ package routes
 import (
 	"go.laravel.com/routing"
 
+	"github.com/luisfelipeluis49/actaz/handlers/crmcapture"
 	"github.com/luisfelipeluis49/actaz/handlers/crmchecklists"
 	"github.com/luisfelipeluis49/actaz/handlers/crmconflicts"
 	"github.com/luisfelipeluis49/actaz/handlers/crmcontacts"
@@ -21,6 +22,13 @@ func registerCrmRoutes(route *routing.Router) {
 	registerCrmConflictRoutes(route)
 	registerCrmChecklistRoutes(route)
 	registerCrmProposalRoutes(route)
+	registerCrmCaptureRoutes(route)
+}
+
+func registerCrmCaptureRoutes(route *routing.Router) {
+	route.Get("/erp/crm/captura", crmcapture.Index)
+	route.Post("/erp/crm/captura/{id}/atribuir", crmcapture.Assign)
+	route.Post("/erp/crm/captura/{id}/status", crmcapture.UpdateStatus)
 }
 
 func registerCrmContactRoutes(route *routing.Router) {

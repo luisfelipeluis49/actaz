@@ -278,20 +278,20 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/calculators.rs` | 402 | `severance_rejects_zero_salary_reversed_dates_and_absurd_service` | LAW-CASES | domain | `support/calculators/calculators_test.go::TestSeveranceRejectsZeroSalaryReversedDatesAndAbsurdService` |  |
 | `tests/calculators.rs` | 442 | `members_with_the_permission_compute_and_others_are_refused` | LAW-CASES | RBAC 403 | `tests/feature/calculators_test.go::TestMembersWithThePermissionComputeAndOthersAreRefused` |  |
 | `tests/calculators.rs` | 472 | `the_permission_is_scoped_to_the_firm_of_the_membership` | LAW-CASES | domain | `tests/feature/calculators_test.go::TestThePermissionIsScopedToTheFirmOfTheMembership` |  |
-| `tests/channel_capture.rs` | 38 | `captures_all_five_channels_and_reports_per_channel` | CRM | domain |  | |
-| `tests/channel_capture.rs` | 167 | `matches_by_email_phone_document_and_never_by_name_alone` | CRM | domain |  | |
-| `tests/channel_capture.rs` | 267 | `ambiguous_match_flags_potential_duplicate_without_auto_merge` | CRM | domain |  | |
-| `tests/channel_capture.rs` | 326 | `whatsapp_opt_in_and_cross_channel_opt_out_are_honored` | CRM | domain |  | |
-| `tests/channel_capture.rs` | 396 | `idempotency_and_hourly_cap_are_enforced_atomically` | CRM | domain |  | |
-| `tests/channel_capture.rs` | 519 | `unverified_public_submission_never_attaches_or_forges_consent` | CRM | contract |  | |
-| `tests/channel_capture.rs` | 596 | `merge_with_interaction_id_and_interaction_deletion_preserve_capture_entries` | CRM | contract |  | |
-| `tests/channel_capture.rs` | 680 | `inbox_permissions_cross_firm_isolation_and_revision_guard` | CRM | RBAC 403 | IDOR | |
-| `tests/client_portal.rs` | 148 | `auth_enumeration_single_use_expiry_rate_limit_and_timeouts` | CRM | RBAC 403 | 422, contract | |
-| `tests/client_portal.rs` | 254 | `tenant_client_and_realm_isolation_enforced` | CRM | IDOR | contract | |
-| `tests/client_portal.rs` | 356 | `sealed_case_never_visible_and_curated_visibility_enforced` | CRM | IDOR | 422, contract | |
-| `tests/client_portal.rs` | 489 | `document_request_upload_and_validation` | CRM | IDOR | contract | |
-| `tests/client_portal.rs` | 591 | `portal_audit_sweep_erasure_and_rotation` | CRM | contract |  | |
-| `tests/client_portal.rs` | 680 | `changing_case_contact_id_resets_portal_visibility_and_ignores_xff` | CRM | contract |  | |
+| `tests/channel_capture.rs` | 38 | `captures_all_five_channels_and_reports_per_channel` | CRM | domain | `tests/feature/crm_channel_capture_test.go::TestCapturesAllFiveChannelsAndReportsPerChannel` | |
+| `tests/channel_capture.rs` | 167 | `matches_by_email_phone_document_and_never_by_name_alone` | CRM | domain | `tests/feature/crm_channel_capture_test.go::TestMatchesByEmailPhoneDocumentAndNeverByNameAlone` | |
+| `tests/channel_capture.rs` | 267 | `ambiguous_match_flags_potential_duplicate_without_auto_merge` | CRM | domain | `tests/feature/crm_channel_capture_test.go::TestAmbiguousMatchFlagsPotentialDuplicateWithoutAutoMerge` | |
+| `tests/channel_capture.rs` | 326 | `whatsapp_opt_in_and_cross_channel_opt_out_are_honored` | CRM | domain | `tests/feature/crm_channel_capture_test.go::TestWhatsappOptInAndCrossChannelOptOutAreHonored` | |
+| `tests/channel_capture.rs` | 396 | `idempotency_and_hourly_cap_are_enforced_atomically` | CRM | domain | `tests/feature/crm_channel_capture_test.go::TestIdempotencyAndHourlyCapAreEnforcedAtomically` | |
+| `tests/channel_capture.rs` | 519 | `unverified_public_submission_never_attaches_or_forges_consent` | CRM | contract | `tests/feature/crm_channel_capture_test.go::TestUnverifiedPublicSubmissionNeverAttachesOrForgesConsent` | |
+| `tests/channel_capture.rs` | 596 | `merge_with_interaction_id_and_interaction_deletion_preserve_capture_entries` | CRM | contract | `tests/feature/crm_channel_capture_test.go::TestMergeWithInteractionIdAndInteractionDeletionPreserveCaptureEntries` | |
+| `tests/channel_capture.rs` | 680 | `inbox_permissions_cross_firm_isolation_and_revision_guard` | CRM | RBAC 403, IDOR | `tests/feature/crm_channel_capture_test.go::TestInboxPermissionsCrossFirmIsolationAndRevisionGuard` | |
+| `tests/client_portal.rs` | 148 | `auth_enumeration_single_use_expiry_rate_limit_and_timeouts` | CRM | RBAC 403, 422, contract | `tests/feature/crm_client_portal_test.go::TestPortalAuthEnumerationSingleUseExpiryRateLimitAndTimeouts` | |
+| `tests/client_portal.rs` | 254 | `tenant_client_and_realm_isolation_enforced` | CRM | IDOR, contract | `tests/feature/crm_client_portal_test.go::TestPortalTenantClientAndRealmIsolationEnforced` | |
+| `tests/client_portal.rs` | 356 | `sealed_case_never_visible_and_curated_visibility_enforced` | CRM | IDOR, 422, contract | `tests/feature/crm_client_portal_test.go::TestPortalSealedCaseNeverVisibleAndCuratedVisibilityEnforced` | |
+| `tests/client_portal.rs` | 489 | `document_request_upload_and_validation` | CRM | IDOR, contract | `tests/feature/crm_client_portal_test.go::TestPortalDocumentRequestUploadAndValidation` | |
+| `tests/client_portal.rs` | 591 | `portal_audit_sweep_erasure_and_rotation` | CRM | contract | `tests/feature/crm_client_portal_test.go::TestPortalAuditSweepErasureAndRotation` | |
+| `tests/client_portal.rs` | 680 | `changing_case_contact_id_resets_portal_visibility_and_ignores_xff` | CRM | contract | `tests/feature/crm_client_portal_test.go::TestChangingCaseContactIdResetsPortalVisibilityAndIgnoresXff` | |
 | `tests/column_encryption_binding.rs` | 29 | `current_behaviour_column_encryption_has_no_aad` | PLATFORM | domain |  | |
 | `tests/confidentiality_lgpd.rs` | 153 | `confidentiality_levels_visibility_lowering_and_sealed_isolation` | PLATFORM | IDOR | 422 | |
 | `tests/confidentiality_lgpd.rs` | 268 | `vault_confidential_visibility_and_access_logging` | PLATFORM | IDOR |  | |
