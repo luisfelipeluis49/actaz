@@ -14,6 +14,7 @@ Rule version of the engine is unchanged: `2026-12-04.7`.
 | Deadline list, create form, store, live preview, workflow state machine, `FiledAfter` | `handlers/deadlines`, `policies/deadline.go`, `models/deadline.go` |
 | TJSP calendar importer, queue job, `FindOrCreateComarca` | `services/tjspcalendar`, `jobs/tjsp_calendar.go`, `models/court.go`, `bootstrap/app.go` |
 | 2027 calendar, time-zone, backward-hearing, and round-2 HTTP tests | `tests/feature/court_calendar_2027_test.go`, `tests/feature/deadline_round2_http_test.go`, `tests/feature/tjsp_calendar_import_test.go` |
+| Deadline details page, work workflow, and Vault filing proofs | `handlers/deadlines/show.go`, `handlers/deadlines/workflow.go`, `handlers/deadlines/file.go`, `handlers/deadlines/show_proof.go`, `support/deadlinecalc/workflow.go`, `support/vault/proof_queries.go` |
 
 ## Behaviour notes
 
@@ -24,14 +25,8 @@ Rule version of the engine is unchanged: `2026-12-04.7`.
 - Activity metadata is built from maps, so keys are sorted like the Rust `serde_json` output.
 - The court calendar seeder is part of the test baseline (`tests/tests.go`), like the Rust tests that seeded it.
 
-## Not yet ported (next slice of #282)
+## Intentional differences
 
-- Deadline details page and the work workflow (`/erp/juridico/prazos/{id}`, assign, start, file with proof,
-  double-check, return, `/conclusao`): filing proofs are stored in the Vault. The state machine and `models.FiledAfter`
-  are ported and tested; the HTTP routes and `tests/deadline_workflow.rs` (13 tests),
-  `tests/deadlines.rs::completing_a_deadline_needs_a_filed_proof_and_logs_it`, and
-  `tests/deadline_round2_http.rs::a_filing_in_campo_grande_is_read_in_campo_grande_time` land in the next PR.
-  Note: the workflow/detail assertions at the end of `cancelling_requires_a_reason_and_closes_the_deadline` in `tests/publication_reviews.rs` will also be completed once `/erp/juridico/prazos/{id}` and `/inicio` land.
 - `tests/court_calendar_2027.rs::reseeding_turns_the_25_suggestions_into_revisions`: the Go seeder never revises an
   existing row (revisions are left to `support/courtcalendar`, ADR 0012), so this Rust-seeder migration test has no
   Go counterpart.

@@ -3,11 +3,15 @@ package feature_test
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"go.laravel.com/date"
 	"go.laravel.com/model"
+	"go.laravel.com/webtest"
 
 	"github.com/luisfelipeluis49/actaz/models"
 	"github.com/luisfelipeluis49/actaz/support/deadlines"
@@ -127,5 +131,46 @@ func TestSTJSeedsAddCorpusChristiAndTheFerias(t *testing.T) {
 	july := assertRound2Fatal(t, w, "court_ref=3.00&trigger_kind=publication&trigger_date=2026-06-30&length=5", "2026-08-06")
 	if !slices.Contains(round2Codes(july), "stj_collective_vacation") {
 		t.Fatalf("STJ July 2026 codes = %v", round2Codes(july))
+	}
+}
+
+func TestAFilingInCampoGrandeIsReadInCampoGrandeTime(t *testing.T) {
+	t.Parallel()
+	firm := tests.NewFirm(t, withVaultDisks())
+	admin := firm.Admin()
+	kase := firm.Case()
+	ms, err := model.Query[models.CourtUnit]().WhereEq("external_code", "trf3-turma-ms").First(firm.Client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := createCampoGrandeDeadline(t, firm, kase.ID, admin.User.ID, ms.ID)
+	form := url.Values{"protocol_number": {"PJE-2026-000777"}, "filed_at": {"2026-06-16T00:30"}}
+	file := webtest.File{Field: "proof", Name: "recibo.pdf", Content: samplePDF}
+	res := admin.Client().WithoutRedirects().Upload(fmt.Sprintf("/erp/juridico/prazos/%d/protocolo", d.ID), form, file).AssertFound()
+	res.AssertSessionMissing("warning")
+	assertCampoGrandeFilingLog(t, firm, d.ID)
+}
+
+func createCampoGrandeDeadline(t *testing.T, firm *tests.Firm, caseID, assigneeID, msID int64) models.Deadline {
+	t.Helper()
+	ref := fmt.Sprintf("4.03/%d", msID)
+	return firm.Deadline(caseID, func(d *models.Deadline) {
+		st := models.WorkflowInProgress
+		d.AssigneeID = &assigneeID
+		d.WorkflowStatus = &st
+		d.SoftDeadline = date.Date{Year: 2026, Month: time.June, Day: 12}
+		d.FatalDeadline = date.Date{Year: 2026, Month: time.June, Day: 15}
+		d.CourtRef = &ref
+	})
+}
+
+func assertCampoGrandeFilingLog(t *testing.T, firm *tests.Firm, deadlineID int64) {
+	t.Helper()
+	log, err := model.Query[models.ActivityLog]().WhereEq("action", "deadline.filed").WhereEq("subject_id", deadlineID).First(firm.Client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if log.Metadata.V["after_fatal_deadline"] != false || log.Metadata.V["time_zone"] != "America/Campo_Grande" {
+		t.Fatalf("unexpected metadata: %v", log.Metadata.V)
 	}
 }

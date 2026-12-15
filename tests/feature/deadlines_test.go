@@ -81,3 +81,30 @@ func TestIndexListsOnlyOpenDeadlinesOfTheFirm(t *testing.T) {
 	wantDeadlineTitles(t, admin)
 	wantDeadlineTitles(t, other.Admin().Client().Get(deadlinesPath), "Prazo Secreto B")
 }
+
+func TestCompletingADeadlineNeedsAFiledProofAndLogsIt(t *testing.T) {
+	t.Parallel()
+	w := newCalendarWorld(t)
+	d := w.firm.Deadline(w.kase.ID)
+
+	w.admin.Client().From(deadlinesPath).
+		Post(fmt.Sprintf("/erp/juridico/prazos/%d/conclusao", d.ID), wfForm("proof_matches", "1")).
+		AssertInvalid("workflow")
+	got, err := model.Find[models.Deadline](w.firm.Client.Context(), d.ID)
+	if err != nil || got.CompletedAt != nil {
+		t.Fatalf("deadline completed unexpectedly: %+v, %v", got, err)
+	}
+	assertNoCompletedLogAndOpenTriage(t, w, d.ID)
+}
+
+func assertNoCompletedLogAndOpenTriage(t *testing.T, w calendarWorld, deadlineID int64) {
+	t.Helper()
+	logs, err := model.Query[models.ActivityLog]().WhereEq("action", "deadline.completed").WhereEq("subject_id", deadlineID).Get(w.firm.Client.Context())
+	if err != nil || len(logs) != 0 {
+		t.Fatalf("unexpected deadline.completed logs: %d, %v", len(logs), err)
+	}
+	res := w.admin.Client().Get(deadlinesPath).AssertOK()
+	if got := res.Prop[[]any]("deadlines"); len(got) != 1 || res.Prop[string]("deadlines.0.workflow_status") != "triage" {
+		t.Fatalf("deadlines = %v, status = %q", got, res.Prop[string]("deadlines.0.workflow_status"))
+	}
+}
