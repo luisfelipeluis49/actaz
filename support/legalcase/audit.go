@@ -16,6 +16,8 @@ const (
 	SurfacePublication = "publication"
 	// SurfacePublicationReview is a publication review page (#91).
 	SurfacePublicationReview = "publication_review"
+	// SurfaceDomicilioCommunication is a Domicílio communication page (#82).
+	SurfaceDomicilioCommunication = "domicilio_communication"
 	// SurfaceCrmConflicts is conflict-screening results disclosing a sealed case.
 	SurfaceCrmConflicts = "crm_conflicts"
 )
