@@ -28,6 +28,16 @@ const (
 	Hibrido                   Mode = "hibrido"
 )
 
+// Valid reports whether m is one of the six supported fee modes.
+func (m Mode) Valid() bool {
+	switch m {
+	case Fixo, PercentualSobreValorCausa, Exito, PorHora, MensalPartido, Hibrido:
+		return true
+	default:
+		return false
+	}
+}
+
 // HasSuccessFee reports whether the mode carries a success (êxito) fee, which
 // brings CED arts. 49 and 50 into play.
 func (m Mode) HasSuccessFee() bool {

@@ -325,21 +325,28 @@ func reviseInTx(r *web.Request, firmID, oppID, id int64) (int64, error) {
 	actorID := models.CurrentUser(r).ID
 	var newID int64
 	err := db.Transaction(r, func(ctx context.Context) error {
-		if err := crmproposals.LockOpportunity(ctx, firmID, oppID); err != nil {
-			return err
-		}
-		src, err := crmproposals.Find(ctx, firmID, oppID, id)
-		if err == nil {
-			terms, decErr := crmproposals.DecryptTerms(ctx, src.Terms)
-			if decErr != nil {
-				return decErr
-			}
-			newID, err = crmproposals.CreateDraft(ctx, firmID, oppID, actorID, terms, &src)
-		}
-		return err
+		var txErr error
+		newID, txErr = createRevision(ctx, firmID, oppID, id, actorID)
+		return txErr
 	})
 
 	return newID, err
+}
+
+func createRevision(ctx context.Context, firmID, oppID, id, actorID int64) (int64, error) {
+	if err := crmproposals.LockOpportunity(ctx, firmID, oppID); err != nil {
+		return 0, err
+	}
+	src, err := crmproposals.Find(ctx, firmID, oppID, id)
+	if err != nil {
+		return 0, err
+	}
+	terms, err := crmproposals.DecryptTerms(ctx, src.Terms)
+	if err != nil {
+		return 0, err
+	}
+
+	return crmproposals.CreateDraft(ctx, firmID, oppID, actorID, terms, &src)
 }
 
 // Accept handles POST /erp/crm/oportunidades/{opportunity}/propostas/{version}/aceitar.
