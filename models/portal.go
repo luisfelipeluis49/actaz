@@ -26,3 +26,60 @@ type PortalAccess struct {
 
 // TableName is the real table name.
 func (PortalAccess) TableName() string { return "portal_accesses" }
+
+// IsLoginAllowed reports whether the contact's portal status permits sign-in.
+func (p PortalAccess) IsLoginAllowed() bool {
+	return p.Status == "convidado" || p.Status == "ativo"
+}
+
+// PortalLoginToken stores hashed magic-link and 6-digit OTP login challenges.
+type PortalLoginToken struct {
+	ID             int64      `json:"id"`
+	FirmID         int64      `json:"firm_id"`
+	ContactID      int64      `json:"contact_id"`
+	EmailHash      string     `json:"-"`
+	MagicTokenHash string     `json:"-"`
+	OtpCodeHash    string     `json:"-"`
+	AttemptCount   int32      `json:"attempt_count" db:",default"`
+	ExpiresAt      time.Time  `json:"expires_at"`
+	ConsumedAt     *time.Time `json:"consumed_at"`
+	CreatedAt      time.Time  `json:"created_at"`
+}
+
+// TableName is the real table name.
+func (PortalLoginToken) TableName() string { return "portal_login_tokens" }
+
+// PortalSession tracks an active client-portal browser session.
+type PortalSession struct {
+	ID                 int64      `json:"id"`
+	FirmID             int64      `json:"firm_id"`
+	ContactID          int64      `json:"contact_id"`
+	TokenHash          string     `json:"-"`
+	IpAddressEncrypted *string    `json:"-"`
+	UserAgentEncrypted *string    `json:"-"`
+	LastActivityAt     time.Time  `json:"last_activity_at"`
+	ExpiresAt          time.Time  `json:"expires_at"`
+	RevokedAt          *time.Time `json:"revoked_at"`
+	CreatedAt          time.Time  `json:"created_at"`
+	UpdatedAt          time.Time  `json:"updated_at"`
+}
+
+// TableName is the real table name.
+func (PortalSession) TableName() string { return "portal_sessions" }
+
+// PortalAuditLog is the append-only audit log for client-portal actions.
+type PortalAuditLog struct {
+	ID                 int64     `json:"id"`
+	FirmID             int64     `json:"firm_id"`
+	ContactID          *int64    `json:"contact_id"`
+	LegalCaseID        *int64    `json:"legal_case_id"`
+	ActorUserID        *int64    `json:"actor_user_id"`
+	Action             string    `json:"action"`
+	IpAddressEncrypted *string   `json:"-"`
+	UserAgentEncrypted *string   `json:"-"`
+	Metadata           any       `json:"metadata"`
+	CreatedAt          time.Time `json:"created_at"`
+}
+
+// TableName is the real table name.
+func (PortalAuditLog) TableName() string { return "portal_audit_logs" }

@@ -19,6 +19,7 @@ import (
 // the framework from bootstrap.Options.
 func Web(route *routing.Router, _ *fw.Config) {
 	registerSiteRoutes(route)
+	registerPublicPortalRoutes(route)
 
 	guests(route)
 	staff(route)
@@ -45,6 +46,7 @@ func staff(route *routing.Router) {
 		route.Get("/erp", dashboard.Show).Name("dashboard")
 		route.Post("/adm/users/{member_id}/suspender", members.Pause)
 		route.Post("/adm/users/{member_id}/reativar", members.Resume)
+		route.Patch("/adm/users/{member_id}", members.UpdateProfile)
 		route.Patch("/adm/lead-distribution", members.UpdateDistribution)
 		route.Patch("/adm/users/{member_id}/practice-areas", members.UpdatePracticeAreas)
 		route.Get("/adm/eliminacao-documentos", disposal.Index)
@@ -53,6 +55,7 @@ func staff(route *routing.Router) {
 		route.Post("/adm/eliminacao-documentos/{id}/aprovar", disposal.Approve)
 		route.Post("/adm/eliminacao-documentos/{id}/rejeitar", disposal.Reject)
 		registerCrmRoutes(route)
+		registerErpPortalRoutes(route)
 		registerAgendaRoutes(route)
 	})
 }

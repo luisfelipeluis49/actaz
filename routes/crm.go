@@ -3,6 +3,7 @@ package routes
 import (
 	"go.laravel.com/routing"
 
+	"github.com/luisfelipeluis49/actaz/handlers/crmcapture"
 	"github.com/luisfelipeluis49/actaz/handlers/crmchecklists"
 	"github.com/luisfelipeluis49/actaz/handlers/crmconflicts"
 	"github.com/luisfelipeluis49/actaz/handlers/crmcontacts"
@@ -15,6 +16,22 @@ import (
 // registerCrmRoutes holds the CRM routes behind the login. It is the only CRM
 // entry point in this package, so parallel module ports do not collide.
 func registerCrmRoutes(route *routing.Router) {
+	registerCrmContactRoutes(route)
+	registerCrmFunnelRoutes(route)
+	registerCrmFollowUpRoutes(route)
+	registerCrmConflictRoutes(route)
+	registerCrmChecklistRoutes(route)
+	registerCrmProposalRoutes(route)
+	registerCrmCaptureRoutes(route)
+}
+
+func registerCrmCaptureRoutes(route *routing.Router) {
+	route.Get("/erp/crm/captura", crmcapture.Index)
+	route.Post("/erp/crm/captura/{id}/atribuir", crmcapture.Assign)
+	route.Post("/erp/crm/captura/{id}/status", crmcapture.UpdateStatus)
+}
+
+func registerCrmContactRoutes(route *routing.Router) {
 	route.Get("/erp/crm/contacts", crmcontacts.Index)
 	route.Get("/erp/crm/clientes", crmcontacts.Index)
 	route.Get("/erp/crm/contacts.csv", crmcontacts.Export)
@@ -24,14 +41,11 @@ func registerCrmRoutes(route *routing.Router) {
 	route.Patch("/erp/crm/oportunidades/{id}/triagem", crmcontacts.UpdateTriage)
 	route.Get("/erp/crm/contatos/{id}/destinos", crmcontacts.MergeTargets)
 	route.Post("/erp/crm/contatos/{id}/mesclar", crmcontacts.Merge)
+	route.Post("/erp/crm/contatos/{id}/eliminacao", crmcontacts.Erase)
+	route.Get("/erp/crm/registros-de-conflito", crmcontacts.ConflictRecords)
+	route.Get("/erp/crm/registros-de-conflito/{id}", crmcontacts.ShowConflictRecord)
 	route.Post("/erp/crm/contacts/{id}/interactions", crmcontacts.StoreInteraction)
 	route.Delete("/erp/crm/contacts/{id}/consents/{purpose}", crmcontacts.RevokeConsent)
-
-	registerCrmFunnelRoutes(route)
-	registerCrmFollowUpRoutes(route)
-	registerCrmConflictRoutes(route)
-	registerCrmChecklistRoutes(route)
-	registerCrmProposalRoutes(route)
 }
 
 func registerCrmFollowUpRoutes(route *routing.Router) {
@@ -53,6 +67,7 @@ func registerCrmFunnelRoutes(route *routing.Router) {
 	route.Get("/erp/crm/funil", crmfunnel.Index)
 	route.Patch("/erp/crm/funil/oportunidades/{id}/etapa", crmfunnel.Move)
 	route.Patch("/erp/crm/funil/oportunidades/{id}", crmfunnel.Update)
+	route.Put("/erp/crm/oportunidades/{id}/assistente", crmfunnel.SetAssistant)
 	route.Post("/erp/crm/contacts/{id}/opportunities", crmfunnel.Store)
 	route.Post("/erp/crm/funil/etapas", crmfunnel.StoreStage)
 	route.Patch("/erp/crm/funil/etapas/{id}", crmfunnel.UpdateStage)
