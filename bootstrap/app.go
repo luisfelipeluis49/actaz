@@ -47,7 +47,7 @@ func Options() laravel.Options {
 }
 
 func registeredJobs() []any {
-	return []any{jobs.CheckTribunalFreshness{}, jobs.ReconcileCadernos{}, jobs.ValidateDocumentRequirement{}}
+	return []any{jobs.CheckTribunalFreshness{}, jobs.ReconcileCadernos{}, jobs.SyncDomicilio{}, jobs.ValidateDocumentRequirement{}}
 }
 
 func registerHooks() {

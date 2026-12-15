@@ -85,18 +85,18 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `src/services/document_templates/pdf.rs` | 235 | `injected_pdf_syntax_stays_literal` | DOCS | domain |  | |
 | `src/services/document_templates/pdf.rs` | 243 | `wraps_long_paragraphs_and_paginates` | DOCS | domain |  | |
 | `src/services/document_templates/pdf.rs` | 251 | `hard_cuts_overlong_words` | DOCS | domain |  | |
-| `src/services/domicilio/client.rs` | 310 | `the_open_path_keeps_only_safe_characters` | LAW-PUBS | domain |  | |
-| `src/services/domicilio/client.rs` | 318 | `the_tenant_is_the_profile_of_the_companys_cnpj` | LAW-PUBS | domain |  | |
-| `src/services/domicilio/evaluation.rs` | 169 | `j4_a_private_companys_citation_alerts_after_three_business_days` | LAW-PUBS | domain |  | |
-| `src/services/domicilio/evaluation.rs` | 187 | `j4_the_window_skips_court_holidays` | LAW-PUBS | domain |  | |
-| `src/services/domicilio/evaluation.rs` | 204 | `j4_an_earlier_data_final_para_ciencia_ends_the_window` | LAW-PUBS | domain |  | |
-| `src/services/domicilio/evaluation.rs` | 214 | `j5_confirmed_citations_and_intimations_use_the_ciencia_date` | LAW-PUBS | domain |  | |
-| `src/services/domicilio/evaluation.rs` | 238 | `j5_tacit_after_ten_calendar_days_for_intimations_and_public_citations` | LAW-PUBS | domain |  | |
-| `src/services/domicilio/evaluation.rs` | 268 | `cancelled_communications_give_nothing` | LAW-PUBS | domain |  | |
-| `src/services/domicilio/mod.rs` | 283 | `keeps_metadata_and_drops_links_and_parties` | LAW-PUBS | domain |  | |
-| `src/services/domicilio/mod.rs` | 301 | `a_utc_midnight_is_read_on_the_earlier_date` | LAW-PUBS | domain |  | |
-| `src/services/domicilio/mod.rs` | 312 | `sealed_flags_and_unknown_types` | LAW-PUBS | domain |  | |
-| `src/services/domicilio/sync.rs` | 272 | `windows_are_at_most_seven_days_and_overlap_the_watermark` | LAW-PUBS | domain |  | |
+| `src/services/domicilio/client.rs` | 310 | `the_open_path_keeps_only_safe_characters` | LAW-PUBS | domain |  | `support/domicilioapi/domicilioapi_test.go::TestTheOpenPathKeepsOnlySafeCharacters` |
+| `src/services/domicilio/client.rs` | 318 | `the_tenant_is_the_profile_of_the_companys_cnpj` | LAW-PUBS | domain |  | `support/domicilioapi/domicilioapi_test.go::TestTheTenantIsTheProfileOfTheCompanysCNPJ` |
+| `src/services/domicilio/evaluation.rs` | 169 | `j4_a_private_companys_citation_alerts_after_three_business_days` | LAW-PUBS | domain |  | `services/domicilio/evaluation_test.go::TestJ4APrivateCompanysCitationAlertsAfterThreeBusinessDays` |
+| `src/services/domicilio/evaluation.rs` | 187 | `j4_the_window_skips_court_holidays` | LAW-PUBS | domain |  | `services/domicilio/evaluation_test.go::TestJ4TheWindowSkipsCourtHolidays` |
+| `src/services/domicilio/evaluation.rs` | 204 | `j4_an_earlier_data_final_para_ciencia_ends_the_window` | LAW-PUBS | domain |  | `services/domicilio/evaluation_test.go::TestJ4AnEarlierDataFinalParaCienciaEndsTheWindow` |
+| `src/services/domicilio/evaluation.rs` | 214 | `j5_confirmed_citations_and_intimations_use_the_ciencia_date` | LAW-PUBS | domain |  | `services/domicilio/evaluation_test.go::TestJ5ConfirmedCitationsAndIntimationsUseTheCienciaDate` |
+| `src/services/domicilio/evaluation.rs` | 238 | `j5_tacit_after_ten_calendar_days_for_intimations_and_public_citations` | LAW-PUBS | domain |  | `services/domicilio/evaluation_test.go::TestJ5TacitAfterTenCalendarDaysForIntimationsAndPublicCitations` |
+| `src/services/domicilio/evaluation.rs` | 268 | `cancelled_communications_give_nothing` | LAW-PUBS | domain |  | `services/domicilio/evaluation_test.go::TestCancelledCommunicationsGiveNothing` |
+| `src/services/domicilio/mod.rs` | 283 | `keeps_metadata_and_drops_links_and_parties` | LAW-PUBS | domain |  | `support/domicilioapi/domicilioapi_test.go::TestKeepsMetadataAndDropsLinksAndParties` |
+| `src/services/domicilio/mod.rs` | 301 | `a_utc_midnight_is_read_on_the_earlier_date` | LAW-PUBS | domain |  | `support/domicilioapi/domicilioapi_test.go::TestAUTCMidnightIsReadOnTheEarlierDate` |
+| `src/services/domicilio/mod.rs` | 312 | `sealed_flags_and_unknown_types` | LAW-PUBS | domain |  | `support/domicilioapi/domicilioapi_test.go::TestSealedFlagsAndUnknownTypes` |
+| `src/services/domicilio/sync.rs` | 272 | `windows_are_at_most_seven_days_and_overlap_the_watermark` | LAW-PUBS | domain |  | `services/domicilio/sync_test.go::TestWindowsAreAtMostSevenDaysAndOverlapTheWatermark` |
 | `src/services/invoicing.rs` | 1396 | `invoice_tax_thresholds_and_cumulative_month_are_exact` | ADM-BILLING | domain |  | |
 | `src/services/jurimetrics.rs` | 465 | `wilson_matches_the_published_values` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestWilsonMatchesThePublishedValues` |  |
 | `src/services/jurimetrics.rs` | 474 | `wilson_stays_inside_the_unit_interval_and_handles_empty` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestWilsonStaysInsideTheUnitIntervalAndHandlesEmpty` |  |
@@ -604,22 +604,22 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/document_validation.rs` | 490 | `validation_is_append_only_minimal_pii_and_staff_confirmed` | DOCS | contract |  | `tests/feature/docs_document_validation_test.go::TestValidationIsAppendOnlyMinimalPiiAndStaffConfirmed` |
 | `tests/document_validation.rs` | 592 | `scrubs_on_sealing_erasure_contact_erasure_and_member_removal` | DOCS | domain |  | `tests/feature/docs_document_validation_test.go::TestScrubsOnSealingErasureContactErasureAndMemberRemoval` |
 | `tests/document_validation.rs` | 841 | `never_stuck_in_em_validacao_stale_job_guard_and_bounded_output` | DOCS | domain |  | `tests/feature/docs_document_validation_test.go::TestNeverStuckInEmValidacaoStaleJobGuardAndBoundedOutput` |
-| `tests/domicilio.rs` | 197 | `guests_and_members_without_the_permission_are_kept_out` | LAW-PUBS | RBAC 403 | contract | |
-| `tests/domicilio.rs` | 222 | `another_firm_gets_404_for_every_client_and_communication` | LAW-PUBS | IDOR | contract | |
-| `tests/domicilio.rs` | 265 | `monitoring_needs_the_complete_checklist` | LAW-PUBS | 422 |  | |
-| `tests/domicilio.rs` | 371 | `credentials_are_never_shown_and_revoking_deletes_them` | LAW-PUBS | contract |  | |
-| `tests/domicilio.rs` | 432 | `ending_the_contract_deletes_the_credentials_at_once` | LAW-PUBS | contract |  | |
-| `tests/domicilio.rs` | 454 | `the_job_is_off_by_default` | LAW-PUBS | domain |  | |
-| `tests/domicilio.rs` | 466 | `the_listing_stores_metadata_only_and_never_opens` | LAW-PUBS | domain |  | |
-| `tests/domicilio.rs` | 519 | `an_unopened_intimation_gets_the_tacit_deadline` | LAW-PUBS | domain |  | |
-| `tests/domicilio.rs` | 546 | `a_private_citation_not_confirmed_raises_the_alert_and_no_deadline` | LAW-PUBS | contract |  | |
-| `tests/domicilio.rs` | 586 | `a_citation_confirmed_late_in_the_portal_still_gets_its_deadline` | LAW-PUBS | domain |  | |
-| `tests/domicilio.rs` | 620 | `a_public_entity_citation_gets_the_tacit_deadline` | LAW-PUBS | domain |  | |
-| `tests/domicilio.rs` | 645 | `opening_needs_the_permission_the_confirmation_and_a_representative` | LAW-PUBS | RBAC 403 | 422, contract | |
-| `tests/domicilio.rs` | 693 | `opening_a_citation_logs_the_ciencia_and_creates_the_deadline` | LAW-PUBS | 422 |  | |
-| `tests/domicilio.rs` | 781 | `an_opening_paired_with_djen_moves_the_existing_deadline_earlier` | LAW-PUBS | contract |  | |
-| `tests/domicilio.rs` | 848 | `a_communication_of_a_sealed_case_follows_the_case_visibility` | LAW-PUBS | IDOR | contract | |
-| `tests/domicilio.rs` | 882 | `retention_deletes_communications_five_years_after_the_case_is_archived` | LAW-PUBS | contract |  | |
+| `tests/domicilio.rs` | 197 | `guests_and_members_without_the_permission_are_kept_out` | LAW-PUBS | RBAC 403 | contract | `tests/feature/domicilio_setup_test.go::TestGuestsAndMembersWithoutThePermissionAreKeptOut` |
+| `tests/domicilio.rs` | 222 | `another_firm_gets_404_for_every_client_and_communication` | LAW-PUBS | IDOR | contract | `tests/feature/domicilio_setup_test.go::TestAnotherFirmGets404ForEveryClientAndCommunication` |
+| `tests/domicilio.rs` | 265 | `monitoring_needs_the_complete_checklist` | LAW-PUBS | 422 |  | `tests/feature/domicilio_setup_test.go::TestMonitoringNeedsTheCompleteChecklist` |
+| `tests/domicilio.rs` | 371 | `credentials_are_never_shown_and_revoking_deletes_them` | LAW-PUBS | contract |  | `tests/feature/domicilio_setup_test.go::TestCredentialsAreNeverShownAndRevokingDeletesThem` |
+| `tests/domicilio.rs` | 432 | `ending_the_contract_deletes_the_credentials_at_once` | LAW-PUBS | contract |  | `tests/feature/domicilio_setup_test.go::TestEndingTheContractDeletesTheCredentialsAtOnce` |
+| `tests/domicilio.rs` | 454 | `the_job_is_off_by_default` | LAW-PUBS | domain |  | `tests/feature/domicilio_setup_test.go::TestTheJobIsOffByDefault` |
+| `tests/domicilio.rs` | 466 | `the_listing_stores_metadata_only_and_never_opens` | LAW-PUBS | domain |  | `tests/feature/domicilio_sync_deadlines_test.go::TestTheListingStoresMetadataOnlyAndNeverOpens` |
+| `tests/domicilio.rs` | 519 | `an_unopened_intimation_gets_the_tacit_deadline` | LAW-PUBS | domain |  | `tests/feature/domicilio_sync_deadlines_test.go::TestAnUnopenedIntimationGetsTheTacitDeadline` |
+| `tests/domicilio.rs` | 546 | `a_private_citation_not_confirmed_raises_the_alert_and_no_deadline` | LAW-PUBS | contract |  | `tests/feature/domicilio_sync_deadlines_test.go::TestAPrivateCitationNotConfirmedRaisesTheAlertAndNoDeadline` |
+| `tests/domicilio.rs` | 586 | `a_citation_confirmed_late_in_the_portal_still_gets_its_deadline` | LAW-PUBS | domain |  | `tests/feature/domicilio_sync_deadlines_test.go::TestACitationConfirmedLateInThePortalStillGetsItsDeadline` |
+| `tests/domicilio.rs` | 620 | `a_public_entity_citation_gets_the_tacit_deadline` | LAW-PUBS | domain |  | `tests/feature/domicilio_sync_deadlines_test.go::TestAPublicEntityCitationGetsTheTacitDeadline` |
+| `tests/domicilio.rs` | 645 | `opening_needs_the_permission_the_confirmation_and_a_representative` | LAW-PUBS | RBAC 403 | 422, contract | `tests/feature/domicilio_opening_test.go::TestOpeningNeedsThePermissionTheConfirmationAndARepresentative` |
+| `tests/domicilio.rs` | 693 | `opening_a_citation_logs_the_ciencia_and_creates_the_deadline` | LAW-PUBS | 422 |  | `tests/feature/domicilio_opening_test.go::TestOpeningACitationLogsTheCienciaAndCreatesTheDeadline` |
+| `tests/domicilio.rs` | 781 | `an_opening_paired_with_djen_moves_the_existing_deadline_earlier` | LAW-PUBS | contract |  | `tests/feature/domicilio_opening_test.go::TestAnOpeningPairedWithDJENMovesTheExistingDeadlineEarlier` |
+| `tests/domicilio.rs` | 848 | `a_communication_of_a_sealed_case_follows_the_case_visibility` | LAW-PUBS | IDOR | contract | `tests/feature/domicilio_opening_test.go::TestACommunicationOfASealedCaseFollowsTheCaseVisibility` |
+| `tests/domicilio.rs` | 882 | `retention_deletes_communications_five_years_after_the_case_is_archived` | LAW-PUBS | contract |  | `tests/feature/domicilio_opening_test.go::TestRetentionDeletesCommunicationsFiveYearsAfterTheCaseIsArchived` |
 | `tests/erasure.rs` | 131 | `removing_a_member_soft_deletes_and_pseudonymizes_them` | PLATFORM | contract |  | |
 | `tests/erasure.rs` | 231 | `a_member_of_another_firm_keeps_their_user_row` | PLATFORM | contract |  | |
 | `tests/erasure.rs` | 298 | `a_suspended_membership_elsewhere_keeps_the_user_row` | PLATFORM | domain |  | |

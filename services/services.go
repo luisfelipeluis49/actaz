@@ -9,6 +9,7 @@ import (
 
 	appconfig "github.com/luisfelipeluis49/actaz/config"
 	docvalprovider "github.com/luisfelipeluis49/actaz/support/docvalidation/provider"
+	"github.com/luisfelipeluis49/actaz/support/domicilioapi"
 	"github.com/luisfelipeluis49/actaz/support/siteassistant"
 	"github.com/luisfelipeluis49/actaz/support/siteintake"
 )
@@ -27,11 +28,19 @@ type Services struct {
 	// DocumentValidator completes multimodal client document checks. Nil until
 	// the AGENTS wave wires Gemini or a test installs a scripted provider.
 	DocumentValidator docvalprovider.Provider
+	// DomicilioAPI talks to CNJ Domicílio Judicial Eletrônico (swapped in tests).
+	DomicilioAPI domicilioapi.API
 }
 
 // New builds Services once, while the application boots.
 func New(env *fw.Env, _ *laravel.App) Services {
-	return Services{Settings: appconfig.Load(env), SiteCapturer: siteintake.Unavailable{}}
+	cfg := appconfig.Load(env)
+
+	return Services{
+		Settings:     cfg,
+		SiteCapturer: siteintake.Unavailable{},
+		DomicilioAPI: domicilioapi.NewClient(cfg.Domicilio.BaseURL, cfg.Domicilio.TokenURL),
+	}
 }
 
 // From returns the Services of the application that serves ctx.

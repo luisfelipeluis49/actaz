@@ -13,6 +13,7 @@ import (
 	"github.com/luisfelipeluis49/actaz/handlers/deadlinereviews"
 	"github.com/luisfelipeluis49/actaz/handlers/deadlines"
 	"github.com/luisfelipeluis49/actaz/handlers/docreqs"
+	"github.com/luisfelipeluis49/actaz/handlers/domicilio"
 	"github.com/luisfelipeluis49/actaz/handlers/jurimetrics"
 	"github.com/luisfelipeluis49/actaz/handlers/publicationreviews"
 	"github.com/luisfelipeluis49/actaz/handlers/publications"
@@ -35,6 +36,7 @@ func registerLawRoutes(route *routing.Router) {
 	registerCourtEventRoutes(route)
 	registerPublicationRoutes(route)
 	registerPublicationReviewRoutes(route)
+	registerDomicilioRoutes(route)
 	route.Get("/erp/juridico/jurimetria", jurimetrics.Index)
 }
 
@@ -159,4 +161,21 @@ func registerPublicationReviewRoutes(route *routing.Router) {
 	route.Get("/erp/juridico/prazos/revisoes-publicacao/{id}", publicationreviews.Show)
 	route.Get("/erp/juridico/prazos/revisoes-publicacao/{id}/calculo", publicationreviews.Preview)
 	route.Post("/erp/juridico/prazos/revisoes-publicacao/{id}/decisao", publicationreviews.Store)
+}
+
+func registerDomicilioRoutes(route *routing.Router) {
+	route.Get("/erp/juridico/domicilio", domicilio.Index)
+	route.Post("/erp/juridico/domicilio", domicilio.Store)
+	route.Get("/erp/juridico/domicilio/{id}", domicilio.Show)
+	route.Put("/erp/juridico/domicilio/{id}", domicilio.Update)
+	route.Put("/erp/juridico/domicilio/{id}/{action}", domicilio.DispatchPutAction).
+		Where("action", routing.In("checklist", "credenciais", "monitoramento"))
+	route.Post("/erp/juridico/domicilio/{id}/representantes", domicilio.StoreRepresentative)
+	route.Delete("/erp/juridico/domicilio/{id}/representantes/{representative_id}", domicilio.DestroyRepresentative)
+	route.Delete("/erp/juridico/domicilio/{id}/credenciais", domicilio.DestroyCredential)
+	route.Post("/erp/juridico/domicilio/{id}/teste-conexao", domicilio.StoreConnectionTest)
+	route.Get("/erp/juridico/domicilio/comunicacoes/{id}", domicilio.ShowCommunication)
+	route.Put("/erp/juridico/domicilio/comunicacoes/{id}", domicilio.UpdateCommunication)
+	route.Post("/erp/juridico/domicilio/comunicacoes/{id}/abertura", domicilio.StoreOpening)
+	route.Post("/erp/juridico/domicilio/comunicacoes/{id}/tarefa", domicilio.StoreJustificationTask)
 }
