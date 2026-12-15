@@ -14,6 +14,7 @@ import (
 	"github.com/luisfelipeluis49/actaz/policies"
 	"github.com/luisfelipeluis49/actaz/support/legalcase"
 	"github.com/luisfelipeluis49/actaz/support/tenancy"
+	"github.com/luisfelipeluis49/actaz/support/vault"
 )
 
 // UpdatedMeta names the changed fields, never their values (#28).
@@ -98,13 +99,29 @@ func apply(ctx context.Context, r *web.Request, row *models.LegalCase, a attribu
 	if err != nil {
 		return err
 	}
-	if err := afterWrite(ctx, r, &before, after, sealed); err != nil {
+	if err := finishCaseUpdate(ctx, r, &before, after, sealed); err != nil {
 		return err
 	}
 	if err := cancelLinkedFollowUps(ctx, after.FirmID, after.ContactID); err != nil {
 		return err
 	}
 	return logChanges(ctx, models.CurrentUser(r).ID, &before, after)
+}
+
+func finishCaseUpdate(ctx context.Context, r *web.Request, before, after *models.LegalCase, sealed bool) error {
+	if err := afterWrite(ctx, r, before, after, sealed); err != nil {
+		return err
+	}
+
+	return recomputeRetentionIfChanged(ctx, before, after)
+}
+
+func recomputeRetentionIfChanged(ctx context.Context, before, after *models.LegalCase) error {
+	if before.Status == after.Status && !differ(before.ClosedOn, after.ClosedOn) {
+		return nil
+	}
+
+	return vault.RecomputeCaseRetention(ctx, after.FirmID, after.ID, after.Status, after.ClosedOn)
 }
 
 func planValues(a attributes) db.Values {

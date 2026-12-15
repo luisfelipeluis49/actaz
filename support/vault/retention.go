@@ -172,7 +172,8 @@ func retentionYearsForKind(ctx context.Context, firmID int64, kind string) (int,
 	return years, err
 }
 
-type storedObject struct {
+// StoredObject identifies a stored ciphertext object on a Vault disk.
+type StoredObject struct {
 	Disk string `db:"disk"`
 	Path string `db:"storage_path"`
 }
@@ -188,7 +189,7 @@ func PurgeCase(ctx context.Context, today date.Date, legalCase *models.LegalCase
 	if err := migratePendingProofsForCase(ctx, legalCase.FirmID, legalCase.ID, cutoff); err != nil {
 		return 0, err
 	}
-	var objects []storedObject
+	var objects []StoredObject
 	var erased int64
 	err := db.Transaction(ctx, func(ctx context.Context) error {
 		var txErr error
@@ -198,7 +199,7 @@ func PurgeCase(ctx context.Context, today date.Date, legalCase *models.LegalCase
 	if err != nil {
 		return 0, err
 	}
-	deleteStoredObjects(ctx, objects)
+	DeleteStoredObjects(ctx, objects)
 
 	return erased, nil
 }
@@ -233,7 +234,7 @@ func migratePendingProofsForCase(ctx context.Context, firmID, caseID int64, cuto
 	return nil
 }
 
-func purgeCaseInTx(ctx context.Context, firmID, caseID int64, cutoff, today date.Date) (int64, []storedObject, error) {
+func purgeCaseInTx(ctx context.Context, firmID, caseID int64, cutoff, today date.Date) (int64, []StoredObject, error) {
 	if _, err := db.Exec(ctx, "SELECT set_config('actaz.erasure', 'on', true)"); err != nil {
 		return 0, nil, err
 	}
@@ -267,8 +268,8 @@ const lockEligibleProofsSQL = `SELECT fp.firm_id, fp.id FROM filing_proofs fp
 	  AND (d.retention_ends_on IS NULL OR d.retention_ends_on < ?) AND fp.erased_at IS NULL
 	ORDER BY fp.firm_id, fp.id FOR UPDATE OF fp`
 
-func eraseCaseVersions(ctx context.Context, firmID, caseID int64, cutoff, today date.Date) ([]storedObject, error) {
-	objects, err := db.Select[storedObject](ctx, selectEraseVersionsSQL, cutoff, caseID, firmID, today)
+func eraseCaseVersions(ctx context.Context, firmID, caseID int64, cutoff, today date.Date) ([]StoredObject, error) {
+	objects, err := db.Select[StoredObject](ctx, selectEraseVersionsSQL, cutoff, caseID, firmID, today)
 	if err != nil || len(objects) == 0 {
 		return objects, err
 	}
@@ -302,10 +303,10 @@ const updateEraseVersionsSQL = `UPDATE vault_document_versions v
 		  AND fp.erased_at IS NULL AND fp.source_cleanup_pending = FALSE AND fp.disk = d.disk AND fp.storage_path = d.storage_path
 	  ))`
 
-func eraseCaseDocuments(ctx context.Context, firmID, caseID int64, cutoff, today date.Date) ([]storedObject, error) {
+func eraseCaseDocuments(ctx context.Context, firmID, caseID int64, cutoff, today date.Date) ([]StoredObject, error) {
 	now := date.Now(ctx).UTC()
 
-	return db.Select[storedObject](ctx, eraseCaseDocumentsSQL,
+	return db.Select[StoredObject](ctx, eraseCaseDocumentsSQL,
 		cutoff, caseID, firmID, today, now, erasedSha256, now, erasedSha256, now, now, now)
 }
 
@@ -344,12 +345,46 @@ func purgeRelatedDraftsAndRag(ctx context.Context, firmID, caseID int64, cutoff 
 	if err := scrubTemplateGenerations(ctx, firmID, caseID, cutoff, now); err != nil {
 		return err
 	}
+	if err := scrubCaseDocumentValidations(ctx, firmID, caseID, cutoff, now); err != nil {
+		return err
+	}
 	_, err := db.Exec(ctx, `DELETE FROM rag_chunks rc WHERE rc.firm_id = ? AND rc.source_type = 'vault_document' AND EXISTS (
 		SELECT 1 FROM vault_documents d WHERE d.firm_id = rc.firm_id AND d.id = rc.source_id AND (d.erased_at IS NOT NULL OR d.deleted_at IS NOT NULL)
 	)`, firmID)
 
 	return err
 }
+
+func scrubCaseDocumentValidations(ctx context.Context, firmID, caseID int64, cutoff date.Date, now time.Time) error {
+	textEnc, err := crypt.EncryptString(ctx, "[eliminado]")
+	if err != nil {
+		return err
+	}
+	issuesEnc, err := crypt.EncryptString(ctx, `["[eliminado]"]`)
+	if err != nil {
+		return err
+	}
+	if _, err := db.Exec(ctx, scrubCaseValidationResultsSQL, issuesEnc, textEnc, cutoff, caseID, firmID); err != nil {
+		return err
+	}
+	_, err = db.Exec(ctx, scrubCaseRequirementsSQL, textEnc, textEnc, now, cutoff, caseID, firmID)
+
+	return err
+}
+
+const scrubCaseValidationResultsSQL = `UPDATE document_validation_results r
+	SET issues_json_encrypted = ?, summary_encrypted = CASE WHEN r.summary_encrypted IS NOT NULL THEN ? ELSE NULL END,
+		detected_issue_date = NULL, detected_expiry_date = NULL
+	FROM document_requirements req, legal_cases c
+	WHERE r.firm_id = req.firm_id AND r.requirement_id = req.id AND req.firm_id = c.firm_id AND req.legal_case_id = c.id
+	  AND c.status IN ('closed', 'archived') AND c.closed_on IS NOT NULL AND c.closed_on < ? AND c.id = ? AND c.firm_id = ?`
+
+const scrubCaseRequirementsSQL = `UPDATE document_requirements req
+	SET label_encrypted = ?, review_notes_encrypted = CASE WHEN req.review_notes_encrypted IS NOT NULL THEN ? ELSE NULL END,
+		updated_at = ?
+	FROM legal_cases c
+	WHERE req.firm_id = c.firm_id AND req.legal_case_id = c.id
+	  AND c.status IN ('closed', 'archived') AND c.closed_on IS NOT NULL AND c.closed_on < ? AND c.id = ? AND c.firm_id = ?`
 
 func scrubTemplateGenerations(ctx context.Context, firmID, caseID int64, cutoff date.Date, now time.Time) error {
 	_, err := db.Exec(ctx, `UPDATE document_generations g SET values_encrypted = NULL, scrubbed_at = ?
@@ -363,7 +398,8 @@ func scrubTemplateGenerations(ctx context.Context, firmID, caseID int64, cutoff 
 	return err
 }
 
-func deleteStoredObjects(ctx context.Context, objects []storedObject) {
+// DeleteStoredObjects removes erased encrypted blobs from Vault disks after commit.
+func DeleteStoredObjects(ctx context.Context, objects []StoredObject) {
 	for _, obj := range objects {
 		if obj.Disk == DiskName || obj.Disk == FilingProofsDisk {
 			_ = storage.Use(obj.Disk).Delete(ctx, obj.Path)
