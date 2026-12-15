@@ -20,6 +20,10 @@ const (
 	SurfaceDomicilioCommunication = "domicilio_communication"
 	// SurfaceCrmConflicts is conflict-screening results disclosing a sealed case.
 	SurfaceCrmConflicts = "crm_conflicts"
+	// SurfaceDeadline is a deadline detail page (#29).
+	SurfaceDeadline = "deadline"
+	// SurfaceFilingProof is a filing proof download (#29).
+	SurfaceFilingProof = "filing_proof"
 )
 
 // RecordView logs one view of a sealed case by the user: ids, a surface name

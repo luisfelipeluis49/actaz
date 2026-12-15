@@ -47,6 +47,12 @@ var ProposalApprove = Rule{
 	Refusal: "Segregação de funções: o autor da proposta de honorários não pode aprová-la.",
 }
 
+// DeadlineDoubleCheck: who files a deadline may not double-check their own filing.
+var DeadlineDoubleCheck = Rule{
+	Key:     "deadline_double_check",
+	Refusal: "A conferência deve ser feita por outra pessoa: quem protocolou não pode conferir o próprio protocolo.",
+}
+
 // ErrRefused is wrapped by the error Enforce returns when the rule applies.
 var ErrRefused = errors.New("sod: refused")
 
