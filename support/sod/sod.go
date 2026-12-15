@@ -52,6 +52,21 @@ type overrideRow struct {
 // relaxed the rule. A relaxed rule is let through and the use is logged; a
 // refusal is logged too. The error carries the pt-BR refusal as its message.
 func Enforce(ctx context.Context, firmID, actor int64, creator *int64, rule Rule, subjectType string, subjectID int64) error {
+	err := CheckInTx(ctx, firmID, actor, creator, rule, subjectType, subjectID)
+	if !errors.Is(err, ErrRefused) {
+		return err
+	}
+	if logErr := LogRefusal(ctx, firmID, actor, rule, subjectType, subjectID); logErr != nil {
+		return logErr
+	}
+
+	return err
+}
+
+// CheckInTx evaluates rule inside a transaction: it logs `sod.override_used`
+// atomically when relaxed, or returns ErrRefused without writing `sod.refused`
+// so callers can persist the refusal log outside the rolled-back transaction.
+func CheckInTx(ctx context.Context, firmID, actor int64, creator *int64, rule Rule, subjectType string, subjectID int64) error {
 	if creator == nil || *creator != actor {
 		return nil
 	}
@@ -62,9 +77,6 @@ func Enforce(ctx context.Context, firmID, actor int64, creator *int64, rule Rule
 	}
 	if len(rows) > 0 {
 		return log(ctx, firmID, actor, "sod.override_used", subjectType, subjectID, usedMeta{Rule: rule.Key, OverrideID: rows[0].ID})
-	}
-	if err := log(ctx, firmID, actor, "sod.refused", subjectType, subjectID, refusedMeta{Rule: rule.Key}); err != nil {
-		return err
 	}
 
 	return &refusal{message: rule.Refusal}

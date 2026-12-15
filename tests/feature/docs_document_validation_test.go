@@ -4,14 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
 
 	"go.laravel.com/date"
 	"go.laravel.com/db"
-	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
+	"go.laravel.com/web"
 
 	"github.com/luisfelipeluis49/actaz/models"
 	"github.com/luisfelipeluis49/actaz/policies"
@@ -108,6 +109,43 @@ func TestPolicyAndCrossFirmIsolationAreEnforced(t *testing.T) {
 		tests.JSON(f.adminB.Client()).PostJSON(reqPath(f.legalCase.ID, "/99999999/decisao"), map[string]any{"status": "validado"}),
 	)
 	tests.JSON(f.adminB.Client()).Delete(reqPath(f.legalCase.ID, fmt.Sprintf("/%d", req.ID))).AssertNotFound()
+	assertWhitespaceLabelAndCaseViewGate(t, f, &req)
+}
+
+func assertWhitespaceLabelAndCaseViewGate(t *testing.T, f docValFixture, req *models.DocumentRequirement) {
+	t.Helper()
+
+	tests.AssertValidation422(t, tests.JSON(f.adminA.Client()).PostJSON(reqPath(f.legalCase.ID, ""), map[string]any{
+		"label": "   ", "expected_kind": "rg_cnh", "contact_id": f.contact.ID,
+	}), "label")
+	docOnly := f.firmA.UserWith(policies.PermissionValidateDocuments)
+	tests.JSON(docOnly.Client()).PostJSON(reqPath(f.legalCase.ID, ""), map[string]any{
+		"label": "RG", "expected_kind": "rg_cnh", "contact_id": f.contact.ID,
+	}).AssertNotFound()
+	tests.JSON(docOnly.Client()).PostJSON(reqPath(f.legalCase.ID, fmt.Sprintf("/%d/decisao", req.ID)), map[string]any{"status": "validado"}).AssertNotFound()
+	assertDocValServiceGuards(t, f, docOnly, req)
+}
+
+func assertDocValServiceGuards(t *testing.T, f docValFixture, docOnly *tests.Member, req *models.DocumentRequirement) {
+	t.Helper()
+
+	doc := createCaseDoc(t, f.firmA, f.adminA, f.legalCase.ID, f.contact.ID, "Doc Caso Restrito")
+	noPerm := f.firmA.UserWith()
+	_, valErr := docvalidation.Validate(f.firmA.Client.Context(), false, &docOnly.User, req, &doc)
+	assertHTTPStatusErr(t, valErr, http.StatusNotFound)
+	_, inspErr := docvalidation.InspectCaseRequirements(f.firmA.Client.Context(), &docOnly.User, f.firmA.Model.ID, f.legalCase.ID)
+	assertHTTPStatusErr(t, inspErr, http.StatusNotFound)
+	_, forbErr := docvalidation.InspectCaseRequirements(f.firmA.Client.Context(), &noPerm.User, f.firmA.Model.ID, f.legalCase.ID)
+	assertHTTPStatusErr(t, forbErr, http.StatusForbidden)
+}
+
+func assertHTTPStatusErr(t *testing.T, err error, want int) {
+	t.Helper()
+
+	var wErr *web.Error
+	if !errors.As(err, &wErr) || wErr.Status != want {
+		t.Fatalf("got err=%v, want HTTP status %d", err, want)
+	}
 }
 
 func TestAiGateOffUsesManualValidationWithZeroProviderCalls(t *testing.T) {
@@ -386,32 +424,42 @@ func assertSoftDeletedDocMarksAttention(t *testing.T, f docValFixture, reqID int
 }
 
 func TestTheDocumentRequirementRoutesObeyTheSecurityMatrix(t *testing.T) {
-	opt := []laraveltest.Option{withVaultDisks()}
-	tests.RunSecurityMatrix(t, []tests.Endpoint{
-		{Name: "docreq store", Method: tests.MethodPost, Path: "/erp/juridico/processos/{id}/documentos-exigidos", Permission: policies.PermissionValidateDocuments, Create: createDocReqStoreTarget, With: opt},
-	})
-	assertDocReqDecideMatrix(t)
-}
-
-func createDocReqStoreTarget(_ testing.TB, firm *tests.Firm) tests.Target {
-	c := firm.Case()
-	contact := firm.Contact()
-
-	return tests.Target{ID: c.ID, Body: map[string]any{"label": "RG", "expected_kind": "rg_cnh", "contact_id": contact.ID}}
-}
-
-func assertDocReqDecideMatrix(t *testing.T) {
-	t.Helper()
+	t.Parallel()
 
 	f := newDocValFixture(t, false)
+	allowed := f.firmA.UserWith(policies.PermissionValidateDocuments, policies.PermissionCasesView)
+	docOnly := f.firmA.UserWith(policies.PermissionValidateDocuments)
+	assertDocReqStoreMatrix(t, f, allowed, docOnly)
+	assertDocReqDecideMatrix(t, f, allowed, docOnly)
+}
+
+func assertDocReqStoreMatrix(t *testing.T, f docValFixture, allowed, docOnly *tests.Member) {
+	t.Helper()
+
+	path := reqPath(f.legalCase.ID, "")
+	body := map[string]any{"label": "RG", "expected_kind": "rg_cnh", "contact_id": f.contact.ID}
+	tests.JSON(f.firmA.Guest()).PostJSON(path, body).AssertUnauthorized()
+	tests.AssertForbidden(t, tests.JSON(f.staffA.Client()).PostJSON(path, body))
+	tests.JSON(docOnly.Client()).PostJSON(path, body).AssertNotFound()
+	tests.AssertNotFound(t,
+		tests.JSON(f.adminB.Client()).PostJSON(path, body),
+		tests.JSON(f.adminB.Client()).PostJSON(reqPath(999999999, ""), body),
+	)
+	allowed.Client().WithoutRedirects().PostJSON(path, body).AssertFound()
+}
+
+func assertDocReqDecideMatrix(t *testing.T, f docValFixture, allowed, docOnly *tests.Member) {
+	t.Helper()
+
 	req := createDocReq(t, f.firmA, f.legalCase.ID, f.contact.ID, f.adminA.User.ID, "RG", "rg_cnh", nil)
 	path := reqPath(f.legalCase.ID, fmt.Sprintf("/%d/decisao", req.ID))
 	body := map[string]any{"status": "validado"}
 	tests.JSON(f.firmA.Guest()).PostJSON(path, body).AssertUnauthorized()
 	tests.AssertForbidden(t, tests.JSON(f.staffA.Client()).PostJSON(path, body))
+	tests.JSON(docOnly.Client()).PostJSON(path, body).AssertNotFound()
 	tests.AssertNotFound(t,
 		tests.JSON(f.adminB.Client()).PostJSON(path, body),
 		tests.JSON(f.adminB.Client()).PostJSON(reqPath(f.legalCase.ID, "/999999999/decisao"), body),
 	)
-	f.adminA.Client().WithoutRedirects().PostJSON(path, body).AssertFound()
+	allowed.Client().WithoutRedirects().PostJSON(path, body).AssertFound()
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -72,6 +73,8 @@ func exerciseHoldAndTwoPersonDisposal(t *testing.T, f gedFixture, docID int64, o
 	}).AssertFound()
 	reqID := latestDisposalReqID(t, f.firm)
 	tests.AssertValidation422(t, tests.JSON(f.admin.Client()).PostJSON(fmt.Sprintf("%s/%d/aprovar", disposalPath, reqID), map[string]any{"expected_revision": 1}), "sod")
+	assertActivityExists(t, f.firm, "sod.refused", "VaultDisposalRequest", reqID)
+	tests.JSON(f.secondAdmin.Client()).PostJSON(fmt.Sprintf("%s/%d/aprovar", disposalPath, reqID), map[string]any{"expected_revision": 0}).AssertStatus(http.StatusConflict)
 	f.secondAdmin.Client().WithoutRedirects().PostJSON(fmt.Sprintf("%s/%d/aprovar", disposalPath, reqID), map[string]any{
 		"expected_revision": 1, "decision_note": "Conferido e aprovado",
 	}).AssertFound()
@@ -142,26 +145,48 @@ func TestDueDocumentsRedactInaccessibleConfidencialAndSigilosoTitles(t *testing.
 
 	f := newGedFixture(t)
 	disposalUser := f.firm.UserWith(policies.PermissionVaultDispose, policies.PermissionVaultView)
-	secretTitle := "Segredo Confidencial Ultrassecreto"
-	doc := mustStoreGedDoc(t, f.firm, f.admin, secretTitle, "other", gedPDFv1)
-	if _, err := db.Exec(f.firm.Client.Context(), "UPDATE vault_documents SET confidentiality_level = 'confidencial', retention_ends_on = '2024-01-01' WHERE firm_id = ? AND id = ?", f.firm.Model.ID, doc.ID); err != nil {
-		t.Fatal(err)
-	}
-	assertRedactedDueItemAndPage(t, f.firm, disposalUser, doc.ID, secretTitle)
+	confTitle, sealedTitle := "Segredo Confidencial Ultrassecreto", "Segredo Sigiloso Absoluto"
+	confDoc := seedDueRestrictedDoc(t, f, confTitle, "confidencial")
+	sealedDoc := seedDueRestrictedDoc(t, f, sealedTitle, "sigiloso")
+	assertRedactedDueItemsAndPage(t, f.firm, disposalUser, []int64{confDoc.ID, sealedDoc.ID}, []string{confTitle, sealedTitle})
 }
 
-func assertRedactedDueItemAndPage(t *testing.T, firm *tests.Firm, user *tests.Member, docID int64, secretTitle string) {
+func seedDueRestrictedDoc(t *testing.T, f gedFixture, title, level string) models.VaultDocument {
 	t.Helper()
 
-	wantRedacted := fmt.Sprintf("Documento restrito #%d", docID)
+	doc := mustStoreGedDoc(t, f.firm, f.admin, title, "other", gedPDFv1)
+	if _, err := db.Exec(f.firm.Client.Context(), "UPDATE vault_documents SET confidentiality_level = ?, retention_ends_on = '2024-01-01' WHERE firm_id = ? AND id = ?", level, f.firm.Model.ID, doc.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	return doc
+}
+
+func assertRedactedDueItemsAndPage(t *testing.T, firm *tests.Firm, user *tests.Member, docIDs []int64, secretTitles []string) {
+	t.Helper()
+
 	due, err := vault.ListDueDocuments(firm.Client.Context(), firm.Model.ID, user.User.ID, date.Of(tests.At(t, "2026-12-06")))
-	if err != nil || len(due) == 0 || due[0].Title != wantRedacted {
-		t.Fatalf("due = %+v (%v), want %q", due, err, wantRedacted)
+	if err != nil {
+		t.Fatal(err)
 	}
 	page := user.Client().Get(disposalPath).AssertOK()
-	tests.AssertNoLeak(t, page, secretTitle)
-	if !strings.Contains(page.Body, wantRedacted) {
-		t.Fatalf("expected %q in disposal page", wantRedacted)
+	for i, docID := range docIDs {
+		assertDueDocRedacted(t, due, page.Body, docID, secretTitles[i])
+	}
+}
+
+func assertDueDocRedacted(t *testing.T, due []vault.DueDocumentItem, pageBody string, docID int64, secretTitle string) {
+	t.Helper()
+
+	want := fmt.Sprintf("Documento restrito #%d", docID)
+	found := false
+	for _, d := range due {
+		if d.ID == docID && d.Title == want {
+			found = true
+		}
+	}
+	if !found || strings.Contains(pageBody, secretTitle) || !strings.Contains(pageBody, want) {
+		t.Fatalf("redaction mismatch for #%d: found=%v page=%q", docID, found, pageBody)
 	}
 }
 

@@ -351,8 +351,15 @@ func resolveVisibleCase(r *web.Request) (*models.LegalCase, error) {
 	if err != nil {
 		return nil, httperr.NotFound()
 	}
+	c, err := legalcase.FindVisible(r, caseID)
+	if err != nil {
+		return nil, err
+	}
+	if !tenancy.Can(r, policies.PermissionCasesView) {
+		return nil, httperr.NotFound()
+	}
 
-	return legalcase.FindVisible(r, caseID)
+	return c, nil
 }
 
 func resolveCaseAndRequirement(r *web.Request) (*models.LegalCase, models.DocumentRequirement, error) {
@@ -398,6 +405,9 @@ func runValidation(r *web.Request, user *models.User, req *models.DocumentRequir
 }
 
 func validateRequirementExtra(form RequirementForm) error {
+	if strings.TrimSpace(form.Label) == "" {
+		return httperr.Field("label", "Informe um nome com até 255 caracteres.")
+	}
 	if form.MaxAgeDays != nil && *form.MaxAgeDays <= 0 {
 		return httperr.Field("max_age_days", "A idade máxima em dias deve ser maior que zero.")
 	}

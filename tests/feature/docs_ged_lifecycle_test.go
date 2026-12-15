@@ -43,8 +43,20 @@ func assertReviewGateAndSoD(t *testing.T, f gedFixture, docID, rev int64) {
 	tests.AssertValidation422(t, postCycleJSON(f.secondAdmin, docID, map[string]any{"to_state": models.StateAprovado, "expected_revision": 2}), "lifecycle_state")
 	postCycleRedirect(f.admin, docID, map[string]any{"to_state": models.StateEmRevisao, "expected_revision": 2}).AssertFound()
 	tests.AssertValidation422(t, postCycleJSON(f.admin, docID, map[string]any{"to_state": models.StateAprovado, "expected_revision": 3}), "lifecycle_state")
+	assertActivityExists(t, f.firm, "sod.refused", "VaultDocument", docID)
 	postCycleRedirect(f.secondAdmin, docID, map[string]any{"to_state": models.StateAprovado, "expected_revision": 3}).AssertFound()
 	postCycleRedirect(f.secondAdmin, docID, map[string]any{"to_state": models.StateEmAssinatura, "expected_revision": 4}).AssertFound()
+}
+
+func assertActivityExists(t *testing.T, firm *tests.Firm, action, subjectType string, subjectID int64) {
+	t.Helper()
+
+	logged, err := db.SelectOne[bool](firm.Client.Context(),
+		"SELECT EXISTS(SELECT 1 FROM activity_log WHERE firm_id = ? AND action = ? AND subject_type = ? AND subject_id = ?)",
+		firm.Model.ID, action, subjectType, subjectID)
+	if err != nil || !logged {
+		t.Fatalf("expected %s log on %s#%d, got %v (%v)", action, subjectType, subjectID, logged, err)
+	}
 }
 
 func assertSigningStaleAndTerminalTransitions(t *testing.T, f gedFixture, docID int64) {

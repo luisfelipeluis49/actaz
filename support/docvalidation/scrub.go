@@ -24,11 +24,39 @@ func ScrubForCase(ctx context.Context, firmID, caseID int64, placeholder string)
 	if err != nil {
 		return err
 	}
-	if _, err := db.Exec(ctx, "SELECT set_config('actaz.erasure', 'on', true)"); err != nil {
+	prev, err := enableScrubGUC(ctx, "actaz.erasure")
+	if err != nil {
 		return err
 	}
+	err = execScrubCaseSQL(ctx, firmID, caseID, textEnc, issuesEnc)
+	_ = restoreScrubGUC(ctx, "actaz.erasure", prev)
 
-	return execScrubCaseSQL(ctx, firmID, caseID, textEnc, issuesEnc)
+	return err
+}
+
+func enableScrubGUC(ctx context.Context, key string) (string, error) {
+	prev, err := db.SelectOne[*string](ctx, "SELECT current_setting(?, true)", key)
+	if err != nil {
+		return "", err
+	}
+	if _, err := db.Exec(ctx, "SELECT set_config(?, 'on', true)", key); err != nil {
+		return "", err
+	}
+	if prev == nil {
+		return "", nil
+	}
+
+	return *prev, nil
+}
+
+func restoreScrubGUC(ctx context.Context, key, prev string) error {
+	val := "off"
+	if prev != "" {
+		val = prev
+	}
+	_, err := db.Exec(ctx, "SELECT set_config(?, ?, true)", key, val)
+
+	return err
 }
 
 func execScrubCaseSQL(ctx context.Context, firmID, caseID int64, textEnc, issuesEnc string) error {
@@ -48,14 +76,18 @@ func execScrubCaseSQL(ctx context.Context, firmID, caseID int64, textEnc, issues
 
 // ScrubForContact deletes (lead erasure) or scrubs (client anonymization) document validation rows for contactID.
 func ScrubForContact(ctx context.Context, firmID, contactID int64, deleteRows bool, placeholder string) error {
-	if _, err := db.Exec(ctx, "SELECT set_config('actaz.crm_erasure', 'on', true)"); err != nil {
+	prev, err := enableScrubGUC(ctx, "actaz.crm_erasure")
+	if err != nil {
 		return err
 	}
 	if deleteRows {
-		return deleteContactRequirements(ctx, firmID, contactID)
+		err = deleteContactRequirements(ctx, firmID, contactID)
+	} else {
+		err = scrubContactRequirements(ctx, firmID, contactID, placeholder)
 	}
+	_ = restoreScrubGUC(ctx, "actaz.crm_erasure", prev)
 
-	return scrubContactRequirements(ctx, firmID, contactID, placeholder)
+	return err
 }
 
 func deleteContactRequirements(ctx context.Context, firmID, contactID int64) error {

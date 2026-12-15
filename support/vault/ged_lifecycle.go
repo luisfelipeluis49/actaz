@@ -48,9 +48,17 @@ func TransitionDocument(ctx context.Context, firmID, docID, actorUserID int64, i
 		return models.VaultDocument{}, httperr.Field("lifecycle_state", "O estado descartado só pode ser definido pelo fluxo de eliminação com aprovação dupla.")
 	}
 	today := date.Of(date.Now(ctx).In(zone.Location))
-	return db.TransactionValue(ctx, func(ctx context.Context) (models.VaultDocument, error) {
+	doc, err := db.TransactionValue(ctx, func(ctx context.Context) (models.VaultDocument, error) {
 		return transitionInTx(ctx, firmID, docID, actorUserID, in, today)
 	})
+	if errors.Is(err, sod.ErrRefused) {
+		if logErr := sod.LogRefusal(ctx, firmID, actorUserID, sod.DocumentApprove, "VaultDocument", docID); logErr != nil {
+			return models.VaultDocument{}, logErr
+		}
+		return models.VaultDocument{}, httperr.Field("lifecycle_state", sod.DocumentApprove.Refusal)
+	}
+
+	return doc, err
 }
 
 func transitionInTx(ctx context.Context, firmID, docID, actorUserID int64, in TransitionInput, today date.Date) (models.VaultDocument, error) {
@@ -129,7 +137,7 @@ func enforceApprovalSoD(ctx context.Context, firmID, docID, actorUserID int64, d
 		author = doc.UploadedByID
 	}
 	if approvers > 1 {
-		return sod.EnforceOnField(ctx, firmID, actorUserID, author, sod.DocumentApprove, "VaultDocument", docID, "lifecycle_state")
+		return sod.CheckInTx(ctx, firmID, actorUserID, author, sod.DocumentApprove, "VaultDocument", docID)
 	}
 	if author != nil && *author == actorUserID {
 		return recordSmallFirmRelaxed(ctx, firmID, docID, actorUserID, approvers)

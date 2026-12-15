@@ -68,7 +68,7 @@ func (f *RequestDisposalForm) Rules() validation.Rules {
 
 // DecideDisposalForm validates approving or rejecting a disposal request.
 type DecideDisposalForm struct {
-	ExpectedRevision int64   `json:"expected_revision"`
+	ExpectedRevision *int64  `json:"expected_revision"`
 	DecisionNote     *string `json:"decision_note"`
 }
 
@@ -80,7 +80,6 @@ func (DecideDisposalForm) Authorize(r *web.Request) error {
 // Rules validates decision fields.
 func (f *DecideDisposalForm) Rules() validation.Rules {
 	return validation.For(f,
-		rule.Field(&f.ExpectedRevision, rule.Required.Message("Recarregue a página e tente novamente.")),
 		rule.Field(&f.DecisionNote, rule.Max(500).Message("Use até 500 caracteres.")),
 	)
 }
@@ -241,11 +240,11 @@ func Approve(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	id, err := r.PathInt("id")
+	rev, id, err := resolveDecisionTarget(r, form)
 	if err != nil {
-		return web.Fail(httperr.NotFound())
+		return web.Fail(err)
 	}
-	termID, err := vault.ApproveDisposal(r, tenancy.FirmID(r), id, models.CurrentUser(r).ID, form.ExpectedRevision, form.DecisionNote)
+	termID, err := vault.ApproveDisposal(r, tenancy.FirmID(r), id, models.CurrentUser(r).ID, rev, form.DecisionNote)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -259,15 +258,27 @@ func Reject(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	id, err := r.PathInt("id")
+	rev, id, err := resolveDecisionTarget(r, form)
 	if err != nil {
-		return web.Fail(httperr.NotFound())
+		return web.Fail(err)
 	}
-	if err := vault.RejectDisposal(r, tenancy.FirmID(r), id, models.CurrentUser(r).ID, form.ExpectedRevision, form.DecisionNote); err != nil {
+	if err := vault.RejectDisposal(r, tenancy.FirmID(r), id, models.CurrentUser(r).ID, rev, form.DecisionNote); err != nil {
 		return web.Fail(err)
 	}
 
 	return web.Redirect(disposalPath).With("status", "Solicitação de eliminação recusada.")
+}
+
+func resolveDecisionTarget(r *web.Request, form DecideDisposalForm) (int64, int64, error) {
+	if form.ExpectedRevision == nil {
+		return 0, 0, httperr.Field("expected_revision", "Recarregue a página e tente novamente.")
+	}
+	id, err := r.PathInt("id")
+	if err != nil {
+		return 0, 0, httperr.NotFound()
+	}
+
+	return *form.ExpectedRevision, id, nil
 }
 
 func memberNameMap(ctx context.Context, firmID int64) (map[int64]string, error) {

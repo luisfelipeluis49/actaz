@@ -9,8 +9,10 @@ import (
 	"go.laravel.com/model"
 
 	"github.com/luisfelipeluis49/actaz/models"
+	"github.com/luisfelipeluis49/actaz/policies"
 	"github.com/luisfelipeluis49/actaz/support/httperr"
 	"github.com/luisfelipeluis49/actaz/support/legalcase"
+	"github.com/luisfelipeluis49/actaz/support/tenancy"
 )
 
 // ToolFinding summarizes a requirement's latest validation result without file bytes.
@@ -47,10 +49,7 @@ type ToolInspection struct {
 
 // InspectCaseRequirements implements the sealed-safe `documentos_exigidos` read contract.
 func InspectCaseRequirements(ctx context.Context, user *models.User, firmID, caseID int64) (ToolInspection, error) {
-	if user == nil {
-		return ToolInspection{}, httperr.Forbidden()
-	}
-	memberCtx, err := ensureMemberCtx(ctx, user.ID, firmID)
+	memberCtx, err := authorizeInspectMember(ctx, user, firmID)
 	if err != nil {
 		return ToolInspection{}, err
 	}
@@ -63,6 +62,24 @@ func InspectCaseRequirements(ctx context.Context, user *models.User, firmID, cas
 	}
 
 	return loadOpenCaseRequirements(memberCtx, firmID, c.ID)
+}
+
+func authorizeInspectMember(ctx context.Context, user *models.User, firmID int64) (context.Context, error) {
+	if user == nil {
+		return ctx, httperr.Forbidden()
+	}
+	memberCtx, err := ensureMemberCtx(ctx, user.ID, firmID)
+	if err != nil {
+		return ctx, err
+	}
+	if !tenancy.Can(memberCtx, policies.PermissionValidateDocuments, policies.PermissionCasesView) {
+		return ctx, httperr.Forbidden()
+	}
+	if !tenancy.Can(memberCtx, policies.PermissionCasesView) {
+		return ctx, httperr.NotFound()
+	}
+
+	return memberCtx, nil
 }
 
 func loadOpenCaseRequirements(ctx context.Context, firmID, caseID int64) (ToolInspection, error) {

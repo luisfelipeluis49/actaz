@@ -85,9 +85,9 @@ func invalidVaultLink(req *models.DocumentRequirement, doc *models.VaultDocument
 }
 
 func validateAgainstCaseAndGate(ctx context.Context, geminiConfigured bool, user *models.User, req *models.DocumentRequirement, doc *models.VaultDocument) (ValidateDispatchOutcome, error) {
-	c, err := legalcase.FindVisible(ctx, req.LegalCaseID)
+	c, err := findVisibleCaseForUser(ctx, req.LegalCaseID)
 	if err != nil {
-		return "", httperr.NotFound()
+		return "", err
 	}
 	if c.IsSealed {
 		return OutcomeSealed, recordNonAIResult(ctx, req, doc.ID, &user.ID, "sealed", "requer_atencao", true, "Processo em segredo de justiça: documentos não são enviados ao provedor de IA.")
@@ -101,6 +101,18 @@ func validateAgainstCaseAndGate(ctx context.Context, geminiConfigured bool, user
 	}
 
 	return queueAIValidation(ctx, &user.ID, req, doc.ID)
+}
+
+func findVisibleCaseForUser(ctx context.Context, caseID int64) (*models.LegalCase, error) {
+	if !tenancy.Can(ctx, policies.PermissionCasesView) {
+		return nil, httperr.NotFound()
+	}
+	c, err := legalcase.FindVisible(ctx, caseID)
+	if err != nil {
+		return nil, httperr.NotFound()
+	}
+
+	return c, nil
 }
 
 func queueAIValidation(ctx context.Context, userID *int64, req *models.DocumentRequirement, docID int64) (ValidateDispatchOutcome, error) {
@@ -178,6 +190,9 @@ func loadCaseForJob(ctx context.Context, user *models.User, firmID, caseID int64
 		memberCtx, err := ensureMemberCtx(ctx, user.ID, firmID)
 		if err != nil {
 			return nil, err
+		}
+		if !tenancy.Can(memberCtx, policies.PermissionCasesView) {
+			return nil, httperr.NotFound()
 		}
 		return legalcase.FindVisible(memberCtx, caseID)
 	}
@@ -274,15 +289,21 @@ func persistEvaluationResult(ctx context.Context, reqBy *int64, req *models.Docu
 	nextStatus := nextEvalStatus(eval.Outcome)
 
 	return db.Transaction(ctx, func(ctx context.Context) error {
-		if ok, err := lockIsCurrent(ctx, req.FirmID, req.ID, docID); err != nil {
+		if err := maybeAdvanceRequirementState(ctx, req, docID, nextStatus); err != nil {
 			return err
-		} else if ok {
-			if err := updateRequirementState(ctx, req, docID, nextStatus, false); err != nil {
-				return err
-			}
 		}
+
 		return insertEvalRow(ctx, reqBy, req, docID, comp, eval, issuesEnc, summaryEnc)
 	})
+}
+
+func maybeAdvanceRequirementState(ctx context.Context, req *models.DocumentRequirement, docID int64, status string) error {
+	ok, err := lockIsCurrent(ctx, req.FirmID, req.ID, docID)
+	if err != nil || !ok {
+		return err
+	}
+
+	return updateRequirementState(ctx, req, docID, status, false)
 }
 
 func nextEvalStatus(outcome string) string {

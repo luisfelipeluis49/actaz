@@ -34,18 +34,35 @@ func ApproveDisposal(ctx context.Context, firmID, requestID, actorUserID, expect
 		return 0, err
 	}
 	today := date.Of(date.Now(ctx).In(zone.Location))
-	var termID int64
-	var objects []StoredObject
-	err = db.Transaction(ctx, func(ctx context.Context) error {
-		var txErr error
-		termID, objects, txErr = approveDisposalInTx(ctx, firmID, requestID, actorUserID, expectedRevision, noteEnc, today)
-		return txErr
-	})
+	termID, objects, err := runApproveDisposalTx(ctx, firmID, requestID, actorUserID, expectedRevision, noteEnc, today)
+	if errors.Is(err, sod.ErrRefused) {
+		return 0, logAndBuildDisposalSodErr(ctx, firmID, requestID, actorUserID)
+	}
 	if err == nil {
 		DeleteStoredObjects(ctx, objects)
 	}
 
 	return termID, err
+}
+
+func runApproveDisposalTx(ctx context.Context, firmID, requestID, actorUserID, expectedRevision int64, noteEnc *string, today date.Date) (int64, []StoredObject, error) {
+	var termID int64
+	var objects []StoredObject
+	err := db.Transaction(ctx, func(ctx context.Context) error {
+		var txErr error
+		termID, objects, txErr = approveDisposalInTx(ctx, firmID, requestID, actorUserID, expectedRevision, noteEnc, today)
+		return txErr
+	})
+
+	return termID, objects, err
+}
+
+func logAndBuildDisposalSodErr(ctx context.Context, firmID, requestID, actorUserID int64) error {
+	if logErr := sod.LogRefusal(ctx, firmID, actorUserID, sod.DisposalTwoPerson, "VaultDisposalRequest", requestID); logErr != nil {
+		return logErr
+	}
+
+	return httperr.Field("sod", sod.DisposalTwoPerson.Refusal)
 }
 
 func approveDisposalInTx(ctx context.Context, firmID, requestID, actorUserID, expectedRevision int64, noteEnc *string, today date.Date) (int64, []StoredObject, error) {
@@ -57,8 +74,7 @@ func approveDisposalInTx(ctx context.Context, firmID, requestID, actorUserID, ex
 		return 0, nil, err
 	}
 	if req.RequestedByID != nil && *req.RequestedByID == actorUserID {
-		_ = sod.LogRefusal(ctx, firmID, actorUserID, sod.DisposalTwoPerson, "VaultDisposalRequest", requestID)
-		return 0, nil, httperr.Field("sod", sod.DisposalTwoPerson.Refusal)
+		return 0, nil, sod.ErrRefused
 	}
 	docs, termItems, err := lockApprovedDisposalDocs(ctx, firmID, requestID, today)
 	if err != nil {
