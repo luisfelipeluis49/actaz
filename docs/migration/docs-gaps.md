@@ -22,3 +22,10 @@ This document tracks temporary stand-ins and deferred capabilities for the DOCS 
 | Agent tool `documentos_exigidos` | `support/docvalidation.InspectCaseRequirements` implements the sealed-safe read contract (`SealedPlaceholder` on sealed cases, latest findings without file bytes on open cases) ready to be mounted by the AGENTS runtime tool registry. | AGENTS |
 | Contact erasure & member removal callers | `support/docvalidation.ScrubForContact` and `support/docvalidation.ScrubForMember` implement lead deletion, client anonymization scrubbing, and departing-member review-note scrubbing; `support/docvalidation.ScrubForCaseOnSeal` and `support/vault.PurgeCase` are already wired into case sealing and case retention erasure, while CRM contact erasure/sweep and Platform member removal must call `ScrubForContact` / `ScrubForMember` when those workflows land. | CRM Retention & PLATFORM (Member Removal) |
 | Client portal document upload | Staff-side `documentos-exigidos` routes and dossier integration (`handlers/docreqs/`, `handlers/cases/show.go`) are complete; client portal upload (`POST /erp/juridico/processos/{case_id}/documentos-exigidos/{id}/portal` and portal token endpoints) awaits the Client Portal slice. | CRM / Portal |
+
+## Slice 3 — Document Obligations (`Vencimentos`, Issue #287)
+
+| Area | Stand-in / Current State | Target Slice / Owner |
+| --- | --- | --- |
+| Stale `sending` signature sweep | `jobs.SweepDocumentObligations` runs `obligations.Sweep` for daily expiration and obligation alerts; the secondary `signing.sweep_stale_sending()` call from Rust awaits the Signatures slice. | DOCS (Signatures) |
+| Daily scheduler registration | `jobs.SweepDocumentObligations` is registered in `bootstrap.Options().Jobs` (`document_obligations.sweep`); cron schedule wiring (`11:00` UTC) awaits the Go scheduler/worker cutover. | Platform / Scheduler |

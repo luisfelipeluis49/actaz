@@ -568,28 +568,28 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/djen_source.rs` | 207 | `connection_failures_are_reported_without_details` | LAW-PUBS | domain |  | `tests/feature/djen_source_test.go::TestDJENConnectionFailuresAreReportedWithoutDetails` |
 | `tests/djen_source.rs` | 225 | `the_import_is_on_by_default_and_queries_only_the_firms_keys` | LAW-PUBS | contract |  | `tests/feature/publications_import_run_test.go::TestTheImportIsOnByDefaultAndQueriesOnlyTheFirmsKeys` |
 | `tests/djen_source.rs` | 346 | `the_import_can_still_be_turned_off` | LAW-PUBS | domain |  | `tests/feature/publications_import_run_test.go::TestTheImportCanStillBeTurnedOff` |
-| `tests/document_obligations.rs` | 33 | `monthly_recurrence_clamps_to_month_end_and_never_drifts` | DOCS | domain |  | |
-| `tests/document_obligations.rs` | 57 | `yearly_recurrence_handles_29_february` | DOCS | domain |  | |
-| `tests/document_obligations.rs` | 72 | `recurrence_stops_after_its_end_and_custom_days_count_civil_days` | DOCS | domain |  | |
-| `tests/document_obligations.rs` | 87 | `day_counts_cross_month_year_and_leap_boundaries` | DOCS | domain |  | |
-| `tests/document_obligations.rs` | 95 | `only_the_tightest_lead_time_applies` | DOCS | domain |  | |
-| `tests/document_obligations.rs` | 125 | `overdue_obligations_alert_once_per_week` | DOCS | domain |  | |
-| `tests/document_obligations.rs` | 134 | `lead_times_are_validated_and_stored_ascending` | DOCS | domain |  | |
-| `tests/document_obligations.rs` | 144 | `csv_cells_neutralise_formulas` | DOCS | domain |  | |
-| `tests/document_obligations.rs` | 231 | `the_sweep_sends_each_slot_once_and_a_retry_sends_nothing` | DOCS | domain |  | |
-| `tests/document_obligations.rs` | 259 | `a_claim_taken_by_another_worker_blocks_the_send` | DOCS | domain |  | |
-| `tests/document_obligations.rs` | 287 | `overdue_alerts_repeat_weekly_until_closed` | DOCS | domain |  | |
-| `tests/document_obligations.rs` | 307 | `notifications_never_carry_the_title_or_notes` | DOCS | domain |  | |
-| `tests/document_obligations.rs` | 330 | `a_suspended_responsible_member_hands_the_alert_to_the_admins` | DOCS | domain |  | |
-| `tests/document_obligations.rs` | 355 | `members_who_cannot_see_a_sigiloso_case_are_not_notified` | DOCS | domain |  | |
-| `tests/document_obligations.rs` | 388 | `renewal_creates_the_next_occurrence_without_drift` | DOCS | domain |  | |
-| `tests/document_obligations.rs` | 425 | `one_off_renewal_needs_a_date_and_terminal_replays_are_rejected` | DOCS | domain |  | |
-| `tests/document_obligations.rs` | 466 | `stale_tabs_and_snooze_bounds_are_enforced` | DOCS | domain |  | |
-| `tests/document_obligations.rs` | 539 | `visibility_is_firm_scoped_and_hides_sealed_case_rows` | DOCS | domain |  | |
-| `tests/document_obligations.rs` | 587 | `key_rotation_keeps_titles_encrypted_at_rest` | DOCS | domain |  | |
-| `tests/document_obligations.rs` | 626 | `the_page_needs_membership_and_creation_needs_the_permission` | DOCS | RBAC 403 |  | |
-| `tests/document_obligations.rs` | 648 | `an_administrator_creates_lists_and_exports_obligations` | DOCS | contract |  | |
-| `tests/document_obligations.rs` | 674 | `foreign_items_are_404_and_stale_tabs_get_409` | DOCS | IDOR |  | |
+| `tests/document_obligations.rs` | 33 | `monthly_recurrence_clamps_to_month_end_and_never_drifts` | DOCS | domain | `tests/feature/docs_document_obligations_dates_test.go` | `TestMonthlyRecurrenceClampsToMonthEndAndNeverDrifts` |
+| `tests/document_obligations.rs` | 57 | `yearly_recurrence_handles_29_february` | DOCS | domain | `tests/feature/docs_document_obligations_dates_test.go` | `TestYearlyRecurrenceHandles29February` |
+| `tests/document_obligations.rs` | 72 | `recurrence_stops_after_its_end_and_custom_days_count_civil_days` | DOCS | domain | `tests/feature/docs_document_obligations_dates_test.go` | `TestRecurrenceStopsAfterItsEndAndCustomDaysCountCivilDays` |
+| `tests/document_obligations.rs` | 87 | `day_counts_cross_month_year_and_leap_boundaries` | DOCS | domain | `tests/feature/docs_document_obligations_dates_test.go` | `TestDayCountsCrossMonthYearAndLeapBoundaries` |
+| `tests/document_obligations.rs` | 95 | `only_the_tightest_lead_time_applies` | DOCS | domain | `tests/feature/docs_document_obligations_dates_test.go` | `TestOnlyTheTightestLeadTimeApplies` |
+| `tests/document_obligations.rs` | 125 | `overdue_obligations_alert_once_per_week` | DOCS | domain | `tests/feature/docs_document_obligations_dates_test.go` | `TestOverdueObligationsAlertOncePerWeek` |
+| `tests/document_obligations.rs` | 134 | `lead_times_are_validated_and_stored_ascending` | DOCS | domain | `tests/feature/docs_document_obligations_dates_test.go` | `TestLeadTimesAreValidatedAndStoredAscending` |
+| `tests/document_obligations.rs` | 144 | `csv_cells_neutralise_formulas` | DOCS | domain | `tests/feature/docs_document_obligations_dates_test.go` | `TestCSVCellsNeutraliseFormulas` |
+| `tests/document_obligations.rs` | 231 | `the_sweep_sends_each_slot_once_and_a_retry_sends_nothing` | DOCS | domain | `tests/feature/docs_document_obligations_sweep_test.go` | `TestObligationSweepSendsEachSlotOnceAndRetrySendsNothing` |
+| `tests/document_obligations.rs` | 259 | `a_claim_taken_by_another_worker_blocks_the_send` | DOCS | domain | `tests/feature/docs_document_obligations_sweep_test.go` | `TestObligationClaimTakenByAnotherWorkerBlocksSend` |
+| `tests/document_obligations.rs` | 287 | `overdue_alerts_repeat_weekly_until_closed` | DOCS | domain | `tests/feature/docs_document_obligations_sweep_test.go` | `TestObligationOverdueAlertsRepeatWeeklyUntilClosed` |
+| `tests/document_obligations.rs` | 307 | `notifications_never_carry_the_title_or_notes` | DOCS | domain | `tests/feature/docs_document_obligations_sweep_test.go` | `TestObligationNotificationsNeverCarryTitleOrNotes` |
+| `tests/document_obligations.rs` | 330 | `a_suspended_responsible_member_hands_the_alert_to_the_admins` | DOCS | domain | `tests/feature/docs_document_obligations_sweep_test.go` | `TestSuspendedResponsibleMemberHandsAlertToAdmins` |
+| `tests/document_obligations.rs` | 355 | `members_who_cannot_see_a_sigiloso_case_are_not_notified` | DOCS | domain | `tests/feature/docs_document_obligations_sweep_test.go` | `TestMembersWhoCannotSeeSigilosoCaseAreNotNotified` |
+| `tests/document_obligations.rs` | 388 | `renewal_creates_the_next_occurrence_without_drift` | DOCS | domain | `tests/feature/docs_document_obligations_lifecycle_test.go` | `TestObligationRenewalCreatesNextOccurrenceWithoutDrift` |
+| `tests/document_obligations.rs` | 425 | `one_off_renewal_needs_a_date_and_terminal_replays_are_rejected` | DOCS | domain | `tests/feature/docs_document_obligations_lifecycle_test.go` | `TestOneOffRenewalNeedsDateAndTerminalReplaysAreRejected` |
+| `tests/document_obligations.rs` | 466 | `stale_tabs_and_snooze_bounds_are_enforced` | DOCS | domain | `tests/feature/docs_document_obligations_lifecycle_test.go` | `TestObligationStaleTabsAndSnoozeBoundsAreEnforced` |
+| `tests/document_obligations.rs` | 539 | `visibility_is_firm_scoped_and_hides_sealed_case_rows` | DOCS | domain | `tests/feature/docs_document_obligations_lifecycle_test.go` | `TestObligationVisibilityIsFirmScopedAndHidesSealedCaseRows` |
+| `tests/document_obligations.rs` | 587 | `key_rotation_keeps_titles_encrypted_at_rest` | DOCS | domain | `tests/feature/docs_document_obligations_lifecycle_test.go` | `TestObligationKeyRotationKeepsTitlesEncryptedAtRest` |
+| `tests/document_obligations.rs` | 626 | `the_page_needs_membership_and_creation_needs_the_permission` | DOCS | RBAC 403 | `tests/feature/docs_document_obligations_http_test.go` | `TestObligationsPageNeedsMembershipAndCreationNeedsPermission` |
+| `tests/document_obligations.rs` | 648 | `an_administrator_creates_lists_and_exports_obligations` | DOCS | contract | `tests/feature/docs_document_obligations_http_test.go` | `TestAdministratorCreatesListsAndExportsObligations` |
+| `tests/document_obligations.rs` | 674 | `foreign_items_are_404_and_stale_tabs_get_409` | DOCS | IDOR | `tests/feature/docs_document_obligations_http_test.go` | `TestForeignObligationsAre404AndStaleTabsGet409` |
 | `tests/document_templates.rs` | 129 | `clause_versions_are_immutable_and_stale_tabs_get_409` | DOCS | contract |  | |
 | `tests/document_templates.rs` | 176 | `publish_and_unpublish_follow_revisions_and_keep_history` | DOCS | 422 |  | |
 | `tests/document_templates.rs` | 228 | `saved_templates_reject_unknown_fields_recursion_and_oversize` | DOCS | 422 |  | |

@@ -51,8 +51,9 @@ func registeredJobs() []any {
 	return []any{
 		jobs.CheckTribunalFreshness{},
 		jobs.ReconcileCadernos{},
-		jobs.SyncDomicilio{},
+		jobs.SweepDocumentObligations{},
 		jobs.SweepFollowUps{},
+		jobs.SyncDomicilio{},
 		jobs.ValidateDocumentRequirement{},
 		jobs.ApplyCrmRetention{},
 		jobs.SweepPortal{},
