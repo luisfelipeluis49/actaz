@@ -7,7 +7,6 @@ import (
 	"io"
 
 	"go.laravel.com/crypt"
-	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/model"
 	"go.laravel.com/validation"
@@ -81,12 +80,8 @@ func processPortalUpload(r *web.Request, client *portal.AuthenticatedClient, req
 	if err != nil {
 		return err
 	}
-	label, err := crypt.DecryptString(r, req.LabelEncrypted)
-	if err != nil {
-		return err
-	}
 	doc, err := vault.StoreBytes(r, client.Firm.ID, vault.NewDocument{
-		Title: "Portal — " + label, Kind: "other", LegalCaseID: &lc.ID, ContactID: &client.Contact.ID,
+		Title: "Portal — " + req.LabelEncrypted.Value, Kind: "other", LegalCaseID: &lc.ID, ContactID: &client.Contact.ID,
 	}, bytes)
 	if err != nil {
 		return err
@@ -94,7 +89,7 @@ func processPortalUpload(r *web.Request, client *portal.AuthenticatedClient, req
 	if err := model.Update(r, req, db.Values{"vault_document_id": doc.ID, "status": "recebido"}); err != nil {
 		return err
 	}
-	return recordUploadCaptureAndAudit(r, client, req.ID, lc.ID, doc.ID, label)
+	return recordUploadCaptureAndAudit(r, client, req.ID, lc.ID, doc.ID, req.LabelEncrypted.Value)
 }
 
 func recordUploadCaptureAndAudit(r *web.Request, client *portal.AuthenticatedClient, reqID, caseID, docID int64, label string) error {
@@ -146,38 +141,27 @@ func toCaseSummary(c models.LegalCase, summary *string, open int64) pages.Portal
 }
 
 func toReqView(r *web.Request, req models.DocumentRequirement) (pages.PortalDocumentRequestView, error) {
-	label, err := crypt.DecryptString(r, req.LabelEncrypted)
-	if err != nil {
-		return pages.PortalDocumentRequestView{}, err
-	}
-	instr, err := decryptOpt(r, req.PortalInstructionEncrypted)
-	if err != nil {
-		return pages.PortalDocumentRequestView{}, err
-	}
-	msg, err := reqClientMessage(r, req)
-	if err != nil {
-		return pages.PortalDocumentRequestView{}, err
-	}
 	return pages.PortalDocumentRequestView{
-		ID: req.ID, Label: label, ExpectedKindLabel: req.ExpectedKind, Instruction: instr,
-		DueOn: toDatePtr(req.PortalDueOn), StatusLabel: reqStatusLabel(req.Status),
-		ClientMessage: msg, CanUpload: canUploadStatus(req.Status),
+		ID: req.ID, Label: req.LabelEncrypted.Value, ExpectedKindLabel: req.ExpectedKind,
+		Instruction: decryptOpt(req.PortalInstructionEncrypted),
+		DueOn:       req.PortalDueOn, StatusLabel: reqStatusLabel(req.Status),
+		ClientMessage: reqClientMessage(req), CanUpload: canUploadStatus(req.Status),
 	}, nil
 }
 
-func reqClientMessage(r *web.Request, req models.DocumentRequirement) (*string, error) {
+func reqClientMessage(req models.DocumentRequirement) *string {
 	if req.Status != "requer_atencao" && req.Status != "recusado" {
-		return nil, nil
+		return nil
 	}
-	return decryptOpt(r, req.PortalClientMessageEncrypted)
+	return decryptOpt(req.PortalClientMessageEncrypted)
 }
 
-func decryptOpt(r *web.Request, val *string) (*string, error) {
+func decryptOpt(val *crypt.Encrypted[string]) *string {
 	if val == nil {
-		return nil, nil
+		return nil
 	}
-	plain, err := crypt.DecryptString(r, *val)
-	return &plain, err
+	v := val.Value
+	return &v
 }
 
 func canUploadStatus(s string) bool {
@@ -190,8 +174,6 @@ func strVal(s *string) string {
 	}
 	return *s
 }
-
-func toDatePtr(t any) *date.Date { return nil }
 
 func caseStatusLabel(s string) string {
 	switch s {

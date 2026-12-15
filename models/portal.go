@@ -83,27 +83,3 @@ type PortalAuditLog struct {
 
 // TableName is the real table name.
 func (PortalAuditLog) TableName() string { return "portal_audit_logs" }
-
-// DocumentRequirement tracks a case document requested from a client.
-type DocumentRequirement struct {
-	ID                           int64      `json:"id"`
-	FirmID                       int64      `json:"firm_id"`
-	LegalCaseID                  int64      `json:"legal_case_id"`
-	ContactID                    int64      `json:"contact_id"`
-	LabelEncrypted               string     `json:"-"`
-	ExpectedKind                 string     `json:"expected_kind"`
-	Status                       string     `json:"status"`
-	ManualValidation             bool       `json:"manual_validation"`
-	VaultDocumentID              *int64     `json:"vault_document_id"`
-	ReviewNotesEncrypted         *string    `json:"-"`
-	PortalRequested              bool       `json:"portal_requested"`
-	PortalInstructionEncrypted   *string    `json:"-"`
-	PortalDueOn                  *time.Time `json:"portal_due_on"`
-	PortalNotifiedAt             *time.Time `json:"portal_notified_at"`
-	PortalClientMessageEncrypted *string    `json:"-"`
-	CreatedAt                    time.Time  `json:"created_at"`
-	UpdatedAt                    time.Time  `json:"updated_at"`
-}
-
-// TableName is the real table name.
-func (DocumentRequirement) TableName() string { return "document_requirements" }

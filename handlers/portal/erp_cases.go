@@ -244,17 +244,9 @@ func saveRequirementPortal(r *web.Request, lc *models.LegalCase, in RequirementP
 }
 
 func updateReqFields(r *web.Request, req *models.DocumentRequirement, in RequirementPortalInput) error {
-	instr, err := encryptTrimmedOpt(r, in.PortalInstruction)
-	if err != nil {
-		return err
-	}
-	msg, err := encryptTrimmedOpt(r, in.PortalClientMessage)
-	if err != nil {
-		return err
-	}
 	return model.Update(r, req, db.Values{
-		"portal_requested": in.PortalRequested, "portal_instruction_encrypted": instr,
-		"portal_due_on": in.PortalDueOn, "portal_client_message_encrypted": msg,
+		"portal_requested": in.PortalRequested, "portal_instruction_encrypted": encryptedOpt(in.PortalInstruction),
+		"portal_due_on": in.PortalDueOn, "portal_client_message_encrypted": encryptedOpt(in.PortalClientMessage),
 	})
 }
 
@@ -318,16 +310,4 @@ func encryptedOpt(raw *string) *crypt.Encrypted[string] {
 	}
 	enc := crypt.NewEncrypted(trimmed)
 	return &enc
-}
-
-func encryptTrimmedOpt(r *web.Request, raw *string) (*string, error) {
-	if raw == nil {
-		return nil, nil
-	}
-	trimmed := strings.TrimSpace(*raw)
-	if trimmed == "" {
-		return nil, nil
-	}
-	enc, err := crypt.EncryptString(r, trimmed)
-	return &enc, err
 }

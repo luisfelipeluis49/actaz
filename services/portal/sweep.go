@@ -26,13 +26,9 @@ func NotifyDocumentRequest(ctx context.Context, firm models.Firm, contact models
 }
 
 func sendDocReqMail(ctx context.Context, firm models.Firm, contact models.Contact, req *models.DocumentRequirement, portalURL string, mailer Mailer) error {
-	label, err := decryptString(ctx, req.LabelEncrypted)
-	if err != nil {
-		return err
-	}
 	msg := DocumentRequestMail{
 		To: NormalizeEmail(*contact.Email), FirmName: firm.Name, ContactName: contact.Name,
-		DocumentLabel: label, PortalURL: portalURL,
+		DocumentLabel: req.LabelEncrypted.Value, PortalURL: portalURL,
 	}
 	if err := mailer.SendDocumentRequest(ctx, msg); err != nil {
 		return err
