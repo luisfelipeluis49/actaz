@@ -29,3 +29,10 @@ This document tracks temporary stand-ins and deferred capabilities for the DOCS 
 | --- | --- | --- |
 | Stale `sending` signature sweep | `jobs.SweepDocumentObligations` runs `obligations.Sweep` for daily expiration and obligation alerts; the secondary `signing.sweep_stale_sending()` call from Rust awaits the Signatures slice. | DOCS (Signatures) |
 | Daily scheduler registration | `jobs.SweepDocumentObligations` is registered in `bootstrap.Options().Jobs` (`document_obligations.sweep`); cron schedule wiring (`11:00` UTC) awaits the Go scheduler/worker cutover. | Platform / Scheduler |
+
+## Slice 4 — Document Templates & Clauses (`Modelos`, Issue #287)
+
+| Area | Stand-in / Current State | Target Slice / Owner |
+| --- | --- | --- |
+| LGPD contact erasure & export callers | `support/vault.PurgeCase` and `support/vault.EraseDocumentAndVersions` already scrub `document_generations.values_encrypted` + `scrubbed_at`, and `support/sealed.Rotate` re-wraps `document_generations.values_encrypted`. The `/adm/lgpd/{id}/decisao-eliminacao` HTTP flow and full contact LGPD export ZIP (`document_generations` summary) await the Platform LGPD Requests wave. | PLATFORM (LGPD Requests) |
+| Electronic signatures (`signatures.rs`) | Signing workflows (`POST /erp/juridico/assinaturas*`, provider webhooks, ZapSign sync, and signature status badges) remain deferred to the Signatures slice. | DOCS (Signatures) |
