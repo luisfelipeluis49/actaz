@@ -154,3 +154,8 @@ func AddMonthsCC132(d date.Date, months int) date.Date {
 
 	return date.Date{Year: year, Month: month, Day: lastDay}.AddDays(1)
 }
+
+// AddYearsCC132 shifts d by years under Civil Code art. 132 §3º.
+func AddYearsCC132(d date.Date, years int) date.Date {
+	return AddMonthsCC132(d, years*12)
+}

@@ -20,3 +20,6 @@ func NotFound() error { return &web.Error{Status: http.StatusNotFound} }
 
 // Forbidden is a 403.
 func Forbidden() error { return &web.Error{Status: http.StatusForbidden} }
+
+// Conflict is a 409 for stale-revision optimistic locking failures.
+func Conflict(message string) error { return &web.Error{Status: http.StatusConflict, Message: message} }
