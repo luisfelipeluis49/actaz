@@ -62,7 +62,7 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `src/services/crm_conflicts/matching.rs` | 82 | `normalizes_names_without_turning_suffixes_into_names` | CRM | domain |  | `services/crmconflicts/matching_test.go::TestNormalizesNamesWithoutTurningSuffixesIntoNames` |
 | `src/services/crm_conflicts/matching.rs` | 92 | `identifiers_match_even_when_names_differ` | CRM | domain |  | `services/crmconflicts/matching_test.go::TestIdentifiersMatchEvenWhenNamesDiffer` |
 | `src/services/crm_conflicts/matching.rs` | 102 | `sealed_name_similarity_obeys_the_postgres_threshold` | CRM | domain |  | `services/crmconflicts/matching_test.go::TestSealedNameSimilarityObeysThePostgresThreshold` |
-| `src/services/crm_conflicts/mod.rs` | 609 | `sealing_after_candidate_load_redacts_before_disclosure` | CRM | domain |  | |
+| `src/services/crm_conflicts/mod.rs` | 609 | `sealing_after_candidate_load_redacts_before_disclosure` | CRM | domain |  | `services/crmconflicts/disclose_test.go::TestSealingAfterCandidateLoadRedactsBeforeDisclosure` |
 | `src/services/db_role_check.rs` | 143 | `all_sixteen_attribute_combinations_have_a_verdict` | PLATFORM | domain |  | |
 | `src/services/db_role_check.rs` | 150 | `named_cases` | PLATFORM | domain |  | |
 | `src/services/db_role_check.rs` | 164 | `only_serving_counts_as_http` | PLATFORM | domain |  | |
@@ -357,31 +357,31 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/court_credentials.rs` | 289 | `updating_keeps_login_password_and_notes_when_left_blank` | LAW-CASES | contract | `tests/feature/court_credentials_test.go::TestUpdatingKeepsLoginPasswordAndNotesWhenLeftBlank` |  |
 | `tests/court_credentials.rs` | 329 | `a_password_is_required_when_creating` | LAW-CASES | 422 | `tests/feature/court_credentials_test.go::TestAPasswordIsRequiredWhenCreating` |  |
 | `tests/court_credentials.rs` | 346 | `the_vault_link_is_only_offered_to_profiles_that_may_open_it` | LAW-CASES | RBAC 403 | contract | |
-| `tests/crm_conflicts.rs` | 64 | `win_requires_clearance_for_each_current_hit` | CRM | RBAC 403 | contract | |
-| `tests/crm_conflicts.rs` | 146 | `matching_is_firm_scoped_and_editor_is_legal_triage` | CRM | RBAC 403 | IDOR, contract | |
-| `tests/crm_conflicts.rs` | 192 | `checks_cnpj_and_similarity_and_supports_exact_only_fallback` | CRM | contract |  | |
-| `tests/crm_conflicts.rs` | 252 | `screens_between_two_leads_in_each_direction` | CRM | contract |  | |
-| `tests/crm_conflicts.rs` | 281 | `sealed_case_hits_reuse_visibility_and_stay_redacted_in_win_errors` | CRM | contract |  | |
-| `tests/crm_conflicts.rs` | 329 | `clearance_evidence_is_encrypted_and_append_only` | CRM | RBAC 403 | 422 | |
-| `tests/crm_conflicts.rs` | 390 | `rotates_conflict_evidence_without_changing_audit_fingerprints` | CRM | domain |  | |
-| `tests/crm_conflicts.rs` | 439 | `responsible_lawyer_clears_only_visible_hits` | CRM | contract |  | |
-| `tests/crm_conflicts.rs` | 537 | `opposing_parties_still_block_after_a_win_or_loss` | CRM | contract |  | |
-| `tests/crm_conflicts.rs` | 589 | `closed_opportunities_reject_party_changes` | CRM | contract |  | |
-| `tests/crm_conflicts.rs` | 631 | `matches_secondary_cnpj_in_reverse_screening` | CRM | contract |  | |
-| `tests/crm_conflicts.rs` | 656 | `short_names_only_match_exactly` | CRM | contract |  | |
-| `tests/crm_conflicts.rs` | 686 | `incomplete_screening_blocks_win_and_audits_without_partial_hits` | CRM | contract |  | |
-| `tests/crm_conflicts.rs` | 718 | `reassignment_invalidates_the_previous_lawyers_clearance_authority` | CRM | RBAC 403 | contract | |
-| `tests/crm_dedupe.rs` | 65 | `duplicate_form_preserves_response_and_stores_evidence` | CRM | contract |  | |
-| `tests/crm_dedupe.rs` | 115 | `chatbot_matches_phone_and_email_wins_over_phone` | CRM | contract |  | |
-| `tests/crm_dedupe.rs` | 185 | `matching_is_tenant_scoped_and_excludes_ineligible_contacts` | CRM | contract |  | |
-| `tests/crm_dedupe.rs` | 247 | `simultaneous_submissions_create_one_lead` | CRM | contract |  | |
-| `tests/crm_dedupe.rs` | 271 | `merge_moves_evidence_preserves_target_and_keeps_oldest_series` | CRM | contract |  | |
-| `tests/crm_dedupe.rs` | 372 | `merge_checks_firm_role_and_client_direction` | CRM | RBAC 403 | IDOR, 422, contract | |
-| `tests/crm_dedupe.rs` | 411 | `merge_refuses_finance_records_and_names_the_blocking_kind` | CRM | 422 |  | |
-| `tests/crm_dedupe.rs` | 440 | `merge_refuses_case_fee_agreements_and_names_the_blocking_kind` | CRM | 422 |  | |
-| `tests/crm_dedupe.rs` | 489 | `phone_match_records_consent_for_submitted_email` | CRM | contract |  | |
-| `tests/crm_dedupe.rs` | 530 | `won_opportunity_excludes_a_lead_with_an_open_opportunity` | CRM | contract |  | |
-| `tests/crm_dedupe.rs` | 558 | `merge_moves_whatsapp_threads_messages_portal_access_and_capture_entries` | CRM | contract |  | |
+| `tests/crm_conflicts.rs` | 64 | `win_requires_clearance_for_each_current_hit` | CRM | RBAC 403 | contract | `tests/feature/crm_conflicts_test.go::TestWinRequiresClearanceForEachCurrentHit` |
+| `tests/crm_conflicts.rs` | 146 | `matching_is_firm_scoped_and_editor_is_legal_triage` | CRM | RBAC 403 | IDOR, contract | `tests/feature/crm_conflicts_test.go::TestMatchingIsFirmScopedAndEditorIsLegalTriage` |
+| `tests/crm_conflicts.rs` | 192 | `checks_cnpj_and_similarity_and_supports_exact_only_fallback` | CRM | contract |  | `tests/feature/crm_conflicts_test.go::TestChecksCNPJAndSimilarityAndSupportsExactOnlyFallback` |
+| `tests/crm_conflicts.rs` | 252 | `screens_between_two_leads_in_each_direction` | CRM | contract |  | `tests/feature/crm_conflicts_test.go::TestScreensBetweenTwoLeadsInEachDirection` |
+| `tests/crm_conflicts.rs` | 281 | `sealed_case_hits_reuse_visibility_and_stay_redacted_in_win_errors` | CRM | contract |  | `tests/feature/crm_conflicts_test.go::TestSealedCaseHitsReuseVisibilityAndStayRedactedInWinErrors` |
+| `tests/crm_conflicts.rs` | 329 | `clearance_evidence_is_encrypted_and_append_only` | CRM | RBAC 403 | 422 | `tests/feature/crm_conflicts_test.go::TestClearanceEvidenceIsEncryptedAndAppendOnly` |
+| `tests/crm_conflicts.rs` | 390 | `rotates_conflict_evidence_without_changing_audit_fingerprints` | CRM | domain |  | `tests/feature/crm_conflicts_test.go::TestRotatesConflictEvidenceWithoutChangingAuditFingerprints` |
+| `tests/crm_conflicts.rs` | 439 | `responsible_lawyer_clears_only_visible_hits` | CRM | contract |  | `tests/feature/crm_conflicts_test.go::TestResponsibleLawyerClearsOnlyVisibleHits` |
+| `tests/crm_conflicts.rs` | 537 | `opposing_parties_still_block_after_a_win_or_loss` | CRM | contract |  | `tests/feature/crm_conflicts_test.go::TestOpposingPartiesStillBlockAfterAWinOrLoss` |
+| `tests/crm_conflicts.rs` | 589 | `closed_opportunities_reject_party_changes` | CRM | contract |  | `tests/feature/crm_conflicts_test.go::TestClosedOpportunitiesRejectPartyChanges` |
+| `tests/crm_conflicts.rs` | 631 | `matches_secondary_cnpj_in_reverse_screening` | CRM | contract |  | `tests/feature/crm_conflicts_test.go::TestMatchesSecondaryCNPJInReverseScreening` |
+| `tests/crm_conflicts.rs` | 656 | `short_names_only_match_exactly` | CRM | contract |  | `tests/feature/crm_conflicts_test.go::TestShortNamesOnlyMatchExactly` |
+| `tests/crm_conflicts.rs` | 686 | `incomplete_screening_blocks_win_and_audits_without_partial_hits` | CRM | contract |  | `tests/feature/crm_conflicts_test.go::TestIncompleteScreeningBlocksWinAndAuditsWithoutPartialHits` |
+| `tests/crm_conflicts.rs` | 718 | `reassignment_invalidates_the_previous_lawyers_clearance_authority` | CRM | RBAC 403 | contract | `tests/feature/crm_conflicts_test.go::TestReassignmentInvalidatesThePreviousLawyersClearanceAuthority` |
+| `tests/crm_dedupe.rs` | 65 | `duplicate_form_preserves_response_and_stores_evidence` | CRM | contract |  | `tests/feature/crm_dedupe_test.go::TestDuplicateFormPreservesResponseAndStoresEvidence` |
+| `tests/crm_dedupe.rs` | 115 | `chatbot_matches_phone_and_email_wins_over_phone` | CRM | contract |  | `tests/feature/crm_dedupe_test.go::TestChatbotMatchesPhoneAndEmailWinsOverPhone` |
+| `tests/crm_dedupe.rs` | 185 | `matching_is_tenant_scoped_and_excludes_ineligible_contacts` | CRM | contract |  | `tests/feature/crm_dedupe_test.go::TestMatchingIsTenantScopedAndExcludesIneligibleContacts` |
+| `tests/crm_dedupe.rs` | 247 | `simultaneous_submissions_create_one_lead` | CRM | contract |  | `tests/feature/crm_dedupe_test.go::TestSimultaneousSubmissionsCreateOneLead` |
+| `tests/crm_dedupe.rs` | 271 | `merge_moves_evidence_preserves_target_and_keeps_oldest_series` | CRM | contract |  | `tests/feature/crm_dedupe_test.go::TestMergeMovesEvidencePreservesTargetAndKeepsOldestSeries` |
+| `tests/crm_dedupe.rs` | 372 | `merge_checks_firm_role_and_client_direction` | CRM | RBAC 403 | IDOR, 422, contract | `tests/feature/crm_dedupe_test.go::TestMergeChecksFirmRoleAndClientDirection` |
+| `tests/crm_dedupe.rs` | 411 | `merge_refuses_finance_records_and_names_the_blocking_kind` | CRM | 422 |  | `tests/feature/crm_dedupe_test.go::TestMergeRefusesFinanceRecordsAndNamesTheBlockingKind` |
+| `tests/crm_dedupe.rs` | 440 | `merge_refuses_case_fee_agreements_and_names_the_blocking_kind` | CRM | 422 |  | `tests/feature/crm_dedupe_test.go::TestMergeRefusesCaseFeeAgreementsAndNamesTheBlockingKind` |
+| `tests/crm_dedupe.rs` | 489 | `phone_match_records_consent_for_submitted_email` | CRM | contract |  | `tests/feature/crm_dedupe_test.go::TestPhoneMatchRecordsConsentForSubmittedEmail` |
+| `tests/crm_dedupe.rs` | 530 | `won_opportunity_excludes_a_lead_with_an_open_opportunity` | CRM | contract |  | `tests/feature/crm_dedupe_test.go::TestWonOpportunityExcludesALeadWithAnOpenOpportunity` |
+| `tests/crm_dedupe.rs` | 558 | `merge_moves_whatsapp_threads_messages_portal_access_and_capture_entries` | CRM | contract |  | `tests/feature/crm_dedupe_test.go::TestMergeMovesWhatsappThreadsMessagesPortalAccessAndCaptureEntries` |
 | `tests/crm_fee_engine.rs` | 17 | `ced_arts_49_50_gemini_examples_and_inclusive_boundaries` | CRM | domain |  | `support/fees/fees_test.go::TestCedArts4950GeminiExamplesAndInclusiveBoundaries` |
 | `tests/crm_fee_engine.rs` | 33 | `eoab_art_22_calculates_all_six_modes_and_rounds_half_a_cent_up` | CRM | domain |  | `support/fees/fees_test.go::TestEoabArt22CalculatesAllSixModesAndRoundsHalfACentUp` |
 | `tests/crm_fee_engine.rs` | 58 | `ced_arts_30_48_49_50_money_minimum_and_practice_findings` | CRM | domain |  | `support/fees/fees_test.go::TestCedArts30484950MoneyMinimumAndPracticeFindings` |
@@ -407,14 +407,14 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/crm_intake_checklists.rs` | 128 | `intake_checklist_status_and_rule_six_permissions` | CRM | RBAC 403 | 422, contract | `tests/feature/crm_intake_checklists_test.go::TestIntakeChecklistStatusAndRuleSixPermissions` |
 | `tests/crm_intake_checklists.rs` | 209 | `intake_checklists_scope_route_ids_before_validation` | CRM | IDOR | contract | `tests/feature/crm_intake_checklists_test.go::TestIntakeChecklistsScopeRouteIdsBeforeValidation` |
 | `tests/crm_intake_checklists.rs` | 260 | `intake_checklist_warns_on_win_without_blocking_conversion` | CRM | contract |  | `tests/feature/crm_intake_checklists_test.go::TestIntakeChecklistWarnsOnWinWithoutBlockingConversion` |
-| `tests/crm_proposals.rs` | 94 | `ced_art_48_and_eoab_arts_22_to_24a_block_missing_terms_and_oab` | CRM | 422 | contract | |
-| `tests/crm_proposals.rs` | 130 | `ced_art_48_and_cc_art_132_issue_snapshot_confirmations_acceptance_and_revision` | CRM | IDOR | 422, contract | |
-| `tests/crm_proposals.rs` | 253 | `cc_arts_427_428_expire_after_last_local_day_and_log_once` | CRM | 422 | contract | |
-| `tests/crm_proposals.rs` | 301 | `eoab_art_1_gates_pricing_drafts_and_issuance_and_hides_cross_firm_before_validation` | CRM | RBAC 403 | IDOR, contract | |
-| `tests/crm_proposals.rs` | 433 | `ced_arts_48_50_template_and_minimum_settings_use_a_copy_and_current_review` | CRM | 422 | contract | |
-| `tests/crm_proposals.rs` | 532 | `proposal_validation_does_not_flash_fee_payloads` | CRM | 422 |  | |
-| `tests/crm_proposals.rs` | 551 | `issuance_applies_gemini_examples_and_requires_client_and_sucumbencia_clause` | CRM | 422 | contract | |
-| `tests/crm_proposals.rs` | 633 | `rotates_proposal_ciphertext_and_restores_issued_version_guard` | CRM | domain |  | |
+| `tests/crm_proposals.rs` | 94 | `ced_art_48_and_eoab_arts_22_to_24a_block_missing_terms_and_oab` | CRM | 422 | contract | `tests/feature/crm_proposals_test.go::TestCedArt48AndEoabArts22To24aBlockMissingTermsAndOab` |
+| `tests/crm_proposals.rs` | 130 | `ced_art_48_and_cc_art_132_issue_snapshot_confirmations_acceptance_and_revision` | CRM | IDOR | 422, contract | `tests/feature/crm_proposals_test.go::TestCedArt48AndCcArt132IssueSnapshotConfirmationsAcceptanceAndRevision` |
+| `tests/crm_proposals.rs` | 253 | `cc_arts_427_428_expire_after_last_local_day_and_log_once` | CRM | 422 | contract | `tests/feature/crm_proposals_test.go::TestCcArts427428ExpireAfterLastLocalDayAndLogOnce` |
+| `tests/crm_proposals.rs` | 301 | `eoab_art_1_gates_pricing_drafts_and_issuance_and_hides_cross_firm_before_validation` | CRM | RBAC 403 | IDOR, contract | `tests/feature/crm_proposals_test.go::TestEoabArt1GatesPricingDraftsAndIssuanceAndHidesCrossFirmBeforeValidation` |
+| `tests/crm_proposals.rs` | 433 | `ced_arts_48_50_template_and_minimum_settings_use_a_copy_and_current_review` | CRM | 422 | contract | `tests/feature/crm_proposals_test.go::TestCedArts4850TemplateAndMinimumSettingsUseACopyAndCurrentReview` |
+| `tests/crm_proposals.rs` | 532 | `proposal_validation_does_not_flash_fee_payloads` | CRM | 422 |  | `tests/feature/crm_proposals_test.go::TestProposalValidationDoesNotFlashFeePayloads` |
+| `tests/crm_proposals.rs` | 551 | `issuance_applies_gemini_examples_and_requires_client_and_sucumbencia_clause` | CRM | 422 | contract | `tests/feature/crm_proposals_test.go::TestIssuanceAppliesGeminiExamplesAndRequiresClientAndSucumbenciaClause` |
+| `tests/crm_proposals.rs` | 633 | `rotates_proposal_ciphertext_and_restores_issued_version_guard` | CRM | domain |  | `tests/feature/crm_proposals_test.go::TestRotatesProposalCiphertextAndRestoresIssuedVersionGuard` |
 | `tests/crm_reports.rs` | 122 | `reports_are_admin_only` | CRM | RBAC 403 | contract | |
 | `tests/crm_reports.rs` | 141 | `live_and_retained_rows_sum_per_dimension` | CRM | contract |  | |
 | `tests/crm_reports.rs` | 228 | `cohort_is_the_creation_month` | CRM | contract |  | |

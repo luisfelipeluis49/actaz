@@ -55,4 +55,4 @@ func registerHooks() {
 // the case is sealed (ADR 0014): a rejected form must not copy it into the
 // session as old input. The pages keep their own form state, so no page needs
 // the flash.
-var sealedTextFields = []string{"title", "case_number", "subject", "opposing_party", "description"}
+var sealedTextFields = []string{"title", "case_number", "subject", "opposing_party", "description", "terms", "pricing"}
