@@ -101,7 +101,9 @@ func apply(ctx context.Context, r *web.Request, row *models.LegalCase, a attribu
 	if err := afterWrite(ctx, r, &before, after, sealed); err != nil {
 		return err
 	}
-
+	if err := cancelLinkedFollowUps(ctx, after.FirmID, after.ContactID); err != nil {
+		return err
+	}
 	return logChanges(ctx, models.CurrentUser(r).ID, &before, after)
 }
 
