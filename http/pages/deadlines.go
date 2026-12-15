@@ -1,6 +1,8 @@
 package pages
 
 import (
+	"time"
+
 	"go.laravel.com/date"
 
 	"github.com/luisfelipeluis49/actaz/models"
@@ -80,3 +82,65 @@ type DeadlineCreate struct {
 
 // Component is the page file under resources/js/pages.
 func (DeadlineCreate) Component() string { return "Erp/Law/Deadlines/Create" }
+
+// DeadlineDetail is the deadline shown on Erp/Law/Deadlines/Show.
+type DeadlineDetail struct {
+	ID                int64                  `json:"id"`
+	Title             string                 `json:"title"`
+	Kind              string                 `json:"kind"`
+	SubstantiveNature *deadlines.Nature      `json:"substantive_nature"`
+	LegalCaseID       int64                  `json:"legal_case_id"`
+	CaseTitle         string                 `json:"case_title"`
+	CaseNumber        *string                `json:"case_number"`
+	AssigneeID        *int64                 `json:"assignee_id"`
+	AssigneeName      *string                `json:"assignee_name"`
+	SoftDeadline      date.Date              `json:"soft_deadline"`
+	FatalDeadline     date.Date              `json:"fatal_deadline"`
+	WorkflowStatus    models.WorkflowStatus  `json:"workflow_status"`
+	CancelledOn       *date.Date             `json:"cancelled_on"`
+	Calculation       *deadlines.Calculation `json:"calculation"`
+}
+
+// ProofRow is one filing proof on Erp/Law/Deadlines/Show.
+type ProofRow struct {
+	ID                 int64      `json:"id"`
+	ProtocolNumber     string     `json:"protocol_number"`
+	FiledAt            time.Time  `json:"filed_at"`
+	UploadedByID       *int64     `json:"uploaded_by_id"`
+	Size               int64      `json:"size"`
+	Mime               string     `json:"mime"`
+	Sha256             string     `json:"sha256"`
+	ReviewStatus       *string    `json:"review_status"`
+	ReviewedByID       *int64     `json:"reviewed_by_id"`
+	ReviewedAt         *time.Time `json:"reviewed_at"`
+	ReturnReason       *string    `json:"return_reason"`
+	CreatedAt          time.Time  `json:"created_at"`
+	UploadedByName     *string    `json:"uploaded_by_name"`
+	ReviewedByName     *string    `json:"reviewed_by_name"`
+	DownloadURL        string     `json:"download_url"`
+	AfterFatalDeadline bool       `json:"after_fatal_deadline"`
+}
+
+// DeadlineAbilities describes the workflow actions offered to the current user.
+type DeadlineAbilities struct {
+	Assign  bool `json:"assign"`
+	Start   bool `json:"start"`
+	File    bool `json:"file"`
+	Check   bool `json:"check"`
+	IsFiler bool `json:"is_filer"`
+}
+
+// DeadlineShow is the props of `Erp/Law/Deadlines/Show`.
+type DeadlineShow struct {
+	Firm              models.Firm         `json:"firm"`
+	Deadline          DeadlineDetail      `json:"deadline"`
+	Proofs            []ProofRow          `json:"proofs"`
+	Assignable        []team.MemberOption `json:"assignable"`
+	Abilities         DeadlineAbilities   `json:"abilities"`
+	Today             date.Date           `json:"today"`
+	Warning           *string             `json:"warning"`
+	MaxProofKilobytes int                 `json:"max_proof_kilobytes"`
+}
+
+// Component is the page file under resources/js/pages.
+func (DeadlineShow) Component() string { return "Erp/Law/Deadlines/Show" }

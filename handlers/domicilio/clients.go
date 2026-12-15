@@ -17,7 +17,7 @@ import (
 	"github.com/luisfelipeluis49/actaz/models"
 	"github.com/luisfelipeluis49/actaz/policies"
 	"github.com/luisfelipeluis49/actaz/services"
-	"github.com/luisfelipeluis49/actaz/support/brdocs"
+	"github.com/luisfelipeluis49/actaz/support/brdocuments"
 	"github.com/luisfelipeluis49/actaz/support/team"
 	"github.com/luisfelipeluis49/actaz/support/tenancy"
 )
@@ -197,7 +197,7 @@ func validateNewClientData(ctx context.Context, firmID, contactID int64, rawCNPJ
 	if err != nil || !exists {
 		return "", contactErrOrRefuse(err)
 	}
-	cnpj, ok := brdocs.ParseCNPJ(rawCNPJ)
+	cnpj, ok := brdocuments.ParseCNPJ(rawCNPJ)
 	if !ok {
 		return "", refuse("cnpj", "CNPJ inválido: confira os dígitos verificadores.")
 	}
@@ -290,7 +290,7 @@ func buildRepresentativeRows(ctx context.Context, firmID int64, reps []models.Do
 			return nil, err
 		}
 		rows = append(rows, pages.DomicilioRepresentativeRow{
-			ID: rep.ID, UserID: rep.UserID, Name: names[rep.UserID], CPF: brdocs.MaskCPF(rep.CPFHint), Active: active,
+			ID: rep.ID, UserID: rep.UserID, Name: names[rep.UserID], CPF: brdocuments.MaskCPF(rep.CPFHint), Active: active,
 		})
 	}
 

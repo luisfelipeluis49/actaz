@@ -28,6 +28,15 @@ func CanEraseContact(ctx context.Context) bool {
 	return member != nil && slices.Contains(legalProfiles, member.Profile.Name)
 }
 
+// ViewCrmConflictRecords allows Administrators to view retained CRM conflict records.
+func ViewCrmConflictRecords() auth.Ability[models.User] {
+	return func(ctx context.Context, _ *models.User) error {
+		member := tenancy.From(ctx)
+
+		return auth.Allow(member != nil && member.Profile.Name == models.ProfileAdministrator)
+	}
+}
+
 // ManageFunnel allows moving non-lawyer-only funnel cards.
 func ManageFunnel() auth.Ability[models.User] {
 	return func(ctx context.Context, user *models.User) error {
@@ -161,5 +170,25 @@ func ManageDistribution() auth.Ability[models.User] {
 		member := tenancy.From(ctx)
 
 		return auth.Allow(member != nil && member.Profile.Name == models.ProfileAdministrator)
+	}
+}
+
+// SetAssistant allows an Administrator or the opportunity's responsible
+// AutonomousLawyer to assign or clear its supervised assistant.
+func SetAssistant(opportunity *models.Opportunity) auth.Ability[models.User] {
+	return func(ctx context.Context, _ *models.User) error {
+		if !inCurrentFirm(ctx, opportunity.FirmID) {
+			return auth.DenyAsNotFound()
+		}
+		member := tenancy.From(ctx)
+		if member == nil {
+			return auth.Allow(false)
+		}
+		if member.Profile.Name == models.ProfileAdministrator {
+			return nil
+		}
+
+		return auth.Allow(member.Profile.Name == models.ProfileAutonomousLawyer &&
+			opportunity.ResponsibleMemberID != nil && *opportunity.ResponsibleMemberID == member.Membership.ID)
 	}
 }

@@ -98,6 +98,27 @@ func CourtsOrdered(ctx context.Context) ([]Court, error) {
 	return model.Query[Court]().OrderBy("segment").OrderBy("tribunal_code").Get(ctx)
 }
 
+// FindOrCreateComarca returns the comarca of court keyed by externalCode,
+// creating it on first use (TJSP municipality code, #25).
+func FindOrCreateComarca(ctx context.Context, court *Court, name, externalCode string) (CourtUnit, error) {
+	existing, err := model.Query[CourtUnit]().
+		WhereEq("court_id", court.ID).
+		WhereEq("external_code", externalCode).
+		First(ctx)
+	if err == nil {
+		return existing, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return CourtUnit{}, err
+	}
+	unit := CourtUnit{CourtID: court.ID, Kind: "comarca", Name: name, ExternalCode: &externalCode}
+	if err := model.Create(ctx, &unit); err != nil {
+		return CourtUnit{}, err
+	}
+
+	return unit, nil
+}
+
 // UnitChain is the unit named in the reference and all its ancestors, when it
 // belongs to the court.
 func UnitChain(ctx context.Context, court *Court, ref courtref.Ref) ([]CourtUnit, error) {

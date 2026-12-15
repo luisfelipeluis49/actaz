@@ -1,6 +1,7 @@
 package feature_test
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 
@@ -95,6 +96,7 @@ func TestCancellingRequiresAReasonAndClosesTheDeadline(t *testing.T) {
 	}
 	wantReasonNotLogged(t, w)
 	wantGoneFromOpenList(t, w)
+	wantClosedToWorkflow(t, w)
 }
 
 // wantReasonNotLogged: the free-text reason may describe a sealed case.
@@ -120,6 +122,22 @@ func wantGoneFromOpenList(t *testing.T, w reviewWorld) {
 	}
 	if got := res.Prop[[]any]("publication_reviews"); len(got) != 0 {
 		t.Errorf("%d pending reviews", len(got))
+	}
+}
+
+func wantClosedToWorkflow(t *testing.T, w reviewWorld) {
+	t.Helper()
+
+	w.admin.Client().Post(fmt.Sprintf("/erp/juridico/prazos/%d/inicio", w.deadline.ID), nil).
+		AssertInvalidMessage("workflow", "Este prazo foi cancelado e não admite mais andamento.")
+	show := w.admin.Client().Get(fmt.Sprintf("/erp/juridico/prazos/%d", w.deadline.ID)).AssertOK()
+	if show.Prop[*string]("deadline.cancelled_on") == nil {
+		t.Error("expected deadline.cancelled_on to be set")
+	}
+	for _, key := range []string{"abilities.assign", "abilities.start", "abilities.file", "abilities.check"} {
+		if show.Prop[bool](key) {
+			t.Errorf("expected %s to be false on cancelled deadline", key)
+		}
 	}
 }
 

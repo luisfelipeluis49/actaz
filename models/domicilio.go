@@ -12,7 +12,7 @@ import (
 	"go.laravel.com/date"
 	"go.laravel.com/model"
 
-	"github.com/luisfelipeluis49/actaz/support/brdocs"
+	"github.com/luisfelipeluis49/actaz/support/brdocuments"
 )
 
 // Domicílio Judicial Eletrônico permissions (#82).
@@ -107,7 +107,7 @@ func (c *DomicilioClient) ChecklistComplete() bool {
 }
 
 // FormattedCNPJ returns the CNPJ formatted with punctuation.
-func (c *DomicilioClient) FormattedCNPJ() string { return brdocs.FormatCNPJ(c.CNPJ) }
+func (c *DomicilioClient) FormattedCNPJ() string { return brdocuments.FormatCNPJ(c.CNPJ) }
 
 // DisplayName returns "Razão Social / CNPJ XX.XXX.XXX/XXXX-XX".
 func (c *DomicilioClient) DisplayName() string {

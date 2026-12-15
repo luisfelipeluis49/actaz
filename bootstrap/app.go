@@ -18,6 +18,7 @@ import (
 	"github.com/luisfelipeluis49/actaz/resources"
 	"github.com/luisfelipeluis49/actaz/routes"
 	"github.com/luisfelipeluis49/actaz/services"
+	"github.com/luisfelipeluis49/actaz/services/portal"
 	"github.com/luisfelipeluis49/actaz/support/docvalidation"
 	"github.com/luisfelipeluis49/actaz/support/legalcase"
 	"github.com/luisfelipeluis49/actaz/support/vault"
@@ -49,17 +50,22 @@ func Options() laravel.Options {
 func registeredJobs() []any {
 	return []any{
 		jobs.CheckTribunalFreshness{},
+		jobs.ImportTJSPCalendar{},
 		jobs.ReconcileCadernos{},
 		jobs.SweepDocumentObligations{},
 		jobs.SweepFollowUps{},
 		jobs.SyncDomicilio{},
 		jobs.ValidateDocumentRequirement{},
+		jobs.ApplyCrmRetention{},
+		jobs.SweepPortal{},
 	}
 }
 
 func registerHooks() {
 	registerHooksOnce.Do(func() {
 		legalcase.OnSealChange(vault.ResealForCase)
+		legalcase.OnSealChange(portal.OnCaseSealChange)
+		legalcase.OnPortalReset(portal.DisableForCase)
 		legalcase.OnSealChange(docvalidation.ScrubForCaseOnSeal)
 		docvalidation.RegisterDispatcher(jobs.DispatchValidateDocument)
 	})

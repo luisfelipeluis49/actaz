@@ -139,6 +139,16 @@ func registerDeadlineRoutes(route *routing.Router) {
 	route.Get("/erp/juridico/prazos/novo", deadlines.Create)
 	route.Get("/erp/juridico/prazos/calculo", deadlines.Preview)
 	route.Post("/erp/juridico/prazos", deadlines.Store)
+	route.Get("/erp/juridico/prazos/{id}", deadlines.Show)
+	route.Post("/erp/juridico/prazos/{id}/atribuicao", deadlines.Assign)
+	route.Post("/erp/juridico/prazos/{id}/inicio", deadlines.Start)
+	route.Post("/erp/juridico/prazos/{id}/protocolo", deadlines.File).
+		Limits(web.Limits{Uploads: 6 << 20}).
+		Middleware(secureupload.CSRF{})
+	route.Post("/erp/juridico/prazos/{id}/conclusao", deadlines.Complete)
+	route.Post("/erp/juridico/prazos/{id}/devolucao", deadlines.Return)
+	route.Get("/erp/juridico/prazos/{id}/{sub}/{proof_id}", deadlines.ShowProof).
+		Where("sub", routing.In("comprovantes"))
 }
 
 func registerCourtEventRoutes(route *routing.Router) {

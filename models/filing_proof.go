@@ -1,10 +1,15 @@
 package models
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
 
-// Filing proof upload limits and accepted MIME types.
+// Filing proof upload limits and review statuses.
 const (
 	ProofMaxKilobytes = 5 * 1024
+	ReviewApproved    = "approved"
+	ReviewReturned    = "returned"
 )
 
 // FilingProof is a deadline filing receipt (comprovante de protocolo, #29).
@@ -35,3 +40,17 @@ type FilingProof struct {
 
 // TableName is `filing_proofs`.
 func (FilingProof) TableName() string { return "filing_proofs" }
+
+// DownloadName is the sanitized attachment filename for a filing proof.
+func (p FilingProof) DownloadName() string {
+	ext := map[string]string{
+		"application/pdf": "pdf",
+		"image/jpeg":      "jpg",
+		"image/png":       "png",
+	}[p.Mime]
+	if ext == "" {
+		ext = "bin"
+	}
+
+	return fmt.Sprintf("comprovante-protocolo-%d-%d.%s", p.DeadlineID, p.ID, ext)
+}

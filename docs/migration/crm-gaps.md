@@ -44,7 +44,7 @@ Routes done and registered under `routes/crm.go` + `routes/web.go`:
 Supporting pieces ported: `models/crm_checklists.go`, `models/portal.go`, `events/crm.go` (`OpportunityStageChanged`, `OpportunityWon`, `OpportunityLost`), `listeners/activitylog/crm.go` follow-up cancellation listeners on reply/win/loss, `services/crmcapture/revoke.go` & `site.go` (`SiteCapturer`), `services/crmretention/due.go`, `services/crmconflicts/` conflict screening engine, `http/pages/crm_detail.go` & `crm_funnel.go`, and `tests/feature/crm_funnel_*.go`, `crm_intake_checklists_test.go`, `crm_contact_detail_test.go`, `crm_interactions_test.go`.
 
 Still to do in CRM / related slices:
-- `client_portal` (6), `crm_retention` jobs/commands/erasure (22), `crm_supervision` (20), `channel_capture` (8). Total remaining: 56 of 155 CRM rows (plus 8 CRM rows from `tenancy_and_rbac.rs` already ported in `crm_contact_detail_test.go` and `crm_interactions_test.go`).
+- `client_portal` (6), `channel_capture` (8). Total remaining: 14 of 155 CRM rows (plus 8 CRM rows from `tenancy_and_rbac.rs` already ported in `crm_contact_detail_test.go` and `crm_interactions_test.go`).
 
 ## Slice 4 (conflicts, dedupe/merge, proposals — branch feat/279-crm-dedupe-conflicts-proposals)
 
@@ -71,6 +71,31 @@ Supporting pieces ported: `services/crmfollowups.Sweep` (with `SweepLockKey` adv
 Deferred cross-module boundary in Slice 5: `TestRetentionErasureIsCountedOnce` simulates the `crm_retention` erasure/sweep transition (`opportunities` deletion + `crm_funnel_aggregates` insertion) until the `crm_retention` slice is ported.
 
 Deviations and gaps so far: the list filters drop an invalid `type` value instead of answering 422 (`r.Query` is lenient); `Authorize` of the triage form runs before validation, so a member without the permission gets 403, not 422; `support/exportguard` and `support/consent` are new shared helpers (the consent JSON is copied from `resources/consent/`, to be removed at cutover).
+
+## Slice 6 (CRM supervision, CRM retention, `brdocs` → `brdocuments` consolidation — branch feat/279-crm-supervision-retention)
+
+Routes done and registered under `routes/crm.go` + `routes/web.go`:
+- Supervision (`handlers/crmfunnel/assistant.go`, `handlers/members/profile.go`): `PUT /erp/crm/oportunidades/{id}/assistente`, `PATCH /adm/users/{member_id}`.
+- Retention & conflict records (`handlers/crmcontacts/retention.go`): `POST /erp/crm/contatos/{id}/eliminacao`, `GET /erp/crm/registros-de-conflito`, `GET /erp/crm/registros-de-conflito/{id}`.
+
+Supporting pieces ported: `policies.SetAssistant` / `policies.ViewCrmConflictRecords`, `database/seeders.SeedSupervisionOpportunity`, `services/crmretention` (`RequestErasure`, `Sweep`, `SweepFirm`, `AddYearsCC132`, `KeyRotators`, conflict-record retention, Vault lead purge, and `actaz.crm_erasure` GUC save/restore), `jobs.ApplyCrmRetention` registered in `bootstrap/app.go`, `support/brdocs` consolidated into `support/brdocuments`, and 42 tests across `tests/feature/crm_supervision_test.go` (20) and `tests/feature/crm_retention_test.go` + `crm_retention_part2_test.go` (22).
+
+## Slice 7 (final CRM slice: channel capture & client portal — branch feat/279-crm-final)
+
+**154 / 154 CRM tests complete** in [test-map.md](contract/test-map.md) (152 passing + 2 Rust-only data-migration `t.Skip` rows above).
+
+Routes done and registered under `routes/crm.go`, `routes/portal.go`, and `routes/web.go`:
+- Channel capture inbox (`handlers/crmcapture/`): `GET /erp/crm/captura`, `POST /erp/crm/captura/{id}/atribuir`, `POST /erp/crm/captura/{id}/status`.
+- Client portal public & authenticated (`handlers/portal/`): `GET|POST /portal/entrar`, `GET|POST /portal/codigo`, `GET /portal/magic`, `GET /portal/privacidade`, `GET /portal`, `GET /portal/processos/{id}`, `POST /portal/solicitacoes/{id}/upload`, `POST /portal/sair`, `POST /portal/sair-de-todos`.
+- ERP portal curation (`handlers/portal/erp.go`, `handlers/portal/erp_cases.go`): `POST /erp/crm/contacts/{id}/portal/convite`, `.../suspender`, `.../revogar`, `PUT /erp/juridico/cases/{id}/portal`, `PUT /erp/juridico/cases/{case_id}/publicacoes/{pub_id}/portal`, `PUT /erp/juridico/cases/{case_id}/prazos/{deadline_id}/portal`, `PUT /erp/juridico/processos/{case_id}/documentos-exigidos/{id}/portal`.
+
+Supporting pieces ported: `services/crmcapture` (`ExportForContact`, `ListEntries`, `ListMembers`, `AssignEntry`, `UpdateStatus`), `models/portal.go` (`PortalLoginToken`, `PortalSession`, `PortalAuditLog`, `DocumentRequirement`), `policies/portal.go` (`ManagePortal`), `support/portalmail`, `services/portal` (passwordless login, 5-attempt OTP lockout, 60s cooldown / 5/h rate limit, 30m idle / 8h max session, curated visibility, `SweepExpired`, `RotateEncryptedFields` with `actaz.portal_key_rotation` GUC save/restore), `jobs.SweepPortal` and `legalcase.OnPortalReset` / `legalcase.OnSealChange` hooks registered in `bootstrap/app.go`, `http/pages/crm_capture.go` & `portal.go`, and 14 tests across `tests/feature/crm_channel_capture_test.go` (8) and `tests/feature/crm_client_portal_test.go` (6).
+
+Cross-module stand-ins for AGENTS (#288) and PLATFORM (#289):
+- `services/whatsapp` (`wa_retention::send_template_message`, AGENTS #288): not yet ported in Go; `TestWhatsappOptInAndCrossChannelOptOutAreHonored` inserts the `whatsapp_threads` row directly via SQL and verifies `crmcapture.MirrorWhatsappOptIn`, `crmcapture.MirrorWhatsappOptOut`, and `crmcapture.IsWhatsappOptedOut`.
+- `services/document_validation` (AGENTS #288): not yet ported in Go; `handlers/portal.UploadDocument` stores the uploaded file in Vault (`vault.StoreBytes`), transitions the `document_requirements` row to `recebido`, records the `ClientPortal` capture entry, and writes `portal_audit_logs`. AI document validation hooks in when AGENTS (#288) lands.
+- `services/lgpd_requests` (`PORTAL /portal/meus-dados` routes, PLATFORM #289): deferred to PLATFORM (#289), which owns `DataSubjectRequest`.
+- `services.Services.PortalMailer` defaults to `portalmail.DefaultMailer{}` (`go.laravel.com/mail`) and is swapped with `fakePortalMailer` in `crm_client_portal_test.go`.
 
 ## Notes for the next worker
 
