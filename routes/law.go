@@ -12,6 +12,7 @@ import (
 	"github.com/luisfelipeluis49/actaz/handlers/credentials"
 	"github.com/luisfelipeluis49/actaz/handlers/deadlinereviews"
 	"github.com/luisfelipeluis49/actaz/handlers/deadlines"
+	"github.com/luisfelipeluis49/actaz/handlers/docreqs"
 	"github.com/luisfelipeluis49/actaz/handlers/domicilio"
 	"github.com/luisfelipeluis49/actaz/handlers/jurimetrics"
 	"github.com/luisfelipeluis49/actaz/handlers/processmonitoring"
@@ -29,6 +30,7 @@ func registerLawRoutes(route *routing.Router) {
 	registerVaultRoutes(route)
 	registerDocumentVaultRoutes(route)
 	registerCaseRoutes(route)
+	registerDocumentRequirementRoutes(route)
 	registerStagnationRoutes(route)
 	registerCalendarRoutes(route)
 	registerDeadlineRoutes(route)
@@ -62,8 +64,29 @@ func registerDocumentVaultRoutes(route *routing.Router) {
 		Limits(web.Limits{Uploads: 11 << 20}).
 		Middleware(secureupload.CSRF{})
 	route.Get("/erp/juridico/documentos/arquivos/{id}", vault.Download)
+	route.Get("/erp/juridico/documentos/{id}/versoes/{version_id}", vault.DownloadVersion)
+	route.Post("/erp/juridico/documentos/{id}/versoes", vault.StoreVersion).
+		Limits(web.Limits{Uploads: 11 << 20}).
+		Middleware(secureupload.CSRF{})
+	route.Post("/erp/juridico/documentos/{id}/versoes/{version_id}/restaurar", vault.RestoreVersion)
+	route.Post("/erp/juridico/documentos/{id}/ciclo", vault.TransitionLifecycle)
+	route.Post("/erp/juridico/documentos/{id}/reabrir", vault.Reabrir)
+	route.Post("/erp/juridico/documentos/{id}/verificar-integridade", vault.VerifyIntegrity)
+	route.Post("/erp/juridico/documentos/{id}/bloqueio-legal", vault.ToggleLegalHold)
 	route.Patch("/erp/juridico/documentos/{id}/confidencialidade", vault.UpdateConfidentiality)
 	route.Delete("/erp/juridico/documentos/{id}", vault.Destroy)
+}
+
+func registerDocumentRequirementRoutes(route *routing.Router) {
+	route.Post("/erp/juridico/processos/{case_id}/documentos-exigidos", docreqs.Store)
+	route.Put("/erp/juridico/processos/{case_id}/documentos-exigidos/{id}", docreqs.Update)
+	route.Delete("/erp/juridico/processos/{case_id}/documentos-exigidos/{id}", docreqs.Destroy)
+	route.Post("/erp/juridico/processos/{case_id}/documentos-exigidos/{id}/upload", docreqs.Upload).
+		Limits(web.Limits{Uploads: 11 << 20}).
+		Middleware(secureupload.CSRF{})
+	route.Post("/erp/juridico/processos/{case_id}/documentos-exigidos/{id}/vincular", docreqs.Attach)
+	route.Post("/erp/juridico/processos/{case_id}/documentos-exigidos/{id}/validar", docreqs.Revalidate)
+	route.Post("/erp/juridico/processos/{case_id}/documentos-exigidos/{id}/decisao", docreqs.Decide)
 }
 
 func registerCaseRoutes(route *routing.Router) {
