@@ -12,6 +12,7 @@ import (
 
 	"github.com/luisfelipeluis49/actaz/handlers/courtevents"
 	"github.com/luisfelipeluis49/actaz/handlers/docreqs"
+	"github.com/luisfelipeluis49/actaz/handlers/processmonitoring"
 	"github.com/luisfelipeluis49/actaz/handlers/stagnation"
 	"github.com/luisfelipeluis49/actaz/http/pages"
 	"github.com/luisfelipeluis49/actaz/models"
@@ -122,6 +123,9 @@ func withSections(r *web.Request, row *models.LegalCase, page pages.Dossier) (pa
 		return page, err
 	}
 	if page.DocumentRequirements, page.CaseContacts, page.CaseVaultDocuments, err = docreqs.DossierSection(r, row); err != nil {
+		return page, err
+	}
+	if page.ProcessMonitoring, err = processmonitoring.DossierSection(r, row); err != nil {
 		return page, err
 	}
 	page.Deadlines, err = deadlineRows(r, row)

@@ -133,6 +133,7 @@ type Dossier struct {
 	Activity             []ActivityRow             `json:"activity"`
 	StallPeriods         *StallPeriods             `json:"stall_periods"`
 	CourtEvents          CourtEventsSection        `json:"court_events"`
+	ProcessMonitoring    ProcessMonitoringSection  `json:"process_monitoring"`
 }
 
 // Component is the page file under resources/js/pages.
