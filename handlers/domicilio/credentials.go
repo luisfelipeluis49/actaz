@@ -19,7 +19,7 @@ import (
 	"github.com/luisfelipeluis49/actaz/policies"
 	"github.com/luisfelipeluis49/actaz/services"
 	svc "github.com/luisfelipeluis49/actaz/services/domicilio"
-	"github.com/luisfelipeluis49/actaz/support/brdocs"
+	"github.com/luisfelipeluis49/actaz/support/brdocuments"
 	"github.com/luisfelipeluis49/actaz/support/team"
 )
 
@@ -103,7 +103,7 @@ func validateRepresentative(ctx context.Context, clientID, firmID, targetUserID 
 	if !active {
 		return "", refuse("user_id", "Selecione um membro ativo do escritório.")
 	}
-	cpf, ok := brdocs.ParseCPF(rawCPF)
+	cpf, ok := brdocuments.ParseCPF(rawCPF)
 	if !ok {
 		return "", refuse("cpf", "CPF inválido: confira os dígitos verificadores.")
 	}

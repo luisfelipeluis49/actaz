@@ -44,7 +44,7 @@ Routes done and registered under `routes/crm.go` + `routes/web.go`:
 Supporting pieces ported: `models/crm_checklists.go`, `models/portal.go`, `events/crm.go` (`OpportunityStageChanged`, `OpportunityWon`, `OpportunityLost`), `listeners/activitylog/crm.go` follow-up cancellation listeners on reply/win/loss, `services/crmcapture/revoke.go` & `site.go` (`SiteCapturer`), `services/crmretention/due.go`, `services/crmconflicts/` conflict screening engine, `http/pages/crm_detail.go` & `crm_funnel.go`, and `tests/feature/crm_funnel_*.go`, `crm_intake_checklists_test.go`, `crm_contact_detail_test.go`, `crm_interactions_test.go`.
 
 Still to do in CRM / related slices:
-- `client_portal` (6), `crm_retention` jobs/commands/erasure (22), `crm_supervision` (20), `channel_capture` (8). Total remaining: 56 of 155 CRM rows (plus 8 CRM rows from `tenancy_and_rbac.rs` already ported in `crm_contact_detail_test.go` and `crm_interactions_test.go`).
+- `client_portal` (6), `channel_capture` (8). Total remaining: 14 of 155 CRM rows (plus 8 CRM rows from `tenancy_and_rbac.rs` already ported in `crm_contact_detail_test.go` and `crm_interactions_test.go`).
 
 ## Slice 4 (conflicts, dedupe/merge, proposals — branch feat/279-crm-dedupe-conflicts-proposals)
 
@@ -71,6 +71,14 @@ Supporting pieces ported: `services/crmfollowups.Sweep` (with `SweepLockKey` adv
 Deferred cross-module boundary in Slice 5: `TestRetentionErasureIsCountedOnce` simulates the `crm_retention` erasure/sweep transition (`opportunities` deletion + `crm_funnel_aggregates` insertion) until the `crm_retention` slice is ported.
 
 Deviations and gaps so far: the list filters drop an invalid `type` value instead of answering 422 (`r.Query` is lenient); `Authorize` of the triage form runs before validation, so a member without the permission gets 403, not 422; `support/exportguard` and `support/consent` are new shared helpers (the consent JSON is copied from `resources/consent/`, to be removed at cutover).
+
+## Slice 6 (CRM supervision, CRM retention, `brdocs` → `brdocuments` consolidation — branch feat/279-crm-supervision-retention)
+
+Routes done and registered under `routes/crm.go` + `routes/web.go`:
+- Supervision (`handlers/crmfunnel/assistant.go`, `handlers/members/profile.go`): `PUT /erp/crm/oportunidades/{id}/assistente`, `PATCH /adm/users/{member_id}`.
+- Retention & conflict records (`handlers/crmcontacts/retention.go`): `POST /erp/crm/contatos/{id}/eliminacao`, `GET /erp/crm/registros-de-conflito`, `GET /erp/crm/registros-de-conflito/{id}`.
+
+Supporting pieces ported: `policies.SetAssistant` / `policies.ViewCrmConflictRecords`, `database/seeders.SeedSupervisionOpportunity`, `services/crmretention` (`RequestErasure`, `Sweep`, `SweepFirm`, `AddYearsCC132`, `KeyRotators`, conflict-record retention, Vault lead purge, and `actaz.crm_erasure` GUC save/restore), `jobs.ApplyCrmRetention` registered in `bootstrap/app.go`, `support/brdocs` consolidated into `support/brdocuments`, and 42 tests across `tests/feature/crm_supervision_test.go` (20) and `tests/feature/crm_retention_test.go` + `crm_retention_part2_test.go` (22).
 
 ## Notes for the next worker
 

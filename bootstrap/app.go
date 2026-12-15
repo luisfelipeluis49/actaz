@@ -37,7 +37,7 @@ func Options() laravel.Options {
 		Migrations: migrations.All,
 		Seeders:    seeders.All,
 		Commands:   commands.All,
-		Jobs:       []any{jobs.CheckTribunalFreshness{}, jobs.ReconcileCadernos{}, jobs.SyncDomicilio{}, jobs.SweepFollowUps{}},
+		Jobs:       []any{jobs.CheckTribunalFreshness{}, jobs.ReconcileCadernos{}, jobs.SyncDomicilio{}, jobs.SweepFollowUps{}, jobs.ApplyCrmRetention{}},
 		Listeners:  activitylog.All,
 		Services:   laravel.BuildServices(services.New),
 		Users:      []laravel.UserProvider{laravel.Users[models.User](models.Users{})},
