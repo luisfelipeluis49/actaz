@@ -15,6 +15,7 @@ import (
 	"github.com/luisfelipeluis49/actaz/handlers/docreqs"
 	"github.com/luisfelipeluis49/actaz/handlers/domicilio"
 	"github.com/luisfelipeluis49/actaz/handlers/jurimetrics"
+	"github.com/luisfelipeluis49/actaz/handlers/obligations"
 	"github.com/luisfelipeluis49/actaz/handlers/processmonitoring"
 	"github.com/luisfelipeluis49/actaz/handlers/publicationreviews"
 	"github.com/luisfelipeluis49/actaz/handlers/publications"
@@ -39,6 +40,7 @@ func registerLawRoutes(route *routing.Router) {
 	registerPublicationReviewRoutes(route)
 	registerDomicilioRoutes(route)
 	registerProcessMonitoringRoutes(route)
+	registerObligationRoutes(route)
 	route.Get("/erp/juridico/jurimetria", jurimetrics.Index)
 }
 
@@ -188,4 +190,13 @@ func registerProcessMonitoringRoutes(route *routing.Router) {
 	route.Post("/erp/juridico/monitoramento/{id}/desativar", processmonitoring.Disable)
 	route.Post("/erp/juridico/cases/{case_id}/andamentos/{id}/leitura", processmonitoring.Read)
 	route.Post("/erp/juridico/cases/{case_id}/andamentos/{id}/triagem", processmonitoring.Triage)
+}
+
+func registerObligationRoutes(route *routing.Router) {
+	route.Get("/erp/juridico/vencimentos", obligations.Index)
+	route.Post("/erp/juridico/vencimentos", obligations.Store)
+	route.Get("/erp/juridico/vencimentos/exportar.csv", obligations.Export)
+	route.Post("/erp/juridico/vencimentos/{id}/acao", obligations.Close)
+	route.Post("/erp/juridico/vencimentos/{id}/adiamento", obligations.Snooze)
+	route.Post("/erp/juridico/vencimentos/{id}/responsavel", obligations.Reassign)
 }
