@@ -597,13 +597,13 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/document_templates.rs` | 471 | `starter_content_loads_once_and_is_marked` | DOCS | domain |  | |
 | `tests/document_templates.rs` | 498 | `document_template_modules_make_no_model_or_agent_calls` | DOCS | domain |  | |
 | `tests/document_templates.rs` | 526 | `contact_erasure_and_vault_disposal_scrub_generated_values` | DOCS | contract |  | |
-| `tests/document_validation.rs` | 235 | `deterministic_age_kind_and_indeterminado_evaluation` | DOCS | domain |  | |
-| `tests/document_validation.rs` | 325 | `policy_and_cross_firm_isolation_are_enforced` | DOCS | RBAC 403 | IDOR | |
-| `tests/document_validation.rs` | 380 | `ai_gate_off_uses_manual_validation_with_zero_provider_calls` | DOCS | domain |  | |
-| `tests/document_validation.rs` | 433 | `sealed_case_never_sends_document_or_case_data_to_provider` | DOCS | domain |  | |
-| `tests/document_validation.rs` | 490 | `validation_is_append_only_minimal_pii_and_staff_confirmed` | DOCS | contract |  | |
-| `tests/document_validation.rs` | 592 | `scrubs_on_sealing_erasure_contact_erasure_and_member_removal` | DOCS | domain |  | |
-| `tests/document_validation.rs` | 841 | `never_stuck_in_em_validacao_stale_job_guard_and_bounded_output` | DOCS | domain |  | |
+| `tests/document_validation.rs` | 235 | `deterministic_age_kind_and_indeterminado_evaluation` | DOCS | domain |  | `tests/feature/docs_document_validation_test.go::TestDeterministicAgeKindAndIndeterminadoEvaluation` |
+| `tests/document_validation.rs` | 325 | `policy_and_cross_firm_isolation_are_enforced` | DOCS | RBAC 403 | IDOR | `tests/feature/docs_document_validation_test.go::TestPolicyAndCrossFirmIsolationAreEnforced` |
+| `tests/document_validation.rs` | 380 | `ai_gate_off_uses_manual_validation_with_zero_provider_calls` | DOCS | domain |  | `tests/feature/docs_document_validation_test.go::TestAiGateOffUsesManualValidationWithZeroProviderCalls` |
+| `tests/document_validation.rs` | 433 | `sealed_case_never_sends_document_or_case_data_to_provider` | DOCS | domain |  | `tests/feature/docs_document_validation_test.go::TestSealedCaseNeverSendsDocumentOrCaseDataToProvider` |
+| `tests/document_validation.rs` | 490 | `validation_is_append_only_minimal_pii_and_staff_confirmed` | DOCS | contract |  | `tests/feature/docs_document_validation_test.go::TestValidationIsAppendOnlyMinimalPiiAndStaffConfirmed` |
+| `tests/document_validation.rs` | 592 | `scrubs_on_sealing_erasure_contact_erasure_and_member_removal` | DOCS | domain |  | `tests/feature/docs_document_validation_test.go::TestScrubsOnSealingErasureContactErasureAndMemberRemoval` |
+| `tests/document_validation.rs` | 841 | `never_stuck_in_em_validacao_stale_job_guard_and_bounded_output` | DOCS | domain |  | `tests/feature/docs_document_validation_test.go::TestNeverStuckInEmValidacaoStaleJobGuardAndBoundedOutput` |
 | `tests/domicilio.rs` | 197 | `guests_and_members_without_the_permission_are_kept_out` | LAW-PUBS | RBAC 403 | contract | `tests/feature/domicilio_setup_test.go::TestGuestsAndMembersWithoutThePermissionAreKeptOut` |
 | `tests/domicilio.rs` | 222 | `another_firm_gets_404_for_every_client_and_communication` | LAW-PUBS | IDOR | contract | `tests/feature/domicilio_setup_test.go::TestAnotherFirmGets404ForEveryClientAndCommunication` |
 | `tests/domicilio.rs` | 265 | `monitoring_needs_the_complete_checklist` | LAW-PUBS | 422 |  | `tests/feature/domicilio_setup_test.go::TestMonitoringNeedsTheCompleteChecklist` |
@@ -868,17 +868,17 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/follow_ups.rs` | 770 | `sweep_rolls_back_a_transition_when_its_audit_insert_fails` | CRM | domain |  | `tests/feature/crm_follow_ups_test.go::TestSweepRollsBackATransitionWhenItsAuditInsertFails` |
 | `tests/follow_ups.rs` | 821 | `a_sweep_skips_work_when_another_connection_holds_its_lock` | CRM | domain |  | `tests/feature/crm_follow_ups_test.go::TestASweepSkipsWorkWhenAnotherConnectionHoldsItsLock` |
 | `tests/follow_ups.rs` | 851 | `creating_or_updating_a_case_cancels_follow_ups_for_the_linked_contact` | CRM | contract |  | `tests/feature/crm_follow_ups_test.go::TestCreatingOrUpdatingACaseCancelsFollowUpsForTheLinkedContact` |
-| `tests/ged_lifecycle.rs` | 91 | `lifecycle_transitions_review_gate_outside_signing_and_terminal_rejection` | DOCS | 422 |  | |
-| `tests/ged_lifecycle.rs` | 287 | `requires_review_cannot_start_in_arquivado` | DOCS | 422 |  | |
-| `tests/ged_lifecycle.rs` | 321 | `versioning_restore_integrity_check_and_tamper_detection` | DOCS | 422 |  | |
-| `tests/ged_lifecycle.rs` | 417 | `digitization_metadata_and_lgpd_export_respect_sigiloso` | DOCS | 422 |  | |
-| `tests/ged_lifecycle.rs` | 490 | `retention_policy_floor_case_close_legal_hold_and_two_person_disposal` | DOCS | 422 |  | |
-| `tests/ged_lifecycle.rs` | 637 | `disposed_documents_ignore_digitization_and_integrity_updates` | DOCS | domain |  | |
-| `tests/ged_lifecycle.rs` | 686 | `cross_firm_404_and_permission_403_guards` | DOCS | RBAC 403 | IDOR | |
-| `tests/ged_lifecycle.rs` | 728 | `version_replacement_state_gate_and_reabrir_transition` | DOCS | 422 |  | |
-| `tests/ged_lifecycle.rs` | 861 | `due_documents_redact_inaccessible_confidencial_and_sigiloso_titles` | DOCS | contract |  | |
-| `tests/ged_lifecycle.rs` | 930 | `small_firm_single_approver_logs_sod_small_firm_relaxed` | DOCS | domain |  | |
-| `tests/ged_lifecycle.rs` | 987 | `rotate_keys_preserves_multiversion_titles_and_content` | DOCS | domain |  | |
+| `tests/ged_lifecycle.rs` | 91 | `lifecycle_transitions_review_gate_outside_signing_and_terminal_rejection` | DOCS | 422 |  | `tests/feature/docs_ged_lifecycle_test.go::TestLifecycleTransitionsReviewGateOutsideSigningAndTerminalRejection` |
+| `tests/ged_lifecycle.rs` | 287 | `requires_review_cannot_start_in_arquivado` | DOCS | 422 |  | `tests/feature/docs_ged_lifecycle_test.go::TestRequiresReviewCannotStartInArquivado` |
+| `tests/ged_lifecycle.rs` | 321 | `versioning_restore_integrity_check_and_tamper_detection` | DOCS | 422 |  | `tests/feature/docs_ged_lifecycle_test.go::TestVersioningRestoreIntegrityCheckAndTamperDetection` |
+| `tests/ged_lifecycle.rs` | 417 | `digitization_metadata_and_lgpd_export_respect_sigiloso` | DOCS | 422 |  | `tests/feature/docs_ged_lifecycle_test.go::TestDigitizationMetadataAndLgpdExportRespectSigiloso` |
+| `tests/ged_lifecycle.rs` | 490 | `retention_policy_floor_case_close_legal_hold_and_two_person_disposal` | DOCS | 422 |  | `tests/feature/docs_ged_disposal_test.go::TestRetentionPolicyFloorCaseCloseLegalHoldAndTwoPersonDisposal` |
+| `tests/ged_lifecycle.rs` | 637 | `disposed_documents_ignore_digitization_and_integrity_updates` | DOCS | domain |  | `tests/feature/docs_ged_disposal_test.go::TestDisposedDocumentsIgnoreDigitizationAndIntegrityUpdates` |
+| `tests/ged_lifecycle.rs` | 686 | `cross_firm_404_and_permission_403_guards` | DOCS | RBAC 403 | IDOR | `tests/feature/docs_ged_lifecycle_test.go::TestCrossFirm404AndPermission403Guards` |
+| `tests/ged_lifecycle.rs` | 728 | `version_replacement_state_gate_and_reabrir_transition` | DOCS | 422 |  | `tests/feature/docs_ged_lifecycle_test.go::TestVersionReplacementStateGateAndReabrirTransition` |
+| `tests/ged_lifecycle.rs` | 861 | `due_documents_redact_inaccessible_confidencial_and_sigiloso_titles` | DOCS | contract |  | `tests/feature/docs_ged_disposal_test.go::TestDueDocumentsRedactInaccessibleConfidencialAndSigilosoTitles` |
+| `tests/ged_lifecycle.rs` | 930 | `small_firm_single_approver_logs_sod_small_firm_relaxed` | DOCS | domain |  | `tests/feature/docs_ged_disposal_test.go::TestSmallFirmSingleApproverLogsSodSmallFirmRelaxed` |
+| `tests/ged_lifecycle.rs` | 987 | `rotate_keys_preserves_multiversion_titles_and_content` | DOCS | domain |  | `tests/feature/docs_ged_disposal_test.go::TestRotateKeysPreservesMultiversionTitlesAndContent` |
 | `tests/hearings.rs` | 169 | `hearings_are_created_in_utc_updated_and_deleted_with_activity` | LAW-DEADLINES | contract | `tests/feature/court_events_test.go::TestHearingsAreCreatedInUtcUpdatedAndDeletedWithActivity` |  |
 | `tests/hearings.rs` | 248 | `hearing_validation_messages_are_in_portuguese` | LAW-DEADLINES | 422 | `tests/feature/court_events_test.go::TestHearingValidationMessagesAreInPortuguese` |  |
 | `tests/hearings.rs` | 306 | `expert_examinations_store_fees_in_cents_and_log_status_changes` | LAW-DEADLINES | contract | `tests/feature/court_events_test.go::TestExpertExaminationsStoreFeesInCentsAndLogStatusChanges` |  |

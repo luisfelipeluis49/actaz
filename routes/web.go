@@ -10,6 +10,7 @@ import (
 	"go.laravel.com/web"
 
 	"github.com/luisfelipeluis49/actaz/handlers/dashboard"
+	"github.com/luisfelipeluis49/actaz/handlers/disposal"
 	"github.com/luisfelipeluis49/actaz/handlers/members"
 	"github.com/luisfelipeluis49/actaz/handlers/sessions"
 )
@@ -48,6 +49,11 @@ func staff(route *routing.Router) {
 		route.Patch("/adm/users/{member_id}", members.UpdateProfile)
 		route.Patch("/adm/lead-distribution", members.UpdateDistribution)
 		route.Patch("/adm/users/{member_id}/practice-areas", members.UpdatePracticeAreas)
+		route.Get("/adm/eliminacao-documentos", disposal.Index)
+		route.Post("/adm/eliminacao-documentos/politicas", disposal.UpdatePolicy)
+		route.Post("/adm/eliminacao-documentos/solicitar", disposal.StoreRequest)
+		route.Post("/adm/eliminacao-documentos/{id}/aprovar", disposal.Approve)
+		route.Post("/adm/eliminacao-documentos/{id}/rejeitar", disposal.Reject)
 		registerCrmRoutes(route)
 		registerErpPortalRoutes(route)
 		registerAgendaRoutes(route)

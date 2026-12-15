@@ -19,6 +19,7 @@ import (
 	"github.com/luisfelipeluis49/actaz/routes"
 	"github.com/luisfelipeluis49/actaz/services"
 	"github.com/luisfelipeluis49/actaz/services/portal"
+	"github.com/luisfelipeluis49/actaz/support/docvalidation"
 	"github.com/luisfelipeluis49/actaz/support/legalcase"
 	"github.com/luisfelipeluis49/actaz/support/vault"
 )
@@ -38,11 +39,23 @@ func Options() laravel.Options {
 		Migrations: migrations.All,
 		Seeders:    seeders.All,
 		Commands:   commands.All,
-		Jobs:       []any{jobs.CheckTribunalFreshness{}, jobs.ReconcileCadernos{}, jobs.SyncDomicilio{}, jobs.SweepFollowUps{}, jobs.ApplyCrmRetention{}, jobs.SweepPortal{}},
+		Jobs:       registeredJobs(),
 		Listeners:  activitylog.All,
 		Services:   laravel.BuildServices(services.New),
 		Users:      []laravel.UserProvider{laravel.Users[models.User](models.Users{})},
 		Errors:     web.Errors{DontFlash: sealedTextFields},
+	}
+}
+
+func registeredJobs() []any {
+	return []any{
+		jobs.CheckTribunalFreshness{},
+		jobs.ReconcileCadernos{},
+		jobs.SyncDomicilio{},
+		jobs.SweepFollowUps{},
+		jobs.ValidateDocumentRequirement{},
+		jobs.ApplyCrmRetention{},
+		jobs.SweepPortal{},
 	}
 }
 
@@ -51,6 +64,8 @@ func registerHooks() {
 		legalcase.OnSealChange(vault.ResealForCase)
 		legalcase.OnSealChange(portal.OnCaseSealChange)
 		legalcase.OnPortalReset(portal.DisableForCase)
+		legalcase.OnSealChange(docvalidation.ScrubForCaseOnSeal)
+		docvalidation.RegisterDispatcher(jobs.DispatchValidateDocument)
 	})
 }
 

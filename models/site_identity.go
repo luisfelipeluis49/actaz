@@ -57,6 +57,22 @@ func (i PublicSiteIdentity) WebsiteAssistantIsEnabled() bool {
 		i.TransferMechanism != nil && filled(i.TransferDestinationCountries)
 }
 
+// ErpAIIsEnabled is true when ERP AI is opted in with ANPD transfer evidence.
+func (i PublicSiteIdentity) ErpAIIsEnabled() bool {
+	return i.ErpAIEnabled && filled(i.ErpAIConfirmedOn) &&
+		i.ErpAIConfirmedBy != nil && *i.ErpAIConfirmedBy > 0 &&
+		i.TransferMechanism != nil && filled(i.TransferDestinationCountries)
+}
+
+// EffectiveAIMaxTier returns the configured max tier or "reasoning" by default.
+func (i PublicSiteIdentity) EffectiveAIMaxTier() string {
+	if filled(i.AIMaxTier) {
+		return strings.TrimSpace(*i.AIMaxTier)
+	}
+
+	return "reasoning"
+}
+
 // Missing lists what the firm still has to fill before its intake opens.
 func (i PublicSiteIdentity) Missing() []string {
 	missing := []string{}

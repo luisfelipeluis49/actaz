@@ -11,11 +11,14 @@ import (
 	"go.laravel.com/web"
 
 	"github.com/luisfelipeluis49/actaz/handlers/courtevents"
+	"github.com/luisfelipeluis49/actaz/handlers/docreqs"
 	"github.com/luisfelipeluis49/actaz/handlers/processmonitoring"
 	"github.com/luisfelipeluis49/actaz/handlers/stagnation"
 	"github.com/luisfelipeluis49/actaz/http/pages"
 	"github.com/luisfelipeluis49/actaz/models"
 	"github.com/luisfelipeluis49/actaz/policies"
+	"github.com/luisfelipeluis49/actaz/services"
+	"github.com/luisfelipeluis49/actaz/support/docvalidation"
 	"github.com/luisfelipeluis49/actaz/support/legalcase"
 	"github.com/luisfelipeluis49/actaz/support/tenancy"
 )
@@ -67,13 +70,16 @@ func dossierOf(r *web.Request, row *models.LegalCase) (pages.Dossier, error) {
 	if err != nil {
 		return pages.Dossier{}, err
 	}
+	firm := *tenancy.CurrentFirm(r)
 	page := pages.Dossier{
-		Firm: *tenancy.CurrentFirm(r), Confidentiality: panel, CanManage: allowed(r, policies.UpdateCase(row)),
+		Firm: firm, Confidentiality: panel, CanManage: allowed(r, policies.UpdateCase(row)),
 		CanLogExpenses: tenancy.Can(r, permissionExpenses), CanViewFees: tenancy.Can(r, permissionFees),
 		CanValidateDocuments: tenancy.Can(r, permissionDocuments), CanManagePortal: tenancy.Can(r, permissionPortal),
-		PracticeAreas: areaOptions(), LegalCase: viewOf(row), PortalEnabled: row.PortalEnabled,
-		PortalStatusSummary: portalSummary(row), PortalPublications: []any{}, DocumentKinds: []any{}, DocumentRequirements: []any{},
-		CaseContacts: []any{}, CaseVaultDocuments: []any{}, Deadlines: []pages.DeadlineRow{},
+		AIValidationEnabled: docvalidation.EffectiveErpAIEnabled(services.From(r).Settings.Gemini.IsConfigured(), &firm),
+		PracticeAreas:       areaOptions(), LegalCase: viewOf(row), PortalEnabled: row.PortalEnabled,
+		PortalStatusSummary: portalSummary(row), PortalPublications: []any{}, DocumentKinds: docreqs.ExpectedKindOptions(),
+		DocumentRequirements: []pages.DocumentRequirementView{}, CaseContacts: []pages.CaseContactOption{},
+		CaseVaultDocuments: []pages.CaseVaultOption{}, Deadlines: []pages.DeadlineRow{},
 	}
 
 	return related(r, row, page)
@@ -107,13 +113,16 @@ func related(r *web.Request, row *models.LegalCase, page pages.Dossier) (pages.D
 }
 
 // withSections adds the sections other modules own: stall periods, hearings and
-// expert examinations and deadlines.
+// expert examinations, document requirements, and deadlines.
 func withSections(r *web.Request, row *models.LegalCase, page pages.Dossier) (pages.Dossier, error) {
 	var err error
 	if page.StallPeriods, err = stagnation.DossierSection(r, row); err != nil {
 		return page, err
 	}
 	if page.CourtEvents, err = courtevents.DossierSection(r, row); err != nil {
+		return page, err
+	}
+	if page.DocumentRequirements, page.CaseContacts, page.CaseVaultDocuments, err = docreqs.DossierSection(r, row); err != nil {
 		return page, err
 	}
 	if page.ProcessMonitoring, err = processmonitoring.DossierSection(r, row); err != nil {
