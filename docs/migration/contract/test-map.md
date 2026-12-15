@@ -110,10 +110,10 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `src/services/jurimetrics.rs` | 558 | `estimate_falls_back_to_the_area_and_never_reports_a_thin_sample` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestEstimateFallsBackToTheAreaAndNeverReportsAThinSample` |  |
 | `src/services/jurimetrics.rs` | 570 | `estimate_excludes_the_selected_case_itself` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestEstimateExcludesTheSelectedCaseItself` |  |
 | `src/services/jurimetrics.rs` | 577 | `filter_applies_period_and_responsible` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestFilterAppliesPeriodAndResponsible` |  |
-| `src/services/process_monitoring/judit.rs` | 202 | `parses_the_assumed_shape_and_skips_incomplete_steps` | LAW-PUBS | domain |  | |
-| `src/services/process_monitoring/mod.rs` | 153 | `query_carries_only_digits_and_court` | LAW-PUBS | domain |  | |
-| `src/services/process_monitoring/mod.rs` | 161 | `error_codes_have_pt_br_labels` | LAW-PUBS | domain |  | |
-| `src/services/process_monitoring/rate_limiter.rs` | 69 | `spaces_fetches_and_pauses_after_429` | LAW-PUBS | domain |  | |
+| `src/services/process_monitoring/judit.rs` | 202 | `parses_the_assumed_shape_and_skips_incomplete_steps` | LAW-PUBS | domain |  | `support/processmonitoringapi/source_test.go::TestParsesAssumedShapeAndSkipsIncompleteSteps` |
+| `src/services/process_monitoring/mod.rs` | 153 | `query_carries_only_digits_and_court` | LAW-PUBS | domain |  | `support/processmonitoringapi/source_test.go::TestQueryCarriesOnlyDigitsAndCourt` |
+| `src/services/process_monitoring/mod.rs` | 161 | `error_codes_have_pt_br_labels` | LAW-PUBS | domain |  | `support/processmonitoringapi/source_test.go::TestErrorCodesHavePtBRLabels` |
+| `src/services/process_monitoring/rate_limiter.rs` | 69 | `spaces_fetches_and_pauses_after_429` | LAW-PUBS | domain |  | `support/processmonitoringapi/ratelimit_test.go::TestSpacesFetchesAndPausesAfter429` |
 | `src/services/publications/caderno.rs` | 375 | `scans_every_item_of_every_page_and_hashes_the_whole_file` | LAW-PUBS | domain |  | `support/publications/caderno_test.go::TestScansEveryItemOfEveryPageAndHashesTheWholeFile` |
 | `src/services/publications/caderno.rs` | 392 | `reads_byte_by_byte_streams` | LAW-PUBS | domain |  | `support/publications/caderno_test.go::TestReadsByteByByteStreams` |
 | `src/services/publications/caderno.rs` | 413 | `refuses_what_it_cannot_stream_safely` | LAW-PUBS | domain |  | `support/publications/caderno_test.go::TestRefusesWhatItCannotStreamSafely` |
@@ -1000,24 +1000,24 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/pii_redaction_services.rs` | 263 | `document_validation_keeps_the_media` | AGENTS | domain |  | |
 | `tests/pii_redaction_whatsapp.rs` | 118 | `inbound_text_reaches_the_provider_as_placeholders` | AGENTS | domain |  | |
 | `tests/pii_redaction_whatsapp.rs` | 127 | `the_json_reply_is_restored_before_it_is_sent` | AGENTS | domain |  | |
-| `tests/process_monitoring.rs` | 113 | `enabling_seals_the_cnj_and_is_an_atomic_upsert` | LAW-PUBS | domain |  | |
-| `tests/process_monitoring.rs` | 155 | `extrajudicial_and_unnumbered_cases_cannot_be_monitored` | LAW-PUBS | domain |  | |
-| `tests/process_monitoring.rs` | 175 | `the_sweep_upserts_idempotently_and_notifies_only_new_movements` | LAW-PUBS | domain |  | |
-| `tests/process_monitoring.rs` | 229 | `the_provider_receives_only_the_cnj_number_and_the_court` | LAW-PUBS | domain |  | |
-| `tests/process_monitoring.rs` | 244 | `movement_text_is_sealed_at_rest` | LAW-PUBS | domain |  | |
-| `tests/process_monitoring.rs` | 265 | `failures_store_a_code_only_and_the_sweep_continues` | LAW-PUBS | domain |  | |
-| `tests/process_monitoring.rs` | 303 | `the_first_429_ends_the_run_and_pauses_the_provider` | LAW-PUBS | domain |  | |
-| `tests/process_monitoring.rs` | 332 | `inactive_monitors_and_other_providers_are_skipped` | LAW-PUBS | domain |  | |
-| `tests/process_monitoring.rs` | 350 | `without_a_configured_key_monitoring_is_disabled` | LAW-PUBS | domain |  | |
-| `tests/process_monitoring.rs` | 361 | `a_sealed_case_is_not_monitored_and_stays_hidden_from_users_outside_its_allow_list` | LAW-PUBS | IDOR |  | |
-| `tests/process_monitoring.rs` | 447 | `another_firms_admin_gets_a_404_for_every_route` | LAW-PUBS | IDOR |  | |
-| `tests/process_monitoring.rs` | 503 | `movement_actions_check_the_revision_and_follow_the_one_way_machine` | LAW-PUBS | domain |  | |
-| `tests/process_monitoring.rs` | 539 | `pages_load_for_managers_only` | LAW-PUBS | RBAC 403 |  | |
-| `tests/process_monitoring.rs` | 560 | `export_includes_only_non_sealed_cases_and_member_removal_cuts_references` | LAW-PUBS | domain |  | |
-| `tests/process_monitoring.rs` | 615 | `archiving_a_case_for_good_erases_its_monitor_and_movements` | LAW-PUBS | domain |  | |
-| `tests/process_monitoring.rs` | 658 | `key_rotation_rewraps_the_cnj_and_the_movement_text` | LAW-PUBS | domain |  | |
-| `tests/process_monitoring.rs` | 707 | `llm_scanned_paths_never_touch_movements_and_the_module_has_no_llm_or_datajud_code` | LAW-PUBS | domain |  | |
-| `tests/process_monitoring.rs` | 753 | `the_status_list_keeps_every_monitor_even_past_five_hundred_cases` | LAW-PUBS | domain |  | |
+| `tests/process_monitoring.rs` | 113 | `enabling_seals_the_cnj_and_is_an_atomic_upsert` | LAW-PUBS | domain |  | `tests/feature/process_monitoring_sweep_test.go::TestEnablingSealsTheCNJAndIsAnAtomicUpsert` |
+| `tests/process_monitoring.rs` | 155 | `extrajudicial_and_unnumbered_cases_cannot_be_monitored` | LAW-PUBS | domain |  | `tests/feature/process_monitoring_sweep_test.go::TestExtrajudicialAndUnnumberedCasesCannotBeMonitored` |
+| `tests/process_monitoring.rs` | 175 | `the_sweep_upserts_idempotently_and_notifies_only_new_movements` | LAW-PUBS | domain |  | `tests/feature/process_monitoring_sweep_test.go::TestTheSweepUpsertsIdempotentlyAndNotifiesOnlyNewMovements` |
+| `tests/process_monitoring.rs` | 229 | `the_provider_receives_only_the_cnj_number_and_the_court` | LAW-PUBS | domain |  | `tests/feature/process_monitoring_sweep_test.go::TestTheProviderReceivesOnlyTheCNJNumberAndTheCourt` |
+| `tests/process_monitoring.rs` | 244 | `movement_text_is_sealed_at_rest` | LAW-PUBS | domain |  | `tests/feature/process_monitoring_sweep_test.go::TestMovementTextIsSealedAtRest` |
+| `tests/process_monitoring.rs` | 265 | `failures_store_a_code_only_and_the_sweep_continues` | LAW-PUBS | domain |  | `tests/feature/process_monitoring_sweep_test.go::TestFailuresStoreACodeOnlyAndTheSweepContinues` |
+| `tests/process_monitoring.rs` | 303 | `the_first_429_ends_the_run_and_pauses_the_provider` | LAW-PUBS | domain |  | `tests/feature/process_monitoring_sweep_test.go::TestTheFirst429EndsTheRunAndPausesTheProvider` |
+| `tests/process_monitoring.rs` | 332 | `inactive_monitors_and_other_providers_are_skipped` | LAW-PUBS | domain |  | `tests/feature/process_monitoring_sweep_test.go::TestInactiveMonitorsAndOtherProvidersAreSkipped` |
+| `tests/process_monitoring.rs` | 350 | `without_a_configured_key_monitoring_is_disabled` | LAW-PUBS | domain |  | `tests/feature/process_monitoring_sweep_test.go::TestWithoutAConfiguredKeyMonitoringIsDisabled` |
+| `tests/process_monitoring.rs` | 361 | `a_sealed_case_is_not_monitored_and_stays_hidden_from_users_outside_its_allow_list` | LAW-PUBS | IDOR |  | `tests/feature/process_monitoring_security_test.go::TestASealedCaseIsNotMonitoredAndStaysHiddenFromUsersOutsideItsAllowList` |
+| `tests/process_monitoring.rs` | 447 | `another_firms_admin_gets_a_404_for_every_route` | LAW-PUBS | IDOR |  | `tests/feature/process_monitoring_security_test.go::TestAnotherFirmsAdminGetsA404ForEveryRoute` |
+| `tests/process_monitoring.rs` | 503 | `movement_actions_check_the_revision_and_follow_the_one_way_machine` | LAW-PUBS | domain |  | `tests/feature/process_monitoring_security_test.go::TestMovementActionsCheckTheRevisionAndFollowTheOneWayMachine` |
+| `tests/process_monitoring.rs` | 539 | `pages_load_for_managers_only` | LAW-PUBS | RBAC 403 |  | `tests/feature/process_monitoring_security_test.go::TestPagesLoadForManagersOnly` |
+| `tests/process_monitoring.rs` | 560 | `export_includes_only_non_sealed_cases_and_member_removal_cuts_references` | LAW-PUBS | domain |  | `tests/feature/process_monitoring_security_test.go::TestExportIncludesOnlyNonSealedCasesAndMemberRemovalCutsReferences` |
+| `tests/process_monitoring.rs` | 615 | `archiving_a_case_for_good_erases_its_monitor_and_movements` | LAW-PUBS | domain |  | `tests/feature/process_monitoring_security_test.go::TestArchivingACaseForGoodErasesItsMonitorAndMovements` |
+| `tests/process_monitoring.rs` | 658 | `key_rotation_rewraps_the_cnj_and_the_movement_text` | LAW-PUBS | domain |  | `tests/feature/process_monitoring_security_test.go::TestKeyRotationRewrapsTheCNJAndTheMovementText` |
+| `tests/process_monitoring.rs` | 707 | `llm_scanned_paths_never_touch_movements_and_the_module_has_no_llm_or_datajud_code` | LAW-PUBS | domain |  | `tests/feature/process_monitoring_security_test.go::TestLLMScannedPathsNeverTouchMovementsAndTheModuleHasNoLLMOrDataJudCode` |
+| `tests/process_monitoring.rs` | 753 | `the_status_list_keeps_every_monitor_even_past_five_hundred_cases` | LAW-PUBS | domain |  | `tests/feature/process_monitoring_security_test.go::TestTheStatusListKeepsEveryMonitorEvenPastFiveHundredCases` |
 | `tests/publication_reviews.rs` | 210 | `a_cancelled_publication_flags_its_open_deadline_without_touching_it` | LAW-PUBS | domain |  | `tests/feature/publication_reviews_flag_test.go::TestACancelledPublicationFlagsItsOpenDeadlineWithoutTouchingIt` |
 | `tests/publication_reviews.rs` | 240 | `changed_content_flags_the_deadline_as_changed` | LAW-PUBS | domain |  | `tests/feature/publication_reviews_flag_test.go::TestChangedContentFlagsTheDeadlineAsChanged` |
 | `tests/publication_reviews.rs` | 251 | `reimporting_while_pending_does_not_duplicate_and_a_cancellation_wins` | LAW-PUBS | domain |  | `tests/feature/publication_reviews_flag_test.go::TestReimportingWhilePendingDoesNotDuplicateAndACancellationWins` |

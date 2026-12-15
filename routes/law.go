@@ -14,6 +14,7 @@ import (
 	"github.com/luisfelipeluis49/actaz/handlers/deadlines"
 	"github.com/luisfelipeluis49/actaz/handlers/domicilio"
 	"github.com/luisfelipeluis49/actaz/handlers/jurimetrics"
+	"github.com/luisfelipeluis49/actaz/handlers/processmonitoring"
 	"github.com/luisfelipeluis49/actaz/handlers/publicationreviews"
 	"github.com/luisfelipeluis49/actaz/handlers/publications"
 	"github.com/luisfelipeluis49/actaz/handlers/stagnation"
@@ -35,6 +36,7 @@ func registerLawRoutes(route *routing.Router) {
 	registerPublicationRoutes(route)
 	registerPublicationReviewRoutes(route)
 	registerDomicilioRoutes(route)
+	registerProcessMonitoringRoutes(route)
 	route.Get("/erp/juridico/jurimetria", jurimetrics.Index)
 }
 
@@ -155,4 +157,12 @@ func registerDomicilioRoutes(route *routing.Router) {
 	route.Put("/erp/juridico/domicilio/comunicacoes/{id}", domicilio.UpdateCommunication)
 	route.Post("/erp/juridico/domicilio/comunicacoes/{id}/abertura", domicilio.StoreOpening)
 	route.Post("/erp/juridico/domicilio/comunicacoes/{id}/tarefa", domicilio.StoreJustificationTask)
+}
+
+func registerProcessMonitoringRoutes(route *routing.Router) {
+	route.Get("/erp/juridico/monitoramento", processmonitoring.Index)
+	route.Post("/erp/juridico/monitoramento", processmonitoring.Enable)
+	route.Post("/erp/juridico/monitoramento/{id}/desativar", processmonitoring.Disable)
+	route.Post("/erp/juridico/cases/{case_id}/andamentos/{id}/leitura", processmonitoring.Read)
+	route.Post("/erp/juridico/cases/{case_id}/andamentos/{id}/triagem", processmonitoring.Triage)
 }
