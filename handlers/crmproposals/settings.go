@@ -153,8 +153,11 @@ func checkTemplateInput(ctx context.Context, input *TemplateInput) error {
 	if err := validateArea(input.PracticeArea); err != nil {
 		return err
 	}
-	if input.Terms.Fee.Mode == nil {
+	if input.Terms.Fee.Mode == nil || !input.Terms.Fee.Mode.Valid() {
 		return httperr.Field("terms", "Selecione a modalidade de honorários do modelo.")
+	}
+	if input.Terms.Scope != nil && *input.Terms.Scope != "all" && *input.Terms.Scope != "specific" {
+		return httperr.Field("terms", "Selecione um alcance de patrocínio válido.")
 	}
 	if _, err := crmproposals.ValidUntil(crmproposals.Today(ctx), derefDays(input.Terms.ValidityDays)); err != nil {
 		return err

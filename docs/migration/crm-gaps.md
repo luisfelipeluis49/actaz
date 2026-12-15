@@ -44,8 +44,7 @@ Routes done and registered under `routes/crm.go` + `routes/web.go`:
 Supporting pieces ported: `models/crm_checklists.go`, `models/portal.go`, `events/crm.go` (`OpportunityStageChanged`, `OpportunityWon`, `OpportunityLost`), `listeners/activitylog/crm.go` follow-up cancellation listeners on reply/win/loss, `services/crmcapture/revoke.go` & `site.go` (`SiteCapturer`), `services/crmretention/due.go`, `services/crmconflicts/` conflict screening engine, `http/pages/crm_detail.go` & `crm_funnel.go`, and `tests/feature/crm_funnel_*.go`, `crm_intake_checklists_test.go`, `crm_contact_detail_test.go`, `crm_interactions_test.go`.
 
 Still to do in CRM / related slices:
-- `crm_contacts` / erasure / portal: `POST /erp/crm/contatos/{id}/eliminacao`, and `client_portal` (6).
-- Remaining CRM modules: `crm_reports` (13), `crm_retention` jobs/commands (22), `crm_supervision` (20), `follow_ups` HTTP/sweep/jobs (14), `channel_capture` (8), `contact_key_rotation` (2). Total remaining: 88 of 154 CRM rows (plus 8 CRM rows from `tenancy_and_rbac.rs` ported in `crm_contact_detail_test.go` and `crm_interactions_test.go`).
+- `client_portal` (6), `crm_retention` jobs/commands/erasure (22), `crm_supervision` (20), `channel_capture` (8). Total remaining: 56 of 155 CRM rows (plus 8 CRM rows from `tenancy_and_rbac.rs` already ported in `crm_contact_detail_test.go` and `crm_interactions_test.go`).
 
 ## Slice 4 (conflicts, dedupe/merge, proposals — branch feat/279-crm-dedupe-conflicts-proposals)
 
@@ -61,11 +60,21 @@ Deferred cross-module boundaries in Slice 4:
 - `services.Services.SiteCapturer` remains `siteintake.Unavailable{}` at boot until cutover (`site_intake_test.go` pins the pre-wiring state); `crm_dedupe_test.go` wires `crmcapture.SiteCapturer{}` per test client, matching `crm_funnel_test.go`.
 - `crm_proposals` listeners (e.g., `ProposalChanged` downstream consumers in `law`/`adm` or agent plan approval) remain deferred to their owning waves.
 
+## Slice 5 (follow-ups, CRM reports, contact key rotation, Slice 4 polish — branch feat/279-crm-followups-reports)
+
+Routes done and registered under `routes/crm.go`:
+- Follow-ups (`handlers/crmfollowups/`): `GET /erp/crm/follow-ups`, `POST /erp/crm/follow-ups/{id}/completion`, `POST /erp/crm/follow-ups/{id}/cancellation`.
+- CRM conversion reports (`handlers/crmreports/`): `GET /erp/crm/relatorios`.
+
+Supporting pieces ported: `services/crmfollowups.Sweep` (with `SweepLockKey` advisory lock and São Paulo timezone), `jobs.SweepFollowUps` registered in `bootstrap/app.go`, `policies.ViewAllFollowUps` / `HandleFollowUp` / `ViewCrmReports`, `handlers/cases/store.go` & `update.go` `CancelCaseOpened` integration, `services/crmreports` (`Filters`, `ParseFilters`, `SummaryFor`), `http/pages/crm_follow_ups.go` & `crm_reports.go`, Slice 4 Vetto polish (`sealedTextFields` `DontFlash` additions, `TemplateInput` `Fee.Mode`/`Scope` 422 checks, `reviseInTx`/`Expire` nesting flatten), and 28 tests across `tests/feature/crm_follow_ups_test.go` (14), `tests/feature/crm_reports_test.go` (12), and `tests/feature/crm_contact_key_rotation_test.go` (2).
+
+Deferred cross-module boundary in Slice 5: `TestRetentionErasureIsCountedOnce` simulates the `crm_retention` erasure/sweep transition (`opportunities` deletion + `crm_funnel_aggregates` insertion) until the `crm_retention` slice is ported.
+
 Deviations and gaps so far: the list filters drop an invalid `type` value instead of answering 422 (`r.Query` is lenient); `Authorize` of the triage form runs before validation, so a member without the permission gets 403, not 422; `support/exportguard` and `support/consent` are new shared helpers (the consent JSON is copied from `resources/consent/`, to be removed at cutover).
 
 ## Notes for the next worker
 
-- Models `Contact`, `FunnelStage`, `Opportunity`, `FollowUp` are in `models/crm.go`; factories in `tests/factories_crm.go`. Consent, interaction, proposal, conflict and checklist models are still to write.
+- Models `Contact`, `FunnelStage`, `Opportunity`, `FollowUp` are in `models/crm.go`; factories in `tests/factories_crm.go`. Consent, interaction, conflict and checklist models are still to write.
 - The national holiday table in `support/businessday` duplicates the Rust `NationalCalendar` holidays (Lei 662/1949, Lei 6.802/1980, Lei 14.759/2023). If LAW-DEADLINES ports a shared calendar, point `businessday` at it.
 - A statement refused by a constraint aborts the test transaction; wrap it in `db.Transaction` (a savepoint) as `refused` in `crm_database_test.go` does.
 - Stylus limits are strict (20 lines per function, tests included): write helpers from the start.

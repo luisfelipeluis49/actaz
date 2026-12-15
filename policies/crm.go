@@ -119,6 +119,18 @@ func ManageConflicts() auth.Ability[models.User] {
 	}
 }
 
+// ViewCrmReports allows Administrators to view CRM conversion reports (CRM rule 15).
+func ViewCrmReports() auth.Ability[models.User] {
+	return func(ctx context.Context, _ *models.User) error {
+		member := tenancy.From(ctx)
+		if member != nil && member.Profile.Name == models.ProfileAdministrator {
+			return nil
+		}
+
+		return auth.Deny("Apenas administradores podem acessar os relatórios de conversão.")
+	}
+}
+
 // ClearConflicts allows clearing conflict hits on opportunity.
 func ClearConflicts(opportunity *models.Opportunity) auth.Ability[models.User] {
 	return func(ctx context.Context, _ *models.User) error {
