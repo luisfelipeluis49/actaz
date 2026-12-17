@@ -6,6 +6,7 @@ Module AGENTS of issue #288 (LLM agent runtime, plan approval, RAG, routing, PII
 
 - `services/agents`: provider-agnostic types, the `Provider` interface, the typed `Error` kinds and the deterministic `Fake`.
 - `services/piiredaction`: the redaction gate (recognizers, placeholder map, `Wrap`). Placeholder numbering walks JSON objects in document order, as Rust does (`serde_json` has `preserve_order` through `indexmap`).
+- `services/agents` (Gemini): `GeminiProvider` over an injected `Transport`; `services/piiredaction/factory.go` is the only place it is built, always wrapped.
 - `services/rag`: `ChunkText`, `NormalizeL2`, `FormatPgvector`, `ExtractText` (plain text, text PDFs, DOCX through the central directory).
 
 ## Stand-ins
@@ -14,3 +15,5 @@ Module AGENTS of issue #288 (LLM agent runtime, plan approval, RAG, routing, PII
 - **UTF-8 repair**: Rust `String::from_utf8_lossy` replaces each maximal invalid subpart with one U+FFFD; Go `strings.ToValidUTF8` replaces a run of invalid bytes with one. Only differs for malformed text inside extracted PDFs and plain text.
 - **DOCX XML**: Rust uses `xmlparser`; `services/rag/docx.go` has a small tokenizer with the same observable output for `w:t`, `w:tab`, `w:br`, `w:cr` and `w:p` (entities stay as written).
 - **JSON numbers** inside tool arguments are copied verbatim by the redaction walk; Rust re-serialises through `serde_json::Number` (a float such as `1e3` would print as `1000.0`). No tool emits such numbers.
+- **Gemini transport**: Rust marks the key `HeaderValue` sensitive; Go carries it as `agents.Secret`, which prints as `Sensitive`, and only the transport calls `Reveal()`. `HTTPTransport` uses `net/http` with redirects off; the fail-closed `NoNetworkTransport` panics like the Rust `NoNetworkGeminiTransport`.
+- **`services/agents` file count**: Rust keeps exactly two files; the Go port splits the provider over several files to obey the 500-line and 20-line limits, so the guard lists the allowed files instead of counting.

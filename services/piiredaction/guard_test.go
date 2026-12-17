@@ -3,6 +3,7 @@ package piiredaction_test
 import (
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -69,6 +70,86 @@ func TestNoLogCallInTheLLMProviderOrRuntimeCodeCanCarryAPrompt(t *testing.T) {
 	for _, dir := range []string{"services/agents", "services/agentruntime"} {
 		if _, err := os.Stat(filepath.Join(repoRoot, dir)); err == nil {
 			assertNoLogging(t, dir)
+		}
+	}
+}
+
+const (
+	factoryFile = "services/piiredaction/factory.go"
+	geminiFile  = "services/agents/gemini.go"
+)
+
+// repoSources lists the non-test Go files of the whole module (vendor-free).
+func repoSources(t *testing.T) map[string]string {
+	t.Helper()
+	all := map[string]string{}
+	for _, dir := range []string{"services", "support", "handlers", "jobs", "commands", "listeners", "bootstrap", "routes", "policies", "models", "http", "config"} {
+		for rel, body := range goSources(t, dir) {
+			all[rel] = body
+		}
+	}
+
+	return all
+}
+
+func filesContaining(t *testing.T, needle string) []string {
+	t.Helper()
+	found := []string{}
+	for rel, body := range repoSources(t) {
+		if strings.Contains(body, needle) {
+			found = append(found, rel)
+		}
+	}
+	sort.Strings(found)
+
+	return found
+}
+
+func TestGeminiProviderIsBuiltOnlyInTheRedactingFactory(t *testing.T) {
+	t.Parallel()
+	for _, rel := range filesContaining(t, "NewGeminiProvider(") {
+		if rel != factoryFile && rel != geminiFile {
+			t.Errorf("%s builds a Gemini provider outside the redacting factory", rel)
+		}
+	}
+	if got := filesContaining(t, "agents.NewGeminiProvider("); len(got) != 1 || got[0] != factoryFile {
+		t.Errorf("only %s may construct the provider, found %v", factoryFile, got)
+	}
+	for _, rel := range filesContaining(t, "GeminiProvider") {
+		if !strings.HasPrefix(rel, "services/agents/gemini") && rel != factoryFile {
+			t.Errorf("%s names GeminiProvider", rel)
+		}
+	}
+}
+
+func TestTheGeminiEndpointAppearsOnlyInGeminiGo(t *testing.T) {
+	t.Parallel()
+	if got := filesContaining(t, "generativelanguage.googleapis.com"); len(got) != 1 || got[0] != geminiFile {
+		t.Fatalf("the Gemini host must live in %s only, found %v", geminiFile, got)
+	}
+}
+
+func TestTheFactoryReturnsWrappedProvidersOnly(t *testing.T) {
+	t.Parallel()
+	body := goSources(t, "services/piiredaction")[factoryFile]
+	if !strings.Contains(body, "return Wrap(agents.NewGeminiProvider(") {
+		t.Error("the factory must wrap every Gemini provider it builds")
+	}
+	if strings.Contains(body, ") *agents.GeminiProvider") || strings.Contains(body, ") (*agents.GeminiProvider") {
+		t.Error("the factory must not return a bare GeminiProvider")
+	}
+}
+
+func TestTheAgentsDirectoryKeepsOnlyTheProviderFiles(t *testing.T) {
+	t.Parallel()
+	allowed := map[string]bool{
+		"services/agents/agents.go": true, "services/agents/gemini.go": true, "services/agents/gemini_body.go": true,
+		"services/agents/gemini_errors.go": true, "services/agents/gemini_input.go": true, "services/agents/gemini_output.go": true,
+		"services/agents/gemini_parts.go": true, "services/agents/gemini_transport.go": true,
+	}
+	for rel := range goSources(t, "services/agents") {
+		if !allowed[rel] {
+			t.Errorf("%s is not part of the provider abstraction: another provider must not appear unnoticed", rel)
 		}
 	}
 }

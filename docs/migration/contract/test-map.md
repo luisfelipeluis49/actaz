@@ -932,23 +932,23 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/lgpd_requests.rs` | 983 | `export_rejects_terminal_and_processing_and_tombstones_previous_doc` | PLATFORM | 422 | contract | |
 | `tests/lgpd_requests.rs` | 1055 | `pseudonymization_cutoff_boundary_and_zip_validation_and_terminal_guards` | PLATFORM | domain |  | |
 | `tests/llm_path_guard.rs` | 19 | `llm_and_rag_paths_cannot_read_sealed_or_credential_data_outside_allowlist` | AGENTS | domain |  | |
-| `tests/llm_provider.rs` | 70 | `gemini_embedding_marks_the_key_sensitive_and_uses_retrieval_options` | AGENTS | contract |  | |
-| `tests/llm_provider.rs` | 106 | `gemini_file_parts_use_interactions_content_types_and_reject_unsupported_mime` | AGENTS | domain |  | |
-| `tests/llm_provider.rs` | 184 | `gemini_tool_calls_round_trip_with_call_id_and_opaque_continuation` | AGENTS | domain |  | |
-| `tests/llm_provider.rs` | 276 | `gemini_rejects_malformed_tool_call_batches` | AGENTS | domain |  | |
-| `tests/llm_provider.rs` | 301 | `gemini_rejects_duplicate_and_undeclared_tool_calls` | AGENTS | domain |  | |
-| `tests/llm_provider.rs` | 337 | `gemini_auth_errors_stop_fallback_and_embedding_errors_are_typed` | AGENTS | domain |  | |
-| `tests/llm_provider.rs` | 379 | `gemini_model_missing_falls_back_but_billing_and_quota_fail_closed` | AGENTS | domain |  | |
-| `tests/llm_provider.rs` | 441 | `reasoning_route_and_structured_output_options_are_sent` | AGENTS | domain |  | |
-| `tests/llm_provider.rs` | 476 | `fake_provider_remains_deterministic_and_offline` | AGENTS | domain |  | |
-| `tests/llm_provider.rs` | 502 | `gemini_without_a_key_reports_not_configured_without_network_access` | AGENTS | domain |  | |
-| `tests/llm_provider.rs` | 528 | `gemini_serializes_inline_document_audio_and_rejects_oversized_inline_payload` | AGENTS | domain |  | |
-| `tests/llm_provider.rs` | 605 | `gemini_temperature_serialises_as_shortest_decimal` | AGENTS | domain |  | |
-| `tests/llm_redaction_guard.rs` | 49 | `gemini_provider_is_built_only_in_the_redacting_factory` | AGENTS | domain |  | |
-| `tests/llm_redaction_guard.rs` | 60 | `the_gemini_endpoint_appears_only_in_gemini_rs` | AGENTS | domain |  | |
+| `tests/llm_provider.rs` | 70 | `gemini_embedding_marks_the_key_sensitive_and_uses_retrieval_options` | AGENTS | contract |  | `services/agents/gemini_test.go::TestGeminiEmbeddingMarksTheKeySensitiveAndUsesRetrievalOptions` |
+| `tests/llm_provider.rs` | 106 | `gemini_file_parts_use_interactions_content_types_and_reject_unsupported_mime` | AGENTS | domain |  | `services/agents/gemini_test.go::TestGeminiFilePartsUseInteractionsContentTypesAndRejectUnsupportedMime` |
+| `tests/llm_provider.rs` | 184 | `gemini_tool_calls_round_trip_with_call_id_and_opaque_continuation` | AGENTS | domain |  | `services/agents/gemini_test.go::TestGeminiToolCallsRoundTripWithCallIdAndOpaqueContinuation` |
+| `tests/llm_provider.rs` | 276 | `gemini_rejects_malformed_tool_call_batches` | AGENTS | domain |  | `services/agents/gemini_test.go::TestGeminiRejectsMalformedToolCallBatches` |
+| `tests/llm_provider.rs` | 301 | `gemini_rejects_duplicate_and_undeclared_tool_calls` | AGENTS | domain |  | `services/agents/gemini_test.go::TestGeminiRejectsDuplicateAndUndeclaredToolCalls` |
+| `tests/llm_provider.rs` | 337 | `gemini_auth_errors_stop_fallback_and_embedding_errors_are_typed` | AGENTS | domain |  | `services/agents/gemini_test.go::TestGeminiAuthErrorsStopFallbackAndEmbeddingErrorsAreTyped` |
+| `tests/llm_provider.rs` | 379 | `gemini_model_missing_falls_back_but_billing_and_quota_fail_closed` | AGENTS | domain |  | `services/agents/gemini_test.go::TestGeminiModelMissingFallsBackButBillingAndQuotaFailClosed` |
+| `tests/llm_provider.rs` | 441 | `reasoning_route_and_structured_output_options_are_sent` | AGENTS | domain |  | `services/agents/gemini_test.go::TestReasoningRouteAndStructuredOutputOptionsAreSent` |
+| `tests/llm_provider.rs` | 476 | `fake_provider_remains_deterministic_and_offline` | AGENTS | domain |  | `services/agents/gemini_test.go::TestFakeProviderRemainsDeterministicAndOffline` |
+| `tests/llm_provider.rs` | 502 | `gemini_without_a_key_reports_not_configured_without_network_access` | AGENTS | domain |  | `services/agents/gemini_test.go::TestGeminiWithoutAKeyReportsNotConfiguredWithoutNetworkAccess` |
+| `tests/llm_provider.rs` | 528 | `gemini_serializes_inline_document_audio_and_rejects_oversized_inline_payload` | AGENTS | domain |  | `services/agents/gemini_test.go::TestGeminiSerializesInlineDocumentAudioAndRejectsOversizedInlinePayload` |
+| `tests/llm_provider.rs` | 605 | `gemini_temperature_serialises_as_shortest_decimal` | AGENTS | domain |  | `services/agents/gemini_test.go::TestGeminiTemperatureSerialisesAsShortestDecimal` |
+| `tests/llm_redaction_guard.rs` | 49 | `gemini_provider_is_built_only_in_the_redacting_factory` | AGENTS | domain |  | `services/piiredaction/guard_test.go::TestGeminiProviderIsBuiltOnlyInTheRedactingFactory` |
+| `tests/llm_redaction_guard.rs` | 60 | `the_gemini_endpoint_appears_only_in_gemini_rs` | AGENTS | domain |  | `services/piiredaction/guard_test.go::TestTheGeminiEndpointAppearsOnlyInGeminiGo` |
 | `tests/llm_redaction_guard.rs` | 68 | `runtime_overrides_are_wrapped_before_use` | AGENTS | domain |  | |
-| `tests/llm_redaction_guard.rs` | 83 | `the_factory_returns_wrapped_providers_only` | AGENTS | domain |  | |
-| `tests/llm_redaction_guard.rs` | 90 | `the_agents_directory_keeps_exactly_two_files` | AGENTS | domain |  | |
+| `tests/llm_redaction_guard.rs` | 83 | `the_factory_returns_wrapped_providers_only` | AGENTS | domain |  | `services/piiredaction/guard_test.go::TestTheFactoryReturnsWrappedProvidersOnly` |
+| `tests/llm_redaction_guard.rs` | 90 | `the_agents_directory_keeps_exactly_two_files` | AGENTS | domain |  | `services/piiredaction/guard_test.go::TestTheAgentsDirectoryKeepsOnlyTheProviderFiles` |
 | `tests/llm_redaction_guard.rs` | 103 | `the_gate_never_logs_or_prints` | AGENTS | domain |  | `services/piiredaction/guard_test.go::TestTheGateNeverLogsOrPrints` |
 | `tests/llm_redaction_guard.rs` | 123 | `the_map_cannot_be_formatted_cloned_or_serialised` | AGENTS | domain |  | `services/piiredaction/guard_test.go::TestTheMapCannotBeFormattedClonedOrSerialised` |
 | `tests/llm_redaction_guard.rs` | 136 | `only_the_gate_and_the_factory_decide_what_the_provider_sees` | AGENTS | domain |  | |
