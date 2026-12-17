@@ -1,4 +1,5 @@
-use super::{account, category, member, settle, setup, title};
+use super::{account, settle, setup, title};
+use crate::common::finance::{category, member_id};
 use app::models::Firm;
 use app::services::finance;
 use laravel::crypt::Encrypted;
@@ -109,7 +110,7 @@ async fn partial_full_settlement_status_extra_discount_and_undo_are_atomic(app: 
     finance::undo_title_settlement(
         firm.id,
         settlement_id,
-        member(firm.id, admin.id).await?,
+        member_id(firm.id, admin.id).await?,
         admin.id,
         "2027-02-03",
     )
@@ -129,7 +130,7 @@ async fn partial_full_settlement_status_extra_discount_and_undo_are_atomic(app: 
     finance::undo_title_settlement(
         firm.id,
         first_settlement,
-        member(firm.id, admin.id).await?,
+        member_id(firm.id, admin.id).await?,
         admin.id,
         "2027-02-04",
     )

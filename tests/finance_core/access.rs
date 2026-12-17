@@ -1,4 +1,4 @@
-use super::{PATH, account, category_id, entry, grant_permission, member_id, setup};
+use super::{PATH, account, category_id, grant_permission, member_id, setup};
 use app::models::{Contact, Firm, LegalCase};
 use app::services::{contact_merge, crm_retention, finance};
 use laravel::db::query;
@@ -15,7 +15,7 @@ async fn finance_permissions_and_cross_firm_ids_are_enforced(app: Application) -
     let account_id = account(firm.id, "Conta de RBAC", 0).await?;
     let category = category_id(firm.id, "honorarios_contratuais").await?;
     let member = member_id(firm.id, admin.id).await?;
-    let entry_id = entry(
+    let entry_id = finance::create_entry(
         firm.id,
         finance::NewEntry {
             account_id,
@@ -188,7 +188,7 @@ async fn rule_23_contact_merge_moves_finance_entry_link(_: Application) -> larav
     let target = create!(Contact::factory() { firm_id: firm.id, name: "Contato destino" }).await?;
     let account_id = account(firm.id, "Conta CRM", 0).await?;
     let member = member_id(firm.id, admin.id).await?;
-    let entry_id = entry(
+    let entry_id = finance::create_entry(
         firm.id,
         finance::NewEntry {
             account_id,
@@ -236,7 +236,7 @@ async fn rule_23_erasing_lead_keeps_finance_entry_and_removes_link(_: Applicatio
     .await?;
     let account_id = account(firm.id, "Conta retenção", 0).await?;
     let member = member_id(firm.id, admin.id).await?;
-    let entry_id = entry(
+    let entry_id = finance::create_entry(
         firm.id,
         finance::NewEntry {
             account_id,

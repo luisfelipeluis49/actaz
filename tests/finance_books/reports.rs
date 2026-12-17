@@ -1,4 +1,5 @@
-use super::{account, category, entry, foreign_firm, grant_permission, issue_invoice, member_id, setup};
+use super::{account, entry, foreign_firm, grant_permission, issue_invoice, setup};
+use crate::common::finance::{category, member_id};
 use app::models::{Contact, LegalCase};
 use app::services::{finance, finance_books, invoicing};
 use laravel::db::query;

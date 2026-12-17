@@ -1,4 +1,4 @@
-use super::{account, category_id, direct_transfer_pair, direct_transfer_pair_with_group, entry, member_id, setup};
+use super::{account, category_id, direct_transfer_pair, direct_transfer_pair_with_group, member_id, setup};
 use app::services::finance;
 use laravel::db::{self, query};
 use laravel::testing::prelude::*;
@@ -172,7 +172,7 @@ async fn rule_22_database_rejects_mismatched_reversals(_: Application) -> larave
     let member = member_id(firm.id, admin.id).await?;
     let original_category = category_id(firm.id, "honorarios_contratuais").await?;
     let other_category = category_id(firm.id, "software").await?;
-    let original_id = entry(
+    let original_id = finance::create_entry(
         firm.id,
         finance::NewEntry {
             account_id: first,
@@ -221,7 +221,7 @@ async fn rule_22_simultaneous_reversals_have_one_winner(_: Application) -> larav
     let (firm, admin, _, _, _) = setup().await?;
     let account_id = account(firm.id, "Conta concorrente", 0).await?;
     let member = member_id(firm.id, admin.id).await?;
-    let original = entry(
+    let original = finance::create_entry(
         firm.id,
         finance::NewEntry {
             account_id,

@@ -1,3 +1,4 @@
+use crate::common::finance::{member_id, user};
 use app::models::{Contact, Firm, ProfilePermission, User};
 use app::services::finance;
 use laravel::db::query;
@@ -25,22 +26,6 @@ async fn setup() -> laravel::Result<(Firm, User, User, User)> {
     let supervised = user("supervisionado").await?;
     let collaborator = user("colaborador").await?;
     Ok((firm, admin, supervised, collaborator))
-}
-
-async fn user(login: &str) -> laravel::Result<User> {
-    User::query()
-        .filter(User::email.eq(format!("{login}@gammarogoncalves.com.br")))
-        .first_or_fail()
-        .await
-}
-
-async fn member_id(firm_id: i64, user_id: i64) -> laravel::Result<i64> {
-    Ok(
-        query!("SELECT id FROM firm_user WHERE firm_id={firm_id} AND user_id={user_id}")
-            .scalar::<i64>()
-            .await?
-            .unwrap(),
-    )
 }
 
 async fn grant_permission(firm_id: i64, user_id: i64, key: &str) -> laravel::Result<()> {
@@ -77,15 +62,6 @@ async fn account(firm_id: i64, actor: &User, name: &str) -> laravel::Result<i64>
         },
     )
     .await
-}
-
-async fn category(firm_id: i64, code: &str) -> laravel::Result<i64> {
-    Ok(
-        query!("SELECT id FROM finance_categories WHERE firm_id={firm_id} AND code={code}")
-            .scalar::<i64>()
-            .await?
-            .unwrap(),
-    )
 }
 
 async fn contact(firm_id: i64, name: &str, email: bool, phone: bool) -> laravel::Result<i64> {

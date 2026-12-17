@@ -1,4 +1,5 @@
-use super::{TITLES, account, category, ledger_entry, member, settle, setup, title};
+use super::{TITLES, account, ledger_entry, settle, setup, title};
+use crate::common::finance::{category, member_id};
 use app::models::{Contact, LegalCase};
 use app::services::finance;
 use laravel::db::query;
@@ -13,7 +14,7 @@ async fn database_triggers_reject_non_open_titles_truncate_and_direct_over_settl
 ) -> laravel::Result<()> {
     let (firm, admin, _) = setup().await?;
     let category_id = category(firm.id, "aluguel").await?;
-    let member_id = member(firm.id, admin.id).await?;
+    let member_id = member_id(firm.id, admin.id).await?;
     for (status, reason) in [
         ("quitado", None),
         ("cancelado", Some(laravel::crypt::encrypt_string("Cancelado")?)),
@@ -109,7 +110,7 @@ async fn settlement_reversal_link_must_match_exact_entry_and_cannot_be_prepopula
         firm.id,
         unrelated_original,
         "Correção sem vínculo a título",
-        member(firm.id, admin.id).await?,
+        member_id(firm.id, admin.id).await?,
         admin.id,
         "2027-02-04",
     )
@@ -307,7 +308,7 @@ async fn undo_audits_exact_metadata_and_copies_both_title_links(_: Application) 
     let reversal_id = finance::undo_title_settlement(
         firm.id,
         settlement_id,
-        member(firm.id, admin.id).await?,
+        member_id(firm.id, admin.id).await?,
         admin.id,
         "2027-02-02",
     )

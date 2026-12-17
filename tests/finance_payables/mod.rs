@@ -1,3 +1,4 @@
+use crate::common::finance::{member_id, user};
 use app::models::{Firm, ProfilePermission, User};
 use app::services::finance;
 use laravel::db::query;
@@ -7,8 +8,6 @@ mod pages;
 mod privacy;
 mod rules;
 mod settlement;
-
-const OLD_KEY: &str = "fin-prev-key-1234567890123456789";
 
 const TITLES: &str = "/erp/financeiro/titulos";
 
@@ -20,22 +19,6 @@ async fn setup() -> laravel::Result<(Firm, User, User)> {
     let admin = user("admin").await?;
     let supervised = user("supervisionado").await?;
     Ok((firm, admin, supervised))
-}
-
-async fn user(login: &str) -> laravel::Result<User> {
-    User::query()
-        .filter(User::email.eq(format!("{login}@gammarogoncalves.com.br")))
-        .first_or_fail()
-        .await
-}
-
-async fn member(firm_id: i64, user_id: i64) -> laravel::Result<i64> {
-    Ok(
-        query!("SELECT id FROM firm_user WHERE firm_id={firm_id} AND user_id={user_id}")
-            .scalar::<i64>()
-            .await?
-            .unwrap(),
-    )
 }
 
 async fn account(firm_id: i64, actor: &User, label: &str) -> laravel::Result<i64> {
@@ -53,15 +36,6 @@ async fn account(firm_id: i64, actor: &User, label: &str) -> laravel::Result<i64
         },
     )
     .await
-}
-
-async fn category(firm_id: i64, code: &str) -> laravel::Result<i64> {
-    Ok(
-        query!("SELECT id FROM finance_categories WHERE firm_id={firm_id} AND code={code}")
-            .scalar::<i64>()
-            .await?
-            .unwrap(),
-    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -91,7 +65,7 @@ async fn title(
             competence_month: "2027-01-01",
             amount_cents: amount,
             installments,
-            created_by: member(firm_id, actor.id).await?,
+            created_by: member_id(firm_id, actor.id).await?,
             audit_user_id: actor.id,
         },
     )
@@ -118,7 +92,7 @@ async fn settle(
             acrescimo_cents: extra,
             desconto_cents: discount,
             paid_on,
-            created_by: member(firm_id, actor.id).await?,
+            created_by: member_id(firm_id, actor.id).await?,
             audit_user_id: actor.id,
         },
     )
@@ -148,7 +122,7 @@ async fn ledger_entry(
             description: "Lançamento de teste",
             contact_id: None,
             legal_case_id: None,
-            created_by: member(firm_id, actor.id).await?,
+            created_by: member_id(firm_id, actor.id).await?,
             audit_user_id: actor.id,
         },
     )

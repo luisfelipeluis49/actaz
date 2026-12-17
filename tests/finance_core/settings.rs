@@ -1,4 +1,4 @@
-use super::{PATH, account, category_id, entry, member_id, setup};
+use super::{PATH, account, category_id, member_id, setup};
 use app::http::handlers::erp::finance::csv_text_cell;
 use app::models::Firm;
 use app::services::finance;
@@ -314,7 +314,7 @@ async fn rule_20_csv_formula_prefixes_are_neutralized(app: Application) -> larav
     let account_id = account(firm.id, "Conta CSV", 0).await?;
     let member = member_id(firm.id, admin.id).await?;
     let category_id = finance::create_category(firm.id, "formula", "=2+2", "receita", admin.id).await?;
-    entry(
+    finance::create_entry(
         firm.id,
         finance::NewEntry {
             account_id,

@@ -1,4 +1,5 @@
-use super::{TITLES, account, category, contact, date, entry, grant_permission, member_id, setup, title};
+use super::{TITLES, account, contact, date, entry, grant_permission, setup, title};
+use crate::common::finance::{category, member_id};
 use app::models::LegalCase;
 use app::services::{finance, finance_collection};
 use laravel::db::query;

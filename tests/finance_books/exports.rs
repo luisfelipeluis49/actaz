@@ -1,4 +1,5 @@
-use super::{account, category, entry, foreign_firm, grant_permission, member_id, setup};
+use super::{account, entry, foreign_firm, grant_permission, setup};
+use crate::common::finance::{category, member_id};
 use app::config::filesystems::CASE_EXPENSE_RECEIPTS_DISK;
 use app::models::{Contact, LegalCase};
 use app::services::{client_funds, finance, finance_books};

@@ -11,8 +11,6 @@ mod settings;
 
 const PATH: &str = "/erp/financeiro";
 
-const OLD_KEY: &str = "fin-prev-key-1234567890123456789";
-
 async fn setup() -> laravel::Result<(Firm, User, User, User, User)> {
     let firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
@@ -83,10 +81,6 @@ async fn category_id(firm_id: i64, code: &str) -> laravel::Result<i64> {
             .await?
             .unwrap(),
     )
-}
-
-async fn entry(firm_id: i64, input: finance::NewEntry<'_>) -> laravel::Result<i64> {
-    finance::create_entry(firm_id, input).await
 }
 
 async fn direct_transfer_pair(

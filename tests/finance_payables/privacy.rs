@@ -1,4 +1,5 @@
-use super::{OLD_KEY, category, member, setup, title};
+use super::{setup, title};
+use crate::common::finance::{OLD_KEY, category, member_id};
 use app::models::{Contact, LegalCase};
 use app::services::{contact_merge, crm_retention, finance};
 use laravel::crypt::{Cipher, Encrypted, Encrypter};
@@ -102,7 +103,7 @@ async fn activity_metadata_csv_escape_and_encrypted_title_rotation(app: Applicat
             competence_month: "2027-01-01",
             amount_cents: 100,
             installments: 1,
-            created_by: member(firm.id, admin.id).await?,
+            created_by: member_id(firm.id, admin.id).await?,
             audit_user_id: admin.id,
         },
     )

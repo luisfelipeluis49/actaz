@@ -1,3 +1,4 @@
+use crate::common::finance::{member_id, user};
 use app::config::filesystems::CASE_EXPENSE_RECEIPTS_DISK;
 use app::models::{Firm, User};
 use app::services::{finance, invoicing, timesheets};
@@ -20,31 +21,6 @@ async fn setup() -> laravel::Result<(Firm, User, User)> {
     let admin = user("admin").await?;
     let collaborator = user("colaborador").await?;
     Ok((firm, admin, collaborator))
-}
-
-async fn user(login: &str) -> laravel::Result<User> {
-    User::query()
-        .filter(User::email.eq(format!("{login}@gammarogoncalves.com.br")))
-        .first_or_fail()
-        .await
-}
-
-async fn member_id(firm_id: i64, user_id: i64) -> laravel::Result<i64> {
-    Ok(
-        query!("SELECT id FROM firm_user WHERE firm_id={firm_id} AND user_id={user_id}")
-            .scalar::<i64>()
-            .await?
-            .unwrap(),
-    )
-}
-
-async fn category(firm_id: i64, code: &str) -> laravel::Result<i64> {
-    Ok(
-        query!("SELECT id FROM finance_categories WHERE firm_id={firm_id} AND code={code}")
-            .scalar::<i64>()
-            .await?
-            .unwrap(),
-    )
 }
 
 async fn account(firm_id: i64, admin: &User, name: &str) -> laravel::Result<i64> {

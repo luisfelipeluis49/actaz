@@ -1,7 +1,7 @@
 use super::{
-    account, approved_time_entry, category, entry, foreign_firm, grant_permission, issue_invoice, member_id, setup,
-    stored_receipt,
+    account, approved_time_entry, entry, foreign_firm, grant_permission, issue_invoice, setup, stored_receipt,
 };
+use crate::common::finance::{category, member_id};
 use app::config::filesystems::CASE_EXPENSE_RECEIPTS_DISK;
 use app::models::{Contact, LegalCase};
 use app::services::{case_expenses, finance_books, invoicing};

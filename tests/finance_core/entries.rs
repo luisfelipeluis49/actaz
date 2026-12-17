@@ -1,4 +1,4 @@
-use super::{PATH, account, category_id, entry, member_id, setup};
+use super::{PATH, account, category_id, member_id, setup};
 use app::services::finance;
 use laravel::db::{self, query};
 use laravel::testing::prelude::*;
@@ -11,7 +11,7 @@ async fn rule_22_entries_are_append_only_and_reverse_once(_: Application) -> lar
     let account_id = account(firm.id, "Conta principal", 0).await?;
     let member = member_id(firm.id, autonomous.id).await?;
     let category_id = category_id(firm.id, "honorarios_contratuais").await?;
-    let id = entry(
+    let id = finance::create_entry(
         firm.id,
         finance::NewEntry {
             account_id,
@@ -64,7 +64,7 @@ async fn rule_20_transfer_is_atomic_and_balance_uses_integer_cents(_: Applicatio
     let to = account(firm.id, "Destino", 2_500).await?;
     let member = member_id(firm.id, autonomous.id).await?;
     let amount = 999_999_999_999_i64;
-    entry(
+    finance::create_entry(
         firm.id,
         finance::NewEntry {
             account_id: from,
@@ -220,7 +220,7 @@ async fn rule_8_personal_expenses_are_blocked_for_societies_and_allowed_for_pf(
     let personal = category_id(firm.id, "despesa_pessoal").await?;
     let admin_member = member_id(firm.id, admin.id).await?;
     assert!(
-        entry(
+        finance::create_entry(
             firm.id,
             finance::NewEntry {
                 account_id,
@@ -282,7 +282,7 @@ async fn rule_8_personal_expenses_are_blocked_for_societies_and_allowed_for_pf(
         .assert_ok()
         .assert_inertia()
         .equals("personal_expense_warning", true);
-    let historical_personal = entry(
+    let historical_personal = finance::create_entry(
         firm.id,
         finance::NewEntry {
             account_id,
@@ -329,7 +329,7 @@ async fn rule_8_book_excludes_personal_transfer_and_third_party_categories_and_e
     let account_id = account(firm.id, "Conta", 0).await?;
     let member = member_id(firm.id, admin.id).await?;
     for (code, direction) in [("honorarios_contratuais", "entrada"), ("despesa_pessoal", "saida")] {
-        entry(
+        finance::create_entry(
             firm.id,
             finance::NewEntry {
                 account_id,
@@ -352,7 +352,7 @@ async fn rule_8_book_excludes_personal_transfer_and_third_party_categories_and_e
     query!("INSERT INTO finance_entries(firm_id,account_id,category_id,amount_cents,direction,occurred_on,competence_month,description,created_by)
         VALUES({firm.id},{account_id},{passivo_category},100,'entrada','2027-04-03','2027-04-01',{passivo_description},{member})")
         .insert().await?;
-    entry(
+    finance::create_entry(
         firm.id,
         finance::NewEntry {
             account_id,

@@ -1,4 +1,5 @@
-use super::{OLD_KEY, PATH, account, category_id, entry, member_id, setup};
+use super::{PATH, account, category_id, member_id, setup};
+use crate::common::finance::OLD_KEY;
 use app::seeders;
 use app::services::finance;
 use laravel::crypt::{Cipher, Encrypted, Encrypter};
@@ -148,7 +149,7 @@ async fn rule_20_inactive_accounts_reject_entry_and_transfer(app: Application) -
     let active = account(firm.id, "Ativa", 0).await?;
     let category = category_id(firm.id, "honorarios_contratuais").await?;
     let member = member_id(firm.id, admin.id).await?;
-    let original = entry(
+    let original = finance::create_entry(
         firm.id,
         finance::NewEntry {
             account_id: inactive,
@@ -269,7 +270,7 @@ async fn rule_20_transfer_nature_and_seeded_codes_are_immutable(_: Application) 
     let used_category = category_id(firm.id, "honorarios_contratuais").await?;
     let used_account = account(firm.id, "Conta categoria", 0).await?;
     let member = member_id(firm.id, admin.id).await?;
-    entry(
+    finance::create_entry(
         firm.id,
         finance::NewEntry {
             account_id: used_account,

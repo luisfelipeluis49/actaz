@@ -1,4 +1,5 @@
-use super::{account, category, contact, member_id, setup, title};
+use super::{account, contact, setup, title};
+use crate::common::finance::{category, member_id};
 use app::jobs::SweepCollectionReminders;
 use app::models::{LegalCase, Task};
 use app::services::{finance, finance_collection};

@@ -1,4 +1,5 @@
-use super::{account, category, entry, member_id, setup};
+use super::{account, entry, setup};
+use crate::common::finance::{category, member_id};
 use app::services::{finance, finance_books};
 use laravel::db::query;
 use laravel::testing::prelude::*;

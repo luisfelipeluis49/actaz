@@ -1,4 +1,5 @@
-use super::{TITLES, account, category, grant_finance, member, settle, setup, title, user};
+use super::{TITLES, account, grant_finance, settle, setup, title};
+use crate::common::finance::{category, member_id, user};
 use app::models::{Contact, Firm, FirmUser, LegalCase, Profile};
 use app::services::finance;
 use laravel::db::query;
@@ -55,7 +56,7 @@ async fn finance_pages_mask_hidden_case_and_enforce_tenant_ids_and_permissions(
     finance::undo_title_settlement(
         firm.id,
         settlement_id,
-        member(firm.id, admin.id).await?,
+        member_id(firm.id, admin.id).await?,
         admin.id,
         "2027-02-02",
     )
