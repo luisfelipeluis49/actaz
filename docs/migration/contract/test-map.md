@@ -44,7 +44,7 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `src/config/filesystems.rs` | 177 | `warning_is_empty_for_s3_disks` | PLATFORM | domain |  | |
 | `src/config/filesystems.rs` | 188 | `warning_reports_only_the_local_disk_when_vault_is_a_cloud_bucket` | PLATFORM | domain |  | |
 | `src/http/handlers/law/vault.rs` | 1031 | `a_linked_document_is_skipped_when_case_recheck_denies_visibility` | DOCS | domain |  | `handlers/vault/vault_test.go::TestALinkedDocumentIsSkippedWhenCaseRecheckDeniesVisibility` |
-| `src/http/handlers/signature_webhooks.rs` | 58 | `the_callback_secret_is_never_in_the_logged_target` | DOCS | domain |  | |
+| `src/http/handlers/signature_webhooks.rs` | 58 | `the_callback_secret_is_never_in_the_logged_target` | DOCS | domain |  | `handlers/webhooks/signatures_test.go::TestTheCallbackSecretIsNeverInTheLoggedTarget` |
 | `src/http/handlers/site.rs` | 284 | `json_ld_escapes_html_significant_characters` | SITE | domain |  | http/pages/seo_test.go::TestJSONLDEscapesHTMLSignificantCharacters |
 | `src/http/handlers/site.rs` | 291 | `placeholder_phone_numbers_are_not_public_metadata` | SITE | domain |  | http/pages/seo_test.go::TestPlaceholderPhoneNumbersAreNotPublicMetadata |
 | `src/http/middleware/mod.rs` | 124 | `secure_upload_accepts_a_header_token_without_fetch_site` | PLATFORM | domain |  | |
@@ -53,12 +53,12 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `src/models/deadline_workflow.rs` | 428 | `every_status_and_action_pair_follows_the_table` | LAW-DEADLINES | domain |  | `models/deadline_workflow_test.go::TestEveryStatusAndActionPairFollowsTheTable` |
 | `src/models/deadline_workflow.rs` | 452 | `completed_is_terminal_and_filed_cannot_be_reassigned` | LAW-DEADLINES | domain |  | `models/deadline_workflow_test.go::TestCompletedIsTerminalAndFiledCannotBeReassigned` |
 | `src/models/deadline_workflow.rs` | 460 | `new_deadlines_start_in_triage_without_an_assignee` | LAW-DEADLINES | domain |  | `models/deadline_workflow_test.go::TestNewDeadlinesStartInTriageWithoutAnAssignee` |
-| `src/services/calculators/fixed.rs` | 93 | `parses_pt_br_percentages_into_ppm` | LAW-CASES | domain | `support/calculators/fixed_test.go::TestParsesPtBrPercentagesIntoPpm` |  |
-| `src/services/calculators/fixed.rs` | 102 | `rejects_malformed_percentages` | LAW-CASES | domain | `support/calculators/fixed_test.go::TestRejectsMalformedPercentages` |  |
-| `src/services/calculators/fixed.rs` | 109 | `rounds_exact_half_up_and_below` | LAW-CASES | domain | `support/calculators/fixed_test.go::TestRoundsExactHalfUpAndBelow` |  |
-| `src/services/calculators/fixed.rs` | 119 | `portion_of_cents_rounds_half_up` | LAW-CASES | domain | `support/calculators/fixed_test.go::TestPortionOfCentsRoundsHalfUp` |  |
-| `src/services/calculators/fixed.rs` | 127 | `growth_factor_is_exact_for_simple_powers` | LAW-CASES | domain | `support/calculators/fixed_test.go::TestGrowthFactorIsExactForSimplePowers` |  |
-| `src/services/calculators/fixed.rs` | 134 | `growth_factor_reports_overflow_instead_of_wrapping` | LAW-CASES | domain | `support/calculators/fixed_test.go::TestGrowthFactorReportsOverflowInsteadOfWrapping` |  |
+| `src/services/calculators/fixed.rs` | 93 | `parses_pt_br_percentages_into_ppm` | LAW-CASES | domain |  | `support/calculators/fixed_test.go::TestParsesPtBrPercentagesIntoPpm` |
+| `src/services/calculators/fixed.rs` | 102 | `rejects_malformed_percentages` | LAW-CASES | domain |  | `support/calculators/fixed_test.go::TestRejectsMalformedPercentages` |
+| `src/services/calculators/fixed.rs` | 109 | `rounds_exact_half_up_and_below` | LAW-CASES | domain |  | `support/calculators/fixed_test.go::TestRoundsExactHalfUpAndBelow` |
+| `src/services/calculators/fixed.rs` | 119 | `portion_of_cents_rounds_half_up` | LAW-CASES | domain |  | `support/calculators/fixed_test.go::TestPortionOfCentsRoundsHalfUp` |
+| `src/services/calculators/fixed.rs` | 127 | `growth_factor_is_exact_for_simple_powers` | LAW-CASES | domain |  | `support/calculators/fixed_test.go::TestGrowthFactorIsExactForSimplePowers` |
+| `src/services/calculators/fixed.rs` | 134 | `growth_factor_reports_overflow_instead_of_wrapping` | LAW-CASES | domain |  | `support/calculators/fixed_test.go::TestGrowthFactorReportsOverflowInsteadOfWrapping` |
 | `src/services/crm_conflicts/matching.rs` | 82 | `normalizes_names_without_turning_suffixes_into_names` | CRM | domain |  | `services/crmconflicts/matching_test.go::TestNormalizesNamesWithoutTurningSuffixesIntoNames` |
 | `src/services/crm_conflicts/matching.rs` | 92 | `identifiers_match_even_when_names_differ` | CRM | domain |  | `services/crmconflicts/matching_test.go::TestIdentifiersMatchEvenWhenNamesDiffer` |
 | `src/services/crm_conflicts/matching.rs` | 102 | `sealed_name_similarity_obeys_the_postgres_threshold` | CRM | domain |  | `services/crmconflicts/matching_test.go::TestSealedNameSimilarityObeysThePostgresThreshold` |
@@ -67,24 +67,24 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `src/services/db_role_check.rs` | 150 | `named_cases` | PLATFORM | domain |  | |
 | `src/services/db_role_check.rs` | 164 | `only_serving_counts_as_http` | PLATFORM | domain |  | |
 | `src/services/db_role_check.rs` | 174 | `enforced_only_in_production_while_serving` | PLATFORM | domain |  | |
-| `src/services/document_templates/fields.rs` | 253 | `masks_documents_to_last_four` | DOCS | domain |  | |
-| `src/services/document_templates/fields.rs` | 258 | `catalogue_names_are_unique_and_known` | DOCS | domain |  | |
-| `src/services/document_templates/grammar.rs` | 254 | `parses_fields_conditionals_and_clause_refs` | DOCS | domain |  | |
-| `src/services/document_templates/grammar.rs` | 266 | `rejects_unknown_fields_and_bad_markers` | DOCS | domain |  | |
-| `src/services/document_templates/grammar.rs` | 275 | `rejects_unbalanced_conditionals` | DOCS | domain |  | |
-| `src/services/document_templates/grammar.rs` | 282 | `caps_nesting_depth` | DOCS | domain |  | |
-| `src/services/document_templates/grammar.rs` | 290 | `clauses_cannot_reference_clauses` | DOCS | domain |  | |
-| `src/services/document_templates/grammar.rs` | 297 | `caps_size_and_node_count` | DOCS | domain |  | |
-| `src/services/document_templates/grammar.rs` | 305 | `values_are_escaped_and_never_reparsed` | DOCS | domain |  | |
-| `src/services/document_templates/grammar.rs` | 313 | `conditionals_hide_blocks_without_values` | DOCS | domain |  | |
-| `src/services/document_templates/grammar.rs` | 325 | `lists_missing_fields_but_not_absent_conditionals` | DOCS | domain |  | |
-| `src/services/document_templates/grammar.rs` | 339 | `sanitizes_control_characters_and_length` | DOCS | domain |  | |
-| `src/services/document_templates/grammar.rs` | 345 | `clause_bodies_render_inline` | DOCS | domain |  | |
-| `src/services/document_templates/pdf.rs` | 218 | `output_is_a_pdf_with_xref_and_eof` | DOCS | domain |  | |
-| `src/services/document_templates/pdf.rs` | 226 | `escapes_pdf_delimiters_and_maps_latin_text` | DOCS | domain |  | |
-| `src/services/document_templates/pdf.rs` | 235 | `injected_pdf_syntax_stays_literal` | DOCS | domain |  | |
-| `src/services/document_templates/pdf.rs` | 243 | `wraps_long_paragraphs_and_paginates` | DOCS | domain |  | |
-| `src/services/document_templates/pdf.rs` | 251 | `hard_cuts_overlong_words` | DOCS | domain |  | |
+| `src/services/document_templates/fields.rs` | 253 | `masks_documents_to_last_four` | DOCS | domain | `services/doctemplates/fields_test.go` | `TestMasksDocumentsToLastFour` |
+| `src/services/document_templates/fields.rs` | 258 | `catalogue_names_are_unique_and_known` | DOCS | domain | `services/doctemplates/fields_test.go` | `TestCatalogueNamesAreUniqueAndKnown` |
+| `src/services/document_templates/grammar.rs` | 254 | `parses_fields_conditionals_and_clause_refs` | DOCS | domain | `services/doctemplates/grammar_test.go` | `TestParsesFieldsConditionalsAndClauseRefs` |
+| `src/services/document_templates/grammar.rs` | 266 | `rejects_unknown_fields_and_bad_markers` | DOCS | domain | `services/doctemplates/grammar_test.go` | `TestRejectsUnknownFieldsAndBadMarkers` |
+| `src/services/document_templates/grammar.rs` | 275 | `rejects_unbalanced_conditionals` | DOCS | domain | `services/doctemplates/grammar_test.go` | `TestRejectsUnbalancedConditionals` |
+| `src/services/document_templates/grammar.rs` | 282 | `caps_nesting_depth` | DOCS | domain | `services/doctemplates/grammar_test.go` | `TestCapsNestingDepth` |
+| `src/services/document_templates/grammar.rs` | 290 | `clauses_cannot_reference_clauses` | DOCS | domain | `services/doctemplates/grammar_test.go` | `TestClausesCannotReferenceClauses` |
+| `src/services/document_templates/grammar.rs` | 297 | `caps_size_and_node_count` | DOCS | domain | `services/doctemplates/grammar_test.go` | `TestCapsSizeAndNodeCount` |
+| `src/services/document_templates/grammar.rs` | 305 | `values_are_escaped_and_never_reparsed` | DOCS | domain | `services/doctemplates/grammar_test.go` | `TestValuesAreEscapedAndNeverReparsed` |
+| `src/services/document_templates/grammar.rs` | 313 | `conditionals_hide_blocks_without_values` | DOCS | domain | `services/doctemplates/grammar_test.go` | `TestConditionalsHideBlocksWithoutValues` |
+| `src/services/document_templates/grammar.rs` | 325 | `lists_missing_fields_but_not_absent_conditionals` | DOCS | domain | `services/doctemplates/grammar_test.go` | `TestListsMissingFieldsButNotAbsentConditionals` |
+| `src/services/document_templates/grammar.rs` | 339 | `sanitizes_control_characters_and_length` | DOCS | domain | `services/doctemplates/grammar_test.go` | `TestSanitizesControlCharactersAndLength` |
+| `src/services/document_templates/grammar.rs` | 345 | `clause_bodies_render_inline` | DOCS | domain | `services/doctemplates/grammar_test.go` | `TestClauseBodiesRenderInline` |
+| `src/services/document_templates/pdf.rs` | 218 | `output_is_a_pdf_with_xref_and_eof` | DOCS | domain | `services/doctemplates/pdf_test.go` | `TestOutputIsAPdfWithXrefAndEof` |
+| `src/services/document_templates/pdf.rs` | 226 | `escapes_pdf_delimiters_and_maps_latin_text` | DOCS | domain | `services/doctemplates/pdf_test.go` | `TestEscapesPdfDelimitersAndMapsLatinText` |
+| `src/services/document_templates/pdf.rs` | 235 | `injected_pdf_syntax_stays_literal` | DOCS | domain | `services/doctemplates/pdf_test.go` | `TestInjectedPdfSyntaxStaysLiteral` |
+| `src/services/document_templates/pdf.rs` | 243 | `wraps_long_paragraphs_and_paginates` | DOCS | domain | `services/doctemplates/pdf_test.go` | `TestWrapsLongParagraphsAndPaginates` |
+| `src/services/document_templates/pdf.rs` | 251 | `hard_cuts_overlong_words` | DOCS | domain | `services/doctemplates/pdf_test.go` | `TestHardCutsOverlongWords` |
 | `src/services/domicilio/client.rs` | 310 | `the_open_path_keeps_only_safe_characters` | LAW-PUBS | domain |  | `support/domicilioapi/domicilioapi_test.go::TestTheOpenPathKeepsOnlySafeCharacters` |
 | `src/services/domicilio/client.rs` | 318 | `the_tenant_is_the_profile_of_the_companys_cnpj` | LAW-PUBS | domain |  | `support/domicilioapi/domicilioapi_test.go::TestTheTenantIsTheProfileOfTheCompanysCNPJ` |
 | `src/services/domicilio/evaluation.rs` | 169 | `j4_a_private_companys_citation_alerts_after_three_business_days` | LAW-PUBS | domain |  | `services/domicilio/evaluation_test.go::TestJ4APrivateCompanysCitationAlertsAfterThreeBusinessDays` |
@@ -98,18 +98,18 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `src/services/domicilio/mod.rs` | 312 | `sealed_flags_and_unknown_types` | LAW-PUBS | domain |  | `support/domicilioapi/domicilioapi_test.go::TestSealedFlagsAndUnknownTypes` |
 | `src/services/domicilio/sync.rs` | 272 | `windows_are_at_most_seven_days_and_overlap_the_watermark` | LAW-PUBS | domain |  | `services/domicilio/sync_test.go::TestWindowsAreAtMostSevenDaysAndOverlapTheWatermark` |
 | `src/services/invoicing.rs` | 1396 | `invoice_tax_thresholds_and_cumulative_month_are_exact` | ADM-BILLING | domain |  | |
-| `src/services/jurimetrics.rs` | 465 | `wilson_matches_the_published_values` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestWilsonMatchesThePublishedValues` |  |
-| `src/services/jurimetrics.rs` | 474 | `wilson_stays_inside_the_unit_interval_and_handles_empty` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestWilsonStaysInsideTheUnitIntervalAndHandlesEmpty` |  |
-| `src/services/jurimetrics.rs` | 481 | `rates_round_half_up_in_basis_points` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestRatesRoundHalfUpInBasisPoints` |  |
-| `src/services/jurimetrics.rs` | 489 | `summary_defines_success_over_merits_and_settlement_over_all` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestSummaryDefinesSuccessOverMeritsAndSettlementOverAll` |  |
-| `src/services/jurimetrics.rs` | 506 | `rates_are_withheld_below_the_small_cell_floor` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestRatesAreWithheldBelowTheSmallCellFloor` |  |
-| `src/services/jurimetrics.rs` | 519 | `groups_below_five_cases_are_dropped_without_a_placeholder` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestGroupsBelowFiveCasesAreDroppedWithoutAPlaceholder` |  |
-| `src/services/jurimetrics.rs` | 529 | `overview_reports_nothing_when_the_whole_history_is_tiny` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestOverviewReportsNothingWhenTheWholeHistoryIsTiny` |  |
-| `src/services/jurimetrics.rs` | 538 | `distribution_drops_small_cells_and_keeps_outcome_order` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestDistributionDropsSmallCellsAndKeepsOutcomeOrder` |  |
-| `src/services/jurimetrics.rs` | 547 | `estimate_needs_ten_merits_cases_and_prefers_area_and_court` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestEstimateNeedsTenMeritsCasesAndPrefersAreaAndCourt` |  |
-| `src/services/jurimetrics.rs` | 558 | `estimate_falls_back_to_the_area_and_never_reports_a_thin_sample` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestEstimateFallsBackToTheAreaAndNeverReportsAThinSample` |  |
-| `src/services/jurimetrics.rs` | 570 | `estimate_excludes_the_selected_case_itself` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestEstimateExcludesTheSelectedCaseItself` |  |
-| `src/services/jurimetrics.rs` | 577 | `filter_applies_period_and_responsible` | LAW-CASES | domain | `support/jurimetrics/jurimetrics_test.go::TestFilterAppliesPeriodAndResponsible` |  |
+| `src/services/jurimetrics.rs` | 465 | `wilson_matches_the_published_values` | LAW-CASES | domain |  | `support/jurimetrics/jurimetrics_test.go::TestWilsonMatchesThePublishedValues` |
+| `src/services/jurimetrics.rs` | 474 | `wilson_stays_inside_the_unit_interval_and_handles_empty` | LAW-CASES | domain |  | `support/jurimetrics/jurimetrics_test.go::TestWilsonStaysInsideTheUnitIntervalAndHandlesEmpty` |
+| `src/services/jurimetrics.rs` | 481 | `rates_round_half_up_in_basis_points` | LAW-CASES | domain |  | `support/jurimetrics/jurimetrics_test.go::TestRatesRoundHalfUpInBasisPoints` |
+| `src/services/jurimetrics.rs` | 489 | `summary_defines_success_over_merits_and_settlement_over_all` | LAW-CASES | domain |  | `support/jurimetrics/jurimetrics_test.go::TestSummaryDefinesSuccessOverMeritsAndSettlementOverAll` |
+| `src/services/jurimetrics.rs` | 506 | `rates_are_withheld_below_the_small_cell_floor` | LAW-CASES | domain |  | `support/jurimetrics/jurimetrics_test.go::TestRatesAreWithheldBelowTheSmallCellFloor` |
+| `src/services/jurimetrics.rs` | 519 | `groups_below_five_cases_are_dropped_without_a_placeholder` | LAW-CASES | domain |  | `support/jurimetrics/jurimetrics_test.go::TestGroupsBelowFiveCasesAreDroppedWithoutAPlaceholder` |
+| `src/services/jurimetrics.rs` | 529 | `overview_reports_nothing_when_the_whole_history_is_tiny` | LAW-CASES | domain |  | `support/jurimetrics/jurimetrics_test.go::TestOverviewReportsNothingWhenTheWholeHistoryIsTiny` |
+| `src/services/jurimetrics.rs` | 538 | `distribution_drops_small_cells_and_keeps_outcome_order` | LAW-CASES | domain |  | `support/jurimetrics/jurimetrics_test.go::TestDistributionDropsSmallCellsAndKeepsOutcomeOrder` |
+| `src/services/jurimetrics.rs` | 547 | `estimate_needs_ten_merits_cases_and_prefers_area_and_court` | LAW-CASES | domain |  | `support/jurimetrics/jurimetrics_test.go::TestEstimateNeedsTenMeritsCasesAndPrefersAreaAndCourt` |
+| `src/services/jurimetrics.rs` | 558 | `estimate_falls_back_to_the_area_and_never_reports_a_thin_sample` | LAW-CASES | domain |  | `support/jurimetrics/jurimetrics_test.go::TestEstimateFallsBackToTheAreaAndNeverReportsAThinSample` |
+| `src/services/jurimetrics.rs` | 570 | `estimate_excludes_the_selected_case_itself` | LAW-CASES | domain |  | `support/jurimetrics/jurimetrics_test.go::TestEstimateExcludesTheSelectedCaseItself` |
+| `src/services/jurimetrics.rs` | 577 | `filter_applies_period_and_responsible` | LAW-CASES | domain |  | `support/jurimetrics/jurimetrics_test.go::TestFilterAppliesPeriodAndResponsible` |
 | `src/services/process_monitoring/judit.rs` | 202 | `parses_the_assumed_shape_and_skips_incomplete_steps` | LAW-PUBS | domain |  | `support/processmonitoringapi/source_test.go::TestParsesAssumedShapeAndSkipsIncompleteSteps` |
 | `src/services/process_monitoring/mod.rs` | 153 | `query_carries_only_digits_and_court` | LAW-PUBS | domain |  | `support/processmonitoringapi/source_test.go::TestQueryCarriesOnlyDigitsAndCourt` |
 | `src/services/process_monitoring/mod.rs` | 161 | `error_codes_have_pt_br_labels` | LAW-PUBS | domain |  | `support/processmonitoringapi/source_test.go::TestErrorCodesHavePtBRLabels` |
@@ -146,8 +146,8 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `src/services/rag/extract.rs` | 335 | `extracts_uncompressed_pdf_text_and_skips_image_only_pdf` | AGENTS | domain |  | |
 | `src/services/rag/extract.rs` | 348 | `extracts_docx_with_data_descriptor_via_central_directory` | AGENTS | domain |  | |
 | `src/services/retention.rs` | 652 | `five_years_is_civil_arithmetic` | PLATFORM | domain |  | |
-| `src/services/signing/zapsign.rs` | 221 | `only_https_zapsign_and_s3_hosts_are_fetched` | DOCS | domain |  | |
-| `src/services/signing/zapsign.rs` | 247 | `download_stops_at_the_cap` | DOCS | domain |  | |
+| `src/services/signing/zapsign.rs` | 221 | `only_https_zapsign_and_s3_hosts_are_fetched` | DOCS | domain |  | `support/signingapi/zapsign_test.go::TestOnlyHttpsZapSignAndS3HostsAreFetched` |
+| `src/services/signing/zapsign.rs` | 247 | `download_stops_at_the_cap` | DOCS | domain |  | `support/signingapi/zapsign_test.go::TestDownloadStopsAtTheCap` |
 | `src/services/site_theme.rs` | 620 | `default_theme_matches_figma_tokens` | SITE | domain |  | support/sitetheme/sitetheme_test.go::TestTheDefaultThemeMatchesTheFigmaTokens |
 | `src/services/site_theme.rs` | 635 | `all_non_default_presets_pass_wcag_aa_contrast` | SITE | domain |  | support/sitetheme/sitetheme_test.go::TestAllNonDefaultPresetsPassWCAGAAContrast |
 | `src/services/site_theme.rs` | 673 | `custom_hex_validation_rejects_css_injection_and_low_contrast` | SITE | domain |  | support/sitetheme/sitetheme_test.go::TestCustomHexValidationRejectsCSSInjectionAndLowContrast |
@@ -173,12 +173,12 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `src/support/br_phone.rs` | 40 | `accepts_the_67_geographic_ddds_and_rejects_unassigned_codes` | PLATFORM | domain |  | |
 | `src/support/br_phone.rs` | 53 | `normalizes_domestic_and_international_numbers` | PLATFORM | domain |  | |
 | `src/support/civil_periods.rs` | 27 | `civil_periods` | LAW-DEADLINES | domain |  | `support/deadlines/deadline_engine_test.go::TestAddMonthsUsesTheNextDayWhenTheDayNumberIsMissing` |
-| `src/support/cnj.rs` | 143 | `accepts_valid_masked_numbers_res_cnj_65_2008_anexo_viii_item_vi` | LAW-CASES | domain | `support/cnj/cnj_test.go::TestAcceptsValidMaskedNumbersResCnj652008AnexoVIIIItemVI` |  |
-| `src/support/cnj.rs` | 151 | `normalizes_unmasked_digits_to_the_art_1_mask` | LAW-CASES | domain | `support/cnj/cnj_test.go::TestNormalizesUnmaskedDigitsToTheArt1Mask` |  |
-| `src/support/cnj.rs` | 158 | `trims_surrounding_whitespace` | LAW-CASES | domain | `support/cnj/cnj_test.go::TestTrimsSurroundingWhitespace` |  |
-| `src/support/cnj.rs` | 163 | `rejects_wrong_check_digits_anexo_viii_item_vi` | LAW-CASES | domain | `support/cnj/cnj_test.go::TestRejectsWrongCheckDigitsAnexoVIIIItemVI` |  |
-| `src/support/cnj.rs` | 176 | `rejects_malformed_layouts_art_1` | LAW-CASES | domain | `support/cnj/cnj_test.go::TestRejectsMalformedLayoutsArt1` |  |
-| `src/support/cnj.rs` | 194 | `computes_check_digits_per_anexo_viii_items_ii_to_iv` | LAW-CASES | domain | `support/cnj/cnj_test.go::TestComputesCheckDigitsPerAnexoVIIIItemsIIToIV` |  |
+| `src/support/cnj.rs` | 143 | `accepts_valid_masked_numbers_res_cnj_65_2008_anexo_viii_item_vi` | LAW-CASES | domain |  | `support/cnj/cnj_test.go::TestAcceptsValidMaskedNumbersResCnj652008AnexoVIIIItemVI` |
+| `src/support/cnj.rs` | 151 | `normalizes_unmasked_digits_to_the_art_1_mask` | LAW-CASES | domain |  | `support/cnj/cnj_test.go::TestNormalizesUnmaskedDigitsToTheArt1Mask` |
+| `src/support/cnj.rs` | 158 | `trims_surrounding_whitespace` | LAW-CASES | domain |  | `support/cnj/cnj_test.go::TestTrimsSurroundingWhitespace` |
+| `src/support/cnj.rs` | 163 | `rejects_wrong_check_digits_anexo_viii_item_vi` | LAW-CASES | domain |  | `support/cnj/cnj_test.go::TestRejectsWrongCheckDigitsAnexoVIIIItemVI` |
+| `src/support/cnj.rs` | 176 | `rejects_malformed_layouts_art_1` | LAW-CASES | domain |  | `support/cnj/cnj_test.go::TestRejectsMalformedLayoutsArt1` |
+| `src/support/cnj.rs` | 194 | `computes_check_digits_per_anexo_viii_items_ii_to_iv` | LAW-CASES | domain |  | `support/cnj/cnj_test.go::TestComputesCheckDigitsPerAnexoVIIIItemsIIToIV` |
 | `src/support/money.rs` | 81 | `parses_pt_br_amounts_into_cents` | PLATFORM | domain | `support/money/money_test.go::TestParsesPtBrAmountsIntoCents` |  |
 | `src/support/money.rs` | 91 | `rejects_ambiguous_or_invalid_amounts` | PLATFORM | domain | `support/money/money_test.go::TestRejectsAmbiguousOrInvalidAmounts` |  |
 | `src/support/money.rs` | 100 | `formats_cents_round_trip` | PLATFORM | domain | `support/money/money_test.go::TestFormatsCentsRoundTrip` |  |
@@ -349,14 +349,14 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/court_calendar_engine.rs` | 243 | `a_year_without_a_complete_calendar_is_flagged` | LAW-DEADLINES | domain | `support/deadlines/court_calendar_engine_test.go::TestAYearWithoutACompleteCalendarIsFlagged` | `support/deadlines/court_calendar_engine_test.go::TestAYearWithoutACompleteCalendarIsFlagged` |
 | `tests/court_calendar_engine.rs` | 274 | `a_court_without_a_complete_year_keeps_the_missing_calendar_warning` | LAW-DEADLINES | domain | `support/deadlines/court_calendar_engine_test.go::TestACourtWithoutACompleteYearKeepsTheMissingCalendarWarning` | `support/deadlines/court_calendar_engine_test.go::TestACourtWithoutACompleteYearKeepsTheMissingCalendarWarning` |
 | `tests/court_calendar_engine.rs` | 287 | `records_specific_entries_are_not_applied_but_reported` | LAW-DEADLINES | domain | `support/deadlines/court_calendar_engine_test.go::TestRecordsSpecificEntriesAreNotAppliedButReported` | `support/deadlines/court_calendar_engine_test.go::TestRecordsSpecificEntriesAreNotAppliedButReported` |
-| `tests/court_credentials.rs` | 89 | `storing_a_credential_encrypts_it_at_rest_and_logs_no_values` | LAW-CASES | contract | `tests/feature/court_credentials_test.go::TestStoringACredentialEncryptsItAtRestAndLogsNoValues` |  |
-| `tests/court_credentials.rs` | 132 | `the_vault_lists_labels_only` | LAW-CASES | RBAC 403 | contract | |
-| `tests/court_credentials.rs` | 166 | `revealing_requires_the_current_password_and_is_logged_without_values` | LAW-CASES | RBAC 403 | 422, contract | |
-| `tests/court_credentials.rs` | 212 | `credentials_of_a_sealed_case_follow_its_allow_list` | LAW-CASES | IDOR | 422, contract | |
-| `tests/court_credentials.rs` | 261 | `other_firms_credentials_are_not_found` | LAW-CASES | IDOR | contract | |
-| `tests/court_credentials.rs` | 289 | `updating_keeps_login_password_and_notes_when_left_blank` | LAW-CASES | contract | `tests/feature/court_credentials_test.go::TestUpdatingKeepsLoginPasswordAndNotesWhenLeftBlank` |  |
-| `tests/court_credentials.rs` | 329 | `a_password_is_required_when_creating` | LAW-CASES | 422 | `tests/feature/court_credentials_test.go::TestAPasswordIsRequiredWhenCreating` |  |
-| `tests/court_credentials.rs` | 346 | `the_vault_link_is_only_offered_to_profiles_that_may_open_it` | LAW-CASES | RBAC 403 | contract | |
+| `tests/court_credentials.rs` | 89 | `storing_a_credential_encrypts_it_at_rest_and_logs_no_values` | LAW-CASES | contract |  | `tests/feature/court_credentials_test.go::TestStoringACredentialEncryptsItAtRestAndLogsNoValues` |
+| `tests/court_credentials.rs` | 132 | `the_vault_lists_labels_only` | LAW-CASES | RBAC 403 | contract | `tests/feature/court_credentials_test.go::TestTheVaultListsLabelsOnly` |
+| `tests/court_credentials.rs` | 166 | `revealing_requires_the_current_password_and_is_logged_without_values` | LAW-CASES | RBAC 403 | 422, contract | `tests/feature/court_credentials_test.go::TestRevealingRequiresTheCurrentPasswordAndIsLoggedWithoutValues` |
+| `tests/court_credentials.rs` | 212 | `credentials_of_a_sealed_case_follow_its_allow_list` | LAW-CASES | IDOR | 422, contract | `tests/feature/court_credentials_test.go::TestCredentialsOfASealedCaseFollowItsAllowList` |
+| `tests/court_credentials.rs` | 261 | `other_firms_credentials_are_not_found` | LAW-CASES | IDOR | contract | `tests/feature/court_credentials_test.go::TestOtherFirmsCredentialsAreNotFound` |
+| `tests/court_credentials.rs` | 289 | `updating_keeps_login_password_and_notes_when_left_blank` | LAW-CASES | contract |  | `tests/feature/court_credentials_test.go::TestUpdatingKeepsLoginPasswordAndNotesWhenLeftBlank` |
+| `tests/court_credentials.rs` | 329 | `a_password_is_required_when_creating` | LAW-CASES | 422 |  | `tests/feature/court_credentials_test.go::TestAPasswordIsRequiredWhenCreating` |
+| `tests/court_credentials.rs` | 346 | `the_vault_link_is_only_offered_to_profiles_that_may_open_it` | LAW-CASES | RBAC 403 | contract | `tests/feature/court_credentials_test.go::TestTheVaultLinkIsOnlyOfferedToProfilesThatMayOpenIt` |
 | `tests/crm_conflicts.rs` | 64 | `win_requires_clearance_for_each_current_hit` | CRM | RBAC 403 | contract | `tests/feature/crm_conflicts_test.go::TestWinRequiresClearanceForEachCurrentHit` |
 | `tests/crm_conflicts.rs` | 146 | `matching_is_firm_scoped_and_editor_is_legal_triage` | CRM | RBAC 403 | IDOR, contract | `tests/feature/crm_conflicts_test.go::TestMatchingIsFirmScopedAndEditorIsLegalTriage` |
 | `tests/crm_conflicts.rs` | 192 | `checks_cnpj_and_similarity_and_supports_exact_only_fallback` | CRM | contract |  | `tests/feature/crm_conflicts_test.go::TestChecksCNPJAndSimilarityAndSupportsExactOnlyFallback` |
@@ -590,13 +590,13 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/document_obligations.rs` | 626 | `the_page_needs_membership_and_creation_needs_the_permission` | DOCS | RBAC 403 | `tests/feature/docs_document_obligations_http_test.go` | `TestObligationsPageNeedsMembershipAndCreationNeedsPermission` |
 | `tests/document_obligations.rs` | 648 | `an_administrator_creates_lists_and_exports_obligations` | DOCS | contract | `tests/feature/docs_document_obligations_http_test.go` | `TestAdministratorCreatesListsAndExportsObligations` |
 | `tests/document_obligations.rs` | 674 | `foreign_items_are_404_and_stale_tabs_get_409` | DOCS | IDOR | `tests/feature/docs_document_obligations_http_test.go` | `TestForeignObligationsAre404AndStaleTabsGet409` |
-| `tests/document_templates.rs` | 129 | `clause_versions_are_immutable_and_stale_tabs_get_409` | DOCS | contract |  | |
-| `tests/document_templates.rs` | 176 | `publish_and_unpublish_follow_revisions_and_keep_history` | DOCS | 422 |  | |
-| `tests/document_templates.rs` | 228 | `saved_templates_reject_unknown_fields_recursion_and_oversize` | DOCS | 422 |  | |
-| `tests/document_templates.rs` | 276 | `generation_resolves_gates_sealed_cases_records_versions_and_is_idempotent` | DOCS | RBAC 403 | IDOR, 422 | |
-| `tests/document_templates.rs` | 471 | `starter_content_loads_once_and_is_marked` | DOCS | domain |  | |
-| `tests/document_templates.rs` | 498 | `document_template_modules_make_no_model_or_agent_calls` | DOCS | domain |  | |
-| `tests/document_templates.rs` | 526 | `contact_erasure_and_vault_disposal_scrub_generated_values` | DOCS | contract |  | |
+| `tests/document_templates.rs` | 129 | `clause_versions_are_immutable_and_stale_tabs_get_409` | DOCS | contract | `tests/feature/docs_document_templates_test.go` | `TestClauseVersionsAreImmutableAndStaleTabsGet409` |
+| `tests/document_templates.rs` | 176 | `publish_and_unpublish_follow_revisions_and_keep_history` | DOCS | 422 | `tests/feature/docs_document_templates_test.go` | `TestPublishAndUnpublishFollowRevisionsAndKeepHistory` |
+| `tests/document_templates.rs` | 228 | `saved_templates_reject_unknown_fields_recursion_and_oversize` | DOCS | 422 | `tests/feature/docs_document_templates_test.go` | `TestSavedTemplatesRejectUnknownFieldsRecursionAndOversize` |
+| `tests/document_templates.rs` | 276 | `generation_resolves_gates_sealed_cases_records_versions_and_is_idempotent` | DOCS | RBAC 403 | IDOR, 422 | `tests/feature/docs_document_templates_test.go::TestGenerationResolvesGatesSealedCasesRecordsVersionsAndIsIdempotent` |
+| `tests/document_templates.rs` | 471 | `starter_content_loads_once_and_is_marked` | DOCS | domain | `tests/feature/docs_document_templates_test.go` | `TestStarterContentLoadsOnceAndIsMarked` |
+| `tests/document_templates.rs` | 498 | `document_template_modules_make_no_model_or_agent_calls` | DOCS | domain | `tests/feature/docs_document_templates_test.go` | `TestDocumentTemplateModulesMakeNoModelOrAgentCalls` |
+| `tests/document_templates.rs` | 526 | `contact_erasure_and_vault_disposal_scrub_generated_values` | DOCS | contract | `tests/feature/docs_document_templates_test.go` | `TestVaultDisposalAndKeyRotationScrubGeneratedValues` |
 | `tests/document_validation.rs` | 235 | `deterministic_age_kind_and_indeterminado_evaluation` | DOCS | domain |  | `tests/feature/docs_document_validation_test.go::TestDeterministicAgeKindAndIndeterminadoEvaluation` |
 | `tests/document_validation.rs` | 325 | `policy_and_cross_firm_isolation_are_enforced` | DOCS | RBAC 403 | IDOR | `tests/feature/docs_document_validation_test.go::TestPolicyAndCrossFirmIsolationAreEnforced` |
 | `tests/document_validation.rs` | 380 | `ai_gate_off_uses_manual_validation_with_zero_provider_calls` | DOCS | domain |  | `tests/feature/docs_document_validation_test.go::TestAiGateOffUsesManualValidationWithZeroProviderCalls` |
@@ -892,34 +892,34 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/hearings.rs` | 858 | `art_465_deadline_is_created_through_the_engine` | LAW-DEADLINES | contract | `tests/feature/court_event_deadlines_test.go::TestArt465DeadlineIsCreatedThroughTheEngine` | `tests/feature/court_event_deadlines_test.go::TestArt465DeadlineIsCreatedThroughTheEngine` |
 | `tests/hearings.rs` | 922 | `art_477_deadline_supports_doubling_and_keeps_its_citation` | LAW-DEADLINES | 422 | `tests/feature/court_event_deadlines_test.go::TestArt477DeadlineSupportsDoublingAndKeepsItsCitation` | `tests/feature/court_event_deadlines_test.go::TestArt477DeadlineSupportsDoublingAndKeepsItsCitation` |
 | `tests/hearings.rs` | 972 | `a_firm_without_cases_gets_an_empty_page` | LAW-DEADLINES | contract | `tests/feature/court_events_access_test.go::TestAFirmWithoutCasesGetsAnEmptyPage` | `tests/feature/court_events_access_test.go::TestAFirmWithoutCasesGetsAnEmptyPage` |
-| `tests/jurimetrics.rs` | 106 | `outcome_edit_needs_case_edit_permission` | LAW-CASES | RBAC 403 | `tests/feature/case_outcomes_test.go::TestOutcomeEditNeedsCaseEditPermission` |  |
-| `tests/jurimetrics.rs` | 125 | `outcome_is_saved_with_revision_and_activity_without_values` | LAW-CASES | contract | `tests/feature/case_outcomes_test.go::TestOutcomeIsSavedWithRevisionAndActivityWithoutValues` |  |
-| `tests/jurimetrics.rs` | 188 | `a_stale_tab_is_refused_with_409` | LAW-CASES | contract | `tests/feature/case_outcomes_test.go::TestAStaleTabIsRefusedWith409` |  |
-| `tests/jurimetrics.rs` | 217 | `outcome_input_is_validated` | LAW-CASES | 422 | `tests/feature/case_outcomes_test.go::TestOutcomeInputIsValidated` |  |
-| `tests/jurimetrics.rs` | 256 | `outcome_edit_hides_sealed_and_foreign_cases` | LAW-CASES | IDOR | `tests/feature/case_outcomes_test.go::TestOutcomeEditHidesSealedAndForeignCases` |  |
-| `tests/jurimetrics.rs` | 291 | `jurimetrics_page_needs_jurimetria_ver` | LAW-CASES | RBAC 403 | contract | |
-| `tests/jurimetrics.rs` | 320 | `sealed_cases_the_viewer_cannot_see_change_no_count` | LAW-CASES | contract | `tests/feature/jurimetrics_test.go::TestSealedCasesTheViewerCannotSeeChangeNoCount` |  |
-| `tests/jurimetrics.rs` | 369 | `other_firms_outcomes_never_count` | LAW-CASES | contract | `tests/feature/jurimetrics_test.go::TestOtherFirmsOutcomesNeverCount` |  |
-| `tests/jurimetrics.rs` | 390 | `small_groups_are_suppressed_in_the_report_and_its_csv` | LAW-CASES | contract |  | |
-| `tests/jurimetrics.rs` | 430 | `estimate_needs_ten_similar_cases_and_hides_unseen_cases` | LAW-CASES | IDOR | contract | |
-| `tests/jurimetrics.rs` | 477 | `estimate_for_another_firms_case_is_not_found` | LAW-CASES | IDOR | `tests/feature/jurimetrics_test.go::TestEstimateForAnotherFirmsCaseIsNotFound` |  |
-| `tests/jurimetrics.rs` | 492 | `lgpd_export_includes_the_outcome_of_non_sealed_cases` | LAW-CASES | domain |  | |
-| `tests/legal_cases.rs` | 111 | `guests_are_redirected_to_login` | LAW-CASES | contract | `tests/feature/legal_cases_test.go::TestGuestsAreRedirectedToLogin` |  |
-| `tests/legal_cases.rs` | 118 | `index_lists_only_the_current_firms_cases` | LAW-CASES | contract | `tests/feature/legal_cases_test.go::TestIndexListsOnlyTheCurrentFirmsCases` |  |
-| `tests/legal_cases.rs` | 153 | `index_searches_by_cnj_number_title_and_client_name` | LAW-CASES | contract | `tests/feature/legal_cases_test.go::TestIndexSearchesByCnjNumberTitleAndClientName` |  |
-| `tests/legal_cases.rs` | 211 | `index_filters_by_status_type_area_and_responsible` | LAW-CASES | contract | `tests/feature/legal_cases_test.go::TestIndexFiltersByStatusTypeAreaAndResponsible` |  |
-| `tests/legal_cases.rs` | 258 | `viewing_cases_requires_the_view_permission` | LAW-CASES | RBAC 403 | contract | |
-| `tests/legal_cases.rs` | 284 | `other_firms_cases_are_not_found` | LAW-CASES | IDOR | `tests/feature/legal_cases_test.go::TestOtherFirmsCasesAreNotFound` |  |
-| `tests/legal_cases.rs` | 316 | `dossier_shows_client_deadlines_tasks_and_timeline_of_the_case` | LAW-CASES | contract |  | |
-| `tests/legal_cases.rs` | 382 | `creating_a_judicial_case_normalizes_the_cnj_number_and_logs_activity` | LAW-CASES | contract | `tests/feature/legal_cases_test.go::TestCreatingAJudicialCaseNormalizesTheCNJNumberAndLogsActivity` |  |
-| `tests/legal_cases.rs` | 435 | `invalid_cnj_check_digits_are_rejected_in_pt_br` | LAW-CASES | 422 | `tests/feature/legal_cases_test.go::TestInvalidCNJCheckDigitsAreRejectedInPtBR` |  |
-| `tests/legal_cases.rs` | 460 | `a_judicial_case_may_be_registered_before_filing` | LAW-CASES | contract | `tests/feature/legal_cases_test.go::TestAJudicialCaseMayBeRegisteredBeforeFiling` |  |
-| `tests/legal_cases.rs` | 479 | `store_validates_required_fields_and_choices` | LAW-CASES | 422 | `tests/feature/legal_cases_test.go::TestStoreValidatesRequiredFieldsAndChoices` |  |
-| `tests/legal_cases.rs` | 509 | `extrajudicial_cases_require_a_subject_and_drop_court_fields` | LAW-CASES | 422 | `tests/feature/legal_cases_test.go::TestExtrajudicialCasesRequireASubjectAndDropCourtFields` |  |
-| `tests/legal_cases.rs` | 547 | `a_collaborator_without_manage_permission_cannot_create_or_update` | LAW-CASES | RBAC 403 | `tests/feature/legal_cases_test.go::TestACollaboratorWithoutManagePermissionCannotCreateOrUpdate` |  |
-| `tests/legal_cases.rs` | 583 | `client_and_responsible_must_belong_to_the_firm` | LAW-CASES | 422 | `tests/feature/legal_cases_test.go::TestClientAndResponsibleMustBelongToTheFirm` |  |
-| `tests/legal_cases.rs` | 623 | `updating_a_case_logs_changes_and_status_transitions` | LAW-CASES | contract | `tests/feature/legal_cases_test.go::TestUpdatingACaseLogsChangesAndStatusTransitions` |  |
-| `tests/legal_cases.rs` | 695 | `editing_keeps_a_deactivated_responsible_but_rejects_assigning_one` | LAW-CASES | 422 | contract | |
+| `tests/jurimetrics.rs` | 106 | `outcome_edit_needs_case_edit_permission` | LAW-CASES | RBAC 403 |  | `tests/feature/case_outcomes_test.go::TestOutcomeEditNeedsCaseEditPermission` |
+| `tests/jurimetrics.rs` | 125 | `outcome_is_saved_with_revision_and_activity_without_values` | LAW-CASES | contract |  | `tests/feature/case_outcomes_test.go::TestOutcomeIsSavedWithRevisionAndActivityWithoutValues` |
+| `tests/jurimetrics.rs` | 188 | `a_stale_tab_is_refused_with_409` | LAW-CASES | contract |  | `tests/feature/case_outcomes_test.go::TestAStaleTabIsRefusedWith409` |
+| `tests/jurimetrics.rs` | 217 | `outcome_input_is_validated` | LAW-CASES | 422 |  | `tests/feature/case_outcomes_test.go::TestOutcomeInputIsValidated` |
+| `tests/jurimetrics.rs` | 256 | `outcome_edit_hides_sealed_and_foreign_cases` | LAW-CASES | IDOR |  | `tests/feature/case_outcomes_test.go::TestOutcomeEditHidesSealedAndForeignCases` |
+| `tests/jurimetrics.rs` | 291 | `jurimetrics_page_needs_jurimetria_ver` | LAW-CASES | RBAC 403 | contract | `tests/feature/jurimetrics_test.go::TestJurimetricsPageNeedsJurimetriaVer` |
+| `tests/jurimetrics.rs` | 320 | `sealed_cases_the_viewer_cannot_see_change_no_count` | LAW-CASES | contract |  | `tests/feature/jurimetrics_test.go::TestSealedCasesTheViewerCannotSeeChangeNoCount` |
+| `tests/jurimetrics.rs` | 369 | `other_firms_outcomes_never_count` | LAW-CASES | contract |  | `tests/feature/jurimetrics_test.go::TestOtherFirmsOutcomesNeverCount` |
+| `tests/jurimetrics.rs` | 390 | `small_groups_are_suppressed_in_the_report_and_its_csv` | LAW-CASES | contract |  |  |
+| `tests/jurimetrics.rs` | 430 | `estimate_needs_ten_similar_cases_and_hides_unseen_cases` | LAW-CASES | IDOR | contract | `tests/feature/jurimetrics_test.go::TestEstimateNeedsTenSimilarCasesAndHidesUnseenCases` |
+| `tests/jurimetrics.rs` | 477 | `estimate_for_another_firms_case_is_not_found` | LAW-CASES | IDOR |  | `tests/feature/jurimetrics_test.go::TestEstimateForAnotherFirmsCaseIsNotFound` |
+| `tests/jurimetrics.rs` | 492 | `lgpd_export_includes_the_outcome_of_non_sealed_cases` | LAW-CASES | domain |  |  |
+| `tests/legal_cases.rs` | 111 | `guests_are_redirected_to_login` | LAW-CASES | contract |  | `tests/feature/legal_cases_test.go::TestGuestsAreRedirectedToLogin` |
+| `tests/legal_cases.rs` | 118 | `index_lists_only_the_current_firms_cases` | LAW-CASES | contract |  | `tests/feature/legal_cases_test.go::TestIndexListsOnlyTheCurrentFirmsCases` |
+| `tests/legal_cases.rs` | 153 | `index_searches_by_cnj_number_title_and_client_name` | LAW-CASES | contract |  | `tests/feature/legal_cases_test.go::TestIndexSearchesByCnjNumberTitleAndClientName` |
+| `tests/legal_cases.rs` | 211 | `index_filters_by_status_type_area_and_responsible` | LAW-CASES | contract |  | `tests/feature/legal_cases_test.go::TestIndexFiltersByStatusTypeAreaAndResponsible` |
+| `tests/legal_cases.rs` | 258 | `viewing_cases_requires_the_view_permission` | LAW-CASES | RBAC 403 | contract | `tests/feature/legal_cases_test.go::TestViewingCasesRequiresTheViewPermission` |
+| `tests/legal_cases.rs` | 284 | `other_firms_cases_are_not_found` | LAW-CASES | IDOR |  | `tests/feature/legal_cases_test.go::TestOtherFirmsCasesAreNotFound` |
+| `tests/legal_cases.rs` | 316 | `dossier_shows_client_deadlines_tasks_and_timeline_of_the_case` | LAW-CASES | contract |  | `tests/feature/dossier_test.go::TestDossierShowsClientDeadlinesTasksAndTimelineOfTheCase` |
+| `tests/legal_cases.rs` | 382 | `creating_a_judicial_case_normalizes_the_cnj_number_and_logs_activity` | LAW-CASES | contract |  | `tests/feature/legal_cases_test.go::TestCreatingAJudicialCaseNormalizesTheCNJNumberAndLogsActivity` |
+| `tests/legal_cases.rs` | 435 | `invalid_cnj_check_digits_are_rejected_in_pt_br` | LAW-CASES | 422 |  | `tests/feature/legal_cases_test.go::TestInvalidCNJCheckDigitsAreRejectedInPtBR` |
+| `tests/legal_cases.rs` | 460 | `a_judicial_case_may_be_registered_before_filing` | LAW-CASES | contract |  | `tests/feature/legal_cases_test.go::TestAJudicialCaseMayBeRegisteredBeforeFiling` |
+| `tests/legal_cases.rs` | 479 | `store_validates_required_fields_and_choices` | LAW-CASES | 422 |  | `tests/feature/legal_cases_test.go::TestStoreValidatesRequiredFieldsAndChoices` |
+| `tests/legal_cases.rs` | 509 | `extrajudicial_cases_require_a_subject_and_drop_court_fields` | LAW-CASES | 422 |  | `tests/feature/legal_cases_test.go::TestExtrajudicialCasesRequireASubjectAndDropCourtFields` |
+| `tests/legal_cases.rs` | 547 | `a_collaborator_without_manage_permission_cannot_create_or_update` | LAW-CASES | RBAC 403 |  | `tests/feature/legal_cases_test.go::TestACollaboratorWithoutManagePermissionCannotCreateOrUpdate` |
+| `tests/legal_cases.rs` | 583 | `client_and_responsible_must_belong_to_the_firm` | LAW-CASES | 422 |  | `tests/feature/legal_cases_test.go::TestClientAndResponsibleMustBelongToTheFirm` |
+| `tests/legal_cases.rs` | 623 | `updating_a_case_logs_changes_and_status_transitions` | LAW-CASES | contract |  | `tests/feature/legal_cases_test.go::TestUpdatingACaseLogsChangesAndStatusTransitions` |
+| `tests/legal_cases.rs` | 695 | `editing_keeps_a_deactivated_responsible_but_rejects_assigning_one` | LAW-CASES | 422 | contract | `tests/feature/legal_cases_test.go::TestEditingKeepsADeactivatedResponsibleButRejectsAssigningOne` |
 | `tests/lgpd_requests.rs` | 126 | `staff_lifecycle_due_date_permissions_cross_firm_and_stale_guard` | PLATFORM | RBAC 403 | IDOR | |
 | `tests/lgpd_requests.rs` | 200 | `portal_request_requires_session_and_isolates_contacts` | PLATFORM | IDOR | 422, contract | |
 | `tests/lgpd_requests.rs` | 276 | `export_package_excludes_sealed_credentials_and_expires_after_7_days` | PLATFORM | contract |  | |
@@ -1085,40 +1085,40 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/retention.rs` | 608 | `the_case_purge_skips_documents_under_legal_hold_or_inside_their_retention` | PLATFORM | domain |  | |
 | `tests/retention.rs` | 671 | `the_case_purge_scrubs_template_generation_values_of_erased_documents` | PLATFORM | domain |  | |
 | `tests/retention.rs` | 702 | `signer_names_and_emails_are_scrubbed_five_years_after_the_request_closes` | PLATFORM | domain |  | |
-| `tests/sealed_cases.rs` | 141 | `sealing_from_the_form_encrypts_the_text_and_fills_the_allow_list` | LAW-CASES | contract | `tests/feature/sealed_cases_test.go::TestSealingFromTheFormEncryptsTheTextAndFillsTheAllowList` |  |
-| `tests/sealed_cases.rs` | 180 | `encryption_at_rest_leaves_no_plaintext_in_any_column` | LAW-CASES | domain | `tests/feature/sealed_cases_test.go::TestEncryptionAtRestLeavesNoPlaintextInAnyColumn` |  |
-| `tests/sealed_cases.rs` | 212 | `members_see_the_real_text_and_find_it_by_cnj_number` | LAW-CASES | contract | `tests/feature/sealed_cases_test.go::TestMembersSeeTheRealTextAndFindItByCNJNumber` |  |
-| `tests/sealed_cases.rs` | 251 | `non_members_get_404_and_never_see_the_case_in_the_registry` | LAW-CASES | IDOR | contract | |
-| `tests/sealed_cases.rs` | 305 | `other_firms_never_see_a_sealed_case` | LAW-CASES | IDOR | 422 | |
-| `tests/sealed_cases.rs` | 327 | `deadlines_of_sealed_cases_are_hidden_from_non_members` | LAW-CASES | IDOR | contract | |
-| `tests/sealed_cases.rs` | 401 | `a_sealed_cases_deadline_keeps_the_court_from_its_encrypted_cnj_number` | LAW-CASES | contract |  | |
-| `tests/sealed_cases.rs` | 419 | `the_agenda_hides_items_linked_to_sealed_cases` | LAW-CASES | IDOR | 422, contract | |
-| `tests/sealed_cases.rs` | 496 | `a_member_without_sealed_manage_edits_without_unsealing` | LAW-CASES | contract | `tests/feature/sealed_cases_test.go::TestAMemberWithoutSealedManageEditsWithoutUnsealing` |  |
-| `tests/sealed_cases.rs` | 536 | `unsealing_restores_plain_columns_and_keeps_the_allow_list` | LAW-CASES | contract | `tests/feature/dossier_test.go::TestUnsealingRestoresPlainColumnsAndKeepsTheAllowList` |  |
-| `tests/sealed_cases.rs` | 575 | `the_allow_list_is_managed_with_the_sealed_manage_permission` | LAW-CASES | RBAC 403 | IDOR, 422, contract | |
-| `tests/sealed_cases.rs` | 625 | `partners_with_sealed_manage_see_every_sealed_case` | LAW-CASES | IDOR | `tests/feature/sealed_cases_test.go::TestPartnersWithSealedManageSeeEverySealedCase` |  |
-| `tests/sealed_cases.rs` | 680 | `only_sealed_managers_may_seal_a_case` | LAW-CASES | contract | `tests/feature/sealed_cases_test.go::TestOnlySealedManagersMaySealACase` |  |
-| `tests/sealed_cases.rs` | 705 | `sealed_text_is_not_flashed_as_old_input` | LAW-CASES | 422 | `tests/feature/sealed_cases_test.go::TestSealedTextIsNotFlashedAsOldInput` |  |
-| `tests/sealed_cases.rs` | 725 | `the_blind_index_differs_between_firms` | LAW-CASES | domain | `tests/feature/sealed_cases_test.go::TestTheBlindIndexDiffersBetweenFirms` |  |
-| `tests/sealed_cases.rs` | 741 | `llm_paths_cannot_reach_case_or_credential_data` | LAW-CASES | domain |  | |
-| `tests/sealed_cases.rs` | 785 | `the_key_rotation_command_rewrites_sealed_text_and_indexes` | LAW-CASES | domain |  | |
+| `tests/sealed_cases.rs` | 141 | `sealing_from_the_form_encrypts_the_text_and_fills_the_allow_list` | LAW-CASES | contract |  | `tests/feature/sealed_cases_test.go::TestSealingFromTheFormEncryptsTheTextAndFillsTheAllowList` |
+| `tests/sealed_cases.rs` | 180 | `encryption_at_rest_leaves_no_plaintext_in_any_column` | LAW-CASES | domain |  | `tests/feature/sealed_cases_test.go::TestEncryptionAtRestLeavesNoPlaintextInAnyColumn` |
+| `tests/sealed_cases.rs` | 212 | `members_see_the_real_text_and_find_it_by_cnj_number` | LAW-CASES | contract |  | `tests/feature/sealed_cases_test.go::TestMembersSeeTheRealTextAndFindItByCNJNumber` |
+| `tests/sealed_cases.rs` | 251 | `non_members_get_404_and_never_see_the_case_in_the_registry` | LAW-CASES | IDOR | contract | `tests/feature/sealed_cases_test.go::TestNonMembersNeverSeeASealedCaseInTheRegistry` |
+| `tests/sealed_cases.rs` | 305 | `other_firms_never_see_a_sealed_case` | LAW-CASES | IDOR | 422 | `tests/feature/sealed_cases_test.go::TestOtherFirmsNeverSeeASealedCaseOrItsAllowListInvitations` |
+| `tests/sealed_cases.rs` | 327 | `deadlines_of_sealed_cases_are_hidden_from_non_members` | LAW-CASES | IDOR | contract | `tests/feature/deadline_workflow_security_test.go::TestASealedCasesProofIsEncryptedAndHiddenFromNonMembers` |
+| `tests/sealed_cases.rs` | 401 | `a_sealed_cases_deadline_keeps_the_court_from_its_encrypted_cnj_number` | LAW-CASES | contract |  | `tests/feature/sealed_cases_test.go::TestASealedCasesDeadlineKeepsTheCourtFromItsEncryptedCNJNumber` |
+| `tests/sealed_cases.rs` | 419 | `the_agenda_hides_items_linked_to_sealed_cases` | LAW-CASES | IDOR | 422, contract | `tests/feature/agenda_security_test.go::TestASealedCaseReachesTheAgendaOnlyThroughItsAllowList` |
+| `tests/sealed_cases.rs` | 496 | `a_member_without_sealed_manage_edits_without_unsealing` | LAW-CASES | contract |  | `tests/feature/sealed_cases_test.go::TestAMemberWithoutSealedManageEditsWithoutUnsealing` |
+| `tests/sealed_cases.rs` | 536 | `unsealing_restores_plain_columns_and_keeps_the_allow_list` | LAW-CASES | contract |  | `tests/feature/dossier_test.go::TestUnsealingRestoresPlainColumnsAndKeepsTheAllowList` |
+| `tests/sealed_cases.rs` | 575 | `the_allow_list_is_managed_with_the_sealed_manage_permission` | LAW-CASES | RBAC 403 | IDOR, 422, contract | `tests/feature/sealed_cases_test.go::TestTheAllowListIsManagedWithTheSealedManagePermission` |
+| `tests/sealed_cases.rs` | 625 | `partners_with_sealed_manage_see_every_sealed_case` | LAW-CASES | IDOR |  | `tests/feature/sealed_cases_test.go::TestPartnersWithSealedManageSeeEverySealedCase` |
+| `tests/sealed_cases.rs` | 680 | `only_sealed_managers_may_seal_a_case` | LAW-CASES | contract |  | `tests/feature/sealed_cases_test.go::TestOnlySealedManagersMaySealACase` |
+| `tests/sealed_cases.rs` | 705 | `sealed_text_is_not_flashed_as_old_input` | LAW-CASES | 422 |  | `tests/feature/sealed_cases_test.go::TestSealedTextIsNotFlashedAsOldInput` |
+| `tests/sealed_cases.rs` | 725 | `the_blind_index_differs_between_firms` | LAW-CASES | domain |  | `tests/feature/sealed_cases_test.go::TestTheBlindIndexDiffersBetweenFirms` |
+| `tests/sealed_cases.rs` | 741 | `llm_paths_cannot_reach_case_or_credential_data` | LAW-CASES | domain |  |  |
+| `tests/sealed_cases.rs` | 785 | `the_key_rotation_command_rewrites_sealed_text_and_indexes` | LAW-CASES | domain |  | `tests/feature/sealed_cases_test.go::TestTheKeyRotationCommandRewritesSealedTextAndIndexes` |
 | `tests/sealed_publications.rs` | 130 | `an_imported_publication_of_a_sealed_case_is_encrypted_at_rest` | LAW-PUBS | IDOR |  | `tests/feature/publications_sealed_test.go::TestAnImportedPublicationOfASealedCaseIsEncryptedAtRest` |
 | `tests/sealed_publications.rs` | 188 | `sealing_and_unsealing_a_case_encrypts_and_restores_its_publications` | LAW-PUBS | domain |  | `tests/feature/publications_sealed_test.go::TestSealingAndUnsealingACaseEncryptsAndRestoresItsPublications` |
 | `tests/sealed_publications.rs` | 209 | `linking_a_publication_to_a_sealed_case_encrypts_it` | LAW-PUBS | contract |  | `tests/feature/publications_sealed_test.go::TestLinkingAPublicationToASealedCaseEncryptsIt` |
-| `tests/signatures.rs` | 120 | `send_pins_the_reviewed_bytes_and_stores_only_a_hash_of_the_callback_secret` | DOCS | domain |  | |
-| `tests/signatures.rs` | 160 | `a_wrong_digest_or_a_stale_revision_sends_nothing` | DOCS | contract |  | |
-| `tests/signatures.rs` | 217 | `sigiloso_confidencial_and_sealed_case_documents_are_plain_not_found` | DOCS | IDOR |  | |
-| `tests/signatures.rs` | 253 | `only_approved_pdfs_start_a_request_and_members_without_the_permission_are_refused` | DOCS | RBAC 403 |  | |
-| `tests/signatures.rs` | 284 | `a_forged_secret_and_an_unknown_reference_get_the_same_not_found` | DOCS | IDOR |  | |
-| `tests/signatures.rs` | 311 | `a_signed_callback_attaches_a_new_version_and_replays_change_nothing` | DOCS | contract |  | |
-| `tests/signatures.rs` | 373 | `a_refusal_is_terminal_and_keeps_the_document_approved` | DOCS | domain |  | |
-| `tests/signatures.rs` | 390 | `a_document_changed_while_signing_fails_the_request_and_attaches_nothing` | DOCS | domain |  | |
-| `tests/signatures.rs` | 412 | `cancel_checks_the_revision_and_a_cancelled_request_cannot_be_cancelled_again` | DOCS | domain |  | |
-| `tests/signatures.rs` | 435 | `erasure_merge_export_and_member_removal_cover_the_signature_records` | DOCS | domain |  | |
-| `tests/signatures.rs` | 479 | `the_page_loads_for_managers_and_for_read_only_members` | DOCS | contract |  | |
-| `tests/signatures.rs` | 497 | `a_document_with_an_open_request_is_frozen_until_the_request_ends` | DOCS | domain |  | |
-| `tests/signatures.rs` | 568 | `signers_are_linked_to_the_firms_contact_with_the_same_email` | DOCS | domain |  | |
-| `tests/signatures.rs` | 628 | `a_request_stuck_in_sending_can_be_cancelled_or_swept_only_when_stale` | DOCS | domain |  | |
+| `tests/signatures.rs` | 120 | `send_pins_the_reviewed_bytes_and_stores_only_a_hash_of_the_callback_secret` | DOCS | domain |  | `tests/feature/docs_signatures_test.go::TestSendPinsTheReviewedBytesAndStoresOnlyAHashOfTheCallbackSecret` |
+| `tests/signatures.rs` | 160 | `a_wrong_digest_or_a_stale_revision_sends_nothing` | DOCS | contract |  | `tests/feature/docs_signatures_test.go::TestAWrongDigestOrAStaleRevisionSendsNothing` |
+| `tests/signatures.rs` | 217 | `sigiloso_confidencial_and_sealed_case_documents_are_plain_not_found` | DOCS | IDOR |  | `tests/feature/docs_signatures_test.go::TestSigilosoConfidencialAndSealedCaseDocumentsArePlainNotFound` |
+| `tests/signatures.rs` | 253 | `only_approved_pdfs_start_a_request_and_members_without_the_permission_are_refused` | DOCS | RBAC 403 |  | `tests/feature/docs_signatures_test.go::TestOnlyApprovedPDFsStartARequestAndMembersWithoutThePermissionAreRefused` |
+| `tests/signatures.rs` | 284 | `a_forged_secret_and_an_unknown_reference_get_the_same_not_found` | DOCS | IDOR |  | `tests/feature/docs_signatures_test.go::TestAForgedSecretAndAnUnknownReferenceGetTheSameNotFound` |
+| `tests/signatures.rs` | 311 | `a_signed_callback_attaches_a_new_version_and_replays_change_nothing` | DOCS | contract |  | `tests/feature/docs_signatures_test.go::TestASignedCallbackAttachesANewVersionAndReplaysChangeNothing` |
+| `tests/signatures.rs` | 373 | `a_refusal_is_terminal_and_keeps_the_document_approved` | DOCS | domain |  | `tests/feature/docs_signatures_test.go::TestARefusalIsTerminalAndKeepsTheDocumentApproved` |
+| `tests/signatures.rs` | 390 | `a_document_changed_while_signing_fails_the_request_and_attaches_nothing` | DOCS | domain |  | `tests/feature/docs_signatures_lifecycle_test.go::TestADocumentChangedWhileSigningFailsTheRequestAndAttachesNothing` |
+| `tests/signatures.rs` | 412 | `cancel_checks_the_revision_and_a_cancelled_request_cannot_be_cancelled_again` | DOCS | domain |  | `tests/feature/docs_signatures_lifecycle_test.go::TestCancelChecksTheRevisionAndACancelledRequestCannotBeCancelledAgain` |
+| `tests/signatures.rs` | 435 | `erasure_merge_export_and_member_removal_cover_the_signature_records` | DOCS | domain |  | `tests/feature/docs_signatures_lifecycle_test.go::TestErasureMergeExportAndMemberRemovalCoverTheSignatureRecords` |
+| `tests/signatures.rs` | 479 | `the_page_loads_for_managers_and_for_read_only_members` | DOCS | contract |  | `tests/feature/docs_signatures_lifecycle_test.go::TestThePageLoadsForManagersAndForReadOnlyMembers` |
+| `tests/signatures.rs` | 497 | `a_document_with_an_open_request_is_frozen_until_the_request_ends` | DOCS | domain |  | `tests/feature/docs_signatures_lifecycle_test.go::TestADocumentWithAnOpenRequestIsFrozenUntilTheRequestEnds` |
+| `tests/signatures.rs` | 568 | `signers_are_linked_to_the_firms_contact_with_the_same_email` | DOCS | domain |  | `tests/feature/docs_signatures_lifecycle_test.go::TestSignersAreLinkedToTheFirmsContactWithTheSameEmail` |
+| `tests/signatures.rs` | 628 | `a_request_stuck_in_sending_can_be_cancelled_or_swept_only_when_stale` | DOCS | domain |  | `tests/feature/docs_signatures_lifecycle_test.go::TestARequestStuckInSendingCanBeCancelledOrSweptOnlyWhenStale` |
 | `tests/site.rs` | 24 | `every_public_page_renders` | SITE | contract |  | tests/feature/site_public_test.go::TestEveryPublicPageRenders |
 | `tests/site.rs` | 31 | `privacy_page_uses_the_resolved_firms_revocation_channel` | SITE | contract |  | tests/feature/site_public_test.go::TestPrivacyPageUsesTheResolvedFirmsRevocationChannel |
 | `tests/site.rs` | 85 | `unknown_practice_area_is_not_found` | SITE | IDOR |  | tests/feature/site_public_test.go::TestUnknownPracticeAreaIsNotFound |
@@ -1157,29 +1157,29 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/site_theme.rs` | 218 | `validation_rejects_bad_contrast_invalid_hex_keys_and_stale_revision` | SITE | 422 |  | tests/feature/site_theme_test.go::TestThemeValidationRejectsBadContrastInvalidHexKeysAndStaleRevision |
 | `tests/site_theme.rs` | 370 | `logo_upload_enforces_csrf_rejects_svg_and_bad_images_strips_exif_and_isolates_by_host` | SITE | RBAC 403 | IDOR, 422, contract | tests/feature/site_theme_test.go::TestLogoUploadRejectsCrossSiteSvgAndBadImagesStripsMetadataAndIsolatesByHost |
 | `tests/site_theme.rs` | 538 | `csrf_token_mismatch_message_matches_the_frontend_error_page` | SITE | domain |  | tests/feature/site_theme_test.go::TestCSRFTokenMismatchMessageMatchesTheFrontendErrorPage |
-| `tests/stagnation_alerts.rs` | 166 | `the_page_needs_login_and_law_cases_view` | LAW-CASES | RBAC 403 | `tests/feature/stagnation_alerts_test.go::TestThePageNeedsLoginAndLawCasesView` |  |
-| `tests/stagnation_alerts.rs` | 179 | `mine_lists_the_users_alerts_and_all_lists_every_visible_one` | LAW-CASES | contract | `tests/feature/stagnation_alerts_test.go::TestMineListsTheUsersAlertsAndAllListsEveryVisibleOne` |  |
-| `tests/stagnation_alerts.rs` | 217 | `sealed_cases_and_other_firms_alerts_are_never_listed` | LAW-CASES | contract | `tests/feature/stagnation_alerts_test.go::TestSealedCasesAndOtherFirmsAlertsAreNeverListed` |  |
-| `tests/stagnation_alerts.rs` | 240 | `the_dashboard_shows_the_users_open_alerts` | LAW-CASES | contract | `tests/feature/stagnation_alerts_test.go::TestTheDashboardShowsTheUsersOpenAlerts` |  |
-| `tests/stagnation_alerts.rs` | 274 | `the_responsible_lawyer_dismisses_with_a_reason_and_snooze` | LAW-CASES | 422 | `tests/feature/stagnation_alerts_test.go::TestTheResponsibleLawyerDismissesWithAReasonAndSnooze` |  |
-| `tests/stagnation_alerts.rs` | 328 | `dismissing_needs_manage_or_being_responsible` | LAW-CASES | RBAC 403 | `tests/feature/stagnation_alerts_test.go::TestDismissingNeedsManageOrBeingResponsible` |  |
-| `tests/stagnation_alerts.rs` | 359 | `other_firms_and_sealed_alerts_return_404` | LAW-CASES | IDOR | `tests/feature/stagnation_alerts_test.go::TestOtherFirmsAndSealedAlertsReturn404` |  |
-| `tests/stagnation_alerts.rs` | 386 | `rules_need_law_stagnation_manage` | LAW-CASES | RBAC 403 | contract | |
-| `tests/stagnation_alerts.rs` | 410 | `admins_add_update_and_delete_area_overrides` | LAW-CASES | 422 | `tests/feature/stagnation_rules_test.go::TestAdminsAddUpdateAndDeleteAreaOverrides` |  |
-| `tests/stagnation_alerts.rs` | 482 | `another_firms_rules_return_404` | LAW-CASES | IDOR | contract | |
-| `tests/stagnation_job.rs` | 67 | `a_case_without_anything_else_moved_when_it_was_registered` | LAW-CASES | domain | `tests/feature/stagnation_job_test.go::TestACaseWithoutAnythingElseMovedWhenItWasRegistered` |  |
-| `tests/stagnation_job.rs` | 76 | `every_source_counts_as_movement` | LAW-CASES | domain | `tests/feature/stagnation_job_test.go::TestEverySourceCountsAsMovement` |  |
-| `tests/stagnation_job.rs` | 262 | `future_moments_and_own_alert_logs_are_not_movement` | LAW-CASES | domain | `tests/feature/stagnation_job_test.go::TestFutureMomentsAndOwnAlertLogsAreNotMovement` |  |
-| `tests/stagnation_job.rs` | 314 | `movement_dates_are_sao_paulo_dates` | LAW-CASES | domain | `tests/feature/stagnation_job_test.go::TestMovementDatesAreSaoPauloDates` |  |
-| `tests/stagnation_job.rs` | 351 | `the_firm_default_alerts_from_the_threshold_day_on` | LAW-CASES | domain | `tests/feature/stagnation_sweep_test.go::TestTheFirmDefaultAlertsFromTheThresholdDayOn` |  |
-| `tests/stagnation_job.rs` | 373 | `a_practice_area_override_beats_the_firm_default` | LAW-CASES | domain | `tests/feature/stagnation_sweep_test.go::TestAPracticeAreaOverrideBeatsTheFirmDefault` |  |
-| `tests/stagnation_job.rs` | 404 | `without_any_rule_a_firm_gets_no_alerts` | LAW-CASES | domain | `tests/feature/stagnation_sweep_test.go::TestWithoutAnyRuleAFirmGetsNoAlerts` |  |
-| `tests/stagnation_job.rs` | 416 | `only_active_cases_alert` | LAW-CASES | domain | `tests/feature/stagnation_sweep_test.go::TestOnlyActiveCasesAlert` |  |
-| `tests/stagnation_job.rs` | 428 | `the_job_is_idempotent_and_keeps_its_alert_open` | LAW-CASES | domain | `tests/feature/stagnation_sweep_test.go::TestTheJobIsIdempotentAndKeepsItsAlertOpen` |  |
-| `tests/stagnation_job.rs` | 471 | `movement_resolves_the_open_alert` | LAW-CASES | domain | `tests/feature/stagnation_sweep_test.go::TestMovementResolvesTheOpenAlert` |  |
-| `tests/stagnation_job.rs` | 503 | `closing_the_case_or_raising_the_threshold_resolves_the_alert` | LAW-CASES | domain | `tests/feature/stagnation_sweep_test.go::TestClosingTheCaseOrRaisingTheThresholdResolvesTheAlert` |  |
-| `tests/stagnation_job.rs` | 525 | `a_dismissed_alert_does_not_come_back_until_movement` | LAW-CASES | domain | `tests/feature/stagnation_sweep_test.go::TestADismissedAlertDoesNotComeBackUntilMovement` |  |
-| `tests/stagnation_job.rs` | 562 | `a_snoozed_alert_comes_back_when_the_snooze_ends` | LAW-CASES | domain | `tests/feature/stagnation_sweep_test.go::TestASnoozedAlertComesBackWhenTheSnoozeEnds` |  |
+| `tests/stagnation_alerts.rs` | 166 | `the_page_needs_login_and_law_cases_view` | LAW-CASES | RBAC 403 |  | `tests/feature/stagnation_alerts_test.go::TestThePageNeedsLoginAndLawCasesView` |
+| `tests/stagnation_alerts.rs` | 179 | `mine_lists_the_users_alerts_and_all_lists_every_visible_one` | LAW-CASES | contract |  | `tests/feature/stagnation_alerts_test.go::TestMineListsTheUsersAlertsAndAllListsEveryVisibleOne` |
+| `tests/stagnation_alerts.rs` | 217 | `sealed_cases_and_other_firms_alerts_are_never_listed` | LAW-CASES | contract |  | `tests/feature/stagnation_alerts_test.go::TestSealedCasesAndOtherFirmsAlertsAreNeverListed` |
+| `tests/stagnation_alerts.rs` | 240 | `the_dashboard_shows_the_users_open_alerts` | LAW-CASES | contract |  | `tests/feature/stagnation_alerts_test.go::TestTheDashboardShowsTheUsersOpenAlerts` |
+| `tests/stagnation_alerts.rs` | 274 | `the_responsible_lawyer_dismisses_with_a_reason_and_snooze` | LAW-CASES | 422 |  | `tests/feature/stagnation_alerts_test.go::TestTheResponsibleLawyerDismissesWithAReasonAndSnooze` |
+| `tests/stagnation_alerts.rs` | 328 | `dismissing_needs_manage_or_being_responsible` | LAW-CASES | RBAC 403 |  | `tests/feature/stagnation_alerts_test.go::TestDismissingNeedsManageOrBeingResponsible` |
+| `tests/stagnation_alerts.rs` | 359 | `other_firms_and_sealed_alerts_return_404` | LAW-CASES | IDOR |  | `tests/feature/stagnation_alerts_test.go::TestOtherFirmsAndSealedAlertsReturn404` |
+| `tests/stagnation_alerts.rs` | 386 | `rules_need_law_stagnation_manage` | LAW-CASES | RBAC 403 | contract | `tests/feature/stagnation_rules_test.go::TestRulesNeedLawStagnationManage` |
+| `tests/stagnation_alerts.rs` | 410 | `admins_add_update_and_delete_area_overrides` | LAW-CASES | 422 |  | `tests/feature/stagnation_rules_test.go::TestAdminsAddUpdateAndDeleteAreaOverrides` |
+| `tests/stagnation_alerts.rs` | 482 | `another_firms_rules_return_404` | LAW-CASES | IDOR | contract | `tests/feature/stagnation_rules_test.go::TestAnotherFirmsRulesReturn404` |
+| `tests/stagnation_job.rs` | 67 | `a_case_without_anything_else_moved_when_it_was_registered` | LAW-CASES | domain |  | `tests/feature/stagnation_job_test.go::TestACaseWithoutAnythingElseMovedWhenItWasRegistered` |
+| `tests/stagnation_job.rs` | 76 | `every_source_counts_as_movement` | LAW-CASES | domain |  | `tests/feature/stagnation_job_test.go::TestEverySourceCountsAsMovement` |
+| `tests/stagnation_job.rs` | 262 | `future_moments_and_own_alert_logs_are_not_movement` | LAW-CASES | domain |  | `tests/feature/stagnation_job_test.go::TestFutureMomentsAndOwnAlertLogsAreNotMovement` |
+| `tests/stagnation_job.rs` | 314 | `movement_dates_are_sao_paulo_dates` | LAW-CASES | domain |  | `tests/feature/stagnation_job_test.go::TestMovementDatesAreSaoPauloDates` |
+| `tests/stagnation_job.rs` | 351 | `the_firm_default_alerts_from_the_threshold_day_on` | LAW-CASES | domain |  | `tests/feature/stagnation_sweep_test.go::TestTheFirmDefaultAlertsFromTheThresholdDayOn` |
+| `tests/stagnation_job.rs` | 373 | `a_practice_area_override_beats_the_firm_default` | LAW-CASES | domain |  | `tests/feature/stagnation_sweep_test.go::TestAPracticeAreaOverrideBeatsTheFirmDefault` |
+| `tests/stagnation_job.rs` | 404 | `without_any_rule_a_firm_gets_no_alerts` | LAW-CASES | domain |  | `tests/feature/stagnation_sweep_test.go::TestWithoutAnyRuleAFirmGetsNoAlerts` |
+| `tests/stagnation_job.rs` | 416 | `only_active_cases_alert` | LAW-CASES | domain |  | `tests/feature/stagnation_sweep_test.go::TestOnlyActiveCasesAlert` |
+| `tests/stagnation_job.rs` | 428 | `the_job_is_idempotent_and_keeps_its_alert_open` | LAW-CASES | domain |  | `tests/feature/stagnation_sweep_test.go::TestTheJobIsIdempotentAndKeepsItsAlertOpen` |
+| `tests/stagnation_job.rs` | 471 | `movement_resolves_the_open_alert` | LAW-CASES | domain |  | `tests/feature/stagnation_sweep_test.go::TestMovementResolvesTheOpenAlert` |
+| `tests/stagnation_job.rs` | 503 | `closing_the_case_or_raising_the_threshold_resolves_the_alert` | LAW-CASES | domain |  | `tests/feature/stagnation_sweep_test.go::TestClosingTheCaseOrRaisingTheThresholdResolvesTheAlert` |
+| `tests/stagnation_job.rs` | 525 | `a_dismissed_alert_does_not_come_back_until_movement` | LAW-CASES | domain |  | `tests/feature/stagnation_sweep_test.go::TestADismissedAlertDoesNotComeBackUntilMovement` |
+| `tests/stagnation_job.rs` | 562 | `a_snoozed_alert_comes_back_when_the_snooze_ends` | LAW-CASES | domain |  | `tests/feature/stagnation_sweep_test.go::TestASnoozedAlertComesBackWhenTheSnoozeEnds` |
 | `tests/stall_periods.rs` | 126 | `art_485_ii_alerts_at_300_then_365_days_without_a_firm_rule` | LAW-DEADLINES | domain | `tests/feature/stall_periods_test.go::TestArt485IiAlertsAt300Then365DaysWithoutAFirmRule` | `tests/feature/stall_periods_test.go::TestArt485IiAlertsAt300Then365DaysWithoutAFirmRule` |
 | `tests/stall_periods.rs` | 161 | `a_dismissal_silences_only_its_own_stage` | LAW-DEADLINES | domain | `tests/feature/stall_periods_test.go::TestADismissalSilencesOnlyItsOwnStage` | `tests/feature/stall_periods_test.go::TestADismissalSilencesOnlyItsOwnStage` |
 | `tests/stall_periods.rs` | 186 | `art_485_iii_alerts_while_an_act_is_pending_on_the_plaintiff` | LAW-DEADLINES | domain | `tests/feature/stall_periods_test.go::TestArt485IiiAlertsWhileAnActIsPendingOnThePlaintiff` | `tests/feature/stall_periods_test.go::TestArt485IiiAlertsWhileAnActIsPendingOnThePlaintiff` |
@@ -1189,15 +1189,15 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/stall_periods.rs` | 321 | `the_case_page_edits_the_fields_and_it_is_not_movement` | LAW-DEADLINES | contract | `tests/feature/stall_periods_test.go::TestTheCasePageEditsTheFieldsAndItIsNotMovement` | `tests/feature/stall_periods_test.go::TestTheCasePageEditsTheFieldsAndItIsNotMovement` |
 | `tests/stall_periods.rs` | 373 | `validation_messages_are_pt_br` | LAW-DEADLINES | 422 | `tests/feature/stall_periods_test.go::TestValidationMessagesArePtBr` | `tests/feature/stall_periods_test.go::TestValidationMessagesArePtBr` |
 | `tests/stall_periods.rs` | 400 | `editing_needs_manage_and_other_firms_get_404` | LAW-DEADLINES | RBAC 403 | IDOR | `tests/feature/stall_periods_test.go::TestEditingNeedsManageAndOtherFirmsGet404` |
-| `tests/strict_secrecy.rs` | 230 | `a_partner_off_the_list_gets_404_everywhere_on_a_strict_case` | LAW-CASES | IDOR | contract | |
-| `tests/strict_secrecy.rs` | 329 | `partners_still_see_sealed_cases_that_are_not_strict` | LAW-CASES | contract | `tests/feature/strict_secrecy_test.go::TestPartnersStillSeeSealedCasesThatAreNotStrict` |  |
-| `tests/strict_secrecy.rs` | 361 | `only_someone_on_the_allow_list_may_turn_strict_secrecy_on` | LAW-CASES | RBAC 403 | IDOR, contract | |
-| `tests/strict_secrecy.rs` | 462 | `unsealing_turns_strict_secrecy_off_and_logs_it` | LAW-CASES | contract | `tests/feature/strict_secrecy_test.go::TestUnsealingTurnsStrictSecrecyOffAndLogsIt` |  |
-| `tests/strict_secrecy.rs` | 512 | `opening_a_sealed_dossier_logs_one_view_with_ids_only` | LAW-CASES | IDOR | contract | |
-| `tests/strict_secrecy.rs` | 578 | `the_deadline_proof_and_publication_pages_log_their_surface` | LAW-CASES | contract |  | |
-| `tests/strict_secrecy.rs` | 606 | `other_firms_never_see_or_toggle_a_strict_case` | LAW-CASES | IDOR | contract | |
-| `tests/strict_secrecy.rs` | 653 | `sealing_makes_a_case_strict_by_default` | LAW-CASES | domain | `tests/feature/strict_secrecy_test.go::TestSealingMakesACaseStrictByDefault` |  |
-| `tests/strict_secrecy.rs` | 664 | `administrators_see_every_strict_case_and_their_views_are_logged` | LAW-CASES | contract | `tests/feature/strict_secrecy_test.go::TestAdministratorsSeeEveryStrictCaseAndTheirViewsAreLogged` |  |
+| `tests/strict_secrecy.rs` | 230 | `a_partner_off_the_list_gets_404_everywhere_on_a_strict_case` | LAW-CASES | IDOR | contract | `tests/feature/strict_secrecy_test.go::TestPartnersStillSeeSealedCasesThatAreNotStrict` |
+| `tests/strict_secrecy.rs` | 329 | `partners_still_see_sealed_cases_that_are_not_strict` | LAW-CASES | contract |  | `tests/feature/strict_secrecy_test.go::TestPartnersStillSeeSealedCasesThatAreNotStrict` |
+| `tests/strict_secrecy.rs` | 361 | `only_someone_on_the_allow_list_may_turn_strict_secrecy_on` | LAW-CASES | RBAC 403 | IDOR, contract | `tests/feature/strict_secrecy_test.go::TestOnlySomeoneOnTheAllowListMayTurnStrictSecrecyOn` |
+| `tests/strict_secrecy.rs` | 462 | `unsealing_turns_strict_secrecy_off_and_logs_it` | LAW-CASES | contract |  | `tests/feature/strict_secrecy_test.go::TestUnsealingTurnsStrictSecrecyOffAndLogsIt` |
+| `tests/strict_secrecy.rs` | 512 | `opening_a_sealed_dossier_logs_one_view_with_ids_only` | LAW-CASES | IDOR | contract | `tests/feature/dossier_test.go::TestOpeningASealedDossierLogsOneViewWithIDsOnly` |
+| `tests/strict_secrecy.rs` | 578 | `the_deadline_proof_and_publication_pages_log_their_surface` | LAW-CASES | contract |  | `tests/feature/strict_secrecy_test.go::TestTheDeadlineProofAndPublicationPagesLogTheirSurface` |
+| `tests/strict_secrecy.rs` | 606 | `other_firms_never_see_or_toggle_a_strict_case` | LAW-CASES | IDOR | contract | `tests/feature/strict_secrecy_test.go::TestOtherFirmsNeverToggleAStrictCase` |
+| `tests/strict_secrecy.rs` | 653 | `sealing_makes_a_case_strict_by_default` | LAW-CASES | domain |  | `tests/feature/strict_secrecy_test.go::TestSealingMakesACaseStrictByDefault` |
+| `tests/strict_secrecy.rs` | 664 | `administrators_see_every_strict_case_and_their_views_are_logged` | LAW-CASES | contract |  | `tests/feature/strict_secrecy_test.go::TestAdministratorsSeeEveryStrictCaseAndTheirViewsAreLogged` |
 | `tests/taxes.rs` | 26 | `simples_without_history_uses_the_first_bracket_nominal_rate` | ADM-FINANCE | domain |  | |
 | `tests/taxes.rs` | 40 | `simples_effective_rate_applies_the_deduction_in_one_expression` | ADM-FINANCE | domain |  | |
 | `tests/taxes.rs` | 53 | `simples_crossing_a_band_is_continuous_and_the_limit_is_flagged` | ADM-FINANCE | domain |  | |

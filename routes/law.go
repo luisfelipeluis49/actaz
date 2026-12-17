@@ -13,12 +13,14 @@ import (
 	"github.com/luisfelipeluis49/actaz/handlers/deadlinereviews"
 	"github.com/luisfelipeluis49/actaz/handlers/deadlines"
 	"github.com/luisfelipeluis49/actaz/handlers/docreqs"
+	"github.com/luisfelipeluis49/actaz/handlers/doctemplates"
 	"github.com/luisfelipeluis49/actaz/handlers/domicilio"
 	"github.com/luisfelipeluis49/actaz/handlers/jurimetrics"
 	"github.com/luisfelipeluis49/actaz/handlers/obligations"
 	"github.com/luisfelipeluis49/actaz/handlers/processmonitoring"
 	"github.com/luisfelipeluis49/actaz/handlers/publicationreviews"
 	"github.com/luisfelipeluis49/actaz/handlers/publications"
+	"github.com/luisfelipeluis49/actaz/handlers/signatures"
 	"github.com/luisfelipeluis49/actaz/handlers/stagnation"
 	"github.com/luisfelipeluis49/actaz/handlers/vault"
 	"github.com/luisfelipeluis49/actaz/support/secureupload"
@@ -41,6 +43,8 @@ func registerLawRoutes(route *routing.Router) {
 	registerDomicilioRoutes(route)
 	registerProcessMonitoringRoutes(route)
 	registerObligationRoutes(route)
+	registerDocumentTemplateRoutes(route)
+	registerSignatureRoutes(route)
 	route.Get("/erp/juridico/jurimetria", jurimetrics.Index)
 }
 
@@ -209,4 +213,26 @@ func registerObligationRoutes(route *routing.Router) {
 	route.Post("/erp/juridico/vencimentos/{id}/acao", obligations.Close)
 	route.Post("/erp/juridico/vencimentos/{id}/adiamento", obligations.Snooze)
 	route.Post("/erp/juridico/vencimentos/{id}/responsavel", obligations.Reassign)
+}
+
+func registerDocumentTemplateRoutes(route *routing.Router) {
+	route.Get("/erp/juridico/modelos", doctemplates.Index)
+	route.Post("/erp/juridico/modelos", doctemplates.StoreTemplate)
+	route.Post("/erp/juridico/modelos/clausulas", doctemplates.StoreClause)
+	route.Post("/erp/juridico/modelos/clausulas/{id}/versoes", doctemplates.StoreClauseVersion)
+	route.Post("/erp/juridico/modelos/clausulas/{id}/ativo", doctemplates.SetClauseActive)
+	route.Post("/erp/juridico/modelos/carregar-iniciais", doctemplates.LoadStarter)
+	route.Post("/erp/juridico/modelos/{id}/versoes", doctemplates.StoreTemplateVersion)
+	route.Post("/erp/juridico/modelos/{id}/publicar", doctemplates.Publish)
+	route.Post("/erp/juridico/modelos/{id}/despublicar", doctemplates.Unpublish)
+	route.Get("/erp/juridico/modelos/{id}/gerar", doctemplates.GenerateForm)
+	route.Post("/erp/juridico/modelos/{id}/gerar", doctemplates.Generate)
+}
+
+func registerSignatureRoutes(route *routing.Router) {
+	route.Get("/erp/juridico/assinaturas", signatures.Index)
+	route.Post("/erp/juridico/assinaturas", signatures.Store)
+	route.Post("/erp/juridico/assinaturas/{id}/envio", signatures.Send)
+	route.Post("/erp/juridico/assinaturas/{id}/consultar", signatures.Consult)
+	route.Post("/erp/juridico/assinaturas/{id}/cancelamento", signatures.Cancel)
 }

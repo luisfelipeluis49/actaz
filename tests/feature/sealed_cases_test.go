@@ -1,17 +1,21 @@
 package feature_test
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
 	"testing"
 
+	"go.laravel.com/crypt"
 	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
+	"go.laravel.com/model"
 	"go.laravel.com/webtest"
 
 	"github.com/luisfelipeluis49/actaz/models"
+	"github.com/luisfelipeluis49/actaz/support/cnj"
 	"github.com/luisfelipeluis49/actaz/support/legalcase"
 	"github.com/luisfelipeluis49/actaz/support/sealed"
 	"github.com/luisfelipeluis49/actaz/tests"
@@ -322,4 +326,68 @@ func TestTheBlindIndexDiffersBetweenFirms(t *testing.T) {
 	if errA != nil || errB != nil || a == b {
 		t.Errorf("the index must be keyed per firm: %v %v", errA, errB)
 	}
+}
+
+func TestASealedCasesDeadlineKeepsTheCourtFromItsEncryptedCNJNumber(t *testing.T) {
+	t.Parallel()
+
+	firm := tests.NewFirm(t)
+	admin := firm.Admin()
+	row := secretCase(firm, admin)
+	query := fmt.Sprintf(
+		"/erp/juridico/prazos/calculo?legal_case_id=%d&kind=procedural&trigger_kind=availability&trigger_date=2026-03-02&length=15&unit=business_days",
+		row.ID,
+	)
+
+	admin.Client().Get(query).AssertOK().AssertJSONPath("court_ref", "8.26")
+}
+
+func TestTheKeyRotationCommandRewritesSealedTextAndIndexes(t *testing.T) {
+	// Serial: rotation disables triggers (table locks) and would deadlock parallel tests.
+
+	client, old, current := rotationClient(t, "aes-256-gcm")
+	ctx := client.Context()
+	firmID := insertID(t, ctx, "insert into firms (name, slug) values ('Firma sigilo', 'firma-sigilo')")
+	caseID := seedPreviousKeySealedCase(t, ctx, old, firmID)
+
+	client.Command("sealed:rotate-keys --allow-pending").AssertSuccessful()
+	assertRotatedSealedCase(t, ctx, current, firmID, caseID)
+
+	before := stored(t, ctx, "sealed_text", "legal_cases", caseID)
+	client.Command("sealed:rotate-keys --allow-pending").AssertSuccessful()
+	if after := stored(t, ctx, "sealed_text", "legal_cases", caseID); before != after {
+		t.Error("a second run under the current key must keep the ciphertext")
+	}
+}
+
+func seedPreviousKeySealedCase(t *testing.T, ctx context.Context, old *crypt.Encrypter, firmID int64) int64 {
+	t.Helper()
+	parsed, _ := cnj.Parse(sealedNumber)
+	oldIndex := sealed.Index(old.Keys()[0], sealed.LabelCNJ, firmID, parsed.String())
+	textJSON := fmt.Sprintf(`{"title":%q,"case_number":%q,"subject":null,"opposing_party":null,"description":%q}`, sealedTitle, sealedNumber, sealedNotes)
+
+	return insertID(t, ctx, `insert into legal_cases (
+		firm_id, title, is_sealed, confidentiality_level, strict_seal, status, currency, case_type,
+		sealed_text, portal_status_summary_encrypted, secrecy_lift_decision, case_number_index, created_at, updated_at
+	) values (?, ?, true, 'sigiloso', true, 'active', 'BRL', 'judicial', ?, ?, ?, ?, now(), now())`,
+		firmID, models.SealedTitle, old.EncryptString(textJSON), old.EncryptString("Resumo portal"), old.EncryptString("Decisão sigilosa"), oldIndex)
+}
+
+func assertRotatedSealedCase(t *testing.T, ctx context.Context, current *crypt.Encrypter, firmID, caseID int64) {
+	t.Helper()
+	for _, col := range []string{"sealed_text", "portal_status_summary_encrypted", "secrecy_lift_decision"} {
+		if _, err := current.DecryptString(stored(t, ctx, col, "legal_cases", caseID)); err != nil {
+			t.Errorf("%s must open under the current key alone: %v", col, err)
+		}
+	}
+	parsed, _ := cnj.Parse(sealedNumber)
+	wantIndex := sealed.Index(current.Keys()[0], sealed.LabelCNJ, firmID, parsed.String())
+	if !sealed.Equal(stored(t, ctx, "case_number_index", "legal_cases", caseID), wantIndex) {
+		t.Error("case_number_index must be recomputed with the current key")
+	}
+	loaded, err := model.Find[models.LegalCase](ctx, caseID)
+	if err != nil || legalcase.TextOf(&loaded).Title != sealedTitle {
+		t.Errorf("decrypted title mismatch: %v", err)
+	}
+	wantNoSealedText(t, stored(t, ctx, "sealed_text", "legal_cases", caseID))
 }

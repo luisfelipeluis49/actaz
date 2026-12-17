@@ -8,10 +8,11 @@ import (
 	"go.laravel.com/queue"
 
 	"github.com/luisfelipeluis49/actaz/services/obligations"
+	"github.com/luisfelipeluis49/actaz/services/signing"
 )
 
 // SweepDocumentObligations is the daily job (#68, ADR 0067) that creates due
-// in-app notifications for open obligations.
+// in-app notifications for open obligations and sweeps stale sending signature requests.
 type SweepDocumentObligations struct{}
 
 // JobName sets the stable queue job name.
@@ -26,8 +27,12 @@ func (SweepDocumentObligations) Handle(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	staleSignatures, err := signing.SweepStaleSending(ctx)
+	if err != nil {
+		return err
+	}
 	slog.InfoContext(ctx, "document obligation sweep finished",
-		"claimed", report.Claimed, "notified", report.Notified)
+		"claimed", report.Claimed, "notified", report.Notified, "stale_signatures", staleSignatures)
 
 	return nil
 }

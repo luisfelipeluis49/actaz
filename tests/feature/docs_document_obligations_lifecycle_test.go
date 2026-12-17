@@ -138,7 +138,7 @@ func obligationTitles(t *testing.T, firm *tests.Firm, userID int64) []string {
 }
 
 func TestObligationKeyRotationKeepsTitlesEncryptedAtRest(t *testing.T) {
-	t.Parallel()
+	// Serial: rotation disables triggers (table locks) and would deadlock parallel tests.
 	client, old, current := rotationClient(t, "aes-256-cbc")
 	firm := tests.FirmIn(t, client)
 	id := addObligation(t, firm, firm.Admin(), "Título sensível do vencimento", "2027-03-10", nil, nil)

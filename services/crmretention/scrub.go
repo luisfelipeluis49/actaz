@@ -7,6 +7,7 @@ import (
 	"go.laravel.com/db"
 	"go.laravel.com/storage"
 
+	"github.com/luisfelipeluis49/actaz/services/signing"
 	"github.com/luisfelipeluis49/actaz/support/vault"
 )
 
@@ -78,6 +79,9 @@ func scrubExternalModules(ctx context.Context, firmID, contactID int64, deleteRo
 		return err
 	}
 	if err := scrubPortal(ctx, firmID, contactID, deleteRows); err != nil {
+		return err
+	}
+	if err := signing.ScrubContactIn(ctx, firmID, contactID); err != nil {
 		return err
 	}
 

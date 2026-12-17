@@ -20,6 +20,8 @@ const (
 	SurfaceDomicilioCommunication = "domicilio_communication"
 	// SurfaceCrmConflicts is conflict-screening results disclosing a sealed case.
 	SurfaceCrmConflicts = "crm_conflicts"
+	// SurfaceVault is a Vault draft or document disclosing a sealed case.
+	SurfaceVault = "vault"
 	// SurfaceDeadline is a deadline detail page (#29).
 	SurfaceDeadline = "deadline"
 	// SurfaceFilingProof is a filing proof download (#29).
