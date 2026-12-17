@@ -1,5 +1,5 @@
 use laravel::crypt::{self, Encrypted};
-use laravel::db::{self};
+use laravel::db;
 use serde_json::json;
 
 use super::{audit_tx, field_error, lock_firm, valid_date};

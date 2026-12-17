@@ -1,5 +1,5 @@
 use hmac::{KeyInit, Mac};
-use laravel::crypt::{self};
+use laravel::crypt;
 use laravel::db::{self, Transaction};
 use serde_json::Value;
 

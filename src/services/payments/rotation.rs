@@ -1,5 +1,5 @@
 use laravel::crypt::{self, Encrypted};
-use laravel::db::{self};
+use laravel::db;
 
 pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
     db::transaction(async |tx| {

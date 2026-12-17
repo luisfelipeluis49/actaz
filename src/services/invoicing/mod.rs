@@ -12,6 +12,7 @@ mod rows;
 mod withholding;
 pub use drafts::*;
 pub use emit::*;
+pub use helpers::field_error;
 use helpers::*;
 pub use items::*;
 pub use lifecycle::*;

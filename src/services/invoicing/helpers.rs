@@ -68,7 +68,7 @@ pub(super) async fn audit_contact_classification_tx(
         .await?;
     Ok(())
 }
-pub(super) fn field_error(field: &str, message: &str) -> laravel::Error {
+pub fn field_error(field: &str, message: &str) -> laravel::Error {
     let mut errors = InvalidInput::new();
     errors.add(field, message);
     errors.into()

@@ -1,6 +1,6 @@
 use crate::services::finance;
-use laravel::crypt::{self};
-use laravel::db::{self};
+use laravel::crypt;
+use laravel::db;
 use serde_json::json;
 
 use super::{audit_tx, field_error, lock_firm};

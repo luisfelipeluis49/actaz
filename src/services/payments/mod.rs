@@ -19,6 +19,7 @@ pub use cancellation::*;
 pub use charges::*;
 pub use connections::*;
 pub use fake::*;
+pub use helpers::field_error;
 use helpers::*;
 pub use inbox::*;
 pub use provider::*;

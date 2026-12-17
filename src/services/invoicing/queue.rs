@@ -1,5 +1,5 @@
 use crate::services::case_expenses;
-use laravel::db::{self};
+use laravel::db;
 
 use super::{ExpenseQueueRow, InvoiceItemRow, InvoiceRow, QueueRow, StoredInvoiceItem};
 

@@ -30,8 +30,12 @@ pub(super) async fn audit(
     Ok(())
 }
 
-pub(super) fn validation_error<T>(field: &str, message: &str) -> laravel::Result<T> {
+pub fn field_error(field: &str, message: &str) -> laravel::Error {
     let mut errors = InvalidInput::new();
     errors.add(field, message);
-    Err(errors.into())
+    errors.into()
+}
+
+pub(super) fn validation_error<T>(field: &str, message: &str) -> laravel::Result<T> {
+    Err(field_error(field, message))
 }

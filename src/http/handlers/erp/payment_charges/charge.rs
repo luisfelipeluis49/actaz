@@ -4,7 +4,7 @@ use crate::models::{FinancePolicy, FirmUser, User};
 use crate::services::{finance, payments};
 use laravel::auth::Authenticated;
 use laravel::config::Section;
-use laravel::db::{self};
+use laravel::db;
 use laravel::prelude::*;
 use laravel::time::civil::Date;
 use laravel::validation::ValidRequest;

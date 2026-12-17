@@ -1,6 +1,6 @@
 use crate::services::finance;
 use laravel::crypt::Encrypted;
-use laravel::db::{self};
+use laravel::db;
 use serde_json::Value;
 
 use super::{

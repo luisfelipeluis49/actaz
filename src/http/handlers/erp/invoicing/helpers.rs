@@ -1,10 +1,8 @@
 use serde_json::Value;
 
-pub(super) fn field_error(field: &str, message: &str) -> laravel::Error {
-    let mut errors = laravel::validation::InvalidInput::new();
-    errors.add(field, message);
-    errors.into()
-}
+use crate::services::invoicing;
+
+pub(super) use invoicing::field_error;
 
 pub(super) fn value_i64(value: &Value) -> Option<i64> {
     value

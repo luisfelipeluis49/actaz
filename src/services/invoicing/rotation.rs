@@ -1,5 +1,5 @@
 use laravel::crypt::{self, Encrypted};
-use laravel::db::{self};
+use laravel::db;
 
 use super::StoredInvoiceText;
 

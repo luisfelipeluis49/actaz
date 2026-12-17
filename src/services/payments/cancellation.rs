@@ -1,4 +1,4 @@
-use laravel::db::{self};
+use laravel::db;
 
 use super::{Connection, PaymentProvider, credentials, transition_charge_status_tx};
 

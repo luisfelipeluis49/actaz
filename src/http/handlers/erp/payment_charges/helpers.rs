@@ -1,5 +1,6 @@
 use crate::models::{LegalCase, SealedCaseView, User};
-use laravel::db::{self};
+use crate::services::payments;
+use laravel::db;
 
 pub(super) async fn ensure_exists(firm_id: i64, table: &str, id: i64) -> laravel::Result<()> {
     let exists = match table {
@@ -60,8 +61,4 @@ pub(super) async fn ensure_connection(firm_id: i64, id: i64) -> laravel::Result<
         .ok_or_else(|| laravel::abort(404))
 }
 
-pub(super) fn field_error(field: &str, message: &str) -> laravel::Error {
-    let mut errors = laravel::validation::InvalidInput::new();
-    errors.add(field, message);
-    errors.into()
-}
+pub(super) use payments::field_error;
