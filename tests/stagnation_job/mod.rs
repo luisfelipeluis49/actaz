@@ -1,6 +1,7 @@
 //! Stagnation alerts (#31): the movement definition, thresholds and the daily job. Spec:
 //! `docs/domain/stagnation-alerts.md`. HTTP pages and dismissals are in `tests/stagnation_alerts.rs`.
 
+use crate::common::parse::{date, instant};
 use app::jobs::DetectStagnation;
 use app::models::{
     ActivityLog, Appointment, Deadline, ExpertExamination, Firm, Hearing, LegalCase, Publication, StagnationAlert,
@@ -16,14 +17,6 @@ use serde_json::json;
 const NOW: &str = "2026-06-30T18:00:00Z";
 /// Cases are registered long before, so their own creation is never the latest movement unless a test says so.
 const CASE_CREATED: &str = "2026-01-05T15:00:00Z";
-
-fn instant(text: &str) -> Timestamp {
-    text.parse().expect("valid timestamp")
-}
-
-fn date(text: &str) -> civil::Date {
-    text.parse().expect("valid date")
-}
 
 async fn demo_firm() -> laravel::Result<Firm> {
     Ok(Firm::query()

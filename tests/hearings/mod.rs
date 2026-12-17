@@ -1,13 +1,11 @@
 //! Hearings and expert examinations (#30): CRUD, validation, permissions, tenancy, agenda integration and
 //! deadlines derived through the engine. Spec: `docs/domain/hearings.md`.
 
-use app::models::{
-    ActivityLog, Deadline, ExpertExamination, Firm, FirmUser, Hearing, LegalCase, Permission, Profile,
-    ProfilePermission, User,
-};
+use crate::common::members::{add_member, member_with_permissions, seeded_user};
+use crate::common::parse::{date, ids_of, instant};
+use app::models::{ActivityLog, Deadline, ExpertExamination, Firm, Hearing, LegalCase, Profile, User};
 use laravel::model::create;
 use laravel::testing::prelude::*;
-use laravel::time::{Timestamp, civil};
 use serde_json::Value;
 
 struct Fixture {
@@ -65,61 +63,6 @@ async fn seed() -> laravel::Result<Fixture> {
         case_a,
         case_b,
     })
-}
-
-async fn seeded_user(email: &str) -> laravel::Result<User> {
-    Ok(User::query()
-        .filter(User::email.eq(email))
-        .first()
-        .await?
-        .expect("seeded user"))
-}
-
-async fn add_member(firm: &Firm, user: &User, profile_id: i64) -> laravel::Result<()> {
-    create!(FirmUser {
-        firm_id: firm.id,
-        user_id: user.id,
-        profile_id,
-        active: true,
-    })
-    .await?;
-    Ok(())
-}
-
-/// A member of `firm` whose profile holds exactly `keys`.
-async fn member_with_permissions(firm: &Firm, keys: &[&str]) -> laravel::Result<User> {
-    let profile = Profile::factory().create().await?;
-    for key in keys {
-        let permission = Permission::query()
-            .filter(Permission::key.eq(*key))
-            .first()
-            .await?
-            .expect("seeded permission");
-        create!(ProfilePermission {
-            profile_id: profile.id,
-            permission_id: permission.id,
-        })
-        .await?;
-    }
-    let user = User::factory().create().await?;
-    add_member(firm, &user, profile.id).await?;
-    Ok(user)
-}
-
-fn date(text: &str) -> civil::Date {
-    text.parse().expect("valid date")
-}
-
-fn instant(text: &str) -> Timestamp {
-    text.parse().expect("valid timestamp")
-}
-
-fn ids_of(items: &[Value], kind: &str) -> Vec<i64> {
-    items
-        .iter()
-        .filter(|item| item["kind"] == kind)
-        .map(|item| item["id"].as_i64().expect("id"))
-        .collect()
 }
 
 fn hearing_form(case_id: i64) -> Vec<(&'static str, String)> {

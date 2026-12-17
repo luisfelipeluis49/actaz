@@ -7,7 +7,7 @@ use laravel::auth::Authenticated;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::time::{Timestamp, ToSpan, civil};
-use laravel::validation::{Field, InvalidInput, RuleError, ValidationRule};
+use laravel::validation::InvalidInput;
 use serde::Serialize;
 
 use crate::http::handlers::agenda::{TIMEZONE, local_day_start, local_today};
@@ -18,7 +18,6 @@ use crate::models::{
     DeadlinePolicy, ExpertExamination, ExpertExaminationPolicy, FirmUser, Hearing, HearingPolicy, LegalCase,
     LegalCasePolicy, User,
 };
-use crate::support::money::parse_brl_cents;
 
 /// Format sent by `<input type="datetime-local">`: a São Paulo wall-clock time without offset.
 pub const LOCAL_DATETIME: &str = "%Y-%m-%dT%H:%M";
@@ -369,20 +368,6 @@ pub fn field_error(field: &str, message: &str) -> laravel::Error {
     let mut errors = InvalidInput::new();
     errors.add(field.to_string(), message.to_string());
     errors.into()
-}
-
-/// A pt-BR amount in reais, such as `1.234,56` (stored as integer cents, ADR 0008).
-pub struct BrlAmountRule;
-
-impl ValidationRule for BrlAmountRule {
-    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
-        match field.value.and_then(|v| v.as_str()) {
-            Some(amount) if parse_brl_cents(amount).is_none() => {
-                Err(field.reject("Informe o valor em reais, por exemplo 1.234,56."))
-            }
-            _ => Ok(()),
-        }
-    }
 }
 
 /// Only members who may manage cases get validation feedback; the handlers re-check the policies...

@@ -3,13 +3,14 @@
 //! 39–40; Provimento 205/2021 arts. 1º and 3º; EOAB art. 34, IV. Rule 6 (EOAB art. 1º, II): only the responsible lawyer
 //! or an Administrator completes or cancels one.
 
+use crate::common::parse::instant;
 use app::events::ContactInteractionLogged;
 use app::models::{Contact, Firm, FirmUser, LegalCase, User};
 use app::services::follow_ups::{self, SweepReport, follow_up_dates, is_business_day};
 use app::support::deadlines::{CourtRef, NationalCalendar, NonWorkingDays, NonWorkingKind};
 use laravel::testing::prelude::*;
+use laravel::time::civil;
 use laravel::time::civil::{Date, Weekday};
-use laravel::time::{Timestamp, civil};
 use laravel::{db, model::create};
 
 const BOARD: &str = "/erp/crm/funil";
@@ -17,10 +18,6 @@ const PAGE: &str = "/erp/crm/follow-ups";
 
 fn d(text: &str) -> Date {
     text.parse().expect("valid date")
-}
-
-fn instant(text: &str) -> Timestamp {
-    text.parse().expect("valid timestamp")
 }
 
 mod handling_and_pages;

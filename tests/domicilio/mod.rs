@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use crate::common::parse::instant;
 use app::jobs::SyncDomicilio;
 use app::models::deadline::{NewDeadline, create_deadline_for_case_by};
 use app::models::domicilio::{
@@ -21,7 +22,6 @@ use app::support::deadlines::{CourtRef, DeadlineKind, DeadlineRequest, LengthUni
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
-use laravel::time::Timestamp;
 use laravel::time::civil::{self, date};
 use serde_json::Value;
 
@@ -143,10 +143,6 @@ async fn world(app: &Application) -> laravel::Result<World> {
         admin_b,
         fake,
     })
-}
-
-fn instant(text: &str) -> Timestamp {
-    text.parse().expect("valid timestamp")
 }
 
 /// One listing item in the portal's JSON shape, with the links and party data the parser must drop.

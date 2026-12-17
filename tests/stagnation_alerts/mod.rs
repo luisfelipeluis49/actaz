@@ -1,10 +1,8 @@
 //! Stagnation alerts (#31): the "Processos parados" page, dismissals, the rules page and the dashboard widget.
 //! Permissions, sealed cases and tenancy. The job itself is in `tests/stagnation_job.rs`.
 
-use app::models::{
-    ActivityLog, Firm, FirmUser, LegalCase, Permission, Profile, ProfilePermission, StagnationAlert, StagnationRule,
-    User,
-};
+use crate::common::members::{add_member, member_with_permissions, seeded_user};
+use app::models::{ActivityLog, Firm, LegalCase, Profile, StagnationAlert, StagnationRule, User};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel::time::civil;
@@ -110,44 +108,6 @@ async fn alert(case: &LegalCase, days: i32) -> laravel::Result<StagnationAlert> 
         threshold_days: 60,
     })
     .await
-}
-
-async fn seeded_user(email: &str) -> laravel::Result<User> {
-    Ok(User::query()
-        .filter(User::email.eq(email))
-        .first()
-        .await?
-        .expect("seeded user"))
-}
-
-async fn add_member(firm: &Firm, user: &User, profile_id: i64) -> laravel::Result<()> {
-    create!(FirmUser {
-        firm_id: firm.id,
-        user_id: user.id,
-        profile_id,
-        active: true,
-    })
-    .await?;
-    Ok(())
-}
-
-async fn member_with_permissions(firm: &Firm, keys: &[&str]) -> laravel::Result<User> {
-    let profile = Profile::factory().create().await?;
-    for key in keys {
-        let permission = Permission::query()
-            .filter(Permission::key.eq(*key))
-            .first()
-            .await?
-            .expect("seeded permission");
-        create!(ProfilePermission {
-            profile_id: profile.id,
-            permission_id: permission.id,
-        })
-        .await?;
-    }
-    let user = User::factory().create().await?;
-    add_member(firm, &user, profile.id).await?;
-    Ok(user)
 }
 
 fn ids(rows: &[Value]) -> Vec<i64> {
