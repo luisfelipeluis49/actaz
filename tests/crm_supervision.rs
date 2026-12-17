@@ -21,8 +21,7 @@ async fn user(prefix: &str) -> laravel::Result<User> {
         .await
 }
 
-async fn demo(app: &Application) -> laravel::Result<Demo> {
-    app.seed(seeders::database).await;
+async fn demo() -> laravel::Result<Demo> {
     let firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()
@@ -123,7 +122,7 @@ async fn stage(firm_id: i64, name: &str) -> laravel::Result<i64> {
 
 #[laravel::test]
 async fn rejects_ineligible_supervisors(app: Application) -> laravel::Result<()> {
-    let demo = demo(&app).await?;
+    let demo = demo().await?;
     let firm_id = demo.firm.id;
     let lawyer = FirmUser::active_in_firm(demo.lawyer.id, firm_id).await?.unwrap();
     let foreign = foreign_member(lawyer.profile_id).await?;
@@ -147,7 +146,7 @@ async fn rejects_ineligible_supervisors(app: Application) -> laravel::Result<()>
 
 #[laravel::test]
 async fn supervisor_deactivation_clears_assistant_and_supervisor(app: Application) -> laravel::Result<()> {
-    let demo = demo(&app).await?;
+    let demo = demo().await?;
     let (_, id) = opportunity(&app, &demo).await?;
     assign(&app, &demo, id).await;
     let firm_id = demo.firm.id;
@@ -169,7 +168,7 @@ async fn supervisor_deactivation_clears_assistant_and_supervisor(app: Applicatio
 
 #[laravel::test]
 async fn supervisor_profile_change_and_removal_clear_supervision(app: Application) -> laravel::Result<()> {
-    let demo = demo(&app).await?;
+    let demo = demo().await?;
     let (_, id) = opportunity(&app, &demo).await?;
     let firm_id = demo.firm.id;
     let collaborator = db::query!("SELECT id FROM profiles WHERE name = 'Collaborator'")
@@ -233,7 +232,7 @@ async fn supervisor_profile_change_and_removal_clear_supervision(app: Applicatio
 async fn assistant_assignment_is_scoped_and_audited_and_clears_on_reassignment(
     app: Application,
 ) -> laravel::Result<()> {
-    let demo = demo(&app).await?;
+    let demo = demo().await?;
     let (_, id) = opportunity(&app, &demo).await?;
     let firm_id = demo.firm.id;
     let admin = FirmUser::active_in_firm(demo.admin.id, firm_id).await?.unwrap();
@@ -284,7 +283,7 @@ async fn assistant_can_handle_assigned_matter_but_cannot_take_reserved_actions(
     app: Application,
 ) -> laravel::Result<()> {
     Box::pin(async {
-        let demo = demo(&app).await?;
+        let demo = demo().await?;
         let (contact, id) = opportunity(&app, &demo).await?;
         let firm_id = demo.firm.id;
         let detail = format!("/erp/crm/contacts/{contact}");
@@ -376,7 +375,7 @@ async fn assistant_can_handle_assigned_matter_but_cannot_take_reserved_actions(
 #[laravel::test]
 async fn supervised_member_who_is_not_the_assistant_gets_no_legal_access(app: Application) -> laravel::Result<()> {
     Box::pin(async {
-        let demo = demo(&app).await?;
+        let demo = demo().await?;
         let (contact, id) = opportunity(&app, &demo).await?;
         let firm_id = demo.firm.id;
         assign(&app, &demo, id).await;
@@ -422,7 +421,7 @@ async fn supervised_member_who_is_not_the_assistant_gets_no_legal_access(app: Ap
 #[laravel::test]
 async fn member_without_supervisor_is_view_only(app: Application) -> laravel::Result<()> {
     Box::pin(async {
-        let demo = demo(&app).await?;
+        let demo = demo().await?;
         let (contact, id) = opportunity(&app, &demo).await?;
         let firm_id = demo.firm.id;
         assign(&app, &demo, id).await;
@@ -464,7 +463,7 @@ async fn member_without_supervisor_is_view_only(app: Application) -> laravel::Re
 
 #[laravel::test]
 async fn reminders_include_responsible_lawyer_and_assistant(app: Application) -> laravel::Result<()> {
-    let demo = demo(&app).await?;
+    let demo = demo().await?;
     let firm_id = demo.firm.id;
     let (contact, id) = opportunity(&app, &demo).await?;
     assign(&app, &demo, id).await;
@@ -489,7 +488,7 @@ async fn reminders_include_responsible_lawyer_and_assistant(app: Application) ->
 
 #[laravel::test]
 async fn automatic_distribution_excludes_supervised_members(app: Application) -> laravel::Result<()> {
-    let demo = demo(&app).await?;
+    let demo = demo().await?;
     let firm_id = demo.firm.id;
     let lawyer = FirmUser::active_in_firm(demo.lawyer.id, firm_id).await?.unwrap();
     let assistant = FirmUser::active_in_firm(demo.assistant.id, firm_id).await?.unwrap();
@@ -538,7 +537,7 @@ fn interaction(opportunity: i64, occurred_at: &str, summary: &str) -> Value {
 #[laravel::test]
 async fn timeline_shows_summaries_only_for_assisted_opportunities(app: Application) -> laravel::Result<()> {
     Box::pin(async {
-        let demo = demo(&app).await?;
+        let demo = demo().await?;
         let (contact, assisted) = opportunity(&app, &demo).await?;
         assign(&app, &demo, assisted).await;
         let other = second_opportunity(&app, &demo, contact).await?;
@@ -585,7 +584,7 @@ async fn timeline_shows_summaries_only_for_assisted_opportunities(app: Applicati
 #[laravel::test]
 async fn supervised_interaction_requires_an_opportunity(app: Application) -> laravel::Result<()> {
     Box::pin(async {
-        let demo = demo(&app).await?;
+        let demo = demo().await?;
         let (contact, id) = opportunity(&app, &demo).await?;
         assign(&app, &demo, id).await;
         let detail = format!("/erp/crm/contacts/{contact}/interactions");
@@ -607,7 +606,7 @@ async fn supervised_interaction_requires_an_opportunity(app: Application) -> lar
 #[laravel::test]
 async fn triage_update_is_audited_without_its_content(app: Application) -> laravel::Result<()> {
     Box::pin(async {
-        let demo = demo(&app).await?;
+        let demo = demo().await?;
         let (contact, id) = opportunity(&app, &demo).await?;
         assign(&app, &demo, id).await;
         app.patch(format!("/erp/crm/oportunidades/{id}/triagem"))
@@ -625,8 +624,8 @@ async fn triage_update_is_audited_without_its_content(app: Application) -> larav
 }
 
 #[laravel::test]
-async fn demo_supervision_opportunity_is_seeded_once(app: Application) -> laravel::Result<()> {
-    let demo = demo(&app).await?;
+async fn demo_supervision_opportunity_is_seeded_once(_: Application) -> laravel::Result<()> {
+    let demo = demo().await?;
     let firm_id = demo.firm.id;
     seeders::seed_supervision_opportunity(firm_id, demo.supervisor_id, demo.assistant_id).await?;
     seeders::seed_supervision_opportunity(firm_id, demo.supervisor_id, demo.assistant_id).await?;
@@ -642,7 +641,7 @@ async fn demo_supervision_opportunity_is_seeded_once(app: Application) -> larave
 
 #[laravel::test]
 async fn assistant_own_deactivation_clears_the_assignment(app: Application) -> laravel::Result<()> {
-    let demo = demo(&app).await?;
+    let demo = demo().await?;
     let (_, id) = opportunity(&app, &demo).await?;
     assign(&app, &demo, id).await;
     let firm_id = demo.firm.id;
@@ -659,7 +658,7 @@ async fn assistant_own_deactivation_clears_the_assignment(app: Application) -> l
 
 #[laravel::test]
 async fn assistant_clears_when_supervisor_changes_to_another_lawyer(app: Application) -> laravel::Result<()> {
-    let demo = demo(&app).await?;
+    let demo = demo().await?;
     let (_, id) = opportunity(&app, &demo).await?;
     assign(&app, &demo, id).await;
     let firm_id = demo.firm.id;
@@ -677,7 +676,7 @@ async fn assistant_clears_when_supervisor_changes_to_another_lawyer(app: Applica
 
 #[laravel::test]
 async fn assistant_can_cancel_a_follow_up_of_the_assisted_opportunity(app: Application) -> laravel::Result<()> {
-    let demo = demo(&app).await?;
+    let demo = demo().await?;
     let (_, id) = opportunity(&app, &demo).await?;
     assign(&app, &demo, id).await;
     let firm_id = demo.firm.id;
@@ -701,7 +700,7 @@ async fn assistant_is_refused_on_proposals_opportunity_edits_and_checklist_write
     app: Application,
 ) -> laravel::Result<()> {
     Box::pin(async {
-        let demo = demo(&app).await?;
+        let demo = demo().await?;
         let firm_id = demo.firm.id;
         let (_, id) = opportunity(&app, &demo).await?;
         assign(&app, &demo, id).await;
@@ -787,7 +786,7 @@ async fn assistant_is_refused_on_proposals_opportunity_edits_and_checklist_write
 
 #[laravel::test]
 async fn assignment_to_an_opportunity_of_another_firm_is_not_found(app: Application) -> laravel::Result<()> {
-    let demo = demo(&app).await?;
+    let demo = demo().await?;
     let admin = FirmUser::active_in_firm(demo.admin.id, demo.firm.id).await?.unwrap();
     let foreign = foreign_member(admin.profile_id).await?;
     let fid = foreign.firm_id;
@@ -822,7 +821,7 @@ async fn assignment_to_an_opportunity_of_another_firm_is_not_found(app: Applicat
 #[laravel::test]
 async fn assistant_cannot_move_a_card_out_of_a_terminal_stage(app: Application) -> laravel::Result<()> {
     Box::pin(async {
-        let demo = demo(&app).await?;
+        let demo = demo().await?;
         let firm_id = demo.firm.id;
         let (_, id) = opportunity(&app, &demo).await?;
         assign(&app, &demo, id).await;
@@ -845,7 +844,7 @@ async fn assistant_cannot_move_a_card_out_of_a_terminal_stage(app: Application) 
 
 #[laravel::test]
 async fn database_rejects_cross_firm_supervisors_and_missing_supervision_kind(app: Application) -> laravel::Result<()> {
-    let demo = demo(&app).await?;
+    let demo = demo().await?;
     let firm_id = demo.firm.id;
     let admin_profile = FirmUser::active_in_firm(demo.admin.id, firm_id)
         .await?

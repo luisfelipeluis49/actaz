@@ -7,7 +7,6 @@ use std::sync::Arc;
 use app::jobs::CheckTribunalFreshness;
 use app::models::calendar_entry::CalendarScope;
 use app::models::{CalendarEntry, Court, DjenTribunal, Firm, FirmUser, LegalCase, Profile, User};
-use app::seeders;
 use app::services::publications::djen::DEFAULT_BASE_URL;
 use app::services::publications::freshness::{
     business_days_without_batch, fetch_statuses, parse_statuses, stale_tribunals, store_statuses,
@@ -62,7 +61,7 @@ async fn store_fixture() -> laravel::Result<()> {
 }
 
 #[laravel::test]
-async fn fetches_the_tribunal_list_through_the_limiter(_app: Application) -> laravel::Result<()> {
+async fn fetches_the_tribunal_list_through_the_limiter(_: Application) -> laravel::Result<()> {
     let http = client::fake()
         .with("comunicaapi.pje.jus.br/api/v1/comunicacao/tribunal", list())
         .prevent_stray_requests();
@@ -78,7 +77,7 @@ async fn fetches_the_tribunal_list_through_the_limiter(_app: Application) -> lar
 }
 
 #[laravel::test]
-async fn a_failed_check_reports_no_url_or_body(_app: Application) -> laravel::Result<()> {
+async fn a_failed_check_reports_no_url_or_body(_: Application) -> laravel::Result<()> {
     let _http = client::fake()
         .with("comunicaapi.pje.jus.br/*", 503)
         .prevent_stray_requests();
@@ -92,7 +91,7 @@ async fn a_failed_check_reports_no_url_or_body(_app: Application) -> laravel::Re
 }
 
 #[laravel::test]
-async fn storing_is_an_upsert_into_the_global_table(_app: Application) -> laravel::Result<()> {
+async fn storing_is_an_upsert_into_the_global_table(_: Application) -> laravel::Result<()> {
     store_fixture().await?;
     store_fixture().await?;
 
@@ -122,8 +121,7 @@ async fn the_scheduled_check_does_nothing_while_the_flags_are_off(app: Applicati
 }
 
 #[laravel::test]
-async fn counts_business_days_with_the_court_calendar(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
+async fn counts_business_days_with_the_court_calendar(_: Application) -> laravel::Result<()> {
     let firm = firm_a().await?;
     let tjsp = CourtRef::new(8, 26);
 
@@ -166,8 +164,7 @@ async fn counts_business_days_with_the_court_calendar(app: Application) -> larav
 }
 
 #[laravel::test]
-async fn flags_only_stale_tribunals_of_the_users_active_visible_cases(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
+async fn flags_only_stale_tribunals_of_the_users_active_visible_cases(_: Application) -> laravel::Result<()> {
     let firm = firm_a().await?;
     let admin = user("admin@gammarogoncalves.com.br").await?;
     store_fixture().await?;
@@ -205,7 +202,6 @@ async fn flags_only_stale_tribunals_of_the_users_active_visible_cases(app: Appli
 
 #[laravel::test]
 async fn the_inbox_and_dashboard_show_the_warning_per_firm(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
     let firm = firm_a().await?;
     let admin = user("admin@gammarogoncalves.com.br").await?;
     store_fixture().await?;

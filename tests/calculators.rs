@@ -2,7 +2,6 @@
 //! the firm scoping of `calculadoras.usar`. Pure tests need no database; the HTTP and tenant tests seed one.
 
 use app::models::{Firm, FirmUser, Profile, User};
-use app::seeders;
 use app::services::calculators::fixed::{Ratio, div_round, growth_factor};
 use app::services::calculators::severance::{self, SeveranceInput, months_counted, notice_days};
 use app::services::calculators::{
@@ -440,7 +439,6 @@ async fn user_by_email(email: &str) -> laravel::Result<User> {
 
 #[laravel::test]
 async fn members_with_the_permission_compute_and_others_are_refused(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
     let admin = user_by_email("admin@gammarogoncalves.com.br").await?;
     let colaborador = user_by_email("colaborador@gammarogoncalves.com.br").await?;
 
@@ -469,8 +467,7 @@ async fn members_with_the_permission_compute_and_others_are_refused(app: Applica
 }
 
 #[laravel::test]
-async fn the_permission_is_scoped_to_the_firm_of_the_membership(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
+async fn the_permission_is_scoped_to_the_firm_of_the_membership(_: Application) -> laravel::Result<()> {
     let colaborador = user_by_email("colaborador@gammarogoncalves.com.br").await?;
     let home = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))

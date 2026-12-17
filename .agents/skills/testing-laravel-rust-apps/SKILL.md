@@ -142,6 +142,6 @@ Use `app.travel(25.hours())`, `app.travel_to(...)`, `app.freeze_time()`, or `app
 ## Running Tests
 
 ```sh
-cargo test
-cargo test users_can_create_a_post
+make test
+cargo +nightly-2026-11-13 --config .cargo/cranelift.toml test --test integration posts::users_can_create_a_post
 ```

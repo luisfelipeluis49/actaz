@@ -14,8 +14,7 @@ fn day(text: &str) -> civil::Date {
     text.parse().expect("valid civil date")
 }
 
-async fn seed(app: &Application) -> laravel::Result<i64> {
-    app.seed(app::seeders::database).await;
+async fn seed() -> laravel::Result<i64> {
     Ok(Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()
@@ -46,8 +45,8 @@ async fn grant(login: &str, permission: &str) -> laravel::Result<()> {
 }
 
 /// Autonomous lawyer, granted the report permission but not the finance read permission.
-async fn reports_only_lawyer(app: &Application) -> laravel::Result<User> {
-    seed(app).await?;
+async fn reports_only_lawyer() -> laravel::Result<User> {
+    seed().await?;
     grant("autonomo", "relatorios.ver").await?;
     user("autonomo").await
 }
@@ -67,7 +66,7 @@ async fn open_case(firm_id: i64, responsible: i64, sealed: bool, title: &str) ->
 /// The page, its tabs and the permission checks: no `relatorios.ver` means 403 whatever the query string holds.
 #[laravel::test]
 async fn reports_need_relatorios_ver(app: Application) -> laravel::Result<()> {
-    seed(&app).await?;
+    seed().await?;
     app.get(PATH).await.assert_redirect();
     let admin = user("admin").await?;
     app.get(PATH)
@@ -90,7 +89,7 @@ async fn reports_need_relatorios_ver(app: Application) -> laravel::Result<()> {
 /// Financeiro needs `finance.view` on top of `relatorios.ver`; the other tabs do not.
 #[laravel::test]
 async fn financeiro_tab_needs_finance_view(app: Application) -> laravel::Result<()> {
-    let lawyer = reports_only_lawyer(&app).await?;
+    let lawyer = reports_only_lawyer().await?;
     app.get(PATH).acting_as(&lawyer).await.assert_ok();
     app.get(format!("{PATH}?aba=tarefas"))
         .acting_as(&lawyer)
@@ -110,7 +109,7 @@ async fn financeiro_tab_needs_finance_view(app: Application) -> laravel::Result<
 /// Unknown tabs answer 404, never an empty page.
 #[laravel::test]
 async fn unknown_tab_is_not_found(app: Application) -> laravel::Result<()> {
-    seed(&app).await?;
+    seed().await?;
     let admin = user("admin").await?;
     app.get(format!("{PATH}?aba=taxa-de-exito"))
         .acting_as(&admin)
@@ -123,8 +122,8 @@ async fn unknown_tab_is_not_found(app: Application) -> laravel::Result<()> {
 /// cases never count.
 #[laravel::test]
 async fn hidden_sealed_and_other_firm_cases_do_not_change_counts(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
-    let lawyer = reports_only_lawyer(&app).await?;
+    let firm_id = seed().await?;
+    let lawyer = reports_only_lawyer().await?;
     let admin = user("admin").await?;
     let admin_member = admin.id;
     open_case(firm_id, admin_member, false, "Processo visível").await?;
@@ -157,7 +156,7 @@ async fn hidden_sealed_and_other_firm_cases_do_not_change_counts(app: Applicatio
 /// Task counts split open, overdue and completed in the period, per assignee; names come from the member list.
 #[laravel::test]
 async fn task_counts_follow_status_and_due_date(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let admin = user("admin").await?;
     create!(Task::factory() {
         firm_id: firm_id,
@@ -198,8 +197,8 @@ async fn task_counts_follow_status_and_due_date(app: Application) -> laravel::Re
 /// CSV needs `export.data`; the neutralised member name starts with an apostrophe, never a formula.
 #[laravel::test]
 async fn csv_export_is_guarded_and_neutralises_formulas(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
-    let lawyer = reports_only_lawyer(&app).await?;
+    let firm_id = seed().await?;
+    let lawyer = reports_only_lawyer().await?;
     let admin = user("admin").await?;
     query!("UPDATE users SET name = '=HYPERLINK(\"http://example.invalid\")' WHERE id = {admin.id}")
         .update()
@@ -235,7 +234,7 @@ async fn csv_export_is_guarded_and_neutralises_formulas(app: Application) -> lar
 /// Every tab and its CSV answer on an empty firm, so each SQL aggregate runs against the real schema.
 #[laravel::test]
 async fn every_tab_and_csv_answers(app: Application) -> laravel::Result<()> {
-    seed(&app).await?;
+    seed().await?;
     let admin = user("admin").await?;
     for tab in ["kpis", "tarefas", "financeiro", "conversao", "perdas", "exito"] {
         app.get(format!("{PATH}?aba={tab}&de=2026-01&ate=2026-12"))

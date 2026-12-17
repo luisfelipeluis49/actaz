@@ -1,6 +1,5 @@
 use app::config::filesystems::CASE_EXPENSE_RECEIPTS_DISK;
 use app::models::{Contact, Firm, LegalCase, User};
-use app::seeders;
 use app::services::{case_expenses, client_funds, finance, finance_books, invoicing, timesheets};
 use laravel::crypt::{Cipher, Encrypter};
 use laravel::db::query;
@@ -10,8 +9,7 @@ use laravel::testing::prelude::*;
 use serde_json::json;
 use sha2::Digest;
 
-async fn setup(app: &Application) -> laravel::Result<(Firm, User, User)> {
-    app.seed(seeders::database).await;
+async fn setup() -> laravel::Result<(Firm, User, User)> {
     let firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()
@@ -168,8 +166,8 @@ async fn stored_receipt(firm_id: i64, expense_id: i64, age_hours: i64) -> larave
 }
 
 #[laravel::test]
-async fn shared_retention_date_uses_last_activity_and_the_later_mandate_date(app: Application) -> laravel::Result<()> {
-    let (firm, _, _) = setup(&app).await?;
+async fn shared_retention_date_uses_last_activity_and_the_later_mandate_date(_: Application) -> laravel::Result<()> {
+    let (firm, _, _) = setup().await?;
     let client =
         create!(Contact::factory() { firm_id: firm.id, contact_type: "client", name: "Cliente retenção" }).await?;
     let first = query!("SELECT finance_document_retention_until({firm.id},{client.id},DATE '2027-04-15')::text")
@@ -190,7 +188,7 @@ async fn shared_retention_date_uses_last_activity_and_the_later_mandate_date(app
 
 #[laravel::test]
 async fn receipt_retention_cutoff_is_first_day_after_year_plus_five_in_sao_paulo(
-    _app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
     let cutoff = query!("SELECT
         ((TIMESTAMPTZ '2033-01-01 02:59:59+00' AT TIME ZONE 'America/Sao_Paulo')::date >
@@ -204,7 +202,7 @@ async fn receipt_retention_cutoff_is_first_day_after_year_plus_five_in_sao_paulo
 
 #[laravel::test]
 async fn budgets_can_be_saved_copied_and_rounded_half_up(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+    let (firm, admin, _) = setup().await?;
     let rent = category(firm.id, "aluguel").await?;
     let budget_id = finance_books::save_budget(
         firm.id,
@@ -256,8 +254,8 @@ async fn budgets_can_be_saved_copied_and_rounded_half_up(app: Application) -> la
 }
 
 #[laravel::test]
-async fn budgets_include_actual_only_rows_reversals_and_cross_year_exports(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+async fn budgets_include_actual_only_rows_reversals_and_cross_year_exports(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup().await?;
     query!("UPDATE firms SET legal_form='autonomo_pf',tax_regime='carne_leao',revenue_recognition='caixa' WHERE id={firm.id}").update().await?;
     let bank = account(firm.id, &admin, "Orçamento reversões").await?;
     let revenue = category(firm.id, "honorarios_contratuais").await?;
@@ -459,9 +457,9 @@ async fn budgets_include_actual_only_rows_reversals_and_cross_year_exports(app: 
 
 #[laravel::test]
 async fn budget_actual_follows_recognition_and_excludes_personal_transfers_and_third_party_passives(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+    let (firm, admin, _) = setup().await?;
     let bank = account(firm.id, &admin, "Books test").await?;
     let second_bank = account(firm.id, &admin, "Books transfer").await?;
     let revenue = category(firm.id, "honorarios_contratuais").await?;
@@ -620,10 +618,8 @@ async fn budget_actual_follows_recognition_and_excludes_personal_transfers_and_t
 }
 
 #[laravel::test]
-async fn withholding_report_matches_issued_invoice_and_omits_cancelled_invoice(
-    app: Application,
-) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+async fn withholding_report_matches_issued_invoice_and_omits_cancelled_invoice(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup().await?;
     let client = create!(Contact::factory() { firm_id:firm.id,contact_type:"client",is_company:true,status:"active",name:"Pagador PJ" }).await?;
     let legal_case =
         create!(LegalCase::factory() { firm_id:firm.id,contact_id:Some(client.id),title:"Livro fiscal" }).await?;
@@ -687,9 +683,9 @@ async fn withholding_report_matches_issued_invoice_and_omits_cancelled_invoice(
 
 #[laravel::test]
 async fn accrual_books_include_unpaid_invoices_and_payables_without_settlement_movements(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+    let (firm, admin, _) = setup().await?;
     let client = create!(Contact::factory() { firm_id:firm.id,contact_type:"client",is_company:true,status:"active",name:"Cliente competência" }).await?;
     let legal_case =
         create!(LegalCase::factory() { firm_id:firm.id,contact_id:Some(client.id),title:"Competência" }).await?;
@@ -792,8 +788,8 @@ async fn accrual_books_include_unpaid_invoices_and_payables_without_settlement_m
 }
 
 #[laravel::test]
-async fn autonomo_book_splits_pf_pj_and_excludes_personal_spending(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+async fn autonomo_book_splits_pf_pj_and_excludes_personal_spending(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup().await?;
     query!("UPDATE firms SET legal_form='autonomo_pf',tax_regime='carne_leao',revenue_recognition='caixa' WHERE id={firm.id}").update().await?;
     let person = create!(Contact::factory() { firm_id:firm.id,contact_type:"client",is_company:false,status:"active",name:"Pagador PF" }).await?;
     let company = create!(Contact::factory() { firm_id:firm.id,contact_type:"client",is_company:true,status:"active",name:"Pagador PJ" }).await?;
@@ -962,7 +958,7 @@ async fn autonomo_book_splits_pf_pj_and_excludes_personal_spending(app: Applicat
 
 #[laravel::test]
 async fn accountant_csvs_escape_text_mask_sealed_cases_and_require_admin(app: Application) -> laravel::Result<()> {
-    let (firm, admin, collaborator) = setup(&app).await?;
+    let (firm, admin, collaborator) = setup().await?;
     let _disk = storage::fake(CASE_EXPENSE_RECEIPTS_DISK)?;
     let bank = account(firm.id, &admin, "Export account").await?;
     let revenue = category(firm.id, "honorarios_contratuais").await?;
@@ -1123,7 +1119,7 @@ async fn accountant_csvs_escape_text_mask_sealed_cases_and_require_admin(app: Ap
 
 #[laravel::test]
 async fn tax_proceeding_and_financial_retention_block_recent_receipt_deletion(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+    let (firm, admin, _) = setup().await?;
     let _disk = storage::fake(CASE_EXPENSE_RECEIPTS_DISK)?;
     let client =
         create!(Contact::factory() { firm_id:firm.id,contact_type:"client",status:"active",name:"Cliente despesa" })
@@ -1218,8 +1214,8 @@ async fn tax_proceeding_and_financial_retention_block_recent_receipt_deletion(ap
 }
 
 #[laravel::test]
-async fn reimbursement_and_billing_extend_receipt_deletion_cutoff(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+async fn reimbursement_and_billing_extend_receipt_deletion_cutoff(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup().await?;
     let _disk = storage::fake(CASE_EXPENSE_RECEIPTS_DISK)?;
     let client = create!(Contact::factory() {
         firm_id: firm.id,
@@ -1331,8 +1327,8 @@ async fn reimbursement_and_billing_extend_receipt_deletion_cutoff(app: Applicati
 }
 
 #[laravel::test]
-async fn concurrent_tax_hold_is_seen_before_receipt_deletion(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+async fn concurrent_tax_hold_is_seen_before_receipt_deletion(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup().await?;
     let _disk = storage::fake(CASE_EXPENSE_RECEIPTS_DISK)?;
     let client = create!(Contact::factory() { firm_id:firm.id,contact_type:"client",status:"active",name:"Cliente hold concorrente" }).await?;
     let legal_case =
@@ -1377,8 +1373,8 @@ async fn concurrent_tax_hold_is_seen_before_receipt_deletion(app: Application) -
 }
 
 #[laravel::test]
-async fn receipt_storage_deletion_outbox_retries_pending_objects(app: Application) -> laravel::Result<()> {
-    let (firm, _, _) = setup(&app).await?;
+async fn receipt_storage_deletion_outbox_retries_pending_objects(_: Application) -> laravel::Result<()> {
+    let (firm, _, _) = setup().await?;
     let disk = storage::fake(CASE_EXPENSE_RECEIPTS_DISK)?;
     let key = format!("case-expenses/{}/retry/orphan.pdf", firm.id);
     disk.put(&key, "%PDF-1.7\nretry\n%%EOF").await?;
@@ -1402,7 +1398,7 @@ async fn receipt_storage_deletion_outbox_retries_pending_objects(app: Applicatio
 async fn receipt_deletion_blocks_paid_evidence_and_hides_sealed_or_foreign_cases(
     app: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, collaborator) = setup(&app).await?;
+    let (firm, admin, collaborator) = setup().await?;
     let _disk = storage::fake(CASE_EXPENSE_RECEIPTS_DISK)?;
     let client =
         create!(Contact::factory() { firm_id:firm.id,contact_type:"client",status:"active",name:"Cliente recibo" })
@@ -1499,7 +1495,7 @@ async fn receipt_deletion_blocks_paid_evidence_and_hides_sealed_or_foreign_cases
 
 #[laravel::test]
 async fn client_retention_uses_the_later_basis_and_has_an_audited_write_path(app: Application) -> laravel::Result<()> {
-    let (firm, admin, collaborator) = setup(&app).await?;
+    let (firm, admin, collaborator) = setup().await?;
     let first = create!(Contact::factory() { firm_id:firm.id,contact_type:"client",is_company:false,status:"active",name:"Cliente atividade" }).await?;
     let second = create!(Contact::factory() { firm_id:firm.id,contact_type:"client",is_company:true,status:"active",name:"Cliente mandato" }).await?;
     finance_books::update_client_retention(firm.id, first.id, Some("2025-01-01"), Some("12345678901"), admin.id)
@@ -1596,7 +1592,7 @@ async fn client_retention_uses_the_later_basis_and_has_an_audited_write_path(app
 
 #[laravel::test]
 async fn budget_ids_are_firm_scoped_and_finance_permissions_are_enforced(app: Application) -> laravel::Result<()> {
-    let (firm, admin, collaborator) = setup(&app).await?;
+    let (firm, admin, collaborator) = setup().await?;
     let (other, other_member) = foreign_firm(&firm, &admin).await?;
     let foreign_category = category(other, "aluguel").await?;
     let foreign_budget =
@@ -1645,9 +1641,9 @@ async fn budget_ids_are_firm_scoped_and_finance_permissions_are_enforced(app: Ap
 
 #[laravel::test]
 async fn client_funds_are_a_separate_liability_and_masked_in_books_and_accountant_csv(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, collaborator) = setup(&app).await?;
+    let (firm, admin, collaborator) = setup().await?;
     let client =
         create!(Contact::factory() { firm_id:firm.id,contact_type:"client",status:"active",name:"Cliente subledger" })
             .await?;

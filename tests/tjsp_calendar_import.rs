@@ -8,7 +8,6 @@ use app::models::{CalendarEntry, Court};
 use app::services::tjsp_calendar::{self, ImportReport, is_article_220_window, normalize, parse_date_range};
 use app::support::deadlines::CalendarEntryType;
 use laravel::http::client;
-use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel::time::civil::Date;
 
@@ -41,14 +40,11 @@ fn enabled() -> TjspCalendar {
 }
 
 async fn tjsp_court() -> laravel::Result<Court> {
-    create!(Court {
-        segment: 8,
-        tribunal_code: 26,
-        acronym: "TJSP".to_string(),
-        name: "Tribunal de Justiça do Estado de São Paulo".to_string(),
-        state: Some("SP".to_string()),
-    })
-    .await
+    Ok(Court::query()
+        .filter(Court::acronym.eq("TJSP"))
+        .first()
+        .await?
+        .expect("seeded TJSP"))
 }
 
 async fn imported(title_fragment: &str) -> laravel::Result<CalendarEntry> {
@@ -87,9 +83,14 @@ fn only_the_article_220_window_is_dropped() {
 }
 
 #[laravel::test]
-async fn import_creates_global_suggestions_and_dedupes(_app: Application) -> laravel::Result<()> {
+async fn import_creates_global_suggestions_and_dedupes(_: Application) -> laravel::Result<()> {
     let http = fake_tjsp();
     let tjsp = tjsp_court().await?;
+    // Start from an empty calendar: tests run on the seeded database.
+    CalendarEntry::query()
+        .filter(CalendarEntry::import_source.eq("seed"))
+        .delete()
+        .await?;
 
     let first = tjsp_calendar::import(&enabled(), &[2026]).await?;
 
@@ -153,8 +154,7 @@ async fn import_creates_global_suggestions_and_dedupes(_app: Application) -> lar
 }
 
 #[laravel::test]
-async fn rows_already_seeded_as_active_are_not_suggested_again(app: Application) -> laravel::Result<()> {
-    app.seed(app::seeders::database).await;
+async fn rows_already_seeded_as_active_are_not_suggested_again(_: Application) -> laravel::Result<()> {
     let _http = fake_tjsp();
 
     let report = tjsp_calendar::import(&enabled(), &[2026]).await?;

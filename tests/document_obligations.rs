@@ -4,7 +4,6 @@
 
 use app::models::document_obligation::{KIND_VALIDADE_PROCURACAO, RECURRENCE_MONTHLY, RECURRENCE_YEARLY};
 use app::models::{Firm, LegalCase, User};
-use app::seeders;
 use app::services::document_obligations::{
     self as ob, Closing, NewObligation, add_months_clamped, alert_slot, days_between, occurrence_due_on,
     parse_lead_days,
@@ -162,8 +161,7 @@ async fn user_by_email(email: &str) -> laravel::Result<User> {
     User::query().filter(User::email.eq(email)).first_or_fail().await
 }
 
-async fn fixture(app: &Application) -> laravel::Result<Fixture> {
-    app.seed(seeders::database).await;
+async fn fixture() -> laravel::Result<Fixture> {
     Ok(Fixture {
         firm: Firm::query()
             .filter(Firm::slug.eq("gammaro-goncalves"))
@@ -228,8 +226,8 @@ async fn set_suspended(firm_id: i64, user: &User) -> laravel::Result<()> {
 // --- Sweep ----------------------------------------------------------------------------------------------------------
 
 #[laravel::test]
-async fn the_sweep_sends_each_slot_once_and_a_retry_sends_nothing(app: Application) -> laravel::Result<()> {
-    let fx = fixture(&app).await?;
+async fn the_sweep_sends_each_slot_once_and_a_retry_sends_nothing(_: Application) -> laravel::Result<()> {
+    let fx = fixture().await?;
     let id = add(
         fx.firm.id,
         &fx.admin,
@@ -256,8 +254,8 @@ async fn the_sweep_sends_each_slot_once_and_a_retry_sends_nothing(app: Applicati
 }
 
 #[laravel::test]
-async fn a_claim_taken_by_another_worker_blocks_the_send(app: Application) -> laravel::Result<()> {
-    let fx = fixture(&app).await?;
+async fn a_claim_taken_by_another_worker_blocks_the_send(_: Application) -> laravel::Result<()> {
+    let fx = fixture().await?;
     let id = add(
         fx.firm.id,
         &fx.admin,
@@ -284,8 +282,8 @@ async fn a_claim_taken_by_another_worker_blocks_the_send(app: Application) -> la
 }
 
 #[laravel::test]
-async fn overdue_alerts_repeat_weekly_until_closed(app: Application) -> laravel::Result<()> {
-    let fx = fixture(&app).await?;
+async fn overdue_alerts_repeat_weekly_until_closed(_: Application) -> laravel::Result<()> {
+    let fx = fixture().await?;
     add(
         fx.firm.id,
         &fx.admin,
@@ -304,8 +302,8 @@ async fn overdue_alerts_repeat_weekly_until_closed(app: Application) -> laravel:
 }
 
 #[laravel::test]
-async fn notifications_never_carry_the_title_or_notes(app: Application) -> laravel::Result<()> {
-    let fx = fixture(&app).await?;
+async fn notifications_never_carry_the_title_or_notes(_: Application) -> laravel::Result<()> {
+    let fx = fixture().await?;
     add(
         fx.firm.id,
         &fx.admin,
@@ -327,8 +325,8 @@ async fn notifications_never_carry_the_title_or_notes(app: Application) -> larav
 }
 
 #[laravel::test]
-async fn a_suspended_responsible_member_hands_the_alert_to_the_admins(app: Application) -> laravel::Result<()> {
-    let fx = fixture(&app).await?;
+async fn a_suspended_responsible_member_hands_the_alert_to_the_admins(_: Application) -> laravel::Result<()> {
+    let fx = fixture().await?;
     add(
         fx.firm.id,
         &fx.admin,
@@ -352,8 +350,8 @@ async fn a_suspended_responsible_member_hands_the_alert_to_the_admins(app: Appli
 }
 
 #[laravel::test]
-async fn members_who_cannot_see_a_sigiloso_case_are_not_notified(app: Application) -> laravel::Result<()> {
-    let fx = fixture(&app).await?;
+async fn members_who_cannot_see_a_sigiloso_case_are_not_notified(_: Application) -> laravel::Result<()> {
+    let fx = fixture().await?;
     let sealed = create!(LegalCase::factory() {
         firm_id: fx.firm.id,
         title: "Processo sigiloso de teste",
@@ -385,8 +383,8 @@ async fn members_who_cannot_see_a_sigiloso_case_are_not_notified(app: Applicatio
 // --- Lifecycle ------------------------------------------------------------------------------------------------------
 
 #[laravel::test]
-async fn renewal_creates_the_next_occurrence_without_drift(app: Application) -> laravel::Result<()> {
-    let fx = fixture(&app).await?;
+async fn renewal_creates_the_next_occurrence_without_drift(_: Application) -> laravel::Result<()> {
+    let fx = fixture().await?;
     let firm_id = fx.firm.id;
     let id = ob::create(
         firm_id,
@@ -422,8 +420,8 @@ async fn renewal_creates_the_next_occurrence_without_drift(app: Application) -> 
 }
 
 #[laravel::test]
-async fn one_off_renewal_needs_a_date_and_terminal_replays_are_rejected(app: Application) -> laravel::Result<()> {
-    let fx = fixture(&app).await?;
+async fn one_off_renewal_needs_a_date_and_terminal_replays_are_rejected(_: Application) -> laravel::Result<()> {
+    let fx = fixture().await?;
     let firm_id = fx.firm.id;
     let id = add(
         firm_id,
@@ -463,8 +461,8 @@ async fn one_off_renewal_needs_a_date_and_terminal_replays_are_rejected(app: App
 }
 
 #[laravel::test]
-async fn stale_tabs_and_snooze_bounds_are_enforced(app: Application) -> laravel::Result<()> {
-    let fx = fixture(&app).await?;
+async fn stale_tabs_and_snooze_bounds_are_enforced(_: Application) -> laravel::Result<()> {
+    let fx = fixture().await?;
     let firm_id = fx.firm.id;
     let id = add(firm_id, &fx.admin, "Certidão de regularidade", "2027-03-10", None, None).await?;
 
@@ -536,8 +534,8 @@ async fn stale_tabs_and_snooze_bounds_are_enforced(app: Application) -> laravel:
 // --- Confidentiality, tenancy and erasure ---------------------------------------------------------------------------
 
 #[laravel::test]
-async fn visibility_is_firm_scoped_and_hides_sealed_case_rows(app: Application) -> laravel::Result<()> {
-    let fx = fixture(&app).await?;
+async fn visibility_is_firm_scoped_and_hides_sealed_case_rows(_: Application) -> laravel::Result<()> {
+    let fx = fixture().await?;
     let foreign = create!(Firm::factory() {}).await?;
     add(
         foreign.id,
@@ -584,8 +582,8 @@ async fn visibility_is_firm_scoped_and_hides_sealed_case_rows(app: Application) 
 }
 
 #[laravel::test]
-async fn key_rotation_keeps_titles_encrypted_at_rest(app: Application) -> laravel::Result<()> {
-    let fx = fixture(&app).await?;
+async fn key_rotation_keeps_titles_encrypted_at_rest(_: Application) -> laravel::Result<()> {
+    let fx = fixture().await?;
     let id = add(
         fx.firm.id,
         &fx.admin,
@@ -624,7 +622,7 @@ fn create_form(title: &str, due: &str) -> [(&'static str, String); 9] {
 
 #[laravel::test]
 async fn the_page_needs_membership_and_creation_needs_the_permission(app: Application) -> laravel::Result<()> {
-    let fx = fixture(&app).await?;
+    let fx = fixture().await?;
     let outsider = create!(User::factory() {
         name: "Sem vínculo",
         email: "sem-vinculo-68@example.com",
@@ -646,7 +644,7 @@ async fn the_page_needs_membership_and_creation_needs_the_permission(app: Applic
 
 #[laravel::test]
 async fn an_administrator_creates_lists_and_exports_obligations(app: Application) -> laravel::Result<()> {
-    let fx = fixture(&app).await?;
+    let fx = fixture().await?;
     app.post("/erp/juridico/vencimentos")
         .acting_as(&fx.admin)
         .form(create_form("=HYPERLINK(\"x\")", "2027-03-10"))
@@ -672,7 +670,7 @@ async fn an_administrator_creates_lists_and_exports_obligations(app: Application
 
 #[laravel::test]
 async fn foreign_items_are_404_and_stale_tabs_get_409(app: Application) -> laravel::Result<()> {
-    let fx = fixture(&app).await?;
+    let fx = fixture().await?;
     let foreign = create!(Firm::factory() {}).await?;
     let foreign_id = add(foreign.id, &fx.admin, "Outra firma", "2027-03-10", None, None).await?;
     let own_id = add(

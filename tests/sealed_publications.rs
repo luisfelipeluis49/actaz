@@ -2,7 +2,6 @@
 //! while the linked case is sealed, and only people who may see the case may read them.
 
 use app::models::{FirmUser, LegalCase, Profile, Publication, PublicationRevision, User};
-use app::seeders;
 use app::services::publications::FakePublicationSource;
 use app::services::publications::import::{ImportPlan, import_for_firm};
 use laravel::db;
@@ -24,8 +23,7 @@ struct World {
     firm_id: i64,
 }
 
-async fn world(app: &Application, sealed: bool) -> laravel::Result<World> {
-    app.seed(seeders::database).await;
+async fn world(sealed: bool) -> laravel::Result<World> {
     let admin = user("admin@gammarogoncalves.com.br").await?;
     let firm_id = FirmUser::query()
         .filter(FirmUser::user_id.eq(admin.id))
@@ -128,7 +126,7 @@ fn assert_encrypted(row: &RawPublication) {
 
 #[laravel::test]
 async fn an_imported_publication_of_a_sealed_case_is_encrypted_at_rest(app: Application) -> laravel::Result<()> {
-    let w = world(&app, true).await?;
+    let w = world(true).await?;
     import_for_firm(&FakePublicationSource::new(items()), w.firm_id, &plan()).await?;
 
     let publication = stored(w.firm_id).await?;
@@ -185,8 +183,8 @@ async fn an_imported_publication_of_a_sealed_case_is_encrypted_at_rest(app: Appl
 }
 
 #[laravel::test]
-async fn sealing_and_unsealing_a_case_encrypts_and_restores_its_publications(app: Application) -> laravel::Result<()> {
-    let w = world(&app, false).await?;
+async fn sealing_and_unsealing_a_case_encrypts_and_restores_its_publications(_: Application) -> laravel::Result<()> {
+    let w = world(false).await?;
     import_for_firm(&FakePublicationSource::new(items()), w.firm_id, &plan()).await?;
     let publication = stored(w.firm_id).await?;
     assert!(publication.sealed_content.is_none());
@@ -207,7 +205,7 @@ async fn sealing_and_unsealing_a_case_encrypts_and_restores_its_publications(app
 
 #[laravel::test]
 async fn linking_a_publication_to_a_sealed_case_encrypts_it(app: Application) -> laravel::Result<()> {
-    let w = world(&app, true).await?;
+    let w = world(true).await?;
     let publication = create!(Publication::factory() {
         firm_id: w.firm_id,
         raw_text: "<p>Intimação sigilosa de teste.</p>",

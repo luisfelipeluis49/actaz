@@ -13,8 +13,42 @@ concurrency:
     cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-    go:
-        name: Go
+    # Lint on the same nightly + Cranelift setup as the tests, so both share one kache store and
+    # no job compiles anything with LLVM. rustfmt does no codegen and uses the pinned stable toolchain.
+    rust-lint:
+        name: Rust lint
+        runs-on: ubuntu-latest
+        env:
+            CARGO_TERM_COLOR: always
+            CARGO_INCREMENTAL: 0
+            CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: dtolnay/rust-toolchain@stable
+              with:
+                  toolchain: 1.100.1
+                  components: rustfmt
+
+            - name: Check formatting
+              run: cargo fmt --check
+
+            - uses: dtolnay/rust-toolchain@master
+              with:
+                  toolchain: nightly-2026-11-13
+                  components: clippy, rustc-codegen-cranelift-preview
+
+            - uses: kunobi-ninja/kache-action@v1
+              with:
+                  manifest-key: cranelift
+                  save-cache: ${{ github.event_name != 'pull_request' }}
+
+            - name: Lint
+              run: cargo +nightly-2026-11-13 --config .cargo/cranelift.toml clippy --all-targets -- -D warnings
+
+    # Tests build with Cranelift (fast codegen, nightly only). LLVM is used for releases, see release.yml.
+    rust-test:
+        name: Rust test (Cranelift)
         runs-on: ubuntu-latest
         services:
             postgres:
@@ -30,32 +64,35 @@ jobs:
                     --health-timeout 5s
                     --health-retries 10
         env:
+            CARGO_TERM_COLOR: always
+            CARGO_INCREMENTAL: 0
+            CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
+            # Overrides rust-toolchain.toml (stable) for this job only.
+            RUSTUP_TOOLCHAIN: nightly-2026-11-13
             DATABASE_URL: postgres://postgres:password@127.0.0.1:5432/actaz
         steps:
             - uses: actions/checkout@v7
 
-            - uses: actions/setup-go@v7
+            # Each recompile rebuilds every parallel test database copy at once; dropping ~400 tables per
+            # copy overflows PostgreSQL's default lock table (max_locks_per_transaction = 64).
+            - name: Raise the PostgreSQL lock table
+              run: |
+                  docker exec ${{ job.services.postgres.id }} psql -U postgres -c "ALTER SYSTEM SET max_locks_per_transaction = 512"
+                  docker restart ${{ job.services.postgres.id }}
+                  until docker exec ${{ job.services.postgres.id }} pg_isready -U postgres; do sleep 1; done
+
+            - uses: dtolnay/rust-toolchain@master
               with:
-                  go-version-file: go.mod
-                  cache: true
+                  toolchain: nightly-2026-11-13
+                  components: rustc-codegen-cranelift-preview
 
-            - name: Install Go tools
-              run: |
-                  make tools-go
-                  echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+            - uses: kunobi-ninja/kache-action@v1
+              with:
+                  manifest-key: cranelift
+                  save-cache: ${{ github.event_name != 'pull_request' }}
 
-            - name: Baseline SQL matches the snapshot
-              run: |
-                  python3 scripts/migration/split_schema.py
-                  test -z "$(git status --porcelain -- database/migrations/sql)" \
-                    || { git status --short -- database/migrations/sql; exit 1; }
-
-            - name: Check
-              run: make check-go
-
-            - name: Build binary
-              if: github.ref == 'refs/heads/main'
-              run: go build -trimpath -o actaz .
+            - name: Test
+              run: cargo --config .cargo/cranelift.toml test
 
     stylus:
         name: Stylus guard
@@ -68,6 +105,9 @@ jobs:
 
             - name: File size and function length ratchet
               run: python3 scripts/stylus-guard.py
+
+            - name: Every tests/*.rs is in the integration binary
+              run: python3 scripts/check-test-modules.py
 
     frontend:
         name: Frontend

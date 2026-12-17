@@ -14,8 +14,7 @@ use laravel::testing::prelude::*;
 use serde_json::json;
 use sha2::Sha256;
 
-#[path = "common/pii_support.rs"]
-mod pii_support;
+use crate::common::pii_support;
 use pii_support::{CPF, Capture, completion, sentence};
 
 const SECRET: &str = "meta-app-secret-123";

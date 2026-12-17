@@ -111,13 +111,15 @@ impl GeminiTransport for ReqwestGeminiTransport {
     }
 }
 
-/// Panics if a test tries to make a live provider call without installing an explicit fake.
+/// Refuses every live provider call in tests that did not install an explicit fake: it fails like an
+/// offline network. It returns an error rather than panicking, so the outcome does not depend on a
+/// `catch_unwind` (Cranelift dev builds abort on panic). It never logs: this module must not log.
 #[derive(Clone, Default)]
 pub(crate) struct NoNetworkGeminiTransport;
 
 impl GeminiTransport for NoNetworkGeminiTransport {
     fn send<'a>(&'a self, _request: ProviderHttpRequest) -> GeminiTransportFuture<'a> {
-        Box::pin(async { panic!("unexpected Gemini request in test; install an explicit fake transport") })
+        Box::pin(async { Err(TransportError::Network) })
     }
 }
 

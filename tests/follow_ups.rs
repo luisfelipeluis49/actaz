@@ -5,7 +5,6 @@
 
 use app::events::ContactInteractionLogged;
 use app::models::{Contact, Firm, FirmUser, LegalCase, User};
-use app::seeders;
 use app::services::follow_ups::{self, SweepReport, follow_up_dates, is_business_day};
 use app::support::deadlines::{CourtRef, NationalCalendar, NonWorkingDays, NonWorkingKind};
 use laravel::testing::prelude::*;
@@ -104,8 +103,7 @@ fn court_and_religious_days_are_ignored() {
 // ---------------------------------------------------------------------------------------------------------------
 // Database and HTTP.
 
-async fn seeded(app: &Application) -> laravel::Result<(Firm, User, User, User)> {
-    app.seed(seeders::database).await;
+async fn seeded() -> laravel::Result<(Firm, User, User, User)> {
     let firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()
@@ -197,7 +195,7 @@ async fn assign(app: &Application, admin: &User, opportunity: i64, member: Optio
 /// intake path (staff triage, website form, chatbot). Opportunities added by hand later get none.
 #[laravel::test]
 async fn intake_creates_exactly_three_follow_ups(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _) = seeded(&app).await?;
+    let (firm, admin, _, _) = seeded().await?;
     let today = follow_ups::sao_paulo_date(laravel::now().timestamp())?;
     let expected = follow_up_dates(today);
     let (contact, opportunity) = intake(&app, firm.id, &admin, "Lead com follow-up").await?;
@@ -269,7 +267,7 @@ async fn intake_creates_exactly_three_follow_ups(app: Application) -> laravel::R
 /// Rule 7's cap is in the database: sequence is 1..3 and unique per opportunity.
 #[laravel::test]
 async fn the_database_allows_at_most_three_per_opportunity(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _) = seeded(&app).await?;
+    let (firm, admin, _, _) = seeded().await?;
     let (contact, opportunity) = intake(&app, firm.id, &admin, "Limite").await?;
     for sequence in [4_i16, 1, 0] {
         let inserted = db::query!(
@@ -288,7 +286,7 @@ async fn the_database_allows_at_most_three_per_opportunity(app: Application) -> 
 /// Outbound and internal entries don't.
 #[laravel::test]
 async fn an_inbound_reply_cancels_the_follow_ups(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _) = seeded(&app).await?;
+    let (firm, admin, _, _) = seeded().await?;
     let (contact, opportunity) = intake(&app, firm.id, &admin, "Responde").await?;
     let log = |direction: &'static str| {
         app.post(format!("/erp/crm/contacts/{contact}/interactions"))
@@ -346,7 +344,7 @@ async fn an_inbound_reply_cancels_the_follow_ups(app: Application) -> laravel::R
 /// Rule 7: a lost lead gets no follow-ups; a won one needs none. Reopening never recreates them.
 #[laravel::test]
 async fn losing_or_winning_cancels_and_reopening_does_not_recreate(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _) = seeded(&app).await?;
+    let (firm, admin, _, _) = seeded().await?;
     let novo = stage(firm.id, "Novo").await?;
     for (name, target, reason) in [("Perde", "Perdido", "lost"), ("Ganha", "Ganho", "won")] {
         let (_, opportunity) = intake(&app, firm.id, &admin, name).await?;
@@ -379,7 +377,7 @@ async fn losing_or_winning_cancels_and_reopening_does_not_recreate(app: Applicat
 /// A failed move rolls the cancellation back with it: both run in one transaction.
 #[laravel::test]
 async fn cancellation_rolls_back_with_the_triggering_change(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _) = seeded(&app).await?;
+    let (firm, admin, _, _) = seeded().await?;
     let (_, opportunity) = intake(&app, firm.id, &admin, "Reverte").await?;
     let lost = stage(firm.id, "Perdido").await?;
     let result: laravel::Result<()> = db::transaction(async |_| {
@@ -418,7 +416,7 @@ async fn cancellation_rolls_back_with_the_triggering_change(app: Application) ->
 /// Administrators, and is idempotent.
 #[laravel::test]
 async fn the_sweep_marks_due_once_in_sao_paulo_time(app: Application) -> laravel::Result<()> {
-    let (firm, admin, lawyer, _) = seeded(&app).await?;
+    let (firm, admin, lawyer, _) = seeded().await?;
     let (unassigned_contact, unassigned) = intake(&app, firm.id, &admin, "Sem responsável").await?;
     let (assigned_contact, assigned) = intake(&app, firm.id, &admin, "Com responsável").await?;
     let lawyer_member = member_id(&lawyer, firm.id).await?;
@@ -487,7 +485,7 @@ struct MemberId {
 /// replies before marking a follow-up due, and cancels instead.
 #[laravel::test]
 async fn the_sweep_guards_against_missed_events(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _) = seeded(&app).await?;
+    let (firm, admin, _, _) = seeded().await?;
     let (_, lost_card) = intake(&app, firm.id, &admin, "Perdido sem evento").await?;
     let (replied_contact, replied_card) = intake(&app, firm.id, &admin, "Respondeu sem evento").await?;
     let (_, open_card) = intake(&app, firm.id, &admin, "Aberto").await?;
@@ -543,7 +541,7 @@ async fn the_sweep_guards_against_missed_events(app: Application) -> laravel::Re
 /// ineligible member (EOAB art. 1º, II).
 #[laravel::test]
 async fn the_responsible_lawyer_follows_the_opportunity(app: Application) -> laravel::Result<()> {
-    let (firm, admin, lawyer, _) = seeded(&app).await?;
+    let (firm, admin, lawyer, _) = seeded().await?;
     let (_, opportunity) = intake(&app, firm.id, &admin, "Responsável").await?;
     let lawyer_member = member_id(&lawyer, firm.id).await?;
     db::query!(
@@ -570,7 +568,7 @@ async fn the_responsible_lawyer_follows_the_opportunity(app: Application) -> lar
 /// and without a responsible lawyer only Administrators can.
 #[laravel::test]
 async fn only_the_responsible_lawyer_or_an_administrator_handles_a_follow_up(app: Application) -> laravel::Result<()> {
-    let (firm, admin, lawyer, collaborator) = seeded(&app).await?;
+    let (firm, admin, lawyer, collaborator) = seeded().await?;
     let (contact, opportunity) = intake(&app, firm.id, &admin, "Regra seis").await?;
     let rows = follow_ups_of(firm.id, opportunity).await?;
     let (first, second, third) = (rows[0].id, rows[1].id, rows[2].id);
@@ -651,7 +649,7 @@ async fn only_the_responsible_lawyer_or_an_administrator_handles_a_follow_up(app
 /// Collaborators see the follow-ups on the contact detail but get no action on them.
 #[laravel::test]
 async fn pages_list_follow_ups_by_role(app: Application) -> laravel::Result<()> {
-    let (firm, admin, lawyer, collaborator) = seeded(&app).await?;
+    let (firm, admin, lawyer, collaborator) = seeded().await?;
     let (contact, unassigned) = intake(&app, firm.id, &admin, "Listagem").await?;
     let (_, assigned) = intake(&app, firm.id, &admin, "Do advogado").await?;
     assign(&app, &admin, assigned, Some(member_id(&lawyer, firm.id).await?)).await;
@@ -719,7 +717,7 @@ async fn pages_list_follow_ups_by_role(app: Application) -> laravel::Result<()> 
 /// Another firm's follow-ups answer 404 and never show up (AGENTS.md §5.1).
 #[laravel::test]
 async fn follow_ups_are_isolated_per_firm(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _) = seeded(&app).await?;
+    let (firm, admin, _, _) = seeded().await?;
     let foreign_firm = create!(Firm::factory() {}).await?;
     let foreign_admin = create!(User::factory() {}).await?;
     let profile_id = FirmUser::active_in_firm(admin.id, firm.id).await?.unwrap().profile_id;
@@ -755,7 +753,7 @@ async fn follow_ups_are_isolated_per_firm(app: Application) -> laravel::Result<(
 
 #[laravel::test]
 async fn intake_just_before_midnight_uses_the_sao_paulo_date(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _) = seeded(&app).await?;
+    let (firm, admin, _, _) = seeded().await?;
     app.travel_to(instant("2027-03-09T02:59:59Z"));
     let (_, opportunity) = intake(&app, firm.id, &admin, "Pedido antes da meia-noite").await?;
     let rows = follow_ups_of(firm.id, opportunity).await?;
@@ -768,7 +766,7 @@ async fn intake_just_before_midnight_uses_the_sao_paulo_date(app: Application) -
 
 #[laravel::test]
 async fn sweep_rolls_back_a_transition_when_its_audit_insert_fails(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _) = seeded(&app).await?;
+    let (firm, admin, _, _) = seeded().await?;
     let (contact, opportunity) = intake(&app, firm.id, &admin, "Lead para reprocessar").await?;
     let now = instant("2027-03-10T12:00:00Z");
     db::query!(
@@ -819,7 +817,7 @@ async fn sweep_rolls_back_a_transition_when_its_audit_insert_fails(app: Applicat
 
 #[laravel::test]
 async fn a_sweep_skips_work_when_another_connection_holds_its_lock(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _) = seeded(&app).await?;
+    let (firm, admin, _, _) = seeded().await?;
     let (_, opportunity) = intake(&app, firm.id, &admin, "Lead aguardando o job").await?;
     db::query!("UPDATE follow_ups SET due_on = DATE '2027-03-10' WHERE firm_id = {firm.id}")
         .update()
@@ -851,7 +849,7 @@ async fn a_sweep_skips_work_when_another_connection_holds_its_lock(app: Applicat
 async fn creating_or_updating_a_case_cancels_follow_ups_for_the_linked_contact(
     app: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, _, _) = seeded(&app).await?;
+    let (firm, admin, _, _) = seeded().await?;
     let (first_contact, first_opportunity) = intake(&app, firm.id, &admin, "Lead do novo caso").await?;
     let (second_contact, second_opportunity) = intake(&app, firm.id, &admin, "Lead do caso atualizado").await?;
     let title = "Acordo extrajudicial";

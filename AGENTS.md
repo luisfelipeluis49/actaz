@@ -150,7 +150,7 @@ docs/
 ## 7. Definition of Done
 
 - All issue acceptance criteria checked off
-- `make check` green (`npm run check`, `npm run types:check`, `npm run build`, `npm run build:ssr`, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`)
+- `make check` green (`npm run check`, `npm run types:check`, `npm run build`, `npm run build:ssr`, `cargo fmt --check`, clippy and tests on Cranelift; see `docs/dev-builds.md`)
 - User-facing strings added in `pt-BR` through the translation layer
 - Policies and cross-tenant isolation tests in place for any new model/endpoint
 - Docs / ADRs / glossary updated if applicable
@@ -167,7 +167,7 @@ docs/
 | Run database migrations | `laravel migrate` (or `cargo run -- migrate`) |
 | Run database seeders | `cargo run -- db:seed` |
 | List registered routes | `laravel route:list` (or `cargo run -- route:list`) |
-| Run Rust tests | `cargo test` |
+| Run Rust tests | `make test` (Cranelift, one `integration` test binary; see `docs/dev-builds.md`) |
 | Format Rust & frontend | `make fmt` |
 | Typecheck frontend | `npm run types:check` |
 
@@ -192,10 +192,10 @@ docs/
 - **Secrets:** the main checkout's `.env` holds real API keys. Agents never read or print any `.env`.
 - **Node:** `nvm use 24.15.0`.
 - **Local pgvector:** role `luis` is not a superuser, so it can't `CREATE EXTENSION`. The owner creates `vector` as `postgres` in `template1` and in the test databases.
-- For **parallel builds**, give each worktree a private path and a unique `<n>`. The shared build directory in `~/.cargo/config.toml` can corrupt parallel builds.
-  - `CARGO_BUILD_BUILD_DIR=<private>/build-<n>` and `CARGO_TARGET_DIR=<private>/target-<n>`
+- For **parallel builds**, every worktree builds into its own `target/` (no shared build dir, so no lock waiting). `make` sets `RUSTC_WRAPPER=kache` when kache is installed, so a new worktree reuses compiled crates. Watch the machine: one cold build peaks around 7 GB RAM and each `target/` takes 4–9 GB, so compile at most two worktrees at once and delete `target/` when removing a worktree.
   - `DATABASE_URL=postgres://luis@localhost/actaz_wt_<n>?host=/var/run/postgresql` and `RUST_TEST_THREADS=3`
   - Agents must leave the `actaz` database and port 8000 alone.
+- **Never build with LLVM in dev** (owner rule, 2026-12-17): use `make test`/`make check` (Cranelift). LLVM is for milestone releases only.
 - The owner adds **API keys** to `.env`; follow the Secrets rule above and §5 for commits.
 - Run **only the relevant tests** while iterating. Run `make check` once before opening the PR (§7).
 - For the **local app**, run `./target/debug/app migrate` followed by `./target/debug/app db:seed` (use `$CARGO_TARGET_DIR/debug/app` with a custom target directory). Use `db:seed --force` on deploy.

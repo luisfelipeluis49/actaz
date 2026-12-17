@@ -82,8 +82,7 @@ fn multipart_body(boundary: &str, field_name: &str, filename: &str, mime: &str, 
     body
 }
 
-async fn setup_fixture(app: &Application) -> laravel::Result<(Firm, User, User, Firm, User, Contact, LegalCase)> {
-    app.seed(app::seeders::database).await;
+async fn setup_fixture() -> laravel::Result<(Firm, User, User, Firm, User, Contact, LegalCase)> {
     let firm_a = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first()
@@ -146,7 +145,7 @@ async fn setup_fixture(app: &Application) -> laravel::Result<(Firm, User, User, 
 
 #[laravel::test]
 async fn auth_enumeration_single_use_expiry_rate_limit_and_timeouts(app: Application) -> laravel::Result<()> {
-    let (_firm_a, admin_a, collaborator, _firm_b, _admin_b, contact, _case) = setup_fixture(&app).await?;
+    let (_firm_a, admin_a, collaborator, _firm_b, _admin_b, contact, _case) = setup_fixture().await?;
     let mail = mail::fake();
 
     // Collaborator lacks portal.gerir -> 403
@@ -252,7 +251,7 @@ async fn auth_enumeration_single_use_expiry_rate_limit_and_timeouts(app: Applica
 
 #[laravel::test]
 async fn tenant_client_and_realm_isolation_enforced(app: Application) -> laravel::Result<()> {
-    let (firm_a, admin_a, _collab, firm_b, admin_b, contact_a, case_a) = setup_fixture(&app).await?;
+    let (firm_a, admin_a, _collab, firm_b, admin_b, contact_a, case_a) = setup_fixture().await?;
     let mail = mail::fake();
 
     let contact_b = create!(Contact::factory() {
@@ -354,7 +353,7 @@ async fn tenant_client_and_realm_isolation_enforced(app: Application) -> laravel
 
 #[laravel::test]
 async fn sealed_case_never_visible_and_curated_visibility_enforced(app: Application) -> laravel::Result<()> {
-    let (firm_a, admin_a, _collab, _firm_b, _admin_b, contact_a, mut case_a) = setup_fixture(&app).await?;
+    let (firm_a, admin_a, _collab, _firm_b, _admin_b, contact_a, mut case_a) = setup_fixture().await?;
     let mail = mail::fake();
 
     // Create deterministic deadline
@@ -487,7 +486,7 @@ async fn sealed_case_never_visible_and_curated_visibility_enforced(app: Applicat
 
 #[laravel::test]
 async fn document_request_upload_and_validation(app: Application) -> laravel::Result<()> {
-    let (firm_a, admin_a, _collab, _firm_b, _admin_b, contact_a, case_a) = Box::pin(setup_fixture(&app)).await?;
+    let (firm_a, admin_a, _collab, _firm_b, _admin_b, contact_a, case_a) = Box::pin(setup_fixture()).await?;
     let mail = mail::fake();
     let _queue = queue::fake();
 
@@ -589,7 +588,7 @@ async fn document_request_upload_and_validation(app: Application) -> laravel::Re
 
 #[laravel::test]
 async fn portal_audit_sweep_erasure_and_rotation(app: Application) -> laravel::Result<()> {
-    let (firm_a, admin_a, _collab, _firm_b, _admin_b, _contact_a, _case_a) = Box::pin(setup_fixture(&app)).await?;
+    let (firm_a, admin_a, _collab, _firm_b, _admin_b, _contact_a, _case_a) = Box::pin(setup_fixture()).await?;
     let mail = mail::fake();
 
     let contact_erasure = create!(Contact::factory() {
@@ -678,7 +677,7 @@ async fn portal_audit_sweep_erasure_and_rotation(app: Application) -> laravel::R
 
 #[laravel::test]
 async fn changing_case_contact_id_resets_portal_visibility_and_ignores_xff(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _, _, client_a, _) = setup_fixture(&app).await?;
+    let (firm, admin, _, _, _, client_a, _) = setup_fixture().await?;
     let client_b = create!(Contact {
         firm_id: firm.id,
         contact_type: "client".to_string(),

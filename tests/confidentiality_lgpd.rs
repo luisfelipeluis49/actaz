@@ -3,7 +3,6 @@ use app::models::{
     FirmSecurityPolicy, FirmUser, InAppNotification, LEVEL_CONFIDENCIAL, LEVEL_NORMAL, LGPD_MANAGE_PERMISSION,
     LegalCase, Permission, Profile, ProfilePermission, SecurityIncident, User, UserTwoFactor,
 };
-use app::seeders;
 use app::services::agent_runtime::case_context::{CaseAccess, resolve_case};
 use app::services::member_removal;
 use app::services::security_hardening::compute_totp_code;
@@ -65,8 +64,7 @@ async fn grant_permission_to_user(firm_id: i64, user_id: i64, perm_key: &str) ->
     Ok(())
 }
 
-async fn setup_fixture(app: &Application) -> laravel::Result<(Firm, Firm, User, User, User, User)> {
-    app.seed(seeders::database).await;
+async fn setup_fixture() -> laravel::Result<(Firm, Firm, User, User, User, User)> {
     let firm_a = create!(Firm::factory() {
         name: "Escritório Alpha",
         slug: "alpha-74",
@@ -151,7 +149,7 @@ async fn setup_fixture(app: &Application) -> laravel::Result<(Firm, Firm, User, 
 
 #[laravel::test]
 async fn confidentiality_levels_visibility_lowering_and_sealed_isolation(app: Application) -> laravel::Result<()> {
-    let (firm_a, _firm_b, admin_a, lawyer_1, lawyer_2, admin_b) = setup_fixture(&app).await?;
+    let (firm_a, _firm_b, admin_a, lawyer_1, lawyer_2, admin_b) = setup_fixture().await?;
 
     // New case created via handler defaults to firm's default (`confidencial`), adding creator to team.
     app.post("/erp/juridico/processos")
@@ -266,7 +264,7 @@ async fn confidentiality_levels_visibility_lowering_and_sealed_isolation(app: Ap
 
 #[laravel::test]
 async fn vault_confidential_visibility_and_access_logging(app: Application) -> laravel::Result<()> {
-    let (firm_a, _firm_b, admin_a, lawyer_1, lawyer_2, admin_b) = setup_fixture(&app).await?;
+    let (firm_a, _firm_b, admin_a, lawyer_1, lawyer_2, admin_b) = setup_fixture().await?;
 
     let doc = vault::store_bytes(
         firm_a.id,
@@ -321,7 +319,7 @@ async fn vault_confidential_visibility_and_access_logging(app: Application) -> l
 
 #[laravel::test]
 async fn break_glass_request_sod_approval_expiry_and_sigiloso_refusal(app: Application) -> laravel::Result<()> {
-    let (firm_a, _firm_b, admin_a, lawyer_1, lawyer_2, admin_b) = setup_fixture(&app).await?;
+    let (firm_a, _firm_b, admin_a, lawyer_1, lawyer_2, admin_b) = setup_fixture().await?;
 
     let case = create!(LegalCase::factory() {
         firm_id: firm_a.id,
@@ -434,7 +432,7 @@ async fn break_glass_request_sod_approval_expiry_and_sigiloso_refusal(app: Appli
 
 #[laravel::test]
 async fn two_factor_enrol_login_recovery_rotation_and_member_removal(app: Application) -> laravel::Result<()> {
-    let (firm_a, _firm_b, admin_a, lawyer_1, _lawyer_2, _admin_b) = setup_fixture(&app).await?;
+    let (firm_a, _firm_b, admin_a, lawyer_1, _lawyer_2, _admin_b) = setup_fixture().await?;
 
     // Start 2FA enrolment for lawyer_1 (default test user password is "password").
     let start_res = app
@@ -551,7 +549,7 @@ async fn two_factor_enrol_login_recovery_rotation_and_member_removal(app: Applic
 
 #[laravel::test]
 async fn login_lockout_is_per_client_so_a_stranger_cannot_lock_the_owner_out(app: Application) -> laravel::Result<()> {
-    let (_firm_a, _firm_b, _admin_a, lawyer_1, _lawyer_2, _admin_b) = setup_fixture(&app).await?;
+    let (_firm_a, _firm_b, _admin_a, lawyer_1, _lawyer_2, _admin_b) = setup_fixture().await?;
     let attacker = std::net::Ipv4Addr::new(203, 0, 113, 9);
     let owner = std::net::Ipv4Addr::new(198, 51, 100, 4);
 
@@ -592,7 +590,7 @@ async fn login_lockout_is_per_client_so_a_stranger_cannot_lock_the_owner_out(app
 
 #[laravel::test]
 async fn login_throttling_session_limits_and_admin_2fa_enrolment_flow(app: Application) -> laravel::Result<()> {
-    let (firm_a, _firm_b, admin_a, lawyer_1, _lawyer_2, _admin_b) = setup_fixture(&app).await?;
+    let (firm_a, _firm_b, admin_a, lawyer_1, _lawyer_2, _admin_b) = setup_fixture().await?;
 
     // 5 failed logins lock out the email.
     for _ in 0..5 {
@@ -646,7 +644,7 @@ async fn login_throttling_session_limits_and_admin_2fa_enrolment_flow(app: Appli
 
 #[laravel::test]
 async fn export_guard_permission_rate_limit_and_formula_neutralization(app: Application) -> laravel::Result<()> {
-    let (firm_a, _firm_b, admin_a, lawyer_1, _lawyer_2, _admin_b) = setup_fixture(&app).await?;
+    let (firm_a, _firm_b, admin_a, lawyer_1, _lawyer_2, _admin_b) = setup_fixture().await?;
 
     // Lawyer without `exportar.dados` gets 403 on bulk export.
     app.get("/erp/crm/contacts.csv")
@@ -681,7 +679,7 @@ async fn export_guard_permission_rate_limit_and_formula_neutralization(app: Appl
 
 #[laravel::test]
 async fn security_incidents_governance_and_posture(app: Application) -> laravel::Result<()> {
-    let (firm_a, _firm_b, admin_a, lawyer_1, _lawyer_2, admin_b) = setup_fixture(&app).await?;
+    let (firm_a, _firm_b, admin_a, lawyer_1, _lawyer_2, admin_b) = setup_fixture().await?;
 
     // Non-admin/non-lgpd.gerir gets 403.
     app.get("/adm/incidentes").acting_as(&lawyer_1).await.assert_status(403);
@@ -766,7 +764,7 @@ fn app_with_ai_enabled() -> Application {
 
 #[laravel::test(app = app_with_ai_enabled)]
 async fn rag_and_agent_tools_enforce_document_confidentiality_and_exclude_sigiloso(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
     use app::models::firm::WebsiteTransferMechanism;
     use app::services::agent_runtime::registry::SubagentType;
@@ -775,7 +773,7 @@ async fn rag_and_agent_tools_enforce_document_confidentiality_and_exclude_sigilo
     use app::services::rag::{self, SearchFilters};
     use laravel::model::update;
 
-    let (mut firm_a, _firm_b, admin_a, lawyer_1, lawyer_2, _admin_b) = setup_fixture(&app).await?;
+    let (mut firm_a, _firm_b, admin_a, lawyer_1, lawyer_2, _admin_b) = setup_fixture().await?;
     let mut identity = firm_a.public_site_identity.clone().unwrap_or_default();
     identity.transfer_mechanism = Some(WebsiteTransferMechanism::AnpdStandardContractualClauses);
     identity.transfer_destination_countries = Some("Estados Unidos".to_string());
@@ -993,7 +991,7 @@ async fn rag_and_agent_tools_enforce_document_confidentiality_and_exclude_sigilo
 async fn security_routes_enforce_active_membership_and_start_2fa_rejects_active_2fa(
     app: Application,
 ) -> laravel::Result<()> {
-    let (firm_a, _firm_b, admin_a, lawyer_1, lawyer_2, _admin_b) = setup_fixture(&app).await?;
+    let (firm_a, _firm_b, admin_a, lawyer_1, lawyer_2, _admin_b) = setup_fixture().await?;
 
     // Enrol 2FA on lawyer_1.
     app.post("/seguranca/2fa/iniciar")
@@ -1110,7 +1108,7 @@ async fn security_routes_enforce_active_membership_and_start_2fa_rejects_active_
 
 #[laravel::test]
 async fn break_glass_revocation_checks_revision_and_rejects_terminal_replays(app: Application) -> laravel::Result<()> {
-    let (firm_a, _firm_b, admin_a, _lawyer_1, lawyer_2, _admin_b) = setup_fixture(&app).await?;
+    let (firm_a, _firm_b, admin_a, _lawyer_1, lawyer_2, _admin_b) = setup_fixture().await?;
     let conf_case = create!(LegalCase::factory() {
         firm_id: firm_a.id,
         title: "Caso Revogação BreakGlass",

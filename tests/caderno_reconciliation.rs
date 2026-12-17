@@ -6,7 +6,6 @@ use app::jobs::ReconcileCadernos;
 use app::models::{
     CadernoRun, Firm, FirmUser, LegalCase, MemberOabRegistration, Profile, Publication, PublicationRevision, User,
 };
-use app::seeders;
 use app::services::publications::caderno::build_test_zip;
 use app::services::publications::djen::{SOURCE_KEY, parse_item};
 use app::services::publications::import::import_items;
@@ -29,8 +28,7 @@ struct World {
     admin_b: User,
 }
 
-async fn world(app: &Application) -> laravel::Result<World> {
-    app.seed(seeders::database).await;
+async fn world() -> laravel::Result<World> {
     let firm_a = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first()
@@ -124,8 +122,8 @@ async fn import_first_item(firm_id: i64) -> laravel::Result<()> {
 }
 
 #[laravel::test]
-async fn imports_only_what_the_targeted_queries_missed_and_discards_the_rest(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+async fn imports_only_what_the_targeted_queries_missed_and_discards_the_rest(_: Application) -> laravel::Result<()> {
+    let w = world().await?;
     import_first_item(w.firm_a.id).await?;
 
     let runs = reconcile_tribunal(
@@ -174,8 +172,8 @@ async fn imports_only_what_the_targeted_queries_missed_and_discards_the_rest(app
 }
 
 #[laravel::test]
-async fn a_caderno_copy_never_revises_an_already_imported_publication(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+async fn a_caderno_copy_never_revises_an_already_imported_publication(_: Application) -> laravel::Result<()> {
+    let w = world().await?;
     import_first_item(w.firm_a.id).await?;
     let revisions = PublicationRevision::query().count().await?;
 
@@ -189,8 +187,8 @@ async fn a_caderno_copy_never_revises_an_already_imported_publication(app: Appli
 }
 
 #[laravel::test]
-async fn a_hash_mismatch_imports_nothing(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+async fn a_hash_mismatch_imports_nothing(_: Application) -> laravel::Result<()> {
+    let w = world().await?;
     let (zip, _) = caderno(items());
     let source = FakeCadernoSource::default().with_file("TJSP", zip, 3, &"0".repeat(64));
 
@@ -205,8 +203,8 @@ async fn a_hash_mismatch_imports_nothing(app: Application) -> laravel::Result<()
 }
 
 #[laravel::test]
-async fn a_broken_file_or_an_empty_day_is_recorded(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+async fn a_broken_file_or_an_empty_day_is_recorded(_: Application) -> laravel::Result<()> {
+    let w = world().await?;
     let garbage = b"definitely not a zip".to_vec();
     let sha = hex::encode(Sha256::digest(&garbage));
     let source = FakeCadernoSource::default().with_file("TJSP", garbage, 3, &sha);
@@ -224,8 +222,8 @@ async fn a_broken_file_or_an_empty_day_is_recorded(app: Application) -> laravel:
 }
 
 #[laravel::test]
-async fn sealed_cases_still_match_by_cnj_number(app: Application) -> laravel::Result<()> {
-    let mut w = world(&app).await?;
+async fn sealed_cases_still_match_by_cnj_number(_: Application) -> laravel::Result<()> {
+    let mut w = world().await?;
     w.case_a.seal(w.admin_a.id).await?;
 
     let runs = reconcile_tribunal(&source_with(items()), "TJSP", date(2026, 12, 2), &[w.firm_a.id]).await?;
@@ -237,8 +235,8 @@ async fn sealed_cases_still_match_by_cnj_number(app: Application) -> laravel::Re
 }
 
 #[laravel::test]
-async fn tribunals_come_from_each_firms_active_cases(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+async fn tribunals_come_from_each_firms_active_cases(_: Application) -> laravel::Result<()> {
+    let w = world().await?;
     create!(LegalCase::factory() {
         firm_id: w.firm_b.id,
         title: "Trabalhista B",
@@ -270,7 +268,7 @@ fn import_on() -> Application {
 
 #[laravel::test(app = import_on)]
 async fn turning_the_import_on_never_downloads_cadernos(app: Application) -> laravel::Result<()> {
-    world(&app).await?;
+    world().await?;
     let http = client::fake().prevent_stray_requests();
 
     // F1 (#107): the import on (its default) never turns the caderno on; DJEN_CADERNO_ENABLED stays unset.
@@ -284,7 +282,7 @@ async fn turning_the_import_on_never_downloads_cadernos(app: Application) -> lar
 
 #[laravel::test]
 async fn administrators_see_their_firms_runs(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     reconcile_tribunal(&source_with(items()), "TJSP", date(2026, 12, 2), &[w.firm_a.id]).await?;
 
     app.get("/erp/juridico/reconciliacao-cadernos")

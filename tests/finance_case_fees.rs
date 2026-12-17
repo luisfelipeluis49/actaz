@@ -1,5 +1,4 @@
 use app::models::{Contact, Firm, LegalCase, User};
-use app::seeders;
 use app::services::{case_fees, finance, finance_books, finance_collection, payments};
 use laravel::crypt::{Cipher, Encrypted, Encrypter};
 use laravel::db::{self, query};
@@ -9,8 +8,7 @@ use serde_json::json;
 
 const OLD_KEY: &str = "fin-prev-key-1234567890123456789";
 
-async fn setup(app: &Application) -> laravel::Result<(Firm, User, LegalCase, i64, i64)> {
-    app.seed(seeders::database).await;
+async fn setup() -> laravel::Result<(Firm, User, LegalCase, i64, i64)> {
     let firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()
@@ -202,9 +200,9 @@ async fn event_ledger(firm_id: i64, event_id: i64) -> laravel::Result<Vec<(Strin
 
 #[laravel::test]
 async fn concurrent_receivable_transition_creates_one_title_transition_and_audit(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, legal_case, _, opposing_id) = setup(&app).await?;
+    let (firm, admin, legal_case, _, opposing_id) = setup().await?;
     let membership_id = member(firm.id, admin.id).await?;
     let event_id = event(
         firm.id,
@@ -252,8 +250,8 @@ async fn concurrent_receivable_transition_creates_one_title_transition_and_audit
 }
 
 #[laravel::test]
-async fn provider_settlement_uses_lifecycle_and_blocks_generic_undo(app: Application) -> laravel::Result<()> {
-    let (firm, admin, legal_case, client_id, _) = setup(&app).await?;
+async fn provider_settlement_uses_lifecycle_and_blocks_generic_undo(_: Application) -> laravel::Result<()> {
+    let (firm, admin, legal_case, client_id, _) = setup().await?;
     let account_id = account(firm.id, &admin).await?;
     let membership_id = member(firm.id, admin.id).await?;
     payments::save_payer_document(firm.id, client_id, "cpf", "529.982.247-25", membership_id, admin.id).await?;
@@ -360,7 +358,7 @@ async fn provider_settlement_uses_lifecycle_and_blocks_generic_undo(app: Applica
 async fn fee_event_stages_are_forward_only_and_cancellation_keeps_reason_encrypted(
     app: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, legal_case, client_id, _) = setup(&app).await?;
+    let (firm, admin, legal_case, client_id, _) = setup().await?;
     let account_id = account(firm.id, &admin).await?;
     let membership_id = member(firm.id, admin.id).await?;
     let cancellation = event(
@@ -497,7 +495,7 @@ async fn fee_event_stages_are_forward_only_and_cancellation_keeps_reason_encrypt
 
 #[laravel::test]
 async fn split_agreement_validity_includes_both_boundaries(app: Application) -> laravel::Result<()> {
-    let (firm, admin, legal_case, _, opposing_id) = setup(&app).await?;
+    let (firm, admin, legal_case, _, opposing_id) = setup().await?;
     let membership_id = member(firm.id, admin.id).await?;
     query!("UPDATE firm_user SET vinculo='empregado' WHERE firm_id={firm.id} AND id={membership_id}")
         .update()
@@ -603,8 +601,8 @@ fn reported_revenue_cents(report: &finance_books::BooksReport) -> i64 {
 }
 
 #[laravel::test]
-async fn agreement_versions_are_append_only_and_retention_is_decryptable(app: Application) -> laravel::Result<()> {
-    let (firm, admin, legal_case, client_id, _) = setup(&app).await?;
+async fn agreement_versions_are_append_only_and_retention_is_decryptable(_: Application) -> laravel::Result<()> {
+    let (firm, admin, legal_case, client_id, _) = setup().await?;
     let membership_id = member(firm.id, admin.id).await?;
     let first = case_fees::create_agreement(
         firm.id,
@@ -682,7 +680,7 @@ async fn agreement_versions_are_append_only_and_retention_is_decryptable(app: Ap
 
 #[laravel::test]
 async fn case_fee_pages_encrypt_browser_history(app: Application) -> laravel::Result<()> {
-    let (_, admin, legal_case, _, _) = setup(&app).await?;
+    let (_, admin, legal_case, _, _) = setup().await?;
     for path in [
         format!("/erp/juridico/cases/{}/honorarios", legal_case.id),
         "/erp/financeiro/honorarios-sucumbencia".to_owned(),
@@ -700,9 +698,9 @@ async fn case_fee_pages_encrypt_browser_history(app: Application) -> laravel::Re
 
 #[laravel::test]
 async fn conditional_events_create_no_forecast_title_and_receivables_are_unique_and_generic(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, legal_case, client_id, _) = setup(&app).await?;
+    let (firm, admin, legal_case, client_id, _) = setup().await?;
     let before = finance_collection::cash_flow(firm.id, "2027-03-01", "2027-03-31", "day", None).await?;
     assert!(before.iter().all(|row| row.projected_in_cents == "0"));
     let conditional = event(
@@ -781,8 +779,8 @@ async fn conditional_events_create_no_forecast_title_and_receivables_are_unique_
 }
 
 #[laravel::test]
-async fn sucumbencia_ownership_uses_relationship_and_agreed_bps(app: Application) -> laravel::Result<()> {
-    let (firm, admin, legal_case, _, opposing_id) = setup(&app).await?;
+async fn sucumbencia_ownership_uses_relationship_and_agreed_bps(_: Application) -> laravel::Result<()> {
+    let (firm, admin, legal_case, _, opposing_id) = setup().await?;
     let account_id = account(firm.id, &admin).await?;
     let admin_member = member(firm.id, admin.id).await?;
     query!("UPDATE firms SET legal_form='sociedade',tax_regime='lucro_presumido',revenue_recognition='caixa' WHERE id={firm.id}")
@@ -1071,9 +1069,9 @@ async fn sucumbencia_ownership_uses_relationship_and_agreed_bps(app: Application
 
 #[laravel::test]
 async fn split_sucumbencia_receives_by_title_and_realizes_only_after_all_titles_settle(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, legal_case, _, opposing_id) = setup(&app).await?;
+    let (firm, admin, legal_case, _, opposing_id) = setup().await?;
     let account_id = account(firm.id, &admin).await?;
     let admin_member = member(firm.id, admin.id).await?;
     query!("UPDATE firms SET legal_form='sociedade',tax_regime='lucro_presumido',revenue_recognition='caixa' WHERE id={firm.id}").update().await?;
@@ -1336,8 +1334,8 @@ async fn split_sucumbencia_receives_by_title_and_realizes_only_after_all_titles_
 }
 
 #[laravel::test]
-async fn reciprocal_sucumbencia_keeps_two_gross_items_without_netting(app: Application) -> laravel::Result<()> {
-    let (firm, admin, legal_case, _, opposing_id) = setup(&app).await?;
+async fn reciprocal_sucumbencia_keeps_two_gross_items_without_netting(_: Application) -> laravel::Result<()> {
+    let (firm, admin, legal_case, _, opposing_id) = setup().await?;
     let membership_id = member(firm.id, admin.id).await?;
     let account_id = account(firm.id, &admin).await?;
     query!("UPDATE firms SET legal_form='sociedade',tax_regime='lucro_presumido',revenue_recognition='caixa' WHERE id={firm.id}").update().await?;
@@ -1439,8 +1437,8 @@ async fn reciprocal_sucumbencia_keeps_two_gross_items_without_netting(app: Appli
 }
 
 #[laravel::test]
-async fn destaque_requires_written_filed_agreement_and_warns_after_issuance(app: Application) -> laravel::Result<()> {
-    let (firm, admin, legal_case, client_id, _) = setup(&app).await?;
+async fn destaque_requires_written_filed_agreement_and_warns_after_issuance(_: Application) -> laravel::Result<()> {
+    let (firm, admin, legal_case, client_id, _) = setup().await?;
     let membership_id = member(firm.id, admin.id).await?;
     let no_contract = case_fees::create_agreement(
         firm.id,
@@ -1561,7 +1559,7 @@ async fn destaque_requires_written_filed_agreement_and_warns_after_issuance(app:
 async fn destaque_http_rechecks_open_case_mandate_and_new_issuance_before_protocol(
     app: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, legal_case, client_id, _) = setup(&app).await?;
+    let (firm, admin, legal_case, client_id, _) = setup().await?;
     let membership_id = member(firm.id, admin.id).await?;
     let agreement_id = case_fees::create_agreement(
         firm.id,
@@ -1720,8 +1718,8 @@ fn app_with_previous_key() -> Application {
 }
 
 #[laravel::test(app = app_with_previous_key)]
-async fn encrypted_case_fee_fields_rotate_from_previous_key(app: Application) -> laravel::Result<()> {
-    let (firm, admin, legal_case, client_id, _) = setup(&app).await?;
+async fn encrypted_case_fee_fields_rotate_from_previous_key(_: Application) -> laravel::Result<()> {
+    let (firm, admin, legal_case, client_id, _) = setup().await?;
     let membership_id = member(firm.id, admin.id).await?;
     let id = case_fees::create_agreement(
         firm.id,
@@ -1795,8 +1793,8 @@ async fn encrypted_case_fee_fields_rotate_from_previous_key(app: Application) ->
 }
 
 #[laravel::test]
-async fn concurrent_final_sucumbencia_settlements_create_one_lawyer_payable(app: Application) -> laravel::Result<()> {
-    let (firm, admin, legal_case, _, opposing_id) = setup(&app).await?;
+async fn concurrent_final_sucumbencia_settlements_create_one_lawyer_payable(_: Application) -> laravel::Result<()> {
+    let (firm, admin, legal_case, _, opposing_id) = setup().await?;
     let account_id = account(firm.id, &admin).await?;
     let admin_member = member(firm.id, admin.id).await?;
     query!("UPDATE firms SET legal_form='sociedade',tax_regime='lucro_presumido',revenue_recognition='caixa' WHERE id={firm.id}")
@@ -1879,7 +1877,7 @@ async fn concurrent_final_sucumbencia_settlements_create_one_lawyer_payable(app:
 async fn finance_access_hides_sealed_and_cross_firm_records_and_requires_finance_permission(
     app: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, legal_case, client_id, _) = setup(&app).await?;
+    let (firm, admin, legal_case, client_id, _) = setup().await?;
     let collaborator = User::query()
         .filter(User::email.eq("colaborador@gammarogoncalves.com.br"))
         .first_or_fail()
@@ -2016,7 +2014,7 @@ async fn finance_access_hides_sealed_and_cross_firm_records_and_requires_finance
 
 #[laravel::test]
 async fn malformed_cross_firm_targets_and_sealed_writes_are_hidden(app: Application) -> laravel::Result<()> {
-    let (firm, admin, legal_case, client_id, opposing_id) = setup(&app).await?;
+    let (firm, admin, legal_case, client_id, opposing_id) = setup().await?;
     let own_member = member(firm.id, admin.id).await?;
     let own_agreement = case_fees::create_agreement(
         firm.id,

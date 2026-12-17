@@ -9,7 +9,6 @@ use app::models::{
     Contact, DataSubjectRequest, DataSubjectRequestEvent, Firm, FirmUser, LegalCase, Profile, Task, User,
     VaultDocument, WhatsappMessage, WhatsappThread,
 };
-use app::seeders;
 use app::services::channel_capture::{self, CaptureChannel, CapturePayload, CaptureSender};
 use app::services::lgpd_requests::{self, deletion, export, zip};
 use app::services::portal;
@@ -30,9 +29,7 @@ struct LgpdFixture {
     admin_b: User,
 }
 
-async fn setup_fixture(app: &Application) -> laravel::Result<LgpdFixture> {
-    app.seed(seeders::database).await;
-
+async fn setup_fixture() -> laravel::Result<LgpdFixture> {
     let firm_a = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first()
@@ -124,7 +121,7 @@ fn find_zip_entry(zip_bytes: &[u8], filename: &str) -> Option<String> {
 
 #[laravel::test]
 async fn staff_lifecycle_due_date_permissions_cross_firm_and_stale_guard(app: Application) -> laravel::Result<()> {
-    let f = setup_fixture(&app).await?;
+    let f = setup_fixture().await?;
     let contact = create!(Contact::factory() {
         firm_id: f.firm_a.id,
         name: "Maria Silva",
@@ -198,7 +195,7 @@ async fn staff_lifecycle_due_date_permissions_cross_firm_and_stale_guard(app: Ap
 
 #[laravel::test]
 async fn portal_request_requires_session_and_isolates_contacts(app: Application) -> laravel::Result<()> {
-    let f = setup_fixture(&app).await?;
+    let f = setup_fixture().await?;
     let mail = mail::fake();
     let contact_a = create!(Contact::factory() {
         firm_id: f.firm_a.id,
@@ -274,7 +271,7 @@ async fn portal_request_requires_session_and_isolates_contacts(app: Application)
 
 #[laravel::test]
 async fn export_package_excludes_sealed_credentials_and_expires_after_7_days(app: Application) -> laravel::Result<()> {
-    let f = setup_fixture(&app).await?;
+    let f = setup_fixture().await?;
     let contact = create!(Contact::factory() {
         firm_id: f.firm_a.id,
         name: "Carlos Export",
@@ -444,9 +441,9 @@ async fn export_package_excludes_sealed_credentials_and_expires_after_7_days(app
 
 #[laravel::test]
 async fn export_excludes_confidential_cases_and_obligations_linked_to_hidden_cases(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let f = setup_fixture(&app).await?;
+    let f = setup_fixture().await?;
     let contact = create!(Contact::factory() {
         firm_id: f.firm_a.id,
         name: "Helena Export",
@@ -516,7 +513,7 @@ async fn export_excludes_confidential_cases_and_obligations_linked_to_hidden_cas
 
 #[laravel::test]
 async fn deletion_clean_lead_and_open_case_sod_and_idempotency(app: Application) -> laravel::Result<()> {
-    let f = setup_fixture(&app).await?;
+    let f = setup_fixture().await?;
 
     // 1. Clean lead: delete removes everything + SoD blocks requester from deciding.
     let lead = create!(Contact::factory() {
@@ -647,7 +644,7 @@ async fn deletion_clean_lead_and_open_case_sod_and_idempotency(app: Application)
 async fn correction_consent_revocation_response_key_rotation_and_5yr_pseudonymization(
     app: Application,
 ) -> laravel::Result<()> {
-    let f = setup_fixture(&app).await?;
+    let f = setup_fixture().await?;
     let contact = create!(Contact::factory() {
         firm_id: f.firm_a.id,
         name: "Joao Antigo",
@@ -729,7 +726,7 @@ async fn correction_consent_revocation_response_key_rotation_and_5yr_pseudonymiz
 async fn state_machine_blocks_terminal_reopening_and_deletion_bypass_via_status(
     app: Application,
 ) -> laravel::Result<()> {
-    let f = setup_fixture(&app).await?;
+    let f = setup_fixture().await?;
     let contact = create!(Contact::factory() {
         firm_id: f.firm_a.id,
         name: "Titular Estado",
@@ -808,7 +805,7 @@ async fn state_machine_blocks_terminal_reopening_and_deletion_bypass_via_status(
 
 #[laravel::test]
 async fn portal_intake_dedupes_open_requests_and_enforces_hourly_cap(app: Application) -> laravel::Result<()> {
-    let f = setup_fixture(&app).await?;
+    let f = setup_fixture().await?;
     let mail = mail::fake();
     let contact = create!(Contact::factory() {
         firm_id: f.firm_a.id,
@@ -887,7 +884,7 @@ async fn portal_intake_dedupes_open_requests_and_enforces_hourly_cap(app: Applic
 async fn partial_anonymization_revokes_marketing_consents_and_stale_revision_is_atomic(
     app: Application,
 ) -> laravel::Result<()> {
-    let f = setup_fixture(&app).await?;
+    let f = setup_fixture().await?;
     let client = create!(Contact::factory() {
         firm_id: f.firm_a.id,
         name: "Cliente Consentimentos",
@@ -981,7 +978,7 @@ async fn partial_anonymization_revokes_marketing_consents_and_stale_revision_is_
 
 #[laravel::test]
 async fn export_rejects_terminal_and_processing_and_tombstones_previous_doc(app: Application) -> laravel::Result<()> {
-    let f = setup_fixture(&app).await?;
+    let f = setup_fixture().await?;
     let mail = mail::fake();
     let contact = create!(Contact::factory() {
         firm_id: f.firm_a.id,
@@ -1053,7 +1050,7 @@ async fn export_rejects_terminal_and_processing_and_tombstones_previous_doc(app:
 
 #[laravel::test]
 async fn pseudonymization_cutoff_boundary_and_zip_validation_and_terminal_guards(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
     // ZIP entry name validation.
     assert!(zip::build_zip(&[("", b"x")]).is_err());
@@ -1061,7 +1058,7 @@ async fn pseudonymization_cutoff_boundary_and_zip_validation_and_terminal_guards
     assert!(zip::build_zip(&[("a/b.txt", b"x")]).is_err());
     assert!(zip::build_zip(&[(r"a\b.txt", b"x")]).is_err());
 
-    let f = setup_fixture(&app).await?;
+    let f = setup_fixture().await?;
     let contact = create!(Contact::factory() {
         firm_id: f.firm_a.id,
         name: "Boundary Titular",

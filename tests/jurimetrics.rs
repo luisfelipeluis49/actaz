@@ -16,8 +16,7 @@ fn day(text: &str) -> civil::Date {
     text.parse().expect("valid civil date")
 }
 
-async fn seed(app: &Application) -> laravel::Result<i64> {
-    app.seed(app::seeders::database).await;
+async fn seed() -> laravel::Result<i64> {
     Ok(Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()
@@ -104,7 +103,7 @@ async fn stored(case_id: i64) -> laravel::Result<OutcomeRow> {
 
 #[laravel::test]
 async fn outcome_edit_needs_case_edit_permission(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let admin = user("admin").await?;
     let case_id = open_case(firm_id, admin.id, false).await?;
     let clerk = user("colaborador").await?;
@@ -123,7 +122,7 @@ async fn outcome_edit_needs_case_edit_permission(app: Application) -> laravel::R
 
 #[laravel::test]
 async fn outcome_is_saved_with_revision_and_activity_without_values(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let admin = user("admin").await?;
     let case_id = open_case(firm_id, admin.id, false).await?;
 
@@ -186,7 +185,7 @@ async fn outcome_is_saved_with_revision_and_activity_without_values(app: Applica
 
 #[laravel::test]
 async fn a_stale_tab_is_refused_with_409(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let admin = user("admin").await?;
     let case_id = open_case(firm_id, admin.id, false).await?;
     app.put(outcome_path(case_id))
@@ -215,7 +214,7 @@ async fn a_stale_tab_is_refused_with_409(app: Application) -> laravel::Result<()
 
 #[laravel::test]
 async fn outcome_input_is_validated(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let admin = user("admin").await?;
     let case_id = open_case(firm_id, admin.id, false).await?;
     app.put(outcome_path(case_id))
@@ -254,7 +253,7 @@ async fn outcome_input_is_validated(app: Application) -> laravel::Result<()> {
 /// A sealed case the editor cannot see and another firm's case are the same 404 as a missing one.
 #[laravel::test]
 async fn outcome_edit_hides_sealed_and_foreign_cases(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let admin = user("admin").await?;
     let lawyer = user("autonomo").await?;
     let sealed = open_case(firm_id, admin.id, true).await?;
@@ -289,7 +288,7 @@ async fn outcome_edit_hides_sealed_and_foreign_cases(app: Application) -> larave
 
 #[laravel::test]
 async fn jurimetrics_page_needs_jurimetria_ver(app: Application) -> laravel::Result<()> {
-    seed(&app).await?;
+    seed().await?;
     app.get("/erp/juridico/jurimetria").await.assert_redirect();
     let admin = user("admin").await?;
     app.get("/erp/juridico/jurimetria?de=2026-01&ate=2026-12")
@@ -318,7 +317,7 @@ async fn jurimetrics_page_needs_jurimetria_ver(app: Application) -> laravel::Res
 /// sees nothing at all: no total, no group, no hint that a fifth case exists.
 #[laravel::test]
 async fn sealed_cases_the_viewer_cannot_see_change_no_count(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let admin = user("admin").await?;
     let lawyer = user("autonomo").await?;
     grant("autonomo", "relatorios.ver").await?;
@@ -367,7 +366,7 @@ async fn sealed_cases_the_viewer_cannot_see_change_no_count(app: Application) ->
 
 #[laravel::test]
 async fn other_firms_outcomes_never_count(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let admin = user("admin").await?;
     let other_firm = create!(Firm::factory() {}).await?.id;
     for _ in 0..6 {
@@ -388,7 +387,7 @@ async fn other_firms_outcomes_never_count(app: Application) -> laravel::Result<(
 
 #[laravel::test]
 async fn small_groups_are_suppressed_in_the_report_and_its_csv(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let admin = user("admin").await?;
     for _ in 0..5 {
         closed_case(firm_id, admin.id, "procedente", false).await?;
@@ -428,7 +427,7 @@ async fn small_groups_are_suppressed_in_the_report_and_its_csv(app: Application)
 
 #[laravel::test]
 async fn estimate_needs_ten_similar_cases_and_hides_unseen_cases(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let admin = user("admin").await?;
     let lawyer = user("autonomo").await?;
     let target = open_case(firm_id, admin.id, false).await?;
@@ -475,7 +474,7 @@ async fn estimate_needs_ten_similar_cases_and_hides_unseen_cases(app: Applicatio
 
 #[laravel::test]
 async fn estimate_for_another_firms_case_is_not_found(app: Application) -> laravel::Result<()> {
-    seed(&app).await?;
+    seed().await?;
     let admin = user("admin").await?;
     let other_firm = create!(Firm::factory() {}).await?.id;
     let foreign = open_case(other_firm, admin.id, false).await?;
@@ -489,11 +488,11 @@ async fn estimate_for_another_firms_case_is_not_found(app: Application) -> larav
 // --- LGPD export -------------------------------------------------------------------------------------------------
 
 #[laravel::test]
-async fn lgpd_export_includes_the_outcome_of_non_sealed_cases(app: Application) -> laravel::Result<()> {
+async fn lgpd_export_includes_the_outcome_of_non_sealed_cases(_: Application) -> laravel::Result<()> {
     use app::models::Contact;
     use app::services::lgpd_requests::export::{build_contact_export_package, render_readable_summary};
 
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let admin = user("admin").await?;
     let contact = create!(Contact::factory() { firm_id: firm_id, contact_type: "client" }).await?;
     let case_id = closed_case(firm_id, admin.id, "acordo", false).await?;

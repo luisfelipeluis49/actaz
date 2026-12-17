@@ -1,5 +1,4 @@
 use app::models::{Firm, LegalCase, ProfilePermission, User};
-use app::seeders;
 use app::services::{bank_reconciliation as reconciliation, finance};
 use laravel::crypt::{Cipher, Encrypted, Encrypter};
 use laravel::db::query;
@@ -147,8 +146,7 @@ fn sgml_declared_windows_1252_is_decoded() {
     assert!(parsed.lines[0].memo.contains("demonstração"));
 }
 
-async fn setup(app: &Application) -> laravel::Result<(Firm, User, User)> {
-    app.seed(seeders::database).await;
+async fn setup() -> laravel::Result<(Firm, User, User)> {
     let firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()
@@ -282,7 +280,7 @@ async fn grant_permission(firm_id: i64, user_id: i64, key: &str) -> laravel::Res
 
 #[laravel::test]
 async fn malformed_upload_returns_422_and_stores_nothing(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+    let (firm, admin, _) = setup().await?;
     let account_id = account(firm.id, "Conta CSV inválido", 0).await?;
     let account_text = account_id.to_string();
     app.post(format!("{PATH}/importacoes"))
@@ -325,7 +323,7 @@ async fn malformed_upload_returns_422_and_stores_nothing(app: Application) -> la
 
 #[laravel::test]
 async fn multipart_upload_accepts_ofx_sgml_xml_and_csv_and_deduplicates_fitid(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+    let (firm, admin, _) = setup().await?;
     let account_id = account(firm.id, "Conta multipart", 0).await?;
     let account_text = account_id.to_string();
     for (name, bytes) in [
@@ -365,7 +363,7 @@ async fn multipart_upload_accepts_ofx_sgml_xml_and_csv_and_deduplicates_fitid(ap
 
 #[laravel::test]
 async fn account_number_and_multiple_statement_checks_do_not_store_imports(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+    let (firm, admin, _) = setup().await?;
     let account_id = account(firm.id, "Conta com final", 0).await?;
     query!("UPDATE finance_accounts SET account_number_last4 = '1234' WHERE firm_id = {firm.id} AND id = {account_id}")
         .update()
@@ -419,8 +417,8 @@ async fn account_number_and_multiple_statement_checks_do_not_store_imports(app: 
 }
 
 #[laravel::test]
-async fn imports_skip_duplicates_and_keep_encrypted_memos(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+async fn imports_skip_duplicates_and_keep_encrypted_memos(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup().await?;
     let account_id = account(firm.id, "Conta de importação", 0).await?;
     let member = member_id(firm.id, admin.id).await?;
     let first = import(firm.id, account_id, member, admin.id).await?;
@@ -447,8 +445,8 @@ async fn imports_skip_duplicates_and_keep_encrypted_memos(app: Application) -> l
 }
 
 #[laravel::test]
-async fn inactive_account_is_rejected_before_import_storage(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+async fn inactive_account_is_rejected_before_import_storage(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup().await?;
     let account_id = account(firm.id, "Conta inativa", 0).await?;
     let member = member_id(firm.id, admin.id).await?;
     finance::deactivate_account(firm.id, account_id, admin.id).await?;
@@ -468,8 +466,8 @@ async fn inactive_account_is_rejected_before_import_storage(app: Application) ->
 }
 
 #[laravel::test]
-async fn suggestions_require_same_account_direction_amount_and_three_days(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+async fn suggestions_require_same_account_direction_amount_and_three_days(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup().await?;
     let account_id = account(firm.id, "Conta de sugestões", 0).await?;
     let other_account = account(firm.id, "Outra conta", 0).await?;
     let member = member_id(firm.id, admin.id).await?;
@@ -534,8 +532,8 @@ async fn suggestions_require_same_account_direction_amount_and_three_days(app: A
 }
 
 #[laravel::test]
-async fn suggestions_exclude_wrong_amount_matched_and_reversal_entries(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+async fn suggestions_exclude_wrong_amount_matched_and_reversal_entries(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup().await?;
     let account_id = account(firm.id, "Conta exclusões", 0).await?;
     let member = member_id(firm.id, admin.id).await?;
     let first = reconciliation::import_statement(
@@ -610,8 +608,8 @@ async fn suggestions_exclude_wrong_amount_matched_and_reversal_entries(app: Appl
 }
 
 #[laravel::test]
-async fn direct_match_insert_rejects_a_database_mismatch(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+async fn direct_match_insert_rejects_a_database_mismatch(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup().await?;
     let account_id = account(firm.id, "Conta mismatch", 0).await?;
     let member = member_id(firm.id, admin.id).await?;
     let imported = import(firm.id, account_id, member, admin.id).await?;
@@ -691,8 +689,8 @@ async fn direct_match_insert_rejects_a_database_mismatch(app: Application) -> la
 }
 
 #[laravel::test]
-async fn entry_creation_reuses_finance_rules_and_matches_atomically(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+async fn entry_creation_reuses_finance_rules_and_matches_atomically(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup().await?;
     let account_id = account(firm.id, "Conta de lançamento", 0).await?;
     let member = member_id(firm.id, admin.id).await?;
     let imported = import(firm.id, account_id, member, admin.id).await?;
@@ -770,8 +768,8 @@ async fn entry_creation_reuses_finance_rules_and_matches_atomically(app: Applica
 }
 
 #[laravel::test]
-async fn ignore_unignore_unmatch_history_and_reversal_guard_work(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+async fn ignore_unignore_unmatch_history_and_reversal_guard_work(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup().await?;
     let account_id = account(firm.id, "Conta de histórico", 0).await?;
     let member = member_id(firm.id, admin.id).await?;
     let imported = import(firm.id, account_id, member, admin.id).await?;
@@ -871,8 +869,8 @@ async fn ignore_unignore_unmatch_history_and_reversal_guard_work(app: Applicatio
 }
 
 #[laravel::test]
-async fn concurrent_double_confirm_has_exactly_one_winner(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+async fn concurrent_double_confirm_has_exactly_one_winner(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup().await?;
     let account_id = account(firm.id, "Conta concorrente", 0).await?;
     let member = member_id(firm.id, admin.id).await?;
     let imported = import(firm.id, account_id, member, admin.id).await?;
@@ -912,8 +910,8 @@ async fn concurrent_double_confirm_has_exactly_one_winner(app: Application) -> l
 }
 
 #[laravel::test]
-async fn concurrent_lines_cannot_match_the_same_entry(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+async fn concurrent_lines_cannot_match_the_same_entry(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup().await?;
     let account_id = account(firm.id, "Conta entry lock", 0).await?;
     let member = member_id(firm.id, admin.id).await?;
     let first_import = reconciliation::import_statement(
@@ -973,8 +971,8 @@ async fn concurrent_lines_cannot_match_the_same_entry(app: Application) -> larav
 }
 
 #[laravel::test]
-async fn concurrent_reversal_and_confirmation_have_one_winner(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+async fn concurrent_reversal_and_confirmation_have_one_winner(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup().await?;
     let account_id = account(firm.id, "Conta reversal race", 0).await?;
     let member = member_id(firm.id, admin.id).await?;
     let imported = reconciliation::import_statement(
@@ -1027,8 +1025,8 @@ async fn concurrent_reversal_and_confirmation_have_one_winner(app: Application) 
 }
 
 #[laravel::test]
-async fn summary_uses_period_end_balance_and_status_counts(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+async fn summary_uses_period_end_balance_and_status_counts(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup().await?;
     let account_id = account(firm.id, "Conta resumo", 10_000).await?;
     let member = member_id(firm.id, admin.id).await?;
     let parsed = reconciliation::ParsedStatement {
@@ -1110,9 +1108,9 @@ async fn summary_uses_period_end_balance_and_status_counts(app: Application) -> 
 
 #[laravel::test]
 async fn status_lists_filter_the_selected_period_and_paginate_without_truncating(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+    let (firm, admin, _) = setup().await?;
     let account_id = account(firm.id, "Conta páginas", 0).await?;
     let member = member_id(firm.id, admin.id).await?;
     let mut lines = (0..101)
@@ -1214,7 +1212,7 @@ async fn status_lists_filter_the_selected_period_and_paginate_without_truncating
 
 #[laravel::test]
 async fn unauthorized_user_and_cross_firm_ids_are_hidden(app: Application) -> laravel::Result<()> {
-    let (firm, admin, viewer) = setup(&app).await?;
+    let (firm, admin, viewer) = setup().await?;
     let account_id = account(firm.id, "Conta protegida", 0).await?;
     let member = member_id(firm.id, admin.id).await?;
     let local_import = import(firm.id, account_id, member, admin.id).await?;
@@ -1300,7 +1298,7 @@ async fn unauthorized_user_and_cross_firm_ids_are_hidden(app: Application) -> la
 
 #[laravel::test]
 async fn restricted_case_descriptions_are_redacted_in_suggestions_and_matches(app: Application) -> laravel::Result<()> {
-    let (firm, admin, viewer) = setup(&app).await?;
+    let (firm, admin, viewer) = setup().await?;
     grant_permission(firm.id, viewer.id, "finance.view").await?;
     let account_id = account(firm.id, "Conta processo restrito", 0).await?;
     let member = member_id(firm.id, admin.id).await?;
@@ -1385,7 +1383,7 @@ async fn restricted_case_descriptions_are_redacted_in_suggestions_and_matches(ap
 
 #[laravel::test(app = app_with_previous_key)]
 async fn encrypted_memos_rotate_to_the_current_key(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+    let (firm, admin, _) = setup().await?;
     let account_id = account(firm.id, "Conta com histórico protegido", 0).await?;
     let member = member_id(firm.id, admin.id).await?;
     let old = Encrypter::new(OLD_KEY, Cipher::Aes256Cbc)?.encrypt_string("Anotação secreta do extrato")?;

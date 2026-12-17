@@ -1,0 +1,73 @@
+name: Release (LLVM)
+
+# The official build: LLVM backend on the pinned stable toolchain. Day-to-day CI uses Cranelift (ci.yml).
+# Run it when a milestone is ready: push a `milestone-*` or `v*` tag, or start it by hand.
+on:
+    push:
+        tags:
+            - 'milestone-*'
+            - 'v*'
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: ${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: false
+
+jobs:
+    release:
+        name: LLVM test and release build
+        runs-on: ubuntu-latest
+        services:
+            postgres:
+                image: pgvector/pgvector:pg18
+                env:
+                    POSTGRES_PASSWORD: password
+                    POSTGRES_DB: actaz
+                ports:
+                    - 5432:5432
+                options: >-
+                    --health-cmd "pg_isready -U postgres"
+                    --health-interval 5s
+                    --health-timeout 5s
+                    --health-retries 10
+        env:
+            CARGO_TERM_COLOR: always
+            CARGO_INCREMENTAL: 0
+            CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
+            DATABASE_URL: postgres://postgres:password@127.0.0.1:5432/actaz
+        steps:
+            - uses: actions/checkout@v7
+
+            # Each recompile rebuilds every parallel test database copy at once; dropping ~400 tables per
+            # copy overflows PostgreSQL's default lock table (max_locks_per_transaction = 64).
+            - name: Raise the PostgreSQL lock table
+              run: |
+                  docker exec ${{ job.services.postgres.id }} psql -U postgres -c "ALTER SYSTEM SET max_locks_per_transaction = 512"
+                  docker restart ${{ job.services.postgres.id }}
+                  until docker exec ${{ job.services.postgres.id }} pg_isready -U postgres; do sleep 1; done
+
+            - uses: dtolnay/rust-toolchain@stable
+              with:
+                  toolchain: 1.100.1
+                  components: rustfmt, clippy
+
+            - uses: kunobi-ninja/kache-action@v1
+              with:
+                  manifest-key: release-llvm
+                  cache-executables: true
+
+            # Same tests as CI, but compiled by LLVM, so a Cranelift-only difference cannot reach a release.
+            - name: Test (LLVM)
+              run: cargo test --locked
+
+            - name: Release build (LLVM)
+              run: cargo build --release --locked
+
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: actaz-${{ github.ref_name }}-linux-x86_64
+                  path: target/release/app
+                  if-no-files-found: error

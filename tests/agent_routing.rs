@@ -98,8 +98,7 @@ fn ok_completion(content: &str, model: &str, total_tokens: u64, req_id: &str) ->
     })
 }
 
-async fn setup_firm_and_admin(app: &Application) -> laravel::Result<(Firm, User, Profile)> {
-    app.seed(app::seeders::database).await;
+async fn setup_firm_and_admin() -> laravel::Result<(Firm, User, Profile)> {
     let firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first()
@@ -334,7 +333,7 @@ fn explicit_mode_cap_budget_and_escalation_rules() {
 
 #[laravel::test]
 async fn admin_ai_limits_permissions_cross_firm_and_stale_revision(app: Application) -> laravel::Result<()> {
-    let (firm_a, admin, _admin_profile) = setup_firm_and_admin(&app).await?;
+    let (firm_a, admin, _admin_profile) = setup_firm_and_admin().await?;
     let firm_b = create!(Firm::factory() {}).await?;
 
     let collab_profile = Profile::query()
@@ -448,7 +447,7 @@ async fn admin_ai_limits_permissions_cross_firm_and_stale_revision(app: Applicat
 
 #[laravel::test(app = app_with_gemini)]
 async fn runtime_records_routing_audit_fields_and_respects_user_mode_and_cap(app: Application) -> laravel::Result<()> {
-    let (mut firm, admin, _admin_profile) = setup_firm_and_admin(&app).await?;
+    let (mut firm, admin, _admin_profile) = setup_firm_and_admin().await?;
     enable_erp_ai_for_firm(&mut firm, &admin, true).await?;
 
     // Cap firm at Balanced.
@@ -563,7 +562,7 @@ async fn runtime_records_routing_audit_fields_and_respects_user_mode_and_cap(app
 
 #[laravel::test(app = app_with_gemini)]
 async fn subtask_escalates_once_on_failure_and_never_above_firm_cap(app: Application) -> laravel::Result<()> {
-    let (mut firm, admin, _admin_profile) = setup_firm_and_admin(&app).await?;
+    let (mut firm, admin, _admin_profile) = setup_firm_and_admin().await?;
     enable_erp_ai_for_firm(&mut firm, &admin, true).await?;
 
     // Subagent starts on Fast, fails with InvalidResponse, escalates once to Balanced, and succeeds.
@@ -670,7 +669,7 @@ async fn subtask_escalates_once_on_failure_and_never_above_firm_cap(app: Applica
 async fn budget_exhaustion_degrades_read_only_and_refuses_non_read_only_with_cross_firm_isolation(
     app: Application,
 ) -> laravel::Result<()> {
-    let (mut firm_a, admin_a, admin_profile) = setup_firm_and_admin(&app).await?;
+    let (mut firm_a, admin_a, admin_profile) = setup_firm_and_admin().await?;
     enable_erp_ai_for_firm(&mut firm_a, &admin_a, false).await?;
 
     // Set firm A monthly budget to 100 tokens.
@@ -798,7 +797,7 @@ async fn budget_exhaustion_degrades_read_only_and_refuses_non_read_only_with_cro
 
 #[laravel::test(app = app_with_gemini)]
 async fn optional_classifier_runs_when_enabled_and_influences_tier(app: Application) -> laravel::Result<()> {
-    let (mut firm, admin, _admin_profile) = setup_firm_and_admin(&app).await?;
+    let (mut firm, admin, _admin_profile) = setup_firm_and_admin().await?;
     enable_erp_ai_for_firm(&mut firm, &admin, true).await?;
     let mut identity = firm.public_site_identity.clone().unwrap_or_default();
     identity.ai_classifier_enabled = true;
@@ -842,7 +841,7 @@ async fn optional_classifier_runs_when_enabled_and_influences_tier(app: Applicat
 
 #[laravel::test(app = app_with_gemini)]
 async fn failed_orchestrator_and_classifier_calls_are_audited(app: Application) -> laravel::Result<()> {
-    let (mut firm, admin, _admin_profile) = setup_firm_and_admin(&app).await?;
+    let (mut firm, admin, _admin_profile) = setup_firm_and_admin().await?;
     enable_erp_ai_for_firm(&mut firm, &admin, true).await?;
     let mut identity = firm.public_site_identity.clone().unwrap_or_default();
     identity.ai_classifier_enabled = true;
@@ -898,7 +897,7 @@ async fn sao_paulo_month_boundary_and_ai_usage_events_and_mid_run_accumulation(
     use laravel::db;
     use laravel::time::Timestamp;
 
-    let (mut firm, admin, _admin_profile) = setup_firm_and_admin(&app).await?;
+    let (mut firm, admin, _admin_profile) = setup_firm_and_admin().await?;
     enable_erp_ai_for_firm(&mut firm, &admin, true).await?;
 
     let sess = create!(AgentSession {

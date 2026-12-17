@@ -112,8 +112,7 @@ fn completion(
     })
 }
 
-async fn setup_firm_and_admin(app: &Application) -> laravel::Result<(Firm, User, Profile)> {
-    app.seed(app::seeders::database).await;
+async fn setup_firm_and_admin() -> laravel::Result<(Firm, User, Profile)> {
     let firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first()
@@ -186,7 +185,7 @@ fn agent_runtime_only_accesses_cases_through_case_context() {
 
 #[laravel::test]
 async fn gate_rbac_and_opt_in_flow_enforce_prerequisites(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup_firm_and_admin(&app).await?;
+    let (firm, admin, _) = setup_firm_and_admin().await?;
     let collaborator = User::query()
         .filter(User::email.eq("colaborador@gammarogoncalves.com.br"))
         .first()
@@ -301,7 +300,7 @@ async fn gate_rbac_and_opt_in_flow_enforce_prerequisites(app: Application) -> la
 
 #[laravel::test(app = app_with_gemini)]
 async fn tenant_isolation_and_private_sessions_return_404(app: Application) -> laravel::Result<()> {
-    let (mut firm_a, admin_a, admin_profile) = setup_firm_and_admin(&app).await?;
+    let (mut firm_a, admin_a, admin_profile) = setup_firm_and_admin().await?;
     enable_erp_ai_for_firm(&mut firm_a, &admin_a).await?;
 
     // Second user in firm_a with `agentes.usar`.
@@ -373,7 +372,7 @@ async fn tenant_isolation_and_private_sessions_return_404(app: Application) -> l
 
 #[laravel::test(app = app_with_gemini)]
 async fn parallel_subagents_execute_and_cite_sources_with_append_only_audit(app: Application) -> laravel::Result<()> {
-    let (mut firm, admin, _) = setup_firm_and_admin(&app).await?;
+    let (mut firm, admin, _) = setup_firm_and_admin().await?;
     enable_erp_ai_for_firm(&mut firm, &admin).await?;
 
     let legal_case = create!(LegalCase::factory() {
@@ -590,7 +589,7 @@ async fn parallel_subagents_execute_and_cite_sources_with_append_only_audit(app:
 
 #[laravel::test(app = app_with_gemini)]
 async fn sealed_case_never_leaks_to_provider_requests(app: Application) -> laravel::Result<()> {
-    let (mut firm, admin, _) = setup_firm_and_admin(&app).await?;
+    let (mut firm, admin, _) = setup_firm_and_admin().await?;
     enable_erp_ai_for_firm(&mut firm, &admin).await?;
 
     let secret_title = "SIGILO_ULTRA_SECRETO_XYZ";
@@ -862,8 +861,8 @@ async fn sealed_case_never_leaks_to_provider_requests(app: Application) -> larav
 }
 
 #[laravel::test]
-async fn step_limit_token_budget_and_partial_failure_behave_deterministically(app: Application) -> laravel::Result<()> {
-    let (mut firm, admin, _) = setup_firm_and_admin(&app).await?;
+async fn step_limit_token_budget_and_partial_failure_behave_deterministically(_: Application) -> laravel::Result<()> {
+    let (mut firm, admin, _) = setup_firm_and_admin().await?;
     enable_erp_ai_for_firm(&mut firm, &admin).await?;
 
     let legal_case = create!(LegalCase::factory() {
@@ -1011,7 +1010,7 @@ fn app_with_paid_services_false() -> Application {
 async fn paid_services_false_or_disabled_job_fails_closed_without_provider_calls(
     app: Application,
 ) -> laravel::Result<()> {
-    let (mut firm, admin, _) = setup_firm_and_admin(&app).await?;
+    let (mut firm, admin, _) = setup_firm_and_admin().await?;
     enable_erp_ai_for_firm(&mut firm, &admin).await?;
 
     let spy = Arc::new(ScriptedProvider::default());
@@ -1066,8 +1065,8 @@ async fn paid_services_false_or_disabled_job_fails_closed_without_provider_calls
 }
 
 #[laravel::test]
-async fn tools_enforce_policies_allowlist_and_case_visibility(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup_firm_and_admin(&app).await?;
+async fn tools_enforce_policies_allowlist_and_case_visibility(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup_firm_and_admin().await?;
     let firm_b = create!(Firm::factory() {}).await?;
     let case_a = create!(LegalCase::factory() {
         firm_id: firm.id,
@@ -1245,8 +1244,8 @@ async fn tools_enforce_policies_allowlist_and_case_visibility(app: Application) 
 }
 
 #[laravel::test]
-async fn semaphore_cap_time_budget_and_exact_citations_work(app: Application) -> laravel::Result<()> {
-    let (mut firm, admin, _) = setup_firm_and_admin(&app).await?;
+async fn semaphore_cap_time_budget_and_exact_citations_work(_: Application) -> laravel::Result<()> {
+    let (mut firm, admin, _) = setup_firm_and_admin().await?;
     enable_erp_ai_for_firm(&mut firm, &admin).await?;
     let case_12 = create!(LegalCase::factory() {
         firm_id: firm.id,
@@ -1426,7 +1425,7 @@ fn app_with_rotated_keys() -> Application {
 async fn append_only_trigger_blocks_plain_update_and_key_rotation_rewraps_all_five_tables(
     app: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, _) = setup_firm_and_admin(&app).await?;
+    let (firm, admin, _) = setup_firm_and_admin().await?;
 
     let old_encrypter = laravel::crypt::Encrypter::new(ROTATION_PREVIOUS_KEY, laravel::crypt::Cipher::Aes256Cbc)?;
     let enc = |s: &str| old_encrypter.encrypt_string(s).unwrap();
@@ -1569,9 +1568,9 @@ async fn append_only_trigger_blocks_plain_update_and_key_rotation_rewraps_all_fi
 
 #[laravel::test]
 async fn retention_and_member_removal_scrub_agent_payloads_while_keeping_tool_audit(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, admin_profile) = setup_firm_and_admin(&app).await?;
+    let (firm, admin, admin_profile) = setup_firm_and_admin().await?;
     let archived_case = create!(LegalCase::factory() {
         firm_id: firm.id,
         title: "Caso Arquivado".to_string(),
@@ -1737,9 +1736,9 @@ async fn retention_and_member_removal_scrub_agent_payloads_while_keeping_tool_au
 
 #[laravel::test(app = app_with_gemini)]
 async fn buscar_documentos_respects_permissions_excludes_sealed_and_cites_sources(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let (mut firm, admin, _) = setup_firm_and_admin(&app).await?;
+    let (mut firm, admin, _) = setup_firm_and_admin().await?;
     enable_erp_ai_for_firm(&mut firm, &admin).await?;
 
     let open_case = create!(LegalCase::factory() {
@@ -1972,7 +1971,7 @@ async fn buscar_documentos_respects_permissions_excludes_sealed_and_cites_source
 
 #[laravel::test]
 async fn audit_view_permissions_access_logging_and_cross_firm_isolation(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup_firm_and_admin(&app).await?;
+    let (firm, admin, _) = setup_firm_and_admin().await?;
     let owner = User::query()
         .filter(User::email.eq("autonomo@gammarogoncalves.com.br"))
         .first()
@@ -2137,7 +2136,7 @@ async fn audit_view_permissions_access_logging_and_cross_firm_isolation(app: App
 
 #[laravel::test]
 async fn audit_exports_respect_ownership_and_csv_escaping(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup_firm_and_admin(&app).await?;
+    let (firm, admin, _) = setup_firm_and_admin().await?;
     let owner = User::query()
         .filter(User::email.eq("autonomo@gammarogoncalves.com.br"))
         .first()
@@ -2320,8 +2319,8 @@ async fn audit_exports_respect_ownership_and_csv_escaping(app: Application) -> l
 }
 
 #[laravel::test]
-async fn erasure_and_sealing_scrub_runs_that_touched_case_via_tool_calls(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup_firm_and_admin(&app).await?;
+async fn erasure_and_sealing_scrub_runs_that_touched_case_via_tool_calls(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup_firm_and_admin().await?;
 
     // 1. Sealing a case scrubs an unlinked run (`legal_case_id = None`) that touched it via tool call.
     let mut case_to_seal = create!(LegalCase::factory() {
@@ -2496,7 +2495,7 @@ async fn erasure_and_sealing_scrub_runs_that_touched_case_via_tool_calls(app: Ap
 
 #[laravel::test]
 async fn fabricated_citations_are_flagged_in_run_and_audit(app: Application) -> laravel::Result<()> {
-    let (mut firm, admin, _) = setup_firm_and_admin(&app).await?;
+    let (mut firm, admin, _) = setup_firm_and_admin().await?;
     enable_erp_ai_for_firm(&mut firm, &admin).await?;
     let open_case = create!(LegalCase::factory() {
         firm_id: firm.id,
@@ -2577,7 +2576,7 @@ async fn fabricated_citations_are_flagged_in_run_and_audit(app: Application) -> 
 async fn legacy_runs_without_cited_refs_keep_stored_citations_and_skip_fabricated_check(
     app: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, _) = setup_firm_and_admin(&app).await?;
+    let (firm, admin, _) = setup_firm_and_admin().await?;
     let case_row = create!(LegalCase::factory() {
         firm_id: firm.id,
         title: "Processo Legado",
@@ -2668,7 +2667,7 @@ async fn legacy_runs_without_cited_refs_keep_stored_citations_and_skip_fabricate
 
 #[laravel::test(app = app_with_gemini)]
 async fn plan_review_edit_reorder_approve_and_stale_revision_guard(app: Application) -> laravel::Result<()> {
-    let (mut firm, admin, _profile) = setup_firm_and_admin(&app).await?;
+    let (mut firm, admin, _profile) = setup_firm_and_admin().await?;
     enable_erp_ai_for_firm(&mut firm, &admin).await?;
 
     // Turn off auto-run (default behavior for #53).
@@ -2851,7 +2850,7 @@ async fn plan_review_edit_reorder_approve_and_stale_revision_guard(app: Applicat
 
 #[laravel::test(app = app_with_gemini)]
 async fn plan_review_cross_user_cross_firm_404_and_auto_run_setting(app: Application) -> laravel::Result<()> {
-    let (mut firm, admin, admin_profile) = setup_firm_and_admin(&app).await?;
+    let (mut firm, admin, admin_profile) = setup_firm_and_admin().await?;
     enable_erp_ai_for_firm(&mut firm, &admin).await?;
 
     let mut identity = firm.public_site_identity.clone().unwrap_or_default();
@@ -3109,7 +3108,7 @@ async fn plan_review_cross_user_cross_firm_404_and_auto_run_setting(app: Applica
 
 #[laravel::test(app = app_with_gemini)]
 async fn proposals_enforce_policies_sealed_cases_idempotency_and_rejection(app: Application) -> laravel::Result<()> {
-    let (mut firm, admin, _admin_profile) = setup_firm_and_admin(&app).await?;
+    let (mut firm, admin, _admin_profile) = setup_firm_and_admin().await?;
     enable_erp_ai_for_firm(&mut firm, &admin).await?;
 
     let open_case = create!(LegalCase::factory() {
@@ -3427,7 +3426,7 @@ async fn proposals_enforce_policies_sealed_cases_idempotency_and_rejection(app: 
 
 #[laravel::test(app = app_with_gemini)]
 async fn duplicate_job_after_plan_approval_executes_once(app: Application) -> laravel::Result<()> {
-    let (mut firm, admin, _) = setup_firm_and_admin(&app).await?;
+    let (mut firm, admin, _) = setup_firm_and_admin().await?;
     enable_erp_ai_for_firm(&mut firm, &admin).await?;
 
     let mut identity = firm.public_site_identity.clone().unwrap_or_default();
@@ -3540,9 +3539,9 @@ async fn duplicate_job_after_plan_approval_executes_once(app: Application) -> la
 
 #[laravel::test(app = app_with_gemini)]
 async fn case_erasure_scrubs_proposals_linked_directly_to_case_in_general_session(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let (mut firm, admin, _) = setup_firm_and_admin(&app).await?;
+    let (mut firm, admin, _) = setup_firm_and_admin().await?;
     enable_erp_ai_for_firm(&mut firm, &admin).await?;
 
     let old_case = create!(LegalCase::factory() {
@@ -3611,7 +3610,7 @@ async fn case_erasure_scrubs_proposals_linked_directly_to_case_in_general_sessio
 async fn unlinked_rag_hit_records_source_touch_and_scrubs_run_on_source_delete(
     app: Application,
 ) -> laravel::Result<()> {
-    let (mut firm, admin, _) = setup_firm_and_admin(&app).await?;
+    let (mut firm, admin, _) = setup_firm_and_admin().await?;
     enable_erp_ai_for_firm(&mut firm, &admin).await?;
 
     let now = laravel::now().timestamp();
@@ -3719,8 +3718,8 @@ async fn unlinked_rag_hit_records_source_touch_and_scrubs_run_on_source_delete(
 }
 
 #[laravel::test(app = app_with_gemini)]
-async fn subtask_retry_dedupes_proposals_and_caps_proposals_and_tool_calls(app: Application) -> laravel::Result<()> {
-    let (mut firm, admin, _) = setup_firm_and_admin(&app).await?;
+async fn subtask_retry_dedupes_proposals_and_caps_proposals_and_tool_calls(_: Application) -> laravel::Result<()> {
+    let (mut firm, admin, _) = setup_firm_and_admin().await?;
     enable_erp_ai_for_firm(&mut firm, &admin).await?;
     let mut identity = firm.public_site_identity.clone().unwrap_or_default();
     identity.erp_ai_auto_run_read_only = false;
@@ -3817,7 +3816,7 @@ async fn subtask_retry_dedupes_proposals_and_caps_proposals_and_tool_calls(app: 
 
 #[laravel::test(app = app_with_gemini)]
 async fn session_show_redacts_run_when_case_access_is_revoked_or_sealed(app: Application) -> laravel::Result<()> {
-    let (firm, _admin, _) = setup_firm_and_admin(&app).await?;
+    let (firm, _admin, _) = setup_firm_and_admin().await?;
     let lawyer = User::query()
         .filter(User::email.eq("autonomo@gammarogoncalves.com.br"))
         .first()
@@ -3967,8 +3966,8 @@ async fn session_show_redacts_run_when_case_access_is_revoked_or_sealed(app: App
 }
 
 #[laravel::test]
-async fn concurrent_record_proposal_dedupes_and_enforces_cap(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup_firm_and_admin(&app).await?;
+async fn concurrent_record_proposal_dedupes_and_enforces_cap(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup_firm_and_admin().await?;
     let session = create!(AgentSession {
         firm_id: firm.id,
         user_id: admin.id,

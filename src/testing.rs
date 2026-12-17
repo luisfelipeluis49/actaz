@@ -27,4 +27,5 @@ pub fn configure() -> ApplicationBuilder {
             ("WORKFLOW_STORE", "memory"),
         ])
         .refresh_database()
+        .seed_once(crate::seeders::database)
 }

@@ -11,7 +11,6 @@ use app::models::{
     AgentProposal, AgentRun, AgentSession, AgentSubtask, Firm, FirmUser, LegalCase, Permission, Profile,
     ProfilePermission, User, VaultDocument, record_activity,
 };
-use app::seeders;
 use app::services::agent_runtime::tools::{execute_tool_with_mode, read_only_tool_definitions_for};
 use app::services::agent_runtime::{SubagentType, execute_run_with_connector};
 use app::services::agents::{
@@ -54,8 +53,7 @@ async fn profile_by_name(name: &str) -> laravel::Result<Profile> {
         .ok_or_else(|| laravel::abort(404))
 }
 
-async fn setup_fixture(app: &Application) -> laravel::Result<Fixture> {
-    app.seed(seeders::database).await;
+async fn setup_fixture() -> laravel::Result<Fixture> {
     let admin_a = user_by_email("admin@gammarogoncalves.com.br").await?;
     let firm_a = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
@@ -219,7 +217,7 @@ impl LlmProvider for ScriptedConnectorAgentLlm {
 
 #[laravel::test(app = app_with_ms)]
 async fn policy_and_firm_toggle_enforce_rbac_and_wipe_tokens_on_disable(app: Application) -> laravel::Result<()> {
-    let mut fx = setup_fixture(&app).await?;
+    let mut fx = setup_fixture().await?;
 
     // User without conectores.usar gets 403
     let res = app
@@ -305,7 +303,7 @@ async fn policy_and_firm_toggle_enforce_rbac_and_wipe_tokens_on_disable(app: App
 
 #[laravel::test(app = app_with_ms)]
 async fn oauth_pkce_state_validation_refresh_and_reconnect(app: Application) -> laravel::Result<()> {
-    let mut fx = setup_fixture(&app).await?;
+    let mut fx = setup_fixture().await?;
     enable_ms_for_firm(&mut fx.firm_a, &fx.admin_a).await?;
 
     let fake = Arc::new(FakeConnectorTransport::new());
@@ -460,7 +458,7 @@ async fn oauth_pkce_state_validation_refresh_and_reconnect(app: Application) -> 
 
 #[laravel::test(app = app_with_ms)]
 async fn import_is_idempotent_validates_mime_size_encryption_and_sealed_cases(app: Application) -> laravel::Result<()> {
-    let mut fx = setup_fixture(&app).await?;
+    let mut fx = setup_fixture().await?;
     enable_ms_for_firm(&mut fx.firm_a, &fx.admin_a).await?;
 
     let enc_access = crypt::encrypt_string("tok-import")?;
@@ -590,10 +588,8 @@ async fn import_is_idempotent_validates_mime_size_encryption_and_sealed_cases(ap
 }
 
 #[laravel::test(app = app_with_ms)]
-async fn agent_tool_searches_metadata_only_and_never_hits_network_without_fake(
-    app: Application,
-) -> laravel::Result<()> {
-    let mut fx = setup_fixture(&app).await?;
+async fn agent_tool_searches_metadata_only_and_never_hits_network_without_fake(_: Application) -> laravel::Result<()> {
+    let mut fx = setup_fixture().await?;
     enable_ms_for_firm(&mut fx.firm_a, &fx.admin_a).await?;
 
     // Verify NoNetworkConnectorTransport fails closed
@@ -720,7 +716,7 @@ fn app_with_previous_key() -> Application {
 
 #[laravel::test(app = app_with_previous_key)]
 async fn sealed_rotate_keys_rewrites_connector_tokens_and_states(app: Application) -> laravel::Result<()> {
-    let fx = setup_fixture(&app).await?;
+    let fx = setup_fixture().await?;
     let old_enc = crypt::Encrypter::new(ROTATION_OLD_KEY.as_bytes(), crypt::Cipher::Aes256Cbc)?;
     let old_access = old_enc.encrypt_string("tok-rotate")?;
     let old_refresh = old_enc.encrypt_string("ref-rotate")?;
@@ -764,7 +760,7 @@ async fn sealed_rotate_keys_rewrites_connector_tokens_and_states(app: Applicatio
 
 #[laravel::test(app = app_with_ms)]
 async fn browse_401_forces_refresh_and_persists_reconnect_required(app: Application) -> laravel::Result<()> {
-    let mut fx = setup_fixture(&app).await?;
+    let mut fx = setup_fixture().await?;
     enable_ms_for_firm(&mut fx.firm_a, &fx.admin_a).await?;
 
     let enc_access = crypt::encrypt_string("tok-stale")?;
@@ -925,7 +921,7 @@ async fn import_external_file_proposal_approval_idempotency_policies_cross_firm_
     app: Application,
 ) -> laravel::Result<()> {
     Box::pin(async move {
-        let mut fx = setup_fixture(&app).await?;
+        let mut fx = setup_fixture().await?;
     enable_ms_for_firm(&mut fx.firm_a, &fx.admin_a).await?;
 
     // Grant agentes.usar to AutonomousLawyer so lawyer_a owns the session
@@ -1291,7 +1287,7 @@ async fn import_external_file_proposal_approval_idempotency_policies_cross_firm_
 #[laravel::test(app = app_with_ms)]
 async fn two_concurrent_approvals_with_null_etag_produce_one_document(app: Application) -> laravel::Result<()> {
     Box::pin(async move {
-        let mut fx = setup_fixture(&app).await?;
+        let mut fx = setup_fixture().await?;
         enable_ms_for_firm(&mut fx.firm_a, &fx.admin_a).await?;
 
         let autonomous = profile_by_name("AutonomousLawyer").await?;
@@ -1430,7 +1426,7 @@ async fn two_concurrent_approvals_with_null_etag_produce_one_document(app: Appli
 #[laravel::test(app = app_with_ms)]
 async fn reject_then_approve_leaves_no_document_or_object(app: Application) -> laravel::Result<()> {
     Box::pin(async move {
-        let mut fx = setup_fixture(&app).await?;
+        let mut fx = setup_fixture().await?;
         enable_ms_for_firm(&mut fx.firm_a, &fx.admin_a).await?;
 
         let autonomous = profile_by_name("AutonomousLawyer").await?;
@@ -1557,9 +1553,9 @@ async fn reject_then_approve_leaves_no_document_or_object(app: Application) -> l
 
 #[laravel::test]
 async fn external_import_dedupe_is_scoped_by_case_and_contact_and_never_leaks_sealed_cases(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let fx = setup_fixture(&app).await?;
+    let fx = setup_fixture().await?;
     let _disk = storage::fake(app::config::filesystems::VAULT_DISK)?;
 
     let mut sealed_case = create!(LegalCase::factory() { firm_id: fx.firm_a.id }).await?;
@@ -1684,7 +1680,7 @@ async fn external_import_dedupe_is_scoped_by_case_and_contact_and_never_leaks_se
 async fn graph_path_segment_validation_rejects_traversal_and_unsafe_ids_with_422(
     app: Application,
 ) -> laravel::Result<()> {
-    let mut fx = setup_fixture(&app).await?;
+    let mut fx = setup_fixture().await?;
     enable_ms_for_firm(&mut fx.firm_a, &fx.admin_a).await?;
 
     let enc_access = crypt::encrypt_string("tok-b7")?;
@@ -1737,8 +1733,8 @@ async fn graph_path_segment_validation_rejects_traversal_and_unsafe_ids_with_422
 }
 
 #[laravel::test]
-async fn daily_retention_sweeps_expired_and_used_connector_oauth_states(app: Application) -> laravel::Result<()> {
-    let fx = setup_fixture(&app).await?;
+async fn daily_retention_sweeps_expired_and_used_connector_oauth_states(_: Application) -> laravel::Result<()> {
+    let fx = setup_fixture().await?;
     let now_ts = laravel::now().timestamp();
     let enc_verifier = crypt::encrypt_string("pkce-verifier")?;
     let expired_at = now_ts - std::time::Duration::from_secs(60);

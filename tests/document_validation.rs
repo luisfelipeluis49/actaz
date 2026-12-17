@@ -156,11 +156,7 @@ async fn call_documentos_exigidos(
     .await
 }
 
-async fn setup_fixture(
-    app: &Application,
-    enable_ai: bool,
-) -> laravel::Result<(Firm, User, User, Firm, User, Contact, LegalCase)> {
-    app.seed(app::seeders::database).await;
+async fn setup_fixture(enable_ai: bool) -> laravel::Result<(Firm, User, User, Firm, User, Contact, LegalCase)> {
     let mut firm_a = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first()
@@ -323,7 +319,7 @@ fn deterministic_age_kind_and_indeterminado_evaluation() {
 
 #[laravel::test]
 async fn policy_and_cross_firm_isolation_are_enforced(app: Application) -> laravel::Result<()> {
-    let (firm_a, admin_a, collaborator, _firm_b, admin_b, contact, legal_case) = setup_fixture(&app, true).await?;
+    let (firm_a, admin_a, collaborator, _firm_b, admin_b, contact, legal_case) = setup_fixture(true).await?;
 
     // Collaborator without `documentos.validar` gets 403
     app.post(format!("/erp/juridico/processos/{}/documentos-exigidos", legal_case.id))
@@ -378,7 +374,7 @@ async fn policy_and_cross_firm_isolation_are_enforced(app: Application) -> larav
 
 #[laravel::test]
 async fn ai_gate_off_uses_manual_validation_with_zero_provider_calls(app: Application) -> laravel::Result<()> {
-    let (firm_a, admin_a, _collab, _firm_b, _admin_b, contact, legal_case) = setup_fixture(&app, false).await?;
+    let (firm_a, admin_a, _collab, _firm_b, _admin_b, contact, legal_case) = setup_fixture(false).await?;
     let provider = Arc::new(ScriptedProvider::default());
     app.swap(RuntimeLlmOverride(Some(provider.clone())));
 
@@ -431,7 +427,7 @@ async fn ai_gate_off_uses_manual_validation_with_zero_provider_calls(app: Applic
 
 #[laravel::test(app = app_with_gemini)]
 async fn sealed_case_never_sends_document_or_case_data_to_provider(app: Application) -> laravel::Result<()> {
-    let (firm_a, admin_a, _collab, _firm_b, _admin_b, contact, mut legal_case) = setup_fixture(&app, true).await?;
+    let (firm_a, admin_a, _collab, _firm_b, _admin_b, contact, mut legal_case) = setup_fixture(true).await?;
     let provider = Arc::new(ScriptedProvider::default());
     app.swap(RuntimeLlmOverride(Some(provider.clone())));
 
@@ -488,7 +484,7 @@ async fn sealed_case_never_sends_document_or_case_data_to_provider(app: Applicat
 
 #[laravel::test(app = app_with_gemini)]
 async fn validation_is_append_only_minimal_pii_and_staff_confirmed(app: Application) -> laravel::Result<()> {
-    let (firm_a, admin_a, _collab, _firm_b, _admin_b, contact, legal_case) = setup_fixture(&app, true).await?;
+    let (firm_a, admin_a, _collab, _firm_b, _admin_b, contact, legal_case) = setup_fixture(true).await?;
     let provider = Arc::new(ScriptedProvider::default());
     app.swap(RuntimeLlmOverride(Some(provider.clone())));
 
@@ -590,8 +586,7 @@ async fn validation_is_append_only_minimal_pii_and_staff_confirmed(app: Applicat
 
 #[laravel::test(app = app_with_gemini)]
 async fn scrubs_on_sealing_erasure_contact_erasure_and_member_removal(app: Application) -> laravel::Result<()> {
-    let (firm_a, admin_a, _collaborator, _firm_b, _admin_b, contact, mut legal_case) =
-        setup_fixture(&app, true).await?;
+    let (firm_a, admin_a, _collaborator, _firm_b, _admin_b, contact, mut legal_case) = setup_fixture(true).await?;
     let provider = Arc::new(ScriptedProvider::default());
     app.swap(RuntimeLlmOverride(Some(provider)));
 
@@ -839,7 +834,7 @@ async fn scrubs_on_sealing_erasure_contact_erasure_and_member_removal(app: Appli
 
 #[laravel::test(app = app_with_gemini)]
 async fn never_stuck_in_em_validacao_stale_job_guard_and_bounded_output(app: Application) -> laravel::Result<()> {
-    let (firm_a, admin_a, _collab, _firm_b, _admin_b, contact, legal_case) = setup_fixture(&app, true).await?;
+    let (firm_a, admin_a, _collab, _firm_b, _admin_b, contact, legal_case) = setup_fixture(true).await?;
 
     let mut req = create!(DocumentRequirement {
         firm_id: firm_a.id,

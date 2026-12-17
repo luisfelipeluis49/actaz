@@ -2,7 +2,6 @@
 //! permissions, and tenant isolation.
 
 use app::models::{ActivityLog, Contact, Deadline, Firm, FirmUser, LegalCase, Profile, Task, User};
-use app::seeders;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
@@ -14,9 +13,7 @@ struct Fixture {
     collaborator_a: User,
 }
 
-async fn fixture(app: &Application) -> laravel::Result<Fixture> {
-    app.seed(seeders::database).await;
-
+async fn fixture() -> laravel::Result<Fixture> {
     let firm_a = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first()
@@ -116,7 +113,7 @@ async fn guests_are_redirected_to_login(app: Application) -> laravel::Result<()>
 
 #[laravel::test]
 async fn index_lists_only_the_current_firms_cases(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     create!(LegalCase::factory() {
         firm_id: f.firm_a.id,
         title: "Processo do Escritório A",
@@ -151,7 +148,7 @@ async fn index_lists_only_the_current_firms_cases(app: Application) -> laravel::
 
 #[laravel::test]
 async fn index_searches_by_cnj_number_title_and_client_name(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let client = create!(Contact::factory() {
         firm_id: f.firm_a.id,
         name: "Maria Cliente",
@@ -209,7 +206,7 @@ async fn index_searches_by_cnj_number_title_and_client_name(app: Application) ->
 
 #[laravel::test]
 async fn index_filters_by_status_type_area_and_responsible(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     create!(LegalCase::factory() {
         firm_id: f.firm_a.id,
         title: "Ativo judicial",
@@ -256,7 +253,7 @@ async fn index_filters_by_status_type_area_and_responsible(app: Application) -> 
 
 #[laravel::test]
 async fn viewing_cases_requires_the_view_permission(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let outsider = member_without_permissions(&f.firm_a).await?;
     let legal_case = create!(LegalCase::factory() { firm_id: f.firm_a.id }).await?;
 
@@ -282,7 +279,7 @@ async fn viewing_cases_requires_the_view_permission(app: Application) -> laravel
 
 #[laravel::test]
 async fn other_firms_cases_are_not_found(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let case_b = create!(LegalCase::factory() {
         firm_id: f.firm_b.id,
         title: "Processo Sigiloso B",
@@ -314,7 +311,7 @@ async fn other_firms_cases_are_not_found(app: Application) -> laravel::Result<()
 
 #[laravel::test]
 async fn dossier_shows_client_deadlines_tasks_and_timeline_of_the_case(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let client = create!(Contact::factory() {
         firm_id: f.firm_a.id,
         name: "Cliente Dossiê",
@@ -380,7 +377,7 @@ async fn dossier_shows_client_deadlines_tasks_and_timeline_of_the_case(app: Appl
 
 #[laravel::test]
 async fn creating_a_judicial_case_normalizes_the_cnj_number_and_logs_activity(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let client = create!(Contact::factory() { firm_id: f.firm_a.id }).await?;
 
     app.get("/erp/juridico/processos/novo")
@@ -433,7 +430,7 @@ async fn creating_a_judicial_case_normalizes_the_cnj_number_and_logs_activity(ap
 
 #[laravel::test]
 async fn invalid_cnj_check_digits_are_rejected_in_pt_br(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
 
     app.post("/erp/juridico/processos")
         .acting_as(&f.admin_a)
@@ -458,7 +455,7 @@ async fn invalid_cnj_check_digits_are_rejected_in_pt_br(app: Application) -> lar
 
 #[laravel::test]
 async fn a_judicial_case_may_be_registered_before_filing(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
 
     app.post("/erp/juridico/processos")
         .acting_as(&f.admin_a)
@@ -477,7 +474,7 @@ async fn a_judicial_case_may_be_registered_before_filing(app: Application) -> la
 
 #[laravel::test]
 async fn store_validates_required_fields_and_choices(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
 
     app.post("/erp/juridico/processos")
         .acting_as(&f.admin_a)
@@ -507,7 +504,7 @@ async fn store_validates_required_fields_and_choices(app: Application) -> larave
 
 #[laravel::test]
 async fn extrajudicial_cases_require_a_subject_and_drop_court_fields(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
 
     app.post("/erp/juridico/processos")
         .acting_as(&f.admin_a)
@@ -545,7 +542,7 @@ async fn extrajudicial_cases_require_a_subject_and_drop_court_fields(app: Applic
 
 #[laravel::test]
 async fn a_collaborator_without_manage_permission_cannot_create_or_update(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let legal_case = create!(LegalCase::factory() {
         firm_id: f.firm_a.id,
         title: "Original",
@@ -581,7 +578,7 @@ async fn a_collaborator_without_manage_permission_cannot_create_or_update(app: A
 
 #[laravel::test]
 async fn client_and_responsible_must_belong_to_the_firm(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let foreign_client = create!(Contact::factory() { firm_id: f.firm_b.id }).await?;
     let inactive = User::factory().create().await?;
     create!(FirmUser {
@@ -621,7 +618,7 @@ async fn client_and_responsible_must_belong_to_the_firm(app: Application) -> lar
 
 #[laravel::test]
 async fn updating_a_case_logs_changes_and_status_transitions(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let legal_case = create!(LegalCase::factory() {
         firm_id: f.firm_a.id,
         title: "Antes",
@@ -693,7 +690,7 @@ async fn updating_a_case_logs_changes_and_status_transitions(app: Application) -
 
 #[laravel::test]
 async fn editing_keeps_a_deactivated_responsible_but_rejects_assigning_one(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let former = User::factory().create().await?;
     create!(FirmUser {
         firm_id: f.firm_a.id,

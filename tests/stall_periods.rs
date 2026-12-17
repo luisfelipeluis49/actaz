@@ -6,7 +6,6 @@ use app::models::{
     ActivityLog, Firm, FirmUser, LegalCase, Permission, Profile, ProfilePermission, StagnationAlert, StagnationRule,
     User,
 };
-use app::seeders;
 use app::services::stagnation;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
@@ -29,8 +28,7 @@ struct Fixture {
     lawyer: User,
 }
 
-async fn seed(app: &Application) -> laravel::Result<Fixture> {
-    app.seed(seeders::database).await;
+async fn seed() -> laravel::Result<Fixture> {
     let firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first()
@@ -123,8 +121,8 @@ fn stall_url(case: &LegalCase) -> String {
 // --- The sweep ---------------------------------------------------------------------------------------------------
 
 #[laravel::test]
-async fn art_485_ii_alerts_at_300_then_365_days_without_a_firm_rule(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+async fn art_485_ii_alerts_at_300_then_365_days_without_a_firm_rule(_: Application) -> laravel::Result<()> {
+    let fx = seed().await?;
     let case = knowledge_case(&fx.firm, "Ação parada").await?;
     // Last movement: 06/01/2025 (its registration). 300 days later is 02/11/2025; 365 days is 06/01/2026.
 
@@ -158,8 +156,8 @@ async fn art_485_ii_alerts_at_300_then_365_days_without_a_firm_rule(app: Applica
 }
 
 #[laravel::test]
-async fn a_dismissal_silences_only_its_own_stage(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+async fn a_dismissal_silences_only_its_own_stage(_: Application) -> laravel::Result<()> {
+    let fx = seed().await?;
     let case = knowledge_case(&fx.firm, "Ação parada").await?;
 
     stagnation::sweep(instant("2025-11-02T18:00:00Z")).await?;
@@ -183,8 +181,8 @@ async fn a_dismissal_silences_only_its_own_stage(app: Application) -> laravel::R
 }
 
 #[laravel::test]
-async fn art_485_iii_alerts_while_an_act_is_pending_on_the_plaintiff(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+async fn art_485_iii_alerts_while_an_act_is_pending_on_the_plaintiff(_: Application) -> laravel::Result<()> {
+    let fx = seed().await?;
     let mut case = knowledge_case(&fx.firm, "Ação com diligência pendente").await?;
     update!(case {
         plaintiff_pending_since: Some(date("2025-03-01")),
@@ -214,9 +212,9 @@ async fn art_485_iii_alerts_while_an_act_is_pending_on_the_plaintiff(app: Applic
 
 #[laravel::test]
 async fn enforcement_alerts_run_on_suspended_and_archived_cases_and_ignore_movement(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
     // The issue's example: milestone 08/03/2027, end of suspension 08/03/2028, prescription 08/03/2033 (N = 5).
     let suspended = enforcement_case(&fx.firm, "tax_enforcement", "2027-03-08", "suspended").await?;
     let archived = enforcement_case(&fx.firm, "tax_enforcement", "2027-03-08", "archived").await?;
@@ -262,7 +260,7 @@ async fn enforcement_alerts_run_on_suspended_and_archived_cases_and_ignore_movem
 
 #[laravel::test]
 async fn art_921_cases_started_before_lei_14195_get_no_alerts(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
     let mut case = enforcement_case(&fx.firm, "execution", "2027-03-08", "active").await?;
     update!(case {
         opened_on: Some(date("2020-05-04")),
@@ -285,7 +283,7 @@ async fn art_921_cases_started_before_lei_14195_get_no_alerts(app: Application) 
 
 #[laravel::test]
 async fn alert_logs_hold_no_case_text(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
     let mut case = knowledge_case(&fx.firm, "Divórcio sigiloso de teste").await?;
     case.seal(fx.admin.id).await?;
 
@@ -319,7 +317,7 @@ async fn alert_logs_hold_no_case_text(app: Application) -> laravel::Result<()> {
 
 #[laravel::test]
 async fn the_case_page_edits_the_fields_and_it_is_not_movement(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
     let case = knowledge_case(&fx.firm, "Execução de título").await?;
     app.travel_to(instant("2026-06-30T18:00:00Z"));
 
@@ -371,7 +369,7 @@ async fn the_case_page_edits_the_fields_and_it_is_not_movement(app: Application)
 
 #[laravel::test]
 async fn validation_messages_are_pt_br(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
     let case = knowledge_case(&fx.firm, "Ação").await?;
     app.travel_to(instant("2026-06-30T18:00:00Z"));
 
@@ -398,7 +396,7 @@ async fn validation_messages_are_pt_br(app: Application) -> laravel::Result<()> 
 
 #[laravel::test]
 async fn editing_needs_manage_and_other_firms_get_404(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
     let case = knowledge_case(&fx.firm, "Ação").await?;
     let body = json!({ "enforcement_kind": "execution" });
 

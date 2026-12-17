@@ -1,5 +1,4 @@
 use app::models::{Contact, Firm, LegalCase, ProfilePermission, User};
-use app::seeders;
 use app::services::{
     case_expenses, case_fees, client_funds, crm_retention, finance, finance_collection, invoicing, payments,
 };
@@ -20,8 +19,7 @@ fn app_with_previous_key() -> Application {
         .create()
 }
 
-async fn setup(app: &Application) -> laravel::Result<(Firm, User, i64)> {
-    app.seed(seeders::database).await;
+async fn setup() -> laravel::Result<(Firm, User, i64)> {
     let firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()
@@ -234,8 +232,8 @@ fn rule_6_business_day_deadlines_match_the_example_and_skip_national_holidays() 
 }
 
 #[laravel::test]
-async fn receipt_books_a_liability_not_revenue_and_logs_only_ids_and_kind(app: Application) -> laravel::Result<()> {
-    let (firm, admin, member_id) = setup(&app).await?;
+async fn receipt_books_a_liability_not_revenue_and_logs_only_ids_and_kind(_: Application) -> laravel::Result<()> {
+    let (firm, admin, member_id) = setup().await?;
     let contact = client(firm.id, "Cliente de valores").await?;
     let account_id = account(firm.id, &admin, "transitoria_terceiros", "Transitória").await?;
     let receipt_id = receipt(
@@ -275,8 +273,8 @@ async fn receipt_books_a_liability_not_revenue_and_logs_only_ids_and_kind(app: A
 }
 
 #[laravel::test]
-async fn opponent_reimbursement_creates_a_fund_receipt_for_the_client(app: Application) -> laravel::Result<()> {
-    let (firm, admin, member_id) = setup(&app).await?;
+async fn opponent_reimbursement_creates_a_fund_receipt_for_the_client(_: Application) -> laravel::Result<()> {
+    let (firm, admin, member_id) = setup().await?;
     let contact = client(firm.id, "Cliente reembolso").await?;
     let legal_case =
         create!(LegalCase::factory(){firm_id:firm.id,contact_id:Some(contact),title:"Processo de reembolso"}).await?;
@@ -320,7 +318,7 @@ async fn opponent_reimbursement_creates_a_fund_receipt_for_the_client(app: Appli
 
 #[laravel::test]
 async fn critical_deadline_creates_one_internal_task(app: Application) -> laravel::Result<()> {
-    let (firm, admin, member_id) = setup(&app).await?;
+    let (firm, admin, member_id) = setup().await?;
     let contact = client(firm.id, "Cliente atrasado").await?;
     let account_id = account(firm.id, &admin, "transitoria_terceiros", "Transitória").await?;
     receipt(
@@ -355,9 +353,9 @@ async fn critical_deadline_creates_one_internal_task(app: Application) -> larave
 
 #[laravel::test]
 async fn fee_retention_requires_a_live_authorization_and_statement_closes_balance(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, member_id) = setup(&app).await?;
+    let (firm, admin, member_id) = setup().await?;
     let contact = client(firm.id, "Cliente da prestação").await?;
     let holding = account(firm.id, &admin, "transitoria_terceiros", "Custódia").await?;
     let office = account(firm.id, &admin, "banco", "Conta da sociedade").await?;
@@ -551,9 +549,9 @@ async fn fee_retention_requires_a_live_authorization_and_statement_closes_balanc
 
 #[laravel::test]
 async fn statement_fee_retention_settles_selected_case_fee_title_and_reversal_reopens_event(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, member_id) = setup(&app).await?;
+    let (firm, admin, member_id) = setup().await?;
     let contact = client(firm.id, "Cliente honorários vinculados").await?;
     let legal_case = create!(LegalCase::factory() { firm_id: firm.id, contact_id: Some(contact) }).await?;
     let event_id = case_fees::create_event(
@@ -683,9 +681,9 @@ async fn statement_fee_retention_settles_selected_case_fee_title_and_reversal_re
 
 #[laravel::test]
 async fn invoice_fee_title_without_direct_case_matches_the_receipt_case_for_retention(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, member_id) = setup(&app).await?;
+    let (firm, admin, member_id) = setup().await?;
     let contact = client(firm.id, "Cliente com fatura de processo").await?;
     let legal_case = create!(LegalCase::factory() {
         firm_id: firm.id,
@@ -757,8 +755,8 @@ async fn invoice_fee_title_without_direct_case_matches_the_receipt_case_for_rete
 }
 
 #[laravel::test]
-async fn partial_statement_retention_queues_live_provider_charge_cancellation(app: Application) -> laravel::Result<()> {
-    let (firm, admin, member_id) = setup(&app).await?;
+async fn partial_statement_retention_queues_live_provider_charge_cancellation(_: Application) -> laravel::Result<()> {
+    let (firm, admin, member_id) = setup().await?;
     let contact = client(firm.id, "Cliente com cobrança parcial").await?;
     let legal_case = create!(LegalCase::factory() { firm_id: firm.id, contact_id: Some(contact) }).await?;
     let (_, title_id) = invoice_fee_title(firm.id, contact, legal_case.id, member_id, admin.id).await?;
@@ -826,9 +824,9 @@ async fn partial_statement_retention_queues_live_provider_charge_cancellation(ap
 
 #[laravel::test]
 async fn case_fee_retention_clause_is_an_immutable_client_fund_authorization_basis(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, member_id) = setup(&app).await?;
+    let (firm, admin, member_id) = setup().await?;
     let contact = client(firm.id, "Cliente com acordo de honorários").await?;
     let legal_case = create!(LegalCase::factory() {
         firm_id: firm.id,
@@ -1007,9 +1005,9 @@ async fn case_fee_retention_clause_is_an_immutable_client_fund_authorization_bas
 
 #[laravel::test]
 async fn statements_allocate_each_receipt_to_its_receiving_account_and_reject_mixed_accounts(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, member_id) = setup(&app).await?;
+    let (firm, admin, member_id) = setup().await?;
     let contact = client(firm.id, "Cliente de múltiplos recibos").await?;
     let holding = account(firm.id, &admin, "transitoria_terceiros", "Custódia um").await?;
     let other = account(firm.id, &admin, "banco", "Custódia dois").await?;
@@ -1077,8 +1075,8 @@ async fn statements_allocate_each_receipt_to_its_receiving_account_and_reject_mi
 }
 
 #[laravel::test]
-async fn competing_statements_cannot_allocate_the_same_receipt_twice(app: Application) -> laravel::Result<()> {
-    let (firm, admin, member_id) = setup(&app).await?;
+async fn competing_statements_cannot_allocate_the_same_receipt_twice(_: Application) -> laravel::Result<()> {
+    let (firm, admin, member_id) = setup().await?;
     let contact = client(firm.id, "Cliente concorrente").await?;
     let holding = account(firm.id, &admin, "transitoria_terceiros", "Custódia").await?;
     let office = account(firm.id, &admin, "banco", "Sociedade").await?;
@@ -1132,8 +1130,8 @@ async fn competing_statements_cannot_allocate_the_same_receipt_twice(app: Applic
 }
 
 #[laravel::test]
-async fn negative_net_and_mixed_clients_are_rejected(app: Application) -> laravel::Result<()> {
-    let (firm, admin, member_id) = setup(&app).await?;
+async fn negative_net_and_mixed_clients_are_rejected(_: Application) -> laravel::Result<()> {
+    let (firm, admin, member_id) = setup().await?;
     let first = client(firm.id, "Cliente um").await?;
     let second = client(firm.id, "Cliente dois").await?;
     let holding = account(firm.id, &admin, "transitoria_terceiros", "Custódia").await?;
@@ -1184,8 +1182,8 @@ async fn negative_net_and_mixed_clients_are_rejected(app: Application) -> larave
 }
 
 #[laravel::test]
-async fn bank_details_are_encrypted_and_purged_at_zero_balance(app: Application) -> laravel::Result<()> {
-    let (firm, admin, member_id) = setup(&app).await?;
+async fn bank_details_are_encrypted_and_purged_at_zero_balance(_: Application) -> laravel::Result<()> {
+    let (firm, admin, member_id) = setup().await?;
     let contact = client(firm.id, "Cliente PIX").await?;
     let holding = account(firm.id, &admin, "transitoria_terceiros", "Custódia").await?;
     let office = account(firm.id, &admin, "banco", "Sociedade").await?;
@@ -1223,8 +1221,8 @@ async fn bank_details_are_encrypted_and_purged_at_zero_balance(app: Application)
 }
 
 #[laravel::test]
-async fn retained_expense_uses_its_reimbursement_title_once(app: Application) -> laravel::Result<()> {
-    let (firm, admin, member_id) = setup(&app).await?;
+async fn retained_expense_uses_its_reimbursement_title_once(_: Application) -> laravel::Result<()> {
+    let (firm, admin, member_id) = setup().await?;
     let contact = client(firm.id, "Cliente com despesa").await?;
     let legal_case = create!(LegalCase::factory() { firm_id: firm.id, contact_id: Some(contact) }).await?;
     let expense_id = case_expenses::create(
@@ -1378,8 +1376,8 @@ async fn retained_expense_uses_its_reimbursement_title_once(app: Application) ->
 }
 
 #[laravel::test]
-async fn retained_expense_deducts_only_the_unreimbursed_remainder(app: Application) -> laravel::Result<()> {
-    let (firm, admin, member_id) = setup(&app).await?;
+async fn retained_expense_deducts_only_the_unreimbursed_remainder(_: Application) -> laravel::Result<()> {
+    let (firm, admin, member_id) = setup().await?;
     let contact = client(firm.id, "Cliente reembolso parcial").await?;
     let legal_case = create!(LegalCase::factory() { firm_id: firm.id, contact_id: Some(contact) }).await?;
     let expense_id = case_expenses::create(
@@ -1471,9 +1469,9 @@ async fn retained_expense_deducts_only_the_unreimbursed_remainder(app: Applicati
 
 #[laravel::test]
 async fn invoice_and_client_fund_expense_allocations_are_mutually_exclusive_and_share_outstanding_cents(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, member_id) = setup(&app).await?;
+    let (firm, admin, member_id) = setup().await?;
     let contact = client(firm.id, "Cliente invoice e prestação").await?;
     let legal_case = create!(LegalCase::factory() { firm_id: firm.id, contact_id: Some(contact) }).await?;
     let expense_id = reimbursable_expense_with_receipt(firm.id, &admin, member_id, legal_case.id, 10_000).await?;
@@ -1691,8 +1689,8 @@ async fn invoice_and_client_fund_expense_allocations_are_mutually_exclusive_and_
 }
 
 #[laravel::test]
-async fn invoice_reservation_racing_client_fund_deduction_has_one_winner(app: Application) -> laravel::Result<()> {
-    let (firm, admin, member_id) = setup(&app).await?;
+async fn invoice_reservation_racing_client_fund_deduction_has_one_winner(_: Application) -> laravel::Result<()> {
+    let (firm, admin, member_id) = setup().await?;
     let contact = client(firm.id, "Cliente corrida de alocação").await?;
     let legal_case = create!(LegalCase::factory() { firm_id: firm.id, contact_id: Some(contact) }).await?;
     let expense_id = reimbursable_expense_with_receipt(firm.id, &admin, member_id, legal_case.id, 8_000).await?;
@@ -1754,10 +1752,8 @@ async fn invoice_reservation_racing_client_fund_deduction_has_one_winner(app: Ap
 }
 
 #[laravel::test]
-async fn client_fund_statement_and_receipt_reversals_are_the_only_reversal_path(
-    app: Application,
-) -> laravel::Result<()> {
-    let (firm, admin, member_id) = setup(&app).await?;
+async fn client_fund_statement_and_receipt_reversals_are_the_only_reversal_path(_: Application) -> laravel::Result<()> {
+    let (firm, admin, member_id) = setup().await?;
     let contact = client(firm.id, "Cliente com estorno dedicado").await?;
     let holding = account(firm.id, &admin, "transitoria_terceiros", "Custódia").await?;
     let office = account(firm.id, &admin, "banco", "Sociedade").await?;
@@ -1855,8 +1851,8 @@ async fn client_fund_statement_and_receipt_reversals_are_the_only_reversal_path(
 }
 
 #[laravel::test]
-async fn direct_sql_cannot_overallocate_a_client_fund_receipt(app: Application) -> laravel::Result<()> {
-    let (firm, admin, member_id) = setup(&app).await?;
+async fn direct_sql_cannot_overallocate_a_client_fund_receipt(_: Application) -> laravel::Result<()> {
+    let (firm, admin, member_id) = setup().await?;
     let contact = client(firm.id, "Cliente sem saldo negativo").await?;
     let holding = account(firm.id, &admin, "transitoria_terceiros", "Custódia").await?;
     let receipt_id = receipt(firm.id, &admin, member_id, contact, holding, None, "2027-05-10", 1_000).await?;
@@ -1890,8 +1886,8 @@ async fn direct_sql_cannot_overallocate_a_client_fund_receipt(app: Application) 
 }
 
 #[laravel::test]
-async fn cash_forecast_excludes_client_liability_and_transit_account_balance(app: Application) -> laravel::Result<()> {
-    let (firm, admin, member_id) = setup(&app).await?;
+async fn cash_forecast_excludes_client_liability_and_transit_account_balance(_: Application) -> laravel::Result<()> {
+    let (firm, admin, member_id) = setup().await?;
     let contact = client(firm.id, "Cliente fora do caixa disponível").await?;
     let bank = account(firm.id, &admin, "banco", "Conta bancária").await?;
     let transit = account(firm.id, &admin, "transitoria_terceiros", "Custódia").await?;
@@ -1923,7 +1919,7 @@ async fn cash_forecast_excludes_client_liability_and_transit_account_balance(app
 
 #[laravel::test]
 async fn permissions_and_cross_firm_ids_are_checked_before_mutation(app: Application) -> laravel::Result<()> {
-    let (firm, admin, member_id) = setup(&app).await?;
+    let (firm, admin, member_id) = setup().await?;
     let supervised = user("supervisionado").await?;
     app.get(PATH).acting_as(&supervised).await.assert_status(403);
     let other = Firm::factory().create().await?;
@@ -1950,7 +1946,7 @@ async fn permissions_and_cross_firm_ids_are_checked_before_mutation(app: Applica
 
 #[laravel::test]
 async fn sealed_case_fund_rows_are_masked_or_hidden_without_case_access(app: Application) -> laravel::Result<()> {
-    let (firm, admin, member_id) = setup(&app).await?;
+    let (firm, admin, member_id) = setup().await?;
     let viewer = user("supervisionado").await?;
     grant(firm.id, viewer.id, "finance.view").await?;
     grant(firm.id, viewer.id, "finance.manage").await?;
@@ -2055,7 +2051,7 @@ async fn sealed_case_fund_rows_are_masked_or_hidden_without_case_access(app: App
 
 #[laravel::test]
 async fn revoking_a_sealed_case_authorization_requires_case_visibility(app: Application) -> laravel::Result<()> {
-    let (firm, admin, member_id) = setup(&app).await?;
+    let (firm, admin, member_id) = setup().await?;
     let viewer = user("supervisionado").await?;
     grant(firm.id, viewer.id, "finance.view").await?;
     grant(firm.id, viewer.id, "finance.manage").await?;
@@ -2091,7 +2087,7 @@ async fn revoking_a_sealed_case_authorization_requires_case_visibility(app: Appl
 async fn cross_firm_contact_case_receipt_authorization_statement_expense_and_accounts_are_404(
     app: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, member_id) = setup(&app).await?;
+    let (firm, admin, member_id) = setup().await?;
     let local_client = client(firm.id, "Cliente local").await?;
     let local_holding = account(firm.id, &admin, "transitoria_terceiros", "Custódia local").await?;
     let local_office = account(firm.id, &admin, "banco", "Conta local").await?;
@@ -2284,8 +2280,8 @@ async fn cross_firm_contact_case_receipt_authorization_statement_expense_and_acc
 }
 
 #[laravel::test(app = app_with_previous_key)]
-async fn client_fund_encrypted_fields_rotate_from_previous_key(app: Application) -> laravel::Result<()> {
-    let (firm, admin, member_id) = setup(&app).await?;
+async fn client_fund_encrypted_fields_rotate_from_previous_key(_: Application) -> laravel::Result<()> {
+    let (firm, admin, member_id) = setup().await?;
     let contact = client(firm.id, "Cliente com campos criptografados").await?;
     let holding = account(firm.id, &admin, "transitoria_terceiros", "Custódia").await?;
     let office = account(firm.id, &admin, "banco", "Sociedade").await?;
@@ -2457,14 +2453,14 @@ async fn client_fund_encrypted_fields_rotate_from_previous_key(app: Application)
 }
 
 #[laravel::test]
-async fn zero_balance_cannot_be_created_without_a_statement_and_csv_escapes_formulas(_app: Application) {
+async fn zero_balance_cannot_be_created_without_a_statement_and_csv_escapes_formulas(_: Application) {
     assert_eq!(client_funds::csv_cell("=cmd"), "\"'=cmd\"");
     assert_eq!(client_funds::csv_cell("a,\"b\""), "\"a,\"\"b\"\"\"");
 }
 
 #[laravel::test]
-async fn statement_numbers_are_gapless_for_successful_statements(app: Application) -> laravel::Result<()> {
-    let (firm, admin, member_id) = setup(&app).await?;
+async fn statement_numbers_are_gapless_for_successful_statements(_: Application) -> laravel::Result<()> {
+    let (firm, admin, member_id) = setup().await?;
     let contact = client(firm.id, "Cliente número").await?;
     let holding = account(firm.id, &admin, "transitoria_terceiros", "Custódia").await?;
     let office = account(firm.id, &admin, "banco", "Sociedade").await?;
@@ -2537,7 +2533,7 @@ async fn statement_numbers_are_gapless_for_successful_statements(app: Applicatio
 
 #[laravel::test]
 async fn contact_merge_moves_fund_records_and_anonymization_keeps_them(app: Application) -> laravel::Result<()> {
-    let (firm, admin, member_id) = setup(&app).await?;
+    let (firm, admin, member_id) = setup().await?;
     let source = client(firm.id, "Cliente origem").await?;
     let target = client(firm.id, "Cliente destino").await?;
     let holding = account(firm.id, &admin, "transitoria_terceiros", "Custódia").await?;
@@ -2620,8 +2616,8 @@ async fn contact_merge_moves_fund_records_and_anonymization_keeps_them(app: Appl
 }
 
 #[laravel::test]
-async fn client_anonymization_keeps_client_fund_records(app: Application) -> laravel::Result<()> {
-    let (firm, admin, member_id) = setup(&app).await?;
+async fn client_anonymization_keeps_client_fund_records(_: Application) -> laravel::Result<()> {
+    let (firm, admin, member_id) = setup().await?;
     let contact = client(firm.id, "Cliente com saldo").await?;
     let holding = account(firm.id, &admin, "transitoria_terceiros", "Custódia").await?;
     let receipt_id = receipt(firm.id, &admin, member_id, contact, holding, None, "2027-05-10", 2_300).await?;
@@ -2651,8 +2647,8 @@ async fn client_anonymization_keeps_client_fund_records(app: Application) -> lar
 }
 
 #[laravel::test]
-async fn client_fund_statement_starts_the_shared_financial_retention_window(app: Application) -> laravel::Result<()> {
-    let (firm, admin, member_id) = setup(&app).await?;
+async fn client_fund_statement_starts_the_shared_financial_retention_window(_: Application) -> laravel::Result<()> {
+    let (firm, admin, member_id) = setup().await?;
     let contact = client(firm.id, "Cliente com prestação encerrada").await?;
     let legal_case = create!(LegalCase::factory() { firm_id: firm.id, contact_id: Some(contact) }).await?;
     query!(

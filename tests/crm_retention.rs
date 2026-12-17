@@ -11,8 +11,7 @@ use laravel::time::Timestamp;
 use laravel::time::civil::{Date, date};
 use laravel::{db::query, model::create};
 
-async fn seed(app: &Application) -> laravel::Result<i64> {
-    app.seed(app::seeders::database).await;
+async fn seed() -> laravel::Result<i64> {
     Ok(Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()
@@ -88,7 +87,7 @@ async fn assert_activity(firm_id: i64, id: i64, action: &str, basis: &str, kept:
 /// LGPD arts. 15 I, 16 I and IV and CC art. 132 §3º: erase on the six-month date with aggregate upserts.
 #[laravel::test]
 async fn due_leads_roll_up_by_outcome_and_firm(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let other = create!(Firm::factory() {}).await?.id;
     let (lost, _) = contact(firm_id, "lost").await?;
     let (open, _) = contact(firm_id, "open").await?;
@@ -133,7 +132,7 @@ async fn due_leads_roll_up_by_outcome_and_firm(app: Application) -> laravel::Res
 /// LGPD art. 18 VI, arts. 7º VI and 16 I, and CED arts. 19–21: keep only the minimum conflict record.
 #[laravel::test]
 async fn erasure_retains_conflict_evidence_and_purges_on_due_date(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let actor = member("admin").await?;
     let (id, opportunity) = contact(firm_id, "open").await?;
     let (no_evidence, _) = contact(firm_id, "open").await?;
@@ -225,7 +224,7 @@ async fn erasure_retains_conflict_evidence_and_purges_on_due_date(app: Applicati
 
 #[laravel::test]
 async fn erasing_a_lead_cancels_its_collection_schedule_without_queuing(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let actor = member("admin").await?;
     let (contact_id, _) = contact(firm_id, "open").await?;
     query!("UPDATE contacts SET email='collection-erasure@example.test' WHERE firm_id={firm_id} AND id={contact_id}")
@@ -391,7 +390,7 @@ async fn erasing_a_lead_cancels_its_collection_schedule_without_queuing(app: App
 /// EOAB arts. 25 and 25-A, CC arts. 132 §3º and 206 §5º II and LGPD arts. 7º VI, 15 I and 16 I.
 #[laravel::test]
 async fn client_requires_closed_cases_and_is_anonymized_on_due_date(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let admin = member("admin").await?;
     let (id, opportunity) = contact(firm_id, "won").await?;
     query!("UPDATE contacts SET contract_mandate_ended_on='2027-05-20' WHERE firm_id={firm_id} AND id={id}")
@@ -519,7 +518,7 @@ async fn client_requires_closed_cases_and_is_anonymized_on_due_date(app: Applica
 
 #[laravel::test]
 async fn case_only_open_title_blocks_client_sweep(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let actor = member("admin").await?;
     let membership_id = firm_member(firm_id, actor.id).await?;
     let (client_id, case_id) = eligible_closed_client(firm_id).await?;
@@ -563,7 +562,7 @@ async fn case_only_open_title_blocks_client_sweep(app: Application) -> laravel::
 
 #[laravel::test]
 async fn nonfinal_charge_on_a_settled_title_blocks_client_sweep(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let actor = member("admin").await?;
     let membership_id = firm_member(firm_id, actor.id).await?;
     let (client_id, case_id) = eligible_closed_client(firm_id).await?;
@@ -647,7 +646,7 @@ async fn nonfinal_charge_on_a_settled_title_blocks_client_sweep(app: Application
 
 #[laravel::test]
 async fn opposing_debtor_fee_event_blocks_client_sweep(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let actor = member("admin").await?;
     let membership_id = firm_member(firm_id, actor.id).await?;
     let (opposing_id, _) = eligible_closed_client(firm_id).await?;
@@ -689,7 +688,7 @@ async fn opposing_debtor_fee_event_blocks_client_sweep(app: Application) -> lara
 /// CED arts. 19–21 and LGPD arts. 7º II and 16 I: no former-client record exists without a party or linked case.
 #[laravel::test]
 async fn client_without_conflict_evidence_creates_no_record(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let (id, _) = contact(firm_id, "won").await?;
     assert_eq!(sweep_firm(firm_id, date(2047, 3, 15)).await?, 0);
     app.assert_database_missing("crm_conflict_records", json!({"firm_id": firm_id}))
@@ -702,7 +701,7 @@ async fn client_without_conflict_evidence_creates_no_record(app: Application) ->
 /// CED arts. 19–21 and CPC art. 189: sealed counterparties stay exclusively on the case screening path.
 #[laravel::test]
 async fn sealed_case_counterparties_are_not_copied_into_the_client_registry(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let lawyer = member("autonomo").await?;
     let (client_id, _) = contact(firm_id, "won").await?;
     query!("UPDATE contacts SET contract_mandate_ended_on='2027-05-20' WHERE firm_id={firm_id} AND id={client_id}")
@@ -763,8 +762,8 @@ async fn sealed_case_counterparties_are_not_copied_into_the_client_registry(app:
 
 /// CED arts. 19–21 and CC art. 132 §3º: a later case-entry date cannot block the anonymization sweep.
 #[laravel::test]
-async fn engagement_years_include_the_closure_and_are_capped_at_it(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+async fn engagement_years_include_the_closure_and_are_capped_at_it(_: Application) -> laravel::Result<()> {
+    let firm_id = seed().await?;
     let (client_id, _) = contact(firm_id, "won").await?;
     query!("UPDATE contacts SET contract_mandate_ended_on='2020-03-15' WHERE firm_id={firm_id} AND id={client_id}")
         .update()
@@ -794,7 +793,7 @@ async fn engagement_years_include_the_closure_and_are_capped_at_it(app: Applicat
 
 #[laravel::test]
 async fn conflict_record_kind_requires_the_matching_purge_date(app: Application) -> laravel::Result<()> {
-    seed(&app).await?;
+    seed().await?;
     query!(
         r#"DO $$ BEGIN
              BEGIN
@@ -826,7 +825,7 @@ async fn conflict_record_kind_requires_the_matching_purge_date(app: Application)
 /// LGPD arts. 7º VI, 16 I and 18 VI and CED arts. 19–21: enforce confidentiality and tenant boundaries.
 #[laravel::test]
 async fn erasure_and_conflict_records_are_role_and_tenant_scoped(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let other = create!(Firm::factory() {}).await?.id;
     let (id, _) = contact(firm_id, "open").await?;
     let (foreign, _) = contact(other, "open").await?;
@@ -892,7 +891,7 @@ async fn erasure_and_conflict_records_are_role_and_tenant_scoped(app: Applicatio
 /// CED arts. 19–21: former-client records are screened only inside their firm.
 #[laravel::test]
 async fn former_client_conflict_screening_is_firm_scoped(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let other = create!(Firm::factory() {}).await?.id;
     let admin = member("admin").await?;
     let (contact_id, opportunity_id) = contact(firm_id, "open").await?;
@@ -936,8 +935,8 @@ async fn create_record(firm_id: i64, name: &str, opponents: &str) -> laravel::Re
 
 /// LGPD arts. 16 I and 18 VI: ordinary deletion must still reject append-only evidence.
 #[laravel::test]
-async fn plain_deletes_preserve_evidence(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+async fn plain_deletes_preserve_evidence(_: Application) -> laravel::Result<()> {
+    let firm_id = seed().await?;
     assert!(
         query!("DELETE FROM contact_consents WHERE firm_id = {firm_id}")
             .delete()
@@ -985,7 +984,7 @@ fn previous_key_app() -> Application {
 async fn rotates_ex_client_conflict_secrets_and_indexes(app: Application) -> laravel::Result<()> {
     use laravel::crypt::{Cipher, Encrypted, Encrypter};
 
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let old = Encrypter::new(OLD_KEY, Cipher::Aes256Cbc)?;
     let subject_digits = "52998224725";
     let opponent_digits = "12345678000195";
@@ -1047,7 +1046,7 @@ async fn rotates_ex_client_conflict_secrets_and_indexes(app: Application) -> lar
 /// LGPD arts. 7º VI and 16 I: an explicit client classification does not require a won opportunity.
 #[laravel::test]
 async fn client_type_takes_precedence_over_lead_outcomes(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let actor = member("admin").await?;
     let (lost, _) = contact(firm_id, "lost").await?;
     let (open, _) = contact(firm_id, "open").await?;
@@ -1082,8 +1081,8 @@ async fn client_type_takes_precedence_over_lead_outcomes(app: Application) -> la
 }
 
 #[laravel::test]
-async fn client_anonymization_waits_for_fee_events_and_rule_23_retention(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+async fn client_anonymization_waits_for_fee_events_and_rule_23_retention(_: Application) -> laravel::Result<()> {
+    let firm_id = seed().await?;
     let actor = member("admin").await?;
     let (contact_id, _) = contact(firm_id, "won").await?;
     query!("UPDATE contacts SET contact_type='client',contract_mandate_ended_on='2020-01-01' WHERE firm_id={firm_id} AND id={contact_id}")
@@ -1135,8 +1134,8 @@ async fn client_anonymization_waits_for_fee_events_and_rule_23_retention(app: Ap
 
 /// CC art. 132 §3º: the last loss or interaction starts the six-month retention period.
 #[laravel::test]
-async fn lead_due_dates_use_latest_loss_and_interaction(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+async fn lead_due_dates_use_latest_loss_and_interaction(_: Application) -> laravel::Result<()> {
+    let firm_id = seed().await?;
     let actor = member("admin").await?;
     let (lost, first) = contact(firm_id, "lost").await?;
     query!(
@@ -1164,7 +1163,7 @@ async fn lead_due_dates_use_latest_loss_and_interaction(app: Application) -> lar
 
 #[laravel::test]
 async fn retention_job_purges_only_due_conflict_records(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let other = create!(Firm::factory() {}).await?.id;
     let today = app::services::retention::today()?;
     let tomorrow = today.tomorrow()?;
@@ -1206,7 +1205,7 @@ async fn rotated_conflict_documents_match_with_only_the_current_key(app: Applica
     use app::services::crm_conflicts::{document_index, screen};
     use laravel::crypt::{Cipher, Encrypter};
 
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let old = Encrypter::new(OLD_KEY, Cipher::Aes256Cbc)?;
     let subject_digits = "52998224725";
     let opponent_digits = "12345678000195";
@@ -1276,7 +1275,7 @@ async fn rotated_conflict_documents_match_with_only_the_current_key(app: Applica
 
 #[laravel::test]
 async fn merged_lead_retention_uses_moved_interaction_and_opposing_party(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let actor = member("admin").await?;
     let (source, opportunity) = contact(firm_id, "open").await?;
     let (target, _) = contact(firm_id, "open").await?;
@@ -1309,9 +1308,9 @@ async fn merged_lead_retention_uses_moved_interaction_and_opposing_party(app: Ap
 
 #[laravel::test]
 async fn erasing_a_lead_keeps_documents_under_legal_hold_or_inside_their_retention(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let actor = member("admin").await?;
     let _disk = laravel::storage::fake(app::config::filesystems::VAULT_DISK)?;
     let (lead, _) = contact(firm_id, "open").await?;

@@ -3,7 +3,6 @@
 //! No network. All periods are past months, so a month can be conferido whenever the suite runs.
 
 use app::models::{Contact, Firm, FirmUser, LegalCase, Profile, User};
-use app::seeders;
 use app::services::retention::with_erasure;
 use app::services::taxes::calc::{self, PresumidoRates};
 use app::services::taxes::{self, ProfileUpdate};
@@ -170,8 +169,7 @@ struct Fixture {
     case: LegalCase,
 }
 
-async fn fixture(app: &Application) -> laravel::Result<Fixture> {
-    app.seed(seeders::database).await;
+async fn fixture() -> laravel::Result<Fixture> {
     let firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()
@@ -300,8 +298,8 @@ fn line<'a>(computation: &'a taxes::TaxComputation, tribute: &str) -> &'a taxes:
 }
 
 #[laravel::test]
-async fn presumido_on_cash_basis_adds_back_the_withholding_and_credits_it(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+async fn presumido_on_cash_basis_adds_back_the_withholding_and_credits_it(_: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
     set_regime(f.firm.id, "lucro_presumido", "caixa").await?;
     // R$ 10.000,00 invoice: IRRF 1,5 % = 150,00 and CSRF 4,65 % = 465,00 are withheld, so R$ 9.385,00 is received.
     let (_, title) = issue_invoice(&f, 1_000_000, "2026-10-01").await?;
@@ -364,8 +362,8 @@ async fn presumido_on_cash_basis_adds_back_the_withholding_and_credits_it(app: A
 }
 
 #[laravel::test]
-async fn partial_settlements_carry_a_proportional_share_that_adds_up(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+async fn partial_settlements_carry_a_proportional_share_that_adds_up(_: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
     set_regime(f.firm.id, "lucro_presumido", "caixa").await?;
     let (_, title) = issue_invoice(&f, 1_000_000, "2026-10-01").await?;
     let bank = account(&f).await?;
@@ -385,9 +383,9 @@ async fn partial_settlements_carry_a_proportional_share_that_adds_up(app: Applic
 
 #[laravel::test]
 async fn accrual_uses_issued_invoices_by_competence_and_their_stored_withholding(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     set_regime(f.firm.id, "lucro_presumido", "competencia").await?;
     issue_invoice(&f, 1_000_000, "2026-10-01").await?;
     // A reimbursement title is not revenue.
@@ -438,8 +436,8 @@ async fn accrual_uses_issued_invoices_by_competence_and_their_stored_withholding
 }
 
 #[laravel::test]
-async fn excess_credit_is_shown_but_never_makes_a_tribute_negative(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+async fn excess_credit_is_shown_but_never_makes_a_tribute_negative(_: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
     set_regime(f.firm.id, "lucro_presumido", "competencia").await?;
     issue_invoice(&f, 1_000_000, "2026-10-01").await?;
     // Zero out the rates that the credits are applied to: the credit has nothing to absorb.
@@ -481,8 +479,8 @@ fn profile_update(profile: &taxes::TaxProfile) -> ProfileUpdate {
 }
 
 #[laravel::test]
-async fn simples_uses_the_computed_proportional_or_overridden_rbt12(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+async fn simples_uses_the_computed_proportional_or_overridden_rbt12(_: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
     set_regime(f.firm.id, "simples_nacional", "competencia").await?;
     issue_invoice(&f, 1_000_000, "2026-10-01").await?;
 
@@ -520,7 +518,7 @@ async fn simples_uses_the_computed_proportional_or_overridden_rbt12(app: Applica
 
 #[laravel::test]
 async fn lucro_real_is_manual_and_autonomous_lawyers_are_out_of_scope(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     set_regime(f.firm.id, "lucro_real", "competencia").await?;
     issue_invoice(&f, 1_000_000, "2026-10-01").await?;
     let manual = taxes::compute(f.firm.id, date(2026, 10, 1)).await?;
@@ -553,8 +551,8 @@ async fn lucro_real_is_manual_and_autonomous_lawyers_are_out_of_scope(app: Appli
 }
 
 #[laravel::test]
-async fn conferir_stores_an_immutable_append_only_snapshot(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+async fn conferir_stores_an_immutable_append_only_snapshot(_: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
     set_regime(f.firm.id, "lucro_presumido", "competencia").await?;
     issue_invoice(&f, 1_000_000, "2026-10-01").await?;
     let month = date(2026, 10, 1);
@@ -632,8 +630,8 @@ async fn conferir_stores_an_immutable_append_only_snapshot(app: Application) -> 
 }
 
 #[laravel::test]
-async fn profile_saves_need_the_current_revision_and_valid_values(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+async fn profile_saves_need_the_current_revision_and_valid_values(_: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
     let current = taxes::profile(f.firm.id).await?;
     assert_eq!(current.revision, 1);
     let mut update = profile_update(&current);
@@ -681,7 +679,7 @@ async fn grant(profile_user: &User, firm_id: i64, key: &str) -> laravel::Result<
 
 #[laravel::test]
 async fn permissions_gate_the_page_the_profile_the_snapshot_and_the_csv(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     set_regime(f.firm.id, "lucro_presumido", "competencia").await?;
     issue_invoice(&f, 1_000_000, "2026-10-01").await?;
 
@@ -763,7 +761,7 @@ async fn permissions_gate_the_page_the_profile_the_snapshot_and_the_csv(app: App
 
 #[laravel::test]
 async fn profile_form_saves_and_a_stale_tab_is_a_409(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let form = |revision: i64, iss: &str| -> Vec<(&'static str, String)> {
         vec![
             ("revision", revision.to_string()),
@@ -835,7 +833,7 @@ async fn second_firm_admin() -> laravel::Result<(Firm, User)> {
 
 #[laravel::test]
 async fn another_firm_never_sees_or_reaches_a_snapshot(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     set_regime(f.firm.id, "lucro_presumido", "competencia").await?;
     issue_invoice(&f, 1_000_000, "2026-10-01").await?;
     let month = date(2026, 10, 1);
@@ -864,7 +862,7 @@ async fn another_firm_never_sees_or_reaches_a_snapshot(app: Application) -> lara
 
 #[laravel::test]
 async fn csv_is_guarded_neutralised_and_audited(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     set_regime(f.firm.id, "lucro_presumido", "competencia").await?;
     issue_invoice(&f, 1_000_000, "2026-10-01").await?;
     let response = app
@@ -901,8 +899,8 @@ async fn csv_is_guarded_neutralised_and_audited(app: Application) -> laravel::Re
 }
 
 #[laravel::test]
-async fn member_removal_keeps_the_snapshots_and_drops_the_user_id(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+async fn member_removal_keeps_the_snapshots_and_drops_the_user_id(_: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
     set_regime(f.firm.id, "lucro_presumido", "competencia").await?;
     issue_invoice(&f, 1_000_000, "2026-10-01").await?;
     let month = date(2026, 10, 1);
@@ -945,7 +943,7 @@ async fn member_removal_keeps_the_snapshots_and_drops_the_user_id(app: Applicati
 
 #[laravel::test]
 async fn the_invoice_preview_equals_what_emission_stores(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     set_regime(f.firm.id, "lucro_presumido", "caixa").await?;
     // Today's date decides the preview; emit with today's date so the CSRF accumulation month matches.
     let today = laravel::now().in_tz("America/Sao_Paulo")?.date().to_string();
@@ -1021,9 +1019,9 @@ async fn the_invoice_preview_equals_what_emission_stores(app: Application) -> la
 
 #[laravel::test]
 async fn seeded_profiles_cover_every_firm_and_defaults_match_the_documented_ones(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let profile = taxes::profile(f.firm.id).await?;
     assert_eq!(
         (

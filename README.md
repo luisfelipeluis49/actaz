@@ -4,9 +4,10 @@
 
 ## Prerequisites
 
-- **Rust** `1.100.1` (pinned via `rust-toolchain.toml`)
+- **Rust** `1.100.1` (pinned via `rust-toolchain.toml`) plus the dev nightly with Cranelift: `rustup toolchain install nightly-2026-11-13 --component rustc-codegen-cranelift-preview clippy`
+- **kache** (optional, shares compiled crates between worktrees): see [docs/dev-builds.md](./docs/dev-builds.md)
 - **Node.js** LTS (`>= 22.18` / `24.x`) + `npm`
-- **PostgreSQL** (`>= 16`, local user with `CREATEDB`)
+- **PostgreSQL** (`>= 16`, local user with `CREATEDB`), with `max_locks_per_transaction = 512` (set once as a superuser with `ALTER SYSTEM`, then restart). Parallel tests fail with "out of shared memory" without it.
 - **Laravel CLI** (`curl -fsSL https://laravel.com/install.sh | sh`)
 
 ## Running Locally
@@ -35,11 +36,18 @@ The seeder is idempotent: it skips records that already exist. Until it runs, us
 
 The seeder doesn't update existing rows. If seeded content changes, such as the demo firm's FAQ, update existing databases by hand or with a migration.
 
-To run the full CI verification suite locally:
+## Building and Testing
+
+Dev builds, tests and clippy use the **Cranelift** backend on a pinned nightly. LLVM is used only for releases (`make release`, the `release.yml` workflow on `milestone-*`/`v*` tags). Details and measured numbers: [docs/dev-builds.md](./docs/dev-builds.md).
 
 ```sh
-make check
+make test        # all tests, one integration binary, Cranelift
+make dev-run     # run the app with a Cranelift build
+make check       # the full CI verification suite
+make release     # LLVM: tests + optimized binary (milestone releases only)
 ```
+
+All integration tests live in one binary: a new `tests/<name>.rs` must be declared in `tests/main.rs` (`scripts/check-test-modules.py` fails CI otherwise).
 
 ## Documentation
 
@@ -47,6 +55,7 @@ make check
 - [docs/adr/](./docs/adr/) — Architecture Decision Records
 - [docs/domain/](./docs/domain/) — Module map, legal glossary, and Brazilian statutory references
 - [docs/design/website.md](./docs/design/website.md) — Institutional website design status and Figma reference
+- [docs/dev-builds.md](./docs/dev-builds.md) — Cranelift dev builds, kache, test layout and build numbers
 - [docs/deploy.md](./docs/deploy.md) — Laravel Cloud deployment guide
 - [docs/owner-decisions.md](./docs/owner-decisions.md) — Dated log of owner product decisions
 - [docs/roadmap.md](./docs/roadmap.md) — Milestones M0–M11 (live source: issue #77)

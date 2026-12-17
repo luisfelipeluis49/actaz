@@ -9,8 +9,7 @@ use app::services::agents::{
 use app::services::pii_redaction::{PlaceholderMap, RedactingProvider, redact, restore};
 use serde_json::{Value, json};
 
-#[path = "common/pii_fixture.rs"]
-mod pii_fixture;
+use crate::common::pii_fixture;
 use pii_fixture::{CNJ, CNPJ, CPF, EMAIL, NEGATIVES, OAB, PHONE, Positive};
 
 fn redacted(text: &str) -> String {

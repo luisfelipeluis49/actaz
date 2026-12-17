@@ -3,7 +3,6 @@ use std::str::FromStr;
 use app::http::handlers::erp::finance::csv_text_cell;
 use app::jobs::SweepCollectionReminders;
 use app::models::{Contact, Firm, LegalCase, ProfilePermission, Task, User};
-use app::seeders;
 use app::services::{finance, finance_collection};
 use laravel::db::query;
 use laravel::model::create;
@@ -271,8 +270,7 @@ fn reminder_slots_content_and_csv_are_safe() {
     assert_eq!(csv_text_cell("nome, \"x\""), "\"nome, \"\"x\"\"\"");
 }
 
-async fn setup(app: &Application) -> laravel::Result<(Firm, User, User, User)> {
-    app.seed(seeders::database).await;
+async fn setup() -> laravel::Result<(Firm, User, User, User)> {
     let firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()
@@ -423,7 +421,7 @@ async fn entry(
 
 #[laravel::test]
 async fn cash_flow_separates_realized_projected_overdue_and_excluded_entries(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _) = setup(&app).await?;
+    let (firm, admin, _, _) = setup().await?;
     app.travel_to("2027-03-10T15:00:00Z".parse::<Timestamp>()?);
     query!("UPDATE firms SET legal_form='autonomo_pf',tax_regime='carne_leao',revenue_recognition='caixa' WHERE id={firm.id}")
         .update()
@@ -584,7 +582,7 @@ async fn cash_flow_separates_realized_projected_overdue_and_excluded_entries(app
 
 #[laravel::test]
 async fn aging_uses_sao_paulo_date_buckets_and_masks_sealed_cases(app: Application) -> laravel::Result<()> {
-    let (firm, admin, supervised, _) = setup(&app).await?;
+    let (firm, admin, supervised, _) = setup().await?;
     grant_permission(firm.id, supervised.id, "finance.view").await?;
     let fees = category(firm.id, "honorarios_contratuais").await?;
     let contact_id = contact(firm.id, "Cliente aging", true, false).await?;
@@ -780,7 +778,7 @@ async fn aging_uses_sao_paulo_date_buckets_and_masks_sealed_cases(app: Applicati
 
 #[laravel::test]
 async fn charge_configuration_preview_and_audit_metadata_are_enforced(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _) = setup(&app).await?;
+    let (firm, admin, _, _) = setup().await?;
     app.travel_to("2027-03-10T15:00:00Z".parse::<Timestamp>()?);
     let fees = category(firm.id, "honorarios_contratuais").await?;
     let title_id = title(
@@ -871,7 +869,7 @@ async fn charge_configuration_preview_and_audit_metadata_are_enforced(app: Appli
 
 #[laravel::test]
 async fn reminders_schedule_slots_create_safe_outbox_and_idempotent_tasks(app: Application) -> laravel::Result<()> {
-    let (firm, admin, supervised, _) = setup(&app).await?;
+    let (firm, admin, supervised, _) = setup().await?;
     app.travel_to("2027-03-10T15:00:00Z".parse::<Timestamp>()?);
     query!("UPDATE firms SET phone='+551133334444' WHERE id={firm.id}")
         .update()
@@ -1235,7 +1233,7 @@ async fn reminders_schedule_slots_create_safe_outbox_and_idempotent_tasks(app: A
 async fn outbox_references_only_title_ids_and_skips_nonclient_or_missing_recipients(
     app: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, _, _) = setup(&app).await?;
+    let (firm, admin, _, _) = setup().await?;
     app.travel_to("2027-03-10T15:00:00Z".parse::<Timestamp>()?);
     let fees = category(firm.id, "honorarios_contratuais").await?;
     let client_id = contact(firm.id, "Cliente Teste Seguro", true, false).await?;
@@ -1359,7 +1357,7 @@ async fn outbox_references_only_title_ids_and_skips_nonclient_or_missing_recipie
 
 #[laravel::test]
 async fn paid_and_cancelled_titles_stop_reminders_and_cancel_queued_outbox(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _) = setup(&app).await?;
+    let (firm, admin, _, _) = setup().await?;
     app.travel_to("2027-03-10T15:00:00Z".parse::<Timestamp>()?);
     let fees = category(firm.id, "honorarios_contratuais").await?;
     let contact_id = contact(firm.id, "Cliente Quitado", true, false).await?;
@@ -1469,7 +1467,7 @@ async fn paid_and_cancelled_titles_stop_reminders_and_cancel_queued_outbox(app: 
 
 #[laravel::test]
 async fn undoing_a_full_settlement_reactivates_future_unsent_reminders(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _) = setup(&app).await?;
+    let (firm, admin, _, _) = setup().await?;
     app.travel_to("2027-03-10T15:00:00Z".parse::<Timestamp>()?);
     let fees = category(firm.id, "honorarios_contratuais").await?;
     let contact_id = contact(firm.id, "Cliente que reabriu", true, false).await?;
@@ -1556,7 +1554,7 @@ async fn undoing_a_full_settlement_reactivates_future_unsent_reminders(app: Appl
 
 #[laravel::test]
 async fn routes_hide_foreign_ids_and_enforce_view_manage_permissions(app: Application) -> laravel::Result<()> {
-    let (firm, admin, supervised, collaborator) = setup(&app).await?;
+    let (firm, admin, supervised, collaborator) = setup().await?;
     grant_permission(firm.id, supervised.id, "finance.view").await?;
     let other = create!(Firm::factory() { name: "Outra firma cash flow", slug: "outra-firma-cash-flow" }).await?;
     let foreign_member = query!("INSERT INTO firm_user(firm_id,user_id,profile_id,active) SELECT {other.id},{admin.id},id,true FROM profiles WHERE name='Administrator' RETURNING id")
@@ -1651,7 +1649,7 @@ async fn routes_hide_foreign_ids_and_enforce_view_manage_permissions(app: Applic
 
 #[laravel::test]
 async fn cash_flow_http_limits_export_parity_and_sensitive_page_headers(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _) = setup(&app).await?;
+    let (firm, admin, _, _) = setup().await?;
     app.travel_to("2027-03-10T15:00:00Z".parse::<Timestamp>()?);
     let account_id = account(firm.id, &admin, "Conta paridade fluxo").await?;
     let fees = category(firm.id, "honorarios_contratuais").await?;

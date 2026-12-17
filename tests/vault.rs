@@ -4,7 +4,6 @@ use app::models::{
     Contact, Deadline, FilingProof, Firm, FirmUser, LegalCase, Profile, SealedCaseView, User, VaultAccessLog,
     VaultDocument,
 };
-use app::seeders;
 use app::services::vault::{self, NewDocument};
 use laravel::db;
 use laravel::http::client::Attachment;
@@ -25,8 +24,7 @@ struct Fixture {
     foreign_admin: User,
 }
 
-async fn fixture(app: &Application) -> laravel::Result<Fixture> {
-    app.seed(seeders::database).await;
+async fn fixture() -> laravel::Result<Fixture> {
     let firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()
@@ -95,7 +93,7 @@ fn new_document(title: &str, user_id: i64) -> NewDocument<'_> {
 
 #[laravel::test]
 async fn secure_upload_csrf_rejects_before_framework_temp_staging(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
     let case = create!(LegalCase::factory() { firm_id: f.firm.id }).await?;
     let deadline = create!(Deadline::factory() {
@@ -130,7 +128,7 @@ async fn secure_upload_csrf_rejects_before_framework_temp_staging(app: Applicati
 
 #[laravel::test]
 async fn secure_upload_accepts_a_header_token_without_a_valid_fetch_site(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
     let token = "secure-upload-csrf-token";
     app.post("/erp/juridico/documentos")
@@ -148,7 +146,7 @@ async fn secure_upload_accepts_a_header_token_without_a_valid_fetch_site(app: Ap
 
 #[laravel::test]
 async fn uploads_encrypt_files_and_log_access_without_leaking_plaintext(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let disk = storage::fake(VAULT_DISK)?;
     let contact = create!(Contact::factory() {
         firm_id: f.firm.id,
@@ -246,7 +244,7 @@ async fn uploads_encrypt_files_and_log_access_without_leaking_plaintext(app: App
 async fn sealed_case_views_are_logged_once_for_listing_and_successful_download_only(
     app: Application,
 ) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
     let mut legal_case = create!(LegalCase::factory() { firm_id: f.firm.id }).await?;
     legal_case.seal(f.admin.id).await?;
@@ -306,7 +304,7 @@ async fn sealed_case_views_are_logged_once_for_listing_and_successful_download_o
 async fn strictly_hidden_case_documents_are_filtered_before_limit_and_direct_actions_are_404(
     app: Application,
 ) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
     let mut legal_case = create!(LegalCase::factory() {
         firm_id: f.firm.id,
@@ -371,7 +369,7 @@ async fn strictly_hidden_case_documents_are_filtered_before_limit_and_direct_act
 
 #[laravel::test]
 async fn other_firms_documents_and_manage_only_actions_are_hidden(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
     let foreign = vault::store_bytes(
         f.foreign_firm.id,
@@ -416,8 +414,8 @@ async fn other_firms_documents_and_manage_only_actions_are_hidden(app: Applicati
 }
 
 #[laravel::test]
-async fn upload_sniffs_content_and_enforces_the_ten_megabyte_limit(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+async fn upload_sniffs_content_and_enforces_the_ten_megabyte_limit(_: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
     assert!(
         vault::store_bytes(
@@ -439,10 +437,8 @@ async fn upload_sniffs_content_and_enforces_the_ten_megabyte_limit(app: Applicat
 }
 
 #[laravel::test]
-async fn maximum_size_document_uses_a_compact_binary_ciphertext_and_round_trips(
-    app: Application,
-) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+async fn maximum_size_document_uses_a_compact_binary_ciphertext_and_round_trips(_: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
     let disk = storage::fake(VAULT_DISK)?;
     let mut bytes = vec![b'x'; vault::MAX_DOCUMENT_BYTES];
     bytes[..5].copy_from_slice(b"%PDF-");
@@ -455,8 +451,8 @@ async fn maximum_size_document_uses_a_compact_binary_ciphertext_and_round_trips(
 }
 
 #[laravel::test]
-async fn encrypted_fields_cannot_be_substituted_between_firms_or_documents(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+async fn encrypted_fields_cannot_be_substituted_between_firms_or_documents(_: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
     let first = vault::store_bytes(f.firm.id, new_document("Documento original", f.admin.id), PDF.to_vec()).await?;
     let second = vault::store_bytes(f.firm.id, new_document("Documento distinto", f.admin.id), PDF.to_vec()).await?;
@@ -480,9 +476,9 @@ async fn encrypted_fields_cannot_be_substituted_between_firms_or_documents(app: 
 
 #[laravel::test]
 async fn eligible_case_erasure_destroys_vault_keys_and_preserves_id_only_access_logs(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let disk = storage::fake(VAULT_DISK)?;
     let legal_case = create!(LegalCase::factory() {
         firm_id: f.firm.id,
@@ -534,7 +530,7 @@ async fn eligible_case_erasure_destroys_vault_keys_and_preserves_id_only_access_
 async fn filing_proof_erasure_is_a_safe_tombstone_and_finishes_pending_source_cleanup(
     app: Application,
 ) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let vault_disk = storage::fake(VAULT_DISK)?;
     let source_disk = storage::fake(FILING_PROOFS_DISK)?;
     let legal_case = create!(LegalCase::factory() {
@@ -604,8 +600,8 @@ async fn filing_proof_erasure_is_a_safe_tombstone_and_finishes_pending_source_cl
 }
 
 #[laravel::test]
-async fn migration_and_case_resealing_serialize_for_a_linked_legacy_proof(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+async fn migration_and_case_resealing_serialize_for_a_linked_legacy_proof(_: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
     let source_disk = storage::fake(FILING_PROOFS_DISK)?;
     let _target_disk = storage::fake(VAULT_DISK)?;
     let legal_case = create!(LegalCase::factory() { firm_id: f.firm.id }).await?;
@@ -670,7 +666,7 @@ async fn migration_and_case_resealing_serialize_for_a_linked_legacy_proof(app: A
 
 #[laravel::test]
 async fn filing_proof_migration_is_resumable_and_verifies_plaintext_hash(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let source_disk = storage::fake(FILING_PROOFS_DISK)?;
     let target_disk = storage::fake(VAULT_DISK)?;
     let legal_case = create!(LegalCase::factory() { firm_id: f.firm.id }).await?;
@@ -744,9 +740,9 @@ async fn filing_proof_migration_is_resumable_and_verifies_plaintext_hash(app: Ap
 
 #[laravel::test]
 async fn filing_proof_migration_recovers_after_link_commit_and_serializes_concurrent_runs(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let source_disk = storage::fake(FILING_PROOFS_DISK)?;
     let _target_disk = storage::fake(VAULT_DISK)?;
     let legal_case = create!(LegalCase::factory() { firm_id: f.firm.id }).await?;
@@ -839,7 +835,7 @@ async fn filing_proof_migration_recovers_after_link_commit_and_serializes_concur
 async fn download_maps_multimodal_mime_extensions_and_oversized_body_returns_413(
     app: Application,
 ) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
 
     for (bytes, declared, expected_ext) in [

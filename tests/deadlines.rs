@@ -1,5 +1,4 @@
 use app::models::{Deadline, Firm, FirmUser, LegalCase, Profile, User};
-use app::seeders;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
@@ -13,9 +12,7 @@ struct World {
     deadline_b: Deadline,
 }
 
-async fn world(app: &Application) -> laravel::Result<World> {
-    app.seed(seeders::database).await;
-
+async fn world() -> laravel::Result<World> {
     let firm_a = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first()
@@ -100,7 +97,7 @@ fn deadline_form(case_id: i64, assignee_id: i64) -> Vec<(&'static str, String)> 
 
 #[laravel::test]
 async fn storing_a_deadline_runs_the_engine_and_keeps_the_trail(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
 
     app.post("/erp/juridico/prazos")
         .acting_as(&w.admin_a)
@@ -164,7 +161,7 @@ async fn storing_a_deadline_runs_the_engine_and_keeps_the_trail(app: Application
 
 #[laravel::test]
 async fn index_lists_only_open_deadlines_of_the_firm(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     create!(Deadline::factory() {
         firm_id: w.firm_a.id,
         legal_case_id: w.case_a.id,
@@ -204,7 +201,7 @@ async fn index_lists_only_open_deadlines_of_the_firm(app: Application) -> larave
 
 #[laravel::test]
 async fn guests_and_users_without_permission_are_rejected(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
 
     app.get("/erp/juridico/prazos").await.assert_redirect();
 
@@ -242,7 +239,7 @@ async fn guests_and_users_without_permission_are_rejected(app: Application) -> l
 
 #[laravel::test]
 async fn another_firms_cases_and_deadlines_are_not_found(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
 
     app.post("/erp/juridico/prazos")
         .acting_as(&w.admin_a)
@@ -272,7 +269,7 @@ async fn another_firms_cases_and_deadlines_are_not_found(app: Application) -> la
 
 #[laravel::test]
 async fn assignee_must_belong_to_the_firm(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
 
     app.post("/erp/juridico/prazos")
         .acting_as(&w.admin_a)
@@ -289,7 +286,7 @@ async fn assignee_must_belong_to_the_firm(app: Application) -> laravel::Result<(
 
 #[laravel::test]
 async fn invalid_rule_combinations_return_field_errors(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
 
     // Art. 219 CPC: procedural deadlines are counted in business days.
     let mut form = deadline_form(w.case_a.id, w.admin_a.id);
@@ -328,7 +325,7 @@ async fn invalid_rule_combinations_return_field_errors(app: Application) -> lara
 
 #[laravel::test]
 async fn preview_returns_the_calculation_without_storing(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
 
     // Publication Fri 06/03/2026 → Mon 9 … Fri 13/03 (5 business days, Art. 224 §3º CPC).
     app.get(format!(
@@ -359,7 +356,7 @@ async fn preview_returns_the_calculation_without_storing(app: Application) -> la
 async fn completing_a_deadline_needs_a_filed_proof_and_logs_it(app: Application) -> laravel::Result<()> {
     // #29: one-click completion is gone. `/conclusao` is the double-check of a filed deadline (see
     // tests/deadline_workflow.rs for the full workflow); an open deadline without a filing stays open.
-    let w = world(&app).await?;
+    let w = world().await?;
     let deadline = create!(Deadline::factory() {
         firm_id: w.firm_a.id,
         legal_case_id: w.case_a.id,
@@ -388,7 +385,7 @@ async fn completing_a_deadline_needs_a_filed_proof_and_logs_it(app: Application)
 
 #[laravel::test]
 async fn create_form_offers_only_the_firms_cases_that_are_not_closed(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     // #23 statuses: active, suspended, closed, archived.
     create!(LegalCase::factory() {
         firm_id: w.firm_a.id,
@@ -421,7 +418,7 @@ async fn create_form_offers_only_the_firms_cases_that_are_not_closed(app: Applic
 
 #[laravel::test]
 async fn the_page_json_payload_is_accepted(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
 
     // Exactly what Create.tsx sends through useForm + transform (Inertia posts JSON).
     app.post("/erp/juridico/prazos")
@@ -479,7 +476,7 @@ fn substantive_form(case_id: i64, nature: Option<&str>) -> Vec<(&'static str, St
 async fn substantive_deadlines_store_their_nature_and_default_to_judicial(app: Application) -> laravel::Result<()> {
     // #98 item 2. 12/07/2026 + 30 days → Tue 11/08/2026, an Art. 62 IV day at the TRF3 (court only).
     // Extrajudicial: not extended (CC Art. 132 §1º) → 11/08. Judicial (and unset): extended → Wed 12/08/2026.
-    let w = world(&app).await?;
+    let w = world().await?;
 
     app.post("/erp/juridico/prazos")
         .acting_as(&w.admin_a)

@@ -5,7 +5,6 @@ use std::time::Duration;
 
 use app::jobs::ImportPublications;
 use app::models::{Firm, FirmUser, LegalCase, MemberOabRegistration, Profile, User};
-use app::seeders;
 use app::services::publications::djen::DEFAULT_BASE_URL;
 use app::services::publications::rate_limiter::{FakeClock, RateLimiter};
 use app::services::publications::{DjenPublicationSource, PublicationSource, SourceQuery};
@@ -51,7 +50,7 @@ fn many(count: usize, offset: usize, total: usize) -> Value {
 }
 
 #[laravel::test]
-async fn queries_by_oab_number_and_state_with_pages_of_100(_app: Application) -> laravel::Result<()> {
+async fn queries_by_oab_number_and_state_with_pages_of_100(_: Application) -> laravel::Result<()> {
     let http = client::fake()
         .with(
             API,
@@ -82,7 +81,7 @@ async fn queries_by_oab_number_and_state_with_pages_of_100(_app: Application) ->
 }
 
 #[laravel::test]
-async fn queries_by_cnj_number(_app: Application) -> laravel::Result<()> {
+async fn queries_by_cnj_number(_: Application) -> laravel::Result<()> {
     let http = client::fake().with(API, page()).prevent_stray_requests();
     let (_clock, source) = source();
 
@@ -101,7 +100,7 @@ async fn queries_by_cnj_number(_app: Application) -> laravel::Result<()> {
 }
 
 #[laravel::test]
-async fn follows_pages_until_count_is_reached(_app: Application) -> laravel::Result<()> {
+async fn follows_pages_until_count_is_reached(_: Application) -> laravel::Result<()> {
     let http = client::fake()
         .with(API, |request: &Request| {
             if request.url().contains("pagina=2") {
@@ -124,7 +123,7 @@ async fn follows_pages_until_count_is_reached(_app: Application) -> laravel::Res
 }
 
 #[laravel::test]
-async fn waits_sixty_seconds_after_a_429_and_retries(_app: Application) -> laravel::Result<()> {
+async fn waits_sixty_seconds_after_a_429_and_retries(_: Application) -> laravel::Result<()> {
     let http = client::fake()
         .with(
             API,
@@ -146,7 +145,7 @@ async fn waits_sixty_seconds_after_a_429_and_retries(_app: Application) -> larav
 }
 
 #[laravel::test]
-async fn pauses_when_the_window_budget_is_spent(_app: Application) -> laravel::Result<()> {
+async fn pauses_when_the_window_budget_is_spent(_: Application) -> laravel::Result<()> {
     let _http = client::fake()
         .with(
             API,
@@ -165,7 +164,7 @@ async fn pauses_when_the_window_budget_is_spent(_app: Application) -> laravel::R
 }
 
 #[laravel::test]
-async fn gives_up_after_repeated_429s(_app: Application) -> laravel::Result<()> {
+async fn gives_up_after_repeated_429s(_: Application) -> laravel::Result<()> {
     let _http = client::fake()
         .with(API, client::response().status(429))
         .prevent_stray_requests();
@@ -180,7 +179,7 @@ async fn gives_up_after_repeated_429s(_app: Application) -> laravel::Result<()> 
 }
 
 #[laravel::test]
-async fn errors_never_carry_the_url_or_the_body(_app: Application) -> laravel::Result<()> {
+async fn errors_never_carry_the_url_or_the_body(_: Application) -> laravel::Result<()> {
     let _http = client::fake()
         .with(
             API,
@@ -204,7 +203,7 @@ async fn errors_never_carry_the_url_or_the_body(_app: Application) -> laravel::R
 }
 
 #[laravel::test]
-async fn connection_failures_are_reported_without_details(_app: Application) -> laravel::Result<()> {
+async fn connection_failures_are_reported_without_details(_: Application) -> laravel::Result<()> {
     let _http = client::fake()
         .with(API, client::failed_connection())
         .prevent_stray_requests();
@@ -223,7 +222,6 @@ async fn connection_failures_are_reported_without_details(_app: Application) -> 
 /// Every request goes to the search API (never a caderno), and unmatched items leave no record.
 #[laravel::test]
 async fn the_import_is_on_by_default_and_queries_only_the_firms_keys(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
     let firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first()

@@ -6,7 +6,6 @@
 
 use app::models::legal_case::{CaseText, SEALED_TITLE};
 use app::models::{ActivityLog, Appointment, CaseMember, Deadline, Firm, FirmUser, LegalCase, Profile, Task, User};
-use app::seeders;
 use app::support::cnj::CnjNumber;
 use laravel::db;
 use laravel::model::create;
@@ -29,9 +28,7 @@ struct Fixture {
     sealed: LegalCase,
 }
 
-async fn fixture(app: &Application) -> laravel::Result<Fixture> {
-    app.seed(seeders::database).await;
-
+async fn fixture() -> laravel::Result<Fixture> {
     let firm_a = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first()
@@ -139,7 +136,7 @@ async fn raw_columns(case_id: i64) -> laravel::Result<String> {
 
 #[laravel::test]
 async fn sealing_from_the_form_encrypts_the_text_and_fills_the_allow_list(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let mut form = case_form("Inventário sigiloso", true);
     form.push(("responsible_user_id", f.outsider.id.to_string()));
 
@@ -177,8 +174,8 @@ async fn sealing_from_the_form_encrypts_the_text_and_fills_the_allow_list(app: A
 }
 
 #[laravel::test]
-async fn encryption_at_rest_leaves_no_plaintext_in_any_column(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+async fn encryption_at_rest_leaves_no_plaintext_in_any_column(_: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
 
     let raw = raw_columns(f.sealed.id).await?;
     assert_no_secret(&raw);
@@ -210,7 +207,7 @@ async fn encryption_at_rest_leaves_no_plaintext_in_any_column(app: Application) 
 
 #[laravel::test]
 async fn members_see_the_real_text_and_find_it_by_cnj_number(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
 
     app.get("/erp/juridico/processos")
         .acting_as(&f.admin_a)
@@ -249,7 +246,7 @@ async fn members_see_the_real_text_and_find_it_by_cnj_number(app: Application) -
 
 #[laravel::test]
 async fn non_members_get_404_and_never_see_the_case_in_the_registry(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     create!(LegalCase::factory() {
         firm_id: f.firm_a.id,
         title: "Processo comum",
@@ -303,7 +300,7 @@ async fn non_members_get_404_and_never_see_the_case_in_the_registry(app: Applica
 
 #[laravel::test]
 async fn other_firms_never_see_a_sealed_case(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     CaseMember::add(f.firm_a.id, f.sealed.id, f.admin_b.id, None).await?;
 
     let response = app
@@ -325,7 +322,7 @@ async fn other_firms_never_see_a_sealed_case(app: Application) -> laravel::Resul
 
 #[laravel::test]
 async fn deadlines_of_sealed_cases_are_hidden_from_non_members(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let deadline = create!(Deadline::factory() {
         firm_id: f.firm_a.id,
         legal_case_id: f.sealed.id,
@@ -401,7 +398,7 @@ async fn deadlines_of_sealed_cases_are_hidden_from_non_members(app: Application)
 async fn a_sealed_cases_deadline_keeps_the_court_from_its_encrypted_cnj_number(
     app: Application,
 ) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
 
     app.get(format!(
         "/erp/juridico/prazos/calculo?legal_case_id={}&kind=procedural&trigger_kind=availability&trigger_date=2026-03-02&length=15&unit=business_days",
@@ -417,7 +414,7 @@ async fn a_sealed_cases_deadline_keeps_the_court_from_its_encrypted_cnj_number(
 
 #[laravel::test]
 async fn the_agenda_hides_items_linked_to_sealed_cases(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let today = laravel::now().in_tz("America/Sao_Paulo")?.date();
     let task = create!(Task::factory() {
         firm_id: f.firm_a.id,
@@ -494,7 +491,7 @@ async fn the_agenda_hides_items_linked_to_sealed_cases(app: Application) -> lara
 
 #[laravel::test]
 async fn a_member_without_sealed_manage_edits_without_unsealing(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     CaseMember::add(f.firm_a.id, f.sealed.id, f.outsider.id, Some(f.admin_a.id)).await?;
 
     // The form has no `is_sealed` for this user, so nothing is submitted for it...
@@ -534,7 +531,7 @@ async fn a_member_without_sealed_manage_edits_without_unsealing(app: Application
 
 #[laravel::test]
 async fn unsealing_restores_plain_columns_and_keeps_the_allow_list(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
 
     // Unsealing goes through lifting the secrecy and confirming the release (#105, #81 F6).
     app.post(format!("/erp/juridico/cases/{}/levantamento-sigilo", f.sealed.id))
@@ -573,7 +570,7 @@ async fn unsealing_restores_plain_columns_and_keeps_the_allow_list(app: Applicat
 
 #[laravel::test]
 async fn the_allow_list_is_managed_with_the_sealed_manage_permission(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let path = format!("/erp/juridico/cases/{}/membros", f.sealed.id);
 
     app.post(&path)
@@ -625,7 +622,7 @@ async fn the_allow_list_is_managed_with_the_sealed_manage_permission(app: Applic
 async fn partners_with_sealed_manage_see_every_sealed_case(app: Application) -> laravel::Result<()> {
     // Owner decision (2026-12-03): the sócios supervise every case and professional secrecy is shared inside the
     // firm, so holders of `law.cases.sealed.manage` see sealed cases without being on the allow-list.
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let partner = create!(User::factory() { email: "socia@gammarogoncalves.com.br" }).await?;
     create!(FirmUser {
         firm_id: f.firm_a.id,
@@ -678,7 +675,7 @@ async fn partners_with_sealed_manage_see_every_sealed_case(app: Application) -> 
 
 #[laravel::test]
 async fn only_sealed_managers_may_seal_a_case(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
 
     app.get("/erp/juridico/processos/novo")
         .acting_as(&f.outsider)
@@ -703,7 +700,7 @@ async fn only_sealed_managers_may_seal_a_case(app: Application) -> laravel::Resu
 
 #[laravel::test]
 async fn sealed_text_is_not_flashed_as_old_input(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let mut form = case_form(TITLE, true);
     form.retain(|(k, _)| *k != "status");
     form.push(("status", "invalid".to_string()));
@@ -722,7 +719,7 @@ async fn sealed_text_is_not_flashed_as_old_input(app: Application) -> laravel::R
 }
 
 #[laravel::test]
-async fn the_blind_index_differs_between_firms(_app: Application) -> laravel::Result<()> {
+async fn the_blind_index_differs_between_firms(_: Application) -> laravel::Result<()> {
     let number = CnjNumber::parse(CNJ).expect("valid");
     let a = app::support::blind_index::cnj_index(1, &number)?;
     let b = app::support::blind_index::cnj_index(2, &number)?;
@@ -783,7 +780,7 @@ fn llm_paths_cannot_reach_case_or_credential_data() {
 
 #[laravel::test]
 async fn the_key_rotation_command_rewrites_sealed_text_and_indexes(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let id = f.sealed.id;
     let before: Option<String> = db::query!("SELECT sealed_text FROM legal_cases WHERE id = {id}")
         .scalar()

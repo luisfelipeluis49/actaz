@@ -11,8 +11,7 @@ use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::json;
 
-#[path = "common/pii_support.rs"]
-mod pii_support;
+use crate::common::pii_support;
 use pii_support::{CNJ, CPF, Capture, EMAIL, completion, seeded_firm_and_admin, sentence};
 
 const CASE_CPF: &str = "083.016.613-05";

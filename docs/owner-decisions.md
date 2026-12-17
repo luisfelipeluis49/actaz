@@ -36,3 +36,7 @@ Dated log of product decisions made by the owner that the ADRs don't fully captu
 - Exemptions, listed in the guard baseline with a reason: `tests/sealed_cases.rs`, `src/services/agents/gemini.rs`, `database/seeders/*`.
 - `resources/js` pages are ratcheted and fixed in M8 during the design-system migration ([#209](https://github.com/luisfelipeluis49/actaz/issues/209)).
 - Deadline code is moved only, with no logic change and no `rule_version` bump. Guard: [#232](https://github.com/luisfelipeluis49/actaz/issues/232).
+
+## 2026-12-17 — Go migration reverted
+- The Go migration (M6.5, [#258](https://github.com/luisfelipeluis49/actaz/issues/258)) is reverted. ActaZ stays on Laravel for Rust. The Go work is kept at tag `go-final`; its M6.5 issues and PRs are closed as not planned.
+- The build-time problem that motivated it is solved in Rust instead: Cranelift for dev, tests and CI; LLVM only for milestone releases; kache; one integration test binary ([ADR 0077](adr/0077-cranelift-dev-builds-and-go-revert.md)).

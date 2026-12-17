@@ -1,7 +1,6 @@
 use app::config::filesystems::CASE_EXPENSE_RECEIPTS_DISK;
 use app::jobs::SweepCollectionReminders;
 use app::models::{Contact, Firm, LegalCase, User};
-use app::seeders;
 use app::services::{case_expenses, finance, invoicing, timesheets};
 use laravel::crypt::{Cipher, Encrypted, Encrypter};
 use laravel::db::{self, query};
@@ -15,8 +14,7 @@ use sha2::Digest;
 
 const OLD_KEY: &str = "0123456789abcdef0123456789abcdef";
 
-async fn setup(app: &Application) -> laravel::Result<(Firm, User, Contact, LegalCase)> {
-    app.seed(seeders::database).await;
+async fn setup() -> laravel::Result<(Firm, User, Contact, LegalCase)> {
     let firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()
@@ -221,7 +219,7 @@ fn withholding_uses_integer_rounding_and_the_month_threshold() {
 async fn draft_reservation_deletion_emission_and_cancellation_preserve_the_invoice_number(
     app: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, client, case) = setup(&app).await?;
+    let (firm, admin, client, case) = setup().await?;
     query!("UPDATE contacts SET is_company=true WHERE firm_id={firm.id} AND id={client.id}")
         .update()
         .await?;
@@ -508,7 +506,7 @@ async fn draft_reservation_deletion_emission_and_cancellation_preserve_the_invoi
 
 #[laravel::test]
 async fn invoice_routes_accept_select_strings_and_blank_optional_text(app: Application) -> laravel::Result<()> {
-    let (firm, admin, client, case) = setup(&app).await?;
+    let (firm, admin, client, case) = setup().await?;
     let first_entry = approved_entry(firm.id, admin.id, case.id, 50_000).await?;
     let second_entry = approved_entry(firm.id, admin.id, case.id, 20_000).await?;
     app.post("/erp/financeiro/faturamento")
@@ -574,7 +572,7 @@ async fn invoice_routes_accept_select_strings_and_blank_optional_text(app: Appli
 
 #[laravel::test]
 async fn client_view_exposes_nonblocking_simples_public_payer_and_rpa_notices(app: Application) -> laravel::Result<()> {
-    let (firm, admin, client, case) = setup(&app).await?;
+    let (firm, admin, client, case) = setup().await?;
     query!("UPDATE contacts SET is_company=true WHERE firm_id={firm.id} AND id={client.id}")
         .update()
         .await?;
@@ -632,8 +630,8 @@ async fn client_view_exposes_nonblocking_simples_public_payer_and_rpa_notices(ap
 }
 
 #[laravel::test]
-async fn concurrent_emissions_receive_gapless_firm_year_numbers(app: Application) -> laravel::Result<()> {
-    let (firm, admin, client, case) = setup(&app).await?;
+async fn concurrent_emissions_receive_gapless_firm_year_numbers(_: Application) -> laravel::Result<()> {
+    let (firm, admin, client, case) = setup().await?;
     let first_entry = approved_entry(firm.id, admin.id, case.id, 10_000).await?;
     let second_entry = approved_entry(firm.id, admin.id, case.id, 10_000).await?;
     let first = invoicing::create_draft(
@@ -674,8 +672,8 @@ async fn concurrent_emissions_receive_gapless_firm_year_numbers(app: Application
 }
 
 #[laravel::test]
-async fn csrf_waiver_accumulates_across_emitted_invoices_in_the_same_month(app: Application) -> laravel::Result<()> {
-    let (firm, admin, client, case) = setup(&app).await?;
+async fn csrf_waiver_accumulates_across_emitted_invoices_in_the_same_month(_: Application) -> laravel::Result<()> {
+    let (firm, admin, client, case) = setup().await?;
     query!("UPDATE contacts SET is_company=true WHERE firm_id={firm.id} AND id={client.id}")
         .update()
         .await?;
@@ -707,8 +705,8 @@ async fn csrf_waiver_accumulates_across_emitted_invoices_in_the_same_month(app: 
 }
 
 #[laravel::test]
-async fn invoices_with_active_settlements_cannot_be_cancelled(app: Application) -> laravel::Result<()> {
-    let (firm, admin, client, case) = setup(&app).await?;
+async fn invoices_with_active_settlements_cannot_be_cancelled(_: Application) -> laravel::Result<()> {
+    let (firm, admin, client, case) = setup().await?;
     let entry = approved_entry(firm.id, admin.id, case.id, 50_000).await?;
     let draft =
         invoicing::create_draft(firm.id, client.id, &[entry], "2027-03-01", false, None, None, admin.id).await?;
@@ -775,7 +773,7 @@ async fn invoices_with_active_settlements_cannot_be_cancelled(app: Application) 
 
 #[laravel::test]
 async fn invoice_csv_escapes_formula_prefixes_in_client_names(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, case) = setup(&app).await?;
+    let (firm, admin, _, case) = setup().await?;
     let client =
         create!(Contact::factory() { firm_id: firm.id, contact_type: "client", status: "active", name: "=1+1" })
             .await?;
@@ -798,8 +796,8 @@ async fn invoice_csv_escapes_formula_prefixes_in_client_names(app: Application) 
 }
 
 #[laravel::test]
-async fn queue_includes_only_approved_billable_entries_linked_to_client_cases(app: Application) -> laravel::Result<()> {
-    let (firm, admin, client, case) = setup(&app).await?;
+async fn queue_includes_only_approved_billable_entries_linked_to_client_cases(_: Application) -> laravel::Result<()> {
+    let (firm, admin, client, case) = setup().await?;
     let valid_for_client = approved_entry(firm.id, admin.id, case.id, 30_000).await?;
     let non_billable =
         approved_entry_with_snapshot(firm.id, admin.id, case.id, 35_000, "associado_senior", false).await?;
@@ -844,7 +842,7 @@ async fn queue_includes_only_approved_billable_entries_linked_to_client_cases(ap
 
 #[laravel::test]
 async fn inaccessible_sealed_queue_entries_are_aggregated_as_restricted(app: Application) -> laravel::Result<()> {
-    let (firm, admin, client, case) = setup(&app).await?;
+    let (firm, admin, client, case) = setup().await?;
     let collaborator = User::query()
         .filter(User::email.eq("colaborador@gammarogoncalves.com.br"))
         .first_or_fail()
@@ -893,7 +891,7 @@ async fn inaccessible_sealed_queue_entries_are_aggregated_as_restricted(app: App
 async fn finance_authorization_hides_routes_and_limits_mutations_to_managers_and_admins(
     app: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, client, case) = setup(&app).await?;
+    let (firm, admin, client, case) = setup().await?;
     let collaborator = User::query()
         .filter(User::email.eq("colaborador@gammarogoncalves.com.br"))
         .first_or_fail()
@@ -931,7 +929,7 @@ async fn finance_authorization_hides_routes_and_limits_mutations_to_managers_and
 
 #[laravel::test]
 async fn iss_settings_store_basis_points_and_audit_only_the_setting_kind(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _) = setup(&app).await?;
+    let (firm, admin, _, _) = setup().await?;
     app.patch("/erp/financeiro/faturamento/configuracoes")
         .acting_as(&admin)
         .json(json!({"iss_retention_percent":"5.25","iss_fixo":true}))
@@ -961,7 +959,7 @@ async fn iss_settings_store_basis_points_and_audit_only_the_setting_kind(app: Ap
 async fn cross_firm_contact_entry_invoice_item_and_category_ids_are_not_resolvable(
     app: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, client, case) = setup(&app).await?;
+    let (firm, admin, client, case) = setup().await?;
     let other_firm = Firm::factory().create().await?;
     let other_client = create!(Contact::factory() { firm_id: other_firm.id, contact_type: "client", status: "active", name: "Cliente externo" }).await?;
     let other_case = create!(LegalCase::factory() { firm_id: other_firm.id, contact_id: Some(other_client.id), responsible_user_id: Some(admin.id) }).await?;
@@ -1032,7 +1030,7 @@ async fn cross_firm_contact_entry_invoice_item_and_category_ids_are_not_resolvab
 
 #[laravel::test]
 async fn client_invoice_view_uses_snapshotted_masking_and_band_subtotals(app: Application) -> laravel::Result<()> {
-    let (firm, admin, client, case) = setup(&app).await?;
+    let (firm, admin, client, case) = setup().await?;
     let mut sealed_case = LegalCase::find_or_fail(case.id).await?;
     sealed_case.seal(admin.id).await?;
     let category =
@@ -1181,7 +1179,7 @@ async fn client_invoice_view_uses_snapshotted_masking_and_band_subtotals(app: Ap
 async fn issued_invoice_receivable_gets_collection_defaults_and_safe_reminder_content(
     app: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, client, case) = setup(&app).await?;
+    let (firm, admin, client, case) = setup().await?;
     let category =
         query!("SELECT id FROM finance_categories WHERE firm_id={firm.id} AND code='honorarios_contratuais'")
             .scalar::<i64>()
@@ -1232,8 +1230,8 @@ async fn issued_invoice_receivable_gets_collection_defaults_and_safe_reminder_co
 }
 
 #[laravel::test]
-async fn invoice_title_foreign_key_survives_document_collision_and_reversal(app: Application) -> laravel::Result<()> {
-    let (firm, admin, client, case) = setup(&app).await?;
+async fn invoice_title_foreign_key_survives_document_collision_and_reversal(_: Application) -> laravel::Result<()> {
+    let (firm, admin, client, case) = setup().await?;
     let category =
         query!("SELECT id FROM finance_categories WHERE firm_id={firm.id} AND code='honorarios_contratuais'")
             .scalar::<i64>()
@@ -1353,9 +1351,9 @@ async fn invoice_title_foreign_key_survives_document_collision_and_reversal(app:
 
 #[laravel::test]
 async fn cancelled_invoice_tax_is_never_refunded_and_month_locks_serialize_same_payer(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, client, case) = setup(&app).await?;
+    let (firm, admin, client, case) = setup().await?;
     query!("UPDATE contacts SET is_company=true WHERE firm_id={firm.id} AND id={client.id}")
         .update()
         .await?;
@@ -1519,8 +1517,8 @@ async fn cancelled_invoice_tax_is_never_refunded_and_month_locks_serialize_same_
 }
 
 #[laravel::test]
-async fn numbering_is_per_firm_and_year_and_rollbacks_do_not_consume_a_number(app: Application) -> laravel::Result<()> {
-    let (firm, admin, client, case) = setup(&app).await?;
+async fn numbering_is_per_firm_and_year_and_rollbacks_do_not_consume_a_number(_: Application) -> laravel::Result<()> {
+    let (firm, admin, client, case) = setup().await?;
     let category =
         query!("SELECT id FROM finance_categories WHERE firm_id={firm.id} AND code='honorarios_contratuais'")
             .scalar::<i64>()
@@ -1621,8 +1619,8 @@ async fn numbering_is_per_firm_and_year_and_rollbacks_do_not_consume_a_number(ap
 }
 
 #[laravel::test]
-async fn database_guards_reject_ciphertext_edits_and_moving_issued_items(app: Application) -> laravel::Result<()> {
-    let (firm, admin, client, case) = setup(&app).await?;
+async fn database_guards_reject_ciphertext_edits_and_moving_issued_items(_: Application) -> laravel::Result<()> {
+    let (firm, admin, client, case) = setup().await?;
     let entry = approved_entry(firm.id, admin.id, case.id, 20_000).await?;
     let category =
         query!("SELECT id FROM finance_categories WHERE firm_id={firm.id} AND code='honorarios_contratuais'")
@@ -1686,8 +1684,8 @@ async fn database_guards_reject_ciphertext_edits_and_moving_issued_items(app: Ap
 }
 
 #[laravel::test]
-async fn competing_reservations_are_rejected_by_the_database_index(app: Application) -> laravel::Result<()> {
-    let (firm, admin, client, case) = setup(&app).await?;
+async fn competing_reservations_are_rejected_by_the_database_index(_: Application) -> laravel::Result<()> {
+    let (firm, admin, client, case) = setup().await?;
     let entry = approved_entry(firm.id, admin.id, case.id, 20_000).await?;
     let first =
         invoicing::create_draft(firm.id, client.id, &[entry], "2027-06-01", false, None, None, admin.id).await?;
@@ -1722,7 +1720,7 @@ async fn competing_reservations_are_rejected_by_the_database_index(app: Applicat
 
 #[laravel::test]
 async fn draft_authorization_hides_case_items_and_restricts_manual_lines(app: Application) -> laravel::Result<()> {
-    let (firm, admin, client, case) = setup(&app).await?;
+    let (firm, admin, client, case) = setup().await?;
     let manager = User::query()
         .filter(User::email.eq("supervisionado@gammarogoncalves.com.br"))
         .first_or_fail()
@@ -1772,7 +1770,7 @@ async fn draft_authorization_hides_case_items_and_restricts_manual_lines(app: Ap
 async fn client_document_uses_immutable_snapshots_and_private_encrypted_history(
     app: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, client, case) = setup(&app).await?;
+    let (firm, admin, client, case) = setup().await?;
     query!("UPDATE legal_cases SET case_number='CN-SNAPSHOT-45',title='Never expose this live case title' WHERE firm_id={firm.id} AND id={case.id}")
         .update().await?;
     let entry = approved_entry(firm.id, admin.id, case.id, 35_000).await?;
@@ -1861,7 +1859,7 @@ async fn client_document_uses_immutable_snapshots_and_private_encrypted_history(
 
 #[laravel::test]
 async fn nsfe_xml_is_encrypted_downloadable_immutable_and_idempotent(app: Application) -> laravel::Result<()> {
-    let (firm, admin, client, case) = setup(&app).await?;
+    let (firm, admin, client, case) = setup().await?;
     let (draft, _) = issue_invoice(
         firm.id,
         admin.id,
@@ -1941,7 +1939,7 @@ fn app_with_previous_key() -> Application {
 async fn draft_free_text_and_manual_item_descriptions_rotate_from_previous_key(
     app: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, client, case) = setup(&app).await?;
+    let (firm, admin, client, case) = setup().await?;
     let entry = approved_entry(firm.id, admin.id, case.id, 10_000).await?;
     let draft = invoicing::create_draft(
         firm.id,
@@ -2086,10 +2084,10 @@ async fn draft_free_text_and_manual_item_descriptions_rotate_from_previous_key(
 
 #[laravel::test]
 async fn invoice_expense_reservations_serialize_reimbursement_and_release_on_cancellation(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
     let _receipt_disk = storage::fake(CASE_EXPENSE_RECEIPTS_DISK)?;
-    let (firm, admin, client, case) = setup(&app).await?;
+    let (firm, admin, client, case) = setup().await?;
     let missing_receipt = reimbursable_expense(firm.id, admin.id, case.id, 3_000).await?;
     assert!(
         invoicing::create_draft_with_expenses(
@@ -2239,9 +2237,9 @@ async fn invoice_expense_reservations_serialize_reimbursement_and_release_on_can
 }
 
 #[laravel::test]
-async fn opposing_receipt_reduces_draft_amount_until_the_line_is_refreshed(app: Application) -> laravel::Result<()> {
+async fn opposing_receipt_reduces_draft_amount_until_the_line_is_refreshed(_: Application) -> laravel::Result<()> {
     let _receipt_disk = storage::fake(CASE_EXPENSE_RECEIPTS_DISK)?;
-    let (firm, admin, client, case) = setup(&app).await?;
+    let (firm, admin, client, case) = setup().await?;
     let expense_id = reimbursable_expense(firm.id, admin.id, case.id, 10_000).await?;
     add_expense_receipt(firm.id, expense_id).await?;
     let draft = invoicing::create_draft_with_expenses(
@@ -2310,10 +2308,10 @@ async fn opposing_receipt_reduces_draft_amount_until_the_line_is_refreshed(app: 
 
 #[laravel::test]
 async fn opposing_receipt_on_an_issued_invoice_allocates_to_the_recorded_second_expense(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
     let _receipt_disk = storage::fake(CASE_EXPENSE_RECEIPTS_DISK)?;
-    let (firm, admin, client, case) = setup(&app).await?;
+    let (firm, admin, client, case) = setup().await?;
     let first = reimbursable_expense(firm.id, admin.id, case.id, 10_000).await?;
     let second = reimbursable_expense(firm.id, admin.id, case.id, 10_000).await?;
     add_expense_receipt(firm.id, first).await?;
@@ -2370,10 +2368,10 @@ async fn opposing_receipt_on_an_issued_invoice_allocates_to_the_recorded_second_
 
 #[laravel::test]
 async fn invoice_expense_reservation_rejects_direct_reassignment_and_releases_on_line_or_draft_removal(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
     let _receipt_disk = storage::fake(CASE_EXPENSE_RECEIPTS_DISK)?;
-    let (firm, admin, client, case) = setup(&app).await?;
+    let (firm, admin, client, case) = setup().await?;
     let expense_id = reimbursable_expense(firm.id, admin.id, case.id, 8_000).await?;
     add_expense_receipt(firm.id, expense_id).await?;
     let draft = invoicing::create_draft_with_expenses(
@@ -2444,9 +2442,9 @@ async fn invoice_expense_reservation_rejects_direct_reassignment_and_releases_on
 }
 
 #[laravel::test]
-async fn expense_title_creation_racing_invoice_reservation_has_one_winner(app: Application) -> laravel::Result<()> {
+async fn expense_title_creation_racing_invoice_reservation_has_one_winner(_: Application) -> laravel::Result<()> {
     let _receipt_disk = storage::fake(CASE_EXPENSE_RECEIPTS_DISK)?;
-    let (firm, admin, client, case) = setup(&app).await?;
+    let (firm, admin, client, case) = setup().await?;
     let expense_id = reimbursable_expense(firm.id, admin.id, case.id, 8_000).await?;
     add_expense_receipt(firm.id, expense_id).await?;
     let expense_ids = [expense_id];
@@ -2492,9 +2490,9 @@ async fn expense_title_creation_racing_invoice_reservation_has_one_winner(app: A
 }
 
 #[laravel::test]
-async fn emission_rejects_an_expense_without_a_receipt(app: Application) -> laravel::Result<()> {
+async fn emission_rejects_an_expense_without_a_receipt(_: Application) -> laravel::Result<()> {
     let _receipt_disk = storage::fake(CASE_EXPENSE_RECEIPTS_DISK)?;
-    let (firm, admin, client, case) = setup(&app).await?;
+    let (firm, admin, client, case) = setup().await?;
     let expense_id = reimbursable_expense(firm.id, admin.id, case.id, 8_000).await?;
     let receipt_id = add_expense_receipt(firm.id, expense_id).await?;
     let draft = invoicing::create_draft_with_expenses(
@@ -2547,7 +2545,7 @@ async fn mixed_invoice_keeps_fee_and_expense_subtotals_separate_and_masks_sealed
     app: Application,
 ) -> laravel::Result<()> {
     let _receipt_disk = storage::fake(CASE_EXPENSE_RECEIPTS_DISK)?;
-    let (firm, admin, client, case) = setup(&app).await?;
+    let (firm, admin, client, case) = setup().await?;
     query!("UPDATE contacts SET is_company=true WHERE firm_id={firm.id} AND id={client.id}")
         .update()
         .await?;
@@ -2661,7 +2659,7 @@ async fn mixed_invoice_keeps_fee_and_expense_subtotals_separate_and_masks_sealed
 #[laravel::test]
 async fn emission_returns_not_found_for_a_hidden_expense_case(app: Application) -> laravel::Result<()> {
     let _receipt_disk = storage::fake(CASE_EXPENSE_RECEIPTS_DISK)?;
-    let (firm, admin, client, case) = setup(&app).await?;
+    let (firm, admin, client, case) = setup().await?;
     let expense_id = reimbursable_expense(firm.id, admin.id, case.id, 8_000).await?;
     add_expense_receipt(firm.id, expense_id).await?;
     let draft = invoicing::create_draft_with_expenses(
@@ -2709,7 +2707,7 @@ async fn invoice_expense_routes_hide_foreign_and_inaccessible_ids_and_authorize_
     app: Application,
 ) -> laravel::Result<()> {
     let _receipt_disk = storage::fake(CASE_EXPENSE_RECEIPTS_DISK)?;
-    let (firm, admin, client, case) = setup(&app).await?;
+    let (firm, admin, client, case) = setup().await?;
     let expense_id = reimbursable_expense(firm.id, admin.id, case.id, 12_000).await?;
     let collaborator = User::query()
         .filter(User::email.eq("colaborador@gammarogoncalves.com.br"))

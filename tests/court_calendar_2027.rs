@@ -13,9 +13,7 @@ struct World {
     case: LegalCase,
 }
 
-async fn world(app: &Application) -> laravel::Result<World> {
-    app.seed(seeders::database).await;
-
+async fn world() -> laravel::Result<World> {
     let firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first()
@@ -70,7 +68,7 @@ fn warning_codes(preview: &serde_json::Value) -> Vec<String> {
 
 #[laravel::test]
 async fn a_2027_trf3_deadline_skips_holy_week_and_the_corpus_christi_bridge(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
 
     // Availability Mon 22/03/2027 → publication Tue 23/03. Wed 24 and Thu 25/03 (Portarias CATRF3R 59/2026 and CJF3R
     // 867/2026, "Feriado Legal"; Lei 5.010/1966 Art. 62 II) and Fri 26/03 are skipped: 29 (1), 30 (2), 31 (3),
@@ -88,7 +86,7 @@ async fn a_2027_trf3_deadline_skips_holy_week_and_the_corpus_christi_bridge(app:
 
 #[laravel::test]
 async fn trf3_unit_days_stay_on_their_unit(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     let sede = unit("trf3-sede-sp").await?;
     let ms = unit("trf3-turma-ms").await?;
 
@@ -118,7 +116,7 @@ async fn trf3_unit_days_stay_on_their_unit(app: Application) -> laravel::Result<
 
 #[laravel::test]
 async fn a_2027_trt2_deadline_follows_its_portaria(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     let sao_paulo = unit("trt2-sao-paulo").await?;
 
     // Lei 5.010/1966 Art. 62 is not applied by code to J = 5; only Portaria GP nº 19/2026 makes 24–28/03/2027
@@ -140,7 +138,7 @@ async fn a_2027_trt2_deadline_follows_its_portaria(app: Application) -> laravel:
 
 #[laravel::test]
 async fn the_not_configured_warning_is_gone_for_2027_at_the_three_courts(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
 
     for court in ["8.26", "4.03", "5.02"] {
         let codes = warning_codes(&preview(&app, &w, court, "2027-05-24", 5).await);
@@ -164,7 +162,7 @@ async fn the_not_configured_warning_is_gone_for_2027_at_the_three_courts(app: Ap
 
 #[laravel::test]
 async fn sao_paulo_city_holidays_are_covered_at_the_three_courts(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     let comarca = unit("7066").await?;
     let trt2_sp = unit("trt2-sao-paulo").await?;
     let sede = unit("trf3-sede-sp").await?;
@@ -199,17 +197,19 @@ async fn sao_paulo_city_holidays_are_covered_at_the_three_courts(app: Applicatio
 }
 
 #[laravel::test]
-async fn reseeding_turns_the_25_suggestions_into_revisions(app: Application) -> laravel::Result<()> {
+async fn reseeding_turns_the_25_suggestions_into_revisions(_: Application) -> laravel::Result<()> {
     // The #25 seed stored TRF3 20/04/2026 as an unconfirmed suggestion. Re-seeding after #97 appends an active
     // revision with the same entry key; the suggestion stays as revision 1.
-    let trf3 = create!(Court {
-        segment: 4,
-        tribunal_code: 3,
-        acronym: "TRF3".to_string(),
-        name: "Tribunal Regional Federal da 3ª Região".to_string(),
-        state: None,
-    })
-    .await?;
+    // Tests start from the seeded database: drop the seeded TRF3 20/04 row to stand in for the #25 state.
+    let trf3 = Court::query()
+        .filter(Court::acronym.eq("TRF3"))
+        .first()
+        .await?
+        .expect("seeded TRF3");
+    CalendarEntry::query()
+        .filter(CalendarEntry::import_external_id.eq("trf3-2026-04-20"))
+        .delete()
+        .await?;
     let old = insert_revision(
         "trf3-2026-04-20-key".to_string(),
         1,
@@ -237,8 +237,8 @@ async fn reseeding_turns_the_25_suggestions_into_revisions(app: Application) -> 
     )
     .await?;
 
-    app.seed(seeders::database).await;
-    app.seed(seeders::database).await;
+    seeders::court_calendar::seed().await?;
+    seeders::court_calendar::seed().await?;
 
     let rows = CalendarEntry::query()
         .filter(CalendarEntry::entry_key.eq("trf3-2026-04-20-key"))
@@ -259,9 +259,7 @@ async fn reseeding_turns_the_25_suggestions_into_revisions(app: Application) -> 
 }
 
 #[laravel::test]
-async fn seeded_state_and_city_holidays_are_civil_and_old_rows_get_a_revision(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
-
+async fn seeded_state_and_city_holidays_are_civil_and_old_rows_get_a_revision(_: Application) -> laravel::Result<()> {
     let current = |key: &'static str| async move {
         CalendarEntry::query()
             .filter(CalendarEntry::import_external_id.eq(key) & CalendarEntry::is_current.eq(true))

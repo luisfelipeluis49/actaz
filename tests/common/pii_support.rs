@@ -11,7 +11,6 @@ use app::services::agents::{
     AgentCompletion, BoxFuture, CompletionRequest, Embedding, EmbeddingRequest, LlmError, LlmProvider,
 };
 use laravel::model::update;
-use laravel::testing::InteractsWithDatabase;
 
 pub const CPF: &str = "526.018.159-06";
 pub const CNPJ: &str = "93.786.579/7543-07";
@@ -118,8 +117,7 @@ pub async fn enable_erp_ai(firm: &mut Firm, admin: &User) -> laravel::Result<()>
 }
 
 /// The seeded firm and its administrator.
-pub async fn seeded_firm_and_admin(app: &laravel::Application) -> laravel::Result<(Firm, User)> {
-    app.seed(app::seeders::database).await;
+pub async fn seeded_firm_and_admin(_app: &laravel::Application) -> laravel::Result<(Firm, User)> {
     let mut firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first()

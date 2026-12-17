@@ -3,7 +3,6 @@ use app::models::{
     Contact, Firm, FirmUser, LegalCase, Profile, User, VaultDisposalTerm, VaultDocument, VaultDocumentLifecycleLog,
     VaultDocumentVersion,
 };
-use app::seeders;
 use app::services::ged::{self, TransitionInput};
 use app::services::lgpd_requests::export::build_contact_export_package;
 use app::services::sod::{self, SodRule};
@@ -31,8 +30,7 @@ async fn user_by_email(email: &str) -> laravel::Result<User> {
     User::query().filter(User::email.eq(email)).first_or_fail().await
 }
 
-async fn fixture(app: &Application) -> laravel::Result<Fixture> {
-    app.seed(seeders::database).await;
+async fn fixture() -> laravel::Result<Fixture> {
     let firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()
@@ -91,7 +89,7 @@ async fn fixture(app: &Application) -> laravel::Result<Fixture> {
 async fn lifecycle_transitions_review_gate_outside_signing_and_terminal_rejection(
     app: Application,
 ) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
     let doc = vault::store_bytes(
         f.firm.id,
@@ -285,7 +283,7 @@ async fn lifecycle_transitions_review_gate_outside_signing_and_terminal_rejectio
 
 #[laravel::test]
 async fn requires_review_cannot_start_in_arquivado(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
 
     // Finding 5: requires_review = true cannot start in arquivado (422), must start in solicitado or rascunho
@@ -319,7 +317,7 @@ async fn requires_review_cannot_start_in_arquivado(app: Application) -> laravel:
 
 #[laravel::test]
 async fn versioning_restore_integrity_check_and_tamper_detection(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
     let doc = vault::store_bytes(
         f.firm.id,
@@ -415,7 +413,7 @@ async fn versioning_restore_integrity_check_and_tamper_detection(app: Applicatio
 
 #[laravel::test]
 async fn digitization_metadata_and_lgpd_export_respect_sigiloso(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
     let contact = create!(Contact::factory() {
         firm_id: f.firm.id,
@@ -488,7 +486,7 @@ async fn digitization_metadata_and_lgpd_export_respect_sigiloso(app: Application
 
 #[laravel::test]
 async fn retention_policy_floor_case_close_legal_hold_and_two_person_disposal(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
 
     // Cannot shorten below legal floor (5 years for contract)
@@ -634,8 +632,8 @@ async fn retention_policy_floor_case_close_legal_hold_and_two_person_disposal(ap
 }
 
 #[laravel::test]
-async fn disposed_documents_ignore_digitization_and_integrity_updates(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+async fn disposed_documents_ignore_digitization_and_integrity_updates(_: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
     let doc = vault::store_bytes(
         f.firm.id,
@@ -684,7 +682,7 @@ async fn disposed_documents_ignore_digitization_and_integrity_updates(app: Appli
 
 #[laravel::test]
 async fn cross_firm_404_and_permission_403_guards(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
     let doc = vault::store_bytes(
         f.firm.id,
@@ -726,7 +724,7 @@ async fn cross_firm_404_and_permission_403_guards(app: Application) -> laravel::
 
 #[laravel::test]
 async fn version_replacement_state_gate_and_reabrir_transition(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
     let doc = vault::store_bytes(
         f.firm.id,
@@ -859,7 +857,7 @@ async fn version_replacement_state_gate_and_reabrir_transition(app: Application)
 
 #[laravel::test]
 async fn due_documents_redact_inaccessible_confidencial_and_sigiloso_titles(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
 
     // Create a user with documentos.descartar + law.vault.view but WITHOUT confidencial.ver_todos / law.cases.all.view
@@ -927,8 +925,8 @@ async fn due_documents_redact_inaccessible_confidencial_and_sigiloso_titles(app:
 }
 
 #[laravel::test]
-async fn small_firm_single_approver_logs_sod_small_firm_relaxed(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+async fn small_firm_single_approver_logs_sod_small_firm_relaxed(_: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
 
     let doc = vault::store_bytes(
@@ -985,7 +983,7 @@ async fn small_firm_single_approver_logs_sod_small_firm_relaxed(app: Application
 
 #[laravel::test]
 async fn rotate_keys_preserves_multiversion_titles_and_content(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
     let doc = vault::store_bytes(
         f.firm.id,

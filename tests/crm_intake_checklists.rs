@@ -1,5 +1,4 @@
 use app::models::{ActivityLog, Firm, FirmUser, User};
-use app::seeders;
 use laravel::db::query;
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -7,8 +6,7 @@ use laravel::testing::prelude::*;
 const TEMPLATES: &str = "/erp/crm/checklist-templates";
 const BOARD: &str = "/erp/crm/funil";
 
-async fn seeded(app: &Application) -> laravel::Result<(Firm, User, User)> {
-    app.seed(seeders::database).await;
+async fn seeded() -> laravel::Result<(Firm, User, User)> {
     let firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()
@@ -77,7 +75,7 @@ async fn first_item(firm_id: i64, opportunity_id: i64) -> laravel::Result<i64> {
 
 #[laravel::test]
 async fn intake_checklists_copy_templates_and_keep_previous_versions(app: Application) -> laravel::Result<()> {
-    let (firm, admin, collaborator) = seeded(&app).await?;
+    let (firm, admin, collaborator) = seeded().await?;
     let (contact, opportunity) = opportunity(&app, firm.id, &admin).await?;
     let template = template(&app, firm.id, &admin).await?;
     let mut invalid = template_input("Documento atualizado");
@@ -126,7 +124,7 @@ async fn intake_checklists_copy_templates_and_keep_previous_versions(app: Applic
 
 #[laravel::test]
 async fn intake_checklist_status_and_rule_six_permissions(app: Application) -> laravel::Result<()> {
-    let (firm, admin, collaborator) = seeded(&app).await?;
+    let (firm, admin, collaborator) = seeded().await?;
     let (contact, opportunity) = opportunity(&app, firm.id, &admin).await?;
     let template = template(&app, firm.id, &admin).await?;
     let detail = format!("/erp/crm/contacts/{contact}");
@@ -207,7 +205,7 @@ async fn intake_checklist_status_and_rule_six_permissions(app: Application) -> l
 
 #[laravel::test]
 async fn intake_checklists_scope_route_ids_before_validation(app: Application) -> laravel::Result<()> {
-    let (firm, admin, collaborator) = seeded(&app).await?;
+    let (firm, admin, collaborator) = seeded().await?;
     let foreign_firm = create!(Firm::factory() {}).await?;
     let foreign_admin = create!(User::factory() {}).await?;
     let profile = FirmUser::active_in_firm(admin.id, firm.id).await?.unwrap().profile_id;
@@ -258,7 +256,7 @@ async fn intake_checklists_scope_route_ids_before_validation(app: Application) -
 
 #[laravel::test]
 async fn intake_checklist_warns_on_win_without_blocking_conversion(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = seeded(&app).await?;
+    let (firm, admin, _) = seeded().await?;
     let (contact_id, opportunity_id) = opportunity(&app, firm.id, &admin).await?;
     let template = template(&app, firm.id, &admin).await?;
     app.post(apply_path(opportunity_id, template))

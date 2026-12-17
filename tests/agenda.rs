@@ -1,7 +1,6 @@
 use app::models::{
     Appointment, Deadline, Firm, FirmUser, LegalCase, Permission, Profile, ProfilePermission, Task, User,
 };
-use app::seeders;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel::time::{Timestamp, civil};
@@ -15,9 +14,7 @@ struct Fixture {
     collaborator_a: User,
 }
 
-async fn seed(app: &Application) -> laravel::Result<Fixture> {
-    app.seed(seeders::database).await;
-
+async fn seed() -> laravel::Result<Fixture> {
     let firm_a = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first()
@@ -119,7 +116,7 @@ fn ids_of(items: &[Value], kind: &str) -> Vec<i64> {
 
 #[laravel::test]
 async fn each_area_route_opens_the_shared_board_with_its_area_preselected(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
 
     for (path, area) in [
         ("/erp/crm/agenda", "crm"),
@@ -151,7 +148,7 @@ async fn each_area_route_opens_the_shared_board_with_its_area_preselected(app: A
 
 #[laravel::test]
 async fn the_board_requires_agenda_view(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
     let outsider = member_with_permissions(&fx.firm_a, &["crm.contacts.view"]).await?;
 
     app.get("/erp/juridico/agenda")
@@ -166,7 +163,7 @@ async fn the_board_requires_agenda_view(app: Application) -> laravel::Result<()>
 
 #[laravel::test]
 async fn the_board_filters_tasks_by_area_assignee_due_range_and_case(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
     let case_a = create!(LegalCase::factory() { firm_id: fx.firm_a.id }).await?;
 
     let law_mine = create!(Task::factory() {
@@ -230,7 +227,7 @@ async fn the_board_filters_tasks_by_area_assignee_due_range_and_case(app: Applic
 
 #[laravel::test]
 async fn members_create_tasks_in_their_firm_and_the_creation_is_logged(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
     let case_a = create!(LegalCase::factory() { firm_id: fx.firm_a.id }).await?;
 
     app.post("/erp/agenda/tasks")
@@ -277,7 +274,7 @@ async fn members_create_tasks_in_their_firm_and_the_creation_is_logged(app: Appl
 
 #[laravel::test]
 async fn task_validation_errors_are_in_portuguese(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
 
     app.post("/erp/agenda/tasks")
         .acting_as(&fx.admin_a)
@@ -299,7 +296,7 @@ async fn task_validation_errors_are_in_portuguese(app: Application) -> laravel::
 
 #[laravel::test]
 async fn tasks_reject_a_case_or_assignee_from_another_firm(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
     let case_b = create!(LegalCase::factory() { firm_id: fx.firm_b.id }).await?;
 
     app.post("/erp/agenda/tasks")
@@ -332,7 +329,7 @@ async fn tasks_reject_a_case_or_assignee_from_another_firm(app: Application) -> 
 
 #[laravel::test]
 async fn members_without_agenda_manage_cannot_write(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
     let viewer = member_with_permissions(&fx.firm_a, &["agenda.view", "law.cases.view"]).await?;
     let task = create!(Task::factory() { firm_id: fx.firm_a.id }).await?;
     let appointment = create!(Appointment::factory() { firm_id: fx.firm_a.id }).await?;
@@ -375,7 +372,7 @@ async fn members_without_agenda_manage_cannot_write(app: Application) -> laravel
 
 #[laravel::test]
 async fn updating_and_deleting_a_task_are_logged(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
     let task = create!(Task::factory() {
         firm_id: fx.firm_a.id,
         title: "Ligar para cliente",
@@ -424,7 +421,7 @@ async fn updating_and_deleting_a_task_are_logged(app: Application) -> laravel::R
 
 #[laravel::test]
 async fn moving_a_card_tracks_completion_and_logs_the_move(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
     let task = create!(Task::factory() { firm_id: fx.firm_a.id }).await?;
 
     app.patch(format!("/erp/agenda/tasks/{}/status", task.id))
@@ -477,7 +474,7 @@ async fn moving_a_card_tracks_completion_and_logs_the_move(app: Application) -> 
 
 #[laravel::test]
 async fn appointments_are_stored_in_utc_and_shown_on_the_sao_paulo_day(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
 
     app.post("/erp/agenda/appointments")
         .acting_as(&fx.admin_a)
@@ -534,7 +531,7 @@ async fn appointments_are_stored_in_utc_and_shown_on_the_sao_paulo_day(app: Appl
 
 #[laravel::test]
 async fn appointments_must_end_after_they_start(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
 
     app.post("/erp/agenda/appointments")
         .acting_as(&fx.admin_a)
@@ -563,7 +560,7 @@ async fn appointments_must_end_after_they_start(app: Application) -> laravel::Re
 
 #[laravel::test]
 async fn all_day_appointments_cover_the_whole_sao_paulo_day(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
 
     app.post("/erp/agenda/appointments")
         .acting_as(&fx.admin_a)
@@ -593,7 +590,7 @@ async fn all_day_appointments_cover_the_whole_sao_paulo_day(app: Application) ->
 
 #[laravel::test]
 async fn updating_and_deleting_appointments_are_logged(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
     let appointment = create!(Appointment::factory() { firm_id: fx.firm_a.id }).await?;
 
     app.put(format!("/erp/agenda/appointments/{}", appointment.id))
@@ -638,7 +635,7 @@ async fn updating_and_deleting_appointments_are_logged(app: Application) -> lara
 
 #[laravel::test]
 async fn appointments_reject_a_case_from_another_firm(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
     let case_b = create!(LegalCase::factory() { firm_id: fx.firm_b.id }).await?;
 
     app.post("/erp/agenda/appointments")
@@ -675,7 +672,7 @@ async fn appointments_reject_a_case_from_another_firm(app: Application) -> larav
 
 #[laravel::test]
 async fn another_firms_tasks_and_appointments_return_404_and_are_never_listed(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
     let task_b = create!(Task::factory() {
         firm_id: fx.firm_b.id,
         due_on: Some(date("2026-12-03")),
@@ -761,7 +758,7 @@ async fn another_firms_tasks_and_appointments_return_404_and_are_never_listed(ap
 
 #[laravel::test]
 async fn the_agenda_merges_appointments_task_due_dates_and_deadline_dates(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
     let case_a = create!(LegalCase::factory() { firm_id: fx.firm_a.id }).await?;
     let task = create!(Task::factory() {
         firm_id: fx.firm_a.id,
@@ -827,7 +824,7 @@ async fn the_agenda_merges_appointments_task_due_dates_and_deadline_dates(app: A
 
 #[laravel::test]
 async fn users_without_case_access_cannot_link_cases_or_see_case_linked_items(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
     let no_cases = member_with_permissions(&fx.firm_a, &["agenda.view", "agenda.manage"]).await?;
     let case_a = create!(LegalCase::factory() { firm_id: fx.firm_a.id }).await?;
     let linked = create!(Task::factory() {
@@ -893,7 +890,7 @@ async fn users_without_case_access_cannot_link_cases_or_see_case_linked_items(ap
 
 #[laravel::test]
 async fn the_task_dialog_json_payload_is_accepted(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
     let case_a = create!(LegalCase::factory() { firm_id: fx.firm_a.id }).await?;
 
     app.post("/erp/agenda/tasks")
@@ -951,7 +948,7 @@ async fn the_task_dialog_json_payload_is_accepted(app: Application) -> laravel::
 
 #[laravel::test]
 async fn the_appointment_dialog_json_payload_is_accepted(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
     let case_a = create!(LegalCase::factory() { firm_id: fx.firm_a.id }).await?;
 
     app.post("/erp/agenda/appointments")
@@ -1006,7 +1003,7 @@ async fn the_appointment_dialog_json_payload_is_accepted(app: Application) -> la
 
 #[laravel::test]
 async fn closed_and_archived_cases_are_not_offered_for_new_links(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
     let open_case = create!(LegalCase::factory() { firm_id: fx.firm_a.id }).await?;
     let closed_case = create!(LegalCase::factory() {
         firm_id: fx.firm_a.id,

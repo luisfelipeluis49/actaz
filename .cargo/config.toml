@@ -1,4 +1,5 @@
 include = [{ path = "config.local.toml", optional = true }]
 
-[build]
-build-dir = "{cargo-cache-home}/build/laravel-rust"
+# No shared `build-dir`: one build directory shared by every worktree made parallel agents wait on
+# its file lock and grew without bound (172 GB). Each worktree builds in its own `target/`;
+# kache (`RUSTC_WRAPPER`, set by the Makefile when installed) shares compiled crates between them.

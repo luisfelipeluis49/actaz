@@ -1,7 +1,6 @@
 //! Publications inbox (#27): filters, triage (link, dismiss, deadline), permissions and tenant isolation.
 
 use app::models::{Deadline, Firm, FirmUser, LegalCase, Profile, Publication, PublicationDeadline, User};
-use app::seeders;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel::time::civil::date;
@@ -20,9 +19,7 @@ struct World {
     publication_b: Publication,
 }
 
-async fn world(app: &Application) -> laravel::Result<World> {
-    app.seed(seeders::database).await;
-
+async fn world() -> laravel::Result<World> {
     let firm_a = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first()
@@ -136,7 +133,7 @@ async fn guests_are_redirected_to_login(app: Application) -> laravel::Result<()>
 
 #[laravel::test]
 async fn the_inbox_lists_only_the_firms_publications(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
 
     app.get("/erp/juridico/publicacoes")
         .acting_as(&w.admin_a)
@@ -161,7 +158,7 @@ async fn the_inbox_lists_only_the_firms_publications(app: Application) -> larave
 
 #[laravel::test]
 async fn each_inbox_filter_selects_its_own_set(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     let seen = create!(Publication::factory() {
         firm_id: w.firm_a.id,
         source_id: "900000003",
@@ -213,7 +210,7 @@ async fn each_inbox_filter_selects_its_own_set(app: Application) -> laravel::Res
 
 #[laravel::test]
 async fn the_detail_shows_plain_text_and_marks_the_publication_seen(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
 
     app.get(path(&w.matched_a))
         .acting_as(&w.collaborator_a)
@@ -236,7 +233,7 @@ async fn the_detail_shows_plain_text_and_marks_the_publication_seen(app: Applica
 
 #[laravel::test]
 async fn other_firms_publications_are_not_found(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     let other = path(&w.publication_b);
 
     app.get(&other).acting_as(&w.admin_a).await.assert_status(404);
@@ -269,7 +266,7 @@ async fn other_firms_publications_are_not_found(app: Application) -> laravel::Re
 
 #[laravel::test]
 async fn linking_to_a_case_marks_it_matched_by_hand(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
 
     app.post(format!("{}/processo", path(&w.unmatched_a)))
         .acting_as(&w.admin_a)
@@ -293,7 +290,7 @@ async fn linking_to_a_case_marks_it_matched_by_hand(app: Application) -> laravel
 
 #[laravel::test]
 async fn another_firms_case_cannot_be_linked(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
 
     app.post(format!("{}/processo", path(&w.unmatched_a)))
         .acting_as(&w.admin_a)
@@ -309,7 +306,7 @@ async fn another_firms_case_cannot_be_linked(app: Application) -> laravel::Resul
 
 #[laravel::test]
 async fn dismissing_needs_a_reason_and_can_be_undone(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     let dismissal = format!("{}/descarte", path(&w.unmatched_a));
 
     app.post(&dismissal)
@@ -344,7 +341,7 @@ async fn dismissing_needs_a_reason_and_can_be_undone(app: Application) -> larave
 async fn a_deadline_from_a_publication_runs_the_engine_from_the_availability_date(
     app: Application,
 ) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     // No CNJ number, so no court: the dates rely on the national calendar only, independent of the per-court
     // calendars of #25.
     let case = create!(LegalCase::factory() {
@@ -422,7 +419,7 @@ async fn a_deadline_from_a_publication_runs_the_engine_from_the_availability_dat
 
 #[laravel::test]
 async fn deadlines_need_a_linked_active_publication(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
 
     app.post(format!("{}/prazos", path(&w.unmatched_a)))
         .acting_as(&w.admin_a)
@@ -461,7 +458,7 @@ async fn deadlines_need_a_linked_active_publication(app: Application) -> laravel
 
 #[laravel::test]
 async fn viewers_cannot_triage(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
 
     app.post(format!("{}/descarte", path(&w.unmatched_a)))
         .acting_as(&w.collaborator_a)
@@ -484,7 +481,6 @@ async fn viewers_cannot_triage(app: Application) -> laravel::Result<()> {
 
 #[laravel::test]
 async fn the_inbox_works_for_a_firm_without_cases(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
     let firm = create!(Firm::factory() {
         name: "Escritório Novo",
         slug: "escritorio-novo",

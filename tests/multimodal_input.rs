@@ -8,7 +8,6 @@ use app::models::{
     AgentMessageRecord, AgentRun, AgentRunAttachment, AgentSession, Firm, FirmUser, LegalCase, Profile, User,
     VaultAccessLog, VaultDocument,
 };
-use app::seeders;
 use app::services::agent_runtime::{RuntimeBudgets, execute_run_with_budgets};
 use app::services::agents::{
     AgentCompletion, BoxFuture, CompletionRequest, ContentPart, DEFAULT_EMBEDDING_DIMENSIONS, Embedding,
@@ -136,8 +135,7 @@ fn staged_uploads() -> BTreeSet<PathBuf> {
         .collect()
 }
 
-async fn setup_firm_and_admin(app: &Application) -> laravel::Result<(Firm, User)> {
-    app.seed(seeders::database).await;
+async fn setup_firm_and_admin() -> laravel::Result<(Firm, User)> {
     let mut firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()
@@ -164,7 +162,7 @@ async fn setup_firm_and_admin(app: &Application) -> laravel::Result<(Firm, User)
 
 #[laravel::test(app = app_with_ai_enabled)]
 async fn upload_validation_rejects_spoofed_oversized_and_excess_attachments(app: Application) -> laravel::Result<()> {
-    let (_firm, admin) = setup_firm_and_admin(&app).await?;
+    let (_firm, admin) = setup_firm_and_admin().await?;
     let _disk = storage::fake(VAULT_DISK)?;
     let before_temp = staged_uploads();
 
@@ -223,7 +221,7 @@ async fn upload_validation_rejects_spoofed_oversized_and_excess_attachments(app:
 
 #[laravel::test(app = app_with_ai_enabled_queued)]
 async fn upload_accepts_all_supported_multimodal_formats_and_logs_to_vault(app: Application) -> laravel::Result<()> {
-    let (_firm, admin) = setup_firm_and_admin(&app).await?;
+    let (_firm, admin) = setup_firm_and_admin().await?;
     let _disk = storage::fake(VAULT_DISK)?;
     let before_temp = staged_uploads();
 
@@ -273,7 +271,7 @@ async fn upload_accepts_all_supported_multimodal_formats_and_logs_to_vault(app: 
 
 #[laravel::test]
 async fn cross_firm_and_other_user_session_returns_404_with_attachments(app: Application) -> laravel::Result<()> {
-    let (firm_a, admin_a) = setup_firm_and_admin(&app).await?;
+    let (firm_a, admin_a) = setup_firm_and_admin().await?;
     let _disk = storage::fake(VAULT_DISK)?;
 
     let session = create!(AgentSession {
@@ -318,7 +316,7 @@ async fn cross_firm_and_other_user_session_returns_404_with_attachments(app: App
 
 #[laravel::test(app = app_with_ai_enabled)]
 async fn sealed_case_attachments_are_never_sent_to_provider(app: Application) -> laravel::Result<()> {
-    let (firm, admin) = setup_firm_and_admin(&app).await?;
+    let (firm, admin) = setup_firm_and_admin().await?;
     let _disk = storage::fake(VAULT_DISK)?;
 
     let mut sealed_case = create!(LegalCase::factory() { firm_id: firm.id }).await?;
@@ -445,8 +443,8 @@ async fn sealed_case_attachments_are_never_sent_to_provider(app: Application) ->
 }
 
 #[laravel::test]
-async fn multimodal_run_sends_inline_parts_and_records_id_mime_size_audit(app: Application) -> laravel::Result<()> {
-    let (firm, admin) = setup_firm_and_admin(&app).await?;
+async fn multimodal_run_sends_inline_parts_and_records_id_mime_size_audit(_: Application) -> laravel::Result<()> {
+    let (firm, admin) = setup_firm_and_admin().await?;
     let _disk = storage::fake(VAULT_DISK)?;
 
     let doc_pdf = vault::store_attachment_bytes(
@@ -568,8 +566,8 @@ async fn multimodal_run_sends_inline_parts_and_records_id_mime_size_audit(app: A
 }
 
 #[laravel::test(app = app_with_ai_disabled)]
-async fn transcription_respects_ai_gate_off(app: Application) -> laravel::Result<()> {
-    let (firm, admin) = setup_firm_and_admin(&app).await?;
+async fn transcription_respects_ai_gate_off(_: Application) -> laravel::Result<()> {
+    let (firm, admin) = setup_firm_and_admin().await?;
     let _disk = storage::fake(VAULT_DISK)?;
     let img = vault::store_attachment_bytes(
         firm.id,
@@ -595,8 +593,8 @@ async fn transcription_respects_ai_gate_off(app: Application) -> laravel::Result
 }
 
 #[laravel::test(app = app_with_ai_enabled)]
-async fn transcription_respects_sealed_cases_and_indexes_for_rag(app: Application) -> laravel::Result<()> {
-    let (firm, admin) = setup_firm_and_admin(&app).await?;
+async fn transcription_respects_sealed_cases_and_indexes_for_rag(_: Application) -> laravel::Result<()> {
+    let (firm, admin) = setup_firm_and_admin().await?;
     let _disk = storage::fake(VAULT_DISK)?;
 
     let mut sealed_case = create!(LegalCase::factory() { firm_id: firm.id }).await?;
@@ -687,7 +685,7 @@ async fn transcription_respects_sealed_cases_and_indexes_for_rag(app: Applicatio
 
 #[laravel::test(app = app_with_previous_key)]
 async fn transcript_is_rotated_on_key_rotation_and_cleared_on_erasure(app: Application) -> laravel::Result<()> {
-    let (firm, admin) = setup_firm_and_admin(&app).await?;
+    let (firm, admin) = setup_firm_and_admin().await?;
     let _disk = storage::fake(VAULT_DISK)?;
 
     let mut expired_case = create!(LegalCase::factory() {
@@ -757,7 +755,7 @@ async fn transcript_is_rotated_on_key_rotation_and_cleared_on_erasure(app: Appli
 async fn json_prompt_with_empty_attachments_array_succeeds_and_non_empty_is_rejected(
     app: Application,
 ) -> laravel::Result<()> {
-    let (_firm, admin) = setup_firm_and_admin(&app).await?;
+    let (_firm, admin) = setup_firm_and_admin().await?;
     let _disk = storage::fake(VAULT_DISK)?;
 
     // 1. Create-session route accepts JSON with `"attachments": []` (Inertia form default when no files selected).
@@ -814,7 +812,7 @@ async fn json_prompt_with_empty_attachments_array_succeeds_and_non_empty_is_reje
 async fn agent_run_creation_is_atomic_on_invalid_second_file_and_forced_tx_failure(
     app: Application,
 ) -> laravel::Result<()> {
-    let (_firm, admin) = setup_firm_and_admin(&app).await?;
+    let (_firm, admin) = setup_firm_and_admin().await?;
     let disk = storage::fake(VAULT_DISK)?;
 
     // 1. Invalid second file must fail validation before creating any DB row or Vault object.
@@ -877,10 +875,8 @@ async fn agent_run_creation_is_atomic_on_invalid_second_file_and_forced_tx_failu
 }
 
 #[laravel::test(app = app_with_ai_enabled)]
-async fn chat_attachment_is_not_indexed_in_rag_and_is_erased_on_member_removal(
-    app: Application,
-) -> laravel::Result<()> {
-    let (firm, admin) = setup_firm_and_admin(&app).await?;
+async fn chat_attachment_is_not_indexed_in_rag_and_is_erased_on_member_removal(_: Application) -> laravel::Result<()> {
+    let (firm, admin) = setup_firm_and_admin().await?;
     let _disk = storage::fake(VAULT_DISK)?;
     let lawyer = User::query()
         .filter(User::email.eq("autonomo@gammarogoncalves.com.br"))

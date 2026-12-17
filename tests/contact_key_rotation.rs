@@ -79,7 +79,6 @@ async fn rotates_triage_and_consent_ciphertext_without_changing_evidence(app: Ap
 
 #[laravel::test(app = app_with_previous_key)]
 async fn rotates_interaction_summary_and_restores_append_only_guard(app: Application) -> laravel::Result<()> {
-    app.seed(app::seeders::database).await;
     let firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()

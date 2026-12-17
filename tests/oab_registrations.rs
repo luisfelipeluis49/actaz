@@ -1,7 +1,6 @@
 //! Lawyers' OAB registrations under ADM > Usuários (#27, spike 0007 draft 2).
 
 use app::models::{Firm, FirmUser, MemberOabRegistration, Profile, User};
-use app::seeders;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
@@ -14,9 +13,7 @@ struct World {
     registration_b: MemberOabRegistration,
 }
 
-async fn world(app: &Application) -> laravel::Result<World> {
-    app.seed(seeders::database).await;
-
+async fn world() -> laravel::Result<World> {
     let firm_a = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first()
@@ -84,7 +81,7 @@ fn store_path(member: &FirmUser) -> String {
 
 #[laravel::test]
 async fn admins_register_principal_and_supplementary_registrations(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
 
     app.post(store_path(&w.lawyer_membership))
         .acting_as(&w.admin_a)
@@ -128,7 +125,7 @@ async fn admins_register_principal_and_supplementary_registrations(app: Applicat
 
 #[laravel::test]
 async fn the_state_must_be_one_of_the_27_sections(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
 
     app.post(store_path(&w.lawyer_membership))
         .acting_as(&w.admin_a)
@@ -167,7 +164,7 @@ async fn the_state_must_be_one_of_the_27_sections(app: Application) -> laravel::
 
 #[laravel::test]
 async fn a_registration_is_unique_within_the_firm(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     let admin_membership = FirmUser::query()
         .filter(FirmUser::firm_id.eq(w.firm_a.id) & FirmUser::user_id.eq(w.admin_a.id))
         .first()
@@ -206,7 +203,7 @@ async fn a_registration_is_unique_within_the_firm(app: Application) -> laravel::
 
 #[laravel::test]
 async fn registrations_can_be_deactivated_and_removed(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     let registration = create!(MemberOabRegistration::factory().supplementary() {
         firm_id: w.firm_a.id,
         user_id: w.lawyer_a.id,
@@ -235,7 +232,7 @@ async fn registrations_can_be_deactivated_and_removed(app: Application) -> larav
 
 #[laravel::test]
 async fn other_firms_and_non_admins_are_rejected(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
 
     app.patch(format!("/adm/oab/{}", w.registration_b.id))
         .acting_as(&w.admin_a)

@@ -1,0 +1,76 @@
+# Dev builds and tests (Cranelift, one test binary, kache)
+
+Everything you build while developing, and everything CI builds for a pull request, uses Cranelift on the pinned nightly `nightly-2026-11-13`. LLVM (stable `1.100.1`) is used only by `release.yml` and `make release`, when a milestone is ready.
+
+| Where | Command | Backend |
+|---|---|---|
+| Local | `make test`, `make check`, `make dev-build`, `make dev-run` | Cranelift |
+| CI `Rust lint` (fmt, clippy) and `Rust test` | see `ci.yml` | Cranelift (rustfmt does no codegen) |
+| Milestone release (`milestone-*` or `v*` tag, or by hand), `make release` | see `release.yml` | LLVM |
+
+## Setup
+
+```sh
+rustup toolchain install nightly-2026-11-13 --component rustc-codegen-cranelift-preview --component clippy
+# kache, prebuilt (no LLVM build needed): verify the .sha256 next to the archive
+gh release download -R kunobi-ninja/kache -p 'kache-x86_64-unknown-linux-musl.tar.gz*'
+sha256sum -c kache-x86_64-unknown-linux-musl.tar.gz.sha256 && tar -xzf kache-x86_64-unknown-linux-musl.tar.gz
+install -m755 kache kache-engine ~/.local/bin/ && kache doctor --probe
+```
+
+The Makefile sets `RUSTC_WRAPPER=kache` for this project when `kache` is on the `PATH`; no `kache init` (which edits the global Cargo config) is needed.
+
+PostgreSQL for tests needs a larger lock table: run once as a superuser, then restart PostgreSQL.
+
+```sql
+ALTER SYSTEM SET max_locks_per_transaction = 512;
+```
+
+After every recompile the test harness rebuilds each parallel test database copy (dropping about 400 tables per copy). With the default of 64, the first parallel tests fail with `out of shared memory`. CI applies the same setting in the workflow.
+
+## Parallel agents and worktrees
+
+Each worktree builds in its own `target/`. The old shared `build-dir` made a second worktree wait on the first one's lock ("Blocking waiting for file lock on build directory") and grew to 172 GB. kache shares compiled crates between worktrees: a fresh worktree restored 514 of 520 crates (98.8%) from the cache. On ext4 kache copies or hardlinks instead of cloning, so each worktree's `target/` is about 3.6 GB.
+
+What kache cannot share is the crate being edited. One `app` crate holds about 187k lines, so every edit recompiles it (library, its unit tests and the integration binary, about 50 s each, partly in parallel). Two agents editing at once both pay that, and the 16 cores are the limit: in parallel they took 182 s and 223 s, about the same as one after the other. Splitting `app` into several crates is the next lever if this is still too slow.
+
+## One integration-test binary
+
+All files in `tests/` are modules of one test target, `integration` (`tests/main.rs`, `autotests = false` in `Cargo.toml`). Before, each of the 92 files was its own binary that linked the whole application (350 to 490 MB each, about 35 GB per build).
+
+- `main.rs` has no test harness (`test = false`) and the library has no doctests (`doctest = false`): each cost a full pass per edit.
+- `scripts/check-test-modules.py` (in `make check` and CI) fails when a `tests/*.rs` file is missing from `tests/main.rs`, since such a file would never compile or run.
+- Run one file: `cargo +nightly-2026-11-13 --config .cargo/cranelift.toml test --test integration agenda::`
+- Run one test: add its name after the module, e.g. `agenda::the_board_requires_agenda_view`.
+- A new test file needs a `mod <file>;` line in `tests/main.rs`. To split a long test file, turn `tests/<name>.rs` into `tests/<name>/mod.rs` plus submodules (still one binary, same `mod <name>;` line). Shared helpers live in `tests/common/` and are declared once there; use them with `use crate::common::<helper>;`.
+
+## Seeded test databases
+
+`src/testing.rs` calls `seed_once(crate::seeders::database)`: each test database copy is seeded once when it is built (after each recompile), and every test starts with the demo firm, users, profiles, permissions and court calendar in place. Before, most tests ran that seeder themselves, about 270 ms each, which was 80% of the integration run.
+
+- Don't call `app.seed(seeders::database)` in a test: it is skipped anyway.
+- A test that needs a table without the seeded rows deletes them at its start (see `tests/tjsp_calendar_import.rs`); the deletion rolls back with the test.
+- Reuse seeded rows (firm `gammaro-goncalves`, the TJSP/TRF3/TRT2/STF/STJ courts) instead of creating duplicates.
+- A test that only needs the database scope takes `_: Application`.
+
+## Measured on this machine (16 cores, 31 GB RAM, 2026-12-17)
+
+| | Before: 92 test binaries | After: one test binary |
+|---|---|---|
+| Cold `cargo test --no-run` | 20 min 43 s | 4 min 12 s, 7.3 GB peak RAM |
+| Rebuild after a one-line change in `src/` | not measured | 68 s to 111 s (machine under other load), about 4 GB peak RAM |
+| Build directory size | 172 GB (accumulated across worktrees and toolchains) | 6.6 GB |
+| Full test run (1276 tests) | about 21 min including the build | 2 to 4 min |
+| Integration tests only, 2 threads | 209 s with per-test seeding | 91 s with `seed_once` |
+| `clippy --all-targets` (warm) | not measured | 32 s |
+| Second worktree, cold | waits on the first worktree's lock | 157 s, 98.8% of crates from kache |
+
+## Cranelift limits that matter here
+
+- **Panics abort.** The rustup Cranelift component ships without unwinding support (rustc_codegen_cranelift#1567), so `catch_unwind` does not catch. Code that depends on a caught panic behaves differently in dev than in a release. Tests must not depend on it either: the test-only `NoNetworkGeminiTransport` returns a network error instead of panicking for this reason. A handler panic kills the dev server instead of returning a 500.
+- **Some SIMD intrinsics are missing** (rustc_codegen_cranelift#171), and the gap depends on the CPU: code that picks AVX-512/VAES at run time passes on a machine without them and aborts on one with them (a GitHub runner aborted in `aes`). `.cargo/cranelift.toml` selects portable code for `zmij` (`--cfg miri`), `aes`, `polyval` and `chacha20` (`*_backend="soft"`). If a new crate aborts with `... is not yet supported`, add its portable switch there.
+- A test that fails only under Cranelift is a tooling problem until shown otherwise. `release.yml` runs the whole suite on LLVM before each milestone release.
+
+## Bumping the nightly
+
+Change `nightly-2026-11-13` in `Makefile`, `.github/workflows/ci.yml` and this file together, and run `make check`.

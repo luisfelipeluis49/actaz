@@ -5,7 +5,6 @@ use app::models::{
     ActivityLog, Firm, FirmUser, LegalCase, Permission, Profile, ProfilePermission, StagnationAlert, StagnationRule,
     User,
 };
-use app::seeders;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel::time::civil;
@@ -27,8 +26,7 @@ struct Fixture {
     alert_b: StagnationAlert,
 }
 
-async fn seed(app: &Application) -> laravel::Result<Fixture> {
-    app.seed(seeders::database).await;
+async fn seed() -> laravel::Result<Fixture> {
     let firm_a = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first()
@@ -164,7 +162,7 @@ fn dismiss_path(alert: &StagnationAlert) -> String {
 
 #[laravel::test]
 async fn the_page_needs_login_and_law_cases_view(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
     let outsider = member_with_permissions(&fx.firm_a, &["agenda.view"]).await?;
 
     app.get("/erp/juridico/processos-parados").await.assert_redirect();
@@ -177,7 +175,7 @@ async fn the_page_needs_login_and_law_cases_view(app: Application) -> laravel::R
 
 #[laravel::test]
 async fn mine_lists_the_users_alerts_and_all_lists_every_visible_one(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
 
     app.get("/erp/juridico/processos-parados")
         .acting_as(&fx.lawyer)
@@ -215,7 +213,7 @@ async fn mine_lists_the_users_alerts_and_all_lists_every_visible_one(app: Applic
 
 #[laravel::test]
 async fn sealed_cases_and_other_firms_alerts_are_never_listed(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
 
     app.get("/erp/juridico/processos-parados?scope=all")
         .acting_as(&fx.viewer)
@@ -238,7 +236,7 @@ async fn sealed_cases_and_other_firms_alerts_are_never_listed(app: Application) 
 
 #[laravel::test]
 async fn the_dashboard_shows_the_users_open_alerts(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
     let no_cases = member_with_permissions(&fx.firm_a, &["agenda.view"]).await?;
 
     app.get("/erp")
@@ -272,7 +270,7 @@ async fn the_dashboard_shows_the_users_open_alerts(app: Application) -> laravel:
 
 #[laravel::test]
 async fn the_responsible_lawyer_dismisses_with_a_reason_and_snooze(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
     app.travel_to(
         "2026-06-30T18:00:00Z"
             .parse::<laravel::time::Timestamp>()
@@ -326,7 +324,7 @@ async fn the_responsible_lawyer_dismisses_with_a_reason_and_snooze(app: Applicat
 
 #[laravel::test]
 async fn dismissing_needs_manage_or_being_responsible(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
 
     // The viewer neither manages cases nor is responsible for the case.
     app.post(dismiss_path(&fx.alert_mine))
@@ -357,7 +355,7 @@ async fn dismissing_needs_manage_or_being_responsible(app: Application) -> larav
 
 #[laravel::test]
 async fn other_firms_and_sealed_alerts_return_404(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
     let manager = member_with_permissions(&fx.firm_a, &["law.cases.view", "law.cases.manage"]).await?;
 
     app.post(dismiss_path(&fx.alert_b))
@@ -384,7 +382,7 @@ const RULES: &str = "/erp/juridico/processos-parados/regras";
 
 #[laravel::test]
 async fn rules_need_law_stagnation_manage(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
     let manager = member_with_permissions(&fx.firm_a, &["law.cases.view", "law.cases.manage"]).await?;
 
     app.get(RULES).acting_as(&manager).await.assert_forbidden();
@@ -408,7 +406,7 @@ async fn rules_need_law_stagnation_manage(app: Application) -> laravel::Result<(
 
 #[laravel::test]
 async fn admins_add_update_and_delete_area_overrides(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
 
     for (days, message) in [
         ("6", "Informe no mínimo 7 dias."),
@@ -480,7 +478,7 @@ async fn admins_add_update_and_delete_area_overrides(app: Application) -> larave
 
 #[laravel::test]
 async fn another_firms_rules_return_404(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
     let foreign = create!(StagnationRule {
         firm_id: fx.firm_b.id,
         practice_area: None::<String>,

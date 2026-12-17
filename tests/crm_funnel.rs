@@ -1,13 +1,11 @@
 use app::events::{OpportunityLost, OpportunityStageChanged, OpportunityWon};
 use app::models::{Contact, Firm, FirmUser, LegalCase, Permission, ProfilePermission, User};
-use app::seeders;
 use laravel::testing::prelude::*;
 use laravel::{db, event, model::create};
 
 const BOARD: &str = "/erp/crm/funil";
 
-async fn seeded(app: &Application) -> laravel::Result<(Firm, User, User)> {
-    app.seed(seeders::database).await;
+async fn seeded() -> laravel::Result<(Firm, User, User)> {
     let firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()
@@ -53,7 +51,7 @@ async fn intake(app: &Application, firm_id: i64, user: &User, name: &str) -> lar
 
 #[laravel::test]
 async fn funnel_moves_validate_loss_convert_and_reopen(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = seeded(&app).await?;
+    let (firm, admin, _) = seeded().await?;
     let (contact, opportunity) = intake(&app, firm.id, &admin, "Pessoa de teste").await?;
     let initial = stage(firm.id, "Novo").await?;
     let lost = stage(firm.id, "Perdido").await?;
@@ -153,7 +151,7 @@ async fn funnel_moves_validate_loss_convert_and_reopen(app: Application) -> lara
 
 #[laravel::test]
 async fn funnel_scopes_board_stages_opportunities_and_interactions(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = seeded(&app).await?;
+    let (firm, admin, _) = seeded().await?;
     let foreign_firm = create!(Firm::factory() {}).await?;
     let foreign_admin = create!(User::factory() {}).await?;
     let profile_id = FirmUser::active_in_firm(admin.id, firm.id).await?.unwrap().profile_id;
@@ -230,7 +228,7 @@ async fn funnel_scopes_board_stages_opportunities_and_interactions(app: Applicat
 
 #[laravel::test]
 async fn funnel_roles_and_stage_invariants(app: Application) -> laravel::Result<()> {
-    let (firm, admin, collaborator) = seeded(&app).await?;
+    let (firm, admin, collaborator) = seeded().await?;
     let (_, opportunity) = intake(&app, firm.id, &admin, "Teste de acesso").await?;
     let movement = format!("{BOARD}/oportunidades/{opportunity}/etapa");
     let lost = stage(firm.id, "Perdido").await?;
@@ -311,7 +309,7 @@ async fn funnel_roles_and_stage_invariants(app: Application) -> laravel::Result<
 
 #[laravel::test]
 async fn funnel_public_intake_opens_a_generic_card_in_the_first_open_stage(app: Application) -> laravel::Result<()> {
-    let (firm, _, _) = seeded(&app).await?;
+    let (firm, _, _) = seeded().await?;
     // LGPD art. 6º III: the card title never repeats the requester's subject or description.
     app.post("/chatbot/leads")
         .from("/")
@@ -357,7 +355,7 @@ async fn funnel_public_intake_opens_a_generic_card_in_the_first_open_stage(app: 
 
 #[laravel::test]
 async fn funnel_rejects_foreign_contacts_and_stage_changes_before_validation(app: Application) -> laravel::Result<()> {
-    let (firm, admin, collaborator) = seeded(&app).await?;
+    let (firm, admin, collaborator) = seeded().await?;
     let foreign_firm = create!(Firm::factory() {}).await?;
     let foreign_contact = create!(Contact::factory() { firm_id: foreign_firm.id }).await?;
     let foreign_stage = stage(foreign_firm.id, "Triagem").await?;
@@ -421,7 +419,7 @@ async fn funnel_rejects_foreign_contacts_and_stage_changes_before_validation(app
 
 #[laravel::test]
 async fn funnel_lets_collaborators_move_only_administrative_stages(app: Application) -> laravel::Result<()> {
-    let (firm, admin, collaborator) = seeded(&app).await?;
+    let (firm, admin, collaborator) = seeded().await?;
     let (_, opportunity) = intake(&app, firm.id, &admin, "Agendamento").await?;
     let path = format!("{BOARD}/oportunidades/{opportunity}/etapa");
     let triagem = stage(firm.id, "Triagem").await?;
@@ -484,7 +482,7 @@ async fn funnel_lets_collaborators_move_only_administrative_stages(app: Applicat
 }
 
 #[laravel::test]
-async fn funnel_seeds_default_stages_for_new_firms(_app: Application) -> laravel::Result<()> {
+async fn funnel_seeds_default_stages_for_new_firms(_: Application) -> laravel::Result<()> {
     let firm = create!(Firm::factory() {}).await?;
     let firm_id = firm.id;
     let names = db::query!(
@@ -509,7 +507,7 @@ async fn funnel_seeds_default_stages_for_new_firms(_app: Application) -> laravel
 
 #[laravel::test]
 async fn funnel_rejects_blank_stage_names_and_titles(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = seeded(&app).await?;
+    let (firm, admin, _) = seeded().await?;
     let (contact, opportunity) = intake(&app, firm.id, &admin, "Espaços").await?;
     let novo = stage(firm.id, "Novo").await?;
     app.post(format!("{BOARD}/etapas"))
@@ -582,7 +580,7 @@ async fn revoke_sensitive(app: &Application, user: &User, contact: i64) {
 
 #[laravel::test]
 async fn funnel_reopen_and_revocation_follow_the_facts_not_the_contact_type(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = seeded(&app).await?;
+    let (firm, admin, _) = seeded().await?;
     let novo = stage(firm.id, "Novo").await?;
     let won = stage(firm.id, "Ganho").await?;
     let lost = stage(firm.id, "Perdido").await?;
@@ -720,7 +718,7 @@ async fn funnel_reopen_and_revocation_follow_the_facts_not_the_contact_type(app:
 
 #[laravel::test]
 async fn funnel_logs_opportunity_and_stage_changes_with_ids_only(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = seeded(&app).await?;
+    let (firm, admin, _) = seeded().await?;
     let (contact, intake_card) = intake(&app, firm.id, &admin, "Registro").await?;
     let member = FirmUser::active_in_firm(admin.id, firm.id).await?.unwrap().id;
     let novo = stage(firm.id, "Novo").await?;
@@ -813,7 +811,7 @@ async fn funnel_logs_opportunity_and_stage_changes_with_ids_only(app: Applicatio
 
 #[laravel::test]
 async fn funnel_board_shows_recent_outcomes_and_counts_older_ones(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = seeded(&app).await?;
+    let (firm, admin, _) = seeded().await?;
     let won = stage(firm.id, "Ganho").await?;
     let lost = stage(firm.id, "Perdido").await?;
     let mut cards = Vec::new();
@@ -866,7 +864,7 @@ async fn funnel_board_shows_recent_outcomes_and_counts_older_ones(app: Applicati
 
 #[laravel::test]
 async fn funnel_interactions_resolve_the_opportunity_before_validation(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = seeded(&app).await?;
+    let (firm, admin, _) = seeded().await?;
     let (contact, _) = intake(&app, firm.id, &admin, "Primeiro").await?;
     let (_, other_contacts_card) = intake(&app, firm.id, &admin, "Segundo").await?;
     // AGENTS.md §5.1: an unknown or foreign opportunity answers 404 even when the payload is invalid.
@@ -882,7 +880,7 @@ async fn funnel_interactions_resolve_the_opportunity_before_validation(app: Appl
 
 #[laravel::test]
 async fn funnel_stage_names_are_unique_per_firm_ignoring_case_and_accents(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = seeded(&app).await?;
+    let (firm, admin, _) = seeded().await?;
     let novo = stage(firm.id, "Novo").await?;
     for name in ["triagem", "  REUNIAO ", "Proposta Enviada"] {
         let response = app
@@ -924,7 +922,7 @@ async fn funnel_stage_names_are_unique_per_firm_ignoring_case_and_accents(app: A
 
 #[laravel::test]
 async fn intake_distributes_by_area_and_open_load(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = seeded(&app).await?;
+    let (firm, admin, _) = seeded().await?;
     let firm_id = firm.id;
     db::query!("UPDATE firms SET crm_auto_distribution_enabled = TRUE WHERE id = {firm_id}")
         .update()
@@ -1053,7 +1051,7 @@ async fn intake_distributes_by_area_and_open_load(app: Application) -> laravel::
 
 #[laravel::test]
 async fn distribution_settings_and_candidate_pool_are_firm_scoped(app: Application) -> laravel::Result<()> {
-    let (firm, admin, collaborator) = seeded(&app).await?;
+    let (firm, admin, collaborator) = seeded().await?;
     let firm_id = firm.id;
     let administrator = FirmUser::active_in_firm(admin.id, firm_id).await?.unwrap();
     let other = create!(Firm::factory() {}).await?;

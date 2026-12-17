@@ -7,7 +7,7 @@ fn args(list: &[&str]) -> Vec<String> {
 }
 
 #[laravel::test]
-async fn the_test_database_role_query_returns_a_row_that_feeds_the_decision(_app: Application) -> laravel::Result<()> {
+async fn the_test_database_role_query_returns_a_row_that_feeds_the_decision(_: Application) -> laravel::Result<()> {
     let role = db_role_check::current_role()
         .await?
         .expect("pg_roles has a row for current_user");
@@ -19,7 +19,7 @@ async fn the_test_database_role_query_returns_a_row_that_feeds_the_decision(_app
 }
 
 #[laravel::test]
-async fn nothing_is_enforced_for_local_testing_or_console_commands(_app: Application) -> laravel::Result<()> {
+async fn nothing_is_enforced_for_local_testing_or_console_commands(_: Application) -> laravel::Result<()> {
     for env in [Environment::Local, Environment::Testing] {
         assert_eq!(db_role_check::run(env, &args(&["serve"])).await?, Outcome::Skipped);
     }
@@ -31,6 +31,6 @@ async fn nothing_is_enforced_for_local_testing_or_console_commands(_app: Applica
 }
 
 #[laravel::test]
-async fn the_booted_hook_does_not_stop_the_testing_app(_app: Application) -> laravel::Result<()> {
+async fn the_booted_hook_does_not_stop_the_testing_app(_: Application) -> laravel::Result<()> {
     db_role_check::boot_check().await
 }

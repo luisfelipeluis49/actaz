@@ -1,0 +1,29 @@
+# Dev and test builds: Cranelift for every crate (nightly). Use through `make dev-*`, or
+# `cargo +nightly-2026-11-13 --config .cargo/cranelift.toml <cmd>`.
+[unstable]
+codegen-backend = true
+profile-rustflags = true
+
+[profile.dev]
+codegen-backend = "cranelift"
+
+[profile.test]
+codegen-backend = "cranelift"
+
+# zmij (serde_json's float formatter) uses `_mm_mulhi_epu16`, which Cranelift does not implement
+# (rustc_codegen_cranelift#171) and which aborts on the first f32 written. `cfg(miri)` selects
+# zmij's portable scalar path instead; nothing else in zmij reads it.
+[profile.dev.package.zmij]
+rustflags = ["--cfg", "miri"]
+
+# RustCrypto crates pick AVX-512/VAES/VPCLMULQDQ code at run time on CPUs that have it (CI runners
+# do), and Cranelift lacks those intrinsics (`llvm.x86.aesni.aesdec.512` aborted a CI run). Their
+# portable backends keep dev and CI independent of the CPU. Releases (LLVM) are unaffected.
+[profile.dev.package.aes]
+rustflags = ["--cfg", 'aes_backend="soft"']
+
+[profile.dev.package.polyval]
+rustflags = ["--cfg", 'polyval_backend="soft"']
+
+[profile.dev.package.chacha20]
+rustflags = ["--cfg", 'chacha20_backend="soft"']

@@ -13,7 +13,6 @@ use app::models::domicilio::{
 use app::models::{
     Contact, Deadline, Firm, FirmUser, LegalCase, Profile, Publication, PublicationDeadline, Task, User,
 };
-use app::seeders;
 use app::services::domicilio::DomicilioApi;
 use app::services::domicilio::fake::{FakeCall, FakeDomicilioApi};
 use app::services::domicilio::sync::sync_all;
@@ -53,7 +52,6 @@ async fn seeded_user(email: &str) -> laravel::Result<User> {
 /// Firm A with a ready client company (complete checklist, credentials, the autonomous lawyer as representative)
 /// and a case; firm B with its own administrator. The fake API is swapped in.
 async fn world(app: &Application) -> laravel::Result<World> {
-    app.seed(seeders::database).await;
     let fake = Arc::new(FakeDomicilioApi::default());
     app.swap_as(Arc::clone(&fake) as Arc<dyn DomicilioApi>);
 
