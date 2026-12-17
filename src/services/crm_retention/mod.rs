@@ -2,7 +2,7 @@ use laravel::db::{self, Transaction, query};
 use laravel::time::civil::Date;
 
 use crate::models::Firm;
-use crate::services::retention;
+use crate::services::{crm_funnel, retention};
 use crate::support::civil_periods::add_months_cc132;
 
 mod conflict;
@@ -10,7 +10,7 @@ mod process;
 
 pub use conflict::ConflictRecord;
 use conflict::audit;
-use process::{enable_erasure, lock_contact, lock_linked_cases, process, restore_erasure};
+use process::{enable_erasure, process, restore_erasure};
 
 #[derive(Clone, Copy, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -238,4 +238,31 @@ pub async fn sweep_firm(firm_id: i64, today: Date) -> laravel::Result<u64> {
     })
     .await?;
     Ok(changed)
+}
+
+async fn lock_contact(tx: &mut Transaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<bool> {
+    crm_funnel::lock_funnel(tx, firm_id).await?;
+    Ok(tx
+        .query("SELECT id FROM contacts WHERE firm_id = $1 AND id = $2 FOR UPDATE")
+        .bind(firm_id)
+        .bind(contact_id)
+        .scalar::<i64>()
+        .await?
+        .is_some())
+}
+
+async fn lock_linked_cases(firm_id: i64, contact_id: i64) -> laravel::Result<bool> {
+    // A case edit can hold a case lock before changing its contact. Defer the contact if that edit is active.
+    Ok(query!(
+        "SELECT count(*) = (
+             SELECT count(*) FROM legal_cases WHERE firm_id = {firm_id} AND contact_id = {contact_id}
+         )
+         FROM (
+             SELECT id FROM legal_cases WHERE firm_id = {firm_id} AND contact_id = {contact_id}
+             ORDER BY id FOR SHARE SKIP LOCKED
+         ) locked"
+    )
+    .scalar::<bool>()
+    .await?
+    .unwrap_or(false))
 }

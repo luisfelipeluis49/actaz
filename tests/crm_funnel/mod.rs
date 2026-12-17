@@ -2,6 +2,8 @@ use app::models::{Contact, Firm, User};
 use laravel::db;
 use laravel::testing::prelude::*;
 
+use crate::common::crm::stage;
+
 mod board;
 mod distribution;
 mod intake;
@@ -23,15 +25,6 @@ async fn seeded() -> laravel::Result<(Firm, User, User)> {
         .first_or_fail()
         .await?;
     Ok((firm, admin, collaborator))
-}
-
-async fn stage(firm_id: i64, name: &str) -> laravel::Result<i64> {
-    Ok(
-        db::query!("SELECT id FROM funnel_stages WHERE firm_id = {firm_id} AND name = {name}")
-            .scalar::<i64>()
-            .await?
-            .unwrap(),
-    )
 }
 
 async fn intake(app: &Application, firm_id: i64, user: &User, name: &str) -> laravel::Result<(i64, i64)> {

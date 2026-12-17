@@ -1,37 +1,8 @@
-use laravel::db::{Transaction, query};
+use laravel::db::query;
 use laravel::time::civil::Date;
-
-use crate::services::crm_funnel;
 
 use super::Basis;
 use super::conflict::{audit, keep_client_conflict, keep_conflict};
-
-pub(super) async fn lock_contact(tx: &mut Transaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<bool> {
-    crm_funnel::lock_funnel(tx, firm_id).await?;
-    Ok(tx
-        .query("SELECT id FROM contacts WHERE firm_id = $1 AND id = $2 FOR UPDATE")
-        .bind(firm_id)
-        .bind(contact_id)
-        .scalar::<i64>()
-        .await?
-        .is_some())
-}
-
-pub(super) async fn lock_linked_cases(firm_id: i64, contact_id: i64) -> laravel::Result<bool> {
-    // A case edit can hold a case lock before changing its contact. Defer the contact if that edit is active.
-    Ok(query!(
-        "SELECT count(*) = (
-             SELECT count(*) FROM legal_cases WHERE firm_id = {firm_id} AND contact_id = {contact_id}
-         )
-         FROM (
-             SELECT id FROM legal_cases WHERE firm_id = {firm_id} AND contact_id = {contact_id}
-             ORDER BY id FOR SHARE SKIP LOCKED
-         ) locked"
-    )
-    .scalar::<bool>()
-    .await?
-    .unwrap_or(false))
-}
 
 pub(super) async fn process(
     firm_id: i64,

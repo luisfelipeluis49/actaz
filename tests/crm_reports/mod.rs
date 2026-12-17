@@ -1,26 +1,13 @@
-use app::models::{Contact, Firm, User};
+use app::models::Contact;
 use laravel::db::query;
 use laravel::model::create;
+
+use crate::common::crm::{seed, user};
 
 mod privacy;
 mod rollups;
 
 const PATH: &str = "/erp/crm/relatorios";
-
-async fn seed() -> laravel::Result<i64> {
-    Ok(Firm::query()
-        .filter(Firm::slug.eq("gammaro-goncalves"))
-        .first_or_fail()
-        .await?
-        .id)
-}
-
-async fn user(login: &str) -> laravel::Result<User> {
-    User::query()
-        .filter(User::email.eq(format!("{login}@gammarogoncalves.com.br")))
-        .first_or_fail()
-        .await
-}
 
 /// The membership id of a seeded user in one firm (the responsible member of an opportunity).
 async fn membership(firm_id: i64, login: &str) -> laravel::Result<i64> {

@@ -3,6 +3,8 @@ use laravel::testing::prelude::*;
 use laravel::{db, model::create};
 use serde_json::Value;
 
+use crate::common::crm::stage;
+
 mod assistant;
 mod supervisors;
 
@@ -111,13 +113,4 @@ async fn last_activity(firm_id: i64, action: &str, subject_id: i64) -> laravel::
     .await?
     .expect("activity row");
     Ok(serde_json::from_str(&raw).expect("metadata is JSON"))
-}
-
-async fn stage(firm_id: i64, name: &str) -> laravel::Result<i64> {
-    Ok(
-        db::query!("SELECT id FROM funnel_stages WHERE firm_id = {firm_id} AND name = {name}")
-            .scalar::<i64>()
-            .await?
-            .unwrap(),
-    )
 }

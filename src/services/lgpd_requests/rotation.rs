@@ -1,9 +1,30 @@
 use laravel::crypt::{self, Encrypted};
-use laravel::db::{self, FromRow};
+use laravel::db::{self, FromRow, Transaction};
 use laravel::time::civil::Date;
 
-use super::{enable_crm_erasure_in, enable_key_rotation_in, restore_crm_erasure_in, restore_key_rotation_in};
+use super::{enable_crm_erasure_in, restore_crm_erasure_in};
 use crate::services::{retention, vault};
+
+async fn enable_key_rotation_in(tx: &mut Transaction<'_>) -> laravel::Result<String> {
+    let previous = tx
+        .query("SELECT current_setting('actaz.lgpd_key_rotation', true)")
+        .scalar::<Option<String>>()
+        .await?
+        .flatten()
+        .unwrap_or_default();
+    tx.query("SELECT set_config('actaz.lgpd_key_rotation', 'on', true)")
+        .select_one()
+        .await?;
+    Ok(previous)
+}
+
+async fn restore_key_rotation_in(tx: &mut Transaction<'_>, previous: &str) -> laravel::Result<()> {
+    tx.query("SELECT set_config('actaz.lgpd_key_rotation', $1, true)")
+        .bind(previous)
+        .select_one()
+        .await?;
+    Ok(())
+}
 
 #[derive(FromRow)]
 struct RequestRotationRow {

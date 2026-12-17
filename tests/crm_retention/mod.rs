@@ -1,26 +1,14 @@
-use app::models::{Contact, Firm, LegalCase, User};
+use app::models::{Contact, LegalCase};
 use laravel::testing::prelude::*;
 use laravel::{db::query, model::create};
+
+use crate::common::crm::seed;
+use crate::common::crm::user as member;
 
 mod clients;
 mod conflict_records;
 mod leads;
 mod rules;
-
-async fn seed() -> laravel::Result<i64> {
-    Ok(Firm::query()
-        .filter(Firm::slug.eq("gammaro-goncalves"))
-        .first_or_fail()
-        .await?
-        .id)
-}
-
-async fn member(login: &str) -> laravel::Result<User> {
-    User::query()
-        .filter(User::email.eq(format!("{login}@gammarogoncalves.com.br")))
-        .first_or_fail()
-        .await
-}
 
 async fn contact(firm_id: i64, status: &str) -> laravel::Result<(i64, i64)> {
     let id = create!(Contact::factory() { firm_id: firm_id, name: "Pessoa de Teste" })

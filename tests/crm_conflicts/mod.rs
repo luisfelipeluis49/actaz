@@ -1,6 +1,8 @@
 use app::models::{Contact, Firm, User};
 use laravel::{db, model::create};
 
+use crate::common::crm::user;
+
 mod clearance;
 mod limits;
 mod matching;
@@ -16,13 +18,6 @@ async fn seeded() -> laravel::Result<(Firm, User, User, User)> {
         user("autonomo").await?,
         user("colaborador").await?,
     ))
-}
-
-async fn user(login: &str) -> laravel::Result<User> {
-    User::query()
-        .filter(User::email.eq(format!("{login}@gammarogoncalves.com.br")))
-        .first_or_fail()
-        .await
 }
 
 async fn opportunity(firm_id: i64, name: &str) -> laravel::Result<(Contact, i64)> {

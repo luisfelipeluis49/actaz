@@ -1,17 +1,12 @@
-use app::models::{Contact, Firm, User};
+use app::models::{Contact, User};
 use laravel::testing::prelude::*;
 use laravel::testing::{TestRequest, TestResponse};
 
+use crate::common::crm::seed;
+use crate::common::crm::user as member;
+
 mod dedupe;
 mod merge;
-
-async fn seed() -> laravel::Result<i64> {
-    Ok(Firm::query()
-        .filter(Firm::slug.eq("gammaro-goncalves"))
-        .first_or_fail()
-        .await?
-        .id)
-}
 
 fn submission(app: &Application, email: &str, phone: &str, consent: &str) -> TestRequest {
     app.post("/contato")
@@ -34,13 +29,6 @@ fn submission(app: &Application, email: &str, phone: &str, consent: &str) -> Tes
 async fn contact(firm_id: i64, email: &str) -> laravel::Result<Contact> {
     Contact::query()
         .filter(Contact::firm_id.eq(firm_id) & Contact::email.eq(email))
-        .first_or_fail()
-        .await
-}
-
-async fn member(login: &str) -> laravel::Result<User> {
-    User::query()
-        .filter(User::email.eq(format!("{login}@gammarogoncalves.com.br")))
         .first_or_fail()
         .await
 }
