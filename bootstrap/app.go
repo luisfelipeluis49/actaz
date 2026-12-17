@@ -31,7 +31,7 @@ var registerHooksOnce sync.Once
 func Options() laravel.Options {
 	registerHooks()
 	return laravel.Options{
-		Routes:     laravel.Routes{Web: routes.Web, Health: "/up"},
+		Routes:     laravel.Routes{Web: routes.Web, API: routes.API, Health: "/up"},
 		Views:      resources.Views,
 		Middleware: middleware,
 		Configure:  configureDisks,

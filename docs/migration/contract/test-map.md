@@ -36,19 +36,19 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 
 | file | line | test | module | kind | also | Go target |
 |---|---|---|---|---|---|---|
-| `src/config/filesystems.rs` | 125 | `site_assets_default_to_local_disk` | PLATFORM | domain |  | |
-| `src/config/filesystems.rs` | 136 | `site_assets_use_s3_when_driver_is_s3` | PLATFORM | domain |  | |
-| `src/config/filesystems.rs` | 143 | `vault_uses_s3_when_driver_is_s3` | PLATFORM | domain |  | |
-| `src/config/filesystems.rs` | 160 | `laravel_cloud_bucket_wins_over_variables` | PLATFORM | domain |  | |
-| `src/config/filesystems.rs` | 171 | `warning_lists_local_durable_disks` | PLATFORM | domain |  | |
-| `src/config/filesystems.rs` | 177 | `warning_is_empty_for_s3_disks` | PLATFORM | domain |  | |
-| `src/config/filesystems.rs` | 188 | `warning_reports_only_the_local_disk_when_vault_is_a_cloud_bucket` | PLATFORM | domain |  | |
+| `src/config/filesystems.rs` | 125 | `site_assets_default_to_local_disk` | PLATFORM | domain |  | `bootstrap/disks_test.go::TestSiteAssetsDefaultToLocalDisk` |
+| `src/config/filesystems.rs` | 136 | `site_assets_use_s3_when_driver_is_s3` | PLATFORM | domain |  | `bootstrap/disks_test.go::TestSiteAssetsUseS3WhenDriverIsS3` |
+| `src/config/filesystems.rs` | 143 | `vault_uses_s3_when_driver_is_s3` | PLATFORM | domain |  | `bootstrap/disks_test.go::TestVaultUsesS3WhenDriverIsS3` |
+| `src/config/filesystems.rs` | 160 | `laravel_cloud_bucket_wins_over_variables` | PLATFORM | domain |  | `bootstrap/disks_test.go::TestLaravelCloudBucketWinsOverVariables` |
+| `src/config/filesystems.rs` | 171 | `warning_lists_local_durable_disks` | PLATFORM | domain |  | `bootstrap/disks_test.go::TestWarningListsLocalDurableDisks` |
+| `src/config/filesystems.rs` | 177 | `warning_is_empty_for_s3_disks` | PLATFORM | domain |  | `bootstrap/disks_test.go::TestWarningIsEmptyForS3Disks` |
+| `src/config/filesystems.rs` | 188 | `warning_reports_only_the_local_disk_when_vault_is_a_cloud_bucket` | PLATFORM | domain |  | `bootstrap/disks_test.go::TestWarningReportsOnlyTheLocalDiskWhenVaultIsACloudBucket` |
 | `src/http/handlers/law/vault.rs` | 1031 | `a_linked_document_is_skipped_when_case_recheck_denies_visibility` | DOCS | domain |  | `handlers/vault/vault_test.go::TestALinkedDocumentIsSkippedWhenCaseRecheckDeniesVisibility` |
 | `src/http/handlers/signature_webhooks.rs` | 58 | `the_callback_secret_is_never_in_the_logged_target` | DOCS | domain |  | `handlers/webhooks/signatures_test.go::TestTheCallbackSecretIsNeverInTheLoggedTarget` |
 | `src/http/handlers/site.rs` | 284 | `json_ld_escapes_html_significant_characters` | SITE | domain |  | http/pages/seo_test.go::TestJSONLDEscapesHTMLSignificantCharacters |
 | `src/http/handlers/site.rs` | 291 | `placeholder_phone_numbers_are_not_public_metadata` | SITE | domain |  | http/pages/seo_test.go::TestPlaceholderPhoneNumbersAreNotPublicMetadata |
-| `src/http/middleware/mod.rs` | 124 | `secure_upload_accepts_a_header_token_without_fetch_site` | PLATFORM | domain |  | |
-| `src/http/middleware/mod.rs` | 135 | `xsrf_header_decrypts_only_with_its_cookie_name_binding` | PLATFORM | domain |  | |
+| `src/http/middleware/mod.rs` | 124 | `secure_upload_accepts_a_header_token_without_fetch_site` | PLATFORM | domain |  | `tests/feature/docs_vault_test.go::TestSecureUploadAcceptsAHeaderTokenWithoutAValidFetchSite` |
+| `src/http/middleware/mod.rs` | 135 | `xsrf_header_decrypts_only_with_its_cookie_name_binding` | PLATFORM | domain |  | `tests/feature/platform_secureupload_test.go::TestXsrfHeaderDecryptsOnlyWithItsCookieNameBinding` |
 | `src/jobs/import_publications.rs` | 60 | `runs_only_in_the_three_oclock_hour_in_sao_paulo` | LAW-PUBS | domain |  | `tests/feature/publications_import_run_test.go::TestTheImportRunsOnlyInTheThreeOClockHourInSaoPaulo` |
 | `src/models/deadline_workflow.rs` | 428 | `every_status_and_action_pair_follows_the_table` | LAW-DEADLINES | domain |  | `models/deadline_workflow_test.go::TestEveryStatusAndActionPairFollowsTheTable` |
 | `src/models/deadline_workflow.rs` | 452 | `completed_is_terminal_and_filed_cannot_be_reassigned` | LAW-DEADLINES | domain |  | `models/deadline_workflow_test.go::TestCompletedIsTerminalAndFiledCannotBeReassigned` |
@@ -63,10 +63,10 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `src/services/crm_conflicts/matching.rs` | 92 | `identifiers_match_even_when_names_differ` | CRM | domain |  | `services/crmconflicts/matching_test.go::TestIdentifiersMatchEvenWhenNamesDiffer` |
 | `src/services/crm_conflicts/matching.rs` | 102 | `sealed_name_similarity_obeys_the_postgres_threshold` | CRM | domain |  | `services/crmconflicts/matching_test.go::TestSealedNameSimilarityObeysThePostgresThreshold` |
 | `src/services/crm_conflicts/mod.rs` | 609 | `sealing_after_candidate_load_redacts_before_disclosure` | CRM | domain |  | `services/crmconflicts/disclose_test.go::TestSealingAfterCandidateLoadRedactsBeforeDisclosure` |
-| `src/services/db_role_check.rs` | 143 | `all_sixteen_attribute_combinations_have_a_verdict` | PLATFORM | domain |  | |
-| `src/services/db_role_check.rs` | 150 | `named_cases` | PLATFORM | domain |  | |
-| `src/services/db_role_check.rs` | 164 | `only_serving_counts_as_http` | PLATFORM | domain |  | |
-| `src/services/db_role_check.rs` | 174 | `enforced_only_in_production_while_serving` | PLATFORM | domain |  | |
+| `src/services/db_role_check.rs` | 143 | `all_sixteen_attribute_combinations_have_a_verdict` | PLATFORM | domain |  | `services/dbrolecheck/dbrolecheck_test.go::TestAllSixteenAttributeCombinationsHaveAVerdict` |
+| `src/services/db_role_check.rs` | 150 | `named_cases` | PLATFORM | domain |  | `services/dbrolecheck/dbrolecheck_test.go::TestNamedCases` |
+| `src/services/db_role_check.rs` | 164 | `only_serving_counts_as_http` | PLATFORM | domain |  | `services/dbrolecheck/dbrolecheck_test.go::TestOnlyServingCountsAsHTTP` |
+| `src/services/db_role_check.rs` | 174 | `enforced_only_in_production_while_serving` | PLATFORM | domain |  | `services/dbrolecheck/dbrolecheck_test.go::TestEnforcedOnlyInProductionWhileServing` |
 | `src/services/document_templates/fields.rs` | 253 | `masks_documents_to_last_four` | DOCS | domain | `services/doctemplates/fields_test.go` | `TestMasksDocumentsToLastFour` |
 | `src/services/document_templates/fields.rs` | 258 | `catalogue_names_are_unique_and_known` | DOCS | domain | `services/doctemplates/fields_test.go` | `TestCatalogueNamesAreUniqueAndKnown` |
 | `src/services/document_templates/grammar.rs` | 254 | `parses_fields_conditionals_and_clause_refs` | DOCS | domain | `services/doctemplates/grammar_test.go` | `TestParsesFieldsConditionalsAndClauseRefs` |
@@ -145,7 +145,7 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `src/services/rag/extract.rs` | 325 | `extracts_plain_text_and_skips_images` | AGENTS | domain |  | |
 | `src/services/rag/extract.rs` | 335 | `extracts_uncompressed_pdf_text_and_skips_image_only_pdf` | AGENTS | domain |  | |
 | `src/services/rag/extract.rs` | 348 | `extracts_docx_with_data_descriptor_via_central_directory` | AGENTS | domain |  | |
-| `src/services/retention.rs` | 652 | `five_years_is_civil_arithmetic` | PLATFORM | domain |  | |
+| `src/services/retention.rs` | 652 | `five_years_is_civil_arithmetic` | PLATFORM | domain |  | `services/retention/periods_test.go::TestFiveYearsIsCivilArithmetic` |
 | `src/services/signing/zapsign.rs` | 221 | `only_https_zapsign_and_s3_hosts_are_fetched` | DOCS | domain |  | `support/signingapi/zapsign_test.go::TestOnlyHttpsZapSignAndS3HostsAreFetched` |
 | `src/services/signing/zapsign.rs` | 247 | `download_stops_at_the_cap` | DOCS | domain |  | `support/signingapi/zapsign_test.go::TestDownloadStopsAtTheCap` |
 | `src/services/site_theme.rs` | 620 | `default_theme_matches_figma_tokens` | SITE | domain |  | support/sitetheme/sitetheme_test.go::TestTheDefaultThemeMatchesTheFigmaTokens |
@@ -168,10 +168,10 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `src/services/timesheets.rs` | 172 | `strict_duration_formats_and_bounds` | ADM-BILLING | domain |  | |
 | `src/services/timesheets.rs` | 189 | `half_up_amount_rounding_uses_integer_math` | ADM-BILLING | domain |  | |
 | `src/services/timesheets.rs` | 196 | `csv_cells_escape_formula_prefixes_and_quotes` | ADM-BILLING | domain |  | |
-| `src/support/br_documents.rs` | 89 | `validates_cpf_check_digits` | PLATFORM | domain |  | |
-| `src/support/br_documents.rs` | 99 | `validates_cnpj_check_digits` | PLATFORM | domain |  | |
-| `src/support/br_phone.rs` | 40 | `accepts_the_67_geographic_ddds_and_rejects_unassigned_codes` | PLATFORM | domain |  | |
-| `src/support/br_phone.rs` | 53 | `normalizes_domestic_and_international_numbers` | PLATFORM | domain |  | |
+| `src/support/br_documents.rs` | 89 | `validates_cpf_check_digits` | PLATFORM | domain |  | `support/brdocuments/brdocuments_test.go::TestValidatesCPFCheckDigits` |
+| `src/support/br_documents.rs` | 99 | `validates_cnpj_check_digits` | PLATFORM | domain |  | `support/brdocuments/brdocuments_test.go::TestValidatesCNPJCheckDigits` |
+| `src/support/br_phone.rs` | 40 | `accepts_the_67_geographic_ddds_and_rejects_unassigned_codes` | PLATFORM | domain |  | `support/brphone/brphone_test.go::TestOnlyTheGeographicAreaCodesAreAccepted` |
+| `src/support/br_phone.rs` | 53 | `normalizes_domestic_and_international_numbers` | PLATFORM | domain |  | `support/brphone/brphone_test.go::TestNormalizesDomesticAndInternationalNumbers` |
 | `src/support/civil_periods.rs` | 27 | `civil_periods` | LAW-DEADLINES | domain |  | `support/deadlines/deadline_engine_test.go::TestAddMonthsUsesTheNextDayWhenTheDayNumberIsMissing` |
 | `src/support/cnj.rs` | 143 | `accepts_valid_masked_numbers_res_cnj_65_2008_anexo_viii_item_vi` | LAW-CASES | domain |  | `support/cnj/cnj_test.go::TestAcceptsValidMaskedNumbersResCnj652008AnexoVIIIItemVI` |
 | `src/support/cnj.rs` | 151 | `normalizes_unmasked_digits_to_the_art_1_mask` | LAW-CASES | domain |  | `support/cnj/cnj_test.go::TestNormalizesUnmaskedDigitsToTheArt1Mask` |
@@ -179,14 +179,14 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `src/support/cnj.rs` | 163 | `rejects_wrong_check_digits_anexo_viii_item_vi` | LAW-CASES | domain |  | `support/cnj/cnj_test.go::TestRejectsWrongCheckDigitsAnexoVIIIItemVI` |
 | `src/support/cnj.rs` | 176 | `rejects_malformed_layouts_art_1` | LAW-CASES | domain |  | `support/cnj/cnj_test.go::TestRejectsMalformedLayoutsArt1` |
 | `src/support/cnj.rs` | 194 | `computes_check_digits_per_anexo_viii_items_ii_to_iv` | LAW-CASES | domain |  | `support/cnj/cnj_test.go::TestComputesCheckDigitsPerAnexoVIIIItemsIIToIV` |
-| `src/support/money.rs` | 81 | `parses_pt_br_amounts_into_cents` | PLATFORM | domain | `support/money/money_test.go::TestParsesPtBrAmountsIntoCents` |  |
-| `src/support/money.rs` | 91 | `rejects_ambiguous_or_invalid_amounts` | PLATFORM | domain | `support/money/money_test.go::TestRejectsAmbiguousOrInvalidAmounts` |  |
-| `src/support/money.rs` | 100 | `formats_cents_round_trip` | PLATFORM | domain | `support/money/money_test.go::TestFormatsCentsRoundTrip` |  |
-| `src/support/oab.rs` | 63 | `there_are_27_sections_one_per_state_and_the_federal_district` | PLATFORM | domain |  | |
-| `src/support/oab.rs` | 72 | `normalizes_numbers_for_matching` | PLATFORM | domain |  | |
-| `src/support/oab.rs` | 85 | `keeps_the_registration_suffix_seen_in_djen` | PLATFORM | domain |  | |
-| `src/support/oab.rs` | 100 | `normalizes_the_formats_seen_in_the_djen_sample` | PLATFORM | domain |  | |
-| `src/support/oab.rs` | 118 | `normalizes_sections` | PLATFORM | domain |  | |
+| `src/support/money.rs` | 81 | `parses_pt_br_amounts_into_cents` | PLATFORM | domain |  | `support/money/money_test.go::TestParsesPtBrAmountsIntoCents` |
+| `src/support/money.rs` | 91 | `rejects_ambiguous_or_invalid_amounts` | PLATFORM | domain |  | `support/money/money_test.go::TestRejectsAmbiguousOrInvalidAmounts` |
+| `src/support/money.rs` | 100 | `formats_cents_round_trip` | PLATFORM | domain |  | `support/money/money_test.go::TestFormatsCentsRoundTrip` |
+| `src/support/oab.rs` | 63 | `there_are_27_sections_one_per_state_and_the_federal_district` | PLATFORM | domain |  | `support/oab/oab_test.go::TestThereAre27SectionsOnePerStateAndTheFederalDistrict` |
+| `src/support/oab.rs` | 72 | `normalizes_numbers_for_matching` | PLATFORM | domain |  | `support/oab/oab_test.go::TestNormalizesNumbersForMatching` |
+| `src/support/oab.rs` | 85 | `keeps_the_registration_suffix_seen_in_djen` | PLATFORM | domain |  | `support/oab/oab_test.go::TestKeepsTheRegistrationSuffixSeenInDjen` |
+| `src/support/oab.rs` | 100 | `normalizes_the_formats_seen_in_the_djen_sample` | PLATFORM | domain |  | `support/oab/oab_test.go::TestNormalizesTheFormatsSeenInTheDjenSample` |
+| `src/support/oab.rs` | 118 | `normalizes_sections` | PLATFORM | domain |  | `support/oab/oab_test.go::TestNormalizesSections` |
 | `src/support/tribunals.rs` | 48 | `maps_state_courts_by_alphabetical_state_order` | LAW-PUBS | domain |  | `support/tribunals/tribunals_test.go::TestMapsStateCourtsByAlphabeticalStateOrder` |
 | `src/support/tribunals.rs` | 59 | `maps_federal_labour_electoral_military_and_superior_courts` | LAW-PUBS | domain |  | `support/tribunals/tribunals_test.go::TestMapsFederalLabourElectoralMilitaryAndSuperiorCourts` |
 | `tests/agenda.rs` | 121 | `each_area_route_opens_the_shared_board_with_its_area_preselected` | AGENDA | contract |  | `tests/feature/agenda_board_test.go::TestEachAreaRouteOpensTheSharedBoardWithItsAreaPreselected` |
@@ -245,7 +245,7 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/agent_runtime.rs` | 3722 | `subtask_retry_dedupes_proposals_and_caps_proposals_and_tool_calls` | AGENTS | domain |  | |
 | `tests/agent_runtime.rs` | 3819 | `session_show_redacts_run_when_case_access_is_revoked_or_sealed` | AGENTS | contract |  | |
 | `tests/agent_runtime.rs` | 3970 | `concurrent_record_proposal_dedupes_and_enforces_cap` | AGENTS | domain |  | |
-| `tests/api.rs` | 4 | `the_api_reports_laravels_version` | PLATFORM | contract |  | |
+| `tests/api.rs` | 4 | `the_api_reports_laravels_version` | PLATFORM | contract |  | `tests/feature/platform_api_test.go::TestTheApiReportsLaravelsVersion` |
 | `tests/caderno_reconciliation.rs` | 127 | `imports_only_what_the_targeted_queries_missed_and_discards_the_rest` | LAW-PUBS | domain |  | `tests/feature/caderno_reconciliation_test.go::TestImportsOnlyWhatTheTargetedQueriesMissedAndDiscardsTheRest` |
 | `tests/caderno_reconciliation.rs` | 177 | `a_caderno_copy_never_revises_an_already_imported_publication` | LAW-PUBS | domain |  | `tests/feature/caderno_reconciliation_test.go::TestACadernoCopyNeverRevisesAnAlreadyImportedPublication` |
 | `tests/caderno_reconciliation.rs` | 192 | `a_hash_mismatch_imports_nothing` | LAW-PUBS | domain |  | `tests/feature/caderno_reconciliation_test.go::TestAHashMismatchImportsNothing` |
@@ -292,7 +292,7 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/client_portal.rs` | 489 | `document_request_upload_and_validation` | CRM | IDOR, contract | `tests/feature/crm_client_portal_test.go::TestPortalDocumentRequestUploadAndValidation` | |
 | `tests/client_portal.rs` | 591 | `portal_audit_sweep_erasure_and_rotation` | CRM | contract | `tests/feature/crm_client_portal_test.go::TestPortalAuditSweepErasureAndRotation` | |
 | `tests/client_portal.rs` | 680 | `changing_case_contact_id_resets_portal_visibility_and_ignores_xff` | CRM | contract | `tests/feature/crm_client_portal_test.go::TestChangingCaseContactIdResetsPortalVisibilityAndIgnoresXff` | |
-| `tests/column_encryption_binding.rs` | 29 | `current_behaviour_column_encryption_has_no_aad` | PLATFORM | domain |  | |
+| `tests/column_encryption_binding.rs` | 29 | `current_behaviour_column_encryption_has_no_aad` | PLATFORM | domain |  | `support/sealed/tamper_test.go::TestColumnCiphertextIsNotBoundToFirmOrColumn` |
 | `tests/confidentiality_lgpd.rs` | 153 | `confidentiality_levels_visibility_lowering_and_sealed_isolation` | PLATFORM | IDOR | 422 | |
 | `tests/confidentiality_lgpd.rs` | 268 | `vault_confidential_visibility_and_access_logging` | PLATFORM | IDOR |  | |
 | `tests/confidentiality_lgpd.rs` | 323 | `break_glass_request_sod_approval_expiry_and_sigiloso_refusal` | PLATFORM | RBAC 403 | IDOR | |
@@ -470,8 +470,8 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/crm_supervision.rs` | 789 | `assignment_to_an_opportunity_of_another_firm_is_not_found` | CRM | IDOR |  | `tests/feature/crm_supervision_test.go::TestAssignmentToAnOpportunityOfAnotherFirmIsNotFound` |
 | `tests/crm_supervision.rs` | 823 | `assistant_cannot_move_a_card_out_of_a_terminal_stage` | CRM | RBAC 403 |  | `tests/feature/crm_supervision_test.go::TestAssistantCannotMoveACardOutOfATerminalStage` |
 | `tests/crm_supervision.rs` | 847 | `database_rejects_cross_firm_supervisors_and_missing_supervision_kind` | CRM | domain |  | `tests/feature/crm_supervision_test.go::TestDatabaseRejectsCrossFirmSupervisorsAndMissingSupervisionKind` |
-| `tests/db_role_check.rs` | 10 | `the_test_database_role_query_returns_a_row_that_feeds_the_decision` | PLATFORM | domain |  | |
-| `tests/db_role_check.rs` | 22 | `nothing_is_enforced_for_local_testing_or_console_commands` | PLATFORM | domain |  | |
+| `tests/db_role_check.rs` | 10 | `the_test_database_role_query_returns_a_row_that_feeds_the_decision` | PLATFORM | domain |  | `tests/feature/platform_db_role_test.go::TestTheTestDatabaseRoleQueryReturnsARowThatFeedsTheDecision` |
+| `tests/db_role_check.rs` | 22 | `nothing_is_enforced_for_local_testing_or_console_commands` | PLATFORM | domain |  | `tests/feature/platform_db_role_test.go::TestNothingIsEnforcedForLocalTestingOrConsoleCommands` |
 | `tests/db_role_check.rs` | 34 | `the_booted_hook_does_not_stop_the_testing_app` | PLATFORM | domain |  | |
 | `tests/deadline_engine.rs` | 74 | `procedural_deadlines_on_the_national_calendar` | LAW-DEADLINES | domain | `support/deadlines/deadline_engine_test.go::TestProceduralDeadlinesOnTheNationalCalendar` | `support/deadlines/deadline_engine_test.go::TestProceduralDeadlinesOnTheNationalCalendar` |
 | `tests/deadline_engine.rs` | 201 | `art_224_paragraph_1_postpones_only_start_and_end_days` | LAW-DEADLINES | domain | `support/deadlines/deadline_engine_test.go::TestArt224Paragraph1PostponesOnlyStartAndEndDays` | `support/deadlines/deadline_engine_test.go::TestArt224Paragraph1PostponesOnlyStartAndEndDays` |
