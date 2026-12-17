@@ -4,7 +4,7 @@ Scope: the case registry (list, create, edit, confidentiality, allow-list, stric
 
 ## Skip list (tests not ported yet)
 
-Seven Rust tests wait for modules that are not ported. Each is listed with its owner; none is dropped.
+Five Rust tests (3 full tests and 2 report halves) wait for modules that are not ported yet. Each is listed with its owner; none is dropped.
 
 | Rust test | Waits for |
 | --- | --- |
@@ -12,22 +12,18 @@ Seven Rust tests wait for modules that are not ported. Each is listed with its o
 | `jurimetrics_page_needs_jurimetria_ver` (report half) | the reports module: the tab needs `relatorios.ver` and `jurimetria.ver`; the page half is ported in `tests/feature/jurimetrics_test.go` |
 | `sealed_cases_the_viewer_cannot_see_change_no_count` (report half) | the reports module; the page half is ported |
 | `lgpd_export_includes_the_outcome_of_non_sealed_cases` | the LGPD requests service (PLATFORM) |
-| `dossier_shows_client_deadlines_tasks_and_timeline_of_the_case` | LAW-DEADLINES (the dossier's deadline rows) |
-| `a_sealed_cases_deadline_keeps_the_court_from_its_encrypted_cnj_number` | LAW-DEADLINES |
-| `the_deadline_proof_and_publication_pages_log_their_surface` | LAW-DEADLINES and LAW-PUBS |
 | `llm_paths_cannot_reach_case_or_credential_data` | AGENTS (the LLM path guard) |
-| `the_key_rotation_command_rewrites_sealed_text_and_indexes` | a `sealed.ServiceRotator` for `legal_cases.sealed_text` (see crypto-parity.md) |
 
 ## Stand-ins for other modules (replace when they land)
 
 | What | Where | Owner module |
 | --- | --- | --- |
-| Dossier sections owned by other modules stay empty: deadlines, court events, stall-period history of hearings, document requirements and kinds, case contacts, vault documents, portal publications, process monitoring, break-glass, `retention_until`, AI validation | `handlers/cases/show.go`, `http/pages/dossier.go` | LAW-DEADLINES, LAW-PUBS, DOCS, PLATFORM |
+| Dossier sections owned by other modules stay empty: portal publications, break-glass requests, `retention_until` | `handlers/cases/show.go`, `http/pages/dossier.go` | PLATFORM |
 | Segregation of duties: one rule (`SecrecyLiftDecide`) and the override table check | `support/sod/sod.go` | PLATFORM extends it |
 | Follow-up cancellation when a case is sealed or closed, the RAG dispatch of case text and the GED retention hook | `legalcase.OnSealChange` and `OnPortalReset` hook registries in `support/legalcase` | AGENTS, DOCS |
 | The daily stagnation sweep has no scheduler yet: it is the console command `stagnation:sweep` | `commands/stagnation_sweep.go` | PLATFORM (scheduler) must run it once a day, after midnight in America/Sao_Paulo |
 | Month-range parsing shared by the jurimetrics page and the CRM reports | `support/reportperiod` | CRM reports reuse it |
-| Test factories for deadlines, hearings, expert examinations and publications: the movement tests insert rows with SQL (`insertRow` in `tests/feature/stagnation_helpers_test.go`) | `tests/feature` | LAW-DEADLINES, LAW-PUBS replace them with factories |
+| Movement tests insert rows with SQL (`insertRow` in `tests/feature/stagnation_helpers_test.go`) | `tests/feature` | Can optionally be simplified to use `factories_deadlines.go`, `factories_court_events.go`, `factories_publications.go` |
 
 ## Deviations from the Rust app
 

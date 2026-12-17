@@ -3,12 +3,16 @@ package feature_test
 import (
 	"fmt"
 	"net/url"
+	"slices"
 	"testing"
 
+	"go.laravel.com/date"
 	"go.laravel.com/db"
+	"go.laravel.com/laraveltest"
 
 	"github.com/luisfelipeluis49/actaz/models"
 	"github.com/luisfelipeluis49/actaz/support/legalcase"
+	"github.com/luisfelipeluis49/actaz/support/vault"
 	"github.com/luisfelipeluis49/actaz/tests"
 )
 
@@ -138,4 +142,42 @@ func TestAdministratorsSeeEveryStrictCaseAndTheirViewsAreLogged(t *testing.T) {
 	administrator.Client().Get(dossierPath(row.ID)).AssertOK()
 	firm.Client.AssertDatabaseHas("sealed_case_views", db.Values{"legal_case_id": row.ID, "user_id": administrator.User.ID, "surface": "dossier"})
 	partnerOf(firm).Client().Get(dossierPath(row.ID)).AssertNotFound()
+}
+
+func TestTheDeadlineProofAndPublicationPagesLogTheirSurface(t *testing.T) {
+	t.Parallel()
+
+	firm := tests.NewFirm(t, laraveltest.FakeDisk(vault.DiskName, vault.FilingProofsDisk))
+	admin := firm.Admin()
+	row := secretCase(firm, admin)
+	for _, path := range sealedSurfacePaths(t, firm, admin, row) {
+		admin.Client().Get(path).AssertOK()
+	}
+
+	surfaces, err := db.Select[string](firm.Client.Context(), "SELECT surface FROM sealed_case_views WHERE legal_case_id = ? ORDER BY id", row.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(surfaces, []string{"deadline", "filing_proof", "publication", "case_edit"}) {
+		t.Errorf("got surfaces %v, want [deadline filing_proof publication case_edit]", surfaces)
+	}
+}
+
+func sealedSurfacePaths(t testing.TB, firm *tests.Firm, admin *tests.Member, row models.LegalCase) []string {
+	t.Helper()
+
+	ctx := firm.Client.Context()
+	deadline := firm.Deadline(row.ID)
+	proof, err := vault.StoreFilingProof(ctx, deadline, row, admin.User.ID, []byte("%PDF-1.4\n%%EOF\n"), "PROT-1", date.Now(ctx).UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := firm.Publication(func(p *models.Publication) { p.LegalCaseID = &row.ID; p.Status = models.PublicationMatched })
+
+	return []string{
+		fmt.Sprintf("/erp/juridico/prazos/%d", deadline.ID),
+		fmt.Sprintf("/erp/juridico/prazos/%d/comprovantes/%d", deadline.ID, proof.ID),
+		fmt.Sprintf("/erp/juridico/publicacoes/%d", pub.ID),
+		fmt.Sprintf("%s%d/editar", casePath, row.ID),
+	}
 }
