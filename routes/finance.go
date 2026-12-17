@@ -21,4 +21,10 @@ func registerFinanceRoutes(route *routing.Router) {
 	route.Patch("/erp/financeiro/configuracoes", finance.UpdateFiscalProfile)
 	route.Get("/erp/financeiro/livro-caixa", finance.ShowBook)
 	route.Get("/erp/financeiro/livro-caixa.csv", finance.ExportBook)
+	route.Get("/erp/financeiro/titulos", finance.TitleIndex)
+	route.Get("/erp/financeiro/titulos.csv", finance.ExportTitles)
+	route.Post("/erp/financeiro/titulos", finance.CreateTitle)
+	route.Post("/erp/financeiro/titulos/{id}/baixas", finance.SettleTitle)
+	route.Post("/erp/financeiro/baixas/{id}/estornos", finance.UndoSettlement)
+	route.Post("/erp/financeiro/titulos/{id}/cancelamentos", finance.CancelTitle)
 }

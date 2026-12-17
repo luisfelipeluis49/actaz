@@ -51,3 +51,41 @@ func (f *Firm) FinanceEntry(m *Member, account int64, code, direction string, ce
 
 	return id
 }
+
+// TryFinanceTitle creates payable or receivable titles through the service and returns the error.
+func (f *Firm) TryFinanceTitle(m *Member, kind, code string, cents int64, due string, installments int16, change ...func(*finance.NewTitle)) ([]int64, error) {
+	f.T.Helper()
+
+	input := finance.NewTitle{
+		Kind: kind, CategoryID: f.FinanceCategory(code), Description: "Título de teste", IssuedOn: "2027-01-01", DueOn: due,
+		CompetenceMonth: "2027-01-01", AmountCents: cents, Installments: installments,
+		CreatedBy: m.Membership.ID, AuditUserID: m.User.ID,
+	}
+	for _, apply := range change {
+		apply(&input)
+	}
+
+	return finance.CreateTitles(f.Client.Context(), f.Model.ID, input)
+}
+
+// FinanceTitle creates one title (the first installment id is returned) and fails the test on error.
+func (f *Firm) FinanceTitle(m *Member, kind, code string, cents int64, due string, change ...func(*finance.NewTitle)) int64 {
+	f.T.Helper()
+
+	ids, err := f.TryFinanceTitle(m, kind, code, cents, due, 1, change...)
+	if err != nil {
+		f.T.Fatalf("finance title: %v", err)
+	}
+
+	return ids[0]
+}
+
+// FinanceSettle settles a title: principal, extra (acrescimo) and discount in cents.
+func (f *Firm) FinanceSettle(m *Member, title, account int64, amounts [3]int64, paidOn string) (int64, error) {
+	f.T.Helper()
+
+	return finance.SettleTitle(f.Client.Context(), f.Model.ID, title, finance.NewSettlement{
+		AccountID: account, PrincipalCents: amounts[0], AcrescimoCents: amounts[1], DescontoCents: amounts[2], PaidOn: paidOn,
+		CreatedBy: m.Membership.ID, AuditUserID: m.User.ID,
+	})
+}

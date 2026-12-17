@@ -44,3 +44,30 @@ type FinanceBook struct {
 
 // Component is the page file under resources/js/pages.
 func (FinanceBook) Component() string { return "Erp/Finance/Book" }
+
+// FinanceTitleTotals are the summed cents shown above the titles table.
+type FinanceTitleTotals struct {
+	OpenCents       string `json:"open_cents"`
+	OverdueCents    string `json:"overdue_cents"`
+	PaidPeriodCents string `json:"paid_period_cents"`
+}
+
+// FinanceTitles is the props of `Erp/Finance/Titles`.
+type FinanceTitles struct {
+	Firm           models.Firm               `json:"firm"`
+	Kind           string                    `json:"kind"`
+	Filters        any                       `json:"filters"`
+	Accounts       []finance.Account         `json:"accounts"`
+	Categories     []finance.Category        `json:"categories"`
+	Titles         []finance.FinanceTitle    `json:"titles"`
+	Settlements    []finance.TitleSettlement `json:"settlements"`
+	ChargeSettings any                       `json:"charge_settings"`
+	Reminders      []any                     `json:"reminders"`
+	ChargePreviews []any                     `json:"charge_previews"`
+	PreviewDate    string                    `json:"preview_date"`
+	CollectionNote string                    `json:"collection_note"`
+	Totals         FinanceTitleTotals        `json:"totals"`
+}
+
+// Component is the page file under resources/js/pages.
+func (FinanceTitles) Component() string { return "Erp/Finance/Titles" }

@@ -157,7 +157,12 @@ func sealReversalText(ctx context.Context, text ReverseText, occurredOn string) 
 }
 
 func reversalGroup(ctx context.Context, count int) (*string, error) {
-	if count != 2 {
+	return optionalGroup(ctx, count == 2)
+}
+
+// optionalGroup draws a new group uuid when wanted and returns nil otherwise.
+func optionalGroup(ctx context.Context, wanted bool) (*string, error) {
+	if !wanted {
 		return nil, nil
 	}
 	g, err := db.SelectOne[string](ctx, "SELECT gen_random_uuid()::text")

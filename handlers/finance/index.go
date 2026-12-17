@@ -81,7 +81,7 @@ func maskEntries(r *web.Request, firmID int64, entries []svc.Entry) error {
 		if entries[i].LegalCaseID == nil {
 			continue
 		}
-		ref, err := caseReference(r, user.ID, firmID, *entries[i].LegalCaseID)
+		ref, err := caseReference(r, user.ID, firmID, *entries[i].LegalCaseID, "finance_entry")
 		if err != nil {
 			return err
 		}
@@ -104,7 +104,7 @@ func hide(e *svc.Entry) {
 }
 
 // caseReference is the case number (or title) of a case the member may open, nil when it is restricted.
-func caseReference(r *web.Request, userID, firmID, caseID int64) (*string, error) {
+func caseReference(r *web.Request, userID, firmID, caseID int64, source string) (*string, error) {
 	visible, err := legalcase.CanViewID(r, userID, firmID, &caseID)
 	if err != nil || !visible {
 		return nil, err
@@ -117,11 +117,11 @@ func caseReference(r *web.Request, userID, firmID, caseID int64) (*string, error
 		return nil, nil
 	}
 
-	return openCaseReference(r, found, userID)
+	return openCaseReference(r, found, userID, source)
 }
 
-func openCaseReference(r *web.Request, found *models.LegalCase, userID int64) (*string, error) {
-	if err := legalcase.RecordView(r, found, userID, "finance_entry"); err != nil {
+func openCaseReference(r *web.Request, found *models.LegalCase, userID int64, source string) (*string, error) {
+	if err := legalcase.RecordView(r, found, userID, source); err != nil {
 		return nil, err
 	}
 	text := legalcase.TextOf(found)

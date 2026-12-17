@@ -152,7 +152,7 @@ func validateTitleLinks(ctx context.Context, firmID int64, contactID, caseID *in
 }
 
 func insertInstallments(ctx context.Context, firmID int64, input NewTitle, encrypted string, due date.Date) ([]int64, error) {
-	group, err := reversalGroup(ctx, int(input.Installments))
+	group, err := optionalGroup(ctx, input.Installments > 1)
 	if err != nil {
 		return nil, err
 	}

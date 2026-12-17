@@ -23,6 +23,7 @@ var existsSQL = map[string]string{
 	"finance_titles":         "SELECT id FROM finance_titles WHERE firm_id = ? AND id = ?",
 	"finance_title_settle":   "SELECT id FROM finance_title_settlements WHERE firm_id = ? AND id = ?",
 	"contacts":               "SELECT id FROM contacts WHERE firm_id = ? AND id = ?",
+	"legal_cases":            "SELECT id FROM legal_cases WHERE firm_id = ? AND id = ?",
 	"economic_indices":       "SELECT id FROM economic_indices WHERE firm_id = ? AND id = ?",
 	"bank_statement_imports": "SELECT id FROM bank_statement_imports WHERE firm_id = ? AND id = ?",
 	"bank_statement_lines":   "SELECT id FROM bank_statement_lines WHERE firm_id = ? AND id = ?",
