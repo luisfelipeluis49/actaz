@@ -1,5 +1,5 @@
-use crate::common::finance::category_id;
-use crate::common::members::membership_id;
+use crate::common::finance::category;
+use crate::common::members::member;
 use app::services::bank_reconciliation as reconciliation;
 use laravel::db::query;
 use laravel::testing::prelude::*;
@@ -10,7 +10,7 @@ use super::{account, entry, setup};
 async fn summary_uses_period_end_balance_and_status_counts(_: Application) -> laravel::Result<()> {
     let (firm, admin, _) = setup().await?;
     let account_id = account(firm.id, "Conta resumo", 10_000).await?;
-    let member = membership_id(firm.id, admin.id).await?;
+    let member = member(firm.id, admin.id).await?;
     let parsed = reconciliation::ParsedStatement {
         file_kind: "csv",
         period_from: "2027-04-03".to_owned(),
@@ -43,7 +43,7 @@ async fn summary_uses_period_end_balance_and_status_counts(_: Application) -> la
     let imported = reconciliation::import_statement(firm.id, account_id, parsed, member, admin.id).await?;
     let lines = query!("SELECT id, amount_cents FROM bank_statement_lines WHERE firm_id = {firm.id} AND import_id = {imported.import_id} ORDER BY id")
         .select_as::<(i64, i64)>().await?;
-    let fee = category_id(firm.id, "honorarios_contratuais").await?;
+    let fee = category(firm.id, "honorarios_contratuais").await?;
     let matched_entry = entry(
         firm.id,
         account_id,
@@ -94,7 +94,7 @@ async fn status_lists_filter_the_selected_period_and_paginate_without_truncating
 ) -> laravel::Result<()> {
     let (firm, admin, _) = setup().await?;
     let account_id = account(firm.id, "Conta páginas", 0).await?;
-    let member = membership_id(firm.id, admin.id).await?;
+    let member = member(firm.id, admin.id).await?;
     let mut lines = (0..101)
         .map(|index| reconciliation::StatementLine {
             posted_on: "2027-04-04".to_owned(),
@@ -140,7 +140,7 @@ async fn status_lists_filter_the_selected_period_and_paginate_without_truncating
     .await?;
     let april = query!("SELECT id, amount_cents FROM bank_statement_lines WHERE firm_id = {firm.id} AND account_id = {account_id} AND posted_on = '2027-04-04' ORDER BY amount_cents")
         .select_as::<(i64, i64)>().await?;
-    let category_id = category_id(firm.id, "honorarios_contratuais").await?;
+    let category_id = category(firm.id, "honorarios_contratuais").await?;
     let matched_entry = entry(
         firm.id,
         account_id,

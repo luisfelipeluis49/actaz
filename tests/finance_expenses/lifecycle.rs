@@ -1,4 +1,4 @@
-use crate::common::finance::category_id;
+use crate::common::finance::category;
 use app::services::{case_expenses, finance};
 use laravel::crypt::Encrypted;
 use laravel::db::query;
@@ -14,7 +14,7 @@ async fn expenses_can_be_edited_cancelled_but_never_deleted(_: Application) -> l
         firm.id,
         &admin,
         legal_case.id,
-        category_id(firm.id, "custas_adiantadas").await?,
+        category(firm.id, "custas_adiantadas").await?,
         "adiantada_escritorio_pendente",
         true,
     )
@@ -31,7 +31,7 @@ async fn expenses_can_be_edited_cancelled_but_never_deleted(_: Application) -> l
             legal_case_id: legal_case.id,
             incurred_on: "2027-04-11",
             amount_cents: 15_000,
-            category_id: category_id(firm.id, "custas_adiantadas").await?,
+            category_id: category(firm.id, "custas_adiantadas").await?,
             description: "Despesa atualizada",
             supplier: Some("Fornecedor atualizado"),
             reimbursable: false,
@@ -75,7 +75,7 @@ async fn reimbursement_requires_receipts_creates_title_and_finishes_on_settlemen
     app: Application,
 ) -> laravel::Result<()> {
     let (firm, admin, _, legal_case, admin_member, client_id) = setup().await?;
-    let category_id = category_id(firm.id, "custas_adiantadas").await?;
+    let category_id = category(firm.id, "custas_adiantadas").await?;
     let expense_id = expense(
         firm.id,
         &admin,

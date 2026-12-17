@@ -1,4 +1,4 @@
-use crate::common::members::membership_id;
+use crate::common::members::member;
 use app::services::bank_reconciliation as reconciliation;
 use app::services::finance;
 use laravel::db::query;
@@ -106,7 +106,7 @@ async fn account_number_and_multiple_statement_checks_do_not_store_imports(app: 
         "<BANKMSGSRSV1>",
         "<BANKMSGSRSV1><BANKACCTFROM><ACCTID>00009999</ACCTID></BANKACCTFROM>",
     );
-    let member = membership_id(firm.id, admin.id).await?;
+    let member = member(firm.id, admin.id).await?;
     let parsed = reconciliation::parse_statement(mismatch.as_bytes()).unwrap();
     assert!(
         reconciliation::import_statement(firm.id, account_id, parsed, member, admin.id)
@@ -153,7 +153,7 @@ async fn account_number_and_multiple_statement_checks_do_not_store_imports(app: 
 async fn imports_skip_duplicates_and_keep_encrypted_memos(_: Application) -> laravel::Result<()> {
     let (firm, admin, _) = setup().await?;
     let account_id = account(firm.id, "Conta de importação", 0).await?;
-    let member = membership_id(firm.id, admin.id).await?;
+    let member = member(firm.id, admin.id).await?;
     let first = import(firm.id, account_id, member, admin.id).await?;
     let second = import(firm.id, account_id, member, admin.id).await?;
     assert_eq!((first.imported, first.skipped), (3, 0));
@@ -181,7 +181,7 @@ async fn imports_skip_duplicates_and_keep_encrypted_memos(_: Application) -> lar
 async fn inactive_account_is_rejected_before_import_storage(_: Application) -> laravel::Result<()> {
     let (firm, admin, _) = setup().await?;
     let account_id = account(firm.id, "Conta inativa", 0).await?;
-    let member = membership_id(firm.id, admin.id).await?;
+    let member = member(firm.id, admin.id).await?;
     finance::deactivate_account(firm.id, account_id, admin.id).await?;
     assert!(
         reconciliation::import_statement(firm.id, account_id, parsed_csv(), member, admin.id)

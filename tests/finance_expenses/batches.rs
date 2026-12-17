@@ -1,5 +1,5 @@
-use crate::common::finance::category_id;
-use crate::common::members::membership_id;
+use crate::common::finance::category;
+use crate::common::members::member;
 use app::models::{Contact, LegalCase};
 use app::services::{case_expenses, finance};
 use laravel::crypt::Encrypted;
@@ -17,7 +17,7 @@ async fn mixed_client_reimbursement_batch_is_rejected_without_creating_a_title(_
     let second_case =
         create!(LegalCase::factory() { firm_id: firm.id, contact_id: Some(second_client.id), title: "Outro processo" })
             .await?;
-    let category_id = category_id(firm.id, "custas_adiantadas").await?;
+    let category_id = category(firm.id, "custas_adiantadas").await?;
     let first = expense(
         firm.id,
         &admin,
@@ -60,7 +60,7 @@ async fn expense_lookup_and_invoice_queue_find_eligible_rows_behind_five_hundred
     _: Application,
 ) -> laravel::Result<()> {
     let (firm, admin, _, legal_case, admin_member, client_id) = setup().await?;
-    let category_id = category_id(firm.id, "custas_adiantadas").await?;
+    let category_id = category(firm.id, "custas_adiantadas").await?;
     let oldest = case_expenses::create(
         firm.id,
         case_expenses::NewExpense {
@@ -114,7 +114,7 @@ async fn update_and_cancel_recheck_finance_permission_after_locking_a_paid_expen
     _: Application,
 ) -> laravel::Result<()> {
     let (firm, admin, supervised, legal_case, admin_member, _) = setup().await?;
-    let category_id = category_id(firm.id, "custas_adiantadas").await?;
+    let category_id = category(firm.id, "custas_adiantadas").await?;
     let account_id = account(firm.id, &admin).await?;
     let expense_id = case_expenses::create(
         firm.id,
@@ -134,7 +134,7 @@ async fn update_and_cancel_recheck_finance_permission_after_locking_a_paid_expen
         },
     )
     .await?;
-    let supervised_member = membership_id(firm.id, supervised.id).await?;
+    let supervised_member = member(firm.id, supervised.id).await?;
     let update_error = case_expenses::update(
         firm.id,
         expense_id,
@@ -178,7 +178,7 @@ async fn update_and_cancel_recheck_finance_permission_after_locking_a_paid_expen
 #[laravel::test]
 async fn reversed_standalone_and_title_linked_opposing_entries_leave_all_sums(_: Application) -> laravel::Result<()> {
     let (firm, admin, _, legal_case, admin_member, client_id) = setup().await?;
-    let category_id = category_id(firm.id, "custas_adiantadas").await?;
+    let category_id = category(firm.id, "custas_adiantadas").await?;
     let account_id = account(firm.id, &admin).await?;
     let standalone = expense(
         firm.id,
@@ -267,7 +267,7 @@ async fn reversed_standalone_and_title_linked_opposing_entries_leave_all_sums(_:
 async fn paying_an_advanced_expense_records_competence_entry(_: Application) -> laravel::Result<()> {
     let (firm, admin, _, legal_case, admin_member, _) = setup().await?;
     let account_id = account(firm.id, &admin).await?;
-    let category_id = category_id(firm.id, "custas_adiantadas").await?;
+    let category_id = category(firm.id, "custas_adiantadas").await?;
     let expense_id = case_expenses::create(
         firm.id,
         case_expenses::NewExpense {
@@ -313,7 +313,7 @@ async fn editing_and_cancelling_a_paid_expense_preserves_append_only_ledger_hist
 ) -> laravel::Result<()> {
     let (firm, admin, _, legal_case, admin_member, _) = setup().await?;
     let account_id = account(firm.id, &admin).await?;
-    let category_id = category_id(firm.id, "custas_adiantadas").await?;
+    let category_id = category(firm.id, "custas_adiantadas").await?;
     let expense_id = case_expenses::create(
         firm.id,
         case_expenses::NewExpense {

@@ -1,5 +1,5 @@
-use crate::common::finance::category_id;
-use crate::common::members::membership_id;
+use crate::common::finance::category;
+use crate::common::members::member;
 use app::models::Firm;
 use app::services::bank_reconciliation as reconciliation;
 use app::services::finance;
@@ -13,14 +13,14 @@ use super::{account, entry, import, one_line_statement, setup};
 async fn direct_match_insert_rejects_a_database_mismatch(_: Application) -> laravel::Result<()> {
     let (firm, admin, _) = setup().await?;
     let account_id = account(firm.id, "Conta mismatch", 0).await?;
-    let member = membership_id(firm.id, admin.id).await?;
+    let member = member(firm.id, admin.id).await?;
     let imported = import(firm.id, account_id, member, admin.id).await?;
     let line_id = query!("SELECT id FROM bank_statement_lines WHERE firm_id = {firm.id} AND import_id = {imported.import_id} ORDER BY id LIMIT 1")
         .scalar::<i64>().await?.unwrap();
     let entry_id = entry(
         firm.id,
         account_id,
-        category_id(firm.id, "honorarios_contratuais").await?,
+        category(firm.id, "honorarios_contratuais").await?,
         100,
         "entrada",
         "2027-04-03",
@@ -34,7 +34,7 @@ async fn direct_match_insert_rejects_a_database_mismatch(_: Application) -> lara
     let wrong_direction = entry(
         firm.id,
         account_id,
-        category_id(firm.id, "aluguel").await?,
+        category(firm.id, "aluguel").await?,
         123_456,
         "saida",
         "2027-04-04",
@@ -49,7 +49,7 @@ async fn direct_match_insert_rejects_a_database_mismatch(_: Application) -> lara
     let wrong_account_entry = entry(
         firm.id,
         other_account,
-        category_id(firm.id, "honorarios_contratuais").await?,
+        category(firm.id, "honorarios_contratuais").await?,
         123_456,
         "entrada",
         "2027-04-04",
@@ -69,7 +69,7 @@ async fn direct_match_insert_rejects_a_database_mismatch(_: Application) -> lara
     let foreign_entry = entry(
         other_firm.id,
         foreign_account,
-        category_id(other_firm.id, "honorarios_contratuais").await?,
+        category(other_firm.id, "honorarios_contratuais").await?,
         123_456,
         "entrada",
         "2027-04-04",
@@ -94,18 +94,13 @@ async fn direct_match_insert_rejects_a_database_mismatch(_: Application) -> lara
 async fn entry_creation_reuses_finance_rules_and_matches_atomically(_: Application) -> laravel::Result<()> {
     let (firm, admin, _) = setup().await?;
     let account_id = account(firm.id, "Conta de lançamento", 0).await?;
-    let member = membership_id(firm.id, admin.id).await?;
+    let member = member(firm.id, admin.id).await?;
     let imported = import(firm.id, account_id, member, admin.id).await?;
     let line_id = query!("SELECT id FROM bank_statement_lines WHERE firm_id = {firm.id} AND import_id = {imported.import_id} AND amount_cents < 0 ORDER BY id LIMIT 1")
         .scalar::<i64>().await?.unwrap();
-    let entry_id = reconciliation::create_from_line(
-        firm.id,
-        line_id,
-        category_id(firm.id, "aluguel").await?,
-        member,
-        admin.id,
-    )
-    .await?;
+    let entry_id =
+        reconciliation::create_from_line(firm.id, line_id, category(firm.id, "aluguel").await?, member, admin.id)
+            .await?;
     assert_eq!(query!("SELECT metadata FROM activity_log WHERE firm_id = {firm.id} AND action = 'bank_reconciliation.created_entry' ORDER BY id DESC LIMIT 1").scalar::<serde_json::Value>().await?.unwrap(), json!({"kind":"entry_created", "entry_id":entry_id}));
     let created = reconciliation::reconciliation_entry(firm.id, entry_id).await?.unwrap();
     assert_eq!(created.account_id, account_id);
@@ -134,7 +129,7 @@ async fn entry_creation_reuses_finance_rules_and_matches_atomically(_: Applicati
         reconciliation::create_from_line(
             firm.id,
             restricted_line,
-            category_id(firm.id, "despesa_pessoal").await?,
+            category(firm.id, "despesa_pessoal").await?,
             member,
             admin.id
         )
@@ -150,7 +145,7 @@ async fn entry_creation_reuses_finance_rules_and_matches_atomically(_: Applicati
         let error = reconciliation::create_from_line(
             firm.id,
             restricted_line,
-            category_id(firm.id, code).await?,
+            category(firm.id, code).await?,
             member,
             admin.id,
         )
@@ -178,7 +173,7 @@ async fn entry_creation_reuses_finance_rules_and_matches_atomically(_: Applicati
 async fn ignore_unignore_unmatch_history_and_reversal_guard_work(_: Application) -> laravel::Result<()> {
     let (firm, admin, _) = setup().await?;
     let account_id = account(firm.id, "Conta de histórico", 0).await?;
-    let member = membership_id(firm.id, admin.id).await?;
+    let member = member(firm.id, admin.id).await?;
     let imported = import(firm.id, account_id, member, admin.id).await?;
     let line_id = query!("SELECT id FROM bank_statement_lines WHERE firm_id = {firm.id} AND import_id = {imported.import_id} ORDER BY id LIMIT 1")
         .scalar::<i64>().await?.unwrap();
@@ -204,7 +199,7 @@ async fn ignore_unignore_unmatch_history_and_reversal_guard_work(_: Application)
     let posted = entry(
         firm.id,
         account_id,
-        category_id(firm.id, "honorarios_contratuais").await?,
+        category(firm.id, "honorarios_contratuais").await?,
         123_456,
         "entrada",
         "2027-04-03",
@@ -248,7 +243,7 @@ async fn ignore_unignore_unmatch_history_and_reversal_guard_work(_: Application)
     let rematch_entry = entry(
         firm.id,
         account_id,
-        category_id(firm.id, "honorarios_contratuais").await?,
+        category(firm.id, "honorarios_contratuais").await?,
         123_456,
         "entrada",
         "2027-04-04",

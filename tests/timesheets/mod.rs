@@ -1,4 +1,4 @@
-use crate::common::members::{membership_id, seeded_user};
+use crate::common::members::{member, seeded_user};
 use app::models::legal_case::LegalCase;
 use app::models::{Firm, User};
 use app::services::timesheets;
@@ -56,7 +56,7 @@ async fn band_id(firm_id: i64, code: &str) -> laravel::Result<i64> {
 }
 
 async fn set_rate(firm_id: i64, user_id: i64, rate: i64) -> laravel::Result<()> {
-    let membership_id = membership_id(firm_id, user_id).await?;
+    let membership_id = member(firm_id, user_id).await?;
     query!(
         "UPDATE firm_user SET default_hourly_rate_cents = {rate} WHERE firm_id = {firm_id} AND id = {membership_id}"
     )

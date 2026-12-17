@@ -1,4 +1,4 @@
-use crate::common::finance::category_id;
+use crate::common::finance::category;
 use app::config::filesystems::CASE_EXPENSE_RECEIPTS_DISK;
 use app::models::{Contact, Firm, FirmUser, LegalCase};
 use app::services::case_expenses;
@@ -21,7 +21,7 @@ async fn case_visibility_permissions_and_receipt_download_headers_are_enforced(
         firm.id,
         &admin,
         legal_case.id,
-        category_id(firm.id, "custas_adiantadas").await?,
+        category(firm.id, "custas_adiantadas").await?,
         "paga_pelo_cliente",
         false,
     )
@@ -37,7 +37,7 @@ async fn case_visibility_permissions_and_receipt_download_headers_are_enforced(
             "legal_case_id": legal_case.id,
             "incurred_on": "2027-04-15",
             "amount_brl": "25,00",
-            "category_id": category_id(firm.id, "custas_adiantadas").await?,
+            "category_id": category(firm.id, "custas_adiantadas").await?,
             "description": "Despesa da advogada supervisionada",
             "reimbursable": false,
             "funding_state": "paga_pelo_cliente"
@@ -63,7 +63,7 @@ async fn case_visibility_permissions_and_receipt_download_headers_are_enforced(
         .acting_as(&supervised)
         .json(json!({
             "legal_case_id": legal_case.id,
-            "category_id": category_id(firm.id, "custas_adiantadas").await?,
+            "category_id": category(firm.id, "custas_adiantadas").await?,
             "payment_account_id": active_account_id
         }))
         .await
@@ -82,13 +82,13 @@ async fn case_visibility_permissions_and_receipt_download_headers_are_enforced(
     .await?;
     let foreign_case = create!(LegalCase::factory() { firm_id: foreign.id, title: "Caso de outra empresa" }).await?;
     let foreign_client = create!(Contact::factory() { firm_id: foreign.id, contact_type: "client", name: "Cliente de outro escritório" }).await?;
-    let foreign_category_id = category_id(foreign.id, "custas_adiantadas").await?;
+    let foreign_category_id = category(foreign.id, "custas_adiantadas").await?;
     let foreign_account_id = account(foreign.id, &admin).await?;
     let foreign_expense = expense(
         foreign.id,
         &admin,
         foreign_case.id,
-        category_id(foreign.id, "custas_adiantadas").await?,
+        category(foreign.id, "custas_adiantadas").await?,
         "paga_pelo_cliente",
         false,
     )
@@ -108,7 +108,7 @@ async fn case_visibility_permissions_and_receipt_download_headers_are_enforced(
         .assert_status(404);
     app.post("/erp/financeiro/despesas")
         .acting_as(&admin)
-        .json(json!({"legal_case_id": legal_case.id, "category_id": category_id(firm.id, "custas_adiantadas").await?, "payment_account_id": foreign_account_id}))
+        .json(json!({"legal_case_id": legal_case.id, "category_id": category(firm.id, "custas_adiantadas").await?, "payment_account_id": foreign_account_id}))
         .await
         .assert_status(404);
     app.put(format!("/erp/financeiro/despesas/{foreign_expense}"))
@@ -163,7 +163,7 @@ async fn description_supplier_and_receipt_name_rotate_from_previous_key(app: App
         firm.id,
         &admin,
         legal_case.id,
-        category_id(firm.id, "custas_adiantadas").await?,
+        category(firm.id, "custas_adiantadas").await?,
         "paga_pelo_cliente",
         false,
     )
@@ -222,7 +222,7 @@ async fn receipt_data_key_rotation_keeps_ciphertext_and_download_uses_current_ke
         firm.id,
         &admin,
         legal_case.id,
-        category_id(firm.id, "custas_adiantadas").await?,
+        category(firm.id, "custas_adiantadas").await?,
         "paga_pelo_cliente",
         false,
     )
@@ -284,7 +284,7 @@ async fn contact_merge_keeps_expense_and_reimbursement_title_links_consistent(_:
         firm.id,
         &admin,
         legal_case.id,
-        category_id(firm.id, "custas_adiantadas").await?,
+        category(firm.id, "custas_adiantadas").await?,
         "adiantada_escritorio_pendente",
         true,
     )
@@ -325,7 +325,7 @@ async fn client_erasure_defers_while_reimbursement_title_is_open(_: Application)
         firm.id,
         &admin,
         legal_case.id,
-        category_id(firm.id, "custas_adiantadas").await?,
+        category(firm.id, "custas_adiantadas").await?,
         "adiantada_escritorio_pendente",
         true,
     )

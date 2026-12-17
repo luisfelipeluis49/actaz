@@ -1,4 +1,4 @@
-use crate::common::members::demo_user;
+use crate::common::finance::user;
 use app::models::{Firm, ProfilePermission, User};
 use app::services::{bank_reconciliation as reconciliation, finance};
 use laravel::db::query;
@@ -29,13 +29,13 @@ async fn setup() -> laravel::Result<(Firm, User, User)> {
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()
         .await?;
-    let admin = demo_user("admin").await?;
-    let viewer = demo_user("supervisionado").await?;
+    let admin = user("admin").await?;
+    let viewer = user("supervisionado").await?;
     Ok((firm, admin, viewer))
 }
 
 async fn account(firm_id: i64, name: &str, opening: i64) -> laravel::Result<i64> {
-    let admin = demo_user("admin").await?;
+    let admin = user("admin").await?;
     finance::create_account(
         firm_id,
         finance::NewAccount {

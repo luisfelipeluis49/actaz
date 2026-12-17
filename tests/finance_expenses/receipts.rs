@@ -1,4 +1,4 @@
-use crate::common::finance::category_id;
+use crate::common::finance::category;
 use app::config::filesystems::CASE_EXPENSE_RECEIPTS_DISK;
 use app::services::case_expenses;
 use laravel::crypt::Encrypted;
@@ -41,7 +41,7 @@ async fn receipt_upload_rejects_fake_signatures_and_stores_valid_files(app: Appl
         firm.id,
         &admin,
         legal_case.id,
-        category_id(firm.id, "custas_adiantadas").await?,
+        category(firm.id, "custas_adiantadas").await?,
         "paga_pelo_cliente",
         false,
     )
@@ -102,7 +102,7 @@ async fn receipt_accepts_ten_mib_and_rejects_one_byte_over(app: Application) -> 
         firm.id,
         &admin,
         legal_case.id,
-        category_id(firm.id, "custas_adiantadas").await?,
+        category(firm.id, "custas_adiantadas").await?,
         "paga_pelo_cliente",
         false,
     )
@@ -146,7 +146,7 @@ async fn failed_receipt_metadata_write_cleans_the_private_object(app: Applicatio
         firm.id,
         &admin,
         legal_case.id,
-        category_id(firm.id, "custas_adiantadas").await?,
+        category(firm.id, "custas_adiantadas").await?,
         "paga_pelo_cliente",
         false,
     )

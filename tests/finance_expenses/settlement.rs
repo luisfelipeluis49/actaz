@@ -1,4 +1,4 @@
-use crate::common::finance::category_id;
+use crate::common::finance::category;
 use app::services::{case_expenses, finance};
 use laravel::db::query;
 use laravel::testing::prelude::*;
@@ -8,7 +8,7 @@ use super::{account, add_receipt, expense, setup};
 #[laravel::test]
 async fn undoing_quitado_reopens_expense_for_partial_and_open_titles(_: Application) -> laravel::Result<()> {
     let (firm, admin, _, legal_case, admin_member, _) = setup().await?;
-    let category_id = category_id(firm.id, "custas_adiantadas").await?;
+    let category_id = category(firm.id, "custas_adiantadas").await?;
     let expense_id = expense(
         firm.id,
         &admin,
@@ -113,7 +113,7 @@ async fn undoing_quitado_reopens_expense_for_partial_and_open_titles(_: Applicat
 #[laravel::test]
 async fn opposing_receipt_splits_unpaid_expense_share_from_client_liability(_: Application) -> laravel::Result<()> {
     let (firm, admin, _, legal_case, admin_member, _) = setup().await?;
-    let category_id = category_id(firm.id, "custas_adiantadas").await?;
+    let category_id = category(firm.id, "custas_adiantadas").await?;
     let expense_id = expense(
         firm.id,
         &admin,
@@ -220,7 +220,7 @@ async fn opposing_receipt_splits_unpaid_expense_share_from_client_liability(_: A
 #[laravel::test]
 async fn shared_title_settlements_allocate_oldest_expense_first(_: Application) -> laravel::Result<()> {
     let (firm, admin, _, legal_case, admin_member, _) = setup().await?;
-    let category_id = category_id(firm.id, "custas_adiantadas").await?;
+    let category_id = category(firm.id, "custas_adiantadas").await?;
     let oldest = expense(
         firm.id,
         &admin,
@@ -295,7 +295,7 @@ async fn shared_title_settlements_allocate_oldest_expense_first(_: Application) 
 #[laravel::test]
 async fn client_and_opposing_settlements_on_one_title_commit_without_deadlock(_: Application) -> laravel::Result<()> {
     let (firm, admin, _, legal_case, admin_member, _) = setup().await?;
-    let category_id = category_id(firm.id, "custas_adiantadas").await?;
+    let category_id = category(firm.id, "custas_adiantadas").await?;
     let account_id = account(firm.id, &admin).await?;
     let expense_id = expense(
         firm.id,

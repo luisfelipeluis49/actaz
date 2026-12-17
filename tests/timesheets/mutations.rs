@@ -1,4 +1,4 @@
-use crate::common::members::membership_id;
+use crate::common::members::member;
 use app::models::legal_case::LegalCase;
 use app::models::sealed_case_view::SURFACE_TIMESHEET;
 use app::models::{Contact, Firm};
@@ -14,7 +14,7 @@ use super::{DAY, create_http_entry, direct_entry, set_rate, setup};
 #[laravel::test]
 async fn entry_mutations_require_visibility_to_current_and_destination_cases(app: Application) -> laravel::Result<()> {
     let f = setup().await?;
-    let membership = membership_id(f.firm.id, f.collaborator.id).await?;
+    let membership = member(f.firm.id, f.collaborator.id).await?;
     let mut hidden_for_author = create!(LegalCase::factory() {
         firm_id: f.firm.id,
         responsible_user_id: None,
@@ -207,7 +207,7 @@ async fn faturado_rows_reject_sql_update_and_delete(_: Application) -> laravel::
     query!("UPDATE legal_cases SET contact_id={client.id} WHERE firm_id={f.firm.id} AND id={f.legal_case.id}")
         .update()
         .await?;
-    let membership = membership_id(f.firm.id, f.collaborator.id).await?;
+    let membership = member(f.firm.id, f.collaborator.id).await?;
     let band = "associado_pleno";
     let id = direct_entry(
         f.firm.id,

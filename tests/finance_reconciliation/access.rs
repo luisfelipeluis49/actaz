@@ -1,5 +1,5 @@
-use crate::common::finance::category_id;
-use crate::common::members::membership_id;
+use crate::common::finance::category;
+use crate::common::members::member;
 use app::models::{Firm, LegalCase};
 use app::services::bank_reconciliation as reconciliation;
 use app::services::finance;
@@ -19,7 +19,7 @@ use super::{
 async fn unauthorized_user_and_cross_firm_ids_are_hidden(app: Application) -> laravel::Result<()> {
     let (firm, admin, viewer) = setup().await?;
     let account_id = account(firm.id, "Conta protegida", 0).await?;
-    let member = membership_id(firm.id, admin.id).await?;
+    let member = member(firm.id, admin.id).await?;
     let local_import = import(firm.id, account_id, member, admin.id).await?;
     let local_line = query!("SELECT id FROM bank_statement_lines WHERE firm_id = {firm.id} AND import_id = {local_import.import_id} ORDER BY id LIMIT 1")
         .scalar::<i64>().await?.unwrap();
@@ -34,7 +34,7 @@ async fn unauthorized_user_and_cross_firm_ids_are_hidden(app: Application) -> la
     let other_entry = entry(
         other.id,
         other_account,
-        category_id(other.id, "honorarios_contratuais").await?,
+        category(other.id, "honorarios_contratuais").await?,
         123_456,
         "entrada",
         "2027-04-03",
@@ -43,7 +43,7 @@ async fn unauthorized_user_and_cross_firm_ids_are_hidden(app: Application) -> la
         admin.id,
     )
     .await?;
-    let other_category = category_id(other.id, "honorarios_contratuais").await?;
+    let other_category = category(other.id, "honorarios_contratuais").await?;
 
     app.get(format!("{PATH}?account_id={other_account}&from=2027-04&until=2027-04"))
         .acting_as(&admin)
@@ -106,7 +106,7 @@ async fn restricted_case_descriptions_are_redacted_in_suggestions_and_matches(ap
     let (firm, admin, viewer) = setup().await?;
     grant_permission(firm.id, viewer.id, "finance.view").await?;
     let account_id = account(firm.id, "Conta processo restrito", 0).await?;
-    let member = membership_id(firm.id, admin.id).await?;
+    let member = member(firm.id, admin.id).await?;
     let mut sealed = create!(LegalCase::factory() {
         firm_id: firm.id,
         title: "Segredo de família reservado",
@@ -143,7 +143,7 @@ async fn restricted_case_descriptions_are_redacted_in_suggestions_and_matches(ap
     .scalar::<i64>()
     .await?
     .unwrap();
-    let category_id = category_id(firm.id, "honorarios_contratuais").await?;
+    let category_id = category(firm.id, "honorarios_contratuais").await?;
     let legal_case_id = sealed.id;
     let firm_id = firm.id;
     let audit_user_id = admin.id;
@@ -190,7 +190,7 @@ async fn restricted_case_descriptions_are_redacted_in_suggestions_and_matches(ap
 async fn encrypted_memos_rotate_to_the_current_key(app: Application) -> laravel::Result<()> {
     let (firm, admin, _) = setup().await?;
     let account_id = account(firm.id, "Conta com histórico protegido", 0).await?;
-    let member = membership_id(firm.id, admin.id).await?;
+    let member = member(firm.id, admin.id).await?;
     let old = Encrypter::new(OLD_KEY, Cipher::Aes256Cbc)?.encrypt_string("Anotação secreta do extrato")?;
     let import_id = query!("INSERT INTO bank_statement_imports (firm_id, account_id, period_from, period_to, file_kind, line_count, created_by) VALUES ({firm.id}, {account_id}, '2027-04-03', '2027-04-03', 'csv', 1, {member}) RETURNING id")
         .scalar::<i64>().await?.unwrap();
