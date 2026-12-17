@@ -12,8 +12,13 @@ Everything you build while developing, and everything CI builds for a pull reque
 
 ```sh
 rustup toolchain install nightly-2026-11-13 --component rustc-codegen-cranelift-preview --component clippy
-cargo install kache --locked && kache init && kache doctor --probe   # optional locally, used in CI
+# kache, prebuilt (no LLVM build needed): verify the .sha256 next to the archive
+gh release download -R kunobi-ninja/kache -p 'kache-x86_64-unknown-linux-musl.tar.gz*'
+sha256sum -c kache-x86_64-unknown-linux-musl.tar.gz.sha256 && tar -xzf kache-x86_64-unknown-linux-musl.tar.gz
+install -m755 kache kache-engine ~/.local/bin/ && kache doctor --probe
 ```
+
+The Makefile sets `RUSTC_WRAPPER=kache` for this project when `kache` is on the `PATH`; no `kache init` (which edits the global Cargo config) is needed.
 
 PostgreSQL for tests needs a larger lock table: run once as a superuser, then restart PostgreSQL.
 
@@ -23,10 +28,18 @@ ALTER SYSTEM SET max_locks_per_transaction = 512;
 
 After every recompile the test harness rebuilds each parallel test database copy (dropping about 400 tables per copy). With the default of 64, the first parallel tests fail with `out of shared memory`. CI applies the same setting in the workflow.
 
+## Parallel agents and worktrees
+
+Each worktree builds in its own `target/`. The old shared `build-dir` made a second worktree wait on the first one's lock ("Blocking waiting for file lock on build directory") and grew to 172 GB. kache shares compiled crates between worktrees: a fresh worktree restored 514 of 520 crates (98.8%) from the cache. On ext4 kache copies or hardlinks instead of cloning, so each worktree's `target/` is about 3.6 GB.
+
+What kache cannot share is the crate being edited. One `app` crate holds about 187k lines, so every edit recompiles it (library, its unit tests and the integration binary, about 50 s each, partly in parallel). Two agents editing at once both pay that, and the 16 cores are the limit: in parallel they took 182 s and 223 s, about the same as one after the other. Splitting `app` into several crates is the next lever if this is still too slow.
+
 ## One integration-test binary
 
 All files in `tests/` are modules of one test target, `integration` (`tests/main.rs`, `autotests = false` in `Cargo.toml`). Before, each of the 92 files was its own binary that linked the whole application (350 to 490 MB each, about 35 GB per build).
 
+- `main.rs` has no test harness (`test = false`) and the library has no doctests (`doctest = false`): each cost a full pass per edit.
+- `scripts/check-test-modules.py` (in `make check` and CI) fails when a `tests/*.rs` file is missing from `tests/main.rs`, since such a file would never compile or run.
 - Run one file: `cargo +nightly-2026-11-13 --config .cargo/cranelift.toml test --test integration agenda::`
 - Run one test: add its name after the module, e.g. `agenda::the_board_requires_agenda_view`.
 - A new test file needs a `mod <file>;` line in `tests/main.rs`. Shared helpers live in `tests/common/` and are declared once there; use them with `use crate::common::<helper>;`.
@@ -36,10 +49,11 @@ All files in `tests/` are modules of one test target, `integration` (`tests/main
 | | Before: 92 test binaries | After: one test binary |
 |---|---|---|
 | Cold `cargo test --no-run` | 20 min 43 s | 4 min 12 s, 7.3 GB peak RAM |
-| Rebuild after a one-line change in `src/` | not measured | 1 min 14 s to 1 min 30 s, 4.0 to 4.7 GB peak RAM |
+| Rebuild after a one-line change in `src/` | not measured | 68 s to 111 s (machine under other load), about 4 GB peak RAM |
 | Build directory size | 172 GB (accumulated across worktrees and toolchains) | 6.6 GB |
 | Full test run (1276 tests) | about 21 min including the build | 2 to 4 min |
 | `clippy --all-targets` (warm) | not measured | 32 s |
+| Second worktree, cold | waits on the first worktree's lock | 157 s, 98.8% of crates from kache |
 
 ## Cranelift limits that matter here
 

@@ -10,6 +10,14 @@ autotests = false
 # Keep `app` as the library name when renaming the package.
 [lib]
 name = "app"
+# The only doctest is `ignore`d; skipping rustdoc saves a pass on every `cargo test`.
+doctest = false
+
+# main.rs has no tests: do not build a test harness for it on every edit.
+[[bin]]
+name = "app"
+path = "src/main.rs"
+test = false
 
 [[test]]
 name = "integration"

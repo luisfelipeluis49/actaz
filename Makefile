@@ -2,6 +2,12 @@
 # Install once: rustup toolchain install nightly-2026-11-13 --component rustc-codegen-cranelift-preview
 CRANELIFT = cargo +nightly-2026-11-13 --config .cargo/cranelift.toml
 
+# kache shares compiled crates across worktrees when it is installed (see docs/dev-builds.md).
+KACHE := $(shell command -v kache 2>/dev/null)
+ifneq ($(KACHE),)
+export RUSTC_WRAPPER ?= $(KACHE)
+endif
+
 .PHONY: check fmt clippy test build ssr dev-build dev-run release
 
 check:
