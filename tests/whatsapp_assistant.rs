@@ -478,8 +478,8 @@ async fn window_template_and_opt_out_rules(app: Application) -> laravel::Result<
         .assert_redirect();
     assert_eq!(fake_wa.sent.lock().unwrap().len(), 1);
 
-    // Opt-out keyword "SAIR" via webhook
-    let optout_body = webhook_payload("pn-w", "wamid.sair", "5511988881111", "SAIR", now_secs + 1);
+    let optout_at = laravel::now().timestamp().as_second() + 1; // opt-out "SAIR", after the opt-in
+    let optout_body = webhook_payload("pn-w", "wamid.sair", "5511988881111", "SAIR", optout_at);
     let sig = sign_payload("meta-app-secret-123", &optout_body);
     app.post("/webhooks/whatsapp")
         .header("content-type", "application/json")
