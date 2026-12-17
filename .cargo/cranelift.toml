@@ -1,0 +1,17 @@
+# Dev-only Cranelift backend, opt in with: cargo +nightly-2026-11-13 --config .cargo/cranelift.toml <cmd>
+# (see `make dev-*`). Release builds never read this file and keep the LLVM backend.
+[unstable]
+codegen-backend = true
+
+[profile.dev]
+codegen-backend = "cranelift"
+
+[profile.test]
+codegen-backend = "cranelift"
+
+# Dependencies stay on LLVM: Cranelift lacks some intrinsics (rustc_codegen_cranelift#171, e.g. zmij's
+# `_mm_mulhi_epu16` aborts the first time serde_json writes an f32) and miscompiles others (the agent/RAG
+# tests fail silently with dependencies on Cranelift). kache caches the dependencies, so only the `app`
+# crate, which changes on every edit, pays for codegen on every build and benefits from Cranelift.
+[profile.dev.package."*"]
+codegen-backend = "llvm"
