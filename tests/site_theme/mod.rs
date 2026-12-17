@@ -11,27 +11,6 @@ mod validation;
 const SETTINGS: &str = "/adm/site-identity";
 const SECOND_HOST: &str = "tema-segundo.example.test";
 
-async fn demo_firm() -> laravel::Result<Firm> {
-    Firm::query()
-        .filter(Firm::slug.eq("gammaro-goncalves"))
-        .first_or_fail()
-        .await
-}
-
-async fn demo_admin() -> laravel::Result<User> {
-    User::query()
-        .filter(User::email.eq("admin@gammarogoncalves.com.br"))
-        .first_or_fail()
-        .await
-}
-
-async fn non_admin_lawyer() -> laravel::Result<User> {
-    User::query()
-        .filter(User::email.eq("autonomo@gammarogoncalves.com.br"))
-        .first_or_fail()
-        .await
-}
-
 async fn second_firm_with_admin() -> laravel::Result<(Firm, User)> {
     let firm = create!(Firm::factory() {
         name: "Segundo Escritório",

@@ -86,7 +86,7 @@ pub async fn consult(firm_id: i64, id: i64, signer: &Arc<dyn Signer>) -> laravel
     }
 }
 
-pub(super) async fn finalize_refused(firm_id: i64, id: i64) -> laravel::Result<String> {
+async fn finalize_refused(firm_id: i64, id: i64) -> laravel::Result<String> {
     Box::pin(db::transaction(async |_| {
         let row = lock_request(firm_id, id).await?;
         if row.status != STATUS_SENT {
@@ -105,7 +105,7 @@ pub(super) async fn finalize_refused(firm_id: i64, id: i64) -> laravel::Result<S
     .await
 }
 
-pub(super) enum SignedOutcome {
+enum SignedOutcome {
     Attached { document_id: i64 },
     Unchanged(String),
 }

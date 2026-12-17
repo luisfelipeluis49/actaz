@@ -5,13 +5,14 @@ use serde_json::json;
 
 use crate::common::gemini_transport;
 
-use super::{HOST, SETTINGS, app_with_gemini, demo_admin, demo_firm, second_firm, settings};
+use super::{HOST, SETTINGS, app_with_gemini, second_firm, settings};
+use crate::common::members::{ADMIN_EMAIL, seeded_firm, seeded_user};
 
 #[laravel::test(app = app_with_gemini)]
 async fn website_assistant_transfer_confirmation_is_firm_scoped_and_audited(app: Application) -> laravel::Result<()> {
-    let mut firm_a = demo_firm().await?;
+    let mut firm_a = seeded_firm().await?;
     let mut firm_b = second_firm().await?;
-    let admin = demo_admin().await?;
+    let admin = seeded_user(ADMIN_EMAIL).await?;
     let target = format!("{SETTINGS}/{}", firm_a.id);
 
     update!(firm_b {
@@ -156,8 +157,8 @@ async fn website_assistant_transfer_confirmation_is_firm_scoped_and_audited(app:
 async fn stale_transfer_revision_rejects_assistant_enable_without_recording_or_sending(
     app: Application,
 ) -> laravel::Result<()> {
-    let firm = demo_firm().await?;
-    let admin_a = demo_admin().await?;
+    let firm = seeded_firm().await?;
+    let admin_a = seeded_user(ADMIN_EMAIL).await?;
     let admin_b = create!(User::factory() {
         email: "stale-transfer-admin-b@example.test",
     })
@@ -241,8 +242,8 @@ async fn stale_transfer_revision_rejects_assistant_enable_without_recording_or_s
 async fn clearing_transfer_destination_clears_privacy_disclosure_and_blocks_enable(
     app: Application,
 ) -> laravel::Result<()> {
-    let firm = demo_firm().await?;
-    let admin = demo_admin().await?;
+    let firm = seeded_firm().await?;
+    let admin = seeded_user(ADMIN_EMAIL).await?;
     let target = format!("{SETTINGS}/{}", firm.id);
 
     app.patch(&target)
@@ -309,9 +310,9 @@ async fn clearing_transfer_destination_clears_privacy_disclosure_and_blocks_enab
 
 #[laravel::test]
 async fn only_current_firm_administrators_can_toggle_website_assistant(app: Application) -> laravel::Result<()> {
-    let firm = demo_firm().await?;
+    let firm = seeded_firm().await?;
     let mut other = second_firm().await?;
-    let admin = demo_admin().await?;
+    let admin = seeded_user(ADMIN_EMAIL).await?;
     let lawyer = User::query()
         .filter(User::email.eq("autonomo@gammarogoncalves.com.br"))
         .first_or_fail()

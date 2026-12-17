@@ -3,14 +3,15 @@ use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde_json::json;
 
-use super::{HOST, SETTINGS, demo_admin, demo_firm, second_firm, settings};
+use super::{HOST, SETTINGS, second_firm, settings};
+use crate::common::members::{ADMIN_EMAIL, seeded_firm, seeded_user};
 
 #[laravel::test]
 async fn stale_identity_save_cannot_reenable_assistant_after_another_admin_disables_it(
     app: Application,
 ) -> laravel::Result<()> {
-    let firm = demo_firm().await?;
-    let admin_a = demo_admin().await?;
+    let firm = seeded_firm().await?;
+    let admin_a = seeded_user(ADMIN_EMAIL).await?;
     let admin_b = create!(User::factory() {
         email: "assistant-admin-b@example.test",
     })
@@ -262,8 +263,8 @@ async fn invalid_oab_sections_and_revocation_contacts_are_rejected(app: Applicat
 async fn settings_cannot_remove_the_last_revocation_channel_for_existing_consents(
     app: Application,
 ) -> laravel::Result<()> {
-    let mut firm = demo_firm().await?;
-    let admin = demo_admin().await?;
+    let mut firm = seeded_firm().await?;
+    let admin = seeded_user(ADMIN_EMAIL).await?;
     let target = format!("{SETTINGS}/{}", firm.id);
     app.post("/contato")
         .from("/contato")
@@ -336,8 +337,8 @@ async fn settings_cannot_remove_the_last_revocation_channel_for_existing_consent
 
 #[laravel::test]
 async fn identity_settings_reject_unknown_keys(app: Application) -> laravel::Result<()> {
-    let admin = demo_admin().await?;
-    let firm = demo_firm().await?;
+    let admin = seeded_user(ADMIN_EMAIL).await?;
+    let firm = seeded_firm().await?;
     let mut payload = settings();
     payload["published"] = json!(true);
     app.patch(format!("{SETTINGS}/{}", firm.id))

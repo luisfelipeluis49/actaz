@@ -11,13 +11,14 @@ use crate::services::site_assistant::{self, Turn};
 use crate::support::i18n::SITE_CHATBOT_NOT_CONFIGURED_PT_BR;
 use crate::support::practice_areas::PRACTICE_AREAS;
 
-/// Return only the resolved firm's public FAQ entries for browser-side semantic matching.
 const CHATBOT_UNAVAILABLE: &str =
     "O assistente não está disponível agora. Fale com a nossa equipe pelo botão \"Prefiro falar com a equipe\".";
-fn chatbot_not_configured() -> Response {
+
+/// The 503 the chat widget turns into an offer to talk to the team.
+fn unavailable(reply: &str) -> Response {
     (
         StatusCode::SERVICE_UNAVAILABLE,
-        Json(json!({ "unavailable": true, "reply": SITE_CHATBOT_NOT_CONFIGURED_PT_BR })),
+        Json(json!({ "unavailable": true, "reply": reply })),
     )
         .into_response()
 }
@@ -59,11 +60,11 @@ pub async fn store_chatbot_message(
 ) -> laravel::Result<Response> {
     let firm = intake_firm(&request)?;
     if !site_assistant::effective_website_assistant_enabled(&gemini, Some(firm)) {
-        return Ok(chatbot_not_configured());
+        return Ok(unavailable(SITE_CHATBOT_NOT_CONFIGURED_PT_BR));
     }
     let form: ChatbotMessageForm = request.validate().await?;
     let Some(provider) = factory::gemini(&gemini, transport.into()) else {
-        return Ok(chatbot_not_configured());
+        return Ok(unavailable(SITE_CHATBOT_NOT_CONFIGURED_PT_BR));
     };
     let faq: Vec<FaqItem> = serde_json::from_value(firm.faq_items.clone()).unwrap_or_default();
     let history: Vec<Turn> = form
@@ -85,7 +86,7 @@ pub async fn store_chatbot_message(
         Ok(completion) => completion,
         Err(error) => {
             tracing::warn!(%error, "website assistant unavailable");
-            return Ok(chatbot_unavailable());
+            return Ok(unavailable(CHATBOT_UNAVAILABLE));
         }
     };
 
@@ -107,12 +108,4 @@ pub async fn store_chatbot_message(
     .await?;
 
     Ok(Json(json!({ "reply": completion.content })).into_response())
-}
-
-fn chatbot_unavailable() -> Response {
-    (
-        StatusCode::SERVICE_UNAVAILABLE,
-        Json(json!({ "unavailable": true, "reply": CHATBOT_UNAVAILABLE })),
-    )
-        .into_response()
 }

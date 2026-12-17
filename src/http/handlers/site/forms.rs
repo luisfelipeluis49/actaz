@@ -5,7 +5,7 @@ use crate::services::channel_capture::{self, CaptureChannel, CapturePayload, Cap
 use crate::services::contact_intake::ConsentChoices;
 use crate::support::practice_areas::PRACTICE_AREAS;
 
-pub(super) const THANK_YOU: &str = "Recebemos sua mensagem. Em breve entraremos em contato.";
+const THANK_YOU: &str = "Recebemos sua mensagem. Em breve entraremos em contato.";
 
 #[laravel::input]
 #[validate(anyone)]
@@ -103,27 +103,19 @@ pub async fn store_contact(request: Request) -> laravel::Result<Redirect> {
     channel_capture::capture(
         firm.id,
         CaptureChannel::WebsiteForm,
-        CaptureSender {
-            name: Some(format!("{} {}", form.first_name, form.last_name)),
-            email: Some(form.email),
-            email_verified: false,
-            phone: Some(form.phone),
-            phone_verified: false,
-            ip_address: Some(request.ip().to_string()),
-            user_agent: request.header("user-agent").map(str::to_owned),
-            ..Default::default()
-        },
+        visitor(
+            &request,
+            format!("{} {}", form.first_name, form.last_name),
+            form.email,
+            Some(form.phone),
+        ),
         CapturePayload {
             entry_point: Some("contact_form".to_owned()),
             practice_area: form.practice_area,
             subject: Some("Contato pelo site".to_owned()),
             description: form.message,
             privacy_acknowledged: form.privacy_acknowledged,
-            consents: ConsentChoices {
-                sensitive_data: form.service_sensitive_data,
-                newsletter: form.newsletter,
-                text_version: form.consent_text_version,
-            },
+            consents: consents(form.service_sensitive_data, form.newsletter, form.consent_text_version),
             needs_human_reply: true,
             ..Default::default()
         },
@@ -147,27 +139,14 @@ pub async fn store_booking(request: Request) -> laravel::Result<Redirect> {
     channel_capture::capture(
         firm.id,
         CaptureChannel::WebsiteForm,
-        CaptureSender {
-            name: Some(form.name),
-            email: Some(form.email),
-            email_verified: false,
-            phone: Some(form.phone),
-            phone_verified: false,
-            ip_address: Some(request.ip().to_string()),
-            user_agent: request.header("user-agent").map(str::to_owned),
-            ..Default::default()
-        },
+        visitor(&request, form.name, form.email, Some(form.phone)),
         CapturePayload {
             entry_point: Some("booking_form".to_owned()),
             practice_area: form.practice_area,
             subject: Some(format!("Agendamento: {area_title} em {} às {}", form.date, form.time)),
             description: form.message,
             privacy_acknowledged: form.privacy_acknowledged,
-            consents: ConsentChoices {
-                sensitive_data: form.service_sensitive_data,
-                newsletter: form.newsletter,
-                text_version: form.consent_text_version,
-            },
+            consents: consents(form.service_sensitive_data, form.newsletter, form.consent_text_version),
             needs_human_reply: true,
             ..Default::default()
         },
@@ -219,26 +198,13 @@ pub async fn store_chatbot_lead(request: Request) -> laravel::Result<Redirect> {
     channel_capture::capture(
         firm.id,
         CaptureChannel::WebsiteChatbot,
-        CaptureSender {
-            name: Some(form.name),
-            email: Some(form.email),
-            email_verified: false,
-            phone: form.phone,
-            phone_verified: false,
-            ip_address: Some(request.ip().to_string()),
-            user_agent: request.header("user-agent").map(str::to_owned),
-            ..Default::default()
-        },
+        visitor(&request, form.name, form.email, form.phone),
         CapturePayload {
             entry_point: Some("chatbot_lead".to_owned()),
             subject: Some(form.subject),
             description: Some(form.description),
             privacy_acknowledged: form.privacy_acknowledged,
-            consents: ConsentChoices {
-                sensitive_data: form.service_sensitive_data,
-                newsletter: form.newsletter,
-                text_version: form.consent_text_version,
-            },
+            consents: consents(form.service_sensitive_data, form.newsletter, form.consent_text_version),
             needs_human_reply: true,
             ..Default::default()
         },
@@ -246,6 +212,28 @@ pub async fn store_chatbot_lead(request: Request) -> laravel::Result<Redirect> {
     .await?;
 
     Ok(Redirect::back().with("status", THANK_YOU))
+}
+
+/// The website visitor behind `request`: contact details as typed (unverified) and where the request came from.
+fn visitor(request: &Request, name: String, email: String, phone: Option<String>) -> CaptureSender {
+    CaptureSender {
+        name: Some(name),
+        email: Some(email),
+        email_verified: false,
+        phone,
+        phone_verified: false,
+        ip_address: Some(request.ip().to_string()),
+        user_agent: request.header("user-agent").map(str::to_owned),
+        ..Default::default()
+    }
+}
+
+fn consents(sensitive_data: bool, newsletter: bool, text_version: Option<String>) -> ConsentChoices {
+    ConsentChoices {
+        sensitive_data,
+        newsletter,
+        text_version,
+    }
 }
 
 fn is_bot(honeypot: &Option<String>) -> bool {

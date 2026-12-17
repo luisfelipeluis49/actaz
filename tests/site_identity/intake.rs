@@ -5,7 +5,8 @@ use serde_json::json;
 
 use crate::common::gemini_transport;
 
-use super::{HOST, SETTINGS, app_with_gemini, demo_admin, demo_firm, second_firm};
+use super::{HOST, SETTINGS, app_with_gemini, second_firm};
+use crate::common::members::{ADMIN_EMAIL, seeded_firm, seeded_user};
 
 #[laravel::test(app = app_with_gemini)]
 async fn unconfigured_firm_blocks_all_site_intake_before_processing(app: Application) -> laravel::Result<()> {
@@ -65,8 +66,8 @@ async fn unconfigured_firm_blocks_all_site_intake_before_processing(app: Applica
     app.assert_database_missing("contact_consents", json!({ "firm_id": firm.id }))
         .await;
 
-    let mut identity = demo_firm().await?.public_site_identity.unwrap_or_default();
-    let admin = demo_admin().await?;
+    let mut identity = seeded_firm().await?.public_site_identity.unwrap_or_default();
+    let admin = seeded_user(ADMIN_EMAIL).await?;
     identity.website_assistant_enabled = true;
     identity.transfer_basis_confirmed_on = Some("2026-12-05".to_owned());
     identity.transfer_basis_confirmed_by = Some(admin.id);
@@ -155,14 +156,14 @@ async fn production_public_routes_require_a_matching_domain_but_erp_uses_members
         .header("Host", "unmatched.example.test")
         .await
         .assert_ok();
-    let admin = demo_admin().await?;
+    let admin = seeded_user(ADMIN_EMAIL).await?;
     app.get(SETTINGS)
         .header("Host", "unmatched.example.test")
         .acting_as(&admin)
         .await
         .assert_ok()
         .assert_inertia()
-        .equals("firm_id", demo_firm().await?.id);
+        .equals("firm_id", seeded_firm().await?.id);
     Ok(())
 }
 
@@ -195,7 +196,7 @@ async fn local_site_normalizes_hosts_and_falls_back_to_the_demo_firm(app: Applic
 async fn privacy_keeps_the_previously_published_channel_while_intake_is_closed(
     app: Application,
 ) -> laravel::Result<()> {
-    let mut demo = demo_firm().await?;
+    let mut demo = seeded_firm().await?;
     update!(demo {
         public_site_identity: None
     })

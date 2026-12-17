@@ -1,4 +1,4 @@
-use app::models::{Firm, User};
+use app::models::Firm;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::json;
@@ -16,20 +16,6 @@ async fn second_firm() -> laravel::Result<Firm> {
         domain: Some(HOST.to_owned()),
     })
     .await
-}
-
-async fn demo_admin() -> laravel::Result<User> {
-    User::query()
-        .filter(User::email.eq("admin@gammarogoncalves.com.br"))
-        .first_or_fail()
-        .await
-}
-
-async fn demo_firm() -> laravel::Result<Firm> {
-    Firm::query()
-        .filter(Firm::slug.eq("gammaro-goncalves"))
-        .first_or_fail()
-        .await
 }
 
 fn settings() -> serde_json::Value {

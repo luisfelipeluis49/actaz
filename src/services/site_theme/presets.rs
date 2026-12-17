@@ -33,6 +33,22 @@ pub struct ThemeColorsJson {
     pub muted: &'static str,
 }
 
+impl From<&ThemeColorsJson> for ThemeColors {
+    fn from(colors: &ThemeColorsJson) -> Self {
+        Self {
+            primary: colors.primary.to_owned(),
+            primary_deep: colors.primary_deep.to_owned(),
+            accent: colors.accent.to_owned(),
+            accent_on_primary: colors.accent_on_primary.to_owned(),
+            surface: colors.surface.to_owned(),
+            text: colors.text.to_owned(),
+            text_strong: colors.text_strong.to_owned(),
+            field: colors.field.to_owned(),
+            muted: colors.muted.to_owned(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct FontPairPreset {
     pub key: &'static str,

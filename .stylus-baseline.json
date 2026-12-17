@@ -600,7 +600,7 @@
         "src/services/site_theme/assets.rs": { "long_fns": 1 },
         "src/services/site_theme/colors.rs": { "long_fns": 1 },
         "src/services/site_theme/mod.rs": { "long_fns": 2 },
-        "src/services/site_theme/resolved.rs": { "long_fns": 3 },
+        "src/services/site_theme/resolved.rs": { "long_fns": 2 },
         "src/services/sod.rs": { "long_fns": 5 },
         "src/services/stagnation.rs": { "long_fns": 3 },
         "src/services/stall_periods/mod.rs": { "long_fns": 1 },

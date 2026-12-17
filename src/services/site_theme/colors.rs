@@ -69,17 +69,7 @@ pub fn validate_theme_colors(
         let Some(preset) = find_palette(palette_key) else {
             return Err(field_error("palette_key", SITE_THEME_INVALID_PALETTE_PT_BR));
         };
-        return Ok(ThemeColors {
-            primary: preset.colors.primary.to_owned(),
-            primary_deep: preset.colors.primary_deep.to_owned(),
-            accent: preset.colors.accent.to_owned(),
-            accent_on_primary: preset.colors.accent_on_primary.to_owned(),
-            surface: preset.colors.surface.to_owned(),
-            text: preset.colors.text.to_owned(),
-            text_strong: preset.colors.text_strong.to_owned(),
-            field: preset.colors.field.to_owned(),
-            muted: preset.colors.muted.to_owned(),
-        });
+        return Ok(ThemeColors::from(&preset.colors));
     }
 
     let primary = primary_input

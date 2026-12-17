@@ -120,11 +120,7 @@ pub fn sanitize_image_upload(bytes: &[u8], kind: AssetKind) -> laravel::Result<S
 }
 
 pub async fn store_public_asset(firm_id: i64, kind: AssetKind, bytes: Vec<u8>) -> laravel::Result<String> {
-    let prefix = match kind {
-        AssetKind::Logo => "logo",
-        AssetKind::Favicon => "favicon",
-    };
-    let path = format!("firms/{firm_id}/{prefix}-{}.png", Uuid::new_v4());
+    let path = format!("firms/{firm_id}/{}-{}.png", kind.field_name(), Uuid::new_v4());
     storage::disk(PUBLIC_SITE_ASSETS_DISK)?.put(&path, bytes).await?;
     Ok(path)
 }

@@ -1,12 +1,13 @@
 use app::models::FirmSiteTheme;
 use laravel::testing::prelude::*;
 
-use super::{SETTINGS, demo_admin, demo_firm};
+use super::SETTINGS;
+use crate::common::members::{ADMIN_EMAIL, seeded_firm, seeded_user};
 
 #[laravel::test]
 async fn validation_rejects_bad_contrast_invalid_hex_keys_and_stale_revision(app: Application) -> laravel::Result<()> {
-    let firm = demo_firm().await?;
-    let admin = demo_admin().await?;
+    let firm = seeded_firm().await?;
+    let admin = seeded_user(ADMIN_EMAIL).await?;
 
     // Invalid preset key
     app.put(format!("{SETTINGS}/{}/theme", firm.id))

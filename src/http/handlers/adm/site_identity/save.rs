@@ -5,16 +5,15 @@ use laravel::prelude::*;
 use laravel::validation::{Rule, Rules, Sometimes, ValidatesRequest};
 use serde_json::json;
 
-use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::contact_consent::ContactConsent;
 use crate::models::firm::{PublicOabRegistration, PublicSiteIdentity, WebsiteTransferMechanism};
-use crate::models::{FirmPolicy, User, record_activity};
+use crate::models::{User, record_activity};
 use crate::services::crm_funnel;
 use crate::support::br_phone::normalize_phone;
 use crate::support::i18n::*;
 use crate::support::oab::{normalize_number, normalize_section};
 
-use super::{SETTINGS_PATH, invalid};
+use super::{SETTINGS_PATH, invalid, manageable_firm};
 
 #[laravel::input]
 #[serde(deny_unknown_fields)]
@@ -68,11 +67,7 @@ pub async fn save(
     Params(firm_id): Params<i64>,
     request: Request,
 ) -> laravel::Result<Redirect> {
-    let firm = FirmContext::resolve_for_user(&user).await?.firm;
-    if firm.id != firm_id {
-        return Err(laravel::abort(404));
-    }
-    user.authorize(FirmPolicy::manage_site_identity, &firm).await?;
+    let _firm = manageable_firm(&user, firm_id).await?;
 
     let input: SiteIdentityInput = request.validate().await?;
     let responsible_name = nonblank(input.responsible_name);

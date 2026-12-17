@@ -6,13 +6,14 @@ use laravel::storage;
 use laravel::testing::prelude::*;
 use serde_json::json;
 
-use super::{SETTINGS, demo_admin, demo_firm, non_admin_lawyer, second_firm_with_admin, valid_png_bytes};
+use super::{SETTINGS, second_firm_with_admin, valid_png_bytes};
+use crate::common::members::{ADMIN_EMAIL, LAWYER_EMAIL, seeded_firm, seeded_user};
 
 #[laravel::test]
 async fn default_theme_snapshot_is_unchanged_and_admin_page_has_security_headers(
     app: Application,
 ) -> laravel::Result<()> {
-    let admin = demo_admin().await?;
+    let admin = seeded_user(ADMIN_EMAIL).await?;
 
     let public_res = app.get("/").await;
     public_res
@@ -53,8 +54,8 @@ async fn default_theme_snapshot_is_unchanged_and_admin_page_has_security_headers
 #[laravel::test]
 async fn non_admin_cannot_manage_theme_and_cross_firm_returns_404(app: Application) -> laravel::Result<()> {
     let _disk = storage::fake(PUBLIC_SITE_ASSETS_DISK)?;
-    let firm = demo_firm().await?;
-    let lawyer = non_admin_lawyer().await?;
+    let firm = seeded_firm().await?;
+    let lawyer = seeded_user(LAWYER_EMAIL).await?;
     let (other_firm, other_admin) = second_firm_with_admin().await?;
 
     app.put(format!("{SETTINGS}/{}/theme", firm.id))

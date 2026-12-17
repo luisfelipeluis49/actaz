@@ -1,6 +1,7 @@
 use laravel::db::Transaction;
 use serde::Serialize;
 
+use super::assets::AssetKind;
 use super::colors::normalize_hex;
 use super::presets::{
     CUSTOM_PALETTE_KEY, DEFAULT_PALETTE_KEY, FONT_PAIR_PRESETS, PALETTE_PRESETS, ThemeColors, find_font_pair,
@@ -29,17 +30,7 @@ impl ResolvedSiteTheme {
         let font = &FONT_PAIR_PRESETS[0];
         Self {
             palette_key: preset.key.to_owned(),
-            colors: ThemeColors {
-                primary: preset.colors.primary.to_owned(),
-                primary_deep: preset.colors.primary_deep.to_owned(),
-                accent: preset.colors.accent.to_owned(),
-                accent_on_primary: preset.colors.accent_on_primary.to_owned(),
-                surface: preset.colors.surface.to_owned(),
-                text: preset.colors.text.to_owned(),
-                text_strong: preset.colors.text_strong.to_owned(),
-                field: preset.colors.field.to_owned(),
-                muted: preset.colors.muted.to_owned(),
-            },
+            colors: ThemeColors::from(&preset.colors),
             font_pair_key: font.key.to_owned(),
             font_display: font.display.to_owned(),
             font_body: font.body.to_owned(),
@@ -96,20 +87,14 @@ impl ResolvedSiteTheme {
             DEFAULT_PALETTE_KEY.to_owned()
         };
 
-        let logo_url = theme.logo_path.as_ref().map(|_| {
-            if public_routes {
-                format!("/site-assets/logo?v={}", theme.revision)
-            } else {
-                format!("/adm/site-identity/{firm_id}/theme/logo?v={}", theme.revision)
-            }
-        });
-        let favicon_url = theme.favicon_path.as_ref().map(|_| {
-            if public_routes {
-                format!("/site-assets/favicon?v={}", theme.revision)
-            } else {
-                format!("/adm/site-identity/{firm_id}/theme/favicon?v={}", theme.revision)
-            }
-        });
+        let logo_url = theme
+            .logo_path
+            .as_ref()
+            .map(|_| asset_url(AssetKind::Logo, public_routes, firm_id, theme.revision));
+        let favicon_url = theme
+            .favicon_path
+            .as_ref()
+            .map(|_| asset_url(AssetKind::Favicon, public_routes, firm_id, theme.revision));
 
         Self {
             palette_key,
@@ -124,6 +109,15 @@ impl ResolvedSiteTheme {
             revision: theme.revision,
             updated_on: theme.updated_on.clone(),
         }
+    }
+}
+
+fn asset_url(kind: AssetKind, public_routes: bool, firm_id: i64, revision: i64) -> String {
+    let name = kind.field_name();
+    if public_routes {
+        format!("/site-assets/{name}?v={revision}")
+    } else {
+        format!("/adm/site-identity/{firm_id}/theme/{name}?v={revision}")
     }
 }
 

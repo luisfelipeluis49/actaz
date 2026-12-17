@@ -6,7 +6,7 @@ use serde_json::json;
 
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::firm::{DEFAULT_WEBSITE_TRANSFER_DESTINATION, WebsiteTransferMechanism};
-use crate::models::{FirmPolicy, FirmSiteTheme, User};
+use crate::models::{Firm, FirmPolicy, FirmSiteTheme, User};
 use crate::services::agent_routing::{self, FirmMonthlyUsage};
 use crate::services::site_theme::{self, ResolvedSiteTheme};
 
@@ -23,6 +23,16 @@ pub use save::save;
 pub use website_assistant::set_website_assistant;
 
 const SETTINGS_PATH: &str = "/adm/site-identity";
+
+/// The firm of `user`, which must be `firm_id` (else a 404) and which `user` may administer.
+async fn manageable_firm(user: &User, firm_id: i64) -> laravel::Result<Firm> {
+    let firm = FirmContext::resolve_for_user(user).await?.firm;
+    if firm.id != firm_id {
+        return Err(laravel::abort(404));
+    }
+    user.authorize(FirmPolicy::manage_site_identity, &firm).await?;
+    Ok(firm)
+}
 
 pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
