@@ -1,0 +1,132 @@
+mod auth;
+mod lifecycle;
+mod visibility;
+
+use app::models::{Contact, Firm, FirmUser, LegalCase, Profile, User};
+use app::services::agents::{
+    AgentCompletion, BoxFuture, CompletionRequest, Embedding, EmbeddingRequest, LlmError, LlmProvider, TokenUsage,
+};
+use laravel::model::create;
+use std::sync::Mutex;
+
+struct FakeLlmProvider {
+    content: Mutex<Option<String>>,
+}
+
+impl FakeLlmProvider {
+    fn new(content: &str) -> Self {
+        Self {
+            content: Mutex::new(Some(content.to_string())),
+        }
+    }
+}
+
+impl LlmProvider for FakeLlmProvider {
+    fn complete<'a>(&'a self, _request: &'a CompletionRequest) -> BoxFuture<'a, Result<AgentCompletion, LlmError>> {
+        Box::pin(async move {
+            let text = self
+                .content
+                .lock()
+                .expect("lock")
+                .take()
+                .unwrap_or_else(|| "{}".to_string());
+            Ok(AgentCompletion {
+                provider: "fake".to_string(),
+                model: "fake-fast".to_string(),
+                content: text,
+                tool_calls: Vec::new(),
+                citations: Vec::new(),
+                finish_reason: Some("stop".to_string()),
+                usage: Some(TokenUsage {
+                    input_tokens: Some(10),
+                    output_tokens: Some(20),
+                    thought_tokens: None,
+                    total_tokens: Some(30),
+                }),
+                request_id: Some("fake-req-1".to_string()),
+                continuation: None,
+            })
+        })
+    }
+
+    fn embed<'a>(&'a self, _request: &'a EmbeddingRequest) -> BoxFuture<'a, Result<Embedding, LlmError>> {
+        Box::pin(async move { Err(LlmError::NotConfigured) })
+    }
+}
+
+fn minimal_pdf() -> Vec<u8> {
+    b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n".to_vec()
+}
+
+fn multipart_body(boundary: &str, field_name: &str, filename: &str, mime: &str, bytes: &[u8]) -> Vec<u8> {
+    let mut body = Vec::new();
+    body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+    body.extend_from_slice(
+        format!("Content-Disposition: form-data; name=\"{field_name}\"; filename=\"{filename}\"\r\n").as_bytes(),
+    );
+    body.extend_from_slice(format!("Content-Type: {mime}\r\n\r\n").as_bytes());
+    body.extend_from_slice(bytes);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    body
+}
+
+async fn setup_fixture() -> laravel::Result<(Firm, User, User, Firm, User, Contact, LegalCase)> {
+    let firm_a = Firm::query()
+        .filter(Firm::slug.eq("gammaro-goncalves"))
+        .first()
+        .await?
+        .expect("seeded firm");
+    let admin_a = User::query()
+        .filter(User::email.eq("admin@gammarogoncalves.com.br"))
+        .first()
+        .await?
+        .expect("seeded admin");
+    let collaborator = User::query()
+        .filter(User::email.eq("colaborador@gammarogoncalves.com.br"))
+        .first()
+        .await?
+        .expect("seeded collaborator");
+
+    let mut firm_b = create!(Firm::factory() {
+        name: "Escritório B",
+        slug: "escritorio-b",
+    })
+    .await?;
+    laravel::model::update!(firm_b {
+        domain: Some("firm-b.test".to_string()),
+    })
+    .await?;
+    let admin_b = create!(User::factory() {
+        email: "admin-b@escritoriob.com.br",
+    })
+    .await?;
+    let admin_profile = Profile::query()
+        .filter(Profile::name.eq("Administrator"))
+        .first()
+        .await?
+        .expect("admin profile");
+    create!(FirmUser {
+        firm_id: firm_b.id,
+        user_id: admin_b.id,
+        profile_id: admin_profile.id,
+        active: true,
+    })
+    .await?;
+
+    let contact = create!(Contact::factory() {
+        firm_id: firm_a.id,
+        name: "Ana Cliente",
+        email: Some("ana@cliente.com.br".to_string()),
+    })
+    .await?;
+
+    let legal_case = create!(LegalCase::factory() {
+        firm_id: firm_a.id,
+        contact_id: Some(contact.id),
+        title: "Ação Indenizatória",
+        case_number: Some("1000111-22.2026.8.26.0100".to_string()),
+    })
+    .await?;
+
+    Ok((firm_a, admin_a, collaborator, firm_b, admin_b, contact, legal_case))
+}
