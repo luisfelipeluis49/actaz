@@ -67,27 +67,29 @@ func (c *UpdateCategoryInput) Rules() validation.Rules {
 
 // UpdateCategory handles PATCH /erp/financeiro/categorias/{id}.
 func UpdateCategory(r *web.Request) *web.Response {
-	if err := auth.Authorize(r, policies.ManageFinance()); err != nil {
-		return web.Fail(err)
-	}
-	id, err := r.PathInt("id")
-	if err != nil {
-		return web.Fail(httperr.NotFound())
-	}
-	firmID := tenancy.FirmID(r)
-	if err := ensureExists(r, firmID, "finance_categories", id); err != nil {
-		return web.Fail(err)
-	}
-	in, err := r.Validate[UpdateCategoryInput]()
-	if err != nil {
-		return web.Fail(err)
-	}
-	if !slices.Contains(natures, in.Nature) {
-		return web.Fail(httperr.Field("nature", "Selecione uma natureza válida."))
-	}
-	if err := svc.UpdateCategory(r, firmID, id, strings.TrimSpace(in.Name), in.Active, in.Nature, models.CurrentUser(r).ID); err != nil {
+	if err := updateCategory(r); err != nil {
 		return web.Fail(err)
 	}
 
 	return web.Redirect(indexPath)
+}
+
+func updateCategory(r *web.Request) error {
+	if err := auth.Authorize(r, policies.ManageFinance()); err != nil {
+		return err
+	}
+	firmID := tenancy.FirmID(r)
+	id, err := pathID(r, firmID, "finance_categories")
+	if err != nil {
+		return err
+	}
+	in, err := r.Validate[UpdateCategoryInput]()
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(natures, in.Nature) {
+		return httperr.Field("nature", "Selecione uma natureza válida.")
+	}
+
+	return svc.UpdateCategory(r, firmID, id, strings.TrimSpace(in.Name), in.Active, in.Nature, models.CurrentUser(r).ID)
 }

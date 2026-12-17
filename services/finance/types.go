@@ -1,8 +1,6 @@
 // Package finance implements core accounting, accounts, titles, and settlements.
 package finance
 
-import "context"
-
 // Account is a firm bank or cash account with its current balance.
 type Account struct {
 	ID                   int64   `json:"id" db:"id"`
@@ -65,44 +63,9 @@ type NewSettlement struct {
 	PaidOn         string
 	CreatedBy      int64
 	AuditUserID    int64
-}
-
-// ProviderSettlement identifies a payment-provider settlement.
-type ProviderSettlement struct {
-	Provider          string
-	ProviderPaymentID string
-	ChargeID          int64
-	NetCents          int64
-}
-
-// ProviderSettlementOutcome is the result of settling a provider charge.
-type ProviderSettlementOutcome struct {
-	Settled                bool
-	EntryID                int64
-	RequiresReconciliation bool
-	LateAfterCancellation  bool
-}
-
-// TitleHooks decouples finance title lifecycle from case_fees and payments.
-type TitleHooks struct {
-	OnSettle   func(ctx context.Context, firmID, titleID int64, paidOn string, membershipID, actorID int64) error
-	OnReversal func(ctx context.Context, firmID, titleID int64, reversedOn string, membershipID, actorID int64) error
-	OnCancel   func(ctx context.Context, firmID, titleID int64) error
-}
-
-var hooks TitleHooks
-
-// RegisterTitleHooks registers lifecycle callbacks for title settlement, reversal, and cancellation.
-func RegisterTitleHooks(h TitleHooks) {
-	if h.OnSettle != nil {
-		hooks.OnSettle = h.OnSettle
-	}
-	if h.OnReversal != nil {
-		hooks.OnReversal = h.OnReversal
-	}
-	if h.OnCancel != nil {
-		hooks.OnCancel = h.OnCancel
-	}
+	// Source is "client" (default) or "opposing_party" when the opponent reimburses an expense.
+	Source            string
+	OpposingExpenseID *int64
 }
 
 // Category is one finance category of a firm.

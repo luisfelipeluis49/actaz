@@ -47,22 +47,30 @@ func ReverseEntryTx(ctx context.Context, firmID, id int64, text ReverseText, cre
 	return reversalID, err
 }
 
+type originalSnapshot struct {
+	AccountID  int64   `db:"account_id"`
+	CategoryID int64   `db:"category_id"`
+	Group      *string `db:"transfer_group_id"`
+}
+
 func lockOriginals(ctx context.Context, firmID, id int64) ([]original, error) {
-	snap, err := db.Select[struct {
-		AccountID  int64   `db:"account_id"`
-		CategoryID int64   `db:"category_id"`
-		Group      *string `db:"transfer_group_id"`
-	}](ctx, "SELECT account_id, category_id, transfer_group_id::text AS transfer_group_id FROM finance_entries WHERE firm_id = ? AND id = ?", firmID, id)
+	snap, err := db.Select[originalSnapshot](ctx, "SELECT account_id, category_id, transfer_group_id::text AS transfer_group_id FROM finance_entries WHERE firm_id = ? AND id = ?", firmID, id)
 	if err != nil || len(snap) == 0 {
 		return nil, notFoundOrErr(err)
 	}
 	if err := lockReversalRefs(ctx, firmID, snap[0].CategoryID, snap[0].AccountID, snap[0].Group); err != nil {
 		return nil, err
 	}
+
+	return selectOriginals(ctx, firmID, id, snap[0].Group)
+}
+
+func selectOriginals(ctx context.Context, firmID, id int64, group *string) ([]original, error) {
 	const cols = "SELECT id, account_id, category_id, amount_cents, direction FROM finance_entries WHERE firm_id = ? AND "
 	var rows []original
-	if snap[0].Group != nil {
-		rows, err = db.Select[original](ctx, cols+"transfer_group_id::text = ? ORDER BY id FOR UPDATE", firmID, *snap[0].Group)
+	var err error
+	if group != nil {
+		rows, err = db.Select[original](ctx, cols+"transfer_group_id::text = ? ORDER BY id FOR UPDATE", firmID, *group)
 	} else {
 		rows, err = db.Select[original](ctx, cols+"id = ? FOR UPDATE", firmID, id)
 	}
@@ -78,6 +86,14 @@ func lockOriginals(ctx context.Context, firmID, id int64) ([]original, error) {
 	return nil, httperr.NotFound()
 }
 
+func reversalAccounts(ctx context.Context, firmID, accountID int64, group *string) ([]int64, error) {
+	if group == nil {
+		return []int64{accountID}, nil
+	}
+
+	return db.Select[int64](ctx, "SELECT DISTINCT account_id FROM finance_entries WHERE firm_id = ? AND transfer_group_id::text = ? ORDER BY account_id", firmID, *group)
+}
+
 func lockReversalRefs(ctx context.Context, firmID, categoryID, accountID int64, group *string) error {
 	if _, err := db.Select[string](ctx, "SELECT legal_form FROM firms WHERE id = ? FOR SHARE", firmID); err != nil {
 		return err
@@ -85,13 +101,9 @@ func lockReversalRefs(ctx context.Context, firmID, categoryID, accountID int64, 
 	if _, err := db.Select[int64](ctx, "SELECT id FROM finance_categories WHERE firm_id = ? AND id = ? FOR SHARE", firmID, categoryID); err != nil {
 		return err
 	}
-	accounts := []int64{accountID}
-	if group != nil {
-		var err error
-		accounts, err = db.Select[int64](ctx, "SELECT DISTINCT account_id FROM finance_entries WHERE firm_id = ? AND transfer_group_id::text = ? ORDER BY account_id", firmID, *group)
-		if err != nil {
-			return err
-		}
+	accounts, err := reversalAccounts(ctx, firmID, accountID, group)
+	if err != nil {
+		return err
 	}
 	for _, account := range accounts {
 		if _, err := db.Select[int64](ctx, "SELECT id FROM finance_accounts WHERE firm_id = ? AND id = ? FOR SHARE", firmID, account); err != nil {
@@ -103,32 +115,22 @@ func lockReversalRefs(ctx context.Context, firmID, categoryID, accountID int64, 
 }
 
 func insertReversals(ctx context.Context, firmID, clicked int64, originals []original, text ReverseText, createdBy int64, occurredOn string) (int64, error) {
-	description, err := crypt.EncryptString(ctx, text.Description)
+	sealed, err := sealReversalText(ctx, text, occurredOn)
 	if err != nil {
 		return 0, err
 	}
-	reason, err := crypt.EncryptString(ctx, text.Reason)
+	group, err := reversalGroup(ctx, len(originals))
 	if err != nil {
 		return 0, err
 	}
-	var group *string
-	if len(originals) == 2 {
-		g, err := db.SelectOne[string](ctx, "SELECT gen_random_uuid()::text")
-		if err != nil {
-			return 0, err
-		}
-		group = &g
-	}
+
+	return insertAllReversals(ctx, firmID, clicked, originals, sealed, createdBy, group)
+}
+
+func insertAllReversals(ctx context.Context, firmID, clicked int64, originals []original, sealed []string, createdBy int64, group *string) (int64, error) {
 	var result int64
 	for _, o := range originals {
-		direction := "entrada"
-		if o.Direction == "entrada" {
-			direction = "saida"
-		}
-		rid, err := db.SelectOne[int64](ctx, `INSERT INTO finance_entries (firm_id, account_id, category_id, amount_cents, direction,
-			occurred_on, competence_month, description, created_by, reverses_entry_id, reversal_reason_encrypted, transfer_group_id)
-			VALUES (?, ?, ?, ?, ?, ?::date, date_trunc('month', ?::date)::date, ?, ?, ?, ?, ?::uuid) RETURNING id`,
-			firmID, o.AccountID, o.CategoryID, o.AmountCents, direction, occurredOn, occurredOn, description, createdBy, o.ID, reason, group)
+		rid, err := insertReversal(ctx, firmID, o, sealed, createdBy, group)
 		if err != nil {
 			return 0, err
 		}
@@ -138,4 +140,40 @@ func insertReversals(ctx context.Context, firmID, clicked int64, originals []ori
 	}
 
 	return result, nil
+}
+
+// sealReversalText returns description, reason (both encrypted) and occurred_on.
+func sealReversalText(ctx context.Context, text ReverseText, occurredOn string) ([]string, error) {
+	description, err := crypt.EncryptString(ctx, text.Description)
+	if err != nil {
+		return nil, err
+	}
+	reason, err := crypt.EncryptString(ctx, text.Reason)
+	if err != nil {
+		return nil, err
+	}
+
+	return []string{description, reason, occurredOn}, nil
+}
+
+func reversalGroup(ctx context.Context, count int) (*string, error) {
+	if count != 2 {
+		return nil, nil
+	}
+	g, err := db.SelectOne[string](ctx, "SELECT gen_random_uuid()::text")
+
+	return &g, err
+}
+
+// insertReversal writes one opposing row; text holds description, reason and occurred_on.
+func insertReversal(ctx context.Context, firmID int64, o original, text []string, createdBy int64, group *string) (int64, error) {
+	direction := "entrada"
+	if o.Direction == "entrada" {
+		direction = "saida"
+	}
+
+	return db.SelectOne[int64](ctx, `INSERT INTO finance_entries (firm_id, account_id, category_id, amount_cents, direction,
+		occurred_on, competence_month, description, created_by, reverses_entry_id, reversal_reason_encrypted, transfer_group_id)
+		VALUES (?, ?, ?, ?, ?, ?::date, date_trunc('month', ?::date)::date, ?, ?, ?, ?, ?::uuid) RETURNING id`,
+		firmID, o.AccountID, o.CategoryID, o.AmountCents, direction, text[2], text[2], text[0], createdBy, o.ID, text[1], group)
 }

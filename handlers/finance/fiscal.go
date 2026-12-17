@@ -46,6 +46,19 @@ func UpdateFiscalProfile(r *web.Request) *web.Response {
 	return web.Redirect(indexPath)
 }
 
+func defaultRecognition(in FiscalInput) string {
+	switch {
+	case in.LegalForm == "autonomo_pf":
+		return "caixa"
+	case in.RevenueRecognition != nil:
+		return *in.RevenueRecognition
+	case in.TaxRegime == "lucro_real":
+		return "competencia"
+	}
+
+	return "caixa"
+}
+
 // recognitionFor applies the Rust defaults: PF is always cash, lucro real defaults to accrual.
 func recognitionFor(in FiscalInput) (string, bool, error) {
 	if !slices.Contains(legalForms, in.LegalForm) || !slices.Contains(regimes, in.TaxRegime) {
@@ -54,14 +67,7 @@ func recognitionFor(in FiscalInput) (string, bool, error) {
 	if (in.TaxRegime == "carne_leao") != (in.LegalForm == "autonomo_pf") {
 		return "", false, httperr.Field("tax_regime", "Carnê-Leão só pode ser usado por advogado autônomo (PF).")
 	}
-	value := "caixa"
-	switch {
-	case in.LegalForm == "autonomo_pf":
-	case in.RevenueRecognition != nil:
-		value = *in.RevenueRecognition
-	case in.TaxRegime == "lucro_real":
-		value = "competencia"
-	}
+	value := defaultRecognition(in)
 	if value != "caixa" && value != "competencia" {
 		return "", false, httperr.Field("revenue_recognition", "Selecione uma forma de reconhecimento válida.")
 	}

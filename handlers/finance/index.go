@@ -31,20 +31,25 @@ func Index(r *web.Request) *web.Response {
 	return pages.Render(r, page).WithHeader("Cache-Control", "private, no-store")
 }
 
+func loadLedger(r *web.Request, firmID int64, page *pages.FinanceIndex) error {
+	var err error
+	if page.Accounts, err = svc.Accounts(r, firmID); err != nil {
+		return err
+	}
+	if page.Categories, err = svc.Categories(r, firmID); err != nil {
+		return err
+	}
+	if page.Entries, err = svc.Entries(r, firmID); err != nil {
+		return err
+	}
+
+	return maskEntries(r, firmID, page.Entries)
+}
+
 func buildIndex(r *web.Request) (pages.FinanceIndex, error) {
 	firm := *tenancy.CurrentFirm(r)
 	page := pages.FinanceIndex{Firm: firm}
-	var err error
-	if page.Accounts, err = svc.Accounts(r, firm.ID); err != nil {
-		return page, err
-	}
-	if page.Categories, err = svc.Categories(r, firm.ID); err != nil {
-		return page, err
-	}
-	if page.Entries, err = svc.Entries(r, firm.ID); err != nil {
-		return page, err
-	}
-	if err = maskEntries(r, firm.ID, page.Entries); err != nil {
+	if err := loadLedger(r, firm.ID, &page); err != nil {
 		return page, err
 	}
 	rows, err := db.Select[pages.FinanceFiscal](r, "SELECT legal_form, tax_regime, revenue_recognition FROM firms WHERE id = ?", firm.ID)
@@ -111,6 +116,11 @@ func caseReference(r *web.Request, userID, firmID, caseID int64) (*string, error
 	if auth.Authorize(r, policies.ViewCase(found)) != nil {
 		return nil, nil
 	}
+
+	return openCaseReference(r, found, userID)
+}
+
+func openCaseReference(r *web.Request, found *models.LegalCase, userID int64) (*string, error) {
 	if err := legalcase.RecordView(r, found, userID, "finance_entry"); err != nil {
 		return nil, err
 	}

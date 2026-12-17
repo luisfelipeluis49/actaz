@@ -106,13 +106,10 @@ func assertTransferAudit(t testing.TB, firm *tests.Firm, group string) {
 	}
 }
 
-func assertTransferReversal(t testing.TB, firm *tests.Firm, m *tests.Member, group string, from, to, restored int64) {
+func reverseTransferSide(t testing.TB, firm *tests.Firm, m *tests.Member, entry int64) {
 	t.Helper()
 	ctx, firmID := firm.Client.Context(), firm.Model.ID
-	side := func(account int64) int64 {
-		return finInt(ctx, "SELECT id FROM finance_entries WHERE firm_id = ? AND transfer_group_id::text = ? AND account_id = ?", firmID, group, account)
-	}
-	reversal, err := finance.ReverseEntry(ctx, firmID, side(from), "Estornar transferência", m.Membership.ID, m.User.ID, "2027-04-04")
+	reversal, err := finance.ReverseEntry(ctx, firmID, entry, "Estornar transferência", m.Membership.ID, m.User.ID, "2027-04-04")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,6 +117,15 @@ func assertTransferReversal(t testing.TB, firm *tests.Firm, m *tests.Member, gro
 	if subject != reversal {
 		t.Fatalf("reversal audit subject = %d, want %d", subject, reversal)
 	}
+}
+
+func assertTransferReversal(t testing.TB, firm *tests.Firm, m *tests.Member, group string, from, to, restored int64) {
+	t.Helper()
+	ctx, firmID := firm.Client.Context(), firm.Model.ID
+	side := func(account int64) int64 {
+		return finInt(ctx, "SELECT id FROM finance_entries WHERE firm_id = ? AND transfer_group_id::text = ? AND account_id = ?", firmID, group, account)
+	}
+	reverseTransferSide(t, firm, m, side(from))
 	if _, err := finance.ReverseEntry(ctx, firmID, side(to), "Segundo estorno", m.Membership.ID, m.User.ID, "2027-04-05"); err == nil {
 		t.Fatal("the other side of a reversed transfer must be refused")
 	}

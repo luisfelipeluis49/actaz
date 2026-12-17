@@ -41,18 +41,23 @@ func ShowBook(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	firm := *tenancy.CurrentFirm(r)
-	recognition, err := db.SelectOne[string](r, "SELECT revenue_recognition FROM firms WHERE id = ?", firm.ID)
+	page, err := bookPage(r, filters, rows)
 	if err != nil {
 		return web.Fail(err)
 	}
 	inertia.EncryptHistory(r)
-	page := pages.FinanceBook{
-		Firm: firm, Filters: pages.FinanceBookFilters{From: filters.From, Until: filters.Until}, Rows: rows,
-		ReceiptsTotal: svc.CheckedTotal(rows, "entrada"), PaymentsTotal: svc.CheckedTotal(rows, "saida"), Recognition: recognition,
-	}
 
 	return pages.Render(r, page).WithHeader("Cache-Control", "private, no-store")
+}
+
+func bookPage(r *web.Request, filters BookFilters, rows []svc.BookRow) (pages.FinanceBook, error) {
+	firm := *tenancy.CurrentFirm(r)
+	recognition, err := db.SelectOne[string](r, "SELECT revenue_recognition FROM firms WHERE id = ?", firm.ID)
+
+	return pages.FinanceBook{
+		Firm: firm, Filters: pages.FinanceBookFilters{From: filters.From, Until: filters.Until}, Rows: rows,
+		ReceiptsTotal: svc.CheckedTotal(rows, "entrada"), PaymentsTotal: svc.CheckedTotal(rows, "saida"), Recognition: recognition,
+	}, err
 }
 
 func loadBook(r *web.Request) (BookFilters, []svc.BookRow, error) {
@@ -70,28 +75,39 @@ func loadBook(r *web.Request) (BookFilters, []svc.BookRow, error) {
 
 // ExportBook handles GET /erp/financeiro/livro-caixa.csv (Administrator only).
 func ExportBook(r *web.Request) *web.Response {
-	if err := auth.Authorize(r, policies.ViewFinance()); err != nil {
-		return web.Fail(err)
-	}
-	if err := auth.Authorize(r, policies.ViewFinanceBook()); err != nil {
-		return web.Fail(err)
-	}
-	firmID, userID := tenancy.FirmID(r), models.CurrentUser(r).ID
-	if err := exportguard.Authorize(r, firmID, userID); err != nil {
-		return web.Fail(err)
-	}
-	filters, rows, err := loadBook(r)
+	rows, err := exportBook(r)
 	if err != nil {
-		return web.Fail(err)
-	}
-	if err := svc.AuditExport(r, firmID, "legacy_book", filters.From, filters.Until, userID); err != nil {
-		return web.Fail(err)
-	}
-	if err := exportguard.Record(r, firmID, userID, "finance_book_csv", len(rows)); err != nil {
 		return web.Fail(err)
 	}
 
 	return csvResponse("livro-caixa.csv", bookCSV(rows))
+}
+
+func authorizeExport(r *web.Request, firmID, userID int64) error {
+	if err := auth.Authorize(r, policies.ViewFinance()); err != nil {
+		return err
+	}
+	if err := auth.Authorize(r, policies.ViewFinanceBook()); err != nil {
+		return err
+	}
+
+	return exportguard.Authorize(r, firmID, userID)
+}
+
+func exportBook(r *web.Request) ([]svc.BookRow, error) {
+	firmID, userID := tenancy.FirmID(r), models.CurrentUser(r).ID
+	if err := authorizeExport(r, firmID, userID); err != nil {
+		return nil, err
+	}
+	filters, rows, err := loadBook(r)
+	if err != nil {
+		return nil, err
+	}
+	if err := svc.AuditExport(r, firmID, "legacy_book", filters.From, filters.Until, userID); err != nil {
+		return nil, err
+	}
+
+	return rows, exportguard.Record(r, firmID, userID, "finance_book_csv", len(rows))
 }
 
 func bookCSV(rows []svc.BookRow) string {

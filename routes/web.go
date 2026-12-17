@@ -48,6 +48,16 @@ func staff(route *routing.Router) {
 		route.Post("/logout", sessions.Destroy)
 		registerLawRoutes(route)
 		route.Get("/erp", dashboard.Show).Name("dashboard")
+		registerMemberRoutes(route)
+		registerCrmRoutes(route)
+		registerErpPortalRoutes(route)
+		registerAgendaRoutes(route)
+		registerFinanceRoutes(route)
+	})
+}
+
+func registerMemberRoutes(route *routing.Router) {
+	{
 		route.Post("/adm/users/{member_id}/suspender", members.Pause)
 		route.Post("/adm/users/{member_id}/reativar", members.Resume)
 		route.Patch("/adm/users/{member_id}", members.UpdateProfile)
@@ -58,9 +68,5 @@ func staff(route *routing.Router) {
 		route.Post("/adm/eliminacao-documentos/solicitar", disposal.StoreRequest)
 		route.Post("/adm/eliminacao-documentos/{id}/aprovar", disposal.Approve)
 		route.Post("/adm/eliminacao-documentos/{id}/rejeitar", disposal.Reject)
-		registerCrmRoutes(route)
-		registerErpPortalRoutes(route)
-		registerAgendaRoutes(route)
-		registerFinanceRoutes(route)
-	})
+	}
 }

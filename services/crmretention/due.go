@@ -6,7 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"time"
+	"github.com/luisfelipeluis49/actaz/support/civilperiods"
 
 	"go.laravel.com/date"
 	"go.laravel.com/db"
@@ -138,22 +138,7 @@ func basePeriod(s stateRow) (string, date.Date, bool) {
 
 // AddMonthsCC132 shifts d by months under Civil Code art. 132 §3º: same day
 // number, or the next day when the target month lacks it.
-func AddMonthsCC132(d date.Date, months int) date.Date {
-	total := d.Year*12 + int(d.Month) - 1 + months
-	year := total / 12
-	rem := total % 12
-	if rem < 0 {
-		year--
-		rem += 12
-	}
-	month := time.Month(rem + 1)
-	lastDay := time.Date(year, month+1, 0, 0, 0, 0, 0, time.UTC).Day()
-	if d.Day <= lastDay {
-		return date.Date{Year: year, Month: month, Day: d.Day}
-	}
-
-	return date.Date{Year: year, Month: month, Day: lastDay}.AddDays(1)
-}
+func AddMonthsCC132(d date.Date, months int) date.Date { return civilperiods.AddMonthsCC132(d, months) }
 
 // AddYearsCC132 shifts d by years under Civil Code art. 132 §3º.
 func AddYearsCC132(d date.Date, years int) date.Date {

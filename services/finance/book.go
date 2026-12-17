@@ -37,6 +37,11 @@ func ParseBRLCents(value string) (int64, bool) {
 	if !ok || digits == "" {
 		return 0, false
 	}
+
+	return combineReaisCents(digits, centsStr)
+}
+
+func combineReaisCents(digits, centsStr string) (int64, bool) {
 	reais, err := strconv.ParseInt(digits, 10, 64)
 	if err != nil || reais > math.MaxInt64/100 {
 		return 0, false

@@ -8,6 +8,7 @@ import (
 
 	"go.laravel.com/date"
 	"go.laravel.com/db"
+	"go.laravel.com/web"
 
 	"github.com/luisfelipeluis49/actaz/support/httperr"
 )
@@ -88,4 +89,14 @@ func validMonth(value string) bool {
 
 func validCompetence(value string) bool {
 	return strings.HasSuffix(value, "-01") && validDate(value)
+}
+
+// pathID reads {id} from the route and proves the row belongs to the firm (uniform 404).
+func pathID(r *web.Request, firmID int64, table string) (int64, error) {
+	id, err := r.PathInt("id")
+	if err != nil {
+		return 0, httperr.NotFound()
+	}
+
+	return id, ensureExists(r, firmID, table, id)
 }

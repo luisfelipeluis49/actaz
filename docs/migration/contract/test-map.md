@@ -727,28 +727,28 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/finance_client_funds.rs` | 2539 | `contact_merge_moves_fund_records_and_anonymization_keeps_them` | ADM-FINANCE | contract |  | |
 | `tests/finance_client_funds.rs` | 2623 | `client_anonymization_keeps_client_fund_records` | ADM-FINANCE | domain |  | |
 | `tests/finance_client_funds.rs` | 2654 | `client_fund_statement_starts_the_shared_financial_retention_window` | ADM-FINANCE | domain |  | |
-| `tests/finance_core.rs` | 156 | `rule_21_fiscal_checks_and_defaults` | ADM-FINANCE | domain |  | |
-| `tests/finance_core.rs` | 221 | `rule_20_account_number_is_masked_and_rotated` | ADM-FINANCE | contract |  | |
-| `tests/finance_core.rs` | 355 | `rule_22_entries_are_append_only_and_reverse_once` | ADM-FINANCE | contract |  | |
-| `tests/finance_core.rs` | 407 | `rule_20_transfer_is_atomic_and_balance_uses_integer_cents` | ADM-FINANCE | domain |  | |
-| `tests/finance_core.rs` | 561 | `rule_8_personal_expenses_are_blocked_for_societies_and_allowed_for_pf` | ADM-FINANCE | 422 | contract | |
-| `tests/finance_core.rs` | 668 | `rule_8_book_excludes_personal_transfer_and_third_party_categories_and_exports_csv` | ADM-FINANCE | contract |  | |
-| `tests/finance_core.rs` | 753 | `finance_permissions_and_cross_firm_ids_are_enforced` | ADM-FINANCE | RBAC 403 | IDOR | |
-| `tests/finance_core.rs` | 925 | `rule_22_activity_metadata_excludes_money_and_descriptions` | ADM-FINANCE | contract |  | |
-| `tests/finance_core.rs` | 949 | `rule_22_finance_settings_roll_back_when_audit_fails` | ADM-FINANCE | domain |  | |
-| `tests/finance_core.rs` | 1059 | `rule_20_new_firms_seed_categories_by_firm` | ADM-FINANCE | domain |  | |
-| `tests/finance_core.rs` | 1089 | `rule_21_http_settings_forces_cash_recognition_for_pf` | ADM-FINANCE | contract |  | |
-| `tests/finance_core.rs` | 1130 | `rule_20_pt_br_parser_and_large_cents_are_exact` | ADM-FINANCE | contract |  | |
-| `tests/finance_core.rs` | 1158 | `rule_20_csv_formula_prefixes_are_neutralized` | ADM-FINANCE | contract |  | |
-| `tests/finance_core.rs` | 1193 | `rule_20_inactive_accounts_reject_entry_and_transfer` | ADM-FINANCE | RBAC 403 |  | |
-| `tests/finance_core.rs` | 1301 | `rule_20_transfer_nature_and_seeded_codes_are_immutable` | ADM-FINANCE | contract |  | |
-| `tests/finance_core.rs` | 1353 | `rule_23_contact_merge_moves_finance_entry_link` | ADM-FINANCE | domain |  | |
-| `tests/finance_core.rs` | 1395 | `rule_23_erasing_lead_keeps_finance_entry_and_removes_link` | ADM-FINANCE | domain |  | |
-| `tests/finance_core.rs` | 1448 | `rule_7_finance_links_obey_sealed_case_visibility` | ADM-FINANCE | IDOR | contract | |
-| `tests/finance_core.rs` | 1541 | `reserved_client_and_sucumbencia_liabilities_reject_manual_entries` | ADM-FINANCE | domain |  | |
-| `tests/finance_core.rs` | 1597 | `rule_22_database_rejects_invalid_transfer_groups` | ADM-FINANCE | domain |  | |
+| `tests/finance_core.rs` | 156 | `rule_21_fiscal_checks_and_defaults` | ADM-FINANCE | domain |  | `tests/feature/adm_finance_core_test.go::TestFiscalDefaultsAndRegimeChecksAreEnforcedByTheDatabase` |
+| `tests/finance_core.rs` | 221 | `rule_20_account_number_is_masked_and_rotated` | ADM-FINANCE | contract |  | `tests/feature/adm_finance_core_rotation_test.go::TestAccountNumberIsMaskedAndRotated` |
+| `tests/finance_core.rs` | 355 | `rule_22_entries_are_append_only_and_reverse_once` | ADM-FINANCE | contract |  | `tests/feature/adm_finance_ledger_test.go::TestEntriesAreAppendOnlyAndReverseOnce` |
+| `tests/finance_core.rs` | 407 | `rule_20_transfer_is_atomic_and_balance_uses_integer_cents` | ADM-FINANCE | domain |  | `tests/feature/adm_finance_ledger_test.go::TestTransferIsAtomicAndBalancesUseIntegerCents` |
+| `tests/finance_core.rs` | 561 | `rule_8_personal_expenses_are_blocked_for_societies_and_allowed_for_pf` | ADM-FINANCE | 422 | contract | `tests/feature/adm_finance_core_http_test.go::TestPersonalExpensesAreBlockedForSocietiesAndAllowedForPF` |
+| `tests/finance_core.rs` | 668 | `rule_8_book_excludes_personal_transfer_and_third_party_categories_and_exports_csv` | ADM-FINANCE | contract |  | `tests/feature/adm_finance_core_rules_test.go::TestBookExcludesPersonalTransferAndThirdPartyCategoriesAndExportsCSV` |
+| `tests/finance_core.rs` | 753 | `finance_permissions_and_cross_firm_ids_are_enforced` | ADM-FINANCE | RBAC 403 | IDOR | `tests/feature/adm_finance_core_http_test.go::TestFinanceRoutesNeedPermissionAndHideForeignIDs` |
+| `tests/finance_core.rs` | 925 | `rule_22_activity_metadata_excludes_money_and_descriptions` | ADM-FINANCE | contract |  | `tests/feature/adm_finance_core_rules_test.go::TestActivityMetadataExcludesMoneyAndDescriptions` |
+| `tests/finance_core.rs` | 949 | `rule_22_finance_settings_roll_back_when_audit_fails` | ADM-FINANCE | domain |  | `tests/feature/adm_finance_core_rules_test.go::TestFinanceSettingsRollBackWhenTheAuditFails` |
+| `tests/finance_core.rs` | 1059 | `rule_20_new_firms_seed_categories_by_firm` | ADM-FINANCE | domain |  | `tests/feature/adm_finance_core_rules_test.go::TestNewFirmsSeedTheirOwnFinanceCategories` |
+| `tests/finance_core.rs` | 1089 | `rule_21_http_settings_forces_cash_recognition_for_pf` | ADM-FINANCE | contract |  | `tests/feature/adm_finance_core_rules_test.go::TestSettingsRouteForcesCashRecognitionForPF` |
+| `tests/finance_core.rs` | 1130 | `rule_20_pt_br_parser_and_large_cents_are_exact` | ADM-FINANCE | contract |  | `tests/feature/adm_finance_core_rules_test.go::TestPtBrParserAndLargeCentsAreExact` |
+| `tests/finance_core.rs` | 1158 | `rule_20_csv_formula_prefixes_are_neutralized` | ADM-FINANCE | contract |  | `tests/feature/adm_finance_core_rules_test.go::TestCSVFormulaPrefixesAreNeutralized` |
+| `tests/finance_core.rs` | 1193 | `rule_20_inactive_accounts_reject_entry_and_transfer` | ADM-FINANCE | RBAC 403 |  | `tests/feature/adm_finance_core_rules_test.go::TestInactiveAccountsRejectEntriesAndTransfers` |
+| `tests/finance_core.rs` | 1301 | `rule_20_transfer_nature_and_seeded_codes_are_immutable` | ADM-FINANCE | contract |  | `tests/feature/adm_finance_core_rules_test.go::TestTransferNatureAndSeededCodesAreImmutable` |
+| `tests/finance_core.rs` | 1353 | `rule_23_contact_merge_moves_finance_entry_link` | ADM-FINANCE | domain |  | `tests/feature/adm_finance_core_links_test.go::TestContactMergeMovesTheFinanceEntryLink` |
+| `tests/finance_core.rs` | 1395 | `rule_23_erasing_lead_keeps_finance_entry_and_removes_link` | ADM-FINANCE | domain |  | `tests/feature/adm_finance_core_links_test.go::TestErasingALeadKeepsTheFinanceEntryAndRemovesTheLink` |
+| `tests/finance_core.rs` | 1448 | `rule_7_finance_links_obey_sealed_case_visibility` | ADM-FINANCE | IDOR | contract | `tests/feature/adm_finance_core_sealed_test.go::TestFinanceLinksObeySealedCaseVisibility` |
+| `tests/finance_core.rs` | 1541 | `reserved_client_and_sucumbencia_liabilities_reject_manual_entries` | ADM-FINANCE | domain |  | `tests/feature/adm_finance_core_rules_test.go::TestReservedLiabilitiesRejectManualEntries` |
+| `tests/finance_core.rs` | 1597 | `rule_22_database_rejects_invalid_transfer_groups` | ADM-FINANCE | domain |  | `tests/feature/adm_finance_core_db_test.go::TestDatabaseRejectsInvalidTransferGroups` |
 | `tests/finance_core.rs` | 1722 | `rule_22_concurrent_transfer_group_reuse_has_one_winner` | ADM-FINANCE | domain |  | |
-| `tests/finance_core.rs` | 1757 | `rule_22_database_rejects_mismatched_reversals` | ADM-FINANCE | domain |  | |
+| `tests/finance_core.rs` | 1757 | `rule_22_database_rejects_mismatched_reversals` | ADM-FINANCE | domain |  | `tests/feature/adm_finance_core_db_test.go::TestDatabaseRejectsMismatchedReversals` |
 | `tests/finance_core.rs` | 1809 | `rule_22_simultaneous_reversals_have_one_winner` | ADM-FINANCE | domain |  | |
 | `tests/finance_core.rs` | 1860 | `rule_8_category_change_and_entry_race_is_serialized` | ADM-FINANCE | domain |  | |
 | `tests/finance_expenses.rs` | 139 | `receipt_magic_and_size_are_checked_from_bytes` | ADM-FINANCE | domain |  | |

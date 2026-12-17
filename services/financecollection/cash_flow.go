@@ -62,20 +62,22 @@ func groupProjectedTitles(titles []flowTitle, grouping string) map[string]*flowT
 		if t.Status != "aberto" && t.Status != "parcial" {
 			continue
 		}
-		outstanding := t.AmountCents - t.PaidCents
-		if outstanding <= 0 {
-			continue
-		}
-		key := periodKey(t.DueOn, grouping)
-		slot := getOrInitSlot(grouped, key)
-		if t.Kind == "receber" {
-			slot.projectedIn += outstanding
-		} else {
-			slot.projectedOut += outstanding
-		}
+		addProjected(getOrInitSlot(grouped, periodKey(t.DueOn, grouping)), t)
 	}
 
 	return grouped
+}
+
+func addProjected(slot *flowTotals, t flowTitle) {
+	outstanding := t.AmountCents - t.PaidCents
+	if outstanding <= 0 {
+		return
+	}
+	if t.Kind == "receber" {
+		slot.projectedIn += outstanding
+	} else {
+		slot.projectedOut += outstanding
+	}
 }
 
 func getOrInitSlot(m map[string]*flowTotals, key string) *flowTotals {

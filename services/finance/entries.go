@@ -56,14 +56,21 @@ func CreateEntryTx(ctx context.Context, firmID int64, input NewEntry) (int64, er
 	if err != nil {
 		return 0, err
 	}
-	if input.ContactID != nil || input.LegalCaseID != nil {
-		if _, err := db.Exec(ctx, "INSERT INTO finance_entry_links (firm_id, entry_id, contact_id, legal_case_id) VALUES (?, ?, ?, ?)",
-			firmID, id, input.ContactID, input.LegalCaseID); err != nil {
-			return 0, err
-		}
+	if err := insertEntryLink(ctx, firmID, id, input); err != nil {
+		return 0, err
 	}
 
 	return id, AuditTx(ctx, firmID, input.AuditUserID, "finance.entry.created", "FinanceEntry", &id, map[string]any{"kind": input.Direction})
+}
+
+func insertEntryLink(ctx context.Context, firmID, entryID int64, input NewEntry) error {
+	if input.ContactID == nil && input.LegalCaseID == nil {
+		return nil
+	}
+	_, err := db.Exec(ctx, "INSERT INTO finance_entry_links (firm_id, entry_id, contact_id, legal_case_id) VALUES (?, ?, ?, ?)",
+		firmID, entryID, input.ContactID, input.LegalCaseID)
+
+	return err
 }
 
 func checkEntryRefs(ctx context.Context, firmID int64, input NewEntry) error {
@@ -75,18 +82,32 @@ func checkEntryRefs(ctx context.Context, firmID int64, input NewEntry) error {
 	if err != nil {
 		return err
 	}
-	active, err := db.Select[bool](ctx, "SELECT active FROM finance_accounts WHERE firm_id = ? AND id = ? FOR SHARE", firmID, input.AccountID)
-	if err != nil || len(active) == 0 {
-		return notFoundOrErr(err)
+	active, err := accountActiveShared(ctx, firmID, input.AccountID)
+	if err != nil {
+		return err
 	}
-	if !cat.Active || !active[0] {
+
+	return validateEntryRefs(cat, active, form[0])
+}
+
+func validateEntryRefs(cat Category, accountActive bool, legalForm string) error {
+	if !cat.Active || !accountActive {
 		return httperr.Field("account_id", "Selecione uma conta e categoria ativos.")
 	}
-	if form[0] != "autonomo_pf" && cat.Nature == "despesa_pessoal" {
+	if legalForm != "autonomo_pf" && cat.Nature == "despesa_pessoal" {
 		return httperr.Field("category_id", personalExpenseMessage)
 	}
 
 	return nil
+}
+
+func accountActiveShared(ctx context.Context, firmID, accountID int64) (bool, error) {
+	active, err := db.Select[bool](ctx, "SELECT active FROM finance_accounts WHERE firm_id = ? AND id = ? FOR SHARE", firmID, accountID)
+	if err != nil || len(active) == 0 {
+		return false, notFoundOrErr(err)
+	}
+
+	return active[0], nil
 }
 
 func loadCategoryShared(ctx context.Context, firmID, categoryID int64) (Category, error) {
@@ -117,21 +138,24 @@ func Transfer(ctx context.Context, firmID int64, input NewTransfer) (string, err
 	}
 
 	return db.TransactionValue(ctx, func(ctx context.Context) (string, error) {
-		categoryID, err := lockTransferRefs(ctx, firmID, input)
-		if err != nil {
-			return "", err
-		}
-		group, err := db.SelectOne[string](ctx, "SELECT gen_random_uuid()::text")
-		if err != nil {
-			return "", err
-		}
-		if err := insertTransferSides(ctx, firmID, input, categoryID, encrypted, group); err != nil {
-			return "", err
-		}
-		err = auditTransfer(ctx, firmID, input.AuditUserID, group)
-
-		return group, err
+		return transferInTx(ctx, firmID, input, encrypted)
 	})
+}
+
+func transferInTx(ctx context.Context, firmID int64, input NewTransfer, encrypted string) (string, error) {
+	categoryID, err := lockTransferRefs(ctx, firmID, input)
+	if err != nil {
+		return "", err
+	}
+	group, err := db.SelectOne[string](ctx, "SELECT gen_random_uuid()::text")
+	if err != nil {
+		return "", err
+	}
+	if err := insertTransferSides(ctx, firmID, input, categoryID, encrypted, group); err != nil {
+		return "", err
+	}
+
+	return group, auditTransfer(ctx, firmID, input.AuditUserID, group)
 }
 
 func lockTransferRefs(ctx context.Context, firmID int64, input NewTransfer) (int64, error) {
@@ -143,18 +167,23 @@ func lockTransferRefs(ctx context.Context, firmID int64, input NewTransfer) (int
 	if err != nil || len(cats) == 0 {
 		return 0, notFoundOrErr(err)
 	}
+
+	return cats[0], lockTransferAccounts(ctx, firmID, input)
+}
+
+func lockTransferAccounts(ctx context.Context, firmID int64, input NewTransfer) error {
 	lo, hi := min(input.FromAccount, input.ToAccount), max(input.FromAccount, input.ToAccount)
 	for _, id := range []int64{lo, hi} {
 		active, err := db.Select[bool](ctx, "SELECT active FROM finance_accounts WHERE firm_id = ? AND id = ? FOR SHARE", firmID, id)
 		if err != nil {
-			return 0, err
+			return err
 		}
 		if len(active) == 0 || !active[0] {
-			return 0, httperr.Field("from_account_id", "Selecione duas contas ativas.")
+			return httperr.Field("from_account_id", "Selecione duas contas ativas.")
 		}
 	}
 
-	return cats[0], nil
+	return nil
 }
 
 func insertTransferSides(ctx context.Context, firmID int64, input NewTransfer, categoryID int64, encrypted, group string) error {
