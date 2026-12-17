@@ -1,0 +1,38 @@
+//! Consolidated invoicing routes (#45).
+use laravel::prelude::*;
+
+mod client;
+mod draft;
+mod helpers;
+mod items;
+mod lifecycle;
+mod list;
+use client::*;
+use draft::*;
+use helpers::*;
+use items::*;
+use lifecycle::*;
+use list::*;
+
+pub(super) const PATH: &str = "/erp/financeiro/faturamento";
+
+pub fn routes(route: &mut Router) {
+    route.get(PATH, index);
+    route.get("/erp/financeiro/faturamento.csv", export_csv);
+    route.patch("/erp/financeiro/faturamento/configuracoes", update_iss_settings);
+    route.post(PATH, store_draft);
+    route.delete("/erp/financeiro/faturamento/{id}", destroy_draft);
+    route.post("/erp/financeiro/faturamento/{id}/itens/tempo", add_time_item);
+    route.post("/erp/financeiro/faturamento/{id}/itens/despesas", add_expense_item);
+    route.post("/erp/financeiro/faturamento/{id}/itens/manuais", add_manual_item);
+    route.delete("/erp/financeiro/faturamento/{id}/itens/{item_id}", remove_draft_item);
+    route.patch(
+        "/erp/financeiro/faturamento/{id}/itens/{item_id}/despesa",
+        refresh_expense_item,
+    );
+    route.post("/erp/financeiro/faturamento/{id}/emissao", emit);
+    route.post("/erp/financeiro/faturamento/{id}/cancelamentos", cancel);
+    route.patch("/erp/financeiro/faturamento/{id}/nsfe", update_nsfe);
+    route.get("/erp/financeiro/faturamento/{id}/nsfe.xml", download_nsfe_xml);
+    route.get("/erp/financeiro/faturamento/{id}/cliente", client_view);
+}
