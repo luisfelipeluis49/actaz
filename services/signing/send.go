@@ -84,16 +84,25 @@ func verifyPendingSendable(ctx context.Context, firmID int64, row requestRow, ex
 	return verifyDocumentMatchesPin(ctx, firmID, row)
 }
 
-func verifyDocumentMatchesPin(ctx context.Context, firmID int64, row requestRow) error {
+func changedSincePin(doc documentLock, row requestRow) bool {
+	return doc.LifecycleState != models.StateAprovado || doc.CurrentVersionNumber != row.VaultVersionNumber || doc.SHA256 != row.PreSignSHA256
+}
+
+func lockPinnedDocument(ctx context.Context, firmID int64, row requestRow) (*documentLock, error) {
 	if row.VaultDocumentID == nil {
-		return conflictErr("O documento desta solicitação foi removido do Cofre.")
+		return nil, conflictErr("O documento desta solicitação foi removido do Cofre.")
 	}
 	doc, err := lockDocument(ctx, firmID, *row.VaultDocumentID)
+	if err == nil && doc == nil {
+		return nil, conflictErr("O documento desta solicitação foi removido do Cofre.")
+	}
+	return doc, err
+}
+
+func verifyDocumentMatchesPin(ctx context.Context, firmID int64, row requestRow) error {
+	doc, err := lockPinnedDocument(ctx, firmID, row)
 	if err != nil {
 		return err
-	}
-	if doc == nil {
-		return conflictErr("O documento desta solicitação foi removido do Cofre.")
 	}
 	if ok, err := documentIsSendable(ctx, *doc); err != nil || !ok {
 		if err != nil {
@@ -101,7 +110,7 @@ func verifyDocumentMatchesPin(ctx context.Context, firmID int64, row requestRow)
 		}
 		return httperr.NotFound()
 	}
-	if doc.LifecycleState != models.StateAprovado || doc.CurrentVersionNumber != row.VaultVersionNumber || doc.SHA256 != row.PreSignSHA256 {
+	if changedSincePin(*doc, row) {
 		return conflictErr("O documento mudou desde a criação desta solicitação. Crie uma nova solicitação.")
 	}
 	return nil

@@ -246,7 +246,7 @@ func checkNoForbiddenTokens(t *testing.T, path string, forbidden []string) {
 }
 
 func TestVaultDisposalAndKeyRotationScrubGeneratedValues(t *testing.T) {
-	t.Parallel()
+	// Serial: rotation disables triggers (table locks) and would deadlock parallel tests.
 	firm := tests.NewFirm(t)
 	admin := firm.Admin()
 	contact := firm.Contact(func(c *models.Contact) { c.Name = "Cliente Apagável" })

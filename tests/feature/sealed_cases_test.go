@@ -343,7 +343,7 @@ func TestASealedCasesDeadlineKeepsTheCourtFromItsEncryptedCNJNumber(t *testing.T
 }
 
 func TestTheKeyRotationCommandRewritesSealedTextAndIndexes(t *testing.T) {
-	t.Parallel()
+	// Serial: rotation disables triggers (table locks) and would deadlock parallel tests.
 
 	client, old, current := rotationClient(t, "aes-256-gcm")
 	ctx := client.Context()

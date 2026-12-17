@@ -95,7 +95,7 @@ func TestPortalDocumentRequestUploadAndValidation(t *testing.T) {
 }
 
 func TestPortalAuditSweepErasureAndRotation(t *testing.T) {
-	t.Parallel()
+	// Serial: rotation disables triggers (table locks) and would deadlock parallel tests.
 
 	firm, admin, _, _, mailer := setupPortalFixture(t)
 	c := firm.Contact(func(c *models.Contact) { e := "carlos@cliente.com.br"; c.Name, c.Email = "Carlos Eliminação", &e })

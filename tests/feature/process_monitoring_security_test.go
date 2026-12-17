@@ -233,7 +233,7 @@ func assertArchivedCasePurged(t *testing.T, w pmWorld, today date.Date, lc *mode
 }
 
 func TestKeyRotationRewrapsTheCNJAndTheMovementText(t *testing.T) {
-	t.Parallel()
+	// Serial: rotation disables triggers (table locks) and would deadlock parallel tests.
 	client, old, current := rotationClient(t, "aes-256-cbc")
 	ctx := client.Context()
 	firmID := insertID(t, ctx, "insert into firms (name, slug) values ('Firma PM', 'firma-pm')")

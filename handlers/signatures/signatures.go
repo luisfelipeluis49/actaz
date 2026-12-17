@@ -49,19 +49,15 @@ func buildIndexPage(r *web.Request, f Filters) (pages.AssinaturasIndex, error) {
 	if err != nil {
 		return pages.AssinaturasIndex{}, err
 	}
-	rows := buildRows(views, canManage)
-	selected, events, err := loadSelectedEvents(r, firm.ID, rows, f.Request)
-	if err != nil {
+	page := pages.AssinaturasIndex{
+		Firm: firm, Rows: buildRows(views, canManage), Filters: pages.SignatureFilters{Request: f.Request},
+		CanManage: canManage, SigningEnabled: services.From(r).Signer != nil,
+	}
+	if page.Selected, page.Events, err = loadSelectedEvents(r, firm.ID, page.Rows, f.Request); err != nil {
 		return pages.AssinaturasIndex{}, err
 	}
-	docs, err := loadEligibleDocs(r, firm.ID, canManage)
-	if err != nil {
-		return pages.AssinaturasIndex{}, err
-	}
-	return pages.AssinaturasIndex{
-		Firm: firm, Rows: rows, Selected: selected, Events: events, Documents: docs,
-		Filters: pages.SignatureFilters{Request: f.Request}, CanManage: canManage, SigningEnabled: services.From(r).Signer != nil,
-	}, nil
+	page.Documents, err = loadEligibleDocs(r, firm.ID, canManage)
+	return page, err
 }
 
 func buildRows(views []signing.RequestView, canManage bool) []pages.SignatureRequestRow {
@@ -82,9 +78,9 @@ func toRowDTO(v signing.RequestView, canManage bool) pages.SignatureRequestRow {
 		VaultVersionNumber: req.VaultVersionNumber, SentAt: optTimeStr(req.SentAt),
 		SignedAt: optTimeStr(req.SignedAt), SignedSHA256: req.SignedSHA256,
 		CreatedAt: req.CreatedAt.UTC().Format(time.RFC3339), Signers: v.Signers,
-		CanSend: canManage && req.Status == models.SignatureStatusPending,
+		CanSend:    canManage && req.Status == models.SignatureStatusPending,
 		CanConsult: canManage && req.Status == models.SignatureStatusSent,
-		CanCancel: canManage && open,
+		CanCancel:  canManage && open,
 	}
 }
 

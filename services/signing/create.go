@@ -151,13 +151,17 @@ func lockSendablePDF(ctx context.Context, firmID, documentID int64) (documentLoc
 		}
 		return documentLock{}, httperr.NotFound()
 	}
+	return *doc, sendableFormatError(*doc)
+}
+
+func sendableFormatError(doc documentLock) error {
 	if doc.MimeType != PDFMime {
-		return documentLock{}, invalidField("vault_document_id", "Envie para assinatura apenas documentos em PDF.")
+		return invalidField("vault_document_id", "Envie para assinatura apenas documentos em PDF.")
 	}
 	if doc.LifecycleState != models.StateAprovado {
-		return documentLock{}, invalidField("vault_document_id", "Só documentos aprovados podem ser enviados para assinatura.")
+		return invalidField("vault_document_id", "Só documentos aprovados podem ser enviados para assinatura.")
 	}
-	return *doc, nil
+	return nil
 }
 
 func insertRequestRow(ctx context.Context, firmID, actorUserID, documentID int64, doc documentLock) (int64, error) {

@@ -58,12 +58,8 @@ func TestAWrongDigestOrAStaleRevisionSendsNothing(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 	rev := loadSignatureRequest(t, ctx, id).Revision
-	if err := signing.Send(ctx, firm.Model.ID, admin.User.ID, id, rev, strings.Repeat("0", 64), fake, sigAppURL); err == nil {
-		t.Fatal("expected wrong digest error")
-	}
-	if err := signing.Send(ctx, firm.Model.ID, admin.User.ID, id, rev+5, doc.Sha256, fake, sigAppURL); err == nil {
-		t.Fatal("expected stale revision error")
-	}
+	assertSendRejected(t, firm, admin, id, rev, strings.Repeat("0", 64), fake)
+	assertSendRejected(t, firm, admin, id, rev+5, doc.Sha256, fake)
 	assertSendHTTPGuards(t, admin, id, rev, doc.Sha256, fake)
 	if len(fake.Sent()) != 0 || loadSignatureRequest(t, ctx, id).Status != "pending" {
 		t.Fatal("expected no outbound send and pending status")
@@ -200,5 +196,12 @@ func TestARefusalIsTerminalAndKeepsTheDocumentApproved(t *testing.T) {
 	after, _ := model.Query[models.VaultDocument]().WhereEq("id", doc.ID).First(ctx)
 	if after.LifecycleState != "aprovado" || after.CurrentVersionNumber != 1 {
 		t.Fatalf("expected approved v1, got %s v%d", after.LifecycleState, after.CurrentVersionNumber)
+	}
+}
+
+func assertSendRejected(t *testing.T, firm *tests.Firm, admin *tests.Member, id, rev int64, digest string, fake *signing.FakeSigner) {
+	t.Helper()
+	if err := signing.Send(firm.Client.Context(), firm.Model.ID, admin.User.ID, id, rev, digest, fake, sigAppURL); err == nil {
+		t.Fatalf("expected rejection for revision %d digest %.8s", rev, digest)
 	}
 }

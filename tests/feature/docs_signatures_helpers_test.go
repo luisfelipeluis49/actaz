@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"go.laravel.com/db"
-	"go.laravel.com/model"
 	"go.laravel.com/laraveltest"
+	"go.laravel.com/model"
 
 	"github.com/luisfelipeluis49/actaz/models"
 	"github.com/luisfelipeluis49/actaz/services"

@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	"errors"
+	"time"
 
 	"go.laravel.com/crypt"
 	"go.laravel.com/date"
@@ -219,6 +220,10 @@ func updateVaultDocSigned(ctx context.Context, firmID, documentID int64, nextVer
 		prep.SizeBytes, prep.Sha256, nextVer, models.StateAssinado, now, firmID, documentID); err != nil {
 		return err
 	}
+	return logSignedLifecycle(ctx, firmID, documentID, fromState, actor, now)
+}
+
+func logSignedLifecycle(ctx context.Context, firmID, documentID int64, fromState string, actor *int64, now time.Time) error {
 	reasonEnc, err := crypt.EncryptString(ctx, SignedReason)
 	if err != nil {
 		return err
@@ -229,16 +234,21 @@ func updateVaultDocSigned(ctx context.Context, firmID, documentID int64, nextVer
 	return err
 }
 
-func finishSignedRequest(ctx context.Context, firmID, id, documentID, versionID int64, signedSHA string) (signedOutcome, error) {
+func markRequestSigned(ctx context.Context, firmID, id, versionID int64, signedSHA string) error {
 	now := date.Now(ctx).UTC()
-	signed, sent := models.SignatureStatusSigned, models.SignatureStatusSent
 	if _, err := db.Exec(ctx, `UPDATE signature_requests SET status = ?, signed_sha256 = ?,
 		signed_version_id = ?, signed_at = ?, revision = revision + 1, updated_at = ?
-		WHERE firm_id = ? AND id = ?`, signed, signedSHA, versionID, now, now, firmID, id); err != nil {
-		return signedOutcome{}, err
+		WHERE firm_id = ? AND id = ?`, models.SignatureStatusSigned, signedSHA, versionID, now, now, firmID, id); err != nil {
+		return err
 	}
-	if _, err := db.Exec(ctx, `UPDATE signature_signers SET status = 'signed', signed_at = ?
-		WHERE firm_id = ? AND request_id = ?`, now, firmID, id); err != nil {
+	_, err := db.Exec(ctx, `UPDATE signature_signers SET status = 'signed', signed_at = ?
+		WHERE firm_id = ? AND request_id = ?`, now, firmID, id)
+	return err
+}
+
+func finishSignedRequest(ctx context.Context, firmID, id, documentID, versionID int64, signedSHA string) (signedOutcome, error) {
+	signed, sent := models.SignatureStatusSigned, models.SignatureStatusSent
+	if err := markRequestSigned(ctx, firmID, id, versionID, signedSHA); err != nil {
 		return signedOutcome{}, err
 	}
 	if err := logEvent(ctx, firmID, id, "assinada", &sent, &signed, nil); err != nil {
@@ -251,14 +261,20 @@ func finishSignedRequest(ctx context.Context, firmID, id, documentID, versionID 
 	return signedOutcome{attached: true, status: signed}, err
 }
 
+type callbackRow struct {
+	ID                  int64
+	FirmID              int64
+	CallbackTokenSHA256 *string
+}
+
+func (c callbackRow) matches(secret string) bool {
+	return c.CallbackTokenSHA256 != nil &&
+		subtle.ConstantTimeCompare([]byte(*c.CallbackTokenSHA256), []byte(SHA256Hex([]byte(secret)))) == 1
+}
+
 // HandleCallback authenticates a provider webhook by providerRef and constant-time secret hash,
 // then polls and applies the provider state. Unknown refs and bad secrets both return 404.
 func HandleCallback(ctx context.Context, providerRef, secret string, signer Signer) error {
-	type callbackRow struct {
-		ID                  int64
-		FirmID              int64
-		CallbackTokenSHA256 *string
-	}
 	row, err := db.SelectOne[callbackRow](ctx, `SELECT id, firm_id, callback_token_sha256
 		FROM signature_requests WHERE provider_ref = ?`, providerRef)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -267,8 +283,7 @@ func HandleCallback(ctx context.Context, providerRef, secret string, signer Sign
 	if err != nil {
 		return err
 	}
-	presented := SHA256Hex([]byte(secret))
-	if row.CallbackTokenSHA256 == nil || subtle.ConstantTimeCompare([]byte(*row.CallbackTokenSHA256), []byte(presented)) != 1 {
+	if !row.matches(secret) {
 		return httperr.NotFound()
 	}
 	_, err = Consult(ctx, row.FirmID, row.ID, signer)
