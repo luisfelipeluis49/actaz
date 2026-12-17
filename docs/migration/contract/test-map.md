@@ -964,11 +964,11 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/multimodal_input.rs` | 757 | `json_prompt_with_empty_attachments_array_succeeds_and_non_empty_is_rejected` | AGENTS | contract |  | |
 | `tests/multimodal_input.rs` | 814 | `agent_run_creation_is_atomic_on_invalid_second_file_and_forced_tx_failure` | AGENTS | 422 |  | |
 | `tests/multimodal_input.rs` | 880 | `chat_attachment_is_not_indexed_in_rag_and_is_erased_on_member_removal` | AGENTS | domain |  | |
-| `tests/oab_registrations.rs` | 86 | `admins_register_principal_and_supplementary_registrations` | PLATFORM | contract |  | |
-| `tests/oab_registrations.rs` | 130 | `the_state_must_be_one_of_the_27_sections` | PLATFORM | 422 |  | |
-| `tests/oab_registrations.rs` | 169 | `a_registration_is_unique_within_the_firm` | PLATFORM | 422 |  | |
-| `tests/oab_registrations.rs` | 208 | `registrations_can_be_deactivated_and_removed` | PLATFORM | contract |  | |
-| `tests/oab_registrations.rs` | 237 | `other_firms_and_non_admins_are_rejected` | PLATFORM | RBAC 403 | IDOR, contract | |
+| `tests/oab_registrations.rs` | 86 | `admins_register_principal_and_supplementary_registrations` | PLATFORM | contract |  | `tests/feature/platform_oab_test.go::TestAdminsRegisterPrincipalAndSupplementaryRegistrations` |
+| `tests/oab_registrations.rs` | 130 | `the_state_must_be_one_of_the_27_sections` | PLATFORM | 422 |  | `tests/feature/platform_oab_test.go::TestTheStateMustBeOneOfThe27Sections` |
+| `tests/oab_registrations.rs` | 169 | `a_registration_is_unique_within_the_firm` | PLATFORM | 422 |  | `tests/feature/platform_oab_test.go::TestARegistrationIsUniqueWithinTheFirm` |
+| `tests/oab_registrations.rs` | 208 | `registrations_can_be_deactivated_and_removed` | PLATFORM | contract |  | `tests/feature/platform_oab_test.go::TestRegistrationsCanBeDeactivatedAndRemoved` |
+| `tests/oab_registrations.rs` | 237 | `other_firms_and_non_admins_are_rejected` | PLATFORM | RBAC 403 | IDOR, contract | `tests/feature/platform_oab_test.go::TestOtherFirmsAndNonAdminsAreRejectedOnOabRegistrations` |
 | `tests/pii_redaction.rs` | 42 | `fixture_recall_and_false_positives_per_recognizer` | AGENTS | domain |  | |
 | `tests/pii_redaction.rs` | 56 | `each_positive_uses_the_right_placeholder_kind` | AGENTS | domain |  | |
 | `tests/pii_redaction.rs` | 72 | `numbering_follows_first_appearance_and_equal_values_share_a_placeholder` | AGENTS | domain |  | |
@@ -1223,10 +1223,10 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/taxes.rs` | 904 | `member_removal_keeps_the_snapshots_and_drops_the_user_id` | ADM-FINANCE | domain |  | |
 | `tests/taxes.rs` | 947 | `the_invoice_preview_equals_what_emission_stores` | ADM-FINANCE | contract |  | |
 | `tests/taxes.rs` | 1023 | `seeded_profiles_cover_every_firm_and_defaults_match_the_documented_ones` | ADM-FINANCE | domain |  | |
-| `tests/tenancy_and_rbac.rs` | 55 | `cross_tenant_reads_and_writes_are_blocked` | PLATFORM | IDOR |  | |
-| `tests/tenancy_and_rbac.rs` | 105 | `rbac_restricts_admin_users_page_and_logs_profile_updates` | PLATFORM | RBAC 403 | contract | |
-| `tests/tenancy_and_rbac.rs` | 171 | `creating_contact_scopes_to_firm_and_logs_activity` | PLATFORM | contract |  | |
-| `tests/tenancy_and_rbac.rs` | 208 | `login_dispatches_activity_log_event` | PLATFORM | contract |  | |
+| `tests/tenancy_and_rbac.rs` | 55 | `cross_tenant_reads_and_writes_are_blocked` | PLATFORM | IDOR |  | `tests/feature/platform_tenancy_test.go::TestCrossTenantReadsAndWritesAreBlocked` |
+| `tests/tenancy_and_rbac.rs` | 105 | `rbac_restricts_admin_users_page_and_logs_profile_updates` | PLATFORM | RBAC 403 | contract | `tests/feature/platform_tenancy_test.go::TestRBACRestrictsAdminUsersPageAndLogsProfileUpdates` |
+| `tests/tenancy_and_rbac.rs` | 171 | `creating_contact_scopes_to_firm_and_logs_activity` | PLATFORM | contract |  | `tests/feature/platform_tenancy_test.go::TestCreatingAContactScopesToTheFirmAndLogsActivity` |
+| `tests/tenancy_and_rbac.rs` | 208 | `login_dispatches_activity_log_event` | PLATFORM | contract |  | `tests/feature/platform_tenancy_test.go::TestLoginWritesTheActivityLogRow` |
 | `tests/tenancy_and_rbac.rs` | 230 | `fake_services_and_money_formatting_work` | PLATFORM | domain |  | |
 | `tests/tenancy_and_rbac.rs` | 255 | `crm_lists_only_matching_contacts_from_the_active_firm` | PLATFORM | RBAC 403 | contract | |
 | `tests/tenancy_and_rbac.rs` | 299 | `legal_triage_fields_are_restricted_to_lawyer_profiles` | PLATFORM | RBAC 403 | contract | `tests/feature/crm_contact_detail_test.go::TestLegalTriageFieldsAreRestrictedToLawyerProfiles` |
@@ -1269,15 +1269,15 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/tribunal_freshness.rs` | 125 | `counts_business_days_with_the_court_calendar` | LAW-PUBS | domain |  | `tests/feature/tribunal_freshness_test.go::TestCountsBusinessDaysWithTheCourtCalendar` |
 | `tests/tribunal_freshness.rs` | 169 | `flags_only_stale_tribunals_of_the_users_active_visible_cases` | LAW-PUBS | domain |  | `tests/feature/tribunal_freshness_test.go::TestFlagsOnlyStaleTribunalsOfTheUsersActiveVisibleCases` |
 | `tests/tribunal_freshness.rs` | 207 | `the_inbox_and_dashboard_show_the_warning_per_firm` | LAW-PUBS | contract |  | `tests/feature/tribunal_freshness_test.go::TestTheInboxAndDashboardShowTheWarningPerFirm` |
-| `tests/user_lifecycle.rs` | 70 | `lifecycle_invite_resend_cancel_accept_and_expiry` | PLATFORM | 422 | contract | |
-| `tests/user_lifecycle.rs` | 222 | `suspend_reactivate_last_admin_self_and_instant_revocation` | PLATFORM | RBAC 403 | 422, contract | |
-| `tests/user_lifecycle.rs` | 337 | `sod_rules_overrides_and_profile_save_warning` | PLATFORM | RBAC 403 | IDOR, 422, contract | |
-| `tests/user_lifecycle.rs` | 479 | `access_review_dormant_detection_confirm_and_csv` | PLATFORM | contract |  | |
-| `tests/user_lifecycle.rs` | 525 | `existing_account_invite_prevents_takeover_and_throttles` | PLATFORM | 422 | contract | |
-| `tests/user_lifecycle.rs` | 618 | `existing_account_invite_accept_honours_the_login_lockout` | PLATFORM | 422 |  | |
+| `tests/user_lifecycle.rs` | 70 | `lifecycle_invite_resend_cancel_accept_and_expiry` | PLATFORM | 422 | contract | `tests/feature/platform_users_invites_test.go::TestLifecycleInviteResendCancelAcceptAndExpiry` |
+| `tests/user_lifecycle.rs` | 222 | `suspend_reactivate_last_admin_self_and_instant_revocation` | PLATFORM | RBAC 403 | 422, contract | `tests/feature/platform_users_suspension_test.go::TestSuspendReactivateLastAdminSelfAndInstantRevocation` |
+| `tests/user_lifecycle.rs` | 337 | `sod_rules_overrides_and_profile_save_warning` | PLATFORM | RBAC 403 | IDOR, 422, contract | `tests/feature/platform_users_sod_test.go::TestSodRulesOverridesAndProfileSaveWarning` |
+| `tests/user_lifecycle.rs` | 479 | `access_review_dormant_detection_confirm_and_csv` | PLATFORM | contract |  | `tests/feature/platform_users_review_test.go::TestAccessReviewDormantDetectionConfirmAndCSV` |
+| `tests/user_lifecycle.rs` | 525 | `existing_account_invite_prevents_takeover_and_throttles` | PLATFORM | 422 | contract | `tests/feature/platform_users_existing_test.go::TestExistingAccountInvitePreventsTakeoverAndThrottles` |
+| `tests/user_lifecycle.rs` | 618 | `existing_account_invite_accept_honours_the_login_lockout` | PLATFORM | 422 |  | `tests/feature/platform_users_existing_test.go::TestExistingAccountInviteAcceptHonoursTheLoginLockout` |
 | `tests/user_lifecycle.rs` | 640 | `existing_account_invite_accept_goes_through_the_two_factor_challenge` | PLATFORM | contract |  | |
-| `tests/user_lifecycle.rs` | 680 | `last_admin_demotion_sequential_lock_and_required_revision` | PLATFORM | 422 |  | |
-| `tests/user_lifecycle.rs` | 746 | `multi_firm_revocation_both_directions` | PLATFORM | RBAC 403 |  | |
+| `tests/user_lifecycle.rs` | 680 | `last_admin_demotion_sequential_lock_and_required_revision` | PLATFORM | 422 |  | `tests/feature/platform_users_suspension_test.go::TestLastAdminDemotionSequentialLockAndRequiredRevision` |
+| `tests/user_lifecycle.rs` | 746 | `multi_firm_revocation_both_directions` | PLATFORM | RBAC 403 |  | `tests/feature/platform_users_suspension_test.go::TestMultiFirmRevocationInBothDirections` |
 | `tests/user_lifecycle.rs` | 788 | `erasure_decision_and_client_funds_no_auth_sod` | PLATFORM | 422 |  | |
 | `tests/vault.rs` | 97 | `secure_upload_csrf_rejects_before_framework_temp_staging` | DOCS | RBAC 403 | contract | `tests/feature/docs_vault_test.go::TestSecureUploadCSRFRejectsBeforeFrameworkTempStaging` |
 | `tests/vault.rs` | 132 | `secure_upload_accepts_a_header_token_without_a_valid_fetch_site` | DOCS | contract |  | `tests/feature/docs_vault_test.go::TestSecureUploadAcceptsAHeaderTokenWithoutAValidFetchSite` |

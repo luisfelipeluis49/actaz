@@ -1,9 +1,12 @@
 package members
 
 import (
+	"strings"
+
 	"go.laravel.com/web"
 
 	"github.com/luisfelipeluis49/actaz/models"
+	"github.com/luisfelipeluis49/actaz/services/userlifecycle"
 	"github.com/luisfelipeluis49/actaz/support/team"
 )
 
@@ -11,7 +14,7 @@ import (
 // their next request: the membership check ends their session and refuses
 // their remember-me cookie. No other token exists to revoke yet.
 const (
-	flashSuspend  = "Membro suspenso. A sessão dele foi encerrada imediatamente."
+	flashSuspend  = "Membro suspenso. Sessões e tokens de acesso foram revogados imediatamente."
 	flashReactive = "Membro reativado. O acesso foi restaurado para novos logins."
 	teamPage      = "/adm/users"
 )
@@ -51,6 +54,9 @@ func Pause(r *web.Request) *web.Response {
 	}
 
 	refusal, err := team.Suspend(r, change(r, member, form.Revision, form.Reason))
+	if err == nil && refusal == "" {
+		err = afterSuspend(r, member, form.Reason)
+	}
 
 	return finish(refusal, err, flashSuspend)
 }
@@ -68,6 +74,29 @@ func Resume(r *web.Request) *web.Response {
 	}
 
 	refusal, err := team.Resume(r, change(r, member, form.Revision, ""))
+	if err == nil && refusal == "" {
+		err = logMemberChange(r, member, "firm_user.reactivated", map[string]any{"membership_id": member.ID})
+	}
 
 	return finish(refusal, err, flashReactive)
+}
+
+// afterSuspend ends what the suspended member could still do and logs it.
+func afterSuspend(r *web.Request, member models.FirmUser, reason string) error {
+	if err := userlifecycle.RevokeMemberAccess(r, member.FirmID, member.UserID); err != nil {
+		return err
+	}
+
+	return logMemberChange(r, member, "firm_user.suspended",
+		map[string]any{"membership_id": member.ID, "reason": strings.TrimSpace(reason)})
+}
+
+func logMemberChange(r *web.Request, member models.FirmUser, action string, metadata map[string]any) error {
+	actor := models.CurrentUser(r).ID
+	_, err := models.RecordActivity(r, models.Activity{
+		FirmID: &member.FirmID, UserID: &actor, Action: action, SubjectType: "User", SubjectID: &member.UserID,
+		Metadata: metadata,
+	})
+
+	return err
 }

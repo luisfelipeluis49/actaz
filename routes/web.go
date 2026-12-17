@@ -12,7 +12,6 @@ import (
 
 	"github.com/luisfelipeluis49/actaz/handlers/dashboard"
 	"github.com/luisfelipeluis49/actaz/handlers/disposal"
-	"github.com/luisfelipeluis49/actaz/handlers/members"
 	"github.com/luisfelipeluis49/actaz/handlers/sessions"
 	"github.com/luisfelipeluis49/actaz/handlers/webhooks"
 )
@@ -22,6 +21,7 @@ import (
 func Web(route *routing.Router, _ *fw.Config) {
 	registerSiteRoutes(route)
 	registerPublicPortalRoutes(route)
+	registerPublicPlatformRoutes(route)
 	route.Post("/webhooks/assinaturas/zapsign", webhooks.ZapSign).
 		Middleware(middleware.ThrottlePerMinute(120).WithBucket("signature-webhook"))
 
@@ -47,12 +47,8 @@ func staff(route *routing.Router) {
 	route.Middleware(auth.Authenticate{}).Group(func(route *routing.Router) {
 		route.Post("/logout", sessions.Destroy)
 		registerLawRoutes(route)
+		registerPlatformRoutes(route)
 		route.Get("/erp", dashboard.Show).Name("dashboard")
-		route.Post("/adm/users/{member_id}/suspender", members.Pause)
-		route.Post("/adm/users/{member_id}/reativar", members.Resume)
-		route.Patch("/adm/users/{member_id}", members.UpdateProfile)
-		route.Patch("/adm/lead-distribution", members.UpdateDistribution)
-		route.Patch("/adm/users/{member_id}/practice-areas", members.UpdatePracticeAreas)
 		route.Get("/adm/eliminacao-documentos", disposal.Index)
 		route.Post("/adm/eliminacao-documentos/politicas", disposal.UpdatePolicy)
 		route.Post("/adm/eliminacao-documentos/solicitar", disposal.StoreRequest)

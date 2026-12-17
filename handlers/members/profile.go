@@ -4,16 +4,21 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 
 	"go.laravel.com/auth"
 	"go.laravel.com/db"
+	"go.laravel.com/event"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
+	"github.com/luisfelipeluis49/actaz/events"
 	"github.com/luisfelipeluis49/actaz/models"
 	"github.com/luisfelipeluis49/actaz/services/crmfunnel"
 	"github.com/luisfelipeluis49/actaz/support/httperr"
+	"github.com/luisfelipeluis49/actaz/support/sod"
+	"github.com/luisfelipeluis49/actaz/support/team"
 	"github.com/luisfelipeluis49/actaz/support/tenancy"
 )
 
@@ -50,7 +55,12 @@ func UpdateProfile(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return web.Redirect(teamPage).With("status", "Perfil atualizado com sucesso.")
+	message, err := profileUpdatedMessage(r, input.ProfileID)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Redirect(teamPage).With("status", message)
 }
 
 func runProfileUpdateTx(r *web.Request, firmID, memberID int64, input UpdateProfileInput) error {
@@ -84,7 +94,25 @@ func applyProfileUpdate(ctx context.Context, r *web.Request, member models.FirmU
 		return err
 	}
 
-	return persistProfileUpdate(ctx, member, kind, input)
+	if err := guardDemotion(ctx, member, input.ProfileID); err != nil {
+		return err
+	}
+
+	return persistProfileUpdate(ctx, r, member, kind, input)
+}
+
+// guardDemotion keeps the last team manager from losing the management profile.
+func guardDemotion(ctx context.Context, member models.FirmUser, newProfileID int64) error {
+	if newProfileID == member.ProfileID {
+		return nil
+	}
+
+	manages, err := team.ProfileManagesTeam(ctx, newProfileID)
+	if err != nil || manages {
+		return err
+	}
+
+	return team.EnsureNotLastManager(ctx, member)
 }
 
 func needsSupervisionAuth(supervised bool, member models.FirmUser, input UpdateProfileInput) bool {
@@ -135,7 +163,7 @@ func validateSupervisor(ctx context.Context, firmID, memberID int64, supervised 
 	return err
 }
 
-func persistProfileUpdate(ctx context.Context, member models.FirmUser, kind *string, input UpdateProfileInput) error {
+func persistProfileUpdate(ctx context.Context, r *web.Request, member models.FirmUser, kind *string, input UpdateProfileInput) error {
 	_, err := db.SelectOne[int64](ctx,
 		`UPDATE firm_user SET profile_id = ?, supervision_kind = ?, supervisor_membership_id = ?,
 			revision = revision + 1, updated_at = now()
@@ -145,8 +173,13 @@ func persistProfileUpdate(ctx context.Context, member models.FirmUser, kind *str
 	if errors.Is(err, sql.ErrNoRows) {
 		return httperr.Field("member", "Os dados deste membro foram alterados em outra aba. Atualize a página e tente novamente.")
 	}
+	if err != nil {
+		return err
+	}
 
-	return err
+	return event.Dispatch(ctx, events.UserProfileUpdated{
+		FirmID: member.FirmID, ActorUserID: models.CurrentUser(r).ID, TargetUserID: member.UserID, ProfileID: input.ProfileID,
+	})
 }
 
 func loadActiveMember(ctx context.Context, firmID, memberID int64) (models.FirmUser, error) {
@@ -166,4 +199,26 @@ func loadProfileName(ctx context.Context, profileID int64) (string, error) {
 	}
 
 	return name, err
+}
+
+// profileUpdatedMessage is the flash of a saved profile: when the profile holds
+// both sides of a segregation-of-duties pair, it carries the warning.
+func profileUpdatedMessage(ctx context.Context, profileID int64) (string, error) {
+	keys, err := profileKeys(ctx, profileID)
+	if err != nil {
+		return "", err
+	}
+
+	conflicts := sod.ProfileConflicts(keys)
+	if len(conflicts) == 0 {
+		return "Perfil de acesso atualizado com sucesso.", nil
+	}
+
+	titles := make([]string, 0, len(conflicts))
+	for _, c := range conflicts {
+		titles = append(titles, c.TitlePT)
+	}
+
+	return "Perfil de acesso atualizado com sucesso. Aviso de segregação de funções (SoD): este perfil acumula pares conflitantes (" +
+		strings.Join(titles, "; ") + ").", nil
 }

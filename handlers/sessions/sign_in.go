@@ -3,9 +3,11 @@ package sessions
 import (
 	"go.laravel.com/auth"
 	"go.laravel.com/date"
+	"go.laravel.com/event"
 	"go.laravel.com/inertia"
 	"go.laravel.com/web"
 
+	"github.com/luisfelipeluis49/actaz/events"
 	"github.com/luisfelipeluis49/actaz/models"
 	"github.com/luisfelipeluis49/actaz/support/probe"
 	"github.com/luisfelipeluis49/actaz/support/tenancy"
@@ -64,6 +66,10 @@ func start(r *web.Request, user *models.User, member *tenancy.Member, remember b
 	session.Put(tenancy.SessionLastActivity, now.Unix())
 
 	tenancy.RecordAccess(r, member.Membership.ID, now)
+
+	if err := event.Dispatch(r.Context(), events.UserLoggedIn{FirmID: &member.Firm.ID, UserID: user.ID, Email: user.Email}); err != nil {
+		return web.Fail(err)
+	}
 
 	return auth.RedirectIntended(fallbackPath)
 }
