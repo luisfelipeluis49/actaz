@@ -1,0 +1,144 @@
+use crate::http::middleware::resolve_firm::FirmContext;
+use crate::models::{FinancePolicy, User};
+use crate::services::invoicing;
+use laravel::auth::Authenticated;
+use laravel::db;
+use laravel::http::{Download, UploadedFile};
+use laravel::prelude::*;
+use serde_json::{Value, json};
+
+use super::{PATH, field_error, index, parse_iss_retention_percent, value_i64};
+
+#[laravel::input]
+#[validate(authenticated)]
+struct NsfeInput {
+    nsfe_number: Option<String>,
+    nsfe_issued_on: Option<String>,
+    #[validate(extensions("xml").message("Anexe um XML de NFS-e válido."), max_kilobytes(1024).message("O XML deve ter no máximo 1 MB."))]
+    nsfe_xml: Option<UploadedFile>,
+}
+#[laravel::input]
+#[validate(authenticated)]
+struct CancelInput {
+    reason: String,
+}
+#[laravel::input]
+#[validate(authenticated)]
+struct IssSettingsInput {
+    iss_retention_percent: String,
+    iss_fixo: bool,
+}
+
+pub(super) async fn emit(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    request: Request,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    let input: Value = request.parse()?;
+    let category_id = input.get("category_id").and_then(value_i64);
+    let due_on = input.get("due_on").and_then(Value::as_str);
+    let issued_on = input.get("issued_on").and_then(Value::as_str);
+    invoicing::emit_with_input(ctx.firm.id, id, category_id, due_on, issued_on, user.id).await?;
+    Ok(Redirect::to(PATH))
+}
+
+pub(super) async fn cancel(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    request: Request,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    if !db::query!("SELECT id FROM invoices WHERE firm_id={ctx.firm.id} AND id={id}")
+        .scalar::<i64>()
+        .await?
+        .is_some()
+    {
+        return Err(laravel::abort(404));
+    }
+    let input: CancelInput = request.parse()?;
+    invoicing::cancel(ctx.firm.id, id, &input.reason, user.id).await?;
+    Ok(Redirect::to(PATH))
+}
+
+pub(super) async fn update_nsfe(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    request: Request,
+) -> laravel::Result<Response> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    if !db::query!("SELECT id FROM invoices WHERE firm_id={ctx.firm.id} AND id={id}")
+        .scalar::<i64>()
+        .await?
+        .is_some()
+    {
+        return Err(laravel::abort(404));
+    }
+    let input: NsfeInput = request.validate().await?;
+    let xml = if let Some(file) = input.nsfe_xml.as_ref() {
+        if file.size() > 1_048_576 {
+            return Err(field_error("nsfe_xml", "O XML deve ter no máximo 1 MB."));
+        }
+        let bytes = file.bytes().await?;
+        Some(
+            String::from_utf8(bytes)
+                .map_err(|_| field_error("nsfe_xml", "O XML deve estar em UTF-8 e ser bem formado."))?,
+        )
+    } else {
+        None
+    };
+    let changed = invoicing::update_nsfe(
+        ctx.firm.id,
+        id,
+        input.nsfe_number.as_deref(),
+        input.nsfe_issued_on.as_deref(),
+        xml.as_deref(),
+        user.id,
+    )
+    .await?;
+    if !changed {
+        if request.header("x-inertia").is_some() {
+            return Ok(index(Authenticated(user), request).await?.into_response());
+        }
+        return Ok((StatusCode::OK, Json(json!({"unchanged":true}))).with_header("cache-control", "private, no-store"));
+    }
+    Ok(Redirect::to(PATH).into_response())
+}
+
+pub(super) async fn download_nsfe_xml(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+) -> laravel::Result<Response> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::view, ctx.firm.id).await?;
+    let xml = invoicing::nsfe_xml(ctx.firm.id, id)
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    Ok(Download::new(format!("fatura-{id}-nsfe.xml"), xml.into_bytes())
+        .content_type("application/xml; charset=utf-8")
+        .with_headers([
+            ("cache-control", "private, no-store"),
+            ("x-content-type-options", "nosniff"),
+        ])
+        .into_response())
+}
+
+pub(super) async fn update_iss_settings(
+    Authenticated(user): Authenticated<User>,
+    request: Request,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    let input: IssSettingsInput = request.validate().await?;
+    let bps = parse_iss_retention_percent(&input.iss_retention_percent).ok_or_else(|| {
+        field_error(
+            "iss_retention_percent",
+            "Informe uma alíquota entre 0% e 100%, com até duas casas decimais.",
+        )
+    })?;
+    invoicing::update_iss_settings(ctx.firm.id, bps, input.iss_fixo, user.id).await?;
+    Ok(Redirect::to(PATH))
+}

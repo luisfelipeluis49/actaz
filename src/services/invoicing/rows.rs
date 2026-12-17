@@ -1,0 +1,76 @@
+use laravel::crypt::Encrypted;
+use laravel::db::{self};
+use serde::Serialize;
+
+#[derive(Debug, Serialize, db::FromRow)]
+pub struct QueueRow {
+    pub time_entry_id: i64,
+    pub client_id: i64,
+    pub client_name: String,
+    pub legal_case_id: i64,
+    pub case_label: String,
+    pub is_sealed: bool,
+    pub minutes: i32,
+    pub band_code: String,
+    pub amount_cents: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ExpenseQueueRow {
+    pub expense_id: i64,
+    pub client_id: i64,
+    pub client_name: String,
+    pub legal_case_id: i64,
+    pub case_label: String,
+    pub incurred_on: String,
+    pub amount_cents: String,
+}
+
+#[derive(Debug, Serialize, db::FromRow)]
+pub struct InvoiceRow {
+    pub id: i64,
+    pub client_contact_id: i64,
+    pub client_name: String,
+    pub status: String,
+    pub invoice_number: Option<String>,
+    pub issued_on: Option<String>,
+    pub due_on: Option<String>,
+    pub competence_month: String,
+    pub gross_cents: String,
+    pub expense_cents: String,
+    pub irrf_cents: String,
+    pub csrf_cents: String,
+    pub iss_cents: String,
+    pub net_cents: String,
+    pub nsfe_number: Option<String>,
+    pub nsfe_issued_on: Option<String>,
+    pub has_nsfe_xml: bool,
+    pub has_free_text: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct InvoiceItemRow {
+    pub id: i64,
+    pub invoice_id: i64,
+    pub kind: String,
+    pub description: String,
+    pub quantity_minutes: Option<i32>,
+    pub amount_cents: String,
+}
+
+#[derive(db::FromRow)]
+pub(super) struct StoredInvoiceItem {
+    pub(super) id: i64,
+    pub(super) invoice_id: i64,
+    pub(super) kind: String,
+    pub(super) description: Encrypted<String>,
+    pub(super) quantity_minutes: Option<i32>,
+    pub(super) amount_cents: i64,
+}
+
+#[derive(db::FromRow)]
+pub(super) struct StoredInvoiceText {
+    pub(super) id: i64,
+    pub(super) firm_id: i64,
+    pub(super) free_text_encrypted: Option<Encrypted<String>>,
+}

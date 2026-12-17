@@ -1,0 +1,102 @@
+use crate::services::case_expenses;
+use laravel::db::{self};
+
+use super::{ExpenseQueueRow, InvoiceItemRow, InvoiceRow, QueueRow, StoredInvoiceItem};
+
+pub async fn queue(firm_id: i64) -> laravel::Result<Vec<QueueRow>> {
+    // TODO(#42): add case-fee milestones after their approval workflow is available.
+    let rows = db::query!(
+        "SELECT te.id AS time_entry_id, c.id AS client_id, c.name AS client_name, lc.id AS legal_case_id,
+           COALESCE(lc.case_number, lc.title) AS case_label,
+           lc.is_sealed, te.minutes, te.band_code_snapshot AS band_code,
+           trunc((te.rate_cents_snapshot::numeric * te.minutes + 30) / 60)::bigint::text AS amount_cents
+         FROM time_entries te JOIN legal_cases lc ON lc.firm_id=te.firm_id AND lc.id=te.legal_case_id
+         JOIN contacts c ON c.firm_id=lc.firm_id AND c.id=lc.contact_id
+         WHERE te.firm_id={firm_id} AND te.status='aprovado' AND te.billable AND te.invoice_id IS NULL AND c.contact_type='client'
+         ORDER BY c.name,c.id,lc.id,te.worked_on,te.id"
+    ).select_as::<QueueRow>().await?;
+    Ok(rows)
+}
+
+pub async fn expense_queue(firm_id: i64) -> laravel::Result<Vec<ExpenseQueueRow>> {
+    let clients = db::query!(
+        "SELECT DISTINCT lc.contact_id FROM case_expenses e
+         JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
+         WHERE e.firm_id={firm_id} AND e.invoice_id IS NULL AND e.status='registrada'
+           AND e.funding_state='adiantada_escritorio_pendente' AND e.reimbursable
+           AND EXISTS(SELECT 1 FROM case_expense_receipts r WHERE r.firm_id=e.firm_id AND r.expense_id=e.id)
+           AND lc.contact_id IS NOT NULL ORDER BY lc.contact_id"
+    )
+    .select_as::<(i64,)>()
+    .await?;
+    let mut result = Vec::new();
+    for (client_id,) in clients {
+        for expense in case_expenses::list_unbilled_reimbursable(firm_id, client_id).await? {
+            if let (Some(legal_case_id), Some(client_name)) = (expense.legal_case_id, expense.contact_name) {
+                result.push(ExpenseQueueRow {
+                    expense_id: expense.id,
+                    client_id,
+                    client_name,
+                    legal_case_id,
+                    case_label: expense.case_reference,
+                    incurred_on: expense.incurred_on,
+                    amount_cents: expense.amount_cents,
+                });
+            }
+        }
+    }
+    result.sort_by(|left, right| {
+        (
+            &left.client_name,
+            left.client_id,
+            left.legal_case_id,
+            &left.incurred_on,
+            left.expense_id,
+        )
+            .cmp(&(
+                &right.client_name,
+                right.client_id,
+                right.legal_case_id,
+                &right.incurred_on,
+                right.expense_id,
+            ))
+    });
+    Ok(result)
+}
+
+pub async fn invoices(firm_id: i64) -> laravel::Result<Vec<InvoiceRow>> {
+    db::query!(
+        "SELECT i.id,i.client_contact_id,c.name AS client_name,i.status,i.invoice_number,i.issued_on::text AS issued_on,
+         i.due_on::text AS due_on,i.competence_month::text AS competence_month,i.gross_cents::text AS gross_cents,
+         i.expense_cents::text AS expense_cents,
+         i.irrf_cents::text AS irrf_cents,i.csrf_cents::text AS csrf_cents,i.iss_cents::text AS iss_cents,
+         i.net_cents::text AS net_cents,i.nsfe_number,i.nsfe_issued_on::text AS nsfe_issued_on,i.nsfe_xml_encrypted IS NOT NULL AS has_nsfe_xml
+         ,(i.free_text_encrypted IS NOT NULL OR EXISTS (
+             SELECT 1 FROM invoice_items ii WHERE ii.firm_id=i.firm_id AND ii.invoice_id=i.id AND ii.kind='manual'
+           )) AS has_free_text
+         FROM invoices i JOIN contacts c ON c.firm_id=i.firm_id AND c.id=i.client_contact_id
+         WHERE i.firm_id={firm_id} ORDER BY i.created_at DESC,i.id DESC"
+    )
+    .select_as::<InvoiceRow>()
+    .await
+}
+
+pub async fn draft_items(firm_id: i64, invoice_id: i64) -> laravel::Result<Vec<InvoiceItemRow>> {
+    let rows = db::query!(
+        "SELECT id,invoice_id,kind,description,quantity_minutes,amount_cents
+        FROM invoice_items WHERE firm_id={firm_id} AND invoice_id={invoice_id} ORDER BY id"
+    )
+    .select_as::<StoredInvoiceItem>()
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| InvoiceItemRow {
+            id: row.id,
+            invoice_id: row.invoice_id,
+            kind: row.kind,
+            description: row.description.as_str().to_owned(),
+            quantity_minutes: row.quantity_minutes,
+            amount_cents: row.amount_cents.to_string(),
+        })
+        .collect())
+}
