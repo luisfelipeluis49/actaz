@@ -2,7 +2,7 @@ name: CI
 
 on:
     push:
-        branches: [main, chore/rust-cranelift-kache]
+        branches: [main]
     pull_request:
 
 permissions:
