@@ -140,11 +140,11 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `src/services/publications/rate_limiter.rs` | 258 | `the_backoff_starts_at_one_minute_and_is_capped` | LAW-PUBS | domain |  | `support/publications/ratelimit_test.go::TestTheBackoffStartsAtOneMinuteAndIsCapped` |
 | `src/services/publications/rate_limiter.rs` | 267 | `the_bucket_spaces_requests_without_a_rate_header` | LAW-PUBS | domain |  | `support/publications/ratelimit_test.go::TestTheBucketSpacesRequestsWithoutARateHeader` |
 | `src/services/publications/rate_limiter.rs` | 289 | `parses_the_remaining_header` | LAW-PUBS | domain |  | `support/publications/ratelimit_test.go::TestTheRemainingHeaderIsParsedLeniently` |
-| `src/services/rag/chunk.rs` | 107 | `chunk_text_splits_with_overlap_and_handles_unicode` | AGENTS | domain |  | |
-| `src/services/rag/chunk.rs` | 119 | `normalize_l2_produces_unit_vector_and_rejects_zero` | AGENTS | domain |  | |
-| `src/services/rag/extract.rs` | 325 | `extracts_plain_text_and_skips_images` | AGENTS | domain |  | |
-| `src/services/rag/extract.rs` | 335 | `extracts_uncompressed_pdf_text_and_skips_image_only_pdf` | AGENTS | domain |  | |
-| `src/services/rag/extract.rs` | 348 | `extracts_docx_with_data_descriptor_via_central_directory` | AGENTS | domain |  | |
+| `src/services/rag/chunk.rs` | 107 | `chunk_text_splits_with_overlap_and_handles_unicode` | AGENTS | domain |  | `services/rag/chunk_test.go::TestChunkTextSplitsWithOverlapAndHandlesUnicode` |
+| `src/services/rag/chunk.rs` | 119 | `normalize_l2_produces_unit_vector_and_rejects_zero` | AGENTS | domain |  | `services/rag/chunk_test.go::TestNormalizeL2ProducesUnitVectorAndRejectsZero` |
+| `src/services/rag/extract.rs` | 325 | `extracts_plain_text_and_skips_images` | AGENTS | domain |  | `services/rag/extract_test.go::TestExtractsPlainTextAndSkipsImages` |
+| `src/services/rag/extract.rs` | 335 | `extracts_uncompressed_pdf_text_and_skips_image_only_pdf` | AGENTS | domain |  | `services/rag/extract_test.go::TestExtractsUncompressedPDFTextAndSkipsImageOnlyPDF` |
+| `src/services/rag/extract.rs` | 348 | `extracts_docx_with_data_descriptor_via_central_directory` | AGENTS | domain |  | `services/rag/extract_test.go::TestExtractsDocxWithDataDescriptorViaCentralDirectory` |
 | `src/services/retention.rs` | 652 | `five_years_is_civil_arithmetic` | PLATFORM | domain |  | |
 | `src/services/signing/zapsign.rs` | 221 | `only_https_zapsign_and_s3_hosts_are_fetched` | DOCS | domain |  | `support/signingapi/zapsign_test.go::TestOnlyHttpsZapSignAndS3HostsAreFetched` |
 | `src/services/signing/zapsign.rs` | 247 | `download_stops_at_the_cap` | DOCS | domain |  | `support/signingapi/zapsign_test.go::TestDownloadStopsAtTheCap` |
@@ -949,10 +949,10 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/llm_redaction_guard.rs` | 68 | `runtime_overrides_are_wrapped_before_use` | AGENTS | domain |  | |
 | `tests/llm_redaction_guard.rs` | 83 | `the_factory_returns_wrapped_providers_only` | AGENTS | domain |  | |
 | `tests/llm_redaction_guard.rs` | 90 | `the_agents_directory_keeps_exactly_two_files` | AGENTS | domain |  | |
-| `tests/llm_redaction_guard.rs` | 103 | `the_gate_never_logs_or_prints` | AGENTS | domain |  | |
-| `tests/llm_redaction_guard.rs` | 123 | `the_map_cannot_be_formatted_cloned_or_serialised` | AGENTS | domain |  | |
+| `tests/llm_redaction_guard.rs` | 103 | `the_gate_never_logs_or_prints` | AGENTS | domain |  | `services/piiredaction/guard_test.go::TestTheGateNeverLogsOrPrints` |
+| `tests/llm_redaction_guard.rs` | 123 | `the_map_cannot_be_formatted_cloned_or_serialised` | AGENTS | domain |  | `services/piiredaction/guard_test.go::TestTheMapCannotBeFormattedClonedOrSerialised` |
 | `tests/llm_redaction_guard.rs` | 136 | `only_the_gate_and_the_factory_decide_what_the_provider_sees` | AGENTS | domain |  | |
-| `tests/llm_redaction_guard.rs` | 154 | `no_log_macro_in_the_llm_provider_or_runtime_code_can_carry_a_prompt` | AGENTS | domain |  | |
+| `tests/llm_redaction_guard.rs` | 154 | `no_log_macro_in_the_llm_provider_or_runtime_code_can_carry_a_prompt` | AGENTS | domain |  | `services/piiredaction/guard_test.go::TestNoLogCallInTheLLMProviderOrRuntimeCodeCanCarryAPrompt` |
 | `tests/multimodal_input.rs` | 166 | `upload_validation_rejects_spoofed_oversized_and_excess_attachments` | AGENTS | 422 |  | |
 | `tests/multimodal_input.rs` | 225 | `upload_accepts_all_supported_multimodal_formats_and_logs_to_vault` | AGENTS | contract |  | |
 | `tests/multimodal_input.rs` | 275 | `cross_firm_and_other_user_session_returns_404_with_attachments` | AGENTS | IDOR |  | |
@@ -969,22 +969,22 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/oab_registrations.rs` | 169 | `a_registration_is_unique_within_the_firm` | PLATFORM | 422 |  | |
 | `tests/oab_registrations.rs` | 208 | `registrations_can_be_deactivated_and_removed` | PLATFORM | contract |  | |
 | `tests/oab_registrations.rs` | 237 | `other_firms_and_non_admins_are_rejected` | PLATFORM | RBAC 403 | IDOR, contract | |
-| `tests/pii_redaction.rs` | 42 | `fixture_recall_and_false_positives_per_recognizer` | AGENTS | domain |  | |
-| `tests/pii_redaction.rs` | 56 | `each_positive_uses_the_right_placeholder_kind` | AGENTS | domain |  | |
-| `tests/pii_redaction.rs` | 72 | `numbering_follows_first_appearance_and_equal_values_share_a_placeholder` | AGENTS | domain |  | |
-| `tests/pii_redaction.rs` | 80 | `numbering_is_prefix_stable_when_text_is_appended` | AGENTS | domain |  | |
-| `tests/pii_redaction.rs` | 87 | `literal_placeholders_in_the_input_never_restore_to_a_real_value` | AGENTS | domain |  | |
-| `tests/pii_redaction.rs` | 95 | `unknown_and_restored_placeholders_are_left_alone` | AGENTS | domain |  | |
-| `tests/pii_redaction.rs` | 105 | `restoring_is_a_single_pass` | AGENTS | domain |  | |
-| `tests/pii_redaction.rs` | 113 | `text_without_identifiers_is_unchanged` | AGENTS | domain |  | |
-| `tests/pii_redaction.rs` | 183 | `the_inner_provider_sees_placeholders_and_the_caller_gets_real_values_back` | AGENTS | domain |  | |
-| `tests/pii_redaction.rs` | 241 | `tool_call_arguments_are_restored_before_tools_run` | AGENTS | domain |  | |
-| `tests/pii_redaction.rs` | 251 | `tool_results_reach_the_next_call_redacted` | AGENTS | domain |  | |
-| `tests/pii_redaction.rs` | 262 | `gemini_continuation_data_passes_byte_for_byte` | AGENTS | domain |  | |
-| `tests/pii_redaction.rs` | 281 | `json_output_stays_valid_after_restore` | AGENTS | domain |  | |
-| `tests/pii_redaction.rs` | 316 | `media_parts_pass_through_and_text_parts_are_redacted` | AGENTS | domain |  | |
-| `tests/pii_redaction.rs` | 324 | `embeddings_are_redacted_one_way_for_documents_and_queries` | AGENTS | domain |  | |
-| `tests/pii_redaction.rs` | 343 | `provider_errors_pass_through` | AGENTS | domain |  | |
+| `tests/pii_redaction.rs` | 42 | `fixture_recall_and_false_positives_per_recognizer` | AGENTS | domain |  | `services/piiredaction/piiredaction_test.go::TestFixtureRecallAndFalsePositivesPerRecognizer` |
+| `tests/pii_redaction.rs` | 56 | `each_positive_uses_the_right_placeholder_kind` | AGENTS | domain |  | `services/piiredaction/piiredaction_test.go::TestEachPositiveUsesTheRightPlaceholderKind` |
+| `tests/pii_redaction.rs` | 72 | `numbering_follows_first_appearance_and_equal_values_share_a_placeholder` | AGENTS | domain |  | `services/piiredaction/piiredaction_test.go::TestNumberingFollowsFirstAppearanceAndEqualValuesShareAPlaceholder` |
+| `tests/pii_redaction.rs` | 80 | `numbering_is_prefix_stable_when_text_is_appended` | AGENTS | domain |  | `services/piiredaction/piiredaction_test.go::TestNumberingIsPrefixStableWhenTextIsAppended` |
+| `tests/pii_redaction.rs` | 87 | `literal_placeholders_in_the_input_never_restore_to_a_real_value` | AGENTS | domain |  | `services/piiredaction/piiredaction_test.go::TestLiteralPlaceholdersInTheInputNeverRestoreToARealValue` |
+| `tests/pii_redaction.rs` | 95 | `unknown_and_restored_placeholders_are_left_alone` | AGENTS | domain |  | `services/piiredaction/piiredaction_test.go::TestUnknownAndRestoredPlaceholdersAreLeftAlone` |
+| `tests/pii_redaction.rs` | 105 | `restoring_is_a_single_pass` | AGENTS | domain |  | `services/piiredaction/piiredaction_test.go::TestRestoringIsASinglePass` |
+| `tests/pii_redaction.rs` | 113 | `text_without_identifiers_is_unchanged` | AGENTS | domain |  | `services/piiredaction/piiredaction_test.go::TestTextWithoutIdentifiersIsUnchanged` |
+| `tests/pii_redaction.rs` | 183 | `the_inner_provider_sees_placeholders_and_the_caller_gets_real_values_back` | AGENTS | domain |  | `services/piiredaction/provider_test.go::TestTheInnerProviderSeesPlaceholdersAndTheCallerGetsRealValuesBack` |
+| `tests/pii_redaction.rs` | 241 | `tool_call_arguments_are_restored_before_tools_run` | AGENTS | domain |  | `services/piiredaction/provider_test.go::TestToolCallArgumentsAreRestoredBeforeToolsRun` |
+| `tests/pii_redaction.rs` | 251 | `tool_results_reach_the_next_call_redacted` | AGENTS | domain |  | `services/piiredaction/provider_test.go::TestToolResultsReachTheNextCallRedacted` |
+| `tests/pii_redaction.rs` | 262 | `gemini_continuation_data_passes_byte_for_byte` | AGENTS | domain |  | `services/piiredaction/provider_test.go::TestGeminiContinuationDataPassesByteForByte` |
+| `tests/pii_redaction.rs` | 281 | `json_output_stays_valid_after_restore` | AGENTS | domain |  | `services/piiredaction/provider_test.go::TestJSONOutputStaysValidAfterRestore` |
+| `tests/pii_redaction.rs` | 316 | `media_parts_pass_through_and_text_parts_are_redacted` | AGENTS | domain |  | `services/piiredaction/provider_test.go::TestMediaPartsPassThroughAndTextPartsAreRedacted` |
+| `tests/pii_redaction.rs` | 324 | `embeddings_are_redacted_one_way_for_documents_and_queries` | AGENTS | domain |  | `services/piiredaction/provider_test.go::TestEmbeddingsAreRedactedOneWayForDocumentsAndQueries` |
+| `tests/pii_redaction.rs` | 343 | `provider_errors_pass_through` | AGENTS | domain |  | `services/piiredaction/provider_test.go::TestProviderErrorsPassThrough` |
 | `tests/pii_redaction_runtime.rs` | 120 | `every_runtime_call_sees_placeholders_and_redacted_tool_results` | AGENTS | domain |  | |
 | `tests/pii_redaction_runtime.rs` | 137 | `answer_and_plan_are_persisted_with_real_values` | AGENTS | domain |  | |
 | `tests/pii_redaction_runtime.rs` | 153 | `agent_messages_never_hold_a_placeholder` | AGENTS | domain |  | |
