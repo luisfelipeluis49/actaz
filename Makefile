@@ -6,6 +6,7 @@ CRANELIFT = cargo +nightly-2026-11-13 --config .cargo/cranelift.toml
 
 check:
 	python3 scripts/stylus-guard.py
+	python3 scripts/check-test-modules.py
 	python3 -m unittest discover -s scripts -p 'test_*.py'
 	npm run check
 	npm run types:check

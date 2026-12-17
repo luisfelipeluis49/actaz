@@ -2,7 +2,7 @@ name: CI
 
 on:
     push:
-        branches: [main]
+        branches: [main, chore/rust-cranelift-kache]
     pull_request:
 
 permissions:
@@ -105,6 +105,9 @@ jobs:
 
             - name: File size and function length ratchet
               run: python3 scripts/stylus-guard.py
+
+            - name: Every tests/*.rs is in the integration binary
+              run: python3 scripts/check-test-modules.py
 
     frontend:
         name: Frontend
