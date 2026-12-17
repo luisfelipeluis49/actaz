@@ -1,20 +1,22 @@
+use crate::common::finance::category_id;
+use crate::common::members::membership_id;
 use app::services::bank_reconciliation as reconciliation;
 use app::services::finance;
 use laravel::db::query;
 use laravel::testing::prelude::*;
 
-use super::{account, category, entry, import, member_id, one_line_statement, setup};
+use super::{account, entry, import, one_line_statement, setup};
 
 #[laravel::test]
 async fn suggestions_require_same_account_direction_amount_and_three_days(_: Application) -> laravel::Result<()> {
     let (firm, admin, _) = setup().await?;
     let account_id = account(firm.id, "Conta de sugestões", 0).await?;
     let other_account = account(firm.id, "Outra conta", 0).await?;
-    let member = member_id(firm.id, admin.id).await?;
+    let member = membership_id(firm.id, admin.id).await?;
     let imported = import(firm.id, account_id, member, admin.id).await?;
     let line_id = query!("SELECT id FROM bank_statement_lines WHERE firm_id = {firm.id} AND import_id = {imported.import_id} AND amount_cents = 123456")
         .scalar::<i64>().await?.unwrap();
-    let fee = category(firm.id, "honorarios_contratuais").await?;
+    let fee = category_id(firm.id, "honorarios_contratuais").await?;
     let good = entry(
         firm.id,
         account_id,
@@ -75,7 +77,7 @@ async fn suggestions_require_same_account_direction_amount_and_three_days(_: App
 async fn suggestions_exclude_wrong_amount_matched_and_reversal_entries(_: Application) -> laravel::Result<()> {
     let (firm, admin, _) = setup().await?;
     let account_id = account(firm.id, "Conta exclusões", 0).await?;
-    let member = member_id(firm.id, admin.id).await?;
+    let member = membership_id(firm.id, admin.id).await?;
     let first = reconciliation::import_statement(
         firm.id,
         account_id,
@@ -105,7 +107,7 @@ async fn suggestions_exclude_wrong_amount_matched_and_reversal_entries(_: Applic
     let good = entry(
         firm.id,
         account_id,
-        category(firm.id, "honorarios_contratuais").await?,
+        category_id(firm.id, "honorarios_contratuais").await?,
         123_456,
         "entrada",
         "2027-04-04",
@@ -117,7 +119,7 @@ async fn suggestions_exclude_wrong_amount_matched_and_reversal_entries(_: Applic
     let reversed = entry(
         firm.id,
         account_id,
-        category(firm.id, "honorarios_contratuais").await?,
+        category_id(firm.id, "honorarios_contratuais").await?,
         123_456,
         "entrada",
         "2027-04-04",
@@ -130,7 +132,7 @@ async fn suggestions_exclude_wrong_amount_matched_and_reversal_entries(_: Applic
     entry(
         firm.id,
         account_id,
-        category(firm.id, "honorarios_contratuais").await?,
+        category_id(firm.id, "honorarios_contratuais").await?,
         123_455,
         "entrada",
         "2027-04-04",

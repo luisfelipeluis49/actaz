@@ -92,7 +92,7 @@ pub async fn report_csv(
 }
 
 #[derive(db::FromRow)]
-pub(super) struct ReportRow {
+struct ReportRow {
     worked_on: Date,
     minutes: i32,
     billable: bool,
@@ -103,7 +103,7 @@ pub(super) struct ReportRow {
 }
 
 #[derive(Serialize)]
-pub(super) struct ReportLine {
+struct ReportLine {
     date: Date,
     description: String,
     minutes: i32,
@@ -116,7 +116,7 @@ pub(super) struct ReportLine {
 }
 
 #[derive(Serialize)]
-pub(super) struct BandSubtotal {
+struct BandSubtotal {
     band: String,
     hours: String,
     rate_cents: String,
@@ -124,7 +124,7 @@ pub(super) struct BandSubtotal {
 }
 
 #[derive(Serialize)]
-pub(super) struct ReportView {
+struct ReportView {
     lines: Vec<ReportLine>,
     subtotals: Vec<BandSubtotal>,
     total_minutes: i64,
@@ -136,12 +136,7 @@ pub(super) struct ReportView {
     warning: bool,
 }
 
-pub(super) async fn report_rows(
-    firm_id: i64,
-    case_id: i64,
-    from: &str,
-    until: &str,
-) -> laravel::Result<Vec<ReportRow>> {
+async fn report_rows(firm_id: i64, case_id: i64, from: &str, until: &str) -> laravel::Result<Vec<ReportRow>> {
     query!(
         "SELECT te.worked_on, te.minutes, te.billable, u.name AS member_name,
             COALESCE(te.band_code_snapshot, rb.code) AS band_code,
@@ -155,17 +150,17 @@ pub(super) async fn report_rows(
 }
 
 #[derive(db::FromRow)]
-pub(super) struct ReportConfig {
+struct ReportConfig {
     billing_mode: String,
     mask_rates: bool,
 }
 
-pub(super) async fn report_config(firm_id: i64, case_id: i64) -> laravel::Result<ReportConfig> {
+async fn report_config(firm_id: i64, case_id: i64) -> laravel::Result<ReportConfig> {
     Ok(query!("SELECT billing_mode, mask_rates FROM case_billing_configs WHERE firm_id = {firm_id} AND legal_case_id = {case_id}")
         .select_as::<ReportConfig>().await?.into_iter().next().unwrap_or(ReportConfig { billing_mode: "por_hora".into(), mask_rates: false }))
 }
 
-pub(super) async fn make_report(
+async fn make_report(
     firm_id: i64,
     case_id: i64,
     rows: Vec<ReportRow>,
@@ -257,7 +252,7 @@ pub(super) async fn make_report(
     })
 }
 
-pub(super) fn report_to_csv(report: &ReportView) -> String {
+fn report_to_csv(report: &ReportView) -> String {
     let mut rows = vec!["Data,Atividade,Tipo de hora,Faixa,Integrante,Horas,Valor por hora,Valor".to_string()];
     for line in &report.lines {
         rows.push(

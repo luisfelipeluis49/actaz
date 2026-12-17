@@ -1,11 +1,10 @@
+use crate::common::members::membership_id;
 use laravel::crypt::{Cipher, Encrypted, Encrypter};
 use laravel::db::query;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
 
-use super::{
-    DAY, OLD_KEY, band_id, create_http_entry, direct_entry, direct_non_billable_entry, member_id, set_rate, setup,
-};
+use super::{DAY, OLD_KEY, band_id, create_http_entry, direct_entry, direct_non_billable_entry, set_rate, setup};
 
 #[laravel::test]
 async fn billable_false_survives_the_form_handler_round_trip(app: Application) -> laravel::Result<()> {
@@ -90,8 +89,8 @@ async fn client_report_masks_rates_names_and_internal_descriptions_in_all_modes(
     app: Application,
 ) -> laravel::Result<()> {
     let f = setup().await?;
-    let admin_member = member_id(f.firm.id, f.admin.id).await?;
-    let collaborator_member = member_id(f.firm.id, f.collaborator.id).await?;
+    let admin_member = membership_id(f.firm.id, f.admin.id).await?;
+    let collaborator_member = membership_id(f.firm.id, f.collaborator.id).await?;
     let junior_band = band_id(f.firm.id, "associado_junior").await?;
     query!(
         "UPDATE firm_user SET default_hourly_rate_cents = 35_000 WHERE firm_id = {f.firm.id} AND id = {admin_member}"
@@ -208,7 +207,7 @@ async fn non_billable_entries_keep_hours_but_have_zero_amount_and_do_not_enter_t
     app: Application,
 ) -> laravel::Result<()> {
     let f = setup().await?;
-    let member = member_id(f.firm.id, f.collaborator.id).await?;
+    let member = membership_id(f.firm.id, f.collaborator.id).await?;
     direct_entry(
         f.firm.id,
         member,
@@ -299,7 +298,7 @@ fn app_with_previous_key() -> Application {
 #[laravel::test(app = app_with_previous_key)]
 async fn descriptions_are_encrypted_at_rest_and_rotated(app: Application) -> laravel::Result<()> {
     let f = setup().await?;
-    let member = member_id(f.firm.id, f.collaborator.id).await?;
+    let member = membership_id(f.firm.id, f.collaborator.id).await?;
     let prior = Encrypter::new(OLD_KEY, Cipher::Aes256Cbc)?.encrypt_string("rotation target")?;
     let id = query!("INSERT INTO time_entries (firm_id, membership_id, legal_case_id, worked_on, minutes, description) VALUES ({f.firm.id}, {member}, {f.legal_case.id}, {DAY}::date, 10, {prior}) RETURNING id")
         .scalar::<i64>().await?.unwrap();

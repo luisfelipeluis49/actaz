@@ -72,7 +72,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
 
 #[laravel::input]
 #[validate(authenticated)]
-pub(super) struct EntryPayload {
+struct EntryPayload {
     legal_case_id: Option<Value>,
     worked_on: Option<Value>,
     duration: Option<Value>,
@@ -296,11 +296,11 @@ pub(super) async fn log_activity(
     Ok(())
 }
 
-pub(super) async fn lock_member_day(firm_id: i64, membership_id: i64, date: &Date) -> laravel::Result<()> {
+async fn lock_member_day(firm_id: i64, membership_id: i64, date: &Date) -> laravel::Result<()> {
     lock_member_days(firm_id, membership_id, date, date).await
 }
 
-pub(super) async fn lock_member_days(
+async fn lock_member_days(
     firm_id: i64,
     membership_id: i64,
     first_date: &Date,

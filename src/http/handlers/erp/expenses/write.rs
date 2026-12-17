@@ -161,6 +161,6 @@ pub(super) async fn cancel(
 
 #[laravel::input]
 #[validate(authenticated)]
-pub(super) struct CancelExpense {
+struct CancelExpense {
     reason: String,
 }

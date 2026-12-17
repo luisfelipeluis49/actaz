@@ -1,19 +1,21 @@
+use crate::common::finance::category_id;
+use crate::common::members::membership_id;
 use app::services::bank_reconciliation as reconciliation;
 use app::services::finance;
 use laravel::db::query;
 use laravel::testing::prelude::*;
 
-use super::{account, category, entry, import, member_id, one_line_statement, setup};
+use super::{account, entry, import, one_line_statement, setup};
 
 #[laravel::test]
 async fn concurrent_double_confirm_has_exactly_one_winner(_: Application) -> laravel::Result<()> {
     let (firm, admin, _) = setup().await?;
     let account_id = account(firm.id, "Conta concorrente", 0).await?;
-    let member = member_id(firm.id, admin.id).await?;
+    let member = membership_id(firm.id, admin.id).await?;
     let imported = import(firm.id, account_id, member, admin.id).await?;
     let line_id = query!("SELECT id FROM bank_statement_lines WHERE firm_id = {firm.id} AND import_id = {imported.import_id} ORDER BY id LIMIT 1")
         .scalar::<i64>().await?.unwrap();
-    let category_id = category(firm.id, "honorarios_contratuais").await?;
+    let category_id = category_id(firm.id, "honorarios_contratuais").await?;
     let one = entry(
         firm.id,
         account_id,
@@ -50,7 +52,7 @@ async fn concurrent_double_confirm_has_exactly_one_winner(_: Application) -> lar
 async fn concurrent_lines_cannot_match_the_same_entry(_: Application) -> laravel::Result<()> {
     let (firm, admin, _) = setup().await?;
     let account_id = account(firm.id, "Conta entry lock", 0).await?;
-    let member = member_id(firm.id, admin.id).await?;
+    let member = membership_id(firm.id, admin.id).await?;
     let first_import = reconciliation::import_statement(
         firm.id,
         account_id,
@@ -82,7 +84,7 @@ async fn concurrent_lines_cannot_match_the_same_entry(_: Application) -> laravel
     let entry_id = entry(
         firm.id,
         account_id,
-        category(firm.id, "honorarios_contratuais").await?,
+        category_id(firm.id, "honorarios_contratuais").await?,
         123_456,
         "entrada",
         "2027-04-04",
@@ -111,7 +113,7 @@ async fn concurrent_lines_cannot_match_the_same_entry(_: Application) -> laravel
 async fn concurrent_reversal_and_confirmation_have_one_winner(_: Application) -> laravel::Result<()> {
     let (firm, admin, _) = setup().await?;
     let account_id = account(firm.id, "Conta reversal race", 0).await?;
-    let member = member_id(firm.id, admin.id).await?;
+    let member = membership_id(firm.id, admin.id).await?;
     let imported = reconciliation::import_statement(
         firm.id,
         account_id,
@@ -128,7 +130,7 @@ async fn concurrent_reversal_and_confirmation_have_one_winner(_: Application) ->
     let entry_id = entry(
         firm.id,
         account_id,
-        category(firm.id, "honorarios_contratuais").await?,
+        category_id(firm.id, "honorarios_contratuais").await?,
         123_456,
         "entrada",
         "2027-04-04",

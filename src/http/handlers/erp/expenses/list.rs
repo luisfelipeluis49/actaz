@@ -63,7 +63,7 @@ pub(super) async fn case_index(
     render(&user, &ctx, Some(legal_case.id), None, None, None, 1).await
 }
 
-pub(super) async fn render(
+async fn render(
     user: &User,
     ctx: &FirmContext,
     case_id: Option<i64>,
@@ -112,7 +112,7 @@ pub(super) async fn render(
     .with_header("cache-control", "private, no-store"))
 }
 
-pub(super) async fn resolve_contact_filter(raw: &ExpenseFilterTargets, firm_id: i64) -> laravel::Result<Option<i64>> {
+async fn resolve_contact_filter(raw: &ExpenseFilterTargets, firm_id: i64) -> laravel::Result<Option<i64>> {
     let contact_id = target_id(raw.contact_id.as_ref());
     if raw_target_is_present(raw.contact_id.as_ref()) && contact_id.is_none() {
         return Err(field_error("contact_id", "Informe um cliente válido."));
@@ -123,7 +123,7 @@ pub(super) async fn resolve_contact_filter(raw: &ExpenseFilterTargets, firm_id: 
     Ok(contact_id)
 }
 
-pub(super) fn validate_filters(raw: &ExpenseFilterTargets) -> laravel::Result<(Option<String>, Option<String>)> {
+fn validate_filters(raw: &ExpenseFilterTargets) -> laravel::Result<(Option<String>, Option<String>)> {
     let status = filter_text(raw.status.as_ref(), "status")?;
     let funding = filter_text(raw.funding_state.as_ref(), "funding_state")?;
     if status
@@ -145,7 +145,7 @@ pub(super) fn validate_filters(raw: &ExpenseFilterTargets) -> laravel::Result<(O
     Ok((status, funding))
 }
 
-pub(super) fn filter_text(value: Option<&Value>, field: &str) -> laravel::Result<Option<String>> {
+fn filter_text(value: Option<&Value>, field: &str) -> laravel::Result<Option<String>> {
     match value {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(value)) if value.is_empty() => Ok(None),
@@ -154,7 +154,7 @@ pub(super) fn filter_text(value: Option<&Value>, field: &str) -> laravel::Result
     }
 }
 
-pub(super) fn raw_target_is_present(value: Option<&Value>) -> bool {
+fn raw_target_is_present(value: Option<&Value>) -> bool {
     match value {
         None | Some(Value::Null) => false,
         Some(Value::String(value)) => !value.is_empty(),

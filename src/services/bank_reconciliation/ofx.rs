@@ -43,7 +43,7 @@ pub(super) fn parse_ofx_date(value: &str) -> Option<String> {
     valid_iso_date(&result).then_some(result)
 }
 
-pub(super) fn valid_ofx_timezone(value: &str) -> bool {
+fn valid_ofx_timezone(value: &str) -> bool {
     if value.is_empty() {
         return true;
     }
@@ -141,7 +141,7 @@ pub(super) fn parse_pt_date(value: &str) -> Option<String> {
     valid_iso_date(&result).then_some(result)
 }
 
-pub(super) fn valid_iso_date(value: &str) -> bool {
+fn valid_iso_date(value: &str) -> bool {
     let mut parts = value.split('-');
     let (Some(year), Some(month), Some(day), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
         return false;

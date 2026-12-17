@@ -1,3 +1,4 @@
+use crate::common::members::{membership_id, seeded_user};
 use app::models::legal_case::LegalCase;
 use app::models::{Firm, User};
 use app::services::timesheets;
@@ -29,10 +30,10 @@ async fn setup() -> laravel::Result<Fixture> {
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()
         .await?;
-    let admin = user("admin@gammarogoncalves.com.br").await?;
-    let autonomous = user("autonomo@gammarogoncalves.com.br").await?;
-    let supervised = user("supervisionado@gammarogoncalves.com.br").await?;
-    let collaborator = user("colaborador@gammarogoncalves.com.br").await?;
+    let admin = seeded_user("admin@gammarogoncalves.com.br").await?;
+    let autonomous = seeded_user("autonomo@gammarogoncalves.com.br").await?;
+    let supervised = seeded_user("supervisionado@gammarogoncalves.com.br").await?;
+    let collaborator = seeded_user("colaborador@gammarogoncalves.com.br").await?;
     let legal_case =
         create!(LegalCase::factory() { firm_id: firm.id, responsible_user_id: Some(autonomous.id) }).await?;
     Ok(Fixture {
@@ -45,19 +46,6 @@ async fn setup() -> laravel::Result<Fixture> {
     })
 }
 
-async fn user(email: &str) -> laravel::Result<User> {
-    User::query().filter(User::email.eq(email)).first_or_fail().await
-}
-
-async fn member_id(firm_id: i64, user_id: i64) -> laravel::Result<i64> {
-    Ok(
-        query!("SELECT id FROM firm_user WHERE firm_id = {firm_id} AND user_id = {user_id}")
-            .scalar::<i64>()
-            .await?
-            .expect("seeded membership"),
-    )
-}
-
 async fn band_id(firm_id: i64, code: &str) -> laravel::Result<i64> {
     Ok(
         query!("SELECT id FROM rate_bands WHERE firm_id = {firm_id} AND code = {code}")
@@ -68,7 +56,7 @@ async fn band_id(firm_id: i64, code: &str) -> laravel::Result<i64> {
 }
 
 async fn set_rate(firm_id: i64, user_id: i64, rate: i64) -> laravel::Result<()> {
-    let membership_id = member_id(firm_id, user_id).await?;
+    let membership_id = membership_id(firm_id, user_id).await?;
     query!(
         "UPDATE firm_user SET default_hourly_rate_cents = {rate} WHERE firm_id = {firm_id} AND id = {membership_id}"
     )

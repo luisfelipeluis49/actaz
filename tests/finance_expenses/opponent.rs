@@ -1,16 +1,17 @@
+use crate::common::finance::category_id;
 use app::services::{case_expenses, finance};
 use laravel::db::query;
 use laravel::testing::prelude::*;
 use serde_json::json;
 
-use super::{account, add_receipt, category, expense, setup};
+use super::{account, add_receipt, expense, setup};
 
 #[laravel::test]
 async fn opponent_reimbursement_uses_income_for_advance_and_liability_for_client_money(
     _: Application,
 ) -> laravel::Result<()> {
     let (firm, admin, _, legal_case, admin_member, _) = setup().await?;
-    let expense_category = category(firm.id, "custas_adiantadas").await?;
+    let expense_category = category_id(firm.id, "custas_adiantadas").await?;
     let account_id = account(firm.id, &admin).await?;
     for (funding, expected_category) in [
         ("adiantada_escritorio_pendente", "reembolso_despesas"),
@@ -54,7 +55,7 @@ async fn opponent_reimbursement_uses_income_for_advance_and_liability_for_client
 #[laravel::test]
 async fn opponent_receipt_settles_open_client_title_once_without_double_charge(_: Application) -> laravel::Result<()> {
     let (firm, admin, _, legal_case, admin_member, _) = setup().await?;
-    let category_id = category(firm.id, "custas_adiantadas").await?;
+    let category_id = category_id(firm.id, "custas_adiantadas").await?;
     let expense_id = expense(
         firm.id,
         &admin,
@@ -100,7 +101,7 @@ async fn opponent_receipt_settles_open_client_title_once_without_double_charge(_
 #[laravel::test]
 async fn partial_opposing_reimbursement_is_subtracted_from_later_client_title(_: Application) -> laravel::Result<()> {
     let (firm, admin, _, legal_case, admin_member, _) = setup().await?;
-    let category_id = category(firm.id, "custas_adiantadas").await?;
+    let category_id = category_id(firm.id, "custas_adiantadas").await?;
     let expense_id = expense(
         firm.id,
         &admin,
@@ -143,7 +144,7 @@ async fn cancelled_reimbursement_title_reopens_expenses_for_rebilling(_: Applica
         firm.id,
         &admin,
         legal_case.id,
-        category(firm.id, "custas_adiantadas").await?,
+        category_id(firm.id, "custas_adiantadas").await?,
         "adiantada_escritorio_pendente",
         true,
     )

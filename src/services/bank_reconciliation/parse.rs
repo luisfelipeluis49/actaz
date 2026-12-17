@@ -36,7 +36,7 @@ pub fn has_multiple_statement_accounts(bytes: &[u8]) -> bool {
     count_aggregate_tags(&upper, "STMTRS") + count_aggregate_tags(&upper, "CCSTMTRS") > 1
 }
 
-pub(super) fn parse_ofx(text: &str) -> Result<ParsedStatement, StatementParseError> {
+fn parse_ofx(text: &str) -> Result<ParsedStatement, StatementParseError> {
     let upper = text.to_ascii_uppercase();
     let file_kind = if upper.starts_with("<?XML") {
         "ofx_xml"
@@ -140,7 +140,7 @@ pub(super) fn parse_ofx(text: &str) -> Result<ParsedStatement, StatementParseErr
     })
 }
 
-pub(super) fn parse_csv(text: &str) -> Result<ParsedStatement, StatementParseError> {
+fn parse_csv(text: &str) -> Result<ParsedStatement, StatementParseError> {
     let mut rows = text.lines();
     if rows.next().ok_or(StatementParseError)? != "data;descricao;valor" {
         return Err(StatementParseError);
@@ -201,7 +201,7 @@ pub(super) fn parse_csv(text: &str) -> Result<ParsedStatement, StatementParseErr
     })
 }
 
-pub(super) fn parse_semicolon_row(row: &str) -> Result<Vec<String>, StatementParseError> {
+fn parse_semicolon_row(row: &str) -> Result<Vec<String>, StatementParseError> {
     let mut fields = Vec::new();
     let mut field = String::new();
     let mut chars = row.chars().peekable();
@@ -238,7 +238,7 @@ pub(super) fn parse_semicolon_row(row: &str) -> Result<Vec<String>, StatementPar
     Ok(fields)
 }
 
-pub(super) fn parse_signed_brl(value: &str) -> Option<i64> {
+fn parse_signed_brl(value: &str) -> Option<i64> {
     if let Some(magnitude) = value.strip_prefix('-') {
         finance::parse_brl_cents(magnitude)?.checked_neg()
     } else if let Some(magnitude) = value.strip_prefix('+') {
@@ -248,7 +248,7 @@ pub(super) fn parse_signed_brl(value: &str) -> Option<i64> {
     }
 }
 
-pub(super) fn parse_ofx_amount(value: &str) -> Option<i64> {
+fn parse_ofx_amount(value: &str) -> Option<i64> {
     let value = value.trim();
     let (negative, magnitude) = match value.as_bytes().first()? {
         b'-' => (true, &value[1..]),
@@ -282,7 +282,7 @@ pub(super) fn parse_ofx_amount(value: &str) -> Option<i64> {
     i64::try_from(signed).ok()
 }
 
-pub(super) fn period(lines: &[StatementLine]) -> Result<(String, String), StatementParseError> {
+fn period(lines: &[StatementLine]) -> Result<(String, String), StatementParseError> {
     let min = lines
         .iter()
         .map(|line| line.posted_on.as_str())
@@ -296,6 +296,6 @@ pub(super) fn period(lines: &[StatementLine]) -> Result<(String, String), Statem
     Ok((min.to_owned(), max.to_owned()))
 }
 
-pub(super) fn truncate_chars(value: &str, max: usize) -> String {
+fn truncate_chars(value: &str, max: usize) -> String {
     value.chars().take(max).collect()
 }

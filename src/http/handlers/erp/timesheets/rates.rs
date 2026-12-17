@@ -45,7 +45,7 @@ pub async fn rates(Authenticated(user): Authenticated<User>) -> laravel::Result<
 
 #[laravel::input]
 #[validate(authenticated)]
-pub(super) struct RateBandPayload {
+struct RateBandPayload {
     rate_band_id: Option<i64>,
     code: Option<String>,
     name: Option<String>,
@@ -98,7 +98,7 @@ pub async fn save_rate_band(Authenticated(user): Authenticated<User>, request: R
 
 #[laravel::input]
 #[validate(authenticated)]
-pub(super) struct MemberRatePayload {
+struct MemberRatePayload {
     membership_id: Option<i64>,
     rate_band_id: Option<i64>,
     hourly_rate_cents: Option<String>,
@@ -160,7 +160,7 @@ pub async fn billing_config(
 
 #[laravel::input]
 #[validate(authenticated)]
-pub(super) struct BillingPayload {
+struct BillingPayload {
     billing_mode: Option<String>,
     blended_rate_cents: Option<String>,
     mask_rates: Option<bool>,

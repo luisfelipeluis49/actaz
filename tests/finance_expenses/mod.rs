@@ -1,3 +1,4 @@
+use crate::common::members::{demo_user, membership_id};
 use app::config::filesystems::CASE_EXPENSE_RECEIPTS_DISK;
 use app::models::{Contact, Firm, LegalCase, User};
 use app::services::{case_expenses, finance};
@@ -30,8 +31,8 @@ async fn setup() -> laravel::Result<(Firm, User, User, LegalCase, i64, i64)> {
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()
         .await?;
-    let admin = user("admin").await?;
-    let supervised = user("supervisionado").await?;
+    let admin = demo_user("admin").await?;
+    let supervised = demo_user("supervisionado").await?;
     let client = create!(Contact::factory() {
         firm_id: firm.id,
         contact_type: "client",
@@ -44,33 +45,8 @@ async fn setup() -> laravel::Result<(Firm, User, User, LegalCase, i64, i64)> {
         title: "Caso de despesas",
     })
     .await?;
-    let admin_member = member(firm.id, admin.id).await?;
+    let admin_member = membership_id(firm.id, admin.id).await?;
     Ok((firm, admin, supervised, legal_case, admin_member, client.id))
-}
-
-async fn user(login: &str) -> laravel::Result<User> {
-    User::query()
-        .filter(User::email.eq(format!("{login}@gammarogoncalves.com.br")))
-        .first_or_fail()
-        .await
-}
-
-async fn member(firm_id: i64, user_id: i64) -> laravel::Result<i64> {
-    Ok(
-        query!("SELECT id FROM firm_user WHERE firm_id={firm_id} AND user_id={user_id}")
-            .scalar::<i64>()
-            .await?
-            .unwrap(),
-    )
-}
-
-async fn category(firm_id: i64, code: &str) -> laravel::Result<i64> {
-    Ok(
-        query!("SELECT id FROM finance_categories WHERE firm_id={firm_id} AND code={code}")
-            .scalar::<i64>()
-            .await?
-            .unwrap(),
-    )
 }
 
 async fn account(firm_id: i64, admin: &User) -> laravel::Result<i64> {
@@ -111,7 +87,7 @@ async fn expense(
             funding_state: funding,
             paid_on: (funding != "paga_pelo_cliente").then_some("2027-04-10"),
             payment_account_id: None,
-            created_by: member(firm_id, admin.id).await?,
+            created_by: membership_id(firm_id, admin.id).await?,
             audit_user_id: admin.id,
         },
     )

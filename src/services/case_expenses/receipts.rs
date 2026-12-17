@@ -238,7 +238,7 @@ pub fn receipt_content_disposition(original_name: &str, mime: &str) -> String {
     format!("attachment; filename=\"{fallback}\"; filename*=UTF-8''{encoded}")
 }
 
-pub(super) fn clean_filename(value: &str) -> String {
+fn clean_filename(value: &str) -> String {
     let basename = value.rsplit(['/', '\\']).next().unwrap_or("comprovante");
     let cleaned = basename
         .chars()
