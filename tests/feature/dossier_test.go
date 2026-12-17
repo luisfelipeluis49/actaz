@@ -25,24 +25,37 @@ func TestTheDossierRequiresTheViewPermission(t *testing.T) {
 	firm.Staff().Client().Get(dossierPath(row.ID)).AssertOK().AssertInertia("Erp/Law/Cases/Show").AssertProp("can_manage", false)
 }
 
-func TestDossierShowsClientTasksAndTimelineOfTheCase(t *testing.T) {
+func TestDossierShowsClientDeadlinesTasksAndTimelineOfTheCase(t *testing.T) {
 	t.Parallel()
 
 	firm := tests.NewFirm(t)
-	admin, client := firm.Admin(), firm.Contact(func(c *models.Contact) { c.Name = "Cliente Dossiê" })
-	row := firm.Case(func(c *models.LegalCase) {
-		c.ContactID, c.ResponsibleUserID, c.CauseValueCents = &client.ID, &admin.User.ID, ptr(int64(150_000))
-	})
-	firm.Case()
-	firm.Task(func(t *models.Task) { t.LegalCaseID, t.Title = &row.ID, "Juntar procuração" })
-	firm.Client.AssertDatabaseCount("tasks", 1)
-	logCreated(t, firm, admin, row)
+	admin := firm.Admin()
+	row := seedDossierData(t, firm, admin)
 
 	admin.Client().Get(dossierPath(row.ID)).AssertOK().AssertInertia("Erp/Law/Cases/Show").
 		AssertProp("legal_case.id", float64(row.ID)).AssertProp("legal_case.cause_value_cents", float64(150_000)).
 		AssertProp("legal_case.cause_value", "1.500,00").AssertProp("client.name", "Cliente Dossiê").
+		AssertProp("responsible.name", admin.User.Name).
+		AssertProp("deadlines.0.title", "Contestação").AssertPropMissing("deadlines.1").
 		AssertProp("tasks.0.title", "Juntar procuração").AssertProp("activity.0.action", "legal_case.created").
 		AssertProp("can_manage", true).AssertProp("legal_case.is_sealed", false).AssertPropMissing("tasks.1")
+}
+
+func seedDossierData(t testing.TB, firm *tests.Firm, admin *tests.Member) models.LegalCase {
+	t.Helper()
+
+	client := firm.Contact(func(c *models.Contact) { c.Name = "Cliente Dossiê" })
+	row := firm.Case(func(c *models.LegalCase) {
+		c.ContactID, c.ResponsibleUserID, c.CauseValueCents = &client.ID, &admin.User.ID, ptr(int64(150_000))
+	})
+	other := firm.Case()
+	firm.Deadline(row.ID, func(d *models.Deadline) { d.Title = "Contestação" })
+	firm.Deadline(other.ID, func(d *models.Deadline) { d.Title = "Prazo de outro processo" })
+	firm.Task(func(t *models.Task) { t.LegalCaseID, t.Title = &row.ID, "Juntar procuração" })
+	firm.Client.AssertDatabaseCount("tasks", 1)
+	logCreated(t, firm, admin, row)
+
+	return row
 }
 
 func logCreated(t testing.TB, firm *tests.Firm, admin *tests.Member, row models.LegalCase) {
