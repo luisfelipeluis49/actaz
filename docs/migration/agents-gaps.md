@@ -22,3 +22,17 @@ Module AGENTS of issue #288 (LLM agent runtime, plan approval, RAG, routing, PII
 - **AI limits endpoint**: the Go form rejects body keys it does not declare (`strictform`, as the other site-identity forms do); Rust ignored unknown keys. The Rust handler also takes the CRM funnel advisory lock before reading the firm; the Go port takes the same `FOR UPDATE` row lock as `SetAssistant`, which serialises the only writers of the identity.
 - **Provider wiring under test**: Rust binds a fail-closed `NoNetworkGeminiTransport` in the testing environment. `services.New` leaves `SiteAssistant` and `DocumentValidator` nil when `APP_ENV=testing`, so a test must install a scripted provider (as the existing site and docs tests do) and cannot reach the network by accident.
 - **Document validation routing**: the Go `docvalidation` package sends the fast tier directly; the Rust service also calls `agent_routing::select` and records an `ai_usage_events` row. `agentrouting.RecordUsageEvent` exists for that wiring and is not connected yet (see Unmapped).
+
+## Not ported yet (96 of the 144 rows)
+
+These need subsystems with no Go counterpart; each row stays blank in test-map.md until its subsystem lands.
+
+| Rows | Needs |
+| --- | --- |
+| `agent_runtime.rs` (26), `agent_routing.rs` (6), `pii_redaction_runtime.rs` (5), `multimodal_input.rs` (11) | agent models (`agent_sessions`, `agent_runs`, `agent_messages`, plans, proposals, tool-call logs), `services/agentruntime` (runner, tools, case context, proposals, key rotation), `RunAgentSession` job, `/erp/juridico/agentes*` handlers and the audit exports, Inertia pages `Erp/Law/Assistente*`. Register the job in `bootstrap.Options`. |
+| `rag_memory.rs` (7), `pii_redaction_services.rs` (4: rag index, rag query, two transcription rows), `llm_path_guard.rs` (1) | `services/rag` search and indexing over `rag_chunks`/`firm_memories` (the chunking and extraction helpers are done), the firm-memory handlers, the Vault transcription job. |
+| `whatsapp_assistant.rs` (18), `pii_redaction_whatsapp.rs` (2) | WhatsApp assistant and webhook processing (`src/services/whatsapp`). |
+| `connectors.rs` (14) | Microsoft 365 connector (`src/services/connectors`) and its OAuth flow. |
+| `llm_redaction_guard.rs` (2) | The jobs that must build their provider through `piiredaction.Resolve` (`runtime_overrides_are_wrapped_before_use`, `only_the_gate_and_the_factory_decide_what_the_provider_sees`); the guard needs the run, WhatsApp and RAG paths to exist. |
+
+Hooks already in place for the next slices: `agentrouting.Select`/`Classify`/`LoadUsage`/`RecordUsageEvent` (the runtime and transcription paths call them), `agentkind` (the registry the tools use), `piiredaction.Resolve` (every job obtains its provider through it), `rag.ChunkText`/`ExtractText`/`NormalizeL2`.

@@ -2,6 +2,7 @@ package feature_test
 
 import (
 	"net/http"
+	"net/url"
 	"testing"
 
 	"go.laravel.com/laraveltest"
@@ -59,5 +60,20 @@ func assertAILimitsSaved(t *testing.T, firm *tests.Firm) {
 
 	if countActivity(t, firm, "firm.ai_limits_updated") != 1 {
 		t.Fatal("the save must be logged once")
+	}
+}
+
+func TestAdminAILimitsAcceptsTheBrowserForm(t *testing.T) {
+	t.Parallel()
+
+	firm, _ := tests.TwoFirms(t)
+	firm.SetIdentity(models.PublicSiteIdentity{})
+
+	form := url.Values{"max_tier": {"fast"}, "monthly_token_budget": {""}, "classifier_enabled": {"true"}, "transfer_settings_revision": {"0"}}
+	adminClient(firm).Post(aiLimitsPath(firm), form).AssertRedirect(identitySettings)
+
+	identity := firm.Identity()
+	if identity.AIMonthlyTokenBudget != nil || !identity.AIClassifierEnabled || identity.EffectiveAIMaxTier() != "fast" {
+		t.Fatalf("identity after form save: %+v", identity)
 	}
 }
