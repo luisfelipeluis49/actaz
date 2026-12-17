@@ -1,3 +1,4 @@
+use crate::common::members::seeded_user;
 use app::models::{Firm, FirmUser, Profile, User};
 use laravel::model::create;
 
@@ -17,17 +18,13 @@ struct Fixture {
     foreign_admin: User,
 }
 
-async fn user_by_email(email: &str) -> laravel::Result<User> {
-    User::query().filter(User::email.eq(email)).first_or_fail().await
-}
-
 async fn fixture() -> laravel::Result<Fixture> {
     let firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()
         .await?;
-    let admin = user_by_email("admin@gammarogoncalves.com.br").await?;
-    let collaborator = user_by_email("colaborador@gammarogoncalves.com.br").await?;
+    let admin = seeded_user("admin@gammarogoncalves.com.br").await?;
+    let collaborator = seeded_user("colaborador@gammarogoncalves.com.br").await?;
     let admin_profile = Profile::query()
         .filter(Profile::name.eq("Administrator"))
         .first_or_fail()

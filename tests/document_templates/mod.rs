@@ -1,3 +1,4 @@
+use crate::common::members::seeded_user;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -20,18 +21,14 @@ struct Fixture {
     foreign_firm: Firm,
 }
 
-async fn user_by_email(email: &str) -> laravel::Result<User> {
-    User::query().filter(User::email.eq(email)).first_or_fail().await
-}
-
 async fn fixture() -> laravel::Result<Fixture> {
     let firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()
         .await?;
-    let admin = user_by_email("admin@gammarogoncalves.com.br").await?;
-    let collaborator = user_by_email("colaborador@gammarogoncalves.com.br").await?;
-    let supervised = user_by_email("supervisionado@gammarogoncalves.com.br").await?;
+    let admin = seeded_user("admin@gammarogoncalves.com.br").await?;
+    let collaborator = seeded_user("colaborador@gammarogoncalves.com.br").await?;
+    let supervised = seeded_user("supervisionado@gammarogoncalves.com.br").await?;
 
     let foreign_firm = create!(Firm::factory() {
         name: "Outro Escritório Modelos",

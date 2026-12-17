@@ -2,6 +2,7 @@
 //! recipients and confidentiality, renewal, snooze bounds, stale-tab guards, erasure coverage and the HTTP surface.
 //! No network and no LLM: the sweep is called directly with fixed instants.
 
+use crate::common::members::seeded_user;
 use app::models::document_obligation::KIND_VALIDADE_PROCURACAO;
 use app::models::{Firm, User};
 use app::services::document_obligations::{self as ob, NewObligation};
@@ -34,19 +35,15 @@ struct Fixture {
     colaborador: User,
 }
 
-async fn user_by_email(email: &str) -> laravel::Result<User> {
-    User::query().filter(User::email.eq(email)).first_or_fail().await
-}
-
 async fn fixture() -> laravel::Result<Fixture> {
     Ok(Fixture {
         firm: Firm::query()
             .filter(Firm::slug.eq("gammaro-goncalves"))
             .first_or_fail()
             .await?,
-        admin: user_by_email("admin@gammarogoncalves.com.br").await?,
-        autonomo: user_by_email("autonomo@gammarogoncalves.com.br").await?,
-        colaborador: user_by_email("colaborador@gammarogoncalves.com.br").await?,
+        admin: seeded_user("admin@gammarogoncalves.com.br").await?,
+        autonomo: seeded_user("autonomo@gammarogoncalves.com.br").await?,
+        colaborador: seeded_user("colaborador@gammarogoncalves.com.br").await?,
     })
 }
 

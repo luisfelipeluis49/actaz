@@ -1,4 +1,5 @@
-use super::{PDF, fixture, staged_uploads};
+use super::{PDF, fixture};
+use crate::common::uploads::staged_uploads;
 use app::config::filesystems::VAULT_DISK;
 use app::models::{Contact, Deadline, LegalCase, VaultAccessLog, VaultDocument};
 use app::services::vault::{self, NewDocument};

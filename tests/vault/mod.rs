@@ -1,8 +1,7 @@
+use crate::common::members::seeded_user;
 use app::models::{Firm, FirmUser, Profile, User};
 use app::services::vault::NewDocument;
 use laravel::model::create;
-use std::collections::BTreeSet;
-use std::path::PathBuf;
 
 mod access;
 mod content;
@@ -25,8 +24,8 @@ async fn fixture() -> laravel::Result<Fixture> {
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()
         .await?;
-    let admin = user("admin@gammarogoncalves.com.br").await?;
-    let collaborator = user("colaborador@gammarogoncalves.com.br").await?;
+    let admin = seeded_user("admin@gammarogoncalves.com.br").await?;
+    let collaborator = seeded_user("colaborador@gammarogoncalves.com.br").await?;
     let foreign_firm = create!(Firm::factory() {
         name: "Outro Escritório",
         slug: "outro-escritorio",
@@ -55,23 +54,6 @@ async fn fixture() -> laravel::Result<Fixture> {
         foreign_firm,
         foreign_admin,
     })
-}
-
-async fn user(email: &str) -> laravel::Result<User> {
-    User::query().filter(User::email.eq(email)).first_or_fail().await
-}
-
-fn staged_uploads() -> BTreeSet<PathBuf> {
-    std::fs::read_dir(std::env::temp_dir())
-        .expect("read temporary directory")
-        .filter_map(|entry| entry.ok())
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("laravel-upload-"))
-        })
-        .collect()
 }
 
 fn new_document(title: &str, user_id: i64) -> NewDocument<'_> {
