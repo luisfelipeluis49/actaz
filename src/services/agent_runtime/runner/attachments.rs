@@ -1,7 +1,7 @@
 use super::*;
 
 #[derive(Serialize)]
-pub(super) struct AttachmentAudit {
+struct AttachmentAudit {
     pub(super) vault_document_id: i64,
     pub(super) mime_type: String,
     pub(super) size_bytes: i64,

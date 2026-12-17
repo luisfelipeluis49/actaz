@@ -351,7 +351,7 @@ pub async fn execute_validation(
     .await
 }
 
-pub(super) fn validation_response_schema() -> serde_json::Value {
+fn validation_response_schema() -> serde_json::Value {
     json!({
         "type": "object",
         "properties": {

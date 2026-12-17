@@ -119,14 +119,14 @@ pub async fn purge_firm(firm_id: i64) -> laravel::Result<u64> {
 }
 
 #[derive(FromRow)]
-pub(super) struct EncryptedContentRow {
+struct EncryptedContentRow {
     pub(super) id: i64,
     pub(super) firm_id: i64,
     pub(super) content_encrypted: Encrypted<String>,
 }
 
 #[derive(FromRow)]
-pub(super) struct EncryptedFirmMemoryRow {
+struct EncryptedFirmMemoryRow {
     pub(super) id: i64,
     pub(super) firm_id: i64,
     pub(super) title_encrypted: Encrypted<String>,
@@ -144,7 +144,7 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<(u64, u64)> {
     Ok((chunks_rotated, memories_rotated))
 }
 
-pub(super) async fn rotate_firm_memories() -> laravel::Result<u64> {
+async fn rotate_firm_memories() -> laravel::Result<u64> {
     let mut total = 0_u64;
     let mut last_id = 0_i64;
     loop {
@@ -204,7 +204,7 @@ pub(super) async fn rotate_firm_memories() -> laravel::Result<u64> {
     Ok(total)
 }
 
-pub(super) async fn rotate_table(select_sql: &'static str, update_sql: &'static str) -> laravel::Result<u64> {
+async fn rotate_table(select_sql: &'static str, update_sql: &'static str) -> laravel::Result<u64> {
     let mut total = 0_u64;
     let mut last_id = 0_i64;
     loop {

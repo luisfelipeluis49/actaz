@@ -135,7 +135,7 @@ pub(super) fn synthesize_and_finish<'a>(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn prepare_plan<'a>(
+fn prepare_plan<'a>(
     provider: &'a dyn LlmProvider,
     run: &'a mut AgentRun,
     prompt: &'a str,
@@ -229,7 +229,7 @@ pub(super) fn prepare_plan<'a>(
 }
 
 #[inline(never)]
-pub(super) async fn persist_run_start(run: &mut AgentRun) -> laravel::Result<bool> {
+async fn persist_run_start(run: &mut AgentRun) -> laravel::Result<bool> {
     let now = laravel::now().timestamp();
     let claimed = db::query!(
         "UPDATE agent_runs
@@ -252,7 +252,7 @@ pub(super) async fn persist_run_start(run: &mut AgentRun) -> laravel::Result<boo
 }
 
 #[inline(never)]
-pub(super) async fn persist_run_completion(
+async fn persist_run_completion(
     run: &mut AgentRun,
     final_status: &str,
     synthesis: String,
@@ -270,7 +270,7 @@ pub(super) async fn persist_run_completion(
     Ok(())
 }
 
-pub(super) async fn mark_run_failed(run: &mut AgentRun, error_code: &str, total_tokens: u64) -> laravel::Result<()> {
+async fn mark_run_failed(run: &mut AgentRun, error_code: &str, total_tokens: u64) -> laravel::Result<()> {
     update!(run {
         status: RUN_STATUS_FAILED.to_string(),
         error_code: Some(error_code.to_string()),
@@ -281,7 +281,7 @@ pub(super) async fn mark_run_failed(run: &mut AgentRun, error_code: &str, total_
     Ok(())
 }
 
-pub(super) async fn firm_auto_run_read_only(firm_id: i64) -> laravel::Result<bool> {
+async fn firm_auto_run_read_only(firm_id: i64) -> laravel::Result<bool> {
     let firm = Firm::find(firm_id).await?;
     Ok(firm
         .and_then(|f| f.public_site_identity)
@@ -289,7 +289,7 @@ pub(super) async fn firm_auto_run_read_only(firm_id: i64) -> laravel::Result<boo
 }
 
 #[inline(never)]
-pub(super) async fn fail_run(mut run: AgentRun, error_code: &str, total_tokens: u64) -> laravel::Result<AgentRun> {
+async fn fail_run(mut run: AgentRun, error_code: &str, total_tokens: u64) -> laravel::Result<AgentRun> {
     update!(run {
         status: RUN_STATUS_FAILED.to_string(),
         error_code: Some(error_code.to_string()),

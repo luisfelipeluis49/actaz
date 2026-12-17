@@ -185,7 +185,7 @@ pub async fn execute_tool_with_mode_and_connector(
 }
 
 #[inline(never)]
-pub(super) fn execute_case_tool<'a>(
+fn execute_case_tool<'a>(
     user: &'a User,
     firm_id: i64,
     tool_name: &'a str,

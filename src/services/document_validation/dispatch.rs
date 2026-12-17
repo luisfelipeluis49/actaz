@@ -180,7 +180,7 @@ pub async fn validate_from_portal(
     Ok(ValidateDispatchOutcome::Queued)
 }
 
-pub(super) async fn record_non_ai_result(
+async fn record_non_ai_result(
     requirement: &mut DocumentRequirement,
     vault_document_id: i64,
     requested_by_id: i64,
@@ -201,7 +201,7 @@ pub(super) async fn record_non_ai_result(
     .await
 }
 
-pub(super) async fn record_non_ai_result_opt(
+async fn record_non_ai_result_opt(
     requirement: &mut DocumentRequirement,
     vault_document_id: i64,
     requested_by_id: Option<i64>,
@@ -259,7 +259,7 @@ pub(super) async fn record_non_ai_result_opt(
 }
 
 #[derive(db::FromRow)]
-pub(super) struct LockedRequirementState {
+struct LockedRequirementState {
     pub(super) status: String,
     pub(super) vault_document_id: Option<i64>,
 }

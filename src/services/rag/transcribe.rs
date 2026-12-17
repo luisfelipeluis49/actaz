@@ -94,7 +94,7 @@ pub fn content_part_for_bytes(mime_type: &str, bytes: &[u8]) -> Option<ContentPa
 }
 
 #[inline(never)]
-pub(super) async fn dispatch_transcribe_vault_document(firm_id: i64, document_id: i64) {
+async fn dispatch_transcribe_vault_document(firm_id: i64, document_id: i64) {
     let _ = laravel::queue::dispatch(crate::jobs::TranscribeVaultDocument { firm_id, document_id }).await;
 }
 

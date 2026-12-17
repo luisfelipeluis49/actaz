@@ -2,14 +2,14 @@ use super::*;
 
 #[laravel::input]
 #[serde(deny_unknown_fields)]
-pub(super) struct PlanSubtaskInput {
+struct PlanSubtaskInput {
     pub(super) agent_type: String,
     pub(super) objective: String,
 }
 
 #[laravel::input]
 #[serde(deny_unknown_fields)]
-pub(super) struct UpdatePlanInput {
+struct UpdatePlanInput {
     pub(super) plan_revision: Option<i64>,
     pub(super) subtasks: Vec<PlanSubtaskInput>,
 }
@@ -22,7 +22,7 @@ impl ValidatesRequest for UpdatePlanInput {
 
 #[laravel::input]
 #[serde(deny_unknown_fields)]
-pub(super) struct PlanDecisionInput {
+struct PlanDecisionInput {
     pub(super) plan_revision: Option<i64>,
 }
 
@@ -40,12 +40,7 @@ pub async fn update_plan(
     Box::pin(update_plan_inner(user, session_id, run_id, request)).await
 }
 
-pub(super) async fn update_plan_inner(
-    user: User,
-    session_id: i64,
-    run_id: i64,
-    request: Request,
-) -> laravel::Result<Redirect> {
+async fn update_plan_inner(user: User, session_id: i64, run_id: i64, request: Request) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let session = AgentSession::find_owned(user.id, ctx.firm.id, session_id).await?;
     user.authorize(AgentSessionPolicy::view, &session).await?;
@@ -134,7 +129,7 @@ pub async fn approve_plan(
     Box::pin(approve_plan_inner(user, session_id, run_id, gemini, request)).await
 }
 
-pub(super) async fn approve_plan_inner(
+async fn approve_plan_inner(
     user: User,
     session_id: i64,
     run_id: i64,

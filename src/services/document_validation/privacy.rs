@@ -122,7 +122,7 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
 }
 
 #[derive(db::FromRow)]
-pub(super) struct ReqEncryptedRow {
+struct ReqEncryptedRow {
     pub(super) id: i64,
     pub(super) firm_id: i64,
     pub(super) label_encrypted: Encrypted<String>,
@@ -130,7 +130,7 @@ pub(super) struct ReqEncryptedRow {
 }
 
 #[derive(db::FromRow)]
-pub(super) struct ResEncryptedRow {
+struct ResEncryptedRow {
     pub(super) id: i64,
     pub(super) firm_id: i64,
     pub(super) issues_json_encrypted: Encrypted<String>,

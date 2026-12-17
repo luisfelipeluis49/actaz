@@ -2,7 +2,7 @@ use super::*;
 
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-pub(super) fn run_subtask_attempt<'a>(
+fn run_subtask_attempt<'a>(
     provider: &'a dyn LlmProvider,
     user: &'a User,
     run: &'a AgentRun,
@@ -305,7 +305,7 @@ pub(super) fn run_subtask<'a>(
 }
 
 #[inline(never)]
-pub(super) async fn mark_subtask_running(subtask: &mut AgentSubtask) -> laravel::Result<()> {
+async fn mark_subtask_running(subtask: &mut AgentSubtask) -> laravel::Result<()> {
     update!(subtask {
         status: SUBTASK_STATUS_RUNNING.to_string(),
         started_at: Some(laravel::now().timestamp()),
@@ -315,12 +315,7 @@ pub(super) async fn mark_subtask_running(subtask: &mut AgentSubtask) -> laravel:
 }
 
 #[inline(never)]
-pub(super) async fn mark_subtask_done(
-    subtask: &mut AgentSubtask,
-    output: String,
-    steps_used: i32,
-    subtask_tokens: i64,
-) {
+async fn mark_subtask_done(subtask: &mut AgentSubtask, output: String, steps_used: i32, subtask_tokens: i64) {
     let _ = update!(subtask {
         status: SUBTASK_STATUS_DONE.to_string(),
         output_encrypted: Some(output),
@@ -332,7 +327,7 @@ pub(super) async fn mark_subtask_done(
 }
 
 #[inline(never)]
-pub(super) fn mark_subtask_failed(
+fn mark_subtask_failed(
     mut subtask: AgentSubtask,
     agent_type: SubagentType,
     reason: &str,
@@ -353,7 +348,7 @@ pub(super) fn mark_subtask_failed(
     })
 }
 
-pub(super) fn failed_subtask_outcome(subtask_id: i64, agent_type: SubagentType, reason: String) -> SubtaskOutcome {
+fn failed_subtask_outcome(subtask_id: i64, agent_type: SubagentType, reason: String) -> SubtaskOutcome {
     SubtaskOutcome {
         subtask_id,
         agent_type,

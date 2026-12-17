@@ -158,7 +158,7 @@ pub async fn search(
     Ok(hits)
 }
 
-pub(super) async fn permitted_source_types(user: &User, firm_id: i64) -> laravel::Result<Vec<&'static str>> {
+async fn permitted_source_types(user: &User, firm_id: i64) -> laravel::Result<Vec<&'static str>> {
     let mut allowed = Vec::with_capacity(4);
     if VaultDocumentPolicy::view(user, &firm_id).await {
         allowed.push(SOURCE_VAULT_DOCUMENT);
@@ -175,11 +175,7 @@ pub(super) async fn permitted_source_types(user: &User, firm_id: i64) -> laravel
     Ok(allowed)
 }
 
-pub(super) async fn verify_hit_visibility(
-    user: &User,
-    firm_id: i64,
-    row: &RawChunkRow,
-) -> laravel::Result<Option<String>> {
+async fn verify_hit_visibility(user: &User, firm_id: i64, row: &RawChunkRow) -> laravel::Result<Option<String>> {
     let linked_case = match row.legal_case_id {
         Some(case_id) => {
             let Some(case) = LegalCase::query()

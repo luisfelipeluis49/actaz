@@ -151,11 +151,7 @@ pub(super) async fn is_case_sealed_or_missing(firm_id: i64, case_id: i64) -> lar
     Ok(sealed != Some(false))
 }
 
-pub(super) async fn is_case_sealed_or_missing_in(
-    tx: &mut Transaction<'_>,
-    firm_id: i64,
-    case_id: i64,
-) -> laravel::Result<bool> {
+async fn is_case_sealed_or_missing_in(tx: &mut Transaction<'_>, firm_id: i64, case_id: i64) -> laravel::Result<bool> {
     let sealed: Option<bool> = tx
         .query("SELECT is_sealed FROM legal_cases WHERE firm_id = $1 AND id = $2")
         .bind(firm_id)
@@ -170,7 +166,7 @@ pub(super) fn estimate_embedding_tokens(text: &str) -> u64 {
 }
 
 #[derive(FromRow)]
-pub(super) struct ExistingChunkMeta {
+struct ExistingChunkMeta {
     pub(super) content_hash: String,
     pub(super) embedding_model: String,
     pub(super) embedding_dimensions: i32,

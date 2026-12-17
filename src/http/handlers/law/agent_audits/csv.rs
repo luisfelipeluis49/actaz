@@ -238,6 +238,6 @@ pub async fn export_csv(
         ]))
 }
 
-pub(super) fn csv_row(cells: &[&str]) -> String {
+fn csv_row(cells: &[&str]) -> String {
     cells.iter().map(|c| csv_cell(c)).collect::<Vec<_>>().join(",")
 }

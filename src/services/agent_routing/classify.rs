@@ -2,7 +2,7 @@ use super::*;
 
 /// Optional Fast structured-output classifier on user prompt text only (never case data).
 #[derive(Deserialize)]
-pub(super) struct RawComplexity {
+struct RawComplexity {
     pub(super) complexity: String,
 }
 

@@ -199,7 +199,7 @@ pub(super) fn run_orchestrator<'a>(
     })
 }
 
-pub(super) fn parse_plan(raw: &str, max_subtasks: usize) -> Vec<SubtaskPlan> {
+fn parse_plan(raw: &str, max_subtasks: usize) -> Vec<SubtaskPlan> {
     let Ok(plan) = serde_json::from_str::<RawPlan>(raw.trim()) else {
         return Vec::new();
     };

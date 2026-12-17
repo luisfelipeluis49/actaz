@@ -242,7 +242,7 @@ pub async fn store_run(
 }
 
 #[inline(never)]
-pub(super) async fn prepare_and_create_followup_run(
+async fn prepare_and_create_followup_run(
     user: &User,
     firm: &crate::models::Firm,
     session: &mut AgentSession,

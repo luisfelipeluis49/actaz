@@ -91,7 +91,7 @@ pub async fn store(
 }
 
 #[inline(never)]
-pub(super) async fn prepare_and_create_session(
+async fn prepare_and_create_session(
     user: &User,
     firm: &crate::models::Firm,
     request: SecureMultipartRequest,
