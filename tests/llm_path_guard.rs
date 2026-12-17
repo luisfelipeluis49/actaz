@@ -82,6 +82,12 @@ fn llm_and_rag_paths_cannot_read_sealed_or_credential_data_outside_allowlist() {
     ];
     let case_tokens = ["LegalCase", "legal_cases"];
 
+    for (file, _) in RAG_ALLOWLIST {
+        assert!(
+            manifest_dir.join(file).exists(),
+            "{file} is allowlisted but missing: update RAG_ALLOWLIST"
+        );
+    }
     let mut rag_text_calls = 0;
     for file in files {
         let rel = file
