@@ -13,7 +13,6 @@ use app::models::{
     ActivityLog, CaseMember, Deadline, FilingProof, Firm, FirmUser, LegalCase, Permission, Profile, ProfilePermission,
     Publication, SealedCaseView, User,
 };
-use app::seeders;
 use laravel::db;
 use laravel::http::client::Attachment;
 use laravel::model::{create, update};
@@ -44,9 +43,7 @@ struct Fixture {
     sealed: LegalCase,
 }
 
-async fn fixture(app: &Application) -> laravel::Result<Fixture> {
-    app.seed(seeders::database).await;
-
+async fn fixture() -> laravel::Result<Fixture> {
     let firm_a = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first()
@@ -228,7 +225,7 @@ async fn visible(user: &User, firm_id: i64, case_id: i64) -> laravel::Result<boo
 
 #[laravel::test]
 async fn a_partner_off_the_list_gets_404_everywhere_on_a_strict_case(app: Application) -> laravel::Result<()> {
-    let mut f = fixture(&app).await?;
+    let mut f = fixture().await?;
     storage::fake(VAULT_DISK)?;
     let (deadline, proof) = deadline_with_proof(&app, &f, &f.partner_in).await?;
     let publication = linked_publication(&app, &f).await?;
@@ -327,7 +324,7 @@ async fn a_partner_off_the_list_gets_404_everywhere_on_a_strict_case(app: Applic
 
 #[laravel::test]
 async fn partners_still_see_sealed_cases_that_are_not_strict(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let mut strict = create!(LegalCase::factory() {
         firm_id: f.firm_a.id,
         title: "Outro processo sigiloso",
@@ -359,7 +356,7 @@ async fn partners_still_see_sealed_cases_that_are_not_strict(app: Application) -
 
 #[laravel::test]
 async fn only_someone_on_the_allow_list_may_turn_strict_secrecy_on(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
 
     // A partner who sees the case only through the partner exception can't lock it (nor lock others out).
     app.get(format!("/erp/juridico/cases/{}", f.sealed.id))
@@ -460,7 +457,7 @@ async fn only_someone_on_the_allow_list_may_turn_strict_secrecy_on(app: Applicat
 
 #[laravel::test]
 async fn unsealing_turns_strict_secrecy_off_and_logs_it(app: Application) -> laravel::Result<()> {
-    let mut f = fixture(&app).await?;
+    let mut f = fixture().await?;
     make_strict(&mut f.sealed).await?;
 
     // Unsealing goes through lifting the secrecy and confirming the release (#105, #81 F6).
@@ -510,7 +507,7 @@ async fn unsealing_turns_strict_secrecy_off_and_logs_it(app: Application) -> lar
 
 #[laravel::test]
 async fn opening_a_sealed_dossier_logs_one_view_with_ids_only(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
 
     app.get(format!("/erp/juridico/cases/{}", f.sealed.id))
         .acting_as(&f.partner_out)
@@ -576,7 +573,7 @@ async fn opening_a_sealed_dossier_logs_one_view_with_ids_only(app: Application) 
 
 #[laravel::test]
 async fn the_deadline_proof_and_publication_pages_log_their_surface(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     storage::fake(VAULT_DISK)?;
     let (deadline, proof) = deadline_with_proof(&app, &f, &f.partner_in).await?;
     let publication = linked_publication(&app, &f).await?;
@@ -604,7 +601,7 @@ async fn the_deadline_proof_and_publication_pages_log_their_surface(app: Applica
 
 #[laravel::test]
 async fn other_firms_never_see_or_toggle_a_strict_case(app: Application) -> laravel::Result<()> {
-    let mut f = fixture(&app).await?;
+    let mut f = fixture().await?;
     make_strict(&mut f.sealed).await?;
     // Even a stray allow-list row for another firm's user does not open the case to them.
     CaseMember::add(f.firm_a.id, f.sealed.id, f.admin_b.id, None).await?;
@@ -650,8 +647,8 @@ async fn other_firms_never_see_or_toggle_a_strict_case(app: Application) -> lara
 }
 
 #[laravel::test]
-async fn sealing_makes_a_case_strict_by_default(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+async fn sealing_makes_a_case_strict_by_default(_: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
     let mut case = create!(LegalCase::factory() { firm_id: f.firm_a.id, title: "Outro sigiloso" }).await?;
     case.seal(f.partner_in.id).await?;
     let case = LegalCase::find_or_fail(case.id).await?;
@@ -662,7 +659,7 @@ async fn sealing_makes_a_case_strict_by_default(app: Application) -> laravel::Re
 
 #[laravel::test]
 async fn administrators_see_every_strict_case_and_their_views_are_logged(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let mut case = f.sealed.clone();
     make_strict(&mut case).await?;
     // An administrator who is not on the allow-list (owner decision: owners and admins see every case).

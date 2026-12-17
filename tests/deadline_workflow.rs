@@ -5,7 +5,6 @@
 use app::config::filesystems::VAULT_DISK;
 use app::models::deadline_workflow::WorkflowStatus;
 use app::models::{ActivityLog, Deadline, FilingProof, Firm, FirmUser, LegalCase, Profile, Publication, User};
-use app::seeders;
 use laravel::http::client::Attachment;
 use laravel::model::create;
 use laravel::storage;
@@ -41,9 +40,7 @@ async fn seeded_user(email: &str) -> laravel::Result<User> {
         .expect("seeded user"))
 }
 
-async fn world(app: &Application) -> laravel::Result<World> {
-    app.seed(seeders::database).await;
-
+async fn world() -> laravel::Result<World> {
     let firm_a = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first()
@@ -173,7 +170,7 @@ async fn assert_logged(deadline_id: i64, action: &str, expected: serde_json::Val
 
 #[laravel::test]
 async fn a_deadline_goes_from_triage_to_completed_with_a_second_user_checking(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     storage::fake(VAULT_DISK)?;
     let deadline = create!(Deadline::factory() {
         firm_id: w.firm_a.id,
@@ -266,7 +263,7 @@ async fn a_deadline_goes_from_triage_to_completed_with_a_second_user_checking(ap
 
 #[laravel::test]
 async fn the_checker_returns_a_filing_with_a_reason_kept_out_of_the_log(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     storage::fake(VAULT_DISK)?;
     let deadline = deadline_in(
         w.firm_a.id,
@@ -327,7 +324,7 @@ async fn the_checker_returns_a_filing_with_a_reason_kept_out_of_the_log(app: App
 
 #[laravel::test]
 async fn forbidden_transitions_are_pt_br_validation_errors(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     storage::fake(VAULT_DISK)?;
     let assignee = Some(w.admin.id);
     let triage = deadline_in(w.firm_a.id, w.case_a.id, WorkflowStatus::Triage, None).await;
@@ -395,7 +392,7 @@ async fn forbidden_transitions_are_pt_br_validation_errors(app: Application) -> 
 
 #[laravel::test]
 async fn only_the_assignee_starts_and_only_eligible_lawyers_are_assigned(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     let deadline = deadline_in(
         w.firm_a.id,
         w.case_a.id,
@@ -442,7 +439,7 @@ async fn only_the_assignee_starts_and_only_eligible_lawyers_are_assigned(app: Ap
 
 #[laravel::test]
 async fn filing_requires_a_real_small_proof_and_a_past_date(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     storage::fake(VAULT_DISK)?;
     let deadline = deadline_in(w.firm_a.id, w.case_a.id, WorkflowStatus::InProgress, Some(w.admin.id)).await;
     let back = format!("/erp/juridico/prazos/{}", deadline.id);
@@ -520,7 +517,7 @@ async fn filing_requires_a_real_small_proof_and_a_past_date(app: Application) ->
 
 #[laravel::test]
 async fn a_filing_after_the_fatal_date_is_accepted_with_a_warning(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     storage::fake(VAULT_DISK)?;
     let deadline = create!(Deadline::factory() {
         firm_id: w.firm_a.id,
@@ -552,7 +549,7 @@ async fn a_filing_after_the_fatal_date_is_accepted_with_a_warning(app: Applicati
 
 #[laravel::test]
 async fn proofs_download_privately_and_only_through_their_deadline(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     let disk = storage::fake(VAULT_DISK)?;
     let deadline = deadline_in(w.firm_a.id, w.case_a.id, WorkflowStatus::InProgress, Some(w.admin.id)).await;
     file_as(&app, &w.admin, deadline.id).await;
@@ -603,7 +600,7 @@ async fn proofs_download_privately_and_only_through_their_deadline(app: Applicat
 
 #[laravel::test]
 async fn a_sealed_cases_proof_is_encrypted_and_hidden_from_non_members(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     let disk = storage::fake(VAULT_DISK)?;
     let mut sealed = create!(LegalCase::factory() {
         firm_id: w.firm_a.id,
@@ -690,7 +687,7 @@ async fn a_sealed_cases_proof_is_encrypted_and_hidden_from_non_members(app: Appl
 
 #[laravel::test]
 async fn another_firms_deadline_is_not_found_on_every_route(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     storage::fake(VAULT_DISK)?;
     let id = w.deadline_b.id;
 
@@ -730,7 +727,7 @@ async fn another_firms_deadline_is_not_found_on_every_route(app: Application) ->
 
 #[laravel::test]
 async fn each_action_needs_its_permission(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     storage::fake(VAULT_DISK)?;
     let assigned = deadline_in(
         w.firm_a.id,
@@ -793,7 +790,7 @@ async fn each_action_needs_its_permission(app: Application) -> laravel::Result<(
 async fn new_deadlines_without_an_assignee_land_in_triage_and_the_list_filters_by_status(
     app: Application,
 ) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     let case = create!(LegalCase::factory() {
         firm_id: w.firm_a.id,
         title: "Consulta pré-processual",
@@ -896,7 +893,7 @@ async fn new_deadlines_without_an_assignee_land_in_triage_and_the_list_filters_b
 
 #[laravel::test]
 async fn the_filer_cannot_return_their_own_filing(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     storage::fake(VAULT_DISK)?;
     let deadline = deadline_in(
         w.firm_a.id,
@@ -922,7 +919,7 @@ async fn the_filer_cannot_return_their_own_filing(app: Application) -> laravel::
 async fn sealing_a_case_reencrypts_proof_metadata_without_changing_vault_ciphertext(
     app: Application,
 ) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     let disk = storage::fake(VAULT_DISK)?;
     let mut case = create!(LegalCase::factory() {
         firm_id: w.firm_a.id,

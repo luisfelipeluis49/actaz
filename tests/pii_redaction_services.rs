@@ -43,7 +43,7 @@ fn assert_redacted(capture: &Capture) {
 }
 
 #[laravel::test(app = app_with_gemini)]
-async fn routing_classifier_sees_only_placeholders(_app: Application) -> laravel::Result<()> {
+async fn routing_classifier_sees_only_placeholders(_: Application) -> laravel::Result<()> {
     let firm = create!(app::models::Firm::factory() {}).await?;
     let capture = Arc::new(Capture::default());
     let settings = FirmRoutingSettings::from_firm(&firm);
@@ -61,9 +61,7 @@ async fn routing_classifier_sees_only_placeholders(_app: Application) -> laravel
 }
 
 #[laravel::test(app = app_with_gemini)]
-async fn website_assistant_redacts_question_and_history_and_restores_the_reply(
-    _app: Application,
-) -> laravel::Result<()> {
+async fn website_assistant_redacts_question_and_history_and_restores_the_reply(_: Application) -> laravel::Result<()> {
     let capture = Arc::new(Capture::scripted([completion("Anotei [CPF_1], obrigado.")]));
     let history = vec![Turn {
         from_visitor: true,

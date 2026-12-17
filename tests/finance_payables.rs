@@ -1,5 +1,4 @@
 use app::models::{Contact, Firm, FirmUser, LegalCase, Profile, ProfilePermission, User};
-use app::seeders;
 use app::services::{contact_merge, crm_retention, finance};
 use laravel::crypt::{Cipher, Encrypted, Encrypter};
 use laravel::db::query;
@@ -11,8 +10,7 @@ use serde_json::json;
 const OLD_KEY: &str = "fin-prev-key-1234567890123456789";
 const TITLES: &str = "/erp/financeiro/titulos";
 
-async fn setup(app: &Application) -> laravel::Result<(Firm, User, User)> {
-    app.seed(seeders::database).await;
+async fn setup() -> laravel::Result<(Firm, User, User)> {
     let firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()
@@ -183,8 +181,8 @@ async fn grant_finance(firm_id: i64, user_id: i64) -> laravel::Result<()> {
 }
 
 #[laravel::test]
-async fn installments_split_remainder_first_and_follow_cc132_months(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+async fn installments_split_remainder_first_and_follow_cc132_months(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup().await?;
     let ids = title(
         firm.id,
         &admin,
@@ -215,7 +213,7 @@ async fn installments_split_remainder_first_and_follow_cc132_months(app: Applica
 
 #[laravel::test]
 async fn partial_full_settlement_status_extra_discount_and_undo_are_atomic(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+    let (firm, admin, _) = setup().await?;
     let account = account(firm.id, &admin, "Baixas").await?;
     let id = title(
         firm.id,
@@ -378,8 +376,8 @@ async fn partial_full_settlement_status_extra_discount_and_undo_are_atomic(app: 
 }
 
 #[laravel::test]
-async fn over_settlement_is_rejected_even_when_requests_race(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+async fn over_settlement_is_rejected_even_when_requests_race(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup().await?;
     let account = account(firm.id, &admin, "Concorrência").await?;
     let id = title(
         firm.id,
@@ -403,8 +401,8 @@ async fn over_settlement_is_rejected_even_when_requests_race(app: Application) -
 }
 
 #[laravel::test]
-async fn concurrent_firm_title_settlements_do_not_upgrade_shared_firm_locks(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+async fn concurrent_firm_title_settlements_do_not_upgrade_shared_firm_locks(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup().await?;
     let account_id = account(firm.id, &admin, "Firm lock order").await?;
     let category_id = category(firm.id, "aluguel").await?;
     let first = title(
@@ -446,9 +444,9 @@ async fn concurrent_firm_title_settlements_do_not_upgrade_shared_firm_locks(app:
 
 #[laravel::test]
 async fn database_triggers_reject_non_open_titles_truncate_and_direct_over_settlement(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+    let (firm, admin, _) = setup().await?;
     let category_id = category(firm.id, "aluguel").await?;
     let member_id = member(firm.id, admin.id).await?;
     for (status, reason) in [
@@ -493,9 +491,9 @@ async fn database_triggers_reject_non_open_titles_truncate_and_direct_over_settl
 
 #[laravel::test]
 async fn settlement_reversal_link_must_match_exact_entry_and_cannot_be_prepopulated(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+    let (firm, admin, _) = setup().await?;
     let account = account(firm.id, &admin, "Reversal link checks").await?;
     let category_id = category(firm.id, "aluguel").await?;
     let title_id = title(
@@ -572,7 +570,7 @@ async fn settlement_reversal_link_must_match_exact_entry_and_cannot_be_prepopula
 
 #[laravel::test]
 async fn category_and_account_rules_and_overdue_use_sao_paulo_date(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+    let (firm, admin, _) = setup().await?;
     let account = account(firm.id, &admin, "Inativa").await?;
     let id = title(
         firm.id,
@@ -634,7 +632,7 @@ async fn category_and_account_rules_and_overdue_use_sao_paulo_date(app: Applicat
 async fn titles_reject_zero_value_installments_and_incompatible_finance_categories(
     app: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+    let (firm, admin, _) = setup().await?;
     let payable_category = category(firm.id, "aluguel").await?;
     assert!(
         title(
@@ -718,8 +716,8 @@ async fn titles_reject_zero_value_installments_and_incompatible_finance_categori
 }
 
 #[laravel::test]
-async fn settlement_rejects_nonpositive_net_amount(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+async fn settlement_rejects_nonpositive_net_amount(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup().await?;
     let account = account(firm.id, &admin, "Baixa líquida").await?;
     let id = title(
         firm.id,
@@ -742,8 +740,8 @@ async fn settlement_rejects_nonpositive_net_amount(app: Application) -> laravel:
 }
 
 #[laravel::test]
-async fn undo_audits_exact_metadata_and_copies_both_title_links(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+async fn undo_audits_exact_metadata_and_copies_both_title_links(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup().await?;
     let account = account(firm.id, &admin, "Estorno com links").await?;
     let contact = create!(Contact::factory(){firm_id:firm.id,name:"Contato do título"}).await?;
     let legal_case = create!(LegalCase::factory(){firm_id:firm.id,title:"Caso ligado ao título"}).await?;
@@ -801,8 +799,8 @@ async fn undo_audits_exact_metadata_and_copies_both_title_links(app: Application
 }
 
 #[laravel::test]
-async fn title_links_move_on_merge_and_disappear_on_erasure(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+async fn title_links_move_on_merge_and_disappear_on_erasure(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup().await?;
     let source = create!(Contact::factory(){firm_id:firm.id,name:"Contato de origem"}).await?;
     let target = create!(Contact::factory(){firm_id:firm.id,name:"Contato de destino"}).await?;
     let linked = title(
@@ -856,7 +854,7 @@ async fn title_links_move_on_merge_and_disappear_on_erasure(app: Application) ->
 async fn finance_pages_mask_hidden_case_and_enforce_tenant_ids_and_permissions(
     app: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, supervised) = setup(&app).await?;
+    let (firm, admin, supervised) = setup().await?;
     grant_finance(firm.id, supervised.id).await?;
     let other = create!(Firm::factory(){name:"Outra firma"}).await?;
     let admin_profile = Profile::query()
@@ -1110,7 +1108,7 @@ async fn finance_pages_mask_hidden_case_and_enforce_tenant_ids_and_permissions(
 
 #[laravel::test]
 async fn activity_metadata_csv_escape_and_encrypted_title_rotation(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+    let (firm, admin, _) = setup().await?;
     let id = title(
         firm.id,
         &admin,
@@ -1174,7 +1172,7 @@ fn app_with_previous_key() -> Application {
 
 #[laravel::test(app=app_with_previous_key)]
 async fn title_descriptions_rotate_from_previous_app_key(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+    let (firm, admin, _) = setup().await?;
     let id = title(
         firm.id,
         &admin,

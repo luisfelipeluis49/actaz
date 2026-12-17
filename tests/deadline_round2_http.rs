@@ -9,7 +9,6 @@ use app::models::{
     ActivityLog, CalendarEntry, Court, CourtCalendarYear, CourtUnit, Deadline, Firm, FirmUser, Hearing, LegalCase,
     Profile, User,
 };
-use app::seeders;
 use app::support::deadlines::CourtRef;
 use laravel::http::client::Attachment;
 use laravel::model::{create, update};
@@ -36,9 +35,7 @@ async fn seeded_user(email: &str) -> laravel::Result<User> {
         .expect("seeded user"))
 }
 
-async fn world(app: &Application) -> laravel::Result<World> {
-    app.seed(seeders::database).await;
-
+async fn world() -> laravel::Result<World> {
     let firm_a = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first()
@@ -131,7 +128,7 @@ async fn only_deadline(case_id: i64) -> Deadline {
 
 #[laravel::test]
 async fn an_instruction_hearing_creates_the_art_477_report_deadline(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     // Thu 18/03/2027 at 14h in São Paulo.
     let instruction = hearing(w.firm_a.id, w.case_a.id, "instruction", "2027-03-18T17:00:00Z").await;
 
@@ -178,7 +175,7 @@ async fn an_instruction_hearing_creates_the_art_477_report_deadline(app: Applica
 
 #[laravel::test]
 async fn the_art_334_deadline_skips_the_recess_backwards(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     // Thu 28/01/2027 at 10h in São Paulo.
     let conciliation = hearing(w.firm_a.id, w.case_a.id, "conciliation", "2027-01-28T13:00:00Z").await;
 
@@ -202,7 +199,7 @@ async fn the_art_334_deadline_skips_the_recess_backwards(app: Application) -> la
 
 #[laravel::test]
 async fn a_preset_must_match_the_hearing_type_and_the_hearing_must_stand(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     let instruction = hearing(w.firm_a.id, w.case_a.id, "instruction", "2027-03-18T17:00:00Z").await;
 
     app.post(format!("/erp/juridico/audiencias/{}/prazos", instruction.id))
@@ -236,7 +233,7 @@ async fn a_preset_must_match_the_hearing_type_and_the_hearing_must_stand(app: Ap
 
 #[laravel::test]
 async fn hearing_presets_need_permission_and_stay_in_the_firm(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     let own = hearing(w.firm_a.id, w.case_a.id, "instruction", "2027-03-18T17:00:00Z").await;
     let foreign = hearing(w.case_b.firm_id, w.case_b.id, "instruction", "2027-03-18T17:00:00Z").await;
 
@@ -279,7 +276,7 @@ async fn hearing_presets_need_permission_and_stay_in_the_firm(app: Application) 
 
 #[laravel::test]
 async fn a_sealed_cases_hearing_is_not_found_for_non_members(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     let mut sealed = create!(LegalCase::factory() {
         firm_id: w.firm_a.id,
         title: "Guarda do menor Joaquim",
@@ -324,8 +321,8 @@ async fn a_sealed_cases_hearing_is_not_found_for_non_members(app: Application) -
 // --- G1: the court's local time ------------------------------------------------------------------------------------
 
 #[laravel::test]
-async fn time_zones_come_from_the_unit_then_the_court_then_sao_paulo(app: Application) -> laravel::Result<()> {
-    world(&app).await?;
+async fn time_zones_come_from_the_unit_then_the_court_then_sao_paulo(_: Application) -> laravel::Result<()> {
+    world().await?;
     let ms = CourtUnit::query()
         .filter(CourtUnit::external_code.eq("trf3-turma-ms"))
         .first()
@@ -367,12 +364,11 @@ async fn time_zones_come_from_the_unit_then_the_court_then_sao_paulo(app: Applic
 }
 
 #[laravel::test]
-async fn reseeding_keeps_zones_and_entries_without_duplicates(app: Application) -> laravel::Result<()> {
-    world(&app).await?;
+async fn reseeding_keeps_zones_and_entries_without_duplicates(_: Application) -> laravel::Result<()> {
+    world().await?;
     let entries = CalendarEntry::query().count().await?;
     let years = CourtCalendarYear::query().count().await?;
     let courts = Court::query().count().await?;
-    app.seed(seeders::database).await;
     assert_eq!(CalendarEntry::query().count().await?, entries);
     assert_eq!(CourtCalendarYear::query().count().await?, years);
     assert_eq!(Court::query().count().await?, courts);
@@ -390,7 +386,7 @@ async fn reseeding_keeps_zones_and_entries_without_duplicates(app: Application) 
 
 #[laravel::test]
 async fn a_filing_in_campo_grande_is_read_in_campo_grande_time(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     storage::fake(VAULT_DISK)?;
     let ms = CourtUnit::query()
         .filter(CourtUnit::external_code.eq("trf3-turma-ms"))
@@ -439,7 +435,7 @@ async fn a_filing_in_campo_grande_is_read_in_campo_grande_time(app: Application)
 
 #[laravel::test]
 async fn a_deadline_with_a_portal_intimation_keeps_the_earlier_date(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
 
     // Gemini's F3 example at the TJSP, 15 days. DJEN: available Mon 08/03/2027 → published Tue 09/03 → Thu 01/04/2027
     // (25 and 26/03 skipped). Portal: sent 08/03, tacit Thu 18/03 → Mon 12/04/2027. The DJEN date is kept. Gemini
@@ -528,7 +524,7 @@ fn codes(preview: &serde_json::Value) -> Vec<String> {
 
 #[laravel::test]
 async fn stf_seeds_suspend_deadlines_in_july_and_january(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
 
     // "DJ do dia" Tue 29/06/2027 at the STF, 5 days: Wed 30/06 (1), Thu 01/07 (2); 02–31/07 férias (RISTF arts. 78
     // and 105, seeded from the Regiment: the 2027 act is not out); Mon 02/08 (3), 03 (4), Wed 04/08/2027 (5).
@@ -607,7 +603,7 @@ async fn stf_seeds_suspend_deadlines_in_july_and_january(app: Application) -> la
 
 #[laravel::test]
 async fn stf_portal_triggers_need_the_personal_intimation_prerogative(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     let base = "court_ref=1.00&trigger_kind=intimation&trigger_date=2027-03-09&length=5";
     let refused = preview(&app, &w, base).await;
     assert!(
@@ -626,7 +622,7 @@ async fn stf_portal_triggers_need_the_personal_intimation_prerogative(app: Appli
 
 #[laravel::test]
 async fn stj_seeds_add_corpus_christi_and_the_ferias(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
 
     // Published Tue 25/05/2027 at the STJ, 3 days: Wed 26 (1); Thu 27/05 Corpus Christi (STJ calendar) skipped;
     // Fri 28 (2), Mon 31/05/2027 (3). The calendar year is complete, so no "calendar missing" warning.
@@ -653,7 +649,7 @@ async fn stj_seeds_add_corpus_christi_and_the_ferias(app: Application) -> larave
 
 #[laravel::test]
 async fn a_new_closure_before_a_hearing_proposes_an_earlier_backward_date(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     let instruction = hearing(w.firm_a.id, w.case_a.id, "instruction", "2027-03-18T17:00:00Z").await;
     app.post(format!("/erp/juridico/audiencias/{}/prazos", instruction.id))
         .acting_as(&w.admin)

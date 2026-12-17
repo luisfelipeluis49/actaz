@@ -1,6 +1,5 @@
 use app::models::firm::PublicSiteIdentity;
 use app::models::{Contact, Firm, User, contact_consent::ConsentPurpose};
-use app::seeders;
 use app::services::contact_intake::current_consent;
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -28,7 +27,6 @@ async fn every_public_page_renders(app: Application) {
 
 #[laravel::test]
 async fn privacy_page_uses_the_resolved_firms_revocation_channel(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
     create!(Firm::factory() {
         name: "Segundo Escritório",
         domain: Some("outro.example.test".to_owned()),
@@ -87,8 +85,6 @@ async fn unknown_practice_area_is_not_found(app: Application) {
 
 #[laravel::test]
 async fn contact_form_records_precontract_basis_and_separate_consent(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
-
     app.post("/contato")
         .from("/contato")
         .header("User-Agent", "ActaZ test browser")
@@ -156,8 +152,6 @@ async fn contact_form_records_precontract_basis_and_separate_consent(app: Applic
 
 #[laravel::test]
 async fn contact_form_requires_privacy_acknowledgment(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
-
     app.post("/contato")
         .from("/contato")
         .form([
@@ -177,7 +171,6 @@ async fn contact_form_requires_privacy_acknowledgment(app: Application) -> larav
 
 #[laravel::test]
 async fn public_intake_rejects_opt_in_under_an_unknown_text_version(app: Application) {
-    app.seed(seeders::database).await;
     app.post("/contato")
         .json(json!({
             "first_name": "Joana", "last_name": "Prado", "email": "joana@example.com",
@@ -193,7 +186,6 @@ async fn public_intake_rejects_opt_in_under_an_unknown_text_version(app: Applica
 
 #[laravel::test]
 async fn public_intake_validates_subject_area(app: Application) {
-    app.seed(seeders::database).await;
     for (path, mut data) in [
         ("/contato", json!({"first_name": "Joana", "last_name": "Prado"})),
         (
@@ -218,8 +210,6 @@ async fn public_intake_validates_subject_area(app: Application) {
 
 #[laravel::test]
 async fn honeypot_submissions_are_discarded(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
-
     app.post("/contato")
         .from("/contato")
         .form([
@@ -241,8 +231,6 @@ async fn honeypot_submissions_are_discarded(app: Application) -> laravel::Result
 
 #[laravel::test]
 async fn booking_form_records_area_date_and_time(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
-
     app.post("/agendamento")
         .from("/agendamento")
         .form([
@@ -311,8 +299,6 @@ async fn booking_form_records_area_date_and_time(app: Application) -> laravel::R
 
 #[laravel::test]
 async fn chatbot_lead_is_saved_with_acknowledgment_and_chatbot_source(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
-
     app.post("/chatbot/leads")
         .from("/")
         .form([
@@ -353,8 +339,6 @@ async fn chatbot_lead_is_saved_with_acknowledgment_and_chatbot_source(app: Appli
 
 #[laravel::test]
 async fn chatbot_lead_requires_valid_email_and_privacy_acknowledgment(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
-
     app.post("/chatbot/leads")
         .from("/")
         .form([
@@ -373,8 +357,6 @@ async fn chatbot_lead_requires_valid_email_and_privacy_acknowledgment(app: Appli
 
 #[laravel::test]
 async fn website_form_errors_are_in_brazilian_portuguese(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
-
     app.post("/contato")
         .json(json!({ "email": "nao-e-email" }))
         .await
@@ -431,7 +413,6 @@ fn app_with_unpaid_gemini() -> Application {
 
 #[laravel::test(app = app_with_gemini)]
 async fn chatbot_answers_from_site_content_and_logs_the_exchange(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
     enable_website_assistant(&app).await?;
     let transport = gemini_transport::FakeGeminiTransport::install(
         &app,
@@ -496,7 +477,6 @@ async fn chatbot_answers_from_site_content_and_logs_the_exchange(app: Applicatio
 
 #[laravel::test(app = app_with_gemini)]
 async fn chatbot_falls_back_to_the_next_model(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
     enable_website_assistant(&app).await?;
     let transport = gemini_transport::FakeGeminiTransport::install(
         &app,
@@ -524,7 +504,6 @@ async fn chatbot_falls_back_to_the_next_model(app: Application) -> laravel::Resu
 
 #[laravel::test]
 async fn chatbot_without_a_token_reports_not_configured_and_offers_the_team(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
     let http = laravel::http::client::fake();
 
     app.post("/chatbot/messages")
@@ -542,7 +521,6 @@ async fn chatbot_without_a_token_reports_not_configured_and_offers_the_team(app:
 
 #[laravel::test(app = app_with_unpaid_gemini)]
 async fn chatbot_with_key_but_without_paid_services_reports_not_configured(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
     app.post("/chatbot/messages")
         .json(json!({ "message": "Olá" }))
         .await
@@ -556,7 +534,6 @@ async fn chatbot_with_key_but_without_paid_services_reports_not_configured(app: 
 
 #[laravel::test(app = app_with_gemini)]
 async fn chatbot_rejects_empty_and_tampered_messages(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
     enable_website_assistant(&app).await?;
     let http = laravel::http::client::fake();
 

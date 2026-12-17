@@ -1,5 +1,4 @@
 use app::models::{Contact, Firm, LegalCase, User};
-use app::seeders;
 use app::services::{client_funds, finance, invoicing};
 use laravel::crypt::{self, Encrypted};
 use laravel::db::{self, AssertSqlSafe, query};
@@ -17,8 +16,7 @@ async fn category(firm_id: i64, code: &str) -> laravel::Result<i64> {
 }
 
 #[laravel::test]
-async fn populated_legacy_finance_rows_upgrade_and_restore_title_guards(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
+async fn populated_legacy_finance_rows_upgrade_and_restore_title_guards(_: Application) -> laravel::Result<()> {
     let firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()

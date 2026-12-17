@@ -3,7 +3,6 @@ use std::path::PathBuf;
 
 use app::config::filesystems::VAULT_DISK;
 use app::models::{Contact, Firm, FirmUser, LEVEL_CONFIDENCIAL, LegalCase, Profile, User, VaultDocument};
-use app::seeders;
 use app::services::document_templates::starter;
 use app::services::document_templates::versioning::{self, ClauseInput, TemplateInput};
 use laravel::model::create;
@@ -24,8 +23,7 @@ async fn user_by_email(email: &str) -> laravel::Result<User> {
     User::query().filter(User::email.eq(email)).first_or_fail().await
 }
 
-async fn fixture(app: &Application) -> laravel::Result<Fixture> {
-    app.seed(seeders::database).await;
+async fn fixture() -> laravel::Result<Fixture> {
     let firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()
@@ -127,7 +125,7 @@ async fn all_drafts_for_case(firm_id: i64, case_id: i64) -> laravel::Result<i64>
 
 #[laravel::test]
 async fn clause_versions_are_immutable_and_stale_tabs_get_409(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let clause_id = versioning::create_clause(
         f.firm.id,
         f.admin.id,
@@ -174,7 +172,7 @@ async fn clause_versions_are_immutable_and_stale_tabs_get_409(app: Application) 
 
 #[laravel::test]
 async fn publish_and_unpublish_follow_revisions_and_keep_history(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let template_id = versioning::create_template(
         f.firm.id,
         f.admin.id,
@@ -226,7 +224,7 @@ async fn publish_and_unpublish_follow_revisions_and_keep_history(app: Applicatio
 
 #[laravel::test]
 async fn saved_templates_reject_unknown_fields_recursion_and_oversize(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
 
     app.post("/erp/juridico/modelos")
         .acting_as(&f.admin)
@@ -276,7 +274,7 @@ async fn saved_templates_reject_unknown_fields_recursion_and_oversize(app: Appli
 async fn generation_resolves_gates_sealed_cases_records_versions_and_is_idempotent(
     app: Application,
 ) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
     let firm_id = f.firm.id;
 
@@ -468,8 +466,8 @@ async fn generation_resolves_gates_sealed_cases_records_versions_and_is_idempote
 }
 
 #[laravel::test]
-async fn starter_content_loads_once_and_is_marked(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+async fn starter_content_loads_once_and_is_marked(_: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
     let first = Box::pin(starter::load(f.firm.id, f.admin.id)).await?;
     assert_eq!(first.clauses_created, 5);
     assert_eq!(first.templates_created, 2);
@@ -524,7 +522,7 @@ fn document_template_modules_make_no_model_or_agent_calls() {
 
 #[laravel::test]
 async fn contact_erasure_and_vault_disposal_scrub_generated_values(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
     let firm_id = f.firm.id;
 

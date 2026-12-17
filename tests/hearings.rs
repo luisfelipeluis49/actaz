@@ -5,7 +5,6 @@ use app::models::{
     ActivityLog, Deadline, ExpertExamination, Firm, FirmUser, Hearing, LegalCase, Permission, Profile,
     ProfilePermission, User,
 };
-use app::seeders;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel::time::{Timestamp, civil};
@@ -20,9 +19,7 @@ struct Fixture {
     case_b: LegalCase,
 }
 
-async fn seed(app: &Application) -> laravel::Result<Fixture> {
-    app.seed(seeders::database).await;
-
+async fn seed() -> laravel::Result<Fixture> {
     let firm_a = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first()
@@ -167,7 +164,7 @@ async fn actions_for(subject_type: &str, subject_id: i64) -> laravel::Result<Vec
 
 #[laravel::test]
 async fn hearings_are_created_in_utc_updated_and_deleted_with_activity(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
 
     let mut form = hearing_form(fx.case_a.id);
     form.push(("responsible_user_id", fx.collaborator_a.id.to_string()));
@@ -246,7 +243,7 @@ async fn hearings_are_created_in_utc_updated_and_deleted_with_activity(app: Appl
 
 #[laravel::test]
 async fn hearing_validation_messages_are_in_portuguese(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
 
     app.post("/erp/juridico/audiencias")
         .acting_as(&fx.admin_a)
@@ -304,7 +301,7 @@ async fn hearing_validation_messages_are_in_portuguese(app: Application) -> lara
 
 #[laravel::test]
 async fn expert_examinations_store_fees_in_cents_and_log_status_changes(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
 
     app.post("/erp/juridico/pericias")
         .acting_as(&fx.admin_a)
@@ -358,7 +355,7 @@ async fn expert_examinations_store_fees_in_cents_and_log_status_changes(app: App
 
 #[laravel::test]
 async fn expert_examination_validation_messages_are_in_portuguese(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
 
     app.post("/erp/juridico/pericias")
         .acting_as(&fx.admin_a)
@@ -383,7 +380,7 @@ async fn expert_examination_validation_messages_are_in_portuguese(app: Applicati
 
 #[laravel::test]
 async fn the_dialog_json_payloads_with_blank_optionals_are_accepted(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
 
     app.post("/erp/juridico/pericias")
         .acting_as(&fx.admin_a)
@@ -442,7 +439,7 @@ async fn the_dialog_json_payloads_with_blank_optionals_are_accepted(app: Applica
 
 #[laravel::test]
 async fn members_without_case_management_can_read_but_not_write(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
     let hearing = create!(Hearing::factory() {
         firm_id: fx.firm_a.id,
         legal_case_id: fx.case_a.id,
@@ -504,7 +501,7 @@ async fn members_without_case_management_can_read_but_not_write(app: Application
 
 #[laravel::test]
 async fn another_firms_records_return_404_and_are_never_listed(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
     let foreign_hearing = create!(Hearing::factory() {
         firm_id: fx.case_b.firm_id,
         legal_case_id: fx.case_b.id,
@@ -609,7 +606,7 @@ async fn another_firms_records_return_404_and_are_never_listed(app: Application)
 
 #[laravel::test]
 async fn the_page_lists_upcoming_items_across_cases_with_filters(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
     let other_case = create!(LegalCase::factory() { firm_id: fx.firm_a.id }).await?;
     let conciliation = create!(Hearing::factory() {
         firm_id: fx.firm_a.id,
@@ -688,7 +685,7 @@ async fn the_page_lists_upcoming_items_across_cases_with_filters(app: Applicatio
 
 #[laravel::test]
 async fn the_case_dossier_shows_its_hearings_and_examinations(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
     let other_case = create!(LegalCase::factory() { firm_id: fx.firm_a.id }).await?;
     let hearing = create!(Hearing::factory() {
         firm_id: fx.firm_a.id,
@@ -743,7 +740,7 @@ async fn the_case_dossier_shows_its_hearings_and_examinations(app: Application) 
 
 #[laravel::test]
 async fn hearings_and_examinations_appear_on_the_agenda_week_and_list_views(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
     let hearing = create!(Hearing::factory() {
         firm_id: fx.firm_a.id,
         legal_case_id: fx.case_a.id,
@@ -856,7 +853,7 @@ fn derived_deadline_form(rule: &str, trigger_date: &str) -> Vec<(&'static str, S
 
 #[laravel::test]
 async fn art_465_deadline_is_created_through_the_engine(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
     let examination = create!(ExpertExamination::factory() {
         firm_id: fx.firm_a.id,
         legal_case_id: fx.case_a.id,
@@ -920,7 +917,7 @@ async fn art_465_deadline_is_created_through_the_engine(app: Application) -> lar
 
 #[laravel::test]
 async fn art_477_deadline_supports_doubling_and_keeps_its_citation(app: Application) -> laravel::Result<()> {
-    let fx = seed(&app).await?;
+    let fx = seed().await?;
     let examination = create!(ExpertExamination::factory() {
         firm_id: fx.firm_a.id,
         legal_case_id: fx.case_a.id,
@@ -970,7 +967,7 @@ async fn art_477_deadline_supports_doubling_and_keeps_its_citation(app: Applicat
 
 #[laravel::test]
 async fn a_firm_without_cases_gets_an_empty_page(app: Application) -> laravel::Result<()> {
-    seed(&app).await?;
+    seed().await?;
     let empty_firm = create!(Firm::factory() {
         name: "Escritório Novo",
         slug: "escritorio-novo",

@@ -5,7 +5,6 @@ use app::models::{
     ActivityLog, Firm, FirmUser, LegalCase, MemberOabRegistration, Profile, Publication, PublicationImportRun,
     PublicationRevision, User,
 };
-use app::seeders;
 use app::services::publications::import::{ImportPlan, import_for_firm};
 use app::services::publications::{FakePublicationSource, SourceQuery};
 use laravel::model::create;
@@ -26,9 +25,7 @@ struct World {
     firm_b: Firm,
 }
 
-async fn world(app: &Application) -> laravel::Result<World> {
-    app.seed(seeders::database).await;
-
+async fn world() -> laravel::Result<World> {
     let firm_a = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first()
@@ -88,8 +85,8 @@ async fn publication(firm_id: i64, source_id: &str) -> laravel::Result<Option<Pu
 }
 
 #[laravel::test]
-async fn matches_by_cnj_number_first_then_by_oab_pair(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+async fn matches_by_cnj_number_first_then_by_oab_pair(_: Application) -> laravel::Result<()> {
+    let w = world().await?;
     let source = FakePublicationSource::new(items());
 
     let summary = import_for_firm(&source, w.firm_a.id, &plan(true)).await?;
@@ -114,8 +111,8 @@ async fn matches_by_cnj_number_first_then_by_oab_pair(app: Application) -> larav
 }
 
 #[laravel::test]
-async fn publication_date_is_the_first_business_day_after_availability(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+async fn publication_date_is_the_first_business_day_after_availability(_: Application) -> laravel::Result<()> {
+    let w = world().await?;
     let source = FakePublicationSource::new(items());
 
     import_for_firm(&source, w.firm_a.id, &plan(false)).await?;
@@ -134,7 +131,7 @@ async fn publication_date_is_the_first_business_day_after_availability(app: Appl
 
 #[laravel::test]
 async fn items_matching_nothing_leave_no_trace(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     let source = FakePublicationSource::new(items());
 
     import_for_firm(&source, w.firm_a.id, &plan(true)).await?;
@@ -167,8 +164,8 @@ async fn items_matching_nothing_leave_no_trace(app: Application) -> laravel::Res
 }
 
 #[laravel::test]
-async fn re_imports_are_idempotent(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+async fn re_imports_are_idempotent(_: Application) -> laravel::Result<()> {
+    let w = world().await?;
     let source = FakePublicationSource::new(items());
 
     import_for_firm(&source, w.firm_a.id, &plan(true)).await?;
@@ -198,7 +195,7 @@ async fn re_imports_are_idempotent(app: Application) -> laravel::Result<()> {
 
 #[laravel::test]
 async fn a_cancellation_is_detected_and_the_previous_text_kept_as_a_revision(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     let source = FakePublicationSource::new(items());
     import_for_firm(&source, w.firm_a.id, &plan(false)).await?;
     let before = publication(w.firm_a.id, "900000001").await?.expect("stored");
@@ -236,8 +233,8 @@ async fn a_cancellation_is_detected_and_the_previous_text_kept_as_a_revision(app
 }
 
 #[laravel::test]
-async fn each_firm_keeps_its_own_copy(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+async fn each_firm_keeps_its_own_copy(_: Application) -> laravel::Result<()> {
+    let w = world().await?;
     let case_b = create!(LegalCase::factory() {
         firm_id: w.firm_b.id,
         title: "Processo B",
@@ -261,8 +258,8 @@ async fn each_firm_keeps_its_own_copy(app: Application) -> laravel::Result<()> {
 }
 
 #[laravel::test]
-async fn an_unmatched_publication_is_linked_once_its_case_is_registered(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+async fn an_unmatched_publication_is_linked_once_its_case_is_registered(_: Application) -> laravel::Result<()> {
+    let w = world().await?;
     let source = FakePublicationSource::new(items());
     import_for_firm(&source, w.firm_a.id, &plan(false)).await?;
 
@@ -283,8 +280,8 @@ async fn an_unmatched_publication_is_linked_once_its_case_is_registered(app: App
 }
 
 #[laravel::test]
-async fn queries_use_active_members_pairs_and_case_numbers_only_when_planned(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+async fn queries_use_active_members_pairs_and_case_numbers_only_when_planned(_: Application) -> laravel::Result<()> {
+    let w = world().await?;
     let profile = Profile::query()
         .filter(Profile::name.eq("AutonomousLawyer"))
         .first()
@@ -329,8 +326,8 @@ async fn queries_use_active_members_pairs_and_case_numbers_only_when_planned(app
 }
 
 #[laravel::test]
-async fn every_query_writes_an_audit_row_even_when_it_fails(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+async fn every_query_writes_an_audit_row_even_when_it_fails(_: Application) -> laravel::Result<()> {
+    let w = world().await?;
     let source = FakePublicationSource::new(items());
 
     import_for_firm(&source, w.firm_a.id, &plan(false)).await?;

@@ -67,7 +67,7 @@ fn configured_provider(transport: Arc<dyn GeminiTransport>, fallbacks: Vec<Strin
 }
 
 #[laravel::test]
-async fn gemini_embedding_marks_the_key_sensitive_and_uses_retrieval_options(_app: Application) -> laravel::Result<()> {
+async fn gemini_embedding_marks_the_key_sensitive_and_uses_retrieval_options(_: Application) -> laravel::Result<()> {
     let transport = Arc::new(FakeTransport::new([fake_response(
         200,
         json!({ "embedding": { "values": [0.25, -0.5, 1.0] } }),
@@ -103,7 +103,7 @@ async fn gemini_embedding_marks_the_key_sensitive_and_uses_retrieval_options(_ap
 }
 
 #[laravel::test]
-async fn gemini_file_parts_use_interactions_content_types_and_reject_unsupported_mime(_app: Application) {
+async fn gemini_file_parts_use_interactions_content_types_and_reject_unsupported_mime(_: Application) {
     let transport = Arc::new(FakeTransport::new([fake_response(
         200,
         json!({
@@ -181,7 +181,7 @@ async fn gemini_file_parts_use_interactions_content_types_and_reject_unsupported
 }
 
 #[laravel::test]
-async fn gemini_tool_calls_round_trip_with_call_id_and_opaque_continuation(_app: Application) -> laravel::Result<()> {
+async fn gemini_tool_calls_round_trip_with_call_id_and_opaque_continuation(_: Application) -> laravel::Result<()> {
     let transport = Arc::new(FakeTransport::new([
         fake_response(
             200,
@@ -273,7 +273,7 @@ async fn gemini_tool_calls_round_trip_with_call_id_and_opaque_continuation(_app:
 }
 
 #[laravel::test]
-async fn gemini_rejects_malformed_tool_call_batches(_app: Application) -> laravel::Result<()> {
+async fn gemini_rejects_malformed_tool_call_batches(_: Application) -> laravel::Result<()> {
     let transport = Arc::new(FakeTransport::new([fake_response(
         200,
         json!({
@@ -298,7 +298,7 @@ async fn gemini_rejects_malformed_tool_call_batches(_app: Application) -> larave
 }
 
 #[laravel::test]
-async fn gemini_rejects_duplicate_and_undeclared_tool_calls(_app: Application) -> laravel::Result<()> {
+async fn gemini_rejects_duplicate_and_undeclared_tool_calls(_: Application) -> laravel::Result<()> {
     let declared = ToolDefinition {
         name: "lookup".into(),
         description: "Lookup a record".into(),
@@ -334,7 +334,7 @@ async fn gemini_rejects_duplicate_and_undeclared_tool_calls(_app: Application) -
 }
 
 #[laravel::test]
-async fn gemini_auth_errors_stop_fallback_and_embedding_errors_are_typed(_app: Application) -> laravel::Result<()> {
+async fn gemini_auth_errors_stop_fallback_and_embedding_errors_are_typed(_: Application) -> laravel::Result<()> {
     let transport = Arc::new(FakeTransport::new([fake_response(
         401,
         json!({ "error": "not logged" }),
@@ -376,7 +376,7 @@ async fn gemini_auth_errors_stop_fallback_and_embedding_errors_are_typed(_app: A
 }
 
 #[laravel::test]
-async fn gemini_model_missing_falls_back_but_billing_and_quota_fail_closed(_app: Application) -> laravel::Result<()> {
+async fn gemini_model_missing_falls_back_but_billing_and_quota_fail_closed(_: Application) -> laravel::Result<()> {
     let model_transport = Arc::new(FakeTransport::new([
         fake_response(
             404,
@@ -438,7 +438,7 @@ async fn gemini_model_missing_falls_back_but_billing_and_quota_fail_closed(_app:
 }
 
 #[laravel::test]
-async fn reasoning_route_and_structured_output_options_are_sent(_app: Application) -> laravel::Result<()> {
+async fn reasoning_route_and_structured_output_options_are_sent(_: Application) -> laravel::Result<()> {
     let transport = Arc::new(FakeTransport::new([fake_response(
         200,
         json!({ "model": "reasoning-model-test", "status": "completed", "steps": [{ "type": "model_output", "content": "{}" }] }),
@@ -473,7 +473,7 @@ async fn reasoning_route_and_structured_output_options_are_sent(_app: Applicatio
 }
 
 #[laravel::test]
-async fn fake_provider_remains_deterministic_and_offline(_app: Application) -> laravel::Result<()> {
+async fn fake_provider_remains_deterministic_and_offline(_: Application) -> laravel::Result<()> {
     let provider = FakeLlmProvider;
     let request = CompletionRequest {
         tier: ModelTier::Fast,
@@ -499,7 +499,7 @@ async fn fake_provider_remains_deterministic_and_offline(_app: Application) -> l
 }
 
 #[laravel::test]
-async fn gemini_without_a_key_reports_not_configured_without_network_access(_app: Application) -> laravel::Result<()> {
+async fn gemini_without_a_key_reports_not_configured_without_network_access(_: Application) -> laravel::Result<()> {
     let transport = Arc::new(FakeTransport::new([]));
     let provider = GeminiProvider::with_transport(
         " ",
@@ -526,7 +526,7 @@ async fn gemini_without_a_key_reports_not_configured_without_network_access(_app
 
 #[laravel::test]
 async fn gemini_serializes_inline_document_audio_and_rejects_oversized_inline_payload(
-    _app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
     let transport = Arc::new(FakeTransport::new([fake_response(
         200,
@@ -602,7 +602,7 @@ async fn gemini_serializes_inline_document_audio_and_rejects_oversized_inline_pa
 }
 
 #[laravel::test]
-async fn gemini_temperature_serialises_as_shortest_decimal(_app: Application) -> laravel::Result<()> {
+async fn gemini_temperature_serialises_as_shortest_decimal(_: Application) -> laravel::Result<()> {
     let transport = Arc::new(FakeTransport::new([fake_response(
         200,
         json!({ "model": "m", "status": "completed", "steps": [{ "type": "model_output", "content": "ok" }] }),

@@ -1,5 +1,4 @@
 use app::models::{Contact, Firm, FirmUser, LegalCase, Profile, User};
-use app::seeders;
 use app::services::agents::{
     AgentMessage, AgentTurn, CompletionRequest, FakeLlmProvider, LlmProvider, MessageRole, ModelTier,
 };
@@ -8,9 +7,7 @@ use app::support::money::Money;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 
-async fn seed_two_firms_and_users(app: &Application) -> laravel::Result<(Firm, Firm, User, User)> {
-    app.seed(seeders::database).await;
-
+async fn seed_two_firms_and_users() -> laravel::Result<(Firm, Firm, User, User)> {
     let firm_a = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first()
@@ -53,7 +50,7 @@ async fn seed_two_firms_and_users(app: &Application) -> laravel::Result<(Firm, F
 
 #[laravel::test]
 async fn cross_tenant_reads_and_writes_are_blocked(app: Application) -> laravel::Result<()> {
-    let (_firm_a, firm_b, admin_a, admin_b) = seed_two_firms_and_users(&app).await?;
+    let (_firm_a, firm_b, admin_a, admin_b) = seed_two_firms_and_users().await?;
 
     let contact_b = create!(Contact::factory() {
         firm_id: firm_b.id,
@@ -103,7 +100,7 @@ async fn cross_tenant_reads_and_writes_are_blocked(app: Application) -> laravel:
 
 #[laravel::test]
 async fn rbac_restricts_admin_users_page_and_logs_profile_updates(app: Application) -> laravel::Result<()> {
-    let (firm_a, _firm_b, admin_a, _admin_b) = seed_two_firms_and_users(&app).await?;
+    let (firm_a, _firm_b, admin_a, _admin_b) = seed_two_firms_and_users().await?;
 
     let collaborator = User::query()
         .filter(User::email.eq("colaborador@gammarogoncalves.com.br"))
@@ -169,7 +166,7 @@ async fn rbac_restricts_admin_users_page_and_logs_profile_updates(app: Applicati
 
 #[laravel::test]
 async fn creating_contact_scopes_to_firm_and_logs_activity(app: Application) -> laravel::Result<()> {
-    let (firm_a, _firm_b, admin_a, _admin_b) = seed_two_firms_and_users(&app).await?;
+    let (firm_a, _firm_b, admin_a, _admin_b) = seed_two_firms_and_users().await?;
 
     app.post("/erp/crm/contacts")
         .acting_as(&admin_a)
@@ -206,7 +203,7 @@ async fn creating_contact_scopes_to_firm_and_logs_activity(app: Application) -> 
 
 #[laravel::test]
 async fn login_dispatches_activity_log_event(app: Application) -> laravel::Result<()> {
-    let (firm_a, _firm_b, admin_a, _admin_b) = seed_two_firms_and_users(&app).await?;
+    let (firm_a, _firm_b, admin_a, _admin_b) = seed_two_firms_and_users().await?;
 
     app.post("/login")
         .form([("email", "admin@gammarogoncalves.com.br"), ("password", "password")])
@@ -227,7 +224,7 @@ async fn login_dispatches_activity_log_event(app: Application) -> laravel::Resul
 }
 
 #[laravel::test]
-async fn fake_services_and_money_formatting_work(_app: Application) -> laravel::Result<()> {
+async fn fake_services_and_money_formatting_work(_: Application) -> laravel::Result<()> {
     let llm = FakeLlmProvider;
     let completion = llm
         .complete(&CompletionRequest {
@@ -253,7 +250,7 @@ async fn fake_services_and_money_formatting_work(_app: Application) -> laravel::
 
 #[laravel::test]
 async fn crm_lists_only_matching_contacts_from_the_active_firm(app: Application) -> laravel::Result<()> {
-    let (firm, other_firm, admin, _) = seed_two_firms_and_users(&app).await?;
+    let (firm, other_firm, admin, _) = seed_two_firms_and_users().await?;
     let contact = create!(Contact::factory() { firm_id: firm.id, name: "Contato de triagem" }).await?;
     create!(Contact::factory() { firm_id: other_firm.id, name: "Contato de triagem externo" }).await?;
     create!(Contact::factory() { firm_id: firm.id, name: "Outro contato" }).await?;
@@ -297,7 +294,7 @@ async fn crm_lists_only_matching_contacts_from_the_active_firm(app: Application)
 
 #[laravel::test]
 async fn legal_triage_fields_are_restricted_to_lawyer_profiles(app: Application) -> laravel::Result<()> {
-    let (firm, _, _, _) = seed_two_firms_and_users(&app).await?;
+    let (firm, _, _, _) = seed_two_firms_and_users().await?;
     let collaborator = User::query()
         .filter(User::email.eq("colaborador@gammarogoncalves.com.br"))
         .first()
@@ -353,7 +350,7 @@ async fn legal_triage_fields_are_restricted_to_lawyer_profiles(app: Application)
 
 #[laravel::test]
 async fn consent_revocation_preserves_grant_and_is_firm_scoped(app: Application) -> laravel::Result<()> {
-    let (firm, _, admin, foreign_admin) = seed_two_firms_and_users(&app).await?;
+    let (firm, _, admin, foreign_admin) = seed_two_firms_and_users().await?;
     app.post("/erp/crm/contacts")
         .acting_as(&admin)
         .form([
@@ -531,7 +528,7 @@ async fn consent_revocation_preserves_grant_and_is_firm_scoped(app: Application)
 async fn sensitive_consent_revocation_retains_text_for_clients_and_case_contacts(
     app: Application,
 ) -> laravel::Result<()> {
-    let (firm, _, admin, _) = seed_two_firms_and_users(&app).await?;
+    let (firm, _, admin, _) = seed_two_firms_and_users().await?;
     for (name, converted) in [("Converted client", true), ("Case-linked lead", false)] {
         app.post("/erp/crm/contacts")
             .acting_as(&admin)
@@ -612,7 +609,7 @@ async fn sensitive_consent_revocation_retains_text_for_clients_and_case_contacts
 
 #[laravel::test]
 async fn crm_encrypts_history_on_sensitive_pages_and_clears_it_on_logout(app: Application) -> laravel::Result<()> {
-    let (firm, _, admin, _) = seed_two_firms_and_users(&app).await?;
+    let (firm, _, admin, _) = seed_two_firms_and_users().await?;
     let contact = create!(Contact::factory() { firm_id: firm.id }).await?;
     for path in [
         "/erp/crm/triagem".to_owned(),
@@ -651,7 +648,7 @@ const INTERACTION: [(&str, &str); 4] = [
 
 #[laravel::test]
 async fn crm_interactions_are_scoped_and_corrections_are_append_only(app: Application) -> laravel::Result<()> {
-    let (firm, other_firm, admin, other_admin) = seed_two_firms_and_users(&app).await?;
+    let (firm, other_firm, admin, other_admin) = seed_two_firms_and_users().await?;
     let contact = create!(Contact::factory() { firm_id: firm.id }).await?;
     let other_contact = create!(Contact::factory() { firm_id: other_firm.id }).await?;
     let detail = format!("/erp/crm/contacts/{}", contact.id);
@@ -784,7 +781,7 @@ async fn crm_interactions_are_scoped_and_corrections_are_append_only(app: Applic
 
 #[laravel::test]
 async fn crm_interactions_reject_nonunique_local_times(app: Application) -> laravel::Result<()> {
-    let (firm, _, admin, _) = seed_two_firms_and_users(&app).await?;
+    let (firm, _, admin, _) = seed_two_firms_and_users().await?;
     let contact = create!(Contact::factory() { firm_id: firm.id }).await?;
     let store = format!("/erp/crm/contacts/{}/interactions", contact.id);
 
@@ -814,7 +811,7 @@ async fn crm_interactions_reject_nonunique_local_times(app: Application) -> lara
 
 #[laravel::test]
 async fn crm_interactions_limit_collaborators_to_administrative_work(app: Application) -> laravel::Result<()> {
-    let (firm, _, admin, _) = seed_two_firms_and_users(&app).await?;
+    let (firm, _, admin, _) = seed_two_firms_and_users().await?;
     let contact = create!(Contact::factory() { firm_id: firm.id }).await?;
     let collaborator = User::query()
         .filter(User::email.eq("colaborador@gammarogoncalves.com.br"))
@@ -913,7 +910,7 @@ async fn crm_interactions_limit_collaborators_to_administrative_work(app: Applic
 async fn crm_interactions_paginate_and_signal_inbound_replies(app: Application) -> laravel::Result<()> {
     use app::events::ContactInteractionLogged;
 
-    let (firm, _, admin, _) = seed_two_firms_and_users(&app).await?;
+    let (firm, _, admin, _) = seed_two_firms_and_users().await?;
     let contact = create!(Contact::factory() { firm_id: firm.id }).await?;
     let detail = format!("/erp/crm/contacts/{}", contact.id);
     let summary = laravel::crypt::encrypt_string("Older entry")?;

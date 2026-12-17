@@ -5,7 +5,6 @@ use app::models::firm::{DEFAULT_WEBSITE_TRANSFER_DESTINATION, WebsiteTransferMec
 use app::models::firm_memory::{SCOPE_FIRM, SCOPE_PERSONAL, STATUS_APPROVED, STATUS_PROPOSED, STATUS_REJECTED};
 use app::models::rag_chunk::SOURCE_LEGAL_CASE;
 use app::models::{Firm, FirmMemory, FirmUser, LegalCase, Profile, Publication, RagChunk, User};
-use app::seeders;
 use app::services::agents::{
     AgentCompletion, BoxFuture, CompletionRequest, DEFAULT_EMBEDDING_DIMENSIONS, Embedding, EmbeddingRequest,
     FakeLlmProvider, LlmError, LlmProvider,
@@ -76,9 +75,7 @@ struct RagFixture {
     admin_b: User,
 }
 
-async fn setup_fixture(app: &Application) -> laravel::Result<RagFixture> {
-    app.seed(seeders::database).await;
-
+async fn setup_fixture() -> laravel::Result<RagFixture> {
     let mut firm_a = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first()
@@ -150,8 +147,8 @@ async fn enable_erp_ai(firm: &mut Firm, admin: &User) -> laravel::Result<()> {
 }
 
 #[laravel::test(app = app_with_ai_enabled)]
-async fn rag_enforces_tenant_isolation_and_sealed_case_exclusion(app: Application) -> laravel::Result<()> {
-    let f = setup_fixture(&app).await?;
+async fn rag_enforces_tenant_isolation_and_sealed_case_exclusion(_: Application) -> laravel::Result<()> {
+    let f = setup_fixture().await?;
     let provider = RecordingLlmProvider::default();
     let model = "fake-embedding-v1";
     let dims = DEFAULT_EMBEDDING_DIMENSIONS;
@@ -269,8 +266,8 @@ async fn rag_enforces_tenant_isolation_and_sealed_case_exclusion(app: Applicatio
 }
 
 #[laravel::test(app = app_with_ai_disabled)]
-async fn rag_respects_ai_gate_off_with_zero_embed_requests(app: Application) -> laravel::Result<()> {
-    let f = setup_fixture(&app).await?;
+async fn rag_respects_ai_gate_off_with_zero_embed_requests(_: Application) -> laravel::Result<()> {
+    let f = setup_fixture().await?;
     let provider = RecordingLlmProvider::default();
 
     let case = create!(LegalCase::factory() {
@@ -307,8 +304,8 @@ async fn rag_respects_ai_gate_off_with_zero_embed_requests(app: Application) -> 
 }
 
 #[laravel::test(app = app_with_ai_enabled)]
-async fn rag_respects_firm_opt_in_off_with_zero_embed_requests(app: Application) -> laravel::Result<()> {
-    let mut f = setup_fixture(&app).await?;
+async fn rag_respects_firm_opt_in_off_with_zero_embed_requests(_: Application) -> laravel::Result<()> {
+    let mut f = setup_fixture().await?;
     let mut identity = f.firm_a.public_site_identity.clone().unwrap_or_default();
     identity.erp_ai_enabled = false;
     update!(f.firm_a {
@@ -337,7 +334,7 @@ async fn rag_respects_firm_opt_in_off_with_zero_embed_requests(app: Application)
 async fn rag_filters_by_model_dimensions_and_purges_on_delete_discard_retention_and_disable(
     app: Application,
 ) -> laravel::Result<()> {
-    let f = setup_fixture(&app).await?;
+    let f = setup_fixture().await?;
     let provider = RecordingLlmProvider::default();
     let model = "fake-embedding-v1";
     let dims = DEFAULT_EMBEDDING_DIMENSIONS;
@@ -490,7 +487,7 @@ async fn rag_filters_by_model_dimensions_and_purges_on_delete_discard_retention_
 
 #[laravel::test(app = app_with_previous_key)]
 async fn firm_memory_rbac_isolation_headers_scope_switch_and_key_rotation(app: Application) -> laravel::Result<()> {
-    let f = setup_fixture(&app).await?;
+    let f = setup_fixture().await?;
     let provider = RecordingLlmProvider::default();
     let model = "fake-embedding-v1";
     let dims = DEFAULT_EMBEDDING_DIMENSIONS;
@@ -688,7 +685,7 @@ async fn firm_memory_rbac_isolation_headers_scope_switch_and_key_rotation(app: A
 
 #[laravel::test(app = app_with_ai_enabled)]
 async fn disabling_erp_ai_purges_rag_chunks_and_transcripts(app: Application) -> laravel::Result<()> {
-    let f = setup_fixture(&app).await?;
+    let f = setup_fixture().await?;
     let provider = FakeLlmProvider;
     let model = "gemini-embedding-001";
     let dims = rag::default_dimensions();
@@ -771,9 +768,9 @@ async fn disabling_erp_ai_purges_rag_chunks_and_transcripts(app: Application) ->
 
 #[laravel::test(app = app_with_ai_enabled)]
 async fn case_linked_firm_memory_respects_visibility_and_purges_on_sealing_and_member_removal(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let f = setup_fixture(&app).await?;
+    let f = setup_fixture().await?;
     let provider = FakeLlmProvider;
     let model = "gemini-embedding-001";
     let dims = rag::default_dimensions();

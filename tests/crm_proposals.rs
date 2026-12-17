@@ -1,7 +1,6 @@
 use app::models::opportunity::Opportunity;
 use app::models::proposal::Proposal;
 use app::models::{Contact, Firm, User};
-use app::seeders;
 use laravel::db::query;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
@@ -11,7 +10,6 @@ const MINIMUMS: &str = "/erp/crm/propostas/tabela-seccional";
 const TEMPLATES: &str = "/erp/crm/propostas/modelos";
 
 async fn setup(app: &Application) -> laravel::Result<(Firm, User, User, User, Opportunity)> {
-    app.seed(seeders::database).await;
     let firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()

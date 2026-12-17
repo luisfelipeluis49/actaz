@@ -1,7 +1,6 @@
 use app::models::legal_case::LegalCase;
 use app::models::sealed_case_view::SURFACE_TIMESHEET;
 use app::models::{CaseMember, Contact, Firm, User};
-use app::seeders;
 use app::services::{invoicing, timesheets};
 use laravel::crypt::{Cipher, Encrypted, Encrypter};
 use laravel::db::{self, query};
@@ -23,8 +22,7 @@ struct Fixture {
     legal_case: LegalCase,
 }
 
-async fn setup(app: &Application) -> laravel::Result<Fixture> {
-    app.seed(seeders::database).await;
+async fn setup() -> laravel::Result<Fixture> {
     let firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()
@@ -168,7 +166,7 @@ fn csv_formula_prefixes_are_escaped() {
 
 #[laravel::test]
 async fn duration_validation_and_daily_1440_minute_limit_are_enforced(app: Application) -> laravel::Result<()> {
-    let f = setup(&app).await?;
+    let f = setup().await?;
     create_http_entry(&app, &f.supervised, f.legal_case.id, DAY, "30")
         .await
         .assert_redirect();
@@ -197,7 +195,7 @@ async fn duration_validation_and_daily_1440_minute_limit_are_enforced(app: Appli
 
 #[laravel::test]
 async fn concurrent_daily_inserts_cannot_exceed_1440_minutes(app: Application) -> laravel::Result<()> {
-    let f = setup(&app).await?;
+    let f = setup().await?;
     let member = &f.collaborator;
     let case_id = f.legal_case.id;
     let (first, second) = tokio::join!(
@@ -223,7 +221,7 @@ async fn concurrent_daily_inserts_cannot_exceed_1440_minutes(app: Application) -
 
 #[laravel::test]
 async fn approval_snapshots_rate_and_reopen_clears_the_snapshot(app: Application) -> laravel::Result<()> {
-    let f = setup(&app).await?;
+    let f = setup().await?;
     set_rate(f.firm.id, f.collaborator.id, 35_000).await?;
     app.travel_to("2026-12-04T15:00:00Z".parse::<Timestamp>()?);
     create_http_entry(&app, &f.collaborator, f.legal_case.id, DAY, "50")
@@ -287,7 +285,7 @@ async fn approval_snapshots_rate_and_reopen_clears_the_snapshot(app: Application
 
 #[laravel::test]
 async fn blended_rate_is_snapshotted_and_reports_ignore_later_config_changes(app: Application) -> laravel::Result<()> {
-    let f = setup(&app).await?;
+    let f = setup().await?;
     set_rate(f.firm.id, f.collaborator.id, 35_000).await?;
     query!(
         "INSERT INTO case_billing_configs (firm_id, legal_case_id, billing_mode, blended_rate_cents, mask_rates)
@@ -343,7 +341,7 @@ async fn blended_rate_is_snapshotted_and_reports_ignore_later_config_changes(app
 
 #[laravel::test]
 async fn approval_prefers_the_case_rate_override_to_the_members_default(app: Application) -> laravel::Result<()> {
-    let f = setup(&app).await?;
+    let f = setup().await?;
     set_rate(f.firm.id, f.collaborator.id, 35_000).await?;
     let band = band_id(f.firm.id, "associado_pleno").await?;
     query!(
@@ -386,7 +384,7 @@ async fn approval_prefers_the_case_rate_override_to_the_members_default(app: App
 async fn approval_waits_for_locked_case_and_rechecks_visibility_before_snapshotting(
     app: Application,
 ) -> laravel::Result<()> {
-    let f = setup(&app).await?;
+    let f = setup().await?;
     set_rate(f.firm.id, f.collaborator.id, 25_000).await?;
     create_http_entry(&app, &f.collaborator, f.legal_case.id, DAY, "60")
         .await
@@ -463,7 +461,7 @@ async fn approval_waits_for_locked_case_and_rechecks_visibility_before_snapshott
 
 #[laravel::test]
 async fn entry_mutations_require_visibility_to_current_and_destination_cases(app: Application) -> laravel::Result<()> {
-    let f = setup(&app).await?;
+    let f = setup().await?;
     let membership = member_id(f.firm.id, f.collaborator.id).await?;
     let mut hidden_for_author = create!(LegalCase::factory() {
         firm_id: f.firm.id,
@@ -592,7 +590,7 @@ async fn entry_mutations_require_visibility_to_current_and_destination_cases(app
 async fn only_author_edits_or_deletes_draft_and_sent_entries_and_approval_is_scoped(
     app: Application,
 ) -> laravel::Result<()> {
-    let f = setup(&app).await?;
+    let f = setup().await?;
     set_rate(f.firm.id, f.collaborator.id, 25_000).await?;
     create_http_entry(&app, &f.collaborator, f.legal_case.id, DAY, "30")
         .await
@@ -651,8 +649,8 @@ async fn only_author_edits_or_deletes_draft_and_sent_entries_and_approval_is_sco
 }
 
 #[laravel::test]
-async fn faturado_rows_reject_sql_update_and_delete(app: Application) -> laravel::Result<()> {
-    let f = setup(&app).await?;
+async fn faturado_rows_reject_sql_update_and_delete(_: Application) -> laravel::Result<()> {
+    let f = setup().await?;
     let client = create!(Contact::factory() { firm_id: f.firm.id, contact_type: "client", status: "active" }).await?;
     query!("UPDATE legal_cases SET contact_id={client.id} WHERE firm_id={f.firm.id} AND id={f.legal_case.id}")
         .update()
@@ -724,7 +722,7 @@ async fn faturado_rows_reject_sql_update_and_delete(app: Application) -> laravel
 async fn sealed_case_logging_returns_404_without_visibility_and_records_authorized_views(
     app: Application,
 ) -> laravel::Result<()> {
-    let f = setup(&app).await?;
+    let f = setup().await?;
     let mut legal_case = LegalCase::find_or_fail(f.legal_case.id).await?;
     legal_case.seal(f.admin.id).await?;
     create_http_entry(&app, &f.collaborator, legal_case.id, DAY, "60")
@@ -746,7 +744,7 @@ async fn sealed_case_logging_returns_404_without_visibility_and_records_authoriz
 async fn cross_firm_case_entry_and_membership_ids_return_404_before_other_validation(
     app: Application,
 ) -> laravel::Result<()> {
-    let f = setup(&app).await?;
+    let f = setup().await?;
     let other_firm = Firm::factory().create().await?;
     let other_case = create!(LegalCase::factory() { firm_id: other_firm.id }).await?;
     let other_member = query!(
@@ -788,7 +786,7 @@ async fn cross_firm_case_entry_and_membership_ids_return_404_before_other_valida
 
 #[laravel::test]
 async fn billable_false_survives_the_form_handler_round_trip(app: Application) -> laravel::Result<()> {
-    let f = setup(&app).await?;
+    let f = setup().await?;
     app.post("/erp/horas")
         .acting_as(&f.collaborator)
         .form([
@@ -811,7 +809,7 @@ async fn billable_false_survives_the_form_handler_round_trip(app: Application) -
 
 #[laravel::test]
 async fn non_administrator_props_omit_every_rate_and_amount_field(app: Application) -> laravel::Result<()> {
-    let f = setup(&app).await?;
+    let f = setup().await?;
     set_rate(f.firm.id, f.collaborator.id, 40_000).await?;
     let today = laravel::now().in_tz("America/Sao_Paulo")?.date().to_string();
     create_http_entry(&app, &f.collaborator, f.legal_case.id, &today, "60")
@@ -827,7 +825,7 @@ async fn non_administrator_props_omit_every_rate_and_amount_field(app: Applicati
 
 #[laravel::test]
 async fn only_administrators_manage_rate_bands_and_member_rates(app: Application) -> laravel::Result<()> {
-    let f = setup(&app).await?;
+    let f = setup().await?;
     app.get("/erp/horas/tarifas")
         .acting_as(&f.autonomous)
         .await
@@ -868,7 +866,7 @@ async fn only_administrators_manage_rate_bands_and_member_rates(app: Application
 async fn client_report_masks_rates_names_and_internal_descriptions_in_all_modes(
     app: Application,
 ) -> laravel::Result<()> {
-    let f = setup(&app).await?;
+    let f = setup().await?;
     let admin_member = member_id(f.firm.id, f.admin.id).await?;
     let collaborator_member = member_id(f.firm.id, f.collaborator.id).await?;
     let junior_band = band_id(f.firm.id, "associado_junior").await?;
@@ -986,7 +984,7 @@ async fn client_report_masks_rates_names_and_internal_descriptions_in_all_modes(
 async fn non_billable_entries_keep_hours_but_have_zero_amount_and_do_not_enter_totals(
     app: Application,
 ) -> laravel::Result<()> {
-    let f = setup(&app).await?;
+    let f = setup().await?;
     let member = member_id(f.firm.id, f.collaborator.id).await?;
     direct_entry(
         f.firm.id,
@@ -1050,7 +1048,7 @@ async fn non_billable_entries_keep_hours_but_have_zero_amount_and_do_not_enter_t
 
 #[laravel::test]
 async fn activity_metadata_contains_only_entry_id_and_status(app: Application) -> laravel::Result<()> {
-    let f = setup(&app).await?;
+    let f = setup().await?;
     create_http_entry(&app, &f.collaborator, f.legal_case.id, DAY, "42")
         .await
         .assert_redirect();
@@ -1077,7 +1075,7 @@ fn app_with_previous_key() -> Application {
 
 #[laravel::test(app = app_with_previous_key)]
 async fn descriptions_are_encrypted_at_rest_and_rotated(app: Application) -> laravel::Result<()> {
-    let f = setup(&app).await?;
+    let f = setup().await?;
     let member = member_id(f.firm.id, f.collaborator.id).await?;
     let prior = Encrypter::new(OLD_KEY, Cipher::Aes256Cbc)?.encrypt_string("rotation target")?;
     let id = query!("INSERT INTO time_entries (firm_id, membership_id, legal_case_id, worked_on, minutes, description) VALUES ({f.firm.id}, {member}, {f.legal_case.id}, {DAY}::date, 10, {prior}) RETURNING id")

@@ -1,10 +1,8 @@
 use app::models::{Contact, Firm, FirmUser, LegalCase, User};
-use app::seeders;
 use laravel::testing::prelude::*;
 use laravel::{db, model::create};
 
-async fn seeded(app: &Application) -> laravel::Result<(Firm, User, User, User)> {
-    app.seed(seeders::database).await;
+async fn seeded() -> laravel::Result<(Firm, User, User, User)> {
     let firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()
@@ -62,7 +60,7 @@ const JUSTIFICATION: &str = "Revisão ética concluída com justificativa regist
 
 #[laravel::test]
 async fn win_requires_clearance_for_each_current_hit(app: Application) -> laravel::Result<()> {
-    let (firm, admin, lawyer, collaborator) = seeded(&app).await?;
+    let (firm, admin, lawyer, collaborator) = seeded().await?;
     let (lead, id) = opportunity(firm.id, "Pessoa assistida").await?;
     client(firm.id, "Companhia Árvore Ltda.").await?;
     let member = FirmUser::active_in_firm(lawyer.id, firm.id).await?.unwrap();
@@ -144,7 +142,7 @@ async fn win_requires_clearance_for_each_current_hit(app: Application) -> larave
 
 #[laravel::test]
 async fn matching_is_firm_scoped_and_editor_is_legal_triage(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, collaborator) = seeded(&app).await?;
+    let (firm, admin, _, collaborator) = seeded().await?;
     let foreign = create!(Firm::factory() {}).await?;
     let (_, local_id) = opportunity(firm.id, "Contato local").await?;
     let (_, foreign_id) = opportunity(foreign.id, "Contato estrangeiro").await?;
@@ -190,7 +188,7 @@ async fn matching_is_firm_scoped_and_editor_is_legal_triage(app: Application) ->
 
 #[laravel::test]
 async fn checks_cnpj_and_similarity_and_supports_exact_only_fallback(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _) = seeded(&app).await?;
+    let (firm, admin, _, _) = seeded().await?;
     let (_, id) = opportunity(firm.id, "Pessoa atendida").await?;
     let registered = client(firm.id, "Nome empresarial anterior").await?;
     db::query!(
@@ -250,7 +248,7 @@ async fn checks_cnpj_and_similarity_and_supports_exact_only_fallback(app: Applic
 
 #[laravel::test]
 async fn screens_between_two_leads_in_each_direction(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _) = seeded(&app).await?;
+    let (firm, admin, _, _) = seeded().await?;
     let (_, first) = opportunity(firm.id, "Empresa Canário Ltda.").await?;
     let (_, second) = opportunity(firm.id, "Empresa Cerejeira").await?;
     app.post(path(first, "partes-contrarias"))
@@ -279,7 +277,7 @@ async fn screens_between_two_leads_in_each_direction(app: Application) -> larave
 
 #[laravel::test]
 async fn sealed_case_hits_reuse_visibility_and_stay_redacted_in_win_errors(app: Application) -> laravel::Result<()> {
-    let (firm, admin, lawyer, _) = seeded(&app).await?;
+    let (firm, admin, lawyer, _) = seeded().await?;
     let (_, id) = opportunity(firm.id, "Titular da consulta").await?;
     let mut case = create!(LegalCase::factory() { firm_id: firm.id }).await?;
     let party_name = "Escritório Mirante";
@@ -327,7 +325,7 @@ async fn sealed_case_hits_reuse_visibility_and_stay_redacted_in_win_errors(app: 
 
 #[laravel::test]
 async fn clearance_evidence_is_encrypted_and_append_only(app: Application) -> laravel::Result<()> {
-    let (firm, admin, lawyer, _) = seeded(&app).await?;
+    let (firm, admin, lawyer, _) = seeded().await?;
     let (_, id) = opportunity(firm.id, "Solicitante da consulta").await?;
     client(firm.id, "Empresa Ipe").await?;
     let prepared = app
@@ -390,7 +388,7 @@ fn with_previous_key() -> Application {
 async fn rotates_conflict_evidence_without_changing_audit_fingerprints(app: Application) -> laravel::Result<()> {
     use laravel::crypt::{Cipher, Encrypted, Encrypter};
 
-    let (firm, admin, _, _) = seeded(&app).await?;
+    let (firm, admin, _, _) = seeded().await?;
     let (_, id) = opportunity(firm.id, "Pessoa da consulta").await?;
     let old = Encrypter::new("test-only-old-key-for-conflicts!", Cipher::Aes256Cbc)?;
     let digits = "52998224725";
@@ -437,7 +435,7 @@ async fn rotates_conflict_evidence_without_changing_audit_fingerprints(app: Appl
 
 #[laravel::test]
 async fn responsible_lawyer_clears_only_visible_hits(app: Application) -> laravel::Result<()> {
-    let (firm, admin, lawyer, _) = seeded(&app).await?;
+    let (firm, admin, lawyer, _) = seeded().await?;
     let (_, id) = opportunity(firm.id, "Pessoa interessada").await?;
     client(firm.id, "Companhia Mariana").await?;
     let member = FirmUser::active_in_firm(lawyer.id, firm.id).await?.unwrap();
@@ -535,7 +533,7 @@ async fn stage(firm_id: i64, kind: &str) -> laravel::Result<i64> {
 
 #[laravel::test]
 async fn opposing_parties_still_block_after_a_win_or_loss(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _) = seeded(&app).await?;
+    let (firm, admin, _, _) = seeded().await?;
     let won = stage(firm.id, "won").await?;
     let lost = stage(firm.id, "lost").await?;
     for outcome in [won, lost] {
@@ -587,7 +585,7 @@ async fn opposing_parties_still_block_after_a_win_or_loss(app: Application) -> l
 
 #[laravel::test]
 async fn closed_opportunities_reject_party_changes(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _) = seeded(&app).await?;
+    let (firm, admin, _, _) = seeded().await?;
     let won = stage(firm.id, "won").await?;
     let lost = stage(firm.id, "lost").await?;
     for outcome in [won, lost] {
@@ -629,7 +627,7 @@ async fn closed_opportunities_reject_party_changes(app: Application) -> laravel:
 
 #[laravel::test]
 async fn matches_secondary_cnpj_in_reverse_screening(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _) = seeded(&app).await?;
+    let (firm, admin, _, _) = seeded().await?;
     let (contact, id) = opportunity(firm.id, "Sociedade Rosa dos Ventos").await?;
     db::query!(
         "INSERT INTO domicilio_clients (firm_id, contact_id, legal_name, cnpj)
@@ -654,7 +652,7 @@ async fn matches_secondary_cnpj_in_reverse_screening(app: Application) -> larave
 
 #[laravel::test]
 async fn short_names_only_match_exactly(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _) = seeded(&app).await?;
+    let (firm, admin, _, _) = seeded().await?;
     client(firm.id, "Ana A").await?;
     let (_, id) = opportunity(firm.id, "Pessoa atendida").await?;
     let similar = db::query!("SELECT crm_conflict_similarity('ana', 'ana a') >= 0.6::real")
@@ -684,7 +682,7 @@ fn with_screening_limit() -> Application {
 
 #[laravel::test(app = with_screening_limit)]
 async fn incomplete_screening_blocks_win_and_audits_without_partial_hits(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _) = seeded(&app).await?;
+    let (firm, admin, _, _) = seeded().await?;
     let (_, id) = opportunity(firm.id, "Pessoa atendida").await?;
     client(firm.id, "Associação Orquídea").await?;
     client(firm.id, "Associação Bromélia").await?;
@@ -716,7 +714,7 @@ async fn incomplete_screening_blocks_win_and_audits_without_partial_hits(app: Ap
 
 #[laravel::test]
 async fn reassignment_invalidates_the_previous_lawyers_clearance_authority(app: Application) -> laravel::Result<()> {
-    let (firm, admin, lawyer, _) = seeded(&app).await?;
+    let (firm, admin, lawyer, _) = seeded().await?;
     let (_, id) = opportunity(firm.id, "Pessoa atendida").await?;
     client(firm.id, "Associação Camélia").await?;
     let former_member = FirmUser::active_in_firm(lawyer.id, firm.id).await?.unwrap();

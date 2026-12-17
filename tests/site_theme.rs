@@ -2,7 +2,6 @@ use std::io::Cursor;
 
 use app::config::filesystems::PUBLIC_SITE_ASSETS_DISK;
 use app::models::{Firm, FirmSiteTheme, FirmUser, Profile, User};
-use app::seeders;
 use app::services::site_theme::ResolvedSiteTheme;
 use image::{ImageBuffer, ImageFormat, Rgba};
 use laravel::http::client::Attachment;
@@ -103,7 +102,6 @@ fn crc32(kind: &[u8; 4], data: &[u8]) -> u32 {
 async fn default_theme_snapshot_is_unchanged_and_admin_page_has_security_headers(
     app: Application,
 ) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
     let admin = demo_admin().await?;
 
     let public_res = app.get("/").await;
@@ -144,7 +142,6 @@ async fn default_theme_snapshot_is_unchanged_and_admin_page_has_security_headers
 
 #[laravel::test]
 async fn non_admin_cannot_manage_theme_and_cross_firm_returns_404(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
     let _disk = storage::fake(PUBLIC_SITE_ASSETS_DISK)?;
     let firm = demo_firm().await?;
     let lawyer = non_admin_lawyer().await?;
@@ -216,7 +213,6 @@ async fn non_admin_cannot_manage_theme_and_cross_firm_returns_404(app: Applicati
 
 #[laravel::test]
 async fn validation_rejects_bad_contrast_invalid_hex_keys_and_stale_revision(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
     let firm = demo_firm().await?;
     let admin = demo_admin().await?;
 
@@ -370,7 +366,6 @@ async fn validation_rejects_bad_contrast_invalid_hex_keys_and_stale_revision(app
 async fn logo_upload_enforces_csrf_rejects_svg_and_bad_images_strips_exif_and_isolates_by_host(
     app: Application,
 ) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
     let _disk = storage::fake(PUBLIC_SITE_ASSETS_DISK)?;
     let (second_firm, second_admin) = second_firm_with_admin().await?;
 

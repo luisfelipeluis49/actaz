@@ -13,8 +13,7 @@ use laravel::testing::prelude::*;
 use serde_json::json;
 use std::sync::Arc;
 
-async fn seed_firm_and_users(app: &Application) -> laravel::Result<(Firm, User, User, User)> {
-    app.seed(app::seeders::database).await;
+async fn seed_firm_and_users() -> laravel::Result<(Firm, User, User, User)> {
     let firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()
@@ -35,8 +34,8 @@ async fn seed_firm_and_users(app: &Application) -> laravel::Result<(Firm, User, 
 }
 
 #[laravel::test]
-async fn captures_all_five_channels_and_reports_per_channel(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _) = seed_firm_and_users(&app).await?;
+async fn captures_all_five_channels_and_reports_per_channel(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _) = seed_firm_and_users().await?;
 
     let manual = channel_capture::capture(
         firm.id,
@@ -164,8 +163,8 @@ async fn captures_all_five_channels_and_reports_per_channel(app: Application) ->
 }
 
 #[laravel::test]
-async fn matches_by_email_phone_document_and_never_by_name_alone(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _) = seed_firm_and_users(&app).await?;
+async fn matches_by_email_phone_document_and_never_by_name_alone(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _) = seed_firm_and_users().await?;
 
     let first = channel_capture::capture(
         firm.id,
@@ -264,8 +263,8 @@ async fn matches_by_email_phone_document_and_never_by_name_alone(app: Applicatio
 }
 
 #[laravel::test]
-async fn ambiguous_match_flags_potential_duplicate_without_auto_merge(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _) = seed_firm_and_users(&app).await?;
+async fn ambiguous_match_flags_potential_duplicate_without_auto_merge(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _) = seed_firm_and_users().await?;
 
     let c1 = create!(Contact {
         firm_id: firm.id,
@@ -323,8 +322,8 @@ async fn ambiguous_match_flags_potential_duplicate_without_auto_merge(app: Appli
 }
 
 #[laravel::test]
-async fn whatsapp_opt_in_and_cross_channel_opt_out_are_honored(app: Application) -> laravel::Result<()> {
-    let (firm, _admin, _, _) = seed_firm_and_users(&app).await?;
+async fn whatsapp_opt_in_and_cross_channel_opt_out_are_honored(_: Application) -> laravel::Result<()> {
+    let (firm, _admin, _, _) = seed_firm_and_users().await?;
     let fake_wa = Arc::new(FakeWhatsappClient::new("verify"));
     let client_dyn: Arc<dyn app::services::whatsapp::WhatsappClient> = fake_wa;
 
@@ -393,8 +392,8 @@ async fn whatsapp_opt_in_and_cross_channel_opt_out_are_honored(app: Application)
 }
 
 #[laravel::test]
-async fn idempotency_and_hourly_cap_are_enforced_atomically(app: Application) -> laravel::Result<()> {
-    let (firm, _admin, _, _) = seed_firm_and_users(&app).await?;
+async fn idempotency_and_hourly_cap_are_enforced_atomically(_: Application) -> laravel::Result<()> {
+    let (firm, _admin, _, _) = seed_firm_and_users().await?;
 
     let first = channel_capture::capture(
         firm.id,
@@ -517,7 +516,7 @@ async fn idempotency_and_hourly_cap_are_enforced_atomically(app: Application) ->
 
 #[laravel::test]
 async fn unverified_public_submission_never_attaches_or_forges_consent(app: Application) -> laravel::Result<()> {
-    let (firm, _, _, _) = seed_firm_and_users(&app).await?;
+    let (firm, _, _, _) = seed_firm_and_users().await?;
 
     let first_resp = app
         .post("/contato")
@@ -594,9 +593,9 @@ async fn unverified_public_submission_never_attaches_or_forges_consent(app: Appl
 
 #[laravel::test]
 async fn merge_with_interaction_id_and_interaction_deletion_preserve_capture_entries(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, _, _) = seed_firm_and_users(&app).await?;
+    let (firm, admin, _, _) = seed_firm_and_users().await?;
 
     let source = channel_capture::capture(
         firm.id,
@@ -678,7 +677,7 @@ async fn merge_with_interaction_id_and_interaction_deletion_preserve_capture_ent
 
 #[laravel::test]
 async fn inbox_permissions_cross_firm_isolation_and_revision_guard(app: Application) -> laravel::Result<()> {
-    let (firm, admin, supervised, _) = seed_firm_and_users(&app).await?;
+    let (firm, admin, supervised, _) = seed_firm_and_users().await?;
     let other_firm = create!(Firm::factory() {}).await?;
 
     let captured = channel_capture::capture(

@@ -13,8 +13,7 @@ use std::str::FromStr;
 const PATH: &str = "/erp/financeiro";
 const OLD_KEY: &str = "fin-prev-key-1234567890123456789";
 
-async fn setup(app: &Application) -> laravel::Result<(Firm, User, User, User, User)> {
-    app.seed(seeders::database).await;
+async fn setup() -> laravel::Result<(Firm, User, User, User, User)> {
     let firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()
@@ -153,7 +152,7 @@ async fn direct_transfer_pair_with_group(
 
 /// Rule 21: the tax defaults are applied, Carnê-Leão pairs only with PF, and PF cash recognition cannot be changed.
 #[laravel::test]
-async fn rule_21_fiscal_checks_and_defaults(_app: Application) -> laravel::Result<()> {
+async fn rule_21_fiscal_checks_and_defaults(_: Application) -> laravel::Result<()> {
     let firm = Firm::factory().create().await?;
     query!("UPDATE firms SET tax_regime = 'simples_nacional' WHERE id = {firm.id}")
         .update()
@@ -219,7 +218,7 @@ async fn rule_21_fiscal_checks_and_defaults(_app: Application) -> laravel::Resul
 /// Rules 20 and 22: account numbers are encrypted, omitted from page data and re-wrapped after key rotation.
 #[laravel::test(app = app_with_previous_key)]
 async fn rule_20_account_number_is_masked_and_rotated(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _, _) = setup(&app).await?;
+    let (firm, admin, _, _, _) = setup().await?;
     let number = "123456789012";
     let old = Encrypter::new(OLD_KEY, Cipher::Aes256Cbc)?.encrypt_string(number)?;
     let account_id = query!("INSERT INTO finance_accounts (firm_id, kind, name, account_number_encrypted,
@@ -352,8 +351,8 @@ fn app_with_previous_key() -> Application {
 
 /// Rule 22: plain SQL updates and deletes fail, a reversal is append-only, and the original can be reversed once.
 #[laravel::test]
-async fn rule_22_entries_are_append_only_and_reverse_once(app: Application) -> laravel::Result<()> {
-    let (firm, _, autonomous, _, _) = setup(&app).await?;
+async fn rule_22_entries_are_append_only_and_reverse_once(_: Application) -> laravel::Result<()> {
+    let (firm, _, autonomous, _, _) = setup().await?;
     let account_id = account(firm.id, "Conta principal", 0).await?;
     let member = member_id(firm.id, autonomous.id).await?;
     let category_id = category_id(firm.id, "honorarios_contratuais").await?;
@@ -404,8 +403,8 @@ async fn rule_22_entries_are_append_only_and_reverse_once(app: Application) -> l
 
 /// Rules 20 and 22: a transfer is paired in one transaction, and account balances use integer cents.
 #[laravel::test]
-async fn rule_20_transfer_is_atomic_and_balance_uses_integer_cents(app: Application) -> laravel::Result<()> {
-    let (firm, _, autonomous, _, _) = setup(&app).await?;
+async fn rule_20_transfer_is_atomic_and_balance_uses_integer_cents(_: Application) -> laravel::Result<()> {
+    let (firm, _, autonomous, _, _) = setup().await?;
     let from = account(firm.id, "Origem", 75_000).await?;
     let to = account(firm.id, "Destino", 2_500).await?;
     let member = member_id(firm.id, autonomous.id).await?;
@@ -561,7 +560,7 @@ async fn rule_20_transfer_is_atomic_and_balance_uses_integer_cents(app: Applicat
 async fn rule_8_personal_expenses_are_blocked_for_societies_and_allowed_for_pf(
     app: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, _, _, _) = setup(&app).await?;
+    let (firm, admin, _, _, _) = setup().await?;
     let account_id = account(firm.id, "Conta", 0).await?;
     let personal = category_id(firm.id, "despesa_pessoal").await?;
     let admin_member = member_id(firm.id, admin.id).await?;
@@ -668,7 +667,7 @@ async fn rule_8_personal_expenses_are_blocked_for_societies_and_allowed_for_pf(
 async fn rule_8_book_excludes_personal_transfer_and_third_party_categories_and_exports_csv(
     app: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, _, _, _) = setup(&app).await?;
+    let (firm, admin, _, _, _) = setup().await?;
     query!("UPDATE firms SET legal_form = 'autonomo_pf', tax_regime = 'carne_leao' WHERE id = {firm.id}")
         .update()
         .await?;
@@ -751,7 +750,7 @@ async fn rule_8_book_excludes_personal_transfer_and_third_party_categories_and_e
 /// Rule 7: only administrators receive finance permissions by default; every route checks them and foreign ids return 404.
 #[laravel::test]
 async fn finance_permissions_and_cross_firm_ids_are_enforced(app: Application) -> laravel::Result<()> {
-    let (firm, admin, autonomous, supervised, collaborator) = setup(&app).await?;
+    let (firm, admin, autonomous, supervised, collaborator) = setup().await?;
     let account_id = account(firm.id, "Conta de RBAC", 0).await?;
     let category = category_id(firm.id, "honorarios_contratuais").await?;
     let member = member_id(firm.id, admin.id).await?;
@@ -923,7 +922,7 @@ async fn finance_permissions_and_cross_firm_ids_are_enforced(app: Application) -
 /// Rule 22 audit: activity metadata contains the entry kind and ids only, never cents or description text.
 #[laravel::test]
 async fn rule_22_activity_metadata_excludes_money_and_descriptions(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _, _) = setup(&app).await?;
+    let (firm, admin, _, _, _) = setup().await?;
     let account_id = account(firm.id, "Conta", 0).await?;
     let category_id = category_id(firm.id, "honorarios_contratuais").await?;
     app.post("/erp/financeiro/lancamentos")
@@ -946,8 +945,8 @@ async fn rule_22_activity_metadata_excludes_money_and_descriptions(app: Applicat
 
 /// Rule 22: failed finance audit inserts roll back account, category and fiscal-profile writes.
 #[laravel::test]
-async fn rule_22_finance_settings_roll_back_when_audit_fails(app: Application) -> laravel::Result<()> {
-    let (firm, _admin, _, _, _) = setup(&app).await?;
+async fn rule_22_finance_settings_roll_back_when_audit_fails(_: Application) -> laravel::Result<()> {
+    let (firm, _admin, _, _, _) = setup().await?;
     let invalid_actor = i64::MAX;
     let initial_accounts = query!("SELECT count(*) FROM finance_accounts WHERE firm_id = {firm.id}")
         .scalar::<i64>()
@@ -1056,7 +1055,7 @@ async fn rule_22_finance_settings_roll_back_when_audit_fails(app: Application) -
 
 /// Rule 20 model: each newly created firm receives its own stable set of finance categories.
 #[laravel::test]
-async fn rule_20_new_firms_seed_categories_by_firm(_app: Application) -> laravel::Result<()> {
+async fn rule_20_new_firms_seed_categories_by_firm(_: Application) -> laravel::Result<()> {
     let one = Firm::factory().create().await?;
     let two = Firm::factory().create().await?;
     let count = query!("SELECT count(*) FROM finance_categories WHERE firm_id = {one.id}")
@@ -1087,7 +1086,7 @@ async fn rule_20_new_firms_seed_categories_by_firm(_app: Application) -> laravel
 /// Rule 21: the HTTP settings route forces PF to caixa even when a stale competence value is submitted.
 #[laravel::test]
 async fn rule_21_http_settings_forces_cash_recognition_for_pf(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _, _) = setup(&app).await?;
+    let (firm, admin, _, _, _) = setup().await?;
     app.patch("/erp/financeiro/configuracoes")
         .acting_as(&admin)
         .json(json!({
@@ -1141,7 +1140,7 @@ async fn rule_20_pt_br_parser_and_large_cents_are_exact(app: Application) -> lar
         Some(9_007_199_254_740_993)
     );
 
-    let (firm, admin, _, _, _) = setup(&app).await?;
+    let (firm, admin, _, _, _) = setup().await?;
     account(firm.id, "Saldo acima de 2^53", 9_007_199_254_740_993).await?;
     app.get(PATH)
         .acting_as(&admin)
@@ -1159,7 +1158,7 @@ async fn rule_20_csv_formula_prefixes_are_neutralized(app: Application) -> larav
     for prefix in ['=', '+', '-', '@', '\t', '\r'] {
         assert_eq!(csv_text_cell(&format!("{prefix}value")), format!("\"'{prefix}value\""));
     }
-    let (firm, admin, _, _, _) = setup(&app).await?;
+    let (firm, admin, _, _, _) = setup().await?;
     let account_id = account(firm.id, "Conta CSV", 0).await?;
     let member = member_id(firm.id, admin.id).await?;
     let category_id = finance::create_category(firm.id, "formula", "=2+2", "receita", admin.id).await?;
@@ -1191,7 +1190,7 @@ async fn rule_20_csv_formula_prefixes_are_neutralized(app: Application) -> larav
 /// Rules 20 and 22: inactive accounts cannot receive entries or participate in transfers, even through SQL.
 #[laravel::test]
 async fn rule_20_inactive_accounts_reject_entry_and_transfer(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, supervised, _) = setup(&app).await?;
+    let (firm, admin, _, supervised, _) = setup().await?;
     let inactive = account(firm.id, "Inativa", 0).await?;
     let active = account(firm.id, "Ativa", 0).await?;
     let category = category_id(firm.id, "honorarios_contratuais").await?;
@@ -1298,8 +1297,8 @@ async fn rule_20_inactive_accounts_reject_entry_and_transfer(app: Application) -
 
 /// Rule 20: the reserved transfer nature and default category codes stay immutable.
 #[laravel::test]
-async fn rule_20_transfer_nature_and_seeded_codes_are_immutable(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _, _) = setup(&app).await?;
+async fn rule_20_transfer_nature_and_seeded_codes_are_immutable(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _, _) = setup().await?;
     let transfer = category_id(firm.id, "transferencia_contas").await?;
     let default = category_id(firm.id, "software").await?;
     assert!(
@@ -1350,8 +1349,8 @@ async fn rule_20_transfer_nature_and_seeded_codes_are_immutable(app: Application
 
 /// Rule 23: merging a CRM contact reassigns its finance link while preserving the append-only entry.
 #[laravel::test]
-async fn rule_23_contact_merge_moves_finance_entry_link(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _, _) = setup(&app).await?;
+async fn rule_23_contact_merge_moves_finance_entry_link(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _, _) = setup().await?;
     let source = create!(Contact::factory() { firm_id: firm.id, name: "Contato origem" }).await?;
     let target = create!(Contact::factory() { firm_id: firm.id, name: "Contato destino" }).await?;
     let account_id = account(firm.id, "Conta CRM", 0).await?;
@@ -1392,8 +1391,8 @@ async fn rule_23_contact_merge_moves_finance_entry_link(app: Application) -> lar
 
 /// Rule 23 and LGPD art. 16, I: lead erasure waits for the shared financial retention date.
 #[laravel::test]
-async fn rule_23_erasing_lead_keeps_finance_entry_and_removes_link(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _, _) = setup(&app).await?;
+async fn rule_23_erasing_lead_keeps_finance_entry_and_removes_link(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _, _) = setup().await?;
     let lead = create!(Contact::factory() { firm_id: firm.id, name: "Lead para eliminar" }).await?;
     query!(
         "INSERT INTO opportunities(firm_id,contact_id,title,stage_id,status,lost_at,loss_reason)
@@ -1446,7 +1445,7 @@ async fn rule_23_erasing_lead_keeps_finance_entry_and_removes_link(app: Applicat
 /// Rule 7 and the sealed-case view policy: hidden linked cases return 404 on write and display no identifier on reads.
 #[laravel::test]
 async fn rule_7_finance_links_obey_sealed_case_visibility(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, supervised, _) = setup(&app).await?;
+    let (firm, admin, _, supervised, _) = setup().await?;
     grant_permission(firm.id, supervised.id, "finance.view").await?;
     grant_permission(firm.id, supervised.id, "finance.manage").await?;
     let mut legal_case = create!(LegalCase::factory() {
@@ -1538,8 +1537,8 @@ async fn rule_7_finance_links_obey_sealed_case_visibility(app: Application) -> l
 }
 
 #[laravel::test]
-async fn reserved_client_and_sucumbencia_liabilities_reject_manual_entries(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _, _) = setup(&app).await?;
+async fn reserved_client_and_sucumbencia_liabilities_reject_manual_entries(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _, _) = setup().await?;
     let account_id = account(firm.id, "Conta de categoria reservada", 0).await?;
     let member = member_id(firm.id, admin.id).await?;
     for code in [
@@ -1594,8 +1593,8 @@ async fn reserved_client_and_sucumbencia_liabilities_reject_manual_entries(app: 
 
 /// Rules 20 and 22: direct SQL cannot create an ungrouped transfer or an invalid transfer pair.
 #[laravel::test]
-async fn rule_22_database_rejects_invalid_transfer_groups(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _, _) = setup(&app).await?;
+async fn rule_22_database_rejects_invalid_transfer_groups(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _, _) = setup().await?;
     let from = account(firm.id, "Origem SQL", 0).await?;
     let to = account(firm.id, "Destino SQL", 0).await?;
     let member = member_id(firm.id, admin.id).await?;
@@ -1719,8 +1718,8 @@ async fn rule_22_database_rejects_invalid_transfer_groups(app: Application) -> l
 
 /// Rules 20 and 22: the unique transfer-leg constraint prevents concurrent reuse of a group UUID.
 #[laravel::test]
-async fn rule_22_concurrent_transfer_group_reuse_has_one_winner(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _, _) = setup(&app).await?;
+async fn rule_22_concurrent_transfer_group_reuse_has_one_winner(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _, _) = setup().await?;
     let from = account(firm.id, "Origem concorrente", 0).await?;
     let to = account(firm.id, "Destino concorrente", 0).await?;
     let member = member_id(firm.id, admin.id).await?;
@@ -1754,8 +1753,8 @@ async fn rule_22_concurrent_transfer_group_reuse_has_one_winner(app: Application
 
 /// Rules 20 and 22: reversals preserve category, account and cents, and long reasons are rejected by the database.
 #[laravel::test]
-async fn rule_22_database_rejects_mismatched_reversals(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _, _) = setup(&app).await?;
+async fn rule_22_database_rejects_mismatched_reversals(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _, _) = setup().await?;
     let first = account(firm.id, "Conta original", 0).await?;
     let second = account(firm.id, "Conta diversa", 0).await?;
     let member = member_id(firm.id, admin.id).await?;
@@ -1806,8 +1805,8 @@ async fn rule_22_database_rejects_mismatched_reversals(app: Application) -> lara
 
 /// Rule 22: simultaneous reversals serialize on the original entry and exactly one may commit.
 #[laravel::test]
-async fn rule_22_simultaneous_reversals_have_one_winner(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _, _) = setup(&app).await?;
+async fn rule_22_simultaneous_reversals_have_one_winner(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _, _) = setup().await?;
     let account_id = account(firm.id, "Conta concorrente", 0).await?;
     let member = member_id(firm.id, admin.id).await?;
     let original = entry(
@@ -1857,8 +1856,8 @@ async fn rule_22_simultaneous_reversals_have_one_winner(app: Application) -> lar
 
 /// Rules 8 and 20: concurrent category nature changes and entries cannot both commit across the lock boundary.
 #[laravel::test]
-async fn rule_8_category_change_and_entry_race_is_serialized(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _, _) = setup(&app).await?;
+async fn rule_8_category_change_and_entry_race_is_serialized(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _, _) = setup().await?;
     let account_id = account(firm.id, "Conta concorrência", 0).await?;
     let member = member_id(firm.id, admin.id).await?;
     let category_id =

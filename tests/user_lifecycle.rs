@@ -2,7 +2,6 @@ use app::mail::MemberInviteMail;
 use app::models::agent_runtime::{AgentRun, AgentSession, RUN_STATUS_CANCELLED, RUN_STATUS_QUEUED};
 use app::models::profile::{MEMBER_STATUS_ACTIVE, MEMBER_STATUS_INVITED, MEMBER_STATUS_SUSPENDED};
 use app::models::{Contact, Firm, FirmUser, LegalCase, Profile, User};
-use app::seeders;
 use app::services::sod::{self, SodRule};
 use app::services::user_lifecycle;
 use laravel::db;
@@ -10,9 +9,7 @@ use laravel::model::create;
 use laravel::testing::prelude::*;
 use sha2::Digest;
 
-async fn setup(app: &Application) -> laravel::Result<(Firm, Firm, User, User, User, Profile, Profile)> {
-    app.seed(seeders::database).await;
-
+async fn setup() -> laravel::Result<(Firm, Firm, User, User, User, Profile, Profile)> {
     let firm_a = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()
@@ -68,7 +65,7 @@ async fn setup(app: &Application) -> laravel::Result<(Firm, Firm, User, User, Us
 
 #[laravel::test]
 async fn lifecycle_invite_resend_cancel_accept_and_expiry(app: Application) -> laravel::Result<()> {
-    let (firm_a, _firm_b, admin_a, _autonomous_a, _admin_b, _admin_prof, autonomous_prof) = setup(&app).await?;
+    let (firm_a, _firm_b, admin_a, _autonomous_a, _admin_b, _admin_prof, autonomous_prof) = setup().await?;
     let mail = laravel::mail::fake();
 
     // Invite via HTTP
@@ -220,7 +217,7 @@ async fn lifecycle_invite_resend_cancel_accept_and_expiry(app: Application) -> l
 
 #[laravel::test]
 async fn suspend_reactivate_last_admin_self_and_instant_revocation(app: Application) -> laravel::Result<()> {
-    let (firm_a, _firm_b, admin_a, autonomous_a, admin_b, _admin_prof, _autonomous_prof) = setup(&app).await?;
+    let (firm_a, _firm_b, admin_a, autonomous_a, admin_b, _admin_prof, _autonomous_prof) = setup().await?;
     let admin_a_m = FirmUser::active_in_firm(admin_a.id, firm_a.id).await?.unwrap();
     let autonomous_m = FirmUser::active_in_firm(autonomous_a.id, firm_a.id).await?.unwrap();
 
@@ -335,7 +332,7 @@ async fn suspend_reactivate_last_admin_self_and_instant_revocation(app: Applicat
 
 #[laravel::test]
 async fn sod_rules_overrides_and_profile_save_warning(app: Application) -> laravel::Result<()> {
-    let (firm_a, _firm_b, admin_a, autonomous_a, admin_b, admin_prof, _autonomous_prof) = setup(&app).await?;
+    let (firm_a, _firm_b, admin_a, autonomous_a, admin_b, admin_prof, _autonomous_prof) = setup().await?;
 
     // Static check at profile-save time warns when Administrator profile holds both sides of SoD pairs
     let auto_m = FirmUser::active_in_firm(autonomous_a.id, firm_a.id).await?.unwrap();
@@ -477,7 +474,7 @@ async fn sod_rules_overrides_and_profile_save_warning(app: Application) -> larav
 
 #[laravel::test]
 async fn access_review_dormant_detection_confirm_and_csv(app: Application) -> laravel::Result<()> {
-    let (firm_a, _firm_b, admin_a, autonomous_a, _admin_b, _admin_prof, _autonomous_prof) = setup(&app).await?;
+    let (firm_a, _firm_b, admin_a, autonomous_a, _admin_b, _admin_prof, _autonomous_prof) = setup().await?;
     let auto_m = FirmUser::active_in_firm(autonomous_a.id, firm_a.id).await?.unwrap();
 
     // Set autonomous_a last_accessed_at to 100 days ago
@@ -523,7 +520,7 @@ async fn access_review_dormant_detection_confirm_and_csv(app: Application) -> la
 
 #[laravel::test]
 async fn existing_account_invite_prevents_takeover_and_throttles(app: Application) -> laravel::Result<()> {
-    let (_firm_a, firm_b, _admin_a, autonomous_a, admin_b, _admin_prof, autonomous_prof) = setup(&app).await?;
+    let (_firm_a, firm_b, _admin_a, autonomous_a, admin_b, _admin_prof, autonomous_prof) = setup().await?;
     let mail = laravel::mail::fake();
 
     // Invite existing verified user (autonomous_a) to firm_b
@@ -616,7 +613,7 @@ async fn invite_token_for(
 
 #[laravel::test]
 async fn existing_account_invite_accept_honours_the_login_lockout(app: Application) -> laravel::Result<()> {
-    let (_firm_a, firm_b, _admin_a, autonomous_a, admin_b, _admin_prof, autonomous_prof) = setup(&app).await?;
+    let (_firm_a, firm_b, _admin_a, autonomous_a, admin_b, _admin_prof, autonomous_prof) = setup().await?;
     let token = invite_token_for(&app, &admin_b, &autonomous_a, &autonomous_prof).await?;
 
     // Five wrong passwords lock this client out for the account; the right password is then refused too.
@@ -638,7 +635,7 @@ async fn existing_account_invite_accept_honours_the_login_lockout(app: Applicati
 
 #[laravel::test]
 async fn existing_account_invite_accept_goes_through_the_two_factor_challenge(app: Application) -> laravel::Result<()> {
-    let (_firm_a, firm_b, _admin_a, autonomous_a, admin_b, _admin_prof, autonomous_prof) = setup(&app).await?;
+    let (_firm_a, firm_b, _admin_a, autonomous_a, admin_b, _admin_prof, autonomous_prof) = setup().await?;
     let token = invite_token_for(&app, &admin_b, &autonomous_a, &autonomous_prof).await?;
 
     // The invitee has 2FA enabled.
@@ -678,7 +675,7 @@ async fn existing_account_invite_accept_goes_through_the_two_factor_challenge(ap
 
 #[laravel::test]
 async fn last_admin_demotion_sequential_lock_and_required_revision(app: Application) -> laravel::Result<()> {
-    let (_firm_a, firm_b, _admin_a, _autonomous_a, admin_b, admin_prof, _autonomous_prof) = setup(&app).await?;
+    let (_firm_a, firm_b, _admin_a, _autonomous_a, admin_b, admin_prof, _autonomous_prof) = setup().await?;
     let collab_prof = Profile::query()
         .filter(Profile::name.eq("Collaborator"))
         .first_or_fail()
@@ -744,7 +741,7 @@ async fn last_admin_demotion_sequential_lock_and_required_revision(app: Applicat
 
 #[laravel::test]
 async fn multi_firm_revocation_both_directions(app: Application) -> laravel::Result<()> {
-    let (firm_a, firm_b, admin_a, autonomous_a, _admin_b, _admin_prof, autonomous_prof) = setup(&app).await?;
+    let (firm_a, firm_b, admin_a, autonomous_a, _admin_b, _admin_prof, autonomous_prof) = setup().await?;
     let auto_m_a = FirmUser::active_in_firm(autonomous_a.id, firm_a.id).await?.unwrap();
     create!(FirmUser {
         firm_id: firm_b.id,
@@ -786,7 +783,7 @@ async fn multi_firm_revocation_both_directions(app: Application) -> laravel::Res
 
 #[laravel::test]
 async fn erasure_decision_and_client_funds_no_auth_sod(app: Application) -> laravel::Result<()> {
-    let (firm_a, _firm_b, admin_a, autonomous_a, _admin_b, _admin_prof, _autonomous_prof) = setup(&app).await?;
+    let (firm_a, _firm_b, admin_a, autonomous_a, _admin_b, _admin_prof, _autonomous_prof) = setup().await?;
 
     // ErasureRequestDecide SoD
     let case_a = create!(LegalCase::factory() {

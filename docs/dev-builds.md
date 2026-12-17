@@ -44,6 +44,15 @@ All files in `tests/` are modules of one test target, `integration` (`tests/main
 - Run one test: add its name after the module, e.g. `agenda::the_board_requires_agenda_view`.
 - A new test file needs a `mod <file>;` line in `tests/main.rs`. Shared helpers live in `tests/common/` and are declared once there; use them with `use crate::common::<helper>;`.
 
+## Seeded test databases
+
+`src/testing.rs` calls `seed_once(crate::seeders::database)`: each test database copy is seeded once when it is built (after each recompile), and every test starts with the demo firm, users, profiles, permissions and court calendar in place. Before, most tests ran that seeder themselves, about 270 ms each, which was 80% of the integration run.
+
+- Don't call `app.seed(seeders::database)` in a test: it is skipped anyway.
+- A test that needs a table without the seeded rows deletes them at its start (see `tests/tjsp_calendar_import.rs`); the deletion rolls back with the test.
+- Reuse seeded rows (firm `gammaro-goncalves`, the TJSP/TRF3/TRT2/STF/STJ courts) instead of creating duplicates.
+- A test that only needs the database scope takes `_: Application`.
+
 ## Measured on this machine (16 cores, 31 GB RAM, 2026-12-17)
 
 | | Before: 92 test binaries | After: one test binary |
@@ -52,6 +61,7 @@ All files in `tests/` are modules of one test target, `integration` (`tests/main
 | Rebuild after a one-line change in `src/` | not measured | 68 s to 111 s (machine under other load), about 4 GB peak RAM |
 | Build directory size | 172 GB (accumulated across worktrees and toolchains) | 6.6 GB |
 | Full test run (1276 tests) | about 21 min including the build | 2 to 4 min |
+| Integration tests only, 2 threads | 209 s with per-test seeding | 91 s with `seed_once` |
 | `clippy --all-targets` (warm) | not measured | 32 s |
 | Second worktree, cold | waits on the first worktree's lock | 157 s, 98.8% of crates from kache |
 

@@ -6,7 +6,6 @@ use std::sync::Arc;
 
 use app::config::filesystems::VAULT_DISK;
 use app::models::{Contact, Firm, LegalCase, SignatureRequest, User, VaultDocument};
-use app::seeders;
 use app::services::lgpd_requests::export::build_contact_export_package;
 use app::services::retention::with_erasure;
 use app::services::signing::{self, FakeSigner, NewSigner, ProviderState, Signer, SignerOverride, sha256_hex};
@@ -30,8 +29,7 @@ async fn user_by_email(email: &str) -> laravel::Result<User> {
     User::query().filter(User::email.eq(email)).first_or_fail().await
 }
 
-async fn fixture(app: &Application) -> laravel::Result<Fixture> {
-    app.seed(seeders::database).await;
+async fn fixture() -> laravel::Result<Fixture> {
     Ok(Fixture {
         firm: Firm::query()
             .filter(Firm::slug.eq("gammaro-goncalves"))
@@ -118,9 +116,9 @@ async fn send_pending(
 
 #[laravel::test]
 async fn send_pins_the_reviewed_bytes_and_stores_only_a_hash_of_the_callback_secret(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
     let doc = approved_pdf(f.firm.id, f.admin.id, "Contrato de honorários", PDF).await?;
     let fake = FakeSigner::new();
@@ -158,7 +156,7 @@ async fn send_pins_the_reviewed_bytes_and_stores_only_a_hash_of_the_callback_sec
 
 #[laravel::test]
 async fn a_wrong_digest_or_a_stale_revision_sends_nothing(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
     let doc = approved_pdf(f.firm.id, f.admin.id, "Procuração", PDF).await?;
     let fake = FakeSigner::new();
@@ -215,7 +213,7 @@ async fn a_wrong_digest_or_a_stale_revision_sends_nothing(app: Application) -> l
 
 #[laravel::test]
 async fn sigiloso_confidencial_and_sealed_case_documents_are_plain_not_found(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
     let sigiloso = approved_pdf(f.firm.id, f.admin.id, "Documento sigiloso", PDF).await?;
     db::query!("UPDATE vault_documents SET confidentiality_level = 'sigiloso' WHERE id = {sigiloso.id}")
@@ -253,7 +251,7 @@ async fn sigiloso_confidencial_and_sealed_case_documents_are_plain_not_found(app
 async fn only_approved_pdfs_start_a_request_and_members_without_the_permission_are_refused(
     app: Application,
 ) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
     let doc = approved_pdf(f.firm.id, f.admin.id, "Contrato arquivado", PDF).await?;
     db::query!("UPDATE vault_documents SET lifecycle_state = 'arquivado' WHERE id = {doc.id}")
@@ -282,7 +280,7 @@ async fn only_approved_pdfs_start_a_request_and_members_without_the_permission_a
 
 #[laravel::test]
 async fn a_forged_secret_and_an_unknown_reference_get_the_same_not_found(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
     let doc = approved_pdf(f.firm.id, f.admin.id, "Contrato", PDF).await?;
     let fake = FakeSigner::new();
@@ -309,7 +307,7 @@ async fn a_forged_secret_and_an_unknown_reference_get_the_same_not_found(app: Ap
 
 #[laravel::test]
 async fn a_signed_callback_attaches_a_new_version_and_replays_change_nothing(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
     let doc = approved_pdf(f.firm.id, f.admin.id, "Contrato assinado", PDF).await?;
     let fake = FakeSigner::new();
@@ -370,8 +368,8 @@ async fn a_signed_callback_attaches_a_new_version_and_replays_change_nothing(app
 }
 
 #[laravel::test]
-async fn a_refusal_is_terminal_and_keeps_the_document_approved(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+async fn a_refusal_is_terminal_and_keeps_the_document_approved(_: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
     let doc = approved_pdf(f.firm.id, f.admin.id, "Contrato recusado", PDF).await?;
     let fake = FakeSigner::new();
@@ -388,9 +386,9 @@ async fn a_refusal_is_terminal_and_keeps_the_document_approved(app: Application)
 
 #[laravel::test]
 async fn a_document_changed_while_signing_fails_the_request_and_attaches_nothing(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
     let doc = approved_pdf(f.firm.id, f.admin.id, "Contrato alterado", PDF).await?;
     let fake = FakeSigner::new();
@@ -410,9 +408,9 @@ async fn a_document_changed_while_signing_fails_the_request_and_attaches_nothing
 
 #[laravel::test]
 async fn cancel_checks_the_revision_and_a_cancelled_request_cannot_be_cancelled_again(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
     let doc = approved_pdf(f.firm.id, f.admin.id, "Contrato a cancelar", PDF).await?;
     let id = signing::create(f.firm.id, f.admin.id, doc.id, &signers()).await?;
@@ -432,8 +430,8 @@ async fn cancel_checks_the_revision_and_a_cancelled_request_cannot_be_cancelled_
 }
 
 #[laravel::test]
-async fn erasure_merge_export_and_member_removal_cover_the_signature_records(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+async fn erasure_merge_export_and_member_removal_cover_the_signature_records(_: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
     let doc = approved_pdf(f.firm.id, f.admin.id, "Contrato com signatário", PDF).await?;
     let contact = create!(Contact::factory() { firm_id: f.firm.id, name: "Maria Signatária" }).await?;
@@ -477,7 +475,7 @@ async fn erasure_merge_export_and_member_removal_cover_the_signature_records(app
 
 #[laravel::test]
 async fn the_page_loads_for_managers_and_for_read_only_members(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
     let doc = approved_pdf(f.firm.id, f.admin.id, "Contrato visível", PDF).await?;
     let fake = FakeSigner::new();
@@ -494,9 +492,9 @@ async fn the_page_loads_for_managers_and_for_read_only_members(app: Application)
 }
 
 #[laravel::test]
-async fn a_document_with_an_open_request_is_frozen_until_the_request_ends(app: Application) -> laravel::Result<()> {
+async fn a_document_with_an_open_request_is_frozen_until_the_request_ends(_: Application) -> laravel::Result<()> {
     use app::services::ged::{self, TransitionInput};
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
     let doc = approved_pdf(f.firm.id, f.admin.id, "Contrato congelado", PDF).await?;
     let id = signing::create(f.firm.id, f.admin.id, doc.id, &signers()).await?;
@@ -565,8 +563,8 @@ async fn a_document_with_an_open_request_is_frozen_until_the_request_ends(app: A
 }
 
 #[laravel::test]
-async fn signers_are_linked_to_the_firms_contact_with_the_same_email(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+async fn signers_are_linked_to_the_firms_contact_with_the_same_email(_: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
     let doc = approved_pdf(f.firm.id, f.admin.id, "Contrato vinculado", PDF).await?;
     let contact = create!(Contact::factory() { firm_id: f.firm.id, name: "Maria Contato", email: Some("Maria.Silva@Example.com.br".to_string()) }).await?;
@@ -625,8 +623,8 @@ async fn signers_are_linked_to_the_firms_contact_with_the_same_email(app: Applic
 }
 
 #[laravel::test]
-async fn a_request_stuck_in_sending_can_be_cancelled_or_swept_only_when_stale(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+async fn a_request_stuck_in_sending_can_be_cancelled_or_swept_only_when_stale(_: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
     let _disk = storage::fake(VAULT_DISK)?;
     let doc = approved_pdf(f.firm.id, f.admin.id, "Contrato preso", PDF).await?;
     let id = signing::create(f.firm.id, f.admin.id, doc.id, &signers()).await?;

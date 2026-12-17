@@ -9,7 +9,6 @@ use app::models::{
     ActivityLog, Deadline, DeadlineReview, Firm, FirmUser, LegalCase, MemberOabRegistration, Profile, Publication,
     PublicationDeadline, PublicationReview, User,
 };
-use app::seeders;
 use app::services::publications::FakePublicationSource;
 use app::services::publications::import::{ImportPlan, import_for_firm};
 use laravel::model::{create, update};
@@ -41,8 +40,6 @@ async fn user(email: &str) -> laravel::Result<User> {
 
 /// Firm A imports the matched fixture item and creates a deadline from it through the publication inbox.
 async fn world(app: &Application) -> laravel::Result<World> {
-    app.seed(seeders::database).await;
-
     let firm_a = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first()

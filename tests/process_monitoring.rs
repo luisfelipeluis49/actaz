@@ -7,7 +7,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use app::models::{Contact, Firm, FirmUser, LegalCase, Profile, User};
-use app::seeders;
 use app::services::lgpd_requests::export::build_contact_export_package;
 use app::services::process_monitoring::{
     self, FakeProcessDataSource, Handling, ProviderLimiter, REASON_RATE_LIMITED, REASON_UNAVAILABLE, RawMovement,
@@ -36,8 +35,7 @@ async fn user_by_email(email: &str) -> laravel::Result<User> {
     User::query().filter(User::email.eq(email)).first_or_fail().await
 }
 
-async fn world(app: &Application) -> laravel::Result<World> {
-    app.seed(seeders::database).await;
+async fn world() -> laravel::Result<World> {
     Ok(World {
         firm: Firm::query()
             .filter(Firm::slug.eq("gammaro-goncalves"))
@@ -110,8 +108,8 @@ async fn notifications(user_id: i64) -> laravel::Result<Vec<(String, String)>> {
 // --- Enabling ---------------------------------------------------------------------------------------------------------
 
 #[laravel::test]
-async fn enabling_seals_the_cnj_and_is_an_atomic_upsert(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+async fn enabling_seals_the_cnj_and_is_an_atomic_upsert(_: Application) -> laravel::Result<()> {
+    let w = world().await?;
     let legal_case = case(&w, CASE_NUMBER, &w.lawyer).await?;
 
     let id = process_monitoring::enable(w.firm.id, w.admin.id, &legal_case, "fake").await?;
@@ -152,8 +150,8 @@ async fn enabling_seals_the_cnj_and_is_an_atomic_upsert(app: Application) -> lar
 }
 
 #[laravel::test]
-async fn extrajudicial_and_unnumbered_cases_cannot_be_monitored(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+async fn extrajudicial_and_unnumbered_cases_cannot_be_monitored(_: Application) -> laravel::Result<()> {
+    let w = world().await?;
     let unnumbered = create!(LegalCase::factory() { firm_id: w.firm.id, title: "Sem número" }).await?;
     assert!(
         process_monitoring::enable(w.firm.id, w.admin.id, &unnumbered, "fake")
@@ -172,8 +170,8 @@ async fn extrajudicial_and_unnumbered_cases_cannot_be_monitored(app: Application
 // --- The daily sweep ------------------------------------------------------------------------------------------------
 
 #[laravel::test]
-async fn the_sweep_upserts_idempotently_and_notifies_only_new_movements(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+async fn the_sweep_upserts_idempotently_and_notifies_only_new_movements(_: Application) -> laravel::Result<()> {
+    let w = world().await?;
     let legal_case = case(&w, CASE_NUMBER, &w.lawyer).await?;
     let id = process_monitoring::enable(w.firm.id, w.admin.id, &legal_case, "fake").await?;
     let fake = FakeProcessDataSource::new();
@@ -226,8 +224,8 @@ async fn the_sweep_upserts_idempotently_and_notifies_only_new_movements(app: App
 }
 
 #[laravel::test]
-async fn the_provider_receives_only_the_cnj_number_and_the_court(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+async fn the_provider_receives_only_the_cnj_number_and_the_court(_: Application) -> laravel::Result<()> {
+    let w = world().await?;
     let legal_case = case(&w, CASE_NUMBER, &w.lawyer).await?;
     process_monitoring::enable(w.firm.id, w.admin.id, &legal_case, "fake").await?;
     let fake = FakeProcessDataSource::new();
@@ -241,8 +239,8 @@ async fn the_provider_receives_only_the_cnj_number_and_the_court(app: Applicatio
 }
 
 #[laravel::test]
-async fn movement_text_is_sealed_at_rest(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+async fn movement_text_is_sealed_at_rest(_: Application) -> laravel::Result<()> {
+    let w = world().await?;
     let legal_case = case(&w, CASE_NUMBER, &w.lawyer).await?;
     let id = process_monitoring::enable(w.firm.id, w.admin.id, &legal_case, "fake").await?;
     let fake = FakeProcessDataSource::new();
@@ -262,8 +260,8 @@ async fn movement_text_is_sealed_at_rest(app: Application) -> laravel::Result<()
 }
 
 #[laravel::test]
-async fn failures_store_a_code_only_and_the_sweep_continues(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+async fn failures_store_a_code_only_and_the_sweep_continues(_: Application) -> laravel::Result<()> {
+    let w = world().await?;
     let first = case(&w, CASE_NUMBER, &w.lawyer).await?;
     let second = case(&w, OTHER_CASE_NUMBER, &w.lawyer).await?;
     let a = process_monitoring::enable(w.firm.id, w.admin.id, &first, "fake").await?;
@@ -300,8 +298,8 @@ async fn failures_store_a_code_only_and_the_sweep_continues(app: Application) ->
 }
 
 #[laravel::test]
-async fn the_first_429_ends_the_run_and_pauses_the_provider(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+async fn the_first_429_ends_the_run_and_pauses_the_provider(_: Application) -> laravel::Result<()> {
+    let w = world().await?;
     let first = case(&w, CASE_NUMBER, &w.lawyer).await?;
     let second = case(&w, OTHER_CASE_NUMBER, &w.lawyer).await?;
     process_monitoring::enable(w.firm.id, w.admin.id, &first, "fake").await?;
@@ -329,8 +327,8 @@ async fn the_first_429_ends_the_run_and_pauses_the_provider(app: Application) ->
 }
 
 #[laravel::test]
-async fn inactive_monitors_and_other_providers_are_skipped(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+async fn inactive_monitors_and_other_providers_are_skipped(_: Application) -> laravel::Result<()> {
+    let w = world().await?;
     let first = case(&w, CASE_NUMBER, &w.lawyer).await?;
     let second = case(&w, OTHER_CASE_NUMBER, &w.lawyer).await?;
     let a = process_monitoring::enable(w.firm.id, w.admin.id, &first, "fake").await?;
@@ -347,7 +345,7 @@ async fn inactive_monitors_and_other_providers_are_skipped(app: Application) -> 
 }
 
 #[laravel::test]
-async fn without_a_configured_key_monitoring_is_disabled(_app: Application) -> laravel::Result<()> {
+async fn without_a_configured_key_monitoring_is_disabled(_: Application) -> laravel::Result<()> {
     let laravel_config = laravel::config();
     let config = laravel_config.section::<app::config::services::ProcessMonitoring>();
     let none = process_monitoring::ProcessSourceOverride::default();
@@ -361,7 +359,7 @@ async fn without_a_configured_key_monitoring_is_disabled(_app: Application) -> l
 async fn a_sealed_case_is_not_monitored_and_stays_hidden_from_users_outside_its_allow_list(
     app: Application,
 ) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     let mut sealed = case(&w, CASE_NUMBER, &w.lawyer).await?;
     // Monitored while still public: baseline, then one new movement for the admin.
     let id = process_monitoring::enable(w.firm.id, w.admin.id, &sealed, "fake").await?;
@@ -445,7 +443,7 @@ async fn a_sealed_case_is_not_monitored_and_stays_hidden_from_users_outside_its_
 
 #[laravel::test]
 async fn another_firms_admin_gets_a_404_for_every_route(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     let legal_case = case(&w, CASE_NUMBER, &w.lawyer).await?;
     let id = process_monitoring::enable(w.firm.id, w.admin.id, &legal_case, "fake").await?;
     let fake = FakeProcessDataSource::new();
@@ -500,8 +498,8 @@ async fn another_firms_admin_gets_a_404_for_every_route(app: Application) -> lar
 // --- Stale tabs and the movement state machine --------------------------------------------------------------------------
 
 #[laravel::test]
-async fn movement_actions_check_the_revision_and_follow_the_one_way_machine(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+async fn movement_actions_check_the_revision_and_follow_the_one_way_machine(_: Application) -> laravel::Result<()> {
+    let w = world().await?;
     let legal_case = case(&w, CASE_NUMBER, &w.lawyer).await?;
     let id = process_monitoring::enable(w.firm.id, w.admin.id, &legal_case, "fake").await?;
     let fake = FakeProcessDataSource::new();
@@ -537,7 +535,7 @@ async fn movement_actions_check_the_revision_and_follow_the_one_way_machine(app:
 
 #[laravel::test]
 async fn pages_load_for_managers_only(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     let legal_case = case(&w, CASE_NUMBER, &w.lawyer).await?;
     app.get("/erp/juridico/monitoramento")
         .acting_as(&w.admin)
@@ -558,9 +556,9 @@ async fn pages_load_for_managers_only(app: Application) -> laravel::Result<()> {
 
 #[laravel::test]
 async fn export_includes_only_non_sealed_cases_and_member_removal_cuts_references(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     let contact = create!(Contact::factory() { firm_id: w.firm.id, name: "Maria Cliente" }).await?;
     let open = create!(LegalCase::factory() {
         firm_id: w.firm.id,
@@ -612,8 +610,8 @@ async fn export_includes_only_non_sealed_cases_and_member_removal_cuts_reference
 }
 
 #[laravel::test]
-async fn archiving_a_case_for_good_erases_its_monitor_and_movements(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+async fn archiving_a_case_for_good_erases_its_monitor_and_movements(_: Application) -> laravel::Result<()> {
+    let w = world().await?;
     let legal_case = case(&w, CASE_NUMBER, &w.lawyer).await?;
     let id = process_monitoring::enable(w.firm.id, w.admin.id, &legal_case, "fake").await?;
     let fake = FakeProcessDataSource::new();
@@ -658,7 +656,7 @@ fn with_previous_key() -> Application {
 async fn key_rotation_rewraps_the_cnj_and_the_movement_text(app: Application) -> laravel::Result<()> {
     use laravel::crypt::{Cipher, Encrypted, Encrypter};
 
-    let w = world(&app).await?;
+    let w = world().await?;
     let legal_case = case(&w, CASE_NUMBER, &w.lawyer).await?;
     let old = Encrypter::new("0123456789abcdef0123456789abcdef", Cipher::Aes256Cbc)?;
     let cnj = old.encrypt_string(CNJ_DIGITS)?;
@@ -750,8 +748,8 @@ fn llm_scanned_paths_never_touch_movements_and_the_module_has_no_llm_or_datajud_
 }
 
 #[laravel::test]
-async fn the_status_list_keeps_every_monitor_even_past_five_hundred_cases(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+async fn the_status_list_keeps_every_monitor_even_past_five_hundred_cases(_: Application) -> laravel::Result<()> {
+    let w = world().await?;
     // 505 newer-or-older filler cases the admin can see; the monitored case is the last one created.
     for index in 0..505 {
         create!(LegalCase::factory() { firm_id: w.firm.id, title: format!("Filler {index}") }).await?;

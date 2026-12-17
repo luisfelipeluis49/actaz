@@ -26,7 +26,7 @@ fn document(title: &str) -> NewDocument<'_> {
 /// does bind firm and object id. When the "AAD-bound column encryption" follow-up lands, parts (a) and (b)
 /// must change to assert that a ciphertext moved to another firm or column fails to decrypt.
 #[laravel::test]
-async fn current_behaviour_column_encryption_has_no_aad(_app: Application) -> laravel::Result<()> {
+async fn current_behaviour_column_encryption_has_no_aad(_: Application) -> laravel::Result<()> {
     column_ciphertext_is_not_bound_to_firm_or_column()?;
     vault_object_is_bound_to_firm_and_id().await
 }

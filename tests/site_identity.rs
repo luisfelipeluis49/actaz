@@ -1,6 +1,5 @@
 use app::models::firm::WebsiteTransferMechanism;
 use app::models::{ActivityLog, Firm, FirmUser, Profile, User};
-use app::seeders;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde_json::json;
@@ -54,7 +53,6 @@ fn app_with_gemini() -> Application {
 
 #[laravel::test(app = app_with_gemini)]
 async fn unconfigured_firm_blocks_all_site_intake_before_processing(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
     let mut firm = second_firm().await?;
 
     for path in ["/", "/contato", "/agendamento", "/privacidade"] {
@@ -145,7 +143,6 @@ async fn unconfigured_firm_blocks_all_site_intake_before_processing(app: Applica
 
 #[laravel::test(app = app_with_gemini)]
 async fn website_assistant_transfer_confirmation_is_firm_scoped_and_audited(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
     let mut firm_a = demo_firm().await?;
     let mut firm_b = second_firm().await?;
     let admin = demo_admin().await?;
@@ -293,7 +290,6 @@ async fn website_assistant_transfer_confirmation_is_firm_scoped_and_audited(app:
 async fn stale_identity_save_cannot_reenable_assistant_after_another_admin_disables_it(
     app: Application,
 ) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
     let firm = demo_firm().await?;
     let admin_a = demo_admin().await?;
     let admin_b = create!(User::factory() {
@@ -368,7 +364,6 @@ async fn stale_identity_save_cannot_reenable_assistant_after_another_admin_disab
 
 #[laravel::test]
 async fn only_current_firm_administrators_can_view_and_save_identity(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
     let other = second_firm().await?;
     let firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
@@ -507,7 +502,6 @@ async fn only_current_firm_administrators_can_view_and_save_identity(app: Applic
 
 #[laravel::test]
 async fn invalid_oab_sections_and_revocation_contacts_are_rejected(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
     let firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first()
@@ -561,7 +555,6 @@ fn production_app() -> Application {
 async fn production_public_routes_require_a_matching_domain_but_erp_uses_membership(
     app: Application,
 ) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
     second_firm().await?;
 
     for path in [
@@ -621,7 +614,6 @@ fn local_app() -> Application {
 
 #[laravel::test(app = local_app)]
 async fn local_site_normalizes_hosts_and_falls_back_to_the_demo_firm(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
     second_firm().await?;
 
     for host in ["SECOND.example.test.", "second.example.test.:8443"] {
@@ -645,7 +637,6 @@ async fn local_site_normalizes_hosts_and_falls_back_to_the_demo_firm(app: Applic
 async fn privacy_keeps_the_previously_published_channel_while_intake_is_closed(
     app: Application,
 ) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
     let mut demo = demo_firm().await?;
     update!(demo {
         public_site_identity: None
@@ -678,7 +669,6 @@ async fn privacy_keeps_the_previously_published_channel_while_intake_is_closed(
 async fn settings_cannot_remove_the_last_revocation_channel_for_existing_consents(
     app: Application,
 ) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
     let mut firm = demo_firm().await?;
     let admin = demo_admin().await?;
     let target = format!("{SETTINGS}/{}", firm.id);
@@ -755,7 +745,6 @@ async fn settings_cannot_remove_the_last_revocation_channel_for_existing_consent
 async fn stale_transfer_revision_rejects_assistant_enable_without_recording_or_sending(
     app: Application,
 ) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
     let firm = demo_firm().await?;
     let admin_a = demo_admin().await?;
     let admin_b = create!(User::factory() {
@@ -841,7 +830,6 @@ async fn stale_transfer_revision_rejects_assistant_enable_without_recording_or_s
 async fn clearing_transfer_destination_clears_privacy_disclosure_and_blocks_enable(
     app: Application,
 ) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
     let firm = demo_firm().await?;
     let admin = demo_admin().await?;
     let target = format!("{SETTINGS}/{}", firm.id);
@@ -910,7 +898,6 @@ async fn clearing_transfer_destination_clears_privacy_disclosure_and_blocks_enab
 
 #[laravel::test]
 async fn only_current_firm_administrators_can_toggle_website_assistant(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
     let firm = demo_firm().await?;
     let mut other = second_firm().await?;
     let admin = demo_admin().await?;
@@ -961,7 +948,6 @@ async fn only_current_firm_administrators_can_toggle_website_assistant(app: Appl
 
 #[laravel::test]
 async fn identity_settings_reject_unknown_keys(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
     let admin = demo_admin().await?;
     let firm = demo_firm().await?;
     let mut payload = settings();

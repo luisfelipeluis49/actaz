@@ -9,8 +9,7 @@ use laravel::time::civil::date;
 
 const PATH: &str = "/erp/crm/relatorios";
 
-async fn seed(app: &Application) -> laravel::Result<i64> {
-    app.seed(app::seeders::database).await;
+async fn seed() -> laravel::Result<i64> {
     Ok(Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()
@@ -120,7 +119,7 @@ async fn aggregate(firm_id: i64, row: Retained<'_>) -> laravel::Result<()> {
 /// LGPD arts. 6º, 12 and 16 IV; CED art. 42 IV (CRM rule 15).
 #[laravel::test]
 async fn reports_are_admin_only(app: Application) -> laravel::Result<()> {
-    seed(&app).await?;
+    seed().await?;
     app.get(PATH).await.assert_redirect();
     let admin = user("admin").await?;
     app.get(PATH)
@@ -139,7 +138,7 @@ async fn reports_are_admin_only(app: Application) -> laravel::Result<()> {
 /// Live opportunities and retained aggregates add up for the same dimensions (issue #38 spec item 2).
 #[laravel::test]
 async fn live_and_retained_rows_sum_per_dimension(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let admin = user("admin").await?;
     let admin_member = membership(firm_id, "admin").await?;
     let name = query!("SELECT name FROM users WHERE id = {admin.id}")
@@ -226,7 +225,7 @@ async fn live_and_retained_rows_sum_per_dimension(app: Application) -> laravel::
 /// The cohort is the creation month: created in January and won in March counts in January.
 #[laravel::test]
 async fn cohort_is_the_creation_month(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let admin = user("admin").await?;
     opportunity(
         firm_id,
@@ -260,7 +259,7 @@ async fn cohort_is_the_creation_month(app: Application) -> laravel::Result<()> {
 /// America/Sao_Paulo, so 2027-03-01 02:30 UTC is still February.
 #[laravel::test]
 async fn filters_narrow_and_month_bounds_are_inclusive(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let admin = user("admin").await?;
     for created in ["2027-02-28 12:00+00", "2027-03-01 02:30+00"] {
         opportunity(
@@ -326,7 +325,7 @@ async fn filters_narrow_and_month_bounds_are_inclusive(app: Application) -> lara
 /// same errors instead (standard Laravel validation behaviour for web requests).
 #[laravel::test]
 async fn invalid_filters_answer_422(app: Application) -> laravel::Result<()> {
-    seed(&app).await?;
+    seed().await?;
     let admin = user("admin").await?;
     for (query, field) in [
         ("de=2027-13&ate=2027-12", "de"),
@@ -354,7 +353,7 @@ async fn invalid_filters_answer_422(app: Application) -> laravel::Result<()> {
 /// Exactly 36 months is allowed, which is the longest report.
 #[laravel::test]
 async fn thirty_six_months_is_the_longest_range(app: Application) -> laravel::Result<()> {
-    seed(&app).await?;
+    seed().await?;
     let admin = user("admin").await?;
     app.get(format!("{PATH}?de=2025-01&ate=2027-12"))
         .acting_as(&admin)
@@ -379,7 +378,7 @@ fn conversion_rounds_half_up_and_is_null_without_outcomes() {
 /// membership no longer in the firm shows as removed.
 #[laravel::test]
 async fn lawyer_rows_cover_unassigned_and_removed_members(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let admin = user("admin").await?;
     opportunity(
         firm_id,
@@ -421,7 +420,7 @@ async fn lawyer_rows_cover_unassigned_and_removed_members(app: Application) -> l
 /// Firm isolation: another firm's live opportunities and retained aggregates never reach this report.
 #[laravel::test]
 async fn other_firms_are_never_counted(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let admin = user("admin").await?;
     let other = create!(Firm::factory() {}).await?.id;
     opportunity(
@@ -481,7 +480,7 @@ async fn other_firms_are_never_counted(app: Application) -> laravel::Result<()> 
 /// LGPD arts. 6º and 12; CED art. 42 IV.
 #[laravel::test]
 async fn contact_data_never_reaches_the_page(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let admin = user("admin").await?;
     let secret = create!(Contact::factory() {
         firm_id: firm_id,
@@ -558,7 +557,7 @@ async fn contact_data_never_reaches_the_page(app: Application) -> laravel::Resul
 /// Without `de` and `ate`, the report covers the last twelve months, including the current month.
 #[laravel::test]
 async fn defaults_to_the_last_twelve_months(app: Application) -> laravel::Result<()> {
-    seed(&app).await?;
+    seed().await?;
     let admin = user("admin").await?;
     let today = app::services::retention::today()?;
     let ate = format!("{:04}-{:02}", today.year(), today.month());
@@ -577,7 +576,7 @@ async fn defaults_to_the_last_twelve_months(app: Application) -> laravel::Result
 /// and the other firm's user name never appears. Removed rows merge into one row.
 #[laravel::test]
 async fn foreign_membership_ids_show_as_one_removed_row(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let admin = user("admin").await?;
     let other = create!(Firm::factory() {}).await?;
     let profile = Profile::query()
@@ -649,7 +648,7 @@ async fn foreign_membership_ids_show_as_one_removed_row(app: Application) -> lar
 /// erasure request).
 #[laravel::test]
 async fn retention_erasure_is_counted_once(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let admin = user("admin").await?;
     let admin_member = membership(firm_id, "admin").await?;
     let spec = |status: &'static str| Spec {

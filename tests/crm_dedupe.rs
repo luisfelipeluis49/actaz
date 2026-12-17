@@ -6,8 +6,7 @@ use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel::testing::{TestRequest, TestResponse};
 
-async fn seed(app: &Application) -> laravel::Result<i64> {
-    app.seed(app::seeders::database).await;
+async fn seed() -> laravel::Result<i64> {
     Ok(Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()
@@ -63,7 +62,7 @@ fn assert_public_responses_equal(a: &TestResponse, b: &TestResponse) {
 
 #[laravel::test]
 async fn duplicate_form_preserves_response_and_stores_evidence(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let first = submission(&app, "dedupe@example.test", "11999876543", "0").await;
     first.assert_redirect_back_without_errors();
     let victim = contact(firm_id, "dedupe@example.test").await?;
@@ -113,7 +112,7 @@ async fn duplicate_form_preserves_response_and_stores_evidence(app: Application)
 
 #[laravel::test]
 async fn chatbot_matches_phone_and_email_wins_over_phone(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let admin = member("admin").await?;
     submission(&app, "phone@example.test", "11999876543", "0")
         .await
@@ -183,7 +182,7 @@ async fn chatbot_matches_phone_and_email_wins_over_phone(app: Application) -> la
 
 #[laravel::test]
 async fn matching_is_tenant_scoped_and_excludes_ineligible_contacts(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let identity = Firm::find_or_fail(firm_id).await?.public_site_identity;
     let other = create!(Firm::factory() {
         domain: Some("second.example.test".to_owned()),
@@ -245,7 +244,7 @@ async fn matching_is_tenant_scoped_and_excludes_ineligible_contacts(app: Applica
 
 #[laravel::test]
 async fn simultaneous_submissions_create_one_lead(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let email = "parallel@example.test";
     let (first, second) = tokio::join!(
         Box::pin(async { submission(&app, email, "11999876543", "0").await }),
@@ -269,7 +268,7 @@ async fn simultaneous_submissions_create_one_lead(app: Application) -> laravel::
 
 #[laravel::test]
 async fn merge_moves_evidence_preserves_target_and_keeps_oldest_series(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let admin = member("admin").await?;
     submission(&app, "target@example.test", "11999876543", "0")
         .await
@@ -370,7 +369,7 @@ async fn merge_moves_evidence_preserves_target_and_keeps_oldest_series(app: Appl
 
 #[laravel::test]
 async fn merge_checks_firm_role_and_client_direction(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let other = create!(Firm::factory() {}).await?.id;
     let source = create!(Contact::factory() { firm_id: firm_id, contact_type: "client" })
         .await?
@@ -409,7 +408,7 @@ async fn merge_checks_firm_role_and_client_direction(app: Application) -> larave
 
 #[laravel::test]
 async fn merge_refuses_finance_records_and_names_the_blocking_kind(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let admin = member("admin").await?;
     let source = create!(Contact::factory() { firm_id, contact_type: "client", name: "Contato com fatura" })
         .await?
@@ -438,7 +437,7 @@ async fn merge_refuses_finance_records_and_names_the_blocking_kind(app: Applicat
 
 #[laravel::test]
 async fn merge_refuses_case_fee_agreements_and_names_the_blocking_kind(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let admin = member("admin").await?;
     let source = create!(Contact::factory() { firm_id, contact_type: "client", name: "Contato com acordo" })
         .await?
@@ -487,7 +486,7 @@ async fn merge_refuses_case_fee_agreements_and_names_the_blocking_kind(app: Appl
 
 #[laravel::test]
 async fn phone_match_records_consent_for_submitted_email(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let phone = "11999876543";
     submission(&app, "old@example.test", phone, "0")
         .await
@@ -528,7 +527,7 @@ async fn phone_match_records_consent_for_submitted_email(app: Application) -> la
 
 #[laravel::test]
 async fn won_opportunity_excludes_a_lead_with_an_open_opportunity(app: Application) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let email = "won@example.test";
     let phone = "11999876543";
     submission(&app, email, phone, "0")
@@ -558,7 +557,7 @@ async fn won_opportunity_excludes_a_lead_with_an_open_opportunity(app: Applicati
 async fn merge_moves_whatsapp_threads_messages_portal_access_and_capture_entries(
     app: Application,
 ) -> laravel::Result<()> {
-    let firm_id = seed(&app).await?;
+    let firm_id = seed().await?;
     let admin = member("admin").await?;
     let source = create!(Contact::factory() {
         firm_id: firm_id,

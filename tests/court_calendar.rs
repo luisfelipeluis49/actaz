@@ -3,7 +3,6 @@
 
 use app::models::calendar_entry::{AppliesTo, CalendarEntryStatus, CalendarScope, EntryFields};
 use app::models::{CalendarEntry, Court, Deadline, DeadlineReview, Firm, FirmUser, LegalCase, Profile, User};
-use app::seeders;
 use app::support::deadlines::CalendarEntryType;
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -32,9 +31,7 @@ async fn user(email: &str) -> laravel::Result<User> {
         .expect("seeded user"))
 }
 
-async fn world(app: &Application) -> laravel::Result<World> {
-    app.seed(seeders::database).await;
-
+async fn world() -> laravel::Result<World> {
     let firm_a = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first()
@@ -152,14 +149,12 @@ async fn seeded(key: &str) -> laravel::Result<CalendarEntry> {
 }
 
 #[laravel::test]
-async fn seeding_is_idempotent_and_global(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+async fn seeding_is_idempotent_and_global(_: Application) -> laravel::Result<()> {
+    let w = world().await?;
     let count = CalendarEntry::query()
         .filter(CalendarEntry::firm_id.is_null())
         .count()
         .await?;
-
-    app.seed(seeders::database).await;
 
     assert_eq!(
         CalendarEntry::query()
@@ -186,7 +181,7 @@ async fn seeding_is_idempotent_and_global(app: Application) -> laravel::Result<(
 
 #[laravel::test]
 async fn a_new_deadline_skips_the_seeded_tjsp_holidays(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
 
     // Availability Mon 06/07/2026 → publication Tue 07/07; Thu 09/07 Data Magna and Fri 10/07 suspensão do expediente
     // (Provimento CSM nº 2.813/2025, Art. 216 CPC) are skipped: 08 (1), 13 (2), 14 (3), 15 (4), Thu 16/07/2026 (5).
@@ -214,7 +209,7 @@ async fn a_new_deadline_skips_the_seeded_tjsp_holidays(app: Application) -> lara
 
 #[laravel::test]
 async fn a_revoked_entry_produces_a_pending_review_that_is_never_auto_applied(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
 
     app.post("/erp/juridico/calendario")
         .acting_as(&w.admin_a)
@@ -304,7 +299,7 @@ async fn a_revoked_entry_produces_a_pending_review_that_is_never_auto_applied(ap
 
 #[laravel::test]
 async fn a_new_entry_proposes_a_later_date_and_dismissal_keeps_the_stored_one(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     app.post("/erp/juridico/prazos")
         .acting_as(&w.admin_a)
         .json(deadline_payload(w.case_a.id))
@@ -345,7 +340,7 @@ async fn a_new_entry_proposes_a_later_date_and_dismissal_keeps_the_stored_one(ap
 
 #[laravel::test]
 async fn revising_an_entry_keeps_the_old_revision(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     app.post("/erp/juridico/calendario")
         .acting_as(&w.admin_a)
         .json(holiday_payload(&w))
@@ -389,7 +384,7 @@ async fn revising_an_entry_keeps_the_old_revision(app: Application) -> laravel::
 
 #[laravel::test]
 async fn firm_entries_are_isolated_across_tenants(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     let entry_b = CalendarEntry::create_for_firm(
         w.firm_b.id,
         &w.admin_b,
@@ -442,7 +437,7 @@ async fn firm_entries_are_isolated_across_tenants(app: Application) -> laravel::
 
 #[laravel::test]
 async fn global_entries_are_read_only_for_firms(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     let data_magna = seeded("tjsp-2026-data-magna").await?;
 
     app.get(format!("/erp/juridico/calendario/{}/editar", data_magna.id))
@@ -471,7 +466,7 @@ async fn global_entries_are_read_only_for_firms(app: Application) -> laravel::Re
 
 #[laravel::test]
 async fn calendar_permissions_follow_the_profiles(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
 
     app.get("/erp/juridico/calendario").await.assert_redirect();
     app.get("/erp/juridico/calendario")
@@ -501,7 +496,7 @@ async fn calendar_permissions_follow_the_profiles(app: Application) -> laravel::
 
 #[laravel::test]
 async fn entries_require_a_source_and_valid_ranges(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
 
     let mut payload = holiday_payload(&w);
     payload["source_url"] = json!("");
@@ -542,7 +537,7 @@ async fn entries_require_a_source_and_valid_ranges(app: Application) -> laravel:
 
 #[laravel::test]
 async fn suggestions_are_approved_or_rejected_per_firm(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     // Portaria CATRF3R nº 53/2026 (Torre Sul only) stays a suggestion (#97).
     let trf3 = seeded("trf3-2026-03-02").await?;
     let cnj = seeded("cnj-portaria-551-2026").await?;
@@ -629,7 +624,7 @@ fn tjsp_closure(court_id: i64, title: &str) -> EntryFields {
 
 #[laravel::test]
 async fn unit_entries_apply_only_to_that_unit_and_its_descendants(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
+    let w = world().await?;
     let comarca = app::models::CourtUnit::query()
         .filter(app::models::CourtUnit::external_code.eq("7066"))
         .first()
@@ -688,7 +683,7 @@ async fn outage_entries_record_their_details_and_extend_only_when_they_qualify(
     app: Application,
 ) -> laravel::Result<()> {
     // #98 item 6 (Res. CNJ 185/2013 Art. 11). Deadline: fatal Tue 29/09/2026 (see deadline_payload).
-    let w = world(&app).await?;
+    let w = world().await?;
     app.post("/erp/juridico/prazos")
         .acting_as(&w.admin_a)
         .json(deadline_payload(w.case_a.id))

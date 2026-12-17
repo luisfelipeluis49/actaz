@@ -759,7 +759,7 @@ async fn known_client_portal_only_and_sealed_case_never_reaches_llm(app: Applica
 }
 
 #[laravel::test]
-async fn erasure_export_and_key_rotation(_app: Application) -> laravel::Result<()> {
+async fn erasure_export_and_key_rotation(_: Application) -> laravel::Result<()> {
     let firm = create!(Firm::factory() {}).await?;
     let contact = create!(Contact {
         firm_id: firm.id,
@@ -1022,7 +1022,7 @@ async fn webhook_atomic_claim_and_retry_on_send_failure(app: Application) -> lar
 
 #[laravel::test]
 async fn anonymization_and_erasure_cover_webhook_events_and_null_contact_messages(
-    _app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
     let firm = create!(Firm::factory() {}).await?;
     let contact = create!(Contact {
@@ -1541,7 +1541,7 @@ async fn known_contact_provider_error_non_json_and_post_parar_handover(app: Appl
 }
 
 #[laravel::test(app = app_with_whatsapp_and_gemini)]
-async fn reclaim_stuck_events_and_opt_out_keywords(_app: Application) -> laravel::Result<()> {
+async fn reclaim_stuck_events_and_opt_out_keywords(_: Application) -> laravel::Result<()> {
     assert!(app::services::whatsapp::webhook::is_opt_out_keyword("SAIR"));
     assert!(app::services::whatsapp::webhook::is_opt_out_keyword("  parár!! "));
     assert!(app::services::whatsapp::webhook::is_opt_out_keyword("STOP."));
@@ -1875,7 +1875,7 @@ async fn hourly_turn_rate_limit_caps_llm_calls(app: Application) -> laravel::Res
 }
 
 #[laravel::test(app = app_with_whatsapp_and_gemini)]
-async fn privacy_notice_claim_is_atomic_across_sequential_calls(_app: Application) -> laravel::Result<()> {
+async fn privacy_notice_claim_is_atomic_across_sequential_calls(_: Application) -> laravel::Result<()> {
     let firm = create!(Firm::factory() {}).await?;
     let mut thread = create!(WhatsappThread {
         firm_id: firm.id,

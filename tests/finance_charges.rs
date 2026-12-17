@@ -1,5 +1,4 @@
 use app::models::{Contact, Firm, FirmUser, LegalCase, User};
-use app::seeders;
 use app::services::{contact_merge, crm_retention, finance, payments};
 use laravel::crypt::{Cipher, Encrypted, Encrypter};
 use laravel::db::query;
@@ -12,8 +11,7 @@ use serde_json::json;
 const PAGE: &str = "/erp/financeiro/cobrancas";
 const PREVIOUS_KEY: &str = "fin-prev-key-1234567890123456789";
 
-async fn setup(app: &Application) -> laravel::Result<(Firm, User, i64)> {
-    app.seed(seeders::database).await;
+async fn setup() -> laravel::Result<(Firm, User, i64)> {
     let firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()
@@ -139,7 +137,7 @@ fn app_with_previous_key() -> Application {
 async fn boleto_gate_pix_and_sandbox_charges_use_generic_copy_and_enforce_one_active_charge(
     app: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, membership_id) = setup(&app).await?;
+    let (firm, admin, membership_id) = setup().await?;
     let account_id = bank_account(firm.id, &admin).await?;
     let contact = payer(firm.id).await?;
     document(firm.id, contact.id, &admin, membership_id).await?;
@@ -264,7 +262,7 @@ async fn boleto_gate_pix_and_sandbox_charges_use_generic_copy_and_enforce_one_ac
 async fn payer_without_document_is_rejected_and_webhook_authentication_is_constant_time_and_deduplicated(
     app: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, membership_id) = setup(&app).await?;
+    let (firm, admin, membership_id) = setup().await?;
     let account_id = bank_account(firm.id, &admin).await?;
     let contact = payer(firm.id).await?;
     let title_id = receivable(firm.id, &admin, membership_id, contact.id, None, 10_000).await?;
@@ -312,8 +310,8 @@ async fn payer_without_document_is_rejected_and_webhook_authentication_is_consta
 }
 
 #[laravel::test]
-async fn alphanumeric_cnpj_is_validated_and_sent_to_the_fake_provider(app: Application) -> laravel::Result<()> {
-    let (firm, admin, membership_id) = setup(&app).await?;
+async fn alphanumeric_cnpj_is_validated_and_sent_to_the_fake_provider(_: Application) -> laravel::Result<()> {
+    let (firm, admin, membership_id) = setup().await?;
     let account_id = bank_account(firm.id, &admin).await?;
     let contact = payer(firm.id).await?;
     document(firm.id, contact.id, &admin, membership_id).await?;
@@ -360,7 +358,7 @@ async fn alphanumeric_cnpj_is_validated_and_sent_to_the_fake_provider(app: Appli
 async fn foreign_title_connection_charge_and_account_ids_are_not_resolved_across_firms(
     app: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, membership_id) = setup(&app).await?;
+    let (firm, admin, membership_id) = setup().await?;
     let account_id = bank_account(firm.id, &admin).await?;
     let contact = payer(firm.id).await?;
     document(firm.id, contact.id, &admin, membership_id).await?;
@@ -500,9 +498,9 @@ async fn foreign_title_connection_charge_and_account_ids_are_not_resolved_across
 
 #[laravel::test]
 async fn received_payment_settles_once_with_a_separate_bank_fee_and_confirmed_is_not_settlement(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, membership_id) = setup(&app).await?;
+    let (firm, admin, membership_id) = setup().await?;
     let account_id = bank_account(firm.id, &admin).await?;
     let contact = payer(firm.id).await?;
     document(firm.id, contact.id, &admin, membership_id).await?;
@@ -606,9 +604,9 @@ async fn received_payment_settles_once_with_a_separate_bank_fee_and_confirmed_is
 
 #[laravel::test]
 async fn received_cash_is_ignored_amount_mismatch_becomes_error_and_refund_creates_manual_review_task(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, membership_id) = setup(&app).await?;
+    let (firm, admin, membership_id) = setup().await?;
     let account_id = bank_account(firm.id, &admin).await?;
     let contact = payer(firm.id).await?;
     document(firm.id, contact.id, &admin, membership_id).await?;
@@ -788,7 +786,7 @@ async fn received_cash_is_ignored_amount_mismatch_becomes_error_and_refund_creat
 async fn retryable_provider_errors_stop_after_eight_attempts_and_charge_props_never_expose_credentials(
     app: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, membership_id) = setup(&app).await?;
+    let (firm, admin, membership_id) = setup().await?;
     let account_id = bank_account(firm.id, &admin).await?;
     let contact = payer(firm.id).await?;
     document(firm.id, contact.id, &admin, membership_id).await?;
@@ -849,7 +847,7 @@ async fn retryable_provider_errors_stop_after_eight_attempts_and_charge_props_ne
 async fn sealed_key_rotation_rewraps_provider_credentials_webhook_token_payer_and_payment_payload(
     app: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, membership_id) = setup(&app).await?;
+    let (firm, admin, membership_id) = setup().await?;
     let account_id = bank_account(firm.id, &admin).await?;
     let contact = payer(firm.id).await?;
     document(firm.id, contact.id, &admin, membership_id).await?;
@@ -918,7 +916,7 @@ async fn sealed_key_rotation_rewraps_provider_credentials_webhook_token_payer_an
 async fn sealed_case_title_never_enters_payer_visible_description_and_finance_policy_is_required(
     app: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, membership_id) = setup(&app).await?;
+    let (firm, admin, membership_id) = setup().await?;
     let account_id = bank_account(firm.id, &admin).await?;
     let contact = payer(firm.id).await?;
     document(firm.id, contact.id, &admin, membership_id).await?;
@@ -989,9 +987,9 @@ async fn sealed_case_title_never_enters_payer_visible_description_and_finance_po
 
 #[laravel::test]
 async fn provider_creation_recovers_after_qr_timeout_and_webhook_matches_external_reference(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, membership_id) = setup(&app).await?;
+    let (firm, admin, membership_id) = setup().await?;
     let account_id = bank_account(firm.id, &admin).await?;
     let contact = payer(firm.id).await?;
     document(firm.id, contact.id, &admin, membership_id).await?;
@@ -1141,9 +1139,9 @@ async fn provider_creation_recovers_after_qr_timeout_and_webhook_matches_externa
 
 #[laravel::test]
 async fn credential_rotation_during_remote_create_cancels_the_remote_charge_and_marks_local_error(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, membership_id) = setup(&app).await?;
+    let (firm, admin, membership_id) = setup().await?;
     let account_id = bank_account(firm.id, &admin).await?;
     let contact = payer(firm.id).await?;
     document(firm.id, contact.id, &admin, membership_id).await?;
@@ -1197,9 +1195,9 @@ async fn credential_rotation_during_remote_create_cancels_the_remote_charge_and_
 
 #[laravel::test]
 async fn cancellation_waits_for_creation_lease_then_finds_and_cancels_late_charge_without_unique_index_conflict(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, membership_id) = setup(&app).await?;
+    let (firm, admin, membership_id) = setup().await?;
     let account_id = bank_account(firm.id, &admin).await?;
     let contact = payer(firm.id).await?;
     document(firm.id, contact.id, &admin, membership_id).await?;
@@ -1276,9 +1274,9 @@ async fn cancellation_waits_for_creation_lease_then_finds_and_cancels_late_charg
 
 #[laravel::test]
 async fn expired_webhook_worker_cannot_commit_after_a_new_claim_replaces_its_token(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, membership_id) = setup(&app).await?;
+    let (firm, admin, membership_id) = setup().await?;
     let account_id = bank_account(firm.id, &admin).await?;
     let contact = payer(firm.id).await?;
     document(firm.id, contact.id, &admin, membership_id).await?;
@@ -1334,9 +1332,9 @@ async fn expired_webhook_worker_cannot_commit_after_a_new_claim_replaces_its_tok
 
 #[laravel::test]
 async fn concurrent_provider_receipt_and_title_cancellation_finish_without_deadlock_or_double_booking(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, membership_id) = setup(&app).await?;
+    let (firm, admin, membership_id) = setup().await?;
     let account_id = bank_account(firm.id, &admin).await?;
     let contact = payer(firm.id).await?;
     document(firm.id, contact.id, &admin, membership_id).await?;
@@ -1396,7 +1394,7 @@ async fn concurrent_provider_receipt_and_title_cancellation_finish_without_deadl
 
 #[laravel::test]
 async fn asaas_requests_use_https_explicit_zero_fees_and_no_protest_fields_with_sanitized_transport_errors(
-    _app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
     let http = client::fake()
         .with("*asaas.com/v3/*", |request: &client::Request| {
@@ -1507,9 +1505,9 @@ async fn asaas_requests_use_https_explicit_zero_fees_and_no_protest_fields_with_
 
 #[laravel::test]
 async fn sandbox_received_events_are_simulated_without_settlement_or_ledger_entries(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, membership_id) = setup(&app).await?;
+    let (firm, admin, membership_id) = setup().await?;
     let account_id = bank_account(firm.id, &admin).await?;
     let contact = payer(firm.id).await?;
     document(firm.id, contact.id, &admin, membership_id).await?;
@@ -1574,9 +1572,9 @@ async fn sandbox_received_events_are_simulated_without_settlement_or_ledger_entr
 
 #[laravel::test]
 async fn provider_identity_rotation_waits_for_final_charges_and_resets_boleto_release(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, membership_id) = setup(&app).await?;
+    let (firm, admin, membership_id) = setup().await?;
     let account_id = bank_account(firm.id, &admin).await?;
     let contact = payer(firm.id).await?;
     document(firm.id, contact.id, &admin, membership_id).await?;
@@ -1652,7 +1650,7 @@ async fn provider_identity_rotation_waits_for_final_charges_and_resets_boleto_re
 async fn webhook_secret_reveal_is_one_time_expiring_actor_bound_and_never_flashed(
     app: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, _) = setup(&app).await?;
+    let (firm, admin, _) = setup().await?;
     let account_id = bank_account(firm.id, &admin).await?;
     let response = app.post("/erp/financeiro/cobrancas/conexao")
         .acting_as(&admin)
@@ -1715,9 +1713,9 @@ async fn webhook_secret_reveal_is_one_time_expiring_actor_bound_and_never_flashe
 
 #[laravel::test]
 async fn crm_merge_reassigns_charge_and_retention_erasure_wipes_payer_snapshot_but_keeps_ledger(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, membership_id) = setup(&app).await?;
+    let (firm, admin, membership_id) = setup().await?;
     let account_id = bank_account(firm.id, &admin).await?;
     let source = payer(firm.id).await?;
     let target = payer(firm.id).await?;
@@ -1781,9 +1779,9 @@ async fn crm_merge_reassigns_charge_and_retention_erasure_wipes_payer_snapshot_b
 
 #[laravel::test]
 async fn partial_receipts_use_title_fee_snapshots_and_zero_fee_creates_no_fee_entry(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, membership_id) = setup(&app).await?;
+    let (firm, admin, membership_id) = setup().await?;
     let account_id = bank_account(firm.id, &admin).await?;
     let contact = payer(firm.id).await?;
     document(firm.id, contact.id, &admin, membership_id).await?;
@@ -1877,7 +1875,7 @@ async fn partial_receipts_use_title_fee_snapshots_and_zero_fee_creates_no_fee_en
 async fn title_lifecycle_cancels_provider_charge_and_unmatched_received_payments_require_reconciliation(
     app: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, membership_id) = setup(&app).await?;
+    let (firm, admin, membership_id) = setup().await?;
     let account_id = bank_account(firm.id, &admin).await?;
     let contact = payer(firm.id).await?;
     document(firm.id, contact.id, &admin, membership_id).await?;

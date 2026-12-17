@@ -6,7 +6,6 @@ use app::models::{
     ActivityLog, Appointment, Deadline, ExpertExamination, Firm, Hearing, LegalCase, Publication, StagnationAlert,
     StagnationRule, Task, record_activity,
 };
-use app::seeders;
 use app::services::stagnation::{self, SweepReport, last_movement_on};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
@@ -26,8 +25,7 @@ fn date(text: &str) -> civil::Date {
     text.parse().expect("valid date")
 }
 
-async fn demo_firm(app: &Application) -> laravel::Result<Firm> {
-    app.seed(seeders::database).await;
+async fn demo_firm() -> laravel::Result<Firm> {
     Ok(Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first()
@@ -64,8 +62,8 @@ async fn alerts_for(case: &LegalCase) -> laravel::Result<Vec<StagnationAlert>> {
 // --- Movement ----------------------------------------------------------------------------------------------------
 
 #[laravel::test]
-async fn a_case_without_anything_else_moved_when_it_was_registered(app: Application) -> laravel::Result<()> {
-    let firm = demo_firm(&app).await?;
+async fn a_case_without_anything_else_moved_when_it_was_registered(_: Application) -> laravel::Result<()> {
+    let firm = demo_firm().await?;
     let case = old_case(&firm, None).await?;
 
     assert_eq!(movement(&firm, &case).await?, Some(date("2026-01-05")));
@@ -73,8 +71,8 @@ async fn a_case_without_anything_else_moved_when_it_was_registered(app: Applicat
 }
 
 #[laravel::test]
-async fn every_source_counts_as_movement(app: Application) -> laravel::Result<()> {
-    let firm = demo_firm(&app).await?;
+async fn every_source_counts_as_movement(_: Application) -> laravel::Result<()> {
+    let firm = demo_firm().await?;
     let at = instant("2026-03-10T15:00:00Z");
     let expected = Some(date("2026-03-10"));
 
@@ -259,8 +257,8 @@ async fn log_at(
 }
 
 #[laravel::test]
-async fn future_moments_and_own_alert_logs_are_not_movement(app: Application) -> laravel::Result<()> {
-    let firm = demo_firm(&app).await?;
+async fn future_moments_and_own_alert_logs_are_not_movement(_: Application) -> laravel::Result<()> {
+    let firm = demo_firm().await?;
     let case = old_case(&firm, None).await?;
     let old = instant(CASE_CREATED);
 
@@ -311,8 +309,8 @@ async fn future_moments_and_own_alert_logs_are_not_movement(app: Application) ->
 }
 
 #[laravel::test]
-async fn movement_dates_are_sao_paulo_dates(app: Application) -> laravel::Result<()> {
-    let firm = demo_firm(&app).await?;
+async fn movement_dates_are_sao_paulo_dates(_: Application) -> laravel::Result<()> {
+    let firm = demo_firm().await?;
     let case = old_case(&firm, None).await?;
 
     // 01:30 UTC on 11/03 is still 22:30 on 10/03 in São Paulo (UTC-3).
@@ -348,8 +346,8 @@ async fn case_moved_on(firm: &Firm, practice_area: Option<&str>, on: &str) -> la
 }
 
 #[laravel::test]
-async fn the_firm_default_alerts_from_the_threshold_day_on(app: Application) -> laravel::Result<()> {
-    let firm = demo_firm(&app).await?;
+async fn the_firm_default_alerts_from_the_threshold_day_on(_: Application) -> laravel::Result<()> {
+    let firm = demo_firm().await?;
     // Seeded default: 60 days. 30/06 minus 60 days is 01/05; 02/05 is only 59 days.
     let exactly = case_moved_on(&firm, None, "2026-05-01").await?;
     let one_short = case_moved_on(&firm, None, "2026-05-02").await?;
@@ -370,8 +368,8 @@ async fn the_firm_default_alerts_from_the_threshold_day_on(app: Application) -> 
 }
 
 #[laravel::test]
-async fn a_practice_area_override_beats_the_firm_default(app: Application) -> laravel::Result<()> {
-    let firm = demo_firm(&app).await?;
+async fn a_practice_area_override_beats_the_firm_default(_: Application) -> laravel::Result<()> {
+    let firm = demo_firm().await?;
     create!(StagnationRule {
         firm_id: firm.id,
         practice_area: Some("direito-do-trabalho".to_string()),
@@ -401,8 +399,8 @@ async fn a_practice_area_override_beats_the_firm_default(app: Application) -> la
 }
 
 #[laravel::test]
-async fn without_any_rule_a_firm_gets_no_alerts(app: Application) -> laravel::Result<()> {
-    demo_firm(&app).await?;
+async fn without_any_rule_a_firm_gets_no_alerts(_: Application) -> laravel::Result<()> {
+    demo_firm().await?;
     let other = create!(Firm::factory() { slug: "sem-regras" }).await?;
     let case = case_moved_on(&other, None, "2025-01-01").await?;
 
@@ -413,8 +411,8 @@ async fn without_any_rule_a_firm_gets_no_alerts(app: Application) -> laravel::Re
 }
 
 #[laravel::test]
-async fn only_active_cases_alert(app: Application) -> laravel::Result<()> {
-    let firm = demo_firm(&app).await?;
+async fn only_active_cases_alert(_: Application) -> laravel::Result<()> {
+    let firm = demo_firm().await?;
     let mut suspended = case_moved_on(&firm, None, "2026-01-10").await?;
     update!(suspended { status: "suspended" }).await?;
 
@@ -426,7 +424,7 @@ async fn only_active_cases_alert(app: Application) -> laravel::Result<()> {
 
 #[laravel::test]
 async fn the_job_is_idempotent_and_keeps_its_alert_open(app: Application) -> laravel::Result<()> {
-    let firm = demo_firm(&app).await?;
+    let firm = demo_firm().await?;
     let mut case = case_moved_on(&firm, None, "2026-05-01").await?;
     let lawyer = app::models::User::factory().create().await?;
     update!(case {
@@ -468,8 +466,8 @@ async fn the_job_is_idempotent_and_keeps_its_alert_open(app: Application) -> lar
 }
 
 #[laravel::test]
-async fn movement_resolves_the_open_alert(app: Application) -> laravel::Result<()> {
-    let firm = demo_firm(&app).await?;
+async fn movement_resolves_the_open_alert(_: Application) -> laravel::Result<()> {
+    let firm = demo_firm().await?;
     let case = case_moved_on(&firm, None, "2026-05-01").await?;
     sweep_at(NOW).await?;
 
@@ -500,8 +498,8 @@ async fn movement_resolves_the_open_alert(app: Application) -> laravel::Result<(
 }
 
 #[laravel::test]
-async fn closing_the_case_or_raising_the_threshold_resolves_the_alert(app: Application) -> laravel::Result<()> {
-    let firm = demo_firm(&app).await?;
+async fn closing_the_case_or_raising_the_threshold_resolves_the_alert(_: Application) -> laravel::Result<()> {
+    let firm = demo_firm().await?;
     let mut closed = case_moved_on(&firm, None, "2026-04-01").await?;
     let raised = case_moved_on(&firm, None, "2026-04-01").await?;
     sweep_at(NOW).await?;
@@ -522,8 +520,8 @@ async fn closing_the_case_or_raising_the_threshold_resolves_the_alert(app: Appli
 }
 
 #[laravel::test]
-async fn a_dismissed_alert_does_not_come_back_until_movement(app: Application) -> laravel::Result<()> {
-    let firm = demo_firm(&app).await?;
+async fn a_dismissed_alert_does_not_come_back_until_movement(_: Application) -> laravel::Result<()> {
+    let firm = demo_firm().await?;
     let case = case_moved_on(&firm, None, "2026-05-01").await?;
     sweep_at(NOW).await?;
     let mut alert = alerts_for(&case).await?.remove(0);
@@ -559,8 +557,8 @@ async fn a_dismissed_alert_does_not_come_back_until_movement(app: Application) -
 }
 
 #[laravel::test]
-async fn a_snoozed_alert_comes_back_when_the_snooze_ends(app: Application) -> laravel::Result<()> {
-    let firm = demo_firm(&app).await?;
+async fn a_snoozed_alert_comes_back_when_the_snooze_ends(_: Application) -> laravel::Result<()> {
+    let firm = demo_firm().await?;
     let case = case_moved_on(&firm, None, "2026-05-01").await?;
     sweep_at(NOW).await?;
     let mut alert = alerts_for(&case).await?.remove(0);

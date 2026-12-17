@@ -9,7 +9,6 @@
 use app::models::{
     ActivityLog, Firm, LegalCase, Publication, PublicationRevision, SealedCaseView, User, record_activity,
 };
-use app::seeders;
 use app::services::retention::{self, PurgeReport};
 use laravel::db;
 use laravel::model::{create, update};
@@ -121,8 +120,7 @@ async fn sealed_case(
 }
 
 #[laravel::test]
-async fn publication_text_is_scrubbed_five_years_after_final_archiving(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
+async fn publication_text_is_scrubbed_five_years_after_final_archiving(_: Application) -> laravel::Result<()> {
     let firm = firm().await?;
 
     // Archived 5 years and one day ago: past its period. Closed exactly 5 years ago: still within it.
@@ -174,7 +172,6 @@ async fn publication_text_is_scrubbed_five_years_after_final_archiving(app: Appl
 
 #[laravel::test]
 async fn a_sealed_publication_loses_its_encrypted_content_too(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
     let firm = firm().await?;
     let admin = admin().await?;
     let legal_case = case(firm.id, "closed", Some(years_ago(6))).await?;
@@ -208,8 +205,7 @@ async fn a_sealed_publication_loses_its_encrypted_content_too(app: Application) 
 }
 
 #[laravel::test]
-async fn credential_reveals_are_deleted_five_years_after_each_reveal(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
+async fn credential_reveals_are_deleted_five_years_after_each_reveal(_: Application) -> laravel::Result<()> {
     let firm = firm().await?;
     let admin = admin().await?;
 
@@ -253,9 +249,8 @@ async fn credential_reveals_are_deleted_five_years_after_each_reveal(app: Applic
 
 #[laravel::test]
 async fn views_expire_five_years_after_the_view_or_the_archiving_whichever_is_later(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
     let firm = firm().await?;
     let admin = admin().await?;
 
@@ -286,8 +281,7 @@ async fn views_expire_five_years_after_the_view_or_the_archiving_whichever_is_la
 }
 
 #[laravel::test]
-async fn the_view_log_stays_append_only_outside_the_erasure_writes(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
+async fn the_view_log_stays_append_only_outside_the_erasure_writes(_: Application) -> laravel::Result<()> {
     let firm = firm().await?;
     let admin = admin().await?;
     let legal_case = sealed_case(firm.id, admin.id, "archived", Some(years_ago(6))).await?;
@@ -365,8 +359,7 @@ async fn the_view_log_stays_append_only_outside_the_erasure_writes(app: Applicat
 }
 
 #[laravel::test]
-async fn the_view_log_no_longer_blocks_deleting_a_user_or_a_case(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
+async fn the_view_log_no_longer_blocks_deleting_a_user_or_a_case(_: Application) -> laravel::Result<()> {
     let firm = firm().await?;
     let admin = admin().await?;
     let viewer = create!(User::factory() { name: "Visitante" }).await?;
@@ -392,8 +385,7 @@ async fn the_view_log_no_longer_blocks_deleting_a_user_or_a_case(app: Applicatio
 }
 
 #[laravel::test]
-async fn the_retention_job_runs_and_logs_counts_only(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
+async fn the_retention_job_runs_and_logs_counts_only(_: Application) -> laravel::Result<()> {
     let firm = firm().await?;
     let legal_case = case(firm.id, "archived", Some(years_ago(7))).await?;
     let publication = linked_publication(&legal_case, "djen").await?;
@@ -428,7 +420,6 @@ async fn the_retention_job_runs_and_logs_counts_only(app: Application) -> larave
 
 #[laravel::test]
 async fn a_scrubbed_sealed_case_can_still_be_lifted_and_released(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
     let firm = firm().await?;
     let admin = admin().await?;
     let legal_case = case(firm.id, "archived", Some(years_ago(6))).await?;
@@ -467,8 +458,7 @@ async fn a_scrubbed_sealed_case_can_still_be_lifted_and_released(app: Applicatio
 }
 
 #[laravel::test]
-async fn erasing_a_case_deletes_its_own_rag_chunks(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
+async fn erasing_a_case_deletes_its_own_rag_chunks(_: Application) -> laravel::Result<()> {
     let firm = firm().await?;
     let expired_case = case(firm.id, "archived", Some(years_ago(6))).await?;
     let active_case = case(firm.id, "active", None).await?;
@@ -511,8 +501,7 @@ async fn erasing_a_case_deletes_its_own_rag_chunks(app: Application) -> laravel:
 }
 
 #[laravel::test]
-async fn erasing_a_case_clears_external_source_identifiers_on_vault_documents(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
+async fn erasing_a_case_clears_external_source_identifiers_on_vault_documents(_: Application) -> laravel::Result<()> {
     let firm = firm().await?;
     let admin = admin().await?;
     let _disk = laravel::storage::fake(app::config::filesystems::VAULT_DISK)?;
@@ -606,9 +595,8 @@ async fn generation_scrubbed(request: &str) -> laravel::Result<bool> {
 
 #[laravel::test]
 async fn the_case_purge_skips_documents_under_legal_hold_or_inside_their_retention(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
     let firm = firm().await?;
     let admin = admin().await?;
     let _disk = laravel::storage::fake(app::config::filesystems::VAULT_DISK)?;
@@ -668,8 +656,7 @@ async fn the_case_purge_skips_documents_under_legal_hold_or_inside_their_retenti
 }
 
 #[laravel::test]
-async fn the_case_purge_scrubs_template_generation_values_of_erased_documents(app: Application) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
+async fn the_case_purge_scrubs_template_generation_values_of_erased_documents(_: Application) -> laravel::Result<()> {
     let firm = firm().await?;
     let admin = admin().await?;
     let _disk = laravel::storage::fake(app::config::filesystems::VAULT_DISK)?;
@@ -700,9 +687,8 @@ async fn the_case_purge_scrubs_template_generation_values_of_erased_documents(ap
 
 #[laravel::test]
 async fn signer_names_and_emails_are_scrubbed_five_years_after_the_request_closes(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    app.seed(seeders::database).await;
     let firm = firm().await?;
     let admin = admin().await?;
     let _disk = laravel::storage::fake(app::config::filesystems::VAULT_DISK)?;

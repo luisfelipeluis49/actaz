@@ -13,7 +13,6 @@ use app::models::{
     ActivityLog, CaseMember, Firm, FirmUser, LegalCase, MemberOabRegistration, Profile, Publication, SealedCaseView,
     User, record_activity,
 };
-use app::seeders;
 use app::services::member_removal::PSEUDONYM_PREFIX;
 use app::services::retention;
 use laravel::db;
@@ -37,8 +36,7 @@ struct Fixture {
     sealed: LegalCase,
 }
 
-async fn fixture(app: &Application) -> laravel::Result<Fixture> {
-    app.seed(seeders::database).await;
+async fn fixture() -> laravel::Result<Fixture> {
     let firm_a = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first()
@@ -129,7 +127,7 @@ async fn logs(action: &str) -> laravel::Result<Vec<ActivityLog>> {
 
 #[laravel::test]
 async fn removing_a_member_soft_deletes_and_pseudonymizes_them(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let real_name = f.member.name.clone();
     let real_email = f.member.email.clone();
 
@@ -229,7 +227,7 @@ async fn removing_a_member_soft_deletes_and_pseudonymizes_them(app: Application)
 
 #[laravel::test]
 async fn a_member_of_another_firm_keeps_their_user_row(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     // The same person also works for firm B (an active membership there, listed first by id is firm A's).
     let firm_b = Firm::query()
         .filter(Firm::slug.eq("outro-escritorio"))
@@ -267,7 +265,7 @@ async fn a_member_of_another_firm_keeps_their_user_row(app: Application) -> lara
 }
 
 async fn keeps_user_row_for_other_firm_membership(app: &Application, status: &str) -> laravel::Result<()> {
-    let f = fixture(app).await?;
+    let f = fixture().await?;
     let firm_b = Firm::query()
         .filter(Firm::slug.eq("outro-escritorio"))
         .first()
@@ -306,7 +304,7 @@ async fn an_invited_membership_elsewhere_keeps_the_user_row(app: Application) ->
 
 #[laravel::test]
 async fn removal_is_firm_scoped_and_guarded(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let admin_membership = FirmUser::active_in_firm(f.admin_a.id, f.firm_a.id)
         .await?
         .expect("admin membership");
@@ -355,7 +353,7 @@ fn erasure_path(case_id: i64) -> String {
 
 #[laravel::test]
 async fn an_erasure_request_is_refused_and_logged_while_the_period_runs(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let open = create!(LegalCase::factory() { firm_id: f.firm_a.id }).await?;
     let closed_on = years_ago(2);
     let archived = create!(LegalCase::factory() {
@@ -400,7 +398,7 @@ async fn an_erasure_request_is_refused_and_logged_while_the_period_runs(app: App
 
 #[laravel::test]
 async fn an_erasure_request_after_the_period_purges_the_case_now(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let archived = create!(LegalCase::factory() {
         firm_id: f.firm_a.id,
         status: "closed",
@@ -435,7 +433,7 @@ async fn an_erasure_request_after_the_period_purges_the_case_now(app: Applicatio
 
 #[laravel::test]
 async fn erasure_requests_need_the_permission_and_a_visible_case(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let open = create!(LegalCase::factory() { firm_id: f.firm_a.id }).await?;
 
     // Without `law.erasure_requests.manage`.
@@ -478,7 +476,7 @@ fn release_path(case_id: i64) -> String {
 
 #[laravel::test]
 async fn lifting_records_the_decision_and_release_needs_a_confirmation(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let case_url = format!("/erp/juridico/cases/{}", f.sealed.id);
 
     // Releasing before the lifting is recorded is refused.
@@ -573,7 +571,7 @@ async fn lifting_records_the_decision_and_release_needs_a_confirmation(app: Appl
 
 #[laravel::test]
 async fn lifting_is_guarded_and_validated(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
 
     // Not on the allow-list (and not a partner): 404. Another firm: 404.
     for user in [&f.outsider, &f.admin_b] {
@@ -621,7 +619,7 @@ async fn lifting_is_guarded_and_validated(app: Application) -> laravel::Result<(
 
 #[laravel::test]
 async fn the_case_form_no_longer_unseals_directly(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
 
     app.put(format!("/erp/juridico/cases/{}", f.sealed.id))
         .acting_as(&f.admin_a)
@@ -655,7 +653,7 @@ async fn the_case_form_no_longer_unseals_directly(app: Application) -> laravel::
 
 #[laravel::test]
 async fn a_credential_holder_must_be_an_active_member_of_the_firm(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
 
     app.post("/erp/juridico/cofre")
         .acting_as(&f.admin_a)

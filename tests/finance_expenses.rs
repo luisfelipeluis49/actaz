@@ -1,6 +1,5 @@
 use app::config::filesystems::CASE_EXPENSE_RECEIPTS_DISK;
 use app::models::{Contact, Firm, FirmUser, LegalCase, User};
-use app::seeders;
 use app::services::{case_expenses, finance};
 use laravel::crypt::{Cipher, Encrypted, Encrypter};
 use laravel::db::{self, query};
@@ -21,9 +20,8 @@ fn previous_key_app() -> Application {
         .create()
 }
 
-async fn setup(app: &Application) -> laravel::Result<(Firm, User, User, LegalCase, i64, i64)> {
+async fn setup() -> laravel::Result<(Firm, User, User, LegalCase, i64, i64)> {
     let _receipt_disk = storage::fake(CASE_EXPENSE_RECEIPTS_DISK)?;
-    app.seed(seeders::database).await;
     let firm = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first_or_fail()
@@ -160,7 +158,7 @@ fn receipt_download_filename_is_safe_and_uses_the_detected_extension() {
 
 #[laravel::test]
 async fn receipt_upload_rejects_fake_signatures_and_stores_valid_files(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, legal_case, _, _) = setup(&app).await?;
+    let (firm, admin, _, legal_case, _, _) = setup().await?;
     let expense_id = expense(
         firm.id,
         &admin,
@@ -221,7 +219,7 @@ async fn receipt_upload_rejects_fake_signatures_and_stores_valid_files(app: Appl
 
 #[laravel::test]
 async fn receipt_accepts_ten_mib_and_rejects_one_byte_over(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, legal_case, _, _) = setup(&app).await?;
+    let (firm, admin, _, legal_case, _, _) = setup().await?;
     let expense_id = expense(
         firm.id,
         &admin,
@@ -265,7 +263,7 @@ async fn receipt_accepts_ten_mib_and_rejects_one_byte_over(app: Application) -> 
 async fn failed_receipt_metadata_write_cleans_the_private_object(app: Application) -> laravel::Result<()> {
     use laravel::stream::TryStreamExt;
 
-    let (firm, admin, _, legal_case, _, _) = setup(&app).await?;
+    let (firm, admin, _, legal_case, _, _) = setup().await?;
     let expense_id = expense(
         firm.id,
         &admin,
@@ -301,8 +299,8 @@ async fn failed_receipt_metadata_write_cleans_the_private_object(app: Applicatio
 }
 
 #[laravel::test]
-async fn expenses_can_be_edited_cancelled_but_never_deleted(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, legal_case, admin_member, _) = setup(&app).await?;
+async fn expenses_can_be_edited_cancelled_but_never_deleted(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _, legal_case, admin_member, _) = setup().await?;
     let expense_id = expense(
         firm.id,
         &admin,
@@ -367,7 +365,7 @@ async fn expenses_can_be_edited_cancelled_but_never_deleted(app: Application) ->
 async fn reimbursement_requires_receipts_creates_title_and_finishes_on_settlement(
     app: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, _, legal_case, admin_member, client_id) = setup(&app).await?;
+    let (firm, admin, _, legal_case, admin_member, client_id) = setup().await?;
     let category_id = category(firm.id, "custas_adiantadas").await?;
     let expense_id = expense(
         firm.id,
@@ -504,9 +502,9 @@ async fn reimbursement_requires_receipts_creates_title_and_finishes_on_settlemen
 
 #[laravel::test]
 async fn opponent_reimbursement_uses_income_for_advance_and_liability_for_client_money(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, _, legal_case, admin_member, _) = setup(&app).await?;
+    let (firm, admin, _, legal_case, admin_member, _) = setup().await?;
     let expense_category = category(firm.id, "custas_adiantadas").await?;
     let account_id = account(firm.id, &admin).await?;
     for (funding, expected_category) in [
@@ -549,10 +547,8 @@ async fn opponent_reimbursement_uses_income_for_advance_and_liability_for_client
 }
 
 #[laravel::test]
-async fn opponent_receipt_settles_open_client_title_once_without_double_charge(
-    app: Application,
-) -> laravel::Result<()> {
-    let (firm, admin, _, legal_case, admin_member, _) = setup(&app).await?;
+async fn opponent_receipt_settles_open_client_title_once_without_double_charge(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _, legal_case, admin_member, _) = setup().await?;
     let category_id = category(firm.id, "custas_adiantadas").await?;
     let expense_id = expense(
         firm.id,
@@ -597,8 +593,8 @@ async fn opponent_receipt_settles_open_client_title_once_without_double_charge(
 }
 
 #[laravel::test]
-async fn partial_opposing_reimbursement_is_subtracted_from_later_client_title(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, legal_case, admin_member, _) = setup(&app).await?;
+async fn partial_opposing_reimbursement_is_subtracted_from_later_client_title(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _, legal_case, admin_member, _) = setup().await?;
     let category_id = category(firm.id, "custas_adiantadas").await?;
     let expense_id = expense(
         firm.id,
@@ -636,8 +632,8 @@ async fn partial_opposing_reimbursement_is_subtracted_from_later_client_title(ap
 }
 
 #[laravel::test]
-async fn cancelled_reimbursement_title_reopens_expenses_for_rebilling(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, legal_case, admin_member, _) = setup(&app).await?;
+async fn cancelled_reimbursement_title_reopens_expenses_for_rebilling(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _, legal_case, admin_member, _) = setup().await?;
     let expense_id = expense(
         firm.id,
         &admin,
@@ -674,8 +670,8 @@ async fn cancelled_reimbursement_title_reopens_expenses_for_rebilling(app: Appli
 }
 
 #[laravel::test]
-async fn undoing_quitado_reopens_expense_for_partial_and_open_titles(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, legal_case, admin_member, _) = setup(&app).await?;
+async fn undoing_quitado_reopens_expense_for_partial_and_open_titles(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _, legal_case, admin_member, _) = setup().await?;
     let category_id = category(firm.id, "custas_adiantadas").await?;
     let expense_id = expense(
         firm.id,
@@ -779,8 +775,8 @@ async fn undoing_quitado_reopens_expense_for_partial_and_open_titles(app: Applic
 }
 
 #[laravel::test]
-async fn opposing_receipt_splits_unpaid_expense_share_from_client_liability(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, legal_case, admin_member, _) = setup(&app).await?;
+async fn opposing_receipt_splits_unpaid_expense_share_from_client_liability(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _, legal_case, admin_member, _) = setup().await?;
     let category_id = category(firm.id, "custas_adiantadas").await?;
     let expense_id = expense(
         firm.id,
@@ -886,8 +882,8 @@ async fn opposing_receipt_splits_unpaid_expense_share_from_client_liability(app:
 }
 
 #[laravel::test]
-async fn shared_title_settlements_allocate_oldest_expense_first(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, legal_case, admin_member, _) = setup(&app).await?;
+async fn shared_title_settlements_allocate_oldest_expense_first(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _, legal_case, admin_member, _) = setup().await?;
     let category_id = category(firm.id, "custas_adiantadas").await?;
     let oldest = expense(
         firm.id,
@@ -961,8 +957,8 @@ async fn shared_title_settlements_allocate_oldest_expense_first(app: Application
 }
 
 #[laravel::test]
-async fn client_and_opposing_settlements_on_one_title_commit_without_deadlock(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, legal_case, admin_member, _) = setup(&app).await?;
+async fn client_and_opposing_settlements_on_one_title_commit_without_deadlock(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _, legal_case, admin_member, _) = setup().await?;
     let category_id = category(firm.id, "custas_adiantadas").await?;
     let account_id = account(firm.id, &admin).await?;
     let expense_id = expense(
@@ -1025,10 +1021,8 @@ async fn client_and_opposing_settlements_on_one_title_commit_without_deadlock(ap
 }
 
 #[laravel::test]
-async fn mixed_client_reimbursement_batch_is_rejected_without_creating_a_title(
-    app: Application,
-) -> laravel::Result<()> {
-    let (firm, admin, _, legal_case, admin_member, _) = setup(&app).await?;
+async fn mixed_client_reimbursement_batch_is_rejected_without_creating_a_title(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _, legal_case, admin_member, _) = setup().await?;
     let second_client =
         create!(Contact::factory() { firm_id: firm.id, contact_type: "client", name: "Outra cliente" }).await?;
     let second_case =
@@ -1074,9 +1068,9 @@ async fn mixed_client_reimbursement_batch_is_rejected_without_creating_a_title(
 
 #[laravel::test]
 async fn expense_lookup_and_invoice_queue_find_eligible_rows_behind_five_hundred_ineligible_rows(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, _, legal_case, admin_member, client_id) = setup(&app).await?;
+    let (firm, admin, _, legal_case, admin_member, client_id) = setup().await?;
     let category_id = category(firm.id, "custas_adiantadas").await?;
     let oldest = case_expenses::create(
         firm.id,
@@ -1128,9 +1122,9 @@ async fn expense_lookup_and_invoice_queue_find_eligible_rows_behind_five_hundred
 
 #[laravel::test]
 async fn update_and_cancel_recheck_finance_permission_after_locking_a_paid_expense(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, supervised, legal_case, admin_member, _) = setup(&app).await?;
+    let (firm, admin, supervised, legal_case, admin_member, _) = setup().await?;
     let category_id = category(firm.id, "custas_adiantadas").await?;
     let account_id = account(firm.id, &admin).await?;
     let expense_id = case_expenses::create(
@@ -1193,8 +1187,8 @@ async fn update_and_cancel_recheck_finance_permission_after_locking_a_paid_expen
 }
 
 #[laravel::test]
-async fn reversed_standalone_and_title_linked_opposing_entries_leave_all_sums(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, legal_case, admin_member, client_id) = setup(&app).await?;
+async fn reversed_standalone_and_title_linked_opposing_entries_leave_all_sums(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _, legal_case, admin_member, client_id) = setup().await?;
     let category_id = category(firm.id, "custas_adiantadas").await?;
     let account_id = account(firm.id, &admin).await?;
     let standalone = expense(
@@ -1281,8 +1275,8 @@ async fn reversed_standalone_and_title_linked_opposing_entries_leave_all_sums(ap
 }
 
 #[laravel::test]
-async fn paying_an_advanced_expense_records_competence_entry(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, legal_case, admin_member, _) = setup(&app).await?;
+async fn paying_an_advanced_expense_records_competence_entry(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _, legal_case, admin_member, _) = setup().await?;
     let account_id = account(firm.id, &admin).await?;
     let category_id = category(firm.id, "custas_adiantadas").await?;
     let expense_id = case_expenses::create(
@@ -1326,9 +1320,9 @@ async fn paying_an_advanced_expense_records_competence_entry(app: Application) -
 
 #[laravel::test]
 async fn editing_and_cancelling_a_paid_expense_preserves_append_only_ledger_history(
-    app: Application,
+    _: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, _, legal_case, admin_member, _) = setup(&app).await?;
+    let (firm, admin, _, legal_case, admin_member, _) = setup().await?;
     let account_id = account(firm.id, &admin).await?;
     let category_id = category(firm.id, "custas_adiantadas").await?;
     let expense_id = case_expenses::create(
@@ -1431,7 +1425,7 @@ async fn editing_and_cancelling_a_paid_expense_preserves_append_only_ledger_hist
 async fn case_visibility_permissions_and_receipt_download_headers_are_enforced(
     app: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, supervised, legal_case, _, client_id) = setup(&app).await?;
+    let (firm, admin, supervised, legal_case, _, client_id) = setup().await?;
     let expense_id = expense(
         firm.id,
         &admin,
@@ -1573,7 +1567,7 @@ async fn case_visibility_permissions_and_receipt_download_headers_are_enforced(
 
 #[laravel::test(app=previous_key_app)]
 async fn description_supplier_and_receipt_name_rotate_from_previous_key(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, legal_case, _, _) = setup(&app).await?;
+    let (firm, admin, _, legal_case, _, _) = setup().await?;
     let expense_id = expense(
         firm.id,
         &admin,
@@ -1632,7 +1626,7 @@ async fn description_supplier_and_receipt_name_rotate_from_previous_key(app: App
 async fn receipt_data_key_rotation_keeps_ciphertext_and_download_uses_current_key(
     app: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, _, legal_case, _, _) = setup(&app).await?;
+    let (firm, admin, _, legal_case, _, _) = setup().await?;
     let expense_id = expense(
         firm.id,
         &admin,
@@ -1687,8 +1681,8 @@ async fn receipt_data_key_rotation_keeps_ciphertext_and_download_uses_current_ke
 }
 
 #[laravel::test]
-async fn contact_merge_keeps_expense_and_reimbursement_title_links_consistent(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, legal_case, admin_member, source_client_id) = setup(&app).await?;
+async fn contact_merge_keeps_expense_and_reimbursement_title_links_consistent(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _, legal_case, admin_member, source_client_id) = setup().await?;
     let target = create!(Contact::factory() {
         firm_id: firm.id,
         contact_type: "client",
@@ -1729,8 +1723,8 @@ async fn contact_merge_keeps_expense_and_reimbursement_title_links_consistent(ap
 }
 
 #[laravel::test]
-async fn client_erasure_defers_while_reimbursement_title_is_open(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, legal_case, admin_member, client_id) = setup(&app).await?;
+async fn client_erasure_defers_while_reimbursement_title_is_open(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _, legal_case, admin_member, client_id) = setup().await?;
     query!(
         "UPDATE legal_cases SET status='closed',closed_on='2020-01-01' WHERE firm_id={firm.id} AND id={legal_case.id}"
     )

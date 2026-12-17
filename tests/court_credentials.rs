@@ -3,7 +3,6 @@
 //! case's allow-list.
 
 use app::models::{ActivityLog, CourtCredential, Firm, FirmUser, LegalCase, Profile, User};
-use app::seeders;
 use laravel::db;
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -22,8 +21,7 @@ struct Fixture {
     admin_b: User,
 }
 
-async fn fixture(app: &Application) -> laravel::Result<Fixture> {
-    app.seed(seeders::database).await;
+async fn fixture() -> laravel::Result<Fixture> {
     let firm_a = Firm::query()
         .filter(Firm::slug.eq("gammaro-goncalves"))
         .first()
@@ -87,7 +85,7 @@ fn assert_no_secret(body: &str) {
 
 #[laravel::test]
 async fn storing_a_credential_encrypts_it_at_rest_and_logs_no_values(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
 
     app.post("/erp/juridico/cofre")
         .acting_as(&f.admin_a)
@@ -130,7 +128,7 @@ async fn storing_a_credential_encrypts_it_at_rest_and_logs_no_values(app: Applic
 
 #[laravel::test]
 async fn the_vault_lists_labels_only(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     credential(f.firm_a.id, None).await?;
     credential(f.admin_b_firm(&app).await?, None).await?;
 
@@ -164,7 +162,7 @@ impl Fixture {
 
 #[laravel::test]
 async fn revealing_requires_the_current_password_and_is_logged_without_values(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let credential = credential(f.firm_a.id, None).await?;
     let path = format!("/erp/juridico/cofre/{}/revelacao", credential.id);
 
@@ -210,7 +208,7 @@ async fn revealing_requires_the_current_password_and_is_logged_without_values(ap
 
 #[laravel::test]
 async fn credentials_of_a_sealed_case_follow_its_allow_list(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let mut sealed = create!(LegalCase::factory() {
         firm_id: f.firm_a.id,
         title: "Caso sigiloso",
@@ -259,7 +257,7 @@ async fn credentials_of_a_sealed_case_follow_its_allow_list(app: Application) ->
 
 #[laravel::test]
 async fn other_firms_credentials_are_not_found(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let credential = credential(f.firm_a.id, None).await?;
 
     app.post(format!("/erp/juridico/cofre/{}/revelacao", credential.id))
@@ -287,7 +285,7 @@ async fn other_firms_credentials_are_not_found(app: Application) -> laravel::Res
 
 #[laravel::test]
 async fn updating_keeps_login_password_and_notes_when_left_blank(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let credential = credential(f.firm_a.id, None).await?;
 
     // The page never receives login or notes, so a blank field keeps the stored value...
@@ -327,7 +325,7 @@ async fn updating_keeps_login_password_and_notes_when_left_blank(app: Applicatio
 
 #[laravel::test]
 async fn a_password_is_required_when_creating(app: Application) -> laravel::Result<()> {
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
 
     app.post("/erp/juridico/cofre")
         .acting_as(&f.admin_a)
@@ -346,7 +344,7 @@ async fn a_password_is_required_when_creating(app: Application) -> laravel::Resu
 async fn the_vault_link_is_only_offered_to_profiles_that_may_open_it(app: Application) -> laravel::Result<()> {
     // Owner decision (2026-12-03): hide "Cofre" from profiles without `law.credentials.view`. The shared
     // `auth.permissions` prop drives the navigation; the route itself still answers 403.
-    let f = fixture(&app).await?;
+    let f = fixture().await?;
     let has_vault = |keys: Vec<String>| keys.iter().any(|k| k == "law.credentials.view");
 
     app.get("/erp/juridico/agenda")
