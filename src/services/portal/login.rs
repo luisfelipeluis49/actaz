@@ -8,8 +8,8 @@ use serde_json::json;
 
 use super::{
     LOGIN_COOLDOWN_SECONDS, MAX_LOGIN_REQUESTS_PER_HOUR, MAX_OTP_ATTEMPTS, SESSION_MAX_HOURS, TOKEN_TTL_MINUTES,
-    ct_eq_str, email_hash, encrypt_optional, generate_otp_code, generate_token, normalize_email, record_audit,
-    sha256_hex,
+    ct_eq_str, email_hash, generate_otp_code, generate_token, normalize_email, record_audit, sha256_hex,
+    trimmed_or_none,
 };
 
 /// Requests a passwordless login (magic link + 6-digit OTP). Never reveals whether the email exists.
@@ -266,8 +266,8 @@ async fn complete_login(
         firm_id: firm.id,
         contact_id: contact.id,
         token_hash: session_hash,
-        ip_address_encrypted: encrypt_optional(ip),
-        user_agent_encrypted: encrypt_optional(user_agent),
+        ip_address_encrypted: trimmed_or_none(ip),
+        user_agent_encrypted: trimmed_or_none(user_agent),
         last_activity_at: now,
         expires_at: now + SESSION_MAX_HOURS.hours(),
         revoked_at: None::<laravel::time::Timestamp>,

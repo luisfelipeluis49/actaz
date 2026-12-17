@@ -56,7 +56,8 @@ pub fn ct_eq_str(a: &str, b: &str) -> bool {
     a.len() == b.len() && bool::from(a.as_bytes().ct_eq(b.as_bytes()))
 }
 
-fn encrypt_optional(value: Option<&str>) -> Option<String> {
+/// Trimmed, or `None` when blank. The model column (`Encrypted<String>`) encrypts it on save.
+fn trimmed_or_none(value: Option<&str>) -> Option<String> {
     value.map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)
 }
 
@@ -71,8 +72,8 @@ pub async fn record_audit(
     user_agent: Option<&str>,
     metadata: Value,
 ) -> laravel::Result<()> {
-    let ip_address_encrypted = encrypt_optional(ip);
-    let user_agent_encrypted = encrypt_optional(user_agent);
+    let ip_address_encrypted = trimmed_or_none(ip);
+    let user_agent_encrypted = trimmed_or_none(user_agent);
     create!(PortalAuditLog {
         firm_id,
         contact_id,
