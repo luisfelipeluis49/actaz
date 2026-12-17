@@ -1,0 +1,115 @@
+use std::fmt::Write as _;
+
+use super::types::ExportPackage;
+use crate::services::lgpd_requests::zip;
+
+/// pt-BR label of a case outcome for the export text.
+fn outcome_label(outcome: &str) -> &'static str {
+    match outcome {
+        "procedente" => "procedente",
+        "parcialmente_procedente" => "parcialmente procedente",
+        "improcedente" => "improcedente",
+        "acordo" => "acordo",
+        "desistencia" => "desistência",
+        "extinto_sem_merito" => "extinto sem resolução do mérito",
+        _ => "outro",
+    }
+}
+
+pub fn render_readable_summary(pkg: &ExportPackage) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "RELATÓRIO DE DADOS PESSOAIS (LGPD — Art. 18)");
+    let _ = writeln!(out, "Controlador: {}", pkg.firm_name);
+    let _ = writeln!(out, "Gerado em (epoch UTC): {}", pkg.generated_at);
+    let _ = writeln!(out);
+
+    if let Some(c) = &pkg.contact {
+        let _ = writeln!(out, "1. DADOS CADASTRAIS");
+        let _ = writeln!(out, "Nome: {}", c.name);
+        if let Some(email) = &c.email {
+            let _ = writeln!(out, "E-mail: {email}");
+        }
+        if let Some(phone) = &c.phone {
+            let _ = writeln!(out, "Telefone: {phone}");
+        }
+        let _ = writeln!(out, "Categoria: {} | Origem: {}", c.contact_type, c.source);
+        if let Some(subject) = &c.subject {
+            let _ = writeln!(out, "Assunto inicial: {subject}");
+        }
+        let _ = writeln!(out);
+    }
+
+    let _ = writeln!(out, "2. CONSENTIMENTOS REGISTRADOS: {}", pkg.consents.len());
+    for consent in &pkg.consents {
+        let _ = writeln!(
+            out,
+            "- Finalidade: {} | Status: {} | Canal: {}",
+            consent.purpose, consent.status, consent.channel
+        );
+    }
+    let _ = writeln!(out);
+
+    let _ = writeln!(out, "3. INTERAÇÕES: {}", pkg.interactions.len());
+    let _ = writeln!(out, "4. OPORTUNIDADES: {}", pkg.opportunities.len());
+    let _ = writeln!(out, "5. PROPOSTAS: {}", pkg.proposals.len());
+    let _ = writeln!(out, "6. CONVERSAS NO WHATSAPP: {}", pkg.whatsapp.len());
+    let _ = writeln!(out, "7. ENTRADAS DE CAPTURA: {}", pkg.channel_capture.len());
+    let _ = writeln!(
+        out,
+        "8. PORTAL DO CLIENTE: {} registros de auditoria",
+        pkg.portal.audit_logs.len()
+    );
+    let _ = writeln!(out, "9. DOCUMENTOS EXIGIDOS: {}", pkg.document_requirements.len());
+    let _ = writeln!(
+        out,
+        "10. DOCUMENTOS NO COFRE (METADADOS): {}",
+        pkg.vault_documents.len()
+    );
+    let _ = writeln!(out, "11. PROCESSOS NÃO SIGILOSOS: {}", pkg.legal_cases.len());
+    for lc in &pkg.legal_cases {
+        let number = lc.case_number.as_deref().unwrap_or("sem número CNJ");
+        let outcome = lc
+            .outcome
+            .as_deref()
+            .map_or_else(String::new, |value| format!(" — desfecho: {}", outcome_label(value)));
+        let _ = writeln!(out, "- {} ({number}) — status: {}{outcome}", lc.title, lc.status);
+    }
+    let _ = writeln!(out, "12. VENCIMENTOS E OBRIGAÇÕES: {}", pkg.obligations.len());
+    for ob in &pkg.obligations {
+        let _ = writeln!(out, "- {} — vence em {} — status: {}", ob.title, ob.due_on, ob.status);
+    }
+    let _ = writeln!(out, "13. ASSINATURAS ELETRÔNICAS: {}", pkg.signatures.len());
+    for sig in &pkg.signatures {
+        let signed = sig.signed_at.as_deref().unwrap_or("não assinado");
+        let _ = writeln!(
+            out,
+            "- status do pedido: {} — signatário: {} — assinado em: {signed}",
+            sig.request_status, sig.signer_status
+        );
+    }
+    let _ = writeln!(
+        out,
+        "14. ANDAMENTOS DE PROCESSOS MONITORADOS: {}",
+        pkg.process_movements.len()
+    );
+    for movement in &pkg.process_movements {
+        let _ = writeln!(out, "- {} — {}", movement.occurred_at, movement.description);
+    }
+    let _ = writeln!(out);
+    let _ = writeln!(
+        out,
+        "Observação: Processos em segredo de justiça, credenciais de tribunais, notas internas privilegiadas e dados de terceiros não integram este arquivo."
+    );
+
+    out
+}
+
+pub fn build_export_zip(pkg: &ExportPackage) -> laravel::Result<Vec<u8>> {
+    let json_bytes = serde_json::to_vec_pretty(pkg).map_err(|_| laravel::abort(500))?;
+    let summary_text = render_readable_summary(pkg);
+    zip::build_zip(&[
+        ("dados-titular.json", &json_bytes),
+        ("resumo-titular.txt", summary_text.as_bytes()),
+    ])
+    .map_err(|_| laravel::abort(500))
+}
