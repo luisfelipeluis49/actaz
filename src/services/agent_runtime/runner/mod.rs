@@ -1,0 +1,277 @@
+//! Parallel agent runtime: orchestrator, bounded concurrent subagents, and cited synthesiser (#52, ADR 0048).
+
+use std::collections::HashMap;
+use std::future::{Future, poll_fn};
+use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::task::Poll;
+use std::time::{Duration, Instant};
+
+use laravel::db;
+use laravel::model::{create, update};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use tokio::sync::Semaphore;
+
+use crate::config::services::Gemini;
+use crate::models::agent_runtime::{
+    RUN_STATUS_AWAITING_APPROVAL, RUN_STATUS_COMPLETED, RUN_STATUS_FAILED, RUN_STATUS_PARTIAL, RUN_STATUS_QUEUED,
+    RUN_STATUS_RUNNING, SUBTASK_STATUS_DONE, SUBTASK_STATUS_FAILED, SUBTASK_STATUS_QUEUED, SUBTASK_STATUS_RUNNING,
+};
+use crate::models::{
+    AgentMessageRecord, AgentPlanRevision, AgentRun, AgentRunAttachment, AgentSubtask, Firm, User, VaultDocument,
+};
+use crate::services::agent_routing::{
+    self, FirmMonthlyUsage, FirmRoutingSettings, PromptComplexity, RoutingDecision, RoutingFeatures, RoutingPurpose,
+    UserRoutingMode,
+};
+use crate::services::agents::{
+    AgentCompletion, AgentMessage, AgentTurn, CompletionOptions, CompletionRequest, ContentPart, LlmError, LlmProvider,
+    MessageRole, ModelTier, ProviderContinuation,
+};
+use crate::services::rag::content_part_for_bytes;
+use crate::services::vault;
+
+use super::case_context::{CaseAccess, resolve_case};
+use super::registry::SubagentType;
+use super::tools::{
+    ToolCitation, execute_tool_with_mode_and_connector, read_only_tool_definitions_for, tool_definitions_for,
+};
+
+mod attachments;
+mod citations;
+mod lifecycle;
+mod orchestrator;
+mod subtask;
+mod subtask_llm;
+mod synthesis;
+
+use attachments::*;
+pub use citations::*;
+use lifecycle::*;
+use orchestrator::*;
+use subtask::*;
+use subtask_llm::*;
+use synthesis::*;
+
+const MAX_INLINE_RAW_BYTES: usize = 15 * 1024 * 1024;
+
+pub const MAX_SUBTASKS: usize = 4;
+
+pub const MAX_TOOL_STEPS: usize = 8;
+
+pub const MAX_TOOL_CALLS_PER_COMPLETION: usize = 8;
+
+pub const MAX_CONCURRENT_SUBAGENTS: usize = 4;
+
+pub const DEFAULT_RUN_TIMEOUT: Duration = Duration::from_secs(60);
+
+pub const DEFAULT_TOKEN_BUDGET: u64 = 100_000;
+
+#[derive(Clone, Debug)]
+pub struct RuntimeBudgets {
+    pub max_subtasks: usize,
+    pub max_tool_steps: usize,
+    pub max_concurrent_subtasks: usize,
+    pub run_timeout: Duration,
+    pub token_budget: u64,
+}
+
+impl Default for RuntimeBudgets {
+    fn default() -> Self {
+        Self {
+            max_subtasks: MAX_SUBTASKS,
+            max_tool_steps: MAX_TOOL_STEPS,
+            max_concurrent_subtasks: MAX_CONCURRENT_SUBAGENTS,
+            run_timeout: DEFAULT_RUN_TIMEOUT,
+            token_budget: DEFAULT_TOKEN_BUDGET,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SubtaskPlan {
+    pub agent_type: SubagentType,
+    pub objective: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct StoredCitations {
+    pub citations: Vec<ToolCitation>,
+    pub has_uncited_claims: bool,
+    #[serde(default)]
+    pub fabricated_citations: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct RawPlan {
+    subtasks: Vec<RawSubtask>,
+}
+
+#[derive(Deserialize)]
+struct RawSubtask {
+    agent_type: String,
+    objective: String,
+}
+
+struct SubtaskOutcome {
+    subtask_id: i64,
+    agent_type: SubagentType,
+    succeeded: bool,
+    text: String,
+    citations: Vec<ToolCitation>,
+}
+
+struct PreparedPlan {
+    subtasks: Vec<SubtaskPlan>,
+    allow_proposals: bool,
+}
+
+type OrchestratedRun = (LoadedAttachments, Vec<(AgentSubtask, SubtaskPlan)>, bool);
+
+struct SubtaskLlmFailure {
+    should_escalate: bool,
+    reason: String,
+}
+
+#[derive(Clone)]
+struct RunRoutingContext {
+    firm_settings: FirmRoutingSettings,
+    usage: FirmMonthlyUsage,
+    user_mode: Option<UserRoutingMode>,
+    is_read_only: bool,
+    classified_complexity: Option<PromptComplexity>,
+}
+
+pub async fn execute_run(provider: &dyn LlmProvider, user: &User, run: AgentRun) -> laravel::Result<AgentRun> {
+    execute_run_with_budgets(provider, user, run, RuntimeBudgets::default()).await
+}
+
+pub fn execute_run_with_budgets<'a>(
+    provider: &'a dyn LlmProvider,
+    user: &'a User,
+    run: AgentRun,
+    budgets: RuntimeBudgets,
+) -> Pin<Box<dyn Future<Output = laravel::Result<AgentRun>> + Send + 'a>> {
+    Box::pin(execute_run_with_budgets_and_connector(
+        provider, user, run, budgets, None,
+    ))
+}
+
+pub fn execute_run_with_connector<'a>(
+    provider: &'a dyn LlmProvider,
+    user: &'a User,
+    run: AgentRun,
+    connector_transport: Arc<dyn crate::services::connectors::ConnectorTransport>,
+) -> Pin<Box<dyn Future<Output = laravel::Result<AgentRun>> + Send + 'a>> {
+    Box::pin(execute_run_with_budgets_and_connector(
+        provider,
+        user,
+        run,
+        RuntimeBudgets::default(),
+        Some(connector_transport),
+    ))
+}
+
+#[inline(never)]
+async fn load_routing_context(firm_id: i64, routing_mode: &str) -> laravel::Result<RunRoutingContext> {
+    let firm = Firm::find(firm_id).await?;
+    let firm_settings = firm.as_ref().map(FirmRoutingSettings::from_firm).unwrap_or_default();
+    let usage = FirmMonthlyUsage::load(firm_id).await?;
+    let auto_run_read_only = firm
+        .as_ref()
+        .and_then(|f| f.public_site_identity.as_ref())
+        .is_some_and(|identity| identity.erp_ai_auto_run_read_only);
+    Ok(RunRoutingContext {
+        firm_settings,
+        usage,
+        user_mode: UserRoutingMode::from_str_name(routing_mode),
+        is_read_only: auto_run_read_only,
+        classified_complexity: None,
+    })
+}
+
+#[inline(never)]
+fn execute_run_with_budgets_and_connector<'a>(
+    provider: &'a dyn LlmProvider,
+    user: &'a User,
+    mut run: AgentRun,
+    mut budgets: RuntimeBudgets,
+    connector_transport: Option<Arc<dyn crate::services::connectors::ConnectorTransport>>,
+) -> Pin<Box<dyn Future<Output = laravel::Result<AgentRun>> + Send + 'a>> {
+    Box::pin(async move {
+        if run.token_budget > 0 && budgets.token_budget == DEFAULT_TOKEN_BUDGET {
+            budgets.token_budget = run.token_budget as u64;
+        }
+        let deadline = Instant::now() + budgets.run_timeout;
+        let tokens_used = Arc::new(AtomicU64::new(run.tokens_used.max(0) as u64));
+        let prompt = run.prompt_encrypted.as_str().to_string();
+        let linked_case_id = run.legal_case_id;
+
+        let mut routing = load_routing_context(run.firm_id, &run.routing_mode).await?;
+
+        let Some((attachments, subtasks, allow_proposals)) = Box::pin(prepare_and_orchestrate(
+            provider,
+            user,
+            &mut run,
+            &prompt,
+            linked_case_id,
+            &budgets,
+            &mut routing,
+            &tokens_used,
+            deadline,
+        ))
+        .await?
+        else {
+            return Ok(run);
+        };
+        routing.is_read_only = !allow_proposals;
+        let semaphore = Arc::new(Semaphore::new(budgets.max_concurrent_subtasks.max(1)));
+        let futures: Vec<Pin<Box<dyn Future<Output = SubtaskOutcome> + Send + '_>>> = subtasks
+            .into_iter()
+            .map(|(subtask, item)| {
+                let permit_sem = semaphore.clone();
+                let tokens = tokens_used.clone();
+                let b = budgets.clone();
+                let ct = connector_transport.clone();
+                let r_ctx = routing.clone();
+                let run_ref = &run;
+                Box::pin(async move {
+                    let _permit = permit_sem.acquire().await.expect("semaphore open");
+                    run_subtask(
+                        provider,
+                        user,
+                        run_ref,
+                        subtask,
+                        item.agent_type,
+                        &item.objective,
+                        linked_case_id,
+                        allow_proposals,
+                        &b,
+                        &r_ctx,
+                        ct,
+                        &tokens,
+                        deadline,
+                    )
+                    .await
+                }) as Pin<Box<dyn Future<Output = SubtaskOutcome> + Send + '_>>
+            })
+            .collect();
+
+        let outcomes = join_all(futures).await;
+
+        Box::pin(synthesize_and_finish(
+            provider,
+            run,
+            &prompt,
+            &outcomes,
+            &attachments,
+            &budgets,
+            &routing,
+            &tokens_used,
+            deadline,
+        ))
+        .await
+    })
+}

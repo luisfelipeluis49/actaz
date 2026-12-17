@@ -15,13 +15,53 @@ fn collect_rs_files(path: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+type Site = (&'static str, &'static str);
+
+/// Files split out of the old `rag/mod.rs`; each keeps the sealed-case assertions of its sanctioned sites.
+const RAG_ALLOWLIST: [(&str, &[Site]); 4] = [
+    ("src/services/rag/mod.rs", &[]),
+    (
+        "src/services/rag/search.rs",
+        &[
+            (
+                "AND lc.is_sealed = FALSE",
+                "search must pre-filter lc.is_sealed = FALSE",
+            ),
+            (
+                "if case.is_sealed || !LegalCasePolicy::view(user, &case).await",
+                "verify_hit_visibility must fail-closed on case.is_sealed",
+            ),
+        ],
+    ),
+    (
+        "src/services/rag/transcribe.rs",
+        &[(
+            "AND c.is_sealed = FALSE",
+            "transcribe_vault_document must guard c.is_sealed = FALSE",
+        )],
+    ),
+    (
+        "src/services/rag/sources.rs",
+        &[
+            (
+                "if case.is_sealed {\n        purge_case(firm_id, case_id).await?;",
+                "index_legal_case must check case.is_sealed and purge",
+            ),
+            (
+                "SELECT is_sealed FROM legal_cases WHERE firm_id =",
+                "is_case_sealed_or_missing(_in) must check is_sealed",
+            ),
+        ],
+    ),
+];
+
 #[test]
 fn llm_and_rag_paths_cannot_read_sealed_or_credential_data_outside_allowlist() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let targets = [
         manifest_dir.join("src/services/rag"),
         manifest_dir.join("src/services/agent_routing"),
-        manifest_dir.join("src/services/document_validation.rs"),
+        manifest_dir.join("src/services/document_validation"),
         manifest_dir.join("src/jobs"),
         manifest_dir.join("src/services/whatsapp"),
         manifest_dir.join("src/services/channel_capture"),
@@ -42,6 +82,7 @@ fn llm_and_rag_paths_cannot_read_sealed_or_credential_data_outside_allowlist() {
     ];
     let case_tokens = ["LegalCase", "legal_cases"];
 
+    let mut rag_text_calls = 0;
     for file in files {
         let rel = file
             .strip_prefix(&manifest_dir)
@@ -57,35 +98,18 @@ fn llm_and_rag_paths_cannot_read_sealed_or_credential_data_outside_allowlist() {
             );
         }
 
-        if rel == "src/services/rag/mod.rs" {
-            // Narrow allowlist: rag/mod.rs may query LegalCase / legal_cases only to enforce
-            // `is_sealed = FALSE` / `case.is_sealed` checks in its sanctioned sites.
-            assert!(
-                content.contains("AND lc.is_sealed = FALSE"),
-                "{rel} search must pre-filter lc.is_sealed = FALSE"
-            );
-            assert!(
-                content.contains("if case.is_sealed || !LegalCasePolicy::view(user, &case).await"),
-                "{rel} verify_hit_visibility must fail-closed on case.is_sealed"
-            );
-            assert!(
-                content.contains("AND c.is_sealed = FALSE"),
-                "{rel} transcribe_vault_document must guard c.is_sealed = FALSE"
-            );
-            assert!(
-                content.contains("if case.is_sealed {\n        purge_case(firm_id, case_id).await?;"),
-                "{rel} index_legal_case must check case.is_sealed and purge"
-            );
-            assert!(
-                content.contains("SELECT is_sealed FROM legal_cases WHERE firm_id ="),
-                "{rel} is_case_sealed_or_missing(_in) must check is_sealed"
-            );
+        if let Some(sites) = RAG_ALLOWLIST
+            .iter()
+            .find(|(file, _)| *file == rel)
+            .map(|(_, sites)| sites)
+        {
+            // Narrow allowlist: only these rag files may query LegalCase / legal_cases, and only to enforce
+            // `is_sealed = FALSE` / `case.is_sealed` checks in their sanctioned sites.
+            for (needle, why) in *sites {
+                assert!(content.contains(needle), "{rel} {why}");
+            }
             // Must never call `.text()` on a LegalCase without checking `case.is_sealed` first.
-            let text_calls = content.matches("case.text()").count();
-            assert!(
-                text_calls <= 2,
-                "{rel} has unexpected case.text() calls ({text_calls}); update and audit allowlist"
-            );
+            rag_text_calls += content.matches("case.text()").count();
         } else if rel == "src/services/agent_runtime/case_context.rs" {
             // case_context.rs is the sanctioned LegalCase accessor for agent_runtime and WhatsApp.
             assert!(
@@ -105,4 +129,8 @@ fn llm_and_rag_paths_cannot_read_sealed_or_credential_data_outside_allowlist() {
             }
         }
     }
+    assert!(
+        rag_text_calls <= 2,
+        "unexpected case.text() calls in rag ({rag_text_calls}); update and audit allowlist"
+    );
 }
