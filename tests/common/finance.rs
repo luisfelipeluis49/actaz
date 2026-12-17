@@ -14,14 +14,7 @@ pub async fn user(login: &str) -> laravel::Result<User> {
         .await
 }
 
-pub async fn member_id(firm_id: i64, user_id: i64) -> laravel::Result<i64> {
-    Ok(
-        query!("SELECT id FROM firm_user WHERE firm_id={firm_id} AND user_id={user_id}")
-            .scalar::<i64>()
-            .await?
-            .unwrap(),
-    )
-}
+pub use super::members::member as member_id;
 
 pub async fn category(firm_id: i64, code: &str) -> laravel::Result<i64> {
     Ok(
