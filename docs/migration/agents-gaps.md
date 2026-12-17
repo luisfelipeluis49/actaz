@@ -8,6 +8,7 @@ Module AGENTS of issue #288 (LLM agent runtime, plan approval, RAG, routing, PII
 - `services/piiredaction`: the redaction gate (recognizers, placeholder map, `Wrap`). Placeholder numbering walks JSON objects in document order, as Rust does (`serde_json` has `preserve_order` through `indexmap`).
 - `services/agents` (Gemini): `GeminiProvider` over an injected `Transport`; `services/piiredaction/factory.go` is the only place it is built, always wrapped.
 - `services/agentkind` (subagent registry) and `services/agentrouting` (`Select`, the optional classifier, monthly usage and usage events); `POST /adm/site-identity/{firm_id}/ai-limits` (`handlers/siteidentity/ailimits.go`, `sitesettings.SetAILimits`).
+- `services/agentbridge`: adapters from the redacting provider to the website assistant (`siteassistant.Provider`) and document validation (`docvalprovider.Provider`); `services.New` installs them when Gemini is configured.
 - `services/rag`: `ChunkText`, `NormalizeL2`, `FormatPgvector`, `ExtractText` (plain text, text PDFs, DOCX through the central directory).
 
 ## Stand-ins
@@ -19,3 +20,5 @@ Module AGENTS of issue #288 (LLM agent runtime, plan approval, RAG, routing, PII
 - **Gemini transport**: Rust marks the key `HeaderValue` sensitive; Go carries it as `agents.Secret`, which prints as `Sensitive`, and only the transport calls `Reveal()`. `HTTPTransport` uses `net/http` with redirects off; the fail-closed `NoNetworkTransport` panics like the Rust `NoNetworkGeminiTransport`.
 - **`services/agents` file count**: Rust keeps exactly two files; the Go port splits the provider over several files to obey the 500-line and 20-line limits, so the guard lists the allowed files instead of counting.
 - **AI limits endpoint**: the Go form rejects body keys it does not declare (`strictform`, as the other site-identity forms do); Rust ignored unknown keys. The Rust handler also takes the CRM funnel advisory lock before reading the firm; the Go port takes the same `FOR UPDATE` row lock as `SetAssistant`, which serialises the only writers of the identity.
+- **Provider wiring under test**: Rust binds a fail-closed `NoNetworkGeminiTransport` in the testing environment. `services.New` leaves `SiteAssistant` and `DocumentValidator` nil when `APP_ENV=testing`, so a test must install a scripted provider (as the existing site and docs tests do) and cannot reach the network by accident.
+- **Document validation routing**: the Go `docvalidation` package sends the fast tier directly; the Rust service also calls `agent_routing::select` and records an `ai_usage_events` row. `agentrouting.RecordUsageEvent` exists for that wiring and is not connected yet (see Unmapped).

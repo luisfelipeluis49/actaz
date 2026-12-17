@@ -8,6 +8,8 @@ import (
 	fw "go.laravel.com/config"
 
 	appconfig "github.com/luisfelipeluis49/actaz/config"
+	"github.com/luisfelipeluis49/actaz/services/agentbridge"
+	"github.com/luisfelipeluis49/actaz/services/piiredaction"
 	docvalprovider "github.com/luisfelipeluis49/actaz/support/docvalidation/provider"
 	"github.com/luisfelipeluis49/actaz/support/domicilioapi"
 	"github.com/luisfelipeluis49/actaz/support/portalmail"
@@ -49,13 +51,30 @@ func New(env *fw.Env, _ *laravel.App) Services {
 		processSource = processmonitoringapi.NewJuditSource(cfg.ProcessMonitoring.JuditBaseURL, cfg.ProcessMonitoring.JuditAPIKey)
 	}
 
-	return Services{
+	services := Services{
 		Settings:          cfg,
 		SiteCapturer:      siteintake.Unavailable{},
 		DomicilioAPI:      domicilioapi.NewClient(cfg.Domicilio.BaseURL, cfg.Domicilio.TokenURL),
 		ProcessDataSource: processSource,
 		PortalMailer:      portalmail.DefaultMailer{},
 		Signer:            signingapi.NewConfiguredSigner(cfg.Signatures),
+	}
+	wireLLM(&services, env)
+
+	return services
+}
+
+// wireLLM installs the redacting Gemini provider on the website assistant and
+// document validation. Under test they stay nil: a test installs a scripted
+// provider, so no test can reach the network by accident (the Rust app used a
+// fail-closed transport there).
+func wireLLM(services *Services, env *fw.Env) {
+	if env.String("APP_ENV", "") == "testing" {
+		return
+	}
+	if provider, _ := piiredaction.FromEnvironment(services.Settings.Gemini, false); provider != nil {
+		services.SiteAssistant = agentbridge.SiteAssistant{Provider: provider}
+		services.DocumentValidator = agentbridge.DocumentValidator{Provider: provider}
 	}
 }
 

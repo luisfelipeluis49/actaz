@@ -990,14 +990,14 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/pii_redaction_runtime.rs` | 153 | `agent_messages_never_hold_a_placeholder` | AGENTS | domain |  | |
 | `tests/pii_redaction_runtime.rs` | 182 | `resumed_run_rebuilds_the_same_numbering` | AGENTS | domain |  | |
 | `tests/pii_redaction_runtime.rs` | 197 | `the_tool_runs_with_restored_arguments` | AGENTS | contract |  | |
-| `tests/pii_redaction_services.rs` | 47 | `routing_classifier_sees_only_placeholders` | AGENTS | domain |  | |
-| `tests/pii_redaction_services.rs` | 65 | `website_assistant_redacts_question_and_history_and_restores_the_reply` | AGENTS | domain |  | |
+| `tests/pii_redaction_services.rs` | 47 | `routing_classifier_sees_only_placeholders` | AGENTS | domain |  | `services/agentbridge/bridge_test.go::TestRoutingClassifierSeesOnlyPlaceholders` |
+| `tests/pii_redaction_services.rs` | 65 | `website_assistant_redacts_question_and_history_and_restores_the_reply` | AGENTS | domain |  | `services/agentbridge/bridge_test.go::TestWebsiteAssistantRedactsQuestionAndHistoryAndRestoresTheReply` |
 | `tests/pii_redaction_services.rs` | 110 | `rag_index_embeddings_are_redacted_and_stored_text_is_not` | AGENTS | domain |  | |
 | `tests/pii_redaction_services.rs` | 127 | `rag_query_embedding_is_redacted` | AGENTS | domain |  | |
 | `tests/pii_redaction_services.rs` | 167 | `vault_transcription_keeps_media_and_restores_the_transcript` | AGENTS | domain |  | |
 | `tests/pii_redaction_services.rs` | 183 | `transcript_text_is_redacted_when_embedded` | AGENTS | domain |  | |
-| `tests/pii_redaction_services.rs` | 252 | `document_validation_redacts_text_parts` | AGENTS | domain |  | |
-| `tests/pii_redaction_services.rs` | 263 | `document_validation_keeps_the_media` | AGENTS | domain |  | |
+| `tests/pii_redaction_services.rs` | 252 | `document_validation_redacts_text_parts` | AGENTS | domain |  | `tests/feature/agents_pii_test.go::TestDocumentValidationRedactsTextParts` |
+| `tests/pii_redaction_services.rs` | 263 | `document_validation_keeps_the_media` | AGENTS | domain |  | `tests/feature/agents_pii_test.go::TestDocumentValidationKeepsTheMedia` |
 | `tests/pii_redaction_whatsapp.rs` | 118 | `inbound_text_reaches_the_provider_as_placeholders` | AGENTS | domain |  | |
 | `tests/pii_redaction_whatsapp.rs` | 127 | `the_json_reply_is_restored_before_it_is_sent` | AGENTS | domain |  | |
 | `tests/process_monitoring.rs` | 113 | `enabling_seals_the_cnj_and_is_an_atomic_upsert` | LAW-PUBS | domain |  | `tests/feature/process_monitoring_sweep_test.go::TestEnablingSealsTheCNJAndIsAnAtomicUpsert` |
