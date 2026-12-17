@@ -4,7 +4,7 @@ Scope: the case registry (list, create, edit, confidentiality, allow-list, stric
 
 ## Skip list (tests not ported yet)
 
-Five Rust tests (3 full tests and 2 report halves) wait for modules that are not ported yet. Each is listed with its owner; none is dropped.
+Four Rust tests (2 full tests and 2 report halves) wait for modules that are not ported yet. Each is listed with its owner; none is dropped.
 
 | Rust test | Waits for |
 | --- | --- |
@@ -12,7 +12,8 @@ Five Rust tests (3 full tests and 2 report halves) wait for modules that are not
 | `jurimetrics_page_needs_jurimetria_ver` (report half) | the reports module: the tab needs `relatorios.ver` and `jurimetria.ver`; the page half is ported in `tests/feature/jurimetrics_test.go` |
 | `sealed_cases_the_viewer_cannot_see_change_no_count` (report half) | the reports module; the page half is ported |
 | `lgpd_export_includes_the_outcome_of_non_sealed_cases` | the LGPD requests service (PLATFORM) |
-| `llm_paths_cannot_reach_case_or_credential_data` | AGENTS (the LLM path guard) |
+
+The LLM path guard `llm_paths_cannot_reach_case_or_credential_data` is ported for the site assistant (`support/siteassistant/llm_guard_test.go`); the agent runtime joins it when AGENTS lands.
 
 ## Stand-ins for other modules (replace when they land)
 
