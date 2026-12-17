@@ -209,10 +209,10 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/agenda.rs` | 895 | `the_task_dialog_json_payload_is_accepted` | AGENDA | contract |  | `tests/feature/agenda_dialogs_test.go::TestTheTaskDialogJSONPayloadIsAccepted` |
 | `tests/agenda.rs` | 953 | `the_appointment_dialog_json_payload_is_accepted` | AGENDA | contract |  | `tests/feature/agenda_dialogs_test.go::TestTheAppointmentDialogJSONPayloadIsAccepted` |
 | `tests/agenda.rs` | 1008 | `closed_and_archived_cases_are_not_offered_for_new_links` | AGENDA | contract |  | `tests/feature/agenda_dialogs_test.go::TestClosedAndArchivedCasesAreNotOfferedForNewLinks` |
-| `tests/agent_routing.rs` | 139 | `agent_routing_cannot_reach_case_or_credential_data` | AGENTS | domain |  | |
-| `tests/agent_routing.rs` | 168 | `default_routing_rules_per_purpose_and_multimodal_safety` | AGENTS | domain |  | |
-| `tests/agent_routing.rs` | 235 | `explicit_mode_cap_budget_and_escalation_rules` | AGENTS | domain |  | |
-| `tests/agent_routing.rs` | 336 | `admin_ai_limits_permissions_cross_firm_and_stale_revision` | AGENTS | contract |  | |
+| `tests/agent_routing.rs` | 139 | `agent_routing_cannot_reach_case_or_credential_data` | AGENTS | domain |  | `services/agentrouting/routing_test.go::TestAgentRoutingCannotReachCaseOrCredentialData` |
+| `tests/agent_routing.rs` | 168 | `default_routing_rules_per_purpose_and_multimodal_safety` | AGENTS | domain |  | `services/agentrouting/routing_test.go::TestDefaultRoutingRulesPerPurposeAndMultimodalSafety` |
+| `tests/agent_routing.rs` | 235 | `explicit_mode_cap_budget_and_escalation_rules` | AGENTS | domain |  | `services/agentrouting/routing_test.go::TestExplicitModeCapBudgetAndEscalationRules` |
+| `tests/agent_routing.rs` | 336 | `admin_ai_limits_permissions_cross_firm_and_stale_revision` | AGENTS | contract |  | `tests/feature/agents_limits_test.go::TestAdminAILimitsPermissionsCrossFirmAndStaleRevision` |
 | `tests/agent_routing.rs` | 450 | `runtime_records_routing_audit_fields_and_respects_user_mode_and_cap` | AGENTS | contract |  | |
 | `tests/agent_routing.rs` | 565 | `subtask_escalates_once_on_failure_and_never_above_firm_cap` | AGENTS | contract |  | |
 | `tests/agent_routing.rs` | 670 | `budget_exhaustion_degrades_read_only_and_refuses_non_read_only_with_cross_firm_isolation` | AGENTS | contract |  | |

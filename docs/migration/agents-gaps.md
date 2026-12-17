@@ -7,6 +7,7 @@ Module AGENTS of issue #288 (LLM agent runtime, plan approval, RAG, routing, PII
 - `services/agents`: provider-agnostic types, the `Provider` interface, the typed `Error` kinds and the deterministic `Fake`.
 - `services/piiredaction`: the redaction gate (recognizers, placeholder map, `Wrap`). Placeholder numbering walks JSON objects in document order, as Rust does (`serde_json` has `preserve_order` through `indexmap`).
 - `services/agents` (Gemini): `GeminiProvider` over an injected `Transport`; `services/piiredaction/factory.go` is the only place it is built, always wrapped.
+- `services/agentkind` (subagent registry) and `services/agentrouting` (`Select`, the optional classifier, monthly usage and usage events); `POST /adm/site-identity/{firm_id}/ai-limits` (`handlers/siteidentity/ailimits.go`, `sitesettings.SetAILimits`).
 - `services/rag`: `ChunkText`, `NormalizeL2`, `FormatPgvector`, `ExtractText` (plain text, text PDFs, DOCX through the central directory).
 
 ## Stand-ins
@@ -17,3 +18,4 @@ Module AGENTS of issue #288 (LLM agent runtime, plan approval, RAG, routing, PII
 - **JSON numbers** inside tool arguments are copied verbatim by the redaction walk; Rust re-serialises through `serde_json::Number` (a float such as `1e3` would print as `1000.0`). No tool emits such numbers.
 - **Gemini transport**: Rust marks the key `HeaderValue` sensitive; Go carries it as `agents.Secret`, which prints as `Sensitive`, and only the transport calls `Reveal()`. `HTTPTransport` uses `net/http` with redirects off; the fail-closed `NoNetworkTransport` panics like the Rust `NoNetworkGeminiTransport`.
 - **`services/agents` file count**: Rust keeps exactly two files; the Go port splits the provider over several files to obey the 500-line and 20-line limits, so the guard lists the allowed files instead of counting.
+- **AI limits endpoint**: the Go form rejects body keys it does not declare (`strictform`, as the other site-identity forms do); Rust ignored unknown keys. The Rust handler also takes the CRM funnel advisory lock before reading the firm; the Go port takes the same `FOR UPDATE` row lock as `SetAssistant`, which serialises the only writers of the identity.

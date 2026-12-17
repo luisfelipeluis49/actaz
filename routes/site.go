@@ -63,6 +63,7 @@ func siteAdmin(route *routing.Router) {
 	route.Get("/adm/site-identity", siteidentity.Show)
 	route.Patch("/adm/site-identity/{firm_id}", siteidentity.Update)
 	route.Post("/adm/site-identity/{firm_id}/website-assistant", siteidentity.WebsiteAssistant)
+	route.Post("/adm/site-identity/{firm_id}/ai-limits", siteidentity.AILimits)
 	route.Put("/adm/site-identity/{firm_id}/theme", sitetheme.Update)
 	route.Post("/adm/site-identity/{firm_id}/theme/reset", sitetheme.Reset)
 	route.Get("/adm/site-identity/{firm_id}/theme/logo", sitetheme.ShowLogo)
