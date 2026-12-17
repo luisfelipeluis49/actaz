@@ -1,0 +1,136 @@
+use laravel::db;
+
+use super::{
+    ReconciliationEntry, StatementLinePage, StatementLineView, StoredReconciliationEntry, StoredStatementLine,
+    StoredSuggestion, Suggestion,
+};
+
+pub async fn statement_lines(firm_id: i64, account_id: i64, status: &str) -> laravel::Result<Vec<StatementLineView>> {
+    Ok(
+        statement_lines_page(firm_id, account_id, status, "0001-01", "9999-12", 1)
+            .await?
+            .lines,
+    )
+}
+
+pub async fn statement_lines_page(
+    firm_id: i64,
+    account_id: i64,
+    status: &str,
+    from: &str,
+    until: &str,
+    page: i64,
+) -> laravel::Result<StatementLinePage> {
+    const PAGE_SIZE: i64 = 100;
+    let requested_page = page.max(1);
+    let count = db::query!(
+        "SELECT count(*) FROM bank_statement_lines WHERE firm_id = {firm_id} AND account_id = {account_id}
+        AND status = {status} AND posted_on >= (({from} || '-01')::date)
+        AND posted_on < (({until} || '-01')::date + INTERVAL '1 month')"
+    )
+    .scalar::<i64>()
+    .await?
+    .unwrap_or(0);
+    let last_page = (count + PAGE_SIZE - 1) / PAGE_SIZE;
+    let page = requested_page.min(last_page.max(1));
+    let offset = (page - 1) * PAGE_SIZE;
+    let rows = db::query!(
+        "SELECT l.id, l.posted_on::text AS posted_on, l.amount_cents, l.memo_encrypted,
+        l.status, l.ignored_reason, m.entry_id AS matched_entry_id, e.description AS matched_description,
+        efl.legal_case_id AS matched_legal_case_id
+        FROM bank_statement_lines l
+        LEFT JOIN bank_reconciliation_matches m ON m.firm_id = l.firm_id AND m.line_id = l.id AND m.unmatched_at IS NULL
+        LEFT JOIN finance_entries e ON e.firm_id = m.firm_id AND e.id = m.entry_id
+        LEFT JOIN finance_entry_links efl ON efl.firm_id = e.firm_id AND efl.entry_id = e.id
+        WHERE l.firm_id = {firm_id} AND l.account_id = {account_id} AND l.status = {status}
+        AND l.posted_on >= (({from} || '-01')::date)
+        AND l.posted_on < (({until} || '-01')::date + INTERVAL '1 month')
+        ORDER BY l.posted_on DESC, l.id DESC LIMIT {PAGE_SIZE} OFFSET {offset}"
+    )
+    .select_as::<StoredStatementLine>()
+    .await?;
+    let mut result = Vec::with_capacity(rows.len());
+    for row in rows {
+        let suggestions = if row.status == "pendente" {
+            suggestions(firm_id, row.id).await?
+        } else {
+            Vec::new()
+        };
+        result.push(StatementLineView {
+            id: row.id,
+            posted_on: row.posted_on,
+            amount_cents: row.amount_cents.to_string(),
+            memo: row.memo_encrypted.as_str().to_owned(),
+            status: row.status,
+            ignored_reason: row.ignored_reason,
+            suggestions,
+            matched_entry_id: row.matched_entry_id,
+            matched_entry_description: row.matched_description.map(|value| value.as_str().to_owned()),
+            matched_entry_case_reference: None,
+            matched_entry_legal_case_id: row.matched_legal_case_id,
+        });
+    }
+    Ok(StatementLinePage {
+        lines: result,
+        page,
+        last_page: last_page.max(1),
+    })
+}
+
+pub(super) async fn suggestions(firm_id: i64, line_id: i64) -> laravel::Result<Vec<Suggestion>> {
+    let rows = db::query!(
+        "SELECT e.id AS entry_id, e.occurred_on::text AS occurred_on, e.amount_cents::text AS amount_cents,
+        e.direction, e.description, abs(e.occurred_on - l.posted_on)::integer AS date_distance, efl.legal_case_id
+        FROM bank_statement_lines l JOIN finance_entries e ON e.firm_id = l.firm_id
+        AND e.account_id = l.account_id AND e.amount_cents = abs(l.amount_cents)
+        AND ((l.amount_cents > 0 AND e.direction = 'entrada') OR (l.amount_cents < 0 AND e.direction = 'saida'))
+        AND e.occurred_on BETWEEN l.posted_on - 3 AND l.posted_on + 3
+        LEFT JOIN finance_entry_links efl ON efl.firm_id = e.firm_id AND efl.entry_id = e.id
+        WHERE l.firm_id = {firm_id} AND l.id = {line_id} AND l.status = 'pendente'
+        AND e.reverses_entry_id IS NULL
+        AND NOT EXISTS (SELECT 1 FROM finance_entries r WHERE r.firm_id = e.firm_id AND r.reverses_entry_id = e.id)
+        AND NOT EXISTS (SELECT 1 FROM bank_reconciliation_matches m WHERE m.firm_id = e.firm_id
+            AND m.entry_id = e.id AND m.unmatched_at IS NULL)
+        ORDER BY abs(e.occurred_on - l.posted_on), e.id LIMIT 5"
+    )
+    .select_as::<StoredSuggestion>()
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| Suggestion {
+            entry_id: row.entry_id,
+            occurred_on: row.occurred_on,
+            amount_cents: row.amount_cents,
+            direction: row.direction,
+            description: row.description.as_str().to_owned(),
+            date_distance: row.date_distance,
+            legal_case_id: row.legal_case_id,
+            case_reference: None,
+        })
+        .collect())
+}
+
+pub async fn reconciliation_entry(firm_id: i64, entry_id: i64) -> laravel::Result<Option<ReconciliationEntry>> {
+    let row = db::query!(
+        "SELECT e.id, e.account_id, e.category_id, e.amount_cents::text AS amount_cents, e.direction,
+        e.occurred_on::text AS occurred_on, e.description, e.reverses_entry_id, efl.legal_case_id
+        FROM finance_entries e LEFT JOIN finance_entry_links efl ON efl.firm_id = e.firm_id AND efl.entry_id = e.id
+        WHERE e.firm_id = {firm_id} AND e.id = {entry_id}"
+    )
+    .select_as::<StoredReconciliationEntry>()
+    .await?
+    .into_iter()
+    .next();
+    Ok(row.map(|row| ReconciliationEntry {
+        id: row.id,
+        account_id: row.account_id,
+        category_id: row.category_id,
+        amount_cents: row.amount_cents,
+        direction: row.direction,
+        occurred_on: row.occurred_on,
+        description: row.description.as_str().to_owned(),
+        reverses_entry_id: row.reverses_entry_id,
+        legal_case_id: row.legal_case_id,
+        case_reference: None,
+    }))
+}
