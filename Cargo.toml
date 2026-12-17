@@ -4,10 +4,16 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
 publish = false
+# One integration-test binary (tests/main.rs) instead of one per file: one link of the app, not 92.
+autotests = false
 
 # Keep `app` as the library name when renaming the package.
 [lib]
 name = "app"
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"
 
 [dependencies]
 aes-gcm = "0.11"

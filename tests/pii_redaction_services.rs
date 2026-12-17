@@ -18,8 +18,7 @@ use laravel::model::create;
 use laravel::storage;
 use laravel::testing::prelude::*;
 
-#[path = "common/pii_support.rs"]
-mod pii_support;
+use crate::common::pii_support;
 use pii_support::{CPF, Capture, completion, seeded_firm_and_admin, sentence};
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";

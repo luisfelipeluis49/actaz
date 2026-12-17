@@ -6,8 +6,7 @@ use laravel::model::create;
 use laravel::testing::prelude::*;
 use sha2::{Digest, Sha256};
 
-#[path = "common/gemini_transport.rs"]
-mod gemini_transport;
+use crate::common::gemini_transport;
 
 const PAGES: &[(&str, &str)] = &[
     ("/", "Site/Home"),

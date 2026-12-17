@@ -275,26 +275,6 @@ fn service_json_ld(service: &Value) -> String {
         .replace('&', "\\u0026")
 }
 
-#[cfg(test)]
-mod seo_serialization_tests {
-    use super::{is_public_phone, service_json_ld};
-    use serde_json::json;
-
-    #[test]
-    fn json_ld_escapes_html_significant_characters() {
-        let encoded = service_json_ld(&json!({ "name": "Firm <script>&" }));
-        assert!(encoded.contains("\\u003cscript\\u003e\\u0026"));
-        assert!(!encoded.contains('<'));
-    }
-
-    #[test]
-    fn placeholder_phone_numbers_are_not_public_metadata() {
-        assert!(!is_public_phone("+55 11 0000-0000"));
-        assert!(!is_public_phone("placeholder"));
-        assert!(is_public_phone("+55 11 98765-4321"));
-    }
-}
-
 fn canonical_origin(firm: Option<&Firm>) -> Option<String> {
     if let Some(domain) = firm
         .and_then(|firm| firm.domain.as_deref())
@@ -700,4 +680,24 @@ pub async fn store_chatbot_lead(request: Request) -> laravel::Result<Redirect> {
 
 fn is_bot(honeypot: &Option<String>) -> bool {
     honeypot.as_deref().is_some_and(|v| !v.trim().is_empty())
+}
+
+#[cfg(test)]
+mod seo_serialization_tests {
+    use super::{is_public_phone, service_json_ld};
+    use serde_json::json;
+
+    #[test]
+    fn json_ld_escapes_html_significant_characters() {
+        let encoded = service_json_ld(&json!({ "name": "Firm <script>&" }));
+        assert!(encoded.contains("\\u003cscript\\u003e\\u0026"));
+        assert!(!encoded.contains('<'));
+    }
+
+    #[test]
+    fn placeholder_phone_numbers_are_not_public_metadata() {
+        assert!(!is_public_phone("+55 11 0000-0000"));
+        assert!(!is_public_phone("placeholder"));
+        assert!(is_public_phone("+55 11 98765-4321"));
+    }
 }

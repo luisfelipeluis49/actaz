@@ -150,7 +150,7 @@ docs/
 ## 7. Definition of Done
 
 - All issue acceptance criteria checked off
-- `make check` green (`npm run check`, `npm run types:check`, `npm run build`, `npm run build:ssr`, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`)
+- `make check` green (`npm run check`, `npm run types:check`, `npm run build`, `npm run build:ssr`, `cargo fmt --check`, clippy and tests on Cranelift; see `docs/dev-builds.md`)
 - User-facing strings added in `pt-BR` through the translation layer
 - Policies and cross-tenant isolation tests in place for any new model/endpoint
 - Docs / ADRs / glossary updated if applicable
@@ -167,7 +167,7 @@ docs/
 | Run database migrations | `laravel migrate` (or `cargo run -- migrate`) |
 | Run database seeders | `cargo run -- db:seed` |
 | List registered routes | `laravel route:list` (or `cargo run -- route:list`) |
-| Run Rust tests | `cargo test` |
+| Run Rust tests | `make test` (Cranelift, one `integration` test binary; see `docs/dev-builds.md`) |
 | Format Rust & frontend | `make fmt` |
 | Typecheck frontend | `npm run types:check` |
 

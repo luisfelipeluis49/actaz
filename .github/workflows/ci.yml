@@ -13,7 +13,8 @@ concurrency:
     cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-    # Lint on the pinned stable toolchain (the one releases use), so lint results match what ships.
+    # Lint on the same nightly + Cranelift setup as the tests, so both share one kache store and
+    # no job compiles anything with LLVM. rustfmt does no codegen and uses the pinned stable toolchain.
     rust-lint:
         name: Rust lint
         runs-on: ubuntu-latest
@@ -27,18 +28,23 @@ jobs:
             - uses: dtolnay/rust-toolchain@stable
               with:
                   toolchain: 1.100.1
-                  components: rustfmt, clippy
+                  components: rustfmt
 
             - name: Check formatting
               run: cargo fmt --check
 
+            - uses: dtolnay/rust-toolchain@master
+              with:
+                  toolchain: nightly-2026-11-13
+                  components: clippy, rustc-codegen-cranelift-preview
+
             - uses: kunobi-ninja/kache-action@v1
               with:
-                  manifest-key: clippy
+                  manifest-key: cranelift
                   save-cache: ${{ github.event_name != 'pull_request' }}
 
             - name: Lint
-              run: cargo clippy --all-targets -- -D warnings
+              run: cargo +nightly-2026-11-13 --config .cargo/cranelift.toml clippy --all-targets -- -D warnings
 
     # Tests build with Cranelift (fast codegen, nightly only). LLVM is used for releases, see release.yml.
     rust-test:
@@ -67,6 +73,14 @@ jobs:
         steps:
             - uses: actions/checkout@v7
 
+            # Each recompile rebuilds every parallel test database copy at once; dropping ~400 tables per
+            # copy overflows PostgreSQL's default lock table (max_locks_per_transaction = 64).
+            - name: Raise the PostgreSQL lock table
+              run: |
+                  docker exec ${{ job.services.postgres.id }} psql -U postgres -c "ALTER SYSTEM SET max_locks_per_transaction = 512"
+                  docker restart ${{ job.services.postgres.id }}
+                  until docker exec ${{ job.services.postgres.id }} pg_isready -U postgres; do sleep 1; done
+
             - uses: dtolnay/rust-toolchain@master
               with:
                   toolchain: nightly-2026-11-13
@@ -74,7 +88,7 @@ jobs:
 
             - uses: kunobi-ninja/kache-action@v1
               with:
-                  manifest-key: test-cranelift
+                  manifest-key: cranelift
                   save-cache: ${{ github.event_name != 'pull_request' }}
 
             - name: Test

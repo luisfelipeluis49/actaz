@@ -7,7 +7,7 @@ use laravel::model::create;
 use laravel::testing::prelude::*;
 
 #[path = "../database/migrations/2026_12_05_000482_encrypt_finance_reasons_and_references.rs"]
-mod finance_reason_migration;
+mod migration;
 
 async fn category(firm_id: i64, code: &str) -> laravel::Result<i64> {
     query!("SELECT id FROM finance_categories WHERE firm_id={firm_id} AND code={code}")
@@ -250,7 +250,7 @@ async fn populated_legacy_finance_rows_upgrade_and_restore_title_guards(app: App
         ] {
             tx.query(sql).statement().await?;
         }
-        finance_reason_migration::migrate(tx).await?;
+        migration::migrate(tx).await?;
 
         for (table, column) in [
             ("finance_titles", "cancellation_reason"), ("finance_entries", "reversal_reason"),

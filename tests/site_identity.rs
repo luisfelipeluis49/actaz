@@ -5,8 +5,7 @@ use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde_json::json;
 
-#[path = "common/gemini_transport.rs"]
-mod gemini_transport;
+use crate::common::gemini_transport;
 
 const SETTINGS: &str = "/adm/site-identity";
 const HOST: &str = "second.example.test";

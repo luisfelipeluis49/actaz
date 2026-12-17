@@ -41,6 +41,14 @@ jobs:
         steps:
             - uses: actions/checkout@v7
 
+            # Each recompile rebuilds every parallel test database copy at once; dropping ~400 tables per
+            # copy overflows PostgreSQL's default lock table (max_locks_per_transaction = 64).
+            - name: Raise the PostgreSQL lock table
+              run: |
+                  docker exec ${{ job.services.postgres.id }} psql -U postgres -c "ALTER SYSTEM SET max_locks_per_transaction = 512"
+                  docker restart ${{ job.services.postgres.id }}
+                  until docker exec ${{ job.services.postgres.id }} pg_isready -U postgres; do sleep 1; done
+
             - uses: dtolnay/rust-toolchain@stable
               with:
                   toolchain: 1.100.1
