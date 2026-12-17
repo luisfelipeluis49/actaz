@@ -1,0 +1,308 @@
+use super::*;
+
+#[laravel::input]
+#[validate(authenticated)]
+pub(super) struct StatementTargets {
+    pub(super) receipt_ids: Vec<Value>,
+    pub(super) authorization_id: Option<Value>,
+    pub(super) case_fee_agreement_id: Option<Value>,
+    pub(super) expense_ids: Vec<Value>,
+    pub(super) fee_title_ids: Option<Vec<Value>>,
+    pub(super) holding_account_id: Option<Value>,
+    pub(super) firm_account_id: Option<Value>,
+    pub(super) destination_account_id: Option<Value>,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub(super) struct StatementInput {
+    pub(super) receipt_ids: Vec<i64>,
+    pub(super) authorization_id: Option<i64>,
+    pub(super) case_fee_agreement_id: Option<i64>,
+    pub(super) fee_cents: String,
+    pub(super) expense_ids: Vec<i64>,
+    pub(super) fee_title_ids: Option<Vec<i64>>,
+    pub(super) confirm_free_standing_fee_retention: Option<bool>,
+    pub(super) tax_cents: String,
+    pub(super) tax_description: Option<String>,
+    pub(super) holding_account_id: i64,
+    pub(super) firm_account_id: i64,
+    pub(super) destination_account_id: i64,
+    pub(super) transferred_on: String,
+    pub(super) proof_reference: String,
+}
+
+pub(super) async fn store_statement(
+    Authenticated(user): Authenticated<User>,
+    request: Request,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    let targets: StatementTargets = request.parse()?;
+    let receipt_ids = target_ids(&targets.receipt_ids)?;
+    if receipt_ids.is_empty() {
+        return Err(field_error("receipt_ids", "Selecione recibos."));
+    }
+    for id in &receipt_ids {
+        ensure_exists(ctx.firm.id, "client_fund_receipts", *id).await?;
+    }
+    if let Some(id) = target_id(targets.authorization_id.as_ref()) {
+        ensure_exists(ctx.firm.id, "fee_retention_authorizations", id).await?;
+        let firm_id = ctx.firm.id;
+        let legal_case_id =
+            db::query!("SELECT legal_case_id FROM fee_retention_authorizations WHERE firm_id={firm_id} AND id={id}")
+                .scalar::<Option<i64>>()
+                .await?
+                .flatten();
+        if let Some(case_id) = legal_case_id {
+            let case = LegalCase::find_visible(user.id, firm_id, case_id).await?;
+            if case.is_sealed {
+                SealedCaseView::record(user.id, &case, "client_fund_statement").await?;
+            }
+        }
+    }
+    let case_fee_agreement_id = target_id(targets.case_fee_agreement_id.as_ref());
+    if let Some(id) = case_fee_agreement_id {
+        ensure_exists(ctx.firm.id, "case_fee_agreements", id).await?;
+        let firm_id = ctx.firm.id;
+        let case_id = db::query!("SELECT legal_case_id FROM case_fee_agreements WHERE firm_id={firm_id} AND id={id}")
+            .scalar::<i64>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+        let case = LegalCase::find_visible(user.id, firm_id, case_id).await?;
+        if case.is_sealed {
+            SealedCaseView::record(user.id, &case, "client_fund_statement").await?;
+        }
+    }
+    let expense_ids = target_ids(&targets.expense_ids)?;
+    for id in &expense_ids {
+        ensure_exists(ctx.firm.id, "case_expenses", *id).await?;
+        let firm_id = ctx.firm.id;
+        let expense_id = *id;
+        let case_id = db::query!("SELECT legal_case_id FROM case_expenses WHERE firm_id={firm_id} AND id={expense_id}")
+            .scalar::<i64>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+        let legal_case = LegalCase::find_visible(user.id, firm_id, case_id).await?;
+        if legal_case.is_sealed {
+            SealedCaseView::record(user.id, &legal_case, "client_fund_statement").await?;
+        }
+    }
+    let fee_title_ids = target_ids(targets.fee_title_ids.as_deref().unwrap_or_default())?;
+    for id in &fee_title_ids {
+        ensure_exists(ctx.firm.id, "finance_titles", *id).await?;
+        let firm_id = ctx.firm.id;
+        let title_id = *id;
+        let case_id =
+            db::query!("SELECT legal_case_id FROM finance_title_links WHERE firm_id={firm_id} AND title_id={title_id}")
+                .scalar::<Option<i64>>()
+                .await?
+                .ok_or_else(|| laravel::abort(404))?;
+        if let Some(case_id) = case_id {
+            let case = LegalCase::find_visible(user.id, firm_id, case_id).await?;
+            if case.is_sealed {
+                SealedCaseView::record(user.id, &case, "client_fund_fee_title").await?;
+            }
+        }
+    }
+    let holding = target_id(targets.holding_account_id.as_ref()).ok_or_else(|| laravel::abort(404))?;
+    ensure_exists(ctx.firm.id, "finance_accounts", holding).await?;
+    let firm_account = target_id(targets.firm_account_id.as_ref()).ok_or_else(|| laravel::abort(404))?;
+    ensure_exists(ctx.firm.id, "finance_accounts", firm_account).await?;
+    let destination = target_id(targets.destination_account_id.as_ref()).ok_or_else(|| laravel::abort(404))?;
+    ensure_exists(ctx.firm.id, "finance_accounts", destination).await?;
+    for id in &receipt_ids {
+        let firm_id = ctx.firm.id;
+        let receipt_id = *id;
+        let case_id =
+            db::query!("SELECT legal_case_id FROM client_fund_receipts WHERE firm_id={firm_id} AND id={receipt_id}")
+                .scalar::<Option<i64>>()
+                .await?
+                .flatten();
+        if let Some(case_id) = case_id {
+            let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
+            if case.is_sealed {
+                SealedCaseView::record(user.id, &case, "client_fund_statement").await?;
+            }
+        }
+    }
+    let input: StatementInput = request.validate().await?;
+    if input.receipt_ids != receipt_ids
+        || input.authorization_id != target_id(targets.authorization_id.as_ref())
+        || input.case_fee_agreement_id != case_fee_agreement_id
+        || input.expense_ids != expense_ids
+        || input.fee_title_ids.as_deref().unwrap_or_default() != fee_title_ids
+        || input.holding_account_id != holding
+        || input.firm_account_id != firm_account
+        || input.destination_account_id != destination
+    {
+        return Err(laravel::abort(404));
+    }
+    let fee = input
+        .fee_cents
+        .parse::<i64>()
+        .ok()
+        .filter(|n| *n >= 0)
+        .ok_or_else(|| field_error("fee_cents", "Informe um valor válido."))?;
+    let tax = input
+        .tax_cents
+        .parse::<i64>()
+        .ok()
+        .filter(|n| *n >= 0)
+        .ok_or_else(|| field_error("tax_cents", "Informe um valor válido."))?;
+    if input.authorization_id.is_some() && case_fee_agreement_id.is_some() {
+        return Err(field_error(
+            "authorization_id",
+            "Escolha uma única base para a retenção de honorários.",
+        ));
+    }
+    if let Some(auth_id) = input.authorization_id {
+        let requester_user_id = db::query!(
+            "SELECT fu.user_id FROM fee_retention_authorizations a
+             JOIN firm_user fu ON fu.firm_id = a.firm_id AND fu.id = a.created_by
+             WHERE a.firm_id = {ctx.firm.id} AND a.id = {auth_id}"
+        )
+        .scalar::<i64>()
+        .await?;
+        crate::services::sod::enforce(
+            ctx.firm.id,
+            user.id,
+            requester_user_id.or(Some(user.id)),
+            crate::services::sod::SodRule::ClientFundsRelease,
+            "FeeRetentionAuthorization",
+            auth_id,
+        )
+        .await?;
+    } else if let Some(agreement_id) = case_fee_agreement_id {
+        let creator_user_id = db::query!(
+            "SELECT fu.user_id FROM case_fee_agreements a
+             JOIN firm_user fu ON fu.firm_id = a.firm_id AND fu.id = a.created_by
+             WHERE a.firm_id = {ctx.firm.id} AND a.id = {agreement_id}"
+        )
+        .scalar::<i64>()
+        .await?;
+        crate::services::sod::enforce(
+            ctx.firm.id,
+            user.id,
+            creator_user_id.or(Some(user.id)),
+            crate::services::sod::SodRule::ClientFundsRelease,
+            "CaseFeeAgreement",
+            agreement_id,
+        )
+        .await?;
+    } else if let Some(&first_receipt_id) = receipt_ids.first() {
+        let mut creators = Vec::with_capacity(receipt_ids.len());
+        for &rid in &receipt_ids {
+            if let Some(uid) = db::query!(
+                "SELECT fu.user_id FROM client_fund_receipts r
+                 JOIN firm_user fu ON fu.firm_id = r.firm_id AND fu.id = r.created_by
+                 WHERE r.firm_id = {ctx.firm.id} AND r.id = {rid}"
+            )
+            .scalar::<i64>()
+            .await?
+            {
+                creators.push(uid);
+            }
+        }
+        let creator_user_id = if creators.is_empty() || creators.contains(&user.id) {
+            Some(user.id)
+        } else {
+            creators.first().copied()
+        };
+        crate::services::sod::enforce(
+            ctx.firm.id,
+            user.id,
+            creator_user_id,
+            crate::services::sod::SodRule::ClientFundsRelease,
+            "ClientFundReceipt",
+            first_receipt_id,
+        )
+        .await?;
+    }
+    let statement = client_funds::NewStatement {
+        receipt_ids: &receipt_ids,
+        fee_cents: fee,
+        authorization_id: input.authorization_id,
+        expense_ids: &expense_ids,
+        tax_cents: tax,
+        tax_description: input.tax_description.as_deref(),
+        holding_account_id: holding,
+        firm_account_id: firm_account,
+        destination_account_id: destination,
+        transferred_on: &input.transferred_on,
+        proof_reference: &input.proof_reference,
+        created_by: ctx.membership.id,
+        audit_user_id: user.id,
+    };
+    let confirmed = input.confirm_free_standing_fee_retention.unwrap_or(false);
+    let id = if let Some(agreement_id) = case_fee_agreement_id {
+        client_funds::create_statement_with_case_fee_agreement_and_titles(
+            ctx.firm.id,
+            agreement_id,
+            statement,
+            &fee_title_ids,
+            confirmed,
+        )
+        .await?
+    } else if fee_title_ids.is_empty() {
+        client_funds::create_statement_confirmed_free_standing(ctx.firm.id, statement, confirmed).await?
+    } else {
+        client_funds::create_statement_with_fee_titles(ctx.firm.id, statement, &fee_title_ids).await?
+    };
+    Ok(Redirect::to(format!("{PATH}/prestacoes/{id}")))
+}
+
+pub(super) async fn show_statement(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+) -> laravel::Result<Page> {
+    render_statement(user, id, "Erp/Finance/ClientFundStatement").await
+}
+
+pub(super) async fn print_statement(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+) -> laravel::Result<Page> {
+    render_statement(user, id, "Erp/Finance/ClientFundPrint").await
+}
+
+pub(super) async fn render_statement(user: User, id: i64, component: &str) -> laravel::Result<Page> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::view, ctx.firm.id).await?;
+    ensure_exists(ctx.firm.id, "client_fund_statements", id).await?;
+    let statement = client_funds::statement(ctx.firm.id, id)
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    let mut items = client_funds::statement_items(ctx.firm.id, id).await?;
+    for item in &mut items {
+        if let Some(case_id) = item.legal_case_id {
+            if !LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await? {
+                return Err(laravel::abort(404));
+            }
+            let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
+            if case.is_sealed {
+                SealedCaseView::record(user.id, &case, "client_fund_statement").await?;
+            }
+            item.case_reference = case.text().case_number.or(Some("Processo restrito".to_owned()));
+        }
+    }
+    let mut expenses = client_funds::statement_expenses(ctx.firm.id, id).await?;
+    for expense in &mut expenses {
+        if !LegalCase::can_view_id(user.id, ctx.firm.id, Some(expense.legal_case_id)).await? {
+            return Err(laravel::abort(404));
+        }
+        let case = LegalCase::find_visible(user.id, ctx.firm.id, expense.legal_case_id).await?;
+        if case.is_sealed {
+            SealedCaseView::record(user.id, &case, "client_fund_statement").await?;
+        }
+        expense.case_reference = case.text().case_number.or(Some("Processo restrito".to_owned()));
+    }
+    let can_manage = user.authorize(FinancePolicy::manage, ctx.firm.id).await.is_ok();
+    Ok(inertia::render(
+        component,
+        props! {firm=>ctx.firm,statement=>statement,items=>items,expenses=>expenses,can_manage=>can_manage},
+    )
+    .without_ssr()
+    .encrypt_history(true)
+    .with_header("cache-control", "private, no-store"))
+}

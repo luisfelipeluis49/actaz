@@ -1,6 +1,7 @@
-//! Members with an exact permission set, shared by the agenda, hearings and stagnation tests.
+//! Member helpers shared by the agenda, hearings, stagnation and finance tests.
 
 use app::models::{Firm, FirmUser, Permission, Profile, ProfilePermission, User};
+use laravel::db::query;
 use laravel::model::create;
 
 /// A user created by the demo seeder.
@@ -41,4 +42,14 @@ pub async fn member_with_permissions(firm: &Firm, keys: &[&str]) -> laravel::Res
     let user = User::factory().create().await?;
     add_member(firm, &user, profile.id).await?;
     Ok(user)
+}
+
+/// The `firm_user` id of a seeded membership.
+pub async fn member(firm_id: i64, user_id: i64) -> laravel::Result<i64> {
+    Ok(
+        query!("SELECT id FROM firm_user WHERE firm_id={firm_id} AND user_id={user_id}")
+            .scalar::<i64>()
+            .await?
+            .expect("seeded membership"),
+    )
 }
