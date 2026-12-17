@@ -44,7 +44,7 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `src/config/filesystems.rs` | 177 | `warning_is_empty_for_s3_disks` | PLATFORM | domain |  | |
 | `src/config/filesystems.rs` | 188 | `warning_reports_only_the_local_disk_when_vault_is_a_cloud_bucket` | PLATFORM | domain |  | |
 | `src/http/handlers/law/vault.rs` | 1031 | `a_linked_document_is_skipped_when_case_recheck_denies_visibility` | DOCS | domain |  | `handlers/vault/vault_test.go::TestALinkedDocumentIsSkippedWhenCaseRecheckDeniesVisibility` |
-| `src/http/handlers/signature_webhooks.rs` | 58 | `the_callback_secret_is_never_in_the_logged_target` | DOCS | domain |  | |
+| `src/http/handlers/signature_webhooks.rs` | 58 | `the_callback_secret_is_never_in_the_logged_target` | DOCS | domain |  | `handlers/webhooks/signatures_test.go::TestTheCallbackSecretIsNeverInTheLoggedTarget` |
 | `src/http/handlers/site.rs` | 284 | `json_ld_escapes_html_significant_characters` | SITE | domain |  | http/pages/seo_test.go::TestJSONLDEscapesHTMLSignificantCharacters |
 | `src/http/handlers/site.rs` | 291 | `placeholder_phone_numbers_are_not_public_metadata` | SITE | domain |  | http/pages/seo_test.go::TestPlaceholderPhoneNumbersAreNotPublicMetadata |
 | `src/http/middleware/mod.rs` | 124 | `secure_upload_accepts_a_header_token_without_fetch_site` | PLATFORM | domain |  | |
@@ -146,8 +146,8 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `src/services/rag/extract.rs` | 335 | `extracts_uncompressed_pdf_text_and_skips_image_only_pdf` | AGENTS | domain |  | |
 | `src/services/rag/extract.rs` | 348 | `extracts_docx_with_data_descriptor_via_central_directory` | AGENTS | domain |  | |
 | `src/services/retention.rs` | 652 | `five_years_is_civil_arithmetic` | PLATFORM | domain |  | |
-| `src/services/signing/zapsign.rs` | 221 | `only_https_zapsign_and_s3_hosts_are_fetched` | DOCS | domain |  | |
-| `src/services/signing/zapsign.rs` | 247 | `download_stops_at_the_cap` | DOCS | domain |  | |
+| `src/services/signing/zapsign.rs` | 221 | `only_https_zapsign_and_s3_hosts_are_fetched` | DOCS | domain |  | `support/signingapi/zapsign_test.go::TestOnlyHttpsZapSignAndS3HostsAreFetched` |
+| `src/services/signing/zapsign.rs` | 247 | `download_stops_at_the_cap` | DOCS | domain |  | `support/signingapi/zapsign_test.go::TestDownloadStopsAtTheCap` |
 | `src/services/site_theme.rs` | 620 | `default_theme_matches_figma_tokens` | SITE | domain |  | support/sitetheme/sitetheme_test.go::TestTheDefaultThemeMatchesTheFigmaTokens |
 | `src/services/site_theme.rs` | 635 | `all_non_default_presets_pass_wcag_aa_contrast` | SITE | domain |  | support/sitetheme/sitetheme_test.go::TestAllNonDefaultPresetsPassWCAGAAContrast |
 | `src/services/site_theme.rs` | 673 | `custom_hex_validation_rejects_css_injection_and_low_contrast` | SITE | domain |  | support/sitetheme/sitetheme_test.go::TestCustomHexValidationRejectsCSSInjectionAndLowContrast |
@@ -1105,20 +1105,20 @@ Kind uses the first match of RBAC 403, IDOR, 422, contract; `also` lists the oth
 | `tests/sealed_publications.rs` | 130 | `an_imported_publication_of_a_sealed_case_is_encrypted_at_rest` | LAW-PUBS | IDOR |  | `tests/feature/publications_sealed_test.go::TestAnImportedPublicationOfASealedCaseIsEncryptedAtRest` |
 | `tests/sealed_publications.rs` | 188 | `sealing_and_unsealing_a_case_encrypts_and_restores_its_publications` | LAW-PUBS | domain |  | `tests/feature/publications_sealed_test.go::TestSealingAndUnsealingACaseEncryptsAndRestoresItsPublications` |
 | `tests/sealed_publications.rs` | 209 | `linking_a_publication_to_a_sealed_case_encrypts_it` | LAW-PUBS | contract |  | `tests/feature/publications_sealed_test.go::TestLinkingAPublicationToASealedCaseEncryptsIt` |
-| `tests/signatures.rs` | 120 | `send_pins_the_reviewed_bytes_and_stores_only_a_hash_of_the_callback_secret` | DOCS | domain |  | |
-| `tests/signatures.rs` | 160 | `a_wrong_digest_or_a_stale_revision_sends_nothing` | DOCS | contract |  | |
-| `tests/signatures.rs` | 217 | `sigiloso_confidencial_and_sealed_case_documents_are_plain_not_found` | DOCS | IDOR |  | |
-| `tests/signatures.rs` | 253 | `only_approved_pdfs_start_a_request_and_members_without_the_permission_are_refused` | DOCS | RBAC 403 |  | |
-| `tests/signatures.rs` | 284 | `a_forged_secret_and_an_unknown_reference_get_the_same_not_found` | DOCS | IDOR |  | |
-| `tests/signatures.rs` | 311 | `a_signed_callback_attaches_a_new_version_and_replays_change_nothing` | DOCS | contract |  | |
-| `tests/signatures.rs` | 373 | `a_refusal_is_terminal_and_keeps_the_document_approved` | DOCS | domain |  | |
-| `tests/signatures.rs` | 390 | `a_document_changed_while_signing_fails_the_request_and_attaches_nothing` | DOCS | domain |  | |
-| `tests/signatures.rs` | 412 | `cancel_checks_the_revision_and_a_cancelled_request_cannot_be_cancelled_again` | DOCS | domain |  | |
-| `tests/signatures.rs` | 435 | `erasure_merge_export_and_member_removal_cover_the_signature_records` | DOCS | domain |  | |
-| `tests/signatures.rs` | 479 | `the_page_loads_for_managers_and_for_read_only_members` | DOCS | contract |  | |
-| `tests/signatures.rs` | 497 | `a_document_with_an_open_request_is_frozen_until_the_request_ends` | DOCS | domain |  | |
-| `tests/signatures.rs` | 568 | `signers_are_linked_to_the_firms_contact_with_the_same_email` | DOCS | domain |  | |
-| `tests/signatures.rs` | 628 | `a_request_stuck_in_sending_can_be_cancelled_or_swept_only_when_stale` | DOCS | domain |  | |
+| `tests/signatures.rs` | 120 | `send_pins_the_reviewed_bytes_and_stores_only_a_hash_of_the_callback_secret` | DOCS | domain |  | `tests/feature/docs_signatures_test.go::TestSendPinsTheReviewedBytesAndStoresOnlyAHashOfTheCallbackSecret` |
+| `tests/signatures.rs` | 160 | `a_wrong_digest_or_a_stale_revision_sends_nothing` | DOCS | contract |  | `tests/feature/docs_signatures_test.go::TestAWrongDigestOrAStaleRevisionSendsNothing` |
+| `tests/signatures.rs` | 217 | `sigiloso_confidencial_and_sealed_case_documents_are_plain_not_found` | DOCS | IDOR |  | `tests/feature/docs_signatures_test.go::TestSigilosoConfidencialAndSealedCaseDocumentsArePlainNotFound` |
+| `tests/signatures.rs` | 253 | `only_approved_pdfs_start_a_request_and_members_without_the_permission_are_refused` | DOCS | RBAC 403 |  | `tests/feature/docs_signatures_test.go::TestOnlyApprovedPDFsStartARequestAndMembersWithoutThePermissionAreRefused` |
+| `tests/signatures.rs` | 284 | `a_forged_secret_and_an_unknown_reference_get_the_same_not_found` | DOCS | IDOR |  | `tests/feature/docs_signatures_test.go::TestAForgedSecretAndAnUnknownReferenceGetTheSameNotFound` |
+| `tests/signatures.rs` | 311 | `a_signed_callback_attaches_a_new_version_and_replays_change_nothing` | DOCS | contract |  | `tests/feature/docs_signatures_test.go::TestASignedCallbackAttachesANewVersionAndReplaysChangeNothing` |
+| `tests/signatures.rs` | 373 | `a_refusal_is_terminal_and_keeps_the_document_approved` | DOCS | domain |  | `tests/feature/docs_signatures_test.go::TestARefusalIsTerminalAndKeepsTheDocumentApproved` |
+| `tests/signatures.rs` | 390 | `a_document_changed_while_signing_fails_the_request_and_attaches_nothing` | DOCS | domain |  | `tests/feature/docs_signatures_lifecycle_test.go::TestADocumentChangedWhileSigningFailsTheRequestAndAttachesNothing` |
+| `tests/signatures.rs` | 412 | `cancel_checks_the_revision_and_a_cancelled_request_cannot_be_cancelled_again` | DOCS | domain |  | `tests/feature/docs_signatures_lifecycle_test.go::TestCancelChecksTheRevisionAndACancelledRequestCannotBeCancelledAgain` |
+| `tests/signatures.rs` | 435 | `erasure_merge_export_and_member_removal_cover_the_signature_records` | DOCS | domain |  | `tests/feature/docs_signatures_lifecycle_test.go::TestErasureMergeExportAndMemberRemovalCoverTheSignatureRecords` |
+| `tests/signatures.rs` | 479 | `the_page_loads_for_managers_and_for_read_only_members` | DOCS | contract |  | `tests/feature/docs_signatures_lifecycle_test.go::TestThePageLoadsForManagersAndForReadOnlyMembers` |
+| `tests/signatures.rs` | 497 | `a_document_with_an_open_request_is_frozen_until_the_request_ends` | DOCS | domain |  | `tests/feature/docs_signatures_lifecycle_test.go::TestADocumentWithAnOpenRequestIsFrozenUntilTheRequestEnds` |
+| `tests/signatures.rs` | 568 | `signers_are_linked_to_the_firms_contact_with_the_same_email` | DOCS | domain |  | `tests/feature/docs_signatures_lifecycle_test.go::TestSignersAreLinkedToTheFirmsContactWithTheSameEmail` |
+| `tests/signatures.rs` | 628 | `a_request_stuck_in_sending_can_be_cancelled_or_swept_only_when_stale` | DOCS | domain |  | `tests/feature/docs_signatures_lifecycle_test.go::TestARequestStuckInSendingCanBeCancelledOrSweptOnlyWhenStale` |
 | `tests/site.rs` | 24 | `every_public_page_renders` | SITE | contract |  | tests/feature/site_public_test.go::TestEveryPublicPageRenders |
 | `tests/site.rs` | 31 | `privacy_page_uses_the_resolved_firms_revocation_channel` | SITE | contract |  | tests/feature/site_public_test.go::TestPrivacyPageUsesTheResolvedFirmsRevocationChannel |
 | `tests/site.rs` | 85 | `unknown_practice_area_is_not_found` | SITE | IDOR |  | tests/feature/site_public_test.go::TestUnknownPracticeAreaIsNotFound |

@@ -26,6 +26,7 @@ func middleware(m *laravel.Middleware, _ *fw.Config) {
 	m.Replace(fwmiddleware.ValidateCSRFToken{Except: []string{
 		"erp/juridico/documentos",
 		"erp/juridico/documentos/*/versoes",
+		"webhooks/assinaturas/zapsign",
 	}})
 	// Order matters: the session finds the user, the membership check resolves
 	// the firm, and Inertia reads both when it builds the shared props.

@@ -6,7 +6,7 @@ This document tracks temporary stand-ins and deferred capabilities for the DOCS 
 
 | Area | Stand-in / Current State | Target Slice / Owner |
 | --- | --- | --- |
-| Electronic signatures | `support/vault.SoftDelete`, `TransitionDocument`, `ReabrirDocument`, `UploadNewVersion`, and `RestoreVersion` query `signature_requests` directly to reject mutations while open signature requests exist, and `support/vault.EraseDocumentAndVersions` nulls `signature_requests.vault_document_id` on erasure. Full signing workflows (`POST /erp/juridico/assinaturas*`, provider webhooks, ZapSign sync, and signature status badges) are deferred. | DOCS Slice 3 (Signatures) |
+| Electronic signatures | Complete in DOCS Slice 5 (`models.SignatureRequest`, `policies/signature_request.go`, `support/signingapi/`, `services/signing/`, `handlers/signatures/`, `handlers/webhooks/signatures.go`). | Complete (#287) |
 | Document templates & obligations | `support/vault.PurgeCase` and `EraseDocumentAndVersions` already scrub `document_generations.values_encrypted` and `document_obligations` on retention/disposal erasure; template management, generation HTTP routes, and `document_obligations` endpoints are deferred. | DOCS Slice 4 (Templates & Obligations) |
 | Filing proof HTTP endpoints | `support/vault` implements `StoreFilingProof`, `ProofContents`, `ProofProtocolNumber`, `MigrateOneProof`, `ResealForCase` (hooked into `legalcase.OnSealChange`), and `commands.VaultMigrateFilingProofs` (`vault:migrate-filing-proofs`), whereas deadline filing HTTP routes (`POST /erp/juridico/prazos/{id}/protocolo`, `GET /erp/juridico/prazos/{id}/comprovantes/{proof_id}`) remain in the Deadlines slice. | LAW-DEADLINES |
 | RAG reindexing hook | `support/vault.SoftDelete`, `PurgeCase`, and `ApproveDisposal` delete matching `rag_chunks` rows directly in SQL; automatic queuing of document indexing jobs on Vault upload/versioning awaits the AI/RAG worker slice. | AI / RAG |
@@ -27,7 +27,7 @@ This document tracks temporary stand-ins and deferred capabilities for the DOCS 
 
 | Area | Stand-in / Current State | Target Slice / Owner |
 | --- | --- | --- |
-| Stale `sending` signature sweep | `jobs.SweepDocumentObligations` runs `obligations.Sweep` for daily expiration and obligation alerts; the secondary `signing.sweep_stale_sending()` call from Rust awaits the Signatures slice. | DOCS (Signatures) |
+| Stale `sending` signature sweep | `jobs.SweepDocumentObligations` runs both `obligations.Sweep` and `signing.SweepStaleSending`. | Complete (#287) |
 | Daily scheduler registration | `jobs.SweepDocumentObligations` is registered in `bootstrap.Options().Jobs` (`document_obligations.sweep`); cron schedule wiring (`11:00` UTC) awaits the Go scheduler/worker cutover. | Platform / Scheduler |
 
 ## Slice 4 — Document Templates & Clauses (`Modelos`, Issue #287)
@@ -35,4 +35,13 @@ This document tracks temporary stand-ins and deferred capabilities for the DOCS 
 | Area | Stand-in / Current State | Target Slice / Owner |
 | --- | --- | --- |
 | LGPD contact erasure & export callers | `support/vault.PurgeCase` and `support/vault.EraseDocumentAndVersions` already scrub `document_generations.values_encrypted` + `scrubbed_at`, and `support/sealed.Rotate` re-wraps `document_generations.values_encrypted`. The `/adm/lgpd/{id}/decisao-eliminacao` HTTP flow and full contact LGPD export ZIP (`document_generations` summary) await the Platform LGPD Requests wave. | PLATFORM (LGPD Requests) |
-| Electronic signatures (`signatures.rs`) | Signing workflows (`POST /erp/juridico/assinaturas*`, provider webhooks, ZapSign sync, and signature status badges) remain deferred to the Signatures slice. | DOCS (Signatures) |
+| Electronic signatures (`signatures.rs`) | Complete in DOCS Slice 5; all 98 DOCS tests in `test-map.md` are mapped and passing (`#287` complete). | Complete (#287) |
+
+## Slice 5 — Electronic Signatures (`Assinaturas`, Issue #287)
+
+All 98 `DOCS` tests in `docs/migration/contract/test-map.md` are now mapped and complete, closing Issue `#287`.
+
+| Area | Stand-in / Current State | Target Slice / Owner |
+| --- | --- | --- |
+| LGPD export, contact merge & member removal callers | `services/signing.ExportForContact`, `MergeContactIn`, and `PseudonymizeMemberIn` implement the exact contract and `ScrubContactIn` is wired into `services/crmretention`; full contact LGPD export ZIP, CRM dedupe merge, and member-removal callers await their respective Platform/CRM waves. | PLATFORM (LGPD Requests / Member Removal) & CRM Dedupe |
+| RAG reindexing on signed version | `services/signing.finalizeSigned` attaches the signed PDF as a new Vault version; queuing a RAG index job awaits the AI/RAG worker slice. | AI / RAG |
