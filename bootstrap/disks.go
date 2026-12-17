@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"log/slog"
+	"sync"
 
 	fw "go.laravel.com/config"
 
@@ -59,13 +60,19 @@ func EphemeralDurableDisks(disks map[string]fw.Disk) []string {
 	return names
 }
 
+var warnOnce sync.Once
+
 func warnEphemeralDisks(cfg *fw.Config) {
 	if cfg.App.Env != fw.Production {
 		return
 	}
-	if local := EphemeralDurableDisks(cfg.Filesystems.Disks); len(local) > 0 {
+	local := EphemeralDurableDisks(cfg.Filesystems.Disks)
+	if len(local) == 0 {
+		return
+	}
+	warnOnce.Do(func() {
 		slog.Warn("durable disks use container-local storage in production and are wiped on each deploy; "+
 			"set VAULT_STORAGE_DRIVER=s3 or PUBLIC_SITE_ASSETS_STORAGE_DRIVER=s3 (or attach a Laravel Cloud bucket)",
 			"disks", local)
-	}
+	})
 }
