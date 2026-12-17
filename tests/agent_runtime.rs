@@ -151,24 +151,22 @@ async fn enable_erp_ai_for_firm(firm: &mut Firm, admin: &User) -> laravel::Resul
 #[test]
 fn agent_runtime_only_accesses_cases_through_case_context() {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/services/agent_runtime");
-    let mut file_count = 0;
-    for entry in std::fs::read_dir(dir).expect("agent_runtime dir") {
-        let entry = entry.expect("dir entry");
-        let path = entry.path();
+    let (mut file_count, mut stack) = (0, vec![std::path::PathBuf::from(dir)]);
+    while let Some(path) = stack.pop() {
+        if path.is_dir() {
+            stack.extend(std::fs::read_dir(&path).unwrap().flatten().map(|e| e.path()));
+            continue;
+        }
         let name = path.file_name().unwrap().to_string_lossy().to_string();
         let source = std::fs::read_to_string(&path).expect("read source");
         file_count += 1;
-
         for word in [
             "CourtCredential",
             "court_credential",
             "sealed_text",
             "secrecy_lift_decision",
         ] {
-            assert!(
-                !source.contains(word),
-                "{name} must not reference {word} (AGENTS.md §5.3)"
-            );
+            assert!(!source.contains(word), "{name} must not reference {word} (§5.3)");
         }
 
         if name != "case_context.rs" {
@@ -180,7 +178,7 @@ fn agent_runtime_only_accesses_cases_through_case_context() {
             }
         }
     }
-    assert_eq!(file_count, 7);
+    assert_eq!(file_count, 21);
 }
 
 #[laravel::test]
