@@ -42,7 +42,7 @@ All files in `tests/` are modules of one test target, `integration` (`tests/main
 - `scripts/check-test-modules.py` (in `make check` and CI) fails when a `tests/*.rs` file is missing from `tests/main.rs`, since such a file would never compile or run.
 - Run one file: `cargo +nightly-2026-11-13 --config .cargo/cranelift.toml test --test integration agenda::`
 - Run one test: add its name after the module, e.g. `agenda::the_board_requires_agenda_view`.
-- A new test file needs a `mod <file>;` line in `tests/main.rs`. Shared helpers live in `tests/common/` and are declared once there; use them with `use crate::common::<helper>;`.
+- A new test file needs a `mod <file>;` line in `tests/main.rs`. To split a long test file, turn `tests/<name>.rs` into `tests/<name>/mod.rs` plus submodules (still one binary, same `mod <name>;` line). Shared helpers live in `tests/common/` and are declared once there; use them with `use crate::common::<helper>;`.
 
 ## Seeded test databases
 

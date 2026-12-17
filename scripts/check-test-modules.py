@@ -13,12 +13,13 @@ def main(root: Path) -> int:
     tests = root / "tests"
     declared = set(re.findall(r"^mod (\w+);", (tests / "main.rs").read_text(), re.M))
     files = {p.stem for p in tests.glob("*.rs") if p.name != "main.rs"}
+    files |= {p.parent.name for p in tests.glob("*/mod.rs")}  # a test file split into a module directory
     missing = sorted(files - declared)
     stale = sorted(declared - files)
     for name in missing:
         print(f"FAIL tests/{name}.rs is not declared in tests/main.rs: add `mod {name};`")
     for name in stale:
-        print(f"FAIL tests/main.rs declares `mod {name};` but tests/{name}.rs does not exist")
+        print(f"FAIL tests/main.rs declares `mod {name};` but neither tests/{name}.rs nor tests/{name}/mod.rs exists")
     return 1 if missing or stale else 0
 
 
