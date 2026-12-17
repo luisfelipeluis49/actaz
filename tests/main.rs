@@ -4,6 +4,7 @@
 /// Helpers shared by several test modules, compiled once.
 mod common {
     pub mod agents;
+    pub mod finance;
     pub mod gemini_transport;
     pub mod members;
     pub mod parse;
