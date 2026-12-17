@@ -1,0 +1,229 @@
+use super::{ScriptedProvider, app_with_gemini, completion, enable_erp_ai_for_firm, setup_firm_and_admin};
+use app::jobs::RunAgentSession;
+use app::models::{AgentProposal, AgentRun, AgentSession, AgentSubtask, LegalCase};
+use app::services::agent_runtime::RuntimeLlmOverride;
+use app::services::agents::ToolCall;
+use laravel::model::{create, update};
+use laravel::queue::dispatch;
+use laravel::testing::prelude::*;
+use serde_json::json;
+use std::sync::Arc;
+
+#[laravel::test(app = app_with_gemini)]
+async fn duplicate_job_after_plan_approval_executes_once(app: Application) -> laravel::Result<()> {
+    let (mut firm, admin, _) = setup_firm_and_admin().await?;
+    enable_erp_ai_for_firm(&mut firm, &admin).await?;
+
+    let mut identity = firm.public_site_identity.clone().unwrap_or_default();
+    identity.erp_ai_auto_run_read_only = false;
+    update!(firm {
+        public_site_identity: Some(identity)
+    })
+    .await?;
+
+    let open_case = create!(LegalCase::factory() {
+        firm_id: firm.id,
+        title: "Caso Job Duplicado".to_string(),
+    })
+    .await?;
+
+    let provider = Arc::new(ScriptedProvider::new([
+        completion(
+            &json!({ "subtasks": [{ "agent_type": "processo", "objective": "Propor tarefa" }] }).to_string(),
+            vec![],
+            20,
+            "dup-orch",
+        ),
+        completion(
+            "",
+            vec![ToolCall {
+                id: "dup-tc".to_string(),
+                name: "propose_case_task".to_string(),
+                arguments: json!({ "legal_case_id": open_case.id, "title": "Tarefa única" }),
+            }],
+            20,
+            "dup-sub-1",
+        ),
+        completion("Proposta criada [sem fonte vinculada]", vec![], 20, "dup-sub-2"),
+        completion("Concluído [sem fonte vinculada]", vec![], 20, "dup-synth"),
+    ]));
+    app.swap(RuntimeLlmOverride(Some(provider.clone())));
+
+    app.post("/erp/juridico/agentes")
+        .json(json!({ "prompt": "Propor tarefa única", "legal_case_id": open_case.id }))
+        .acting_as(&admin)
+        .await
+        .assert_redirect();
+
+    let session = AgentSession::query()
+        .filter(AgentSession::firm_id.eq(firm.id) & AgentSession::user_id.eq(admin.id))
+        .order_by(AgentSession::id.desc())
+        .first()
+        .await?
+        .unwrap();
+    let run = AgentRun::query()
+        .filter(AgentRun::session_id.eq(session.id))
+        .first()
+        .await?
+        .unwrap();
+
+    app.post(format!(
+        "/erp/juridico/agentes/{}/runs/{}/plan/aprovar",
+        session.id, run.id
+    ))
+    .json(json!({ "plan_revision": 1 }))
+    .acting_as(&admin)
+    .await
+    .assert_redirect();
+
+    let calls_after_first = provider.requests().len();
+    assert_eq!(
+        AgentSubtask::query()
+            .filter(AgentSubtask::run_id.eq(run.id))
+            .count()
+            .await?,
+        1
+    );
+    assert_eq!(
+        AgentProposal::query()
+            .filter(AgentProposal::run_id.eq(run.id))
+            .count()
+            .await?,
+        1
+    );
+
+    // Re-dispatching the same job must be a no-op (atomic claim sees status != 'queued').
+    Box::pin(
+        dispatch(RunAgentSession {
+            firm_id: firm.id,
+            user_id: admin.id,
+            run_id: run.id,
+        })
+        .into_future(),
+    )
+    .await?;
+
+    assert_eq!(provider.requests().len(), calls_after_first);
+    assert_eq!(
+        AgentSubtask::query()
+            .filter(AgentSubtask::run_id.eq(run.id))
+            .count()
+            .await?,
+        1
+    );
+    assert_eq!(
+        AgentProposal::query()
+            .filter(AgentProposal::run_id.eq(run.id))
+            .count()
+            .await?,
+        1
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn concurrent_record_proposal_dedupes_and_enforces_cap(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup_firm_and_admin().await?;
+    let session = create!(AgentSession {
+        firm_id: firm.id,
+        user_id: admin.id,
+        legal_case_id: None::<i64>,
+        title_encrypted: "Concorrência".to_string(),
+    })
+    .await?;
+    let run = create!(AgentRun {
+        firm_id: firm.id,
+        session_id: session.id,
+        user_id: admin.id,
+        legal_case_id: None::<i64>,
+        status: "running".to_string(),
+        prompt_encrypted: "Propor".to_string(),
+        token_budget: 10_000,
+        tokens_used: 0,
+    })
+    .await?;
+    let subtask = create!(AgentSubtask {
+        firm_id: firm.id,
+        run_id: run.id,
+        agent_type: "processo".to_string(),
+        status: "running".to_string(),
+        objective_encrypted: "Propor".to_string(),
+        steps_used: 0,
+        tokens_used: 0,
+    })
+    .await?;
+
+    // Two concurrent identical proposals must both return Ok with the exact same proposal id.
+    let same_payload = r#"{"title":"Mesma proposta","content":"Corpo","scope":"firm","legal_case_id":null}"#;
+    let (r1, r2) = tokio::join!(
+        app::services::agent_runtime::proposals::record_proposal(
+            firm.id,
+            session.id,
+            run.id,
+            subtask.id,
+            None,
+            "processo",
+            "propose_memory",
+            "Mesma proposta",
+            same_payload,
+        ),
+        app::services::agent_runtime::proposals::record_proposal(
+            firm.id,
+            session.id,
+            run.id,
+            subtask.id,
+            None,
+            "processo",
+            "propose_memory",
+            "Mesma proposta",
+            same_payload,
+        )
+    );
+    let p1 = r1?;
+    let p2 = r2?;
+    assert_eq!(p1.id, p2.id);
+
+    // 12 concurrent distinct proposals (with 1 already present) must stop at MAX_PROPOSALS_PER_RUN (10).
+    let mut handles = Vec::with_capacity(12);
+    for i in 0..12 {
+        let payload = format!(r#"{{"title":"Prop {i}","content":"Corpo {i}","scope":"firm","legal_case_id":null}}"#);
+        let title = format!("Prop {i}");
+        let firm_id = firm.id;
+        let session_id = session.id;
+        let run_id = run.id;
+        let subtask_id = subtask.id;
+        handles.push(laravel::task::spawn(async move {
+            app::services::agent_runtime::proposals::record_proposal(
+                firm_id,
+                session_id,
+                run_id,
+                subtask_id,
+                None,
+                "processo",
+                "propose_memory",
+                &title,
+                &payload,
+            )
+            .await
+        }));
+    }
+    let mut ok_count = 0;
+    let mut err_count = 0;
+    for handle in handles {
+        match handle.await.unwrap() {
+            Ok(_) => ok_count += 1,
+            Err(_) => err_count += 1,
+        }
+    }
+    assert_eq!(ok_count, 9);
+    assert_eq!(err_count, 3);
+
+    let total_rows = AgentProposal::query()
+        .filter(AgentProposal::firm_id.eq(firm.id) & AgentProposal::run_id.eq(run.id))
+        .count()
+        .await?;
+    assert_eq!(total_rows, 10);
+
+    Ok(())
+}
