@@ -1,0 +1,59 @@
+use super::*;
+
+pub(super) use crate::services::case_fees::lock_firm;
+
+pub(super) async fn ensure_client(tx: &mut Transaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+    let kind = tx
+        .query("SELECT contact_type FROM contacts WHERE firm_id=$1 AND id=$2 FOR SHARE")
+        .bind(firm_id)
+        .bind(contact_id)
+        .scalar::<String>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    if kind != "client" {
+        return Err(field_error("contact_id", "Selecione um cliente."));
+    }
+    Ok(())
+}
+
+pub(super) async fn ensure_case_client(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    case_id: i64,
+    contact_id: i64,
+) -> laravel::Result<()> {
+    let linked = tx
+        .query("SELECT contact_id FROM legal_cases WHERE firm_id=$1 AND id=$2 FOR SHARE")
+        .bind(firm_id)
+        .bind(case_id)
+        .scalar::<Option<i64>>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    if linked != Some(contact_id) {
+        return Err(field_error(
+            "legal_case_id",
+            "O processo deve pertencer ao cliente selecionado.",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn category(categories: &[(i64, String)], code: &str) -> Option<i64> {
+    categories.iter().find(|row| row.1 == code).map(|row| row.0)
+}
+
+pub(super) use crate::services::crm_funnel::field_error;
+
+pub(super) async fn audit(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    user_id: i64,
+    action: &str,
+    subject: &str,
+    id: i64,
+    metadata: serde_json::Value,
+) -> laravel::Result<()> {
+    tx.query("INSERT INTO activity_log(firm_id,user_id,action,subject_type,subject_id,metadata,created_at) VALUES($1,$2,$3,$4,$5,$6,now())")
+        .bind(firm_id).bind(user_id).bind(action).bind(subject).bind(id).bind(metadata).insert().await?;
+    Ok(())
+}
