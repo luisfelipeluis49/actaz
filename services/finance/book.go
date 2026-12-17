@@ -3,6 +3,7 @@ package finance
 import (
 	"context"
 	"math"
+	"math/big"
 	"strconv"
 	"strings"
 
@@ -88,4 +89,32 @@ func allDigits(s string) bool {
 	}
 
 	return true
+}
+
+// CheckedTotal sums the total_cents of one direction as a decimal string (int128 in Rust; big.Int here).
+func CheckedTotal(rows []BookRow, direction string) string {
+	total := new(big.Int)
+	for _, row := range rows {
+		if row.Direction != direction {
+			continue
+		}
+		value, ok := new(big.Int).SetString(row.TotalCents, 10)
+		if ok {
+			total.Add(total, value)
+		}
+	}
+
+	return total.String()
+}
+
+// AuditExport records that an accountant export file was downloaded.
+func AuditExport(ctx context.Context, firmID int64, kind, from, until string, userID int64) error {
+	return db.Transaction(ctx, func(ctx context.Context) error {
+		if err := LockFirm(ctx, firmID); err != nil {
+			return err
+		}
+
+		return AuditTx(ctx, firmID, userID, "finance.accountant_export.downloaded", "FinanceExport", &firmID,
+			map[string]any{"kind": "accountant_export", "file": kind, "from": from, "until": until})
+	})
 }

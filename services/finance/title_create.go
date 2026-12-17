@@ -298,7 +298,7 @@ func scheduleReminders(ctx context.Context, firmID, titleID int64, due date.Date
 }
 
 func addMonthsCC132(d date.Date, months int) date.Date {
-	t := d.Time()
+	t := d.In(time.UTC)
 	y, m, day := t.Date()
 	total := int(m) - 1 + months
 	ny := y + total/12
@@ -308,7 +308,7 @@ func addMonthsCC132(d date.Date, months int) date.Date {
 		day = lastDay
 	}
 
-	return date.FromTime(time.Date(ny, nm, day, 0, 0, 0, 0, time.UTC))
+	return date.Of(time.Date(ny, nm, day, 0, 0, 0, 0, time.UTC))
 }
 
 func encryptString(ctx context.Context, s string) (string, error) {

@@ -61,5 +61,6 @@ func staff(route *routing.Router) {
 		registerCrmRoutes(route)
 		registerErpPortalRoutes(route)
 		registerAgendaRoutes(route)
+		registerFinanceRoutes(route)
 	})
 }

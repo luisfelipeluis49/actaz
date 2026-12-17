@@ -12,11 +12,11 @@ import (
 
 // CashFlowRow is one period/bucket row of the cash flow report.
 type CashFlowRow struct {
-	Period           string `json:"period"`
-	Bucket           string `json:"bucket"`
-	RealizedInCents  string `json:"realized_in_cents"`
-	RealizedOutCents string `json:"realized_out_cents"`
-	ProjectedInCents string `json:"projected_in_cents"`
+	Period            string `json:"period"`
+	Bucket            string `json:"bucket"`
+	RealizedInCents   string `json:"realized_in_cents"`
+	RealizedOutCents  string `json:"realized_out_cents"`
+	ProjectedInCents  string `json:"projected_in_cents"`
 	ProjectedOutCents string `json:"projected_out_cents"`
 }
 
