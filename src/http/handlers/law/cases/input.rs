@@ -1,0 +1,163 @@
+use super::*;
+
+#[laravel::query]
+#[derive(Serialize)]
+pub struct CaseFilters {
+    #[default]
+    #[validate(max_length(100))]
+    pub q: String,
+    #[validate(one_of("active", "suspended", "closed", "archived"))]
+    pub status: Option<String>,
+    #[validate(one_of("judicial", "extrajudicial"))]
+    pub case_type: Option<String>,
+    #[validate(max_length(64))]
+    pub practice_area: Option<String>,
+    pub responsible_user_id: Option<i64>,
+    #[default = 1]
+    #[validate(min_value(1))]
+    pub page: u32,
+}
+
+/// Create/edit form. Judicial-only fields are dropped server-side for extrajudicial matters.
+#[laravel::input]
+pub struct CaseInput {
+    #[validate(
+        required.message("Escolha o tipo do caso."),
+        one_of("judicial", "extrajudicial").message("Escolha um tipo de caso válido.")
+    )]
+    pub case_type: String,
+    #[validate(
+        required.message("Informe o título do caso."),
+        max_length(255).message("Use no máximo :max caracteres.")
+    )]
+    pub title: String,
+    #[validate(
+        required.message("Escolha a situação do caso."),
+        one_of("active", "suspended", "closed", "archived").message("Escolha uma situação válida.")
+    )]
+    pub status: String,
+    #[validate(max_length(30).message("Use no máximo :max caracteres."), CnjNumberRule)]
+    pub case_number: Option<String>,
+    #[validate(max_length(255).message("Use no máximo :max caracteres."))]
+    pub court: Option<String>,
+    #[validate(max_length(255).message("Use no máximo :max caracteres."))]
+    pub court_unit: Option<String>,
+    #[validate(max_length(255).message("Use no máximo :max caracteres."))]
+    pub district: Option<String>,
+    #[transform(uppercase)]
+    #[validate(one_of(
+        "AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ",
+        "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO"
+    )
+    .message("Escolha uma UF válida."))]
+    pub state: Option<String>,
+    #[validate(one_of("first", "second", "superior").message("Escolha uma instância válida."))]
+    pub instance: Option<String>,
+    #[validate(one_of("knowledge", "appeal", "enforcement", "closed").message("Escolha uma fase válida."))]
+    pub phase: Option<String>,
+    #[validate(PracticeAreaRule)]
+    pub practice_area: Option<String>,
+    #[validate(
+        required_if(case_type, "extrajudicial").message("Informe o assunto do caso extrajudicial."),
+        max_length(255).message("Use no máximo :max caracteres.")
+    )]
+    pub subject: Option<String>,
+    #[validate(max_length(255).message("Use no máximo :max caracteres."))]
+    pub opposing_party: Option<String>,
+    #[validate(BrlAmountRule)]
+    pub cause_value: Option<String>,
+    #[validate(date.message("Informe uma data válida."))]
+    pub opened_on: Option<civil::Date>,
+    #[validate(date.message("Informe uma data válida."), ClosedOnRule)]
+    pub closed_on: Option<civil::Date>,
+    #[validate(max_length(10000).message("Use no máximo :max caracteres."))]
+    pub description: Option<String>,
+    pub contact_id: Option<i64>,
+    pub responsible_user_id: Option<i64>,
+    /// Segredo de justiça (#28). Honoured only for `law.cases.sealed.manage`; others keep the stored value.
+    #[serde(default)]
+    pub is_sealed: bool,
+    #[validate(one_of("normal", "confidencial", "sigiloso"))]
+    pub confidentiality_level: Option<String>,
+}
+
+impl ValidatesRequest for CaseInput {
+    /// Only members who may manage cases get validation feedback; the handlers re-check the policy...
+    async fn authorize(request: &Request) -> laravel::Result<bool> {
+        let Some(user) = request.user::<User>().await? else {
+            return Ok(false);
+        };
+        let Some(membership) = FirmUser::active_for_user(user.id).await? else {
+            return Ok(false);
+        };
+
+        Ok(LegalCasePolicy::create(&user, membership.firm_id).await)
+    }
+}
+
+/// CNJ unique number with Res. CNJ 65/2008 Anexo VIII check digits.
+pub(super) struct CnjNumberRule;
+
+impl ValidationRule for CnjNumberRule {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        let Some(value) = field.value.and_then(|v| v.as_str()) else {
+            return Ok(());
+        };
+
+        match CnjNumber::parse(value) {
+            Ok(_) => Ok(()),
+            Err(CnjError::Format) => Err(field.reject("Informe o número CNJ no formato NNNNNNN-DD.AAAA.J.TR.OOOO.")),
+            Err(CnjError::CheckDigits) => {
+                Err(field
+                    .reject("Número CNJ inválido: o dígito verificador não confere (Res. CNJ 65/2008, Anexo VIII)."))
+            }
+        }
+    }
+}
+
+pub(super) struct PracticeAreaRule;
+
+impl ValidationRule for PracticeAreaRule {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        match field.value.and_then(|v| v.as_str()) {
+            Some(slug) if !is_practice_area(slug) => Err(field.reject("Escolha uma área de atuação válida.")),
+            _ => Ok(()),
+        }
+    }
+}
+
+pub(in crate::http::handlers::law) struct BrlAmountRule;
+
+impl ValidationRule for BrlAmountRule {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        match field.value.and_then(|v| v.as_str()) {
+            Some(amount) if parse_brl_cents(amount).is_none() => {
+                Err(field.reject("Informe o valor em reais, por exemplo 1.234,56."))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// `closed_on` may not precede `opened_on`; skipped when either date is blank.
+pub(super) struct ClosedOnRule;
+
+impl ValidationRule for ClosedOnRule {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        let closed = field
+            .value
+            .and_then(|v| v.as_str())
+            .and_then(|s| s.parse::<civil::Date>().ok());
+        let opened = field
+            .get("opened_on")
+            .and_then(|v| v.as_str())
+            .and_then(|s| s.parse::<civil::Date>().ok());
+
+        match (opened, closed) {
+            (Some(opened), Some(closed)) if closed < opened => {
+                Err(field.reject("A data de encerramento deve ser igual ou posterior à data de abertura."))
+            }
+            _ => Ok(()),
+        }
+    }
+}
