@@ -58,7 +58,7 @@ All files in `tests/` are modules of one test target, `integration` (`tests/main
 ## Cranelift limits that matter here
 
 - **Panics abort.** The rustup Cranelift component ships without unwinding support (rustc_codegen_cranelift#1567), so `catch_unwind` does not catch. Code that depends on a caught panic behaves differently in dev than in a release. Tests must not depend on it either: the test-only `NoNetworkGeminiTransport` returns a network error instead of panicking for this reason. A handler panic kills the dev server instead of returning a 500.
-- **Some SIMD intrinsics are missing** (rustc_codegen_cranelift#171). `zmij` (serde_json's float formatter) is built with `--cfg miri`, which selects its portable path; see `.cargo/cranelift.toml`.
+- **Some SIMD intrinsics are missing** (rustc_codegen_cranelift#171), and the gap depends on the CPU: code that picks AVX-512/VAES at run time passes on a machine without them and aborts on one with them (a GitHub runner aborted in `aes`). `.cargo/cranelift.toml` selects portable code for `zmij` (`--cfg miri`), `aes`, `polyval` and `chacha20` (`*_backend="soft"`). If a new crate aborts with `... is not yet supported`, add its portable switch there.
 - A test that fails only under Cranelift is a tooling problem until shown otherwise. `release.yml` runs the whole suite on LLVM before each milestone release.
 
 ## Bumping the nightly

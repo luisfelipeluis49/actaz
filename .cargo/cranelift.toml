@@ -15,3 +15,15 @@ codegen-backend = "cranelift"
 # zmij's portable scalar path instead; nothing else in zmij reads it.
 [profile.dev.package.zmij]
 rustflags = ["--cfg", "miri"]
+
+# RustCrypto crates pick AVX-512/VAES/VPCLMULQDQ code at run time on CPUs that have it (CI runners
+# do), and Cranelift lacks those intrinsics (`llvm.x86.aesni.aesdec.512` aborted a CI run). Their
+# portable backends keep dev and CI independent of the CPU. Releases (LLVM) are unaffected.
+[profile.dev.package.aes]
+rustflags = ["--cfg", 'aes_backend="soft"']
+
+[profile.dev.package.polyval]
+rustflags = ["--cfg", 'polyval_backend="soft"']
+
+[profile.dev.package.chacha20]
+rustflags = ["--cfg", 'chacha20_backend="soft"']
