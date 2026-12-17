@@ -54,12 +54,14 @@ func (w WhatsApp) IsMetaProvider() bool {
 type Signatures struct {
 	ZapSignAPIToken string
 	ZapSignBaseURL  string
+	AppURL          string
 }
 
 func loadSignatures(env *fw.Env) Signatures {
 	return Signatures{
 		ZapSignAPIToken: env.String("ZAPSIGN_API_TOKEN", ""),
 		ZapSignBaseURL:  env.String("ZAPSIGN_BASE_URL", "https://api.zapsign.com.br"),
+		AppURL:          env.String("APP_URL", "http://localhost:8000"),
 	}
 }
 

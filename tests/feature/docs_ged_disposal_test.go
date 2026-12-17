@@ -210,7 +210,7 @@ func TestSmallFirmSingleApproverLogsSodSmallFirmRelaxed(t *testing.T) {
 }
 
 func TestRotateKeysPreservesMultiversionTitlesAndContent(t *testing.T) {
-	t.Parallel()
+	// Serial: rotation disables triggers (table locks) and would deadlock parallel tests.
 
 	client, old, current := vaultRotationClient(t)
 	firm := tests.FirmIn(t, client)

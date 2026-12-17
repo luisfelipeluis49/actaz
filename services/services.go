@@ -12,6 +12,7 @@ import (
 	"github.com/luisfelipeluis49/actaz/support/domicilioapi"
 	"github.com/luisfelipeluis49/actaz/support/portalmail"
 	"github.com/luisfelipeluis49/actaz/support/processmonitoringapi"
+	"github.com/luisfelipeluis49/actaz/support/signingapi"
 	"github.com/luisfelipeluis49/actaz/support/siteassistant"
 	"github.com/luisfelipeluis49/actaz/support/siteintake"
 )
@@ -36,6 +37,8 @@ type Services struct {
 	ProcessDataSource processmonitoringapi.Source
 	// PortalMailer sends client-portal login and document-request emails (swapped in tests).
 	PortalMailer portalmail.Mailer
+	// Signer sends approved Vault PDFs for electronic signature (nil when unconfigured, swapped in tests).
+	Signer signingapi.Signer
 }
 
 // New builds Services once, while the application boots.
@@ -52,6 +55,7 @@ func New(env *fw.Env, _ *laravel.App) Services {
 		DomicilioAPI:      domicilioapi.NewClient(cfg.Domicilio.BaseURL, cfg.Domicilio.TokenURL),
 		ProcessDataSource: processSource,
 		PortalMailer:      portalmail.DefaultMailer{},
+		Signer:            signingapi.NewConfiguredSigner(cfg.Signatures),
 	}
 }
 

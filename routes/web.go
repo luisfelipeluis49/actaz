@@ -6,6 +6,7 @@ import (
 
 	"go.laravel.com/auth"
 	fw "go.laravel.com/config"
+	"go.laravel.com/middleware"
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/luisfelipeluis49/actaz/handlers/disposal"
 	"github.com/luisfelipeluis49/actaz/handlers/members"
 	"github.com/luisfelipeluis49/actaz/handlers/sessions"
+	"github.com/luisfelipeluis49/actaz/handlers/webhooks"
 )
 
 // Web registers the browser routes. The health route (/up) is registered by
@@ -20,6 +22,8 @@ import (
 func Web(route *routing.Router, _ *fw.Config) {
 	registerSiteRoutes(route)
 	registerPublicPortalRoutes(route)
+	route.Post("/webhooks/assinaturas/zapsign", webhooks.ZapSign).
+		Middleware(middleware.ThrottlePerMinute(120).WithBucket("signature-webhook"))
 
 	guests(route)
 	staff(route)
