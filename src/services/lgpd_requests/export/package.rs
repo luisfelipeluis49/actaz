@@ -1,0 +1,259 @@
+use laravel::crypt::Encrypted;
+use laravel::db::{self, FromRow};
+use laravel::time::civil::Date;
+
+use crate::models::Firm;
+use crate::services::channel_capture;
+use crate::services::whatsapp::retention::{self as whatsapp_retention};
+
+use super::types::{
+    ExportPackage, ExportedConsent, ExportedContact, ExportedDocumentGeneration, ExportedDocumentRequirement,
+    ExportedInteraction, ExportedLegalCase, ExportedObligation, ExportedOpportunity, ExportedPortal,
+    ExportedPortalAccess, ExportedPortalAudit, ExportedProposal, ExportedVaultDocument,
+};
+
+#[derive(FromRow)]
+struct ExportedObligationRow {
+    kind: String,
+    title_encrypted: Encrypted<String>,
+    notes_encrypted: Option<Encrypted<String>>,
+    due_on: String,
+    status: String,
+}
+
+#[derive(FromRow)]
+struct InteractionRow {
+    channel: Option<String>,
+    entry_point: Option<String>,
+    summary: Option<Encrypted<String>>,
+    occurred_at: i64,
+}
+
+#[derive(FromRow)]
+struct DocumentRequirementRow {
+    id: i64,
+    label_encrypted: Encrypted<String>,
+    expected_kind: String,
+    status: String,
+    portal_requested: bool,
+    portal_due_on: Option<Date>,
+    portal_instruction_encrypted: Option<Encrypted<String>>,
+    portal_client_message_encrypted: Option<Encrypted<String>>,
+}
+
+/// Builds a firm-scoped LGPD portability/access package for a single contact.
+/// Never includes sealed-case content, court credentials, other clients' data,
+/// privileged notes, or lawyer work product, and never sends data to an LLM.
+pub async fn build_contact_export_package(firm_id: i64, contact_id: i64) -> laravel::Result<ExportPackage> {
+    let firm = Firm::query()
+        .filter(Firm::id.eq(firm_id))
+        .first()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+
+    let contact = db::query!(
+        "SELECT id, name, email, phone, contact_type, source, subject, description,
+                EXTRACT(EPOCH FROM privacy_acknowledged_at)::bigint AS privacy_acknowledged_at,
+                legal_basis,
+                EXTRACT(EPOCH FROM created_at)::bigint AS created_at
+         FROM contacts
+         WHERE firm_id = {firm_id} AND id = {contact_id} AND anonymized_at IS NULL"
+    )
+    .select_one_as::<ExportedContact>()
+    .await?;
+
+    let consents = db::query!(
+        "SELECT purpose, status, channel,
+                EXTRACT(EPOCH FROM recorded_at)::bigint AS recorded_at,
+                EXTRACT(EPOCH FROM revoked_at)::bigint AS revoked_at,
+                disposition
+         FROM contact_consents
+         WHERE firm_id = {firm_id} AND contact_id = {contact_id}
+         ORDER BY recorded_at ASC, id ASC"
+    )
+    .select_as::<ExportedConsent>()
+    .await?;
+
+    let interaction_rows = db::query!(
+        "SELECT channel, entry_point, summary,
+                EXTRACT(EPOCH FROM occurred_at)::bigint AS occurred_at
+         FROM contact_interactions
+         WHERE firm_id = {firm_id} AND contact_id = {contact_id}
+         ORDER BY occurred_at ASC, id ASC"
+    )
+    .select_as::<InteractionRow>()
+    .await?;
+    let interactions = interaction_rows
+        .into_iter()
+        .map(|r| ExportedInteraction {
+            channel: r.channel,
+            entry_point: r.entry_point,
+            summary: r.summary.map(|s| s.as_str().to_string()),
+            occurred_at: r.occurred_at,
+        })
+        .collect();
+
+    let opportunities = db::query!(
+        "SELECT id, title, practice_area, status, loss_reason,
+                EXTRACT(EPOCH FROM created_at)::bigint AS created_at
+         FROM opportunities
+         WHERE firm_id = {firm_id} AND contact_id = {contact_id}
+         ORDER BY created_at ASC, id ASC"
+    )
+    .select_as::<ExportedOpportunity>()
+    .await?;
+
+    let proposals = db::query!(
+        "SELECT p.id, p.opportunity_id, p.version, p.status, p.currency,
+                p.sent_on, p.valid_until, p.resolved_on,
+                EXTRACT(EPOCH FROM p.created_at)::bigint AS created_at
+         FROM proposals p
+         JOIN opportunities o ON o.firm_id = p.firm_id AND o.id = p.opportunity_id
+         WHERE o.firm_id = {firm_id} AND o.contact_id = {contact_id}
+         ORDER BY p.created_at ASC, p.id ASC"
+    )
+    .select_as::<ExportedProposal>()
+    .await?;
+
+    let whatsapp = Box::pin(whatsapp_retention::export_for_contact(firm_id, contact_id)).await?;
+    let channel_capture = Box::pin(channel_capture::export_for_contact(firm_id, contact_id)).await?;
+
+    let portal_access = db::query!(
+        "SELECT status,
+                EXTRACT(EPOCH FROM invited_at)::bigint AS invited_at,
+                EXTRACT(EPOCH FROM activated_at)::bigint AS activated_at,
+                EXTRACT(EPOCH FROM revoked_at)::bigint AS revoked_at,
+                EXTRACT(EPOCH FROM last_login_at)::bigint AS last_login_at,
+                legal_basis
+         FROM portal_accesses
+         WHERE firm_id = {firm_id} AND contact_id = {contact_id}"
+    )
+    .select_one_as::<ExportedPortalAccess>()
+    .await?;
+
+    let portal_audit_logs = db::query!(
+        "SELECT action, legal_case_id,
+                EXTRACT(EPOCH FROM created_at)::bigint AS created_at
+         FROM portal_audit_logs
+         WHERE firm_id = {firm_id} AND contact_id = {contact_id}
+         ORDER BY created_at ASC, id ASC"
+    )
+    .select_as::<ExportedPortalAudit>()
+    .await?;
+
+    let req_rows = db::query!(
+        "SELECT id, label_encrypted, expected_kind, status, portal_requested, portal_due_on,
+                portal_instruction_encrypted, portal_client_message_encrypted
+         FROM document_requirements
+         WHERE firm_id = {firm_id} AND contact_id = {contact_id}
+         ORDER BY id ASC"
+    )
+    .select_as::<DocumentRequirementRow>()
+    .await?;
+    let document_requirements = req_rows
+        .into_iter()
+        .map(|r| ExportedDocumentRequirement {
+            id: r.id,
+            label: r.label_encrypted.as_str().to_string(),
+            expected_kind: r.expected_kind,
+            status: r.status,
+            portal_requested: r.portal_requested,
+            portal_due_on: r.portal_due_on,
+            portal_instruction: r.portal_instruction_encrypted.map(|v| v.as_str().to_string()),
+            portal_client_message: r.portal_client_message_encrypted.map(|v| v.as_str().to_string()),
+        })
+        .collect();
+
+    // Sealed cases (is_sealed = TRUE), and sigiloso/confidencial cases and documents are strictly excluded
+    // (ADR 0063 amendment, consistent with process monitoring, ADR 0073).
+    let vault_documents = db::query!(
+        "SELECT d.id, d.kind, d.lifecycle_state, d.current_version_number,
+                d.document_origin, d.digitized_at, d.digitization_document_type,
+                d.retention_ends_on, d.sha256,
+                EXTRACT(EPOCH FROM d.created_at)::bigint AS created_at
+         FROM vault_documents d
+         LEFT JOIN legal_cases lc ON lc.firm_id = d.firm_id AND lc.id = d.legal_case_id
+         WHERE d.firm_id = {firm_id} AND d.contact_id = {contact_id}
+           AND d.erased_at IS NULL AND d.deleted_at IS NULL
+           AND d.confidentiality_level = 'normal'
+           AND (d.legal_case_id IS NULL OR (lc.is_sealed = FALSE AND lc.confidentiality_level = 'normal'))
+         ORDER BY d.id ASC"
+    )
+    .select_as::<ExportedVaultDocument>()
+    .await?;
+
+    let document_generations = db::query!(
+        "SELECT g.id, t.name AS template_name, v.version_number AS template_version,
+                g.vault_document_id, EXTRACT(EPOCH FROM g.created_at)::bigint AS created_at
+         FROM document_generations g
+         JOIN document_templates t ON t.firm_id = g.firm_id AND t.id = g.template_id
+         JOIN document_template_versions v ON v.firm_id = g.firm_id AND v.id = g.template_version_id
+         LEFT JOIN legal_cases lc ON lc.firm_id = g.firm_id AND lc.id = g.legal_case_id
+         WHERE g.firm_id = {firm_id} AND g.contact_id = {contact_id}
+           AND (g.legal_case_id IS NULL OR (lc.is_sealed = FALSE AND lc.confidentiality_level = 'normal'))
+         ORDER BY g.id ASC"
+    )
+    .select_as::<ExportedDocumentGeneration>()
+    .await?;
+
+    // Sealed and confidential cases and court credentials are strictly excluded.
+    let legal_cases = db::query!(
+        "SELECT id, title, case_number, status, court, opened_on, closed_on,
+                outcome, outcome_at, outcome_amount_cents
+         FROM legal_cases
+         WHERE firm_id = {firm_id} AND contact_id = {contact_id} AND is_sealed = FALSE
+           AND confidentiality_level = 'normal'
+         ORDER BY id ASC"
+    )
+    .select_as::<ExportedLegalCase>()
+    .await?;
+
+    let obligation_rows = db::query!(
+        "SELECT o.kind, o.title_encrypted, o.notes_encrypted, o.due_on::text AS due_on, o.status
+         FROM document_obligations o
+         LEFT JOIN legal_cases lc ON lc.firm_id = o.firm_id AND lc.id = o.legal_case_id
+         LEFT JOIN vault_documents vd ON vd.firm_id = o.firm_id AND vd.id = o.vault_document_id
+         WHERE o.firm_id = {firm_id} AND o.contact_id = {contact_id}
+           AND (o.legal_case_id IS NULL OR (lc.is_sealed = FALSE AND lc.confidentiality_level = 'normal'))
+           AND (o.vault_document_id IS NULL OR vd.confidentiality_level = 'normal')
+         ORDER BY o.due_on ASC, o.id ASC"
+    )
+    .select_as::<ExportedObligationRow>()
+    .await?;
+    let obligations = obligation_rows
+        .into_iter()
+        .map(|r| ExportedObligation {
+            kind: r.kind,
+            title: r.title_encrypted.as_str().to_string(),
+            notes: r.notes_encrypted.map(|n| n.as_str().to_string()),
+            due_on: r.due_on,
+            status: r.status,
+        })
+        .collect();
+
+    let signatures = crate::services::signing::export_for_contact(firm_id, contact_id).await?;
+    let process_movements = crate::services::process_monitoring::export_for_contact(firm_id, contact_id).await?;
+
+    Ok(ExportPackage {
+        generated_at: laravel::now().timestamp().as_second(),
+        firm_name: firm.name,
+        contact,
+        consents,
+        interactions,
+        obligations,
+        signatures,
+        process_movements,
+        opportunities,
+        proposals,
+        whatsapp,
+        channel_capture,
+        portal: ExportedPortal {
+            access: portal_access,
+            audit_logs: portal_audit_logs,
+        },
+        document_requirements,
+        vault_documents,
+        document_generations,
+        legal_cases,
+    })
+}
