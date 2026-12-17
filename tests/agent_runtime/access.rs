@@ -1,4 +1,4 @@
-use super::{app_with_gemini, enable_erp_ai_for_firm, setup_firm_and_admin};
+use super::{app_with_gemini, enable_erp_ai, setup_firm_and_admin};
 use app::models::{AgentSession, Firm, FirmUser, LegalCase, User};
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -122,7 +122,7 @@ async fn gate_rbac_and_opt_in_flow_enforce_prerequisites(app: Application) -> la
 #[laravel::test(app = app_with_gemini)]
 async fn tenant_isolation_and_private_sessions_return_404(app: Application) -> laravel::Result<()> {
     let (mut firm_a, admin_a, admin_profile) = setup_firm_and_admin().await?;
-    enable_erp_ai_for_firm(&mut firm_a, &admin_a).await?;
+    enable_erp_ai(&mut firm_a, &admin_a).await?;
 
     // Second user in firm_a with `agentes.usar`.
     let other_user_a = create!(User::factory() {}).await?;

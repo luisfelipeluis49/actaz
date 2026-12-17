@@ -1,3 +1,4 @@
+use crate::common::agents::app_with_gemini;
 use app::models::firm::{DEFAULT_WEBSITE_TRANSFER_DESTINATION, WebsiteTransferMechanism};
 use app::models::{AgentRun, AgentSession, AgentSubtask, Contact, Firm, FirmUser, LegalCase, Profile, User};
 use app::services::agent_runtime::SubagentType;
@@ -8,7 +9,6 @@ use app::services::agents::{
 };
 use laravel::crypt;
 use laravel::model::create;
-use laravel::testing::prelude::*;
 use serde_json::json;
 use std::collections::VecDeque;
 use std::sync::Mutex;
@@ -76,13 +76,6 @@ impl LlmProvider for ScriptedProvider {
     fn embed<'a>(&'a self, _request: &'a EmbeddingRequest) -> BoxFuture<'a, Result<Embedding, LlmError>> {
         Box::pin(async { Err(LlmError::NotConfigured) })
     }
-}
-
-fn app_with_gemini() -> Application {
-    app::testing::configure()
-        .with_env("GEMINI_API_KEY", "synthetic-test-key")
-        .with_env("GEMINI_PAID_SERVICES", "true")
-        .create()
 }
 
 fn minimal_pdf() -> Vec<u8> {

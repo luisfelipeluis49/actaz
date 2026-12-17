@@ -1,11 +1,9 @@
-use app::models::firm::{DEFAULT_WEBSITE_TRANSFER_DESTINATION, WebsiteTransferMechanism};
-use app::models::{Firm, Profile, User};
+use crate::common::agents::{app_with_gemini, setup_firm_and_admin};
+use crate::common::pii_support::enable_erp_ai;
 use app::services::agents::{
     AgentCompletion, BoxFuture, CompletionRequest, Embedding, EmbeddingRequest, FakeLlmProvider, LlmError, LlmProvider,
     TokenUsage, ToolCall,
 };
-use laravel::model::update;
-use laravel::testing::prelude::*;
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
@@ -72,13 +70,6 @@ impl LlmProvider for ScriptedProvider {
     }
 }
 
-fn app_with_gemini() -> Application {
-    app::testing::configure()
-        .with_env("GEMINI_API_KEY", "synthetic-test-key")
-        .with_env("GEMINI_PAID_SERVICES", "true")
-        .create()
-}
-
 fn completion(
     content: &str,
     tool_calls: Vec<ToolCall>,
@@ -101,38 +92,4 @@ fn completion(
         request_id: Some(req_id.to_string()),
         continuation: None,
     })
-}
-
-async fn setup_firm_and_admin() -> laravel::Result<(Firm, User, Profile)> {
-    let firm = Firm::query()
-        .filter(Firm::slug.eq("gammaro-goncalves"))
-        .first()
-        .await?
-        .expect("seeded firm");
-    let admin_profile = Profile::query()
-        .filter(Profile::name.eq("Administrator"))
-        .first()
-        .await?
-        .expect("admin profile");
-    let admin = User::query()
-        .filter(User::email.eq("admin@gammarogoncalves.com.br"))
-        .first()
-        .await?
-        .expect("seeded admin");
-    Ok((firm, admin, admin_profile))
-}
-
-async fn enable_erp_ai_for_firm(firm: &mut Firm, admin: &User) -> laravel::Result<()> {
-    let mut identity = firm.public_site_identity.clone().unwrap_or_default();
-    identity.transfer_mechanism = Some(WebsiteTransferMechanism::AnpdStandardContractualClauses);
-    identity.transfer_destination_countries = Some(DEFAULT_WEBSITE_TRANSFER_DESTINATION.to_string());
-    identity.erp_ai_enabled = true;
-    identity.erp_ai_confirmed_on = Some("2026-12-05".to_string());
-    identity.erp_ai_confirmed_by = Some(admin.id);
-    identity.erp_ai_auto_run_read_only = true;
-    update!(firm {
-        public_site_identity: Some(identity)
-    })
-    .await?;
-    Ok(())
 }

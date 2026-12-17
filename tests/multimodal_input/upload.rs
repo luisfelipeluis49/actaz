@@ -1,6 +1,6 @@
 use super::{
-    HEIC, JPEG, M4A, MP3, OGG, PDF, PNG, RecordingProvider, WAV, WEBM, WEBP, app_with_ai_enabled,
-    app_with_ai_enabled_queued, setup_firm_and_admin, staged_uploads,
+    HEIC, JPEG, M4A, MP3, OGG, PDF, PNG, RecordingProvider, WAV, WEBM, WEBP, app_with_ai_enabled_queued,
+    app_with_gemini, setup_firm_and_admin, staged_uploads,
 };
 use app::config::filesystems::VAULT_DISK;
 use app::models::{
@@ -15,7 +15,7 @@ use laravel::stream::TryStreamExt;
 use laravel::testing::prelude::*;
 use laravel::{db, storage};
 
-#[laravel::test(app = app_with_ai_enabled)]
+#[laravel::test(app = app_with_gemini)]
 async fn upload_validation_rejects_spoofed_oversized_and_excess_attachments(app: Application) -> laravel::Result<()> {
     let (_firm, admin) = setup_firm_and_admin().await?;
     let _disk = storage::fake(VAULT_DISK)?;
@@ -169,7 +169,7 @@ async fn cross_firm_and_other_user_session_returns_404_with_attachments(app: App
     Ok(())
 }
 
-#[laravel::test(app = app_with_ai_enabled)]
+#[laravel::test(app = app_with_gemini)]
 async fn sealed_case_attachments_are_never_sent_to_provider(app: Application) -> laravel::Result<()> {
     let (firm, admin) = setup_firm_and_admin().await?;
     let _disk = storage::fake(VAULT_DISK)?;

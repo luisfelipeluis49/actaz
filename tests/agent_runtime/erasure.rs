@@ -1,4 +1,4 @@
-use super::{ScriptedProvider, app_with_gemini, completion, enable_erp_ai_for_firm, setup_firm_and_admin};
+use super::{ScriptedProvider, app_with_gemini, completion, enable_erp_ai, setup_firm_and_admin};
 use app::models::{
     AgentMessageRecord, AgentProposal, AgentRun, AgentSession, AgentSubtask, AgentToolCall, AgentToolCallCase,
     FirmMemory, LegalCase,
@@ -192,7 +192,7 @@ async fn case_erasure_scrubs_proposals_linked_directly_to_case_in_general_sessio
     _: Application,
 ) -> laravel::Result<()> {
     let (mut firm, admin, _) = setup_firm_and_admin().await?;
-    enable_erp_ai_for_firm(&mut firm, &admin).await?;
+    enable_erp_ai(&mut firm, &admin).await?;
 
     let old_case = create!(LegalCase::factory() {
         firm_id: firm.id,
@@ -261,7 +261,7 @@ async fn unlinked_rag_hit_records_source_touch_and_scrubs_run_on_source_delete(
     app: Application,
 ) -> laravel::Result<()> {
     let (mut firm, admin, _) = setup_firm_and_admin().await?;
-    enable_erp_ai_for_firm(&mut firm, &admin).await?;
+    enable_erp_ai(&mut firm, &admin).await?;
 
     let now = laravel::now().timestamp();
     let mem = create!(FirmMemory {

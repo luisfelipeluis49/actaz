@@ -1,4 +1,4 @@
-use super::{ScriptedProvider, app_with_gemini, completion, enable_erp_ai_for_firm, setup_firm_and_admin};
+use super::{ScriptedProvider, app_with_gemini, completion, enable_erp_ai, setup_firm_and_admin};
 use app::jobs::RunAgentSession;
 use app::models::{AgentProposal, AgentRun, AgentSession, AgentSubtask, LegalCase};
 use app::services::agent_runtime::RuntimeLlmOverride;
@@ -12,7 +12,7 @@ use std::sync::Arc;
 #[laravel::test(app = app_with_gemini)]
 async fn duplicate_job_after_plan_approval_executes_once(app: Application) -> laravel::Result<()> {
     let (mut firm, admin, _) = setup_firm_and_admin().await?;
-    enable_erp_ai_for_firm(&mut firm, &admin).await?;
+    enable_erp_ai(&mut firm, &admin).await?;
 
     let mut identity = firm.public_site_identity.clone().unwrap_or_default();
     identity.erp_ai_auto_run_read_only = false;

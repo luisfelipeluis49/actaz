@@ -1,4 +1,4 @@
-use super::{ScriptedProvider, app_with_gemini, completion, enable_erp_ai_for_firm, setup_firm_and_admin};
+use super::{ScriptedProvider, app_with_gemini, completion, enable_erp_ai, setup_firm_and_admin};
 use app::models::{
     AgentPlanRevision, AgentProposal, AgentRun, AgentSession, AgentSubtask, AgentToolCall, Firm, FirmUser, LegalCase,
     User,
@@ -13,7 +13,7 @@ use std::sync::Arc;
 #[laravel::test(app = app_with_gemini)]
 async fn plan_review_edit_reorder_approve_and_stale_revision_guard(app: Application) -> laravel::Result<()> {
     let (mut firm, admin, _profile) = setup_firm_and_admin().await?;
-    enable_erp_ai_for_firm(&mut firm, &admin).await?;
+    enable_erp_ai(&mut firm, &admin).await?;
 
     // Turn off auto-run (default behavior for #53).
     let mut identity = firm.public_site_identity.clone().unwrap_or_default();
@@ -196,7 +196,7 @@ async fn plan_review_edit_reorder_approve_and_stale_revision_guard(app: Applicat
 #[laravel::test(app = app_with_gemini)]
 async fn plan_review_cross_user_cross_firm_404_and_auto_run_setting(app: Application) -> laravel::Result<()> {
     let (mut firm, admin, admin_profile) = setup_firm_and_admin().await?;
-    enable_erp_ai_for_firm(&mut firm, &admin).await?;
+    enable_erp_ai(&mut firm, &admin).await?;
 
     let mut identity = firm.public_site_identity.clone().unwrap_or_default();
     identity.erp_ai_auto_run_read_only = false;

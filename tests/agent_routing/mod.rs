@@ -1,11 +1,11 @@
+use crate::common::agents::{app_with_gemini, setup_firm_and_admin};
 use app::models::firm::{DEFAULT_WEBSITE_TRANSFER_DESTINATION, WebsiteTransferMechanism};
-use app::models::{Firm, Profile, User};
+use app::models::{Firm, User};
 use app::services::agents::{
     AgentCompletion, BoxFuture, CompletionRequest, Embedding, EmbeddingRequest, LlmError, LlmProvider, ModelTier,
     TokenUsage,
 };
 use laravel::model::update;
-use laravel::testing::prelude::*;
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
@@ -69,13 +69,6 @@ impl LlmProvider for ScriptedProvider {
     }
 }
 
-fn app_with_gemini() -> Application {
-    app::testing::configure()
-        .with_env("GEMINI_API_KEY", "synthetic-test-key")
-        .with_env("GEMINI_PAID_SERVICES", "true")
-        .create()
-}
-
 fn ok_completion(content: &str, model: &str, total_tokens: u64, req_id: &str) -> Result<AgentCompletion, LlmError> {
     Ok(AgentCompletion {
         content: content.to_string(),
@@ -93,25 +86,6 @@ fn ok_completion(content: &str, model: &str, total_tokens: u64, req_id: &str) ->
         request_id: Some(req_id.to_string()),
         continuation: None,
     })
-}
-
-async fn setup_firm_and_admin() -> laravel::Result<(Firm, User, Profile)> {
-    let firm = Firm::query()
-        .filter(Firm::slug.eq("gammaro-goncalves"))
-        .first()
-        .await?
-        .expect("seeded firm");
-    let admin_profile = Profile::query()
-        .filter(Profile::name.eq("Administrator"))
-        .first()
-        .await?
-        .expect("admin profile");
-    let admin = User::query()
-        .filter(User::email.eq("admin@gammarogoncalves.com.br"))
-        .first()
-        .await?
-        .expect("seeded admin");
-    Ok((firm, admin, admin_profile))
 }
 
 async fn enable_erp_ai_for_firm(firm: &mut Firm, admin: &User, auto_run_read_only: bool) -> laravel::Result<()> {

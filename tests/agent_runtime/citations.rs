@@ -1,4 +1,4 @@
-use super::{ScriptedProvider, completion, enable_erp_ai_for_firm, setup_firm_and_admin};
+use super::{ScriptedProvider, completion, enable_erp_ai, setup_firm_and_admin};
 use app::models::{AgentRun, AgentSession, AgentSubtask, AgentToolCall, LegalCase};
 use app::services::agent_runtime::{RuntimeBudgets, StoredCitations, execute_run_with_budgets};
 use app::services::agents::{
@@ -14,7 +14,7 @@ use std::time::Duration;
 #[laravel::test]
 async fn semaphore_cap_time_budget_and_exact_citations_work(_: Application) -> laravel::Result<()> {
     let (mut firm, admin, _) = setup_firm_and_admin().await?;
-    enable_erp_ai_for_firm(&mut firm, &admin).await?;
+    enable_erp_ai(&mut firm, &admin).await?;
     let case_12 = create!(LegalCase::factory() {
         firm_id: firm.id,
         title: "Caso Doze".to_string(),
@@ -183,7 +183,7 @@ async fn semaphore_cap_time_budget_and_exact_citations_work(_: Application) -> l
 #[laravel::test]
 async fn fabricated_citations_are_flagged_in_run_and_audit(app: Application) -> laravel::Result<()> {
     let (mut firm, admin, _) = setup_firm_and_admin().await?;
-    enable_erp_ai_for_firm(&mut firm, &admin).await?;
+    enable_erp_ai(&mut firm, &admin).await?;
     let open_case = create!(LegalCase::factory() {
         firm_id: firm.id,
         title: "Processo Real",

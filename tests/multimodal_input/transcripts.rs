@@ -1,5 +1,5 @@
 use super::{
-    JPEG, OGG, PDF, PNG, PREVIOUS_KEY, RecordingProvider, WEBM, app_with_ai_disabled, app_with_ai_enabled,
+    JPEG, OGG, PDF, PNG, PREVIOUS_KEY, RecordingProvider, WEBM, app_with_ai_disabled, app_with_gemini,
     app_with_previous_key, setup_firm_and_admin,
 };
 use app::config::filesystems::VAULT_DISK;
@@ -167,7 +167,7 @@ async fn transcription_respects_ai_gate_off(_: Application) -> laravel::Result<(
     Ok(())
 }
 
-#[laravel::test(app = app_with_ai_enabled)]
+#[laravel::test(app = app_with_gemini)]
 async fn transcription_respects_sealed_cases_and_indexes_for_rag(_: Application) -> laravel::Result<()> {
     let (firm, admin) = setup_firm_and_admin().await?;
     let _disk = storage::fake(VAULT_DISK)?;
@@ -326,7 +326,7 @@ async fn transcript_is_rotated_on_key_rotation_and_cleared_on_erasure(app: Appli
     Ok(())
 }
 
-#[laravel::test(app = app_with_ai_enabled)]
+#[laravel::test(app = app_with_gemini)]
 async fn chat_attachment_is_not_indexed_in_rag_and_is_erased_on_member_removal(_: Application) -> laravel::Result<()> {
     let (firm, admin) = setup_firm_and_admin().await?;
     let _disk = storage::fake(VAULT_DISK)?;

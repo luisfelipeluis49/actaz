@@ -1,4 +1,4 @@
-use super::{app_with_gemini, completion, enable_erp_ai_for_firm, setup_firm_and_admin};
+use super::{app_with_gemini, completion, enable_erp_ai, setup_firm_and_admin};
 use app::models::{
     AgentRun, AgentSession, AgentSubtask, Firm, FirmUser, LegalCase, Permission, Profile, ProfilePermission, User,
 };
@@ -197,7 +197,7 @@ async fn buscar_documentos_respects_permissions_excludes_sealed_and_cites_source
     _: Application,
 ) -> laravel::Result<()> {
     let (mut firm, admin, _) = setup_firm_and_admin().await?;
-    enable_erp_ai_for_firm(&mut firm, &admin).await?;
+    enable_erp_ai(&mut firm, &admin).await?;
 
     let open_case = create!(LegalCase::factory() {
         firm_id: firm.id,

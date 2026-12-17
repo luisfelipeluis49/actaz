@@ -1,4 +1,4 @@
-use super::{ScriptedProvider, app_with_gemini, completion, enable_erp_ai_for_firm, setup_firm_and_admin};
+use super::{ScriptedProvider, app_with_gemini, completion, enable_erp_ai, setup_firm_and_admin};
 use app::models::{
     ActivityLog, AgentProposal, AgentRun, AgentSession, AgentSubtask, AgentToolCall, FirmMemory, FirmUser, LegalCase,
     Permission, Profile, ProfilePermission, Task, User, VaultDocument,
@@ -13,7 +13,7 @@ use serde_json::json;
 #[laravel::test(app = app_with_gemini)]
 async fn proposals_enforce_policies_sealed_cases_idempotency_and_rejection(app: Application) -> laravel::Result<()> {
     let (mut firm, admin, _admin_profile) = setup_firm_and_admin().await?;
-    enable_erp_ai_for_firm(&mut firm, &admin).await?;
+    enable_erp_ai(&mut firm, &admin).await?;
 
     let open_case = create!(LegalCase::factory() {
         firm_id: firm.id,
@@ -331,7 +331,7 @@ async fn proposals_enforce_policies_sealed_cases_idempotency_and_rejection(app: 
 #[laravel::test(app = app_with_gemini)]
 async fn subtask_retry_dedupes_proposals_and_caps_proposals_and_tool_calls(_: Application) -> laravel::Result<()> {
     let (mut firm, admin, _) = setup_firm_and_admin().await?;
-    enable_erp_ai_for_firm(&mut firm, &admin).await?;
+    enable_erp_ai(&mut firm, &admin).await?;
     let mut identity = firm.public_site_identity.clone().unwrap_or_default();
     identity.erp_ai_auto_run_read_only = false;
     update!(firm {

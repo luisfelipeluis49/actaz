@@ -1,4 +1,4 @@
-use super::{ScriptedProvider, app_with_gemini, completion, enable_erp_ai_for_firm, setup_firm_and_admin};
+use super::{ScriptedProvider, app_with_gemini, completion, enable_erp_ai, setup_firm_and_admin};
 use app::jobs::RunAgentSession;
 use app::models::deadline::{NewDeadline, create_deadline_for_case_by};
 use app::models::{AgentMessageRecord, AgentRun, AgentSession, AgentSubtask, AgentToolCall, LegalCase};
@@ -22,7 +22,7 @@ use tokio::sync::Barrier;
 #[laravel::test(app = app_with_gemini)]
 async fn parallel_subagents_execute_and_cite_sources_with_append_only_audit(app: Application) -> laravel::Result<()> {
     let (mut firm, admin, _) = setup_firm_and_admin().await?;
-    enable_erp_ai_for_firm(&mut firm, &admin).await?;
+    enable_erp_ai(&mut firm, &admin).await?;
 
     let legal_case = create!(LegalCase::factory() {
         firm_id: firm.id,
@@ -239,7 +239,7 @@ async fn parallel_subagents_execute_and_cite_sources_with_append_only_audit(app:
 #[laravel::test]
 async fn step_limit_token_budget_and_partial_failure_behave_deterministically(_: Application) -> laravel::Result<()> {
     let (mut firm, admin, _) = setup_firm_and_admin().await?;
-    enable_erp_ai_for_firm(&mut firm, &admin).await?;
+    enable_erp_ai(&mut firm, &admin).await?;
 
     let legal_case = create!(LegalCase::factory() {
         firm_id: firm.id,
@@ -387,7 +387,7 @@ async fn paid_services_false_or_disabled_job_fails_closed_without_provider_calls
     app: Application,
 ) -> laravel::Result<()> {
     let (mut firm, admin, _) = setup_firm_and_admin().await?;
-    enable_erp_ai_for_firm(&mut firm, &admin).await?;
+    enable_erp_ai(&mut firm, &admin).await?;
 
     let spy = Arc::new(ScriptedProvider::default());
     app.swap(RuntimeLlmOverride(Some(spy.clone())));

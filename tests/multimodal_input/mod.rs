@@ -1,3 +1,4 @@
+use crate::common::agents::{app_with_ai_disabled, app_with_gemini};
 use app::models::firm::{DEFAULT_WEBSITE_TRANSFER_DESTINATION, WebsiteTransferMechanism};
 use app::models::{Firm, User};
 use app::services::agents::{
@@ -93,20 +94,6 @@ fn app_with_ai_enabled_queued() -> Application {
         .with_env("GEMINI_API_KEY", "synthetic-test-key")
         .with_env("GEMINI_PAID_SERVICES", "true")
         .with_env("QUEUE_CONNECTION", "database")
-        .create()
-}
-
-fn app_with_ai_enabled() -> Application {
-    app::testing::configure()
-        .with_env("GEMINI_API_KEY", "synthetic-test-key")
-        .with_env("GEMINI_PAID_SERVICES", "true")
-        .create()
-}
-
-fn app_with_ai_disabled() -> Application {
-    app::testing::configure()
-        .with_env("GEMINI_API_KEY", "")
-        .with_env("GEMINI_PAID_SERVICES", "false")
         .create()
 }
 

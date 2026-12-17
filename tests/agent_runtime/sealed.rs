@@ -1,4 +1,4 @@
-use super::{app_with_gemini, completion, enable_erp_ai_for_firm, setup_firm_and_admin};
+use super::{app_with_gemini, completion, enable_erp_ai, setup_firm_and_admin};
 use app::models::deadline::{NewDeadline, create_deadline_for_case_by};
 use app::models::{
     AgentMessageRecord, AgentProposal, AgentRun, AgentSession, AgentSubtask, AgentToolCall, CaseFeeAgreement,
@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex};
 #[laravel::test(app = app_with_gemini)]
 async fn sealed_case_never_leaks_to_provider_requests(app: Application) -> laravel::Result<()> {
     let (mut firm, admin, _) = setup_firm_and_admin().await?;
-    enable_erp_ai_for_firm(&mut firm, &admin).await?;
+    enable_erp_ai(&mut firm, &admin).await?;
 
     let secret_title = "SIGILO_ULTRA_SECRETO_XYZ";
     let secret_cnj = "0009999-88.2026.8.26.0100";
