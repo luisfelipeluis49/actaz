@@ -53,6 +53,12 @@ var DeadlineDoubleCheck = Rule{
 	Refusal: "A conferência deve ser feita por outra pessoa: quem protocolou não pode conferir o próprio protocolo.",
 }
 
+// FinanceTitleSettle: whoever created a finance title may not settle or cancel it.
+var FinanceTitleSettle = Rule{
+	Key:     "finance_title_settle",
+	Refusal: "Segregação de funções: quem cadastrou o título financeiro não pode efetuar a baixa.",
+}
+
 // ErrRefused is wrapped by the error Enforce returns when the rule applies.
 var ErrRefused = errors.New("sod: refused")
 
