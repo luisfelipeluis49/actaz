@@ -83,20 +83,6 @@ impl WhatsappError {
             _ => 0,
         }
     }
-
-    pub fn code_label(&self) -> &'static str {
-        match self.kind {
-            WhatsappErrorKind::RateLimited { code: 130429, .. } => "130429",
-            WhatsappErrorKind::RateLimited { code: 131056, .. } => "131056",
-            WhatsappErrorKind::RateLimited { .. } => "429",
-            WhatsappErrorKind::WindowExpired { .. } => "131047",
-            WhatsappErrorKind::InvalidToken { .. } => "190",
-            WhatsappErrorKind::Undeliverable { .. } => "131026",
-            WhatsappErrorKind::NetworkDisabled => "network_disabled",
-            WhatsappErrorKind::Transport => "transport",
-            WhatsappErrorKind::ApiError { .. } => "api_error",
-        }
-    }
 }
 
 impl fmt::Display for WhatsappError {

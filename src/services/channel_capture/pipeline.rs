@@ -1,5 +1,5 @@
 use laravel::crypt;
-use laravel::db::{self};
+use laravel::db;
 use laravel::model::create;
 use serde_json::json;
 use sha2::{Digest, Sha256};
