@@ -1,6 +1,7 @@
 //! Case fee agreement and event routes (#42).
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{FinancePolicy, FirmUser, FirmUserPolicy, LegalCase, LegalCasePolicy, User};
+use crate::services::crm_funnel::field_error;
 use crate::services::{case_fees, finance};
 use laravel::auth::Authenticated;
 use laravel::db;
@@ -186,10 +187,4 @@ fn value_id(value: &Value) -> Option<i64> {
 
 fn case_fees_path(case_id: i64) -> String {
     format!("/erp/juridico/cases/{case_id}/honorarios")
-}
-
-fn field_error(field: &str, message: &str) -> laravel::Error {
-    let mut error = laravel::validation::InvalidInput::new();
-    error.add(field, message);
-    error.into()
 }

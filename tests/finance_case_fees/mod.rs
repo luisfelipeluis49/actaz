@@ -1,3 +1,4 @@
+use crate::common::members::member;
 use app::models::{Contact, Firm, LegalCase, User};
 use app::services::{case_fees, finance, finance_books, finance_collection, payments};
 use laravel::crypt::{Cipher, Encrypted, Encrypter};
@@ -47,15 +48,6 @@ async fn setup() -> laravel::Result<(Firm, User, LegalCase, i64, i64)> {
     })
     .await?;
     Ok((firm, admin, legal_case, client.id, opposing.id))
-}
-
-async fn member(firm_id: i64, user_id: i64) -> laravel::Result<i64> {
-    Ok(
-        query!("SELECT id FROM firm_user WHERE firm_id={firm_id} AND user_id={user_id}")
-            .scalar::<i64>()
-            .await?
-            .expect("seeded membership"),
-    )
 }
 
 async fn permission_id(key: &str) -> laravel::Result<i64> {

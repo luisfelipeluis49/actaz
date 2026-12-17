@@ -1,3 +1,4 @@
+use crate::common::members::member;
 use app::models::{Contact, Firm, LegalCase, ProfilePermission, User};
 use app::services::{
     case_expenses, case_fees, client_funds, crm_retention, finance, finance_collection, invoicing, payments,
@@ -42,15 +43,6 @@ async fn user(login: &str) -> laravel::Result<User> {
         .filter(User::email.eq(format!("{login}@gammarogoncalves.com.br")))
         .first_or_fail()
         .await
-}
-
-async fn member(firm_id: i64, user_id: i64) -> laravel::Result<i64> {
-    Ok(
-        query!("SELECT id FROM firm_user WHERE firm_id={firm_id} AND user_id={user_id}")
-            .scalar::<i64>()
-            .await?
-            .unwrap(),
-    )
 }
 
 async fn client(firm_id: i64, name: &str) -> laravel::Result<i64> {

@@ -30,7 +30,7 @@ pub(super) async fn require_contact(
     Ok(())
 }
 
-pub(super) async fn lock_firm(tx: &mut Transaction<'_>, firm_id: i64) -> laravel::Result<()> {
+pub(crate) async fn lock_firm(tx: &mut Transaction<'_>, firm_id: i64) -> laravel::Result<()> {
     tx.query("SELECT id FROM firms WHERE id=$1 FOR UPDATE")
         .bind(firm_id)
         .select_as::<(i64,)>()
@@ -54,8 +54,4 @@ pub(super) async fn audit_tx(
     Ok(())
 }
 
-pub(super) fn field_error(field: &str, message: &str) -> laravel::Error {
-    let mut error = InvalidInput::new();
-    error.add(field, message);
-    error.into()
-}
+pub(super) use crate::services::crm_funnel::field_error;

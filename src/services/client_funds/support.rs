@@ -1,14 +1,6 @@
 use super::*;
 
-pub(super) async fn lock_firm(tx: &mut Transaction<'_>, firm_id: i64) -> laravel::Result<()> {
-    tx.query("SELECT id FROM firms WHERE id=$1 FOR UPDATE")
-        .bind(firm_id)
-        .select_as::<(i64,)>()
-        .await?
-        .first()
-        .ok_or_else(|| laravel::abort(404))?;
-    Ok(())
-}
+pub(super) use crate::services::case_fees::lock_firm;
 
 pub(super) async fn ensure_client(tx: &mut Transaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<()> {
     let kind = tx
@@ -50,9 +42,7 @@ pub(super) fn category(categories: &[(i64, String)], code: &str) -> Option<i64> 
     categories.iter().find(|row| row.1 == code).map(|row| row.0)
 }
 
-pub(super) fn field_error(field: &str, message: &str) -> laravel::Error {
-    crate::services::crm_funnel::field_error(field, message)
-}
+pub(super) use crate::services::crm_funnel::field_error;
 
 pub(super) async fn audit(
     tx: &mut Transaction<'_>,
