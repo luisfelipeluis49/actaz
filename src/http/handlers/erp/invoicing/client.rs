@@ -1,0 +1,270 @@
+use crate::http::middleware::resolve_firm::FirmContext;
+use crate::models::{FinancePolicy, LegalCase, SealedCaseView, User};
+use laravel::auth::Authenticated;
+use laravel::crypt::Encrypted;
+use laravel::db;
+use laravel::inertia::{self, Page, props};
+use laravel::prelude::*;
+use serde_json::{Value, json};
+
+pub(super) async fn client_view(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+) -> laravel::Result<Page> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::view, ctx.firm.id).await?;
+    let invoice=db::query!("SELECT id,status,invoice_number,issued_on::text AS issued_on,due_on::text AS due_on,competence_month::text AS competence_month,
+        gross_cents::text,expense_cents::text,irrf_cents::text,csrf_cents::text,csrf_cumulative_cents::text,iss_cents::text,net_cents::text,nsfe_number,nsfe_issued_on::text,
+        public_body_payer, (SELECT legal_form FROM firms WHERE id=invoices.firm_id)='autonomo_pf' AS autonomous,
+        (SELECT tax_regime FROM firms WHERE id=invoices.firm_id)='simples_nacional' AS simples_nacional
+        FROM invoices WHERE firm_id={ctx.firm.id} AND id={id} AND status IN ('emitida','cancelada')").select_as::<ClientInvoice>().await?.into_iter().next().ok_or_else(||laravel::abort(404))?;
+    let items = db::query!(
+        "SELECT ii.id,ii.kind,ii.description,ii.amount_cents,ii.legal_case_id_snapshot,ii.case_number_snapshot,
+          ii.billing_mode_snapshot,ii.mask_rates_snapshot,ii.minutes_snapshot,ii.worked_on_snapshot::text,
+          ii.band_code_snapshot,ii.rate_cents_snapshot::text,ii.member_name_snapshot
+         FROM invoice_items ii WHERE ii.firm_id={ctx.firm.id} AND ii.invoice_id={id} ORDER BY ii.id"
+    )
+    .select_as::<(
+        i64,
+        String,
+        Encrypted<String>,
+        i64,
+        Option<i64>,
+        Option<String>,
+        String,
+        bool,
+        Option<i32>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<Encrypted<String>>,
+    )>()
+    .await?;
+    let reference = invoice
+        .competence_month
+        .get(5..7)
+        .zip(invoice.competence_month.get(0..4))
+        .map(|(month, year)| format!("{month}/{year}"))
+        .unwrap_or_default();
+    let description = format!(
+        "Honorários advocatícios — Fatura nº {} — Ref. {reference}",
+        invoice.invoice_number.as_deref().unwrap_or("")
+    );
+    let mut lines = Vec::<(i64, Value)>::new();
+    let mut cases = std::collections::BTreeMap::<i64, ClientCaseItems>::new();
+    let mut total_minutes = 0_i64;
+    for item in items {
+        if item.1 == "manual" {
+            lines.push((
+                item.0,
+                json!({
+                    "kind":"manual",
+                    "description":item.2.as_str(),
+                    "minutes":null,
+                    "worked_on":null,
+                    "amount_cents":item.3.to_string(),
+                    "case_label":null,
+                    "masked":false,
+                    "band_code":null,
+                    "rate_cents":null,
+                    "member_name":null
+                }),
+            ));
+            continue;
+        }
+        if item.1 == "despesa" {
+            let case_id = item.4.ok_or_else(|| laravel::abort(404))?;
+            let can_view = LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await?;
+            let sealed = if can_view {
+                let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
+                if case.is_sealed {
+                    SealedCaseView::record(user.id, &case, "invoice_client_view").await?;
+                }
+                case.is_sealed
+            } else {
+                false
+            };
+            let masked = !can_view || sealed;
+            lines.push((
+                item.0,
+                json!({
+                    "kind":"despesa","description":"Reembolso de despesas","minutes":null,"worked_on":null,
+                    "amount_cents":if masked { Value::Null } else { Value::String(item.3.to_string()) },
+                    "case_label":if masked { Some("Processo restrito") } else { item.5.as_deref() },"masked":masked,
+                    "band_code":null,"rate_cents":null
+                }),
+            ));
+            continue;
+        }
+        let (case_label, visible) = if let Some(case_id) = item.4 {
+            if LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await? {
+                let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
+                if case.is_sealed {
+                    SealedCaseView::record(user.id, &case, "invoice_client_view").await?;
+                }
+                (item.5.clone(), true)
+            } else {
+                (Some("Processo restrito".to_owned()), false)
+            }
+        } else {
+            (item.5.clone(), true)
+        };
+        let minutes = item.8.unwrap_or_default();
+        if visible {
+            total_minutes += i64::from(minutes);
+        }
+        let member_name = item.12.as_ref().map(|value| value.as_str().to_owned());
+        if let Some(case_id) = item.4 {
+            let group = cases.entry(case_id).or_insert_with(|| ClientCaseItems {
+                case_label: case_label.clone(),
+                visible,
+                masked: item.7,
+                billing_mode: item.6.clone(),
+                lines: Vec::new(),
+            });
+            group.lines.push(ClientTimeItem {
+                item_id: item.0,
+                minutes,
+                worked_on: item.9.clone(),
+                amount_cents: item.3,
+                band_code: item.10.clone(),
+                rate_cents: item.11.clone(),
+                member_name,
+            });
+        } else {
+            let mut line = json!({"kind":"tempo","description":"Serviços advocatícios","minutes":minutes,
+                "worked_on":item.9,"amount_cents":item.3.to_string(),"case_label":case_label,"masked":false,
+                "band_code":item.10,"rate_cents":item.11});
+            line.as_object_mut().expect("item object").insert(
+                "member_name".to_owned(),
+                member_name.map(Value::String).unwrap_or(Value::Null),
+            );
+            lines.push((item.0, line));
+        }
+    }
+    for (_, group) in cases {
+        if !group.masked && group.visible {
+            for line in group.lines {
+                let mut item = json!({
+                    "kind":"tempo",
+                    "description":"Serviços advocatícios",
+                    "minutes":line.minutes,
+                    "worked_on":line.worked_on,
+                    "amount_cents":line.amount_cents.to_string(),
+                    "case_label":group.case_label,
+                    "masked":false,
+                    "band_code":line.band_code,
+                    "rate_cents":line.rate_cents
+                });
+                item.as_object_mut().expect("item object").insert(
+                    "member_name".to_owned(),
+                    line.member_name.map(Value::String).unwrap_or(Value::Null),
+                );
+                lines.push((line.item_id, item));
+            }
+        } else if group.visible && group.masked && group.billing_mode == "por_hora" {
+            let distinct_rates = group
+                .lines
+                .iter()
+                .filter_map(|line| line.rate_cents.as_ref())
+                .collect::<std::collections::BTreeSet<_>>();
+            if distinct_rates.len() > 1 {
+                let mut subtotals = std::collections::BTreeMap::<(String, i64), (i64, i64, i64)>::new();
+                for line in group.lines {
+                    let band = line.band_code.unwrap_or_else(|| "Faixa".to_owned());
+                    let rate = line
+                        .rate_cents
+                        .and_then(|value| value.parse::<i64>().ok())
+                        .unwrap_or_default();
+                    let subtotal = subtotals.entry((band, rate)).or_default();
+                    subtotal.0 += i64::from(line.minutes);
+                    subtotal.1 += line.amount_cents;
+                    subtotal.2 = line.item_id;
+                }
+                for ((band, rate), (minutes, amount, item_id)) in subtotals {
+                    lines.push((
+                        item_id,
+                        json!({
+                            "kind":"subtotal",
+                            "description":"Subtotal por faixa",
+                            "minutes":minutes,
+                            "worked_on":null,
+                            "amount_cents":amount.to_string(),
+                            "case_label":group.case_label,
+                            "masked":true,
+                            "band_code":band,
+                            "rate_cents":rate.to_string()
+                        }),
+                    ));
+                }
+                continue;
+            }
+            let minutes = group.lines.iter().map(|line| i64::from(line.minutes)).sum::<i64>();
+            let item_id = group.lines.first().map(|line| line.item_id).unwrap_or_default();
+            lines.push((item_id, json!({"kind":"tempo","description":"Serviços advocatícios","minutes":minutes,
+                "worked_on":null,"amount_cents":null,"case_label":group.case_label,"masked":true,"band_code":null,"rate_cents":null})));
+        } else {
+            let minutes = group.lines.iter().map(|line| i64::from(line.minutes)).sum::<i64>();
+            let item_id = group.lines.first().map(|line| line.item_id).unwrap_or_default();
+            lines.push((
+                item_id,
+                json!({"kind":"tempo","description":"Serviços advocatícios",
+                "minutes":if group.visible { Value::from(minutes) } else { Value::Null },"worked_on":null,"amount_cents":null,
+                "case_label":group.case_label,"masked":true,"band_code":null,"rate_cents":null}),
+            ));
+        }
+    }
+    lines.sort_by_key(|line| line.0);
+    let lines = lines.into_iter().map(|line| line.1).collect::<Vec<_>>();
+    let data = json!({"id":invoice.id,"status":invoice.status,"number":invoice.invoice_number,"issued_on":invoice.issued_on,"due_on":invoice.due_on,
+        "competence_month":invoice.competence_month,"description":description,"gross_cents":invoice.gross_cents,"expense_cents":invoice.expense_cents,"irrf_cents":invoice.irrf_cents,"csrf_cents":invoice.csrf_cents,
+        "csrf_cumulative_cents":invoice.csrf_cumulative_cents,"iss_cents":invoice.iss_cents,"net_cents":invoice.net_cents,"nsfe_number":invoice.nsfe_number,"nsfe_issued_on":invoice.nsfe_issued_on,
+        "public_body_payer":invoice.public_body_payer,"autonomous":invoice.autonomous,"simples_nacional":invoice.simples_nacional,
+        "total_minutes":total_minutes,"has_free_text":lines.iter().any(|item| item["kind"] == "manual")});
+    Ok(
+        inertia::render("Erp/Finance/InvoiceClient", props! {invoice=>data,items=>lines})
+            .without_ssr()
+            .encrypt_history(true)
+            .with_header("cache-control", "private, no-store"),
+    )
+}
+
+#[derive(db::FromRow)]
+struct ClientInvoice {
+    id: i64,
+    status: String,
+    invoice_number: Option<String>,
+    issued_on: Option<String>,
+    due_on: Option<String>,
+    competence_month: String,
+    gross_cents: String,
+    expense_cents: String,
+    irrf_cents: String,
+    csrf_cents: String,
+    csrf_cumulative_cents: String,
+    iss_cents: String,
+    net_cents: String,
+    nsfe_number: Option<String>,
+    nsfe_issued_on: Option<String>,
+    public_body_payer: bool,
+    autonomous: bool,
+    simples_nacional: bool,
+}
+
+struct ClientCaseItems {
+    case_label: Option<String>,
+    visible: bool,
+    masked: bool,
+    billing_mode: String,
+    lines: Vec<ClientTimeItem>,
+}
+
+struct ClientTimeItem {
+    item_id: i64,
+    minutes: i32,
+    worked_on: Option<String>,
+    amount_cents: i64,
+    band_code: Option<String>,
+    rate_cents: Option<String>,
+    member_name: Option<String>,
+}
