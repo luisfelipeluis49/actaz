@@ -4,6 +4,8 @@
 /// Helpers shared by several test modules, compiled once.
 mod common {
     pub mod gemini_transport;
+    pub mod members;
+    pub mod parse;
     pub mod pii_fixture;
     pub mod pii_support;
 }
