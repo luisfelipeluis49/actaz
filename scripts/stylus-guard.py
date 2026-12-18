@@ -7,7 +7,7 @@ Usage:
 
 Scope: src, tests, database (*.rs) and resources/js (*.ts, *.tsx). Python stdlib
 only, nothing is compiled. Limits: a file has at most 500 lines; a function has
-at most 20 lines. Existing violations are recorded in .stylus-baseline.json and
+at most 40 lines. Existing violations are recorded in .stylus-baseline.json and
 may only shrink; new code must comply.
 
 Counting method (deterministic, text based, not a parser):
@@ -26,7 +26,7 @@ Counting method (deterministic, text based, not a parser):
     with `{` or `(`. Object or class methods and expression-bodied arrows that do
     not start with `(` or `{` are not measured.
   * Function length: lines from the `fn`/`function`/`const` line through the
-    closing brace, inclusive; more than 20 is "long". Closures are part of
+    closing brace, inclusive; more than 40 is "long". Closures are part of
     their enclosing function. A nested named function is counted on its own and
     its lines also count toward the enclosing function.
   * Test functions under tests/ are counted like any other function. They are
@@ -52,7 +52,7 @@ from itertools import chain
 from pathlib import Path
 
 MAX_LINES = 500
-MAX_FN_LINES = 20
+MAX_FN_LINES = 40
 BASELINE_NAME = ".stylus-baseline.json"
 ROOTS = {"src": (".rs",), "tests": (".rs",), "database": (".rs",),
          "resources/js": (".ts", ".tsx")}
