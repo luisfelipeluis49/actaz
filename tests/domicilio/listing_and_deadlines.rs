@@ -21,7 +21,27 @@ async fn the_listing_stores_metadata_only_and_never_opens(app: Application) -> l
     w.fake
         .set_items(vec![item("C-1", "INTIMACAO", "2027-03-08T12:00:00Z", 5)]);
     sync(&w, date(2027, 3, 8)).await;
+    assert_listing_stores_metadata_only(&w).await?;
 
+    // The same item listed again is not duplicated.
+    sync(&w, date(2027, 3, 8)).await;
+    app.assert_database_count("domicilio_communications", 1).await;
+
+    // A client without the checklist is not listed.
+    let mut client = DomicilioClient::find_or_fail(w.client.id).await?;
+    update!(client {
+        dpa_signed_on: None::<civil::Date>
+    })
+    .await?;
+    let before = w.fake.calls().len();
+    sync(&w, date(2027, 3, 9)).await;
+    assert_eq!(w.fake.calls().len(), before);
+
+    Ok(())
+}
+
+/// The listing keeps the source process encrypted and drops the raw JSON, links and parties.
+async fn assert_listing_stores_metadata_only(w: &World) -> laravel::Result<()> {
     let c = communication("C-1").await;
     assert_eq!(c.legal_case_id, Some(w.case_a.id), "matched by the CNJ blind index");
     assert_eq!(c.sent_on, date(2027, 3, 8));
@@ -47,21 +67,6 @@ async fn the_listing_stores_metadata_only_and_never_opens(app: Application) -> l
             .unwrap_or_default();
     assert!(!row.is_empty());
     assert!(!row.contains("tribunal.invalid") && !row.contains("Parte Contrária"));
-
-    // The same item listed again is not duplicated.
-    sync(&w, date(2027, 3, 8)).await;
-    app.assert_database_count("domicilio_communications", 1).await;
-
-    // A client without the checklist is not listed.
-    let mut client = DomicilioClient::find_or_fail(w.client.id).await?;
-    update!(client {
-        dpa_signed_on: None::<civil::Date>
-    })
-    .await?;
-    let before = w.fake.calls().len();
-    sync(&w, date(2027, 3, 9)).await;
-    assert_eq!(w.fake.calls().len(), before);
-
     Ok(())
 }
 

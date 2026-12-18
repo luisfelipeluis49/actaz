@@ -4,12 +4,8 @@ use app::support::deadlines::{
     CourtRef, DeadlineRequest, DoubledReason, FixtureCalendar, NationalCalendar, NonWorkingKind, TriggerKind, calculate,
 };
 
-#[test]
-fn procedural_deadlines_on_the_national_calendar() {
-    let federal = CourtRef::parse("4.03").unwrap();
-    let state = CourtRef::parse("8.26").unwrap();
-
-    let cases = vec![
+fn business_day_cases() -> Vec<Case> {
+    vec![
         Case {
             // Avail. Mon 02/03/2026 → publication Tue 03/03 → day 1 Wed 04/03; 4,5,6,9,10,11,12,13,16,17,18,19,20,23,24 → 15th = Tue 24/03.
             name: "simple 15 business days from availability",
@@ -40,6 +36,11 @@ fn procedural_deadlines_on_the_national_calendar() {
             request: procedural(TriggerKind::Availability, "2026-12-14", 15),
             fatal: "2027-02-05",
         },
+    ]
+}
+
+fn recess_and_carnaval_cases() -> Vec<Case> {
+    vec![
         Case {
             // Avail. Thu 14/01/2027 → publ. Fri 15/01 (a business day inside the recess) → counting resumes Thu 21/01;
             // 21, 22, 25, 26, 27 → Wed 27/01.
@@ -54,17 +55,22 @@ fn procedural_deadlines_on_the_national_calendar() {
             name: "Carnaval in the Justiça Federal",
             basis: "Lei 5.010/1966, Art. 62, III",
             request: DeadlineRequest {
-                court: federal.clone(),
+                court: CourtRef::parse("4.03").unwrap(),
                 ..procedural(TriggerKind::Publication, "2026-02-12", 5)
             },
             fatal: "2026-02-23",
         },
+    ]
+}
+
+fn carnaval_and_holy_week_cases() -> Vec<Case> {
+    vec![
         Case {
             // State court: Carnaval is not a national holiday → Fri 13(1), Mon 16(2), 17(3), 18(4), Thu 19(5).
             name: "Carnaval not applied to a state court without a local calendar",
             basis: "Lei 662/1949 (Carnaval não é feriado nacional) — TODO(legal) #25",
             request: DeadlineRequest {
-                court: state.clone(),
+                court: CourtRef::parse("8.26").unwrap(),
                 ..procedural(TriggerKind::Publication, "2026-02-12", 5)
             },
             fatal: "2026-02-19",
@@ -75,11 +81,16 @@ fn procedural_deadlines_on_the_national_calendar() {
             name: "Holy Week in the Justiça Federal",
             basis: "Lei 5.010/1966, Art. 62, II",
             request: DeadlineRequest {
-                court: federal.clone(),
+                court: CourtRef::parse("4.03").unwrap(),
                 ..procedural(TriggerKind::Publication, "2026-03-30", 5)
             },
             fatal: "2026-04-09",
         },
+    ]
+}
+
+fn holiday_and_doubled_cases() -> Vec<Case> {
+    vec![
         Case {
             // Publication Thu 19/11/2026; Fri 20/11 is a national holiday since 2024 → Mon 23/11(1).
             name: "Consciência Negra (20/11)",
@@ -105,6 +116,11 @@ fn procedural_deadlines_on_the_national_calendar() {
             },
             fatal: "2026-04-13",
         },
+    ]
+}
+
+fn intimation_cases() -> Vec<Case> {
+    vec![
         Case {
             // Sent Mon 02/03/2026 + 10 calendar days = Thu 12/03 (tacit intimation) → Fri 13(1), 16, 17, 18, Thu 19/03(5).
             name: "tacit electronic intimation",
@@ -126,75 +142,96 @@ fn procedural_deadlines_on_the_national_calendar() {
             request: procedural(TriggerKind::Intimation, "2026-03-07", 5),
             fatal: "2026-03-16",
         },
-    ];
-
-    assert_cases(cases, &NationalCalendar);
+    ]
 }
 
 #[test]
-fn art_224_paragraph_1_postpones_only_start_and_end_days() {
-    let fri = d("2026-03-06");
-    let partial_end = FixtureCalendar::weekends_only().with(
-        d("2026-03-13"),
+fn procedural_deadlines_on_the_national_calendar() {
+    let mut cases = business_day_cases();
+    cases.extend(recess_and_carnaval_cases());
+    cases.extend(carnaval_and_holy_week_cases());
+    cases.extend(holiday_and_doubled_cases());
+    cases.extend(intimation_cases());
+    assert_cases(cases, &NationalCalendar);
+}
+
+fn assert_publication_case(calendar: &FixtureCalendar, name: &'static str, basis: &'static str, fatal: &'static str) {
+    let request = procedural(TriggerKind::Publication, "2026-03-06", 5);
+    assert_cases(
+        vec![Case {
+            name,
+            basis,
+            request,
+            fatal,
+        }],
+        calendar,
+    );
+}
+
+fn partial_hours_calendar(day: &str, kind: NonWorkingKind, reason: &str) -> FixtureCalendar {
+    FixtureCalendar::weekends_only().with(d(day), kind, reason)
+}
+
+fn assert_end_day_closures() {
+    let partial_end = partial_hours_calendar(
+        "2026-03-13",
         NonWorkingKind::PartialHours,
         "expediente encerrado mais cedo",
     );
-    let partial_middle = FixtureCalendar::weekends_only().with(
-        d("2026-03-11"),
-        NonWorkingKind::PartialHours,
-        "expediente encerrado mais cedo",
-    );
-    let partial_start = FixtureCalendar::weekends_only().with(
-        fri,
-        NonWorkingKind::PartialHours,
-        "expediente iniciado depois da hora normal",
-    );
-    let outage_end = FixtureCalendar::weekends_only().with(
-        d("2026-03-13"),
+    let outage_end = partial_hours_calendar(
+        "2026-03-13",
         NonWorkingKind::SystemUnavailable,
         "indisponibilidade do sistema",
     );
 
     // Publication Fri 06/03 → 9, 10, 11, 12, Fri 13(5); 13 closed early → Mon 16/03.
-    assert_cases(
-        vec![Case {
-            name: "end day with partial hours",
-            basis: "Art. 224 §1º CPC",
-            request: procedural(TriggerKind::Publication, "2026-03-06", 5),
-            fatal: "2026-03-16",
-        }],
+    assert_publication_case(
         &partial_end,
+        "end day with partial hours",
+        "Art. 224 §1º CPC",
+        "2026-03-16",
     );
     // Same, but the outage is the end day.
-    assert_cases(
-        vec![Case {
-            name: "end day with electronic system unavailable",
-            basis: "Art. 224 §1º CPC",
-            request: procedural(TriggerKind::Publication, "2026-03-06", 5),
-            fatal: "2026-03-16",
-        }],
+    assert_publication_case(
         &outage_end,
+        "end day with electronic system unavailable",
+        "Art. 224 §1º CPC",
+        "2026-03-16",
     );
+}
+
+fn assert_mid_period_and_start_day_closures() {
+    let partial_middle = partial_hours_calendar(
+        "2026-03-11",
+        NonWorkingKind::PartialHours,
+        "expediente encerrado mais cedo",
+    );
+    let partial_start = partial_hours_calendar(
+        "2026-03-06",
+        NonWorkingKind::PartialHours,
+        "expediente iniciado depois da hora normal",
+    );
+
     // Partial hours on Wed 11/03, mid-period, still counts → Fri 13/03. TODO(legal) confirm mid-period counting.
-    assert_cases(
-        vec![Case {
-            name: "partial hours mid-period still counts",
-            basis: "Art. 224 §1º CPC (só começo e vencimento)",
-            request: procedural(TriggerKind::Publication, "2026-03-06", 5),
-            fatal: "2026-03-13",
-        }],
+    assert_publication_case(
         &partial_middle,
+        "partial hours mid-period still counts",
+        "Art. 224 §1º CPC (só começo e vencimento)",
+        "2026-03-13",
     );
     // Start day Fri 06/03 partial → start Mon 09/03 → 10, 11, 12, 13, Mon 16/03(5).
-    assert_cases(
-        vec![Case {
-            name: "start day with partial hours",
-            basis: "Art. 224 §1º CPC",
-            request: procedural(TriggerKind::Publication, "2026-03-06", 5),
-            fatal: "2026-03-16",
-        }],
+    assert_publication_case(
         &partial_start,
+        "start day with partial hours",
+        "Art. 224 §1º CPC",
+        "2026-03-16",
     );
+}
+
+#[test]
+fn art_224_paragraph_1_postpones_only_start_and_end_days() {
+    assert_end_day_closures();
+    assert_mid_period_and_start_day_closures();
 }
 
 #[test]

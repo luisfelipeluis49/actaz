@@ -1,4 +1,4 @@
-use super::{DECISION, TITLE, fixture, logs};
+use super::{DECISION, Fixture, TITLE, fixture, logs};
 use app::models::legal_case::CaseText;
 use app::models::{CaseMember, FirmUser, LegalCase, Profile, User};
 use app::services::retention;
@@ -16,12 +16,20 @@ fn release_path(case_id: i64) -> String {
     format!("/erp/juridico/cases/{case_id}/liberacao")
 }
 
+fn case_path(case_id: i64) -> String {
+    format!("/erp/juridico/cases/{case_id}")
+}
+
 #[laravel::test]
 async fn lifting_records_the_decision_and_release_needs_a_confirmation(app: Application) -> laravel::Result<()> {
     let f = fixture().await?;
-    let case_url = format!("/erp/juridico/cases/{}", f.sealed.id);
+    assert_lift_is_recorded(&app, &f).await?;
+    assert_release_needs_confirmation(&app, &f).await?;
+    assert_release_by_second_admin(&app, &f).await
+}
 
-    // Releasing before the lifting is recorded is refused.
+/// Releasing before the lifting is refused; the lifting records its date and decision, and the case stays sealed.
+async fn assert_lift_is_recorded(app: &Application, f: &Fixture) -> laravel::Result<()> {
     app.post(release_path(f.sealed.id))
         .acting_as(&f.admin_a)
         .form([("confirm", "1")])
@@ -47,24 +55,34 @@ async fn lifting_records_the_decision_and_release_needs_a_confirmation(app: Appl
         .scalar()
         .await?;
     assert!(!raw.expect("stored").contains("fls. 212"), "stored encrypted");
-    app.get(&case_url).acting_as(&f.outsider).await.assert_not_found();
+    app.get(case_path(f.sealed.id))
+        .acting_as(&f.outsider)
+        .await
+        .assert_not_found();
     let lifted = logs("legal_case.secrecy_lifted").await?;
     assert_eq!(lifted[0].metadata, json!({ "lifted_on": "2026-11-30" }));
-    app.get(&case_url)
+    app.get(case_path(f.sealed.id))
         .acting_as(&f.admin_a)
         .await
         .assert_inertia()
         .equals("confidentiality.secrecy_lifted_on", "2026-11-30")
         .equals("confidentiality.can_lift_secrecy", true);
+    Ok(())
+}
 
-    // Without the confirmation, nothing changes.
+/// Without the confirmation, nothing changes.
+async fn assert_release_needs_confirmation(app: &Application, f: &Fixture) -> laravel::Result<()> {
     app.post(release_path(f.sealed.id))
         .acting_as(&f.admin_a)
         .form([("confirm", "")])
         .await
         .assert_invalid(&["confirm"]);
     assert!(LegalCase::find_or_fail(f.sealed.id).await?.is_sealed);
+    Ok(())
+}
 
+/// Another administrator of the firm, who may release the case.
+async fn seed_second_admin(f: &Fixture) -> laravel::Result<User> {
     let admin_profile = Profile::query()
         .filter(Profile::name.eq("Administrator"))
         .first_or_fail()
@@ -81,6 +99,12 @@ async fn lifting_records_the_decision_and_release_needs_a_confirmation(app: Appl
         active: true,
     })
     .await?;
+    Ok(second_admin)
+}
+
+/// A second administrator releases the case: the allow-list stays and each step is logged once.
+async fn assert_release_by_second_admin(app: &Application, f: &Fixture) -> laravel::Result<()> {
+    let second_admin = seed_second_admin(f).await?;
     app.post(release_path(f.sealed.id))
         .acting_as(&second_admin)
         .form([("confirm", "1")])
@@ -94,7 +118,7 @@ async fn lifting_records_the_decision_and_release_needs_a_confirmation(app: Appl
     assert_eq!(case.secrecy_lifted_on, Some(civil::date(2026, 11, 30)));
     // The allow-list rows stay, so sealing again restores them.
     assert!(CaseMember::is_member(case.id, f.admin_a.id).await?);
-    app.get(&case_url).acting_as(&f.outsider).await.assert_ok();
+    app.get(case_path(f.sealed.id)).acting_as(&f.outsider).await.assert_ok();
     for action in [
         "legal_case.unsealed",
         "legal_case.released",
@@ -107,14 +131,19 @@ async fn lifting_records_the_decision_and_release_needs_a_confirmation(app: Appl
     let mut case = case;
     case.seal(f.admin_a.id).await?;
     assert!(LegalCase::find_or_fail(case.id).await?.secrecy_lifted_on.is_none());
-
     Ok(())
 }
 
 #[laravel::test]
 async fn lifting_is_guarded_and_validated(app: Application) -> laravel::Result<()> {
     let f = fixture().await?;
+    assert_lift_is_guarded(&app, &f).await?;
+    assert_lift_is_validated(&app, &f).await
+}
 
+/// Outsiders and other firms get 404, a listed lawyer without the sealed permission gets 403, and an
+/// unsealed case has nothing to lift.
+async fn assert_lift_is_guarded(app: &Application, f: &Fixture) -> laravel::Result<()> {
     // Not on the allow-list (and not a partner): 404. Another firm: 404.
     for user in [&f.outsider, &f.admin_b] {
         app.post(lift_path(f.sealed.id))
@@ -142,7 +171,11 @@ async fn lifting_is_guarded_and_validated(app: Application) -> laravel::Result<(
         .form([("lifted_on", "2026-11-30"), ("decision", DECISION)])
         .await
         .assert_not_found();
-    // Date and decision are required, and the date can't be in the future.
+    Ok(())
+}
+
+/// Date and decision are required, and the date can't be in the future.
+async fn assert_lift_is_validated(app: &Application, f: &Fixture) -> laravel::Result<()> {
     app.post(lift_path(f.sealed.id))
         .acting_as(&f.admin_a)
         .form([("lifted_on", ""), ("decision", "")])
@@ -155,7 +188,6 @@ async fn lifting_is_guarded_and_validated(app: Application) -> laravel::Result<(
         .await
         .assert_invalid(&["lifted_on"]);
     assert!(LegalCase::find_or_fail(f.sealed.id).await?.secrecy_lifted_on.is_none());
-
     Ok(())
 }
 

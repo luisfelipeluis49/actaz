@@ -1,8 +1,8 @@
 use super::support::{entry, procedural, warning};
 use crate::common::dates::d;
 use app::support::deadlines::{
-    CalendarEntryType, CourtCalendar, LocalCalendarEntry, NationalCalendar, OutageDetails, RULE_VERSION, TriggerKind,
-    calculate,
+    Calculation, CalendarEntryType, CourtCalendar, DeadlineRequest, LocalCalendarEntry, NationalCalendar,
+    OutageDetails, RULE_VERSION, TriggerKind, calculate,
 };
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -105,35 +105,38 @@ fn granted() -> Option<OutageDetails> {
     })
 }
 
-#[test]
-fn an_outage_extends_a_deadline_only_when_it_qualifies() {
-    // Published Thu 05/03/2026, 5 business days at the TJSP: Fri 06 (1), Mon 09 (2), Tue 10 (3), Wed 11 (4),
-    // Thu 12/03/2026 (5) = end day. A qualifying outage on 12/03 moves it to Fri 13/03/2026.
+/// Published Thu 05/03/2026, 5 business days at the TJSP: Fri 06 (1), Mon 09 (2), Tue 10 (3), Wed 11 (4),
+/// Thu 12/03/2026 (5) = end day. The outages given here fall on that end day.
+fn fatal_with_outages(entries: Vec<LocalCalendarEntry>) -> Calculation {
     let request = procedural(TriggerKind::Publication, "2026-03-05", 5, "8.26");
-    let fatal = |entries: Vec<LocalCalendarEntry>| CourtCalendar::new(entries, [2026]).calculate(&request).unwrap();
+    CourtCalendar::new(entries, [2026]).calculate(&request).unwrap()
+}
 
+fn assert_late_night_and_duration_thresholds() {
     // 23h15–23h30 on 12/03: an outage between 23h and 24h qualifies (Art. 11 II) → 13/03, with the "e" warning.
-    let late = fatal(vec![outage("2026-03-12", late_night())]);
+    let late = fatal_with_outages(vec![outage("2026-03-12", late_night())]);
     assert_eq!(late.fatal_date, d("2026-03-13"));
     assert!(warning(&late, "outage_extension_reading").contains("12/03/2026"));
 
     // 45 minutes at 14h: not more than 60 minutes → no extension (12/03), and a warning says why.
-    let short = fatal(vec![outage("2026-03-12", minutes(45))]);
+    let short = fatal_with_outages(vec![outage("2026-03-12", minutes(45))]);
     assert_eq!(short.fatal_date, d("2026-03-12"));
     assert!(warning(&short, "outage_not_qualifying").contains("45 min"));
 
     // Exactly 60 minutes is not "superior a 60" → 12/03. 61 minutes → 13/03.
     assert_eq!(
-        fatal(vec![outage("2026-03-12", minutes(60))]).fatal_date,
+        fatal_with_outages(vec![outage("2026-03-12", minutes(60))]).fatal_date,
         d("2026-03-12")
     );
     assert_eq!(
-        fatal(vec![outage("2026-03-12", minutes(61))]).fatal_date,
+        fatal_with_outages(vec![outage("2026-03-12", minutes(61))]).fatal_date,
         d("2026-03-13")
     );
+}
 
+fn assert_granted_and_legacy_outages() {
     // A court act grants the extension even for 10 minutes → 13/03, no "e" warning.
-    let act = fatal(vec![outage(
+    let act = fatal_with_outages(vec![outage(
         "2026-03-12",
         Some(OutageDetails {
             daytime_minutes: 10,
@@ -145,7 +148,7 @@ fn an_outage_extends_a_deadline_only_when_it_qualifies() {
     assert!(!act.has_warning("outage_extension_reading"));
 
     // Both conditions (90 minutes and 23h–24h) → 13/03 under either reading, so no warning.
-    let both = fatal(vec![outage(
+    let both = fatal_with_outages(vec![outage(
         "2026-03-12",
         Some(OutageDetails {
             daytime_minutes: 90,
@@ -157,10 +160,16 @@ fn an_outage_extends_a_deadline_only_when_it_qualifies() {
     assert!(!both.has_warning("outage_extension_reading"));
 
     // An entry recorded before #98 (no details) keeps its effect: treated as granted → 13/03.
-    let legacy = fatal(vec![outage("2026-03-12", None)]);
+    let legacy = fatal_with_outages(vec![outage("2026-03-12", None)]);
     assert_eq!(legacy.fatal_date, d("2026-03-13"));
     assert!(!legacy.has_warning("outage_extension_reading"));
     assert!(!legacy.has_warning("outage_not_qualifying"));
+}
+
+#[test]
+fn an_outage_extends_a_deadline_only_when_it_qualifies() {
+    assert_late_night_and_duration_thresholds();
+    assert_granted_and_legacy_outages();
 }
 
 #[test]
@@ -215,6 +224,10 @@ fn an_outage_on_the_start_day_shows_the_earlier_fatal_date() {
     assert_eq!(legacy.fatal_date, d("2026-12-07"));
     assert!(warning(&legacy, "start_postponed_by_outage").contains("04/12/2026"));
 
+    assert_partial_hours_and_short_outage_do_not_show_the_alternative(&request);
+}
+
+fn assert_partial_hours_and_short_outage_do_not_show_the_alternative(request: &DeadlineRequest) {
     // Partial hours on the start day also postpone it (Art. 224 §1º), but item 7 is about outages only.
     let partial = CourtCalendar::new(
         vec![entry(
@@ -226,14 +239,14 @@ fn an_outage_on_the_start_day_shows_the_earlier_fatal_date() {
         )],
         [2026],
     )
-    .calculate(&request)
+    .calculate(request)
     .unwrap();
     assert_eq!(partial.fatal_date, d("2026-12-07"));
     assert!(!partial.has_warning("start_postponed_by_outage"));
 
     // A non-qualifying outage (45 minutes) does not postpone the start: fatal Fri 04/12/2026, no alternative needed.
     let short = CourtCalendar::new(vec![outage("2026-11-27", minutes(45))], [2026])
-        .calculate(&request)
+        .calculate(request)
         .unwrap();
     assert_eq!(short.fatal_date, d("2026-12-04"));
     assert!(!short.has_warning("start_postponed_by_outage"));

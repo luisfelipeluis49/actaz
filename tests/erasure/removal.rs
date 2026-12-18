@@ -1,4 +1,4 @@
-use super::{credential, fixture, logs, seeded_profile};
+use super::{Fixture, credential, fixture, logs, seeded_profile};
 use app::models::court_credential::CourtCredential;
 use app::models::{
     ActivityLog, CaseMember, Firm, FirmUser, MemberOabRegistration, SealedCaseView, User, record_activity,
@@ -8,14 +8,18 @@ use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::json;
 
-#[laravel::test]
-async fn removing_a_member_soft_deletes_and_pseudonymizes_them(app: Application) -> laravel::Result<()> {
-    let f = fixture().await?;
-    let real_name = f.member.name.clone();
-    let real_email = f.member.email.clone();
+/// Ids of the traces a member leaves behind.
+struct MemberTraces {
+    login_id: i64,
+    oab_id: i64,
+    personal_id: i64,
+    firm_login_id: i64,
+    other_holder_id: i64,
+}
 
-    // Their traces: views of a sealed case, a login entry with their e-mail, an allow-list entry, an OAB
-    // registration, a personal court login, and a firm login they created.
+/// Their traces: views of a sealed case, a login entry with their e-mail, an allow-list entry, an OAB
+/// registration, a personal court login, and a firm login they created.
+async fn seed_member_traces(f: &Fixture, real_email: &str) -> laravel::Result<MemberTraces> {
     CaseMember::add(f.firm_a.id, f.sealed.id, f.member.id, Some(f.admin_a.id)).await?;
     SealedCaseView::record(f.member.id, &f.sealed, "dossier").await?;
     SealedCaseView::record(f.admin_a.id, &f.sealed, "dossier").await?;
@@ -36,13 +40,17 @@ async fn removing_a_member_soft_deletes_and_pseudonymizes_them(app: Application)
     let personal = credential(f.firm_a.id, Some(f.member.id), "PJe pessoal").await?;
     let firm_login = credential(f.firm_a.id, None, "e-SAJ do escritório").await?;
     let other_holder = credential(f.firm_a.id, Some(f.outsider.id), "PJe de outro membro").await?;
+    Ok(MemberTraces {
+        login_id: login.id,
+        oab_id: oab.id,
+        personal_id: personal.id,
+        firm_login_id: firm_login.id,
+        other_holder_id: other_holder.id,
+    })
+}
 
-    app.delete(format!("/adm/users/{}", f.member_membership.id))
-        .acting_as(&f.admin_a)
-        .await
-        .assert_redirect();
-
-    // Soft delete: the membership and the user row stay.
+/// Soft delete: the membership and the user row stay, and the user is pseudonymized and signed out.
+async fn assert_member_soft_deleted(f: &Fixture) -> laravel::Result<User> {
     let membership = FirmUser::find_or_fail(f.member_membership.id).await?;
     assert!(!membership.active);
     assert!(membership.removed_at.is_some());
@@ -51,8 +59,12 @@ async fn removing_a_member_soft_deletes_and_pseudonymizes_them(app: Application)
     assert!(user.name.starts_with(PSEUDONYM_PREFIX));
     assert_eq!(user.email, format!("{}@removido.invalid", user.name));
     assert!(user.remember_token.is_none());
+    Ok(user)
+}
 
-    // The view log keeps the row under the same pseudonym; other viewers are untouched.
+/// The view log keeps the row under the same pseudonym, and the activity log keeps the login entry.
+async fn assert_views_and_login_pseudonymized(f: &Fixture, login_id: i64, user: &User) -> laravel::Result<()> {
+    // Other viewers are untouched.
     let views = SealedCaseView::query()
         .filter(SealedCaseView::legal_case_id.eq(f.sealed.id))
         .order_by(SealedCaseView::id.asc())
@@ -64,27 +76,42 @@ async fn removing_a_member_soft_deletes_and_pseudonymizes_them(app: Application)
     assert_eq!(views[1].user_id, Some(f.admin_a.id));
 
     // The activity log keeps the entry, with the pseudonym instead of the e-mail.
-    let login = ActivityLog::find_or_fail(login.id).await?;
+    let login = ActivityLog::find_or_fail(login_id).await?;
     assert_eq!(login.user_id, Some(f.member.id));
     assert_eq!(login.metadata["email"], json!(user.email));
+    Ok(())
+}
 
-    // The personal login is gone; the firm's logins stay. The OAB pair is no longer searched.
-    assert!(CourtCredential::find(personal.id).await?.is_none());
-    assert!(CourtCredential::find(firm_login.id).await?.is_some());
-    assert!(CourtCredential::find(other_holder.id).await?.is_some());
-    assert!(!MemberOabRegistration::find_or_fail(oab.id).await?.active);
+/// The personal login is gone; the firm's logins stay. The OAB pair is no longer searched.
+async fn assert_credentials_after_removal(f: &Fixture, traces: &MemberTraces) -> laravel::Result<()> {
+    assert!(CourtCredential::find(traces.personal_id).await?.is_none());
+    assert!(CourtCredential::find(traces.firm_login_id).await?.is_some());
+    assert!(CourtCredential::find(traces.other_holder_id).await?.is_some());
+    assert!(!MemberOabRegistration::find_or_fail(traces.oab_id).await?.active);
     assert!(!CaseMember::is_member(f.sealed.id, f.member.id).await?);
+    Ok(())
+}
 
-    // The removal is logged with counts only.
+/// The removal is logged with counts only, and neither the name nor the e-mail appears in the activity log.
+async fn assert_removal_logged_without_identity(f: &Fixture, real_name: &str, real_email: &str) -> laravel::Result<()> {
     let removal = logs("firm_user.removed").await?;
     assert_eq!(removal.len(), 1);
     assert_eq!(removal[0].subject_id, Some(f.member.id));
     assert_eq!(removal[0].metadata["credentials_deleted"], json!(1));
     assert_eq!(removal[0].metadata["views_pseudonymized"], json!(1));
     let everything = serde_json::to_string(&ActivityLog::query().get().await?).expect("json");
-    assert!(!everything.contains(&real_email));
-    assert!(!everything.contains(&real_name));
+    assert!(!everything.contains(real_email));
+    assert!(!everything.contains(real_name));
+    Ok(())
+}
 
+/// The panel shows the pseudonym, the person can no longer sign in, and the admin page lists them as removed.
+async fn assert_panel_and_admin_page(
+    app: &Application,
+    f: &Fixture,
+    user: &User,
+    real_email: &str,
+) -> laravel::Result<()> {
     // The panel shows the pseudonym (newest first: this visit, the admin's earlier view, then theirs), and the
     // person can no longer sign in.
     app.get(format!("/erp/juridico/cases/{}", f.sealed.id))
@@ -93,7 +120,7 @@ async fn removing_a_member_soft_deletes_and_pseudonymizes_them(app: Application)
         .assert_ok()
         .assert_inertia()
         .equals("confidentiality.views.2.user_name", json!(user.name));
-    assert!(!User::query().filter(User::email.eq(&real_email)).exists().await?);
+    assert!(!User::query().filter(User::email.eq(real_email)).exists().await?);
 
     // The admin page lists the member as removed, without any action.
     app.get("/adm/users")
@@ -104,6 +131,26 @@ async fn removing_a_member_soft_deletes_and_pseudonymizes_them(app: Application)
         .equals("members.2.user_id", f.member.id)
         .equals("members.2.removed", true)
         .equals("members.2.name", json!(user.name));
+    Ok(())
+}
+
+#[laravel::test]
+async fn removing_a_member_soft_deletes_and_pseudonymizes_them(app: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
+    let real_name = f.member.name.clone();
+    let real_email = f.member.email.clone();
+    let traces = seed_member_traces(&f, &real_email).await?;
+
+    app.delete(format!("/adm/users/{}", f.member_membership.id))
+        .acting_as(&f.admin_a)
+        .await
+        .assert_redirect();
+
+    let user = assert_member_soft_deleted(&f).await?;
+    assert_views_and_login_pseudonymized(&f, traces.login_id, &user).await?;
+    assert_credentials_after_removal(&f, &traces).await?;
+    assert_removal_logged_without_identity(&f, &real_name, &real_email).await?;
+    assert_panel_and_admin_page(&app, &f, &user, &real_email).await?;
 
     Ok(())
 }
@@ -185,6 +232,18 @@ async fn an_invited_membership_elsewhere_keeps_the_user_row(app: Application) ->
     keeps_user_row_for_other_firm_membership(&app, "convidado").await
 }
 
+/// A second administrator of firm A, so that one administrator may be removed.
+async fn seed_second_administrator(f: &Fixture) -> laravel::Result<FirmUser> {
+    let second_admin = create!(User::factory() { email: "socio2@gammarogoncalves.com.br" }).await?;
+    create!(FirmUser {
+        firm_id: f.firm_a.id,
+        user_id: second_admin.id,
+        profile_id: seeded_profile("Administrator").await?.id,
+        active: true,
+    })
+    .await
+}
+
 #[laravel::test]
 async fn removal_is_firm_scoped_and_guarded(app: Application) -> laravel::Result<()> {
     let f = fixture().await?;
@@ -208,14 +267,7 @@ async fn removal_is_firm_scoped_and_guarded(app: Application) -> laravel::Result
         .assert_redirect();
     assert!(FirmUser::find_or_fail(admin_membership.id).await?.active);
 
-    let second_admin = create!(User::factory() { email: "socio2@gammarogoncalves.com.br" }).await?;
-    let second_membership = create!(FirmUser {
-        firm_id: f.firm_a.id,
-        user_id: second_admin.id,
-        profile_id: seeded_profile("Administrator").await?.id,
-        active: true,
-    })
-    .await?;
+    let second_membership = seed_second_administrator(&f).await?;
     // With two administrators, one may remove the other, but not then the last one.
     app.delete(format!("/adm/users/{}", second_membership.id))
         .acting_as(&f.admin_a)

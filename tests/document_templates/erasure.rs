@@ -1,7 +1,7 @@
-use super::{fixture, latest_version_id};
+use super::{Fixture, fixture, publish_template};
 use app::config::filesystems::VAULT_DISK;
 use app::models::{Contact, LegalCase};
-use app::services::document_templates::versioning::{self, TemplateInput};
+use app::services::document_templates::versioning::TemplateInput;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel::{db, storage};
@@ -13,7 +13,39 @@ async fn contact_erasure_and_vault_disposal_scrub_generated_values(app: Applicat
     let _disk = storage::fake(VAULT_DISK)?;
     let firm_id = f.firm.id;
 
-    // A contact with an open case goes through partial anonymization (ADR 0063), which scrubs draft values.
+    let contact_id = seed_client_with_open_case(&f).await?;
+    let template_id = publish_template(
+        &f,
+        TemplateInput {
+            name: "Declaração de cliente",
+            document_type: "other",
+            restricted: false,
+            source: "Declaro que {{cliente.nome}} é cliente do escritório.",
+            change_note: None,
+        },
+    )
+    .await?;
+
+    // Two drafts: one for the contact erasure, one for Vault disposal.
+    for request in ["req-erasure-0001", "req-disposal-0001"] {
+        app.post(format!("/erp/juridico/modelos/{template_id}/gerar"))
+            .acting_as(&f.admin)
+            .json(json!({ "request_id": request, "contact_id": contact_id }))
+            .await
+            .assert_status(302);
+    }
+
+    assert_vault_disposal_scrubs_only_its_draft(firm_id).await?;
+    erase_contact_scrubs_remaining_draft(&app, &f, contact_id).await?;
+
+    // Key rotation has nothing stale to re-wrap once the values are gone.
+    let rotated = app::services::document_templates::generation::rotate_encrypted_fields().await?;
+    assert_eq!(rotated, 0);
+    Ok(())
+}
+
+/// A contact with an open case goes through partial anonymization (ADR 0063), which scrubs draft values.
+async fn seed_client_with_open_case(f: &Fixture) -> laravel::Result<i64> {
     let contact = create!(Contact::factory() {
         firm_id: f.firm.id,
         name: "Cliente Apagável",
@@ -29,32 +61,11 @@ async fn contact_erasure_and_vault_disposal_scrub_generated_values(app: Applicat
         status: "active",
     })
     .await?;
+    Ok(contact_id)
+}
 
-    let template_id = versioning::create_template(
-        f.firm.id,
-        f.admin.id,
-        TemplateInput {
-            name: "Declaração de cliente",
-            document_type: "other",
-            restricted: false,
-            source: "Declaro que {{cliente.nome}} é cliente do escritório.",
-            change_note: None,
-        },
-    )
-    .await?;
-    let version_id = latest_version_id(firm_id, template_id).await?;
-    versioning::publish(firm_id, f.admin.id, template_id, 1, version_id).await?;
-
-    // Two drafts: one for the contact erasure, one for Vault disposal.
-    for request in ["req-erasure-0001", "req-disposal-0001"] {
-        app.post(format!("/erp/juridico/modelos/{template_id}/gerar"))
-            .acting_as(&f.admin)
-            .json(json!({ "request_id": request, "contact_id": contact_id }))
-            .await
-            .assert_status(302);
-    }
-
-    // Vault disposal of one draft scrubs its values, and only that draft.
+/// Vault disposal of one draft scrubs its values, and only that draft.
+async fn assert_vault_disposal_scrubs_only_its_draft(firm_id: i64) -> laravel::Result<()> {
     let disposal_vault_id = db::query!(
         "SELECT vault_document_id FROM document_generations
          WHERE firm_id = {firm_id} AND request_id = 'req-disposal-0001'"
@@ -87,8 +98,12 @@ async fn contact_erasure_and_vault_disposal_scrub_generated_values(app: Applicat
         kept_before_erasure, 1,
         "the other draft keeps its values until the contact is erased"
     );
+    Ok(())
+}
 
-    // Contact erasure scrubs the remaining draft and keeps its record.
+/// Contact erasure scrubs the remaining draft and keeps its record.
+async fn erase_contact_scrubs_remaining_draft(app: &Application, f: &Fixture, contact_id: i64) -> laravel::Result<()> {
+    let firm_id = f.firm.id;
     let request = app::services::lgpd_requests::create_portal_request(firm_id, contact_id, "eliminacao").await?;
     app.post(format!("/adm/lgpd/{}/decisao-eliminacao", request.id))
         .acting_as(&f.admin)
@@ -111,9 +126,5 @@ async fn contact_erasure_and_vault_disposal_scrub_generated_values(app: Applicat
         erased_scrubbed, 1,
         "contact erasure scrubs the draft values and keeps the record"
     );
-
-    // Key rotation has nothing stale to re-wrap once the values are gone.
-    let rotated = app::services::document_templates::generation::rotate_encrypted_fields().await?;
-    assert_eq!(rotated, 0);
     Ok(())
 }

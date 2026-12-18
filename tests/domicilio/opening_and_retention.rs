@@ -26,28 +26,32 @@ async fn opening_needs_the_permission_the_confirmation_and_a_representative(app:
         )
         .equals("content", Value::Null);
 
+    assert_opening_refused_without_permission_or_representation(&app, &w, &path).await;
+    assert_eq!(w.fake.openings(), 0);
+    app.assert_database_count("domicilio_openings", 0).await;
+
+    Ok(())
+}
+
+async fn assert_opening_refused_without_permission_or_representation(app: &Application, w: &World, path: &str) {
     // The supervised lawyer may see it but not open it.
-    app.post(&path)
+    app.post(path)
         .acting_as(&w.supervised)
         .json(json!({ "confirmed": true }))
         .await
         .assert_status(403);
     // Without the confirmation nothing is sent.
-    app.post(&path)
+    app.post(path)
         .acting_as(&w.autonomous)
         .json(json!({ "confirmed": false }))
         .await
         .assert_invalid(&["confirmed"]);
     // The administrator has the permission but is not a representative of the company.
-    app.post(&path)
+    app.post(path)
         .acting_as(&w.admin)
         .json(json!({ "confirmed": true }))
         .await
         .assert_invalid(&["confirmed"]);
-    assert_eq!(w.fake.openings(), 0);
-    app.assert_database_count("domicilio_openings", 0).await;
-
-    Ok(())
 }
 
 #[laravel::test]
@@ -72,6 +76,24 @@ async fn opening_a_citation_logs_the_ciencia_and_creates_the_deadline(app: Appli
         communication: "C-1".to_string(),
         on_behalf_of: CPF.to_string(),
     }));
+    assert_opening_log(&w, &c).await?;
+    assert_citation_creates_the_deadline(&w).await?;
+
+    // A second click opens nothing again.
+    app.post(&path)
+        .acting_as(&w.autonomous)
+        .json(json!({ "confirmed": true }))
+        .await
+        .assert_invalid(&["confirmed"]);
+    assert_eq!(w.fake.openings(), 1);
+
+    assert_opening_log_is_append_only().await;
+    assert_removed_member_keeps_a_pseudonymous_record(&w).await?;
+
+    Ok(())
+}
+
+async fn assert_opening_log(w: &World, c: &DomicilioCommunication) -> laravel::Result<()> {
     let opening = DomicilioOpening::query().first().await?.expect("opening log");
     assert_eq!(opening.user_id, Some(w.autonomous.id));
     assert_eq!(opening.cpf.as_ref().map(|cpf| cpf.as_str()), Some(CPF));
@@ -84,8 +106,11 @@ async fn opening_a_citation_logs_the_ciencia_and_creates_the_deadline(app: Appli
     assert_eq!(opening.court_local_date, date(2027, 3, 8));
     assert!(opening.court_local_at.starts_with("2027-03-08T12:00:00"));
     assert_eq!(opening.result, "opened");
-    assert_eq!(opening.confirmation_text, confirmation_text(&w.client, &c));
+    assert_eq!(opening.confirmation_text, confirmation_text(&w.client, c));
+    Ok(())
+}
 
+async fn assert_citation_creates_the_deadline(w: &World) -> laravel::Result<()> {
     // Citation confirmed Mon 08/03/2027 (CPC Art. 231 IX; engine rule from #103 I5, earlier reading): the 5th
     // business day after it, Mon 15/03, is the first counted day. 15 (1)–19 (5), 22 (6), 23 (7), 24 (8); 25 and
     // 26/03 TJSP holidays; 29 (9), 30 (10), 31 (11), 01/04 (12), 02 (13), 05 (14), Tue 06/04/2027 (15). Gemini's
@@ -98,16 +123,11 @@ async fn opening_a_citation_logs_the_ciencia_and_creates_the_deadline(app: Appli
     let c = communication("C-1").await;
     assert_eq!(c.deadline_id, Some(rows[0].id));
     assert!(c.opened_content().is_some_and(|content| !content.links.is_empty()));
+    Ok(())
+}
 
-    // A second click opens nothing again.
-    app.post(&path)
-        .acting_as(&w.autonomous)
-        .json(json!({ "confirmed": true }))
-        .await
-        .assert_invalid(&["confirmed"]);
-    assert_eq!(w.fake.openings(), 1);
-
-    // The opening log is append-only.
+/// The opening log is append-only.
+async fn assert_opening_log_is_append_only() {
     assert!(
         db::query!("UPDATE domicilio_openings SET result = 'x'")
             .update()
@@ -115,8 +135,10 @@ async fn opening_a_citation_logs_the_ciencia_and_creates_the_deadline(app: Appli
             .is_err()
     );
     assert!(db::query!("DELETE FROM domicilio_openings").delete().await.is_err());
+}
 
-    // Removing the member keeps the record of who took ciência, under a pseudonym (#81 I11; ADR 0019).
+/// Removing the member keeps the record of who took ciência, under a pseudonym (#81 I11; ADR 0019).
+async fn assert_removed_member_keeps_a_pseudonymous_record(w: &World) -> laravel::Result<()> {
     let membership = app::models::FirmUser::query()
         .filter(app::models::FirmUser::user_id.eq(w.autonomous.id))
         .first()
@@ -134,17 +156,13 @@ async fn opening_a_citation_logs_the_ciencia_and_creates_the_deadline(app: Appli
     );
     assert_eq!(opening.result, "opened");
     assert_eq!(opening.client_cnpj, "11222333000181");
-
     Ok(())
 }
 
-#[laravel::test]
-async fn an_opening_paired_with_djen_moves_the_existing_deadline_earlier(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
-    app.travel_to(instant("2027-03-08T15:00:00Z"));
-    // The same act published in the DJEN, made available Mon 08/03/2027, with its deadline: published Tue 09/03
-    // (first business day after availability), counting from Wed 10/03: 10–12 (3), 15–19 (8), 22, 23, 24 (11); 25
-    // and 26/03 holidays; 29, 30, 31/03, 01/04 (15). Fatal Thu 01/04/2027.
+/// The same act published in the DJEN, made available Mon 08/03/2027, with its deadline: published Tue 09/03
+/// (first business day after availability), counting from Wed 10/03: 10–12 (3), 15–19 (8), 22, 23, 24 (11); 25
+/// and 26/03 holidays; 29, 30, 31/03, 01/04 (15). Fatal Thu 01/04/2027.
+async fn seed_djen_deadline(w: &World) -> laravel::Result<Deadline> {
     let publication = create!(Publication::factory() {
         firm_id: w.firm_a.id,
         legal_case_id: Some(w.case_a.id),
@@ -180,6 +198,15 @@ async fn an_opening_paired_with_djen_moves_the_existing_deadline_earlier(app: Ap
         deadline_id: djen.id,
     })
     .await?;
+
+    Ok(djen)
+}
+
+#[laravel::test]
+async fn an_opening_paired_with_djen_moves_the_existing_deadline_earlier(app: Application) -> laravel::Result<()> {
+    let w = world(&app).await?;
+    app.travel_to(instant("2027-03-08T15:00:00Z"));
+    let djen = seed_djen_deadline(&w).await?;
 
     w.fake
         .set_items(vec![item("C-1", "INTIMACAO", "2027-03-08T12:00:00Z", 15)]);
