@@ -2,7 +2,7 @@ use super::{app_with_gemini, completion, enable_erp_ai, setup_firm_and_admin};
 use app::models::{
     AgentRun, AgentSession, AgentSubtask, Firm, FirmUser, LegalCase, Permission, Profile, ProfilePermission, User,
 };
-use app::services::agent_runtime::tools::execute_tool;
+use app::services::agent_runtime::tools::{ToolExecutionOutput, execute_tool};
 use app::services::agent_runtime::{RuntimeBudgets, StoredCitations, SubagentType, execute_run_with_budgets};
 use app::services::agents::{
     AgentCompletion, AgentTurn, BoxFuture, CompletionRequest, DEFAULT_EMBEDDING_DIMENSIONS, Embedding,
@@ -12,6 +12,115 @@ use app::services::rag;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::json;
+
+const ALL_TOOLS: [(SubagentType, &str); 5] = [
+    (SubagentType::Processo, "get_case_summary"),
+    (SubagentType::Processo, "list_case_publications"),
+    (SubagentType::Prazos, "list_case_deadlines"),
+    (SubagentType::Financeiro, "get_case_financial_summary"),
+    (SubagentType::Documentos, "list_case_documents"),
+];
+
+/// The identifiers a tool call is executed against.
+struct ToolCtx<'a> {
+    user: &'a User,
+    firm_id: i64,
+    run_id: i64,
+    subtask_id: i64,
+    default_case_id: Option<i64>,
+}
+
+async fn run_tool(
+    ctx: &ToolCtx<'_>,
+    agent_type: SubagentType,
+    call_id: &str,
+    name: &str,
+    arguments: serde_json::Value,
+) -> laravel::Result<ToolExecutionOutput> {
+    execute_tool(
+        ctx.user,
+        ctx.firm_id,
+        ctx.run_id,
+        ctx.subtask_id,
+        agent_type,
+        ctx.default_case_id,
+        &FakeLlmProvider,
+        "fake-embedding-v1",
+        &ToolCall {
+            id: call_id.to_string(),
+            name: name.to_string(),
+            arguments,
+        },
+    )
+    .await
+}
+
+/// Runs every tool of the allowlist for the case and expects the same outcome from each.
+async fn assert_every_tool_outcome(ctx: &ToolCtx<'_>, case_id: i64, outcome: &str) -> laravel::Result<()> {
+    for (agent_type, tool_name) in ALL_TOOLS {
+        let call_id = format!("{outcome}-{tool_name}");
+        let args = json!({ "legal_case_id": case_id });
+        let out = run_tool(ctx, agent_type, &call_id, tool_name, args).await?;
+        assert_eq!(out.outcome, outcome, "expected {outcome} for {tool_name}");
+    }
+    Ok(())
+}
+
+/// Creates a user whose profile holds only `agentes.usar`.
+async fn agent_only_user(firm_id: i64, profile_name: &str) -> laravel::Result<User> {
+    let agent_only_profile = create!(Profile::factory() {
+        name: profile_name.to_string(),
+    })
+    .await?;
+    let use_perm = Permission::query()
+        .filter(Permission::key.eq("agentes.usar"))
+        .first_or_fail()
+        .await?;
+    create!(ProfilePermission {
+        profile_id: agent_only_profile.id,
+        permission_id: use_perm.id,
+    })
+    .await?;
+    let limited_user = create!(User::factory() {}).await?;
+    create!(FirmUser {
+        firm_id: firm_id,
+        user_id: limited_user.id,
+        profile_id: agent_only_profile.id,
+        active: true,
+    })
+    .await?;
+    Ok(limited_user)
+}
+
+async fn assert_allowlist_and_cross_firm(ctx: &ToolCtx<'_>, case_a: i64, case_b: i64) -> laravel::Result<()> {
+    // Per-agent allowlist: `prazos` calling `get_case_financial_summary` or `buscar_documentos` -> `denied`.
+    let args = json!({ "legal_case_id": case_a });
+    let denied_allowlist = run_tool(
+        ctx,
+        SubagentType::Prazos,
+        "bad-allowlist",
+        "get_case_financial_summary",
+        args,
+    )
+    .await?;
+    assert_eq!(denied_allowlist.outcome, "denied");
+    let args = json!({ "query": "contrato" });
+    let denied_rag = run_tool(
+        ctx,
+        SubagentType::Prazos,
+        "bad-rag-allowlist",
+        "buscar_documentos",
+        args,
+    )
+    .await?;
+    assert_eq!(denied_rag.outcome, "denied");
+
+    // Cross-firm `legal_case_id` passed by the model -> `not_found`.
+    let args = json!({ "legal_case_id": case_b });
+    let cross_firm = run_tool(ctx, SubagentType::Processo, "cross-firm", "get_case_summary", args).await?;
+    assert_eq!(cross_firm.outcome, "not_found");
+    Ok(())
+}
 
 #[laravel::test]
 async fn tools_enforce_policies_allowlist_and_case_visibility(_: Application) -> laravel::Result<()> {
@@ -27,11 +136,34 @@ async fn tools_enforce_policies_allowlist_and_case_visibility(_: Application) ->
         title: "Caso Outro Escritório".to_string(),
     })
     .await?;
+    let (run, subtask) = seed_running_subtask(&firm, &admin, case_a.id).await?;
+    let ctx = ToolCtx {
+        user: &admin,
+        firm_id: firm.id,
+        run_id: run.id,
+        subtask_id: subtask.id,
+        default_case_id: Some(case_a.id),
+    };
 
+    // 1. Admin has all policies -> all 5 tools return `ok`.
+    assert_every_tool_outcome(&ctx, case_a.id, "ok").await?;
+    // 2. and 3. Allowlist and cross-firm isolation.
+    assert_allowlist_and_cross_firm(&ctx, case_a.id, case_b.id).await?;
+
+    // 4. User with `agentes.usar` ONLY (no case/pub/finance/vault permissions) -> every tool returns `denied`.
+    let limited_user = agent_only_user(firm.id, "AgentOnly").await?;
+    let limited = ToolCtx {
+        user: &limited_user,
+        ..ctx
+    };
+    assert_every_tool_outcome(&limited, case_a.id, "denied").await
+}
+
+async fn seed_running_subtask(firm: &Firm, admin: &User, case_id: i64) -> laravel::Result<(AgentRun, AgentSubtask)> {
     let session = create!(AgentSession {
         firm_id: firm.id,
         user_id: admin.id,
-        legal_case_id: Some(case_a.id),
+        legal_case_id: Some(case_id),
         title_encrypted: "Sessão Tools".to_string(),
     })
     .await?;
@@ -39,7 +171,7 @@ async fn tools_enforce_policies_allowlist_and_case_visibility(_: Application) ->
         firm_id: firm.id,
         session_id: session.id,
         user_id: admin.id,
-        legal_case_id: Some(case_a.id),
+        legal_case_id: Some(case_id),
         status: "running".to_string(),
         prompt_encrypted: "Tools".to_string(),
         token_budget: 10_000,
@@ -56,157 +188,73 @@ async fn tools_enforce_policies_allowlist_and_case_visibility(_: Application) ->
         tokens_used: 0,
     })
     .await?;
-
-    // 1. Admin has all policies -> all 5 tools return `ok`.
-    let fake_provider = FakeLlmProvider;
-    for (agent_type, tool_name) in [
-        (SubagentType::Processo, "get_case_summary"),
-        (SubagentType::Processo, "list_case_publications"),
-        (SubagentType::Prazos, "list_case_deadlines"),
-        (SubagentType::Financeiro, "get_case_financial_summary"),
-        (SubagentType::Documentos, "list_case_documents"),
-    ] {
-        let out = execute_tool(
-            &admin,
-            firm.id,
-            run.id,
-            subtask.id,
-            agent_type,
-            Some(case_a.id),
-            &fake_provider,
-            "fake-embedding-v1",
-            &ToolCall {
-                id: format!("ok-{tool_name}"),
-                name: tool_name.to_string(),
-                arguments: json!({ "legal_case_id": case_a.id }),
-            },
-        )
-        .await?;
-        assert_eq!(out.outcome, "ok", "expected ok for {tool_name}");
-    }
-
-    // 2. Per-agent allowlist: `prazos` calling `get_case_financial_summary` or `buscar_documentos` -> `denied`.
-    let denied_allowlist = execute_tool(
-        &admin,
-        firm.id,
-        run.id,
-        subtask.id,
-        SubagentType::Prazos,
-        Some(case_a.id),
-        &fake_provider,
-        "fake-embedding-v1",
-        &ToolCall {
-            id: "bad-allowlist".to_string(),
-            name: "get_case_financial_summary".to_string(),
-            arguments: json!({ "legal_case_id": case_a.id }),
-        },
-    )
-    .await?;
-    assert_eq!(denied_allowlist.outcome, "denied");
-    let denied_rag = execute_tool(
-        &admin,
-        firm.id,
-        run.id,
-        subtask.id,
-        SubagentType::Prazos,
-        Some(case_a.id),
-        &fake_provider,
-        "fake-embedding-v1",
-        &ToolCall {
-            id: "bad-rag-allowlist".to_string(),
-            name: "buscar_documentos".to_string(),
-            arguments: json!({ "query": "contrato" }),
-        },
-    )
-    .await?;
-    assert_eq!(denied_rag.outcome, "denied");
-
-    // 3. Cross-firm `legal_case_id` passed by the model -> `not_found`.
-    let cross_firm = execute_tool(
-        &admin,
-        firm.id,
-        run.id,
-        subtask.id,
-        SubagentType::Processo,
-        Some(case_a.id),
-        &fake_provider,
-        "fake-embedding-v1",
-        &ToolCall {
-            id: "cross-firm".to_string(),
-            name: "get_case_summary".to_string(),
-            arguments: json!({ "legal_case_id": case_b.id }),
-        },
-    )
-    .await?;
-    assert_eq!(cross_firm.outcome, "not_found");
-
-    // 4. User with `agentes.usar` ONLY (no case/pub/finance/vault permissions) -> every tool returns `denied`.
-    let agent_only_profile = create!(Profile::factory() {
-        name: "AgentOnly".to_string(),
-    })
-    .await?;
-    let use_perm = Permission::query()
-        .filter(Permission::key.eq("agentes.usar"))
-        .first_or_fail()
-        .await?;
-    create!(ProfilePermission {
-        profile_id: agent_only_profile.id,
-        permission_id: use_perm.id,
-    })
-    .await?;
-    let limited_user = create!(User::factory() {}).await?;
-    create!(FirmUser {
-        firm_id: firm.id,
-        user_id: limited_user.id,
-        profile_id: agent_only_profile.id,
-        active: true,
-    })
-    .await?;
-
-    for (agent_type, tool_name) in [
-        (SubagentType::Processo, "get_case_summary"),
-        (SubagentType::Processo, "list_case_publications"),
-        (SubagentType::Prazos, "list_case_deadlines"),
-        (SubagentType::Financeiro, "get_case_financial_summary"),
-        (SubagentType::Documentos, "list_case_documents"),
-    ] {
-        let out = execute_tool(
-            &limited_user,
-            firm.id,
-            run.id,
-            subtask.id,
-            agent_type,
-            Some(case_a.id),
-            &fake_provider,
-            "fake-embedding-v1",
-            &ToolCall {
-                id: format!("denied-{tool_name}"),
-                name: tool_name.to_string(),
-                arguments: json!({ "legal_case_id": case_a.id }),
-            },
-        )
-        .await?;
-        assert_eq!(out.outcome, "denied", "expected denied for {tool_name}");
-    }
-
-    Ok(())
+    Ok((run, subtask))
 }
 
-#[laravel::test(app = app_with_gemini)]
-async fn buscar_documentos_respects_permissions_excludes_sealed_and_cites_sources(
-    _: Application,
-) -> laravel::Result<()> {
-    let (mut firm, admin, _) = setup_firm_and_admin().await?;
-    enable_erp_ai(&mut firm, &admin).await?;
+struct RagSearchRunProvider {
+    case_id: i64,
+}
 
+impl RagSearchRunProvider {
+    fn reply(&self, sys: &str, has_tool: bool) -> Result<AgentCompletion, LlmError> {
+        let case_id = self.case_id;
+        if sys.contains("orquestrador") {
+            let plan = json!({
+                "subtasks": [
+                    { "agent_type": "documentos", "objective": "Buscar via RAG" }
+                ]
+            });
+            return completion(&plan.to_string(), vec![], 10, "rag-orch");
+        }
+        if sys.contains("especializado em Documentos") && !has_tool {
+            let call = ToolCall {
+                id: "rag-1".to_string(),
+                name: "buscar_documentos".to_string(),
+                arguments: json!({ "query": "Inadimplemento" }),
+            };
+            return completion("", vec![call], 10, "rag-sub-1");
+        }
+        if sys.contains("especializado") {
+            return completion(&format!("Encontrado [processo:{case_id}]"), vec![], 10, "rag-sub-2");
+        }
+        completion(
+            &format!("Resultado encontrado em [processo:{case_id}]."),
+            vec![],
+            10,
+            "rag-synth",
+        )
+    }
+}
+
+impl LlmProvider for RagSearchRunProvider {
+    fn complete<'a>(&'a self, request: &'a CompletionRequest) -> BoxFuture<'a, Result<AgentCompletion, LlmError>> {
+        let sys = request
+            .turns
+            .iter()
+            .find_map(|t| match t {
+                AgentTurn::Message(m) if m.role == MessageRole::System => Some(m.content.as_str()),
+                _ => None,
+            })
+            .unwrap_or("");
+        let has_tool = request.turns.iter().any(|t| matches!(t, AgentTurn::ToolResult { .. }));
+        let res = self.reply(sys, has_tool);
+        Box::pin(async move { res })
+    }
+
+    fn embed<'a>(&'a self, request: &'a EmbeddingRequest) -> BoxFuture<'a, Result<Embedding, LlmError>> {
+        FakeLlmProvider.embed(request)
+    }
+}
+
+async fn seed_indexed_cases(firm_id: i64) -> laravel::Result<(LegalCase, LegalCase)> {
     let open_case = create!(LegalCase::factory() {
-        firm_id: firm.id,
+        firm_id: firm_id,
         title: "Ação de Indenização RAG".to_string(),
         description: "Inadimplemento contratual de honorários.".to_string(),
     })
     .await?;
     let mut sealed_case = create!(LegalCase::factory() {
-        firm_id: firm.id,
+        firm_id: firm_id,
         title: "Temp".to_string(),
     })
     .await?;
@@ -223,54 +271,27 @@ async fn buscar_documentos_respects_permissions_excludes_sealed_and_cites_source
         )
         .await?;
 
-    let fake = FakeLlmProvider;
     let embedding_model = laravel::config()
         .section::<app::config::services::Gemini>()
         .embedding_model();
-    rag::index_legal_case(
-        firm.id,
-        open_case.id,
-        &fake,
-        &embedding_model,
-        DEFAULT_EMBEDDING_DIMENSIONS,
-    )
-    .await?;
-    rag::index_legal_case(
-        firm.id,
-        sealed_case.id,
-        &fake,
-        &embedding_model,
-        DEFAULT_EMBEDDING_DIMENSIONS,
-    )
-    .await?;
-
-    // User without `law.cases.view` or `law.memory.view` gets 0 hits from `buscar_documentos`.
-    let agent_only_profile = create!(Profile::factory() {
-        name: "AgentOnlyRag".to_string(),
-    })
-    .await?;
-    let use_perm = Permission::query()
-        .filter(Permission::key.eq("agentes.usar"))
-        .first_or_fail()
+    for case_id in [open_case.id, sealed_case.id] {
+        rag::index_legal_case(
+            firm_id,
+            case_id,
+            &FakeLlmProvider,
+            &embedding_model,
+            DEFAULT_EMBEDDING_DIMENSIONS,
+        )
         .await?;
-    create!(ProfilePermission {
-        profile_id: agent_only_profile.id,
-        permission_id: use_perm.id,
-    })
-    .await?;
-    let limited_user = create!(User::factory() {}).await?;
-    create!(FirmUser {
-        firm_id: firm.id,
-        user_id: limited_user.id,
-        profile_id: agent_only_profile.id,
-        active: true,
-    })
-    .await?;
+    }
+    Ok((open_case, sealed_case))
+}
 
+async fn seed_rag_probe(firm: &Firm, admin: &User, open_case: i64) -> laravel::Result<(AgentSession, AgentSubtask)> {
     let session = create!(AgentSession {
         firm_id: firm.id,
         user_id: admin.id,
-        legal_case_id: Some(open_case.id),
+        legal_case_id: Some(open_case),
         title_encrypted: "Busca RAG".to_string(),
     })
     .await?;
@@ -295,106 +316,21 @@ async fn buscar_documentos_respects_permissions_excludes_sealed_and_cites_source
         tokens_used: 0,
     })
     .await?;
+    Ok((session, subtask_probe))
+}
 
-    let limited_out = execute_tool(
-        &limited_user,
-        firm.id,
-        run_probe.id,
-        subtask_probe.id,
-        SubagentType::Documentos,
-        None,
-        &fake,
-        "fake-embedding-v1",
-        &ToolCall {
-            id: "rag-limited".to_string(),
-            name: "buscar_documentos".to_string(),
-            arguments: json!({ "query": "Inadimplemento" }),
-        },
-    )
-    .await?;
-    assert_eq!(limited_out.outcome, "ok");
-    assert_eq!(limited_out.result["hits"].as_array().unwrap().len(), 0);
-
-    // Targeting a sealed case returns sealed_placeholder.
-    let sealed_out = execute_tool(
-        &admin,
-        firm.id,
-        run_probe.id,
-        subtask_probe.id,
-        SubagentType::Documentos,
-        None,
-        &fake,
-        "fake-embedding-v1",
-        &ToolCall {
-            id: "rag-sealed".to_string(),
-            name: "buscar_documentos".to_string(),
-            arguments: json!({ "query": "sigiloso", "legal_case_id": sealed_case.id }),
-        },
-    )
-    .await?;
-    assert_eq!(sealed_out.outcome, "sealed_placeholder");
-
-    // Full run with `documentos` agent calling `buscar_documentos` returns citable ref and is cited.
-    struct RagSearchRunProvider {
-        case_id: i64,
-    }
-    impl LlmProvider for RagSearchRunProvider {
-        fn complete<'a>(&'a self, request: &'a CompletionRequest) -> BoxFuture<'a, Result<AgentCompletion, LlmError>> {
-            let sys = request
-                .turns
-                .iter()
-                .find_map(|t| match t {
-                    AgentTurn::Message(m) if m.role == MessageRole::System => Some(m.content.as_str()),
-                    _ => None,
-                })
-                .unwrap_or("");
-            let has_tool = request.turns.iter().any(|t| matches!(t, AgentTurn::ToolResult { .. }));
-            let case_id = self.case_id;
-            let res = if sys.contains("orquestrador") {
-                completion(
-                    &json!({
-                        "subtasks": [
-                            { "agent_type": "documentos", "objective": "Buscar via RAG" }
-                        ]
-                    })
-                    .to_string(),
-                    vec![],
-                    10,
-                    "rag-orch",
-                )
-            } else if sys.contains("especializado em Documentos") && !has_tool {
-                completion(
-                    "",
-                    vec![ToolCall {
-                        id: "rag-1".to_string(),
-                        name: "buscar_documentos".to_string(),
-                        arguments: json!({ "query": "Inadimplemento" }),
-                    }],
-                    10,
-                    "rag-sub-1",
-                )
-            } else if sys.contains("especializado") {
-                completion(&format!("Encontrado [processo:{case_id}]"), vec![], 10, "rag-sub-2")
-            } else {
-                completion(
-                    &format!("Resultado encontrado em [processo:{case_id}]."),
-                    vec![],
-                    10,
-                    "rag-synth",
-                )
-            };
-            Box::pin(async move { res })
-        }
-        fn embed<'a>(&'a self, request: &'a EmbeddingRequest) -> BoxFuture<'a, Result<Embedding, LlmError>> {
-            FakeLlmProvider.embed(request)
-        }
-    }
-
+/// A full run with the `documentos` agent calling `buscar_documentos` returns a citable ref and cites it.
+async fn assert_rag_run_cites_only_open_case(
+    firm_id: i64,
+    admin: &User,
+    session_id: i64,
+    (open_case, sealed_case): (i64, i64),
+) -> laravel::Result<()> {
     let run_full = create!(AgentRun {
-        firm_id: firm.id,
-        session_id: session.id,
+        firm_id: firm_id,
+        session_id: session_id,
         user_id: admin.id,
-        legal_case_id: Some(open_case.id),
+        legal_case_id: Some(open_case),
         status: "queued".to_string(),
         prompt_encrypted: "Busque documentos".to_string(),
         token_budget: 10_000,
@@ -402,8 +338,8 @@ async fn buscar_documentos_respects_permissions_excludes_sealed_and_cites_source
     })
     .await?;
     let finished = execute_run_with_budgets(
-        &RagSearchRunProvider { case_id: open_case.id },
-        &admin,
+        &RagSearchRunProvider { case_id: open_case },
+        admin,
         run_full,
         RuntimeBudgets::default(),
     )
@@ -415,14 +351,53 @@ async fn buscar_documentos_respects_permissions_excludes_sealed_and_cites_source
         stored
             .citations
             .iter()
-            .any(|c| c.ref_key == format!("processo:{}", open_case.id))
+            .any(|c| c.ref_key == format!("processo:{open_case}"))
     );
     assert!(
         !stored
             .citations
             .iter()
-            .any(|c| c.ref_key == format!("processo:{}", sealed_case.id))
+            .any(|c| c.ref_key == format!("processo:{sealed_case}"))
     );
-
     Ok(())
+}
+
+#[laravel::test(app = app_with_gemini)]
+async fn buscar_documentos_respects_permissions_excludes_sealed_and_cites_sources(
+    _: Application,
+) -> laravel::Result<()> {
+    let (mut firm, admin, _) = setup_firm_and_admin().await?;
+    enable_erp_ai(&mut firm, &admin).await?;
+    let (open_case, sealed_case) = seed_indexed_cases(firm.id).await?;
+
+    // User without `law.cases.view` or `law.memory.view` gets 0 hits from `buscar_documentos`.
+    let limited_user = agent_only_user(firm.id, "AgentOnlyRag").await?;
+    let (session, subtask_probe) = seed_rag_probe(&firm, &admin, open_case.id).await?;
+    let ctx = ToolCtx {
+        user: &limited_user,
+        firm_id: firm.id,
+        run_id: subtask_probe.run_id,
+        subtask_id: subtask_probe.id,
+        default_case_id: None,
+    };
+
+    let args = json!({ "query": "Inadimplemento" });
+    let limited_out = run_tool(&ctx, SubagentType::Documentos, "rag-limited", "buscar_documentos", args).await?;
+    assert_eq!(limited_out.outcome, "ok");
+    assert_eq!(limited_out.result["hits"].as_array().unwrap().len(), 0);
+
+    // Targeting a sealed case returns sealed_placeholder.
+    let admin_ctx = ToolCtx { user: &admin, ..ctx };
+    let args = json!({ "query": "sigiloso", "legal_case_id": sealed_case.id });
+    let sealed_out = run_tool(
+        &admin_ctx,
+        SubagentType::Documentos,
+        "rag-sealed",
+        "buscar_documentos",
+        args,
+    )
+    .await?;
+    assert_eq!(sealed_out.outcome, "sealed_placeholder");
+
+    assert_rag_run_cites_only_open_case(firm.id, &admin, session.id, (open_case.id, sealed_case.id)).await
 }

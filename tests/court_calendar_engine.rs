@@ -78,6 +78,20 @@ fn tjsp_july_2026() -> CourtCalendar {
     )
 }
 
+/// The two July 2026 entry revisions the trail must record (both revision 1).
+fn july_2026_entry_refs() -> Vec<CalendarEntryRef> {
+    vec![
+        CalendarEntryRef {
+            entry_key: "data-magna".into(),
+            revision: 1,
+        },
+        CalendarEntryRef {
+            entry_key: "ponte-10-07".into(),
+            revision: 1,
+        },
+    ]
+}
+
 #[test]
 fn deadline_crossing_a_tjsp_local_holiday_skips_it() {
     // Art. 216 and 219 CPC: court holidays and days without forensic business are not counted.
@@ -106,19 +120,7 @@ fn deadline_crossing_a_tjsp_local_holiday_skips_it() {
     assert!(!local.has_warning("court_calendar_year_missing"));
 
     // The trail records which entry revisions were in force (spike 0008 §7.6).
-    assert_eq!(
-        local.calendar_entries,
-        vec![
-            CalendarEntryRef {
-                entry_key: "data-magna".into(),
-                revision: 1
-            },
-            CalendarEntryRef {
-                entry_key: "ponte-10-07".into(),
-                revision: 1
-            },
-        ]
-    );
+    assert_eq!(local.calendar_entries, july_2026_entry_refs());
 }
 
 #[test]

@@ -1,34 +1,17 @@
-use super::{ScriptedProvider, app_with_gemini, completion, enable_erp_ai, setup_firm_and_admin};
+use super::{ScriptedProvider, app_with_gemini, completion, disable_auto_run, enable_erp_ai, setup_firm_and_admin};
 use app::models::{
-    ActivityLog, AgentProposal, AgentRun, AgentSession, AgentSubtask, AgentToolCall, FirmMemory, FirmUser, LegalCase,
-    Permission, Profile, ProfilePermission, Task, User, VaultDocument,
+    ActivityLog, AgentProposal, AgentRun, AgentSession, AgentSubtask, AgentToolCall, Firm, FirmMemory, FirmUser,
+    LegalCase, Permission, Profile, ProfilePermission, Task, User, VaultDocument,
 };
-use app::services::agent_runtime::tools::execute_tool;
+use app::services::agent_runtime::tools::{ToolExecutionOutput, execute_tool};
 use app::services::agent_runtime::{RuntimeBudgets, SubagentType, execute_run_with_budgets};
 use app::services::agents::{FakeLlmProvider, ToolCall};
-use laravel::model::{create, update};
+use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::json;
 
-#[laravel::test(app = app_with_gemini)]
-async fn proposals_enforce_policies_sealed_cases_idempotency_and_rejection(app: Application) -> laravel::Result<()> {
-    let (mut firm, admin, _admin_profile) = setup_firm_and_admin().await?;
-    enable_erp_ai(&mut firm, &admin).await?;
-
-    let open_case = create!(LegalCase::factory() {
-        firm_id: firm.id,
-        title: "Processo Aberto Propostas".to_string(),
-        is_sealed: false,
-    })
-    .await?;
-    let sealed_case = create!(LegalCase::factory() {
-        firm_id: firm.id,
-        title: "Processo Sigiloso Propostas".to_string(),
-        is_sealed: true,
-    })
-    .await?;
-
-    // Give a limited user `agentes.usar` + `law.cases.view`, WITHOUT `agenda.manage`, `law.vault.manage`, `law.memory.manage`.
+/// A user holding `agentes.usar` + `law.cases.view` but WITHOUT `agenda.manage`, `law.vault.manage`, `law.memory.manage`.
+async fn limited_proposer(firm_id: i64) -> laravel::Result<User> {
     let limited_profile = create!(Profile {
         name: "Agentes Sem Escrita".to_string(),
         label_pt: "Agentes Sem Escrita".to_string(),
@@ -49,33 +32,42 @@ async fn proposals_enforce_policies_sealed_cases_idempotency_and_rejection(app: 
     }
     let limited_user = create!(User::factory() { name: "Limitado".to_string() }).await?;
     create!(FirmUser {
-        firm_id: firm.id,
+        firm_id: firm_id,
         user_id: limited_user.id,
         profile_id: limited_profile.id,
         active: true,
     })
     .await?;
+    Ok(limited_user)
+}
 
+/// A session with one running run and one running subtask of the `processo` agent.
+async fn seed_proposal_run(
+    firm_id: i64,
+    user: &User,
+    case_id: i64,
+    (session_title, prompt): (&str, &str),
+) -> laravel::Result<(AgentSession, AgentRun, AgentSubtask)> {
     let session = create!(AgentSession {
-        firm_id: firm.id,
-        user_id: admin.id,
-        legal_case_id: Some(open_case.id),
-        title_encrypted: "Sessão de propostas".to_string(),
+        firm_id: firm_id,
+        user_id: user.id,
+        legal_case_id: Some(case_id),
+        title_encrypted: session_title.to_string(),
     })
     .await?;
     let run = create!(AgentRun {
-        firm_id: firm.id,
+        firm_id: firm_id,
         session_id: session.id,
-        user_id: admin.id,
-        legal_case_id: Some(open_case.id),
+        user_id: user.id,
+        legal_case_id: Some(case_id),
         status: "running".to_string(),
-        prompt_encrypted: "Proponha ações".to_string(),
+        prompt_encrypted: prompt.to_string(),
         token_budget: 10_000,
         tokens_used: 0,
     })
     .await?;
     let subtask = create!(AgentSubtask {
-        firm_id: firm.id,
+        firm_id: firm_id,
         run_id: run.id,
         agent_type: "processo".to_string(),
         status: "running".to_string(),
@@ -84,52 +76,63 @@ async fn proposals_enforce_policies_sealed_cases_idempotency_and_rejection(app: 
         tokens_used: 0,
     })
     .await?;
+    Ok((session, run, subtask))
+}
 
-    let fake = FakeLlmProvider;
-
-    // 1. Sealed case proposals are NOT offered.
-    let sealed_task = execute_tool(
-        &admin,
-        firm.id,
-        run.id,
-        subtask.id,
+/// Executes one `processo` tool call as `user` against the run and subtask.
+async fn call_proposal_tool(
+    user: &User,
+    (firm_id, run_id, subtask_id): (i64, i64, i64),
+    default_case_id: Option<i64>,
+    call: ToolCall,
+) -> laravel::Result<ToolExecutionOutput> {
+    execute_tool(
+        user,
+        firm_id,
+        run_id,
+        subtask_id,
         SubagentType::Processo,
-        None,
-        &fake,
+        default_case_id,
+        &FakeLlmProvider,
         "gemini-embedding-001",
-        &ToolCall {
-            id: "p-sealed".to_string(),
-            name: "propose_case_task".to_string(),
-            arguments: json!({
-                "legal_case_id": sealed_case.id,
-                "title": "Não deve ser criado"
-            }),
-        },
+        &call,
     )
-    .await?;
-    assert_eq!(sealed_task.outcome, "sealed_placeholder");
-    assert_eq!(
-        AgentProposal::query()
-            .filter(AgentProposal::run_id.eq(run.id))
-            .count()
-            .await?,
-        0
-    );
+    .await
+}
 
-    // 2. Create 4 proposals on the open case: 1 to reject, 3 to approve (task, vault draft, memory).
-    for (idx, (name, args)) in [
+/// Every proposal tool call must be accepted (`ok`); permission is only checked on approval.
+async fn propose_all(
+    user: &User,
+    ids: (i64, i64, i64),
+    case_id: i64,
+    (id_prefix, specs): (&str, Vec<(&str, serde_json::Value)>),
+) -> laravel::Result<()> {
+    for (idx, (name, arguments)) in specs.into_iter().enumerate() {
+        let call = ToolCall {
+            id: format!("{id_prefix}-{idx}"),
+            name: name.to_string(),
+            arguments,
+        };
+        let out = call_proposal_tool(user, ids, Some(case_id), call).await?;
+        assert_eq!(out.outcome, "ok");
+    }
+    Ok(())
+}
+
+fn admin_proposal_specs(case_id: i64) -> Vec<(&'static str, serde_json::Value)> {
+    vec![
         (
             "propose_case_task",
-            json!({ "legal_case_id": open_case.id, "title": "Tarefa Rejeitada" }),
+            json!({ "legal_case_id": case_id, "title": "Tarefa Rejeitada" }),
         ),
         (
             "propose_case_task",
-            json!({ "legal_case_id": open_case.id, "title": "Revisar contestação", "priority": "high" }),
+            json!({ "legal_case_id": case_id, "title": "Revisar contestação", "priority": "high" }),
         ),
         (
             "propose_vault_draft",
             json!({
-                "legal_case_id": open_case.id,
+                "legal_case_id": case_id,
                 "title": "Minuta de petição",
                 "kind": "petition",
                 "content": "Excelentíssimo Senhor Doutor Juiz..."
@@ -141,48 +144,174 @@ async fn proposals_enforce_policies_sealed_cases_idempotency_and_rejection(app: 
                 "title": "Tese de prescrição",
                 "content": "Aplicar prazo trienal do CC art. 206 §3º.",
                 "scope": "firm",
-                "legal_case_id": open_case.id
+                "legal_case_id": case_id
             }),
         ),
     ]
-    .into_iter()
-    .enumerate()
-    {
-        let out = execute_tool(
-            &admin,
-            firm.id,
-            run.id,
-            subtask.id,
-            SubagentType::Processo,
-            Some(open_case.id),
-            &fake,
-            "gemini-embedding-001",
-            &ToolCall {
-                id: format!("prop-{idx}"),
-                name: name.to_string(),
-                arguments: args,
-            },
-        )
-        .await?;
-        assert_eq!(out.outcome, "ok");
-    }
+}
 
-    let proposals = AgentProposal::query()
-        .filter(AgentProposal::run_id.eq(run.id))
+fn limited_proposal_specs(case_id: i64) -> Vec<(&'static str, serde_json::Value)> {
+    vec![
+        (
+            "propose_case_task",
+            json!({ "legal_case_id": case_id, "title": "Sem permissão tarefa" }),
+        ),
+        (
+            "propose_vault_draft",
+            json!({ "legal_case_id": case_id, "title": "Sem permissão cofre", "content": "Texto" }),
+        ),
+        (
+            "propose_firm_memory",
+            json!({ "title": "Sem permissão memória", "content": "Texto" }),
+        ),
+    ]
+}
+
+async fn proposals_of_run(run_id: i64) -> laravel::Result<Vec<AgentProposal>> {
+    AgentProposal::query()
+        .filter(AgentProposal::run_id.eq(run_id))
         .order_by(AgentProposal::id.asc())
         .get()
+        .await
+}
+
+async fn post_proposal_action(
+    app: &Application,
+    actor: &User,
+    (session_id, proposal_id): (i64, i64),
+    action: &str,
+) -> laravel::testing::TestResponse {
+    app.post(format!(
+        "/erp/juridico/agentes/{session_id}/propostas/{proposal_id}/{action}"
+    ))
+    .json(json!({}))
+    .acting_as(actor)
+    .await
+}
+
+/// A user without the underlying permission cannot approve proposals.
+async fn assert_limited_user_cannot_approve(
+    app: &Application,
+    firm_id: i64,
+    limited_user: &User,
+    case_id: i64,
+) -> laravel::Result<()> {
+    let (session, run, subtask) =
+        seed_proposal_run(firm_id, limited_user, case_id, ("Sessão limitada", "Proponha")).await?;
+    let ids = (firm_id, run.id, subtask.id);
+    propose_all(limited_user, ids, case_id, ("lim", limited_proposal_specs(case_id))).await?;
+    for lp in &proposals_of_run(run.id).await? {
+        post_proposal_action(app, limited_user, (session.id, lp.id), "aprovar")
+            .await
+            .assert_forbidden();
+    }
+    Ok(())
+}
+
+/// Admin approves each proposal once; a replay (double click) returns 409.
+async fn approve_proposals_once(app: &Application, admin: &User, session_id: i64, proposals: &[AgentProposal]) {
+    for prop in proposals {
+        post_proposal_action(app, admin, (session_id, prop.id), "aprovar")
+            .await
+            .assert_redirect();
+        let replay = post_proposal_action(app, admin, (session_id, prop.id), "aprovar").await;
+        assert_eq!(replay.status().as_u16(), 409);
+    }
+}
+
+async fn assert_approvals_wrote_once(firm_id: i64, case_id: i64) -> laravel::Result<()> {
+    assert_eq!(
+        Task::query()
+            .filter(Task::firm_id.eq(firm_id) & Task::title.eq("Revisar contestação"))
+            .count()
+            .await?,
+        1
+    );
+    assert_eq!(
+        VaultDocument::query()
+            .filter(VaultDocument::firm_id.eq(firm_id) & VaultDocument::legal_case_id.eq(Some(case_id)))
+            .count()
+            .await?,
+        1
+    );
+    let memories = FirmMemory::query()
+        .filter(FirmMemory::firm_id.eq(firm_id))
+        .get()
         .await?;
+    let matching_mem = memories
+        .iter()
+        .find(|m| m.title_encrypted.as_str() == "Tese de prescrição")
+        .expect("approved memory");
+    assert_eq!(matching_mem.legal_case_id, Some(case_id));
+    assert_eq!(
+        ActivityLog::query()
+            .filter(ActivityLog::firm_id.eq(firm_id) & ActivityLog::action.eq("agent_proposal.approved"))
+            .count()
+            .await?,
+        3
+    );
+    Ok(())
+}
+
+/// Sealed case proposals are NOT offered.
+async fn assert_sealed_case_proposal_refused(
+    admin: &User,
+    ids: (i64, i64, i64),
+    sealed_case_id: i64,
+) -> laravel::Result<()> {
+    let call = ToolCall {
+        id: "p-sealed".to_string(),
+        name: "propose_case_task".to_string(),
+        arguments: json!({
+            "legal_case_id": sealed_case_id,
+            "title": "Não deve ser criado"
+        }),
+    };
+    let sealed_task = call_proposal_tool(admin, ids, None, call).await?;
+    assert_eq!(sealed_task.outcome, "sealed_placeholder");
+    assert_eq!(
+        AgentProposal::query()
+            .filter(AgentProposal::run_id.eq(ids.1))
+            .count()
+            .await?,
+        0
+    );
+    Ok(())
+}
+
+#[laravel::test(app = app_with_gemini)]
+async fn proposals_enforce_policies_sealed_cases_idempotency_and_rejection(app: Application) -> laravel::Result<()> {
+    let (mut firm, admin, _admin_profile) = setup_firm_and_admin().await?;
+    enable_erp_ai(&mut firm, &admin).await?;
+
+    let open_case = create!(LegalCase::factory() {
+        firm_id: firm.id,
+        title: "Processo Aberto Propostas".to_string(),
+        is_sealed: false,
+    })
+    .await?;
+    let sealed_case = create!(LegalCase::factory() {
+        firm_id: firm.id,
+        title: "Processo Sigiloso Propostas".to_string(),
+        is_sealed: true,
+    })
+    .await?;
+    let limited_user = limited_proposer(firm.id).await?;
+    let (session, run, subtask) =
+        seed_proposal_run(firm.id, &admin, open_case.id, ("Sessão de propostas", "Proponha ações")).await?;
+    let ids = (firm.id, run.id, subtask.id);
+
+    assert_sealed_case_proposal_refused(&admin, ids, sealed_case.id).await?;
+
+    // 2. Create 4 proposals on the open case: 1 to reject, 3 to approve (task, vault draft, memory).
+    propose_all(&admin, ids, open_case.id, ("prop", admin_proposal_specs(open_case.id))).await?;
+    let proposals = proposals_of_run(run.id).await?;
     assert_eq!(proposals.len(), 4);
 
     // 3. Reject proposal 0 -> nothing written to tasks.
-    app.post(format!(
-        "/erp/juridico/agentes/{}/propostas/{}/rejeitar",
-        session.id, proposals[0].id
-    ))
-    .json(json!({}))
-    .acting_as(&admin)
-    .await
-    .assert_redirect();
+    post_proposal_action(&app, &admin, (session.id, proposals[0].id), "rejeitar")
+        .await
+        .assert_redirect();
     assert_eq!(
         Task::query()
             .filter(Task::firm_id.eq(firm.id) & Task::title.eq("Tarefa Rejeitada"))
@@ -191,165 +320,18 @@ async fn proposals_enforce_policies_sealed_cases_idempotency_and_rejection(app: 
         0
     );
 
-    // 4. User without underlying permission cannot approve proposals.
-    let limited_session = create!(AgentSession {
-        firm_id: firm.id,
-        user_id: limited_user.id,
-        legal_case_id: Some(open_case.id),
-        title_encrypted: "Sessão limitada".to_string(),
-    })
-    .await?;
-    let limited_run = create!(AgentRun {
-        firm_id: firm.id,
-        session_id: limited_session.id,
-        user_id: limited_user.id,
-        legal_case_id: Some(open_case.id),
-        status: "running".to_string(),
-        prompt_encrypted: "Proponha".to_string(),
-        token_budget: 10_000,
-        tokens_used: 0,
-    })
-    .await?;
-    let limited_sub = create!(AgentSubtask {
-        firm_id: firm.id,
-        run_id: limited_run.id,
-        agent_type: "processo".to_string(),
-        status: "running".to_string(),
-        objective_encrypted: "Propor".to_string(),
-        steps_used: 0,
-        tokens_used: 0,
-    })
-    .await?;
-    for (idx, (name, args)) in [
-        (
-            "propose_case_task",
-            json!({ "legal_case_id": open_case.id, "title": "Sem permissão tarefa" }),
-        ),
-        (
-            "propose_vault_draft",
-            json!({ "legal_case_id": open_case.id, "title": "Sem permissão cofre", "content": "Texto" }),
-        ),
-        (
-            "propose_firm_memory",
-            json!({ "title": "Sem permissão memória", "content": "Texto" }),
-        ),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let out = execute_tool(
-            &limited_user,
-            firm.id,
-            limited_run.id,
-            limited_sub.id,
-            SubagentType::Processo,
-            Some(open_case.id),
-            &fake,
-            "gemini-embedding-001",
-            &ToolCall {
-                id: format!("lim-{idx}"),
-                name: name.to_string(),
-                arguments: args,
-            },
-        )
-        .await?;
-        assert_eq!(out.outcome, "ok");
-    }
-    let lim_props = AgentProposal::query()
-        .filter(AgentProposal::run_id.eq(limited_run.id))
-        .order_by(AgentProposal::id.asc())
-        .get()
-        .await?;
-    for lp in &lim_props {
-        app.post(format!(
-            "/erp/juridico/agentes/{}/propostas/{}/aprovar",
-            limited_session.id, lp.id
-        ))
-        .json(json!({}))
-        .acting_as(&limited_user)
-        .await
-        .assert_forbidden();
-    }
+    assert_limited_user_cannot_approve(&app, firm.id, &limited_user, open_case.id).await?;
 
     // 5. Admin approves task, vault draft, and firm memory proposals -> writes once + audited.
-    for prop in &proposals[1..] {
-        app.post(format!(
-            "/erp/juridico/agentes/{}/propostas/{}/aprovar",
-            session.id, prop.id
-        ))
-        .json(json!({}))
-        .acting_as(&admin)
-        .await
-        .assert_redirect();
-
-        // Replay / double-click returns 409 and does not write a second record.
-        let replay = app
-            .post(format!(
-                "/erp/juridico/agentes/{}/propostas/{}/aprovar",
-                session.id, prop.id
-            ))
-            .json(json!({}))
-            .acting_as(&admin)
-            .await;
-        assert_eq!(replay.status().as_u16(), 409);
-    }
-
-    assert_eq!(
-        Task::query()
-            .filter(Task::firm_id.eq(firm.id) & Task::title.eq("Revisar contestação"))
-            .count()
-            .await?,
-        1
-    );
-    assert_eq!(
-        VaultDocument::query()
-            .filter(VaultDocument::firm_id.eq(firm.id) & VaultDocument::legal_case_id.eq(Some(open_case.id)))
-            .count()
-            .await?,
-        1
-    );
-    let memories = FirmMemory::query()
-        .filter(FirmMemory::firm_id.eq(firm.id))
-        .get()
-        .await?;
-    let matching_mem = memories
-        .iter()
-        .find(|m| m.title_encrypted.as_str() == "Tese de prescrição")
-        .expect("approved memory");
-    assert_eq!(matching_mem.legal_case_id, Some(open_case.id));
-    assert_eq!(
-        ActivityLog::query()
-            .filter(ActivityLog::firm_id.eq(firm.id) & ActivityLog::action.eq("agent_proposal.approved"))
-            .count()
-            .await?,
-        3
-    );
-
-    Ok(())
+    approve_proposals_once(&app, &admin, session.id, &proposals[1..]).await;
+    assert_approvals_wrote_once(firm.id, open_case.id).await
 }
 
-#[laravel::test(app = app_with_gemini)]
-async fn subtask_retry_dedupes_proposals_and_caps_proposals_and_tool_calls(_: Application) -> laravel::Result<()> {
-    let (mut firm, admin, _) = setup_firm_and_admin().await?;
-    enable_erp_ai(&mut firm, &admin).await?;
-    let mut identity = firm.public_site_identity.clone().unwrap_or_default();
-    identity.erp_ai_auto_run_read_only = false;
-    update!(firm {
-        public_site_identity: Some(identity)
-    })
-    .await?;
-
-    let open_case = create!(LegalCase::factory() {
-        firm_id: firm.id,
-        title: "Caso Retry".to_string(),
-        status: "active".to_string(),
-    })
-    .await?;
-
+async fn seed_queued_run(firm: &Firm, admin: &User, case_id: i64) -> laravel::Result<AgentRun> {
     let session = create!(AgentSession {
         firm_id: firm.id,
         user_id: admin.id,
-        legal_case_id: Some(open_case.id),
+        legal_case_id: Some(case_id),
         title_encrypted: "Sessão retry propostas".to_string(),
     })
     .await?;
@@ -357,7 +339,7 @@ async fn subtask_retry_dedupes_proposals_and_caps_proposals_and_tool_calls(_: Ap
         firm_id: firm.id,
         session_id: session.id,
         user_id: admin.id,
-        legal_case_id: Some(open_case.id),
+        legal_case_id: Some(case_id),
         status: "queued".to_string(),
         prompt_encrypted: "Propor tarefa".to_string(),
         plan_json_encrypted: Some(
@@ -370,6 +352,43 @@ async fn subtask_retry_dedupes_proposals_and_caps_proposals_and_tool_calls(_: Ap
         tokens_used: 0,
     })
     .await?;
+    Ok(run)
+}
+
+fn retry_scripted_provider(propose_call: ToolCall, case_id: i64) -> ScriptedProvider {
+    ScriptedProvider::new(vec![
+        // Attempt 1 step 1: propose_case_task
+        completion("", vec![propose_call.clone()], 10, "r-1"),
+        // Attempt 1 step 2: fails with InvalidResponse -> escalates
+        Err(app::services::agents::LlmError::InvalidResponse),
+        // Attempt 2 step 1: proposes the same task again (plus >8 tool calls cap test)
+        completion("", std::iter::repeat_n(propose_call, 10).collect(), 10, "r-2"),
+        // Attempt 2 step 2: completes
+        completion(
+            &format!("Proposta registrada [processo:{}]", case_id),
+            vec![],
+            10,
+            "r-3",
+        ),
+        // Synthesiser
+        completion(&format!("Concluído [processo:{}]", case_id), vec![], 10, "r-4"),
+    ])
+}
+
+#[laravel::test(app = app_with_gemini)]
+async fn subtask_retry_dedupes_proposals_and_caps_proposals_and_tool_calls(_: Application) -> laravel::Result<()> {
+    let (mut firm, admin, _) = setup_firm_and_admin().await?;
+    enable_erp_ai(&mut firm, &admin).await?;
+    disable_auto_run(&mut firm).await?;
+
+    let open_case = create!(LegalCase::factory() {
+        firm_id: firm.id,
+        title: "Caso Retry".to_string(),
+        status: "active".to_string(),
+    })
+    .await?;
+
+    let run = seed_queued_run(&firm, &admin, open_case.id).await?;
 
     // First attempt proposes `create_task`, then fails with InvalidResponse -> triggers retry at Balanced.
     // Second attempt proposes the EXACT same `create_task` again -> must dedupe to 1 AgentProposal row!
@@ -382,23 +401,7 @@ async fn subtask_retry_dedupes_proposals_and_caps_proposals_and_tool_calls(_: Ap
             "priority": "high"
         }),
     };
-    let scripted = ScriptedProvider::new(vec![
-        // Attempt 1 step 1: propose_case_task
-        completion("", vec![propose_call.clone()], 10, "r-1"),
-        // Attempt 1 step 2: fails with InvalidResponse -> escalates
-        Err(app::services::agents::LlmError::InvalidResponse),
-        // Attempt 2 step 1: proposes the same task again (plus >8 tool calls cap test)
-        completion("", std::iter::repeat_n(propose_call, 10).collect(), 10, "r-2"),
-        // Attempt 2 step 2: completes
-        completion(
-            &format!("Proposta registrada [processo:{}]", open_case.id),
-            vec![],
-            10,
-            "r-3",
-        ),
-        // Synthesiser
-        completion(&format!("Concluído [processo:{}]", open_case.id), vec![], 10, "r-4"),
-    ]);
+    let scripted = retry_scripted_provider(propose_call, open_case.id);
 
     let finished = Box::pin(execute_run_with_budgets(
         &scripted,

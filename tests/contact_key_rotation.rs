@@ -14,10 +14,7 @@ fn app_with_previous_key() -> Application {
         .create()
 }
 
-#[laravel::test(app = app_with_previous_key)]
-async fn rotates_triage_and_consent_ciphertext_without_changing_evidence(app: Application) -> laravel::Result<()> {
-    let firm = create!(Firm::factory() {}).await?;
-    let contact = create!(Contact::factory() { firm_id: firm.id }).await?;
+async fn seed_previous_key_evidence(firm_id: i64, contact_id: i64) -> laravel::Result<i64> {
     let previous = Encrypter::new(PREVIOUS_KEY, Cipher::Aes256Cbc)?;
     let subject = previous.encrypt_string("Private subject")?;
     let description = previous.encrypt_string("Private description")?;
@@ -25,19 +22,45 @@ async fn rotates_triage_and_consent_ciphertext_without_changing_evidence(app: Ap
     let user_agent = previous.encrypt_string("CRM rotation test")?;
     db::query!(
         "UPDATE contacts SET subject = {subject}, description = {description}
-                WHERE firm_id = {firm.id} AND id = {contact.id}"
+                WHERE firm_id = {firm_id} AND id = {contact_id}"
     )
     .update()
     .await?;
     let grant_id = db::query!(
         "INSERT INTO contact_consents
          (firm_id, contact_id, purpose, status, text_version, text_hash, recorded_at, channel, ip_address, user_agent)
-         VALUES ({firm.id}, {contact.id}, 'service_sensitive_data', 'active', 'test.v1', repeat('a', 64),
+         VALUES ({firm_id}, {contact_id}, 'service_sensitive_data', 'active', 'test.v1', repeat('a', 64),
                  '2026-12-03T10:00:00Z', 'website_form', {ip_address}, {user_agent}) RETURNING id"
     )
     .scalar::<i64>()
     .await?
     .unwrap();
+    Ok(grant_id)
+}
+
+fn assert_rotated_fields(
+    contact: &Contact,
+    grant: &ContactConsent,
+    evidence: &serde_json::Value,
+) -> laravel::Result<()> {
+    for (field, plaintext) in [
+        (contact.subject.clone().unwrap(), "Private subject"),
+        (contact.description.clone().unwrap(), "Private description"),
+        (grant.ip_address.clone().unwrap(), "192.0.2.10"),
+        (grant.user_agent.clone().unwrap(), "CRM rotation test"),
+    ] {
+        assert!(!field.uses_previous_key());
+        assert_eq!(field.as_str(), plaintext);
+    }
+    assert_eq!(&serde_json::to_value(grant)?, evidence);
+    Ok(())
+}
+
+#[laravel::test(app = app_with_previous_key)]
+async fn rotates_triage_and_consent_ciphertext_without_changing_evidence(app: Application) -> laravel::Result<()> {
+    let firm = create!(Firm::factory() {}).await?;
+    let contact = create!(Contact::factory() { firm_id: firm.id }).await?;
+    let grant_id = seed_previous_key_evidence(firm.id, contact.id).await?;
 
     let existing = ContactConsent::query()
         .filter(ContactConsent::firm_id.eq(firm.id) & ContactConsent::id.eq(grant_id))
@@ -56,16 +79,7 @@ async fn rotates_triage_and_consent_ciphertext_without_changing_evidence(app: Ap
         .filter(ContactConsent::firm_id.eq(firm.id) & ContactConsent::id.eq(grant_id))
         .first_or_fail()
         .await?;
-    for (field, plaintext) in [
-        (contact.subject.unwrap(), "Private subject"),
-        (contact.description.unwrap(), "Private description"),
-        (grant.ip_address.clone().unwrap(), "192.0.2.10"),
-        (grant.user_agent.clone().unwrap(), "CRM rotation test"),
-    ] {
-        assert!(!field.uses_previous_key());
-        assert_eq!(field.as_str(), plaintext);
-    }
-    assert_eq!(serde_json::to_value(&grant)?, evidence);
+    assert_rotated_fields(&contact, &grant, &evidence)?;
     assert!(
         db::query!("UPDATE contact_consents SET text_version = 'edited' WHERE firm_id = {firm.id} AND id = {grant_id}")
             .update()

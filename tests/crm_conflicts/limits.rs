@@ -1,8 +1,36 @@
-use app::models::FirmUser;
+use app::models::{FirmUser, User};
 use laravel::db;
 use laravel::testing::prelude::*;
 
 use super::{JUSTIFICATION, client, opportunity, path, seeded, stage};
+
+/// A client who was a party on a closed case still blocks the win on the opportunity that names them.
+async fn assert_client_party_blocks_win(
+    app: &Application,
+    admin: &User,
+    firm_id: i64,
+    won: i64,
+) -> laravel::Result<()> {
+    let (_, first) = opportunity(firm_id, "Sociedade Campos Verdes").await?;
+    let (_, second) = opportunity(firm_id, "Empreendimentos Lavanda").await?;
+    app.patch(path(second, "etapa"))
+        .acting_as(admin)
+        .json(json!({"stage_id":won}))
+        .await
+        .assert_redirect();
+    app.post(path(first, "partes-contrarias"))
+        .acting_as(admin)
+        .json(json!({"party_name":"Empreendimentos Lavanda"}))
+        .await
+        .assert_ok();
+    app.patch(path(first, "etapa"))
+        .acting_as(admin)
+        .json(json!({"stage_id":won}))
+        .await
+        .assert_status(409)
+        .assert_json_fragment(json!({"source":"client"}));
+    Ok(())
+}
 
 #[laravel::test]
 async fn opposing_parties_still_block_after_a_win_or_loss(app: Application) -> laravel::Result<()> {
@@ -35,24 +63,7 @@ async fn opposing_parties_still_block_after_a_win_or_loss(app: Application) -> l
             .assert_json_fragment(json!({"source":"lead_opponent"}));
     }
 
-    let (_, first) = opportunity(firm.id, "Sociedade Campos Verdes").await?;
-    let (_, second) = opportunity(firm.id, "Empreendimentos Lavanda").await?;
-    app.patch(path(second, "etapa"))
-        .acting_as(&admin)
-        .json(json!({"stage_id":won}))
-        .await
-        .assert_redirect();
-    app.post(path(first, "partes-contrarias"))
-        .acting_as(&admin)
-        .json(json!({"party_name":"Empreendimentos Lavanda"}))
-        .await
-        .assert_ok();
-    app.patch(path(first, "etapa"))
-        .acting_as(&admin)
-        .json(json!({"stage_id":won}))
-        .await
-        .assert_status(409)
-        .assert_json_fragment(json!({"source":"client"}));
+    assert_client_party_blocks_win(&app, &admin, firm.id, won).await?;
     Ok(())
 }
 
