@@ -29,6 +29,10 @@ use crate::services::vault::{self, DOCUMENT_KINDS, ExternalSource, MAX_DOCUMENT_
 const BASE_PATH: &str = "/erp/juridico/arquivos-externos";
 const CALLBACK_PATH: &str = "/erp/juridico/arquivos-externos/callback";
 
+mod browse;
+
+use browse::browse_state;
+
 pub fn routes(route: &mut Router) {
     route.get(BASE_PATH, index);
     route.post("/erp/juridico/arquivos-externos/conectar", connect);
@@ -96,6 +100,13 @@ struct ContactOption {
     name: String,
 }
 
+fn request_session(request: &Request) -> laravel::Result<laravel::session::Session> {
+    request
+        .extension::<laravel::session::Session>()
+        .cloned()
+        .ok_or_else(|| laravel::abort(500))
+}
+
 fn callback_redirect_uri(request: &Request) -> String {
     let origin = request.origin();
     let base = origin.trim_end_matches('/');
@@ -104,18 +115,6 @@ fn callback_redirect_uri(request: &Request) -> String {
     } else {
         format!("{base}{CALLBACK_PATH}")
     }
-}
-
-async fn fetch_browse_data(
-    connector: &MicrosoftGraphConnector,
-    token: &str,
-    drive_id: Option<&str>,
-    folder_id: Option<&str>,
-    search_q: Option<&str>,
-) -> Result<(Vec<ExternalDrive>, Vec<ExternalItem>), ConnectorError> {
-    let drives = connector.list_drives(token).await?;
-    let items = connector.list_items(token, drive_id, folder_id, search_q).await?;
-    Ok((drives, items))
 }
 
 async fn index(
@@ -138,126 +137,22 @@ async fn index_inner(
 
     let configured = effective_microsoft_enabled(&ms_config, Some(&ctx.firm));
     let can_import = VaultDocumentPolicy::upload(&user, &ctx.firm.id).await;
-
-    let connection = if configured {
-        ConnectorConnection::query()
-            .filter(
-                ConnectorConnection::firm_id.eq(ctx.firm.id)
-                    & ConnectorConnection::user_id.eq(user.id)
-                    & ConnectorConnection::provider.eq(PROVIDER_MICROSOFT_365),
-            )
-            .first()
-            .await?
-    } else {
-        None
-    };
-
-    let mut connection_status = match &connection {
-        None => "disconnected",
-        Some(c) if c.status == STATUS_CONNECTED => "connected",
-        Some(_) => STATUS_RECONNECT_REQUIRED,
-    };
-    let account_label = connection
-        .as_ref()
-        .and_then(|c| c.account_label_encrypted.as_ref())
-        .map(|enc| enc.as_str().to_string());
-
-    let drive_id = query.drive_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    let folder_id = query.folder_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    let search_q = query.q.as_deref().map(str::trim).filter(|s| !s.is_empty());
-
-    let mut drives: Vec<ExternalDrive> = Vec::new();
-    let mut items: Vec<ExternalItem> = Vec::new();
-    let mut browse_error: Option<String> = None;
-
-    if configured && connection_status == "connected" {
-        let transport_arc: Arc<dyn ConnectorTransport> = transport.into();
-        match oauth::get_valid_access_token(transport_arc.as_ref(), &ms_config, ctx.firm.id, user.id).await {
-            Ok(token) => {
-                let connector = MicrosoftGraphConnector::new(Arc::clone(&transport_arc));
-                match fetch_browse_data(&connector, &token, drive_id, folder_id, search_q).await {
-                    Ok((d, list)) => {
-                        drives = d;
-                        items = list;
-                    }
-                    Err(ConnectorError::Unauthorized | ConnectorError::ReconnectRequired) => {
-                        match oauth::force_refresh_access_token(
-                            transport_arc.as_ref(),
-                            &ms_config,
-                            ctx.firm.id,
-                            user.id,
-                        )
-                        .await
-                        {
-                            Ok(new_token) => {
-                                match fetch_browse_data(&connector, &new_token, drive_id, folder_id, search_q).await {
-                                    Ok((d, list)) => {
-                                        drives = d;
-                                        items = list;
-                                    }
-                                    Err(ConnectorError::Unauthorized | ConnectorError::ReconnectRequired) => {
-                                        let _ = oauth::mark_reconnect_required(ctx.firm.id, user.id).await;
-                                        connection_status = STATUS_RECONNECT_REQUIRED;
-                                    }
-                                    Err(err) => browse_error = Some(err.to_string()),
-                                }
-                            }
-                            Err(ConnectorError::ReconnectRequired) => {
-                                connection_status = STATUS_RECONNECT_REQUIRED;
-                            }
-                            Err(err) => browse_error = Some(err.to_string()),
-                        }
-                    }
-                    Err(err) => browse_error = Some(err.to_string()),
-                }
-            }
-            Err(ConnectorError::ReconnectRequired) => {
-                connection_status = STATUS_RECONNECT_REQUIRED;
-            }
-            Err(err) => browse_error = Some(err.to_string()),
-        }
-    }
-
-    let cases: Vec<CaseOption> = if can_import {
-        list_visible_cases_for_picker(&user, ctx.firm.id)
-            .await?
-            .into_iter()
-            .map(|c| CaseOption {
-                id: c.id,
-                label: c.label,
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-
-    let contacts: Vec<ContactOption> = if can_import && ContactPolicy::view_any(&user, ctx.firm.id).await {
-        Contact::query()
-            .filter(Contact::firm_id.eq(ctx.firm.id))
-            .order_by(Contact::name.asc())
-            .limit(100)
-            .get()
-            .await?
-            .into_iter()
-            .map(|c| ContactOption { id: c.id, name: c.name })
-            .collect()
-    } else {
-        Vec::new()
-    };
-
+    let state = browse_state(&user, ctx.firm.id, configured, &ms_config, transport.into(), &query).await?;
+    let cases = case_options(&user, ctx.firm.id, can_import).await?;
+    let contacts = contact_options(&user, ctx.firm.id, can_import).await?;
     Ok(inertia::render(
         "Erp/Law/ExternalFiles",
         props! {
             firm => serde_json::json!({ "id": ctx.firm.id, "name": ctx.firm.name }),
             configured => configured,
-            connection_status => connection_status,
-            account_label => account_label,
-            drives => drives,
-            items => items,
-            selected_drive_id => drive_id,
-            selected_folder_id => folder_id,
-            search_query => search_q,
-            browse_error => browse_error,
+            connection_status => state.connection_status,
+            account_label => state.account_label,
+            drives => state.drives,
+            items => state.items,
+            selected_drive_id => state.drive_id,
+            selected_folder_id => state.folder_id,
+            search_query => state.search_q,
+            browse_error => state.browse_error,
             can_import => can_import,
             cases => cases,
             contacts => contacts,
@@ -267,6 +162,36 @@ async fn index_inner(
     .without_ssr()
     .encrypt_history(true)
     .with_header("cache-control", "private, no-store"))
+}
+
+async fn case_options(user: &User, firm_id: i64, can_import: bool) -> laravel::Result<Vec<CaseOption>> {
+    if !can_import {
+        return Ok(Vec::new());
+    }
+    let cases = list_visible_cases_for_picker(user, firm_id).await?;
+    Ok(cases
+        .into_iter()
+        .map(|c| CaseOption {
+            id: c.id,
+            label: c.label,
+        })
+        .collect())
+}
+
+async fn contact_options(user: &User, firm_id: i64, can_import: bool) -> laravel::Result<Vec<ContactOption>> {
+    if !can_import || !ContactPolicy::view_any(user, firm_id).await {
+        return Ok(Vec::new());
+    }
+    let contacts = Contact::query()
+        .filter(Contact::firm_id.eq(firm_id))
+        .order_by(Contact::name.asc())
+        .limit(100)
+        .get()
+        .await?;
+    Ok(contacts
+        .into_iter()
+        .map(|c| ContactOption { id: c.id, name: c.name })
+        .collect())
 }
 
 async fn connect(
@@ -283,10 +208,7 @@ async fn connect(
             .into_response());
     }
 
-    let session = request
-        .extension::<laravel::session::Session>()
-        .cloned()
-        .ok_or_else(|| laravel::abort(500))?;
+    let session = request_session(&request)?;
     let redirect_uri = callback_redirect_uri(&request);
     let url = oauth::start_microsoft_oauth(&ms_config, ctx.firm.id, user.id, &session.id(), &redirect_uri)
         .await
@@ -318,13 +240,9 @@ async fn callback(
 
     let state = query.state.as_deref().unwrap_or("");
     let code = query.code.as_deref().unwrap_or("");
-    let session = request
-        .extension::<laravel::session::Session>()
-        .cloned()
-        .ok_or_else(|| laravel::abort(500))?;
+    let session = request_session(&request)?;
     let redirect_uri = callback_redirect_uri(&request);
     let transport_arc: Arc<dyn ConnectorTransport> = transport.into();
-
     match oauth::complete_microsoft_oauth(
         transport_arc.as_ref(),
         &ms_config,
@@ -377,36 +295,92 @@ async fn import_inner(
         ));
     }
 
-    if let Some(case_id) = input.legal_case_id {
-        let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
-        if !LegalCasePolicy::view(&user, &legal_case).await {
-            return Err(laravel::abort(404));
-        }
-    }
-
-    if let Some(contact_id) = input.contact_id {
-        if !ContactPolicy::view_any(&user, ctx.firm.id).await {
-            return Err(laravel::abort(404));
-        }
-        let exists = Contact::query()
-            .filter(Contact::firm_id.eq(ctx.firm.id) & Contact::id.eq(contact_id))
-            .exists()
-            .await?;
-        if !exists {
-            return Err(laravel::abort(404));
-        }
-    }
-
+    authorize_import_links(&user, ctx.firm.id, &input).await?;
     let transport_arc: Arc<dyn ConnectorTransport> = transport.into();
-    let access_token =
-        match oauth::get_valid_access_token(transport_arc.as_ref(), &ms_config, ctx.firm.id, user.id).await {
-            Ok(token) => token,
-            Err(err) => return Err(field_error("drive_id", &err.to_string())),
-        };
-
+    let token = oauth::get_valid_access_token(transport_arc.as_ref(), &ms_config, ctx.firm.id, user.id)
+        .await
+        .map_err(|err| field_error("drive_id", &err.to_string()))?;
     let connector = MicrosoftGraphConnector::new(transport_arc);
+    let created_new = import_file(&user, ctx.firm.id, &connector, &token, &input).await?;
+    let message = if created_new {
+        "Arquivo importado para o Cofre com sucesso."
+    } else {
+        "Arquivo já importado anteriormente para o Cofre."
+    };
+    Ok(Redirect::to(BASE_PATH).with("status", message))
+}
+
+/// Downloads the chosen file into the Vault; returns whether a new document was created.
+async fn import_file(
+    user: &User,
+    firm_id: i64,
+    connector: &MicrosoftGraphConnector,
+    token: &str,
+    input: &ImportInput,
+) -> laravel::Result<bool> {
+    let (item, bytes) = fetch_import_file(connector, token, input).await?;
+    let new_document = NewDocument {
+        title: &input.title,
+        kind: &input.kind,
+        legal_case_id: input.legal_case_id,
+        contact_id: input.contact_id,
+        uploaded_by_id: Some(user.id),
+        retention_obligation: false,
+        source_filing_proof_id: None,
+        record_upload: true,
+    };
+    let source = ExternalSource {
+        connector: PROVIDER_MICROSOFT_365,
+        drive_id: &item.drive_id,
+        item_id: &item.item_id,
+        etag: item.etag.as_deref(),
+    };
+    let (doc, created_new) = vault::import_external_bytes(firm_id, new_document, source, bytes).await?;
+    if created_new {
+        let _ = ConnectorAuditLog::record(
+            firm_id,
+            user.id,
+            PROVIDER_MICROSOFT_365,
+            AUDIT_EVENT_IMPORT,
+            Some(item.drive_id),
+            Some(item.item_id),
+            item.etag,
+            Some(doc.id),
+        )
+        .await;
+    }
+    Ok(created_new)
+}
+
+/// The linked case and contact must exist and be visible to the importing user.
+async fn authorize_import_links(user: &User, firm_id: i64, input: &ImportInput) -> laravel::Result<()> {
+    if let Some(case_id) = input.legal_case_id {
+        let legal_case = LegalCase::find_visible(user.id, firm_id, case_id).await?;
+        if !LegalCasePolicy::view(user, &legal_case).await {
+            return Err(laravel::abort(404));
+        }
+    }
+    let Some(contact_id) = input.contact_id else {
+        return Ok(());
+    };
+    if !ContactPolicy::view_any(user, firm_id).await {
+        return Err(laravel::abort(404));
+    }
+    let exists = Contact::query()
+        .filter(Contact::firm_id.eq(firm_id) & Contact::id.eq(contact_id))
+        .exists()
+        .await?;
+    if exists { Ok(()) } else { Err(laravel::abort(404)) }
+}
+
+/// Looks the item up, checks it is a file of acceptable size and downloads it.
+async fn fetch_import_file(
+    connector: &MicrosoftGraphConnector,
+    token: &str,
+    input: &ImportInput,
+) -> laravel::Result<(ExternalItem, Vec<u8>)> {
     let item = match connector
-        .get_item(&access_token, input.drive_id.trim(), input.item_id.trim())
+        .get_item(token, input.drive_id.trim(), input.item_id.trim())
         .await
     {
         Ok(item) => item,
@@ -421,9 +395,8 @@ async fn import_inner(
     {
         return Err(field_error("item_id", "O documento deve ter até 10 MB."));
     }
-
     let bytes = match connector
-        .download_bytes(&access_token, &item.drive_id, &item.item_id, MAX_DOCUMENT_BYTES)
+        .download_bytes(token, &item.drive_id, &item.item_id, MAX_DOCUMENT_BYTES)
         .await
     {
         Ok(b) => b,
@@ -431,47 +404,5 @@ async fn import_inner(
         Err(ConnectorError::NotFound) => return Err(laravel::abort(404)),
         Err(err) => return Err(field_error("item_id", &err.to_string())),
     };
-
-    let (doc, created_new) = vault::import_external_bytes(
-        ctx.firm.id,
-        NewDocument {
-            title: &input.title,
-            kind: &input.kind,
-            legal_case_id: input.legal_case_id,
-            contact_id: input.contact_id,
-            uploaded_by_id: Some(user.id),
-            retention_obligation: false,
-            source_filing_proof_id: None,
-            record_upload: true,
-        },
-        ExternalSource {
-            connector: PROVIDER_MICROSOFT_365,
-            drive_id: &item.drive_id,
-            item_id: &item.item_id,
-            etag: item.etag.as_deref(),
-        },
-        bytes,
-    )
-    .await?;
-
-    if created_new {
-        let _ = ConnectorAuditLog::record(
-            ctx.firm.id,
-            user.id,
-            PROVIDER_MICROSOFT_365,
-            AUDIT_EVENT_IMPORT,
-            Some(item.drive_id),
-            Some(item.item_id),
-            item.etag,
-            Some(doc.id),
-        )
-        .await;
-    }
-
-    let message = if created_new {
-        "Arquivo importado para o Cofre com sucesso."
-    } else {
-        "Arquivo já importado anteriormente para o Cofre."
-    };
-    Ok(Redirect::to(BASE_PATH).with("status", message))
+    Ok((item, bytes))
 }
