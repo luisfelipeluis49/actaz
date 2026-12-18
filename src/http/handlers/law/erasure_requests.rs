@@ -33,6 +33,78 @@ pub struct ErasureRequestInput {
     pub requested_by_user_id: Option<i64>,
 }
 
+/// The audit entry and user message for a request: refused while data is retained, fulfilled once it ended.
+struct ErasureOutcome {
+    action: &'static str,
+    metadata: serde_json::Value,
+    status: String,
+}
+
+async fn erasure_outcome(
+    legal_case: &LegalCase,
+    today: civil::Date,
+    received_on: &str,
+) -> laravel::Result<ErasureOutcome> {
+    Ok(match ErasureDecision::for_case(legal_case, today) {
+        ErasureDecision::RetentionNotStarted => not_started_outcome(received_on),
+        ErasureDecision::RetentionRunning { until } => running_outcome(received_on, until),
+        ErasureDecision::RetentionEnded { on } => {
+            let report = retention::purge_case(today, legal_case).await?;
+            fulfilled_outcome(received_on, on, &report)
+        }
+    })
+}
+
+fn not_started_outcome(received_on: &str) -> ErasureOutcome {
+    ErasureOutcome {
+        action: "lgpd.erasure_refused",
+        metadata: json!({
+            "received_on": received_on,
+            "reason": "retention_not_started",
+            "legal_basis": REFUSAL_LEGAL_BASIS,
+            "retained_until": null,
+        }),
+        status: "Pedido de eliminação recusado: o processo não foi arquivado definitivamente, e os dados são tratados \
+                 para o exercício regular de direitos (LGPD, art. 7º, VI). O prazo de retenção de 5 anos só começa no \
+                 arquivamento. A recusa foi registrada."
+            .to_string(),
+    }
+}
+
+fn running_outcome(received_on: &str, until: civil::Date) -> ErasureOutcome {
+    ErasureOutcome {
+        action: "lgpd.erasure_refused",
+        metadata: json!({
+            "received_on": received_on,
+            "reason": "retention_period_running",
+            "legal_basis": REFUSAL_LEGAL_BASIS,
+            "retained_until": until.to_string(),
+        }),
+        status: format!(
+            "Pedido de eliminação recusado: os dados são conservados para o exercício regular de direitos \
+             (LGPD, art. 7º, VI) até {}. A recusa foi registrada.",
+            until.strftime("%d/%m/%Y")
+        ),
+    }
+}
+
+fn fulfilled_outcome(received_on: &str, ended_on: civil::Date, report: &retention::PurgeReport) -> ErasureOutcome {
+    ErasureOutcome {
+        action: "lgpd.erasure_fulfilled",
+        metadata: json!({
+            "received_on": received_on,
+            "retention_ended_on": ended_on.to_string(),
+            "publications_scrubbed": report.publications_scrubbed,
+            "revisions_deleted": report.revisions_deleted,
+            "views_deleted": report.views_deleted,
+            "vault_documents_erased": report.vault_documents_erased,
+        }),
+        status: "Pedido de eliminação atendido: o prazo de retenção terminou e os dados sujeitos a ele foram \
+                 eliminados."
+            .to_string(),
+    }
+}
+
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     Params(case_id): Params<i64>,
@@ -54,62 +126,17 @@ pub async fn store(
 
     let today = retention::today()?;
     let received_on = input.received_on.to_string();
-    let (action, metadata, status) = match ErasureDecision::for_case(&legal_case, today) {
-        ErasureDecision::RetentionNotStarted => (
-            "lgpd.erasure_refused",
-            json!({
-                "received_on": received_on,
-                "reason": "retention_not_started",
-                "legal_basis": REFUSAL_LEGAL_BASIS,
-                "retained_until": null,
-            }),
-            "Pedido de eliminação recusado: o processo não foi arquivado definitivamente, e os dados são tratados \
-             para o exercício regular de direitos (LGPD, art. 7º, VI). O prazo de retenção de 5 anos só começa no \
-             arquivamento. A recusa foi registrada."
-                .to_string(),
-        ),
-        ErasureDecision::RetentionRunning { until } => (
-            "lgpd.erasure_refused",
-            json!({
-                "received_on": received_on,
-                "reason": "retention_period_running",
-                "legal_basis": REFUSAL_LEGAL_BASIS,
-                "retained_until": until.to_string(),
-            }),
-            format!(
-                "Pedido de eliminação recusado: os dados são conservados para o exercício regular de direitos \
-                 (LGPD, art. 7º, VI) até {}. A recusa foi registrada.",
-                until.strftime("%d/%m/%Y")
-            ),
-        ),
-        ErasureDecision::RetentionEnded { on } => {
-            let report = retention::purge_case(today, &legal_case).await?;
-            (
-                "lgpd.erasure_fulfilled",
-                json!({
-                    "received_on": received_on,
-                    "retention_ended_on": on.to_string(),
-                    "publications_scrubbed": report.publications_scrubbed,
-                    "revisions_deleted": report.revisions_deleted,
-                    "views_deleted": report.views_deleted,
-                    "vault_documents_erased": report.vault_documents_erased,
-                }),
-                "Pedido de eliminação atendido: o prazo de retenção terminou e os dados sujeitos a ele foram \
-                 eliminados."
-                    .to_string(),
-            )
-        }
-    };
+    let outcome = erasure_outcome(&legal_case, today, &received_on).await?;
 
     record_activity(
         Some(ctx.firm.id),
         Some(user.id),
-        action,
+        outcome.action,
         Some("LegalCase"),
         Some(legal_case.id),
-        metadata,
+        outcome.metadata,
     )
     .await?;
 
-    Ok(Redirect::back().with("status", status))
+    Ok(Redirect::back().with("status", outcome.status))
 }
