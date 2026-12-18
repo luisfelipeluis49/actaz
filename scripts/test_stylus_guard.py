@@ -11,7 +11,8 @@ SPEC = importlib.util.spec_from_file_location(
 guard = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(guard)
 
-BODY = "    let x = 1;\n" * 18
+LIMIT = guard.MAX_FN_LINES
+BODY = "    let x = 1;\n" * (LIMIT - 2)
 
 
 def rust_fn(name, extra=0):
@@ -30,7 +31,7 @@ class CounterTests(unittest.TestCase):
     def long_count(self, text, ext=".rs"):
         return guard.count_long_functions(text, ext)
 
-    def test_threshold_is_twenty_lines(self):
+    def test_threshold_is_the_limit(self):
         self.assertEqual(self.long_count(rust_fn("ok")), 0)
         self.assertEqual(self.long_count(long_rust_fn()), 1)
 
@@ -43,7 +44,7 @@ class CounterTests(unittest.TestCase):
         self.assertEqual(self.long_count(text), 1)
 
     def test_nested_braces_and_closures_stay_in_one_function(self):
-        body = "    let f = |v| {\n        if v { 1 } else { 2 }\n    };\n" * 7
+        body = "    let f = |v| {\n        if v { 1 } else { 2 }\n    };\n" * (LIMIT // 3)
         self.assertEqual(self.long_count("fn a() {\n" + body + "}\n"), 1)
 
     def test_declarations_without_body_are_skipped(self):
@@ -55,7 +56,7 @@ class CounterTests(unittest.TestCase):
         self.assertEqual(self.long_count(sig + BODY + "}\n"), 1)
 
     def test_typescript_function_and_arrow(self):
-        body = "  const a = 1;\n" * 19
+        body = "  const a = 1;\n" * (LIMIT - 1)
         fn = "function big(): { a: number } {\n" + body + "  return { a: 1 };\n}\n"
         arrow = "const Big = async (p: P): Promise<void> => {\n" + body + "  go();\n};\n"
         self.assertEqual(self.long_count(fn, ".ts"), 1)
