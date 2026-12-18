@@ -1,4 +1,5 @@
 use crate::common::agents::{app_with_ai_disabled, app_with_gemini};
+use crate::common::uploads::staged_uploads;
 use app::models::firm::{DEFAULT_WEBSITE_TRANSFER_DESTINATION, WebsiteTransferMechanism};
 use app::models::{Firm, User};
 use app::services::agents::{
@@ -7,8 +8,6 @@ use app::services::agents::{
 };
 use laravel::model::update;
 use laravel::testing::prelude::*;
-use std::collections::BTreeSet;
-use std::path::PathBuf;
 use std::sync::Mutex;
 
 mod transcripts;
@@ -104,19 +103,6 @@ fn app_with_previous_key() -> Application {
         .with_env("GEMINI_API_KEY", "synthetic-test-key")
         .with_env("GEMINI_PAID_SERVICES", "true")
         .create()
-}
-
-fn staged_uploads() -> BTreeSet<PathBuf> {
-    std::fs::read_dir(std::env::temp_dir())
-        .expect("read temporary directory")
-        .filter_map(|entry| entry.ok())
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("laravel-upload-"))
-        })
-        .collect()
 }
 
 async fn setup_firm_and_admin() -> laravel::Result<(Firm, User)> {

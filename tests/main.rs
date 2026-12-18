@@ -11,6 +11,7 @@ mod common {
     pub mod parse;
     pub mod pii_fixture;
     pub mod pii_support;
+    pub mod uploads;
 }
 
 mod agenda;
