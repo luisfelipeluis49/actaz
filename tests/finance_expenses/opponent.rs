@@ -4,7 +4,7 @@ use laravel::db::query;
 use laravel::testing::prelude::*;
 use serde_json::json;
 
-use super::{account, add_receipt, expense, setup};
+use super::{account, add_receipt, custas_expense, expense, pending_reimbursement, setup};
 
 #[laravel::test]
 async fn opponent_reimbursement_uses_income_for_advance_and_liability_for_client_money(
@@ -29,45 +29,43 @@ async fn opponent_reimbursement_uses_income_for_advance_and_liability_for_client
             admin.id,
         )
         .await?;
-        let row = query!("SELECT e.direction,c.code,c.nature,e.amount_cents FROM finance_entries e JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id WHERE e.firm_id={firm.id} AND e.id={entry_id}")
-            .select_one_as::<(String,String,String,i64)>().await?.unwrap();
-        assert_eq!(row.0, "entrada");
-        assert_eq!(row.1, expected_category);
-        assert_eq!(row.3, 12_345);
-        assert_eq!(
-            row.2,
-            if expected_category == "valores_terceiros" {
-                "passivo_terceiros"
-            } else {
-                "receita"
-            }
-        );
-        assert_eq!(
-            query!("SELECT metadata FROM activity_log WHERE firm_id={firm.id} AND action='finance.expense.opponent_reimbursed' AND subject_id={expense_id}")
-                .scalar::<serde_json::Value>()
-                .await?,
-            Some(json!({"kind":"opponent_reimbursement","entry_id":entry_id}))
-        );
+        assert_opponent_entry(firm.id, expense_id, entry_id, expected_category).await?;
     }
+    Ok(())
+}
+
+async fn assert_opponent_entry(
+    firm_id: i64,
+    expense_id: i64,
+    entry_id: i64,
+    expected_category: &str,
+) -> laravel::Result<()> {
+    let row = query!("SELECT e.direction,c.code,c.nature,e.amount_cents FROM finance_entries e JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id WHERE e.firm_id={firm_id} AND e.id={entry_id}")
+        .select_one_as::<(String,String,String,i64)>().await?.unwrap();
+    assert_eq!(row.0, "entrada");
+    assert_eq!(row.1, expected_category);
+    assert_eq!(row.3, 12_345);
+    assert_eq!(
+        row.2,
+        if expected_category == "valores_terceiros" {
+            "passivo_terceiros"
+        } else {
+            "receita"
+        }
+    );
+    assert_eq!(
+        query!("SELECT metadata FROM activity_log WHERE firm_id={firm_id} AND action='finance.expense.opponent_reimbursed' AND subject_id={expense_id}")
+            .scalar::<serde_json::Value>()
+            .await?,
+        Some(json!({"kind":"opponent_reimbursement","entry_id":entry_id}))
+    );
     Ok(())
 }
 
 #[laravel::test]
 async fn opponent_receipt_settles_open_client_title_once_without_double_charge(_: Application) -> laravel::Result<()> {
     let (firm, admin, _, legal_case, admin_member, _) = setup().await?;
-    let category_id = category(firm.id, "custas_adiantadas").await?;
-    let expense_id = expense(
-        firm.id,
-        &admin,
-        legal_case.id,
-        category_id,
-        "adiantada_escritorio_pendente",
-        true,
-    )
-    .await?;
-    add_receipt(firm.id, expense_id).await?;
-    let title_id =
-        case_expenses::request_reimbursement(firm.id, &[expense_id], "2027-05-10", admin_member, admin.id).await?;
+    let (expense_id, title_id) = pending_reimbursement(firm.id, &admin, legal_case.id, 12_345, "2027-05-10").await?;
     let account_id = account(firm.id, &admin).await?;
     let entry_id = case_expenses::opponent_reimbursement(
         firm.id,
@@ -140,15 +138,7 @@ async fn partial_opposing_reimbursement_is_subtracted_from_later_client_title(_:
 #[laravel::test]
 async fn cancelled_reimbursement_title_reopens_expenses_for_rebilling(_: Application) -> laravel::Result<()> {
     let (firm, admin, _, legal_case, admin_member, _) = setup().await?;
-    let expense_id = expense(
-        firm.id,
-        &admin,
-        legal_case.id,
-        category(firm.id, "custas_adiantadas").await?,
-        "adiantada_escritorio_pendente",
-        true,
-    )
-    .await?;
+    let expense_id = custas_expense(firm.id, &admin, legal_case.id, "adiantada_escritorio_pendente", true).await?;
     add_receipt(firm.id, expense_id).await?;
     let first_title =
         case_expenses::request_reimbursement(firm.id, &[expense_id], "2027-05-10", admin_member, admin.id).await?;

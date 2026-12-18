@@ -1,4 +1,3 @@
-use crate::common::finance::category;
 use app::config::filesystems::CASE_EXPENSE_RECEIPTS_DISK;
 use app::services::case_expenses;
 use laravel::crypt::Encrypted;
@@ -9,7 +8,7 @@ use laravel::testing::prelude::*;
 use serde_json::json;
 use sha2::Digest;
 
-use super::{expense, setup};
+use super::{custas_expense, setup};
 
 #[test]
 fn receipt_magic_and_size_are_checked_from_bytes() {
@@ -37,15 +36,7 @@ fn receipt_download_filename_is_safe_and_uses_the_detected_extension() {
 #[laravel::test]
 async fn receipt_upload_rejects_fake_signatures_and_stores_valid_files(app: Application) -> laravel::Result<()> {
     let (firm, admin, _, legal_case, _, _) = setup().await?;
-    let expense_id = expense(
-        firm.id,
-        &admin,
-        legal_case.id,
-        category(firm.id, "custas_adiantadas").await?,
-        "paga_pelo_cliente",
-        false,
-    )
-    .await?;
+    let expense_id = custas_expense(firm.id, &admin, legal_case.id, "paga_pelo_cliente", false).await?;
     app.post(format!("/erp/financeiro/despesas/{expense_id}/comprovantes"))
         .acting_as(&admin)
         .header("accept", "application/json")
@@ -68,14 +59,24 @@ async fn receipt_upload_rejects_fake_signatures_and_stores_valid_files(app: Appl
         .attach("receipt", Attachment::from_data(pdf.clone(), "nota fiscal.pdf"))
         .await
         .assert_redirect();
-    let receipt = query!("SELECT id,storage_key,sha256,size_bytes,mime_type,original_name_encrypted AS original_name FROM case_expense_receipts WHERE firm_id={firm.id} AND expense_id={expense_id}")
+    assert_receipt_stored_encrypted(&app, firm.id, expense_id, &pdf).await?;
+    Ok(())
+}
+
+async fn assert_receipt_stored_encrypted(
+    app: &Application,
+    firm_id: i64,
+    expense_id: i64,
+    pdf: &[u8],
+) -> laravel::Result<()> {
+    let receipt = query!("SELECT id,storage_key,sha256,size_bytes,mime_type,original_name_encrypted AS original_name FROM case_expense_receipts WHERE firm_id={firm_id} AND expense_id={expense_id}")
         .select_one_as::<(i64,String,String,i64,String,Encrypted<String>)>()
         .await?
         .unwrap();
     assert!(
         receipt
             .1
-            .starts_with(&format!("case-expenses/{}/{expense_id}/", firm.id))
+            .starts_with(&format!("case-expenses/{}/{expense_id}/", firm_id))
     );
     assert!(!receipt.1.contains("nota fiscal"));
     assert_eq!(receipt.2, hex::encode(sha2::Sha256::digest(&pdf)));
@@ -87,7 +88,7 @@ async fn receipt_upload_rejects_fake_signatures_and_stores_valid_files(app: Appl
     assert!(!String::from_utf8_lossy(&stored).contains("comprovante"));
     app.get(format!("/storage/{}", receipt.1)).await.assert_status(404);
     assert_eq!(
-        query!("SELECT metadata FROM activity_log WHERE firm_id={firm.id} AND action='finance.expense.receipt_added' AND subject_id={receipt.0}")
+        query!("SELECT metadata FROM activity_log WHERE firm_id={firm_id} AND action='finance.expense.receipt_added' AND subject_id={receipt.0}")
             .scalar::<serde_json::Value>()
             .await?,
         Some(json!({"kind":"receipt","expense_id":expense_id}))
@@ -98,15 +99,7 @@ async fn receipt_upload_rejects_fake_signatures_and_stores_valid_files(app: Appl
 #[laravel::test]
 async fn receipt_accepts_ten_mib_and_rejects_one_byte_over(app: Application) -> laravel::Result<()> {
     let (firm, admin, _, legal_case, _, _) = setup().await?;
-    let expense_id = expense(
-        firm.id,
-        &admin,
-        legal_case.id,
-        category(firm.id, "custas_adiantadas").await?,
-        "paga_pelo_cliente",
-        false,
-    )
-    .await?;
+    let expense_id = custas_expense(firm.id, &admin, legal_case.id, "paga_pelo_cliente", false).await?;
     let mut ten_mib = vec![b'x'; 10 * 1024 * 1024];
     ten_mib[..8].copy_from_slice(b"%PDF-1.7");
     app.post(format!("/erp/financeiro/despesas/{expense_id}/comprovantes"))
@@ -142,15 +135,7 @@ async fn failed_receipt_metadata_write_cleans_the_private_object(app: Applicatio
     use laravel::stream::TryStreamExt;
 
     let (firm, admin, _, legal_case, _, _) = setup().await?;
-    let expense_id = expense(
-        firm.id,
-        &admin,
-        legal_case.id,
-        category(firm.id, "custas_adiantadas").await?,
-        "paga_pelo_cliente",
-        false,
-    )
-    .await?;
+    let expense_id = custas_expense(firm.id, &admin, legal_case.id, "paga_pelo_cliente", false).await?;
     query!("CREATE FUNCTION reject_case_receipt_audit() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN IF NEW.action='finance.expense.receipt_added' THEN RAISE EXCEPTION 'forced receipt audit failure'; END IF; RETURN NEW; END;
     $$").statement().await?;
