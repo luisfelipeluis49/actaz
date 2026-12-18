@@ -1,3 +1,4 @@
+use crate::common::members::seeded_user;
 use app::models::{Deadline, Firm, FirmUser, Hearing, LegalCase, Profile, User};
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -12,14 +13,6 @@ pub(super) struct World {
     pub(super) case_a: LegalCase,
     pub(super) admin_b: User,
     pub(super) case_b: LegalCase,
-}
-
-pub(super) async fn seeded_user(email: &str) -> laravel::Result<User> {
-    Ok(User::query()
-        .filter(User::email.eq(email))
-        .first()
-        .await?
-        .expect("seeded user"))
 }
 
 pub(super) async fn world() -> laravel::Result<World> {

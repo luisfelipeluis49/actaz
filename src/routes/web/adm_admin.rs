@@ -7,6 +7,17 @@ use crate::http::middleware::secure_upload_csrf;
 use crate::models::User;
 
 pub(super) fn routes(route: &mut Router) {
+    adm_taxes_and_identity(route);
+    adm_admin_routes(route);
+    adm_admin_routes_2(route);
+    adm_admin_routes_3(route);
+    adm_admin_routes_4(route);
+    lgpd_data_subject(route);
+    adm_admin_routes_5(route);
+    adm_admin_routes_6(route);
+}
+
+fn adm_taxes_and_identity(route: &mut Router) {
     // ADM (Administrativo) modules
     // Taxes (#72, ADR 0072)
     adm::taxes::routes(route);
@@ -24,6 +35,9 @@ pub(super) fn routes(route: &mut Router) {
     route.get("/adm/whatsapp", adm::whatsapp::show);
     route.post("/adm/whatsapp/{firm_id}", adm::whatsapp::save);
     route.delete("/adm/whatsapp/{firm_id}", adm::whatsapp::disconnect);
+}
+
+fn adm_admin_routes(route: &mut Router) {
     route.patch("/adm/site-identity/{firm_id}", adm::site_identity::save);
     route.post(
         "/adm/site-identity/{firm_id}/website-assistant",
@@ -38,6 +52,9 @@ pub(super) fn routes(route: &mut Router) {
         "/adm/site-identity/{firm_id}/ai-limits",
         adm::site_identity::set_ai_limits,
     );
+}
+
+fn adm_admin_routes_2(route: &mut Router) {
     route.post(
         "/adm/site-identity/{firm_id}/microsoft-connector",
         adm::site_identity::set_microsoft_connector,
@@ -53,6 +70,9 @@ pub(super) fn routes(route: &mut Router) {
         .post("/adm/site-identity/{firm_id}/theme/logo", adm::site_theme::upload_logo)
         .middleware(LimitUploads::megabytes(3))
         .middleware(crate::http::middleware::secure_upload_csrf);
+}
+
+fn adm_admin_routes_3(route: &mut Router) {
     route
         .post(
             "/adm/site-identity/{firm_id}/theme/favicon",
@@ -70,6 +90,9 @@ pub(super) fn routes(route: &mut Router) {
     route.delete("/adm/users/sod-overrides/{rule_key}", adm::users::restore_sod);
     route.get("/adm/users/revisao-acessos", adm::users::access_review);
     route.post("/adm/users/revisao-acessos", adm::users::confirm_access_review);
+}
+
+fn adm_admin_routes_4(route: &mut Router) {
     route.get("/adm/users/revisao-acessos.csv", adm::users::export_access_review_csv);
     route.patch("/adm/lead-distribution", adm::users::update_distribution);
     route.patch(
@@ -83,6 +106,9 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/adm/users/{member_id}/oab", adm::oab_registrations::store);
     route.patch("/adm/oab/{id}", adm::oab_registrations::update);
     route.delete("/adm/oab/{id}", adm::oab_registrations::destroy);
+}
+
+fn lgpd_data_subject(route: &mut Router) {
     // LGPD data-subject requests (#76)
     route.get("/adm/lgpd", adm::lgpd_requests::index);
     route.post("/adm/lgpd", adm::lgpd_requests::store);
@@ -100,6 +126,9 @@ pub(super) fn routes(route: &mut Router) {
         "/adm/lgpd/{id}/revogar-consentimento",
         adm::lgpd_requests::revoke_consent,
     );
+}
+
+fn adm_admin_routes_5(route: &mut Router) {
     route.post("/adm/lgpd/{id}/resposta", adm::lgpd_requests::send_response);
     // Confidentiality & LGPD controls (#74)
     route.get("/adm/acesso-emergencial", law::break_glass::index);
@@ -115,6 +144,9 @@ pub(super) fn routes(route: &mut Router) {
     route.patch("/adm/incidentes/{id}", adm::incidents::update);
     route.get("/adm/lgpd/governanca", adm::governance::show);
     route.patch("/adm/lgpd/governanca", adm::governance::update_record);
+}
+
+fn adm_admin_routes_6(route: &mut Router) {
     route
         .post("/adm/lgpd/governanca/ripd", adm::governance::upload_ripd)
         .middleware(LimitUploads::megabytes(11))

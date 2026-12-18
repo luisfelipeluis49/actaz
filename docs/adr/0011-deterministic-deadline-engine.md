@@ -29,6 +29,6 @@ AGENTS.md rule 5 forbids computing deadlines with an LLM. Per-court calendars (#
 
 ## Consequences
 
-- Rules are testable with plain `#[test]` tables, with no database (`tests/deadline_engine.rs`).
+- Rules are testable with plain `#[test]` tables, with no database (`tests/deadline_engine/`).
 - Until #25, every computed date carries a "court calendar not configured" warning. It can be earlier than the real date, never later.
 - Changing a rule is an explicit, versioned event, and stored deadlines keep the version they were computed with.

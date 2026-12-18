@@ -1,12 +1,8 @@
+use crate::common::dates::d;
 use app::support::deadlines::{
     CalendarEntryRef, CalendarEntryType, CourtRef, DeadlineKind, DeadlineRequest, LengthUnit, LocalCalendarEntry,
     TriggerKind,
 };
-use laravel::time::civil::Date;
-
-pub(super) fn d(s: &str) -> Date {
-    s.parse().expect("valid test date")
-}
 
 pub(super) fn court(code: &str) -> CourtRef {
     CourtRef::parse(code).expect("valid court reference")

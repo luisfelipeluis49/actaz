@@ -1,11 +1,7 @@
+use crate::common::dates::d;
 use app::support::deadlines::{
     CourtRef, DeadlineKind, DeadlineRequest, LengthUnit, NonWorkingDays, RULE_VERSION, TriggerKind, calculate,
 };
-use laravel::time::civil::Date;
-
-pub(super) fn d(s: &str) -> Date {
-    s.parse().expect("valid test date")
-}
 
 pub(super) fn procedural(trigger_kind: TriggerKind, trigger: &str, length: u32) -> DeadlineRequest {
     DeadlineRequest {

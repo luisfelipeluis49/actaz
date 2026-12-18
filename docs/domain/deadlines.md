@@ -1,6 +1,6 @@
 # Deadlines (Prazos): deterministic engine
 
-> Issue #24 (`needs-legal-review`). Engine: `src/support/deadlines/`. Tests: `tests/deadline_engine.rs` (rules) and `tests/deadlines.rs` (HTTP, permissions, tenancy). Design: [ADR 0011](../adr/0011-deterministic-deadline-engine.md).
+> Issue #24 (`needs-legal-review`). Engine: `src/support/deadlines/`. Tests: `tests/deadline_engine/` (rules) and `tests/deadlines/` (HTTP, permissions, tenancy). Design: [ADR 0011](../adr/0011-deterministic-deadline-engine.md).
 >
 > AGENTS.md rule 5: deadlines are computed by deterministic, unit-tested Rust code and **never** by an LLM. Every rule below cites the statute it implements. Anything a lawyer still has to confirm is marked **TODO(legal)**, both here and in the code.
 
@@ -195,7 +195,7 @@ The soft deadline is `soft_offset_days` business days before the fatal date (def
 A stored calculation keeps the version that produced it. A recalculation (court calendar change, publication review)
 runs the current rules and proposes the new date for a user to accept; it never rewrites history silently.
 
-### Worked examples (from `tests/deadline_engine.rs`)
+### Worked examples (from `tests/deadline_engine/`)
 
 | Scenario | Input | Fatal date |
 | --- | --- | --- |
@@ -210,7 +210,7 @@ runs the current rules and proposes the new date for a user to accept; it never 
 ## 2a. Corrections from the #81 legal review (#98)
 
 Source: the triaged legal review on #81 (AI output, spot-checked; it is not legal advice). Tests:
-`tests/deadline_engine_corrections.rs`, one group per item. Precedent numbers from that review are **not** relied on
+`tests/deadline_engine_corrections/`, one group per item. Precedent numbers from that review are **not** relied on
 anywhere: only the statutes quoted here.
 
 **Principle: the earlier date when in doubt.** Each correction below keeps the engine on the earlier (safe) date
@@ -382,7 +382,7 @@ fatal **Mon 07/12/2026**; the warning gives **Fri 04/12/2026**.
 ## 2b. #81 round 2 (#103, #104)
 
 Source: the second round of the #81 legal review (Gemini's answers are the decisions). Tests:
-`tests/deadline_engine_round2.rs` (engine, fixture calendars) and `tests/deadline_round2_http.rs` (HTTP, real
+`tests/deadline_engine_round2/` (engine, fixture calendars) and `tests/deadline_round2_http/` (HTTP, real
 seeds). Every expected date was counted by hand from a printed calendar; the counting is in the test comments.
 
 ### I2: legal and case-law bans on doubling (rule `2026-12-04.1`)

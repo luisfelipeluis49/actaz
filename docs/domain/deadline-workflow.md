@@ -35,7 +35,7 @@ triage ──assign──▶ assigned ──start──▶ in_progress ──fil
 
 Every other pair (for example starting from triage, filing from assigned, reassigning a filed deadline, anything on a
 completed deadline) is refused with a pt-BR validation error on the `workflow` field, never a 500. The whole
-status × action table is unit tested (`deadline_workflow::tests`), and the HTTP paths in `tests/deadline_workflow.rs`.
+status × action table is unit tested (`deadline_workflow::tests`), and the HTTP paths in `tests/deadline_workflow/`.
 
 Rules worth spelling out:
 

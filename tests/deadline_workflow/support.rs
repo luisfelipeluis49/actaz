@@ -1,3 +1,4 @@
+use crate::common::members::seeded_user;
 use app::models::deadline_workflow::WorkflowStatus;
 use app::models::{ActivityLog, Deadline, Firm, FirmUser, LegalCase, Profile, User};
 use laravel::http::client::Attachment;
@@ -22,14 +23,6 @@ pub(super) struct World {
     pub(super) case_a: LegalCase,
     pub(super) admin_b: User,
     pub(super) deadline_b: Deadline,
-}
-
-pub(super) async fn seeded_user(email: &str) -> laravel::Result<User> {
-    Ok(User::query()
-        .filter(User::email.eq(email))
-        .first()
-        .await?
-        .expect("seeded user"))
 }
 
 pub(super) async fn world() -> laravel::Result<World> {

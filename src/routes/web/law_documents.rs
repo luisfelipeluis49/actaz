@@ -6,6 +6,19 @@ use crate::http::handlers::{erp, law};
 use crate::models::User;
 
 pub(super) fn routes(route: &mut Router) {
+    publications(route);
+    law_documents_routes(route);
+    expiration_obligation_alerts(route);
+    stagnation_alerts(route);
+    statutory_stall_periods(route);
+    publication_operations(route);
+    law_documents_routes_2(route);
+    law_documents_routes_3(route);
+    law_documents_routes_4(route);
+    law_documents_routes_5(route);
+}
+
+fn publications(route: &mut Router) {
     // Publications (#27)
     route.get("/erp/juridico/publicacoes", law::publications::index);
     route.get("/erp/juridico/publicacoes/{id}", law::publications::show);
@@ -21,6 +34,9 @@ pub(super) fn routes(route: &mut Router) {
         "/erp/juridico/publicacoes/{id}/descarte",
         law::publications::dismissals::destroy,
     );
+}
+
+fn law_documents_routes(route: &mut Router) {
     route.post(
         "/erp/juridico/publicacoes/{id}/prazos",
         law::publications::deadlines::store,
@@ -31,6 +47,9 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/erp/juridico/assinaturas/{id}/envio", law::signatures::send);
     route.post("/erp/juridico/assinaturas/{id}/consultar", law::signatures::consult);
     route.post("/erp/juridico/assinaturas/{id}/cancelamento", law::signatures::cancel);
+}
+
+fn expiration_obligation_alerts(route: &mut Router) {
     // Expiration and obligation alerts (#68, ADR 0067)
     route.get("/erp/juridico/vencimentos", law::document_obligations::index);
     route.post("/erp/juridico/vencimentos", law::document_obligations::store);
@@ -47,6 +66,9 @@ pub(super) fn routes(route: &mut Router) {
         "/erp/juridico/vencimentos/{id}/responsavel",
         law::document_obligations::reassign,
     );
+}
+
+fn stagnation_alerts(route: &mut Router) {
     // Stagnation alerts (#31)
     route.get("/erp/juridico/processos-parados", law::stagnation_alerts::index);
     route.post(
@@ -63,11 +85,17 @@ pub(super) fn routes(route: &mut Router) {
         "/erp/juridico/processos-parados/regras/{id}",
         law::stagnation_rules::destroy,
     );
+}
+
+fn statutory_stall_periods(route: &mut Router) {
     // Statutory stall periods of a case (#106)
     route.put(
         "/erp/juridico/cases/{id}/prazos-legais-paralisacao",
         law::case_stall_periods::update,
     );
+}
+
+fn publication_operations(route: &mut Router) {
     // Publication operations (#89, #90, #91)
     route.get(
         "/erp/juridico/prazos/revisoes-publicacao/{id}",
@@ -85,6 +113,9 @@ pub(super) fn routes(route: &mut Router) {
     law::vault::routes(route);
     law::document_templates::routes(route);
     law::external_files::routes(route);
+}
+
+fn law_documents_routes_2(route: &mut Router) {
     law::document_requirements::routes(route);
     law::memory::routes(route);
     route.get("/erp/juridico/faturamento", |u: Authenticated<User>| async move {
@@ -102,6 +133,9 @@ pub(super) fn routes(route: &mut Router) {
         .post("/erp/juridico/agentes", law::agents::store)
         .middleware(LimitUploads::megabytes(18))
         .middleware(crate::http::middleware::secure_upload_csrf);
+}
+
+fn law_documents_routes_3(route: &mut Router) {
     route.get("/erp/juridico/agentes/{id}", law::agents::show);
     route
         .post("/erp/juridico/agentes/{id}/runs", law::agents::store_run)
@@ -116,6 +150,9 @@ pub(super) fn routes(route: &mut Router) {
         "/erp/juridico/agentes/{id}/runs/{run_id}/auditoria.csv",
         law::agent_audits::export_csv,
     );
+}
+
+fn law_documents_routes_4(route: &mut Router) {
     route.put(
         "/erp/juridico/agentes/{session_id}/runs/{run_id}/plan",
         law::agents::update_plan,
@@ -132,6 +169,9 @@ pub(super) fn routes(route: &mut Router) {
         "/erp/juridico/agentes/{session_id}/propostas/{proposal_id}/aprovar",
         law::agents::approve_proposal,
     );
+}
+
+fn law_documents_routes_5(route: &mut Router) {
     route.post(
         "/erp/juridico/agentes/{session_id}/propostas/{proposal_id}/rejeitar",
         law::agents::reject_proposal,

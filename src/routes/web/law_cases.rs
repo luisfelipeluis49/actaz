@@ -4,6 +4,15 @@ use laravel::prelude::*;
 use crate::http::handlers::{deadline_completions, deadline_previews, deadlines, law};
 
 pub(super) fn routes(route: &mut Router) {
+    case_registry(route);
+    deadline_routes(route);
+    deadline_work_workflow(route);
+    court_calendar_deadline(route);
+    law_cases_routes(route);
+    hearings_expert_examinations(route);
+}
+
+fn case_registry(route: &mut Router) {
     // Law (Jurídico) modules
     // Case registry and dossier (#23)
     route.get("/erp/juridico/processos", law::cases::index);
@@ -18,11 +27,17 @@ pub(super) fn routes(route: &mut Router) {
         law::cases::update_confidentiality,
     );
     route.post("/erp/juridico/cases/{id}/acesso-emergencial", law::break_glass::store);
+}
+
+fn deadline_routes(route: &mut Router) {
     // Deadlines (#24)
     route.get("/erp/juridico/prazos", deadlines::index);
     route.get("/erp/juridico/prazos/novo", deadlines::create);
     route.post("/erp/juridico/prazos", deadlines::store);
     route.get("/erp/juridico/prazos/calculo", deadline_previews::show);
+}
+
+fn deadline_work_workflow(route: &mut Router) {
     // Deadline work workflow (#29): /conclusao is now the double-check that completes a filed deadline.
     route.get("/erp/juridico/prazos/{id}", law::deadline_details::show);
     route.post("/erp/juridico/prazos/{id}/atribuicao", law::deadline_assignments::store);
@@ -37,6 +52,9 @@ pub(super) fn routes(route: &mut Router) {
         "/erp/juridico/prazos/{id}/comprovantes/{proof_id}",
         law::filing_proofs::show,
     );
+}
+
+fn court_calendar_deadline(route: &mut Router) {
     // Court calendar and deadline recalculation reviews (#25)
     route.get("/erp/juridico/calendario", law::calendar_entries::index);
     route.get("/erp/juridico/calendario/novo", law::calendar_entries::create);
@@ -54,6 +72,9 @@ pub(super) fn routes(route: &mut Router) {
         "/erp/juridico/calendario/sugestoes/{id}/rejeicao",
         law::calendar_suggestion_rejections::store,
     );
+}
+
+fn law_cases_routes(route: &mut Router) {
     route.get("/erp/juridico/calendario/{id}/editar", law::calendar_entries::edit);
     route.put("/erp/juridico/calendario/{id}", law::calendar_entries::update);
     route.post(
@@ -68,6 +89,9 @@ pub(super) fn routes(route: &mut Router) {
         "/erp/juridico/prazos/revisoes/{id}/descarte",
         law::deadline_review_dismissals::store,
     );
+}
+
+fn hearings_expert_examinations(route: &mut Router) {
     // Hearings and expert examinations (#30)
     route.get("/erp/juridico/audiencias-pericias", law::court_events::index);
     route.post("/erp/juridico/audiencias", law::hearings::store);

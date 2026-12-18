@@ -126,7 +126,7 @@ async fn art_465_deadline_is_created_through_the_engine(app: Application) -> lar
     // Art. 465 §1º CPC: 15 days from the intimation of the appointment order, counted in business days
     // (Art. 219). The intimation was made available on Fri 04/09/2026; Mon 07/09 is a national holiday
     // (Lei 662/1949), so publication is Tue 08/09 (Art. 224 §2º) and the 15th business day is Tue 29/09/2026.
-    // The internal target is 2 business days earlier, Fri 25/09/2026. Same scenario as tests/deadlines.rs.
+    // The internal target is 2 business days earlier, Fri 25/09/2026. Same scenario as tests/deadlines/.
     let deadline = Deadline::query()
         .filter(Deadline::legal_case_id.eq(fx.case_a.id))
         .first()

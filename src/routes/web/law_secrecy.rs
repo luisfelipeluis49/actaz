@@ -4,11 +4,26 @@ use laravel::prelude::*;
 use crate::http::handlers::law;
 
 pub(super) fn routes(route: &mut Router) {
+    sealed_cases_court(route);
+    lifting_secrecy_releasing(route);
+    law_secrecy_routes(route);
+    domicilio_judicial_eletronico(route);
+    law_secrecy_routes_2(route);
+    law_secrecy_routes_3(route);
+    law_secrecy_routes_4(route);
+    legal_calculators(route);
+    public_data_extraction(route);
+}
+
+fn sealed_cases_court(route: &mut Router) {
     // Sealed cases and court credentials vault (#28)
     route.post("/erp/juridico/cases/{id}/membros", law::case_members::store);
     route.delete("/erp/juridico/cases/{id}/membros/{user_id}", law::case_members::destroy);
     route.put("/erp/juridico/cases/{id}/sigilo-estrito", law::strict_seals::update);
     route.put("/erp/juridico/cases/{id}/desfecho", law::case_outcomes::update);
+}
+
+fn lifting_secrecy_releasing(route: &mut Router) {
     // Lifting the secrecy, releasing the case, and LGPD erasure requests (#105)
     route.post(
         "/erp/juridico/cases/{id}/levantamento-sigilo",
@@ -23,12 +38,18 @@ pub(super) fn routes(route: &mut Router) {
     route.post("/erp/juridico/cofre", law::court_credentials::store);
     route.put("/erp/juridico/cofre/{id}", law::court_credentials::update);
     route.delete("/erp/juridico/cofre/{id}", law::court_credentials::destroy);
+}
+
+fn law_secrecy_routes(route: &mut Router) {
     route
         .post(
             "/erp/juridico/cofre/{id}/revelacao",
             law::court_credential_reveals::store,
         )
         .middleware(Throttle::per_minute(10));
+}
+
+fn domicilio_judicial_eletronico(route: &mut Router) {
     // Domicílio Judicial Eletrônico for client companies (#82)
     route.get("/erp/juridico/domicilio", law::domicilio::clients::index);
     route.post("/erp/juridico/domicilio", law::domicilio::clients::store);
@@ -46,6 +67,9 @@ pub(super) fn routes(route: &mut Router) {
         "/erp/juridico/domicilio/{id}/representantes/{representative_id}",
         law::domicilio::representatives::destroy,
     );
+}
+
+fn law_secrecy_routes_2(route: &mut Router) {
     route.put(
         "/erp/juridico/domicilio/{id}/credenciais",
         law::domicilio::credentials::store,
@@ -60,6 +84,9 @@ pub(super) fn routes(route: &mut Router) {
             law::domicilio::connection_tests::store,
         )
         .middleware(Throttle::per_minute(6));
+}
+
+fn law_secrecy_routes_3(route: &mut Router) {
     route.put(
         "/erp/juridico/domicilio/{id}/monitoramento",
         law::domicilio::monitoring::update,
@@ -72,6 +99,9 @@ pub(super) fn routes(route: &mut Router) {
         "/erp/juridico/domicilio/comunicacoes/{id}",
         law::domicilio::communications::update,
     );
+}
+
+fn law_secrecy_routes_4(route: &mut Router) {
     route
         .post(
             "/erp/juridico/domicilio/comunicacoes/{id}/abertura",
@@ -82,6 +112,9 @@ pub(super) fn routes(route: &mut Router) {
         "/erp/juridico/domicilio/comunicacoes/{id}/tarefa",
         law::domicilio::justification_tasks::store,
     );
+}
+
+fn legal_calculators(route: &mut Router) {
     // Legal calculators (#69, ADR 0070): pure computation, nothing stored
     route.get("/erp/juridico/calculadoras", law::calculators::index);
     route.post("/erp/juridico/calculadoras/correcao", law::calculators::correction);
@@ -91,6 +124,9 @@ pub(super) fn routes(route: &mut Router) {
     );
     route.post("/erp/juridico/calculadoras/honorarios", law::calculators::fee);
     route.post("/erp/juridico/calculadoras/parcelas", law::calculators::installments);
+}
+
+fn public_data_extraction(route: &mut Router) {
     // Public data extraction and monitoring (#70, ADR 0073)
     route.get("/erp/juridico/monitoramento", law::process_monitoring::index);
     route.post("/erp/juridico/monitoramento", law::process_monitoring::enable);

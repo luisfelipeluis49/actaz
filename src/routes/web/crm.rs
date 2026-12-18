@@ -3,9 +3,17 @@ use laravel::prelude::*;
 use crate::http::handlers::{agenda, erp};
 
 pub(super) fn routes(route: &mut Router) {
+    shared_agenda_tasks(route);
+    crm_modules(route);
+    crm_routes(route);
+}
+
+fn shared_agenda_tasks(route: &mut Router) {
     // Shared Agenda & Tasks board (CRM, Jurídico and ADM)
     agenda::routes(route);
+}
 
+fn crm_modules(route: &mut Router) {
     // CRM modules
     erp::funnel::routes(route);
     erp::intake_checklists::routes(route);
@@ -23,6 +31,9 @@ pub(super) fn routes(route: &mut Router) {
     erp::invoicing::routes(route);
     erp::expenses::routes(route);
     erp::payment_charges::routes(route);
+}
+
+fn crm_routes(route: &mut Router) {
     erp::capture::routes(route);
     route.get("/erp/crm/contratos", || async { Redirect::to("/erp/crm/contacts") });
 }
