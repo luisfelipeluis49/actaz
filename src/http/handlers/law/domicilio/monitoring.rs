@@ -16,6 +16,25 @@ pub struct MonitoringInput {
     pub enabled: bool,
 }
 
+async fn ensure_ready(client: &DomicilioClient) -> laravel::Result<()> {
+    if !client.checklist_complete() {
+        return Err(field_error(
+            "enabled",
+            "Complete a autorização (os três itens do checklist) antes de ligar o monitoramento.",
+        ));
+    }
+    if DomicilioCredential::for_client(client.id).await?.is_none() {
+        return Err(field_error(
+            "enabled",
+            "Cadastre as credenciais da API antes de ligar o monitoramento.",
+        ));
+    }
+    if DomicilioRepresentative::for_listing(client).await?.is_none() {
+        return Err(field_error("enabled", "Cadastre ao menos um representante ativo."));
+    }
+    Ok(())
+}
+
 pub async fn update(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<i64>,
@@ -27,21 +46,7 @@ pub async fn update(
     let input = request.validate::<MonitoringInput>().await?;
 
     if input.enabled {
-        if !client.checklist_complete() {
-            return Err(field_error(
-                "enabled",
-                "Complete a autorização (os três itens do checklist) antes de ligar o monitoramento.",
-            ));
-        }
-        if DomicilioCredential::for_client(client.id).await?.is_none() {
-            return Err(field_error(
-                "enabled",
-                "Cadastre as credenciais da API antes de ligar o monitoramento.",
-            ));
-        }
-        if DomicilioRepresentative::for_listing(&client).await?.is_none() {
-            return Err(field_error("enabled", "Cadastre ao menos um representante ativo."));
-        }
+        ensure_ready(&client).await?;
     }
     if client.monitoring_enabled != input.enabled {
         update!(client {
