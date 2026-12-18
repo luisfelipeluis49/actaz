@@ -1,0 +1,128 @@
+use laravel::auth::Authenticated;
+use laravel::http::middleware::LimitUploads;
+use laravel::prelude::*;
+
+use crate::http::handlers::{adm, erp, law};
+use crate::http::middleware::secure_upload_csrf;
+use crate::models::User;
+
+pub(super) fn routes(route: &mut Router) {
+    // ADM (Administrativo) modules
+    // Taxes (#72, ADR 0072)
+    adm::taxes::routes(route);
+    route.get("/erp/adm/financas", |u: Authenticated<User>| async move {
+        erp::module_placeholder(
+            u,
+            "adm",
+            "financas",
+            "Finanças",
+            "Contas a pagar/receber, fluxo de caixa, conciliação e escrituração.",
+        )
+        .await
+    });
+    route.get("/adm/site-identity", adm::site_identity::show);
+    route.get("/adm/whatsapp", adm::whatsapp::show);
+    route.post("/adm/whatsapp/{firm_id}", adm::whatsapp::save);
+    route.delete("/adm/whatsapp/{firm_id}", adm::whatsapp::disconnect);
+    route.patch("/adm/site-identity/{firm_id}", adm::site_identity::save);
+    route.post(
+        "/adm/site-identity/{firm_id}/website-assistant",
+        adm::site_identity::set_website_assistant,
+    );
+    route.post("/adm/site-identity/{firm_id}/erp-ai", adm::site_identity::set_erp_ai);
+    route.post(
+        "/adm/site-identity/{firm_id}/erp-ai-auto-run",
+        adm::site_identity::set_erp_ai_auto_run,
+    );
+    route.post(
+        "/adm/site-identity/{firm_id}/ai-limits",
+        adm::site_identity::set_ai_limits,
+    );
+    route.post(
+        "/adm/site-identity/{firm_id}/microsoft-connector",
+        adm::site_identity::set_microsoft_connector,
+    );
+    route.put("/adm/site-identity/{firm_id}/theme", adm::site_theme::update);
+    route.post("/adm/site-identity/{firm_id}/theme/reset", adm::site_theme::reset);
+    route.get("/adm/site-identity/{firm_id}/theme/logo", adm::site_theme::show_logo);
+    route.get(
+        "/adm/site-identity/{firm_id}/theme/favicon",
+        adm::site_theme::show_favicon,
+    );
+    route
+        .post("/adm/site-identity/{firm_id}/theme/logo", adm::site_theme::upload_logo)
+        .middleware(LimitUploads::megabytes(3))
+        .middleware(crate::http::middleware::secure_upload_csrf);
+    route
+        .post(
+            "/adm/site-identity/{firm_id}/theme/favicon",
+            adm::site_theme::upload_favicon,
+        )
+        .middleware(LimitUploads::megabytes(1))
+        .middleware(crate::http::middleware::secure_upload_csrf);
+    route.get("/adm/users", adm::users::index);
+    route.post("/adm/users/convites", adm::users::invite);
+    route.post("/adm/users/{member_id}/convite/reenviar", adm::users::resend_invite);
+    route.delete("/adm/users/{member_id}/convite", adm::users::cancel_invite);
+    route.post("/adm/users/{member_id}/suspender", adm::users::suspend);
+    route.post("/adm/users/{member_id}/reativar", adm::users::reactivate);
+    route.post("/adm/users/sod-overrides", adm::users::relax_sod);
+    route.delete("/adm/users/sod-overrides/{rule_key}", adm::users::restore_sod);
+    route.get("/adm/users/revisao-acessos", adm::users::access_review);
+    route.post("/adm/users/revisao-acessos", adm::users::confirm_access_review);
+    route.get("/adm/users/revisao-acessos.csv", adm::users::export_access_review_csv);
+    route.patch("/adm/lead-distribution", adm::users::update_distribution);
+    route.patch(
+        "/adm/users/{member_id}/practice-areas",
+        adm::users::update_practice_areas,
+    );
+    route.patch("/adm/users/{member_id}", adm::users::update);
+    // Removing a member: soft delete with pseudonymization (#105)
+    route.delete("/adm/users/{member_id}", adm::users::destroy);
+    // Lawyers' OAB registrations (#27)
+    route.post("/adm/users/{member_id}/oab", adm::oab_registrations::store);
+    route.patch("/adm/oab/{id}", adm::oab_registrations::update);
+    route.delete("/adm/oab/{id}", adm::oab_registrations::destroy);
+    // LGPD data-subject requests (#76)
+    route.get("/adm/lgpd", adm::lgpd_requests::index);
+    route.post("/adm/lgpd", adm::lgpd_requests::store);
+    route.get("/adm/lgpd/{id}", adm::lgpd_requests::show);
+    route.post(
+        "/adm/lgpd/{id}/verificar-identidade",
+        adm::lgpd_requests::verify_identity,
+    );
+    route.post("/adm/lgpd/{id}/status", adm::lgpd_requests::update_status);
+    route.post("/adm/lgpd/{id}/exportar", adm::lgpd_requests::enqueue_export);
+    route.get("/adm/lgpd/{id}/exportar/download", adm::lgpd_requests::download_export);
+    route.post("/adm/lgpd/{id}/decisao-eliminacao", adm::lgpd_requests::decide_deletion);
+    route.post("/adm/lgpd/{id}/correcao", adm::lgpd_requests::record_correction);
+    route.post(
+        "/adm/lgpd/{id}/revogar-consentimento",
+        adm::lgpd_requests::revoke_consent,
+    );
+    route.post("/adm/lgpd/{id}/resposta", adm::lgpd_requests::send_response);
+    // Confidentiality & LGPD controls (#74)
+    route.get("/adm/acesso-emergencial", law::break_glass::index);
+    route.post("/adm/acesso-emergencial/{id}/aprovar", law::break_glass::approve);
+    route.post("/adm/acesso-emergencial/{id}/recusar", law::break_glass::reject);
+    route.post("/adm/acesso-emergencial/{id}/revogar", law::break_glass::revoke);
+    route.get("/adm/seguranca", adm::security::show_policy);
+    route.patch("/adm/seguranca", adm::security::update_policy);
+    route.get("/adm/seguranca/postura", adm::security::posture);
+    route.get("/adm/incidentes", adm::incidents::index);
+    route.post("/adm/incidentes", adm::incidents::store);
+    route.get("/adm/incidentes/{id}", adm::incidents::show);
+    route.patch("/adm/incidentes/{id}", adm::incidents::update);
+    route.get("/adm/lgpd/governanca", adm::governance::show);
+    route.patch("/adm/lgpd/governanca", adm::governance::update_record);
+    route
+        .post("/adm/lgpd/governanca/ripd", adm::governance::upload_ripd)
+        .middleware(LimitUploads::megabytes(11))
+        .middleware(secure_upload_csrf);
+    // GED document disposal & retention policies (#65)
+    route.get("/adm/eliminacao-documentos", adm::disposal::index);
+    route.post("/adm/eliminacao-documentos/politicas", adm::disposal::update_policy);
+    route.post("/adm/eliminacao-documentos/solicitar", adm::disposal::store_request);
+    route.post("/adm/eliminacao-documentos/{id}/aprovar", adm::disposal::approve);
+    route.post("/adm/eliminacao-documentos/{id}/rejeitar", adm::disposal::reject);
+}

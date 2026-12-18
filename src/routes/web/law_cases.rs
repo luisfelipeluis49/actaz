@@ -1,0 +1,85 @@
+use laravel::http::middleware::LimitUploads;
+use laravel::prelude::*;
+
+use crate::http::handlers::{deadline_completions, deadline_previews, deadlines, law};
+
+pub(super) fn routes(route: &mut Router) {
+    // Law (Jurídico) modules
+    // Case registry and dossier (#23)
+    route.get("/erp/juridico/processos", law::cases::index);
+    route.get("/erp/juridico/processos/novo", law::cases::create);
+    route.post("/erp/juridico/processos", law::cases::store);
+    route.get("/erp/juridico/cases/{id}", law::cases::show);
+    law::case_fees::routes(route);
+    route.get("/erp/juridico/cases/{id}/editar", law::cases::edit);
+    route.put("/erp/juridico/cases/{id}", law::cases::update);
+    route.patch(
+        "/erp/juridico/cases/{id}/confidencialidade",
+        law::cases::update_confidentiality,
+    );
+    route.post("/erp/juridico/cases/{id}/acesso-emergencial", law::break_glass::store);
+    // Deadlines (#24)
+    route.get("/erp/juridico/prazos", deadlines::index);
+    route.get("/erp/juridico/prazos/novo", deadlines::create);
+    route.post("/erp/juridico/prazos", deadlines::store);
+    route.get("/erp/juridico/prazos/calculo", deadline_previews::show);
+    // Deadline work workflow (#29): /conclusao is now the double-check that completes a filed deadline.
+    route.get("/erp/juridico/prazos/{id}", law::deadline_details::show);
+    route.post("/erp/juridico/prazos/{id}/atribuicao", law::deadline_assignments::store);
+    route.post("/erp/juridico/prazos/{id}/inicio", law::deadline_starts::store);
+    route
+        .post("/erp/juridico/prazos/{id}/protocolo", law::deadline_filings::store)
+        .middleware(LimitUploads::megabytes(6))
+        .middleware(crate::http::middleware::secure_upload_csrf);
+    route.post("/erp/juridico/prazos/{id}/conclusao", deadline_completions::store);
+    route.post("/erp/juridico/prazos/{id}/devolucao", law::deadline_returns::store);
+    route.get(
+        "/erp/juridico/prazos/{id}/comprovantes/{proof_id}",
+        law::filing_proofs::show,
+    );
+    // Court calendar and deadline recalculation reviews (#25)
+    route.get("/erp/juridico/calendario", law::calendar_entries::index);
+    route.get("/erp/juridico/calendario/novo", law::calendar_entries::create);
+    route.post("/erp/juridico/calendario", law::calendar_entries::store);
+    route.get("/erp/juridico/calendario/sugestoes", law::calendar_suggestions::index);
+    route.get(
+        "/erp/juridico/calendario/sugestoes/{id}/aprovacao",
+        law::calendar_suggestion_approvals::create,
+    );
+    route.post(
+        "/erp/juridico/calendario/sugestoes/{id}/aprovacao",
+        law::calendar_suggestion_approvals::store,
+    );
+    route.post(
+        "/erp/juridico/calendario/sugestoes/{id}/rejeicao",
+        law::calendar_suggestion_rejections::store,
+    );
+    route.get("/erp/juridico/calendario/{id}/editar", law::calendar_entries::edit);
+    route.put("/erp/juridico/calendario/{id}", law::calendar_entries::update);
+    route.post(
+        "/erp/juridico/calendario/{id}/revogacao",
+        law::calendar_entry_revocations::store,
+    );
+    route.post(
+        "/erp/juridico/prazos/revisoes/{id}/aceite",
+        law::deadline_review_acceptances::store,
+    );
+    route.post(
+        "/erp/juridico/prazos/revisoes/{id}/descarte",
+        law::deadline_review_dismissals::store,
+    );
+    // Hearings and expert examinations (#30)
+    route.get("/erp/juridico/audiencias-pericias", law::court_events::index);
+    route.post("/erp/juridico/audiencias", law::hearings::store);
+    route.put("/erp/juridico/audiencias/{id}", law::hearings::update);
+    route.delete("/erp/juridico/audiencias/{id}", law::hearings::destroy);
+    // Deadlines counted back from a hearing (#103, F4)
+    route.post("/erp/juridico/audiencias/{id}/prazos", law::hearing_deadlines::store);
+    route.post("/erp/juridico/pericias", law::expert_examinations::store);
+    route.put("/erp/juridico/pericias/{id}", law::expert_examinations::update);
+    route.delete("/erp/juridico/pericias/{id}", law::expert_examinations::destroy);
+    route.post(
+        "/erp/juridico/pericias/{id}/prazos",
+        law::expert_examination_deadlines::store,
+    );
+}
