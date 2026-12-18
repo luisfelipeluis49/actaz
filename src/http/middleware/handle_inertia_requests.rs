@@ -17,72 +17,38 @@ impl inertia::Middleware for HandleInertiaRequests {
     }
 }
 
-async fn share_inner(request: &Request) -> laravel::Result<Props> {
+/// The signed-in user and their active membership; a user without one is shown as signed out.
+async fn signed_in_member(request: &Request) -> laravel::Result<(Option<User>, Option<FirmUser>)> {
     let raw_user = request
         .user::<User>()
         .await
         .ok()
         .flatten()
         .filter(|u| u.deleted_at.is_none());
-    let now = laravel::now();
     let membership = match &raw_user {
         Some(user) => FirmUser::active_for_user(user.id).await?,
         None => None,
     };
     let user = if membership.is_some() { raw_user } else { None };
-    let (permissions, can_receive_follow_ups, is_administrator) = match &membership {
-        Some(membership) => {
-            let profile = Profile::find_or_fail(membership.profile_id).await?;
-            (
-                membership.permission_keys().await?,
-                matches!(profile.name.as_str(), "Administrator" | "AutonomousLawyer")
-                    || membership.supervisor_membership_id.is_some(),
-                profile.name == "Administrator",
-            )
-        }
-        None => (Vec::new(), false, false),
-    };
+    Ok((user, membership))
+}
+
+async fn share_inner(request: &Request) -> laravel::Result<Props> {
+    let now = laravel::now();
+    let (user, membership) = signed_in_member(request).await?;
+    let (permissions, can_receive_follow_ups, is_administrator) = member_access(membership.as_ref()).await?;
+    let staff_page =
+        request.path() == "/erp" || request.path().starts_with("/erp/") || request.path().starts_with("/adm/");
     let site_identity = match &membership {
-        Some(member)
-            if request.path() == "/erp"
-                || request.path().starts_with("/erp/")
-                || request.path().starts_with("/adm/") =>
-        {
-            site_identity_checklist(member).await?
-        }
+        Some(member) if staff_page => site_identity_checklist(member).await?,
         _ => Value::Null,
     };
     let supervisor_name = match &membership {
-        Some(member) if request.path().starts_with("/erp/crm/") && member.supervisor_membership_id.is_some() => {
-            let firm_id = member.firm_id;
-            let supervisor_id = member.supervisor_membership_id;
-            laravel::db::query!(
-                "SELECT users.name FROM firm_user AS supervisor
-                    JOIN users ON users.id = supervisor.user_id
-                    WHERE supervisor.firm_id = {firm_id} AND supervisor.id = {supervisor_id}"
-            )
-            .scalar::<String>()
-            .await?
-        }
+        Some(member) if request.path().starts_with("/erp/crm/") => supervisor_name(member).await?,
         _ => None,
     };
     let notifications = match &membership {
-        Some(member)
-            if request.path() == "/erp"
-                || request.path().starts_with("/erp/")
-                || request.path().starts_with("/adm/") =>
-        {
-            InAppNotification::query()
-                .filter(
-                    InAppNotification::firm_id.eq(member.firm_id)
-                        & InAppNotification::user_id.eq(member.user_id)
-                        & InAppNotification::read_at.is_null(),
-                )
-                .order_by(InAppNotification::id.desc())
-                .limit(10)
-                .get()
-                .await?
-        }
+        Some(member) if staff_page => unread_notifications(member).await?,
         _ => Vec::new(),
     };
     let copyright_year = now.in_tz("America/Sao_Paulo").unwrap_or(now).year();
@@ -101,6 +67,48 @@ async fn share_inner(request: &Request) -> laravel::Result<Props> {
             is_administrator => is_administrator,
         },
     })
+}
+
+/// Permission keys, whether the member receives follow-up reminders, and whether they are an administrator.
+async fn member_access(membership: Option<&FirmUser>) -> laravel::Result<(Vec<String>, bool, bool)> {
+    let Some(membership) = membership else {
+        return Ok((Vec::new(), false, false));
+    };
+    let profile = Profile::find_or_fail(membership.profile_id).await?;
+    Ok((
+        membership.permission_keys().await?,
+        matches!(profile.name.as_str(), "Administrator" | "AutonomousLawyer")
+            || membership.supervisor_membership_id.is_some(),
+        profile.name == "Administrator",
+    ))
+}
+
+/// The supervising lawyer's name, shown to a supervised member in the CRM.
+async fn supervisor_name(member: &FirmUser) -> laravel::Result<Option<String>> {
+    let Some(supervisor_id) = member.supervisor_membership_id else {
+        return Ok(None);
+    };
+    let firm_id = member.firm_id;
+    laravel::db::query!(
+        "SELECT users.name FROM firm_user AS supervisor
+            JOIN users ON users.id = supervisor.user_id
+            WHERE supervisor.firm_id = {firm_id} AND supervisor.id = {supervisor_id}"
+    )
+    .scalar::<String>()
+    .await
+}
+
+async fn unread_notifications(member: &FirmUser) -> laravel::Result<Vec<InAppNotification>> {
+    InAppNotification::query()
+        .filter(
+            InAppNotification::firm_id.eq(member.firm_id)
+                & InAppNotification::user_id.eq(member.user_id)
+                & InAppNotification::read_at.is_null(),
+        )
+        .order_by(InAppNotification::id.desc())
+        .limit(10)
+        .get()
+        .await
 }
 
 async fn site_identity_checklist(member: &FirmUser) -> laravel::Result<Value> {

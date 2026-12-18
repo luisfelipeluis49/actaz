@@ -213,8 +213,6 @@
         "src/http/handlers/law/vault/index.rs": { "long_fns": 1, "deep_fns": 1 },
         "src/http/handlers/law/vault/manage.rs": { "long_fns": 1 },
         "src/http/handlers/law/vault/upload.rs": { "long_fns": 1 },
-        "src/http/middleware/active_membership.rs": { "long_fns": 1 },
-        "src/http/middleware/handle_inertia_requests.rs": { "long_fns": 1 },
         "src/services/agent_routing/classify.rs": { "long_fns": 1, "deep_fns": 1 },
         "src/services/agent_routing/mod.rs": { "long_fns": 2 },
         "src/services/agent_runtime/case_context.rs": { "long_fns": 4, "deep_fns": 1 },
