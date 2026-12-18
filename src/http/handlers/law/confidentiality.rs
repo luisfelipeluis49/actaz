@@ -83,11 +83,7 @@ pub async fn for_case(user: &User, legal_case: &LegalCase) -> laravel::Result<Co
     let can_manage_members = legal_case.is_sealed && CaseMemberPolicy::manage(user, legal_case).await;
     let can_manage_strict = LegalCasePolicy::manage_strict_seal(user, legal_case).await;
     let strict_needs_membership = needs_membership_for_strict(user, legal_case, can_manage_strict).await?;
-    let (confidential_views, break_glass_requests) = if is_confidential_open_case(legal_case) {
-        confidential_access(user, legal_case).await?
-    } else {
-        (Vec::new(), Vec::new())
-    };
+    let (confidential_views, break_glass_requests) = confidential_access(user, legal_case).await?;
     let sealed = if legal_case.is_sealed {
         sealed_panel(user, legal_case, can_manage_members).await?
     } else {
@@ -133,15 +129,14 @@ async fn needs_membership_for_strict(
         && !CaseMember::is_member(legal_case.id, user.id).await?)
 }
 
-fn is_confidential_open_case(legal_case: &LegalCase) -> bool {
-    !legal_case.is_sealed && legal_case.confidentiality_level == LEVEL_CONFIDENCIAL
-}
-
 /// Access logs (when the user may see them) and break-glass requests of a confidential case.
 async fn confidential_access(
     user: &User,
     legal_case: &LegalCase,
 ) -> laravel::Result<(Vec<ConfidentialAccessRow>, Vec<BreakGlassCaseRow>)> {
+    if legal_case.is_sealed || legal_case.confidentiality_level != LEVEL_CONFIDENCIAL {
+        return Ok((Vec::new(), Vec::new()));
+    }
     let mut confidential_views = Vec::new();
     if ConfidentialAccessLogPolicy::view_for_case(user, legal_case).await {
         confidential_views = ConfidentialAccessLog::latest_for_case(legal_case.firm_id, legal_case.id).await?;
