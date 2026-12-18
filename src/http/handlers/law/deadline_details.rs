@@ -14,7 +14,7 @@ use crate::models::deadline_workflow::{
 };
 use crate::models::filing_proof::{FilingProofView, MAX_PROOF_KILOBYTES};
 use crate::models::sealed_case_view::SURFACE_DEADLINE;
-use crate::models::{DeadlinePolicy, FilingProof, FirmUser, LegalCase, SealedCaseView, User};
+use crate::models::{Deadline, DeadlinePolicy, FilingProof, FirmUser, LegalCase, SealedCaseView, User};
 use crate::support::deadlines::SubstantiveNature;
 
 #[derive(Serialize)]
@@ -70,71 +70,13 @@ pub async fn show(
     SealedCaseView::record(user.id, &legal_case, SURFACE_DEADLINE).await?;
 
     let members = firm_members(ctx.firm.id).await?;
-    let name_of = |id: Option<i64>| {
-        id.and_then(|id| members.iter().find(|m| m.id == id))
-            .map(|m| m.name.clone())
-    };
-
     let proofs = FilingProof::all_for(&deadline).await?;
-    let pending_filer = proofs
-        .first()
-        .filter(|p| p.review_status.is_none())
-        .map(|p| is_filer(p, &user));
-    let court_zone = court_time_zone(&deadline, &legal_case).await?;
-    let mut proof_rows = Vec::with_capacity(proofs.len());
-    for proof in &proofs {
-        if let Some(document) = crate::services::vault::by_filing_proof(ctx.firm.id, proof.id).await? {
-            crate::services::vault::record_view(user.id, &document).await?;
-        }
-        proof_rows.push(ProofRow {
-            uploaded_by_name: name_of(proof.uploaded_by_id),
-            reviewed_by_name: name_of(proof.reviewed_by_id),
-            download_url: format!("/erp/juridico/prazos/{}/comprovantes/{}", deadline.id, proof.id),
-            after_fatal_deadline: filed_after(proof.filed_at, deadline.fatal_deadline, &court_zone)?,
-            proof: proof.view()?,
-        });
-    }
-
-    let status = deadline.workflow();
-    let can_work = DeadlinePolicy::work(&user, &deadline).await;
-    let can_check = DeadlinePolicy::double_check(&user, &deadline).await;
-    let is_filer = pending_filer.unwrap_or(false);
-    // A cancelled deadline (#91) is closed: no workflow action is offered (the server refuses them too).
-    let open = deadline.cancelled_at.is_none();
-    let can_work = can_work && open;
-    let can_check = can_check && open;
-    let abilities = Abilities {
-        assign: can_work && status.after(WorkflowAction::Assign).is_some(),
-        start: can_work && status.after(WorkflowAction::Start).is_some() && deadline.assignee_id == Some(user.id),
-        file: can_work && status.after(WorkflowAction::File).is_some(),
-        check: can_check && status.after(WorkflowAction::Approve).is_some() && !is_filer,
-        is_filer,
-    };
+    let proof_rows = proof_rows(&user, &deadline, &legal_case, &proofs, &members).await?;
+    let abilities = abilities(&user, &deadline, proofs_filed_by(&proofs, &user)).await;
     let assignable = if abilities.assign {
         assignable_members(&members, ctx.firm.id, &legal_case).await?
     } else {
         Vec::new()
-    };
-
-    let text = legal_case.text();
-    let detail = DeadlineDetail {
-        id: deadline.id,
-        title: deadline.title.clone(),
-        kind: deadline.kind.clone(),
-        substantive_nature: (deadline.kind == "substantive").then(|| deadline.substantive_nature.unwrap_or_default()),
-        legal_case_id: deadline.legal_case_id,
-        case_title: text.title,
-        case_number: text.case_number,
-        assignee_id: deadline.assignee_id,
-        assignee_name: name_of(deadline.assignee_id),
-        soft_deadline: deadline.soft_deadline,
-        fatal_deadline: deadline.fatal_deadline,
-        workflow_status: status,
-        cancelled_on: match deadline.cancelled_at {
-            Some(at) => Some(at.in_tz(FIRM_TIMEZONE)?.date()),
-            None => None,
-        },
-        calculation: deadline.calculation.clone(),
     };
     let today = laravel::now().in_tz(FIRM_TIMEZONE)?.date();
     let warning = request
@@ -146,7 +88,7 @@ pub async fn show(
         "Erp/Law/Deadlines/Show",
         props! {
             firm => ctx.firm,
-            deadline => detail,
+            deadline => deadline_detail(&deadline, &legal_case, &members)?,
             proofs => proof_rows,
             assignable => assignable,
             abilities => abilities,
@@ -156,6 +98,85 @@ pub async fn show(
         },
     )
     .without_ssr())
+}
+
+/// Whether the user filed the pending proof (the double-check then needs someone else).
+fn proofs_filed_by(proofs: &[FilingProof], user: &User) -> bool {
+    proofs
+        .first()
+        .filter(|p| p.review_status.is_none())
+        .is_some_and(|p| is_filer(p, user))
+}
+
+fn member_name(members: &[MemberOption], id: Option<i64>) -> Option<String> {
+    id.and_then(|id| members.iter().find(|m| m.id == id))
+        .map(|m| m.name.clone())
+}
+
+async fn proof_rows(
+    user: &User,
+    deadline: &Deadline,
+    legal_case: &LegalCase,
+    proofs: &[FilingProof],
+    members: &[MemberOption],
+) -> laravel::Result<Vec<ProofRow>> {
+    let court_zone = court_time_zone(deadline, legal_case).await?;
+    let mut proof_rows = Vec::with_capacity(proofs.len());
+    for proof in proofs {
+        if let Some(document) = crate::services::vault::by_filing_proof(deadline.firm_id, proof.id).await? {
+            crate::services::vault::record_view(user.id, &document).await?;
+        }
+        proof_rows.push(ProofRow {
+            uploaded_by_name: member_name(members, proof.uploaded_by_id),
+            reviewed_by_name: member_name(members, proof.reviewed_by_id),
+            download_url: format!("/erp/juridico/prazos/{}/comprovantes/{}", deadline.id, proof.id),
+            after_fatal_deadline: filed_after(proof.filed_at, deadline.fatal_deadline, &court_zone)?,
+            proof: proof.view()?,
+        });
+    }
+    Ok(proof_rows)
+}
+
+async fn abilities(user: &User, deadline: &Deadline, is_filer: bool) -> Abilities {
+    let status = deadline.workflow();
+    // A cancelled deadline (#91) is closed: no workflow action is offered (the server refuses them too).
+    let open = deadline.cancelled_at.is_none();
+    let can_work = DeadlinePolicy::work(user, deadline).await && open;
+    let can_check = DeadlinePolicy::double_check(user, deadline).await && open;
+    Abilities {
+        assign: can_work && status.after(WorkflowAction::Assign).is_some(),
+        start: can_work && status.after(WorkflowAction::Start).is_some() && deadline.assignee_id == Some(user.id),
+        file: can_work && status.after(WorkflowAction::File).is_some(),
+        check: can_check && status.after(WorkflowAction::Approve).is_some() && !is_filer,
+        is_filer,
+    }
+}
+
+fn deadline_detail(
+    deadline: &Deadline,
+    legal_case: &LegalCase,
+    members: &[MemberOption],
+) -> laravel::Result<DeadlineDetail> {
+    let text = legal_case.text();
+    Ok(DeadlineDetail {
+        id: deadline.id,
+        title: deadline.title.clone(),
+        kind: deadline.kind.clone(),
+        substantive_nature: (deadline.kind == "substantive").then(|| deadline.substantive_nature.unwrap_or_default()),
+        legal_case_id: deadline.legal_case_id,
+        case_title: text.title,
+        case_number: text.case_number,
+        assignee_id: deadline.assignee_id,
+        assignee_name: member_name(members, deadline.assignee_id),
+        soft_deadline: deadline.soft_deadline,
+        fatal_deadline: deadline.fatal_deadline,
+        workflow_status: deadline.workflow(),
+        cancelled_on: match deadline.cancelled_at {
+            Some(at) => Some(at.in_tz(FIRM_TIMEZONE)?.date()),
+            None => None,
+        },
+        calculation: deadline.calculation.clone(),
+    })
 }
 
 /// Members who could take the deadline: active, managing cases, and able to see this case (sealed allow-list).
