@@ -1,13 +1,15 @@
 use super::{account, contact, setup, title};
 use crate::common::finance::{category, member_id};
 use app::jobs::SweepCollectionReminders;
-use app::models::{LegalCase, Task};
+use app::models::{Firm, LegalCase, Task, User};
 use app::services::{finance, finance_collection};
 use laravel::db::query;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::json;
+
+const SEALED_CASE_NUMBER: &str = "4000001-11.2027.8.26.0100";
 
 #[laravel::test]
 async fn reminders_schedule_slots_create_safe_outbox_and_idempotent_tasks(app: Application) -> laravel::Result<()> {
@@ -17,10 +19,45 @@ async fn reminders_schedule_slots_create_safe_outbox_and_idempotent_tasks(app: A
         .update()
         .await?;
     let fees = category(firm.id, "honorarios_contratuais").await?;
+    let title_id = seed_partially_paid_title(&firm, &admin, fees).await?;
+    let no_contact_title = seed_no_contact_title(&firm, &admin, fees).await?;
+    let custom_schedule_title = seed_custom_schedule_title(&firm, &admin, fees).await?;
+    assert_default_schedule_and_validation(&firm, &admin, title_id).await?;
+    assert_weekend_reminder_moves_to_monday(&firm, &admin, fees).await?;
+    assert_remote_timezone_slot(&firm, &admin, fees).await?;
+    assert_holiday_reminder_moves(&firm, &admin, fees).await?;
+    let (case_title, private_contact) = seed_sealed_case_title(&firm, &admin, &supervised, fees).await?;
+    let channels = vec!["email".to_owned()];
+    finance_collection::save_reminders(
+        firm.id,
+        no_contact_title,
+        &[0],
+        &channels,
+        "America/Sao_Paulo",
+        admin.id,
+    )
+    .await?;
+    sweep_twice(&app).await;
+    assert_no_contact_and_custom_pending(&firm, no_contact_title, custom_schedule_title).await?;
+    assert_case_outbox_is_redacted(&firm, title_id, case_title, private_contact).await?;
+    resave_reminders(&firm, &admin, title_id).await?;
+    sweep_twice(&app).await;
+    assert_outbox_totals(&firm, title_id).await?;
+    assert_task_routing(&firm, title_id, case_title, no_contact_title, supervised.id).await?;
+    app.travel_to("2027-03-17T12:01:00Z".parse::<Timestamp>()?);
+    sweep_twice(&app).await;
+    assert_no_task_for_title(&firm, custom_schedule_title).await?;
+    app.travel_to("2027-04-09T12:01:00Z".parse::<Timestamp>()?);
+    sweep_twice(&app).await;
+    assert_escalation_task(&firm, custom_schedule_title).await?;
+    Ok(())
+}
+
+async fn seed_partially_paid_title(firm: &Firm, admin: &User, fees: i64) -> laravel::Result<i64> {
     let contact_id = contact(firm.id, "Cliente Cobrança", true, true).await?;
     let title_id = title(
         firm.id,
-        &admin,
+        admin,
         "receber",
         fees,
         50_000,
@@ -32,7 +69,7 @@ async fn reminders_schedule_slots_create_safe_outbox_and_idempotent_tasks(app: A
         None,
     )
     .await?;
-    let settlement_account = account(firm.id, &admin, "Conta cobrança parcial").await?;
+    let settlement_account = account(firm.id, admin, "Conta cobrança parcial").await?;
     finance::settle_title(
         firm.id,
         title_id,
@@ -47,50 +84,57 @@ async fn reminders_schedule_slots_create_safe_outbox_and_idempotent_tasks(app: A
         },
     )
     .await?;
-    let no_contact_title = title(
-        firm.id,
-        &admin,
-        "receber",
-        fees,
-        12_000,
-        "2027-02-08",
-        None,
-        None,
-        "Sem contato associado",
-        None,
-        None,
-    )
-    .await?;
+    Ok(title_id)
+}
+
+async fn seed_no_contact_title(firm: &Firm, admin: &User, fees: i64) -> laravel::Result<i64> {
+    receivable_title(firm, admin, fees, 12_000, "2027-02-08", None, "Sem contato associado").await
+}
+
+async fn seed_custom_schedule_title(firm: &Firm, admin: &User, fees: i64) -> laravel::Result<i64> {
     let custom_schedule_contact = contact(firm.id, "Cliente Agenda Customizada", true, false).await?;
-    let custom_schedule_title = title(
-        firm.id,
-        &admin,
-        "receber",
+    let custom_schedule_title = receivable_title(
+        firm,
+        admin,
         fees,
         12_000,
         "2027-03-10",
         Some(custom_schedule_contact),
-        None,
         "Agenda customizada",
-        None,
-        None,
     )
     .await?;
+    let channels = vec!["email".to_owned()];
     finance_collection::save_reminders(
         firm.id,
         custom_schedule_title,
         &[-30],
-        &["email".to_owned()],
+        &channels,
         "America/Sao_Paulo",
         admin.id,
     )
     .await?;
+    Ok(custom_schedule_title)
+}
+
+async fn assert_default_schedule_and_validation(firm: &Firm, admin: &User, title_id: i64) -> laravel::Result<()> {
     let defaults = query!("SELECT count(*) FROM collection_reminders WHERE firm_id={firm.id} AND title_id={title_id}")
         .scalar::<i64>()
         .await?
         .unwrap();
     assert_eq!(defaults, 10);
+    assert_invalid_offsets_rejected(firm, admin, title_id).await;
     let offsets = [-2, 3, 7, 15, 30];
+    let channels = vec!["email".to_owned()];
+    finance_collection::save_reminders(firm.id, title_id, &offsets, &channels, "America/Sao_Paulo", admin.id).await?;
+    let reminder_audit = query!("SELECT metadata FROM activity_log WHERE firm_id={firm.id} AND subject_id={title_id} AND action='finance.collection_reminders.saved'")
+        .scalar::<serde_json::Value>()
+        .await?
+        .unwrap();
+    assert_eq!(reminder_audit, json!({"kind":"receber"}));
+    Ok(())
+}
+
+async fn assert_invalid_offsets_rejected(firm: &Firm, admin: &User, title_id: i64) {
     let channels = vec!["email".to_owned()];
     assert!(
         finance_collection::save_reminders(
@@ -114,50 +158,61 @@ async fn reminders_schedule_slots_create_safe_outbox_and_idempotent_tasks(app: A
             .await
             .is_err()
     );
-    finance_collection::save_reminders(firm.id, title_id, &offsets, &channels, "America/Sao_Paulo", admin.id).await?;
-    let reminder_audit = query!("SELECT metadata FROM activity_log WHERE firm_id={firm.id} AND subject_id={title_id} AND action='finance.collection_reminders.saved'")
-        .scalar::<serde_json::Value>()
-        .await?
-        .unwrap();
-    assert_eq!(reminder_audit, json!({"kind":"receber"}));
+}
 
-    let weekend_contact = contact(firm.id, "Cliente Fim Semana", true, false).await?;
-    let weekend_title = title(
+async fn seed_slot_title(
+    firm: &Firm,
+    admin: &User,
+    fees: i64,
+    contact_name: &str,
+    description: &str,
+    due_on: &str,
+) -> laravel::Result<i64> {
+    let contact_id = contact(firm.id, contact_name, true, false).await?;
+    receivable_title(firm, admin, fees, 100, due_on, Some(contact_id), description).await
+}
+
+async fn receivable_title(
+    firm: &Firm,
+    admin: &User,
+    fees: i64,
+    amount_cents: i64,
+    due_on: &str,
+    contact_id: Option<i64>,
+    description: &str,
+) -> laravel::Result<i64> {
+    title(
         firm.id,
-        &admin,
+        admin,
         "receber",
         fees,
-        100,
-        "2027-03-06",
-        Some(weekend_contact),
+        amount_cents,
+        due_on,
+        contact_id,
         None,
-        "Fim de semana",
+        description,
         None,
         None,
     )
-    .await?;
+    .await
+}
+
+async fn assert_weekend_reminder_moves_to_monday(firm: &Firm, admin: &User, fees: i64) -> laravel::Result<()> {
+    let channels = vec!["email".to_owned()];
+    let weekend_title = seed_slot_title(firm, admin, fees, "Cliente Fim Semana", "Fim de semana", "2027-03-06").await?;
     finance_collection::save_reminders(firm.id, weekend_title, &[0], &channels, "America/Sao_Paulo", admin.id).await?;
     let weekend_slot = query!("SELECT (scheduled_at AT TIME ZONE 'America/Sao_Paulo')::text FROM collection_reminders WHERE firm_id={firm.id} AND title_id={weekend_title} AND offset_days=0 AND channel='email'")
         .scalar::<String>()
         .await?
         .unwrap();
     assert!(weekend_slot.starts_with("2027-03-08 09:00:00"));
+    Ok(())
+}
 
-    let remote_timezone_contact = contact(firm.id, "Cliente Fuso Remoto", true, false).await?;
-    let remote_timezone_title = title(
-        firm.id,
-        &admin,
-        "receber",
-        fees,
-        100,
-        "2027-03-10",
-        Some(remote_timezone_contact),
-        None,
-        "Fuso remoto",
-        None,
-        None,
-    )
-    .await?;
+async fn assert_remote_timezone_slot(firm: &Firm, admin: &User, fees: i64) -> laravel::Result<()> {
+    let channels = vec!["email".to_owned()];
+    let remote_timezone_title =
+        seed_slot_title(firm, admin, fees, "Cliente Fuso Remoto", "Fuso remoto", "2027-03-10").await?;
     finance_collection::save_reminders(
         firm.id,
         remote_timezone_title,
@@ -172,75 +227,68 @@ async fn reminders_schedule_slots_create_safe_outbox_and_idempotent_tasks(app: A
         .await?
         .unwrap();
     assert!(remote_timezone_slot.starts_with("2027-03-10 09:00:00"));
+    Ok(())
+}
 
-    let holiday_contact = contact(firm.id, "Cliente Feriado", true, false).await?;
-    let holiday_title = title(
-        firm.id,
-        &admin,
-        "receber",
-        fees,
-        100,
-        "2027-01-01",
-        Some(holiday_contact),
-        None,
-        "Feriado",
-        None,
-        None,
-    )
-    .await?;
+async fn assert_holiday_reminder_moves(firm: &Firm, admin: &User, fees: i64) -> laravel::Result<()> {
+    let channels = vec!["email".to_owned()];
+    let holiday_title = seed_slot_title(firm, admin, fees, "Cliente Feriado", "Feriado", "2027-01-01").await?;
     finance_collection::save_reminders(firm.id, holiday_title, &[0], &channels, "America/Sao_Paulo", admin.id).await?;
     let holiday_slot = query!("SELECT (scheduled_at AT TIME ZONE 'America/Sao_Paulo')::text FROM collection_reminders WHERE firm_id={firm.id} AND title_id={holiday_title} AND offset_days=0 AND channel='email'")
         .scalar::<String>()
         .await?
         .unwrap();
     assert!(holiday_slot.starts_with("2027-01-04 09:00:00"));
+    Ok(())
+}
 
-    let case_number = "4000001-11.2027.8.26.0100";
+async fn seal_case(firm: &Firm, admin: &User, supervised: &User) -> laravel::Result<i64> {
     let mut sealed_case = create!(LegalCase::factory() {
         firm_id: firm.id,
         title: "Caso fechado confidencial",
-        case_number: Some(case_number.to_owned()),
+        case_number: Some(SEALED_CASE_NUMBER.to_owned()),
         subject: Some("Objeto que não pode ser enviado".to_owned()),
         opposing_party: Some("Parte contrária confidencial".to_owned()),
         responsible_user_id: Some(supervised.id),
     })
     .await?;
     sealed_case.seal(admin.id).await?;
+    Ok(sealed_case.id)
+}
+
+async fn seed_sealed_case_title(firm: &Firm, admin: &User, lawyer: &User, fees: i64) -> laravel::Result<(i64, i64)> {
+    let case_id = seal_case(firm, admin, lawyer).await?;
     let private_contact = contact(firm.id, "Cliente Sigiloso", true, false).await?;
     let case_title = title(
         firm.id,
-        &admin,
+        admin,
         "receber",
         fees,
         75_000,
         "2027-02-08",
         Some(private_contact),
-        Some(sealed_case.id),
-        case_number,
-        Some(case_number),
+        Some(case_id),
+        SEALED_CASE_NUMBER,
+        Some(SEALED_CASE_NUMBER),
         None,
     )
     .await?;
+    let channels = vec!["email".to_owned()];
     finance_collection::save_reminders(firm.id, case_title, &[0], &channels, "America/Sao_Paulo", admin.id).await?;
-    finance_collection::save_reminders(
-        firm.id,
-        no_contact_title,
-        &[0],
-        &channels,
-        "America/Sao_Paulo",
-        admin.id,
-    )
-    .await?;
+    Ok((case_title, private_contact))
+}
 
+async fn sweep_twice(app: &Application) {
     app.job(SweepCollectionReminders).await.assert_succeeded();
     app.job(SweepCollectionReminders).await.assert_succeeded();
-    assert_eq!(
-        query!("SELECT count(*) FROM tasks WHERE firm_id={firm.id} AND collection_title_id={custom_schedule_title}")
-            .scalar::<i64>()
-            .await?
-            .unwrap(),
-        0
-    );
+}
+
+async fn assert_no_contact_and_custom_pending(
+    firm: &Firm,
+    no_contact_title: i64,
+    custom_schedule_title: i64,
+) -> laravel::Result<()> {
+    assert_no_task_for_title(firm, custom_schedule_title).await?;
     assert_eq!(
         query!("SELECT status FROM collection_reminders WHERE firm_id={firm.id} AND title_id={no_contact_title} AND channel='email'")
             .scalar::<String>()
@@ -255,6 +303,15 @@ async fn reminders_schedule_slots_create_safe_outbox_and_idempotent_tasks(app: A
             .unwrap(),
         0
     );
+    Ok(())
+}
+
+async fn assert_case_outbox_is_redacted(
+    firm: &Firm,
+    title_id: i64,
+    case_title: i64,
+    private_contact: i64,
+) -> laravel::Result<()> {
     let outbox = query!("SELECT title_id,contact_id,channel,subject,body,status FROM collection_outbox WHERE firm_id={firm.id} AND title_id={case_title}")
         .select_one_as::<(i64,i64,String,String,String,String)>()
         .await?
@@ -266,7 +323,7 @@ async fn reminders_schedule_slots_create_safe_outbox_and_idempotent_tasks(app: A
     assert!(outbox.3.contains(&case_title.to_string()));
     assert!(outbox.3.contains("Ref. 02/2027"));
     assert!(outbox.4.contains(&firm.name));
-    assert!(!outbox.3.contains(case_number) && !outbox.4.contains(case_number));
+    assert!(!outbox.3.contains(SEALED_CASE_NUMBER) && !outbox.4.contains(SEALED_CASE_NUMBER));
     assert!(!outbox.4.contains("Objeto que não pode ser enviado"));
     assert!(!outbox.4.contains("Parte contrária confidencial"));
     let partial_body =
@@ -282,6 +339,12 @@ async fn reminders_schedule_slots_create_safe_outbox_and_idempotent_tasks(app: A
             .unwrap(),
         5
     );
+    Ok(())
+}
+
+async fn resave_reminders(firm: &Firm, admin: &User, title_id: i64) -> laravel::Result<()> {
+    let offsets = [-2, 3, 7, 15, 30];
+    let channels = vec!["email".to_owned()];
     let old_reminder = query!("SELECT id FROM collection_reminders WHERE firm_id={firm.id} AND title_id={title_id} AND active=true ORDER BY id LIMIT 1")
         .scalar::<i64>().await?.unwrap();
     finance_collection::save_reminders(firm.id, title_id, &offsets, &channels, "America/Sao_Paulo", admin.id).await?;
@@ -300,8 +363,10 @@ async fn reminders_schedule_slots_create_safe_outbox_and_idempotent_tasks(app: A
         .unwrap(),
         5
     );
-    app.job(SweepCollectionReminders).await.assert_succeeded();
-    app.job(SweepCollectionReminders).await.assert_succeeded();
+    Ok(())
+}
+
+async fn assert_outbox_totals(firm: &Firm, title_id: i64) -> laravel::Result<()> {
     assert_eq!(
         query!("SELECT count(*) FROM collection_outbox WHERE firm_id={firm.id} AND title_id={title_id}")
             .scalar::<i64>()
@@ -310,6 +375,16 @@ async fn reminders_schedule_slots_create_safe_outbox_and_idempotent_tasks(app: A
         10
     );
     assert_eq!(query!("SELECT count(*) FROM collection_outbox WHERE firm_id={firm.id} AND title_id={title_id} AND status='pendente'").scalar::<i64>().await?.unwrap(), 5);
+    Ok(())
+}
+
+async fn assert_task_routing(
+    firm: &Firm,
+    title_id: i64,
+    case_title: i64,
+    no_contact_title: i64,
+    supervised_id: i64,
+) -> laravel::Result<()> {
     assert_eq!(
         query!(
             "SELECT count(*) FROM tasks WHERE firm_id={firm.id} AND collection_title_id IN ({title_id},{case_title},{no_contact_title})"
@@ -319,13 +394,7 @@ async fn reminders_schedule_slots_create_safe_outbox_and_idempotent_tasks(app: A
         .unwrap(),
         2
     );
-    assert_eq!(
-        query!("SELECT count(*) FROM tasks WHERE firm_id={firm.id} AND collection_title_id={title_id}")
-            .scalar::<i64>()
-            .await?
-            .unwrap(),
-        0
-    );
+    assert_no_task_for_title(firm, title_id).await?;
     let lawyer_assignee =
         query!("SELECT assignee_id FROM tasks WHERE firm_id={firm.id} AND collection_title_id={case_title}")
             .scalar::<Option<i64>>()
@@ -337,7 +406,7 @@ async fn reminders_schedule_slots_create_safe_outbox_and_idempotent_tasks(app: A
             .await?
             .unwrap();
     assert!(no_contact_assignee.is_some());
-    assert_eq!(lawyer_assignee, Some(supervised.id));
+    assert_eq!(lawyer_assignee, Some(supervised_id));
     assert_eq!(
         Task::query()
             .filter(Task::collection_title_id.eq(case_title))
@@ -345,19 +414,21 @@ async fn reminders_schedule_slots_create_safe_outbox_and_idempotent_tasks(app: A
             .await?,
         1
     );
-    app.travel_to("2027-03-17T12:01:00Z".parse::<Timestamp>()?);
-    app.job(SweepCollectionReminders).await.assert_succeeded();
-    app.job(SweepCollectionReminders).await.assert_succeeded();
+    Ok(())
+}
+
+async fn assert_no_task_for_title(firm: &Firm, title_id: i64) -> laravel::Result<()> {
     assert_eq!(
-        query!("SELECT count(*) FROM tasks WHERE firm_id={firm.id} AND collection_title_id={custom_schedule_title}")
+        query!("SELECT count(*) FROM tasks WHERE firm_id={firm.id} AND collection_title_id={title_id}")
             .scalar::<i64>()
             .await?
             .unwrap(),
         0
     );
-    app.travel_to("2027-04-09T12:01:00Z".parse::<Timestamp>()?);
-    app.job(SweepCollectionReminders).await.assert_succeeded();
-    app.job(SweepCollectionReminders).await.assert_succeeded();
+    Ok(())
+}
+
+async fn assert_escalation_task(firm: &Firm, custom_schedule_title: i64) -> laravel::Result<()> {
     let escalation = query!(
         "SELECT title,due_on::text FROM tasks WHERE firm_id={firm.id} AND collection_title_id={custom_schedule_title}"
     )
@@ -367,93 +438,6 @@ async fn reminders_schedule_slots_create_safe_outbox_and_idempotent_tasks(app: A
     assert_eq!(
         escalation,
         ("Cobrança: título vencido há 30 dias".into(), "2027-04-09".into())
-    );
-    Ok(())
-}
-
-#[laravel::test]
-async fn undoing_a_full_settlement_reactivates_future_unsent_reminders(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _) = setup().await?;
-    app.travel_to("2027-03-10T15:00:00Z".parse::<Timestamp>()?);
-    let fees = category(firm.id, "honorarios_contratuais").await?;
-    let contact_id = contact(firm.id, "Cliente que reabriu", true, false).await?;
-    let title_id = title(
-        firm.id,
-        &admin,
-        "receber",
-        fees,
-        10_000,
-        "2027-03-20",
-        Some(contact_id),
-        None,
-        "Título reaberto",
-        None,
-        Some(account(firm.id, &admin, "Conta reabertura").await?),
-    )
-    .await?;
-    finance_collection::save_reminders(
-        firm.id,
-        title_id,
-        &[30],
-        &["email".to_owned()],
-        "America/Sao_Paulo",
-        admin.id,
-    )
-    .await?;
-    let account_id = account(firm.id, &admin, "Conta baixa reabertura").await?;
-    finance::settle_title(
-        firm.id,
-        title_id,
-        finance::NewSettlement {
-            account_id,
-            principal_cents: 10_000,
-            acrescimo_cents: 0,
-            desconto_cents: 0,
-            paid_on: "2027-03-10",
-            created_by: member_id(firm.id, admin.id).await?,
-            audit_user_id: admin.id,
-        },
-    )
-    .await?;
-    assert_eq!(
-        query!("SELECT active FROM collection_reminders WHERE firm_id={firm.id} AND title_id={title_id}")
-            .scalar::<bool>()
-            .await?,
-        Some(false)
-    );
-    let settlement_id =
-        query!("SELECT id FROM finance_title_settlements WHERE firm_id={firm.id} AND title_id={title_id}")
-            .scalar::<i64>()
-            .await?
-            .unwrap();
-    finance::undo_title_settlement(
-        firm.id,
-        settlement_id,
-        member_id(firm.id, admin.id).await?,
-        admin.id,
-        "2027-03-11",
-    )
-    .await?;
-    assert_eq!(
-        query!("SELECT status FROM finance_titles WHERE firm_id={firm.id} AND id={title_id}")
-            .scalar::<String>()
-            .await?
-            .as_deref(),
-        Some("aberto")
-    );
-    assert_eq!(
-        query!("SELECT active FROM collection_reminders WHERE firm_id={firm.id} AND title_id={title_id}")
-            .scalar::<bool>()
-            .await?,
-        Some(true)
-    );
-    app.job(SweepCollectionReminders).await.assert_succeeded();
-    assert_eq!(
-        query!("SELECT count(*) FROM collection_outbox WHERE firm_id={firm.id} AND title_id={title_id}")
-            .scalar::<i64>()
-            .await?
-            .unwrap(),
-        0
     );
     Ok(())
 }

@@ -1,7 +1,7 @@
 use super::{account, foreign_firm, grant_permission, setup, stored_receipt};
 use crate::common::finance::{category, member_id};
 use app::config::filesystems::CASE_EXPENSE_RECEIPTS_DISK;
-use app::models::{Contact, LegalCase};
+use app::models::{Contact, Firm, LegalCase, User};
 use app::services::{case_expenses, invoicing};
 use laravel::db::query;
 use laravel::model::create;
@@ -27,10 +27,27 @@ async fn reimbursement_and_billing_extend_receipt_deletion_cutoff(_: Application
     .await?;
     let member_id = member_id(firm.id, admin.id).await?;
     let expense_category = category(firm.id, "custas_adiantadas").await?;
+    let reimbursement_receipt =
+        reimbursed_expense_receipt(&firm, &admin, legal_case.id, member_id, expense_category).await?;
+    assert_receipt_blocked_and_kept(&firm, &admin, reimbursement_receipt).await?;
+    let (billing_expense, billing_receipt) =
+        billable_expense_receipt(&firm, &admin, legal_case.id, member_id, expense_category).await?;
+    bill_expense(&firm, &admin, client.id, billing_expense).await?;
+    assert_receipt_blocked_and_kept(&firm, &admin, billing_receipt).await?;
+    Ok(())
+}
+
+async fn reimbursed_expense_receipt(
+    firm: &Firm,
+    admin: &User,
+    case_id: i64,
+    member_id: i64,
+    expense_category: i64,
+) -> laravel::Result<i64> {
     let reimbursement_expense = case_expenses::create(
         firm.id,
         case_expenses::NewExpense {
-            legal_case_id: legal_case.id,
+            legal_case_id: case_id,
             incurred_on: "2015-01-01",
             amount_cents: 1000,
             category_id: expense_category,
@@ -46,7 +63,7 @@ async fn reimbursement_and_billing_extend_receipt_deletion_cutoff(_: Application
     )
     .await?;
     let reimbursement_receipt = stored_receipt(firm.id, reimbursement_expense, 100_000).await?;
-    let bank = account(firm.id, &admin, "Conta de reembolso-retencao").await?;
+    let bank = account(firm.id, admin, "Conta de reembolso-retencao").await?;
     case_expenses::opponent_reimbursement(
         firm.id,
         reimbursement_expense,
@@ -57,21 +74,34 @@ async fn reimbursement_and_billing_extend_receipt_deletion_cutoff(_: Application
         admin.id,
     )
     .await?;
-    let reimbursement_error = case_expenses::delete_receipt(firm.id, reimbursement_receipt, admin.id)
+    Ok(reimbursement_receipt)
+}
+
+async fn assert_receipt_blocked_and_kept(firm: &Firm, admin: &User, receipt_id: i64) -> laravel::Result<()> {
+    let error = case_expenses::delete_receipt(firm.id, receipt_id, admin.id)
         .await
         .unwrap_err();
-    assert_eq!(reimbursement_error.status(), 422);
+    assert_eq!(error.status(), 422);
     assert_eq!(
-        query!("SELECT count(*) FROM case_expense_receipts WHERE firm_id={firm.id} AND id={reimbursement_receipt}")
+        query!("SELECT count(*) FROM case_expense_receipts WHERE firm_id={firm.id} AND id={receipt_id}")
             .scalar::<i64>()
             .await?,
         Some(1)
     );
+    Ok(())
+}
 
+async fn billable_expense_receipt(
+    firm: &Firm,
+    admin: &User,
+    case_id: i64,
+    member_id: i64,
+    expense_category: i64,
+) -> laravel::Result<(i64, i64)> {
     let billing_expense = case_expenses::create(
         firm.id,
         case_expenses::NewExpense {
-            legal_case_id: legal_case.id,
+            legal_case_id: case_id,
             incurred_on: "2015-01-02",
             amount_cents: 2000,
             category_id: expense_category,
@@ -87,9 +117,13 @@ async fn reimbursement_and_billing_extend_receipt_deletion_cutoff(_: Application
     )
     .await?;
     let billing_receipt = stored_receipt(firm.id, billing_expense, 100_000).await?;
+    Ok((billing_expense, billing_receipt))
+}
+
+async fn bill_expense(firm: &Firm, admin: &User, client_id: i64, billing_expense: i64) -> laravel::Result<()> {
     let draft = invoicing::create_draft_with_expenses(
         firm.id,
-        client.id,
+        client_id,
         &[],
         &[billing_expense],
         "2027-05-01",
@@ -108,16 +142,6 @@ async fn reimbursement_and_billing_extend_receipt_deletion_cutoff(_: Application
         admin.id,
     )
     .await?;
-    let billing_error = case_expenses::delete_receipt(firm.id, billing_receipt, admin.id)
-        .await
-        .unwrap_err();
-    assert_eq!(billing_error.status(), 422);
-    assert_eq!(
-        query!("SELECT count(*) FROM case_expense_receipts WHERE firm_id={firm.id} AND id={billing_receipt}")
-            .scalar::<i64>()
-            .await?,
-        Some(1)
-    );
     Ok(())
 }
 
@@ -133,10 +157,17 @@ async fn receipt_deletion_blocks_paid_evidence_and_hides_sealed_or_foreign_cases
     let legal_case =
         create!(LegalCase::factory() { firm_id:firm.id,contact_id:Some(client.id),title:"Caso visível" }).await?;
     let bank = account(firm.id, &admin, "Conta paga").await?;
+    assert_paid_receipt_undeletable(&firm, &admin, legal_case.id, bank).await?;
+    assert_sealed_receipt_hidden(&app, &firm, &admin, &collaborator).await?;
+    assert_foreign_receipt_hidden(&app, &firm, &admin).await?;
+    Ok(())
+}
+
+async fn assert_paid_receipt_undeletable(firm: &Firm, admin: &User, case_id: i64, bank: i64) -> laravel::Result<()> {
     let expense = case_expenses::create(
         firm.id,
         case_expenses::NewExpense {
-            legal_case_id: legal_case.id,
+            legal_case_id: case_id,
             incurred_on: "2027-04-01",
             amount_cents: 1000,
             category_id: category(firm.id, "custas_adiantadas").await?,
@@ -157,7 +188,15 @@ async fn receipt_deletion_blocks_paid_evidence_and_hides_sealed_or_foreign_cases
             .await
             .is_err()
     );
+    Ok(())
+}
 
+async fn assert_sealed_receipt_hidden(
+    app: &Application,
+    firm: &Firm,
+    admin: &User,
+    collaborator: &User,
+) -> laravel::Result<()> {
     let hidden_case = create!(LegalCase::factory() { firm_id:firm.id,title:"Caso sigiloso" }).await?;
     query!("UPDATE legal_cases SET is_sealed=true,strict_seal=true WHERE firm_id={firm.id} AND id={hidden_case.id}")
         .update()
@@ -183,11 +222,14 @@ async fn receipt_deletion_blocks_paid_evidence_and_hides_sealed_or_foreign_cases
     let hidden_receipt = stored_receipt(firm.id, hidden_expense, 0).await?;
     grant_permission(firm.id, collaborator.id, "finance.manage").await?;
     app.delete(format!("/erp/financeiro/comprovantes/{hidden_receipt}"))
-        .acting_as(&collaborator)
+        .acting_as(collaborator)
         .await
         .assert_not_found();
+    Ok(())
+}
 
-    let (other, other_member) = foreign_firm(&firm, &admin).await?;
+async fn assert_foreign_receipt_hidden(app: &Application, firm: &Firm, admin: &User) -> laravel::Result<()> {
+    let (other, other_member) = foreign_firm(firm, admin).await?;
     let other_client =
         create!(Contact::factory() { firm_id:other,contact_type:"client",status:"active",name:"Cliente externo" })
             .await?;
@@ -214,7 +256,7 @@ async fn receipt_deletion_blocks_paid_evidence_and_hides_sealed_or_foreign_cases
     .await?;
     let foreign_receipt = stored_receipt(other, foreign_expense, 0).await?;
     app.delete(format!("/erp/financeiro/comprovantes/{foreign_receipt}"))
-        .acting_as(&admin)
+        .acting_as(admin)
         .await
         .assert_not_found();
     Ok(())

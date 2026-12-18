@@ -51,19 +51,14 @@ async fn receipt_books_a_liability_not_revenue_and_logs_only_ids_and_kind(_: App
     Ok(())
 }
 
-#[laravel::test]
-async fn opponent_reimbursement_creates_a_fund_receipt_for_the_client(_: Application) -> laravel::Result<()> {
-    let (firm, admin, member_id) = setup().await?;
-    let contact = client(firm.id, "Cliente reembolso").await?;
-    let legal_case =
-        create!(LegalCase::factory(){firm_id:firm.id,contact_id:Some(contact),title:"Processo de reembolso"}).await?;
-    let expense_id = case_expenses::create(
-        firm.id,
+async fn client_paid_expense(firm_id: i64, admin: &User, member_id: i64, legal_case_id: i64) -> laravel::Result<i64> {
+    case_expenses::create(
+        firm_id,
         case_expenses::NewExpense {
-            legal_case_id: legal_case.id,
+            legal_case_id,
             incurred_on: "2027-05-01",
             amount_cents: 5_000,
-            category_id: category(firm.id, "custas_adiantadas").await?,
+            category_id: category(firm_id, "custas_adiantadas").await?,
             description: "Despesa",
             supplier: None,
             reimbursable: true,
@@ -74,7 +69,16 @@ async fn opponent_reimbursement_creates_a_fund_receipt_for_the_client(_: Applica
             audit_user_id: admin.id,
         },
     )
-    .await?;
+    .await
+}
+
+#[laravel::test]
+async fn opponent_reimbursement_creates_a_fund_receipt_for_the_client(_: Application) -> laravel::Result<()> {
+    let (firm, admin, member_id) = setup().await?;
+    let contact = client(firm.id, "Cliente reembolso").await?;
+    let legal_case =
+        create!(LegalCase::factory(){firm_id:firm.id,contact_id:Some(contact),title:"Processo de reembolso"}).await?;
+    let expense_id = client_paid_expense(firm.id, &admin, member_id, legal_case.id).await?;
     let account_id = account(firm.id, &admin, "banco", "Conta para reembolso").await?;
     case_expenses::opponent_reimbursement(
         firm.id,
@@ -242,69 +246,51 @@ async fn zero_balance_cannot_be_created_without_a_statement_and_csv_escapes_form
     assert_eq!(client_funds::csv_cell("a,\"b\""), "\"a,\"\"b\"\"\"");
 }
 
+async fn statement_for_receipts(
+    firm_id: i64,
+    admin: &User,
+    member_id: i64,
+    accounts: (i64, i64),
+    receipt_ids: &[i64],
+    fee_cents: i64,
+    proof_reference: &str,
+) -> laravel::Result<i64> {
+    client_funds::create_statement(
+        firm_id,
+        client_funds::NewStatement {
+            receipt_ids,
+            fee_cents,
+            authorization_id: None,
+            expense_ids: &[],
+            tax_cents: 0,
+            tax_description: None,
+            holding_account_id: accounts.0,
+            firm_account_id: accounts.1,
+            destination_account_id: accounts.1,
+            transferred_on: "2027-05-18",
+            proof_reference,
+            created_by: member_id,
+            audit_user_id: admin.id,
+        },
+    )
+    .await
+}
+
 #[laravel::test]
 async fn statement_numbers_are_gapless_for_successful_statements(_: Application) -> laravel::Result<()> {
     let (firm, admin, member_id) = setup().await?;
     let contact = client(firm.id, "Cliente número").await?;
     let holding = account(firm.id, &admin, "transitoria_terceiros", "Custódia").await?;
     let office = account(firm.id, &admin, "banco", "Sociedade").await?;
+    let accounts = (holding, office);
     let first = receipt(firm.id, &admin, member_id, contact, holding, None, "2027-05-10", 100).await?;
     let second = receipt(firm.id, &admin, member_id, contact, holding, None, "2027-05-11", 200).await?;
-    let rejected = client_funds::create_statement(
-        firm.id,
-        client_funds::NewStatement {
-            receipt_ids: &[first],
-            fee_cents: 101,
-            authorization_id: None,
-            expense_ids: &[],
-            tax_cents: 0,
-            tax_description: None,
-            holding_account_id: holding,
-            firm_account_id: office,
-            destination_account_id: office,
-            transferred_on: "2027-05-18",
-            proof_reference: "negativa",
-            created_by: member_id,
-            audit_user_id: admin.id,
-        },
-    )
-    .await;
+    let rejected = statement_for_receipts(firm.id, &admin, member_id, accounts, &[first], 101, "negativa").await;
     assert!(rejected.is_err());
-    let first_ids = [first];
-    let second_ids = [second];
-    let first_input = client_funds::NewStatement {
-        receipt_ids: &first_ids,
-        fee_cents: 0,
-        authorization_id: None,
-        expense_ids: &[],
-        tax_cents: 0,
-        tax_description: None,
-        holding_account_id: holding,
-        firm_account_id: office,
-        destination_account_id: office,
-        transferred_on: "2027-05-18",
-        proof_reference: "one",
-        created_by: member_id,
-        audit_user_id: admin.id,
-    };
-    let second_input = client_funds::NewStatement {
-        receipt_ids: &second_ids,
-        fee_cents: 0,
-        authorization_id: None,
-        expense_ids: &[],
-        tax_cents: 0,
-        tax_description: None,
-        holding_account_id: holding,
-        firm_account_id: office,
-        destination_account_id: office,
-        transferred_on: "2027-05-18",
-        proof_reference: "two",
-        created_by: member_id,
-        audit_user_id: admin.id,
-    };
+    let (first_ids, second_ids) = ([first], [second]);
     let (first_result, second_result) = tokio::join!(
-        client_funds::create_statement(firm.id, first_input),
-        client_funds::create_statement(firm.id, second_input)
+        statement_for_receipts(firm.id, &admin, member_id, accounts, &first_ids, 0, "one"),
+        statement_for_receipts(firm.id, &admin, member_id, accounts, &second_ids, 0, "two"),
     );
     first_result?;
     second_result?;

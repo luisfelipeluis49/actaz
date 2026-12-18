@@ -1,10 +1,7 @@
 use super::*;
 
-#[laravel::test]
-async fn asaas_requests_use_https_explicit_zero_fees_and_no_protest_fields_with_sanitized_transport_errors(
-    _: Application,
-) -> laravel::Result<()> {
-    let http = client::fake()
+fn asaas_fake_http() -> client::HttpFake {
+    client::fake()
         .with("*asaas.com/v3/*", |request: &client::Request| {
             let url = request.url();
             if url.ends_with("/customers") {
@@ -21,9 +18,11 @@ async fn asaas_requests_use_https_explicit_zero_fees_and_no_protest_fields_with_
                 json!({"status":"ACTIVE"})
             }
         })
-        .prevent_stray_requests();
-    let provider = payments::AsaasProvider;
-    let mut charge = payments::NewCharge {
+        .prevent_stray_requests()
+}
+
+fn sample_charge() -> payments::NewCharge {
+    payments::NewCharge {
         local_charge_id: 41,
         external_reference: "actaz-finance-charge-41".into(),
         title_id: 12,
@@ -37,40 +36,50 @@ async fn asaas_requests_use_https_explicit_zero_fees_and_no_protest_fields_with_
             name: "Pagador de teste".into(),
             document: "52998224725".into(),
         },
-    };
-    for environment in ["sandbox", "producao"] {
-        let credentials = payments::Credentials {
-            api_key: "test-api-key-only".into(),
-            environment: environment.into(),
-        };
-        let created = payments::PaymentProvider::create_charge(&provider, &credentials, &charge).await?;
-        assert_eq!(created.id, "charge-41");
-        let (url, line) =
-            payments::PaymentProvider::payment_instructions(&provider, &credentials, "charge-41", "boleto").await?;
-        assert_eq!(url.as_deref(), Some("https://boleto.example.invalid/charge-41"));
-        assert_eq!(
-            line.as_deref(),
-            Some("00190.00009 01234.567890 12345.678901 2 12340000010000")
-        );
-        let identity = payments::PaymentProvider::account_identity(&provider, &credentials).await?;
-        assert_eq!(identity, "wallet-fake-41");
-        assert!(payments::PaymentProvider::validate(&provider, &credentials, environment).await?);
-        let base = if environment == "sandbox" {
-            "https://api-sandbox.asaas.com/v3"
-        } else {
-            "https://api.asaas.com/v3"
-        };
-        http.assert_sent(|request| request.url().starts_with(base));
-        http.assert_sent(|request| {
-            request.url() == format!("{base}/payments")
-                && request.data()["externalReference"] == charge.external_reference
-                && request.data()["fine"]["value"].as_f64() == Some(2.5)
-                && request.data()["interest"]["value"].as_f64() == Some(1.25)
-                && request.data().get("protest").is_none()
-                && request.data().get("negativation").is_none()
-        });
-        charge.local_charge_id += 1;
     }
+}
+
+async fn assert_environment_round_trip(
+    http: &client::HttpFake,
+    charge: &payments::NewCharge,
+    environment: &str,
+) -> laravel::Result<()> {
+    let provider = payments::AsaasProvider;
+    let credentials = payments::Credentials {
+        api_key: "test-api-key-only".into(),
+        environment: environment.into(),
+    };
+    let created = payments::PaymentProvider::create_charge(&provider, &credentials, charge).await?;
+    assert_eq!(created.id, "charge-41");
+    let (url, line) =
+        payments::PaymentProvider::payment_instructions(&provider, &credentials, "charge-41", "boleto").await?;
+    assert_eq!(url.as_deref(), Some("https://boleto.example.invalid/charge-41"));
+    assert_eq!(
+        line.as_deref(),
+        Some("00190.00009 01234.567890 12345.678901 2 12340000010000")
+    );
+    let identity = payments::PaymentProvider::account_identity(&provider, &credentials).await?;
+    assert_eq!(identity, "wallet-fake-41");
+    assert!(payments::PaymentProvider::validate(&provider, &credentials, environment).await?);
+    let base = if environment == "sandbox" {
+        "https://api-sandbox.asaas.com/v3"
+    } else {
+        "https://api.asaas.com/v3"
+    };
+    http.assert_sent(|request| request.url().starts_with(base));
+    http.assert_sent(|request| {
+        request.url() == format!("{base}/payments")
+            && request.data()["externalReference"] == charge.external_reference
+            && request.data()["fine"]["value"].as_f64() == Some(2.5)
+            && request.data()["interest"]["value"].as_f64() == Some(1.25)
+            && request.data().get("protest").is_none()
+            && request.data().get("negativation").is_none()
+    });
+    Ok(())
+}
+
+async fn assert_zero_fee_payments_sent(http: &client::HttpFake, charge: &payments::NewCharge) -> laravel::Result<()> {
+    let provider = payments::AsaasProvider;
     for environment in ["sandbox", "producao"] {
         let credentials = payments::Credentials {
             api_key: "test-api-key-only".into(),
@@ -90,8 +99,11 @@ async fn asaas_requests_use_https_explicit_zero_fees_and_no_protest_fields_with_
             && request.data().get("negativation").is_none()
     });
     http.assert_sent_count(16);
-    drop(http);
+    Ok(())
+}
 
+async fn assert_transport_errors_sanitized(charge: &payments::NewCharge) -> laravel::Result<()> {
+    let provider = payments::AsaasProvider;
     let offline = client::fake()
         .with("*asaas.com/v3/customers", client::failed_connection())
         .prevent_stray_requests();
@@ -100,7 +112,7 @@ async fn asaas_requests_use_https_explicit_zero_fees_and_no_protest_fields_with_
             api_key: "test-api-key-only".into(),
             environment: environment.into(),
         };
-        let error = match payments::PaymentProvider::create_charge(&provider, &credentials, &charge).await {
+        let error = match payments::PaymentProvider::create_charge(&provider, &credentials, charge).await {
             Ok(_) => panic!("failed provider connection must be sanitized as an error"),
             Err(error) => error,
         };
@@ -108,6 +120,70 @@ async fn asaas_requests_use_https_explicit_zero_fees_and_no_protest_fields_with_
         assert!(!error.to_string().contains("52998224725"));
     }
     offline.assert_sent_count(2);
+    Ok(())
+}
+
+#[laravel::test]
+async fn asaas_requests_use_https_explicit_zero_fees_and_no_protest_fields_with_sanitized_transport_errors(
+    _: Application,
+) -> laravel::Result<()> {
+    let http = asaas_fake_http();
+    let mut charge = sample_charge();
+    for environment in ["sandbox", "producao"] {
+        assert_environment_round_trip(&http, &charge, environment).await?;
+        charge.local_charge_id += 1;
+    }
+    assert_zero_fee_payments_sent(&http, &charge).await?;
+    drop(http);
+    assert_transport_errors_sanitized(&charge).await
+}
+
+async fn assert_sandbox_statuses_unchanged(firm_id: i64, title_id: i64, charge_id: i64) -> laravel::Result<()> {
+    assert_eq!(
+        query!("SELECT status FROM finance_charges WHERE firm_id={firm_id} AND id={charge_id}")
+            .scalar::<String>()
+            .await?
+            .as_deref(),
+        Some("pago_simulado")
+    );
+    assert_eq!(
+        query!("SELECT status FROM finance_titles WHERE firm_id={firm_id} AND id={title_id}")
+            .scalar::<String>()
+            .await?
+            .as_deref(),
+        Some("aberto")
+    );
+    Ok(())
+}
+
+async fn assert_no_settlement_or_ledger_rows(
+    firm_id: i64,
+    title_id: i64,
+    charge_id: i64,
+    account_id: i64,
+) -> laravel::Result<()> {
+    assert_eq!(
+        query!(
+            "SELECT count(*)::bigint FROM finance_title_settlements WHERE firm_id={firm_id} AND title_id={title_id}"
+        )
+        .scalar::<i64>()
+        .await?,
+        Some(0)
+    );
+    assert_eq!(
+        query!(
+            "SELECT count(*)::bigint FROM finance_charge_settlements WHERE firm_id={firm_id} AND charge_id={charge_id}"
+        )
+        .scalar::<i64>()
+        .await?,
+        Some(0)
+    );
+    assert_eq!(
+        query!("SELECT count(*)::bigint FROM finance_entries WHERE firm_id={firm_id} AND account_id={account_id}")
+            .scalar::<i64>()
+            .await?,
+        Some(0)
+    );
     Ok(())
 }
 
@@ -139,42 +215,70 @@ async fn sandbox_received_events_are_simulated_without_settlement_or_ledger_entr
     payments::process_webhook_inbox(&fake, 50).await?;
     payments::receive_webhook(&connection, json!({"id":"evt-sandbox-confirmed-after-received","event":"PAYMENT_CONFIRMED","payment":{"id":provider_charge_id}})).await?;
     payments::process_webhook_inbox(&fake, 50).await?;
-    assert_eq!(
-        query!("SELECT status FROM finance_charges WHERE firm_id={firm.id} AND id={charge_id}")
-            .scalar::<String>()
-            .await?
-            .as_deref(),
-        Some("pago_simulado")
+    assert_sandbox_statuses_unchanged(firm.id, title_id, charge_id).await?;
+    assert_no_settlement_or_ledger_rows(firm.id, title_id, charge_id, account_id).await
+}
+
+async fn record_all_boleto_attestations(firm_id: i64, admin_id: i64) -> laravel::Result<()> {
+    payments::record_boleto_attestations(
+        firm_id,
+        payments::BoletoAttestations {
+            provider_confirmed: true,
+            provider_on: "2027-01-15",
+            provider_reference: "written confirmation",
+            settings_verified: true,
+            settings_on: "2027-01-15",
+            settings_reference: "api settings checked",
+            dashboard_verified: true,
+            dashboard_on: "2027-01-15",
+            dashboard_reference: "dashboard disabled",
+            serasa_verified: true,
+            serasa_on: "2027-01-15",
+            serasa_reference: "Serasa unavailable",
+        },
+        admin_id,
+    )
+    .await?;
+    Ok(())
+}
+
+async fn enable_production_with_attestations(firm_id: i64, connection_id: i64, admin_id: i64) -> laravel::Result<()> {
+    record_all_boleto_attestations(firm_id, admin_id).await?;
+    query!(
+        "UPDATE payment_provider_connections SET environment='producao' WHERE firm_id={firm_id} AND id={connection_id}"
+    )
+    .update()
+    .await?;
+    Ok(())
+}
+
+async fn assert_provider_account(firm_id: i64, connection_id: i64, expected: &str) -> laravel::Result<()> {
+    assert_eq!(query!("SELECT provider_account_id FROM payment_provider_connections WHERE firm_id={firm_id} AND id={connection_id}").scalar::<String>().await?.as_deref(), Some(expected));
+    Ok(())
+}
+
+async fn assert_rotation_blocked(
+    firm_id: i64,
+    connection_id: i64,
+    credentials: payments::Credentials,
+    identity: &str,
+    admin_id: i64,
+) {
+    assert!(
+        payments::rotate_connection_credentials(firm_id, connection_id, credentials, identity, admin_id)
+            .await
+            .is_err()
     );
+}
+
+async fn assert_rotation_resets_release(firm_id: i64, connection_id: i64) -> laravel::Result<()> {
     assert_eq!(
-        query!("SELECT status FROM finance_titles WHERE firm_id={firm.id} AND id={title_id}")
-            .scalar::<String>()
-            .await?
-            .as_deref(),
-        Some("aberto")
-    );
-    assert_eq!(
-        query!(
-            "SELECT count(*)::bigint FROM finance_title_settlements WHERE firm_id={firm.id} AND title_id={title_id}"
-        )
-        .scalar::<i64>()
-        .await?,
-        Some(0)
-    );
-    assert_eq!(
-        query!(
-            "SELECT count(*)::bigint FROM finance_charge_settlements WHERE firm_id={firm.id} AND charge_id={charge_id}"
-        )
-        .scalar::<i64>()
-        .await?,
-        Some(0)
-    );
-    assert_eq!(
-        query!("SELECT count(*)::bigint FROM finance_entries WHERE firm_id={firm.id} AND account_id={account_id}")
-            .scalar::<i64>()
+        query!("SELECT boleto_liberado FROM firms WHERE id={firm_id}")
+            .scalar::<bool>()
             .await?,
-        Some(0)
+        Some(false)
     );
+    assert_eq!(query!("SELECT metadata FROM activity_log WHERE firm_id={firm_id} AND action='finance.payment_connection.rotated' AND subject_id={connection_id}").scalar::<serde_json::Value>().await?, Some(json!({"provider":"asaas","account_changed":true})));
     Ok(())
 }
 
@@ -191,31 +295,8 @@ async fn provider_identity_rotation_waits_for_final_charges_and_resets_boleto_re
     let fake = payments::FakeProvider::default();
     *fake.account_identity.lock().unwrap() = "wallet-original".into();
     assert!(payments::validate_connection(firm.id, connection_id, &fake).await?);
-    assert_eq!(query!("SELECT provider_account_id FROM payment_provider_connections WHERE firm_id={firm.id} AND id={connection_id}").scalar::<String>().await?.as_deref(), Some("wallet-original"));
-    payments::record_boleto_attestations(
-        firm.id,
-        payments::BoletoAttestations {
-            provider_confirmed: true,
-            provider_on: "2027-01-15",
-            provider_reference: "written confirmation",
-            settings_verified: true,
-            settings_on: "2027-01-15",
-            settings_reference: "api settings checked",
-            dashboard_verified: true,
-            dashboard_on: "2027-01-15",
-            dashboard_reference: "dashboard disabled",
-            serasa_verified: true,
-            serasa_on: "2027-01-15",
-            serasa_reference: "Serasa unavailable",
-        },
-        admin.id,
-    )
-    .await?;
-    query!(
-        "UPDATE payment_provider_connections SET environment='producao' WHERE firm_id={firm.id} AND id={connection_id}"
-    )
-    .update()
-    .await?;
+    assert_provider_account(firm.id, connection_id, "wallet-original").await?;
+    enable_production_with_attestations(firm.id, connection_id, admin.id).await?;
     let charge_id = payments::create_charge(firm.id, title_id, "pix", None, "2027-02-01", &fake, admin.id).await?;
     let new_credentials = payments::Credentials {
         api_key: "test-new-account-key".into(),
@@ -223,18 +304,8 @@ async fn provider_identity_rotation_waits_for_final_charges_and_resets_boleto_re
     };
     *fake.account_identity.lock().unwrap() = "wallet-different".into();
     let new_identity = payments::PaymentProvider::account_identity(&fake, &new_credentials).await?;
-    assert!(
-        payments::rotate_connection_credentials(
-            firm.id,
-            connection_id,
-            new_credentials.clone(),
-            &new_identity,
-            admin.id
-        )
-        .await
-        .is_err()
-    );
-    assert_eq!(query!("SELECT provider_account_id FROM payment_provider_connections WHERE firm_id={firm.id} AND id={connection_id}").scalar::<String>().await?.as_deref(), Some("wallet-original"));
+    assert_rotation_blocked(firm.id, connection_id, new_credentials.clone(), &new_identity, admin.id).await;
+    assert_provider_account(firm.id, connection_id, "wallet-original").await?;
 
     payments::cancel_charge(firm.id, charge_id, &fake, admin.id).await?;
     assert_eq!(payments::process_pending_cancellations(&fake, 50).await?, 1);
@@ -243,25 +314,14 @@ async fn provider_identity_rotation_waits_for_final_charges_and_resets_boleto_re
             .await?;
     let (new_token, _) = payments::consume_secret_reveal(firm.id, admin.id, &reveal_id).await?;
     assert!(!new_token.is_empty());
-    assert_eq!(query!("SELECT provider_account_id FROM payment_provider_connections WHERE firm_id={firm.id} AND id={connection_id}").scalar::<String>().await?.as_deref(), Some("wallet-different"));
-    assert_eq!(
-        query!("SELECT boleto_liberado FROM firms WHERE id={firm.id}")
-            .scalar::<bool>()
-            .await?,
-        Some(false)
-    );
-    assert_eq!(query!("SELECT metadata FROM activity_log WHERE firm_id={firm.id} AND action='finance.payment_connection.rotated' AND subject_id={connection_id}").scalar::<serde_json::Value>().await?, Some(json!({"provider":"asaas","account_changed":true})));
-    Ok(())
+    assert_provider_account(firm.id, connection_id, "wallet-different").await?;
+    assert_rotation_resets_release(firm.id, connection_id).await
 }
 
-#[laravel::test]
-async fn webhook_secret_reveal_is_one_time_expiring_actor_bound_and_never_flashed(
-    app: Application,
-) -> laravel::Result<()> {
-    let (firm, admin, _) = setup().await?;
-    let account_id = bank_account(firm.id, &admin).await?;
-    let response = app.post("/erp/financeiro/cobrancas/conexao")
-        .acting_as(&admin)
+async fn open_reveal_link(app: &Application, admin: &User, account_id: i64) -> String {
+    let response = app
+        .post("/erp/financeiro/cobrancas/conexao")
+        .acting_as(admin)
         .json(json!({"provider":"asaas","environment":"sandbox","api_key":"secret-test-value-only","settlement_account_id":account_id}))
         .await;
     response.assert_redirect();
@@ -270,8 +330,10 @@ async fn webhook_secret_reveal_is_one_time_expiring_actor_bound_and_never_flashe
     assert!(!location.contains("secret-test-value-only"));
     assert!(response.session("api_key").is_none());
     assert!(response.session("webhook_token").is_none());
-    let reveal_id = location.rsplit('/').next().unwrap_or_default().to_owned();
+    location.rsplit('/').next().unwrap_or_default().to_owned()
+}
 
+async fn assert_other_member_cannot_reveal(app: &Application, firm_id: i64, reveal_id: &str) -> laravel::Result<()> {
     let other = User::query()
         .filter(User::email.eq("autonomo@gammarogoncalves.com.br"))
         .first_or_fail()
@@ -280,16 +342,20 @@ async fn webhook_secret_reveal_is_one_time_expiring_actor_bound_and_never_flashe
         .scalar::<i64>()
         .await?
         .unwrap();
-    query!("UPDATE firm_user SET profile_id={administrator_profile} WHERE firm_id={firm.id} AND user_id={other.id}")
+    query!("UPDATE firm_user SET profile_id={administrator_profile} WHERE firm_id={firm_id} AND user_id={other.id}")
         .update()
         .await?;
     app.get(format!("/erp/financeiro/cobrancas/segredo/{reveal_id}"))
         .acting_as(&other)
         .await
         .assert_status(404);
+    Ok(())
+}
+
+async fn assert_admin_reveal_is_one_time(app: &Application, admin: &User, reveal_id: &str) {
     let reveal = app
         .get(format!("/erp/financeiro/cobrancas/segredo/{reveal_id}"))
-        .acting_as(&admin)
+        .acting_as(admin)
         .await;
     reveal.assert_header("cache-control", "private, no-store");
     let page = reveal.assert_inertia();
@@ -300,21 +366,35 @@ async fn webhook_secret_reveal_is_one_time_expiring_actor_bound_and_never_flashe
     assert!(reveal.session("token").is_none());
     assert!(reveal.session("webhook_token").is_none());
     app.get(format!("/erp/financeiro/cobrancas/segredo/{reveal_id}"))
-        .acting_as(&admin)
+        .acting_as(admin)
         .await
         .assert_status(404);
+}
 
-    let connection_id = query!("SELECT id FROM payment_provider_connections WHERE firm_id={firm.id}")
+async fn assert_expired_reveal_rejected(app: &Application, admin: &User, firm_id: i64) -> laravel::Result<()> {
+    let connection_id = query!("SELECT id FROM payment_provider_connections WHERE firm_id={firm_id}")
         .scalar::<i64>()
         .await?
         .unwrap();
-    let expires_id = payments::regenerate_webhook_token(firm.id, connection_id, admin.id).await?;
+    let expires_id = payments::regenerate_webhook_token(firm_id, connection_id, admin.id).await?;
     query!("UPDATE payment_secret_reveals SET expires_at=now()-interval '1 minute' WHERE id={expires_id}::uuid")
         .update()
         .await?;
     app.get(format!("/erp/financeiro/cobrancas/segredo/{expires_id}"))
-        .acting_as(&admin)
+        .acting_as(admin)
         .await
         .assert_status(404);
     Ok(())
+}
+
+#[laravel::test]
+async fn webhook_secret_reveal_is_one_time_expiring_actor_bound_and_never_flashed(
+    app: Application,
+) -> laravel::Result<()> {
+    let (firm, admin, _) = setup().await?;
+    let account_id = bank_account(firm.id, &admin).await?;
+    let reveal_id = open_reveal_link(&app, &admin, account_id).await;
+    assert_other_member_cannot_reveal(&app, firm.id, &reveal_id).await?;
+    assert_admin_reveal_is_one_time(&app, &admin, &reveal_id).await;
+    assert_expired_reveal_rejected(&app, &admin, firm.id).await
 }

@@ -53,30 +53,7 @@ async fn rule_20_transfer_is_atomic_and_balance_uses_integer_cents(_: Applicatio
     let to = account(firm.id, "Destino", 2_500).await?;
     let member = member_id(firm.id, autonomous.id).await?;
     let amount = 999_999_999_999_i64;
-    let revenue_category = category_id(firm.id, "honorarios_contratuais").await?;
-    let revenue = new_entry(
-        from,
-        revenue_category,
-        amount,
-        "Receita de teste",
-        member,
-        autonomous.id,
-    );
-    finance::create_entry(firm.id, revenue).await?;
-    finance::transfer(
-        firm.id,
-        finance::NewTransfer {
-            from_account: from,
-            to_account: to,
-            amount_cents: 50_000,
-            occurred_on: "2027-04-02",
-            competence_month: "2027-04-01",
-            description: "Mover saldo",
-            created_by: member,
-            audit_user_id: autonomous.id,
-        },
-    )
-    .await?;
+    fund_and_transfer(firm.id, [from, to], [member, autonomous.id], amount).await?;
     assert_eq!(account_balance(firm.id, from).await?, 75_000 + amount - 50_000);
     assert_eq!(transfer_entry_count(firm.id).await?, 2);
     assert_one_sided_transfer_is_rejected(firm.id, from, member).await?;
@@ -91,6 +68,28 @@ async fn rule_20_transfer_is_atomic_and_balance_uses_integer_cents(_: Applicatio
     assert_transfer_audit(firm.id, &original_group).await?;
     assert_transfer_reverses_once(firm.id, &original_group, [from, to], [member, autonomous.id]).await?;
     assert_eq!(account_balance(firm.id, from).await?, 75_000 + amount);
+    Ok(())
+}
+
+async fn fund_and_transfer(firm_id: i64, accounts: [i64; 2], actor: [i64; 2], amount: i64) -> laravel::Result<()> {
+    let [from, to] = accounts;
+    let revenue_category = category_id(firm_id, "honorarios_contratuais").await?;
+    let revenue = new_entry(from, revenue_category, amount, "Receita de teste", actor[0], actor[1]);
+    finance::create_entry(firm_id, revenue).await?;
+    finance::transfer(
+        firm_id,
+        finance::NewTransfer {
+            from_account: from,
+            to_account: to,
+            amount_cents: 50_000,
+            occurred_on: "2027-04-02",
+            competence_month: "2027-04-01",
+            description: "Mover saldo",
+            created_by: actor[0],
+            audit_user_id: actor[1],
+        },
+    )
+    .await?;
     Ok(())
 }
 
@@ -289,16 +288,21 @@ async fn assert_pf_may_record_personal_expense(
         )
     };
     let historical_personal = finance::create_entry(firm_id, entry).await?;
+    assert_reclassified_firm_may_reverse(firm_id, historical_personal, [admin_member, admin.id]).await?;
+    Ok(())
+}
+
+async fn assert_reclassified_firm_may_reverse(firm_id: i64, entry_id: i64, actor: [i64; 2]) -> laravel::Result<()> {
     query!("UPDATE firms SET legal_form = 'sociedade', tax_regime = 'simples_nacional' WHERE id = {firm_id}")
         .update()
         .await?;
     assert!(
         finance::reverse_entry(
             firm_id,
-            historical_personal,
+            entry_id,
             "Estorno de despesa PF histórica",
-            admin_member,
-            admin.id,
+            actor[0],
+            actor[1],
             "2027-04-02"
         )
         .await
