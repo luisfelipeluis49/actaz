@@ -93,55 +93,13 @@ pub async fn save_budget(
     }
     db::transaction(async |tx| {
         lock_firm(tx, firm_id).await?;
-        let budget_id = if let Some(id) = tx
-            .query("SELECT id FROM finance_budgets WHERE firm_id=$1 AND year=$2 FOR UPDATE")
-            .bind(firm_id)
-            .bind(year)
-            .scalar::<i64>()
-            .await?
-        {
-            id
-        } else {
-            tx.query("INSERT INTO finance_budgets (firm_id,year,created_by) VALUES ($1,$2,$3) RETURNING id")
-                .bind(firm_id)
-                .bind(year)
-                .bind(created_by)
-                .scalar::<i64>()
-                .await?
-                .ok_or_else(|| laravel::abort(500))?
-        };
+        let budget_id = find_or_create_budget(tx, firm_id, year, created_by).await?;
         tx.query("UPDATE finance_budgets SET updated_at=now() WHERE firm_id=$1 AND id=$2")
             .bind(firm_id)
             .bind(budget_id)
             .update()
             .await?;
-        for (category_id, month, cents) in lines {
-            let category = tx
-                .query("SELECT nature FROM finance_categories WHERE firm_id=$1 AND id=$2 FOR SHARE")
-                .bind(firm_id)
-                .bind(category_id)
-                .scalar::<String>()
-                .await?
-                .ok_or_else(|| laravel::abort(404))?;
-            if matches!(
-                category.as_str(),
-                "transferencia" | "passivo_terceiros" | "despesa_pessoal"
-            ) {
-                return Err(laravel::abort(422));
-            }
-            tx.query(
-                "INSERT INTO finance_budget_lines (firm_id,budget_id,category_id,month,planned_cents)
-                VALUES ($1,$2,$3,$4,$5) ON CONFLICT (firm_id,budget_id,category_id,month)
-                DO UPDATE SET planned_cents=EXCLUDED.planned_cents",
-            )
-            .bind(firm_id)
-            .bind(budget_id)
-            .bind(category_id)
-            .bind(month)
-            .bind(cents)
-            .insert()
-            .await?;
-        }
+        insert_budget_lines(tx, firm_id, budget_id, lines).await?;
         audit_tx(
             tx,
             firm_id,
@@ -155,6 +113,68 @@ pub async fn save_budget(
         Ok(budget_id)
     })
     .await
+}
+
+/// Returns the budget id for the year, locking the existing row or creating it.
+async fn find_or_create_budget(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    year: i16,
+    created_by: i64,
+) -> laravel::Result<i64> {
+    if let Some(id) = tx
+        .query("SELECT id FROM finance_budgets WHERE firm_id=$1 AND year=$2 FOR UPDATE")
+        .bind(firm_id)
+        .bind(year)
+        .scalar::<i64>()
+        .await?
+    {
+        return Ok(id);
+    }
+    tx.query("INSERT INTO finance_budgets (firm_id,year,created_by) VALUES ($1,$2,$3) RETURNING id")
+        .bind(firm_id)
+        .bind(year)
+        .bind(created_by)
+        .scalar::<i64>()
+        .await?
+        .ok_or_else(|| laravel::abort(500))
+}
+
+/// Upserts each planned amount after checking that the category accepts a budget.
+async fn insert_budget_lines(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    budget_id: i64,
+    lines: &[(i64, i16, i64)],
+) -> laravel::Result<()> {
+    for (category_id, month, cents) in lines {
+        let category = tx
+            .query("SELECT nature FROM finance_categories WHERE firm_id=$1 AND id=$2 FOR SHARE")
+            .bind(firm_id)
+            .bind(category_id)
+            .scalar::<String>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+        if matches!(
+            category.as_str(),
+            "transferencia" | "passivo_terceiros" | "despesa_pessoal"
+        ) {
+            return Err(laravel::abort(422));
+        }
+        tx.query(
+            "INSERT INTO finance_budget_lines (firm_id,budget_id,category_id,month,planned_cents)
+            VALUES ($1,$2,$3,$4,$5) ON CONFLICT (firm_id,budget_id,category_id,month)
+            DO UPDATE SET planned_cents=EXCLUDED.planned_cents",
+        )
+        .bind(firm_id)
+        .bind(budget_id)
+        .bind(category_id)
+        .bind(month)
+        .bind(cents)
+        .insert()
+        .await?;
+    }
+    Ok(())
 }
 
 pub async fn copy_budget(

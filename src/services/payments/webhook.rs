@@ -5,8 +5,8 @@ use serde_json::Value;
 
 use super::receipt::process_received;
 use super::{
-    Connection, PaymentProvider, create_refund_review_task, record_webhook_result, require_webhook_claim_tx,
-    transition_charge_status_tx,
+    Connection, PaymentProvider, create_refund_review_task, lock_firm_share_tx, record_webhook_result,
+    require_webhook_claim_tx, transition_charge_status_tx,
 };
 
 const REFUND_EVENTS: [&str; 8] = [
@@ -89,26 +89,6 @@ impl<'a> Event<'a> {
     pub(super) fn known_payment_id<'b>(&'b self, charge: &'b Charge) -> Option<&'b str> {
         self.charge_id.or(charge.provider_id.as_deref())
     }
-}
-
-pub(super) async fn lock_firm_share_tx(tx: &mut Transaction<'_>, firm_id: i64) -> laravel::Result<()> {
-    tx.query("SELECT id FROM firms WHERE id=$1 FOR SHARE")
-        .bind(firm_id)
-        .select_as::<(i64,)>()
-        .await?
-        .first()
-        .ok_or_else(|| laravel::abort(404))?;
-    Ok(())
-}
-
-pub(super) async fn lock_firm_update_tx(tx: &mut Transaction<'_>, firm_id: i64) -> laravel::Result<()> {
-    tx.query("SELECT id FROM firms WHERE id=$1 FOR UPDATE")
-        .bind(firm_id)
-        .select_as::<(i64,)>()
-        .await?
-        .first()
-        .ok_or_else(|| laravel::abort(404))?;
-    Ok(())
 }
 
 pub(super) async fn finish_inbox_tx(

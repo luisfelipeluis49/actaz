@@ -3,6 +3,8 @@
 mod asaas;
 mod boleto;
 mod cancellation;
+mod charge_create;
+mod charge_prepare;
 mod charges;
 mod connections;
 mod fake;
@@ -17,6 +19,7 @@ mod webhook;
 pub use asaas::*;
 pub use boleto::*;
 pub use cancellation::*;
+pub use charge_create::*;
 pub use charges::*;
 pub use connections::*;
 pub use fake::*;

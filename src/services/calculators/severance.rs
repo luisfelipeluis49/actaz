@@ -113,8 +113,8 @@ fn share(salary: i64, numerator: i64, denominator: i64) -> CalcResult<i64> {
     i64::try_from(value).map_err(|_| CalcError::new("salary", "overflow"))
 }
 
-pub fn severance(input: &SeveranceInput) -> CalcResult<SeveranceResult> {
-    let salary = check_amount("salary", input.salary)?;
+/// Checks the FGTS balance, the date order and the service length. Returns the completed years of service.
+fn validate_severance_input(input: &SeveranceInput) -> CalcResult<i64> {
     if !(0..=MAX_AMOUNT_CENTS).contains(&input.fgts_balance) {
         return Err(CalcError::new("fgts_balance", "amount"));
     }
@@ -125,95 +125,92 @@ pub fn severance(input: &SeveranceInput) -> CalcResult<SeveranceResult> {
     if full_years > MAX_SERVICE_YEARS {
         return Err(CalcError::new("dismissal", "period"));
     }
+    Ok(full_years)
+}
 
+/// Service-period counts that feed the 13º and vacation items.
+struct ServicePeriod {
+    thirteenth_months: i64,
+    vacation_start: Date,
+    vacation_months: i64,
+}
+
+/// 13º avos run from admission (or 1 January) to the projected end of the notice. When the notice crosses into the
+/// next year, the dismissal year is counted up to 31 December and the next year's avos are added from 1 January.
+fn thirteenth_months_counted(admission: Date, dismissal: Date, projected_end: Date) -> i64 {
+    let mut months = 0;
+    for year in dismissal.year()..=projected_end.year() {
+        let year_start = Date::new(year, 1, 1).unwrap_or(projected_end);
+        let year_end = Date::new(year, 12, 31).unwrap_or(projected_end);
+        let from = if admission > year_start { admission } else { year_start };
+        let to = if projected_end < year_end {
+            projected_end
+        } else {
+            year_end
+        };
+        months += months_counted(from, to);
+    }
+    months
+}
+
+fn service_period(admission: Date, dismissal: Date, projected_end: Date) -> ServicePeriod {
+    let vacation_start = add_months_clamped(admission, 12 * completed_years(admission, projected_end));
+    ServicePeriod {
+        thirteenth_months: thirteenth_months_counted(admission, dismissal, projected_end),
+        vacation_start,
+        vacation_months: months_counted(vacation_start, projected_end).min(12),
+    }
+}
+
+/// The six severance items, in the order the frontend displays them.
+fn severance_items(
+    salary: i64,
+    dismissal: Date,
+    fgts_balance: i64,
+    notice: i64,
+    period: &ServicePeriod,
+) -> CalcResult<Vec<SeveranceItem>> {
+    // Balance of salary: days worked in the dismissal month, on a 30-day commercial month.
+    let salary_days = i64::from(dismissal.day()).min(NOTICE_BASE_DAYS);
+    let salary_balance = share(salary, salary_days, NOTICE_BASE_DAYS)?;
+    let notice_amount = share(salary, notice, NOTICE_BASE_DAYS)?;
+    let thirteenth = share(salary, period.thirteenth_months, 12)?;
+    let vacation = share(salary, period.vacation_months, 12)?;
+    let vacation_third = div_round(i128::from(vacation), 3)
+        .and_then(|value| i64::try_from(value).ok())
+        .ok_or(CalcError::new("salary", "overflow"))?;
+    let fgts_fine = share(fgts_balance, FGTS_FINE_PERCENT, 100)?;
+
+    Ok(vec![
+        severance_item(KEY_SALDO, salary_days, "days", salary_balance),
+        severance_item(KEY_AVISO, notice, "days", notice_amount),
+        severance_item(KEY_DECIMO, period.thirteenth_months, "months", thirteenth),
+        severance_item(KEY_FERIAS, period.vacation_months, "months", vacation),
+        severance_item(KEY_TERCO, period.vacation_months, "months", vacation_third),
+        severance_item(KEY_MULTA_FGTS, FGTS_FINE_PERCENT, "percent", fgts_fine),
+    ])
+}
+
+fn severance_item(key: &'static str, quantity: i64, unit: &'static str, amount: i64) -> SeveranceItem {
+    SeveranceItem {
+        key,
+        quantity,
+        unit,
+        amount,
+    }
+}
+
+pub fn severance(input: &SeveranceInput) -> CalcResult<SeveranceResult> {
+    let salary = check_amount("salary", input.salary)?;
+    let full_years = validate_severance_input(input)?;
     let notice = notice_days(full_years);
     let projected_end = input
         .dismissal
         .checked_add(notice.days())
         .ok()
         .ok_or(CalcError::new("dismissal", "period"))?;
-
-    // Balance of salary: days worked in the dismissal month, on a 30-day commercial month.
-    let salary_days = i64::from(input.dismissal.day()).min(NOTICE_BASE_DAYS);
-    let salary_balance = share(salary, salary_days, NOTICE_BASE_DAYS)?;
-
-    let notice_amount = share(salary, notice, NOTICE_BASE_DAYS)?;
-
-    // 13º avos run from admission (or 1 January) to the projected end of the notice. When the notice crosses into
-    // the next year, the dismissal year is counted up to 31 December and the next year's avos are added from 1 January.
-    let thirteenth_months = {
-        let mut months = 0;
-        let mut year = input.dismissal.year();
-        loop {
-            let year_start = Date::new(year, 1, 1).unwrap_or(projected_end);
-            let year_end = Date::new(year, 12, 31).unwrap_or(projected_end);
-            let from = if input.admission > year_start {
-                input.admission
-            } else {
-                year_start
-            };
-            let to = if projected_end < year_end {
-                projected_end
-            } else {
-                year_end
-            };
-            months += months_counted(from, to);
-            if year >= projected_end.year() {
-                break;
-            }
-            year += 1;
-        }
-        months
-    };
-    let thirteenth = share(salary, thirteenth_months, 12)?;
-
-    let vacation_start = add_months_clamped(input.admission, 12 * completed_years(input.admission, projected_end));
-    let vacation_months = months_counted(vacation_start, projected_end).min(12);
-    let vacation = share(salary, vacation_months, 12)?;
-    let vacation_third = div_round(i128::from(vacation), 3)
-        .and_then(|value| i64::try_from(value).ok())
-        .ok_or(CalcError::new("salary", "overflow"))?;
-
-    let fgts_fine = share(input.fgts_balance, FGTS_FINE_PERCENT, 100)?;
-
-    let items = vec![
-        SeveranceItem {
-            key: KEY_SALDO,
-            quantity: salary_days,
-            unit: "days",
-            amount: salary_balance,
-        },
-        SeveranceItem {
-            key: KEY_AVISO,
-            quantity: notice,
-            unit: "days",
-            amount: notice_amount,
-        },
-        SeveranceItem {
-            key: KEY_DECIMO,
-            quantity: thirteenth_months,
-            unit: "months",
-            amount: thirteenth,
-        },
-        SeveranceItem {
-            key: KEY_FERIAS,
-            quantity: vacation_months,
-            unit: "months",
-            amount: vacation,
-        },
-        SeveranceItem {
-            key: KEY_TERCO,
-            quantity: vacation_months,
-            unit: "months",
-            amount: vacation_third,
-        },
-        SeveranceItem {
-            key: KEY_MULTA_FGTS,
-            quantity: FGTS_FINE_PERCENT,
-            unit: "percent",
-            amount: fgts_fine,
-        },
-    ];
+    let period = service_period(input.admission, input.dismissal, projected_end);
+    let items = severance_items(salary, input.dismissal, input.fgts_balance, notice, &period)?;
     let total = items
         .iter()
         .try_fold(0_i64, |acc, item| acc.checked_add(item.amount))
@@ -226,9 +223,9 @@ pub fn severance(input: &SeveranceInput) -> CalcResult<SeveranceResult> {
         projected_end: iso_date(projected_end),
         full_years,
         notice_days: notice,
-        thirteenth_months,
-        vacation_period_start: iso_date(vacation_start),
-        vacation_months,
+        thirteenth_months: period.thirteenth_months,
+        vacation_period_start: iso_date(period.vacation_start),
+        vacation_months: period.vacation_months,
         fgts_balance: input.fgts_balance,
         items,
         total,

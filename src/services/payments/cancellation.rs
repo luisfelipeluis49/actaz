@@ -1,6 +1,6 @@
 use laravel::db;
 
-use super::{Connection, PaymentProvider, credentials, transition_charge_status_tx};
+use super::{Connection, Credentials, PaymentProvider, credentials, transition_charge_status_tx};
 
 pub async fn process_pending_cancellations<P: PaymentProvider>(provider: &P, limit: i64) -> laravel::Result<usize> {
     let ids = db::transaction(async |tx| {
@@ -22,53 +22,79 @@ pub async fn process_pending_cancellations<P: PaymentProvider>(provider: &P, lim
     .await?;
     let mut processed = 0;
     for (charge_id, claim_token) in ids {
-        let charge = db::query!("SELECT firm_id,connection_id,provider_charge_id,external_reference,status FROM finance_charges WHERE id={charge_id}")
-            .select_one_as::<(i64,i64,Option<String>,Option<String>,String)>().await?;
-        let Some((firm_id, connection_id, provider_charge_id, external_reference, status)) = charge else {
-            continue;
-        };
-        if status != "cancelamento_pendente" {
-            continue;
-        }
-        let connection = db::query!("SELECT id,public_id::text AS public_id,firm_id,provider,environment,credentials_encrypted,webhook_token_encrypted,settlement_account_id,provider_account_id,credential_version,status FROM payment_provider_connections WHERE firm_id={firm_id} AND id={connection_id}")
-            .select_one_as::<Connection>().await?;
-        let Some(connection) = connection else {
-            record_cancellation_failure(firm_id, charge_id, &claim_token, "connection_missing").await?;
-            continue;
-        };
-        let credentials = match credentials(&connection) {
-            Ok(credentials) => credentials,
-            Err(_) => {
-                record_cancellation_failure(firm_id, charge_id, &claim_token, "credential_error").await?;
-                continue;
-            }
-        };
-        let provider_charge_id = match provider_charge_id {
-            Some(id) => Some(id),
-            None => match external_reference.as_deref() {
-                Some(reference) => match provider.find_charge_by_reference(&credentials, reference).await {
-                    Ok(found) => found.map(|charge| charge.id),
-                    Err(_) => {
-                        record_cancellation_failure(firm_id, charge_id, &claim_token, "lookup_error").await?;
-                        continue;
-                    }
-                },
-                None => None,
-            },
-        };
-        if let Some(provider_charge_id) = provider_charge_id.as_deref() {
-            db::query!("UPDATE finance_charges SET provider_charge_id=COALESCE(provider_charge_id,{provider_charge_id}) WHERE firm_id={firm_id} AND id={charge_id} AND cancellation_claim_token={claim_token}::uuid AND status='cancelamento_pendente'")
-                .update().await?;
-            if provider.cancel_charge(&credentials, provider_charge_id).await.is_err() {
-                record_cancellation_failure(firm_id, charge_id, &claim_token, "provider_cancel_error").await?;
-                continue;
-            }
-        }
-        if complete_cancellation(firm_id, charge_id, &claim_token).await? {
+        if cancel_claimed_charge(provider, charge_id, &claim_token).await? {
             processed += 1;
         }
     }
     Ok(processed)
+}
+
+/// Cancels one claimed charge at the provider; returns whether the cancellation completed.
+async fn cancel_claimed_charge<P: PaymentProvider>(
+    provider: &P,
+    charge_id: i64,
+    claim_token: &str,
+) -> laravel::Result<bool> {
+    let charge = db::query!("SELECT firm_id,connection_id,provider_charge_id,external_reference,status FROM finance_charges WHERE id={charge_id}")
+        .select_one_as::<(i64,i64,Option<String>,Option<String>,String)>().await?;
+    let Some((firm_id, connection_id, provider_charge_id, external_reference, status)) = charge else {
+        return Ok(false);
+    };
+    if status != "cancelamento_pendente" {
+        return Ok(false);
+    }
+    let connection = db::query!("SELECT id,public_id::text AS public_id,firm_id,provider,environment,credentials_encrypted,webhook_token_encrypted,settlement_account_id,provider_account_id,credential_version,status FROM payment_provider_connections WHERE firm_id={firm_id} AND id={connection_id}")
+        .select_one_as::<Connection>().await?;
+    let Some(connection) = connection else {
+        record_cancellation_failure(firm_id, charge_id, claim_token, "connection_missing").await?;
+        return Ok(false);
+    };
+    let Ok(credentials) = credentials(&connection) else {
+        record_cancellation_failure(firm_id, charge_id, claim_token, "credential_error").await?;
+        return Ok(false);
+    };
+    let found = find_provider_charge_id(
+        provider,
+        &credentials,
+        provider_charge_id,
+        external_reference.as_deref(),
+    )
+    .await;
+    let provider_charge_id = match found {
+        Ok(id) => id,
+        Err(code) => {
+            record_cancellation_failure(firm_id, charge_id, claim_token, code).await?;
+            return Ok(false);
+        }
+    };
+    if let Some(provider_charge_id) = provider_charge_id.as_deref() {
+        db::query!("UPDATE finance_charges SET provider_charge_id=COALESCE(provider_charge_id,{provider_charge_id}) WHERE firm_id={firm_id} AND id={charge_id} AND cancellation_claim_token={claim_token}::uuid AND status='cancelamento_pendente'")
+            .update().await?;
+        if provider.cancel_charge(&credentials, provider_charge_id).await.is_err() {
+            record_cancellation_failure(firm_id, charge_id, claim_token, "provider_cancel_error").await?;
+            return Ok(false);
+        }
+    }
+    complete_cancellation(firm_id, charge_id, claim_token).await
+}
+
+/// The stored provider id, or the one found by external reference; `Err` carries the failure code.
+async fn find_provider_charge_id<P: PaymentProvider>(
+    provider: &P,
+    credentials: &Credentials,
+    provider_charge_id: Option<String>,
+    external_reference: Option<&str>,
+) -> Result<Option<String>, &'static str> {
+    if provider_charge_id.is_some() {
+        return Ok(provider_charge_id);
+    }
+    let Some(reference) = external_reference else {
+        return Ok(None);
+    };
+    match provider.find_charge_by_reference(credentials, reference).await {
+        Ok(found) => Ok(found.map(|charge| charge.id)),
+        Err(_) => Err("lookup_error"),
+    }
 }
 
 async fn record_cancellation_failure(
