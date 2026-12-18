@@ -93,7 +93,7 @@ async fn load_firm(firm_id: i64) -> laravel::Result<Firm> {
 }
 
 async fn load_contact(firm_id: i64, contact_id: i64) -> laravel::Result<Option<ExportedContact>> {
-    Ok(db::query!(
+    db::query!(
         "SELECT id, name, email, phone, contact_type, source, subject, description,
                 EXTRACT(EPOCH FROM privacy_acknowledged_at)::bigint AS privacy_acknowledged_at,
                 legal_basis,
@@ -102,11 +102,11 @@ async fn load_contact(firm_id: i64, contact_id: i64) -> laravel::Result<Option<E
          WHERE firm_id = {firm_id} AND id = {contact_id} AND anonymized_at IS NULL"
     )
     .select_one_as::<ExportedContact>()
-    .await?)
+    .await
 }
 
 async fn load_consents(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<ExportedConsent>> {
-    Ok(db::query!(
+    db::query!(
         "SELECT purpose, status, channel,
                 EXTRACT(EPOCH FROM recorded_at)::bigint AS recorded_at,
                 EXTRACT(EPOCH FROM revoked_at)::bigint AS revoked_at,
@@ -116,7 +116,7 @@ async fn load_consents(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<Exp
          ORDER BY recorded_at ASC, id ASC"
     )
     .select_as::<ExportedConsent>()
-    .await?)
+    .await
 }
 
 async fn load_interactions(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<ExportedInteraction>> {
@@ -141,7 +141,7 @@ async fn load_interactions(firm_id: i64, contact_id: i64) -> laravel::Result<Vec
 }
 
 async fn load_opportunities(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<ExportedOpportunity>> {
-    Ok(db::query!(
+    db::query!(
         "SELECT id, title, practice_area, status, loss_reason,
                 EXTRACT(EPOCH FROM created_at)::bigint AS created_at
          FROM opportunities
@@ -149,11 +149,11 @@ async fn load_opportunities(firm_id: i64, contact_id: i64) -> laravel::Result<Ve
          ORDER BY created_at ASC, id ASC"
     )
     .select_as::<ExportedOpportunity>()
-    .await?)
+    .await
 }
 
 async fn load_proposals(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<ExportedProposal>> {
-    Ok(db::query!(
+    db::query!(
         "SELECT p.id, p.opportunity_id, p.version, p.status, p.currency,
                 p.sent_on, p.valid_until, p.resolved_on,
                 EXTRACT(EPOCH FROM p.created_at)::bigint AS created_at
@@ -163,7 +163,7 @@ async fn load_proposals(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<Ex
          ORDER BY p.created_at ASC, p.id ASC"
     )
     .select_as::<ExportedProposal>()
-    .await?)
+    .await
 }
 
 async fn load_portal(firm_id: i64, contact_id: i64) -> laravel::Result<ExportedPortal> {
@@ -224,7 +224,7 @@ async fn load_document_requirements(
 // Sealed cases (is_sealed = TRUE), and sigiloso/confidencial cases and documents are strictly excluded
 // (ADR 0063 amendment, consistent with process monitoring, ADR 0073).
 async fn load_vault_documents(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<ExportedVaultDocument>> {
-    Ok(db::query!(
+    db::query!(
         "SELECT d.id, d.kind, d.lifecycle_state, d.current_version_number,
                 d.document_origin, d.digitized_at, d.digitization_document_type,
                 d.retention_ends_on, d.sha256,
@@ -238,11 +238,11 @@ async fn load_vault_documents(firm_id: i64, contact_id: i64) -> laravel::Result<
          ORDER BY d.id ASC"
     )
     .select_as::<ExportedVaultDocument>()
-    .await?)
+    .await
 }
 
 async fn load_document_generations(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<ExportedDocumentGeneration>> {
-    Ok(db::query!(
+    db::query!(
         "SELECT g.id, t.name AS template_name, v.version_number AS template_version,
                 g.vault_document_id, EXTRACT(EPOCH FROM g.created_at)::bigint AS created_at
          FROM document_generations g
@@ -254,12 +254,12 @@ async fn load_document_generations(firm_id: i64, contact_id: i64) -> laravel::Re
          ORDER BY g.id ASC"
     )
     .select_as::<ExportedDocumentGeneration>()
-    .await?)
+    .await
 }
 
 // Sealed and confidential cases and court credentials are strictly excluded.
 async fn load_legal_cases(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<ExportedLegalCase>> {
-    Ok(db::query!(
+    db::query!(
         "SELECT id, title, case_number, status, court, opened_on, closed_on,
                 outcome, outcome_at, outcome_amount_cents
          FROM legal_cases
@@ -268,7 +268,7 @@ async fn load_legal_cases(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<
          ORDER BY id ASC"
     )
     .select_as::<ExportedLegalCase>()
-    .await?)
+    .await
 }
 
 async fn load_obligations(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<ExportedObligation>> {
