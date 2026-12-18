@@ -1,17 +1,14 @@
 use app::models::{ChannelCaptureEntry, Contact};
-use app::services::channel_capture::{self, CaptureChannel, CapturePayload, CaptureSender, MatchedBy};
+use app::services::channel_capture::{self, CaptureChannel, CaptureOutcome, CapturePayload, CaptureSender, MatchedBy};
 use app::services::crm_reports::{self, RawFilters};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
 use super::seed_firm_and_users;
 
-#[laravel::test]
-async fn captures_all_five_channels_and_reports_per_channel(_: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _) = seed_firm_and_users().await?;
-
+async fn capture_staff_manual_lead(firm_id: i64, admin_id: i64) -> laravel::Result<()> {
     let manual = channel_capture::capture(
-        firm.id,
+        firm_id,
         CaptureChannel::Manual,
         CaptureSender {
             name: Some("Manual Lead".to_owned()),
@@ -21,15 +18,18 @@ async fn captures_all_five_channels_and_reports_per_channel(_: Application) -> l
         },
         CapturePayload {
             entry_point: Some("staff_triage".to_owned()),
-            actor_user_id: Some(admin.id),
+            actor_user_id: Some(admin_id),
             ..Default::default()
         },
     )
     .await?;
     assert!(manual.created_contact);
+    Ok(())
+}
 
+async fn capture_website_form_lead(firm_id: i64) -> laravel::Result<()> {
     let web_form = channel_capture::capture(
-        firm.id,
+        firm_id,
         CaptureChannel::WebsiteForm,
         CaptureSender {
             name: Some("Form Lead".to_owned()),
@@ -45,9 +45,12 @@ async fn captures_all_five_channels_and_reports_per_channel(_: Application) -> l
     )
     .await?;
     assert!(web_form.created_contact);
+    Ok(())
+}
 
+async fn capture_chatbot_lead(firm_id: i64) -> laravel::Result<()> {
     let chatbot = channel_capture::capture(
-        firm.id,
+        firm_id,
         CaptureChannel::WebsiteChatbot,
         CaptureSender {
             name: Some("Chatbot Lead".to_owned()),
@@ -63,9 +66,12 @@ async fn captures_all_five_channels_and_reports_per_channel(_: Application) -> l
     )
     .await?;
     assert!(chatbot.created_contact);
+    Ok(())
+}
 
+async fn capture_whatsapp_lead(firm_id: i64) -> laravel::Result<()> {
     let wa = channel_capture::capture(
-        firm.id,
+        firm_id,
         CaptureChannel::Whatsapp,
         CaptureSender {
             name: Some("WhatsApp Lead".to_owned()),
@@ -81,9 +87,12 @@ async fn captures_all_five_channels_and_reports_per_channel(_: Application) -> l
     )
     .await?;
     assert!(wa.created_contact);
+    Ok(())
+}
 
+async fn capture_portal_request(firm_id: i64) -> laravel::Result<()> {
     let portal_client = create!(Contact {
-        firm_id: firm.id,
+        firm_id,
         contact_type: "client",
         is_company: false,
         status: "converted",
@@ -93,7 +102,7 @@ async fn captures_all_five_channels_and_reports_per_channel(_: Application) -> l
     })
     .await?;
     let portal = channel_capture::capture(
-        firm.id,
+        firm_id,
         CaptureChannel::ClientPortal,
         CaptureSender {
             contact_id: Some(portal_client.id),
@@ -113,7 +122,10 @@ async fn captures_all_five_channels_and_reports_per_channel(_: Application) -> l
     assert!(!portal.created_contact);
     assert_eq!(portal.matched_by, Some(MatchedBy::ContactId));
     assert!(portal.interaction_id.is_some());
+    Ok(())
+}
 
+async fn assert_channels_reported(firm_id: i64) -> laravel::Result<()> {
     let current = crm_reports::current_month()?;
     let filters = crm_reports::parse_filters(
         &RawFilters {
@@ -125,22 +137,32 @@ async fn captures_all_five_channels_and_reports_per_channel(_: Application) -> l
         current,
     )
     .unwrap();
-    let summary = crm_reports::summary(firm.id, &filters).await?;
+    let summary = crm_reports::summary(firm_id, &filters).await?;
     let channels: Vec<_> = summary.by_channel.iter().filter_map(|r| r.channel.as_deref()).collect();
     assert!(channels.contains(&"manual"));
     assert!(channels.contains(&"website_form"));
     assert!(channels.contains(&"website_chatbot"));
     assert!(channels.contains(&"whatsapp"));
-
     Ok(())
 }
 
 #[laravel::test]
-async fn matches_by_email_phone_document_and_never_by_name_alone(_: Application) -> laravel::Result<()> {
+async fn captures_all_five_channels_and_reports_per_channel(_: Application) -> laravel::Result<()> {
     let (firm, admin, _, _) = seed_firm_and_users().await?;
 
+    capture_staff_manual_lead(firm.id, admin.id).await?;
+    capture_website_form_lead(firm.id).await?;
+    capture_chatbot_lead(firm.id).await?;
+    capture_whatsapp_lead(firm.id).await?;
+    capture_portal_request(firm.id).await?;
+    assert_channels_reported(firm.id).await?;
+
+    Ok(())
+}
+
+async fn seed_maria_contact(firm_id: i64) -> laravel::Result<i64> {
     let first = channel_capture::capture(
-        firm.id,
+        firm_id,
         CaptureChannel::WebsiteForm,
         CaptureSender {
             name: Some("Maria Silva".to_owned()),
@@ -157,10 +179,19 @@ async fn matches_by_email_phone_document_and_never_by_name_alone(_: Application)
     )
     .await?;
     assert!(first.created_contact);
+    Ok(first.contact_id)
+}
 
+fn assert_existing_match(outcome: &CaptureOutcome, contact_id: i64, matched_by: MatchedBy) {
+    assert!(!outcome.created_contact);
+    assert_eq!(outcome.contact_id, contact_id);
+    assert_eq!(outcome.matched_by, Some(matched_by));
+}
+
+async fn assert_same_name_does_not_match(firm_id: i64, existing_contact_id: i64) -> laravel::Result<()> {
     // Same name only -> must NOT match!
     let name_only = channel_capture::capture(
-        firm.id,
+        firm_id,
         CaptureChannel::WebsiteForm,
         CaptureSender {
             name: Some("Maria Silva".to_owned()),
@@ -173,11 +204,14 @@ async fn matches_by_email_phone_document_and_never_by_name_alone(_: Application)
     )
     .await?;
     assert!(name_only.created_contact);
-    assert_ne!(name_only.contact_id, first.contact_id);
+    assert_ne!(name_only.contact_id, existing_contact_id);
+    Ok(())
+}
 
+async fn assert_matches_by_document(firm_id: i64, admin_id: i64, contact_id: i64) -> laravel::Result<()> {
     // Match by document (CPF) via verified staff entry
     let by_doc = channel_capture::capture(
-        firm.id,
+        firm_id,
         CaptureChannel::Manual,
         CaptureSender {
             name: Some("Outra Pessoa".to_owned()),
@@ -185,18 +219,19 @@ async fn matches_by_email_phone_document_and_never_by_name_alone(_: Application)
             ..Default::default()
         },
         CapturePayload {
-            actor_user_id: Some(admin.id),
+            actor_user_id: Some(admin_id),
             ..Default::default()
         },
     )
     .await?;
-    assert!(!by_doc.created_contact);
-    assert_eq!(by_doc.contact_id, first.contact_id);
-    assert_eq!(by_doc.matched_by, Some(MatchedBy::Document));
+    assert_existing_match(&by_doc, contact_id, MatchedBy::Document);
+    Ok(())
+}
 
+async fn assert_matches_by_phone(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
     // Match by normalized phone (verified WhatsApp sender)
     let by_phone = channel_capture::capture(
-        firm.id,
+        firm_id,
         CaptureChannel::Whatsapp,
         CaptureSender {
             phone: Some("+55 (11) 97777-6666".to_owned()),
@@ -209,13 +244,14 @@ async fn matches_by_email_phone_document_and_never_by_name_alone(_: Application)
         },
     )
     .await?;
-    assert!(!by_phone.created_contact);
-    assert_eq!(by_phone.contact_id, first.contact_id);
-    assert_eq!(by_phone.matched_by, Some(MatchedBy::Phone));
+    assert_existing_match(&by_phone, contact_id, MatchedBy::Phone);
+    Ok(())
+}
 
+async fn assert_matches_by_email(firm_id: i64, admin_id: i64, contact_id: i64) -> laravel::Result<()> {
     // Match by verified email (staff manual entry)
     let by_email = channel_capture::capture(
-        firm.id,
+        firm_id,
         CaptureChannel::Manual,
         CaptureSender {
             email: Some("MARIA@example.test".to_owned()),
@@ -223,24 +259,31 @@ async fn matches_by_email_phone_document_and_never_by_name_alone(_: Application)
             ..Default::default()
         },
         CapturePayload {
-            actor_user_id: Some(admin.id),
+            actor_user_id: Some(admin_id),
             ..Default::default()
         },
     )
     .await?;
-    assert!(!by_email.created_contact);
-    assert_eq!(by_email.contact_id, first.contact_id);
-    assert_eq!(by_email.matched_by, Some(MatchedBy::Email));
-
+    assert_existing_match(&by_email, contact_id, MatchedBy::Email);
     Ok(())
 }
 
 #[laravel::test]
-async fn ambiguous_match_flags_potential_duplicate_without_auto_merge(_: Application) -> laravel::Result<()> {
+async fn matches_by_email_phone_document_and_never_by_name_alone(_: Application) -> laravel::Result<()> {
     let (firm, admin, _, _) = seed_firm_and_users().await?;
 
+    let contact_id = seed_maria_contact(firm.id).await?;
+    assert_same_name_does_not_match(firm.id, contact_id).await?;
+    assert_matches_by_document(firm.id, admin.id, contact_id).await?;
+    assert_matches_by_phone(firm.id, contact_id).await?;
+    assert_matches_by_email(firm.id, admin.id, contact_id).await?;
+
+    Ok(())
+}
+
+async fn seed_duplicate_contacts(firm_id: i64) -> laravel::Result<(Contact, Contact)> {
     let c1 = create!(Contact {
-        firm_id: firm.id,
+        firm_id,
         contact_type: "lead",
         is_company: false,
         status: "new",
@@ -250,7 +293,7 @@ async fn ambiguous_match_flags_potential_duplicate_without_auto_merge(_: Applica
     })
     .await?;
     let c2 = create!(Contact {
-        firm_id: firm.id,
+        firm_id,
         contact_type: "lead",
         is_company: false,
         status: "new",
@@ -259,6 +302,13 @@ async fn ambiguous_match_flags_potential_duplicate_without_auto_merge(_: Applica
         email: Some("dup@example.test".to_owned()),
     })
     .await?;
+    Ok((c1, c2))
+}
+
+#[laravel::test]
+async fn ambiguous_match_flags_potential_duplicate_without_auto_merge(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _) = seed_firm_and_users().await?;
+    let (c1, c2) = seed_duplicate_contacts(firm.id).await?;
 
     let outcome = channel_capture::capture(
         firm.id,

@@ -1,7 +1,7 @@
-use super::{ScriptedProvider, app_with_gemini, completion, enable_erp_ai, setup_firm_and_admin};
+use super::{ScriptedProvider, app_with_gemini, case_tool_call, completion, enable_erp_ai, setup_firm_and_admin};
 use app::models::{
     AgentMessageRecord, AgentProposal, AgentRun, AgentSession, AgentSubtask, AgentToolCall, AgentToolCallCase,
-    FirmMemory, LegalCase,
+    FirmMemory, LegalCase, User,
 };
 use app::services::agent_runtime::tools::execute_tool;
 use app::services::agent_runtime::{RuntimeBudgets, SubagentType, execute_run_with_budgets};
@@ -10,52 +10,99 @@ use laravel::db;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel::time::civil;
-use serde_json::json;
 
-#[laravel::test]
-async fn erasure_and_sealing_scrub_runs_that_touched_case_via_tool_calls(_: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup_firm_and_admin().await?;
+/// A completed run of a general session (`legal_case_id = None`) with the given texts.
+async fn seed_general_run(
+    (firm_id, user_id): (i64, i64),
+    (session_title, prompt, answer): (&str, &str, Option<String>),
+    tokens_used: i64,
+) -> laravel::Result<(AgentSession, AgentRun)> {
+    let session = create!(AgentSession {
+        firm_id: firm_id,
+        user_id: user_id,
+        legal_case_id: None,
+        title_encrypted: session_title.to_string(),
+    })
+    .await?;
+    let run = create!(AgentRun {
+        firm_id: firm_id,
+        session_id: session.id,
+        user_id: user_id,
+        legal_case_id: None,
+        status: "completed".to_string(),
+        prompt_encrypted: prompt.to_string(),
+        answer_encrypted: answer,
+        token_budget: 10_000,
+        tokens_used: tokens_used,
+    })
+    .await?;
+    Ok((session, run))
+}
 
-    // 1. Sealing a case scrubs an unlinked run (`legal_case_id = None`) that touched it via tool call.
+async fn seed_done_subtask(
+    firm_id: i64,
+    run_id: i64,
+    objective: &str,
+    output: Option<String>,
+) -> laravel::Result<AgentSubtask> {
+    create!(AgentSubtask {
+        firm_id: firm_id,
+        run_id: run_id,
+        agent_type: "processo".to_string(),
+        status: "done".to_string(),
+        objective_encrypted: objective.to_string(),
+        output_encrypted: output,
+        steps_used: 1,
+        tokens_used: 10,
+    })
+    .await
+}
+
+/// The `processo` agent reads the case summary, which links the run to the case.
+async fn read_case_summary(
+    admin: &User,
+    (firm_id, run_id, subtask_id): (i64, i64, i64),
+    case_id: i64,
+    call_id: &str,
+) -> laravel::Result<()> {
+    execute_tool(
+        admin,
+        firm_id,
+        run_id,
+        subtask_id,
+        SubagentType::Processo,
+        None,
+        &FakeLlmProvider,
+        "gemini-embedding-001",
+        &case_tool_call(call_id, "get_case_summary", case_id),
+    )
+    .await?;
+    Ok(())
+}
+
+/// Sealing a case scrubs an unlinked run (`legal_case_id = None`) that touched it via tool call.
+async fn assert_sealing_scrubs_unlinked_run(firm_id: i64, admin: &User) -> laravel::Result<()> {
     let mut case_to_seal = create!(LegalCase::factory() {
-        firm_id: firm.id,
+        firm_id: firm_id,
         title: "Processo Para Sigilo Posterior",
         responsible_user_id: Some(admin.id),
     })
     .await?;
-
-    let unlinked_session = create!(AgentSession {
-        firm_id: firm.id,
-        user_id: admin.id,
-        legal_case_id: None,
-        title_encrypted: "Sessão geral sem processo vinculado".to_string(),
-    })
-    .await?;
-    let unlinked_run = create!(AgentRun {
-        firm_id: firm.id,
-        session_id: unlinked_session.id,
-        user_id: admin.id,
-        legal_case_id: None,
-        status: "completed".to_string(),
-        prompt_encrypted: "Resuma o processo citado".to_string(),
-        answer_encrypted: Some(format!("Resumo [processo:{}]", case_to_seal.id)),
-        token_budget: 10_000,
-        tokens_used: 30,
-    })
-    .await?;
-    let unlinked_subtask = create!(AgentSubtask {
-        firm_id: firm.id,
-        run_id: unlinked_run.id,
-        agent_type: "processo".to_string(),
-        status: "done".to_string(),
-        objective_encrypted: "Consultar processo".to_string(),
-        output_encrypted: Some("Dados do processo".to_string()),
-        steps_used: 1,
-        tokens_used: 10,
-    })
+    let texts = (
+        "Sessão geral sem processo vinculado",
+        "Resuma o processo citado",
+        Some(format!("Resumo [processo:{}]", case_to_seal.id)),
+    );
+    let (unlinked_session, unlinked_run) = seed_general_run((firm_id, admin.id), texts, 30).await?;
+    let unlinked_subtask = seed_done_subtask(
+        firm_id,
+        unlinked_run.id,
+        "Consultar processo",
+        Some("Dados do processo".to_string()),
+    )
     .await?;
     let unlinked_msg = create!(AgentMessageRecord {
-        firm_id: firm.id,
+        firm_id: firm_id,
         session_id: unlinked_session.id,
         run_id: unlinked_run.id,
         subtask_id: Some(unlinked_subtask.id),
@@ -64,41 +111,9 @@ async fn erasure_and_sealing_scrub_runs_that_touched_case_via_tool_calls(_: Appl
         created_at: laravel::now().timestamp(),
     })
     .await?;
-
-    let provider = FakeLlmProvider;
-    execute_tool(
-        &admin,
-        firm.id,
-        unlinked_run.id,
-        unlinked_subtask.id,
-        SubagentType::Processo,
-        None,
-        &provider,
-        "gemini-embedding-001",
-        &ToolCall {
-            id: "seal-tc-1".to_string(),
-            name: "get_case_summary".to_string(),
-            arguments: json!({ "legal_case_id": case_to_seal.id }),
-        },
-    )
-    .await?;
-
-    let linked_rows = AgentToolCallCase::query()
-        .filter(AgentToolCallCase::run_id.eq(unlinked_run.id) & AgentToolCallCase::legal_case_id.eq(case_to_seal.id))
-        .get()
-        .await?;
-    assert_eq!(linked_rows.len(), 1);
-
-    let cid = case_to_seal.id;
-    let rid = unlinked_run.id;
-    let plain_update_case_link =
-        db::query!("UPDATE agent_tool_call_cases SET legal_case_id = {cid} WHERE run_id = {rid}")
-            .update()
-            .await;
-    assert!(
-        plain_update_case_link.is_err(),
-        "agent_tool_call_cases must reject plain UPDATE via append-only trigger"
-    );
+    let ids = (firm_id, unlinked_run.id, unlinked_subtask.id);
+    read_case_summary(admin, ids, case_to_seal.id, "seal-tc-1").await?;
+    assert_tool_call_case_link_is_append_only(unlinked_run.id, case_to_seal.id).await?;
 
     let text_before_seal = case_to_seal.text();
     case_to_seal.write_text(text_before_seal, true).await?;
@@ -110,65 +125,59 @@ async fn erasure_and_sealing_scrub_runs_that_touched_case_via_tool_calls(_: Appl
     assert_eq!(sealed_msg.content_encrypted.as_str(), "[sigiloso]");
     let sealed_session = AgentSession::find_or_fail(unlinked_session.id).await?;
     assert_eq!(sealed_session.title_encrypted.as_str(), "[sigiloso]");
-    let sealed_tcs = AgentToolCall::query()
-        .filter(AgentToolCall::run_id.eq(unlinked_run.id))
+    assert_single_tool_call_scrubbed(unlinked_run.id).await
+}
+
+async fn assert_tool_call_case_link_is_append_only(run_id: i64, case_id: i64) -> laravel::Result<()> {
+    let linked_rows = AgentToolCallCase::query()
+        .filter(AgentToolCallCase::run_id.eq(run_id) & AgentToolCallCase::legal_case_id.eq(case_id))
         .get()
         .await?;
-    assert_eq!(sealed_tcs.len(), 1);
-    assert!(sealed_tcs[0].result_encrypted.is_none());
+    assert_eq!(linked_rows.len(), 1);
 
-    // 2. Case erasure (`retention::purge_case`) also scrubs unlinked runs that touched the case via tool calls.
+    let plain_update_case_link =
+        db::query!("UPDATE agent_tool_call_cases SET legal_case_id = {case_id} WHERE run_id = {run_id}")
+            .update()
+            .await;
+    assert!(
+        plain_update_case_link.is_err(),
+        "agent_tool_call_cases must reject plain UPDATE via append-only trigger"
+    );
+    Ok(())
+}
+
+async fn assert_single_tool_call_scrubbed(run_id: i64) -> laravel::Result<()> {
+    let tool_calls = AgentToolCall::query()
+        .filter(AgentToolCall::run_id.eq(run_id))
+        .get()
+        .await?;
+    assert_eq!(tool_calls.len(), 1);
+    assert!(tool_calls[0].result_encrypted.is_none());
+    Ok(())
+}
+
+/// Case erasure (`retention::purge_case`) also scrubs unlinked runs that touched the case via tool calls.
+async fn assert_purge_scrubs_unlinked_run(firm_id: i64, admin: &User) -> laravel::Result<()> {
     let archived_case = create!(LegalCase::factory() {
-        firm_id: firm.id,
+        firm_id: firm_id,
         title: "Processo Arquivado Para Eliminação",
         status: "archived",
         closed_on: Some(civil::date(2019, 1, 10)),
         responsible_user_id: Some(admin.id),
     })
     .await?;
-    let erase_session = create!(AgentSession {
-        firm_id: firm.id,
-        user_id: admin.id,
-        legal_case_id: None,
-        title_encrypted: "Sessão geral que tocou processo arquivado".to_string(),
-    })
-    .await?;
-    let erase_run = create!(AgentRun {
-        firm_id: firm.id,
-        session_id: erase_session.id,
-        user_id: admin.id,
-        legal_case_id: None,
-        status: "completed".to_string(),
-        prompt_encrypted: "Prompt do processo arquivado".to_string(),
-        answer_encrypted: Some("Resposta do processo arquivado".to_string()),
-        token_budget: 10_000,
-        tokens_used: 25,
-    })
-    .await?;
-    let erase_subtask = create!(AgentSubtask {
-        firm_id: firm.id,
-        run_id: erase_run.id,
-        agent_type: "processo".to_string(),
-        status: "done".to_string(),
-        objective_encrypted: "Ler arquivado".to_string(),
-        steps_used: 1,
-        tokens_used: 10,
-    })
-    .await?;
-    execute_tool(
-        &admin,
-        firm.id,
-        erase_run.id,
-        erase_subtask.id,
-        SubagentType::Processo,
-        None,
-        &provider,
-        "gemini-embedding-001",
-        &ToolCall {
-            id: "erase-tc-1".to_string(),
-            name: "get_case_summary".to_string(),
-            arguments: json!({ "legal_case_id": archived_case.id }),
-        },
+    let texts = (
+        "Sessão geral que tocou processo arquivado",
+        "Prompt do processo arquivado",
+        Some("Resposta do processo arquivado".to_string()),
+    );
+    let (_, erase_run) = seed_general_run((firm_id, admin.id), texts, 25).await?;
+    let erase_subtask = seed_done_subtask(firm_id, erase_run.id, "Ler arquivado", None).await?;
+    read_case_summary(
+        admin,
+        (firm_id, erase_run.id, erase_subtask.id),
+        archived_case.id,
+        "erase-tc-1",
     )
     .await?;
 
@@ -177,14 +186,14 @@ async fn erasure_and_sealing_scrub_runs_that_touched_case_via_tool_calls(_: Appl
     let purged_run = AgentRun::find_or_fail(erase_run.id).await?;
     assert_eq!(purged_run.prompt_encrypted.as_str(), "[eliminado]");
     assert!(purged_run.answer_encrypted.is_none());
-    let purged_tcs = AgentToolCall::query()
-        .filter(AgentToolCall::run_id.eq(erase_run.id))
-        .get()
-        .await?;
-    assert_eq!(purged_tcs.len(), 1);
-    assert!(purged_tcs[0].result_encrypted.is_none());
+    assert_single_tool_call_scrubbed(erase_run.id).await
+}
 
-    Ok(())
+#[laravel::test]
+async fn erasure_and_sealing_scrub_runs_that_touched_case_via_tool_calls(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup_firm_and_admin().await?;
+    assert_sealing_scrubs_unlinked_run(firm.id, &admin).await?;
+    assert_purge_scrubs_unlinked_run(firm.id, &admin).await
 }
 
 #[laravel::test(app = app_with_gemini)]
@@ -203,34 +212,9 @@ async fn case_erasure_scrubs_proposals_linked_directly_to_case_in_general_sessio
     .await?;
 
     // General session and run (`legal_case_id: None`) that proposed an action for `old_case`.
-    let session = create!(AgentSession {
-        firm_id: firm.id,
-        user_id: admin.id,
-        legal_case_id: None,
-        title_encrypted: "Sessão geral".to_string(),
-    })
-    .await?;
-    let run = create!(AgentRun {
-        firm_id: firm.id,
-        session_id: session.id,
-        user_id: admin.id,
-        legal_case_id: None,
-        status: "completed".to_string(),
-        prompt_encrypted: "Propor para o caso".to_string(),
-        token_budget: 10_000,
-        tokens_used: 0,
-    })
-    .await?;
-    let subtask = create!(AgentSubtask {
-        firm_id: firm.id,
-        run_id: run.id,
-        agent_type: "processo".to_string(),
-        status: "done".to_string(),
-        objective_encrypted: "Propor".to_string(),
-        steps_used: 1,
-        tokens_used: 10,
-    })
-    .await?;
+    let texts = ("Sessão geral", "Propor para o caso", None);
+    let (session, run) = seed_general_run((firm.id, admin.id), texts, 0).await?;
+    let subtask = seed_done_subtask(firm.id, run.id, "Propor", None).await?;
     let proposal = create!(AgentProposal {
         firm_id: firm.id,
         session_id: session.id,
@@ -256,24 +240,19 @@ async fn case_erasure_scrubs_proposals_linked_directly_to_case_in_general_sessio
     Ok(())
 }
 
-#[laravel::test(app = app_with_gemini)]
-async fn unlinked_rag_hit_records_source_touch_and_scrubs_run_on_source_delete(
-    app: Application,
-) -> laravel::Result<()> {
-    let (mut firm, admin, _) = setup_firm_and_admin().await?;
-    enable_erp_ai(&mut firm, &admin).await?;
-
+/// An approved firm memory without a case, indexed for RAG.
+async fn seed_indexed_memory(firm_id: i64, admin_id: i64) -> laravel::Result<FirmMemory> {
     let now = laravel::now().timestamp();
     let mem = create!(FirmMemory {
-        firm_id: firm.id,
-        user_id: Some(admin.id),
+        firm_id: firm_id,
+        user_id: Some(admin_id),
         legal_case_id: None::<i64>,
         scope: app::models::firm_memory::SCOPE_FIRM.to_string(),
         status: app::models::firm_memory::STATUS_APPROVED.to_string(),
         title_encrypted: "Nota sem caso".to_string(),
         content_encrypted: "Segredo comercial sem processo vinculado.".to_string(),
         proposed_by_agent: None::<String>,
-        approved_by_id: Some(admin.id),
+        approved_by_id: Some(admin_id),
         approved_at: Some(now),
         created_at: now,
         updated_at: now,
@@ -281,11 +260,14 @@ async fn unlinked_rag_hit_records_source_touch_and_scrubs_run_on_source_delete(
     .await?;
     let provider_embed = app::services::agents::FakeLlmProvider;
     assert_eq!(
-        app::services::rag::index_firm_memory(firm.id, mem.id, &provider_embed, "gemini-embedding-001", 1536).await?,
+        app::services::rag::index_firm_memory(firm_id, mem.id, &provider_embed, "gemini-embedding-001", 1536).await?,
         1
     );
+    Ok(mem)
+}
 
-    let scripted = ScriptedProvider::new(vec![
+fn memory_search_provider(memory_id: i64) -> ScriptedProvider {
+    ScriptedProvider::new(vec![
         // Orchestrator
         completion(
             r#"{"subtasks":[{"agent_type":"processo","objective":"Buscar nota"}]}"#,
@@ -308,20 +290,27 @@ async fn unlinked_rag_hit_records_source_touch_and_scrubs_run_on_source_delete(
             "req-2",
         ),
         // Subtask finishes
-        completion(&format!("Encontrado [memoria:{}]", mem.id), vec![], 20, "req-3"),
+        completion(&format!("Encontrado [memoria:{memory_id}]"), vec![], 20, "req-3"),
         // Synthesiser
-        completion(&format!("Resumo com citação [memoria:{}]", mem.id), vec![], 20, "req-4"),
-    ]);
+        completion(
+            &format!("Resumo com citação [memoria:{memory_id}]"),
+            vec![],
+            20,
+            "req-4",
+        ),
+    ])
+}
 
+async fn run_memory_search(firm_id: i64, admin: &User, memory_id: i64) -> laravel::Result<AgentRun> {
     let session = create!(AgentSession {
-        firm_id: firm.id,
+        firm_id: firm_id,
         user_id: admin.id,
         legal_case_id: None::<i64>,
         title_encrypted: "Sessão RAG sem caso".to_string(),
     })
     .await?;
     let run = create!(AgentRun {
-        firm_id: firm.id,
+        firm_id: firm_id,
         session_id: session.id,
         user_id: admin.id,
         legal_case_id: None::<i64>,
@@ -331,14 +320,25 @@ async fn unlinked_rag_hit_records_source_touch_and_scrubs_run_on_source_delete(
         tokens_used: 0,
     })
     .await?;
-
-    let finished = Box::pin(execute_run_with_budgets(
+    let scripted = memory_search_provider(memory_id);
+    Box::pin(execute_run_with_budgets(
         &scripted,
-        &admin,
+        admin,
         run,
         RuntimeBudgets::default(),
     ))
-    .await?;
+    .await
+}
+
+#[laravel::test(app = app_with_gemini)]
+async fn unlinked_rag_hit_records_source_touch_and_scrubs_run_on_source_delete(
+    app: Application,
+) -> laravel::Result<()> {
+    let (mut firm, admin, _) = setup_firm_and_admin().await?;
+    enable_erp_ai(&mut firm, &admin).await?;
+    let mem = seed_indexed_memory(firm.id, admin.id).await?;
+
+    let finished = run_memory_search(firm.id, &admin, mem.id).await?;
     assert_eq!(finished.status, "completed");
 
     let source_touches: i64 = db::query!(

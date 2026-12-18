@@ -1,9 +1,11 @@
-use super::{ScriptedProvider, completion, enable_erp_ai, setup_firm_and_admin};
-use app::models::{AgentRun, AgentSession, AgentSubtask, AgentToolCall, LegalCase};
+use super::{
+    ScriptedProvider, case_tool_call, completion, enable_erp_ai, has_tool_result, queued_run, setup_firm_and_admin,
+    system_prompt,
+};
+use app::models::{AgentRun, AgentSession, AgentSubtask, AgentToolCall, LegalCase, User};
 use app::services::agent_runtime::{RuntimeBudgets, StoredCitations, execute_run_with_budgets};
 use app::services::agents::{
-    AgentCompletion, AgentTurn, BoxFuture, CompletionRequest, Embedding, EmbeddingRequest, LlmError, LlmProvider,
-    MessageRole, ToolCall,
+    AgentCompletion, BoxFuture, CompletionRequest, Embedding, EmbeddingRequest, LlmError, LlmProvider,
 };
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -11,38 +13,84 @@ use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-#[laravel::test]
-async fn semaphore_cap_time_budget_and_exact_citations_work(_: Application) -> laravel::Result<()> {
-    let (mut firm, admin, _) = setup_firm_and_admin().await?;
-    enable_erp_ai(&mut firm, &admin).await?;
-    let case_12 = create!(LegalCase::factory() {
-        firm_id: firm.id,
-        title: "Caso Doze".to_string(),
-    })
-    .await?;
+struct SemaphoreProbeProvider {
+    plan_json: String,
+    case_id: i64,
+    active: AtomicUsize,
+    max_active: AtomicUsize,
+}
 
-    let session = create!(AgentSession {
-        firm_id: firm.id,
-        user_id: admin.id,
-        legal_case_id: Some(case_12.id),
-        title_encrypted: "Concorrência".to_string(),
-    })
-    .await?;
+impl SemaphoreProbeProvider {
+    fn new(plan_json: String, case_id: i64) -> Self {
+        Self {
+            plan_json,
+            case_id,
+            active: AtomicUsize::new(0),
+            max_active: AtomicUsize::new(0),
+        }
+    }
 
-    // 1. Semaphore cap = 2 with 4 subtasks: max_active must reach 2 and never exceed 2.
-    let run_sem = create!(AgentRun {
-        firm_id: firm.id,
-        session_id: session.id,
-        user_id: admin.id,
-        legal_case_id: Some(case_12.id),
-        status: "queued".to_string(),
-        prompt_encrypted: "4 subtarefas".to_string(),
-        token_budget: 100_000,
-        tokens_used: 0,
-    })
-    .await?;
+    /// Records how many subagent calls are in flight at once.
+    async fn track_concurrency(&self) {
+        let cur = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+        self.max_active.fetch_max(cur, Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        self.active.fetch_sub(1, Ordering::SeqCst);
+    }
 
-    let plan_4 = json!({
+    async fn reply(&self, sys: &str, has_tool: bool) -> Result<AgentCompletion, LlmError> {
+        if sys.contains("orquestrador") {
+            return completion(&self.plan_json, vec![], 10, "o1");
+        }
+        if sys.contains("agente especializado") {
+            self.track_concurrency().await;
+            if sys.contains("especializado em Processos") && !has_tool {
+                let call = case_tool_call("c-12", "get_case_summary", self.case_id);
+                return completion("", vec![call], 10, "sub-tool");
+            }
+            return completion("ok", vec![], 10, "sub-done");
+        }
+        // Synthesiser mentions `processo:1` (unbracketed substring) without `[processo:12]`
+        // and includes `[sem fonte vinculada]`, so citations must be empty and `has_uncited_claims` true.
+        completion(
+            &format!(
+                "Referência parcial processo:{} [sem fonte vinculada]",
+                self.case_id / 10
+            ),
+            vec![],
+            10,
+            "synth",
+        )
+    }
+}
+
+impl LlmProvider for SemaphoreProbeProvider {
+    fn complete<'a>(&'a self, request: &'a CompletionRequest) -> BoxFuture<'a, Result<AgentCompletion, LlmError>> {
+        Box::pin(self.reply(system_prompt(request), has_tool_result(request)))
+    }
+
+    fn embed<'a>(&'a self, _request: &'a EmbeddingRequest) -> BoxFuture<'a, Result<Embedding, LlmError>> {
+        Box::pin(async { Err(LlmError::NotConfigured) })
+    }
+}
+
+struct SlowProvider;
+
+impl LlmProvider for SlowProvider {
+    fn complete<'a>(&'a self, _request: &'a CompletionRequest) -> BoxFuture<'a, Result<AgentCompletion, LlmError>> {
+        Box::pin(async {
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            completion("tarde", vec![], 10, "slow")
+        })
+    }
+
+    fn embed<'a>(&'a self, _request: &'a EmbeddingRequest) -> BoxFuture<'a, Result<Embedding, LlmError>> {
+        Box::pin(async { Err(LlmError::NotConfigured) })
+    }
+}
+
+fn four_subtask_plan() -> String {
+    json!({
         "subtasks": [
             { "agent_type": "processo", "objective": "S1" },
             { "agent_type": "prazos", "objective": "S2" },
@@ -50,77 +98,16 @@ async fn semaphore_cap_time_budget_and_exact_citations_work(_: Application) -> l
             { "agent_type": "documentos", "objective": "S4" }
         ]
     })
-    .to_string();
+    .to_string()
+}
 
-    struct SemaphoreProbeProvider {
-        plan_json: String,
-        case_id: i64,
-        active: AtomicUsize,
-        max_active: AtomicUsize,
-    }
-    impl LlmProvider for SemaphoreProbeProvider {
-        fn complete<'a>(&'a self, request: &'a CompletionRequest) -> BoxFuture<'a, Result<AgentCompletion, LlmError>> {
-            let sys = request
-                .turns
-                .iter()
-                .find_map(|t| match t {
-                    AgentTurn::Message(m) if m.role == MessageRole::System => Some(m.content.as_str()),
-                    _ => None,
-                })
-                .unwrap_or("");
-            let has_tool = request.turns.iter().any(|t| matches!(t, AgentTurn::ToolResult { .. }));
-            let is_subagent = sys.contains("agente especializado");
-            let is_processo = sys.contains("especializado em Processos");
-            let plan_json = self.plan_json.clone();
-            let case_id = self.case_id;
-
-            Box::pin(async move {
-                if sys.contains("orquestrador") {
-                    return completion(&plan_json, vec![], 10, "o1");
-                }
-                if is_subagent {
-                    let cur = self.active.fetch_add(1, Ordering::SeqCst) + 1;
-                    self.max_active.fetch_max(cur, Ordering::SeqCst);
-                    tokio::time::sleep(Duration::from_millis(30)).await;
-                    self.active.fetch_sub(1, Ordering::SeqCst);
-                    if is_processo && !has_tool {
-                        return completion(
-                            "",
-                            vec![ToolCall {
-                                id: "c-12".to_string(),
-                                name: "get_case_summary".to_string(),
-                                arguments: json!({ "legal_case_id": case_id }),
-                            }],
-                            10,
-                            "sub-tool",
-                        );
-                    }
-                    return completion("ok", vec![], 10, "sub-done");
-                }
-                // Synthesiser mentions `processo:1` (unbracketed substring) without `[processo:12]`
-                // and includes `[sem fonte vinculada]`, so citations must be empty and `has_uncited_claims` true.
-                completion(
-                    &format!("Referência parcial processo:{} [sem fonte vinculada]", case_id / 10),
-                    vec![],
-                    10,
-                    "synth",
-                )
-            })
-        }
-        fn embed<'a>(&'a self, _request: &'a EmbeddingRequest) -> BoxFuture<'a, Result<Embedding, LlmError>> {
-            Box::pin(async { Err(LlmError::NotConfigured) })
-        }
-    }
-
-    let sem_provider = SemaphoreProbeProvider {
-        plan_json: plan_4.clone(),
-        case_id: case_12.id,
-        active: AtomicUsize::new(0),
-        max_active: AtomicUsize::new(0),
-    };
+/// Semaphore cap = 2 with 4 subtasks: max_active must reach 2 and never exceed 2.
+async fn assert_semaphore_cap(admin: &User, session: &AgentSession, case_id: i64) -> laravel::Result<()> {
+    let run_sem = queued_run(session, admin.id, case_id, ("4 subtarefas", 100_000)).await?;
+    let sem_provider = SemaphoreProbeProvider::new(four_subtask_plan(), case_id);
     let finished_sem = execute_run_with_budgets(
         &sem_provider,
-        &admin,
+        admin,
         run_sem,
         RuntimeBudgets {
             max_concurrent_subtasks: 2,
@@ -139,34 +126,15 @@ async fn semaphore_cap_time_budget_and_exact_citations_work(_: Application) -> l
         "unbracketed substring must not match [processo:ID]"
     );
     assert!(stored_citations.has_uncited_claims);
+    Ok(())
+}
 
-    // 2. Run time budget expiry marks run `failed` with `time_budget_exceeded`.
-    struct SlowProvider;
-    impl LlmProvider for SlowProvider {
-        fn complete<'a>(&'a self, _request: &'a CompletionRequest) -> BoxFuture<'a, Result<AgentCompletion, LlmError>> {
-            Box::pin(async {
-                tokio::time::sleep(Duration::from_millis(80)).await;
-                completion("tarde", vec![], 10, "slow")
-            })
-        }
-        fn embed<'a>(&'a self, _request: &'a EmbeddingRequest) -> BoxFuture<'a, Result<Embedding, LlmError>> {
-            Box::pin(async { Err(LlmError::NotConfigured) })
-        }
-    }
-    let run_slow = create!(AgentRun {
-        firm_id: firm.id,
-        session_id: session.id,
-        user_id: admin.id,
-        legal_case_id: Some(case_12.id),
-        status: "queued".to_string(),
-        prompt_encrypted: "Lento".to_string(),
-        token_budget: 100_000,
-        tokens_used: 0,
-    })
-    .await?;
+/// Run time budget expiry marks run `failed` with `time_budget_exceeded`.
+async fn assert_time_budget_expiry(admin: &User, session: &AgentSession, case_id: i64) -> laravel::Result<()> {
+    let run_slow = queued_run(session, admin.id, case_id, ("Lento", 100_000)).await?;
     let finished_slow = execute_run_with_budgets(
         &SlowProvider,
-        &admin,
+        admin,
         run_slow,
         RuntimeBudgets {
             run_timeout: Duration::from_millis(20),
@@ -176,8 +144,52 @@ async fn semaphore_cap_time_budget_and_exact_citations_work(_: Application) -> l
     .await?;
     assert_eq!(finished_slow.status, "failed");
     assert_eq!(finished_slow.error_code.as_deref(), Some("time_budget_exceeded"));
-
     Ok(())
+}
+
+#[laravel::test]
+async fn semaphore_cap_time_budget_and_exact_citations_work(_: Application) -> laravel::Result<()> {
+    let (mut firm, admin, _) = setup_firm_and_admin().await?;
+    enable_erp_ai(&mut firm, &admin).await?;
+    let case_12 = create!(LegalCase::factory() {
+        firm_id: firm.id,
+        title: "Caso Doze".to_string(),
+    })
+    .await?;
+    let session = create!(AgentSession {
+        firm_id: firm.id,
+        user_id: admin.id,
+        legal_case_id: Some(case_12.id),
+        title_encrypted: "Concorrência".to_string(),
+    })
+    .await?;
+
+    assert_semaphore_cap(&admin, &session, case_12.id).await?;
+    assert_time_budget_expiry(&admin, &session, case_12.id).await
+}
+
+fn fabricated_citation_provider(case_id: i64) -> ScriptedProvider {
+    ScriptedProvider::new([
+        completion(
+            &json!({ "subtasks": [{ "agent_type": "processo", "objective": "Ler processo" }] }).to_string(),
+            vec![],
+            20,
+            "fab-orch",
+        ),
+        completion(
+            "",
+            vec![case_tool_call("fab-call-1", "get_case_summary", case_id)],
+            20,
+            "fab-sub-1",
+        ),
+        completion(&format!("Processo [processo:{case_id}] lido."), vec![], 20, "fab-sub-2"),
+        completion(
+            &format!("Conforme [processo:{case_id}] e também [prazo:999999]."),
+            vec![],
+            30,
+            "fab-synth",
+        ),
+    ])
 }
 
 #[laravel::test]
@@ -190,7 +202,6 @@ async fn fabricated_citations_are_flagged_in_run_and_audit(app: Application) -> 
         responsible_user_id: Some(admin.id),
     })
     .await?;
-
     let session = create!(AgentSession {
         firm_id: firm.id,
         user_id: admin.id,
@@ -198,45 +209,10 @@ async fn fabricated_citations_are_flagged_in_run_and_audit(app: Application) -> 
         title_encrypted: "Teste citação fabricada".to_string(),
     })
     .await?;
-    let run = create!(AgentRun {
-        firm_id: firm.id,
-        session_id: session.id,
-        user_id: admin.id,
-        legal_case_id: Some(open_case.id),
-        status: "queued".to_string(),
-        prompt_encrypted: "Resuma o processo".to_string(),
-        token_budget: 20_000,
-        tokens_used: 0,
-    })
-    .await?;
+    let run = queued_run(&session, admin.id, open_case.id, ("Resuma o processo", 20_000)).await?;
 
     let case_id = open_case.id;
-    let provider = ScriptedProvider::new([
-        completion(
-            &json!({ "subtasks": [{ "agent_type": "processo", "objective": "Ler processo" }] }).to_string(),
-            vec![],
-            20,
-            "fab-orch",
-        ),
-        completion(
-            "",
-            vec![ToolCall {
-                id: "fab-call-1".to_string(),
-                name: "get_case_summary".to_string(),
-                arguments: json!({ "legal_case_id": case_id }),
-            }],
-            20,
-            "fab-sub-1",
-        ),
-        completion(&format!("Processo [processo:{case_id}] lido."), vec![], 20, "fab-sub-2"),
-        completion(
-            &format!("Conforme [processo:{case_id}] e também [prazo:999999]."),
-            vec![],
-            30,
-            "fab-synth",
-        ),
-    ]);
-
+    let provider = fabricated_citation_provider(case_id);
     let finished = execute_run_with_budgets(&provider, &admin, run, RuntimeBudgets::default()).await?;
     assert_eq!(finished.status, "completed");
 
@@ -259,6 +235,71 @@ async fn fabricated_citations_are_flagged_in_run_and_audit(app: Application) -> 
     Ok(())
 }
 
+/// A completed run stored before cited refs were recorded: citations exist, tool calls carry no refs.
+async fn seed_legacy_run(
+    firm_id: i64,
+    user_id: i64,
+    case_row: &LegalCase,
+) -> laravel::Result<(AgentSession, AgentRun)> {
+    let session = create!(AgentSession {
+        firm_id: firm_id,
+        user_id: user_id,
+        legal_case_id: Some(case_row.id),
+        title_encrypted: "Sessão pré-000510".to_string(),
+    })
+    .await?;
+    let ref_key = format!("processo:{}", case_row.id);
+    let run = create!(AgentRun {
+        firm_id: firm_id,
+        session_id: session.id,
+        user_id: user_id,
+        legal_case_id: Some(case_row.id),
+        status: "completed".to_string(),
+        prompt_encrypted: "Resuma o processo".to_string(),
+        answer_encrypted: Some(format!("Resumo conforme [{ref_key}].")),
+        citations_json_encrypted: Some(legacy_citations(case_row.id).to_string()),
+        token_budget: 10_000,
+        tokens_used: 40,
+    })
+    .await?;
+    let subtask = create!(AgentSubtask {
+        firm_id: firm_id,
+        run_id: run.id,
+        agent_type: "processo".to_string(),
+        status: "done".to_string(),
+        objective_encrypted: "Ler caso".to_string(),
+        steps_used: 1,
+        tokens_used: 20,
+    })
+    .await?;
+    create!(AgentToolCall {
+        firm_id: firm_id,
+        run_id: run.id,
+        subtask_id: subtask.id,
+        tool_name: "get_case_summary".to_string(),
+        argument_ids_json: json!({ "legal_case_id": case_row.id }).to_string(),
+        cited_refs_json: None,
+        outcome: "ok".to_string(),
+        result_encrypted: Some("{}".to_string()),
+        created_at: laravel::now().timestamp(),
+    })
+    .await?;
+    Ok((session, run))
+}
+
+fn legacy_citations(case_id: i64) -> serde_json::Value {
+    json!({
+        "citations": [{
+            "ref_key": format!("processo:{case_id}"),
+            "kind": "processo",
+            "id": case_id,
+            "label": format!("Processo #{case_id}: Processo Legado"),
+            "href": format!("/erp/juridico/cases/{case_id}"),
+        }],
+        "has_uncited_claims": false
+    })
+}
+
 #[laravel::test]
 async fn legacy_runs_without_cited_refs_keep_stored_citations_and_skip_fabricated_check(
     app: Application,
@@ -270,62 +311,8 @@ async fn legacy_runs_without_cited_refs_keep_stored_citations_and_skip_fabricate
         responsible_user_id: Some(admin.id),
     })
     .await?;
-
-    let session = create!(AgentSession {
-        firm_id: firm.id,
-        user_id: admin.id,
-        legal_case_id: Some(case_row.id),
-        title_encrypted: "Sessão pré-000510".to_string(),
-    })
-    .await?;
+    let (session, run) = seed_legacy_run(firm.id, admin.id, &case_row).await?;
     let ref_key = format!("processo:{}", case_row.id);
-    let run = create!(AgentRun {
-        firm_id: firm.id,
-        session_id: session.id,
-        user_id: admin.id,
-        legal_case_id: Some(case_row.id),
-        status: "completed".to_string(),
-        prompt_encrypted: "Resuma o processo".to_string(),
-        answer_encrypted: Some(format!("Resumo conforme [{ref_key}].")),
-        citations_json_encrypted: Some(
-            json!({
-                "citations": [{
-                    "ref_key": ref_key,
-                    "kind": "processo",
-                    "id": case_row.id,
-                    "label": format!("Processo #{}: Processo Legado", case_row.id),
-                    "href": format!("/erp/juridico/cases/{}", case_row.id),
-                }],
-                "has_uncited_claims": false
-            })
-            .to_string(),
-        ),
-        token_budget: 10_000,
-        tokens_used: 40,
-    })
-    .await?;
-    let subtask = create!(AgentSubtask {
-        firm_id: firm.id,
-        run_id: run.id,
-        agent_type: "processo".to_string(),
-        status: "done".to_string(),
-        objective_encrypted: "Ler caso".to_string(),
-        steps_used: 1,
-        tokens_used: 20,
-    })
-    .await?;
-    create!(AgentToolCall {
-        firm_id: firm.id,
-        run_id: run.id,
-        subtask_id: subtask.id,
-        tool_name: "get_case_summary".to_string(),
-        argument_ids_json: json!({ "legal_case_id": case_row.id }).to_string(),
-        cited_refs_json: None,
-        outcome: "ok".to_string(),
-        result_encrypted: Some("{}".to_string()),
-        created_at: laravel::now().timestamp(),
-    })
-    .await?;
 
     let audit_res = app
         .get(format!("/erp/juridico/agentes/{}/auditoria", session.id))

@@ -1,6 +1,6 @@
 use super::{
     ScriptedProvider, app_with_gemini, case_tool_call, completion, enable_erp_ai, has_tool_result,
-    procedural_deadline_request, setup_firm_and_admin, system_prompt,
+    procedural_deadline_request, queued_run, setup_firm_and_admin, system_prompt,
 };
 use app::jobs::RunAgentSession;
 use app::models::deadline::{NewDeadline, create_deadline_for_case_by};
@@ -252,25 +252,6 @@ impl LlmProvider for RoleRoutedProvider {
     fn embed<'a>(&'a self, _request: &'a EmbeddingRequest) -> BoxFuture<'a, Result<Embedding, LlmError>> {
         Box::pin(async { Err(LlmError::NotConfigured) })
     }
-}
-
-async fn queued_run(
-    session: &AgentSession,
-    user_id: i64,
-    case_id: i64,
-    (prompt, token_budget): (&str, i64),
-) -> laravel::Result<AgentRun> {
-    create!(AgentRun {
-        firm_id: session.firm_id,
-        session_id: session.id,
-        user_id: user_id,
-        legal_case_id: Some(case_id),
-        status: "queued".to_string(),
-        prompt_encrypted: prompt.to_string(),
-        token_budget: token_budget,
-        tokens_used: 0,
-    })
-    .await
 }
 
 /// One subtask fails (step limit), its sibling succeeds -> run.status = "partial".

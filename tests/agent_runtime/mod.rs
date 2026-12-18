@@ -1,6 +1,6 @@
 use crate::common::agents::{app_with_gemini, setup_firm_and_admin};
 use crate::common::pii_support::enable_erp_ai;
-use app::models::{Firm, FirmUser, Permission, ProfilePermission, User};
+use app::models::{AgentRun, AgentSession, Firm, FirmUser, Permission, ProfilePermission, User};
 use app::services::agents::{
     AgentCompletion, AgentTurn, BoxFuture, CompletionRequest, Embedding, EmbeddingRequest, FakeLlmProvider, LlmError,
     LlmProvider, MessageRole, TokenUsage, ToolCall,
@@ -172,4 +172,24 @@ async fn grant_agent_use(firm_id: i64, user: &User) -> laravel::Result<()> {
     })
     .await?;
     Ok(())
+}
+
+/// A queued run of the session for `user_id` on the case.
+async fn queued_run(
+    session: &AgentSession,
+    user_id: i64,
+    case_id: i64,
+    (prompt, token_budget): (&str, i64),
+) -> laravel::Result<AgentRun> {
+    create!(AgentRun {
+        firm_id: session.firm_id,
+        session_id: session.id,
+        user_id: user_id,
+        legal_case_id: Some(case_id),
+        status: "queued".to_string(),
+        prompt_encrypted: prompt.to_string(),
+        token_budget: token_budget,
+        tokens_used: 0,
+    })
+    .await
 }

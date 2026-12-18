@@ -1,26 +1,33 @@
 use std::sync::Arc;
 
 use app::config::services::MicrosoftConnector;
+use app::models::User;
 use app::models::connector::{
     ConnectorAuditLog, ConnectorConnection, PROVIDER_MICROSOFT_365, STATUS_CONNECTED, STATUS_RECONNECT_REQUIRED,
 };
 use app::services::connectors::{ConnectorHttpMethod, ConnectorTransport, FakeConnectorTransport, oauth};
 use laravel::crypt;
 use laravel::db;
+use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use serde_json::json;
 
-use super::{app_with_ms, enable_ms_for_firm, extract_query_param, setup_fixture};
+use super::{Fixture, app_with_ms, enable_ms_for_firm, extract_query_param, insert_ms_connection, setup_fixture};
 
-#[laravel::test(app = app_with_ms)]
-async fn policy_and_firm_toggle_enforce_rbac_and_wipe_tokens_on_disable(app: Application) -> laravel::Result<()> {
-    let mut fx = setup_fixture().await?;
+const CONSENT_URL: &str = "/erp/juridico/arquivos-externos";
+const TOKEN_URL: &str = "https://login.microsoftonline.com/organizations/oauth2/v2.0/token";
 
-    // User without conectores.usar gets 403
-    let res = app
-        .get("/erp/juridico/arquivos-externos")
-        .acting_as(&fx.no_perm_a)
-        .await;
+/// Sends a Microsoft connector enable/disable form for `firm_id` as `admin`.
+async fn toggle_connector(app: &Application, admin: &User, firm_id: i64, action: &str, revision: &str) -> TestResponse {
+    app.post(format!("/adm/site-identity/{firm_id}/microsoft-connector"))
+        .form([("action", action), ("microsoft_connector_revision", revision)])
+        .acting_as(admin)
+        .await
+}
+
+/// Users without conectores.usar get 403 on the page and on connecting.
+async fn assert_no_permission_forbidden(app: &Application, fx: &Fixture) {
+    let res = app.get(CONSENT_URL).acting_as(&fx.no_perm_a).await;
     res.assert_status(403);
 
     let res = app
@@ -28,54 +35,24 @@ async fn policy_and_firm_toggle_enforce_rbac_and_wipe_tokens_on_disable(app: App
         .acting_as(&fx.no_perm_a)
         .await;
     res.assert_status(403);
+}
 
-    // Firm toggle off -> page renders "não configurado" and makes no network call
-    let res = app.get("/erp/juridico/arquivos-externos").acting_as(&fx.lawyer_a).await;
-    res.assert_status(200);
-    assert!(res.text().contains("\"configured\":false"));
-    assert_eq!(res.header("cache-control"), Some("private, no-store"));
-
-    // Stale revision is rejected on firm toggle
-    let res = app
-        .post(format!("/adm/site-identity/{}/microsoft-connector", fx.firm_a.id))
-        .form([("action", "enable"), ("microsoft_connector_revision", "99")])
-        .acting_as(&fx.admin_a)
-        .await;
-    res.assert_redirect();
-
-    // Admin enables Microsoft 365 with revision 0
-    let res = app
-        .post(format!("/adm/site-identity/{}/microsoft-connector", fx.firm_a.id))
-        .form([("action", "enable"), ("microsoft_connector_revision", "0")])
-        .acting_as(&fx.admin_a)
-        .await;
-    res.assert_redirect_to("/adm/site-identity");
-
-    // Insert a connection in firm_a and another in firm_b
+/// A connection for admin_b in firm_b, carrying the same tokens as firm_a's.
+async fn insert_admin_b_connection(fx: &Fixture) -> laravel::Result<()> {
     let enc_access = crypt::encrypt_string("tok-a")?;
     let enc_refresh = crypt::encrypt_string("ref-a")?;
     let now_ts = laravel::now().timestamp() + std::time::Duration::from_secs(3600);
-    db::query!(
-        "INSERT INTO connector_connections (firm_id, user_id, provider, status, access_token_encrypted, refresh_token_encrypted, expires_at, scopes)
-         VALUES ({fx.firm_a.id}, {fx.lawyer_a.id}, {PROVIDER_MICROSOFT_365}, {STATUS_CONNECTED}, {enc_access}, {enc_refresh}, {now_ts}, 'Files.Read.All')"
-    )
-    .statement()
-    .await?;
     db::query!(
         "INSERT INTO connector_connections (firm_id, user_id, provider, status, access_token_encrypted, refresh_token_encrypted, expires_at, scopes)
          VALUES ({fx.firm_b.id}, {fx.admin_b.id}, {PROVIDER_MICROSOFT_365}, {STATUS_CONNECTED}, {enc_access}, {enc_refresh}, {now_ts}, 'Files.Read.All')"
     )
     .statement()
     .await?;
+    Ok(())
+}
 
-    // Disabling firm_a deletes firm_a's tokens in the same transaction, leaving firm_b untouched
-    let res = app
-        .post(format!("/adm/site-identity/{}/microsoft-connector", fx.firm_a.id))
-        .form([("action", "disable"), ("microsoft_connector_revision", "1")])
-        .acting_as(&fx.admin_a)
-        .await;
-    res.assert_redirect_to("/adm/site-identity");
-
+/// Disabling firm_a must leave exactly firm_b's connection in place.
+async fn assert_only_firm_b_connection_left(fx: &Fixture) -> laravel::Result<()> {
     let count_a = ConnectorConnection::query()
         .filter(ConnectorConnection::firm_id.eq(fx.firm_a.id))
         .count()
@@ -86,27 +63,51 @@ async fn policy_and_firm_toggle_enforce_rbac_and_wipe_tokens_on_disable(app: App
         .await?;
     assert_eq!(count_a, 0);
     assert_eq!(count_b, 1);
-
-    // Cross-firm toggle attempt returns 404
-    let res = app
-        .post(format!("/adm/site-identity/{}/microsoft-connector", fx.firm_b.id))
-        .form([("action", "enable"), ("microsoft_connector_revision", "0")])
-        .acting_as(&fx.admin_a)
-        .await;
-    res.assert_status(404);
-    let _ = &mut fx;
     Ok(())
 }
 
 #[laravel::test(app = app_with_ms)]
-async fn oauth_pkce_state_validation_refresh_and_reconnect(app: Application) -> laravel::Result<()> {
+async fn policy_and_firm_toggle_enforce_rbac_and_wipe_tokens_on_disable(app: Application) -> laravel::Result<()> {
     let mut fx = setup_fixture().await?;
-    enable_ms_for_firm(&mut fx.firm_a, &fx.admin_a).await?;
 
-    let fake = Arc::new(FakeConnectorTransport::new());
-    app.swap_as(Arc::clone(&fake) as Arc<dyn ConnectorTransport>);
+    assert_no_permission_forbidden(&app, &fx).await;
 
-    // 1. Start OAuth flow
+    // Firm toggle off -> page renders "não configurado" and makes no network call
+    let res = app.get(CONSENT_URL).acting_as(&fx.lawyer_a).await;
+    res.assert_status(200);
+    assert!(res.text().contains("\"configured\":false"));
+    assert_eq!(res.header("cache-control"), Some("private, no-store"));
+
+    // Stale revision is rejected on firm toggle
+    toggle_connector(&app, &fx.admin_a, fx.firm_a.id, "enable", "99")
+        .await
+        .assert_redirect();
+
+    // Admin enables Microsoft 365 with revision 0
+    toggle_connector(&app, &fx.admin_a, fx.firm_a.id, "enable", "0")
+        .await
+        .assert_redirect_to("/adm/site-identity");
+
+    // Insert a connection in firm_a and another in firm_b
+    insert_ms_connection(&fx, "tok-a", "ref-a").await?;
+    insert_admin_b_connection(&fx).await?;
+
+    // Disabling firm_a deletes firm_a's tokens in the same transaction, leaving firm_b untouched
+    toggle_connector(&app, &fx.admin_a, fx.firm_a.id, "disable", "1")
+        .await
+        .assert_redirect_to("/adm/site-identity");
+    assert_only_firm_b_connection_left(&fx).await?;
+
+    // Cross-firm toggle attempt returns 404
+    toggle_connector(&app, &fx.admin_a, fx.firm_b.id, "enable", "0")
+        .await
+        .assert_status(404);
+    let _ = &mut fx;
+    Ok(())
+}
+
+/// Step 1: starts the OAuth flow and returns the connect response plus the PKCE `state` from the redirect.
+async fn start_oauth_flow(app: &Application, fx: &Fixture) -> (TestResponse, String) {
     let connect_res = app
         .post("/erp/juridico/arquivos-externos/conectar")
         .acting_as(&fx.lawyer_a)
@@ -116,21 +117,23 @@ async fn oauth_pkce_state_validation_refresh_and_reconnect(app: Application) -> 
     assert!(loc.contains("code_challenge_method=S256"));
     assert!(loc.contains("Files.Read.All"));
     let state = extract_query_param(loc, "state").expect("state param");
+    (connect_res, state)
+}
 
-    // 2. Bad state is rejected
+/// Steps 2 and 3: a bad state, another user's use of the state, and a foreign browser session are all rejected.
+async fn assert_foreign_states_rejected(app: &Application, fx: &Fixture, connect_res: &TestResponse, state: &str) {
     let res = app
         .get("/erp/juridico/arquivos-externos/callback?state=invalid-state&code=abc")
-        .with_cookies_from(&connect_res)
+        .with_cookies_from(connect_res)
         .acting_as(&fx.lawyer_a)
         .await;
     res.assert_status(400);
 
-    // 3. Another user cannot consume lawyer_a's state
     let res = app
         .get(format!(
             "/erp/juridico/arquivos-externos/callback?state={state}&code=abc"
         ))
-        .with_cookies_from(&connect_res)
+        .with_cookies_from(connect_res)
         .acting_as(&fx.admin_a)
         .await;
     res.assert_status(400);
@@ -143,11 +146,13 @@ async fn oauth_pkce_state_validation_refresh_and_reconnect(app: Application) -> 
         .acting_as(&fx.lawyer_a)
         .await;
     res.assert_status(400);
+}
 
-    // 4. Valid callback exchanges code and stores encrypted tokens
+/// Queues the Microsoft token endpoint and Graph `/me` responses for a successful code exchange.
+fn push_token_exchange(fake: &FakeConnectorTransport) {
     fake.push_json(
         ConnectorHttpMethod::Post,
-        "https://login.microsoftonline.com/organizations/oauth2/v2.0/token",
+        TOKEN_URL,
         200,
         json!({
             "access_token": "secret-access-token-1",
@@ -162,22 +167,32 @@ async fn oauth_pkce_state_validation_refresh_and_reconnect(app: Application) -> 
         200,
         json!({ "displayName": "Dra. Maria", "mail": "maria@escritorio.com.br" }),
     );
+}
 
+/// Step 4 exchanges the code for encrypted tokens; step 5 checks the state is single-use.
+async fn complete_callback(
+    app: &Application,
+    fx: &Fixture,
+    fake: &FakeConnectorTransport,
+    connect_res: &TestResponse,
+    state: &str,
+) -> laravel::Result<()> {
+    push_token_exchange(fake);
     let res = app
         .get(format!(
             "/erp/juridico/arquivos-externos/callback?state={state}&code=auth-code-1"
         ))
-        .with_cookies_from(&connect_res)
+        .with_cookies_from(connect_res)
         .acting_as(&fx.lawyer_a)
         .await;
-    res.assert_redirect_to("/erp/juridico/arquivos-externos");
+    res.assert_redirect_to(CONSENT_URL);
 
     // 5. Reusing the same state is rejected (single-use)
     let res = app
         .get(format!(
             "/erp/juridico/arquivos-externos/callback?state={state}&code=auth-code-1"
         ))
-        .with_cookies_from(&connect_res)
+        .with_cookies_from(connect_res)
         .acting_as(&fx.lawyer_a)
         .await;
     res.assert_status(400);
@@ -190,8 +205,11 @@ async fn oauth_pkce_state_validation_refresh_and_reconnect(app: Application) -> 
     .await?
     .expect("connection row");
     assert!(!raw_tok.contains("secret-access-token-1"));
+    Ok(())
+}
 
-    // 6. Expired access token triggers refresh; invalid_grant marks connection reconnect_required
+/// Step 6: an expired access token triggers a refresh, and invalid_grant marks the connection reconnect_required.
+async fn expire_and_fail_refresh(fx: &Fixture, fake: &FakeConnectorTransport) -> laravel::Result<()> {
     let past = laravel::now().timestamp() - std::time::Duration::from_secs(120);
     db::query!(
         "UPDATE connector_connections SET expires_at = {past} WHERE firm_id = {fx.firm_a.id} AND user_id = {fx.lawyer_a.id}"
@@ -201,31 +219,37 @@ async fn oauth_pkce_state_validation_refresh_and_reconnect(app: Application) -> 
 
     fake.push_json(
         ConnectorHttpMethod::Post,
-        "https://login.microsoftonline.com/organizations/oauth2/v2.0/token",
+        TOKEN_URL,
         400,
         json!({ "error": "invalid_grant", "error_description": "Token revoked" }),
     );
 
     let cfg = laravel::config();
     let ms_cfg = cfg.section::<MicrosoftConnector>();
-    let err = oauth::get_valid_access_token(fake.as_ref(), ms_cfg, fx.firm_a.id, fx.lawyer_a.id)
+    let err = oauth::get_valid_access_token(fake, ms_cfg, fx.firm_a.id, fx.lawyer_a.id)
         .await
         .expect_err("revoked refresh should fail");
     assert_eq!(err, app::services::connectors::ConnectorError::ReconnectRequired);
+    assert_reconnect_required(fx).await
+}
 
+async fn assert_reconnect_required(fx: &Fixture) -> laravel::Result<()> {
     let conn = ConnectorConnection::query()
         .filter(ConnectorConnection::firm_id.eq(fx.firm_a.id) & ConnectorConnection::user_id.eq(fx.lawyer_a.id))
         .first()
         .await?
         .expect("conn");
     assert_eq!(conn.status, STATUS_RECONNECT_REQUIRED);
+    Ok(())
+}
 
-    // 7. Disconnect deletes tokens and logs event
+/// Step 7: disconnect deletes the tokens and logs the connect, refresh_failed and disconnect events.
+async fn disconnect_and_audit(app: &Application, fx: &Fixture) -> laravel::Result<()> {
     let res = app
         .post("/erp/juridico/arquivos-externos/desconectar")
         .acting_as(&fx.lawyer_a)
         .await;
-    res.assert_redirect_to("/erp/juridico/arquivos-externos");
+    res.assert_redirect_to(CONSENT_URL);
     assert!(
         ConnectorConnection::query()
             .filter(ConnectorConnection::firm_id.eq(fx.firm_a.id) & ConnectorConnection::user_id.eq(fx.lawyer_a.id))
@@ -243,6 +267,27 @@ async fn oauth_pkce_state_validation_refresh_and_reconnect(app: Application) -> 
         .map(|l| l.event)
         .collect();
     assert_eq!(events, vec!["connect", "refresh_failed", "disconnect"]);
+    Ok(())
+}
+
+#[laravel::test(app = app_with_ms)]
+async fn oauth_pkce_state_validation_refresh_and_reconnect(app: Application) -> laravel::Result<()> {
+    let mut fx = setup_fixture().await?;
+    enable_ms_for_firm(&mut fx.firm_a, &fx.admin_a).await?;
+
+    let fake = Arc::new(FakeConnectorTransport::new());
+    app.swap_as(Arc::clone(&fake) as Arc<dyn ConnectorTransport>);
+
+    // 1. Start OAuth flow
+    let (connect_res, state) = start_oauth_flow(&app, &fx).await;
+    // 2. - 3b. Foreign states are rejected
+    assert_foreign_states_rejected(&app, &fx, &connect_res, &state).await;
+    // 4. - 5. Valid callback exchanges code and stores encrypted tokens
+    complete_callback(&app, &fx, &fake, &connect_res, &state).await?;
+    // 6. Expired access token triggers refresh; invalid_grant marks connection reconnect_required
+    expire_and_fail_refresh(&fx, &fake).await?;
+    // 7. Disconnect deletes tokens and logs event
+    disconnect_and_audit(&app, &fx).await?;
 
     // 8. Append-only trigger rejects UPDATE on connector_audit_logs
     let upd = db::query!("UPDATE connector_audit_logs SET event = 'tamper'")
@@ -253,25 +298,8 @@ async fn oauth_pkce_state_validation_refresh_and_reconnect(app: Application) -> 
     Ok(())
 }
 
-#[laravel::test(app = app_with_ms)]
-async fn browse_401_forces_refresh_and_persists_reconnect_required(app: Application) -> laravel::Result<()> {
-    let mut fx = setup_fixture().await?;
-    enable_ms_for_firm(&mut fx.firm_a, &fx.admin_a).await?;
-
-    let enc_access = crypt::encrypt_string("tok-stale")?;
-    let enc_refresh = crypt::encrypt_string("ref-revoked")?;
-    let future = laravel::now().timestamp() + std::time::Duration::from_secs(3600);
-    db::query!(
-        "INSERT INTO connector_connections (firm_id, user_id, provider, status, access_token_encrypted, refresh_token_encrypted, expires_at, scopes)
-         VALUES ({fx.firm_a.id}, {fx.lawyer_a.id}, {PROVIDER_MICROSOFT_365}, {STATUS_CONNECTED}, {enc_access}, {enc_refresh}, {future}, 'Files.Read.All')"
-    )
-    .statement()
-    .await?;
-
-    let fake = Arc::new(FakeConnectorTransport::new());
-    app.swap_as(Arc::clone(&fake) as Arc<dyn ConnectorTransport>);
-
-    // Graph returns 401 on browse -> triggers forced refresh -> invalid_grant persists reconnect_required + refresh_failed
+/// Graph answers 401 on browse, and the forced refresh then fails with invalid_grant.
+fn push_browse_unauthorized(fake: &FakeConnectorTransport) {
     fake.push_json(
         ConnectorHttpMethod::Get,
         "https://graph.microsoft.com/v1.0/me/drives",
@@ -280,21 +308,28 @@ async fn browse_401_forces_refresh_and_persists_reconnect_required(app: Applicat
     );
     fake.push_json(
         ConnectorHttpMethod::Post,
-        "https://login.microsoftonline.com/organizations/oauth2/v2.0/token",
+        TOKEN_URL,
         400,
         json!({ "error": "invalid_grant" }),
     );
+}
 
-    let res = app.get("/erp/juridico/arquivos-externos").acting_as(&fx.lawyer_a).await;
+#[laravel::test(app = app_with_ms)]
+async fn browse_401_forces_refresh_and_persists_reconnect_required(app: Application) -> laravel::Result<()> {
+    let mut fx = setup_fixture().await?;
+    enable_ms_for_firm(&mut fx.firm_a, &fx.admin_a).await?;
+    insert_ms_connection(&fx, "tok-stale", "ref-revoked").await?;
+
+    let fake = Arc::new(FakeConnectorTransport::new());
+    app.swap_as(Arc::clone(&fake) as Arc<dyn ConnectorTransport>);
+
+    // Graph returns 401 on browse -> triggers forced refresh -> invalid_grant persists reconnect_required + refresh_failed
+    push_browse_unauthorized(&fake);
+
+    let res = app.get(CONSENT_URL).acting_as(&fx.lawyer_a).await;
     res.assert_status(200);
     assert!(res.text().contains("\"connection_status\":\"reconnect_required\""));
-
-    let conn = ConnectorConnection::query()
-        .filter(ConnectorConnection::firm_id.eq(fx.firm_a.id) & ConnectorConnection::user_id.eq(fx.lawyer_a.id))
-        .first()
-        .await?
-        .expect("conn");
-    assert_eq!(conn.status, STATUS_RECONNECT_REQUIRED);
+    assert_reconnect_required(&fx).await?;
 
     let failed_logs = ConnectorAuditLog::query()
         .filter(
