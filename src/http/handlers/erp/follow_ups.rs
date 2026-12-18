@@ -164,11 +164,9 @@ async fn index(
     let firm_id = ctx.firm.id;
     user.authorize(FollowUpPolicy::view_any, firm_id).await?;
     let view_all = FollowUpPolicy::view_all(&user, firm_id).await;
-    let me = ctx.membership.id;
-
     let status = filters.status.as_deref().unwrap_or("open");
     let responsible = responsible_scope(view_all, filters.responsible.as_deref());
-    let rows = filter_rows(rows_query(firm_id), status, &responsible, me);
+    let rows = filter_rows(rows_query(firm_id), status, &responsible, ctx.membership.id);
     let scope = HandlingScope::for_user(&user, firm_id).await;
     let page = rows
         .order_by(db::raw!("CASE follow_up.status WHEN 'due' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END").asc())
@@ -183,7 +181,6 @@ async fn index(
     } else {
         Vec::new()
     };
-
     Ok(inertia::render(
         "Erp/Crm/FollowUps",
         props! {

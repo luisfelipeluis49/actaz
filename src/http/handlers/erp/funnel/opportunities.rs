@@ -51,11 +51,7 @@ async fn move_card_tx(
     let firm_id = ctx.firm.id;
     lock_funnel(tx, firm_id).await?;
     let opportunity = find_opportunity(firm_id, id).await?;
-    let contact_id = opportunity.contact_id;
-    query!("SELECT id FROM contacts WHERE firm_id = {firm_id} AND id = {contact_id} FOR UPDATE")
-        .scalar::<i64>()
-        .await?
-        .ok_or_else(|| laravel::abort(404))?;
+    lock_contact(firm_id, opportunity.contact_id).await?;
     let opportunity = crm_funnel::lock_opportunity(firm_id, id).await?;
     let assisted = OpportunityPolicy::assist(user, &opportunity).await;
     if !assisted {
@@ -68,13 +64,6 @@ async fn move_card_tx(
     let stage = find_stage(firm_id, input.stage_id).await?;
     let current_stage = find_stage(firm_id, opportunity.stage_id).await?;
     check_move_permitted(ctx, assisted, &stage, &current_stage).await?;
-    if current_stage.id != stage.id && current_stage.kind != "open" && stage.kind != "open" {
-        return Err(field_error(
-            "stage_id",
-            "Reabra a oportunidade antes de registrar outro desfecho.",
-        ));
-    }
-
     let reason = input.loss_reason.as_deref();
     validate_loss_reason(&stage, reason)?;
     let newly_won = stage.kind == "won" && stage.id != opportunity.stage_id;
@@ -88,7 +77,8 @@ async fn move_card_tx(
     Ok((newly_won, None))
 }
 
-/// Assisted members may only move cards between open stages; lawyer-only stages need legal triage.
+/// Assisted members may only move cards between open stages; lawyer-only stages need legal triage,
+/// and a closed card must be reopened before it moves to another outcome.
 async fn check_move_permitted(
     ctx: &FirmContext,
     assisted: bool,
@@ -100,6 +90,21 @@ async fn check_move_permitted(
     {
         return Err(laravel::abort(403));
     }
+    if current_stage.id != stage.id && current_stage.kind != "open" && stage.kind != "open" {
+        return Err(field_error(
+            "stage_id",
+            "Reabra a oportunidade antes de registrar outro desfecho.",
+        ));
+    }
+    Ok(())
+}
+
+/// Locks the contact row that owns the card (ADR 0023 lock order).
+async fn lock_contact(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+    query!("SELECT id FROM contacts WHERE firm_id = {firm_id} AND id = {contact_id} FOR UPDATE")
+        .scalar::<i64>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
     Ok(())
 }
 

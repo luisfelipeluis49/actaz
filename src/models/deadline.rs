@@ -292,7 +292,10 @@ pub async fn add_alternate_trigger(
 
 /// The engine's calculation with the portal trigger added; `None` when the deadline is closed, already has a portal
 /// date, or the engine refuses the pair.
-async fn alternate_recalculation(deadline: &Deadline, alternate: AlternateTrigger) -> laravel::Result<Option<Calculation>> {
+async fn alternate_recalculation(
+    deadline: &Deadline,
+    alternate: AlternateTrigger,
+) -> laravel::Result<Option<Calculation>> {
     if deadline.completed_at.is_some() || deadline.cancelled_at.is_some() || deadline.alternate_trigger_kind.is_some() {
         return Ok(None);
     }

@@ -83,16 +83,7 @@ impl DeadlineReview {
             .first()
             .await?
             .ok_or_else(|| laravel::abort(404))?;
-        if deadline.completed_at.is_some() {
-            let mut errors = InvalidInput::new();
-            errors.add("review", "O prazo já foi cumprido; descarte a revisão.");
-            return Err(errors.into());
-        }
-        if deadline.cancelled_at.is_some() {
-            let mut errors = InvalidInput::new();
-            errors.add("review", "O prazo foi cancelado; descarte a revisão.");
-            return Err(errors.into());
-        }
+        ensure_deadline_open(&deadline)?;
 
         let previous_fatal = deadline.fatal_deadline;
         update!(deadline {
@@ -154,20 +145,11 @@ impl DeadlineReview {
     }
 }
 
-/// Recomputes the open deadlines a calendar change can affect and proposes, never applies, any new fatal date.
-///
-/// Affected deadlines: open, with stored engine inputs, of the entry's firm (or every firm for global entries), whose
-/// court the entry's scope can match, and whose window (trigger to fatal date, either way round) intersects the old or new
-/// revision's dates. Returns the number of reviews created.
-pub async fn recalculate_for_entry_change(
+/// Open deadlines of the entry's firm scope whose stored window intersects the old or new revision's dates.
+async fn affected_deadlines(
     previous: Option<&CalendarEntry>,
     current: &CalendarEntry,
-    actor_id: Option<i64>,
-) -> laravel::Result<usize> {
-    if current.status == CalendarEntryStatus::Suggested || current.status == CalendarEntryStatus::Rejected {
-        return Ok(0);
-    }
-
+) -> laravel::Result<Vec<Deadline>> {
     let range_start = previous.map_or(current.starts_on, |p| p.starts_on.min(current.starts_on));
     let range_end = previous.map_or(current.ends_on, |p| p.ends_on.max(current.ends_on));
 
@@ -186,6 +168,24 @@ pub async fn recalculate_for_entry_change(
         query = query.filter(Deadline::firm_id.eq(firm_id));
     }
     let deadlines = query.order_by(Deadline::id.asc()).get().await?;
+    Ok(deadlines)
+}
+
+/// Recomputes the open deadlines a calendar change can affect and proposes, never applies, any new fatal date.
+///
+/// Affected deadlines: open, with stored engine inputs, of the entry's firm (or every firm for global entries), whose
+/// court the entry's scope can match, and whose window (trigger to fatal date, either way round) intersects the old or new
+/// revision's dates. Returns the number of reviews created.
+pub async fn recalculate_for_entry_change(
+    previous: Option<&CalendarEntry>,
+    current: &CalendarEntry,
+    actor_id: Option<i64>,
+) -> laravel::Result<usize> {
+    if current.status == CalendarEntryStatus::Suggested || current.status == CalendarEntryStatus::Rejected {
+        return Ok(0);
+    }
+
+    let deadlines = affected_deadlines(previous, current).await?;
 
     let court = match current.court_id {
         Some(id) => Court::query().filter(Court::id.eq(id)).first().await?,
@@ -230,11 +230,7 @@ fn scope_can_match(
 }
 
 async fn propose(deadline: &Deadline, entry: &CalendarEntry, actor_id: Option<i64>) -> laravel::Result<bool> {
-    let Some(request) = request_for(deadline) else {
-        return Ok(false);
-    };
-    let calendar = crate::models::deadline::calendar_for(deadline.firm_id, &request).await?;
-    let Ok(calculation) = calendar.calculate(&request) else {
+    let Some(calculation) = engine_calculation(deadline).await? else {
         return Ok(false);
     };
 
@@ -243,6 +239,26 @@ async fn propose(deadline: &Deadline, entry: &CalendarEntry, actor_id: Option<i6
         return Ok(false);
     }
 
+    record_proposal(deadline, entry, &calculation, actor_id).await?;
+    Ok(true)
+}
+
+/// The engine's calculation for the deadline's stored inputs; `None` when they are missing or the engine refuses.
+async fn engine_calculation(deadline: &Deadline) -> laravel::Result<Option<Calculation>> {
+    let Some(request) = request_for(deadline) else {
+        return Ok(None);
+    };
+    let calendar = crate::models::deadline::calendar_for(deadline.firm_id, &request).await?;
+    Ok(calendar.calculate(&request).ok())
+}
+
+/// Stores the pending proposal and logs its creation.
+async fn record_proposal(
+    deadline: &Deadline,
+    entry: &CalendarEntry,
+    calculation: &Calculation,
+    actor_id: Option<i64>,
+) -> laravel::Result<()> {
     let review = create!(DeadlineReview {
         firm_id: deadline.firm_id,
         deadline_id: deadline.id,
@@ -254,7 +270,7 @@ async fn propose(deadline: &Deadline, entry: &CalendarEntry, actor_id: Option<i6
         proposed_soft_deadline: calculation.soft_date,
         proposed_publication_date: calculation.publication_date,
         reason: reason_for(entry),
-        proposed_calculation: serde_json::to_value(&calculation)?,
+        proposed_calculation: serde_json::to_value(calculation)?,
     })
     .await?;
 
@@ -274,8 +290,21 @@ async fn propose(deadline: &Deadline, entry: &CalendarEntry, actor_id: Option<i6
         }),
     )
     .await?;
+    Ok(())
+}
 
-    Ok(true)
+/// A review can only be accepted while the deadline is still open.
+fn ensure_deadline_open(deadline: &Deadline) -> laravel::Result<()> {
+    let message = if deadline.completed_at.is_some() {
+        "O prazo já foi cumprido; descarte a revisão."
+    } else if deadline.cancelled_at.is_some() {
+        "O prazo foi cancelado; descarte a revisão."
+    } else {
+        return Ok(());
+    };
+    let mut errors = InvalidInput::new();
+    errors.add("review", message);
+    Err(errors.into())
 }
 
 /// Marks the deadline's pending proposals as superseded (also used when a #91 decision changes the deadline).

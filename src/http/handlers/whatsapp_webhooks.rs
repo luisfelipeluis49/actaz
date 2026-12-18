@@ -11,27 +11,26 @@ fn percent_decode(raw: &str) -> String {
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        match bytes[i] {
-            b'+' => {
-                out.push(b' ');
-                i += 1;
-            }
-            b'%' if i + 2 < bytes.len() => {
-                if let (Some(h), Some(l)) = ((bytes[i + 1] as char).to_digit(16), (bytes[i + 2] as char).to_digit(16)) {
-                    out.push(((h << 4) | l) as u8);
-                    i += 3;
-                } else {
-                    out.push(b'%');
-                    i += 1;
-                }
-            }
-            b => {
-                out.push(b);
-                i += 1;
-            }
-        }
+        let (byte, consumed) = decode_byte(bytes, i);
+        out.push(byte);
+        i += consumed;
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The decoded byte at `i` and how many input bytes it used: `+` is a space, `%XX` a hex escape (a malformed
+/// or truncated escape stays literal).
+fn decode_byte(bytes: &[u8], i: usize) -> (u8, usize) {
+    match bytes[i] {
+        b'+' => (b' ', 1),
+        b'%' if i + 2 < bytes.len() => {
+            match ((bytes[i + 1] as char).to_digit(16), (bytes[i + 2] as char).to_digit(16)) {
+                (Some(h), Some(l)) => (((h << 4) | l) as u8, 3),
+                _ => (b'%', 1),
+            }
+        }
+        b => (b, 1),
+    }
 }
 
 fn query_param(query: &str, key: &str) -> String {

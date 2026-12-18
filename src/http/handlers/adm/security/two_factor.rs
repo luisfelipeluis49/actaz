@@ -102,43 +102,59 @@ async fn store_pending_secret(
     now: Timestamp,
 ) -> laravel::Result<()> {
     db::transaction(async |_| {
-        if let Some(mut existing) = UserTwoFactor::query()
+        let existing = UserTwoFactor::query()
             .filter(UserTwoFactor::user_id.eq(user_id))
             .lock_for_update()
             .first()
-            .await?
-        {
-            if existing.enabled_at.is_some() {
-                return Err(laravel::abort_with(
-                    409,
-                    "A autenticação em duas etapas já está ativa. Desative-a antes de gerar uma nova chave.",
-                ));
-            }
-            update!(existing {
-                totp_secret_encrypted: secret.clone(),
-                recovery_codes_hashes_encrypted: hashes_json.clone(),
-                enabled_at: None::<Timestamp>,
-                failed_attempts: 0,
-                locked_until: None::<Timestamp>,
-                last_used_step: None::<i64>,
-                updated_at: now,
-            })
             .await?;
-        } else {
-            create!(UserTwoFactor {
-                user_id,
-                totp_secret_encrypted: secret.clone(),
-                recovery_codes_hashes_encrypted: hashes_json.clone(),
-                failed_attempts: 0,
-                created_at: now,
-                updated_at: now,
-            })
-            .await?;
+        match existing {
+            Some(existing) => replace_pending_secret(existing, secret.clone(), hashes_json.clone(), now).await,
+            None => insert_pending_secret(user_id, secret.clone(), hashes_json.clone(), now).await,
         }
-        Ok(())
+    })
+    .await
+}
+
+async fn insert_pending_secret(
+    user_id: i64,
+    secret: String,
+    hashes_json: String,
+    now: Timestamp,
+) -> laravel::Result<()> {
+    create!(UserTwoFactor {
+        user_id,
+        totp_secret_encrypted: secret,
+        recovery_codes_hashes_encrypted: hashes_json,
+        failed_attempts: 0,
+        created_at: now,
+        updated_at: now,
     })
     .await?;
     Ok(())
+}
+
+async fn replace_pending_secret(
+    mut existing: UserTwoFactor,
+    secret: String,
+    hashes_json: String,
+    now: Timestamp,
+) -> laravel::Result<()> {
+    if existing.enabled_at.is_some() {
+        return Err(laravel::abort_with(
+            409,
+            "A autenticação em duas etapas já está ativa. Desative-a antes de gerar uma nova chave.",
+        ));
+    }
+    update!(existing {
+        totp_secret_encrypted: secret,
+        recovery_codes_hashes_encrypted: hashes_json,
+        enabled_at: None::<Timestamp>,
+        failed_attempts: 0,
+        locked_until: None::<Timestamp>,
+        last_used_step: None::<i64>,
+        updated_at: now,
+    })
+    .await
 }
 
 pub async fn confirm_two_factor(

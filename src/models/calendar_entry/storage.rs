@@ -27,6 +27,19 @@ pub async fn insert_revision(
     .await
 }
 
+/// Everything one revision insert needs, bundled so the row literal can live in its own function.
+struct RevisionInsert {
+    entry_key: String,
+    revision: i32,
+    firm_id: Option<i64>,
+    fields: EntryFields,
+    outage: OutageFields,
+    status: CalendarEntryStatus,
+    change_reason: Option<String>,
+    created_by_id: Option<i64>,
+    import: Option<(String, String)>,
+}
+
 /// [`insert_revision`] with outage details (#98). They are stored only for `system_unavailability` entries.
 #[allow(clippy::too_many_arguments)]
 pub async fn insert_revision_with_outage(
@@ -40,34 +53,50 @@ pub async fn insert_revision_with_outage(
     created_by_id: Option<i64>,
     import: Option<(String, String)>,
 ) -> laravel::Result<CalendarEntry> {
-    let (import_source, import_external_id) = import.unzip();
-    let outage = if fields.entry_type == CalendarEntryType::SystemUnavailability {
-        outage
+    insert_row(RevisionInsert {
+        entry_key,
+        revision,
+        firm_id,
+        fields,
+        outage,
+        status,
+        change_reason,
+        created_by_id,
+        import,
+    })
+    .await
+}
+
+async fn insert_row(input: RevisionInsert) -> laravel::Result<CalendarEntry> {
+    let (import_source, import_external_id) = input.import.unzip();
+    let outage = if input.fields.entry_type == CalendarEntryType::SystemUnavailability {
+        input.outage
     } else {
         OutageFields::default()
     };
 
     create!(CalendarEntry {
-        entry_key,
-        revision,
-        firm_id,
-        scope: fields.scope,
-        segment: fields.segment,
-        court_id: fields.court_id,
-        court_unit_id: fields.court_unit_id,
-        applies_to: fields.applies_to,
-        entry_type: fields.entry_type,
-        starts_on: fields.starts_on,
-        ends_on: fields.ends_on,
-        starts_at: fields.starts_at,
-        ends_at: fields.ends_at,
-        title: fields.title,
-        legal_basis: fields.legal_basis,
-        source_url: fields.source_url,
-        civil_holiday: (fields.entry_type == CalendarEntryType::Holiday && fields.civil_holiday).then_some(true),
-        status,
-        change_reason,
-        created_by_id,
+        entry_key: input.entry_key,
+        revision: input.revision,
+        firm_id: input.firm_id,
+        scope: input.fields.scope,
+        segment: input.fields.segment,
+        court_id: input.fields.court_id,
+        court_unit_id: input.fields.court_unit_id,
+        applies_to: input.fields.applies_to,
+        entry_type: input.fields.entry_type,
+        starts_on: input.fields.starts_on,
+        ends_on: input.fields.ends_on,
+        starts_at: input.fields.starts_at,
+        ends_at: input.fields.ends_at,
+        title: input.fields.title,
+        legal_basis: input.fields.legal_basis,
+        source_url: input.fields.source_url,
+        civil_holiday: (input.fields.entry_type == CalendarEntryType::Holiday && input.fields.civil_holiday)
+            .then_some(true),
+        status: input.status,
+        change_reason: input.change_reason,
+        created_by_id: input.created_by_id,
         import_source,
         import_external_id,
         outage_daytime_minutes: outage.daytime_minutes,
@@ -160,21 +189,27 @@ pub async fn court_calendar(firm_id: i64, court: &CourtRef, from: Date) -> larav
 
     let (applied, records_specific): (Vec<_>, Vec<_>) = rows.into_iter().partition(|e| e.applies_to == AppliesTo::All);
 
-    let covered_years = match &court_row {
-        Some(row) => CourtCalendarYear::query()
-            .filter(CourtCalendarYear::court_id.eq(row.id))
-            .get()
-            .await?
-            .into_iter()
-            .filter_map(|y| i16::try_from(y.year).ok())
-            .collect(),
-        None => Vec::new(),
-    };
+    let covered_years = load_covered_years(court_row.as_ref()).await?;
 
     Ok(
         CourtCalendar::new(applied.iter().map(local_entry).collect(), covered_years)
             .with_records_specific(records_specific.iter().map(local_entry).collect()),
     )
+}
+
+/// Years the court's calendar has been loaded for; a court without a row has none.
+async fn load_covered_years(court_row: Option<&Court>) -> laravel::Result<Vec<i16>> {
+    let Some(row) = court_row else {
+        return Ok(Vec::new());
+    };
+    let years = CourtCalendarYear::query()
+        .filter(CourtCalendarYear::court_id.eq(row.id))
+        .get()
+        .await?
+        .into_iter()
+        .filter_map(|y| i16::try_from(y.year).ok())
+        .collect();
+    Ok(years)
 }
 
 pub(super) fn local_entry(entry: &CalendarEntry) -> LocalCalendarEntry {

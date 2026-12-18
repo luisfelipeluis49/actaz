@@ -8,7 +8,8 @@ use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::deadline::{calendar_for, court_for};
 use crate::models::{DeadlinePolicy, User};
 use crate::support::deadlines::{
-    CourtRef, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit, MAX_LENGTH, SubstantiveNature, TriggerKind,
+    AlternateTrigger, CourtRef, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit, MAX_LENGTH,
+    SubstantiveNature, TriggerKind,
 };
 
 /// Lenient query: a half-filled form yields `{ "ready": false }` instead of an error.
@@ -30,6 +31,69 @@ pub struct DeadlinePreviewQuery {
     pub soft_offset_days: u32,
 }
 
+type RequiredFields = (i64, DeadlineKind, TriggerKind, civil::Date, u32, LengthUnit);
+
+/// The fields without which no calculation is possible.
+fn required_fields(query: &DeadlinePreviewQuery) -> Option<RequiredFields> {
+    Some((
+        query.legal_case_id?,
+        query.kind?,
+        query.trigger_kind?,
+        query.trigger_date?,
+        query.length?,
+        query.unit?,
+    ))
+}
+
+fn form_rejection(explicit_court: Option<&str>, length: u32, soft_offset_days: u32) -> Option<Json<Value>> {
+    if explicit_court.is_some_and(|code| CourtRef::parse(code).is_none()) {
+        return Some(Json(json!({
+            "ready": true,
+            "error": "Informe o tribunal no formato J.TR do número CNJ (ex.: 8.26 para o TJSP).",
+        })));
+    }
+    if length == 0 || length > MAX_LENGTH || soft_offset_days > 30 {
+        return Some(Json(
+            json!({ "ready": true, "error": "Revise a duração e a antecedência do prazo interno." }),
+        ));
+    }
+    None
+}
+
+/// The alternate trigger of the form, or the response that rejects it (invalid pair, or the STF channel rule).
+fn checked_alternate(
+    query: &DeadlinePreviewQuery,
+    court: &CourtRef,
+    trigger_kind: TriggerKind,
+) -> Result<Option<AlternateTrigger>, Json<Value>> {
+    let alternate = alternate_trigger(query.alternate_trigger_kind, query.alternate_trigger_date)
+        .map_err(|(_, message)| Json(json!({ "ready": true, "error": message })))?;
+    match stf_channel_error(
+        court,
+        trigger_kind,
+        alternate,
+        query.personal_intimation.unwrap_or(false),
+    ) {
+        Some(message) => Err(Json(
+            json!({ "ready": true, "court_ref": court.code(), "error": message }),
+        )),
+        None => Ok(alternate),
+    }
+}
+
+async fn calculation_response(firm_id: i64, request: &DeadlineRequest) -> laravel::Result<Json<Value>> {
+    let calendar = calendar_for(firm_id, request).await?;
+    let response = match calendar.calculate(request) {
+        Ok(calculation) => json!({
+            "ready": true,
+            "court_ref": request.court.code(),
+            "calculation": calculation,
+        }),
+        Err(error) => json!({ "ready": true, "error": error.to_string() }),
+    };
+    Ok(Json(response))
+}
+
 /// Live calculation trail for the creation form. Read-only: nothing is stored.
 pub async fn show(
     Authenticated(user): Authenticated<User>,
@@ -38,46 +102,21 @@ pub async fn show(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(DeadlinePolicy::create, ctx.firm.id).await?;
 
-    let (Some(case_id), Some(kind), Some(trigger_kind), Some(trigger_date), Some(length), Some(unit)) = (
-        query.legal_case_id,
-        query.kind,
-        query.trigger_kind,
-        query.trigger_date,
-        query.length,
-        query.unit,
-    ) else {
+    let Some((case_id, kind, trigger_kind, trigger_date, length, unit)) = required_fields(&query) else {
         return Ok(Json(json!({ "ready": false })));
     };
 
     let legal_case = find_firm_case(&user, ctx.firm.id, case_id).await?;
     let explicit_court = query.court_ref.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    if explicit_court.is_some_and(|code| CourtRef::parse(code).is_none()) {
-        return Ok(Json(json!({
-            "ready": true,
-            "error": "Informe o tribunal no formato J.TR do número CNJ (ex.: 8.26 para o TJSP).",
-        })));
-    }
-    if length == 0 || length > MAX_LENGTH || query.soft_offset_days > 30 {
-        return Ok(Json(
-            json!({ "ready": true, "error": "Revise a duração e a antecedência do prazo interno." }),
-        ));
+    if let Some(rejection) = form_rejection(explicit_court, length, query.soft_offset_days) {
+        return Ok(rejection);
     }
 
     let court = court_for(explicit_court, &legal_case);
-    let alternate_trigger = match alternate_trigger(query.alternate_trigger_kind, query.alternate_trigger_date) {
+    let alternate_trigger = match checked_alternate(&query, &court, trigger_kind) {
         Ok(alternate) => alternate,
-        Err((_, message)) => return Ok(Json(json!({ "ready": true, "error": message }))),
+        Err(rejection) => return Ok(rejection),
     };
-    if let Some(message) = stf_channel_error(
-        &court,
-        trigger_kind,
-        alternate_trigger,
-        query.personal_intimation.unwrap_or(false),
-    ) {
-        return Ok(Json(
-            json!({ "ready": true, "court_ref": court.code(), "error": message }),
-        ));
-    }
     let request = DeadlineRequest {
         kind,
         trigger_kind,
@@ -91,15 +130,5 @@ pub async fn show(
         alternate_trigger,
     };
 
-    let calendar = calendar_for(ctx.firm.id, &request).await?;
-    let response = match calendar.calculate(&request) {
-        Ok(calculation) => json!({
-            "ready": true,
-            "court_ref": court.code(),
-            "calculation": calculation,
-        }),
-        Err(error) => json!({ "ready": true, "error": error.to_string() }),
-    };
-
-    Ok(Json(response))
+    calculation_response(ctx.firm.id, &request).await
 }
