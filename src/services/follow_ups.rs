@@ -142,29 +142,34 @@ pub async fn cancel_open(firm_id: i64, scope: Scope, reason: &str, actor_user_id
     .select_as::<Cancelled>()
     .await?;
     for row in &rows {
-        let mut metadata = json!({
-            "opportunity_id": row.opportunity_id,
-            "contact_id": row.contact_id,
-            "sequence": row.sequence,
-        });
-        // A case link can be sealed now or later. Keep the reason and actor out of the CRM audit entry.
-        let audit_actor = if reason == CANCEL_CASE_OPENED {
-            None
-        } else {
-            metadata["reason"] = json!(reason);
-            actor_user_id
-        };
-        record_activity(
-            Some(firm_id),
-            audit_actor,
-            "follow_up.cancelled",
-            Some(SUBJECT_TYPE),
-            Some(row.id),
-            metadata,
-        )
-        .await?;
+        log_cancelled(firm_id, row, reason, actor_user_id).await?;
     }
     Ok(rows.len() as u64)
+}
+
+async fn log_cancelled(firm_id: i64, row: &Cancelled, reason: &str, actor_user_id: Option<i64>) -> laravel::Result<()> {
+    let mut metadata = json!({
+        "opportunity_id": row.opportunity_id,
+        "contact_id": row.contact_id,
+        "sequence": row.sequence,
+    });
+    // A case link can be sealed now or later. Keep the reason and actor out of the CRM audit entry.
+    let audit_actor = if reason == CANCEL_CASE_OPENED {
+        None
+    } else {
+        metadata["reason"] = json!(reason);
+        actor_user_id
+    };
+    record_activity(
+        Some(firm_id),
+        audit_actor,
+        "follow_up.cancelled",
+        Some(SUBJECT_TYPE),
+        Some(row.id),
+        metadata,
+    )
+    .await?;
+    Ok(())
 }
 
 /// What one sweep did, for logs and tests.
@@ -227,10 +232,32 @@ pub async fn sweep(now: Timestamp) -> laravel::Result<SweepReport> {
 async fn sweep_firm(firm_id: i64, now: Timestamp, report: &mut SweepReport) -> laravel::Result<()> {
     let today = sao_paulo_date(now)?;
 
-    // Safety net: the same facts the listeners act on. A won or lost opportunity, or an inbound entry from the lead
-    // (not a correction; ADR 0022), stops its open follow-ups. Follow-ups are only created in the transaction that
-    // creates the contact, so every entry of the contact was logged after them (`contact_interactions` has no
-    // creation time, and `occurred_at` is typed by staff and may be backdated).
+    cancel_stale(firm_id, report).await?;
+
+    let candidates = query!(
+        "SELECT id FROM follow_ups
+            WHERE firm_id = {firm_id} AND status = 'pending' AND due_on <= {today} ORDER BY id"
+    )
+    .select_as::<RowId>()
+    .await?;
+    if candidates.is_empty() {
+        return Ok(());
+    }
+
+    let administrators = administrator_ids(firm_id).await?;
+    for candidate in candidates {
+        let marked =
+            db::transaction(async |_| mark_due(firm_id, candidate.id, today, now, &administrators).await).await?;
+        report.due += u32::from(marked);
+    }
+    Ok(())
+}
+
+/// Safety net: the same facts the listeners act on. A won or lost opportunity, or an inbound entry from the lead
+/// (not a correction; ADR 0022), stops its open follow-ups. Follow-ups are only created in the transaction that
+/// creates the contact, so every entry of the contact was logged after them (`contact_interactions` has no
+/// creation time, and `occurred_at` is typed by staff and may be backdated).
+async fn cancel_stale(firm_id: i64, report: &mut SweepReport) -> laravel::Result<()> {
     let stale = query!(
         "SELECT follow_up.id,
                 CASE WHEN opportunity.status = 'lost' THEN {CANCEL_LOST}
@@ -261,18 +288,11 @@ async fn sweep_firm(firm_id: i64, now: Timestamp, report: &mut SweepReport) -> l
             db::transaction(async |_| cancel_open(firm_id, Scope::One(row.id), &row.reason, None).await).await?;
         report.cancelled += cancelled as u32;
     }
+    Ok(())
+}
 
-    let candidates = query!(
-        "SELECT id FROM follow_ups
-            WHERE firm_id = {firm_id} AND status = 'pending' AND due_on <= {today} ORDER BY id"
-    )
-    .select_as::<RowId>()
-    .await?;
-    if candidates.is_empty() {
-        return Ok(());
-    }
-
-    let administrators = query!(
+async fn administrator_ids(firm_id: i64) -> laravel::Result<Vec<i64>> {
+    Ok(query!(
         "SELECT member.id FROM firm_user AS member
             JOIN profiles ON profiles.id = member.profile_id
             WHERE member.firm_id = {firm_id} AND member.active AND profiles.name = 'Administrator'
@@ -282,39 +302,11 @@ async fn sweep_firm(firm_id: i64, now: Timestamp, report: &mut SweepReport) -> l
     .await?
     .into_iter()
     .map(|member| member.id)
-    .collect::<Vec<_>>();
-    for candidate in candidates {
-        let marked =
-            db::transaction(async |_| mark_due(firm_id, candidate.id, today, now, &administrators).await).await?;
-        report.due += u32::from(marked);
-    }
-    Ok(())
+    .collect::<Vec<_>>())
 }
 
 async fn mark_due(firm_id: i64, id: i64, today: Date, now: Timestamp, administrators: &[i64]) -> laravel::Result<bool> {
-    // Recheck eligibility at the update. Concurrent reply, stage and case writes also cancel due rows.
-    let marked = query!(
-        "UPDATE follow_ups AS follow_up
-            SET status = {STATUS_DUE}, reminded_at = {now}, updated_at = {now}
-            FROM opportunities AS opportunity
-            WHERE follow_up.firm_id = {firm_id} AND follow_up.id = {id}
-                AND follow_up.status = 'pending' AND follow_up.due_on <= {today}
-                AND opportunity.firm_id = follow_up.firm_id AND opportunity.id = follow_up.opportunity_id
-                AND opportunity.status = 'open'
-                AND NOT EXISTS (
-                    SELECT 1 FROM contact_interactions AS reply
-                    WHERE reply.firm_id = follow_up.firm_id AND reply.contact_id = follow_up.contact_id
-                        AND reply.direction = 'entrada' AND reply.corrects_interaction_id IS NULL
-                )
-                AND NOT EXISTS (
-                    SELECT 1 FROM legal_cases AS matter
-                    WHERE matter.firm_id = follow_up.firm_id AND matter.contact_id = follow_up.contact_id
-                )
-            RETURNING follow_up.id, follow_up.opportunity_id, follow_up.contact_id, follow_up.sequence,
-                follow_up.responsible_member_id, opportunity.assistant_membership_id"
-    )
-    .update_returning_as::<MarkedDue>()
-    .await?;
+    let marked = claim_due(firm_id, id, today, now).await?;
     let Some(row) = marked else {
         return Ok(false);
     };
@@ -337,4 +329,30 @@ async fn mark_due(firm_id: i64, id: i64, today: Date, now: Timestamp, administra
     )
     .await?;
     Ok(true)
+}
+
+/// Rechecks eligibility at the update. Concurrent reply, stage and case writes also cancel due rows.
+async fn claim_due(firm_id: i64, id: i64, today: Date, now: Timestamp) -> laravel::Result<Option<MarkedDue>> {
+    query!(
+        "UPDATE follow_ups AS follow_up
+            SET status = {STATUS_DUE}, reminded_at = {now}, updated_at = {now}
+            FROM opportunities AS opportunity
+            WHERE follow_up.firm_id = {firm_id} AND follow_up.id = {id}
+                AND follow_up.status = 'pending' AND follow_up.due_on <= {today}
+                AND opportunity.firm_id = follow_up.firm_id AND opportunity.id = follow_up.opportunity_id
+                AND opportunity.status = 'open'
+                AND NOT EXISTS (
+                    SELECT 1 FROM contact_interactions AS reply
+                    WHERE reply.firm_id = follow_up.firm_id AND reply.contact_id = follow_up.contact_id
+                        AND reply.direction = 'entrada' AND reply.corrects_interaction_id IS NULL
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM legal_cases AS matter
+                    WHERE matter.firm_id = follow_up.firm_id AND matter.contact_id = follow_up.contact_id
+                )
+            RETURNING follow_up.id, follow_up.opportunity_id, follow_up.contact_id, follow_up.sequence,
+                follow_up.responsible_member_id, opportunity.assistant_membership_id"
+    )
+    .update_returning_as::<MarkedDue>()
+    .await
 }
