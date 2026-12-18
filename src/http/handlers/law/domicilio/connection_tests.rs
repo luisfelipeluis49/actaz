@@ -14,6 +14,15 @@ use crate::models::domicilio::{DomicilioClient, DomicilioCredential, DomicilioPo
 use crate::services::domicilio::DomicilioApi;
 use crate::services::domicilio::sync::auth_for;
 
+async fn testing_representative(client: &DomicilioClient, user_id: i64) -> laravel::Result<DomicilioRepresentative> {
+    let representative = match DomicilioRepresentative::for_user(client.id, user_id).await? {
+        Some(r) => Some(r),
+        None => DomicilioRepresentative::for_listing(client).await?,
+    };
+    representative
+        .ok_or_else(|| super::field_error("connection", "Cadastre ao menos um representante antes de testar."))
+}
+
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<i64>,
@@ -28,16 +37,7 @@ pub async fn store(
             "Cadastre as credenciais antes de testar.",
         ));
     };
-    let representative = match DomicilioRepresentative::for_user(client.id, user.id).await? {
-        Some(r) => Some(r),
-        None => DomicilioRepresentative::for_listing(&client).await?,
-    };
-    let Some(representative) = representative else {
-        return Err(super::field_error(
-            "connection",
-            "Cadastre ao menos um representante antes de testar.",
-        ));
-    };
+    let representative = testing_representative(&client, user.id).await?;
 
     let mut auth = auth_for(&client, &credential, &representative);
     auth.tenant_id = None;
