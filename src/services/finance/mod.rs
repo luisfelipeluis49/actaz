@@ -10,6 +10,7 @@ mod rotate;
 mod title_cancel;
 mod title_create;
 mod title_settle;
+mod title_settle_provider;
 mod titles;
 mod types;
 
@@ -20,6 +21,7 @@ pub use rotate::*;
 pub use title_cancel::*;
 pub use title_create::*;
 pub use title_settle::*;
+pub use title_settle_provider::*;
 pub use titles::*;
 pub use types::*;
 
@@ -31,6 +33,13 @@ struct AuditEvent<'a> {
     subject_id: Option<i64>,
     subject_key: Option<&'a str>,
     metadata: Value,
+}
+
+/// A validation error on one input field.
+fn invalid_field(field: &str, message: &str) -> laravel::Error {
+    let mut errors = InvalidInput::new();
+    errors.add(field, message);
+    errors.into()
 }
 
 async fn audit_tx(tx: &mut Transaction<'_>, event: AuditEvent<'_>) -> laravel::Result<()> {
