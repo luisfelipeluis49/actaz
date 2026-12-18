@@ -49,14 +49,11 @@ pub struct MemoryInput {
     pub scope: String,
 }
 
-async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
-    user.authorize(FirmMemoryPolicy::view_any, &ctx.firm.id).await?;
-
-    let can_manage = FirmMemoryPolicy::create(&user, &ctx.firm.id).await;
+/// The approved memories and the pending proposals the viewer may read, newest first.
+async fn memory_rows(user: &User, firm_id: i64, can_manage: bool) -> laravel::Result<(Vec<MemoryRow>, Vec<MemoryRow>)> {
     let rows = FirmMemory::query()
         .filter(
-            FirmMemory::firm_id.eq(ctx.firm.id)
+            FirmMemory::firm_id.eq(firm_id)
                 & (FirmMemory::status.eq(STATUS_APPROVED) | FirmMemory::status.eq(STATUS_PROPOSED))
                 & (FirmMemory::scope.eq(SCOPE_FIRM) | FirmMemory::user_id.eq(Some(user.id))),
         )
@@ -69,26 +66,40 @@ async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page
     let mut proposals = Vec::new();
     for item in rows {
         if let Some(case_id) = item.legal_case_id
-            && !is_case_accessible(&user, ctx.firm.id, case_id).await
+            && !is_case_accessible(user, firm_id, case_id).await
         {
             continue;
         }
-        let row = MemoryRow {
-            id: item.id,
-            title: item.title_encrypted.as_str().to_string(),
-            content: item.content_encrypted.as_str().to_string(),
-            scope: item.scope,
-            status: item.status.clone(),
-            proposed_by_agent: item.proposed_by_agent,
-            created_at: item.created_at,
-            can_manage,
-        };
-        if item.status == STATUS_PROPOSED {
+        let proposed = item.status == STATUS_PROPOSED;
+        let row = memory_row(item, can_manage);
+        if proposed {
             proposals.push(row);
         } else {
             memories.push(row);
         }
     }
+    Ok((memories, proposals))
+}
+
+fn memory_row(item: FirmMemory, can_manage: bool) -> MemoryRow {
+    MemoryRow {
+        id: item.id,
+        title: item.title_encrypted.as_str().to_string(),
+        content: item.content_encrypted.as_str().to_string(),
+        scope: item.scope,
+        status: item.status,
+        proposed_by_agent: item.proposed_by_agent,
+        created_at: item.created_at,
+        can_manage,
+    }
+}
+
+async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FirmMemoryPolicy::view_any, &ctx.firm.id).await?;
+
+    let can_manage = FirmMemoryPolicy::create(&user, &ctx.firm.id).await;
+    let (memories, proposals) = memory_rows(&user, ctx.firm.id, can_manage).await?;
 
     Ok(inertia::render(
         "Erp/Law/Memory",
