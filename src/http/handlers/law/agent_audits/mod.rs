@@ -152,33 +152,9 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(session_id): 
     let (session, is_owner) = authorize_audit(&user, ctx.firm.id, session_id).await?;
 
     if !is_owner {
-        record_activity(
-            Some(ctx.firm.id),
-            Some(user.id),
-            "agent_session.audit_viewed",
-            Some("agent_session"),
-            Some(session.id),
-            json!({
-                "session_id": session.id,
-                "session_user_id": session.user_id,
-            }),
-        )
-        .await?;
+        record_session_view(&user, ctx.firm.id, &session).await?;
     }
-
-    let runs = AgentRun::query()
-        .filter(AgentRun::firm_id.eq(ctx.firm.id) & AgentRun::session_id.eq(session.id))
-        .order_by(AgentRun::id.desc())
-        .limit(20)
-        .get()
-        .await?;
-
-    let mut case_access_cache: HashMap<i64, bool> = HashMap::new();
-    let mut run_views = Vec::with_capacity(runs.len());
-    for run in &runs {
-        let cache = &mut case_access_cache;
-        run_views.push(build_run_audit(ctx.firm.id, &user, session.legal_case_id, run, is_owner, cache).await?);
-    }
+    let run_views = session_run_views(&user, ctx.firm.id, &session, is_owner).await?;
 
     let session_case_accessible = match session.legal_case_id {
         Some(cid) => matches!(resolve_case(&user, ctx.firm.id, cid).await?, CaseAccess::Open(_)),
@@ -204,6 +180,43 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(session_id): 
     .without_ssr()
     .encrypt_history(true)
     .with_header("cache-control", "private, no-store"))
+}
+
+async fn record_session_view(user: &User, firm_id: i64, session: &AgentSession) -> laravel::Result<()> {
+    record_activity(
+        Some(firm_id),
+        Some(user.id),
+        "agent_session.audit_viewed",
+        Some("agent_session"),
+        Some(session.id),
+        json!({
+            "session_id": session.id,
+            "session_user_id": session.user_id,
+        }),
+    )
+    .await?;
+    Ok(())
+}
+
+async fn session_run_views(
+    user: &User,
+    firm_id: i64,
+    session: &AgentSession,
+    is_owner: bool,
+) -> laravel::Result<Vec<RunAuditView>> {
+    let runs = AgentRun::query()
+        .filter(AgentRun::firm_id.eq(firm_id) & AgentRun::session_id.eq(session.id))
+        .order_by(AgentRun::id.desc())
+        .limit(20)
+        .get()
+        .await?;
+    let mut case_access_cache: HashMap<i64, bool> = HashMap::new();
+    let mut run_views = Vec::with_capacity(runs.len());
+    for run in &runs {
+        let cache = &mut case_access_cache;
+        run_views.push(build_run_audit(firm_id, user, session.legal_case_id, run, is_owner, cache).await?);
+    }
+    Ok(run_views)
 }
 
 /// The authorized, rate-limited and audit-logged state shared by the CSV and JSON exports.

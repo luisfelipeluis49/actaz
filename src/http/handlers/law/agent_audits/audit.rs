@@ -18,28 +18,12 @@ pub(super) async fn build_run_audit(
 ) -> laravel::Result<RunAuditView> {
     let llm_calls = load_llm_calls(firm_id, run.id).await?;
     let tools = load_tool_calls(firm_id, run.id).await?;
-    let raw_proposals = AgentProposal::query()
-        .filter(AgentProposal::firm_id.eq(firm_id) & AgentProposal::run_id.eq(run.id))
-        .order_by(AgentProposal::id.asc())
-        .get()
-        .await?;
-    let proposal_case_ids: Vec<i64> = raw_proposals.iter().filter_map(|p| p.legal_case_id).collect();
-    let is_redacted = run_has_inaccessible_case(
-        user,
-        firm_id,
-        session_case_id,
-        run.legal_case_id,
-        run.id,
-        &proposal_case_ids,
-        case_access_cache,
-    )
-    .await?;
+    let (proposals, is_redacted) =
+        load_proposals(firm_id, user, session_case_id, run, case_access_cache).await?;
     let allow_prose = is_owner && !is_redacted;
     let plan_revisions = load_plan_revisions(firm_id, run.id).await?;
-    let proposals = raw_proposals.into_iter().map(proposal_audit).collect();
     let (citations, has_uncited_claims, fabricated_citations) =
         audited_citations(run, tools.has_legacy, tools.valid_refs, is_owner, is_redacted);
-
     Ok(RunAuditView {
         id: run.id,
         status: run.status.clone(),
@@ -51,11 +35,7 @@ pub(super) async fn build_run_audit(
         proposals,
         llm_calls,
         tool_calls: tools.calls,
-        answer: if allow_prose {
-            run.answer_encrypted.as_deref().map(|s| s.to_string())
-        } else {
-            None
-        },
+        answer: run.answer_encrypted.as_deref().filter(|_| allow_prose).map(|s| s.to_string()),
         citations,
         has_uncited_claims,
         fabricated_citations,
@@ -114,25 +94,39 @@ struct LoadedToolCalls {
     valid_refs: HashSet<String>,
 }
 
+async fn load_proposals(
+    firm_id: i64,
+    user: &User,
+    session_case_id: Option<i64>,
+    run: &AgentRun,
+    case_access_cache: &mut HashMap<i64, bool>,
+) -> laravel::Result<(Vec<ProposalAudit>, bool)> {
+    let raw_proposals = AgentProposal::query()
+        .filter(AgentProposal::firm_id.eq(firm_id) & AgentProposal::run_id.eq(run.id))
+        .order_by(AgentProposal::id.asc())
+        .get()
+        .await?;
+    let proposal_case_ids: Vec<i64> = raw_proposals.iter().filter_map(|p| p.legal_case_id).collect();
+    let is_redacted = run_has_inaccessible_case(
+        user,
+        firm_id,
+        session_case_id,
+        run.legal_case_id,
+        run.id,
+        &proposal_case_ids,
+        case_access_cache,
+    )
+    .await?;
+    Ok((raw_proposals.into_iter().map(proposal_audit).collect(), is_redacted))
+}
+
 async fn load_tool_calls(firm_id: i64, run_id: i64) -> laravel::Result<LoadedToolCalls> {
     let raw_tool_calls = AgentToolCall::query()
         .filter(AgentToolCall::firm_id.eq(firm_id) & AgentToolCall::run_id.eq(run_id))
         .order_by(AgentToolCall::id.asc())
         .get()
         .await?;
-    let case_links = AgentToolCallCase::query()
-        .filter(AgentToolCallCase::firm_id.eq(firm_id) & AgentToolCallCase::run_id.eq(run_id))
-        .order_by(AgentToolCallCase::legal_case_id.asc())
-        .get()
-        .await?;
-    let mut cases_by_tool_call: HashMap<i64, Vec<i64>> = HashMap::new();
-    for link in case_links {
-        cases_by_tool_call
-            .entry(link.tool_call_id)
-            .or_default()
-            .push(link.legal_case_id);
-    }
-
+    let mut cases_by_tool_call = load_cases_by_tool_call(firm_id, run_id).await?;
     let mut loaded = LoadedToolCalls {
         calls: Vec::new(),
         has_legacy: false,
@@ -148,18 +142,38 @@ async fn load_tool_calls(firm_id: i64, run_id: i64) -> laravel::Result<LoadedToo
         };
         loaded.valid_refs.extend(cited_refs.iter().cloned());
         let touched_case_ids = cases_by_tool_call.remove(&tc.id).unwrap_or_default();
-        loaded.calls.push(ToolCallAudit {
-            id: tc.id,
-            subtask_id: tc.subtask_id,
-            tool_name: tc.tool_name,
-            argument_ids: serde_json::from_str(&tc.argument_ids_json).unwrap_or_else(|_| json!({})),
-            cited_refs,
-            touched_case_ids,
-            outcome: tc.outcome,
-            created_at: tc.created_at.to_string(),
-        });
+        loaded.calls.push(tool_call_audit(tc, cited_refs, touched_case_ids));
     }
     Ok(loaded)
+}
+
+async fn load_cases_by_tool_call(firm_id: i64, run_id: i64) -> laravel::Result<HashMap<i64, Vec<i64>>> {
+    let case_links = AgentToolCallCase::query()
+        .filter(AgentToolCallCase::firm_id.eq(firm_id) & AgentToolCallCase::run_id.eq(run_id))
+        .order_by(AgentToolCallCase::legal_case_id.asc())
+        .get()
+        .await?;
+    let mut cases_by_tool_call: HashMap<i64, Vec<i64>> = HashMap::new();
+    for link in case_links {
+        cases_by_tool_call
+            .entry(link.tool_call_id)
+            .or_default()
+            .push(link.legal_case_id);
+    }
+    Ok(cases_by_tool_call)
+}
+
+fn tool_call_audit(tc: AgentToolCall, cited_refs: Vec<String>, touched_case_ids: Vec<i64>) -> ToolCallAudit {
+    ToolCallAudit {
+        id: tc.id,
+        subtask_id: tc.subtask_id,
+        tool_name: tc.tool_name,
+        argument_ids: serde_json::from_str(&tc.argument_ids_json).unwrap_or_else(|_| json!({})),
+        cited_refs,
+        touched_case_ids,
+        outcome: tc.outcome,
+        created_at: tc.created_at.to_string(),
+    }
 }
 
 fn plan_steps(run: &AgentRun, allow_prose: bool) -> Vec<PlanStepAudit> {

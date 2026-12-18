@@ -70,29 +70,49 @@ pub(super) async fn update_confidentiality(
         ));
     }
 
+    let change = ConfidentialityChange {
+        from: current,
+        to: target,
+        reason,
+    };
+    save_confidentiality(ctx.firm.id, user.id, document.id, change).await?;
+    Ok(Redirect::to(PATH).with("status", "Confidencialidade do documento atualizada."))
+}
+
+struct ConfidentialityChange {
+    from: String,
+    to: String,
+    reason: Option<String>,
+}
+
+async fn save_confidentiality(
+    firm_id: i64,
+    user_id: i64,
+    document_id: i64,
+    change: ConfidentialityChange,
+) -> laravel::Result<()> {
+    let target = &change.to;
     db::transaction(async |_| {
         db::query!(
             "UPDATE vault_documents SET confidentiality_level = {target}, updated_at = NOW()
-             WHERE firm_id = {ctx.firm.id} AND id = {document.id}"
+             WHERE firm_id = {firm_id} AND id = {document_id}"
         )
         .update()
         .await?;
         record_activity(
-            Some(ctx.firm.id),
-            Some(user.id),
+            Some(firm_id),
+            Some(user_id),
             "vault_document.confidentiality_changed",
             Some("VaultDocument"),
-            Some(document.id),
+            Some(document_id),
             serde_json::json!({
-                "from": current,
-                "to": target,
-                "reason": reason,
+                "from": change.from,
+                "to": change.to,
+                "reason": change.reason,
             }),
         )
         .await?;
         Ok(())
     })
-    .await?;
-
-    Ok(Redirect::to(PATH).with("status", "Confidencialidade do documento atualizada."))
+    .await
 }
