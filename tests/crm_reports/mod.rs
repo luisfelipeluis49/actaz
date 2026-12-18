@@ -32,6 +32,21 @@ struct Spec<'a> {
     source: &'a str,
 }
 
+impl<'a> Spec<'a> {
+    /// A civel opportunity with no responsible member and no loss reason.
+    fn new(status: &'a str, source: &'a str, created: &'a str, decided: &'a str) -> Self {
+        Self {
+            status,
+            area: "civel",
+            created,
+            decided,
+            responsible: None,
+            reason: None,
+            source,
+        }
+    }
+}
+
 /// Inserts a contact and one opportunity in the firm's stage of the matching kind.
 async fn opportunity(firm_id: i64, spec: Spec<'_>) -> laravel::Result<i64> {
     let contact = create!(Contact::factory() { firm_id: firm_id, name: "Pessoa de Teste" })
@@ -78,6 +93,21 @@ struct Retained<'a> {
     reason: Option<&'a str>,
     assignee: Option<i64>,
     count: i64,
+}
+
+impl<'a> Retained<'a> {
+    /// A retained civel row with outcome `won` and no loss reason.
+    fn won(month: &'a str, source: &'a str, assignee: Option<i64>, count: i64) -> Self {
+        Self {
+            month,
+            area: "civel",
+            source: Some(source),
+            outcome: "won",
+            reason: None,
+            assignee,
+            count,
+        }
+    }
 }
 
 async fn aggregate(firm_id: i64, row: Retained<'_>) -> laravel::Result<()> {

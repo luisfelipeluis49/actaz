@@ -1,13 +1,34 @@
-use app::models::{Contact, Firm, FirmUser, Permission, ProfilePermission};
+use app::models::{Contact, Firm, User};
 use laravel::testing::prelude::*;
 use laravel::{db, model::create};
 
-use super::{BOARD, intake, seeded, stage};
+use super::{BOARD, grant_funnel_manage, intake, seeded, stage};
 
 #[laravel::test]
 async fn funnel_public_intake_opens_a_generic_card_in_the_first_open_stage(app: Application) -> laravel::Result<()> {
     let (firm, _, _) = seeded().await?;
-    // LGPD art. 6º III: the card title never repeats the requester's subject or description.
+    submit_public_forms(&app).await;
+
+    let novo = stage(firm.id, "Novo").await?;
+    for email in ["marina@example.com", "paulo@example.com"] {
+        let contact = Contact::query()
+            .filter(Contact::firm_id.eq(firm.id) & Contact::email.eq(email))
+            .first_or_fail()
+            .await?;
+        let contact_id = contact.id;
+        let rows = db::query!(
+            "SELECT title FROM opportunities
+                WHERE firm_id = {firm.id} AND contact_id = {contact_id} AND stage_id = {novo} AND status = 'open'"
+        )
+        .scalar::<String>()
+        .await?;
+        assert_eq!(rows.as_deref(), Some("Atendimento inicial"));
+    }
+    Ok(())
+}
+
+/// LGPD art. 6º III: the card title never repeats the requester's subject or description.
+async fn submit_public_forms(app: &Application) {
     app.post("/chatbot/leads")
         .from("/")
         .form([
@@ -31,23 +52,6 @@ async fn funnel_public_intake_opens_a_generic_card_in_the_first_open_stage(app: 
         ])
         .await
         .assert_redirect_back_without_errors();
-
-    let novo = stage(firm.id, "Novo").await?;
-    for email in ["marina@example.com", "paulo@example.com"] {
-        let contact = Contact::query()
-            .filter(Contact::firm_id.eq(firm.id) & Contact::email.eq(email))
-            .first_or_fail()
-            .await?;
-        let contact_id = contact.id;
-        let rows = db::query!(
-            "SELECT title FROM opportunities
-                WHERE firm_id = {firm.id} AND contact_id = {contact_id} AND stage_id = {novo} AND status = 'open'"
-        )
-        .scalar::<String>()
-        .await?;
-        assert_eq!(rows.as_deref(), Some("Atendimento inicial"));
-    }
-    Ok(())
 }
 
 #[laravel::test]
@@ -56,32 +60,7 @@ async fn funnel_rejects_foreign_contacts_and_stage_changes_before_validation(app
     let foreign_firm = create!(Firm::factory() {}).await?;
     let foreign_contact = create!(Contact::factory() { firm_id: foreign_firm.id }).await?;
     let foreign_stage = stage(foreign_firm.id, "Triagem").await?;
-
-    // AGENTS.md §5.1: another firm's records answer 404 even when the payload is invalid.
-    app.post(format!("/erp/crm/contacts/{}/opportunities", foreign_contact.id))
-        .acting_as(&admin)
-        .json(json!({}))
-        .await
-        .assert_not_found();
-    app.patch(format!("{BOARD}/etapas/{foreign_stage}/posicao"))
-        .acting_as(&admin)
-        .json(json!({"direction": "sideways"}))
-        .await
-        .assert_not_found();
-    app.delete(format!("{BOARD}/etapas/{foreign_stage}"))
-        .acting_as(&admin)
-        .await
-        .assert_not_found();
-    app.patch(format!("{BOARD}/etapas/{foreign_stage}"))
-        .acting_as(&admin)
-        .json(json!({}))
-        .await
-        .assert_not_found();
-    app.assert_database_has(
-        "funnel_stages",
-        json!({"firm_id": foreign_firm.id, "id": foreign_stage, "name": "Triagem"}),
-    )
-    .await;
+    assert_foreign_records_are_not_found(&app, &admin, foreign_contact.id, foreign_firm.id, foreign_stage).await;
 
     let (contact, _) = intake(&app, firm.id, &admin, "Nova matéria").await?;
     app.post(format!("/erp/crm/contacts/{contact}/opportunities"))
@@ -95,8 +74,47 @@ async fn funnel_rejects_foreign_contacts_and_stage_changes_before_validation(app
         "practice_area": "empresarial", "status": "open"}),
     )
     .await;
+    assert_contact_page_opportunities(&app, &admin, &collaborator, contact).await;
+    Ok(())
+}
+
+/// AGENTS.md §5.1: another firm's records answer 404 even when the payload is invalid.
+async fn assert_foreign_records_are_not_found(
+    app: &Application,
+    admin: &User,
+    foreign_contact_id: i64,
+    foreign_firm_id: i64,
+    foreign_stage: i64,
+) {
+    app.post(format!("/erp/crm/contacts/{foreign_contact_id}/opportunities"))
+        .acting_as(admin)
+        .json(json!({}))
+        .await
+        .assert_not_found();
+    app.patch(format!("{BOARD}/etapas/{foreign_stage}/posicao"))
+        .acting_as(admin)
+        .json(json!({"direction": "sideways"}))
+        .await
+        .assert_not_found();
+    app.delete(format!("{BOARD}/etapas/{foreign_stage}"))
+        .acting_as(admin)
+        .await
+        .assert_not_found();
+    app.patch(format!("{BOARD}/etapas/{foreign_stage}"))
+        .acting_as(admin)
+        .json(json!({}))
+        .await
+        .assert_not_found();
+    app.assert_database_has(
+        "funnel_stages",
+        json!({"firm_id": foreign_firm_id, "id": foreign_stage, "name": "Triagem"}),
+    )
+    .await;
+}
+
+async fn assert_contact_page_opportunities(app: &Application, admin: &User, collaborator: &User, contact: i64) {
     app.get(format!("/erp/crm/contacts/{contact}"))
-        .acting_as(&admin)
+        .acting_as(admin)
         .await
         .assert_ok()
         .assert_inertia()
@@ -104,14 +122,13 @@ async fn funnel_rejects_foreign_contacts_and_stage_changes_before_validation(app
         .equals("opportunities.0.title", "Revisão contratual")
         .equals("can_edit_opportunities", true);
     app.get(format!("/erp/crm/contacts/{contact}"))
-        .acting_as(&collaborator)
+        .acting_as(collaborator)
         .await
         .assert_ok()
         .assert_inertia()
         .has_count("opportunities", 2)
         .equals("can_edit_opportunities", false)
         .has_count("opportunity_members", 0);
-    Ok(())
 }
 
 #[laravel::test]
@@ -136,16 +153,7 @@ async fn funnel_lets_collaborators_move_only_administrative_stages(app: Applicat
         .await
         .assert_forbidden();
 
-    let membership = FirmUser::active_in_firm(collaborator.id, firm.id).await?.unwrap();
-    let permission = Permission::query()
-        .filter(Permission::key.eq("crm.funnel.manage"))
-        .first_or_fail()
-        .await?;
-    create!(ProfilePermission {
-        profile_id: membership.profile_id,
-        permission_id: permission.id
-    })
-    .await?;
+    grant_funnel_manage(&collaborator, firm.id).await?;
     // EOAB art. 1º II: scheduling and triage logistics stay open to non-lawyers.
     app.patch(&path)
         .acting_as(&collaborator)
@@ -158,21 +166,32 @@ async fn funnel_lets_collaborators_move_only_administrative_stages(app: Applicat
     )
     .await;
 
-    // A loss reason belongs only to a move into the lost stage.
-    let novo = stage(firm.id, "Novo").await?;
-    app.patch(&path)
-        .acting_as(&admin)
+    assert_loss_reason_only_on_the_lost_stage(&app, &admin, &path, (firm.id, opportunity), (triagem, lost)).await?;
+    Ok(())
+}
+
+/// A loss reason belongs only to a move into the lost stage.
+async fn assert_loss_reason_only_on_the_lost_stage(
+    app: &Application,
+    admin: &User,
+    path: &str,
+    (firm_id, opportunity): (i64, i64),
+    (triagem, lost): (i64, i64),
+) -> laravel::Result<()> {
+    let novo = stage(firm_id, "Novo").await?;
+    app.patch(path)
+        .acting_as(admin)
         .json(json!({"stage_id": novo, "loss_reason": "preco"}))
         .await
         .assert_status(422);
-    app.patch(&path)
-        .acting_as(&admin)
+    app.patch(path)
+        .acting_as(admin)
         .json(json!({"stage_id": lost, "loss_reason": "Cliente difícil"}))
         .await
         .assert_status(422);
     app.assert_database_has(
         "opportunities",
-        json!({"firm_id": firm.id, "id": opportunity, "stage_id": triagem, "loss_reason": null}),
+        json!({"firm_id": firm_id, "id": opportunity, "stage_id": triagem, "loss_reason": null}),
     )
     .await;
     Ok(())

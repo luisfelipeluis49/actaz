@@ -1,4 +1,4 @@
-use app::models::{Firm, LegalCase};
+use app::models::{Firm, LegalCase, User};
 use app::services::crm_retention::sweep_firm;
 use laravel::testing::prelude::*;
 use laravel::time::civil::date;
@@ -77,6 +77,31 @@ async fn erasure_and_conflict_records_are_role_and_tenant_scoped(app: Applicatio
     let (foreign, _) = contact(other, "open").await?;
     let admin = member("admin").await?;
     let lawyer = member("autonomo").await?;
+    let record = seed_conflict_records(firm_id, other).await?;
+    for role in ["colaborador", "supervisionado"] {
+        app.post(erasure_path(id))
+            .acting_as(&member(role).await?)
+            .await
+            .assert_forbidden();
+    }
+    assert_record_listing_is_admin_only(&app, &admin, &lawyer).await;
+    app.get(format!("/erp/crm/registros-de-conflito/{record}"))
+        .acting_as(&admin)
+        .await
+        .assert_not_found();
+    app.post(erasure_path(foreign))
+        .acting_as(&admin)
+        .await
+        .assert_not_found();
+    app.post(erasure_path(id))
+        .acting_as(&lawyer)
+        .await
+        .assert_redirect_to("/erp/crm/contacts");
+    Ok(())
+}
+
+/// Seeds one lead record and one ex-client record in the firm, and one lead record in the other firm (returned).
+async fn seed_conflict_records(firm_id: i64, other: i64) -> laravel::Result<i64> {
     create_record(
         firm_id,
         &laravel::crypt::encrypt_string("Lead arquivado")?,
@@ -92,24 +117,21 @@ async fn erasure_and_conflict_records_are_role_and_tenant_scoped(app: Applicatio
     )
     .insert()
     .await?;
-    let record = create_record(
+    create_record(
         other,
         &laravel::crypt::encrypt_string("Nome")?,
         &laravel::crypt::encrypt_string("[]")?,
     )
-    .await?;
-    for role in ["colaborador", "supervisionado"] {
-        app.post(erasure_path(id))
-            .acting_as(&member(role).await?)
-            .await
-            .assert_forbidden();
-    }
+    .await
+}
+
+async fn assert_record_listing_is_admin_only(app: &Application, admin: &User, lawyer: &User) {
     app.get("/erp/crm/registros-de-conflito")
-        .acting_as(&lawyer)
+        .acting_as(lawyer)
         .await
         .assert_forbidden();
     app.get("/erp/crm/registros-de-conflito")
-        .acting_as(&admin)
+        .acting_as(admin)
         .await
         .assert_ok()
         .assert_inertia()
@@ -119,19 +141,6 @@ async fn erasure_and_conflict_records_are_role_and_tenant_scoped(app: Applicatio
             let kinds: Vec<_> = rows.iter().filter_map(|row| row["kind"].as_str()).collect();
             kinds.contains(&"ex_lead") && kinds.contains(&"ex_cliente")
         });
-    app.get(format!("/erp/crm/registros-de-conflito/{record}"))
-        .acting_as(&admin)
-        .await
-        .assert_not_found();
-    app.post(erasure_path(foreign))
-        .acting_as(&admin)
-        .await
-        .assert_not_found();
-    app.post(erasure_path(id))
-        .acting_as(&lawyer)
-        .await
-        .assert_redirect_to("/erp/crm/contacts");
-    Ok(())
 }
 
 /// CED arts. 19–21: former-client records are screened only inside their firm.
@@ -219,32 +228,12 @@ async fn plain_deletes_preserve_evidence(_: Application) -> laravel::Result<()> 
 /// LGPD arts. 7º II and 16 I and CED arts. 19–21 and 35–36: preserve ex-client names through key rotation.
 #[laravel::test(app = previous_key_app)]
 async fn rotates_ex_client_conflict_secrets_and_indexes(app: Application) -> laravel::Result<()> {
-    use laravel::crypt::{Cipher, Encrypted, Encrypter};
+    use laravel::crypt::Encrypted;
 
     let firm_id = seed().await?;
-    let old = Encrypter::new(OLD_KEY, Cipher::Aes256Cbc)?;
     let subject_digits = "52998224725";
     let opponent_digits = "12345678000195";
-    let subject_name = old.encrypt_string("Nome")?;
-    let subject_document = old.encrypt_string(subject_digits)?;
-    let opponents = old.encrypt_string("[\"Outra pessoa\"]")?;
-    let party_document = old.encrypt_string(opponent_digits)?;
-    let parties = json!([{
-        "name_key": "outra pessoa",
-        "document": party_document,
-        "document_index": "old-opponent-index"
-    }]);
-    let id = query!(
-        "INSERT INTO crm_conflict_records
-         (firm_id, subject_name, subject_document, subject_document_index, opposing_parties, opposing_party_names,
-          triage_date, erased_on, purge_on, kind)
-         VALUES ({firm_id}, {subject_name}, {subject_document}, 'old-subject-index', {parties}, {opponents},
-                 '2027-03-15', '2032-09-15', NULL, 'ex_cliente')
-         RETURNING id"
-    )
-    .scalar::<i64>()
-    .await?
-    .unwrap();
+    let id = seed_old_key_ex_client(firm_id, subject_digits, opponent_digits).await?;
     app.command("sealed:rotate-keys").await.assert_successful();
     let (subject, opponents, document, subject_index, parties) = query!(
         "SELECT subject_name, opposing_party_names, subject_document, subject_document_index, opposing_parties
@@ -268,7 +257,11 @@ async fn rotates_ex_client_conflict_secrets_and_indexes(app: Application) -> lar
         subject_index,
         app::services::crm_conflicts::document_index(firm_id, subject_digits)?
     );
-    let party = &parties[0];
+    assert_rotated_party(firm_id, &parties[0], opponent_digits)?;
+    Ok(())
+}
+
+fn assert_rotated_party(firm_id: i64, party: &serde_json::Value, opponent_digits: &str) -> laravel::Result<()> {
     assert_eq!(
         laravel::crypt::decrypt_string(party["document"].as_str().unwrap())?,
         opponent_digits
@@ -278,4 +271,30 @@ async fn rotates_ex_client_conflict_secrets_and_indexes(app: Application) -> lar
         Some(app::services::crm_conflicts::document_index(firm_id, opponent_digits)?.as_str())
     );
     Ok(())
+}
+
+async fn seed_old_key_ex_client(firm_id: i64, subject_digits: &str, opponent_digits: &str) -> laravel::Result<i64> {
+    use laravel::crypt::{Cipher, Encrypter};
+
+    let old = Encrypter::new(OLD_KEY, Cipher::Aes256Cbc)?;
+    let subject_name = old.encrypt_string("Nome")?;
+    let subject_document = old.encrypt_string(subject_digits)?;
+    let opponents = old.encrypt_string("[\"Outra pessoa\"]")?;
+    let party_document = old.encrypt_string(opponent_digits)?;
+    let parties = json!([{
+        "name_key": "outra pessoa",
+        "document": party_document,
+        "document_index": "old-opponent-index"
+    }]);
+    Ok(query!(
+        "INSERT INTO crm_conflict_records
+         (firm_id, subject_name, subject_document, subject_document_index, opposing_parties, opposing_party_names,
+          triage_date, erased_on, purge_on, kind)
+         VALUES ({firm_id}, {subject_name}, {subject_document}, 'old-subject-index', {parties}, {opponents},
+                 '2027-03-15', '2032-09-15', NULL, 'ex_cliente')
+         RETURNING id"
+    )
+    .scalar::<i64>()
+    .await?
+    .unwrap())
 }

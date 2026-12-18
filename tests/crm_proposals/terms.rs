@@ -52,10 +52,9 @@ async fn ced_art_48_and_cc_art_132_issue_snapshot_confirmations_acceptance_and_r
     oab(firm.id, admin.id).await?;
     let proposal = draft(&app, &admin, &opportunity).await?;
     let href = format!("{}/{}", base(opportunity.id), proposal.id);
-    let price = 120000_i64;
     let minimum = query!(
         "INSERT INTO seccional_fee_minimums (firm_id, uf, service, minimum_cents)
-        VALUES ({firm.id}, 'SP', 'Parecer', {price}) RETURNING id"
+        VALUES ({firm.id}, 'SP', 'Parecer', 120000) RETURNING id"
     )
     .scalar::<i64>()
     .await?
@@ -67,29 +66,51 @@ async fn ced_art_48_and_cc_art_132_issue_snapshot_confirmations_acceptance_and_r
         .json(json!({"terms": terms}))
         .await
         .assert_redirect_to(&href);
-    let response = app.get(&href).acting_as(&admin).await;
+    send_below_minimum(&app, &admin, &href).await;
+    assert_confirmation_log(firm.id, admin.id, &proposal, opportunity.id).await?;
+    app.patch(&href)
+        .acting_as(&admin)
+        .json(json!({"terms": terms}))
+        .await
+        .assert_status(422);
+    assert_collaborator_sees_a_read_only_proposal(&app, &collaborator, &href).await;
+    accept_on_the_last_day(&app, &admin, &href).await?;
+    assert_revision_is_a_new_draft(&app, &admin, &collaborator, (firm.id, opportunity.id), &proposal).await?;
+    Ok(())
+}
+
+async fn send_below_minimum(app: &Application, admin: &User, href: &str) {
+    let response = app.get(href).acting_as(admin).await;
     let view = response.assert_ok().assert_inertia();
     let digest = view.prop("digest").unwrap();
     let send = format!("{href}/enviar");
     app.post(&send)
-        .acting_as(&admin)
+        .acting_as(admin)
         .json(json!({"digest": digest, "confirmations": []}))
         .await
         .assert_status(422);
     app.post(&send)
-        .acting_as(&admin)
+        .acting_as(admin)
         .json(json!({"digest": digest, "confirmations": ["below_minimum"]}))
         .await
-        .assert_redirect_to(&href);
-    app.get(&href)
-        .acting_as(&admin)
+        .assert_redirect_to(href);
+    app.get(href)
+        .acting_as(admin)
         .await
         .assert_ok()
         .assert_inertia()
         .equals("proposal.status", "sent")
         .equals("proposal.valid_until", "2027-05-03");
+}
+
+async fn assert_confirmation_log(
+    firm_id: i64,
+    admin_id: i64,
+    proposal: &Proposal,
+    opportunity_id: i64,
+) -> laravel::Result<()> {
     let metadata = query!(
-        "SELECT jsonb_agg(metadata)::text FROM activity_log WHERE firm_id = {firm.id} AND user_id = {admin.id}
+        "SELECT jsonb_agg(metadata)::text FROM activity_log WHERE firm_id = {firm_id} AND user_id = {admin_id}
          AND subject_id = {proposal.id} AND action IN ('proposal.confirmed', 'proposal.sent')"
     )
     .scalar::<String>()
@@ -101,18 +122,17 @@ async fn ced_art_48_and_cc_art_132_issue_snapshot_confirmations_acceptance_and_r
         assert_eq!(
             entry,
             json!({
-                "proposal_id": proposal.id, "opportunity_id": opportunity.id, "version": 1,
+                "proposal_id": proposal.id, "opportunity_id": opportunity_id, "version": 1,
                 "status": "sent", "warnings": ["below_minimum"],
             })
         );
     }
-    app.patch(&href)
-        .acting_as(&admin)
-        .json(json!({"terms": terms}))
-        .await
-        .assert_status(422);
-    app.get(&href)
-        .acting_as(&collaborator)
+    Ok(())
+}
+
+async fn assert_collaborator_sees_a_read_only_proposal(app: &Application, collaborator: &User, href: &str) {
+    app.get(href)
+        .acting_as(collaborator)
         .await
         .assert_ok()
         .assert_inertia()
@@ -120,13 +140,15 @@ async fn ced_art_48_and_cc_art_132_issue_snapshot_confirmations_acceptance_and_r
         .equals("audit", Value::Null)
         .equals("can_manage", false);
     app.get(format!("{href}/imprimir"))
-        .acting_as(&collaborator)
+        .acting_as(collaborator)
         .await
         .assert_ok()
         .assert_inertia()
         .component("Erp/Crm/Proposals/Print")
         .equals("parties.oab", "OAB/SP 998881");
+}
 
+async fn accept_on_the_last_day(app: &Application, admin: &User, href: &str) -> laravel::Result<()> {
     let autonomous = User::query()
         .filter(User::email.eq("autonomo@gammarogoncalves.com.br"))
         .first_or_fail()
@@ -135,31 +157,42 @@ async fn ced_art_48_and_cc_art_132_issue_snapshot_confirmations_acceptance_and_r
     app.post(format!("{href}/aceitar"))
         .acting_as(&autonomous)
         .await
-        .assert_redirect_to(&href);
-    app.get(&href)
-        .acting_as(&admin)
+        .assert_redirect_to(href);
+    app.get(href)
+        .acting_as(admin)
         .await
         .assert_ok()
         .assert_inertia()
         .equals("proposal.status", "accepted")
         .equals("proposal.resolved_on", "2027-05-03");
+    Ok(())
+}
+
+async fn assert_revision_is_a_new_draft(
+    app: &Application,
+    admin: &User,
+    collaborator: &User,
+    (firm_id, opportunity_id): (i64, i64),
+    proposal: &Proposal,
+) -> laravel::Result<()> {
+    let href = format!("{}/{}", base(opportunity_id), proposal.id);
     app.post(format!("{href}/revisar"))
-        .acting_as(&admin)
+        .acting_as(admin)
         .await
         .assert_redirect();
     let revised = Proposal::query()
-        .filter(Proposal::firm_id.eq(firm.id) & Proposal::series_id.eq(proposal.id))
+        .filter(Proposal::firm_id.eq(firm_id) & Proposal::series_id.eq(proposal.id))
         .first_or_fail()
         .await?;
     assert_eq!(revised.version, 2);
     assert_eq!(revised.status, "draft");
     assert!(revised.issuance.is_none());
-    app.get(format!("{}/{}", base(opportunity.id), revised.id))
-        .acting_as(&collaborator)
+    app.get(format!("{}/{}", base(opportunity_id), revised.id))
+        .acting_as(collaborator)
         .await
         .assert_status(404);
     app.post(format!("{href}/revisar"))
-        .acting_as(&admin)
+        .acting_as(admin)
         .json(json!({}))
         .await
         .assert_status(422);
