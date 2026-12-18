@@ -145,14 +145,17 @@ fn credit_line(line: &mut TaxLine, available: i64) -> i64 {
 }
 
 /// Computes the month's estimate. `month` is the first day of the period. Fails with 422 when the module does not apply.
+/// The firm taxes do not apply to a self-employed lawyer, who pays Carnê-Leão instead.
+fn not_applicable() -> laravel::Error {
+    laravel::abort_with(
+        422,
+        "Os impostos do escritório não se aplicam a advogado autônomo (Carnê-Leão).",
+    )
+}
+
 pub async fn compute(firm_id: i64, month: Date) -> laravel::Result<TaxComputation> {
     let fiscal = firm_fiscal(firm_id).await?;
-    let regime = fiscal.regime.ok_or_else(|| {
-        laravel::abort_with(
-            422,
-            "Os impostos do escritório não se aplicam a advogado autônomo (Carnê-Leão).",
-        )
-    })?;
+    let regime = fiscal.regime.ok_or_else(not_applicable)?;
     let profile = profile(firm_id).await?;
     let basis = fiscal.revenue_recognition.clone();
     let current = revenue(firm_id, &basis, month, next_month(month)?).await?;

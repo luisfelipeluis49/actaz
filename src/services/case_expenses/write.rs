@@ -270,6 +270,27 @@ async fn ensure_update_accounts_tx(
     Ok(())
 }
 
+/// Reverses the payment entry as a correction of the expense.
+async fn reverse_payment_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    entry_id: i64,
+    input: &NewExpense<'_>,
+) -> laravel::Result<()> {
+    let corrected_on = laravel::now().in_tz("America/Sao_Paulo")?.date().to_string();
+    finance::reverse_entry_tx(
+        tx,
+        firm_id,
+        entry_id,
+        "Correção de despesa processual",
+        input.created_by,
+        input.audit_user_id,
+        &corrected_on,
+    )
+    .await?;
+    Ok(())
+}
+
 /// Brings the payment entry in line with the edited expense: corrects it when it changed, creates it when missing.
 async fn replace_payment_tx(
     tx: &mut Transaction<'_>,
@@ -297,17 +318,7 @@ async fn replace_payment_tx(
     ) {
         return Ok(());
     }
-    let corrected_on = laravel::now().in_tz("America/Sao_Paulo")?.date().to_string();
-    finance::reverse_entry_tx(
-        tx,
-        firm_id,
-        payment.0,
-        "Correção de despesa processual",
-        input.created_by,
-        input.audit_user_id,
-        &corrected_on,
-    )
-    .await?;
+    reverse_payment_tx(tx, firm_id, payment.0, input).await?;
     if keep_payment {
         let posting = PaymentPosting {
             account_id: target_account_id,

@@ -10,31 +10,17 @@ pub(super) async fn distribute_realized_sucumbencia(
     actor_id: i64,
 ) -> laravel::Result<()> {
     let rows = realized_title_rows(tx, firm_id, event_id).await?;
-    for (owner, member_id, category, amount) in rows {
-        let (payable, record_lawyer_distribution) = if owner == "lawyer" {
-            let lawyer = LawyerShare {
-                firm_id,
-                event_id,
-                case_id,
-                amount,
-                paid_on,
-                membership_id,
-                actor_id,
-            };
-            lawyer_payable(tx, &lawyer).await?
-        } else {
-            (None, true)
+    for row in rows {
+        let lawyer = LawyerShare {
+            firm_id,
+            event_id,
+            case_id,
+            amount: row.3,
+            paid_on,
+            membership_id,
+            actor_id,
         };
-        if record_lawyer_distribution {
-            let details = DistributionDetails {
-                member_id,
-                owner: &owner,
-                amount_cents: amount,
-                category: &category,
-                finance_title_id: payable,
-            };
-            record_distribution(tx, firm_id, event_id, details).await?;
-        }
+        distribute_row(tx, lawyer, row).await?;
     }
     audit_tx(
         tx,
@@ -46,6 +32,30 @@ pub(super) async fn distribute_realized_sucumbencia(
         json!({"kind":"sucumbencia"}),
     )
     .await?;
+    Ok(())
+}
+
+/// Records one title line's distribution; a lawyer's line also creates the payable.
+async fn distribute_row(
+    tx: &mut Transaction<'_>,
+    lawyer: LawyerShare<'_>,
+    (owner, member_id, category, amount): (String, Option<i64>, String, i64),
+) -> laravel::Result<()> {
+    let (payable, record_lawyer_distribution) = if owner == "lawyer" {
+        lawyer_payable(tx, &lawyer).await?
+    } else {
+        (None, true)
+    };
+    if record_lawyer_distribution {
+        let details = DistributionDetails {
+            member_id,
+            owner: &owner,
+            amount_cents: amount,
+            category: &category,
+            finance_title_id: payable,
+        };
+        record_distribution(tx, lawyer.firm_id, lawyer.event_id, details).await?;
+    }
     Ok(())
 }
 

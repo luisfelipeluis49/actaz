@@ -130,22 +130,20 @@ async fn load_selected_expenses_tx(
             .bind(firm_id).bind(expense_id).select_one_as::<(i64,String,String,bool,String,Option<i64>,Option<i64>)>().await?.ok_or_else(|| laravel::abort(404))?;
         let already_received = tx.query("SELECT COALESCE(sum(op.firm_cents) FILTER (WHERE op.firm_entry_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM finance_entries rev WHERE rev.firm_id=op.firm_id AND rev.reverses_entry_id=op.firm_entry_id)),0)::bigint FROM case_expense_opponent_reimbursements op WHERE op.firm_id=$1 AND op.expense_id=$2")
             .bind(firm_id).bind(expense_id).scalar::<i64>().await?.unwrap_or(0);
-        let receipt = tx
-            .query("SELECT EXISTS(SELECT 1 FROM case_expense_receipts WHERE firm_id=$1 AND expense_id=$2)")
-            .bind(firm_id)
-            .bind(expense_id)
-            .scalar::<bool>()
-            .await?
-            .unwrap_or(false);
-        let active_title = tx
-            .query(
-                "SELECT EXISTS(SELECT 1 FROM case_expense_title_links WHERE firm_id=$1 AND expense_id=$2 AND active)",
-            )
-            .bind(firm_id)
-            .bind(expense_id)
-            .scalar::<bool>()
-            .await?
-            .unwrap_or(false);
+        let receipt = expense_flag_tx(
+            tx,
+            "SELECT EXISTS(SELECT 1 FROM case_expense_receipts WHERE firm_id=$1 AND expense_id=$2)",
+            firm_id,
+            expense_id,
+        )
+        .await?;
+        let active_title = expense_flag_tx(
+            tx,
+            "SELECT EXISTS(SELECT 1 FROM case_expense_title_links WHERE firm_id=$1 AND expense_id=$2 AND active)",
+            firm_id,
+            expense_id,
+        )
+        .await?;
         selected.push(SelectedExpense {
             id: expense_id,
             remaining_cents: row.0.saturating_sub(already_received),
@@ -160,6 +158,22 @@ async fn load_selected_expenses_tx(
         });
     }
     Ok(selected)
+}
+
+/// Runs an `EXISTS` query on (firm, expense).
+async fn expense_flag_tx(
+    tx: &mut Transaction<'_>,
+    sql: &'static str,
+    firm_id: i64,
+    expense_id: i64,
+) -> laravel::Result<bool> {
+    Ok(tx
+        .query(sql)
+        .bind(firm_id)
+        .bind(expense_id)
+        .scalar::<bool>()
+        .await?
+        .unwrap_or(false))
 }
 
 /// Checks that the selected expenses can be reimbursed together and returns their shared client.
@@ -217,11 +231,7 @@ async fn create_reimbursement_title_tx(
     firm_id: i64,
     title: &ReimbursementTitle<'_>,
 ) -> laravel::Result<i64> {
-    let amount = title
-        .selected
-        .iter()
-        .try_fold(0_i64, |sum, row| sum.checked_add(row.remaining_cents))
-        .ok_or_else(|| field_error("expense_ids", "O total excede o limite permitido."))?;
+    let amount = total_remaining(title.selected)?;
     let today = laravel::now().in_tz("America/Sao_Paulo")?.date().to_string();
     let month = title
         .selected
@@ -254,6 +264,14 @@ async fn create_reimbursement_title_tx(
     )
     .await?;
     title_ids.first().copied().ok_or_else(|| laravel::abort(500))
+}
+
+/// The sum still owed on the selected expenses.
+fn total_remaining(selected: &[SelectedExpense]) -> laravel::Result<i64> {
+    selected
+        .iter()
+        .try_fold(0_i64, |sum, row| sum.checked_add(row.remaining_cents))
+        .ok_or_else(|| field_error("expense_ids", "O total excede o limite permitido."))
 }
 
 /// Links each selected expense to the new title, with the amount it contributes.

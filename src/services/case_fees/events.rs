@@ -392,6 +392,47 @@ async fn ensure_not_realized(tx: &mut Transaction<'_>, firm_id: i64, event_id: i
     Ok(())
 }
 
+/// Creates the event's receivable titles; the firm's title (or else the first) is the primary one.
+async fn create_open_titles_tx(
+    tx: &mut Transaction<'_>,
+    req: &TransitionRequest<'_>,
+    ev: &LockedEvent,
+    specs: Vec<EventTitleSpec>,
+    contact: Option<i64>,
+) -> laravel::Result<i64> {
+    let mut first = None;
+    for spec in specs {
+        let id = create_event_receivable_title(
+            tx,
+            req.firm_id,
+            req.event_id,
+            ev.case_id,
+            spec,
+            contact,
+            req.transitioned_on,
+            req.membership_id,
+            req.actor_id,
+            None,
+        )
+        .await?;
+        if first.is_none() || spec.owner == "firm" {
+            first = Some(id);
+        }
+    }
+    first.ok_or_else(|| laravel::abort(500))
+}
+
+/// Points the event at its receivable title and moves it to `a_receber`.
+async fn mark_receivable_tx(
+    tx: &mut Transaction<'_>,
+    req: &TransitionRequest<'_>,
+    primary: i64,
+) -> laravel::Result<()> {
+    tx.query("UPDATE case_fee_events SET stage='a_receber',receivable_title_id=$1,settlement_id=NULL,updated_at=now() WHERE firm_id=$2 AND id=$3")
+        .bind(primary).bind(req.firm_id).bind(req.event_id).update().await?;
+    Ok(())
+}
+
 /// Creates the receivable title(s) for a conditional event and points the event at the primary one.
 async fn open_receivables(
     tx: &mut Transaction<'_>,
@@ -412,28 +453,8 @@ async fn open_receivables(
     } else {
         ev.client
     };
-    let mut first = None;
-    for spec in specs {
-        let id = create_event_receivable_title(
-            tx,
-            req.firm_id,
-            req.event_id,
-            ev.case_id,
-            spec,
-            contact,
-            req.transitioned_on,
-            req.membership_id,
-            req.actor_id,
-            None,
-        )
-        .await?;
-        if first.is_none() || spec.owner == "firm" {
-            first = Some(id);
-        }
-    }
-    let primary = first.ok_or_else(|| laravel::abort(500))?;
-    tx.query("UPDATE case_fee_events SET stage='a_receber',receivable_title_id=$1,settlement_id=NULL,updated_at=now() WHERE firm_id=$2 AND id=$3")
-        .bind(primary).bind(req.firm_id).bind(req.event_id).update().await?;
+    let primary = create_open_titles_tx(tx, req, ev, specs, contact).await?;
+    mark_receivable_tx(tx, req, primary).await?;
     Ok(primary)
 }
 

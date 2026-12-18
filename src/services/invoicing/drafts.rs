@@ -59,15 +59,7 @@ pub async fn create_draft_with_expenses(
     free_text: Option<&str>,
     created_by: i64,
 ) -> laravel::Result<i64> {
-    if (time_entry_ids.is_empty() && case_expense_ids.is_empty())
-        || !valid_month(competence_month)
-        || free_text.is_some_and(|text| text.trim().is_empty() || text.chars().count() > 255)
-    {
-        return Err(field_error(
-            "time_entry_ids",
-            "Selecione atividades aprovadas e informe a competência.",
-        ));
-    }
+    validate_draft_input(time_entry_ids, case_expense_ids, competence_month, free_text)?;
     let time_ids = unique_ids(
         time_entry_ids,
         "time_entry_ids",
@@ -92,6 +84,25 @@ pub async fn create_draft_with_expenses(
     db::transaction(async |tx| create_draft_tx(tx, req).await).await
 }
 
+/// Something must be billed, the competence must be a month and the free text, if any, 1-255 characters.
+fn validate_draft_input(
+    time_entry_ids: &[i64],
+    case_expense_ids: &[i64],
+    competence_month: &str,
+    free_text: Option<&str>,
+) -> laravel::Result<()> {
+    if (time_entry_ids.is_empty() && case_expense_ids.is_empty())
+        || !valid_month(competence_month)
+        || free_text.is_some_and(|text| text.trim().is_empty() || text.chars().count() > 255)
+    {
+        return Err(field_error(
+            "time_entry_ids",
+            "Selecione atividades aprovadas e informe a competência.",
+        ));
+    }
+    Ok(())
+}
+
 /// Returns the ids as a set, rejecting any duplicate with a field error.
 fn unique_ids(ids: &[i64], field: &'static str, message: &'static str) -> laravel::Result<BTreeSet<i64>> {
     let set = ids.iter().copied().collect::<BTreeSet<_>>();
@@ -101,19 +112,23 @@ fn unique_ids(ids: &[i64], field: &'static str, message: &'static str) -> larave
     Ok(set)
 }
 
-async fn create_draft_tx(tx: &mut Transaction<'_>, req: DraftRequest<'_>) -> laravel::Result<i64> {
-    lock_firm(tx, req.firm_id).await?;
+/// The contact must exist in the firm and be a client.
+async fn ensure_client_tx(tx: &mut Transaction<'_>, firm_id: i64, client_id: i64) -> laravel::Result<()> {
     let client = tx
         .query("SELECT contact_type FROM contacts WHERE firm_id=$1 AND id=$2")
-        .bind(req.firm_id)
-        .bind(req.client_id)
+        .bind(firm_id)
+        .bind(client_id)
         .select_one_as::<(String,)>()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
     if client.0 != "client" {
         return Err(laravel::abort(404));
     }
-    let created_by_member = member_id(tx, req.firm_id, req.created_by).await?;
+    Ok(())
+}
+
+/// Records whether the client is a company, when the request says so.
+async fn classify_client_tx(tx: &mut Transaction<'_>, req: &DraftRequest<'_>) -> laravel::Result<()> {
     if let Some(is_company) = req.client_is_company {
         tx.query("UPDATE contacts SET is_company=$1 WHERE firm_id=$2 AND id=$3 AND contact_type='client'")
             .bind(is_company)
@@ -123,6 +138,14 @@ async fn create_draft_tx(tx: &mut Transaction<'_>, req: DraftRequest<'_>) -> lar
             .await?;
         audit_contact_classification_tx(tx, req.firm_id, req.created_by, req.client_id).await?;
     }
+    Ok(())
+}
+
+async fn create_draft_tx(tx: &mut Transaction<'_>, req: DraftRequest<'_>) -> laravel::Result<i64> {
+    lock_firm(tx, req.firm_id).await?;
+    ensure_client_tx(tx, req.firm_id, req.client_id).await?;
+    let created_by_member = member_id(tx, req.firm_id, req.created_by).await?;
+    classify_client_tx(tx, &req).await?;
     let encrypted_free_text = req.free_text.map(crypt::encrypt_string).transpose()?;
     let invoice_id = insert_draft_invoice(tx, &req, created_by_member, encrypted_free_text).await?;
     for id in req.time_ids {

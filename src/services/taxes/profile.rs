@@ -277,6 +277,14 @@ async fn next_revision_tx(tx: &mut Transaction<'_>, firm_id: i64, expected_revis
 }
 
 /// Writes every profile field and the new revision.
+const WRITE_PROFILE_SQL: &str = "UPDATE firm_tax_profiles SET simples_annex = $2, rbt12_override_cents = $3,
+                rbt12_override_month = $4::date, iss_mode = $5, iss_rate_bps = $6,
+                iss_fixed_per_professional_cents = $7, iss_professionals_count = $8, presumption_bps = $9,
+                irpj_bps = $10, irpj_additional_bps = $11, irpj_additional_threshold_cents = $12, csll_bps = $13,
+                pis_bps = $14, cofins_bps = $15, das_due_day = $16, darf_due_day = $17, iss_due_day = $18,
+                withholding_defaults = $19::jsonb, revision = $20, updated_by_user_id = $21, updated_at = now()
+             WHERE firm_id = $1";
+
 async fn write_profile_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
@@ -285,38 +293,30 @@ async fn write_profile_tx(
     defaults: String,
     next: i64,
 ) -> laravel::Result<()> {
-    tx.query(
-        "UPDATE firm_tax_profiles SET simples_annex = $2, rbt12_override_cents = $3,
-                rbt12_override_month = $4::date, iss_mode = $5, iss_rate_bps = $6,
-                iss_fixed_per_professional_cents = $7, iss_professionals_count = $8, presumption_bps = $9,
-                irpj_bps = $10, irpj_additional_bps = $11, irpj_additional_threshold_cents = $12, csll_bps = $13,
-                pis_bps = $14, cofins_bps = $15, das_due_day = $16, darf_due_day = $17, iss_due_day = $18,
-                withholding_defaults = $19::jsonb, revision = $20, updated_by_user_id = $21, updated_at = now()
-             WHERE firm_id = $1",
-    )
-    .bind(firm_id)
-    .bind(&update.simples_annex)
-    .bind(update.rbt12_override_cents)
-    .bind(update.rbt12_override_month.as_deref())
-    .bind(&update.iss_mode)
-    .bind(update.iss_rate_bps)
-    .bind(update.iss_fixed_per_professional_cents)
-    .bind(update.iss_professionals_count)
-    .bind(update.presumption_bps)
-    .bind(update.irpj_bps)
-    .bind(update.irpj_additional_bps)
-    .bind(update.irpj_additional_threshold_cents)
-    .bind(update.csll_bps)
-    .bind(update.pis_bps)
-    .bind(update.cofins_bps)
-    .bind(i32::from(update.das_due_day))
-    .bind(i32::from(update.darf_due_day))
-    .bind(i32::from(update.iss_due_day))
-    .bind(&defaults)
-    .bind(next)
-    .bind(user_id)
-    .update()
-    .await?;
+    tx.query(WRITE_PROFILE_SQL)
+        .bind(firm_id)
+        .bind(&update.simples_annex)
+        .bind(update.rbt12_override_cents)
+        .bind(update.rbt12_override_month.as_deref())
+        .bind(&update.iss_mode)
+        .bind(update.iss_rate_bps)
+        .bind(update.iss_fixed_per_professional_cents)
+        .bind(update.iss_professionals_count)
+        .bind(update.presumption_bps)
+        .bind(update.irpj_bps)
+        .bind(update.irpj_additional_bps)
+        .bind(update.irpj_additional_threshold_cents)
+        .bind(update.csll_bps)
+        .bind(update.pis_bps)
+        .bind(update.cofins_bps)
+        .bind(i32::from(update.das_due_day))
+        .bind(i32::from(update.darf_due_day))
+        .bind(i32::from(update.iss_due_day))
+        .bind(&defaults)
+        .bind(next)
+        .bind(user_id)
+        .update()
+        .await?;
     Ok(())
 }
 

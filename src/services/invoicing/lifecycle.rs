@@ -19,6 +19,29 @@ pub async fn cancel(firm_id: i64, invoice_id: i64, reason: &str, audit_user_id: 
     .await
 }
 
+/// Cancels the invoice's fee and expense titles.
+async fn cancel_titles_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    titles: [Option<i64>; 2],
+    reason: &str,
+    encrypted_reason: &String,
+    audit_user_id: i64,
+) -> laravel::Result<()> {
+    for title in titles.into_iter().flatten() {
+        finance::cancel_title_in_transaction_with_encrypted_reason(
+            tx,
+            firm_id,
+            title,
+            reason,
+            encrypted_reason,
+            audit_user_id,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
 async fn cancel_invoice_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
@@ -32,30 +55,29 @@ async fn cancel_invoice_tx(
     tx.query("SELECT set_config('actaz.invoice_cancel','on',true)")
         .statement()
         .await?;
-    for title in [receivable, expense_receivable].into_iter().flatten() {
-        finance::cancel_title_in_transaction_with_encrypted_reason(
-            tx,
-            firm_id,
-            title,
-            reason,
-            encrypted_reason,
-            audit_user_id,
-        )
-        .await?;
-    }
+    cancel_titles_tx(
+        tx,
+        firm_id,
+        [receivable, expense_receivable],
+        reason,
+        encrypted_reason,
+        audit_user_id,
+    )
+    .await?;
     tx.query("UPDATE invoices SET status='cancelada',cancellation_reason_encrypted=$1 WHERE firm_id=$2 AND id=$3")
         .bind(encrypted_reason)
         .bind(firm_id)
         .bind(invoice_id)
         .update()
         .await?;
+    let metadata = json!({"kind":"invoice"});
     audit_tx(
         tx,
         firm_id,
         audit_user_id,
         "finance.invoice.cancelled",
         invoice_id,
-        json!({"kind":"invoice"}),
+        metadata,
     )
     .await?;
     Ok(())

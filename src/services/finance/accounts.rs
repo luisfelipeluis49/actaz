@@ -124,6 +124,32 @@ fn account_last4(number: Option<&str>) -> Option<String> {
     })
 }
 
+async fn insert_account_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    input: &NewAccount<'_>,
+    encrypted: Option<String>,
+    last4: Option<String>,
+) -> laravel::Result<i64> {
+    tx.query(
+        "INSERT INTO finance_accounts (firm_id, kind, name, bank_code, branch,
+                account_number_encrypted, account_number_last4, opening_balance_cents, opened_on)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::date) RETURNING id",
+    )
+    .bind(firm_id)
+    .bind(input.kind)
+    .bind(input.name)
+    .bind(input.bank_code)
+    .bind(input.branch)
+    .bind(encrypted)
+    .bind(last4)
+    .bind(input.opening_balance_cents)
+    .bind(input.opened_on)
+    .scalar::<i64>()
+    .await?
+    .ok_or_else(|| laravel::abort(500))
+}
+
 async fn create_account_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
@@ -132,24 +158,7 @@ async fn create_account_tx(
     last4: Option<String>,
 ) -> laravel::Result<i64> {
     lock_firm_tx(tx, firm_id).await?;
-    let id = tx
-        .query(
-            "INSERT INTO finance_accounts (firm_id, kind, name, bank_code, branch,
-                account_number_encrypted, account_number_last4, opening_balance_cents, opened_on)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::date) RETURNING id",
-        )
-        .bind(firm_id)
-        .bind(input.kind)
-        .bind(input.name)
-        .bind(input.bank_code)
-        .bind(input.branch)
-        .bind(encrypted)
-        .bind(last4)
-        .bind(input.opening_balance_cents)
-        .bind(input.opened_on)
-        .scalar::<i64>()
-        .await?
-        .ok_or_else(|| laravel::abort(500))?;
+    let id = insert_account_tx(tx, firm_id, input, encrypted, last4).await?;
     audit_tx(
         tx,
         AuditEvent {
