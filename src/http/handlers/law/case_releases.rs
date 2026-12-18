@@ -20,6 +20,49 @@ pub struct ReleaseInput {
     pub confirm: bool,
 }
 
+/// When another member can manage seals, whoever lifted the secrecy may not also release the case.
+async fn enforce_separate_decider(ctx: &FirmContext, user: &User, legal_case: &LegalCase) -> laravel::Result<()> {
+    let has_other_seal_manager = laravel::db::query!(
+        "SELECT 1 FROM firm_user fu
+         JOIN profile_permission pp ON pp.profile_id = fu.profile_id
+         JOIN permissions p ON p.id = pp.permission_id
+         WHERE fu.firm_id = {ctx.firm.id} AND fu.user_id <> {user.id}
+           AND fu.active = true AND fu.status = 'ativo' AND fu.removed_at IS NULL
+           AND p.key = 'law.cases.sealed.manage'
+         LIMIT 1"
+    )
+    .scalar::<i32>()
+    .await?
+    .is_some();
+    if !has_other_seal_manager {
+        return Ok(());
+    }
+    crate::services::sod::enforce(
+        ctx.firm.id,
+        user.id,
+        legal_case.secrecy_lifted_by_user_id,
+        crate::services::sod::SodRule::SecrecyLiftDecide,
+        "LegalCase",
+        legal_case.id,
+    )
+    .await
+}
+
+async fn record_release(ctx: &FirmContext, user: &User, legal_case: &LegalCase) -> laravel::Result<()> {
+    for action in ["legal_case.unsealed", "legal_case.released"] {
+        record_activity(
+            Some(ctx.firm.id),
+            Some(user.id),
+            action,
+            Some("LegalCase"),
+            Some(legal_case.id),
+            json!({}),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     Params(case_id): Params<i64>,
@@ -35,44 +78,12 @@ pub async fn store(
     if legal_case.secrecy_lifted_on.is_none() {
         return Err(laravel::abort(409));
     }
-    let has_other_seal_manager = laravel::db::query!(
-        "SELECT 1 FROM firm_user fu
-         JOIN profile_permission pp ON pp.profile_id = fu.profile_id
-         JOIN permissions p ON p.id = pp.permission_id
-         WHERE fu.firm_id = {ctx.firm.id} AND fu.user_id <> {user.id}
-           AND fu.active = true AND fu.status = 'ativo' AND fu.removed_at IS NULL
-           AND p.key = 'law.cases.sealed.manage'
-         LIMIT 1"
-    )
-    .scalar::<i32>()
-    .await?
-    .is_some();
-    if has_other_seal_manager {
-        crate::services::sod::enforce(
-            ctx.firm.id,
-            user.id,
-            legal_case.secrecy_lifted_by_user_id,
-            crate::services::sod::SodRule::SecrecyLiftDecide,
-            "LegalCase",
-            legal_case.id,
-        )
-        .await?;
-    }
+    enforce_separate_decider(&ctx, &user, &legal_case).await?;
 
     let was_strict = legal_case.strict_seal;
     legal_case.unseal().await?;
 
-    for action in ["legal_case.unsealed", "legal_case.released"] {
-        record_activity(
-            Some(ctx.firm.id),
-            Some(user.id),
-            action,
-            Some("LegalCase"),
-            Some(legal_case.id),
-            json!({}),
-        )
-        .await?;
-    }
+    record_release(&ctx, &user, &legal_case).await?;
     if was_strict {
         super::strict_seals::log_strict_seal(ctx.firm.id, user.id, legal_case.id, false).await?;
     }
