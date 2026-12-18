@@ -1,4 +1,2 @@
-/// A civil date from `YYYY-MM-DD`, for hand-derived expectations.
-pub fn d(s: &str) -> laravel::time::civil::Date {
-    s.parse().expect("valid test date")
-}
+//! The short name the deadline tests use for `parse::date`.
+pub use super::parse::date as d;
