@@ -4,6 +4,7 @@ pub mod matching;
 mod cap;
 mod consent;
 mod pipeline;
+mod resolve;
 
 pub(crate) use consent::mirror_whatsapp_opt_out_tx;
 pub use consent::{

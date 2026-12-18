@@ -42,34 +42,36 @@ fn extract_docx(bytes: &[u8]) -> Option<String> {
         let Ok(token) = token else {
             break;
         };
-        match token {
-            Token::ElementStart { local, .. } => {
-                let name = local.as_str();
-                in_text = name == "t";
-                if name == "tab" {
-                    out.push('\t');
-                } else if name == "br" || name == "cr" {
-                    out.push('\n');
-                }
-            }
-            Token::ElementEnd {
-                end: xmlparser::ElementEnd::Close(_, local),
-                ..
-            } => {
-                let name = local.as_str();
-                if name == "t" {
-                    in_text = false;
-                } else if name == "p" && !out.ends_with('\n') {
-                    out.push('\n');
-                }
-            }
-            Token::Text { text } if in_text => {
-                out.push_str(text.as_str());
-            }
-            _ => {}
-        }
+        push_docx_token(token, &mut out, &mut in_text);
     }
     (!out.trim().is_empty()).then_some(out)
+}
+
+fn push_docx_token(token: Token<'_>, out: &mut String, in_text: &mut bool) {
+    match token {
+        Token::ElementStart { local, .. } => {
+            let name = local.as_str();
+            *in_text = name == "t";
+            if name == "tab" {
+                out.push('\t');
+            } else if name == "br" || name == "cr" {
+                out.push('\n');
+            }
+        }
+        Token::ElementEnd {
+            end: xmlparser::ElementEnd::Close(_, local),
+            ..
+        } => {
+            let name = local.as_str();
+            if name == "t" {
+                *in_text = false;
+            } else if name == "p" && !out.ends_with('\n') {
+                out.push('\n');
+            }
+        }
+        Token::Text { text } if *in_text => out.push_str(text.as_str()),
+        _ => {}
+    }
 }
 
 fn read_zip_entry(bytes: &[u8], target_name: &[u8]) -> Option<Vec<u8>> {
@@ -78,18 +80,20 @@ fn read_zip_entry(bytes: &[u8], target_name: &[u8]) -> Option<Vec<u8>> {
     if let Some(entry) = read_zip_entry_from_central_dir(bytes, target_name) {
         return Some(entry);
     }
+    read_zip_entry_from_local_headers(bytes, target_name)
+}
 
-    // Fallback: scan local file headers (`PK\x03\x04`).
+/// Fallback: scan local file headers (`PK\x03\x04`).
+fn read_zip_entry_from_local_headers(bytes: &[u8], target_name: &[u8]) -> Option<Vec<u8>> {
     let mut pos = 0;
     while pos + 30 <= bytes.len() {
         if &bytes[pos..pos + 4] != b"PK\x03\x04" {
             break;
         }
-        let method = u16::from_le_bytes([bytes[pos + 8], bytes[pos + 9]]);
-        let comp_size =
-            u32::from_le_bytes([bytes[pos + 18], bytes[pos + 19], bytes[pos + 20], bytes[pos + 21]]) as usize;
-        let name_len = u16::from_le_bytes([bytes[pos + 26], bytes[pos + 27]]) as usize;
-        let extra_len = u16::from_le_bytes([bytes[pos + 28], bytes[pos + 29]]) as usize;
+        let method = le16(bytes, pos + 8) as u16;
+        let comp_size = le32(bytes, pos + 18);
+        let name_len = le16(bytes, pos + 26);
+        let extra_len = le16(bytes, pos + 28);
 
         let name_start = pos + 30;
         let data_start = name_start.checked_add(name_len)?.checked_add(extra_len)?;
@@ -101,18 +105,24 @@ fn read_zip_entry(bytes: &[u8], target_name: &[u8]) -> Option<Vec<u8>> {
         if data_end > bytes.len() {
             return None;
         }
-        let compressed = &bytes[data_start..data_end];
-
         if name == target_name {
-            return decompress_zip_entry(method, compressed);
+            return decompress_zip_entry(method, &bytes[data_start..data_end]);
         }
-
         pos = data_end;
     }
     None
 }
 
-fn read_zip_entry_from_central_dir(bytes: &[u8], target_name: &[u8]) -> Option<Vec<u8>> {
+fn le16(bytes: &[u8], pos: usize) -> usize {
+    u16::from_le_bytes([bytes[pos], bytes[pos + 1]]) as usize
+}
+
+fn le32(bytes: &[u8], pos: usize) -> usize {
+    u32::from_le_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]) as usize
+}
+
+/// Locates the Central Directory via the End Of Central Directory record: `(offset, end)`.
+fn central_dir_bounds(bytes: &[u8]) -> Option<(usize, usize)> {
     let min_eocd = 22_usize;
     if bytes.len() < min_eocd {
         return None;
@@ -123,58 +133,50 @@ fn read_zip_entry_from_central_dir(bytes: &[u8], target_name: &[u8]) -> Option<V
     if eocd + min_eocd > bytes.len() {
         return None;
     }
+    let cd_offset = le32(bytes, eocd + 16);
+    let cd_end = cd_offset.checked_add(le32(bytes, eocd + 12))?;
+    (cd_end <= eocd).then_some((cd_offset, cd_end))
+}
 
-    let cd_size = u32::from_le_bytes([bytes[eocd + 12], bytes[eocd + 13], bytes[eocd + 14], bytes[eocd + 15]]) as usize;
-    let cd_offset =
-        u32::from_le_bytes([bytes[eocd + 16], bytes[eocd + 17], bytes[eocd + 18], bytes[eocd + 19]]) as usize;
-    let cd_end = cd_offset.checked_add(cd_size)?;
-    if cd_end > eocd {
-        return None;
-    }
-
+fn read_zip_entry_from_central_dir(bytes: &[u8], target_name: &[u8]) -> Option<Vec<u8>> {
+    let (cd_offset, cd_end) = central_dir_bounds(bytes)?;
     let mut pos = cd_offset;
     while pos + 46 <= cd_end {
         if &bytes[pos..pos + 4] != b"PK\x01\x02" {
             break;
         }
-        let method = u16::from_le_bytes([bytes[pos + 10], bytes[pos + 11]]);
-        let comp_size =
-            u32::from_le_bytes([bytes[pos + 20], bytes[pos + 21], bytes[pos + 22], bytes[pos + 23]]) as usize;
-        let name_len = u16::from_le_bytes([bytes[pos + 28], bytes[pos + 29]]) as usize;
-        let extra_len = u16::from_le_bytes([bytes[pos + 30], bytes[pos + 31]]) as usize;
-        let comment_len = u16::from_le_bytes([bytes[pos + 32], bytes[pos + 33]]) as usize;
-        let local_offset =
-            u32::from_le_bytes([bytes[pos + 42], bytes[pos + 43], bytes[pos + 44], bytes[pos + 45]]) as usize;
-
+        let name_len = le16(bytes, pos + 28);
         let name_start = pos + 46;
         let next_pos = name_start
             .checked_add(name_len)?
-            .checked_add(extra_len)?
-            .checked_add(comment_len)?;
+            .checked_add(le16(bytes, pos + 30))?
+            .checked_add(le16(bytes, pos + 32))?;
         if next_pos > cd_end {
             return None;
         }
-
         if &bytes[name_start..name_start + name_len] == target_name {
-            if local_offset + 30 > bytes.len() || &bytes[local_offset..local_offset + 4] != b"PK\x03\x04" {
-                return None;
-            }
-            let local_name_len = u16::from_le_bytes([bytes[local_offset + 26], bytes[local_offset + 27]]) as usize;
-            let local_extra_len = u16::from_le_bytes([bytes[local_offset + 28], bytes[local_offset + 29]]) as usize;
-            let data_start = local_offset
-                .checked_add(30)?
-                .checked_add(local_name_len)?
-                .checked_add(local_extra_len)?;
-            let data_end = data_start.checked_add(comp_size)?;
-            if data_end > bytes.len() {
-                return None;
-            }
-            return decompress_zip_entry(method, &bytes[data_start..data_end]);
+            let method = le16(bytes, pos + 10) as u16;
+            return read_local_entry(bytes, le32(bytes, pos + 42), method, le32(bytes, pos + 20));
         }
-
         pos = next_pos;
     }
     None
+}
+
+/// Reads the entry data behind a local file header using the Central Directory's sizes.
+fn read_local_entry(bytes: &[u8], local_offset: usize, method: u16, comp_size: usize) -> Option<Vec<u8>> {
+    if local_offset + 30 > bytes.len() || &bytes[local_offset..local_offset + 4] != b"PK\x03\x04" {
+        return None;
+    }
+    let data_start = local_offset
+        .checked_add(30)?
+        .checked_add(le16(bytes, local_offset + 26))?
+        .checked_add(le16(bytes, local_offset + 28))?;
+    let data_end = data_start.checked_add(comp_size)?;
+    if data_end > bytes.len() {
+        return None;
+    }
+    decompress_zip_entry(method, &bytes[data_start..data_end])
 }
 
 fn decompress_zip_entry(method: u16, compressed: &[u8]) -> Option<Vec<u8>> {
@@ -199,43 +201,53 @@ fn extract_pdf(bytes: &[u8]) -> Option<String> {
     let mut pos = 0;
     while let Some(rel_stream) = find_bytes(&bytes[pos..], b"stream") {
         let stream_kw = pos + rel_stream;
-        let mut data_start = stream_kw + 6;
-        if bytes.get(data_start) == Some(&b'\r') {
-            data_start += 1;
-        }
-        if bytes.get(data_start) == Some(&b'\n') {
-            data_start += 1;
-        } else {
-            pos = data_start;
-            continue;
-        }
+        let data_start = match stream_data_start(bytes, stream_kw + 6) {
+            Ok(start) => start,
+            Err(skip_to) => {
+                pos = skip_to;
+                continue;
+            }
+        };
         let Some(rel_end) = find_bytes(&bytes[data_start..], b"endstream") else {
             break;
         };
         let data_end = data_start + rel_end;
-        let stream_data = &bytes[data_start..data_end];
-
-        let dict_start = stream_kw.saturating_sub(256);
-        let dict_slice = &bytes[dict_start..stream_kw];
-        let is_flate = find_bytes(dict_slice, b"/FlateDecode").is_some();
-
-        if is_flate {
-            let mut decoder = ZlibDecoder::new(stream_data).take((MAX_EXTRACTED_BYTES + 1) as u64);
-            let mut decompressed = Vec::new();
-            if decoder.read_to_end(&mut decompressed).is_ok() && decompressed.len() <= MAX_EXTRACTED_BYTES {
-                extract_pdf_text_operators(&decompressed, &mut out);
-            }
-        } else if stream_data.len() <= MAX_EXTRACTED_BYTES {
-            extract_pdf_text_operators(stream_data, &mut out);
-        }
+        let dict_slice = &bytes[stream_kw.saturating_sub(256)..stream_kw];
+        append_stream_text(dict_slice, &bytes[data_start..data_end], &mut out);
 
         pos = data_end + 9;
         if out.len() >= MAX_EXTRACTED_BYTES {
             break;
         }
     }
-
     (!out.trim().is_empty()).then_some(out)
+}
+
+/// Start of the stream data after `stream\r?\n`; `Err(pos)` is where to resume scanning
+/// when the keyword is not followed by a newline.
+fn stream_data_start(bytes: &[u8], mut data_start: usize) -> Result<usize, usize> {
+    if bytes.get(data_start) == Some(&b'\r') {
+        data_start += 1;
+    }
+    if bytes.get(data_start) == Some(&b'\n') {
+        Ok(data_start + 1)
+    } else {
+        Err(data_start)
+    }
+}
+
+fn append_stream_text(dict_slice: &[u8], stream_data: &[u8], out: &mut String) {
+    if find_bytes(dict_slice, b"/FlateDecode").is_none() {
+        if stream_data.len() <= MAX_EXTRACTED_BYTES {
+            extract_pdf_text_operators(stream_data, out);
+        }
+        return;
+    }
+    let mut decoder = ZlibDecoder::new(stream_data).take((MAX_EXTRACTED_BYTES + 1) as u64);
+    let mut decompressed = Vec::new();
+    if decoder.read_to_end(&mut decompressed).is_ok() && decompressed.len() <= MAX_EXTRACTED_BYTES {
+        extract_pdf_text_operators(&decompressed, out);
+    }
 }
 
 fn extract_pdf_text_operators(stream: &[u8], out: &mut String) {
@@ -245,66 +257,68 @@ fn extract_pdf_text_operators(stream: &[u8], out: &mut String) {
         if stream[i..].starts_with(b"BT") && is_pdf_delim(stream, i, 2) {
             in_text_block = true;
             i += 2;
-            continue;
-        }
-        if stream[i..].starts_with(b"ET") && is_pdf_delim(stream, i, 2) {
+        } else if stream[i..].starts_with(b"ET") && is_pdf_delim(stream, i, 2) {
             in_text_block = false;
-            if !out.ends_with('\n') && !out.is_empty() {
-                out.push('\n');
-            }
+            end_text_line(out);
             i += 2;
-            continue;
-        }
-        if in_text_block && stream[i] == b'(' {
+        } else if in_text_block && stream[i] == b'(' {
             let (text, next_i) = read_pdf_literal_string(stream, i + 1);
-            if !text.is_empty() {
-                if !out.is_empty() && !out.ends_with([' ', '\n', '\t']) {
-                    out.push(' ');
-                }
-                out.push_str(&text);
-            }
+            push_text_run(out, &text);
             i = next_i;
-            continue;
+        } else {
+            i += 1;
         }
-        i += 1;
     }
+}
+
+fn end_text_line(out: &mut String) {
+    if !out.ends_with('\n') && !out.is_empty() {
+        out.push('\n');
+    }
+}
+
+fn push_text_run(out: &mut String, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    if !out.is_empty() && !out.ends_with([' ', '\n', '\t']) {
+        out.push(' ');
+    }
+    out.push_str(text);
 }
 
 fn read_pdf_literal_string(bytes: &[u8], mut i: usize) -> (String, usize) {
     let mut out = Vec::new();
     let mut depth = 1_usize;
     while i < bytes.len() && depth > 0 {
-        match bytes[i] {
-            b'\\' if i + 1 < bytes.len() => {
-                let next = bytes[i + 1];
-                match next {
-                    b'n' => out.push(b'\n'),
-                    b'r' => out.push(b'\r'),
-                    b't' => out.push(b'\t'),
-                    b'(' | b')' | b'\\' => out.push(next),
-                    _ => out.push(next),
-                }
-                i += 2;
+        let ch = bytes[i];
+        i += 1;
+        match ch {
+            b'\\' if i < bytes.len() => {
+                out.push(unescape_pdf(bytes[i]));
+                i += 1;
             }
             b'(' => {
                 depth += 1;
-                out.push(b'(');
-                i += 1;
+                out.push(ch);
             }
             b')' => {
                 depth -= 1;
-                if depth > 0 {
-                    out.push(b')');
-                }
-                i += 1;
+                out.extend((depth > 0).then_some(ch));
             }
-            ch => {
-                out.push(ch);
-                i += 1;
-            }
+            _ => out.push(ch),
         }
     }
     (String::from_utf8_lossy(&out).into_owned(), i)
+}
+
+fn unescape_pdf(next: u8) -> u8 {
+    match next {
+        b'n' => b'\n',
+        b'r' => b'\r',
+        b't' => b'\t',
+        other => other,
+    }
 }
 
 fn is_pdf_delim(bytes: &[u8], pos: usize, len: usize) -> bool {
@@ -344,15 +358,10 @@ mod tests {
         assert_eq!(extract_text("application/pdf", scanned_pdf), None);
     }
 
-    #[test]
-    fn extracts_docx_with_data_descriptor_via_central_directory() {
-        let xml =
-            b"<w:document><w:body><w:p><w:r><w:t>Clausula de eleicao de foro</w:t></w:r></w:p></w:body></w:document>";
-        let name = b"word/document.xml";
+    /// Local header with flag bit 3 (data descriptor) and `comp_size = 0`, then the entry data and descriptor.
+    fn zip_local_entry(name: &[u8], xml: &[u8]) -> Vec<u8> {
         let comp_size = xml.len() as u32;
-
         let mut zip = Vec::new();
-        // Local file header with flag bit 3 (data descriptor) and comp_size = 0.
         zip.extend_from_slice(b"PK\x03\x04");
         zip.extend_from_slice(&20u16.to_le_bytes()); // version
         zip.extend_from_slice(&0x0008u16.to_le_bytes()); // bit 3: data descriptor
@@ -365,14 +374,16 @@ mod tests {
         zip.extend_from_slice(&0u16.to_le_bytes()); // extra len
         zip.extend_from_slice(name);
         zip.extend_from_slice(xml);
-        // Data descriptor
         zip.extend_from_slice(b"PK\x07\x08");
         zip.extend_from_slice(&0u32.to_le_bytes());
         zip.extend_from_slice(&comp_size.to_le_bytes());
         zip.extend_from_slice(&comp_size.to_le_bytes());
+        zip
+    }
 
-        // Central directory header with true comp_size
-        let cd_offset = zip.len() as u32;
+    /// Central directory header with the true `comp_size` and local header offset 0.
+    fn zip_central_entry(name: &[u8], comp_size: u32) -> Vec<u8> {
+        let mut zip = Vec::new();
         zip.extend_from_slice(b"PK\x01\x02");
         zip.extend_from_slice(&20u16.to_le_bytes());
         zip.extend_from_slice(&20u16.to_le_bytes());
@@ -390,9 +401,11 @@ mod tests {
         zip.extend_from_slice(&0u32.to_le_bytes());
         zip.extend_from_slice(&0u32.to_le_bytes()); // local header offset = 0
         zip.extend_from_slice(name);
-        let cd_size = (zip.len() as u32) - cd_offset;
+        zip
+    }
 
-        // End of central directory
+    fn zip_end_of_central_dir(cd_size: u32, cd_offset: u32) -> Vec<u8> {
+        let mut zip = Vec::new();
         zip.extend_from_slice(b"PK\x05\x06");
         zip.extend_from_slice(&0u16.to_le_bytes());
         zip.extend_from_slice(&0u16.to_le_bytes());
@@ -401,6 +414,21 @@ mod tests {
         zip.extend_from_slice(&cd_size.to_le_bytes());
         zip.extend_from_slice(&cd_offset.to_le_bytes());
         zip.extend_from_slice(&0u16.to_le_bytes());
+        zip
+    }
+
+    #[test]
+    fn extracts_docx_with_data_descriptor_via_central_directory() {
+        let xml =
+            b"<w:document><w:body><w:p><w:r><w:t>Clausula de eleicao de foro</w:t></w:r></w:p></w:body></w:document>";
+        let name = b"word/document.xml";
+
+        let mut zip = zip_local_entry(name, xml);
+        let cd_offset = zip.len() as u32;
+        let central = zip_central_entry(name, xml.len() as u32);
+        let cd_size = central.len() as u32;
+        zip.extend_from_slice(&central);
+        zip.extend_from_slice(&zip_end_of_central_dir(cd_size, cd_offset));
 
         assert_eq!(
             extract_text(

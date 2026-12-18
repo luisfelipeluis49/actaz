@@ -11,24 +11,77 @@ pub async fn search(
     query: &str,
     filters: SearchFilters,
 ) -> laravel::Result<Vec<SearchHit>> {
-    if query.trim().is_empty() {
+    if query.trim().is_empty() || !is_ai_enabled(laravel::config().section::<Gemini>(), firm_id).await {
         return Ok(Vec::new());
     }
-    let config = laravel::config();
-    if !is_ai_enabled(config.section::<Gemini>(), firm_id).await {
+    if !is_active_member(user.id, firm_id).await? {
         return Ok(Vec::new());
     }
-    if FirmUser::query()
-        .filter(FirmUser::user_id.eq(user.id) & FirmUser::firm_id.eq(firm_id) & FirmUser::active.eq(true))
+    let allowed_sources = allowed_source_types(user, firm_id, filters.source_types).await?;
+    if allowed_sources.is_empty() {
+        return Ok(Vec::new());
+    }
+    let limit = if filters.limit == 0 {
+        DEFAULT_SEARCH_LIMIT
+    } else {
+        filters.limit.min(MAX_SEARCH_LIMIT)
+    };
+    let vec_literal = embed_vector_literal(provider, firm_id, dimensions, query, EmbeddingPurpose::Query).await?;
+    let candidates = fetch_candidates(CandidateParams {
+        vec_literal,
+        firm_id,
+        model: model.to_string(),
+        dims: i32::from(dimensions),
+        sources_csv: allowed_sources.join(","),
+        legal_case_id: filters.legal_case_id,
+        user_id: user.id,
+        fetch_limit: (limit * 3) as i64,
+    })
+    .await?;
+    visible_hits(user, firm_id, candidates, limit).await
+}
+
+/// Re-checks each candidate in Rust (fail-closed) and keeps the first `limit` visible ones.
+async fn visible_hits(
+    user: &User,
+    firm_id: i64,
+    candidates: Vec<RawChunkRow>,
+    limit: usize,
+) -> laravel::Result<Vec<SearchHit>> {
+    let mut hits = Vec::with_capacity(limit.min(candidates.len()));
+    for row in candidates {
+        if hits.len() >= limit {
+            break;
+        }
+        let Some(title) = verify_hit_visibility(user, firm_id, &row).await? else {
+            continue;
+        };
+        hits.push(SearchHit {
+            chunk_id: row.id,
+            source_type: row.source_type,
+            source_id: row.source_id,
+            chunk_index: row.chunk_index,
+            legal_case_id: row.legal_case_id,
+            title,
+            snippet: row.content_encrypted.as_str().to_string(),
+            distance: row.distance,
+        });
+    }
+    Ok(hits)
+}
+
+async fn is_active_member(user_id: i64, firm_id: i64) -> laravel::Result<bool> {
+    Ok(FirmUser::query()
+        .filter(FirmUser::user_id.eq(user_id) & FirmUser::firm_id.eq(firm_id) & FirmUser::active.eq(true))
         .first()
         .await?
-        .is_none()
-    {
-        return Ok(Vec::new());
-    }
+        .is_some())
+}
 
-    let permitted_sources = permitted_source_types(user, firm_id).await?;
-    let requested = if filters.source_types.is_empty() {
+/// Requested source types (all when empty) intersected with what the user may view.
+async fn allowed_source_types(user: &User, firm_id: i64, requested: Vec<String>) -> laravel::Result<Vec<String>> {
+    let permitted = permitted_source_types(user, firm_id).await?;
+    let requested = if requested.is_empty() {
         vec![
             SOURCE_VAULT_DOCUMENT.to_string(),
             SOURCE_LEGAL_CASE.to_string(),
@@ -36,52 +89,26 @@ pub async fn search(
             SOURCE_FIRM_MEMORY.to_string(),
         ]
     } else {
-        filters.source_types
+        requested
     };
-    let allowed_sources: Vec<String> = requested
+    Ok(requested
         .into_iter()
-        .filter(|src| permitted_sources.iter().any(|allowed| allowed == src))
-        .collect();
-    if allowed_sources.is_empty() {
-        return Ok(Vec::new());
-    }
-    let allowed_sources_csv = allowed_sources.join(",");
+        .filter(|src| permitted.iter().any(|allowed| allowed == src))
+        .collect())
+}
 
-    let limit = if filters.limit == 0 {
-        DEFAULT_SEARCH_LIMIT
-    } else {
-        filters.limit.min(MAX_SEARCH_LIMIT)
-    };
-    let fetch_limit = (limit * 3) as i64;
+struct CandidateParams {
+    vec_literal: String,
+    firm_id: i64,
+    model: String,
+    dims: i32,
+    sources_csv: String,
+    legal_case_id: Option<i64>,
+    user_id: i64,
+    fetch_limit: i64,
+}
 
-    let embedding = provider
-        .embed(&EmbeddingRequest {
-            text: query.to_string(),
-            purpose: EmbeddingPurpose::Query,
-            output_dimensions: dimensions,
-        })
-        .await
-        .map_err(|_| laravel::abort(503))?;
-    let _ = agent_routing::record_usage_event(
-        firm_id,
-        &RoutingPurpose::Outro,
-        ModelTier::Fast,
-        Some(&embedding.model),
-        estimate_embedding_tokens(query),
-    )
-    .await;
-    if embedding.values.len() != dimensions as usize {
-        return Err(laravel::abort(500));
-    }
-    let normalized = chunk::normalize_l2(&embedding.values).map_err(|_| laravel::abort(500))?;
-    let vec_literal = chunk::format_pgvector(&normalized);
-
-    let dims = i32::from(dimensions);
-    let legal_case_id = filters.legal_case_id;
-    let user_id = user.id;
-    let candidates: Vec<RawChunkRow> = Box::pin(db::transaction(async |tx| {
-        tx.query(
-            "SELECT rc.id, rc.source_type, rc.source_id, rc.chunk_index, rc.legal_case_id,
+const CANDIDATES_SQL: &str = "SELECT rc.id, rc.source_type, rc.source_id, rc.chunk_index, rc.legal_case_id,
                     rc.content_encrypted, (rc.embedding <=> $1::vector)::float8 AS distance
              FROM rag_chunks rc
              WHERE rc.firm_id = $2
@@ -120,42 +147,24 @@ pub async fn search(
                    )
                )
              ORDER BY rc.embedding <=> $1::vector ASC, rc.id ASC
-             LIMIT $8",
-        )
-        .bind(&vec_literal)
-        .bind(firm_id)
-        .bind(model)
-        .bind(dims)
-        .bind(&allowed_sources_csv)
-        .bind(legal_case_id)
-        .bind(user_id)
-        .bind(fetch_limit)
-        .select_as()
-        .await
+             LIMIT $8";
+
+async fn fetch_candidates(params: CandidateParams) -> laravel::Result<Vec<RawChunkRow>> {
+    let p = &params;
+    Box::pin(db::transaction(async |tx| {
+        tx.query(CANDIDATES_SQL)
+            .bind(&p.vec_literal)
+            .bind(p.firm_id)
+            .bind(p.model.as_str())
+            .bind(p.dims)
+            .bind(&p.sources_csv)
+            .bind(p.legal_case_id)
+            .bind(p.user_id)
+            .bind(p.fetch_limit)
+            .select_as()
+            .await
     }))
-    .await?;
-
-    let mut hits = Vec::with_capacity(limit.min(candidates.len()));
-    for row in candidates {
-        if hits.len() >= limit {
-            break;
-        }
-        let Some(title) = verify_hit_visibility(user, firm_id, &row).await? else {
-            continue;
-        };
-        hits.push(SearchHit {
-            chunk_id: row.id,
-            source_type: row.source_type,
-            source_id: row.source_id,
-            chunk_index: row.chunk_index,
-            legal_case_id: row.legal_case_id,
-            title,
-            snippet: row.content_encrypted.as_str().to_string(),
-            distance: row.distance,
-        });
-    }
-
-    Ok(hits)
+    .await
 }
 
 async fn permitted_source_types(user: &User, firm_id: i64) -> laravel::Result<Vec<&'static str>> {
@@ -194,79 +203,77 @@ async fn verify_hit_visibility(user: &User, firm_id: i64, row: &RawChunkRow) -> 
     };
 
     match row.source_type.as_str() {
-        SOURCE_VAULT_DOCUMENT => {
-            if !VaultDocumentPolicy::view(user, &firm_id).await {
-                return Ok(None);
-            }
-            let Some(doc) = VaultDocument::query()
-                .filter(
-                    VaultDocument::firm_id.eq(firm_id)
-                        & VaultDocument::id.eq(row.source_id)
-                        & VaultDocument::deleted_at.is_null()
-                        & VaultDocument::erased_at.is_null(),
-                )
-                .first()
-                .await?
-            else {
-                return Ok(None);
-            };
-            if doc.legal_case_id != row.legal_case_id
-                || doc.confidentiality_level == crate::models::LEVEL_SIGILOSO
-                || !doc.is_visible_to(user).await?
-            {
-                return Ok(None);
-            }
-            Ok(Some(vault::title(&doc)?))
-        }
-        SOURCE_LEGAL_CASE => {
-            let Some(case) = linked_case else {
-                return Ok(None);
-            };
-            if case.id != row.source_id {
-                return Ok(None);
-            }
-            Ok(Some(case.text().title))
-        }
-        SOURCE_PUBLICATION => {
-            if !FirmUser::user_has_permission(user.id, firm_id, "law.publications.view").await? {
-                return Ok(None);
-            }
-            let Some(pub_row) = Publication::query()
-                .filter(Publication::firm_id.eq(firm_id) & Publication::id.eq(row.source_id))
-                .first()
-                .await?
-            else {
-                return Ok(None);
-            };
-            if pub_row.status == "discarded" || pub_row.legal_case_id != row.legal_case_id {
-                return Ok(None);
-            }
-            Ok(Some(
-                pub_row
-                    .case_number
-                    .unwrap_or_else(|| format!("Publicação #{}", pub_row.id)),
-            ))
-        }
-        SOURCE_FIRM_MEMORY => {
-            if !FirmMemoryPolicy::view_any(user, &firm_id).await {
-                return Ok(None);
-            }
-            let Some(memory) = FirmMemory::query()
-                .filter(
-                    FirmMemory::firm_id.eq(firm_id)
-                        & FirmMemory::id.eq(row.source_id)
-                        & FirmMemory::status.eq(STATUS_APPROVED),
-                )
-                .first()
-                .await?
-            else {
-                return Ok(None);
-            };
-            if !memory.is_visible_to(user.id) || memory.legal_case_id != row.legal_case_id {
-                return Ok(None);
-            }
-            Ok(Some(memory.title_encrypted.as_str().to_string()))
-        }
+        SOURCE_VAULT_DOCUMENT => vault_hit_title(user, firm_id, row).await,
+        SOURCE_LEGAL_CASE => Ok(linked_case
+            .filter(|case| case.id == row.source_id)
+            .map(|case| case.text().title)),
+        SOURCE_PUBLICATION => publication_hit_title(user, firm_id, row).await,
+        SOURCE_FIRM_MEMORY => memory_hit_title(user, firm_id, row).await,
         _ => Ok(None),
     }
+}
+
+async fn vault_hit_title(user: &User, firm_id: i64, row: &RawChunkRow) -> laravel::Result<Option<String>> {
+    if !VaultDocumentPolicy::view(user, &firm_id).await {
+        return Ok(None);
+    }
+    let Some(doc) = VaultDocument::query()
+        .filter(
+            VaultDocument::firm_id.eq(firm_id)
+                & VaultDocument::id.eq(row.source_id)
+                & VaultDocument::deleted_at.is_null()
+                & VaultDocument::erased_at.is_null(),
+        )
+        .first()
+        .await?
+    else {
+        return Ok(None);
+    };
+    if doc.legal_case_id != row.legal_case_id
+        || doc.confidentiality_level == crate::models::LEVEL_SIGILOSO
+        || !doc.is_visible_to(user).await?
+    {
+        return Ok(None);
+    }
+    Ok(Some(vault::title(&doc)?))
+}
+
+async fn publication_hit_title(user: &User, firm_id: i64, row: &RawChunkRow) -> laravel::Result<Option<String>> {
+    if !FirmUser::user_has_permission(user.id, firm_id, "law.publications.view").await? {
+        return Ok(None);
+    }
+    let Some(pub_row) = Publication::query()
+        .filter(Publication::firm_id.eq(firm_id) & Publication::id.eq(row.source_id))
+        .first()
+        .await?
+    else {
+        return Ok(None);
+    };
+    if pub_row.status == "discarded" || pub_row.legal_case_id != row.legal_case_id {
+        return Ok(None);
+    }
+    Ok(Some(
+        pub_row
+            .case_number
+            .unwrap_or_else(|| format!("Publicação #{}", pub_row.id)),
+    ))
+}
+
+async fn memory_hit_title(user: &User, firm_id: i64, row: &RawChunkRow) -> laravel::Result<Option<String>> {
+    if !FirmMemoryPolicy::view_any(user, &firm_id).await {
+        return Ok(None);
+    }
+    let Some(memory) = FirmMemory::query()
+        .filter(
+            FirmMemory::firm_id.eq(firm_id) & FirmMemory::id.eq(row.source_id) & FirmMemory::status.eq(STATUS_APPROVED),
+        )
+        .first()
+        .await?
+    else {
+        return Ok(None);
+    };
+    if !memory.is_visible_to(user.id) || memory.legal_case_id != row.legal_case_id {
+        return Ok(None);
+    }
+    Ok(Some(memory.title_encrypted.as_str().to_string()))
 }

@@ -1,21 +1,59 @@
-use laravel::crypt;
-use laravel::db;
+use laravel::db::{self, Transaction};
 use laravel::model::create;
+use laravel::time::ZonedDateTime;
+use laravel::time::civil::Date;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use super::cap::{cap_source_key, claim_hourly_cap};
 use super::consent::{load_consent_state, mirror_whatsapp_opt_in_tx, mirror_whatsapp_opt_out_tx};
+use super::resolve::{Resolved, resolve_contact};
 use super::{
     CaptureChannel, CaptureOutcome, CapturePayload, CaptureSender, ConsentState, DEFAULT_FIRM_HOURLY_CAP,
-    DEFAULT_HOURLY_CONTACT_CAP, MatchedBy, consent_texts, matching,
+    DEFAULT_HOURLY_CONTACT_CAP, MatchedBy, consent_texts,
 };
-use crate::events::{ContactCreated, ContactInteractionLogged};
 use crate::models::contact_consent::{ConsentPurpose, ContactConsent, normalize_email};
-use crate::models::contact_interaction::ContactInteraction;
-use crate::models::{ChannelCaptureEntry, Contact, Firm, record_activity};
+use crate::models::{ChannelCaptureEntry, Firm};
 use crate::services::crm_funnel;
 use crate::support::i18n::SITE_INTAKE_UNAVAILABLE_PT_BR;
+
+/// Everything one capture needs besides the transaction.
+pub(super) struct CaptureCtx<'a> {
+    pub firm_id: i64,
+    pub channel: CaptureChannel,
+    pub sender: &'a CaptureSender,
+    pub payload: &'a CapturePayload,
+    pub now: ZonedDateTime,
+    pub requested_on: Date,
+    pub practice_area: String,
+}
+
+impl CaptureCtx<'_> {
+    pub fn is_verified(&self) -> bool {
+        match self.channel {
+            CaptureChannel::ClientPortal => true,
+            CaptureChannel::Manual => self.payload.actor_user_id.is_some(),
+            CaptureChannel::Whatsapp | CaptureChannel::WebsiteForm | CaptureChannel::WebsiteChatbot => {
+                self.sender.phone_verified || self.sender.email_verified
+            }
+        }
+    }
+
+    fn consent_channel(&self) -> &str {
+        self.payload
+            .consent_channel
+            .as_deref()
+            .unwrap_or_else(|| self.channel.key())
+    }
+
+    fn external_id(&self) -> Option<&str> {
+        self.payload
+            .external_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+}
 
 /// Captures a lead or contact interaction from any of the five channels through one unified pipeline.
 pub async fn capture(
@@ -34,7 +72,6 @@ async fn capture_inner(
     payload: CapturePayload,
 ) -> laravel::Result<CaptureOutcome> {
     payload.consents.validate()?;
-    let authorized_address = sender.email.as_deref().and_then(normalize_email);
     let practice_area = payload.practice_area.clone().unwrap_or_else(|| "outro".to_owned());
     if !crate::models::opportunity::PRACTICE_AREAS.contains(&practice_area.as_str()) {
         return Err(crm_funnel::field_error(
@@ -42,423 +79,201 @@ async fn capture_inner(
             "Selecione uma área do assunto válida.",
         ));
     }
-
     let now = laravel::now();
     let requested_on = crate::services::follow_ups::sao_paulo_date(now.timestamp())?;
+    let ctx = CaptureCtx {
+        firm_id,
+        channel,
+        sender: &sender,
+        payload: &payload,
+        now,
+        requested_on,
+        practice_area,
+    };
+    db::transaction(async |tx| Box::pin(run_capture(tx, &ctx)).await).await
+}
 
-    db::transaction(async |tx| {
-        Box::pin(async {
-            crm_funnel::lock_funnel(tx, firm_id).await?;
+async fn run_capture(tx: &mut Transaction<'_>, ctx: &CaptureCtx<'_>) -> laravel::Result<CaptureOutcome> {
+    crm_funnel::lock_funnel(tx, ctx.firm_id).await?;
+    if let Some(existing) = find_replay(ctx).await? {
+        return replay_outcome(ctx.firm_id, existing).await;
+    }
+    if !claim_caps(tx, ctx).await? {
+        return Ok(dropped_by_cap());
+    }
+    ensure_revocation_contact(ctx).await?;
+    let resolved = resolve_contact(tx, ctx).await?;
+    record_consents(ctx, resolved.contact.id).await?;
+    mirror_whatsapp_choice(tx, ctx, resolved.contact.id).await?;
+    let entry = create_entry(ctx, &resolved).await?;
+    let consent_state = load_consent_state(ctx.firm_id, resolved.contact.id).await?;
+    Ok(CaptureOutcome {
+        entry_id: entry.id,
+        contact_id: resolved.contact.id,
+        interaction_id: resolved.interaction_id,
+        created_contact: resolved.created_contact,
+        dropped_by_cap: false,
+        matched_by: resolved.matched_by,
+        potential_duplicate: resolved.potential_duplicate,
+        duplicate_candidate_ids: resolved.duplicate_candidate_ids,
+        consent_state,
+    })
+}
 
-            // Idempotent replay check per (firm_id, channel, external_id).
-            if let Some(ext_id) = payload.external_id.as_deref().map(str::trim).filter(|s| !s.is_empty())
-                && let Some(existing) = ChannelCaptureEntry::query()
-                    .filter(
-                        ChannelCaptureEntry::firm_id.eq(firm_id)
-                            & ChannelCaptureEntry::channel.eq(channel.key())
-                            & ChannelCaptureEntry::external_id.eq(Some(ext_id.to_owned())),
-                    )
-                    .first()
-                    .await?
-            {
-                let consent_state = load_consent_state(firm_id, existing.contact_id).await?;
-                let duplicate_candidate_ids = existing
-                    .duplicate_candidate_ids
-                    .as_array()
-                    .map(|arr| arr.iter().filter_map(serde_json::Value::as_i64).collect())
-                    .unwrap_or_default();
-                return Ok(CaptureOutcome {
-                    entry_id: existing.id,
-                    contact_id: existing.contact_id,
-                    interaction_id: existing.interaction_id,
-                    created_contact: false,
-                    dropped_by_cap: false,
-                    matched_by: existing.matched_by.as_deref().and_then(MatchedBy::parse),
-                    potential_duplicate: existing.potential_duplicate,
-                    duplicate_candidate_ids,
-                    consent_state,
-                });
-            }
-
-            // Uniform hourly cap BEFORE matching on public channels (never a 429 oracle).
-            // Known WhatsApp contacts (matched by phone and passed with contact_id) are not new-contact intake.
-            if channel.is_public_capture() && !(channel == CaptureChannel::Whatsapp && sender.contact_id.is_some()) {
-                let source_cap = payload.hourly_contact_cap.unwrap_or(DEFAULT_HOURLY_CONTACT_CAP);
-                let firm_cap = payload.firm_hourly_cap.unwrap_or(DEFAULT_FIRM_HOURLY_CAP);
-                let source_key = cap_source_key(firm_id, &sender);
-                let allowed = claim_hourly_cap(tx, firm_id, channel.key(), &source_key, now.timestamp(), source_cap)
-                    .await?
-                    && claim_hourly_cap(tx, firm_id, channel.key(), "__firm__", now.timestamp(), firm_cap).await?;
-                if !allowed {
-                    return Ok(CaptureOutcome {
-                        entry_id: 0,
-                        contact_id: 0,
-                        interaction_id: None,
-                        created_contact: false,
-                        dropped_by_cap: true,
-                        matched_by: None,
-                        potential_duplicate: false,
-                        duplicate_candidate_ids: Vec::new(),
-                        consent_state: ConsentState::default(),
-                    });
-                }
-            }
-
-            if payload.actor_user_id.is_none() && (payload.consents.sensitive_data || payload.consents.newsletter) {
-                let firm = Firm::find_or_fail(firm_id).await?;
-                let has_configured_contact = firm
-                    .public_site_identity
-                    .as_ref()
-                    .is_some_and(|identity| identity.revocation_email.is_some() || identity.revocation_phone.is_some());
-                if !has_configured_contact && firm.legacy_revocation_contact().is_none() {
-                    return Err(laravel::abort_with(403, SITE_INTAKE_UNAVAILABLE_PT_BR));
-                }
-            }
-
-            let is_verified = match channel {
-                CaptureChannel::ClientPortal => true,
-                CaptureChannel::Manual => payload.actor_user_id.is_some(),
-                CaptureChannel::Whatsapp => sender.phone_verified || sender.email_verified,
-                CaptureChannel::WebsiteForm | CaptureChannel::WebsiteChatbot => {
-                    sender.email_verified || sender.phone_verified
-                }
-            };
-
-            let match_result = if channel == CaptureChannel::ClientPortal {
-                let Some(cid) = sender.contact_id else {
-                    return Err(laravel::abort(404));
-                };
-                let exists = tx
-                    .query(
-                        "SELECT id FROM contacts WHERE firm_id = $1 AND id = $2 AND anonymized_at IS NULL FOR UPDATE",
-                    )
-                    .bind(firm_id)
-                    .bind(cid)
-                    .scalar::<i64>()
-                    .await?;
-                if exists.is_none() {
-                    return Err(laravel::abort(404));
-                }
-                Some(matching::MatchOutcome {
-                    primary_contact_id: cid,
-                    matched_by: MatchedBy::ContactId,
-                    potential_duplicate: false,
-                    candidate_ids: Vec::new(),
-                })
-            } else {
-                matching::find_matches(tx, firm_id, &sender, channel.matches_open_leads_only(), is_verified).await?
-            };
-
-            let (contact, created_contact, interaction_id, matched_by, potential_duplicate, duplicate_candidate_ids) =
-                if is_verified && let Some(matched) = match_result {
-                    let contact_id = matched.primary_contact_id;
-                    let contact = Contact::query()
-                        .filter(Contact::firm_id.eq(firm_id) & Contact::id.eq(contact_id))
-                        .first_or_fail()
-                        .await?;
-
-                    if let Some(user_id) = payload.actor_user_id {
-                        tx.query(
-                            "SELECT id FROM firm_user WHERE firm_id = $1 AND user_id = $2 AND active FOR KEY SHARE",
-                        )
-                        .bind(firm_id)
-                        .bind(user_id)
-                        .scalar::<i64>()
-                        .await?
-                        .ok_or_else(|| laravel::abort(403))?;
-                    }
-
-                    let opportunity_id = tx
-                        .query(
-                            "SELECT o.id FROM opportunities o
-                         WHERE o.firm_id = $1 AND o.contact_id = $2 AND o.status = 'open'
-                         ORDER BY COALESCE((SELECT max(i.occurred_at) FROM contact_interactions i
-                              WHERE i.firm_id = o.firm_id AND i.opportunity_id = o.id), o.created_at) DESC, o.id
-                         LIMIT 1 FOR UPDATE",
-                        )
-                        .bind(firm_id)
-                        .bind(contact_id)
-                        .scalar::<i64>()
-                        .await?;
-
-                    if channel.matches_open_leads_only() && opportunity_id.is_none() {
-                        return Err(laravel::abort(404));
-                    }
-
-                    let interaction_id = if payload.record_interaction_on_match {
-                        let kind = payload.interaction_kind.clone().unwrap_or_else(|| {
-                            match channel {
-                                CaptureChannel::Whatsapp => "whatsapp",
-                                CaptureChannel::ClientPortal => "documentos",
-                                _ => "nota",
-                            }
-                            .to_owned()
-                        });
-                        let summary = match (payload.subject.clone(), payload.description.clone()) {
-                            (Some(s), Some(d)) => format!("{s}\n\n{d}"),
-                            (Some(s), None) => s,
-                            (None, Some(d)) => d,
-                            (None, None) => match channel {
-                                CaptureChannel::Whatsapp => "Interação via WhatsApp".to_owned(),
-                                CaptureChannel::ClientPortal => "Interação no portal do cliente".to_owned(),
-                                CaptureChannel::WebsiteForm => "Contato pelo formulário do site".to_owned(),
-                                CaptureChannel::WebsiteChatbot => "Contato pelo chatbot do site".to_owned(),
-                                CaptureChannel::Manual => "Registro manual de atendimento".to_owned(),
-                            },
-                        };
-                        let interaction = create!(ContactInteraction {
-                            firm_id: firm_id,
-                            contact_id: contact_id,
-                            opportunity_id: opportunity_id,
-                            author_user_id: payload.actor_user_id,
-                            channel: Some(channel.key().to_owned()),
-                            entry_point: payload.entry_point.clone(),
-                            kind: kind,
-                            direction: "entrada",
-                            occurred_at: now.clone(),
-                            summary: Some(summary),
-                        })
-                        .await?;
-
-                        ContactInteractionLogged {
-                            firm_id,
-                            actor_user_id: payload.actor_user_id,
-                            contact_id,
-                            interaction_id: interaction.id,
-                            direction: interaction.direction,
-                            corrects_interaction_id: None,
-                            opportunity_id,
-                        }
-                        .dispatch()
-                        .await?;
-
-                        if channel.matches_open_leads_only() {
-                            record_activity(
-                                Some(firm_id),
-                                payload.actor_user_id,
-                                "crm.contact.duplicate_attached",
-                                Some("contact"),
-                                Some(contact_id),
-                                json!({
-                                    "contact_id": contact_id,
-                                    "opportunity_id": opportunity_id,
-                                    "interaction_id": interaction.id,
-                                    "matched_by": matched.matched_by.key(),
-                                }),
-                            )
-                            .await?;
-                        }
-                        Some(interaction.id)
-                    } else {
-                        None
-                    };
-
-                    if matched.potential_duplicate {
-                        record_activity(
-                            Some(firm_id),
-                            payload.actor_user_id,
-                            "crm.contact.potential_duplicate_flagged",
-                            Some("contact"),
-                            Some(contact_id),
-                            json!({
-                                "contact_id": contact_id,
-                                "candidate_ids": matched.candidate_ids,
-                                "matched_by": matched.matched_by.key(),
-                                "channel": channel.key(),
-                            }),
-                        )
-                        .await?;
-                    }
-
-                    (
-                        contact,
-                        false,
-                        interaction_id,
-                        Some(matched.matched_by),
-                        matched.potential_duplicate,
-                        matched.candidate_ids,
-                    )
-                } else {
-                    let (potential_duplicate, duplicate_candidate_ids) = match match_result {
-                        Some(unverified_hit) => (true, unverified_hit.candidate_ids),
-                        None => (false, Vec::new()),
-                    };
-
-                    let name = sender
-                        .name
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or("Contato")
-                        .to_owned();
-                    let contact = create!(Contact {
-                        firm_id: firm_id,
-                        contact_type: "lead",
-                        is_company: false,
-                        status: "new",
-                        source: channel.key(),
-                        name: name,
-                        email: sender.email.clone(),
-                        phone: sender.phone.clone(),
-                        subject: payload.subject.clone(),
-                        description: payload.description.clone(),
-                        privacy_acknowledged_at: payload.privacy_acknowledged.then_some(now.clone()),
-                        legal_basis: Some("lgpd_7_v".to_owned()),
-                    })
-                    .await?;
-
-                    if let Some(doc_digits) = sender.document.as_deref().and_then(matching::normalize_document) {
-                        let encrypted_doc = crypt::encrypt_string(&doc_digits)?;
-                        tx.query("UPDATE contacts SET tax_document_encrypted = $1 WHERE firm_id = $2 AND id = $3")
-                            .bind(encrypted_doc)
-                            .bind(firm_id)
-                            .bind(contact.id)
-                            .update()
-                            .await?;
-                    }
-
-                    // ADR 0023 lock order: firm, contact, membership, opportunity, then follow-ups.
-                    crm_funnel::create_initial_opportunity(
-                        tx,
-                        firm_id,
-                        contact.id,
-                        requested_on,
-                        payload.actor_user_id,
-                        &practice_area,
-                    )
-                    .await?;
-
-                    ContactCreated {
-                        firm_id,
-                        actor_user_id: payload.actor_user_id,
-                        contact_id: contact.id,
-                        source: contact.source.clone(),
-                    }
-                    .dispatch()
-                    .await?;
-
-                    if potential_duplicate {
-                        record_activity(
-                            Some(firm_id),
-                            payload.actor_user_id,
-                            "crm.contact.potential_duplicate_flagged",
-                            Some("contact"),
-                            Some(contact.id),
-                            json!({
-                                "contact_id": contact.id,
-                                "candidate_ids": duplicate_candidate_ids,
-                                "channel": channel.key(),
-                            }),
-                        )
-                        .await?;
-                    }
-
-                    (contact, true, None, None, potential_duplicate, duplicate_candidate_ids)
-                };
-
-            let consent_channel = payload
-                .consent_channel
-                .as_deref()
-                .unwrap_or_else(|| channel.key())
-                .to_owned();
-
-            for (purpose, opted_in) in [
-                (ConsentPurpose::ServiceSensitiveData, payload.consents.sensitive_data),
-                (ConsentPurpose::Newsletter, payload.consents.newsletter),
-            ] {
-                if !opted_in {
-                    continue;
-                }
-                let texts = consent_texts();
-                let text = match purpose {
-                    ConsentPurpose::ServiceSensitiveData => &texts.service_sensitive_data,
-                    ConsentPurpose::Newsletter => &texts.newsletter,
-                    ConsentPurpose::WhatsappMessaging => {
-                        "Autorizo o escritório a enviar notificações e mensagens pelo WhatsApp. Posso revogar essa autorização a qualquer momento, sem custo."
-                    }
-                };
-                create!(ContactConsent {
-                    firm_id: firm_id,
-                    contact_id: contact.id,
-                    purpose: purpose.key(),
-                    status: "active",
-                    authorized_address: authorized_address.clone(),
-                    text_version: texts.version.clone(),
-                    text_hash: hex::encode(Sha256::digest(text.as_bytes())),
-                    recorded_at: now.clone(),
-                    channel: consent_channel.clone(),
-                    ip_address: sender.ip_address.clone(),
-                    user_agent: sender.user_agent.clone(),
-                    recorded_by_id: payload.actor_user_id,
-                })
-                .await?;
-            }
-
-            // Mirror explicit WhatsApp opt-in or opt-out; a channel never creates messaging permission by itself.
-            if let Some(opt_in) = payload.whatsapp_opt_in {
-                if opt_in {
-                    mirror_whatsapp_opt_in_tx(
-                        tx,
-                        firm_id,
-                        contact.id,
-                        &consent_channel,
-                        payload.actor_user_id,
-                        now.timestamp(),
-                    )
-                    .await?;
-                } else {
-                    mirror_whatsapp_opt_out_tx(
-                        tx,
-                        firm_id,
-                        contact.id,
-                        &consent_channel,
-                        payload.actor_user_id,
-                        now.timestamp(),
-                    )
-                    .await?;
-                }
-            }
-
-            let ext_id = payload
-                .external_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned);
-
-            let entry = create!(ChannelCaptureEntry {
-                firm_id: firm_id,
-                contact_id: contact.id,
-                interaction_id: interaction_id,
-                channel: channel.key().to_owned(),
-                entry_point: payload.entry_point.clone(),
-                external_id: ext_id,
-                whatsapp_thread_id: payload.whatsapp_thread_id,
-                portal_requirement_id: payload.portal_requirement_id,
-                status: "pending".to_owned(),
-                potential_duplicate: potential_duplicate,
-                duplicate_candidate_ids: json!(duplicate_candidate_ids),
-                needs_human_reply: payload.needs_human_reply,
-                matched_by: matched_by.map(|m| m.key().to_owned()),
-                captured_at: now.clone(),
-            })
-            .await?;
-
-            let consent_state = load_consent_state(firm_id, contact.id).await?;
-
-            Ok(CaptureOutcome {
-                entry_id: entry.id,
-                contact_id: contact.id,
-                interaction_id,
-                created_contact,
-                dropped_by_cap: false,
-                matched_by,
-                potential_duplicate,
-                duplicate_candidate_ids,
-                consent_state,
-            })
-        })
+/// Idempotent replay check per (firm_id, channel, external_id).
+async fn find_replay(ctx: &CaptureCtx<'_>) -> laravel::Result<Option<ChannelCaptureEntry>> {
+    let Some(ext_id) = ctx.external_id() else {
+        return Ok(None);
+    };
+    ChannelCaptureEntry::query()
+        .filter(
+            ChannelCaptureEntry::firm_id.eq(ctx.firm_id)
+                & ChannelCaptureEntry::channel.eq(ctx.channel.key())
+                & ChannelCaptureEntry::external_id.eq(Some(ext_id.to_owned())),
+        )
+        .first()
         .await
+}
+
+async fn replay_outcome(firm_id: i64, existing: ChannelCaptureEntry) -> laravel::Result<CaptureOutcome> {
+    let consent_state = load_consent_state(firm_id, existing.contact_id).await?;
+    let duplicate_candidate_ids = existing
+        .duplicate_candidate_ids
+        .as_array()
+        .map(|arr| arr.iter().filter_map(serde_json::Value::as_i64).collect())
+        .unwrap_or_default();
+    Ok(CaptureOutcome {
+        entry_id: existing.id,
+        contact_id: existing.contact_id,
+        interaction_id: existing.interaction_id,
+        created_contact: false,
+        dropped_by_cap: false,
+        matched_by: existing.matched_by.as_deref().and_then(MatchedBy::parse),
+        potential_duplicate: existing.potential_duplicate,
+        duplicate_candidate_ids,
+        consent_state,
+    })
+}
+
+fn dropped_by_cap() -> CaptureOutcome {
+    CaptureOutcome {
+        entry_id: 0,
+        contact_id: 0,
+        interaction_id: None,
+        created_contact: false,
+        dropped_by_cap: true,
+        matched_by: None,
+        potential_duplicate: false,
+        duplicate_candidate_ids: Vec::new(),
+        consent_state: ConsentState::default(),
+    }
+}
+
+/// Uniform hourly cap BEFORE matching on public channels (never a 429 oracle); `false` means dropped.
+/// Known WhatsApp contacts (matched by phone and passed with contact_id) are not new-contact intake.
+async fn claim_caps(tx: &mut Transaction<'_>, ctx: &CaptureCtx<'_>) -> laravel::Result<bool> {
+    let known_whatsapp = ctx.channel == CaptureChannel::Whatsapp && ctx.sender.contact_id.is_some();
+    if !ctx.channel.is_public_capture() || known_whatsapp {
+        return Ok(true);
+    }
+    let source_cap = ctx.payload.hourly_contact_cap.unwrap_or(DEFAULT_HOURLY_CONTACT_CAP);
+    let firm_cap = ctx.payload.firm_hourly_cap.unwrap_or(DEFAULT_FIRM_HOURLY_CAP);
+    let source_key = cap_source_key(ctx.firm_id, ctx.sender);
+    let (firm_id, channel, now) = (ctx.firm_id, ctx.channel.key(), ctx.now.timestamp());
+    Ok(
+        claim_hourly_cap(tx, firm_id, channel, &source_key, now, source_cap).await?
+            && claim_hourly_cap(tx, firm_id, channel, "__firm__", now, firm_cap).await?,
+    )
+}
+
+/// Public consent captures need a configured revocation contact on the firm.
+async fn ensure_revocation_contact(ctx: &CaptureCtx<'_>) -> laravel::Result<()> {
+    let consents = &ctx.payload.consents;
+    if ctx.payload.actor_user_id.is_some() || !(consents.sensitive_data || consents.newsletter) {
+        return Ok(());
+    }
+    let firm = Firm::find_or_fail(ctx.firm_id).await?;
+    let has_configured_contact = firm
+        .public_site_identity
+        .as_ref()
+        .is_some_and(|identity| identity.revocation_email.is_some() || identity.revocation_phone.is_some());
+    if !has_configured_contact && firm.legacy_revocation_contact().is_none() {
+        return Err(laravel::abort_with(403, SITE_INTAKE_UNAVAILABLE_PT_BR));
+    }
+    Ok(())
+}
+
+async fn record_consents(ctx: &CaptureCtx<'_>, contact_id: i64) -> laravel::Result<()> {
+    let authorized_address = ctx.sender.email.as_deref().and_then(normalize_email);
+    let choices = [
+        (
+            ConsentPurpose::ServiceSensitiveData,
+            ctx.payload.consents.sensitive_data,
+        ),
+        (ConsentPurpose::Newsletter, ctx.payload.consents.newsletter),
+    ];
+    for (purpose, _) in choices.into_iter().filter(|(_, opted_in)| *opted_in) {
+        let texts = consent_texts();
+        let text = match purpose {
+            ConsentPurpose::ServiceSensitiveData => &texts.service_sensitive_data,
+            ConsentPurpose::Newsletter => &texts.newsletter,
+            ConsentPurpose::WhatsappMessaging => {
+                "Autorizo o escritório a enviar notificações e mensagens pelo WhatsApp. Posso revogar essa autorização a qualquer momento, sem custo."
+            }
+        };
+        create!(ContactConsent {
+            firm_id: ctx.firm_id,
+            contact_id: contact_id,
+            purpose: purpose.key(),
+            status: "active",
+            authorized_address: authorized_address.clone(),
+            text_version: texts.version.clone(),
+            text_hash: hex::encode(Sha256::digest(text.as_bytes())),
+            recorded_at: ctx.now.clone(),
+            channel: ctx.consent_channel().to_owned(),
+            ip_address: ctx.sender.ip_address.clone(),
+            user_agent: ctx.sender.user_agent.clone(),
+            recorded_by_id: ctx.payload.actor_user_id,
+        })
+        .await?;
+    }
+    Ok(())
+}
+
+/// Mirror explicit WhatsApp opt-in or opt-out; a channel never creates messaging permission by itself.
+async fn mirror_whatsapp_choice(
+    tx: &mut Transaction<'_>,
+    ctx: &CaptureCtx<'_>,
+    contact_id: i64,
+) -> laravel::Result<()> {
+    let Some(opt_in) = ctx.payload.whatsapp_opt_in else {
+        return Ok(());
+    };
+    let channel = ctx.consent_channel();
+    let (actor, now) = (ctx.payload.actor_user_id, ctx.now.timestamp());
+    if opt_in {
+        mirror_whatsapp_opt_in_tx(tx, ctx.firm_id, contact_id, channel, actor, now).await
+    } else {
+        mirror_whatsapp_opt_out_tx(tx, ctx.firm_id, contact_id, channel, actor, now).await
+    }
+}
+
+async fn create_entry(ctx: &CaptureCtx<'_>, resolved: &Resolved) -> laravel::Result<ChannelCaptureEntry> {
+    create!(ChannelCaptureEntry {
+        firm_id: ctx.firm_id,
+        contact_id: resolved.contact.id,
+        interaction_id: resolved.interaction_id,
+        channel: ctx.channel.key().to_owned(),
+        entry_point: ctx.payload.entry_point.clone(),
+        external_id: ctx.external_id().map(str::to_owned),
+        whatsapp_thread_id: ctx.payload.whatsapp_thread_id,
+        portal_requirement_id: ctx.payload.portal_requirement_id,
+        status: "pending".to_owned(),
+        potential_duplicate: resolved.potential_duplicate,
+        duplicate_candidate_ids: json!(resolved.duplicate_candidate_ids),
+        needs_human_reply: ctx.payload.needs_human_reply,
+        matched_by: resolved.matched_by.map(|m| m.key().to_owned()),
+        captured_at: ctx.now.clone(),
     })
     .await
 }

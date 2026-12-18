@@ -22,7 +22,7 @@ pub async fn mirror_whatsapp_opt_in(
 }
 
 pub(super) async fn mirror_whatsapp_opt_in_tx(
-    tx: &mut Transaction<'_>,
+    _tx: &mut Transaction<'_>,
     firm_id: i64,
     contact_id: i64,
     channel: &str,
@@ -33,15 +33,7 @@ pub(super) async fn mirror_whatsapp_opt_in_tx(
     if opted_out {
         return Ok(());
     }
-    let latest = ContactConsent::query()
-        .filter(
-            ContactConsent::firm_id.eq(firm_id)
-                & ContactConsent::contact_id.eq(contact_id)
-                & ContactConsent::purpose.eq(ConsentPurpose::WhatsappMessaging.key()),
-        )
-        .order_by(ContactConsent::id.desc())
-        .first()
-        .await?;
+    let latest = latest_whatsapp_consent(firm_id, contact_id).await?;
     if latest.as_ref().is_some_and(|c| c.status == "active") {
         return Ok(());
     }
@@ -62,7 +54,6 @@ pub(super) async fn mirror_whatsapp_opt_in_tx(
         recorded_by_id: actor_user_id,
     })
     .await?;
-    let _ = tx;
     Ok(())
 }
 
@@ -88,26 +79,9 @@ pub(crate) async fn mirror_whatsapp_opt_out_tx(
     actor_user_id: Option<i64>,
     now: Timestamp,
 ) -> laravel::Result<()> {
-    tx.query(
-        "UPDATE whatsapp_threads
-         SET opted_out_at = COALESCE(opted_out_at, $1), updated_at = $1
-         WHERE firm_id = $2 AND contact_id = $3",
-    )
-    .bind(now)
-    .bind(firm_id)
-    .bind(contact_id)
-    .update()
-    .await?;
+    mark_threads_opted_out(tx, firm_id, contact_id, now).await?;
 
-    let latest = ContactConsent::query()
-        .filter(
-            ContactConsent::firm_id.eq(firm_id)
-                & ContactConsent::contact_id.eq(contact_id)
-                & ContactConsent::purpose.eq(ConsentPurpose::WhatsappMessaging.key()),
-        )
-        .order_by(ContactConsent::id.desc())
-        .first()
-        .await?;
+    let latest = latest_whatsapp_consent(firm_id, contact_id).await?;
 
     if let Some(grant) = latest.filter(|c| c.status == "active") {
         create!(ContactConsent {
@@ -130,22 +104,36 @@ pub(crate) async fn mirror_whatsapp_opt_out_tx(
     Ok(())
 }
 
+async fn mark_threads_opted_out(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    contact_id: i64,
+    now: Timestamp,
+) -> laravel::Result<()> {
+    tx.query(
+        "UPDATE whatsapp_threads
+         SET opted_out_at = COALESCE(opted_out_at, $1), updated_at = $1
+         WHERE firm_id = $2 AND contact_id = $3",
+    )
+    .bind(now)
+    .bind(firm_id)
+    .bind(contact_id)
+    .update()
+    .await?;
+    Ok(())
+}
+
 /// Returns true if the contact has opted out of WhatsApp messaging on any channel.
 pub async fn is_whatsapp_opted_out(firm_id: i64, contact_id: i64) -> laravel::Result<bool> {
-    let thread_opted_out = query!(
-        "SELECT EXISTS (
-            SELECT 1 FROM whatsapp_threads
-            WHERE firm_id = {firm_id} AND contact_id = {contact_id} AND opted_out_at IS NOT NULL
-        )"
-    )
-    .scalar::<bool>()
-    .await?
-    .unwrap_or(false);
-    if thread_opted_out {
+    if whatsapp_thread_opted_out(firm_id, contact_id).await? {
         return Ok(true);
     }
+    let consent = latest_whatsapp_consent(firm_id, contact_id).await?;
+    Ok(consent.is_some_and(|c| c.status == "revoked"))
+}
 
-    let consent = ContactConsent::query()
+async fn latest_whatsapp_consent(firm_id: i64, contact_id: i64) -> laravel::Result<Option<ContactConsent>> {
+    ContactConsent::query()
         .filter(
             ContactConsent::firm_id.eq(firm_id)
                 & ContactConsent::contact_id.eq(contact_id)
@@ -153,9 +141,19 @@ pub async fn is_whatsapp_opted_out(firm_id: i64, contact_id: i64) -> laravel::Re
         )
         .order_by(ContactConsent::id.desc())
         .first()
-        .await?;
+        .await
+}
 
-    Ok(consent.is_some_and(|c| c.status == "revoked"))
+async fn whatsapp_thread_opted_out(firm_id: i64, contact_id: i64) -> laravel::Result<bool> {
+    let opted_out = query!(
+        "SELECT EXISTS (
+            SELECT 1 FROM whatsapp_threads
+            WHERE firm_id = {firm_id} AND contact_id = {contact_id} AND opted_out_at IS NOT NULL
+        )"
+    )
+    .scalar::<bool>()
+    .await?;
+    Ok(opted_out.unwrap_or(false))
 }
 
 pub async fn load_consent_state(firm_id: i64, contact_id: i64) -> laravel::Result<ConsentState> {
@@ -163,27 +161,12 @@ pub async fn load_consent_state(firm_id: i64, contact_id: i64) -> laravel::Resul
         .filter(Contact::firm_id.eq(firm_id) & Contact::id.eq(contact_id))
         .first_or_fail()
         .await?;
-
-    let sensitive =
-        crate::services::contact_intake::current_consent(firm_id, contact_id, ConsentPurpose::ServiceSensitiveData)
-            .await?
-            .is_some_and(|c| c.status == "active");
-    let newsletter = crate::services::contact_intake::current_consent(firm_id, contact_id, ConsentPurpose::Newsletter)
-        .await?
-        .is_some_and(|c| c.status == "active");
-
+    let sensitive = has_active_consent(firm_id, contact_id, ConsentPurpose::ServiceSensitiveData).await?;
+    let newsletter = has_active_consent(firm_id, contact_id, ConsentPurpose::Newsletter).await?;
     let wa_consent =
         crate::services::contact_intake::current_consent(firm_id, contact_id, ConsentPurpose::WhatsappMessaging)
             .await?;
-    let wa_thread_opted_out = query!(
-        "SELECT EXISTS (
-            SELECT 1 FROM whatsapp_threads
-            WHERE firm_id = {firm_id} AND contact_id = {contact_id} AND opted_out_at IS NOT NULL
-        )"
-    )
-    .scalar::<bool>()
-    .await?
-    .unwrap_or(false);
+    let wa_thread_opted_out = whatsapp_thread_opted_out(firm_id, contact_id).await?;
 
     let whatsapp_messaging = if wa_thread_opted_out || wa_consent.as_ref().is_some_and(|c| c.status == "revoked") {
         Some(false)
@@ -199,6 +182,11 @@ pub async fn load_consent_state(firm_id: i64, contact_id: i64) -> laravel::Resul
         newsletter,
         whatsapp_messaging,
     })
+}
+
+async fn has_active_consent(firm_id: i64, contact_id: i64, purpose: ConsentPurpose) -> laravel::Result<bool> {
+    let current = crate::services::contact_intake::current_consent(firm_id, contact_id, purpose).await?;
+    Ok(current.is_some_and(|c| c.status == "active"))
 }
 
 /// LGPD data-subject portability export for a contact's channel capture entries.

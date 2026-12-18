@@ -64,73 +64,107 @@ pub fn parse(source: &str, context: Context) -> Result<Parsed, GrammarError> {
         return fail("O texto excede o tamanho máximo permitido.");
     }
 
-    // Each frame is an open conditional block: its field name and the nodes collected so far.
-    let mut frames: Vec<(String, Vec<Node>)> = Vec::new();
-    let mut root: Vec<Node> = Vec::new();
-    let mut parsed = Parsed::default();
-    let mut node_count = 0usize;
+    let mut parser = Parser::default();
     let mut rest = source;
-
     while let Some(open) = rest.find("{{") {
         let text = &rest[..open];
         if !text.is_empty() {
-            push_node(&mut frames, &mut root, Node::Text(text.to_string()), &mut node_count)?;
+            parser.push_node(Node::Text(text.to_string()))?;
         }
         let after_open = &rest[open + 2..];
         let Some(close) = after_open.find("}}") else {
             return fail("Marcador sem fechamento '}}'.");
         };
-        let token = after_open[..close].trim();
+        parser.token(after_open[..close].trim(), context)?;
         rest = &after_open[close + 2..];
-
-        if let Some(name) = token.strip_prefix("#se") {
-            if !name.starts_with(char::is_whitespace) {
-                return fail("Use '{{#se campo}}' para abrir um bloco condicional.");
-            }
-            let field = name.trim();
-            ensure_known_field(field)?;
-            if frames.len() >= MAX_DEPTH {
-                return fail("Blocos condicionais aninhados demais.");
-            }
-            parsed.fields.insert(field.to_string());
-            frames.push((field.to_string(), Vec::new()));
-            node_count += 1;
-        } else if token == "/se" {
-            let Some((field, body)) = frames.pop() else {
-                return fail("Bloco '{{/se}}' sem abertura correspondente.");
-            };
-            push_node(&mut frames, &mut root, Node::If { field, body }, &mut node_count)?;
-        } else if let Some(id) = token.strip_prefix("clausula:") {
-            if context == Context::Clause {
-                return fail("Cláusulas não podem referenciar outras cláusulas.");
-            }
-            let id: i64 = id
-                .trim()
-                .parse()
-                .ok()
-                .filter(|id| *id > 0)
-                .ok_or_else(|| GrammarError("Referência de cláusula inválida.".to_string()))?;
-            if parsed.clause_refs.len() >= MAX_CLAUSE_REFS {
-                return fail("Modelo com cláusulas demais.");
-            }
-            parsed.clause_refs.push(id);
-            push_node(&mut frames, &mut root, Node::Clause(id), &mut node_count)?;
-        } else if token.is_empty() || token.contains('{') || token.contains('}') {
-            return fail("Marcador inválido.");
-        } else {
-            ensure_known_field(token)?;
-            parsed.fields.insert(token.to_string());
-            push_node(&mut frames, &mut root, Node::Field(token.to_string()), &mut node_count)?;
-        }
     }
     if !rest.is_empty() {
-        push_node(&mut frames, &mut root, Node::Text(rest.to_string()), &mut node_count)?;
+        parser.push_node(Node::Text(rest.to_string()))?;
     }
-    if !frames.is_empty() {
-        return fail("Bloco '{{#se}}' sem fechamento '{{/se}}'.");
+    parser.finish()
+}
+
+/// Single-pass parser state.
+#[derive(Default)]
+struct Parser {
+    /// Each frame is an open conditional block: its field name and the nodes collected so far.
+    frames: Vec<(String, Vec<Node>)>,
+    root: Vec<Node>,
+    parsed: Parsed,
+    node_count: usize,
+}
+
+impl Parser {
+    fn token(&mut self, token: &str, context: Context) -> Result<(), GrammarError> {
+        if let Some(name) = token.strip_prefix("#se") {
+            self.open_block(name)
+        } else if token == "/se" {
+            let Some((field, body)) = self.frames.pop() else {
+                return fail("Bloco '{{/se}}' sem abertura correspondente.");
+            };
+            self.push_node(Node::If { field, body })
+        } else if let Some(id) = token.strip_prefix("clausula:") {
+            self.clause_ref(id, context)
+        } else if token.is_empty() || token.contains('{') || token.contains('}') {
+            fail("Marcador inválido.")
+        } else {
+            ensure_known_field(token)?;
+            self.parsed.fields.insert(token.to_string());
+            self.push_node(Node::Field(token.to_string()))
+        }
     }
-    parsed.nodes = root;
-    Ok(parsed)
+
+    fn open_block(&mut self, name: &str) -> Result<(), GrammarError> {
+        if !name.starts_with(char::is_whitespace) {
+            return fail("Use '{{#se campo}}' para abrir um bloco condicional.");
+        }
+        let field = name.trim();
+        ensure_known_field(field)?;
+        if self.frames.len() >= MAX_DEPTH {
+            return fail("Blocos condicionais aninhados demais.");
+        }
+        self.parsed.fields.insert(field.to_string());
+        self.frames.push((field.to_string(), Vec::new()));
+        self.node_count += 1;
+        Ok(())
+    }
+
+    fn clause_ref(&mut self, id: &str, context: Context) -> Result<(), GrammarError> {
+        if context == Context::Clause {
+            return fail("Cláusulas não podem referenciar outras cláusulas.");
+        }
+        let id: i64 = id
+            .trim()
+            .parse()
+            .ok()
+            .filter(|id| *id > 0)
+            .ok_or_else(|| GrammarError("Referência de cláusula inválida.".to_string()))?;
+        if self.parsed.clause_refs.len() >= MAX_CLAUSE_REFS {
+            return fail("Modelo com cláusulas demais.");
+        }
+        self.parsed.clause_refs.push(id);
+        self.push_node(Node::Clause(id))
+    }
+
+    fn push_node(&mut self, node: Node) -> Result<(), GrammarError> {
+        self.node_count += 1;
+        if self.node_count > MAX_NODES {
+            return fail("Modelo com elementos demais.");
+        }
+        match self.frames.last_mut() {
+            Some((_, body)) => body.push(node),
+            None => self.root.push(node),
+        }
+        Ok(())
+    }
+
+    fn finish(mut self) -> Result<Parsed, GrammarError> {
+        if !self.frames.is_empty() {
+            return fail("Bloco '{{#se}}' sem fechamento '{{/se}}'.");
+        }
+        self.parsed.nodes = self.root;
+        Ok(self.parsed)
+    }
 }
 
 fn ensure_known_field(name: &str) -> Result<(), GrammarError> {
@@ -139,23 +173,6 @@ fn ensure_known_field(name: &str) -> Result<(), GrammarError> {
     } else {
         fail(format!("Campo de mesclagem desconhecido: {name}."))
     }
-}
-
-fn push_node(
-    frames: &mut [(String, Vec<Node>)],
-    root: &mut Vec<Node>,
-    node: Node,
-    count: &mut usize,
-) -> Result<(), GrammarError> {
-    *count += 1;
-    if *count > MAX_NODES {
-        return fail("Modelo com elementos demais.");
-    }
-    match frames.last_mut() {
-        Some((_, body)) => body.push(node),
-        None => root.push(node),
-    }
-    Ok(())
 }
 
 /// Merge-field values by field name. Only present, non-empty values count as resolved.
@@ -200,27 +217,30 @@ fn render_into(
     out: &mut String,
 ) -> Result<(), GrammarError> {
     for node in nodes {
-        match node {
-            Node::Text(text) => out.push_str(text),
-            Node::Field(field) => {
-                if let Some(value) = values.get(field) {
-                    out.push_str(value);
-                }
-            }
-            Node::If { field, body } => {
-                if has_value(values, field) {
-                    render_into(body, values, &BTreeMap::new(), out)?;
-                }
-            }
-            Node::Clause(id) => {
-                let Some(body) = clauses.get(id) else {
-                    return fail("Cláusula referenciada não encontrada.");
-                };
-                render_into(body, values, &BTreeMap::new(), out)?;
-            }
-        }
+        render_node(node, values, clauses, out)?;
         if out.len() > MAX_OUTPUT_BYTES {
             return fail("O documento gerado excede o tamanho máximo permitido.");
+        }
+    }
+    Ok(())
+}
+
+fn render_node(
+    node: &Node,
+    values: &Values,
+    clauses: &BTreeMap<i64, Vec<Node>>,
+    out: &mut String,
+) -> Result<(), GrammarError> {
+    match node {
+        Node::Text(text) => out.push_str(text),
+        Node::Field(field) => out.extend(values.get(field).map(String::as_str)),
+        Node::If { field, body } if has_value(values, field) => render_into(body, values, &BTreeMap::new(), out)?,
+        Node::If { .. } => {}
+        Node::Clause(id) => {
+            let Some(body) = clauses.get(id) else {
+                return fail("Cláusula referenciada não encontrada.");
+            };
+            render_into(body, values, &BTreeMap::new(), out)?;
         }
     }
     Ok(())

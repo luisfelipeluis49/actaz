@@ -13,7 +13,7 @@ use crate::models::connector::{
     PROVIDER_MICROSOFT_365, STATUS_CONNECTED, STATUS_RECONNECT_REQUIRED,
 };
 
-use super::microsoft::{authorize_url, exchange_code, fetch_user_label, refresh_access_token};
+use super::microsoft::{OAuthTokenResponse, authorize_url, exchange_code, fetch_user_label, refresh_access_token};
 use super::{ConnectorError, ConnectorTransport};
 
 const OAUTH_STATE_TTL_SECS: i64 = 10 * 60;
@@ -91,29 +91,9 @@ pub async fn complete_microsoft_oauth(
         return Err(ConnectorError::InvalidState);
     }
 
-    let state_hash = hash_token(state);
-    let session_id_hash = hash_token(session_id);
     let now_ts = laravel::now().timestamp();
-
-    let consumed = db::query!(
-        "UPDATE connector_oauth_states
-         SET used_at = {now_ts}
-         WHERE state_hash = {state_hash}
-           AND firm_id = {firm_id}
-           AND user_id = {user_id}
-           AND provider = {PROVIDER_MICROSOFT_365}
-           AND session_id_hash = {session_id_hash}
-           AND used_at IS NULL
-           AND expires_at > {now_ts}
-         RETURNING code_verifier_encrypted"
-    )
-    .select_one_as::<ConsumedOAuthState>()
-    .await
-    .map_err(|_| ConnectorError::InvalidState)?
-    .ok_or(ConnectorError::InvalidState)?;
-
-    let verifier = consumed.code_verifier_encrypted.as_str();
-    let tokens = exchange_code(transport, config, redirect_uri, code, verifier).await?;
+    let verifier = consume_oauth_state(firm_id, user_id, session_id, state, now_ts).await?;
+    let tokens = exchange_code(transport, config, redirect_uri, code, &verifier).await?;
     let refresh_token = tokens
         .refresh_token
         .as_deref()
@@ -121,17 +101,23 @@ pub async fn complete_microsoft_oauth(
         .ok_or_else(|| ConnectorError::InvalidResponse("refresh_token ausente".to_string()))?;
 
     let account_label = fetch_user_label(transport, &tokens.access_token).await.unwrap_or(None);
-    let account_label_encrypted = match account_label {
-        Some(label) => Some(
-            crypt::encrypt_string(&label)
-                .map_err(|_| ConnectorError::InvalidResponse("erro de criptografia".into()))?,
-        ),
-        None => None,
-    };
-    let access_token_encrypted = crypt::encrypt_string(&tokens.access_token)
-        .map_err(|_| ConnectorError::InvalidResponse("erro de criptografia".into()))?;
-    let refresh_token_encrypted = crypt::encrypt_string(refresh_token)
-        .map_err(|_| ConnectorError::InvalidResponse("erro de criptografia".into()))?;
+    let label = account_label.as_deref();
+    let connection = upsert_connection(firm_id, user_id, &tokens, refresh_token, label, now_ts).await?;
+    audit(firm_id, user_id, AUDIT_EVENT_CONNECT).await;
+    Ok(connection)
+}
+
+async fn upsert_connection(
+    firm_id: i64,
+    user_id: i64,
+    tokens: &OAuthTokenResponse,
+    refresh_token: &str,
+    account_label: Option<&str>,
+    now_ts: Timestamp,
+) -> Result<ConnectorConnection, ConnectorError> {
+    let account_label_encrypted = account_label.map(seal).transpose()?;
+    let access_token_encrypted = seal(&tokens.access_token)?;
+    let refresh_token_encrypted = seal(refresh_token)?;
     let expires_at = now_ts + std::time::Duration::from_secs(tokens.expires_in_secs.max(60) as u64);
 
     let connection = db::query!(
@@ -152,20 +138,45 @@ pub async fn complete_microsoft_oauth(
     .await
     .map_err(|_| ConnectorError::InvalidResponse("erro ao salvar conexão".into()))?
     .ok_or_else(|| ConnectorError::InvalidResponse("erro ao salvar conexão".into()))?;
-
-    let _ = ConnectorAuditLog::record(
-        firm_id,
-        user_id,
-        PROVIDER_MICROSOFT_365,
-        AUDIT_EVENT_CONNECT,
-        None,
-        None,
-        None,
-        None,
-    )
-    .await;
-
     Ok(connection)
+}
+
+fn seal(value: &str) -> Result<String, ConnectorError> {
+    crypt::encrypt_string(value).map_err(|_| ConnectorError::InvalidResponse("erro de criptografia".into()))
+}
+
+/// Best-effort audit entry; failures never block the connector flow.
+async fn audit(firm_id: i64, user_id: i64, event: &str) {
+    let _ = ConnectorAuditLog::record(firm_id, user_id, PROVIDER_MICROSOFT_365, event, None, None, None, None).await;
+}
+
+/// Atomically marks the pending OAuth state as used and returns its PKCE verifier.
+async fn consume_oauth_state(
+    firm_id: i64,
+    user_id: i64,
+    session_id: &str,
+    state: &str,
+    now_ts: Timestamp,
+) -> Result<String, ConnectorError> {
+    let state_hash = hash_token(state);
+    let session_id_hash = hash_token(session_id);
+    let consumed = db::query!(
+        "UPDATE connector_oauth_states
+         SET used_at = {now_ts}
+         WHERE state_hash = {state_hash}
+           AND firm_id = {firm_id}
+           AND user_id = {user_id}
+           AND provider = {PROVIDER_MICROSOFT_365}
+           AND session_id_hash = {session_id_hash}
+           AND used_at IS NULL
+           AND expires_at > {now_ts}
+         RETURNING code_verifier_encrypted"
+    )
+    .select_one_as::<ConsumedOAuthState>()
+    .await
+    .map_err(|_| ConnectorError::InvalidState)?
+    .ok_or(ConnectorError::InvalidState)?;
+    Ok(consumed.code_verifier_encrypted.as_str().to_string())
 }
 
 pub async fn get_valid_access_token(
@@ -209,6 +220,31 @@ async fn resolve_access_token(
         return Err(ConnectorError::NotConfigured);
     }
 
+    let connection = load_connected(firm_id, user_id).await?;
+    let now_ts = laravel::now().timestamp();
+    if !force_refresh && connection.expires_at > now_ts + std::time::Duration::from_secs(REFRESH_MARGIN_SECS as u64) {
+        return Ok(connection.access_token_encrypted.as_str().to_string());
+    }
+
+    let refresh = connection.refresh_token_encrypted.as_str().to_string();
+    match refresh_access_token(transport, config, &refresh).await {
+        Ok(tokens) => store_refreshed_tokens(&connection, tokens, refresh, now_ts).await,
+        Err(ConnectorError::ReconnectRequired) => {
+            let _ = db::query!(
+                "UPDATE connector_connections
+                 SET status = {STATUS_RECONNECT_REQUIRED}, updated_at = {now_ts}
+                 WHERE id = {connection.id} AND firm_id = {firm_id}"
+            )
+            .update()
+            .await;
+            audit(firm_id, user_id, AUDIT_EVENT_REFRESH_FAILED).await;
+            Err(ConnectorError::ReconnectRequired)
+        }
+        Err(other) => Err(other),
+    }
+}
+
+async fn load_connected(firm_id: i64, user_id: i64) -> Result<ConnectorConnection, ConnectorError> {
     let connection = ConnectorConnection::query()
         .filter(
             ConnectorConnection::firm_id.eq(firm_id)
@@ -223,64 +259,36 @@ async fn resolve_access_token(
     if connection.status != STATUS_CONNECTED {
         return Err(ConnectorError::ReconnectRequired);
     }
+    Ok(connection)
+}
 
-    let now_ts = laravel::now().timestamp();
-    if !force_refresh && connection.expires_at > now_ts + std::time::Duration::from_secs(REFRESH_MARGIN_SECS as u64) {
-        return Ok(connection.access_token_encrypted.as_str().to_string());
-    }
+/// Persists the refreshed token pair (keeping the old refresh token if none was rotated) and returns the access token.
+async fn store_refreshed_tokens(
+    connection: &ConnectorConnection,
+    tokens: OAuthTokenResponse,
+    previous_refresh: String,
+    now_ts: Timestamp,
+) -> Result<String, ConnectorError> {
+    let (firm_id, id) = (connection.firm_id, connection.id);
+    let new_access_enc = seal(&tokens.access_token)?;
+    let new_refresh_enc = seal(tokens.refresh_token.as_deref().unwrap_or(&previous_refresh))?;
+    let new_expires_at: Timestamp = now_ts + std::time::Duration::from_secs(tokens.expires_in_secs.max(60) as u64);
 
-    let refresh = connection.refresh_token_encrypted.as_str().to_string();
-    match refresh_access_token(transport, config, &refresh).await {
-        Ok(tokens) => {
-            let new_access_enc = crypt::encrypt_string(&tokens.access_token)
-                .map_err(|_| ConnectorError::InvalidResponse("erro de criptografia".into()))?;
-            let new_refresh = tokens.refresh_token.unwrap_or(refresh);
-            let new_refresh_enc = crypt::encrypt_string(&new_refresh)
-                .map_err(|_| ConnectorError::InvalidResponse("erro de criptografia".into()))?;
-            let new_expires_at: Timestamp =
-                now_ts + std::time::Duration::from_secs(tokens.expires_in_secs.max(60) as u64);
+    db::query!(
+        "UPDATE connector_connections
+         SET status = {STATUS_CONNECTED},
+             access_token_encrypted = {new_access_enc},
+             refresh_token_encrypted = {new_refresh_enc},
+             expires_at = {new_expires_at},
+             scopes = {tokens.scope},
+             updated_at = {now_ts}
+         WHERE id = {id} AND firm_id = {firm_id}"
+    )
+    .update()
+    .await
+    .map_err(|_| ConnectorError::InvalidResponse("erro ao atualizar token".into()))?;
 
-            db::query!(
-                "UPDATE connector_connections
-                 SET status = {STATUS_CONNECTED},
-                     access_token_encrypted = {new_access_enc},
-                     refresh_token_encrypted = {new_refresh_enc},
-                     expires_at = {new_expires_at},
-                     scopes = {tokens.scope},
-                     updated_at = {now_ts}
-                 WHERE id = {connection.id} AND firm_id = {firm_id}"
-            )
-            .update()
-            .await
-            .map_err(|_| ConnectorError::InvalidResponse("erro ao atualizar token".into()))?;
-
-            Ok(tokens.access_token)
-        }
-        Err(ConnectorError::ReconnectRequired) => {
-            let _ = db::query!(
-                "UPDATE connector_connections
-                 SET status = {STATUS_RECONNECT_REQUIRED}, updated_at = {now_ts}
-                 WHERE id = {connection.id} AND firm_id = {firm_id}"
-            )
-            .update()
-            .await;
-
-            let _ = ConnectorAuditLog::record(
-                firm_id,
-                user_id,
-                PROVIDER_MICROSOFT_365,
-                AUDIT_EVENT_REFRESH_FAILED,
-                None,
-                None,
-                None,
-                None,
-            )
-            .await;
-
-            Err(ConnectorError::ReconnectRequired)
-        }
-        Err(other) => Err(other),
-    }
+    Ok(tokens.access_token)
 }
 
 pub async fn disconnect_microsoft(firm_id: i64, user_id: i64) -> laravel::Result<bool> {

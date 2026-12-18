@@ -90,96 +90,111 @@ impl ConnectorTransport for ReqwestConnectorTransport {
         &'a self,
         request: ConnectorHttpRequest,
     ) -> ConnectorFuture<'a, Result<ConnectorHttpResponse, ConnectorError>> {
-        Box::pin(async move {
-            let client = laravel::http::client::reqwest::Client::builder()
-                .redirect(Policy::none())
-                .timeout(Duration::from_secs(20))
-                .build()
-                .map_err(|_| ConnectorError::Transport("erro ao inicializar cliente HTTP".to_string()))?;
-
-            let mut current_url = request.url;
-            let mut current_headers = request.headers;
-
-            for hop in 0..=MAX_REDIRECT_HOPS {
-                let mut builder = match request.method {
-                    ConnectorHttpMethod::Get => client.get(&current_url),
-                    ConnectorHttpMethod::Post => client.post(&current_url),
-                };
-                for (name, value) in &current_headers {
-                    builder = builder.header(name, value);
-                }
-                if let Some(form) = &request.form_body {
-                    let encoded = form
-                        .iter()
-                        .map(|(k, v)| format!("{}={}", form_url_encode(k), form_url_encode(v)))
-                        .collect::<Vec<_>>()
-                        .join("&");
-                    builder = builder
-                        .header("content-type", "application/x-www-form-urlencoded")
-                        .body(encoded);
-                }
-
-                let mut response = builder.send().await.map_err(|err| {
-                    ConnectorError::Transport(
-                        if err.is_timeout() {
-                            "tempo esgotado"
-                        } else {
-                            "erro de rede"
-                        }
-                        .to_string(),
-                    )
-                })?;
-
-                let status = response.status().as_u16();
-                if request.method == ConnectorHttpMethod::Get && matches!(status, 301 | 302 | 303 | 307 | 308) {
-                    let location = response
-                        .headers()
-                        .get("location")
-                        .and_then(|v| v.to_str().ok())
-                        .ok_or_else(|| {
-                            ConnectorError::Transport("redirecionamento sem cabeçalho Location".to_string())
-                        })?;
-                    let (next_url, same_origin) = validate_redirect_target(&current_url, location, hop)?;
-                    if !same_origin {
-                        current_headers.retain(|(name, _)| !name.eq_ignore_ascii_case("authorization"));
-                    }
-                    current_url = next_url;
-                    continue;
-                }
-
-                if let Some(len) = response.content_length()
-                    && len as usize > request.max_response_bytes
-                {
-                    return Err(ConnectorError::TooLarge);
-                }
-
-                let mut headers = HashMap::new();
-                for (name, value) in response.headers() {
-                    if let Ok(val) = value.to_str() {
-                        headers.insert(name.as_str().to_ascii_lowercase(), val.to_string());
-                    }
-                }
-
-                let mut body = Vec::new();
-                while let Some(chunk) = response
-                    .chunk()
-                    .await
-                    .map_err(|_| ConnectorError::Transport("erro ao ler resposta".to_string()))?
-                {
-                    if body.len().saturating_add(chunk.len()) > request.max_response_bytes {
-                        return Err(ConnectorError::TooLarge);
-                    }
-                    body.extend_from_slice(&chunk);
-                }
-
-                return Ok(ConnectorHttpResponse { status, headers, body });
-            }
-
-            Err(ConnectorError::Transport(
-                "limite de redirecionamentos excedido".to_string(),
-            ))
-        })
+        Box::pin(send_following_redirects(request))
     }
+}
+
+type RequestBuilder = laravel::http::client::reqwest::RequestBuilder;
+type Response = laravel::http::client::reqwest::Response;
+
+async fn send_following_redirects(request: ConnectorHttpRequest) -> Result<ConnectorHttpResponse, ConnectorError> {
+    let client = laravel::http::client::reqwest::Client::builder()
+        .redirect(Policy::none())
+        .timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|_| ConnectorError::Transport("erro ao inicializar cliente HTTP".to_string()))?;
+
+    let mut current_url = request.url.clone();
+    let mut current_headers = request.headers.clone();
+    for hop in 0..=MAX_REDIRECT_HOPS {
+        let builder = build_request(&client, &request, &current_url, &current_headers);
+        let response = builder.send().await.map_err(|err| {
+            let reason = if err.is_timeout() {
+                "tempo esgotado"
+            } else {
+                "erro de rede"
+            };
+            ConnectorError::Transport(reason.to_string())
+        })?;
+
+        let status = response.status().as_u16();
+        if request.method == ConnectorHttpMethod::Get && matches!(status, 301 | 302 | 303 | 307 | 308) {
+            let (next_url, same_origin) = redirect_target(&response, &current_url, hop)?;
+            if !same_origin {
+                current_headers.retain(|(name, _)| !name.eq_ignore_ascii_case("authorization"));
+            }
+            current_url = next_url;
+            continue;
+        }
+        return read_limited(response, status, request.max_response_bytes).await;
+    }
+    Err(ConnectorError::Transport(
+        "limite de redirecionamentos excedido".to_string(),
+    ))
+}
+
+fn build_request(
+    client: &laravel::http::client::reqwest::Client,
+    request: &ConnectorHttpRequest,
+    url: &str,
+    headers: &[(String, String)],
+) -> RequestBuilder {
+    let mut builder = match request.method {
+        ConnectorHttpMethod::Get => client.get(url),
+        ConnectorHttpMethod::Post => client.post(url),
+    };
+    for (name, value) in headers {
+        builder = builder.header(name, value);
+    }
+    let Some(form) = &request.form_body else {
+        return builder;
+    };
+    let encoded = form
+        .iter()
+        .map(|(k, v)| format!("{}={}", form_url_encode(k), form_url_encode(v)))
+        .collect::<Vec<_>>()
+        .join("&");
+    builder
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(encoded)
+}
+
+fn redirect_target(response: &Response, current_url: &str, hop: usize) -> Result<(String, bool), ConnectorError> {
+    let location = response
+        .headers()
+        .get("location")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| ConnectorError::Transport("redirecionamento sem cabeçalho Location".to_string()))?;
+    validate_redirect_target(current_url, location, hop)
+}
+
+/// Reads the body in chunks, failing with `TooLarge` as soon as the cap is exceeded.
+async fn read_limited(
+    mut response: Response,
+    status: u16,
+    max_bytes: usize,
+) -> Result<ConnectorHttpResponse, ConnectorError> {
+    if response.content_length().is_some_and(|len| len as usize > max_bytes) {
+        return Err(ConnectorError::TooLarge);
+    }
+    let mut headers = HashMap::new();
+    for (name, value) in response.headers() {
+        if let Ok(val) = value.to_str() {
+            headers.insert(name.as_str().to_ascii_lowercase(), val.to_string());
+        }
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| ConnectorError::Transport("erro ao ler resposta".to_string()))?
+    {
+        if body.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(ConnectorError::TooLarge);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(ConnectorHttpResponse { status, headers, body })
 }
 
 fn form_url_encode(input: &str) -> String {

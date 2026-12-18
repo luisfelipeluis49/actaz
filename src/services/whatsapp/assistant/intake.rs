@@ -19,39 +19,15 @@ pub(super) async fn ensure_intake_lead(
     raw_message: &str,
     needs_human_reply: bool,
 ) -> laravel::Result<bool> {
-    let phone = thread.phone_encrypted.as_str().to_string();
-    let fallback_name = thread
-        .contact_name_encrypted
-        .as_ref()
-        .map(|n| n.as_str().to_string())
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "Lead WhatsApp".to_string());
-
-    let lead_name = name
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .unwrap_or(fallback_name);
-
-    let description = match urgency.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(urg) => format!("Urgência: {urg}\n\nMensagem: {raw_message}"),
-        None => raw_message.to_string(),
-    };
-
     let outcome = channel_capture::capture(
         firm_id,
         CaptureChannel::Whatsapp,
-        CaptureSender {
-            name: Some(lead_name),
-            phone: Some(phone),
-            phone_verified,
-            ..Default::default()
-        },
+        lead_sender(thread, name, phone_verified),
         CapturePayload {
             entry_point: Some(format!("whatsapp_thread:{}", thread.id)),
             external_id: Some(wamid.to_owned()),
             subject: subject.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string),
-            description: Some(description),
+            description: Some(lead_description(urgency, raw_message)),
             interaction_kind: Some("whatsapp".to_owned()),
             privacy_acknowledged,
             consents: ConsentChoices {
@@ -70,21 +46,52 @@ pub(super) async fn ensure_intake_lead(
         tracing::info!(firm_id, thread_id = thread.id, "whatsapp.intake.dropped_by_cap");
         return Ok(false);
     }
+    link_thread_to_contact(firm_id, thread, outcome.contact_id).await?;
+    Ok(true)
+}
 
-    if thread.contact_id != Some(outcome.contact_id) {
+fn lead_sender(thread: &WhatsappThread, name: Option<&str>, phone_verified: bool) -> CaptureSender {
+    let fallback_name = thread
+        .contact_name_encrypted
+        .as_ref()
+        .map(|n| n.as_str().to_string())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "Lead WhatsApp".to_string());
+    let lead_name = name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or(fallback_name);
+    CaptureSender {
+        name: Some(lead_name),
+        phone: Some(thread.phone_encrypted.as_str().to_string()),
+        phone_verified,
+        ..Default::default()
+    }
+}
+
+fn lead_description(urgency: Option<&str>, raw_message: &str) -> String {
+    match urgency.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(urg) => format!("Urgência: {urg}\n\nMensagem: {raw_message}"),
+        None => raw_message.to_string(),
+    }
+}
+
+async fn link_thread_to_contact(firm_id: i64, thread: &mut WhatsappThread, contact_id: i64) -> laravel::Result<()> {
+    if thread.contact_id != Some(contact_id) {
         update!(thread {
-            contact_id: Some(outcome.contact_id),
+            contact_id: Some(contact_id),
         })
         .await?;
     }
     laravel::db::query!(
         "UPDATE whatsapp_messages
-         SET contact_id = {outcome.contact_id}
+         SET contact_id = {contact_id}
          WHERE firm_id = {firm_id} AND thread_id = {thread.id} AND contact_id IS NULL"
     )
     .update()
     .await?;
-    Ok(true)
+    Ok(())
 }
 
 pub(super) async fn record_known_contact_capture(

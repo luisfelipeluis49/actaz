@@ -26,14 +26,7 @@ pub async fn cancel(firm_id: i64, actor_user_id: i64, id: i64, expected_revision
         check_revision(&row, expected_revision)?;
         // A `sending` request is cancellable only once it is stale: a crash between the claim and the provider call
         // leaves it there, and a live send still owns it for a few minutes.
-        let stale_sending = row.status == STATUS_SENDING
-            && query!(
-                "SELECT updated_at < now() - make_interval(mins => {STALE_SENDING_MINUTES})
-                    FROM signature_requests WHERE firm_id = {firm_id} AND id = {id}"
-            )
-            .scalar::<bool>()
-            .await?
-            .unwrap_or(false);
+        let stale_sending = row.status == STATUS_SENDING && is_stale(firm_id, id).await?;
         if row.status != STATUS_PENDING && row.status != STATUS_SENT && !stale_sending {
             return Err(conflict("Esta solicitação já foi encerrada."));
         }
@@ -66,6 +59,17 @@ pub async fn cancel(firm_id: i64, actor_user_id: i64, id: i64, expected_revision
         Ok(())
     }))
     .await
+}
+
+/// Whether the request has not been touched for longer than [`STALE_SENDING_MINUTES`].
+async fn is_stale(firm_id: i64, id: i64) -> laravel::Result<bool> {
+    Ok(query!(
+        "SELECT updated_at < now() - make_interval(mins => {STALE_SENDING_MINUTES})
+            FROM signature_requests WHERE firm_id = {firm_id} AND id = {id}"
+    )
+    .scalar::<bool>()
+    .await?
+    .unwrap_or(false))
 }
 
 /// Asks the provider for the current state of a sent request and applies it. Idempotent: a request that is no longer
@@ -130,104 +134,7 @@ pub(super) async fn finalize_signed(firm_id: i64, id: i64, bytes: Vec<u8>) -> la
     let prepared = vault::prepare_version_bytes(firm_id, document_id, PDF_MIME, bytes).await?;
 
     let outcome = Box::pin(db::transaction(async |_| {
-        let row = lock_request(firm_id, id).await?;
-        if row.status != STATUS_SENT {
-            return Ok(SignedOutcome::Unchanged(row.status));
-        }
-        let Some(doc) = lock_document(firm_id, document_id).await? else {
-            mark_failed_in_tx(firm_id, id, &row.status, "documento_removido", None).await?;
-            return Ok(SignedOutcome::Unchanged(STATUS_FAILED.to_string()));
-        };
-        let unchanged = doc.lifecycle_state == STATE_APROVADO
-            && doc.current_version_number == row.vault_version_number
-            && doc.sha256 == row.pre_sign_sha256
-            && document_is_sendable(&doc).await?;
-        if !unchanged {
-            mark_failed_in_tx(firm_id, id, &row.status, "documento_alterado", None).await?;
-            return Ok(SignedOutcome::Unchanged(STATUS_FAILED.to_string()));
-        }
-
-        let new_title = vault::rewrap_title_for_new_data_key(
-            firm_id,
-            document_id,
-            &doc.data_key_encrypted,
-            &doc.title_encrypted,
-            &prepared.data_key_encrypted,
-        )?;
-        let next_version = doc.current_version_number + 1;
-        let disk = prepared.disk.clone();
-        let path = prepared.storage_path.clone();
-        let key = prepared.data_key_encrypted.clone();
-        let mime = prepared.mime_type.clone();
-        let size = prepared.size_bytes;
-        let sha = prepared.sha256.clone();
-        let actor = row.sent_by_user_id;
-        let version_id = query!(
-            "INSERT INTO vault_document_versions (
-                firm_id, document_id, version_number, disk, storage_path, data_key_encrypted,
-                mime_type, size_bytes, sha256, uploaded_by_id, change_note_encrypted)
-                VALUES ({firm_id}, {document_id}, {next_version}, {disk}, {path}, {key}, {mime}, {size}, {sha},
-                        {actor}, NULL)
-                RETURNING id"
-        )
-        .scalar::<i64>()
-        .await?
-        .ok_or_else(|| laravel::abort(500))?;
-
-        let disk = prepared.disk.clone();
-        let path = prepared.storage_path.clone();
-        let key = prepared.data_key_encrypted.clone();
-        let mime = prepared.mime_type.clone();
-        let size = prepared.size_bytes;
-        let sha = prepared.sha256.clone();
-        let signed_state = STATE_ASSINADO;
-        query!(
-            "UPDATE vault_documents
-                SET title_encrypted = {new_title}, disk = {disk}, storage_path = {path}, data_key_encrypted = {key},
-                    mime_type = {mime}, size_bytes = {size}, sha256 = {sha}, current_version_number = {next_version},
-                    lifecycle_state = {signed_state}, transcript_encrypted = NULL, transcript_model = NULL,
-                    transcribed_at = NULL, last_integrity_check_at = NULL, last_integrity_status = NULL,
-                    revision = revision + 1, updated_at = now()
-                WHERE firm_id = {firm_id} AND id = {document_id}"
-        )
-        .update()
-        .await?;
-
-        let from_state = doc.lifecycle_state.clone();
-        let reason = laravel::crypt::encrypt_string(SIGNED_REASON)?;
-        query!(
-            "INSERT INTO vault_document_lifecycle_logs
-                (firm_id, document_id, user_id, from_state, to_state, reason_encrypted, outside_platform_signed)
-                VALUES ({firm_id}, {document_id}, {actor}, {from_state}, {signed_state}, {reason}, FALSE)"
-        )
-        .statement()
-        .await?;
-
-        let signed = STATUS_SIGNED;
-        query!(
-            "UPDATE signature_requests SET status = {signed}, signed_sha256 = {signed_sha},
-                    signed_version_id = {version_id}, signed_at = now(), revision = revision + 1, updated_at = now()
-                WHERE firm_id = {firm_id} AND id = {id}"
-        )
-        .update()
-        .await?;
-        query!(
-            "UPDATE signature_signers SET status = 'signed', signed_at = now()
-                WHERE firm_id = {firm_id} AND request_id = {id}"
-        )
-        .update()
-        .await?;
-        log_event(firm_id, id, "assinada", Some(STATUS_SENT), Some(signed), None).await?;
-        record_activity(
-            Some(firm_id),
-            None,
-            "signature.signed",
-            Some(SUBJECT_TYPE),
-            Some(id),
-            json!({ "document_id": document_id, "version_id": version_id }),
-        )
-        .await?;
-        Ok(SignedOutcome::Attached { document_id })
+        attach_signed_version(firm_id, id, document_id, &prepared, &signed_sha).await
     }))
     .await;
 
@@ -245,6 +152,139 @@ pub(super) async fn finalize_signed(firm_id: i64, id: i64, bytes: Vec<u8>) -> la
             Err(err)
         }
     }
+}
+
+/// The transactional part of [`finalize_signed`]: attaches the stored bytes as the document's next version.
+async fn attach_signed_version(
+    firm_id: i64,
+    id: i64,
+    document_id: i64,
+    prepared: &vault::PreparedVersion,
+    signed_sha: &str,
+) -> laravel::Result<SignedOutcome> {
+    let row = lock_request(firm_id, id).await?;
+    if row.status != STATUS_SENT {
+        return Ok(SignedOutcome::Unchanged(row.status));
+    }
+    let Some(doc) = lock_document(firm_id, document_id).await? else {
+        mark_failed_in_tx(firm_id, id, &row.status, "documento_removido", None).await?;
+        return Ok(SignedOutcome::Unchanged(STATUS_FAILED.to_string()));
+    };
+    let unchanged = doc.lifecycle_state == STATE_APROVADO
+        && doc.current_version_number == row.vault_version_number
+        && doc.sha256 == row.pre_sign_sha256
+        && document_is_sendable(&doc).await?;
+    if !unchanged {
+        mark_failed_in_tx(firm_id, id, &row.status, "documento_alterado", None).await?;
+        return Ok(SignedOutcome::Unchanged(STATUS_FAILED.to_string()));
+    }
+
+    let new_title = vault::rewrap_title_for_new_data_key(
+        firm_id,
+        document_id,
+        &doc.data_key_encrypted,
+        &doc.title_encrypted,
+        &prepared.data_key_encrypted,
+    )?;
+    let next_version = doc.current_version_number + 1;
+    let actor = row.sent_by_user_id;
+    let version_id = insert_signed_version(firm_id, document_id, next_version, actor, prepared).await?;
+    promote_document(firm_id, document_id, next_version, &new_title, prepared).await?;
+    log_signed_transition(firm_id, document_id, actor, &doc.lifecycle_state).await?;
+    mark_request_signed(firm_id, id, signed_sha, version_id).await?;
+    record_activity(
+        Some(firm_id),
+        None,
+        "signature.signed",
+        Some(SUBJECT_TYPE),
+        Some(id),
+        json!({ "document_id": document_id, "version_id": version_id }),
+    )
+    .await?;
+    Ok(SignedOutcome::Attached { document_id })
+}
+
+async fn insert_signed_version(
+    firm_id: i64,
+    document_id: i64,
+    next_version: i32,
+    actor: Option<i64>,
+    prepared: &vault::PreparedVersion,
+) -> laravel::Result<i64> {
+    let (disk, path, key) = (&prepared.disk, &prepared.storage_path, &prepared.data_key_encrypted);
+    let (mime, size, sha) = (&prepared.mime_type, prepared.size_bytes, &prepared.sha256);
+    query!(
+        "INSERT INTO vault_document_versions (
+            firm_id, document_id, version_number, disk, storage_path, data_key_encrypted,
+            mime_type, size_bytes, sha256, uploaded_by_id, change_note_encrypted)
+            VALUES ({firm_id}, {document_id}, {next_version}, {disk}, {path}, {key}, {mime}, {size}, {sha},
+                    {actor}, NULL)
+            RETURNING id"
+    )
+    .scalar::<i64>()
+    .await?
+    .ok_or_else(|| laravel::abort(500))
+}
+
+/// Points the Vault document at the signed version and moves it to `assinado`.
+async fn promote_document(
+    firm_id: i64,
+    document_id: i64,
+    next_version: i32,
+    new_title: &str,
+    prepared: &vault::PreparedVersion,
+) -> laravel::Result<()> {
+    let (disk, path, key) = (&prepared.disk, &prepared.storage_path, &prepared.data_key_encrypted);
+    let (mime, size, sha) = (&prepared.mime_type, prepared.size_bytes, &prepared.sha256);
+    let signed_state = STATE_ASSINADO;
+    query!(
+        "UPDATE vault_documents
+            SET title_encrypted = {new_title}, disk = {disk}, storage_path = {path}, data_key_encrypted = {key},
+                mime_type = {mime}, size_bytes = {size}, sha256 = {sha}, current_version_number = {next_version},
+                lifecycle_state = {signed_state}, transcript_encrypted = NULL, transcript_model = NULL,
+                transcribed_at = NULL, last_integrity_check_at = NULL, last_integrity_status = NULL,
+                revision = revision + 1, updated_at = now()
+            WHERE firm_id = {firm_id} AND id = {document_id}"
+    )
+    .update()
+    .await?;
+    Ok(())
+}
+
+async fn log_signed_transition(
+    firm_id: i64,
+    document_id: i64,
+    actor: Option<i64>,
+    from_state: &str,
+) -> laravel::Result<()> {
+    let signed_state = STATE_ASSINADO;
+    let reason = laravel::crypt::encrypt_string(SIGNED_REASON)?;
+    query!(
+        "INSERT INTO vault_document_lifecycle_logs
+            (firm_id, document_id, user_id, from_state, to_state, reason_encrypted, outside_platform_signed)
+            VALUES ({firm_id}, {document_id}, {actor}, {from_state}, {signed_state}, {reason}, FALSE)"
+    )
+    .statement()
+    .await?;
+    Ok(())
+}
+
+async fn mark_request_signed(firm_id: i64, id: i64, signed_sha: &str, version_id: i64) -> laravel::Result<()> {
+    let signed = STATUS_SIGNED;
+    query!(
+        "UPDATE signature_requests SET status = {signed}, signed_sha256 = {signed_sha},
+                signed_version_id = {version_id}, signed_at = now(), revision = revision + 1, updated_at = now()
+            WHERE firm_id = {firm_id} AND id = {id}"
+    )
+    .update()
+    .await?;
+    query!(
+        "UPDATE signature_signers SET status = 'signed', signed_at = now()
+            WHERE firm_id = {firm_id} AND request_id = {id}"
+    )
+    .update()
+    .await?;
+    log_event(firm_id, id, "assinada", Some(STATUS_SENT), Some(signed), None).await
 }
 
 /// The callback. The provider reference finds the request; the per-request secret must match its stored hash, in

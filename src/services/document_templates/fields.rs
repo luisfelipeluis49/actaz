@@ -117,6 +117,34 @@ pub async fn resolve(
     contact_id: Option<i64>,
     can_see_full_document: bool,
 ) -> laravel::Result<Resolved> {
+    let (case, contact) = resolve_subjects(user, firm_id, legal_case_id, contact_id).await?;
+
+    let mut values = Values::new();
+    values.insert(TODAY.to_string(), format_date_br(crate::services::retention::today()?));
+    insert_firm_values(&mut values, firm_id).await?;
+    if let Some(contact) = contact.as_ref().filter(|c| c.anonymized_at.is_none()) {
+        insert_contact_values(&mut values, firm_id, contact, can_see_full_document).await?;
+    }
+    if let Some(case) = &case
+        && case_data_visible(user, case).await?
+    {
+        insert_case_values(&mut values, firm_id, case).await?;
+    }
+
+    // Values the user has to supply: never resolved, so never shown as if they came from firm data.
+    for field in MANUAL_ONLY {
+        values.remove(*field);
+    }
+
+    Ok(Resolved { values, contact, case })
+}
+
+async fn resolve_subjects(
+    user: &User,
+    firm_id: i64,
+    legal_case_id: Option<i64>,
+    contact_id: Option<i64>,
+) -> laravel::Result<(Option<LegalCase>, Option<Contact>)> {
     let case = match legal_case_id {
         Some(id) => Some(LegalCase::find_visible(user.id, firm_id, id).await?),
         None => None,
@@ -130,93 +158,94 @@ pub async fn resolve(
             "O contato selecionado não pertence ao processo.",
         ));
     }
-
     let contact = match contact_id {
-        Some(id) => {
-            let contact = Contact::query()
-                .filter(Contact::firm_id.eq(firm_id) & Contact::id.eq(id))
-                .first()
-                .await?
-                .ok_or_else(|| laravel::abort(404))?;
-            if !ContactPolicy::view(user, &contact).await {
-                return Err(laravel::abort(404));
-            }
-            Some(contact)
-        }
+        Some(id) => Some(visible_contact(user, firm_id, id).await?),
         None => None,
     };
+    Ok((case, contact))
+}
 
-    let mut values = Values::new();
-    let today = crate::services::retention::today()?;
-    values.insert(TODAY.to_string(), format_date_br(today));
+async fn visible_contact(user: &User, firm_id: i64, id: i64) -> laravel::Result<Contact> {
+    let contact = Contact::query()
+        .filter(Contact::firm_id.eq(firm_id) & Contact::id.eq(id))
+        .first()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    if !ContactPolicy::view(user, &contact).await {
+        return Err(laravel::abort(404));
+    }
+    Ok(contact)
+}
 
+async fn insert_firm_values(values: &mut Values, firm_id: i64) -> laravel::Result<()> {
     let firm_rows = db::query!("SELECT name, address, oab_registration FROM firms WHERE id = {firm_id}")
         .select_as::<FirmRow>()
         .await?;
     if let Some(firm) = firm_rows.into_iter().next() {
         values.insert(FIRM_NAME.to_string(), firm.name);
-        insert_opt(&mut values, FIRM_ADDRESS, firm.address);
-        insert_opt(&mut values, FIRM_OAB, firm.oab_registration);
+        insert_opt(values, FIRM_ADDRESS, firm.address);
+        insert_opt(values, FIRM_OAB, firm.oab_registration);
     }
+    Ok(())
+}
 
-    if let Some(contact) = &contact
-        && contact.anonymized_at.is_none()
-    {
-        values.insert(CLIENT_NAME.to_string(), contact.name.clone());
-        let contact_row_id = contact.id;
-        let docs = db::query!(
-            "SELECT tax_document_encrypted FROM contacts WHERE firm_id = {firm_id} AND id = {contact_row_id}"
-        )
-        .select_as::<DocumentRow>()
+async fn insert_contact_values(
+    values: &mut Values,
+    firm_id: i64,
+    contact: &Contact,
+    can_see_full_document: bool,
+) -> laravel::Result<()> {
+    values.insert(CLIENT_NAME.to_string(), contact.name.clone());
+    let contact_row_id = contact.id;
+    let docs =
+        db::query!("SELECT tax_document_encrypted FROM contacts WHERE firm_id = {firm_id} AND id = {contact_row_id}")
+            .select_as::<DocumentRow>()
+            .await?;
+    if let Some(doc) = docs.into_iter().next().and_then(|row| row.tax_document_encrypted) {
+        let shown = if can_see_full_document {
+            doc.as_str().to_string()
+        } else {
+            mask_document(doc.as_str())
+        };
+        values.insert(CLIENT_DOCUMENT.to_string(), shown);
+    }
+    Ok(())
+}
+
+async fn insert_case_values(values: &mut Values, firm_id: i64, case: &LegalCase) -> laravel::Result<()> {
+    values.insert(CASE_NUMBER.to_string(), case.case_number.clone().unwrap_or_default());
+    insert_opt(values, CASE_COURT, case.court.clone());
+    insert_opt(values, CASE_AREA, case.practice_area.clone());
+    insert_opt(values, CASE_OPPOSING_PARTY, case.opposing_party.clone());
+    if let Some(cents) = case.contracted_fee_cents {
+        values.insert(FEE_CONTRACTED.to_string(), Money::brl(cents).format_pt_br());
+    }
+    if let Some(lawyer_id) = case.responsible_user_id {
+        insert_lawyer_values(values, firm_id, lawyer_id).await?;
+    }
+    Ok(())
+}
+
+async fn insert_lawyer_values(values: &mut Values, firm_id: i64, lawyer_id: i64) -> laravel::Result<()> {
+    let names = db::query!("SELECT name FROM users WHERE id = {lawyer_id}")
+        .select_as::<UserNameRow>()
         .await?;
-        if let Some(doc) = docs.into_iter().next().and_then(|row| row.tax_document_encrypted) {
-            let shown = if can_see_full_document {
-                doc.as_str().to_string()
-            } else {
-                mask_document(doc.as_str())
-            };
-            values.insert(CLIENT_DOCUMENT.to_string(), shown);
-        }
+    if let Some(row) = names.into_iter().next() {
+        values.insert(LAWYER_NAME.to_string(), row.name);
     }
-
-    if let Some(case) = &case
-        && case_data_visible(user, case).await?
-    {
-        values.insert(CASE_NUMBER.to_string(), case.case_number.clone().unwrap_or_default());
-        insert_opt(&mut values, CASE_COURT, case.court.clone());
-        insert_opt(&mut values, CASE_AREA, case.practice_area.clone());
-        insert_opt(&mut values, CASE_OPPOSING_PARTY, case.opposing_party.clone());
-        if let Some(cents) = case.contracted_fee_cents {
-            values.insert(FEE_CONTRACTED.to_string(), Money::brl(cents).format_pt_br());
-        }
-        if let Some(lawyer_id) = case.responsible_user_id {
-            let names = db::query!("SELECT name FROM users WHERE id = {lawyer_id}")
-                .select_as::<UserNameRow>()
-                .await?;
-            if let Some(row) = names.into_iter().next() {
-                values.insert(LAWYER_NAME.to_string(), row.name);
-            }
-            let registration = MemberOabRegistration::query()
-                .filter(
-                    MemberOabRegistration::firm_id.eq(firm_id)
-                        & MemberOabRegistration::user_id.eq(lawyer_id)
-                        & MemberOabRegistration::active.eq(true)
-                        & MemberOabRegistration::kind.eq(OAB_KIND_PRINCIPAL),
-                )
-                .first()
-                .await?;
-            if let Some(registration) = registration {
-                values.insert(LAWYER_OAB.to_string(), registration.label());
-            }
-        }
+    let registration = MemberOabRegistration::query()
+        .filter(
+            MemberOabRegistration::firm_id.eq(firm_id)
+                & MemberOabRegistration::user_id.eq(lawyer_id)
+                & MemberOabRegistration::active.eq(true)
+                & MemberOabRegistration::kind.eq(OAB_KIND_PRINCIPAL),
+        )
+        .first()
+        .await?;
+    if let Some(registration) = registration {
+        values.insert(LAWYER_OAB.to_string(), registration.label());
     }
-
-    // Values the user has to supply: never resolved, so never shown as if they came from firm data.
-    for field in MANUAL_ONLY {
-        values.remove(*field);
-    }
-
-    Ok(Resolved { values, contact, case })
+    Ok(())
 }
 
 /// Masks a CPF/CNPJ to its last four digits, the same way the finance views do.

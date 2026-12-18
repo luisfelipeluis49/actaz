@@ -1,0 +1,106 @@
+use laravel::crypt;
+use laravel::db;
+
+use crate::models::WhatsappThread;
+
+/// Scrubs or deletes WhatsApp data during CRM contact erasure or anonymization (ADR 0030).
+pub async fn scrub_for_contact(
+    firm_id: i64,
+    contact_id: i64,
+    erase_completely: bool,
+    placeholder: &str,
+) -> laravel::Result<()> {
+    let threads = WhatsappThread::query()
+        .filter(WhatsappThread::firm_id.eq(firm_id) & WhatsappThread::contact_id.eq(Some(contact_id)))
+        .get()
+        .await?;
+    if erase_completely {
+        erase(firm_id, contact_id, &threads).await
+    } else {
+        anonymize(firm_id, contact_id, &threads, placeholder).await
+    }
+}
+
+async fn erase(firm_id: i64, contact_id: i64, threads: &[WhatsappThread]) -> laravel::Result<()> {
+    db::query!(
+        "DELETE FROM whatsapp_messages
+         WHERE firm_id = {firm_id}
+           AND (contact_id = {contact_id}
+                OR thread_id IN (SELECT id FROM whatsapp_threads WHERE firm_id = {firm_id} AND contact_id = {contact_id}))"
+    )
+    .delete()
+    .await?;
+    for hash in threads.iter().map(|t| &t.phone_hash) {
+        db::query!(
+            "DELETE FROM whatsapp_webhook_events
+             WHERE firm_id = {firm_id} AND phone_hash = {hash}"
+        )
+        .delete()
+        .await?;
+    }
+    db::query!("DELETE FROM whatsapp_threads WHERE firm_id = {firm_id} AND contact_id = {contact_id}")
+        .delete()
+        .await?;
+    Ok(())
+}
+
+async fn anonymize(
+    firm_id: i64,
+    contact_id: i64,
+    threads: &[WhatsappThread],
+    placeholder: &str,
+) -> laravel::Result<()> {
+    let scrubbed = crypt::encrypt_string(placeholder)?;
+    let scrubbed_event_payload = crypt::encrypt_string(&placeholder_event_payload(placeholder).to_string())?;
+
+    db::query!(
+        "UPDATE whatsapp_messages
+         SET body_encrypted = {scrubbed}
+         WHERE firm_id = {firm_id}
+           AND (contact_id = {contact_id}
+                OR thread_id IN (SELECT id FROM whatsapp_threads WHERE firm_id = {firm_id} AND contact_id = {contact_id}))"
+    )
+    .update()
+    .await?;
+
+    for hash in threads.iter().map(|t| &t.phone_hash) {
+        db::query!(
+            "UPDATE whatsapp_webhook_events
+             SET phone_hash = NULL, payload_encrypted = {scrubbed_event_payload}
+             WHERE firm_id = {firm_id} AND phone_hash = {hash}"
+        )
+        .update()
+        .await?;
+    }
+
+    anonymize_threads(firm_id, threads, &scrubbed).await
+}
+
+async fn anonymize_threads(firm_id: i64, threads: &[WhatsappThread], scrubbed: &str) -> laravel::Result<()> {
+    for thread in threads {
+        let anonymized_hash = format!("erased:{}", thread.id);
+        let tid = thread.id;
+        db::query!(
+            "UPDATE whatsapp_threads
+             SET phone_hash = {anonymized_hash},
+                 phone_encrypted = {scrubbed},
+                 contact_name_encrypted = NULL,
+                 ai_intake_state_encrypted = NULL
+             WHERE firm_id = {firm_id} AND id = {tid}"
+        )
+        .update()
+        .await?;
+    }
+    Ok(())
+}
+
+fn placeholder_event_payload(placeholder: &str) -> serde_json::Value {
+    serde_json::json!({
+        "wamid": placeholder,
+        "from": placeholder,
+        "timestamp": 0,
+        "message_type": "text",
+        "body": placeholder,
+        "profile_name": null
+    })
+}

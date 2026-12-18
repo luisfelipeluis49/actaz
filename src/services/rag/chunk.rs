@@ -21,43 +21,53 @@ pub fn chunk_text(raw: &str) -> Vec<String> {
         return vec![trimmed.to_string()];
     }
 
+    chunk_windows(trimmed, &chars)
+}
+
+/// Overlapping windows over `chars` (the `char_indices` of `trimmed`), whitespace-trimmed.
+fn chunk_windows(trimmed: &str, chars: &[(usize, char)]) -> Vec<String> {
+    let total_chars = chars.len();
     let mut chunks = Vec::new();
     let mut start_idx = 0;
 
     while start_idx < total_chars {
-        let mut end_idx = (start_idx + CHUNK_MAX_CHARS).min(total_chars);
-        if end_idx < total_chars {
-            // Prefer breaking on whitespace within the second half of the window.
-            let min_break = start_idx + (CHUNK_MAX_CHARS / 2);
-            if let Some(pos) = (min_break..end_idx).rev().find(|&i| chars[i].1.is_whitespace()) {
-                end_idx = pos;
-            }
-        }
-
+        let end_idx = window_end(chars, start_idx);
         let start_byte = chars[start_idx].0;
-        let end_byte = if end_idx < total_chars {
-            chars[end_idx].0
-        } else {
-            trimmed.len()
-        };
-
+        let end_byte = chars.get(end_idx).map_or(trimmed.len(), |&(byte, _)| byte);
         let slice = trimmed[start_byte..end_byte].trim();
         if !slice.is_empty() {
             chunks.push(slice.to_string());
         }
-
         if end_idx >= total_chars {
             break;
         }
-
-        let next_start = end_idx.saturating_sub(CHUNK_OVERLAP_CHARS);
-        start_idx = if next_start <= start_idx { end_idx } else { next_start };
-        while start_idx < total_chars && chars[start_idx].1.is_whitespace() {
-            start_idx += 1;
-        }
+        start_idx = next_window_start(chars, start_idx, end_idx);
     }
 
     chunks
+}
+
+fn next_window_start(chars: &[(usize, char)], start_idx: usize, end_idx: usize) -> usize {
+    let next_start = end_idx.saturating_sub(CHUNK_OVERLAP_CHARS);
+    let mut next = if next_start <= start_idx { end_idx } else { next_start };
+    while next < chars.len() && chars[next].1.is_whitespace() {
+        next += 1;
+    }
+    next
+}
+
+/// End of the chunk window starting at `start_idx`, preferring a whitespace break in its second half.
+fn window_end(chars: &[(usize, char)], start_idx: usize) -> usize {
+    let total_chars = chars.len();
+    let end_idx = (start_idx + CHUNK_MAX_CHARS).min(total_chars);
+    if end_idx >= total_chars {
+        return end_idx;
+    }
+    let min_break = start_idx + (CHUNK_MAX_CHARS / 2);
+    (min_break..end_idx)
+        .rev()
+        .find(|&i| chars[i].1.is_whitespace())
+        .unwrap_or(end_idx)
 }
 
 /// Computes lowercase SHA-256 hex digest for idempotent indexing.

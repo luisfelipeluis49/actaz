@@ -164,72 +164,201 @@ pub async fn process_pending_for_firm(
     llm_provider: Option<&Arc<dyn LlmProvider>>,
 ) -> laravel::Result<u64> {
     Box::pin(async move {
-        let Some(firm) = Firm::find(firm_id).await? else {
+        let Some(firm) = ready_firm(firm_id).await? else {
             return Ok(0);
         };
-
-        if let Some(conn) = WhatsappConnection::query()
-            .filter(WhatsappConnection::firm_id.eq(firm_id))
-            .first()
-            .await?
-            && (conn.status != "connected" || conn.access_token_encrypted.as_str().is_empty())
-        {
-            return Ok(0);
-        }
-
         let _ = reclaim_stuck_events(firm_id).await?;
 
         let mut processed_count = 0_u64;
-
         for _ in 0..50 {
-            let Some(mut ev) = claim_next_queued_event(firm_id).await? else {
+            let Some(ev) = claim_next_queued_event(firm_id).await? else {
                 break;
             };
-
-            let parsed: NormalizedWebhookMessage = match serde_json::from_str(ev.payload_encrypted.as_str()) {
-                Ok(v) => v,
-                Err(_) => {
-                    update!(ev {
-                        status: "failed".to_string(),
-                        last_error: Some("Invalid encrypted payload".to_string()),
-                    })
-                    .await?;
-                    continue;
-                }
-            };
-
-            let outcome = Box::pin(process_claimed_event(&firm, &parsed, client, gemini, llm_provider)).await;
-
-            match outcome {
-                Ok(()) => {
-                    update!(ev {
-                        status: "processed".to_string(),
-                        processed_at: Some(laravel::now()),
-                        last_error: None,
-                    })
-                    .await?;
-                    processed_count += 1;
-                }
-                Err(err) => {
-                    let next_status = if ev.attempts >= MAX_WEBHOOK_ATTEMPTS {
-                        "failed"
-                    } else {
-                        "queued"
-                    };
-                    let err_msg = truncate_error(&err.to_string());
-                    update!(ev {
-                        status: next_status.to_string(),
-                        last_error: Some(err_msg),
-                    })
-                    .await?;
-                    return Err(err);
-                }
+            if process_event(&firm, ev, client, gemini, llm_provider).await? {
+                processed_count += 1;
             }
         }
-
         Ok(processed_count)
     })
     .await
+}
+
+/// The firm, unless it is missing or its WhatsApp connection is not usable.
+async fn ready_firm(firm_id: i64) -> laravel::Result<Option<Firm>> {
+    let Some(firm) = Firm::find(firm_id).await? else {
+        return Ok(None);
+    };
+    let conn = WhatsappConnection::query()
+        .filter(WhatsappConnection::firm_id.eq(firm_id))
+        .first()
+        .await?;
+    let unusable = conn.is_some_and(|c| c.status != "connected" || c.access_token_encrypted.as_str().is_empty());
+    Ok((!unusable).then_some(firm))
+}
+
+/// Processes one claimed event and records its outcome; `false` when the payload was unreadable.
+async fn process_event(
+    firm: &Firm,
+    mut ev: WhatsappWebhookEvent,
+    client: &Arc<dyn WhatsappClient>,
+    gemini: &Gemini,
+    llm_provider: Option<&Arc<dyn LlmProvider>>,
+) -> laravel::Result<bool> {
+    let Ok(parsed) = serde_json::from_str::<NormalizedWebhookMessage>(ev.payload_encrypted.as_str()) else {
+        update!(ev {
+            status: "failed".to_string(),
+            last_error: Some("Invalid encrypted payload".to_string()),
+        })
+        .await?;
+        return Ok(false);
+    };
+
+    match Box::pin(process_claimed_event(firm, &parsed, client, gemini, llm_provider)).await {
+        Ok(()) => {
+            update!(ev {
+                status: "processed".to_string(),
+                processed_at: Some(laravel::now()),
+                last_error: None,
+            })
+            .await?;
+            Ok(true)
+        }
+        Err(err) => {
+            let next_status = if ev.attempts >= MAX_WEBHOOK_ATTEMPTS {
+                "failed"
+            } else {
+                "queued"
+            };
+            let err_msg = truncate_error(&err.to_string());
+            update!(ev {
+                status: next_status.to_string(),
+                last_error: Some(err_msg),
+            })
+            .await?;
+            Err(err)
+        }
+    }
+}
+
+async fn find_or_create_thread(
+    firm_id: i64,
+    parsed: &NormalizedWebhookMessage,
+    normalized_phone: &str,
+    event_ts: Timestamp,
+) -> laravel::Result<WhatsappThread> {
+    let phone_hash = phone_hash_for_firm(firm_id, normalized_phone);
+    let existing = WhatsappThread::query()
+        .filter(WhatsappThread::firm_id.eq(firm_id) & WhatsappThread::phone_hash.eq(&phone_hash))
+        .first()
+        .await?;
+    if let Some(thread) = existing {
+        return Ok(thread);
+    }
+    let window_expires_at =
+        Timestamp::from_second(parsed.timestamp + WINDOW_SECONDS).unwrap_or_else(|_| laravel::now().timestamp());
+    let profile_name = parsed
+        .profile_name
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string);
+    create!(WhatsappThread {
+        firm_id: firm_id,
+        contact_id: None,
+        phone_hash: phone_hash,
+        phone_encrypted: normalized_phone.to_string(),
+        contact_name_encrypted: profile_name,
+        opted_in_at: None,
+        opted_out_at: None,
+        window_expires_at: Some(window_expires_at),
+        last_inbound_at: Some(event_ts),
+        last_message_at: Some(event_ts),
+        needs_human_attention: false,
+        ai_intake_state_encrypted: None,
+    })
+    .await
+}
+
+/// The later of the stored timestamp and the event's (monotonic advance by `event_timestamp`).
+fn later(existing: Option<Timestamp>, candidate: Timestamp) -> Timestamp {
+    match existing {
+        Some(e) if e >= candidate => e,
+        _ => candidate,
+    }
+}
+
+/// The thread's known contact, or a unique phone match; the flag is true when the phone is ambiguous.
+async fn match_contact(
+    thread: &WhatsappThread,
+    firm_id: i64,
+    normalized_phone: &str,
+) -> laravel::Result<(Option<Contact>, bool)> {
+    if let Some(cid) = thread.contact_id {
+        let contact = Contact::query()
+            .filter(Contact::firm_id.eq(firm_id) & Contact::id.eq(cid) & Contact::anonymized_at.is_null())
+            .first()
+            .await?;
+        return Ok((contact, false));
+    }
+    Ok(match find_contact_by_phone(firm_id, normalized_phone).await? {
+        PhoneMatch::Single(c) => (Some(*c), false),
+        PhoneMatch::Ambiguous => (None, true),
+        PhoneMatch::None => (None, false),
+    })
+}
+
+/// Idempotent inbound message insert.
+async fn insert_inbound_message(
+    firm_id: i64,
+    thread_id: i64,
+    contact_id: Option<i64>,
+    parsed: &NormalizedWebhookMessage,
+    window_expires_at: Timestamp,
+    event_ts: Timestamp,
+) -> laravel::Result<()> {
+    let body_encrypted = crypt::encrypt_string(&parsed.body)?;
+    let now = laravel::now();
+    db::query!(
+        "INSERT INTO whatsapp_messages
+         (firm_id, thread_id, contact_id, wamid, direction, message_type, sender_kind, body_encrypted, window_expires_at, event_timestamp, delivery_status, created_at, updated_at)
+         VALUES ({firm_id}, {thread_id}, {contact_id}, {parsed.wamid}, 'inbound', {parsed.message_type}, 'contact', {body_encrypted}, {window_expires_at}, {event_ts}, 'received', {now}, {now})
+         ON CONFLICT (firm_id, wamid) DO NOTHING"
+    )
+    .statement()
+    .await?;
+    Ok(())
+}
+
+/// Mirrors the opt-out into consents and confirms it to the sender.
+async fn acknowledge_opt_out(
+    firm_id: i64,
+    thread: &WhatsappThread,
+    matched_contact: Option<&Contact>,
+    client: &Arc<dyn WhatsappClient>,
+) -> laravel::Result<()> {
+    if let Some(contact) = matched_contact {
+        channel_capture::mirror_whatsapp_opt_out(firm_id, contact.id, "whatsapp", None).await?;
+    }
+    let ack = "Entendido. Você optou por não receber mais mensagens automáticas por este canal.";
+    let to_phone = thread.phone_encrypted.as_str().to_string();
+    let wamid = client.send_text(&to_phone, ack).await?;
+    create!(WhatsappMessage {
+        firm_id: firm_id,
+        thread_id: thread.id,
+        contact_id: thread.contact_id,
+        wamid: if wamid.is_empty() { None } else { Some(wamid) },
+        direction: "outbound".to_string(),
+        message_type: "text".to_string(),
+        sender_kind: "system".to_string(),
+        sender_user_id: None,
+        body_encrypted: ack.to_string(),
+        template_name: None,
+        window_expires_at: thread.window_expires_at,
+        event_timestamp: laravel::now(),
+        delivery_status: "sent".to_string(),
+        error_code: None,
+    })
+    .await?;
+    Ok(())
 }
 
 async fn process_claimed_event(
@@ -240,73 +369,19 @@ async fn process_claimed_event(
     llm_provider: Option<&Arc<dyn LlmProvider>>,
 ) -> laravel::Result<()> {
     let firm_id = firm.id;
-
     let event_ts = Timestamp::from_second(parsed.timestamp).unwrap_or_else(|_| laravel::now().timestamp());
     let new_window_exp =
         Timestamp::from_second(parsed.timestamp + WINDOW_SECONDS).unwrap_or_else(|_| laravel::now().timestamp());
-
     let normalized_phone = normalize_whatsapp_phone(&parsed.from);
-    let phone_hash = phone_hash_for_firm(firm_id, &normalized_phone);
 
-    let mut thread = match WhatsappThread::query()
-        .filter(WhatsappThread::firm_id.eq(firm_id) & WhatsappThread::phone_hash.eq(&phone_hash))
-        .first()
-        .await?
-    {
-        Some(t) => t,
-        None => {
-            let profile_name = parsed
-                .profile_name
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .map(str::to_string);
-            create!(WhatsappThread {
-                firm_id: firm_id,
-                contact_id: None,
-                phone_hash: phone_hash.clone(),
-                phone_encrypted: normalized_phone.clone(),
-                contact_name_encrypted: profile_name,
-                opted_in_at: None,
-                opted_out_at: None,
-                window_expires_at: Some(new_window_exp),
-                last_inbound_at: Some(event_ts),
-                last_message_at: Some(event_ts),
-                needs_human_attention: false,
-                ai_intake_state_encrypted: None,
-            })
-            .await?
-        }
-    };
-
-    // Monotonically advance window_expires_at and timestamps by event_timestamp.
-    let best_window = match thread.window_expires_at.as_ref() {
-        Some(existing) if existing >= &new_window_exp => *existing,
-        _ => new_window_exp,
-    };
-    let best_inbound = match thread.last_inbound_at.as_ref() {
-        Some(existing) if existing >= &event_ts => *existing,
-        _ => event_ts,
-    };
-    let best_msg = match thread.last_message_at.as_ref() {
-        Some(existing) if existing >= &event_ts => *existing,
-        _ => event_ts,
-    };
-
-    let (matched_contact, ambiguous_phone) = if let Some(cid) = thread.contact_id {
-        let contact = Contact::query()
-            .filter(Contact::firm_id.eq(firm_id) & Contact::id.eq(cid) & Contact::anonymized_at.is_null())
-            .first()
-            .await?;
-        (contact, false)
-    } else {
-        match find_contact_by_phone(firm_id, &normalized_phone).await? {
-            PhoneMatch::Single(c) => (Some(*c), false),
-            PhoneMatch::Ambiguous => (None, true),
-            PhoneMatch::None => (None, false),
-        }
-    };
-
+    let mut thread = find_or_create_thread(firm_id, parsed, &normalized_phone, event_ts).await?;
+    let best_window = later(thread.window_expires_at, new_window_exp);
+    let (matched_contact, ambiguous_phone) = match_contact(&thread, firm_id, &normalized_phone).await?;
     let contact_id = matched_contact.as_ref().map(|c| c.id);
+    let (best_inbound, best_msg) = (
+        later(thread.last_inbound_at, event_ts),
+        later(thread.last_message_at, event_ts),
+    );
     update!(thread {
         contact_id: contact_id,
         window_expires_at: Some(best_window),
@@ -314,64 +389,32 @@ async fn process_claimed_event(
         last_message_at: Some(best_msg),
     })
     .await?;
-
-    // Idempotent message insert.
-    let body_encrypted = crypt::encrypt_string(&parsed.body)?;
-    let now = laravel::now();
-    db::query!(
-                "INSERT INTO whatsapp_messages
-                 (firm_id, thread_id, contact_id, wamid, direction, message_type, sender_kind, body_encrypted, window_expires_at, event_timestamp, delivery_status, created_at, updated_at)
-                 VALUES ({firm_id}, {thread.id}, {contact_id}, {parsed.wamid}, 'inbound', {parsed.message_type}, 'contact', {body_encrypted}, {best_window}, {event_ts}, 'received', {now}, {now})
-                 ON CONFLICT (firm_id, wamid) DO NOTHING"
-            )
-            .statement()
-            .await?;
+    insert_inbound_message(firm_id, thread.id, contact_id, parsed, best_window, event_ts).await?;
 
     if is_opt_out_keyword(&parsed.body) {
         update!(thread {
             opted_out_at: Some(event_ts),
         })
         .await?;
-        if let Some(contact) = &matched_contact {
-            channel_capture::mirror_whatsapp_opt_out(firm_id, contact.id, "whatsapp", None).await?;
-        }
-        let ack = "Entendido. Você optou por não receber mais mensagens automáticas por este canal.";
-        let to_phone = thread.phone_encrypted.as_str().to_string();
-        let wamid = client.send_text(&to_phone, ack).await?;
-        create!(WhatsappMessage {
-            firm_id: firm_id,
-            thread_id: thread.id,
-            contact_id: thread.contact_id,
-            wamid: if wamid.is_empty() { None } else { Some(wamid) },
-            direction: "outbound".to_string(),
-            message_type: "text".to_string(),
-            sender_kind: "system".to_string(),
-            sender_user_id: None,
-            body_encrypted: ack.to_string(),
-            template_name: None,
-            window_expires_at: thread.window_expires_at,
-            event_timestamp: now.clone(),
-            delivery_status: "sent".to_string(),
-            error_code: None,
-        })
-        .await?;
-    } else if thread.is_opted_out() {
-        assistant::flag_post_opt_out_inbound(firm_id, &mut thread).await?;
-    } else {
-        assistant::handle_inbound(
-            firm,
-            &mut thread,
-            matched_contact.as_ref(),
-            !ambiguous_phone,
-            &parsed.wamid,
-            &parsed.body,
-            now.timestamp(),
-            client,
-            gemini,
-            llm_provider,
-        )
-        .await?;
+        return acknowledge_opt_out(firm_id, &thread, matched_contact.as_ref(), client).await;
     }
-
-    Ok(())
+    if thread.is_opted_out() {
+        return assistant::flag_post_opt_out_inbound(firm_id, &mut thread).await;
+    }
+    let now = laravel::now().timestamp();
+    let verified = !ambiguous_phone;
+    let (wamid, body) = (&parsed.wamid, &parsed.body);
+    assistant::handle_inbound(
+        firm,
+        &mut thread,
+        matched_contact.as_ref(),
+        verified,
+        wamid,
+        body,
+        now,
+        client,
+        gemini,
+        llm_provider,
+    )
+    .await
 }

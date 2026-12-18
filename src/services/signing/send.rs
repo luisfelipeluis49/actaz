@@ -33,53 +33,14 @@ pub async fn create(
             signer.contact_id,
         ));
     }
-    let signer_count = signers.len();
     let plain_emails: Vec<String> = signers
         .iter()
         .map(|signer| signer.email.trim().to_lowercase())
         .collect();
 
     Box::pin(db::transaction(async |_| {
-        let Some(doc) = lock_document(firm_id, document_id).await? else {
-            return Err(laravel::abort(404));
-        };
-        if !document_is_sendable(&doc).await? {
-            return Err(laravel::abort(404));
-        }
-        if doc.mime_type != PDF_MIME {
-            return Err(invalid("vault_document_id", "Envie para assinatura apenas documentos em PDF."));
-        }
-        if doc.lifecycle_state != STATE_APROVADO {
-            return Err(invalid(
-                "vault_document_id",
-                "Só documentos aprovados podem ser enviados para assinatura.",
-            ));
-        }
-
-        let version = doc.current_version_number;
-        let sha = doc.sha256.clone();
-        let id = query!(
-            "INSERT INTO signature_requests
-                (firm_id, vault_document_id, vault_version_number, pre_sign_sha256, status, created_by_user_id)
-                VALUES ({firm_id}, {document_id}, {version}, {sha}, 'pending', {actor_user_id})
-                RETURNING id"
-        )
-        .scalar::<i64>()
-        .await?
-        .ok_or_else(|| laravel::abort(500))?;
-
-        for (index, (name, email, contact_id)) in sealed_signers.iter().enumerate() {
-            let position = i32::try_from(index + 1).map_err(|_| laravel::abort(500))?;
-            // Link the signer to a contact of the SAME firm, so merge, erasure and LGPD export follow it: the contact the
-            // caller named, else the one whose e-mail matches.
-            let contact_id = resolve_signer_contact(firm_id, *contact_id, plain_emails[index].as_str()).await?;
-            query!(
-                "INSERT INTO signature_signers (firm_id, request_id, position, name_encrypted, email_encrypted, contact_id)
-                    VALUES ({firm_id}, {id}, {position}, {name}, {email}, {contact_id})"
-            )
-            .statement()
-            .await?;
-        }
+        let id = insert_pending_request(firm_id, actor_user_id, document_id).await?;
+        insert_signers(firm_id, id, &sealed_signers, &plain_emails).await?;
         log_event(firm_id, id, "criada", None, Some(STATUS_PENDING), Some(actor_user_id)).await?;
         record_activity(
             Some(firm_id),
@@ -87,12 +48,67 @@ pub async fn create(
             "signature.created",
             Some(SUBJECT_TYPE),
             Some(id),
-            json!({ "signers": signer_count }),
+            json!({ "signers": sealed_signers.len() }),
         )
         .await?;
         Ok(id)
     }))
     .await
+}
+
+/// Locks the approved PDF in the Vault and inserts the request pinned to its current version and SHA-256.
+async fn insert_pending_request(firm_id: i64, actor_user_id: i64, document_id: i64) -> laravel::Result<i64> {
+    let Some(doc) = lock_document(firm_id, document_id).await? else {
+        return Err(laravel::abort(404));
+    };
+    if !document_is_sendable(&doc).await? {
+        return Err(laravel::abort(404));
+    }
+    if doc.mime_type != PDF_MIME {
+        return Err(invalid(
+            "vault_document_id",
+            "Envie para assinatura apenas documentos em PDF.",
+        ));
+    }
+    if doc.lifecycle_state != STATE_APROVADO {
+        return Err(invalid(
+            "vault_document_id",
+            "Só documentos aprovados podem ser enviados para assinatura.",
+        ));
+    }
+
+    let version = doc.current_version_number;
+    let sha = doc.sha256.clone();
+    query!(
+        "INSERT INTO signature_requests
+            (firm_id, vault_document_id, vault_version_number, pre_sign_sha256, status, created_by_user_id)
+            VALUES ({firm_id}, {document_id}, {version}, {sha}, 'pending', {actor_user_id})
+            RETURNING id"
+    )
+    .scalar::<i64>()
+    .await?
+    .ok_or_else(|| laravel::abort(500))
+}
+
+async fn insert_signers(
+    firm_id: i64,
+    id: i64,
+    sealed_signers: &[(String, String, Option<i64>)],
+    plain_emails: &[String],
+) -> laravel::Result<()> {
+    for (index, (name, email, contact_id)) in sealed_signers.iter().enumerate() {
+        let position = i32::try_from(index + 1).map_err(|_| laravel::abort(500))?;
+        // Link the signer to a contact of the SAME firm, so merge, erasure and LGPD export follow it: the contact the
+        // caller named, else the one whose e-mail matches.
+        let contact_id = resolve_signer_contact(firm_id, *contact_id, plain_emails[index].as_str()).await?;
+        query!(
+            "INSERT INTO signature_signers (firm_id, request_id, position, name_encrypted, email_encrypted, contact_id)
+                VALUES ({firm_id}, {id}, {position}, {name}, {email}, {contact_id})"
+        )
+        .statement()
+        .await?;
+    }
+    Ok(())
 }
 
 /// Sends a pending request. Three steps, so no row lock is held during the provider call:
@@ -110,73 +126,16 @@ pub async fn send(
 ) -> laravel::Result<()> {
     let confirmed = confirmed_sha256.trim().to_string();
     let (document_id, signers) = Box::pin(db::transaction(async |_| {
-        let row = lock_request(firm_id, id).await?;
-        check_revision(&row, expected_revision)?;
-        if row.status != STATUS_PENDING {
-            return Err(conflict("Esta solicitação já foi enviada ou encerrada."));
-        }
-        if !bool::from(row.pre_sign_sha256.as_bytes().ct_eq(confirmed.as_bytes())) {
-            return Err(invalid(
-                "confirmed_sha256",
-                "A impressão digital (SHA-256) confirmada não confere com o documento.",
-            ));
-        }
-        let Some(document_id) = row.vault_document_id else {
-            return Err(conflict("O documento desta solicitação foi removido do Cofre."));
-        };
-        let Some(doc) = lock_document(firm_id, document_id).await? else {
-            return Err(conflict("O documento desta solicitação foi removido do Cofre."));
-        };
-        if !document_is_sendable(&doc).await? {
-            return Err(laravel::abort(404));
-        }
-        if doc.lifecycle_state != STATE_APROVADO
-            || doc.current_version_number != row.vault_version_number
-            || doc.sha256 != row.pre_sign_sha256
-        {
-            return Err(conflict(
-                "O documento mudou desde a criação desta solicitação. Crie uma nova solicitação.",
-            ));
-        }
-        let signers = load_signers(firm_id, id).await?;
-        let sending = STATUS_SENDING;
-        query!(
-            "UPDATE signature_requests SET status = {sending}, sent_by_user_id = {actor_user_id},
-                    revision = revision + 1, updated_at = now()
-                WHERE firm_id = {firm_id} AND id = {id}"
-        )
-        .update()
-        .await?;
-        log_event(
-            firm_id,
-            id,
-            "envio_iniciado",
-            Some(STATUS_PENDING),
-            Some(sending),
-            Some(actor_user_id),
-        )
-        .await?;
-        Ok((document_id, signers))
+        claim_for_sending(firm_id, actor_user_id, id, expected_revision, &confirmed).await
     }))
     .await?;
 
-    let document = VaultDocument::query()
-        .filter(VaultDocument::firm_id.eq(firm_id) & VaultDocument::id.eq(document_id))
-        .first()
-        .await?;
-    let read = match document {
-        Some(document) => vault::contents(&document).await,
-        None => Err(conflict("O documento desta solicitação foi removido do Cofre.")),
-    };
-    let pdf = match read {
-        Ok(bytes) if sha256_hex(&bytes) == confirmed => bytes,
-        _ => {
-            mark_failed(firm_id, id, "falha_leitura", Some(actor_user_id)).await?;
-            return Err(laravel::abort_with(
-                500,
-                "Não foi possível preparar o documento para assinatura.",
-            ));
-        }
+    let Some(pdf) = read_pinned_pdf(firm_id, document_id, &confirmed).await? else {
+        mark_failed(firm_id, id, "falha_leitura", Some(actor_user_id)).await?;
+        return Err(laravel::abort_with(
+            500,
+            "Não foi possível preparar o documento para assinatura.",
+        ));
     };
 
     let secret = new_secret();
@@ -201,38 +160,14 @@ pub async fn send(
     match sent {
         Ok(provider_ref) => {
             let token_hash = sha256_hex(secret.as_bytes());
-            let provider = signer.provider();
-            let sent_status = STATUS_SENT;
-            let sending = STATUS_SENDING;
-            Box::pin(db::transaction(async |_| {
-                query!(
-                    "UPDATE signature_requests SET status = {sent_status}, provider = {provider},
-                            provider_ref = {provider_ref}, callback_token_sha256 = {token_hash}, sent_at = now(),
-                            revision = revision + 1, updated_at = now()
-                        WHERE firm_id = {firm_id} AND id = {id} AND status = {sending}"
-                )
-                .update()
-                .await?;
-                log_event(
-                    firm_id,
-                    id,
-                    "enviada",
-                    Some(sending),
-                    Some(sent_status),
-                    Some(actor_user_id),
-                )
-                .await?;
-                record_activity(
-                    Some(firm_id),
-                    Some(actor_user_id),
-                    "signature.sent",
-                    Some(SUBJECT_TYPE),
-                    Some(id),
-                    json!({ "provider": provider }),
-                )
-                .await?;
-                Ok(())
-            }))
+            record_sent(
+                firm_id,
+                actor_user_id,
+                id,
+                signer.provider(),
+                &provider_ref,
+                &token_hash,
+            )
             .await
         }
         Err(err) => {
@@ -240,6 +175,118 @@ pub async fn send(
             Err(err)
         }
     }
+}
+
+/// Step 1 of [`send`]: validates the request and its Vault document under lock and moves it to `sending`.
+async fn claim_for_sending(
+    firm_id: i64,
+    actor_user_id: i64,
+    id: i64,
+    expected_revision: i64,
+    confirmed: &str,
+) -> laravel::Result<(i64, Vec<(String, String)>)> {
+    let row = lock_request(firm_id, id).await?;
+    check_revision(&row, expected_revision)?;
+    if row.status != STATUS_PENDING {
+        return Err(conflict("Esta solicitação já foi enviada ou encerrada."));
+    }
+    if !bool::from(row.pre_sign_sha256.as_bytes().ct_eq(confirmed.as_bytes())) {
+        return Err(invalid(
+            "confirmed_sha256",
+            "A impressão digital (SHA-256) confirmada não confere com o documento.",
+        ));
+    }
+    let removed = || conflict("O documento desta solicitação foi removido do Cofre.");
+    let document_id = row.vault_document_id.ok_or_else(removed)?;
+    let doc = lock_document(firm_id, document_id).await?.ok_or_else(removed)?;
+    if !document_is_sendable(&doc).await? {
+        return Err(laravel::abort(404));
+    }
+    if doc.lifecycle_state != STATE_APROVADO
+        || doc.current_version_number != row.vault_version_number
+        || doc.sha256 != row.pre_sign_sha256
+    {
+        return Err(conflict(
+            "O documento mudou desde a criação desta solicitação. Crie uma nova solicitação.",
+        ));
+    }
+    let signers = load_signers(firm_id, id).await?;
+    let sending = STATUS_SENDING;
+    query!(
+        "UPDATE signature_requests SET status = {sending}, sent_by_user_id = {actor_user_id},
+                revision = revision + 1, updated_at = now()
+            WHERE firm_id = {firm_id} AND id = {id}"
+    )
+    .update()
+    .await?;
+    log_event(
+        firm_id,
+        id,
+        "envio_iniciado",
+        Some(STATUS_PENDING),
+        Some(sending),
+        Some(actor_user_id),
+    )
+    .await?;
+    Ok((document_id, signers))
+}
+
+/// The Vault bytes of the document, or `None` when they are missing, unreadable or no longer match the confirmed hash.
+async fn read_pinned_pdf(firm_id: i64, document_id: i64, confirmed: &str) -> laravel::Result<Option<Vec<u8>>> {
+    let document = VaultDocument::query()
+        .filter(VaultDocument::firm_id.eq(firm_id) & VaultDocument::id.eq(document_id))
+        .first()
+        .await?;
+    let Some(document) = document else {
+        return Ok(None);
+    };
+    Ok(vault::contents(&document)
+        .await
+        .ok()
+        .filter(|bytes| sha256_hex(bytes) == confirmed))
+}
+
+/// Step 3 of [`send`] on success: `sending` → `sent` with the provider reference and the callback secret hash.
+async fn record_sent(
+    firm_id: i64,
+    actor_user_id: i64,
+    id: i64,
+    provider: &str,
+    provider_ref: &str,
+    token_hash: &str,
+) -> laravel::Result<()> {
+    let sent_status = STATUS_SENT;
+    let sending = STATUS_SENDING;
+    Box::pin(db::transaction(async |_| {
+        query!(
+            "UPDATE signature_requests SET status = {sent_status}, provider = {provider},
+                    provider_ref = {provider_ref}, callback_token_sha256 = {token_hash}, sent_at = now(),
+                    revision = revision + 1, updated_at = now()
+                WHERE firm_id = {firm_id} AND id = {id} AND status = {sending}"
+        )
+        .update()
+        .await?;
+        log_event(
+            firm_id,
+            id,
+            "enviada",
+            Some(sending),
+            Some(sent_status),
+            Some(actor_user_id),
+        )
+        .await?;
+        record_activity(
+            Some(firm_id),
+            Some(actor_user_id),
+            "signature.sent",
+            Some(SUBJECT_TYPE),
+            Some(id),
+            json!({ "provider": provider }),
+        )
+        .await?;
+        Ok(())
+    }))
+    .await
 }
 
 /// `sending` or `sent` → `failed` (terminal). Used when the provider rejects the document or a read fails.

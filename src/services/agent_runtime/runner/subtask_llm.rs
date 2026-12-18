@@ -8,6 +8,29 @@ pub(super) struct AttemptResult {
     pub(super) tokens_used: u64,
 }
 
+impl SubtaskLlmFailure {
+    fn provider(err: &LlmError, can_escalate: bool) -> Self {
+        Self {
+            should_escalate: can_escalate && matches!(err, LlmError::InvalidResponse | LlmError::InvalidToolCalls),
+            reason: format!("Falha no provedor: {err}"),
+        }
+    }
+
+    fn timeout() -> Self {
+        Self {
+            should_escalate: false,
+            reason: "Tempo limite excedido.".to_string(),
+        }
+    }
+
+    fn persistence(err: laravel::Error) -> Self {
+        Self {
+            should_escalate: false,
+            reason: format!("Erro ao registrar mensagem: {err}"),
+        }
+    }
+}
+
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn call_subtask_llm<'a>(
@@ -29,93 +52,35 @@ pub(super) fn call_subtask_llm<'a>(
             tools,
             options: Default::default(),
         };
-        let call_started = Instant::now();
-        let completion = match Box::pin(tokio::time::timeout(remaining, provider.complete(&request))).await {
-            Ok(Ok(c)) => c,
-            Ok(Err(err)) => {
-                let latency_ms = call_started.elapsed().as_millis() as i64;
-                let _ = Box::pin(record_failed_agent_message(
-                    run.firm_id,
-                    run.session_id,
-                    run.id,
-                    Some(subtask_id),
-                    "subagent",
-                    purpose_str,
-                    decision,
-                    latency_ms,
-                    "error",
-                    None,
-                ))
-                .await;
-                return Err(SubtaskLlmFailure {
-                    should_escalate: can_escalate
-                        && matches!(err, LlmError::InvalidResponse | LlmError::InvalidToolCalls),
-                    reason: format!("Falha no provedor: {err}"),
-                });
-            }
-            Err(_) => {
-                let latency_ms = call_started.elapsed().as_millis() as i64;
-                let _ = Box::pin(record_failed_agent_message(
-                    run.firm_id,
-                    run.session_id,
-                    run.id,
-                    Some(subtask_id),
-                    "subagent",
-                    purpose_str,
-                    decision,
-                    latency_ms,
-                    "timeout",
-                    None,
-                ))
-                .await;
-                return Err(SubtaskLlmFailure {
-                    should_escalate: false,
-                    reason: "Tempo limite excedido.".to_string(),
-                });
-            }
-        };
-        let latency_ms = call_started.elapsed().as_millis() as i64;
-        let fallback_used = did_fallback(decision.tier, &completion);
-
-        if let Err(err) = Box::pin(record_agent_message(
-            run.firm_id,
-            run.session_id,
-            run.id,
-            Some(subtask_id),
-            "subagent",
-            purpose_str,
+        let ctx = MessageCtx {
+            run,
+            subtask_id: Some(subtask_id),
+            role: "subagent",
+            purpose: purpose_str,
             decision,
-            fallback_used,
-            latency_ms,
-            &completion,
-            None,
-            run_tokens_used,
-        ))
-        .await
-        {
-            return Err(SubtaskLlmFailure {
-                should_escalate: false,
-                reason: format!("Erro ao registrar mensagem: {err}"),
-            });
-        }
-
-        Ok(completion)
+            attachments_json: None,
+        };
+        let call_started = Instant::now();
+        let outcome = Box::pin(tokio::time::timeout(remaining, provider.complete(&request))).await;
+        let latency_ms = call_started.elapsed().as_millis() as i64;
+        let (finish_reason, failure) = match outcome {
+            Ok(Ok(completion)) => {
+                let recorded = Box::pin(ctx.record_completion(&completion, latency_ms, run_tokens_used)).await;
+                return recorded.map(|()| completion).map_err(SubtaskLlmFailure::persistence);
+            }
+            Ok(Err(err)) => ("error", SubtaskLlmFailure::provider(&err, can_escalate)),
+            Err(_) => ("timeout", SubtaskLlmFailure::timeout()),
+        };
+        let _ = Box::pin(ctx.record_failure(latency_ms, finish_reason)).await;
+        Err(failure)
     })
 }
 
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 pub(super) fn run_tool_calls<'a>(
-    user: &'a User,
-    firm_id: i64,
-    run_id: i64,
+    env: &'a SubtaskEnv<'a>,
     subtask_id: i64,
-    agent_type: SubagentType,
-    linked_case_id: Option<i64>,
-    provider: &'a dyn LlmProvider,
-    connector_transport: Option<Arc<dyn crate::services::connectors::ConnectorTransport>>,
     calls: &'a [crate::services::agents::ToolCall],
-    allow_proposals: bool,
     turns: &'a mut Vec<AgentTurn>,
     citations: &'a mut Vec<ToolCitation>,
 ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
@@ -123,43 +88,46 @@ pub(super) fn run_tool_calls<'a>(
         let embedding_model = laravel::config().section::<Gemini>().embedding_model();
         for (idx, call) in calls.iter().enumerate() {
             if idx >= MAX_TOOL_CALLS_PER_COMPLETION {
-                turns.push(AgentTurn::ToolResult {
-                    call_id: call.id.clone(),
-                    name: call.name.clone(),
-                    result: serde_json::json!({
-                        "error": "Limite de chamadas de ferramenta por resposta atingido."
-                    }),
-                });
+                let error = "Limite de chamadas de ferramenta por resposta atingido.";
+                turns.push(tool_result_turn(call, serde_json::json!({ "error": error })));
                 continue;
             }
-            match Box::pin(execute_tool_with_mode_and_connector(
-                user,
-                firm_id,
-                run_id,
-                subtask_id,
-                agent_type,
-                linked_case_id,
-                provider,
-                &embedding_model,
-                connector_transport.clone(),
-                call,
-                allow_proposals,
-            ))
-            .await
-            {
-                Ok(output) => {
-                    citations.extend(output.citations);
-                    turns.push(AgentTurn::ToolResult {
-                        call_id: call.id.clone(),
-                        name: call.name.clone(),
-                        result: output.result,
-                    });
-                }
-                Err(err) => {
-                    return Err(format!("Erro na ferramenta {}: {err}", call.name));
-                }
-            }
+            let output = Box::pin(execute_one_tool(env, subtask_id, &embedding_model, call))
+                .await
+                .map_err(|err| format!("Erro na ferramenta {}: {err}", call.name))?;
+            citations.extend(output.citations);
+            turns.push(tool_result_turn(call, output.result));
         }
         Ok(())
     })
+}
+
+async fn execute_one_tool(
+    env: &SubtaskEnv<'_>,
+    subtask_id: i64,
+    embedding_model: &str,
+    call: &crate::services::agents::ToolCall,
+) -> laravel::Result<ToolExecutionOutput> {
+    execute_tool_with_mode_and_connector(
+        env.user,
+        env.run.firm_id,
+        env.run.id,
+        subtask_id,
+        env.agent_type,
+        env.linked_case_id,
+        env.provider,
+        embedding_model,
+        env.connector_transport.clone(),
+        call,
+        env.allow_proposals,
+    )
+    .await
+}
+
+fn tool_result_turn(call: &crate::services::agents::ToolCall, result: serde_json::Value) -> AgentTurn {
+    AgentTurn::ToolResult {
+        call_id: call.id.clone(),
+        name: call.name.clone(),
+        result,
+    }
 }

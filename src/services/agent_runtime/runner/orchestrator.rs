@@ -1,5 +1,9 @@
 use super::*;
 
+const ORCHESTRATOR_PROMPT: &str = "Você é o orquestrador do Assistente jurídico do ActaZ. Divida a solicitação em 1 a 4 \
+        subtarefas paralelas usando apenas os tipos: `processo`, `prazos`, `financeiro`, `documentos`. \
+        Responda exclusivamente em JSON válido no formato {\"subtasks\":[{\"agent_type\":\"...\",\"objective\":\"...\"}]}.";
+
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_orchestrator<'a>(
@@ -14,181 +18,41 @@ pub(super) fn run_orchestrator<'a>(
     deadline: Instant,
 ) -> Pin<Box<dyn Future<Output = Result<Vec<SubtaskPlan>, String>> + Send + 'a>> {
     Box::pin(async move {
-        if tokens_used.load(Ordering::Relaxed) >= budgets.token_budget {
-            return Err("token_budget_exceeded".to_string());
-        }
-        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-            return Err("time_budget_exceeded".to_string());
-        };
-
+        let remaining = stage_remaining(budgets, tokens_used, deadline)?;
         let has_attachments = !attachments.parts.is_empty();
         if routing.firm_settings.classifier_enabled
             && matches!(routing.user_mode, None | Some(UserRoutingMode::Automatico))
         {
-            let usage_now = live_usage(&routing.usage, tokens_used);
-            match Box::pin(agent_routing::classify_prompt(
+            Box::pin(classify_prompt_stage(
                 provider,
+                run,
                 prompt,
                 has_attachments,
-                &routing.firm_settings,
-                &usage_now,
+                routing,
+                tokens_used,
             ))
-            .await
-            {
-                Ok(outcome) => {
-                    let fallback_used = did_fallback(outcome.decision.tier, &outcome.completion);
-                    let _ = Box::pin(record_agent_message(
-                        run.firm_id,
-                        run.session_id,
-                        run.id,
-                        None,
-                        "classifier",
-                        &RoutingPurpose::Classificador.as_str(),
-                        &outcome.decision,
-                        fallback_used,
-                        outcome.latency_ms,
-                        &outcome.completion,
-                        None,
-                        tokens_used,
-                    ))
-                    .await;
-                    routing.classified_complexity = Some(outcome.complexity);
-                }
-                Err(failure) => {
-                    let finish_reason = if matches!(failure.error, LlmError::Timeout | LlmError::CallBudgetExceeded) {
-                        "timeout"
-                    } else {
-                        "error"
-                    };
-                    let _ = Box::pin(record_failed_agent_message(
-                        run.firm_id,
-                        run.session_id,
-                        run.id,
-                        None,
-                        "classifier",
-                        &RoutingPurpose::Classificador.as_str(),
-                        &failure.decision,
-                        failure.latency_ms,
-                        finish_reason,
-                        None,
-                    ))
-                    .await;
-                }
-            }
+            .await;
         }
 
         let user_msg = match linked_case_id {
             Some(id) => format!("Processo vinculado: ID {id}\nSolicitação: {prompt}"),
             None => format!("Solicitação: {prompt}"),
         };
-        let features = RoutingFeatures {
-            estimated_input_chars: user_msg.len(),
-            has_attachments,
-            tool_steps_used: 0,
-            retry_count: 0,
-            user_mode: routing.user_mode,
-            is_read_only: routing.is_read_only,
-            classified_complexity: routing.classified_complexity,
-            ..Default::default()
-        };
         let purpose = RoutingPurpose::Orquestrador;
-        let usage_now = live_usage(&routing.usage, tokens_used);
-        let decision = agent_routing::select(&purpose, &features, &routing.firm_settings, &usage_now)
-            .map_err(|blocked| blocked.error_code().to_string())?;
-
-        let system_prompt = "Você é o orquestrador do Assistente jurídico do ActaZ. Divida a solicitação em 1 a 4 \
-        subtarefas paralelas usando apenas os tipos: `processo`, `prazos`, `financeiro`, `documentos`. \
-        Responda exclusivamente em JSON válido no formato {\"subtasks\":[{\"agent_type\":\"...\",\"objective\":\"...\"}]}.";
-
-        let request = CompletionRequest {
-            tier: decision.tier,
-            turns: vec![
-                AgentTurn::Message(AgentMessage::text(MessageRole::System, system_prompt)),
-                AgentTurn::Message(build_user_message(user_msg, &attachments.parts)),
-            ],
-            tools: Vec::new(),
-            options: CompletionOptions {
-                response_mime_type: Some("application/json".to_string()),
-                response_schema: Some(json!({
-                    "type": "object",
-                    "properties": {
-                        "subtasks": {
-                            "type": "array",
-                            "items": {
-                                "type": "object",
-                                "properties": {
-                                    "agent_type": { "type": "string" },
-                                    "objective": { "type": "string" }
-                                },
-                                "required": ["agent_type", "objective"]
-                            }
-                        }
-                    },
-                    "required": ["subtasks"]
-                })),
-                ..Default::default()
-            },
+        let decision = select_stage_decision(&purpose, routing, tokens_used, user_msg.len(), has_attachments)?;
+        let request = orchestrator_request(decision.tier, user_msg, &attachments.parts);
+        let purpose_str = purpose.as_str();
+        let ctx = MessageCtx {
+            run,
+            subtask_id: None,
+            role: "orchestrator",
+            purpose: &purpose_str,
+            decision: &decision,
+            attachments_json: attachments.audit_json.clone(),
         };
+        let content = complete_stage(provider, &ctx, &request, remaining, tokens_used).await?;
 
-        let call_started = Instant::now();
-        let completion = match Box::pin(tokio::time::timeout(remaining, provider.complete(&request))).await {
-            Ok(Ok(c)) => c,
-            Ok(Err(_)) => {
-                let latency_ms = call_started.elapsed().as_millis() as i64;
-                let _ = Box::pin(record_failed_agent_message(
-                    run.firm_id,
-                    run.session_id,
-                    run.id,
-                    None,
-                    "orchestrator",
-                    &purpose.as_str(),
-                    &decision,
-                    latency_ms,
-                    "error",
-                    attachments.audit_json.clone(),
-                ))
-                .await;
-                return Err("provider_error".to_string());
-            }
-            Err(_) => {
-                let latency_ms = call_started.elapsed().as_millis() as i64;
-                let _ = Box::pin(record_failed_agent_message(
-                    run.firm_id,
-                    run.session_id,
-                    run.id,
-                    None,
-                    "orchestrator",
-                    &purpose.as_str(),
-                    &decision,
-                    latency_ms,
-                    "timeout",
-                    attachments.audit_json.clone(),
-                ))
-                .await;
-                return Err("time_budget_exceeded".to_string());
-            }
-        };
-        let latency_ms = call_started.elapsed().as_millis() as i64;
-        let fallback_used = did_fallback(decision.tier, &completion);
-
-        Box::pin(record_agent_message(
-            run.firm_id,
-            run.session_id,
-            run.id,
-            None,
-            "orchestrator",
-            &purpose.as_str(),
-            &decision,
-            fallback_used,
-            latency_ms,
-            &completion,
-            attachments.audit_json.clone(),
-            tokens_used,
-        ))
-        .await
-        .map_err(|_| "persistence_error".to_string())?;
-
-        let mut parsed = parse_plan(&completion.content, budgets.max_subtasks);
+        let mut parsed = parse_plan(&content, budgets.max_subtasks);
         if parsed.is_empty() {
             parsed.push(SubtaskPlan {
                 agent_type: SubagentType::Processo,
@@ -196,6 +60,80 @@ pub(super) fn run_orchestrator<'a>(
             });
         }
         Ok(parsed)
+    })
+}
+
+/// Runs the optional prompt classifier; its failure never aborts the run.
+async fn classify_prompt_stage(
+    provider: &dyn LlmProvider,
+    run: &AgentRun,
+    prompt: &str,
+    has_attachments: bool,
+    routing: &mut RunRoutingContext,
+    tokens_used: &AtomicU64,
+) {
+    let usage_now = live_usage(&routing.usage, tokens_used);
+    let classified =
+        agent_routing::classify_prompt(provider, prompt, has_attachments, &routing.firm_settings, &usage_now);
+    let purpose = RoutingPurpose::Classificador.as_str();
+    match Box::pin(classified).await {
+        Ok(outcome) => {
+            let ctx = classifier_ctx(run, &purpose, &outcome.decision);
+            let _ = Box::pin(ctx.record_completion(&outcome.completion, outcome.latency_ms, tokens_used)).await;
+            routing.classified_complexity = Some(outcome.complexity);
+        }
+        Err(failure) => {
+            let timed_out = matches!(failure.error, LlmError::Timeout | LlmError::CallBudgetExceeded);
+            let ctx = classifier_ctx(run, &purpose, &failure.decision);
+            let _ = Box::pin(ctx.record_failure(failure.latency_ms, if timed_out { "timeout" } else { "error" })).await;
+        }
+    }
+}
+
+fn classifier_ctx<'a>(run: &'a AgentRun, purpose: &'a str, decision: &'a RoutingDecision) -> MessageCtx<'a> {
+    MessageCtx {
+        run,
+        subtask_id: None,
+        role: "classifier",
+        purpose,
+        decision,
+        attachments_json: None,
+    }
+}
+
+fn orchestrator_request(tier: ModelTier, user_msg: String, attachment_parts: &[ContentPart]) -> CompletionRequest {
+    CompletionRequest {
+        tier,
+        turns: vec![
+            AgentTurn::Message(AgentMessage::text(MessageRole::System, ORCHESTRATOR_PROMPT)),
+            AgentTurn::Message(build_user_message(user_msg, attachment_parts)),
+        ],
+        tools: Vec::new(),
+        options: CompletionOptions {
+            response_mime_type: Some("application/json".to_string()),
+            response_schema: Some(plan_schema()),
+            ..Default::default()
+        },
+    }
+}
+
+fn plan_schema() -> serde_json::Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "subtasks": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "agent_type": { "type": "string" },
+                        "objective": { "type": "string" }
+                    },
+                    "required": ["agent_type", "objective"]
+                }
+            }
+        },
+        "required": ["subtasks"]
     })
 }
 

@@ -36,12 +36,14 @@ use crate::services::vault;
 use super::case_context::{CaseAccess, resolve_case};
 use super::registry::SubagentType;
 use super::tools::{
-    ToolCitation, execute_tool_with_mode_and_connector, read_only_tool_definitions_for, tool_definitions_for,
+    ToolCitation, ToolExecutionOutput, execute_tool_with_mode_and_connector, read_only_tool_definitions_for,
+    tool_definitions_for,
 };
 
 mod attachments;
 mod citations;
 mod lifecycle;
+mod messages;
 mod orchestrator;
 mod subtask;
 mod subtask_llm;
@@ -50,6 +52,7 @@ mod synthesis;
 use attachments::*;
 pub use citations::*;
 use lifecycle::*;
+use messages::*;
 use orchestrator::*;
 use subtask::*;
 use subtask_llm::*;
@@ -227,39 +230,20 @@ fn execute_run_with_budgets_and_connector<'a>(
             return Ok(run);
         };
         routing.is_read_only = !allow_proposals;
-        let semaphore = Arc::new(Semaphore::new(budgets.max_concurrent_subtasks.max(1)));
-        let futures: Vec<Pin<Box<dyn Future<Output = SubtaskOutcome> + Send + '_>>> = subtasks
-            .into_iter()
-            .map(|(subtask, item)| {
-                let permit_sem = semaphore.clone();
-                let tokens = tokens_used.clone();
-                let b = budgets.clone();
-                let ct = connector_transport.clone();
-                let r_ctx = routing.clone();
-                let run_ref = &run;
-                Box::pin(async move {
-                    let _permit = permit_sem.acquire().await.expect("semaphore open");
-                    run_subtask(
-                        provider,
-                        user,
-                        run_ref,
-                        subtask,
-                        item.agent_type,
-                        &item.objective,
-                        linked_case_id,
-                        allow_proposals,
-                        &b,
-                        &r_ctx,
-                        ct,
-                        &tokens,
-                        deadline,
-                    )
-                    .await
-                }) as Pin<Box<dyn Future<Output = SubtaskOutcome> + Send + '_>>
-            })
-            .collect();
-
+        let base = SubtaskBase {
+            provider,
+            user,
+            run: &run,
+            linked_case_id,
+            allow_proposals,
+            budgets: &budgets,
+            connector_transport,
+            tokens_used: &tokens_used,
+            deadline,
+        };
+        let futures = subtask_futures(&base, subtasks, &routing);
         let outcomes = join_all(futures).await;
+        drop(base);
 
         Box::pin(synthesize_and_finish(
             provider,
@@ -274,4 +258,50 @@ fn execute_run_with_budgets_and_connector<'a>(
         ))
         .await
     })
+}
+
+/// Run-wide inputs shared by every subagent of a run.
+struct SubtaskBase<'a> {
+    provider: &'a dyn LlmProvider,
+    user: &'a User,
+    run: &'a AgentRun,
+    linked_case_id: Option<i64>,
+    allow_proposals: bool,
+    budgets: &'a RuntimeBudgets,
+    connector_transport: Option<Arc<dyn crate::services::connectors::ConnectorTransport>>,
+    tokens_used: &'a Arc<AtomicU64>,
+    deadline: Instant,
+}
+
+type SubtaskFuture<'a> = Pin<Box<dyn Future<Output = SubtaskOutcome> + Send + 'a>>;
+
+/// One future per subtask, bounded by a shared semaphore of `max_concurrent_subtasks` permits.
+fn subtask_futures<'a>(
+    base: &'a SubtaskBase<'a>,
+    subtasks: Vec<(AgentSubtask, SubtaskPlan)>,
+    routing: &'a RunRoutingContext,
+) -> Vec<SubtaskFuture<'a>> {
+    let semaphore = Arc::new(Semaphore::new(base.budgets.max_concurrent_subtasks.max(1)));
+    subtasks
+        .into_iter()
+        .map(|(subtask, item)| {
+            let semaphore = semaphore.clone();
+            let env = SubtaskEnv {
+                provider: base.provider,
+                user: base.user,
+                run: base.run,
+                agent_type: item.agent_type,
+                linked_case_id: base.linked_case_id,
+                allow_proposals: base.allow_proposals,
+                budgets: base.budgets,
+                connector_transport: base.connector_transport.clone(),
+                run_tokens_used: base.tokens_used,
+                deadline: base.deadline,
+            };
+            Box::pin(async move {
+                let _permit = semaphore.acquire().await.expect("semaphore open");
+                run_subtask(env, subtask, &item.objective, routing).await
+            }) as SubtaskFuture<'a>
+        })
+        .collect()
 }

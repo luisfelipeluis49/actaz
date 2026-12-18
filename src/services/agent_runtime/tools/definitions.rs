@@ -1,0 +1,148 @@
+//! LLM-facing tool definitions (name, description, JSON schema) for the agent tools.
+
+use super::*;
+
+pub(super) fn tool_definition(name: &str) -> Option<ToolDefinition> {
+    let (description, parameters) = case_tool_spec(name)
+        .or_else(|| search_tool_spec(name))
+        .or_else(|| proposal_tool_spec(name))?;
+    Some(ToolDefinition { name: name.to_string(), description: description.to_string(), parameters })
+}
+
+fn case_id_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "legal_case_id": {
+                "type": "integer",
+                "description": "ID do processo no ERP"
+            }
+        },
+        "required": ["legal_case_id"]
+    })
+}
+
+fn case_tool_spec(name: &str) -> Option<(&'static str, Value)> {
+    let description = match name {
+        "get_case_summary" => "Lê o resumo cadastral de um processo visível ao usuário.",
+        "list_case_publications" => "Lista publicações/intimações recentes vinculadas ao processo.",
+        "list_case_deadlines" => {
+            "Lista prazos processuais e materiais já calculados deterministicamente pelo sistema."
+        }
+        "get_case_financial_summary" => {
+            "Lê resumo financeiro do processo (acordos de honorários, eventos e despesas)."
+        }
+        "list_case_documents" => "Lista apenas os metadados dos documentos do Cofre vinculados ao processo.",
+        "documentos_exigidos" => {
+            "Lista status e achados de validação dos documentos exigidos do processo (sem conteúdo de arquivos)."
+        }
+        _ => return None,
+    };
+    Some((description, case_id_schema()))
+}
+
+fn search_tool_spec(name: &str) -> Option<(&'static str, Value)> {
+    match name {
+        "buscar_documentos" => Some((
+            "Busca semântica em documentos do Cofre, processos, publicações e memória do escritório.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "description": "Consulta semântica" },
+                    "legal_case_id": { "type": "integer", "description": "ID opcional do processo" },
+                    "source_types": { "type": "array", "items": { "type": "string" } }
+                },
+                "required": ["query"]
+            }),
+        )),
+        "buscar_arquivos_externos" => Some((
+            "Busca arquivos externos no Microsoft 365 (OneDrive/SharePoint) conectados pelo usuário, retornando apenas metadados.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "description": "Termo de busca pelo nome do arquivo" },
+                    "drive_id": { "type": "string", "description": "ID opcional da biblioteca/drive" }
+                },
+                "required": ["query"]
+            }),
+        )),
+        _ => None,
+    }
+}
+
+fn proposal_tool_spec(name: &str) -> Option<(&'static str, Value)> {
+    match name {
+        "propose_case_task" => Some((
+            "Propõe a criação de uma tarefa/lembrete vinculada a um processo (requer aprovação humana).",
+            propose_case_task_schema(),
+        )),
+        "propose_vault_draft" => Some((
+            "Propõe salvar um rascunho de texto como documento no Cofre vinculado ao processo (requer aprovação humana).",
+            propose_vault_draft_schema(),
+        )),
+        "propose_firm_memory" => Some((
+            "Propõe uma nova entrada na Memória do Escritório (requer aprovação humana).",
+            propose_firm_memory_schema(),
+        )),
+        "propose_import_external_file" => Some((
+            "Propõe importar um arquivo externo do Microsoft 365 para o Cofre (requer aprovação humana).",
+            propose_import_external_file_schema(),
+        )),
+        _ => None,
+    }
+}
+
+fn propose_case_task_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "legal_case_id": { "type": "integer", "description": "ID do processo no ERP" },
+            "title": { "type": "string", "description": "Título da tarefa (até 255 caracteres)" },
+            "description": { "type": "string", "description": "Descrição opcional da tarefa" },
+            "priority": { "type": "string", "enum": ["low", "normal", "high"] },
+            "due_on": { "type": "string", "description": "Data prevista opcional (YYYY-MM-DD)" }
+        },
+        "required": ["legal_case_id", "title"]
+    })
+}
+
+fn propose_vault_draft_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "legal_case_id": { "type": "integer", "description": "ID do processo no ERP" },
+            "title": { "type": "string", "description": "Título do documento (até 255 caracteres)" },
+            "kind": { "type": "string", "enum": ["contract", "petition", "power_of_attorney", "evidence", "receipt", "other"] },
+            "content": { "type": "string", "description": "Texto integral do rascunho" }
+        },
+        "required": ["legal_case_id", "title", "content"]
+    })
+}
+
+fn propose_firm_memory_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "title": { "type": "string", "description": "Título da entrada (até 160 caracteres)" },
+            "content": { "type": "string", "description": "Conteúdo da entrada (até 4000 caracteres)" },
+            "scope": { "type": "string", "enum": ["firm", "personal"] },
+            "legal_case_id": { "type": "integer", "description": "ID opcional do processo relacionado" }
+        },
+        "required": ["title", "content"]
+    })
+}
+
+fn propose_import_external_file_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "drive_id": { "type": "string", "description": "ID do drive/biblioteca de origem" },
+            "item_id": { "type": "string", "description": "ID do arquivo na origem" },
+            "title": { "type": "string", "description": "Título no Cofre (até 255 caracteres)" },
+            "kind": { "type": "string", "enum": ["contract", "petition", "power_of_attorney", "evidence", "receipt", "other"] },
+            "legal_case_id": { "type": "integer", "description": "ID opcional do processo no ERP" },
+            "contact_id": { "type": "integer", "description": "ID opcional do contato no ERP" }
+        },
+        "required": ["drive_id", "item_id", "title"]
+    })
+}

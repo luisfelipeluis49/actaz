@@ -21,7 +21,8 @@ use crate::models::{
 use crate::services::agent_routing::{self, FirmMonthlyUsage, FirmRoutingSettings, RoutingFeatures, RoutingPurpose};
 use crate::services::agent_runtime::{CaseAccess, effective_erp_ai_enabled, resolve_case, resolve_case_for_portal};
 use crate::services::agents::{
-    AgentMessage, AgentTurn, CompletionOptions, CompletionRequest, ContentPart, LlmProvider, MessageRole,
+    AgentCompletion, AgentMessage, AgentTurn, CompletionOptions, CompletionRequest, ContentPart, LlmProvider,
+    MessageRole, ModelTier,
 };
 use crate::services::vault;
 
@@ -119,6 +120,48 @@ fn days_between(from: civil::Date, to: civil::Date) -> Option<i32> {
     Some(span.get_days())
 }
 
+const LEGIBILITY: [&str; 4] = ["ok", "poor", "unreadable", "indeterminado"];
+const HOLDER_MATCH: [&str; 3] = ["match", "mismatch", "indeterminado"];
+const COMPLETENESS: [&str; 3] = ["complete", "incomplete", "indeterminado"];
+const CONFIDENCE: [&str; 4] = ["high", "medium", "low", "indeterminado"];
+
+/// Model enum fields normalised to their allowed values.
+struct Normalized {
+    detected_kind: String,
+    legibility: String,
+    holder_name_matches: String,
+    completeness: String,
+    confidence: String,
+}
+
+impl Normalized {
+    fn from_output(output: &ModelValidationOutput) -> Self {
+        let field = |value: &str, allowed: &[&str]| normalize_enum(value, allowed, "indeterminado").to_string();
+        Self {
+            detected_kind: field(&output.detected_kind, &DETECTED_KINDS),
+            legibility: field(&output.legibility, &LEGIBILITY),
+            holder_name_matches: field(&output.holder_name_matches, &HOLDER_MATCH),
+            completeness: field(&output.completeness, &COMPLETENESS),
+            confidence: field(&output.confidence, &CONFIDENCE),
+        }
+    }
+
+    fn needs_attention(
+        &self,
+        kind_matches: Option<bool>,
+        within_max_age: Option<bool>,
+        max_age_days: Option<i32>,
+    ) -> bool {
+        kind_matches != Some(true)
+            || within_max_age == Some(false)
+            || (max_age_days.is_some() && within_max_age.is_none())
+            || self.legibility != "ok"
+            || self.holder_name_matches != "match"
+            || self.completeness != "complete"
+            || matches!(self.confidence.as_str(), "low" | "indeterminado")
+    }
+}
+
 /// Evaluates model output deterministically in Rust (AGENTS.md §5.5).
 pub fn evaluate_findings(
     expected_kind: &str,
@@ -126,32 +169,7 @@ pub fn evaluate_findings(
     output: &ModelValidationOutput,
     today: civil::Date,
 ) -> DeterministicEvaluation {
-    let detected_kind = normalize_enum(&output.detected_kind, &DETECTED_KINDS, "indeterminado").to_string();
-    let legibility = normalize_enum(
-        &output.legibility,
-        &["ok", "poor", "unreadable", "indeterminado"],
-        "indeterminado",
-    )
-    .to_string();
-    let holder_name_matches = normalize_enum(
-        &output.holder_name_matches,
-        &["match", "mismatch", "indeterminado"],
-        "indeterminado",
-    )
-    .to_string();
-    let completeness = normalize_enum(
-        &output.completeness,
-        &["complete", "incomplete", "indeterminado"],
-        "indeterminado",
-    )
-    .to_string();
-    let confidence = normalize_enum(
-        &output.confidence,
-        &["high", "medium", "low", "indeterminado"],
-        "indeterminado",
-    )
-    .to_string();
-
+    let n = Normalized::from_output(output);
     let mut issues: Vec<String> = output
         .issues
         .iter()
@@ -160,137 +178,129 @@ pub fn evaluate_findings(
         .take(MAX_ISSUES)
         .collect();
 
-    let kind_matches = if detected_kind == "indeterminado" {
-        push_unique(
-            &mut issues,
-            "Tipo de documento não pôde ser identificado com segurança.".to_string(),
-        );
-        None
-    } else {
-        let matches = detected_kind == expected_kind;
-        if !matches {
-            push_unique(
-                &mut issues,
-                format!(
-                    "Tipo de documento divergente: identificado como {} (esperado: {}).",
-                    expected_kind_label_pt(&detected_kind),
-                    expected_kind_label_pt(expected_kind),
-                ),
-            );
-        }
-        Some(matches)
-    };
-
+    let kind_matches = check_kind(&mut issues, &n.detected_kind, expected_kind);
     let detected_issue_date = parse_optional_date(output.detected_issue_date.as_deref());
     let detected_expiry_date = parse_optional_date(output.detected_expiry_date.as_deref());
-
     let age_days = detected_issue_date.and_then(|issued| days_between(issued, today));
-    let future_issue_date = age_days.is_some_and(|days| days < 0);
-    if future_issue_date {
-        push_unique(&mut issues, "Data de emissão posterior à data atual.".to_string());
-    }
+    let within_max_age = check_age(&mut issues, age_days, detected_expiry_date, max_age_days, today);
+    push_quality_issues(&mut issues, &n);
 
-    let mut expired = false;
-    if let Some(expiry) = detected_expiry_date
-        && expiry < today
-    {
-        expired = true;
-        push_unique(&mut issues, format!("Documento vencido em {}.", format_date_br(expiry)));
-    }
-
-    let within_max_age = if expired || future_issue_date {
-        Some(false)
-    } else if let Some(max_days) = max_age_days {
-        match age_days {
-            Some(days) => {
-                let ok = days <= max_days;
-                if !ok {
-                    push_unique(
-                        &mut issues,
-                        format!("Documento emitido há {days} dias, acima do limite de {max_days} dias."),
-                    );
-                }
-                Some(ok)
-            }
-            None => {
-                push_unique(
-                    &mut issues,
-                    format!("Não foi possível verificar a data de emissão para o limite de {max_days} dias."),
-                );
-                None
-            }
-        }
-    } else if detected_expiry_date.is_some() {
-        Some(true)
-    } else {
-        None
-    };
-
-    match legibility.as_str() {
-        "poor" => push_unique(
-            &mut issues,
-            "Legibilidade baixa; recomenda-se conferência manual.".to_string(),
-        ),
-        "unreadable" => push_unique(&mut issues, "Documento ilegível.".to_string()),
-        "indeterminado" => push_unique(&mut issues, "Legibilidade não pôde ser determinada.".to_string()),
-        _ => {}
-    }
-
-    match holder_name_matches.as_str() {
-        "mismatch" => push_unique(&mut issues, "Nome do titular diverge do contato vinculado.".to_string()),
-        "indeterminado" => push_unique(
-            &mut issues,
-            "Não foi possível confirmar se o titular corresponde ao contato.".to_string(),
-        ),
-        _ => {}
-    }
-
-    match completeness.as_str() {
-        "incomplete" => push_unique(
-            &mut issues,
-            "Documento aparenta estar incompleto ou cortado.".to_string(),
-        ),
-        "indeterminado" => push_unique(&mut issues, "Completude do documento indeterminada.".to_string()),
-        _ => {}
-    }
-
-    let needs_attention = kind_matches != Some(true)
-        || within_max_age == Some(false)
-        || (max_age_days.is_some() && within_max_age.is_none())
-        || legibility != "ok"
-        || holder_name_matches != "match"
-        || completeness != "complete"
-        || matches!(confidence.as_str(), "low" | "indeterminado")
-        || !issues.is_empty();
-
+    let needs_attention = n.needs_attention(kind_matches, within_max_age, max_age_days) || !issues.is_empty();
     let outcome = if needs_attention { "requer_atencao" } else { "ok" };
-
     issues.truncate(MAX_ISSUES);
-
-    let summary = if output.summary.trim().is_empty() {
-        if outcome == "ok" {
-            "Documento compatível com os critérios exigidos; aguarda confirmação da equipe.".to_string()
-        } else {
-            "Documento requer atenção da equipe antes da aprovação.".to_string()
-        }
-    } else {
-        truncate_chars(&output.summary, MAX_SUMMARY_CHARS)
-    };
+    let summary = summarize(&output.summary, outcome);
 
     DeterministicEvaluation {
         outcome,
-        detected_kind,
+        detected_kind: n.detected_kind,
         kind_matches,
-        legibility,
+        legibility: n.legibility,
         detected_issue_date,
         detected_expiry_date,
         age_days,
         within_max_age,
-        holder_name_matches,
-        completeness,
-        confidence,
+        holder_name_matches: n.holder_name_matches,
+        completeness: n.completeness,
+        confidence: n.confidence,
         issues,
         summary,
+    }
+}
+
+fn check_kind(issues: &mut Vec<String>, detected_kind: &str, expected_kind: &str) -> Option<bool> {
+    if detected_kind == "indeterminado" {
+        push_unique(
+            issues,
+            "Tipo de documento não pôde ser identificado com segurança.".to_string(),
+        );
+        return None;
+    }
+    let matches = detected_kind == expected_kind;
+    if !matches {
+        push_unique(
+            issues,
+            format!(
+                "Tipo de documento divergente: identificado como {} (esperado: {}).",
+                expected_kind_label_pt(detected_kind),
+                expected_kind_label_pt(expected_kind),
+            ),
+        );
+    }
+    Some(matches)
+}
+
+/// Flags future issue dates, expiry and age limits; returns whether the document is within its max age.
+fn check_age(
+    issues: &mut Vec<String>,
+    age_days: Option<i32>,
+    expiry: Option<civil::Date>,
+    max_age_days: Option<i32>,
+    today: civil::Date,
+) -> Option<bool> {
+    let future_issue_date = age_days.is_some_and(|days| days < 0);
+    if future_issue_date {
+        push_unique(issues, "Data de emissão posterior à data atual.".to_string());
+    }
+    let expired = expiry.filter(|&expiry| expiry < today);
+    if let Some(expiry) = expired {
+        push_unique(issues, format!("Documento vencido em {}.", format_date_br(expiry)));
+    }
+    if expired.is_some() || future_issue_date {
+        return Some(false);
+    }
+    let Some(max_days) = max_age_days else {
+        return expiry.map(|_| true);
+    };
+    let Some(days) = age_days else {
+        push_unique(
+            issues,
+            format!("Não foi possível verificar a data de emissão para o limite de {max_days} dias."),
+        );
+        return None;
+    };
+    let within = days <= max_days;
+    if !within {
+        push_unique(
+            issues,
+            format!("Documento emitido há {days} dias, acima do limite de {max_days} dias."),
+        );
+    }
+    Some(within)
+}
+
+fn push_quality_issues(issues: &mut Vec<String>, n: &Normalized) {
+    match n.legibility.as_str() {
+        "poor" => push_unique(
+            issues,
+            "Legibilidade baixa; recomenda-se conferência manual.".to_string(),
+        ),
+        "unreadable" => push_unique(issues, "Documento ilegível.".to_string()),
+        "indeterminado" => push_unique(issues, "Legibilidade não pôde ser determinada.".to_string()),
+        _ => {}
+    }
+    match n.holder_name_matches.as_str() {
+        "mismatch" => push_unique(issues, "Nome do titular diverge do contato vinculado.".to_string()),
+        "indeterminado" => push_unique(
+            issues,
+            "Não foi possível confirmar se o titular corresponde ao contato.".to_string(),
+        ),
+        _ => {}
+    }
+    match n.completeness.as_str() {
+        "incomplete" => push_unique(issues, "Documento aparenta estar incompleto ou cortado.".to_string()),
+        "indeterminado" => push_unique(issues, "Completude do documento indeterminada.".to_string()),
+        _ => {}
+    }
+}
+
+fn summarize(model_summary: &str, outcome: &str) -> String {
+    if !model_summary.trim().is_empty() {
+        return truncate_chars(model_summary, MAX_SUMMARY_CHARS);
+    }
+    if outcome == "ok" {
+        "Documento compatível com os critérios exigidos; aguarda confirmação da equipe.".to_string()
+    } else {
+        "Documento requer atenção da equipe antes da aprovação.".to_string()
     }
 }
 
