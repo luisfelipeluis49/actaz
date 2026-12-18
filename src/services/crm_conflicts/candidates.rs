@@ -79,15 +79,32 @@ pub(super) async fn candidate_page(
     limit: i64,
 ) -> laravel::Result<Vec<Candidate>> {
     match source {
-        Source::FormerLead => query!(
-            "SELECT id, NULL::bigint AS contact_id, NULL::text AS name, NULL::text AS name_key,
+        Source::FormerLead => former_leads(firm_id, cursor, limit).await,
+        Source::FormerLeadOpponent => former_lead_opponents(firm_id, cursor, limit).await,
+        Source::FormerClient => former_clients(firm_id, cursor, limit).await,
+        Source::FormerClientOpponent => former_client_opponents(firm_id, cursor, limit).await,
+        Source::Contact => contacts(firm_id, contact_id, cursor, limit).await,
+        Source::LeadOpponent => lead_opponents(firm_id, contact_id, cursor, limit).await,
+        Source::CaseOpponent => case_opponents(firm_id, cursor, limit).await,
+        Source::CaseClient => case_clients(firm_id, contact_id, cursor, limit).await,
+    }
+}
+
+async fn former_leads(firm_id: i64, cursor: i64, limit: i64) -> laravel::Result<Vec<Candidate>> {
+    query!(
+        "SELECT id, NULL::bigint AS contact_id, NULL::text AS name, NULL::text AS name_key,
                     subject_document_index AS document_index, false AS sealed, NULL::text AS sealed_text,
                     false AS is_client, subject_name AS former_name
              FROM crm_conflict_records WHERE firm_id = {firm_id} AND kind = 'ex_lead'
                AND id > {cursor} ORDER BY id LIMIT {limit}"
-        ),
-        Source::FormerLeadOpponent => query!(
-            "SELECT r.id, NULL::bigint AS contact_id, NULL::text AS name, p.value->>'name_key' AS name_key,
+    )
+    .select_as()
+    .await
+}
+
+async fn former_lead_opponents(firm_id: i64, cursor: i64, limit: i64) -> laravel::Result<Vec<Candidate>> {
+    query!(
+        "SELECT r.id, NULL::bigint AS contact_id, NULL::text AS name, p.value->>'name_key' AS name_key,
                     p.value->>'document_index' AS document_index, false AS sealed, NULL::text AS sealed_text,
                     false AS is_client, NULL::text AS former_name
              FROM (SELECT id, opposing_parties FROM crm_conflict_records
@@ -96,16 +113,26 @@ pub(super) async fn candidate_page(
                    ORDER BY id LIMIT {limit}) r
              CROSS JOIN LATERAL jsonb_array_elements(r.opposing_parties) p
              ORDER BY r.id"
-        ),
-        Source::FormerClient => query!(
-            "SELECT id, NULL::bigint AS contact_id, NULL::text AS name, NULL::text AS name_key,
+    )
+    .select_as()
+    .await
+}
+
+async fn former_clients(firm_id: i64, cursor: i64, limit: i64) -> laravel::Result<Vec<Candidate>> {
+    query!(
+        "SELECT id, NULL::bigint AS contact_id, NULL::text AS name, NULL::text AS name_key,
                     subject_document_index AS document_index, false AS sealed, NULL::text AS sealed_text,
                     false AS is_client, subject_name AS former_name
              FROM crm_conflict_records WHERE firm_id = {firm_id} AND kind = 'ex_cliente'
                AND id > {cursor} ORDER BY id LIMIT {limit}"
-        ),
-        Source::FormerClientOpponent => query!(
-            "SELECT r.id, NULL::bigint AS contact_id, NULL::text AS name, p.value->>'name_key' AS name_key,
+    )
+    .select_as()
+    .await
+}
+
+async fn former_client_opponents(firm_id: i64, cursor: i64, limit: i64) -> laravel::Result<Vec<Candidate>> {
+    query!(
+        "SELECT r.id, NULL::bigint AS contact_id, NULL::text AS name, p.value->>'name_key' AS name_key,
                     p.value->>'document_index' AS document_index, false AS sealed, NULL::text AS sealed_text,
                     false AS is_client, NULL::text AS former_name
              FROM (SELECT id, opposing_parties FROM crm_conflict_records
@@ -113,8 +140,13 @@ pub(super) async fn candidate_page(
                      AND jsonb_array_length(opposing_parties) > 0 ORDER BY id LIMIT {limit}) r
              CROSS JOIN LATERAL jsonb_array_elements(r.opposing_parties) p
              ORDER BY r.id"
-        ),
-        Source::Contact => query!(
+    )
+    .select_as()
+    .await
+}
+
+async fn contacts(firm_id: i64, contact_id: i64, cursor: i64, limit: i64) -> laravel::Result<Vec<Candidate>> {
+    query!(
             "SELECT c.id, c.id AS contact_id, c.name, NULL::text AS name_key, NULL::text AS document_index,
                     false AS sealed, NULL::text AS sealed_text, NULL::text AS former_name, c.contact_type = 'client' AS is_client
              FROM contacts c
@@ -126,30 +158,44 @@ pub(super) async fn candidate_page(
                  ))
              )
              ORDER BY c.id LIMIT {limit}"
-        ),
-        Source::LeadOpponent => query!(
-            "SELECT p.id, NULL::bigint AS contact_id, p.name, p.name_key, p.document_index,
+        )
+    .select_as()
+    .await
+}
+
+async fn lead_opponents(firm_id: i64, contact_id: i64, cursor: i64, limit: i64) -> laravel::Result<Vec<Candidate>> {
+    query!(
+        "SELECT p.id, NULL::bigint AS contact_id, p.name, p.name_key, p.document_index,
                     false AS sealed, NULL::text AS sealed_text, NULL::text AS former_name, false AS is_client
              FROM opportunity_opposing_parties p
              JOIN opportunities o ON o.firm_id = p.firm_id AND o.id = p.opportunity_id
              WHERE p.firm_id = {firm_id} AND p.id > {cursor} AND o.contact_id <> {contact_id}
              ORDER BY p.id LIMIT {limit}"
-        ),
-        Source::CaseOpponent => query!(
+    )
+    .select_as()
+    .await
+}
+
+async fn case_opponents(firm_id: i64, cursor: i64, limit: i64) -> laravel::Result<Vec<Candidate>> {
+    query!(
             "SELECT id, NULL::bigint AS contact_id, opposing_party AS name, NULL::text AS name_key,
                     NULL::text AS document_index, is_sealed AS sealed, sealed_text, NULL::text AS former_name, false AS is_client
              FROM legal_cases
              WHERE firm_id = {firm_id} AND id > {cursor} AND (opposing_party IS NOT NULL OR is_sealed)
              ORDER BY id LIMIT {limit}"
-        ),
-        Source::CaseClient => query!(
-            "SELECT lc.id, lc.contact_id, c.name, NULL::text AS name_key, NULL::text AS document_index,
+        )
+    .select_as()
+    .await
+}
+
+async fn case_clients(firm_id: i64, contact_id: i64, cursor: i64, limit: i64) -> laravel::Result<Vec<Candidate>> {
+    query!(
+        "SELECT lc.id, lc.contact_id, c.name, NULL::text AS name_key, NULL::text AS document_index,
                     lc.is_sealed AS sealed, NULL::text AS sealed_text, NULL::text AS former_name, false AS is_client
              FROM legal_cases lc JOIN contacts c ON c.firm_id = lc.firm_id AND c.id = lc.contact_id
              WHERE lc.firm_id = {firm_id} AND lc.id > {cursor} AND c.id <> {contact_id} AND c.anonymized_at IS NULL
              ORDER BY lc.id LIMIT {limit}"
-        ),
-    }
+    )
     .select_as()
     .await
 }
