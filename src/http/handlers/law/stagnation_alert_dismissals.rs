@@ -27,6 +27,24 @@ pub struct DismissalInput {
     pub dismissed_until: Option<civil::Date>,
 }
 
+fn validate_return_date(until: civil::Date) -> laravel::Result<()> {
+    let today = sao_paulo_date(laravel::now().timestamp())?;
+    let days = days_between(today, until);
+    if days <= 0 {
+        return Err(invalid(
+            "dismissed_until",
+            "A data de retorno deve ser posterior a hoje.",
+        ));
+    }
+    if days > MAX_SNOOZE_DAYS {
+        return Err(invalid(
+            "dismissed_until",
+            "A data de retorno deve estar em até 730 dias.",
+        ));
+    }
+    Ok(())
+}
+
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<i64>,
@@ -40,20 +58,7 @@ pub async fn store(
         return Err(invalid("reason", "Este alerta já foi descartado ou resolvido."));
     }
     if let Some(until) = input.dismissed_until {
-        let today = sao_paulo_date(laravel::now().timestamp())?;
-        let days = days_between(today, until);
-        if days <= 0 {
-            return Err(invalid(
-                "dismissed_until",
-                "A data de retorno deve ser posterior a hoje.",
-            ));
-        }
-        if days > MAX_SNOOZE_DAYS {
-            return Err(invalid(
-                "dismissed_until",
-                "A data de retorno deve estar em até 730 dias.",
-            ));
-        }
+        validate_return_date(until)?;
     }
 
     update!(alert {

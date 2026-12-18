@@ -71,6 +71,20 @@ pub struct DashboardSummary {
     top: Vec<AlertRow>,
 }
 
+fn filtered_alerts(user: &User, firm_id: i64, filters: &AlertFilters) -> laravel::db::Builder<StagnationAlert> {
+    let mut query = visible_alerts(user.id, firm_id).filter(StagnationAlert::status.eq(status_of(filters)));
+    if filters.scope == "mine" {
+        query = query.filter(StagnationAlert::responsible_user_id.eq(user.id));
+    }
+    if let Some(area) = filters.practice_area.as_deref() {
+        let in_area = LegalCase::query()
+            .filter(LegalCase::firm_id.eq(firm_id) & LegalCase::practice_area.eq(area))
+            .select_column(LegalCase::id);
+        query = query.filter(StagnationAlert::legal_case_id.is_in(in_area));
+    }
+    query
+}
+
 pub async fn index(
     Authenticated(user): Authenticated<User>,
     Query(filters): Query<AlertFilters>,
@@ -78,16 +92,7 @@ pub async fn index(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(StagnationAlertPolicy::view_any, ctx.firm.id).await?;
 
-    let mut query = visible_alerts(user.id, ctx.firm.id).filter(StagnationAlert::status.eq(status_of(&filters)));
-    if filters.scope == "mine" {
-        query = query.filter(StagnationAlert::responsible_user_id.eq(user.id));
-    }
-    if let Some(area) = filters.practice_area.as_deref() {
-        let in_area = LegalCase::query()
-            .filter(LegalCase::firm_id.eq(ctx.firm.id) & LegalCase::practice_area.eq(area))
-            .select_column(LegalCase::id);
-        query = query.filter(StagnationAlert::legal_case_id.is_in(in_area));
-    }
+    let query = filtered_alerts(&user, ctx.firm.id, &filters);
 
     let page = query
         .order_by(StagnationAlert::days_without_movement.desc())
@@ -159,47 +164,57 @@ fn status_of(filters: &AlertFilters) -> &'static str {
 
 /// Rows for alerts already limited to visible cases; titles and numbers come from `LegalCase::text()`.
 async fn rows_for(user: &User, firm_id: i64, alerts: &[StagnationAlert]) -> laravel::Result<Vec<AlertRow>> {
-    let case_ids: Vec<i64> = alerts.iter().map(|a| a.legal_case_id).collect();
-    let cases: HashMap<i64, LegalCase> = LegalCase::query()
-        .filter(LegalCase::id.is_in(case_ids) & LegalCase::visible_to(user.id, firm_id))
-        .get()
-        .await?
-        .into_iter()
-        .map(|c| (c.id, c))
-        .collect();
-    let user_ids: Vec<i64> = alerts.iter().filter_map(|a| a.responsible_user_id).collect();
-    let names: HashMap<i64, String> = User::query()
-        .filter(User::id.is_in(user_ids))
-        .get()
-        .await?
-        .into_iter()
-        .map(|u| (u.id, u.name))
-        .collect();
+    let cases = load_cases(user, firm_id, alerts).await?;
+    let names = load_names(alerts).await?;
     let can_manage = has_permission(user.id, firm_id, CASES_MANAGE_PERMISSION).await;
 
     Ok(alerts
         .iter()
         .map(|alert| {
-            let case = cases.get(&alert.legal_case_id);
-            let text = case.map(LegalCase::text).unwrap_or_default();
-            AlertRow {
-                id: alert.id,
-                legal_case_id: alert.legal_case_id,
-                case_title: text.title,
-                case_number: text.case_number,
-                practice_area: case.and_then(|c| c.practice_area.clone()),
-                responsible_name: alert.responsible_user_id.and_then(|id| names.get(&id).cloned()),
-                last_movement_on: alert.last_movement_on,
-                days_without_movement: alert.days_without_movement,
-                threshold_days: alert.threshold_days,
-                status: alert.status.clone(),
-                kind: alert.kind.clone(),
-                stage: alert.stage.clone(),
-                legal_date: alert.legal_date,
-                dismissed_reason: alert.dismissed_reason.clone(),
-                dismissed_until: alert.dismissed_until,
-                can_dismiss: alert.is_open() && (can_manage || alert.responsible_user_id == Some(user.id)),
-            }
+            let can_dismiss = alert.is_open() && (can_manage || alert.responsible_user_id == Some(user.id));
+            alert_row(alert, cases.get(&alert.legal_case_id), &names, can_dismiss)
         })
         .collect())
+}
+
+async fn load_cases(user: &User, firm_id: i64, alerts: &[StagnationAlert]) -> laravel::Result<HashMap<i64, LegalCase>> {
+    let case_ids: Vec<i64> = alerts.iter().map(|a| a.legal_case_id).collect();
+    let cases = LegalCase::query()
+        .filter(LegalCase::id.is_in(case_ids) & LegalCase::visible_to(user.id, firm_id))
+        .get()
+        .await?;
+    Ok(cases.into_iter().map(|c| (c.id, c)).collect())
+}
+
+async fn load_names(alerts: &[StagnationAlert]) -> laravel::Result<HashMap<i64, String>> {
+    let user_ids: Vec<i64> = alerts.iter().filter_map(|a| a.responsible_user_id).collect();
+    let users = User::query().filter(User::id.is_in(user_ids)).get().await?;
+    Ok(users.into_iter().map(|u| (u.id, u.name)).collect())
+}
+
+fn alert_row(
+    alert: &StagnationAlert,
+    case: Option<&LegalCase>,
+    names: &HashMap<i64, String>,
+    can_dismiss: bool,
+) -> AlertRow {
+    let text = case.map(LegalCase::text).unwrap_or_default();
+    AlertRow {
+        id: alert.id,
+        legal_case_id: alert.legal_case_id,
+        case_title: text.title,
+        case_number: text.case_number,
+        practice_area: case.and_then(|c| c.practice_area.clone()),
+        responsible_name: alert.responsible_user_id.and_then(|id| names.get(&id).cloned()),
+        last_movement_on: alert.last_movement_on,
+        days_without_movement: alert.days_without_movement,
+        threshold_days: alert.threshold_days,
+        status: alert.status.clone(),
+        kind: alert.kind.clone(),
+        stage: alert.stage.clone(),
+        legal_date: alert.legal_date,
+        dismissed_reason: alert.dismissed_reason.clone(),
+        dismissed_until: alert.dismissed_until,
+        can_dismiss,
+    }
 }
