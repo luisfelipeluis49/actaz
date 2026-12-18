@@ -11,7 +11,8 @@ SPEC = importlib.util.spec_from_file_location(
 guard = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(guard)
 
-BODY = "    let x = 1;\n" * 18
+LIMIT = guard.MAX_FN_LINES
+BODY = "    let x = 1;\n" * (LIMIT - 2)
 
 
 def rust_fn(name, extra=0):
@@ -30,7 +31,7 @@ class CounterTests(unittest.TestCase):
     def long_count(self, text, ext=".rs"):
         return guard.count_long_functions(text, ext)
 
-    def test_threshold_is_twenty_lines(self):
+    def test_threshold_is_the_limit(self):
         self.assertEqual(self.long_count(rust_fn("ok")), 0)
         self.assertEqual(self.long_count(long_rust_fn()), 1)
 
@@ -43,7 +44,7 @@ class CounterTests(unittest.TestCase):
         self.assertEqual(self.long_count(text), 1)
 
     def test_nested_braces_and_closures_stay_in_one_function(self):
-        body = "    let f = |v| {\n        if v { 1 } else { 2 }\n    };\n" * 7
+        body = "    let f = |v| {\n        if v { 1 } else { 2 }\n    };\n" * (LIMIT // 3)
         self.assertEqual(self.long_count("fn a() {\n" + body + "}\n"), 1)
 
     def test_declarations_without_body_are_skipped(self):
@@ -55,7 +56,7 @@ class CounterTests(unittest.TestCase):
         self.assertEqual(self.long_count(sig + BODY + "}\n"), 1)
 
     def test_typescript_function_and_arrow(self):
-        body = "  const a = 1;\n" * 19
+        body = "  const a = 1;\n" * (LIMIT - 1)
         fn = "function big(): { a: number } {\n" + body + "  return { a: 1 };\n}\n"
         arrow = "const Big = async (p: P): Promise<void> => {\n" + body + "  go();\n};\n"
         self.assertEqual(self.long_count(fn, ".ts"), 1)
@@ -67,6 +68,17 @@ class CounterTests(unittest.TestCase):
 
     def test_non_arrow_assignment_is_not_a_function(self):
         self.assertEqual(self.long_count("const a = (1 + 2) * 3;\n", ".ts"), 0)
+
+    def test_nesting_over_three_levels_is_deep(self):
+        three = "fn a() {\n    if x { for y in z { match y { _ => 1 } } }\n}\n"
+        four = "fn b() {\n    if x { for y in z { match y { _ => { 1 } } } }\n}\n"
+        self.assertEqual(guard.count_deep_functions(three, ".rs"), 0)
+        self.assertEqual(guard.count_deep_functions(four, ".rs"), 1)
+        self.assertEqual(guard.count_deep_functions(four, ".ts"), 0)
+
+    def test_braces_in_strings_do_not_nest(self):
+        text = 'fn a() {\n    let s = "{{{{{{";\n}\n'
+        self.assertEqual(guard.count_deep_functions(text, ".rs"), 0)
 
     def test_line_count(self):
         self.assertEqual(guard.count_lines("a\nb\n"), 2)
@@ -113,6 +125,14 @@ class CheckTests(unittest.TestCase):
 
     def test_fewer_long_functions_than_baseline_fails(self):
         out = self.problems({"a.rs": (50, 1)}, baseline({"a.rs": {"long_fns": 2}}))
+        self.assertTrue(out and out[0].startswith("STALE"))
+
+    def test_new_deep_function_fails(self):
+        out = self.problems({"a.rs": (50, 0, 1)}, baseline())
+        self.assertIn("nested over 3 levels", out[0])
+
+    def test_fewer_deep_functions_than_baseline_is_stale(self):
+        out = self.problems({"a.rs": (50, 0, 0)}, baseline({"a.rs": {"deep_fns": 1}}))
         self.assertTrue(out and out[0].startswith("STALE"))
 
     def test_deleted_file_entry_fails(self):
