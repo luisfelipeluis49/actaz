@@ -1,4 +1,4 @@
-use super::{PATH, account, category_id, member_id, setup};
+use super::{PATH, account, category_id, member_id, new_entry, setup};
 use app::http::handlers::erp::finance::csv_text_cell;
 use app::models::Firm;
 use app::services::finance;
@@ -13,27 +13,15 @@ async fn rule_21_fiscal_checks_and_defaults(_: Application) -> laravel::Result<(
     query!("UPDATE firms SET tax_regime = 'simples_nacional' WHERE id = {firm.id}")
         .update()
         .await?;
-    let simples = query!("SELECT revenue_recognition FROM firms WHERE id = {firm.id}")
-        .scalar::<String>()
-        .await?
-        .unwrap();
-    assert_eq!(simples, "caixa");
+    assert_eq!(revenue_recognition(firm.id).await?, "caixa");
     query!("UPDATE firms SET tax_regime = 'lucro_presumido' WHERE id = {firm.id}")
         .update()
         .await?;
-    let presumido = query!("SELECT revenue_recognition FROM firms WHERE id = {firm.id}")
-        .scalar::<String>()
-        .await?
-        .unwrap();
-    assert_eq!(presumido, "caixa");
+    assert_eq!(revenue_recognition(firm.id).await?, "caixa");
     query!("UPDATE firms SET tax_regime = 'lucro_real' WHERE id = {firm.id}")
         .update()
         .await?;
-    let default = query!("SELECT revenue_recognition FROM firms WHERE id = {firm.id}")
-        .scalar::<String>()
-        .await?
-        .unwrap();
-    assert_eq!(default, "competencia");
+    assert_eq!(revenue_recognition(firm.id).await?, "competencia");
 
     assert!(
         query!("UPDATE firms SET tax_regime = 'carne_leao' WHERE id = {firm.id}")
@@ -48,27 +36,35 @@ async fn rule_21_fiscal_checks_and_defaults(_: Application) -> laravel::Result<(
             .is_err()
     );
 
-    query!("UPDATE firms SET legal_form = 'autonomo_pf', tax_regime = 'carne_leao' WHERE id = {firm.id}")
+    assert_pf_fiscal_profile_is_locked(firm.id).await?;
+    Ok(())
+}
+
+async fn assert_pf_fiscal_profile_is_locked(firm_id: i64) -> laravel::Result<()> {
+    query!("UPDATE firms SET legal_form = 'autonomo_pf', tax_regime = 'carne_leao' WHERE id = {firm_id}")
         .update()
         .await?;
-    let locked = query!("SELECT revenue_recognition FROM firms WHERE id = {firm.id}")
-        .scalar::<String>()
-        .await?
-        .unwrap();
-    assert_eq!(locked, "caixa");
+    assert_eq!(revenue_recognition(firm_id).await?, "caixa");
     assert!(
-        query!("UPDATE firms SET revenue_recognition = 'competencia' WHERE id = {firm.id}")
+        query!("UPDATE firms SET revenue_recognition = 'competencia' WHERE id = {firm_id}")
             .update()
             .await
             .is_err()
     );
     assert!(
-        query!("UPDATE firms SET tax_regime = 'simples_nacional' WHERE id = {firm.id}")
+        query!("UPDATE firms SET tax_regime = 'simples_nacional' WHERE id = {firm_id}")
             .update()
             .await
             .is_err()
     );
     Ok(())
+}
+
+async fn revenue_recognition(firm_id: i64) -> laravel::Result<String> {
+    Ok(query!("SELECT revenue_recognition FROM firms WHERE id = {firm_id}")
+        .scalar::<String>()
+        .await?
+        .unwrap())
 }
 
 /// Rule 22 audit: activity metadata contains the entry kind and ids only, never cents or description text.
@@ -129,9 +125,15 @@ async fn rule_22_finance_settings_roll_back_when_audit_fails(_: Application) -> 
         initial_accounts
     );
 
+    assert_category_writes_roll_back(firm.id, invalid_actor).await?;
+    assert_profile_and_account_writes_roll_back(firm.id, invalid_actor).await?;
+    Ok(())
+}
+
+async fn assert_category_writes_roll_back(firm_id: i64, invalid_actor: i64) -> laravel::Result<()> {
     assert!(
         finance::create_category(
-            firm.id,
+            firm_id,
             "rollback_category",
             "Não deve persistir",
             "despesa",
@@ -142,17 +144,22 @@ async fn rule_22_finance_settings_roll_back_when_audit_fails(_: Application) -> 
     );
     assert!(
         !query!(
-            "SELECT EXISTS (SELECT 1 FROM finance_categories WHERE firm_id = {firm.id} AND code = 'rollback_category')"
+            "SELECT EXISTS (SELECT 1 FROM finance_categories WHERE firm_id = {firm_id} AND code = 'rollback_category')"
         )
         .scalar::<bool>()
         .await?
         .unwrap()
     );
 
-    let category = category_id(firm.id, "honorarios_contratuais").await?;
+    assert_category_update_rolls_back(firm_id, invalid_actor).await?;
+    Ok(())
+}
+
+async fn assert_category_update_rolls_back(firm_id: i64, invalid_actor: i64) -> laravel::Result<()> {
+    let category = category_id(firm_id, "honorarios_contratuais").await?;
     assert!(
         finance::update_category(
-            firm.id,
+            firm_id,
             category,
             "Nome não deve persistir",
             true,
@@ -163,16 +170,19 @@ async fn rule_22_finance_settings_roll_back_when_audit_fails(_: Application) -> 
         .is_err()
     );
     assert_eq!(
-        query!("SELECT name FROM finance_categories WHERE firm_id = {firm.id} AND id = {category}")
+        query!("SELECT name FROM finance_categories WHERE firm_id = {firm_id} AND id = {category}")
             .scalar::<String>()
             .await?
             .unwrap(),
         "Honorários contratuais"
     );
+    Ok(())
+}
 
+async fn assert_profile_and_account_writes_roll_back(firm_id: i64, invalid_actor: i64) -> laravel::Result<()> {
     assert!(
         finance::update_fiscal_profile(
-            firm.id,
+            firm_id,
             "sociedade_unipessoal",
             "simples_nacional",
             "caixa",
@@ -183,21 +193,21 @@ async fn rule_22_finance_settings_roll_back_when_audit_fails(_: Application) -> 
         .is_err()
     );
     assert_eq!(
-        query!("SELECT legal_form FROM firms WHERE id = {firm.id}")
+        query!("SELECT legal_form FROM firms WHERE id = {firm_id}")
             .scalar::<String>()
             .await?
             .unwrap(),
         "sociedade"
     );
 
-    let account_id = account(firm.id, "Conta com auditoria", 0).await?;
+    let account_id = account(firm_id, "Conta com auditoria", 0).await?;
     assert!(
-        finance::deactivate_account(firm.id, account_id, invalid_actor)
+        finance::deactivate_account(firm_id, account_id, invalid_actor)
             .await
             .is_err()
     );
     assert!(
-        query!("SELECT active FROM finance_accounts WHERE firm_id = {firm.id} AND id = {account_id}")
+        query!("SELECT active FROM finance_accounts WHERE firm_id = {firm_id} AND id = {account_id}")
             .scalar::<bool>()
             .await?
             .unwrap()
@@ -314,23 +324,8 @@ async fn rule_20_csv_formula_prefixes_are_neutralized(app: Application) -> larav
     let account_id = account(firm.id, "Conta CSV", 0).await?;
     let member = member_id(firm.id, admin.id).await?;
     let category_id = finance::create_category(firm.id, "formula", "=2+2", "receita", admin.id).await?;
-    finance::create_entry(
-        firm.id,
-        finance::NewEntry {
-            account_id,
-            category_id,
-            amount_cents: 100,
-            direction: "entrada",
-            occurred_on: "2027-04-01",
-            competence_month: "2027-04-01",
-            description: "CSV",
-            contact_id: None,
-            legal_case_id: None,
-            created_by: member,
-            audit_user_id: admin.id,
-        },
-    )
-    .await?;
+    let entry = new_entry(account_id, category_id, 100, "CSV", member, admin.id);
+    finance::create_entry(firm.id, entry).await?;
     let csv = app
         .get("/erp/financeiro/livro-caixa.csv?from=2027-04&until=2027-04")
         .acting_as(&admin)

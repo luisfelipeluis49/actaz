@@ -1,7 +1,19 @@
-use super::{account, category_id, direct_transfer_pair, direct_transfer_pair_with_group, member_id, setup};
+use super::{account, category_id, direct_transfer_pair, direct_transfer_pair_with_group, member_id, new_entry, setup};
 use app::services::finance;
 use laravel::db::{self, query};
 use laravel::testing::prelude::*;
+
+const MIXED_GROUP_REVERSAL_LEG_SQL: &str =
+    "INSERT INTO finance_entries (firm_id, account_id, category_id, amount_cents,
+    direction, occurred_on, competence_month, description, created_by,
+    reverses_entry_id, reversal_reason_encrypted, transfer_group_id)
+    VALUES ($1, $2, $3, 100, 'entrada', '2027-04-02', '2027-04-01', 'plain', $4,
+        $5, $6, $7::uuid)";
+
+const MIXED_GROUP_UNRELATED_LEG_SQL: &str =
+    "INSERT INTO finance_entries (firm_id, account_id, category_id, amount_cents,
+    direction, occurred_on, competence_month, description, created_by, transfer_group_id)
+    VALUES ($1, $2, $3, 100, 'saida', '2027-04-02', '2027-04-01', 'unrelated', $4, $5::uuid)";
 
 /// Rules 20 and 22: direct SQL cannot create an ungrouped transfer or an invalid transfer pair.
 #[laravel::test]
@@ -11,31 +23,7 @@ async fn rule_22_database_rejects_invalid_transfer_groups(_: Application) -> lar
     let to = account(firm.id, "Destino SQL", 0).await?;
     let member = member_id(firm.id, admin.id).await?;
     let transfer_category = category_id(firm.id, "transferencia_contas").await?;
-    assert!(
-        query!(
-            "INSERT INTO finance_entries (firm_id, account_id, category_id, amount_cents,
-        direction, occurred_on, competence_month, description, created_by)
-        VALUES ({firm.id}, {from}, {transfer_category}, 100, 'saida', '2027-04-01', '2027-04-01', 'plain', {member})"
-        )
-        .insert()
-        .await
-        .is_err()
-    );
-    assert!(
-        direct_transfer_pair(firm.id, [from, to], transfer_category, member, [100, 101], "entrada")
-            .await
-            .is_err()
-    );
-    assert!(
-        direct_transfer_pair(firm.id, [from, to], transfer_category, member, [100, 100], "saida")
-            .await
-            .is_err()
-    );
-    assert!(
-        direct_transfer_pair(firm.id, [from, from], transfer_category, member, [100, 100], "entrada")
-            .await
-            .is_err()
-    );
+    assert_invalid_direct_transfers_rejected(firm.id, [from, to], transfer_category, member).await;
 
     let group_id = finance::transfer(
         firm.id,
@@ -58,40 +46,72 @@ async fn rule_22_database_rejects_invalid_transfer_groups(_: Application) -> lar
     .scalar::<i64>()
     .await?
     .unwrap();
+    let ids = [from, to, transfer_category, member];
+    assert_mixed_group_reversal_rejected(firm.id, ids, original_leg).await?;
+    assert_incomplete_group_reversal_rejected(firm.id, ids, original_leg).await?;
+    Ok(())
+}
+
+async fn assert_invalid_direct_transfers_rejected(
+    firm_id: i64,
+    accounts: [i64; 2],
+    transfer_category: i64,
+    member: i64,
+) {
+    let [from, to] = accounts;
+    assert!(
+        query!(
+            "INSERT INTO finance_entries (firm_id, account_id, category_id, amount_cents,
+        direction, occurred_on, competence_month, description, created_by)
+        VALUES ({firm_id}, {from}, {transfer_category}, 100, 'saida', '2027-04-01', '2027-04-01', 'plain', {member})"
+        )
+        .insert()
+        .await
+        .is_err()
+    );
+    assert!(
+        direct_transfer_pair(firm_id, [from, to], transfer_category, member, [100, 101], "entrada")
+            .await
+            .is_err()
+    );
+    assert!(
+        direct_transfer_pair(firm_id, [from, to], transfer_category, member, [100, 100], "saida")
+            .await
+            .is_err()
+    );
+    assert!(
+        direct_transfer_pair(firm_id, [from, from], transfer_category, member, [100, 100], "entrada")
+            .await
+            .is_err()
+    );
+}
+
+async fn assert_mixed_group_reversal_rejected(firm_id: i64, ids: [i64; 4], original_leg: i64) -> laravel::Result<()> {
+    let [from, to, transfer_category, member] = ids;
     let mixed_group = query!("SELECT gen_random_uuid()::text")
         .scalar::<String>()
         .await?
         .unwrap();
     assert!(
         db::transaction(async |tx| {
-            tx.query(
-                "INSERT INTO finance_entries (firm_id, account_id, category_id, amount_cents,
-                direction, occurred_on, competence_month, description, created_by,
-                reverses_entry_id, reversal_reason_encrypted, transfer_group_id)
-                VALUES ($1, $2, $3, 100, 'entrada', '2027-04-02', '2027-04-01', 'plain', $4,
-                    $5, $6, $7::uuid)",
-            )
-            .bind(firm.id)
-            .bind(from)
-            .bind(transfer_category)
-            .bind(member)
-            .bind(original_leg)
-            .bind(laravel::crypt::encrypt_string("Estorno parcial")?)
-            .bind(&mixed_group)
-            .insert()
-            .await?;
-            tx.query(
-                "INSERT INTO finance_entries (firm_id, account_id, category_id, amount_cents,
-                direction, occurred_on, competence_month, description, created_by, transfer_group_id)
-                VALUES ($1, $2, $3, 100, 'saida', '2027-04-02', '2027-04-01', 'unrelated', $4, $5::uuid)",
-            )
-            .bind(firm.id)
-            .bind(to)
-            .bind(transfer_category)
-            .bind(member)
-            .bind(&mixed_group)
-            .insert()
-            .await?;
+            tx.query(MIXED_GROUP_REVERSAL_LEG_SQL)
+                .bind(firm_id)
+                .bind(from)
+                .bind(transfer_category)
+                .bind(member)
+                .bind(original_leg)
+                .bind(laravel::crypt::encrypt_string("Estorno parcial")?)
+                .bind(&mixed_group)
+                .insert()
+                .await?;
+            tx.query(MIXED_GROUP_UNRELATED_LEG_SQL)
+                .bind(firm_id)
+                .bind(to)
+                .bind(transfer_category)
+                .bind(member)
+                .bind(&mixed_group)
+                .insert()
+                .await?;
             tx.query("SET CONSTRAINTS finance_transfer_group_check, finance_reversal_check IMMEDIATE")
                 .statement()
                 .await?;
@@ -100,6 +120,15 @@ async fn rule_22_database_rejects_invalid_transfer_groups(_: Application) -> lar
         .await
         .is_err()
     );
+    Ok(())
+}
+
+async fn assert_incomplete_group_reversal_rejected(
+    firm_id: i64,
+    ids: [i64; 4],
+    original_leg: i64,
+) -> laravel::Result<()> {
+    let [from, _, transfer_category, member] = ids;
     assert!(
         db::transaction(async |tx| {
             tx.query(
@@ -109,7 +138,7 @@ async fn rule_22_database_rejects_invalid_transfer_groups(_: Application) -> lar
             VALUES ($1, $2, $3, 100, 'entrada', '2027-04-02', '2027-04-01', 'plain', $4,
                 $5, $6, gen_random_uuid())",
             )
-            .bind(firm.id)
+            .bind(firm_id)
             .bind(from)
             .bind(transfer_category)
             .bind(member)
@@ -172,23 +201,8 @@ async fn rule_22_database_rejects_mismatched_reversals(_: Application) -> larave
     let member = member_id(firm.id, admin.id).await?;
     let original_category = category_id(firm.id, "honorarios_contratuais").await?;
     let other_category = category_id(firm.id, "software").await?;
-    let original_id = finance::create_entry(
-        firm.id,
-        finance::NewEntry {
-            account_id: first,
-            category_id: original_category,
-            amount_cents: 5_000,
-            direction: "entrada",
-            occurred_on: "2027-04-01",
-            competence_month: "2027-04-01",
-            description: "Original",
-            contact_id: None,
-            legal_case_id: None,
-            created_by: member,
-            audit_user_id: admin.id,
-        },
-    )
-    .await?;
+    let original = new_entry(first, original_category, 5_000, "Original", member, admin.id);
+    let original_id = finance::create_entry(firm.id, original).await?;
     for (account_id, category_id, amount) in [
         (first, original_category, 4_999),
         (first, other_category, 5_000),
@@ -221,23 +235,9 @@ async fn rule_22_simultaneous_reversals_have_one_winner(_: Application) -> larav
     let (firm, admin, _, _, _) = setup().await?;
     let account_id = account(firm.id, "Conta concorrente", 0).await?;
     let member = member_id(firm.id, admin.id).await?;
-    let original = finance::create_entry(
-        firm.id,
-        finance::NewEntry {
-            account_id,
-            category_id: category_id(firm.id, "honorarios_contratuais").await?,
-            amount_cents: 3_300,
-            direction: "entrada",
-            occurred_on: "2027-04-01",
-            competence_month: "2027-04-01",
-            description: "Estorno concorrente",
-            contact_id: None,
-            legal_case_id: None,
-            created_by: member,
-            audit_user_id: admin.id,
-        },
-    )
-    .await?;
+    let category = category_id(firm.id, "honorarios_contratuais").await?;
+    let entry = new_entry(account_id, category, 3_300, "Estorno concorrente", member, admin.id);
+    let original = finance::create_entry(firm.id, entry).await?;
     let first = Box::pin(finance::reverse_entry(
         firm.id,
         original,
