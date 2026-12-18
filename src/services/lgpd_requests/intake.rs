@@ -337,6 +337,10 @@ async fn mark_identity_verified_in(
         return Err(revision_conflict());
     }
 
+    record_identity_verified(tx, action).await
+}
+
+async fn record_identity_verified(tx: &mut Transaction<'_>, action: &RequestAction) -> laravel::Result<()> {
     record_event_in(
         tx,
         action.firm_id,

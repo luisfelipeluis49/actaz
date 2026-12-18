@@ -452,6 +452,18 @@ pub async fn verify_integrity(firm_id: i64, document: &VaultDocument, actor_user
     .update()
     .await?;
 
+    log_integrity_check(firm_id, actor_user_id, document, ok).await?;
+
+    Ok(ok)
+}
+
+async fn log_integrity_check(
+    firm_id: i64,
+    actor_user_id: i64,
+    document: &VaultDocument,
+    ok: bool,
+) -> laravel::Result<()> {
+    let status = if ok { "ok" } else { "corrupted" };
     record_activity(
         Some(firm_id),
         Some(actor_user_id),
@@ -468,6 +480,5 @@ pub async fn verify_integrity(firm_id: i64, document: &VaultDocument, actor_user
         }),
     )
     .await?;
-
-    Ok(ok)
+    Ok(())
 }
