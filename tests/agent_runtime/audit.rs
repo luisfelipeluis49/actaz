@@ -116,7 +116,7 @@ async fn assert_admin_audit_view_logged(
     session: &AgentSession,
 ) -> laravel::Result<()> {
     let audit_html = app
-        .get(&format!("/erp/juridico/agentes/{}/auditoria", session.id))
+        .get(format!("/erp/juridico/agentes/{}/auditoria", session.id))
         .acting_as(admin)
         .await
         .assert_status(200)
@@ -320,14 +320,14 @@ async fn assert_export_logs(
 
 async fn assert_json_exports(app: &Application, json_url: &str, (owner, admin): (&User, &User), case_ref: &str) {
     // Owner JSON includes decrypted prompt and answer.
-    let owner_body = export_body(&app, json_url, owner).await;
+    let owner_body = export_body(app, json_url, owner).await;
     assert!(owner_body.contains("SEGREDO_PROMPT_DONO"));
     assert!(owner_body.contains("SEGREDO_RESPOSTA_DONO"));
     assert!(owner_body.contains("\"tier\": \"fast\""));
     assert!(owner_body.contains("\"latency_ms\": 12"));
 
     // Non-owner auditor JSON omits prompt and answer, and logs export.
-    let auditor_body = export_body(&app, json_url, admin).await;
+    let auditor_body = export_body(app, json_url, admin).await;
     assert!(!auditor_body.contains("SEGREDO_PROMPT_DONO"));
     assert!(!auditor_body.contains("SEGREDO_RESPOSTA_DONO"));
     assert!(auditor_body.contains("req-export-1"));

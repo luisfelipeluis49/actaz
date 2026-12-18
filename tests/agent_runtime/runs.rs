@@ -295,7 +295,7 @@ async fn assert_token_budget_fails_run(
     plan_json: &str,
 ) -> laravel::Result<()> {
     // Token budget exceeded stops the run cleanly.
-    let run_budget = queued_run(&session, admin.id, case_id, ("Teste orçamento tokens", 15)).await?;
+    let run_budget = queued_run(session, admin.id, case_id, ("Teste orçamento tokens", 15)).await?;
     let provider_budget = ScriptedProvider::new([
         completion(plan_json, vec![], 20, "b1"), // uses 20 > budget 15
     ]);
