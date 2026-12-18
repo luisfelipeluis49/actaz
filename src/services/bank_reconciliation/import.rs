@@ -89,13 +89,13 @@ async fn validate_import_tx(
     if !parsed.currency.eq_ignore_ascii_case("BRL") {
         return Err(invalid("statement", "O arquivo deve estar em BRL."));
     }
-    if let (Some(bank_id), Some(last4)) = (&parsed.bank_account_id, &account.1) {
-        if !bank_account_matches(bank_id, last4) {
-            return Err(invalid(
-                "statement",
-                "A conta informada no arquivo não corresponde à conta selecionada.",
-            ));
-        }
+    if let (Some(bank_id), Some(last4)) = (&parsed.bank_account_id, &account.1)
+        && !bank_account_matches(bank_id, last4)
+    {
+        return Err(invalid(
+            "statement",
+            "A conta informada no arquivo não corresponde à conta selecionada.",
+        ));
     }
     Ok(())
 }

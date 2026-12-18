@@ -25,7 +25,7 @@ async fn cancel_titles_tx(
     firm_id: i64,
     titles: [Option<i64>; 2],
     reason: &str,
-    encrypted_reason: &String,
+    encrypted_reason: &str,
     audit_user_id: i64,
 ) -> laravel::Result<()> {
     for title in titles.into_iter().flatten() {
