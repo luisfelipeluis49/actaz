@@ -82,31 +82,16 @@ pub async fn index(
     let can_manage = SignatureRequestPolicy::manage(&user, ctx.firm.id).await;
     let signing_enabled = signing::resolve_signer(&override_signer, &config)?.is_some();
 
-    let views = signing::views_for(&user, ctx.firm.id, can_manage, MAX_ROWS).await?;
-    let mut rows = Vec::with_capacity(views.len());
-    for view in views {
-        let open = !crate::models::signature::is_terminal(&view.request.status);
-        rows.push(row_dto(view, can_manage, open));
-    }
+    let rows = request_rows(&user, ctx.firm.id, can_manage).await?;
 
-    let selected = match filters.request {
-        Some(id) => rows.iter().find(|row| row.id == id).map(|row| row.id),
-        None => None,
-    };
+    let selected = filters
+        .request
+        .and_then(|id| rows.iter().find(|row| row.id == id).map(|row| row.id));
     let events = match selected {
         Some(id) => signing::events_for(ctx.firm.id, id).await?,
         None => Vec::new(),
     };
-
-    let documents: Vec<DocumentOption> = if can_manage {
-        signing::eligible_documents(&user, ctx.firm.id)
-            .await?
-            .into_iter()
-            .map(|(id, title)| DocumentOption { id, title })
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let documents = document_options(&user, ctx.firm.id, can_manage).await?;
 
     Ok(inertia::render(
         "Erp/Law/Assinaturas/Index",
@@ -124,6 +109,28 @@ pub async fn index(
     .without_ssr()
     .encrypt_history(true)
     .with_header("cache-control", "private, no-store"))
+}
+
+async fn request_rows(user: &User, firm_id: i64, can_manage: bool) -> laravel::Result<Vec<RequestRowDto>> {
+    let views = signing::views_for(user, firm_id, can_manage, MAX_ROWS).await?;
+    Ok(views
+        .into_iter()
+        .map(|view| {
+            let open = !crate::models::signature::is_terminal(&view.request.status);
+            row_dto(view, can_manage, open)
+        })
+        .collect())
+}
+
+async fn document_options(user: &User, firm_id: i64, can_manage: bool) -> laravel::Result<Vec<DocumentOption>> {
+    if !can_manage {
+        return Ok(Vec::new());
+    }
+    let documents = signing::eligible_documents(user, firm_id).await?;
+    Ok(documents
+        .into_iter()
+        .map(|(id, title)| DocumentOption { id, title })
+        .collect())
 }
 
 fn row_dto(view: signing::RequestView, can_manage: bool, open: bool) -> RequestRowDto {
@@ -149,33 +156,25 @@ fn row_dto(view: signing::RequestView, can_manage: bool, open: bool) -> RequestR
     }
 }
 
-pub async fn store(
-    Authenticated(user): Authenticated<User>,
-    Valid(input): Valid<SignatureRequestInput>,
-) -> laravel::Result<Redirect> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
-    user.authorize(SignatureRequestPolicy::manage, ctx.firm.id).await?;
-
-    let document_id = input
-        .vault_document_id
+/// A document the user cannot see, or one that is sigiloso, confidencial or in a sealed case, is a plain 404.
+async fn visible_document_id(user: &User, firm_id: i64, raw_id: &str) -> laravel::Result<i64> {
+    let document_id = raw_id
         .trim()
         .parse::<i64>()
         .map_err(|_| invalid("vault_document_id", "Selecione um documento."))?;
-    // A document the user cannot see, or one that is sigiloso, confidencial or in a sealed case, is a plain 404.
-    let visible = VaultDocument::query()
-        .filter(VaultDocument::firm_id.eq(ctx.firm.id) & VaultDocument::id.eq(document_id))
+    let document = VaultDocument::query()
+        .filter(VaultDocument::firm_id.eq(firm_id) & VaultDocument::id.eq(document_id))
         .first()
-        .await?;
-    let Some(document) = visible else {
-        return Err(laravel::abort(404));
-    };
-    if !document.is_visible_to(&user).await? {
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    if !document.is_visible_to(user).await? {
         return Err(laravel::abort(404));
     }
+    Ok(document_id)
+}
 
-    let parsed: Vec<(String, String)> = input
-        .signers
-        .lines()
+fn parse_signers(text: &str) -> laravel::Result<Vec<(String, String)>> {
+    text.lines()
         .map(str::trim)
         .filter(|line| !line.is_empty())
         .map(|line| match line.split_once('|') {
@@ -185,7 +184,18 @@ pub async fn store(
                 "Use o formato: Nome | email@dominio.com.br, uma linha por signatário.",
             )),
         })
-        .collect::<laravel::Result<_>>()?;
+        .collect()
+}
+
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<SignatureRequestInput>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(SignatureRequestPolicy::manage, ctx.firm.id).await?;
+
+    let document_id = visible_document_id(&user, ctx.firm.id, &input.vault_document_id).await?;
+    let parsed = parse_signers(&input.signers)?;
     let signers: Vec<NewSigner<'_>> = parsed
         .iter()
         .map(|(name, email)| NewSigner {
