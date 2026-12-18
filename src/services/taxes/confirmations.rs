@@ -1,0 +1,258 @@
+use laravel::db::{self, FromRow};
+use laravel::time::civil::Date;
+use serde::Serialize;
+use serde_json::{Value, json};
+
+use super::{SUBJECT_CONFIRMATION, cents_str};
+use super::{compute, current_month, profile};
+use crate::models::record_activity;
+
+#[derive(Clone, Debug, Serialize, FromRow)]
+pub struct ConfirmationRow {
+    pub id: i64,
+    pub sequence: i32,
+    pub period: String,
+    pub regime: String,
+    pub basis: String,
+    pub profile_revision: i64,
+    #[serde(with = "cents_str")]
+    pub gross_revenue_cents: i64,
+    #[serde(with = "cents_str")]
+    pub estimated_cents: i64,
+    #[serde(with = "cents_str")]
+    pub credits_cents: i64,
+    #[serde(with = "cents_str")]
+    pub net_due_cents: i64,
+    pub computed_sha256: String,
+    pub confirmed_by: Option<String>,
+    pub confirmed_at: String,
+}
+
+/// Snapshots of the month, newest first. Firm-scoped.
+pub async fn confirmations(firm_id: i64, month: Date) -> laravel::Result<Vec<ConfirmationRow>> {
+    let month = month.to_string();
+    db::query!(
+        "SELECT c.id, c.sequence, to_char(c.period_month, 'YYYY-MM') AS period, c.regime, c.basis,
+            c.profile_revision, c.gross_revenue_cents, c.estimated_cents, c.credits_cents, c.net_due_cents,
+            c.computed_sha256, COALESCE(u.name, c.confirmed_by_pseudonym) AS confirmed_by,
+            to_char(c.created_at AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') AS confirmed_at
+         FROM tax_period_confirmations c LEFT JOIN users u ON u.id = c.confirmed_by_user_id
+         WHERE c.firm_id = {firm_id} AND c.period_month = {month}::date ORDER BY c.sequence DESC"
+    )
+    .select_as::<ConfirmationRow>()
+    .await
+}
+
+/// One snapshot with its stored computation, or `None` for a missing or foreign one.
+pub async fn confirmation(firm_id: i64, id: i64) -> laravel::Result<Option<(ConfirmationRow, Value)>> {
+    let Some(row) = db::query!(
+        "SELECT c.id, c.sequence, to_char(c.period_month, 'YYYY-MM') AS period, c.regime, c.basis,
+            c.profile_revision, c.gross_revenue_cents, c.estimated_cents, c.credits_cents, c.net_due_cents,
+            c.computed_sha256, COALESCE(u.name, c.confirmed_by_pseudonym) AS confirmed_by,
+            to_char(c.created_at AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') AS confirmed_at
+         FROM tax_period_confirmations c LEFT JOIN users u ON u.id = c.confirmed_by_user_id
+         WHERE c.firm_id = {firm_id} AND c.id = {id}"
+    )
+    .select_as::<ConfirmationRow>()
+    .await?
+    .into_iter()
+    .next() else {
+        return Ok(None);
+    };
+    let computed =
+        db::query!("SELECT computed::text FROM tax_period_confirmations WHERE firm_id = {firm_id} AND id = {id}")
+            .scalar::<String>()
+            .await?
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .unwrap_or(Value::Null);
+    Ok(Some((row, computed)))
+}
+
+/// Marks the month as "conferido": stores what the member saw. The profile row is locked and its revision checked
+/// first, the month is recomputed in the same transaction, and a changed digest means the data moved under the member.
+pub async fn confirm(
+    firm_id: i64,
+    user_id: i64,
+    month: Date,
+    expected_profile_revision: i64,
+    expected_sha256: &str,
+) -> laravel::Result<i64> {
+    if month >= current_month()? {
+        return Err(laravel::abort_with(
+            422,
+            "O mês ainda não terminou. Só é possível conferir meses já encerrados.",
+        ));
+    }
+    profile(firm_id).await?;
+    db::transaction(async |tx| {
+        let revision = tx
+            .query("SELECT revision FROM firm_tax_profiles WHERE firm_id = $1 FOR UPDATE")
+            .bind(firm_id)
+            .scalar::<i64>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+        if revision != expected_profile_revision {
+            return Err(laravel::abort_with(
+                409,
+                "O perfil tributário foi alterado em outra aba. Recarregue a página e tente novamente.",
+            ));
+        }
+        let computation = compute(firm_id, month).await?;
+        if computation.digest() != expected_sha256 {
+            return Err(laravel::abort_with(
+                409,
+                "Os valores mudaram desde que você abriu a página. Recarregue e confira novamente.",
+            ));
+        }
+        let month_text = month.to_string();
+        let latest = tx
+            .query(
+                "SELECT sequence, computed_sha256 FROM tax_period_confirmations
+                 WHERE firm_id = $1 AND period_month = $2::date ORDER BY sequence DESC LIMIT 1",
+            )
+            .bind(firm_id)
+            .bind(&month_text)
+            .select_as::<(i32, String)>()
+            .await?
+            .into_iter()
+            .next();
+        if latest
+            .as_ref()
+            .is_some_and(|(_, digest)| *digest == computation.digest())
+        {
+            return Err(laravel::abort_with(
+                409,
+                "Este mês já foi conferido com estes mesmos valores.",
+            ));
+        }
+        let sequence = latest.map_or(1, |(sequence, _)| sequence + 1);
+        let computed = serde_json::to_string(&computation).map_err(|_| laravel::abort(500))?;
+        let id = tx
+            .query(
+                "INSERT INTO tax_period_confirmations (firm_id, period_month, sequence, regime, basis, rule_version,
+                    profile_revision, gross_revenue_cents, estimated_cents, credits_cents, net_due_cents, computed,
+                    computed_sha256, confirmed_by_user_id)
+                 VALUES ($1, $2::date, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14) RETURNING id",
+            )
+            .bind(firm_id)
+            .bind(&month_text)
+            .bind(sequence)
+            .bind(&computation.regime)
+            .bind(&computation.basis)
+            .bind(&computation.rule_version)
+            .bind(computation.profile_revision)
+            .bind(computation.gross_revenue_cents)
+            .bind(computation.estimated_cents)
+            .bind(computation.credits_applied_cents)
+            .bind(computation.net_due_cents)
+            .bind(&computed)
+            .bind(computation.digest())
+            .bind(user_id)
+            .scalar::<i64>()
+            .await?
+            .ok_or_else(|| laravel::abort(500))?;
+        record_activity(
+            Some(firm_id),
+            Some(user_id),
+            "tax.period.confirmed",
+            Some(SUBJECT_CONFIRMATION),
+            Some(id),
+            json!({"period": computation.period, "sequence": sequence}),
+        )
+        .await?;
+        Ok(id)
+    })
+    .await
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Export and member removal
+// ---------------------------------------------------------------------------------------------------------------------
+
+pub const TRIBUTE_LABELS: [(&str, &str); 7] = [
+    ("das", "DAS (Simples Nacional)"),
+    ("irpj", "IRPJ"),
+    ("irpj_adicional", "Adicional de IRPJ"),
+    ("csll", "CSLL"),
+    ("pis", "PIS"),
+    ("cofins", "COFINS"),
+    ("iss", "ISS"),
+];
+
+/// CSV of the month's computation, in cents. Every text cell goes through the formula-neutralising cell writer.
+pub async fn month_csv(firm_id: i64, month: Date) -> laravel::Result<(String, usize)> {
+    let computation = compute(firm_id, month).await?;
+    let latest = confirmations(firm_id, month).await?.into_iter().next();
+    let conferido = match &latest {
+        Some(row) if row.computed_sha256 == computation.digest() => format!("conferido #{}", row.sequence),
+        Some(row) => format!("alterado após conferência #{}", row.sequence),
+        None => "não conferido".to_owned(),
+    };
+    let cell = crate::services::export_guard::csv_cell;
+    let mut csv = String::from(
+        "periodo,regime,base_reconhecimento,tributo,base_centavos,aliquota_ppm,estimado_centavos,credito_retencoes_centavos,liquido_centavos,vencimento,situacao,aviso\r\n",
+    );
+    for line in &computation.lines {
+        let label = TRIBUTE_LABELS
+            .iter()
+            .find(|(code, _)| *code == line.tribute)
+            .map_or(line.tribute.as_str(), |(_, label)| *label);
+        csv.push_str(&format!(
+            "{},{},{},{},{},{},{},{},{},{},{},{}\r\n",
+            cell(&computation.period),
+            cell(&computation.regime),
+            cell(&computation.basis),
+            cell(label),
+            line.base_cents,
+            line.rate_ppm,
+            line.estimated_cents,
+            line.credit_cents,
+            line.net_due_cents,
+            cell(line.due_on.as_deref().unwrap_or("")),
+            cell(&conferido),
+            cell("estimativa — confirme com seu contador"),
+        ));
+    }
+    let rows = computation.lines.len();
+    Ok((csv, rows))
+}
+
+/// Member removal: the user id leaves the profile and the snapshots, which keep a pseudonym instead.
+pub async fn pseudonymize_member_in(firm_id: i64, user_id: i64, pseudonym: &str) -> laravel::Result<()> {
+    db::query!(
+        "UPDATE firm_tax_profiles SET updated_by_user_id = NULL WHERE firm_id = {firm_id} AND updated_by_user_id = {user_id}"
+    )
+    .update()
+    .await?;
+    db::query!(
+        "UPDATE tax_period_confirmations SET confirmed_by_user_id = NULL, confirmed_by_pseudonym = {pseudonym}
+         WHERE firm_id = {firm_id} AND confirmed_by_user_id = {user_id}"
+    )
+    .update()
+    .await?;
+    Ok(())
+}
+
+/// Parses a percentage typed by a member ("5", "2,5", "0.65") into basis points. At most two decimals, 0–100 %.
+pub fn parse_percent_bps(value: &str) -> Option<i32> {
+    let value = value.trim().trim_end_matches('%').trim().replace(',', ".");
+    let (whole, fraction) = value.split_once('.').unwrap_or((value.as_str(), ""));
+    if whole.is_empty()
+        || !whole.bytes().all(|byte| byte.is_ascii_digit())
+        || fraction.len() > 2
+        || !fraction.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    let fraction_bps = match fraction.len() {
+        0 => 0,
+        1 => fraction.parse::<i32>().ok()?.checked_mul(10)?,
+        _ => fraction.parse::<i32>().ok()?,
+    };
+    whole
+        .parse::<i32>()
+        .ok()?
+        .checked_mul(100)?
+        .checked_add(fraction_bps)
+        .filter(|bps| (0..=10_000).contains(bps))
+}

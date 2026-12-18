@@ -25,6 +25,15 @@ pub async fn seeded_user(email: &str) -> laravel::Result<User> {
         .expect("seeded user"))
 }
 
+/// A profile created by the demo seeder.
+pub async fn seeded_profile(name: &str) -> laravel::Result<Profile> {
+    Ok(Profile::query()
+        .filter(Profile::name.eq(name))
+        .first()
+        .await?
+        .expect("seeded profile"))
+}
+
 pub async fn add_member(firm: &Firm, user: &User, profile_id: i64) -> laravel::Result<()> {
     create!(FirmUser {
         firm_id: firm.id,

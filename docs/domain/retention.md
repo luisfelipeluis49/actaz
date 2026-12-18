@@ -4,11 +4,11 @@
   implemented as given (owner rule).
 - **Architecture:** [ADR 0019](../adr/0019-retention-and-erasure.md). Processing activities and their bases:
   [ropa.md](ropa.md).
-- **Code:** `src/services/retention.rs` (periods, purge, erasure decision), `src/services/member_removal.rs`,
-  `src/jobs/apply_retention.rs`, `src/http/handlers/adm/users.rs` (`destroy`),
+- **Code:** `src/services/retention/` (periods, purge, erasure decision), `src/services/member_removal.rs`,
+  `src/jobs/apply_retention.rs`, `src/http/handlers/adm/users/members.rs` (`destroy`),
   `src/http/handlers/law/{erasure_requests, secrecy_liftings, case_releases}.rs`, migrations
   `2026_12_04_000200` and `2026_12_04_000201`.
-- **Tests:** `tests/retention.rs` (each period, idempotency, the trigger), `tests/erasure.rs` (member removal,
+- **Tests:** `tests/retention/` (each period, idempotency, the trigger), `tests/erasure/` (member removal,
   erasure requests, lifting the secrecy).
 
 ## 1. Legal basis
