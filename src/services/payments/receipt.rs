@@ -2,7 +2,7 @@ use crate::services::finance;
 use laravel::db;
 use laravel::db::Transaction;
 
-use super::webhook::{Charge, Event, Hook, db_error, finish_inbox_tx};
+use super::webhook::{Charge, Event, Hook, db_error, finish_hook_tx};
 use super::{
     Connection, Credentials, PaymentProvider, ProviderCharge, create_reconciliation_task_tx, credentials,
     lock_firm_share_tx, lock_firm_update_tx, require_webhook_claim_tx, transition_charge_status_tx,
@@ -71,7 +71,7 @@ async fn mark_already_booked(hook: &Hook<'_>, charge: &Charge, provider_payment_
         require_webhook_claim_tx(tx, hook.inbox_id, hook.claim_token).await?;
         lock_firm_share_tx(tx, hook.firm_id).await?;
         transition_charge_status_tx(tx, hook.firm_id, charge.id, "recebido", Some(provider_payment_id), None).await?;
-        finish_inbox_tx(tx, hook, "processado", charge.id).await
+        finish_hook_tx(tx, hook, "processado", charge.id).await
     })
     .await
     .map_err(db_error)
@@ -289,5 +289,5 @@ async fn finish_settlement_tx(
         return create_unmatched_receipt_task_tx(tx, hook, charge, payment_id, late_after_cancellation).await;
     }
     transition_charge_status_tx(tx, hook.firm_id, charge.id, "recebido", Some(provider_charge_id), None).await?;
-    finish_inbox_tx(tx, hook, "processado", charge.id).await
+    finish_hook_tx(tx, hook, "processado", charge.id).await
 }

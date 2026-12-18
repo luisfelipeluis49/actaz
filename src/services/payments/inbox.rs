@@ -101,3 +101,15 @@ pub fn constant_time_token_eq(expected: &str, actual: &str) -> bool {
     actual_mac.update(actual.as_bytes());
     actual_mac.verify_slice(&expected_mac).is_ok()
 }
+
+pub(super) async fn finish_inbox_tx(
+    tx: &mut Transaction<'_>,
+    inbox_id: i64,
+    claim_token: &str,
+    status: &str,
+    charge_id: i64,
+) -> laravel::Result<()> {
+    tx.query("UPDATE payment_webhook_inbox SET status=$1,charge_id=$2,attempts=attempts+1,processed_at=now(),processing_lease_until=NULL,claim_token=NULL,last_error_code=NULL WHERE id=$3 AND claim_token=$4::uuid AND status='processando' AND processing_lease_until>now()")
+        .bind(status).bind(charge_id).bind(inbox_id).bind(claim_token).update().await?;
+    Ok(())
+}

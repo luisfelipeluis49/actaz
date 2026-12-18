@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use super::receipt::process_received;
 use super::{
-    Connection, PaymentProvider, create_refund_review_task, lock_firm_share_tx, record_webhook_result,
+    Connection, PaymentProvider, create_refund_review_task, finish_inbox_tx, lock_firm_share_tx, record_webhook_result,
     require_webhook_claim_tx, transition_charge_status_tx,
 };
 
@@ -91,15 +91,13 @@ impl<'a> Event<'a> {
     }
 }
 
-pub(super) async fn finish_inbox_tx(
+pub(super) async fn finish_hook_tx(
     tx: &mut Transaction<'_>,
     hook: &Hook<'_>,
     status: &str,
     charge_id: i64,
 ) -> laravel::Result<()> {
-    tx.query("UPDATE payment_webhook_inbox SET status=$1,charge_id=$2,attempts=attempts+1,processed_at=now(),processing_lease_until=NULL,claim_token=NULL,last_error_code=NULL WHERE id=$3 AND claim_token=$4::uuid AND status='processando' AND processing_lease_until>now()")
-        .bind(status).bind(charge_id).bind(hook.inbox_id).bind(hook.claim_token).update().await?;
-    Ok(())
+    finish_inbox_tx(tx, hook.inbox_id, hook.claim_token, status, charge_id).await
 }
 
 pub(super) async fn ignore_webhook(hook: &Hook<'_>) -> Result<(), String> {
@@ -203,7 +201,7 @@ async fn process_sandbox_event(hook: &Hook<'_>, event: &Event<'_>, charge: &Char
         } else {
             "ignorado"
         };
-        finish_inbox_tx(tx, hook, inbox_status, charge.id).await
+        finish_hook_tx(tx, hook, inbox_status, charge.id).await
     })
     .await
     .map_err(db_error)
@@ -214,7 +212,7 @@ async fn confirm_charge(hook: &Hook<'_>, event: &Event<'_>, charge: &Charge) -> 
         lock_firm_share_tx(tx, hook.firm_id).await?;
         require_webhook_claim_tx(tx, hook.inbox_id, hook.claim_token).await?;
         transition_charge_status_tx(tx, hook.firm_id, charge.id, "confirmado", event.charge_id, None).await?;
-        finish_inbox_tx(tx, hook, "processado", charge.id).await
+        finish_hook_tx(tx, hook, "processado", charge.id).await
     })
     .await
     .map_err(db_error)
