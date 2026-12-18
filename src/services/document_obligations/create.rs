@@ -78,8 +78,31 @@ pub(super) async fn log_event(
     Ok(())
 }
 
+/// Column values of a new obligation, with the title and notes already sealed.
+struct NewRow<'a> {
+    kind: &'a str,
+    legal_case_id: Option<i64>,
+    contact_id: Option<i64>,
+    vault_document_id: Option<i64>,
+    responsible_user_id: Option<i64>,
+    due_on: Date,
+    recurrence_kind: &'a str,
+    interval: Option<i32>,
+    ends_on: Option<Date>,
+    lead_days: String,
+    title_encrypted: String,
+    notes_encrypted: Option<String>,
+}
+
 /// Validates the input against the firm and inserts the obligation with its first `created` event.
 pub async fn create(firm_id: i64, actor_user_id: i64, input: NewObligation<'_>) -> laravel::Result<i64> {
+    let title = validate_new_obligation(firm_id, &input).await?;
+    let row = seal_new_obligation(&input, title)?;
+    db::transaction(async |_| insert_created_obligation(firm_id, actor_user_id, row).await).await
+}
+
+/// Checks the kind, title, notes, recurrence and firm links; returns the trimmed title.
+async fn validate_new_obligation<'a>(firm_id: i64, input: &NewObligation<'a>) -> laravel::Result<&'a str> {
     if !KINDS.contains(&input.kind) {
         return Err(invalid("kind", "Selecione um tipo de vencimento válido."));
     }
@@ -90,9 +113,13 @@ pub async fn create(firm_id: i64, actor_user_id: i64, input: NewObligation<'_>) 
     if input.notes.is_some_and(|notes| notes.chars().count() > 2000) {
         return Err(invalid("notes", "As observações devem ter até 2000 caracteres."));
     }
-    validate_recurrence(&input)?;
-    check_firm_links(firm_id, &input).await?;
+    validate_recurrence(input)?;
+    check_firm_links(firm_id, input).await?;
+    Ok(title)
+}
 
+/// Encrypts the title and notes (title first) and collects the other columns.
+fn seal_new_obligation<'a>(input: &NewObligation<'a>, title: &str) -> laravel::Result<NewRow<'a>> {
     let title_encrypted = laravel::crypt::encrypt_string(title)?;
     let notes_encrypted = input
         .notes
@@ -100,47 +127,67 @@ pub async fn create(firm_id: i64, actor_user_id: i64, input: NewObligation<'_>) 
         .filter(|n| !n.is_empty())
         .map(laravel::crypt::encrypt_string)
         .transpose()?;
-    let lead_days = input.lead_days.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
-    let recurrence_kind = input.recurrence_kind;
-    let interval = input.recurrence_interval_days;
-    let ends_on = input.recurrence_ends_on;
-    let due_on = input.due_on;
-    let (kind, legal_case_id, contact_id, vault_document_id, responsible_user_id) = (
-        input.kind,
-        input.legal_case_id,
-        input.contact_id,
-        input.vault_document_id,
-        input.responsible_user_id,
-    );
-    let id = db::transaction(async |_| {
-        let id = query!(
-            "INSERT INTO document_obligations
-                (firm_id, kind, title_encrypted, notes_encrypted, legal_case_id, contact_id, vault_document_id,
-                 due_on, series_start_on, occurrence_index, recurrence_kind, recurrence_interval_days,
-                 recurrence_ends_on, lead_days, responsible_user_id, status, created_by_user_id, updated_by_user_id)
-                VALUES ({firm_id}, {kind}, {title_encrypted}, {notes_encrypted}, {legal_case_id},
-                 {contact_id}, {vault_document_id}, {due_on}, {due_on}, 0, {recurrence_kind},
-                 {interval}, {ends_on}, {lead_days}, {responsible_user_id}, {STATUS_ABERTA},
-                 {actor_user_id}, {actor_user_id})
-                RETURNING id"
-        )
-        .scalar::<i64>()
-        .await?
-        .ok_or_else(|| laravel::abort(500))?;
-        log_event(firm_id, id, "created", None, Some(STATUS_ABERTA), actor_user_id, None).await?;
-        record_activity(
-            Some(firm_id),
-            Some(actor_user_id),
-            "document_obligation.created",
-            Some(SUBJECT_TYPE),
-            Some(id),
-            json!({ "kind": kind, "legal_case_id": legal_case_id, "vault_document_id": vault_document_id }),
-        )
-        .await?;
-        Ok::<_, laravel::Error>(id)
+    Ok(NewRow {
+        kind: input.kind,
+        legal_case_id: input.legal_case_id,
+        contact_id: input.contact_id,
+        vault_document_id: input.vault_document_id,
+        responsible_user_id: input.responsible_user_id,
+        due_on: input.due_on,
+        recurrence_kind: input.recurrence_kind,
+        interval: input.recurrence_interval_days,
+        ends_on: input.recurrence_ends_on,
+        lead_days: input.lead_days.iter().map(i64::to_string).collect::<Vec<_>>().join(","),
+        title_encrypted,
+        notes_encrypted,
     })
+}
+
+async fn insert_created_obligation(firm_id: i64, actor_user_id: i64, row: NewRow<'_>) -> laravel::Result<i64> {
+    let (kind, legal_case_id, vault_document_id) = (row.kind, row.legal_case_id, row.vault_document_id);
+    let id = insert_obligation_row(firm_id, actor_user_id, row).await?;
+    log_event(firm_id, id, "created", None, Some(STATUS_ABERTA), actor_user_id, None).await?;
+    record_activity(
+        Some(firm_id),
+        Some(actor_user_id),
+        "document_obligation.created",
+        Some(SUBJECT_TYPE),
+        Some(id),
+        json!({ "kind": kind, "legal_case_id": legal_case_id, "vault_document_id": vault_document_id }),
+    )
     .await?;
     Ok(id)
+}
+
+async fn insert_obligation_row(firm_id: i64, actor_user_id: i64, row: NewRow<'_>) -> laravel::Result<i64> {
+    let NewRow {
+        kind,
+        legal_case_id,
+        contact_id,
+        vault_document_id,
+        responsible_user_id,
+        due_on,
+        recurrence_kind,
+        interval,
+        ends_on,
+        lead_days,
+        title_encrypted,
+        notes_encrypted,
+    } = row;
+    query!(
+        "INSERT INTO document_obligations
+            (firm_id, kind, title_encrypted, notes_encrypted, legal_case_id, contact_id, vault_document_id,
+             due_on, series_start_on, occurrence_index, recurrence_kind, recurrence_interval_days,
+             recurrence_ends_on, lead_days, responsible_user_id, status, created_by_user_id, updated_by_user_id)
+            VALUES ({firm_id}, {kind}, {title_encrypted}, {notes_encrypted}, {legal_case_id},
+             {contact_id}, {vault_document_id}, {due_on}, {due_on}, 0, {recurrence_kind},
+             {interval}, {ends_on}, {lead_days}, {responsible_user_id}, {STATUS_ABERTA},
+             {actor_user_id}, {actor_user_id})
+            RETURNING id"
+    )
+    .scalar::<i64>()
+    .await?
+    .ok_or_else(|| laravel::abort(500))
 }
 
 fn validate_recurrence(input: &NewObligation<'_>) -> laravel::Result<()> {

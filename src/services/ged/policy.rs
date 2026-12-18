@@ -115,12 +115,8 @@ pub async fn firm_policies(firm_id: i64) -> laravel::Result<Vec<RetentionPolicyR
     Ok(out)
 }
 
-pub async fn upsert_retention_policy(
-    firm_id: i64,
-    actor_user_id: i64,
-    kind: &str,
-    retention_years: i32,
-) -> laravel::Result<()> {
+/// Checks the category and term, and returns the legal floor for the category.
+fn validate_retention_policy(kind: &str, retention_years: i32) -> laravel::Result<i32> {
     if !DOCUMENT_KINDS.contains(&kind) {
         return Err(field_error("document_kind", "Categoria de documento inválida."));
     }
@@ -134,6 +130,16 @@ pub async fn upsert_retention_policy(
     if retention_years > 100 {
         return Err(field_error("retention_years", "Informe um prazo de até 100 anos."));
     }
+    Ok(floor)
+}
+
+pub async fn upsert_retention_policy(
+    firm_id: i64,
+    actor_user_id: i64,
+    kind: &str,
+    retention_years: i32,
+) -> laravel::Result<()> {
+    let floor = validate_retention_policy(kind, retention_years)?;
 
     db::query!(
         "INSERT INTO vault_retention_policies (
@@ -218,19 +224,34 @@ pub async fn recompute_case_documents_retention_in(
 ) -> laravel::Result<()> {
     let is_final = FINAL_STATUSES.contains(&case_status) && closed_on.is_some();
     if !is_final {
-        tx.query(
-            "UPDATE vault_documents
-             SET retention_ends_on = NULL, updated_at = now()
-             WHERE firm_id = $1 AND legal_case_id = $2 AND erased_at IS NULL",
-        )
-        .bind(firm_id)
-        .bind(legal_case_id)
-        .update()
-        .await?;
-        return Ok(());
+        return clear_case_retention(tx, firm_id, legal_case_id).await;
     }
 
     let closed = closed_on.expect("checked is_some");
+    apply_case_retention(tx, firm_id, legal_case_id, closed).await
+}
+
+/// An open or reopened case clears the retention end date of its documents.
+async fn clear_case_retention(tx: &mut Transaction<'_>, firm_id: i64, legal_case_id: i64) -> laravel::Result<()> {
+    tx.query(
+        "UPDATE vault_documents
+         SET retention_ends_on = NULL, updated_at = now()
+         WHERE firm_id = $1 AND legal_case_id = $2 AND erased_at IS NULL",
+    )
+    .bind(firm_id)
+    .bind(legal_case_id)
+    .update()
+    .await?;
+    Ok(())
+}
+
+/// A closed case sets each archived or retained document's end date from its kind's policy.
+async fn apply_case_retention(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    legal_case_id: i64,
+    closed: civil::Date,
+) -> laravel::Result<()> {
     #[derive(FromRow)]
     struct CaseDoc {
         id: i64,
