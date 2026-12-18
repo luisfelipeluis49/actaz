@@ -69,6 +69,17 @@ class CounterTests(unittest.TestCase):
     def test_non_arrow_assignment_is_not_a_function(self):
         self.assertEqual(self.long_count("const a = (1 + 2) * 3;\n", ".ts"), 0)
 
+    def test_nesting_over_three_levels_is_deep(self):
+        three = "fn a() {\n    if x { for y in z { match y { _ => 1 } } }\n}\n"
+        four = "fn b() {\n    if x { for y in z { match y { _ => { 1 } } } }\n}\n"
+        self.assertEqual(guard.count_deep_functions(three, ".rs"), 0)
+        self.assertEqual(guard.count_deep_functions(four, ".rs"), 1)
+        self.assertEqual(guard.count_deep_functions(four, ".ts"), 0)
+
+    def test_braces_in_strings_do_not_nest(self):
+        text = 'fn a() {\n    let s = "{{{{{{";\n}\n'
+        self.assertEqual(guard.count_deep_functions(text, ".rs"), 0)
+
     def test_line_count(self):
         self.assertEqual(guard.count_lines("a\nb\n"), 2)
         self.assertEqual(guard.count_lines("a\nb"), 2)
@@ -114,6 +125,14 @@ class CheckTests(unittest.TestCase):
 
     def test_fewer_long_functions_than_baseline_fails(self):
         out = self.problems({"a.rs": (50, 1)}, baseline({"a.rs": {"long_fns": 2}}))
+        self.assertTrue(out and out[0].startswith("STALE"))
+
+    def test_new_deep_function_fails(self):
+        out = self.problems({"a.rs": (50, 0, 1)}, baseline())
+        self.assertIn("nested over 3 levels", out[0])
+
+    def test_fewer_deep_functions_than_baseline_is_stale(self):
+        out = self.problems({"a.rs": (50, 0, 0)}, baseline({"a.rs": {"deep_fns": 1}}))
         self.assertTrue(out and out[0].startswith("STALE"))
 
     def test_deleted_file_entry_fails(self):

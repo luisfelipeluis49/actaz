@@ -41,6 +41,8 @@ Dated log of product decisions made by the owner that the ADRs don't fully captu
 - The Go migration (M6.5, [#258](https://github.com/luisfelipeluis49/actaz/issues/258)) is reverted. ActaZ stays on Laravel for Rust. The Go work is kept at tag `go-final`; its M6.5 issues and PRs are closed as not planned.
 - The build-time problem that motivated it is solved in Rust instead: Cranelift for dev, tests and CI; LLVM only for milestone releases; kache; one integration test binary ([ADR 0077](adr/0077-cranelift-dev-builds-and-go-revert.md)).
 
-## 2026-12-18 — Function length limit raised to 40 lines
-- The Stylus function-length limit is 40 lines (was 20). The guard, AGENTS.md and the baseline use 40.
-- Next: refactor the remaining functions over 40 lines in `src/`, `tests/` and `database/` (TSX stays with M8, [#209](https://github.com/luisfelipeluis49/actaz/issues/209)).
+## 2026-12-18 — Function length 40 lines, nesting 3 levels
+- The Stylus function-length limit is 40 lines (was 20).
+- Rust nesting limit is 3 brace levels inside a function body (was a written 2-indent rule, unchecked). The guard now ratchets it.
+- `database/migrations/*` is exempt: applied migrations are history and are not refactored.
+- Next: drive `src/` and `tests/` to zero functions over 40 lines and zero over 3 levels, largest first. TSX stays with M8 ([#209](https://github.com/luisfelipeluis49/actaz/issues/209)).

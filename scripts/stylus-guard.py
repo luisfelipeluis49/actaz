@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stylus guard: file-size and function-length ratchet (AGENTS.md section 9).
+"""Stylus guard: file-size, function-length and nesting ratchet (AGENTS.md section 9).
 
 Usage:
     python3 scripts/stylus-guard.py            check (used by `make check` and CI)
@@ -7,7 +7,7 @@ Usage:
 
 Scope: src, tests, database (*.rs) and resources/js (*.ts, *.tsx). Python stdlib
 only, nothing is compiled. Limits: a file has at most 500 lines; a function has
-at most 40 lines. Existing violations are recorded in .stylus-baseline.json and
+at most 40 lines; a Rust function nests at most 3 levels. Existing violations are recorded in .stylus-baseline.json and
 may only shrink; new code must comply.
 
 Counting method (deterministic, text based, not a parser):
@@ -29,11 +29,14 @@ Counting method (deterministic, text based, not a parser):
     closing brace, inclusive; more than 40 is "long". Closures are part of
     their enclosing function. A nested named function is counted on its own and
     its lines also count toward the enclosing function.
+  * Nesting (Rust only): the deepest `{` inside a function body, where the
+    body's own braces are level 0. `if`, `for`, `match`, a match arm block, a
+    closure and a struct literal each add a level; more than 3 is "deep".
   * Test functions under tests/ are counted like any other function. They are
     only ratcheted: counts may not grow and new files must comply.
 
 Baseline (.stylus-baseline.json):
-  files:      path -> {"max_lines": N, "long_fns": M}. `max_lines` is present only
+  files:      path -> {"max_lines": N, "long_fns": M, "deep_fns": D}. `max_lines` is present only
               for files over 500 lines. A file not listed has caps 500 and 0.
   exemptions: path or glob -> reason. Exempt files are skipped entirely.
 
@@ -53,6 +56,8 @@ from pathlib import Path
 
 MAX_LINES = 500
 MAX_FN_LINES = 40
+MAX_DEPTH = 3
+COUNTERS = ("long_fns", "deep_fns")
 BASELINE_NAME = ".stylus-baseline.json"
 ROOTS = {"src": (".rs",), "tests": (".rs",), "database": (".rs",),
          "resources/js": (".ts", ".tsx")}
@@ -142,11 +147,16 @@ def ts_body_start(text, i):
         i = match_close(text, m.start(), "{")
 
 
-def rust_spans(text):
+def rust_bodies(text):
+    """(fn start, body `{` offset, end) for every Rust fn with a body."""
     for m in RUST_FN.finditer(text):
         body = rust_body_start(text, m.end())
         if body is not None:
-            yield m.start(), match_close(text, body, "{")
+            yield m.start(), body, match_close(text, body, "{")
+
+
+def rust_spans(text):
+    return ((start, end) for start, _, end in rust_bodies(text))
 
 
 def ts_function_spans(text):
@@ -194,9 +204,27 @@ def count_long_functions(text, ext):
     return long_count
 
 
+def max_depth(text, start, end):
+    """Deepest `{` level inside a body; the body's own braces are level 0."""
+    depth = deepest = 0
+    for m in PAIRS["{"].finditer(text, start, end):
+        depth += 1 if m.group() == "{" else -1
+        deepest = max(deepest, depth)
+    return deepest - 1
+
+
+def count_deep_functions(text, ext):
+    if ext != ".rs":
+        return 0
+    masked = mask(text, RUST_TOKENS)
+    return sum(max_depth(masked, body, end) > MAX_DEPTH
+               for _, body, end in rust_bodies(masked))
+
+
 def analyse(path):
     text = path.read_text(encoding="utf-8", errors="replace")
-    return count_lines(text), count_long_functions(text, path.suffix)
+    ext = path.suffix
+    return count_lines(text), count_long_functions(text, ext), count_deep_functions(text, ext)
 
 
 def scan_repo(root):
@@ -213,12 +241,21 @@ def is_exempt(path, exemptions):
     return any(fnmatch.fnmatchcase(path, pattern) for pattern in exemptions)
 
 
-def lower_entry(entry, lines, long_fns):
+def counts_of(value):
+    """Scan value (lines, long_fns[, deep_fns]) -> lines, {counter: n}."""
+    lines, *counts = value
+    counts += [0] * (len(COUNTERS) - len(counts))
+    return lines, dict(zip(COUNTERS, counts))
+
+
+def lower_entry(entry, value):
+    lines, counts = counts_of(value)
     lowered = {}
     if "max_lines" in entry and lines > MAX_LINES:
         lowered["max_lines"] = min(entry["max_lines"], lines)
-    if entry.get("long_fns", 0) and long_fns:
-        lowered["long_fns"] = min(entry["long_fns"], long_fns)
+    for key, n in counts.items():
+        if entry.get(key, 0) and n:
+            lowered[key] = min(entry[key], n)
     return lowered
 
 
@@ -227,45 +264,50 @@ def lower_baseline(baseline, scan):
     files = {}
     for path, entry in baseline["files"].items():
         if path in scan:
-            lowered = lower_entry(entry, *scan[path])
+            lowered = lower_entry(entry, scan[path])
             if lowered:
                 files[path] = lowered
     return {**baseline, "files": files}
 
 
-def file_violations(path, lines, long_fns, entry):
-    cap, fn_cap = entry.get("max_lines", MAX_LINES), entry.get("long_fns", 0)
+RULES = {"long_fns": (f"functions over {MAX_FN_LINES} lines", "long functions"),
+         "deep_fns": (f"functions nested over {MAX_DEPTH} levels", "deep functions")}
+
+
+def file_violations(path, lines, counts, entry):
+    cap = entry.get("max_lines", MAX_LINES)
     problems = []
     if lines > cap:
         problems.append(f"FAIL {path}: {lines} lines, cap is {cap}. Split the file "
                         "into modules (AGENTS.md section 9); never raise the cap.")
-    if long_fns > fn_cap:
-        problems.append(f"FAIL {path}: {long_fns} functions over {MAX_FN_LINES} lines, "
-                        f"allowed {fn_cap}. Split the new or grown function.")
+    for key, n in counts.items():
+        if n > entry.get(key, 0):
+            problems.append(f"FAIL {path}: {n} {RULES[key][0]}, allowed {entry.get(key, 0)}. "
+                            "Split the new or grown function.")
     return problems
 
 
-def stale_violations(path, lines, long_fns, entry):
+def stale_violations(path, lines, counts, entry):
     problems = []
     if "max_lines" in entry and lines <= MAX_LINES:
         problems.append(f"STALE {path}: now {lines} lines (<= {MAX_LINES}); drop max_lines.")
     elif "max_lines" in entry and entry["max_lines"] > lines:
         problems.append(f"STALE {path}: now {lines} lines, baseline says {entry['max_lines']}.")
-    if entry.get("long_fns", 0) > long_fns:
-        problems.append(f"STALE {path}: {long_fns} long functions, "
-                        f"baseline says {entry['long_fns']}.")
+    for key, n in counts.items():
+        if entry.get(key, 0) > n:
+            problems.append(f"STALE {path}: {n} {RULES[key][1]}, baseline says {entry[key]}.")
     return problems
 
 
 def check(scan, baseline):
     exempt, files = baseline["exemptions"], baseline["files"]
     problems = []
-    for path, (lines, long_fns) in sorted(scan.items()):
+    for path, value in sorted(scan.items()):
         if is_exempt(path, exempt):
             continue
-        entry = files.get(path, {})
-        problems += file_violations(path, lines, long_fns, entry)
-        problems += stale_violations(path, lines, long_fns, entry)
+        entry, (lines, counts) = files.get(path, {}), counts_of(value)
+        problems += file_violations(path, lines, counts, entry)
+        problems += stale_violations(path, lines, counts, entry)
     for path in sorted(set(files) - set(scan)):
         problems.append(f"STALE {path}: file no longer exists.")
     return problems
@@ -295,7 +337,7 @@ def load_baseline(path):
 
 
 def parse_args(argv):
-    parser = argparse.ArgumentParser(description="Stylus file-size and function-length ratchet.")
+    parser = argparse.ArgumentParser(description="Stylus file-size, function-length and nesting ratchet.")
     parser.add_argument("--root", default=str(Path(__file__).resolve().parent.parent))
     parser.add_argument("--update", action="store_true", help="lower baseline entries only")
     return parser.parse_args(argv)
