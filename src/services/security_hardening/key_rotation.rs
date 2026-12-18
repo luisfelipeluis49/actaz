@@ -5,10 +5,18 @@ use crate::models::{BreakGlassRequest, LgpdGovernanceRecord, SecurityIncident, S
 use crate::services::retention::with_erasure;
 
 pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
-    let mut rotated = 0u64;
+    let mut rotated = rotate_break_glass().await?;
+    rotated += rotate_two_factor().await?;
+    rotated += rotate_incidents().await?;
+    rotated += with_erasure(async || rotate_incident_events().await).await?;
+    rotated += rotate_governance_records().await?;
+    record_rotation().await?;
+    Ok(rotated)
+}
 
-    let bg_rows = BreakGlassRequest::query().get().await?;
-    for mut row in bg_rows {
+async fn rotate_break_glass() -> laravel::Result<u64> {
+    let mut rotated = 0u64;
+    for mut row in BreakGlassRequest::query().get().await? {
         let stale = row.justification_encrypted.uses_previous_key()
             || row
                 .decision_note_encrypted
@@ -26,9 +34,12 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
         .await?;
         rotated += 1;
     }
+    Ok(rotated)
+}
 
-    let tfa_rows = UserTwoFactor::query().get().await?;
-    for mut row in tfa_rows {
+async fn rotate_two_factor() -> laravel::Result<u64> {
+    let mut rotated = 0u64;
+    for mut row in UserTwoFactor::query().get().await? {
         let stale =
             row.totp_secret_encrypted.uses_previous_key() || row.recovery_codes_hashes_encrypted.uses_previous_key();
         if !stale {
@@ -43,9 +54,12 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
         .await?;
         rotated += 1;
     }
+    Ok(rotated)
+}
 
-    let inc_rows = SecurityIncident::query().get().await?;
-    for mut row in inc_rows {
+async fn rotate_incidents() -> laravel::Result<u64> {
+    let mut rotated = 0u64;
+    for mut row in SecurityIncident::query().get().await? {
         if !row.containment_measures_encrypted.uses_previous_key() {
             continue;
         }
@@ -56,32 +70,33 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
         .await?;
         rotated += 1;
     }
+    Ok(rotated)
+}
 
-    let event_rotated = with_erasure(async || {
-        let mut count = 0u64;
-        let rows = SecurityIncidentEvent::query()
-            .filter(SecurityIncidentEvent::summary_encrypted.is_not_null())
-            .get()
+async fn rotate_incident_events() -> laravel::Result<u64> {
+    let mut count = 0u64;
+    let rows = SecurityIncidentEvent::query()
+        .filter(SecurityIncidentEvent::summary_encrypted.is_not_null())
+        .get()
+        .await?;
+    for mut r in rows {
+        if let Some(enc) = r.summary_encrypted.as_ref()
+            && enc.uses_previous_key()
+        {
+            let text = enc.as_str().to_string();
+            update!(r {
+                summary_encrypted: Some(text),
+            })
             .await?;
-        for mut r in rows {
-            if let Some(enc) = r.summary_encrypted.as_ref()
-                && enc.uses_previous_key()
-            {
-                let text = enc.as_str().to_string();
-                update!(r {
-                    summary_encrypted: Some(text),
-                })
-                .await?;
-                count += 1;
-            }
+            count += 1;
         }
-        Ok(count)
-    })
-    .await?;
-    rotated += event_rotated;
+    }
+    Ok(count)
+}
 
-    let gov_rows = LgpdGovernanceRecord::query().get().await?;
-    for mut row in gov_rows {
+async fn rotate_governance_records() -> laravel::Result<u64> {
+    let mut rotated = 0u64;
+    for mut row in LgpdGovernanceRecord::query().get().await? {
         if !row.notes_encrypted.as_ref().is_some_and(|n| n.uses_previous_key()) {
             continue;
         }
@@ -89,7 +104,10 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
         update!(row { notes_encrypted: notes }).await?;
         rotated += 1;
     }
+    Ok(rotated)
+}
 
+async fn record_rotation() -> laravel::Result<()> {
     let now = laravel::now().timestamp();
     db::query!(
         "INSERT INTO firm_security_policies (firm_id, last_key_rotation_at, created_at, updated_at)
@@ -98,6 +116,5 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
     )
     .statement()
     .await?;
-
-    Ok(rotated)
+    Ok(())
 }
