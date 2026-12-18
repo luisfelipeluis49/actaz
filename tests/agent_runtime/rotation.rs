@@ -225,6 +225,34 @@ async fn append_only_trigger_blocks_plain_update_and_key_rotation_rewraps_all_fi
     assert_rows_rewrapped(&ids).await
 }
 
+/// The case's session tree no longer holds payloads, but the tool call row stays for audit.
+async fn assert_case_tree_scrubbed(ids: (i64, i64, i64, i64, i64)) -> laravel::Result<()> {
+    let (session_id, run_id, subtask_id, msg_id, tc_id) = ids;
+    assert_eq!(
+        AgentSession::find_or_fail(session_id).await?.title_encrypted.as_str(),
+        "[eliminado]"
+    );
+    let purged_run = AgentRun::find_or_fail(run_id).await?;
+    assert_eq!(purged_run.prompt_encrypted.as_str(), "[eliminado]");
+    assert!(purged_run.answer_encrypted.is_none());
+    assert!(purged_run.plan_json_encrypted.is_none());
+    assert!(purged_run.citations_json_encrypted.is_none());
+    let purged_subtask = AgentSubtask::find_or_fail(subtask_id).await?;
+    assert_eq!(purged_subtask.objective_encrypted.as_str(), "[eliminado]");
+    assert!(purged_subtask.output_encrypted.is_none());
+    assert_eq!(
+        AgentMessageRecord::find_or_fail(msg_id)
+            .await?
+            .content_encrypted
+            .as_str(),
+        "[eliminado]"
+    );
+    let purged_tc = AgentToolCall::find_or_fail(tc_id).await?;
+    assert_eq!(purged_tc.tool_name, "get_case_summary");
+    assert!(purged_tc.result_encrypted.is_none());
+    Ok(())
+}
+
 /// An archived case's session tree, scrubbed by `retention::purge_case`.
 async fn assert_case_purge_scrubs_tree(firm_id: i64, admin: &User) -> laravel::Result<()> {
     let archived_case = create!(LegalCase::factory() {
@@ -261,32 +289,7 @@ async fn assert_case_purge_scrubs_tree(firm_id: i64, admin: &User) -> laravel::R
     ))
     .await?;
 
-    assert_eq!(
-        AgentSession::find_or_fail(case_session.id)
-            .await?
-            .title_encrypted
-            .as_str(),
-        "[eliminado]"
-    );
-    let purged_run = AgentRun::find_or_fail(case_run.id).await?;
-    assert_eq!(purged_run.prompt_encrypted.as_str(), "[eliminado]");
-    assert!(purged_run.answer_encrypted.is_none());
-    assert!(purged_run.plan_json_encrypted.is_none());
-    assert!(purged_run.citations_json_encrypted.is_none());
-    let purged_subtask = AgentSubtask::find_or_fail(case_subtask.id).await?;
-    assert_eq!(purged_subtask.objective_encrypted.as_str(), "[eliminado]");
-    assert!(purged_subtask.output_encrypted.is_none());
-    assert_eq!(
-        AgentMessageRecord::find_or_fail(case_msg.id)
-            .await?
-            .content_encrypted
-            .as_str(),
-        "[eliminado]"
-    );
-    let purged_tc = AgentToolCall::find_or_fail(case_tc.id).await?;
-    assert_eq!(purged_tc.tool_name, "get_case_summary");
-    assert!(purged_tc.result_encrypted.is_none());
-    Ok(())
+    assert_case_tree_scrubbed((case_session.id, case_run.id, case_subtask.id, case_msg.id, case_tc.id)).await
 }
 
 /// A removed member's session tree is scrubbed by `member_removal::remove`.

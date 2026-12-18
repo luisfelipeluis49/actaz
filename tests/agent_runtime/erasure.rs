@@ -118,14 +118,19 @@ async fn assert_sealing_scrubs_unlinked_run(firm_id: i64, admin: &User) -> larav
     let text_before_seal = case_to_seal.text();
     case_to_seal.write_text(text_before_seal, true).await?;
 
-    let sealed_run = AgentRun::find_or_fail(unlinked_run.id).await?;
+    assert_sealed_rows(unlinked_session.id, unlinked_run.id, unlinked_msg.id).await?;
+    assert_single_tool_call_scrubbed(unlinked_run.id).await
+}
+
+async fn assert_sealed_rows(session_id: i64, run_id: i64, msg_id: i64) -> laravel::Result<()> {
+    let sealed_run = AgentRun::find_or_fail(run_id).await?;
     assert_eq!(sealed_run.prompt_encrypted.as_str(), "[sigiloso]");
     assert!(sealed_run.answer_encrypted.is_none());
-    let sealed_msg = AgentMessageRecord::find_or_fail(unlinked_msg.id).await?;
+    let sealed_msg = AgentMessageRecord::find_or_fail(msg_id).await?;
     assert_eq!(sealed_msg.content_encrypted.as_str(), "[sigiloso]");
-    let sealed_session = AgentSession::find_or_fail(unlinked_session.id).await?;
+    let sealed_session = AgentSession::find_or_fail(session_id).await?;
     assert_eq!(sealed_session.title_encrypted.as_str(), "[sigiloso]");
-    assert_single_tool_call_scrubbed(unlinked_run.id).await
+    Ok(())
 }
 
 async fn assert_tool_call_case_link_is_append_only(run_id: i64, case_id: i64) -> laravel::Result<()> {
@@ -196,6 +201,28 @@ async fn erasure_and_sealing_scrub_runs_that_touched_case_via_tool_calls(_: Appl
     assert_purge_scrubs_unlinked_run(firm.id, &admin).await
 }
 
+async fn seed_pending_proposal(
+    firm_id: i64,
+    (session, run, subtask): (&AgentSession, &AgentRun, &AgentSubtask),
+    case_id: i64,
+) -> laravel::Result<AgentProposal> {
+    create!(AgentProposal {
+        firm_id: firm_id,
+        session_id: session.id,
+        run_id: run.id,
+        subtask_id: subtask.id,
+        legal_case_id: Some(case_id),
+        agent_type: "processo".to_string(),
+        kind: "create_task".to_string(),
+        status: "pending".to_string(),
+        title_encrypted: "Título sensível do caso".to_string(),
+        payload_encrypted: "{\"title\":\"Dados pessoais\"}".to_string(),
+        created_at: laravel::now().timestamp(),
+        updated_at: laravel::now().timestamp(),
+    })
+    .await
+}
+
 #[laravel::test(app = app_with_gemini)]
 async fn case_erasure_scrubs_proposals_linked_directly_to_case_in_general_session(
     _: Application,
@@ -215,21 +242,7 @@ async fn case_erasure_scrubs_proposals_linked_directly_to_case_in_general_sessio
     let texts = ("Sessão geral", "Propor para o caso", None);
     let (session, run) = seed_general_run((firm.id, admin.id), texts, 0).await?;
     let subtask = seed_done_subtask(firm.id, run.id, "Propor", None).await?;
-    let proposal = create!(AgentProposal {
-        firm_id: firm.id,
-        session_id: session.id,
-        run_id: run.id,
-        subtask_id: subtask.id,
-        legal_case_id: Some(old_case.id),
-        agent_type: "processo".to_string(),
-        kind: "create_task".to_string(),
-        status: "pending".to_string(),
-        title_encrypted: "Título sensível do caso".to_string(),
-        payload_encrypted: "{\"title\":\"Dados pessoais\"}".to_string(),
-        created_at: laravel::now().timestamp(),
-        updated_at: laravel::now().timestamp(),
-    })
-    .await?;
+    let proposal = seed_pending_proposal(firm.id, (&session, &run, &subtask), old_case.id).await?;
 
     app::services::retention::purge_case(civil::date(2026, 12, 5), &old_case).await?;
 

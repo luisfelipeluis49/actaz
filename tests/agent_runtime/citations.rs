@@ -192,6 +192,14 @@ fn fabricated_citation_provider(case_id: i64) -> ScriptedProvider {
     ])
 }
 
+fn assert_only_real_citation_kept(finished: &AgentRun, case_id: i64) {
+    let stored: StoredCitations =
+        serde_json::from_str(finished.citations_json_encrypted.as_ref().unwrap().as_str()).unwrap();
+    assert_eq!(stored.citations.len(), 1);
+    assert_eq!(stored.citations[0].ref_key, format!("processo:{case_id}"));
+    assert_eq!(stored.fabricated_citations, vec!["prazo:999999".to_string()]);
+}
+
 #[laravel::test]
 async fn fabricated_citations_are_flagged_in_run_and_audit(app: Application) -> laravel::Result<()> {
     let (mut firm, admin, _) = setup_firm_and_admin().await?;
@@ -216,11 +224,7 @@ async fn fabricated_citations_are_flagged_in_run_and_audit(app: Application) -> 
     let finished = execute_run_with_budgets(&provider, &admin, run, RuntimeBudgets::default()).await?;
     assert_eq!(finished.status, "completed");
 
-    let stored: StoredCitations =
-        serde_json::from_str(finished.citations_json_encrypted.as_ref().unwrap().as_str()).unwrap();
-    assert_eq!(stored.citations.len(), 1);
-    assert_eq!(stored.citations[0].ref_key, format!("processo:{case_id}"));
-    assert_eq!(stored.fabricated_citations, vec!["prazo:999999".to_string()]);
+    assert_only_real_citation_kept(&finished, case_id);
 
     let json_url = format!(
         "/erp/juridico/agentes/{}/runs/{}/auditoria.json",
@@ -262,9 +266,14 @@ async fn seed_legacy_run(
         tokens_used: 40,
     })
     .await?;
+    seed_untagged_tool_call(firm_id, run.id, case_row.id).await?;
+    Ok((session, run))
+}
+
+async fn seed_untagged_tool_call(firm_id: i64, run_id: i64, case_id: i64) -> laravel::Result<()> {
     let subtask = create!(AgentSubtask {
         firm_id: firm_id,
-        run_id: run.id,
+        run_id: run_id,
         agent_type: "processo".to_string(),
         status: "done".to_string(),
         objective_encrypted: "Ler caso".to_string(),
@@ -274,17 +283,17 @@ async fn seed_legacy_run(
     .await?;
     create!(AgentToolCall {
         firm_id: firm_id,
-        run_id: run.id,
+        run_id: run_id,
         subtask_id: subtask.id,
         tool_name: "get_case_summary".to_string(),
-        argument_ids_json: json!({ "legal_case_id": case_row.id }).to_string(),
+        argument_ids_json: json!({ "legal_case_id": case_id }).to_string(),
         cited_refs_json: None,
         outcome: "ok".to_string(),
         result_encrypted: Some("{}".to_string()),
         created_at: laravel::now().timestamp(),
     })
     .await?;
-    Ok((session, run))
+    Ok(())
 }
 
 fn legacy_citations(case_id: i64) -> serde_json::Value {

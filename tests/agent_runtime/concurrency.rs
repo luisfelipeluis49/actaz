@@ -1,6 +1,6 @@
 use super::{ScriptedProvider, app_with_gemini, completion, disable_auto_run, enable_erp_ai, setup_firm_and_admin};
 use app::jobs::RunAgentSession;
-use app::models::{AgentProposal, AgentRun, AgentSession, AgentSubtask, LegalCase};
+use app::models::{AgentProposal, AgentRun, AgentSession, AgentSubtask, Firm, LegalCase, User};
 use app::services::agent_runtime::RuntimeLlmOverride;
 use app::services::agents::ToolCall;
 use laravel::model::create;
@@ -51,23 +51,16 @@ async fn assert_single_subtask_and_proposal(run_id: i64) -> laravel::Result<()> 
     Ok(())
 }
 
-#[laravel::test(app = app_with_gemini)]
-async fn duplicate_job_after_plan_approval_executes_once(app: Application) -> laravel::Result<()> {
-    let (mut firm, admin, _) = setup_firm_and_admin().await?;
-    enable_erp_ai(&mut firm, &admin).await?;
-    disable_auto_run(&mut firm).await?;
-
-    let open_case = create!(LegalCase::factory() {
-        firm_id: firm.id,
-        title: "Caso Job Duplicado".to_string(),
-    })
-    .await?;
-    let provider = duplicate_job_provider(open_case.id);
-    app.swap(RuntimeLlmOverride(Some(provider.clone())));
-
+/// Creating a session pauses the run at plan approval.
+async fn start_plan_run(
+    app: &Application,
+    firm: &Firm,
+    admin: &User,
+    case_id: i64,
+) -> laravel::Result<(AgentSession, AgentRun)> {
     app.post("/erp/juridico/agentes")
-        .json(json!({ "prompt": "Propor tarefa única", "legal_case_id": open_case.id }))
-        .acting_as(&admin)
+        .json(json!({ "prompt": "Propor tarefa única", "legal_case_id": case_id }))
+        .acting_as(admin)
         .await
         .assert_redirect();
 
@@ -82,15 +75,37 @@ async fn duplicate_job_after_plan_approval_executes_once(app: Application) -> la
         .first()
         .await?
         .unwrap();
+    Ok((session, run))
+}
 
+async fn approve_plan(app: &Application, admin: &User, session: &AgentSession, run: &AgentRun) {
     app.post(format!(
         "/erp/juridico/agentes/{}/runs/{}/plan/aprovar",
         session.id, run.id
     ))
     .json(json!({ "plan_revision": 1 }))
-    .acting_as(&admin)
+    .acting_as(admin)
     .await
     .assert_redirect();
+}
+
+#[laravel::test(app = app_with_gemini)]
+async fn duplicate_job_after_plan_approval_executes_once(app: Application) -> laravel::Result<()> {
+    let (mut firm, admin, _) = setup_firm_and_admin().await?;
+    enable_erp_ai(&mut firm, &admin).await?;
+    disable_auto_run(&mut firm).await?;
+
+    let open_case = create!(LegalCase::factory() {
+        firm_id: firm.id,
+        title: "Caso Job Duplicado".to_string(),
+    })
+    .await?;
+    let provider = duplicate_job_provider(open_case.id);
+    app.swap(RuntimeLlmOverride(Some(provider.clone())));
+
+    let (session, run) = start_plan_run(&app, &firm, &admin, open_case.id).await?;
+
+    approve_plan(&app, &admin, &session, &run).await;
 
     let calls_after_first = provider.requests().len();
     assert_single_subtask_and_proposal(run.id).await?;
