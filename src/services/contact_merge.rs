@@ -1,39 +1,89 @@
 use laravel::auth::Authorizable;
-use laravel::db;
-use serde_json::{Map, json};
+use laravel::db::{self, Transaction};
+use serde_json::{Map, Value, json};
 
 use crate::models::{Contact, ContactPolicy, User, record_activity};
 use crate::services::{crm_funnel, crm_retention, follow_ups};
 
+/// The firm and the two contacts a merge works on; every query binds them as `$1`, `$2`, `$3`.
+#[derive(Clone, Copy)]
+struct Ids {
+    firm_id: i64,
+    source_id: i64,
+    target_id: i64,
+}
+
+type Moved = Map<String, Value>;
+
 pub async fn merge(user: &User, firm_id: i64, source_id: i64, target_id: i64) -> laravel::Result<()> {
+    let ids = Ids {
+        firm_id,
+        source_id,
+        target_id,
+    };
     db::transaction(async |tx| {
         crm_funnel::lock_funnel(tx, firm_id).await?;
-        tx.query("SELECT id FROM contacts WHERE firm_id = $1 AND id IN ($2, $3) ORDER BY id FOR UPDATE")
-            .bind(firm_id)
-            .bind(source_id)
-            .bind(target_id)
-            .select_as::<(i64,)>()
-            .await?;
-        let contacts = Contact::query()
-            .filter(Contact::firm_id.eq(firm_id) & Contact::id.is_in([source_id, target_id]))
-            .get()
-            .await?;
-        let source = contacts
+        ensure_mergeable(tx, user, ids).await?;
+        lock_related_rows(tx, ids).await?;
+        tx.query("SET CONSTRAINTS ALL DEFERRED").statement().await?;
+        tx.query("SET LOCAL actaz.crm_merge = 'on'").statement().await?;
+
+        let mut moved = Map::new();
+        move_crm_records(tx, ids, &mut moved).await?;
+        move_portal_and_capture(tx, ids, &mut moved).await?;
+        move_finance_records(tx, ids, &mut moved).await?;
+        move_funds_and_billing(tx, ids, &mut moved).await?;
+        tx.query("SET LOCAL actaz.crm_merge = 'off'").statement().await?;
+        tx.query("SET CONSTRAINTS ALL IMMEDIATE").statement().await?;
+
+        absorb_source(tx, ids).await?;
+        cancel_extra_follow_ups(tx, user, ids).await?;
+        record_merge(user, ids, moved).await
+    })
+    .await
+}
+
+fn target_error(message: &str) -> laravel::Error {
+    crm_funnel::field_error("target_contact_id", message)
+}
+
+/// Loads both contacts, authorizes the erasure of the source and rejects every merge the rules forbid.
+async fn ensure_mergeable(tx: &mut Transaction<'_>, user: &User, ids: Ids) -> laravel::Result<()> {
+    let Ids {
+        firm_id,
+        source_id,
+        target_id,
+    } = ids;
+    tx.query("SELECT id FROM contacts WHERE firm_id = $1 AND id IN ($2, $3) ORDER BY id FOR UPDATE")
+        .bind(firm_id)
+        .bind(source_id)
+        .bind(target_id)
+        .select_as::<(i64,)>()
+        .await?;
+    let contacts = Contact::query()
+        .filter(Contact::firm_id.eq(firm_id) & Contact::id.is_in([source_id, target_id]))
+        .get()
+        .await?;
+    let find = |id: i64| {
+        contacts
             .iter()
-            .find(|contact| contact.id == source_id)
-            .ok_or_else(|| laravel::abort(404))?;
-        let target = contacts
-            .iter()
-            .find(|contact| contact.id == target_id)
-            .ok_or_else(|| laravel::abort(404))?;
-        user.authorize(ContactPolicy::erase, source).await?;
-        if source_id == target_id || source.anonymized_at.is_some() || target.anonymized_at.is_some() {
-            return Err(crm_funnel::field_error(
-                "target_contact_id",
-                "Selecione outro contato que não esteja anonimizado.",
-            ));
-        }
-        let blockers = tx.query("SELECT
+            .find(|contact| contact.id == id)
+            .ok_or_else(|| laravel::abort(404))
+    };
+    let (source, target) = (find(source_id)?, find(target_id)?);
+    user.authorize(ContactPolicy::erase, source).await?;
+    if source_id == target_id || source.anonymized_at.is_some() || target.anonymized_at.is_some() {
+        return Err(target_error("Selecione outro contato que não esteja anonimizado."));
+    }
+    ensure_no_financial_blockers(tx, ids).await?;
+    if crm_retention::is_client(firm_id, source_id).await? && !crm_retention::is_client(firm_id, target_id).await? {
+        return Err(target_error("Mescle o lead no cliente, não o contrário."));
+    }
+    Ok(())
+}
+
+async fn ensure_no_financial_blockers(tx: &mut Transaction<'_>, ids: Ids) -> laravel::Result<()> {
+    let blockers = tx.query("SELECT
             EXISTS(SELECT 1 FROM invoices WHERE firm_id=$1 AND client_contact_id=$2),
             EXISTS(SELECT 1 FROM case_fee_agreements a LEFT JOIN legal_cases lc ON lc.firm_id=a.firm_id AND lc.id=a.legal_case_id
                 WHERE a.firm_id=$1 AND (a.client_contact_id=$2 OR lc.contact_id=$2)),
@@ -42,304 +92,355 @@ pub async fn merge(user: &User, firm_id: i64, source_id: i64, target_id: i64) ->
             EXISTS(SELECT 1 FROM case_fee_reciprocal_obligations r
                 JOIN case_fee_events e ON e.firm_id=r.firm_id AND e.id=r.event_id
                 WHERE r.firm_id=$1 AND (r.client_contact_id=$2 OR e.client_contact_id=$2 OR e.opposing_contact_id=$2))")
-            .bind(firm_id).bind(source_id)
-            .select_one_as::<(bool,bool,bool,bool)>().await?.ok_or_else(||laravel::abort(500))?;
-        let mut blocked_kinds = Vec::new();
-        if blockers.0 { blocked_kinds.push("faturas"); }
-        if blockers.1 { blocked_kinds.push("acordos de honorários"); }
-        if blockers.2 { blocked_kinds.push("eventos de honorários"); }
-        if blockers.3 { blocked_kinds.push("obrigações recíprocas"); }
-        if !blocked_kinds.is_empty() {
-            return Err(crm_funnel::field_error(
-                "target_contact_id",
-                &format!("Não é possível mesclar o contato enquanto houver: {}.", blocked_kinds.join(", ")),
-            ));
-        }
-        if crm_retention::is_client(firm_id, source_id).await? && !crm_retention::is_client(firm_id, target_id).await? {
-            return Err(crm_funnel::field_error(
-                "target_contact_id",
-                "Mescle o lead no cliente, não o contrário.",
-            ));
-        }
+        .bind(ids.firm_id).bind(ids.source_id)
+        .select_one_as::<(bool,bool,bool,bool)>().await?.ok_or_else(||laravel::abort(500))?;
+    let kinds = [
+        "faturas",
+        "acordos de honorários",
+        "eventos de honorários",
+        "obrigações recíprocas",
+    ];
+    let flags = [blockers.0, blockers.1, blockers.2, blockers.3];
+    let blocked: Vec<&str> = kinds
+        .into_iter()
+        .zip(flags)
+        .filter(|(_, flag)| *flag)
+        .map(|(kind, _)| kind)
+        .collect();
+    if blocked.is_empty() {
+        return Ok(());
+    }
+    Err(target_error(&format!(
+        "Não é possível mesclar o contato enquanto houver: {}.",
+        blocked.join(", ")
+    )))
+}
 
-        tx.query("SELECT id FROM opportunities WHERE firm_id = $1 AND contact_id IN ($2, $3) ORDER BY id FOR UPDATE")
-            .bind(firm_id)
-            .bind(source_id)
-            .bind(target_id)
-            .select_as::<(i64,)>()
-            .await?;
-        // ADR 0023: case edits can lock a case before its contact. Defer the merge if any case is busy.
-        let cases_locked = tx
-            .query(
-                "SELECT count(*) = (
+/// Locks the opportunities and defers the merge when a case is being edited (ADR 0023: case edits can lock a case
+/// before its contact).
+async fn lock_related_rows(tx: &mut Transaction<'_>, ids: Ids) -> laravel::Result<()> {
+    let Ids {
+        firm_id,
+        source_id,
+        target_id,
+    } = ids;
+    tx.query("SELECT id FROM opportunities WHERE firm_id = $1 AND contact_id IN ($2, $3) ORDER BY id FOR UPDATE")
+        .bind(firm_id)
+        .bind(source_id)
+        .bind(target_id)
+        .select_as::<(i64,)>()
+        .await?;
+    let cases_locked = tx
+        .query(
+            "SELECT count(*) = (
                  SELECT count(*) FROM legal_cases WHERE firm_id = $1 AND contact_id IN ($2, $3)
              ) FROM (
                  SELECT id FROM legal_cases WHERE firm_id = $1 AND contact_id IN ($2, $3)
                  ORDER BY id FOR SHARE SKIP LOCKED
              ) locked",
-            )
-            .bind(firm_id)
-            .bind(source_id)
-            .bind(target_id)
-            .scalar::<bool>()
-            .await?
-            .unwrap_or(false);
-        if !cases_locked {
-            return Err(crm_funnel::field_error(
-                "target_contact_id",
-                "Há um processo em edição. Tente mesclar os contatos novamente.",
-            ));
-        }
-        tx.query("SET CONSTRAINTS ALL DEFERRED").statement().await?;
-        tx.query("SET LOCAL actaz.crm_merge = 'on'").statement().await?;
+        )
+        .bind(firm_id)
+        .bind(source_id)
+        .bind(target_id)
+        .scalar::<bool>()
+        .await?
+        .unwrap_or(false);
+    if !cases_locked {
+        return Err(target_error(
+            "Há um processo em edição. Tente mesclar os contatos novamente.",
+        ));
+    }
+    Ok(())
+}
 
-        let mut moved = Map::new();
-        // These records keep their opportunity foreign key when the opportunity moves.
-        macro_rules! count_linked {
-            ($table:literal) => {
-                tx.query(concat!(
-                    "SELECT count(*) FROM ",
-                    $table,
-                    " child JOIN opportunities o
+/// Counts the records that keep their opportunity foreign key when the opportunity moves.
+macro_rules! count_linked {
+    ($tx:expr, $ids:expr, $table:literal) => {
+        $tx.query(concat!(
+            "SELECT count(*) FROM ",
+            $table,
+            " child JOIN opportunities o
                     ON o.firm_id = child.firm_id AND o.id = child.opportunity_id
                     WHERE o.firm_id = $1 AND o.contact_id = $2",
-                ))
-                .bind(firm_id)
-                .bind(source_id)
-                .scalar::<i64>()
-                .await?
-                .unwrap_or_default()
-            };
-        }
-        moved.insert("proposals".into(), json!(count_linked!("proposals")));
-        moved.insert(
-            "opposing_parties".into(),
-            json!(count_linked!("opportunity_opposing_parties")),
-        );
-        moved.insert(
-            "conflict_clearances".into(),
-            json!(count_linked!("conflict_clearances")),
-        );
+        ))
+        .bind($ids.firm_id)
+        .bind($ids.source_id)
+        .scalar::<i64>()
+        .await?
+        .unwrap_or_default()
+    };
+}
 
-        macro_rules! move_rows {
-            ($table:literal, $key:literal) => {
-                let count = tx
-                    .query(concat!(
-                        "UPDATE ",
-                        $table,
-                        " SET contact_id = $3 WHERE firm_id = $1 AND contact_id = $2"
-                    ))
-                    .bind(firm_id)
-                    .bind(source_id)
-                    .bind(target_id)
-                    .update()
-                    .await?;
-                moved.insert($key.into(), json!(count));
-            };
-        }
-        move_rows!("opportunities", "opportunities");
-        move_rows!("contact_consents", "consents");
-        move_rows!("contact_interactions", "interactions");
-        move_rows!("follow_ups", "follow_ups");
-        move_rows!("intake_checklists", "checklists");
-        move_rows!("legal_cases", "legal_cases");
-        tx.query("UPDATE vault_documents SET contact_id = $3 WHERE firm_id = $1 AND contact_id = $2")
-            .bind(firm_id)
-            .bind(source_id)
-            .bind(target_id)
+/// Moves every row of `$table` from the source to the target contact and records the count under `$key`.
+macro_rules! move_rows {
+    ($tx:expr, $ids:expr, $moved:expr, $table:literal, $key:literal) => {
+        let count = $tx
+            .query(concat!(
+                "UPDATE ",
+                $table,
+                " SET contact_id = $3 WHERE firm_id = $1 AND contact_id = $2"
+            ))
+            .bind($ids.firm_id)
+            .bind($ids.source_id)
+            .bind($ids.target_id)
             .update()
             .await?;
-        crate::services::signing::merge_contact_in(tx, firm_id, source_id, target_id).await?;
-        tx.query("UPDATE document_obligations SET contact_id = $3 WHERE firm_id = $1 AND contact_id = $2")
-            .bind(firm_id)
-            .bind(source_id)
-            .bind(target_id)
-            .update()
-            .await?;
-        tx.query("UPDATE document_generations SET contact_id = $3 WHERE firm_id = $1 AND contact_id = $2")
-            .bind(firm_id)
-            .bind(source_id)
-            .bind(target_id)
-            .update()
-            .await?;
-        move_rows!("domicilio_clients", "domicilio_clients");
-        move_rows!("whatsapp_threads", "whatsapp_threads");
-        move_rows!("whatsapp_messages", "whatsapp_messages");
-        move_rows!("data_subject_requests", "data_subject_requests");
-        let portal_accesses_moved = tx
-            .query(
-                "UPDATE portal_accesses
+        $moved.insert($key.into(), json!(count));
+    };
+}
+
+/// Runs a statement that takes the firm, the source and the target contact as `$1`, `$2` and `$3`.
+async fn run_update(tx: &mut Transaction<'_>, ids: Ids, sql: &'static str) -> laravel::Result<u64> {
+    tx.query(sql)
+        .bind(ids.firm_id)
+        .bind(ids.source_id)
+        .bind(ids.target_id)
+        .update()
+        .await
+}
+
+async fn count_opportunity_links(tx: &mut Transaction<'_>, ids: Ids, moved: &mut Moved) -> laravel::Result<()> {
+    moved.insert("proposals".into(), json!(count_linked!(tx, ids, "proposals")));
+    moved.insert(
+        "opposing_parties".into(),
+        json!(count_linked!(tx, ids, "opportunity_opposing_parties")),
+    );
+    moved.insert(
+        "conflict_clearances".into(),
+        json!(count_linked!(tx, ids, "conflict_clearances")),
+    );
+    Ok(())
+}
+
+async fn move_crm_records(tx: &mut Transaction<'_>, ids: Ids, moved: &mut Moved) -> laravel::Result<()> {
+    count_opportunity_links(tx, ids, moved).await?;
+    move_rows!(tx, ids, moved, "opportunities", "opportunities");
+    move_rows!(tx, ids, moved, "contact_consents", "consents");
+    move_rows!(tx, ids, moved, "contact_interactions", "interactions");
+    move_rows!(tx, ids, moved, "follow_ups", "follow_ups");
+    move_rows!(tx, ids, moved, "intake_checklists", "checklists");
+    move_rows!(tx, ids, moved, "legal_cases", "legal_cases");
+    run_update(
+        tx,
+        ids,
+        "UPDATE vault_documents SET contact_id = $3 WHERE firm_id = $1 AND contact_id = $2",
+    )
+    .await?;
+    crate::services::signing::merge_contact_in(tx, ids.firm_id, ids.source_id, ids.target_id).await?;
+    run_update(
+        tx,
+        ids,
+        "UPDATE document_obligations SET contact_id = $3 WHERE firm_id = $1 AND contact_id = $2",
+    )
+    .await?;
+    run_update(
+        tx,
+        ids,
+        "UPDATE document_generations SET contact_id = $3 WHERE firm_id = $1 AND contact_id = $2",
+    )
+    .await?;
+    move_rows!(tx, ids, moved, "domicilio_clients", "domicilio_clients");
+    move_rows!(tx, ids, moved, "whatsapp_threads", "whatsapp_threads");
+    move_rows!(tx, ids, moved, "whatsapp_messages", "whatsapp_messages");
+    move_rows!(tx, ids, moved, "data_subject_requests", "data_subject_requests");
+    Ok(())
+}
+
+async fn move_portal_and_capture(tx: &mut Transaction<'_>, ids: Ids, moved: &mut Moved) -> laravel::Result<()> {
+    let portal_accesses_moved = run_update(
+        tx,
+        ids,
+        "UPDATE portal_accesses
                  SET contact_id = $3
                  WHERE firm_id = $1 AND contact_id = $2
                    AND NOT EXISTS (
                        SELECT 1 FROM portal_accesses t WHERE t.firm_id = $1 AND t.contact_id = $3
                    )",
-            )
-            .bind(firm_id)
-            .bind(source_id)
-            .bind(target_id)
-            .update()
-            .await?;
-        tx.query("DELETE FROM portal_accesses WHERE firm_id = $1 AND contact_id = $2")
-            .bind(firm_id)
-            .bind(source_id)
-            .delete()
-            .await?;
-        moved.insert("portal_accesses".into(), json!(portal_accesses_moved));
-        let capture_entries = tx
-            .query(
-                "UPDATE channel_capture_entries
+    )
+    .await?;
+    tx.query("DELETE FROM portal_accesses WHERE firm_id = $1 AND contact_id = $2")
+        .bind(ids.firm_id)
+        .bind(ids.source_id)
+        .delete()
+        .await?;
+    moved.insert("portal_accesses".into(), json!(portal_accesses_moved));
+    let capture_entries = run_update(
+        tx,
+        ids,
+        "UPDATE channel_capture_entries
                  SET contact_id = $3, potential_duplicate = FALSE, duplicate_candidate_ids = '[]'::jsonb, updated_at = now()
                  WHERE firm_id = $1 AND contact_id = $2",
-            )
-            .bind(firm_id)
-            .bind(source_id)
-            .bind(target_id)
-            .update()
-            .await?;
-        tx.query(
-            "UPDATE channel_capture_entries
+    )
+    .await?;
+    run_update(
+        tx,
+        ids,
+        "UPDATE channel_capture_entries
              SET potential_duplicate = FALSE, duplicate_candidate_ids = '[]'::jsonb, updated_at = now()
              WHERE firm_id = $1 AND contact_id = $3 AND potential_duplicate = TRUE
                AND duplicate_candidate_ids @> to_jsonb($2::bigint)",
-        )
+    )
+    .await?;
+    moved.insert("channel_capture_entries".into(), json!(capture_entries));
+    Ok(())
+}
+
+async fn move_finance_records(tx: &mut Transaction<'_>, ids: Ids, moved: &mut Moved) -> laravel::Result<()> {
+    let Ids {
+        firm_id,
+        source_id,
+        target_id,
+    } = ids;
+    let finance_documents = tx
+        .query("SELECT count(*) FROM finance_contact_documents WHERE firm_id=$1 AND contact_id=$2")
         .bind(firm_id)
         .bind(source_id)
-        .bind(target_id)
-        .update()
-        .await?;
-        moved.insert("channel_capture_entries".into(), json!(capture_entries));
-        let finance_documents = tx.query("SELECT count(*) FROM finance_contact_documents WHERE firm_id=$1 AND contact_id=$2")
-            .bind(firm_id).bind(source_id).scalar::<i64>().await?.unwrap_or(0);
-        tx.query("INSERT INTO finance_contact_documents(firm_id,contact_id,document_kind,document_encrypted,updated_by,updated_at)
+        .scalar::<i64>()
+        .await?
+        .unwrap_or(0);
+    tx.query("INSERT INTO finance_contact_documents(firm_id,contact_id,document_kind,document_encrypted,updated_by,updated_at)
             SELECT firm_id,$3,document_kind,document_encrypted,updated_by,now() FROM finance_contact_documents
             WHERE firm_id=$1 AND contact_id=$2 ON CONFLICT(firm_id,contact_id) DO NOTHING")
-            .bind(firm_id).bind(source_id).bind(target_id).insert().await?;
-        tx.query("DELETE FROM finance_contact_documents WHERE firm_id=$1 AND contact_id=$2")
-            .bind(firm_id).bind(source_id).delete().await?;
-        moved.insert("finance_contact_documents".into(), json!(finance_documents));
-        let finance_charges = tx.query("UPDATE finance_charges SET contact_id=$3 WHERE firm_id=$1 AND contact_id=$2")
-            .bind(firm_id).bind(source_id).bind(target_id).update().await?;
-        moved.insert("finance_charges".into(), json!(finance_charges));
-        let finance_links = tx
-            .query("UPDATE finance_entry_links SET contact_id = $3 WHERE firm_id = $1 AND contact_id = $2")
-            .bind(firm_id)
-            .bind(source_id)
-            .bind(target_id)
-            .update()
-            .await?;
-        moved.insert("finance_entry_links".into(), json!(finance_links));
-        let fund_receipts = tx
-            .query("UPDATE client_fund_receipts SET contact_id=$3 WHERE firm_id=$1 AND contact_id=$2")
-            .bind(firm_id)
-            .bind(source_id)
-            .bind(target_id)
-            .update()
-            .await?;
-        moved.insert("client_fund_receipts".into(), json!(fund_receipts));
-        let fund_authorizations = tx
-            .query("UPDATE fee_retention_authorizations SET contact_id=$3 WHERE firm_id=$1 AND contact_id=$2")
-            .bind(firm_id)
-            .bind(source_id)
-            .bind(target_id)
-            .update()
-            .await?;
-        moved.insert("fee_retention_authorizations".into(), json!(fund_authorizations));
-        let fund_statements = tx
-            .query("UPDATE client_fund_statements SET contact_id=$3 WHERE firm_id=$1 AND contact_id=$2")
-            .bind(firm_id)
-            .bind(source_id)
-            .bind(target_id)
-            .update()
-            .await?;
-        moved.insert("client_fund_statements".into(), json!(fund_statements));
-        let fund_bank_detail_moved = tx
-            .query("SELECT EXISTS(SELECT 1 FROM client_fund_bank_details WHERE firm_id=$1 AND contact_id=$2)")
-            .bind(firm_id)
-            .bind(source_id)
-            .scalar::<bool>()
-            .await?
-            .unwrap_or(false);
-        tx.query(
-            "INSERT INTO client_fund_bank_details(firm_id,contact_id,details_encrypted,updated_at)
-            SELECT firm_id,$3,details_encrypted,now() FROM client_fund_bank_details WHERE firm_id=$1 AND contact_id=$2
-            ON CONFLICT(firm_id,contact_id) DO NOTHING",
-        )
+        .bind(firm_id).bind(source_id).bind(target_id).insert().await?;
+    tx.query("DELETE FROM finance_contact_documents WHERE firm_id=$1 AND contact_id=$2")
         .bind(firm_id)
         .bind(source_id)
-        .bind(target_id)
-        .insert()
+        .delete()
         .await?;
-        tx.query("DELETE FROM client_fund_bank_details WHERE firm_id=$1 AND contact_id=$2")
-            .bind(firm_id)
-            .bind(source_id)
-            .delete()
-            .await?;
-        moved.insert(
-            "client_fund_bank_details".into(),
-            json!(i64::from(fund_bank_detail_moved)),
-        );
-        let title_links = tx
-            .query("UPDATE finance_title_links SET contact_id = $3 WHERE firm_id = $1 AND contact_id = $2")
-            .bind(firm_id)
-            .bind(source_id)
-            .bind(target_id)
-            .update()
-            .await?;
-        moved.insert("finance_title_links".into(), json!(title_links));
-        let collection_outbox = tx
-            .query("UPDATE collection_outbox SET contact_id = $3 WHERE firm_id = $1 AND contact_id = $2")
-            .bind(firm_id)
-            .bind(source_id)
-            .bind(target_id)
-            .update()
-            .await?;
-        moved.insert("collection_outbox".into(), json!(collection_outbox));
-        tx.query("SET LOCAL actaz.crm_merge = 'off'").statement().await?;
-        tx.query("SET CONSTRAINTS ALL IMMEDIATE").statement().await?;
+    moved.insert("finance_contact_documents".into(), json!(finance_documents));
+    let updates = [
+        (
+            "finance_charges",
+            "UPDATE finance_charges SET contact_id=$3 WHERE firm_id=$1 AND contact_id=$2",
+        ),
+        (
+            "finance_entry_links",
+            "UPDATE finance_entry_links SET contact_id = $3 WHERE firm_id = $1 AND contact_id = $2",
+        ),
+    ];
+    for (key, sql) in updates {
+        moved.insert(key.into(), json!(run_update(tx, ids, sql).await?));
+    }
+    Ok(())
+}
 
-        tx.query(
-            "UPDATE contacts t SET email = COALESCE(t.email, s.email), phone = COALESCE(t.phone, s.phone),
+async fn move_funds_and_billing(tx: &mut Transaction<'_>, ids: Ids, moved: &mut Moved) -> laravel::Result<()> {
+    let updates = [
+        (
+            "client_fund_receipts",
+            "UPDATE client_fund_receipts SET contact_id=$3 WHERE firm_id=$1 AND contact_id=$2",
+        ),
+        (
+            "fee_retention_authorizations",
+            "UPDATE fee_retention_authorizations SET contact_id=$3 WHERE firm_id=$1 AND contact_id=$2",
+        ),
+        (
+            "client_fund_statements",
+            "UPDATE client_fund_statements SET contact_id=$3 WHERE firm_id=$1 AND contact_id=$2",
+        ),
+    ];
+    for (key, sql) in updates {
+        moved.insert(key.into(), json!(run_update(tx, ids, sql).await?));
+    }
+    move_fund_bank_details(tx, ids, moved).await?;
+    let tail = [
+        (
+            "finance_title_links",
+            "UPDATE finance_title_links SET contact_id = $3 WHERE firm_id = $1 AND contact_id = $2",
+        ),
+        (
+            "collection_outbox",
+            "UPDATE collection_outbox SET contact_id = $3 WHERE firm_id = $1 AND contact_id = $2",
+        ),
+    ];
+    for (key, sql) in tail {
+        moved.insert(key.into(), json!(run_update(tx, ids, sql).await?));
+    }
+    Ok(())
+}
+
+async fn move_fund_bank_details(tx: &mut Transaction<'_>, ids: Ids, moved: &mut Moved) -> laravel::Result<()> {
+    let Ids {
+        firm_id,
+        source_id,
+        target_id,
+    } = ids;
+    let fund_bank_detail_moved = tx
+        .query("SELECT EXISTS(SELECT 1 FROM client_fund_bank_details WHERE firm_id=$1 AND contact_id=$2)")
+        .bind(firm_id)
+        .bind(source_id)
+        .scalar::<bool>()
+        .await?
+        .unwrap_or(false);
+    tx.query(
+        "INSERT INTO client_fund_bank_details(firm_id,contact_id,details_encrypted,updated_at)
+            SELECT firm_id,$3,details_encrypted,now() FROM client_fund_bank_details WHERE firm_id=$1 AND contact_id=$2
+            ON CONFLICT(firm_id,contact_id) DO NOTHING",
+    )
+    .bind(firm_id)
+    .bind(source_id)
+    .bind(target_id)
+    .insert()
+    .await?;
+    tx.query("DELETE FROM client_fund_bank_details WHERE firm_id=$1 AND contact_id=$2")
+        .bind(firm_id)
+        .bind(source_id)
+        .delete()
+        .await?;
+    moved.insert(
+        "client_fund_bank_details".into(),
+        json!(i64::from(fund_bank_detail_moved)),
+    );
+    Ok(())
+}
+
+/// Fills the target's empty fields from the source, then deletes the source.
+async fn absorb_source(tx: &mut Transaction<'_>, ids: Ids) -> laravel::Result<()> {
+    run_update(
+        tx,
+        ids,
+        "UPDATE contacts t SET email = COALESCE(t.email, s.email), phone = COALESCE(t.phone, s.phone),
              subject = COALESCE(t.subject, s.subject), description = COALESCE(t.description, s.description),
              legal_basis = COALESCE(t.legal_basis, s.legal_basis),
              privacy_acknowledged_at = COALESCE(t.privacy_acknowledged_at, s.privacy_acknowledged_at),
              updated_at = now()
              FROM contacts s WHERE s.firm_id = $1 AND s.id = $2 AND t.firm_id = s.firm_id AND t.id = $3",
-        )
-        .bind(firm_id)
-        .bind(source_id)
-        .bind(target_id)
-        .update()
+    )
+    .await?;
+    tx.query("DELETE FROM contacts WHERE firm_id = $1 AND id = $2")
+        .bind(ids.firm_id)
+        .bind(ids.source_id)
+        .statement()
         .await?;
-        tx.query("DELETE FROM contacts WHERE firm_id = $1 AND id = $2")
-            .bind(firm_id)
-            .bind(source_id)
-            .statement()
-            .await?;
+    Ok(())
+}
 
-        let other_open = tx
-            .query(
-                "SELECT id FROM opportunities WHERE firm_id = $1 AND contact_id = $2 AND status = 'open'
+/// The target keeps only its oldest open opportunity's follow-ups.
+async fn cancel_extra_follow_ups(tx: &mut Transaction<'_>, user: &User, ids: Ids) -> laravel::Result<()> {
+    let other_open = tx
+        .query(
+            "SELECT id FROM opportunities WHERE firm_id = $1 AND contact_id = $2 AND status = 'open'
              ORDER BY created_at, id OFFSET 1",
-            )
-            .bind(firm_id)
-            .bind(target_id)
-            .select_as::<(i64,)>()
-            .await?;
-        for (id,) in other_open {
-            follow_ups::cancel_open(firm_id, follow_ups::Scope::Opportunity(id), "merged", Some(user.id)).await?;
-        }
-
-        record_activity(
-            Some(firm_id),
-            Some(user.id),
-            "crm.contact.merged",
-            Some("contact"),
-            Some(target_id),
-            json!({ "source_contact_id": source_id, "target_contact_id": target_id, "moved": moved }),
         )
+        .bind(ids.firm_id)
+        .bind(ids.target_id)
+        .select_as::<(i64,)>()
         .await?;
-        Ok(())
-    })
-    .await
+    for (id,) in other_open {
+        follow_ups::cancel_open(ids.firm_id, follow_ups::Scope::Opportunity(id), "merged", Some(user.id)).await?;
+    }
+    Ok(())
+}
+
+async fn record_merge(user: &User, ids: Ids, moved: Moved) -> laravel::Result<()> {
+    record_activity(
+        Some(ids.firm_id),
+        Some(user.id),
+        "crm.contact.merged",
+        Some("contact"),
+        Some(ids.target_id),
+        json!({ "source_contact_id": ids.source_id, "target_contact_id": ids.target_id, "moved": moved }),
+    )
+    .await?;
+    Ok(())
 }
