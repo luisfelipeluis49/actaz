@@ -157,11 +157,9 @@ async fn push_retention_choices(
 
 async fn client_choices(ctx: &FirmContext) -> laravel::Result<Vec<ClientChoice>> {
     let firm_id = ctx.firm.id;
-    Ok(
-        db::query!("SELECT id,name FROM contacts WHERE firm_id={firm_id} AND contact_type='client' ORDER BY name,id")
-            .select_as::<ClientChoice>()
-            .await?,
-    )
+    db::query!("SELECT id,name FROM contacts WHERE firm_id={firm_id} AND contact_type='client' ORDER BY name,id")
+        .select_as::<ClientChoice>()
+        .await
 }
 
 async fn account_choices(ctx: &FirmContext) -> laravel::Result<Vec<AccountChoice>> {

@@ -292,7 +292,7 @@ fn fields_from_form(
 fn parse_occurred_at(value: &str) -> laravel::Result<Timestamp> {
     let local_time = civil::DateTime::strptime("%Y-%m-%dT%H:%M", value)
         .map_err(|_| field_error("occurred_at", "Informe data e hora válidas."))?;
-    Ok(tz::TimeZone::get(TIME_ZONE)?
+    tz::TimeZone::get(TIME_ZONE)?
         .to_ambiguous_timestamp(local_time)
         .unambiguous()
         .map_err(|_| {
@@ -300,7 +300,7 @@ fn parse_occurred_at(value: &str) -> laravel::Result<Timestamp> {
                 "occurred_at",
                 "Escolha um horário que exista e não se repita no fuso de São Paulo.",
             )
-        })?)
+        })
 }
 
 /// Runs inside the contact-locked transaction of [`store`].

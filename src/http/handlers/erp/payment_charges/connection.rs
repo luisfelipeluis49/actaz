@@ -91,7 +91,7 @@ pub(super) async fn validate_connection(
 async fn ensure_key_is_valid(
     config: &Section<Site>,
     credentials: &payments::Credentials,
-    environment: &String,
+    environment: &str,
 ) -> laravel::Result<()> {
     let valid = if config.uses_fake_payment_provider() {
         payments::PaymentProvider::validate(payments::configured_test_provider(), credentials, environment).await?

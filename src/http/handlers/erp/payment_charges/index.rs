@@ -118,11 +118,11 @@ async fn inbox_errors_for(firm_id: i64, administrator: bool) -> laravel::Result<
     if !administrator {
         return Ok(Vec::new());
     }
-    Ok(db::query!("SELECT id,'webhook'::text AS kind,last_error_code AS error_code,attempts,received_at::text AS received_at FROM payment_webhook_inbox WHERE firm_id={firm_id} AND status='erro'
+    db::query!("SELECT id,'webhook'::text AS kind,last_error_code AS error_code,attempts,received_at::text AS received_at FROM payment_webhook_inbox WHERE firm_id={firm_id} AND status='erro'
         UNION ALL
         SELECT id,'cancelamento'::text AS kind,cancellation_error_code AS error_code,cancellation_attempts AS attempts,created_at::text AS received_at FROM finance_charges WHERE firm_id={firm_id} AND status='erro' AND cancellation_attempts>=8
         ORDER BY received_at DESC,id DESC LIMIT 100")
-        .select_as::<InboxError>().await?)
+        .select_as::<InboxError>().await
 }
 
 /// Public webhook URL of the active connection, built on the request's origin.

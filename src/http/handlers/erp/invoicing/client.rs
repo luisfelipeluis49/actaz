@@ -53,14 +53,14 @@ async fn load_invoice(ctx: &FirmContext, id: i64) -> laravel::Result<ClientInvoi
 }
 
 async fn load_items(ctx: &FirmContext, id: i64) -> laravel::Result<Vec<ItemRow>> {
-    Ok(db::query!(
+    db::query!(
         "SELECT ii.id,ii.kind,ii.description,ii.amount_cents,ii.legal_case_id_snapshot,ii.case_number_snapshot,
           ii.billing_mode_snapshot,ii.mask_rates_snapshot,ii.minutes_snapshot,ii.worked_on_snapshot::text,
           ii.band_code_snapshot,ii.rate_cents_snapshot::text,ii.member_name_snapshot
          FROM invoice_items ii WHERE ii.firm_id={ctx.firm.id} AND ii.invoice_id={id} ORDER BY ii.id"
     )
     .select_as::<ItemRow>()
-    .await?)
+    .await
 }
 
 fn invoice_description(invoice: &ClientInvoice) -> String {
