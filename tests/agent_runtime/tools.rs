@@ -1,12 +1,12 @@
-use super::{app_with_gemini, completion, enable_erp_ai, setup_firm_and_admin};
+use super::{app_with_gemini, completion, enable_erp_ai, has_tool_result, setup_firm_and_admin, system_prompt};
 use app::models::{
     AgentRun, AgentSession, AgentSubtask, Firm, FirmUser, LegalCase, Permission, Profile, ProfilePermission, User,
 };
 use app::services::agent_runtime::tools::{ToolExecutionOutput, execute_tool};
 use app::services::agent_runtime::{RuntimeBudgets, StoredCitations, SubagentType, execute_run_with_budgets};
 use app::services::agents::{
-    AgentCompletion, AgentTurn, BoxFuture, CompletionRequest, DEFAULT_EMBEDDING_DIMENSIONS, Embedding,
-    EmbeddingRequest, FakeLlmProvider, LlmError, LlmProvider, MessageRole, ToolCall,
+    AgentCompletion, BoxFuture, CompletionRequest, DEFAULT_EMBEDDING_DIMENSIONS, Embedding, EmbeddingRequest,
+    FakeLlmProvider, LlmError, LlmProvider, ToolCall,
 };
 use app::services::rag;
 use laravel::model::create;
@@ -228,15 +228,8 @@ impl RagSearchRunProvider {
 
 impl LlmProvider for RagSearchRunProvider {
     fn complete<'a>(&'a self, request: &'a CompletionRequest) -> BoxFuture<'a, Result<AgentCompletion, LlmError>> {
-        let sys = request
-            .turns
-            .iter()
-            .find_map(|t| match t {
-                AgentTurn::Message(m) if m.role == MessageRole::System => Some(m.content.as_str()),
-                _ => None,
-            })
-            .unwrap_or("");
-        let has_tool = request.turns.iter().any(|t| matches!(t, AgentTurn::ToolResult { .. }));
+        let sys = system_prompt(request);
+        let has_tool = has_tool_result(request);
         let res = self.reply(sys, has_tool);
         Box::pin(async move { res })
     }
@@ -347,18 +340,12 @@ async fn assert_rag_run_cites_only_open_case(
     assert_eq!(finished.status, "completed");
     let stored: StoredCitations =
         serde_json::from_str(finished.citations_json_encrypted.as_ref().unwrap().as_str()).unwrap();
-    assert!(
-        stored
-            .citations
-            .iter()
-            .any(|c| c.ref_key == format!("processo:{open_case}"))
-    );
-    assert!(
-        !stored
-            .citations
-            .iter()
-            .any(|c| c.ref_key == format!("processo:{sealed_case}"))
-    );
+    let cites = |case_id: i64| {
+        let ref_key = format!("processo:{case_id}");
+        stored.citations.iter().any(|c| c.ref_key == ref_key)
+    };
+    assert!(cites(open_case));
+    assert!(!cites(sealed_case));
     Ok(())
 }
 

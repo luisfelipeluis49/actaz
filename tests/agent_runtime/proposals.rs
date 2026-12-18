@@ -279,6 +279,27 @@ async fn assert_sealed_case_proposal_refused(
     Ok(())
 }
 
+/// Rejecting a proposal writes nothing to tasks.
+async fn assert_rejection_writes_nothing(
+    app: &Application,
+    admin: &User,
+    session: &AgentSession,
+    proposal: &AgentProposal,
+    firm_id: i64,
+) -> laravel::Result<()> {
+    post_proposal_action(app, admin, (session.id, proposal.id), "rejeitar")
+        .await
+        .assert_redirect();
+    assert_eq!(
+        Task::query()
+            .filter(Task::firm_id.eq(firm_id) & Task::title.eq("Tarefa Rejeitada"))
+            .count()
+            .await?,
+        0
+    );
+    Ok(())
+}
+
 #[laravel::test(app = app_with_gemini)]
 async fn proposals_enforce_policies_sealed_cases_idempotency_and_rejection(app: Application) -> laravel::Result<()> {
     let (mut firm, admin, _admin_profile) = setup_firm_and_admin().await?;
@@ -308,17 +329,7 @@ async fn proposals_enforce_policies_sealed_cases_idempotency_and_rejection(app: 
     let proposals = proposals_of_run(run.id).await?;
     assert_eq!(proposals.len(), 4);
 
-    // 3. Reject proposal 0 -> nothing written to tasks.
-    post_proposal_action(&app, &admin, (session.id, proposals[0].id), "rejeitar")
-        .await
-        .assert_redirect();
-    assert_eq!(
-        Task::query()
-            .filter(Task::firm_id.eq(firm.id) & Task::title.eq("Tarefa Rejeitada"))
-            .count()
-            .await?,
-        0
-    );
+    assert_rejection_writes_nothing(&app, &admin, &session, &proposals[0], firm.id).await?;
 
     assert_limited_user_cannot_approve(&app, firm.id, &limited_user, open_case.id).await?;
 
@@ -375,6 +386,22 @@ fn retry_scripted_provider(propose_call: ToolCall, case_id: i64) -> ScriptedProv
     ])
 }
 
+async fn assert_retry_proposals_and_tool_calls(firm_id: i64, run_id: i64) -> laravel::Result<()> {
+    let proposal_count = AgentProposal::query()
+        .filter(AgentProposal::firm_id.eq(firm_id) & AgentProposal::run_id.eq(run_id))
+        .count()
+        .await?;
+    assert_eq!(proposal_count, 1, "retry must deduplicate identical proposals");
+
+    let tool_calls_count = AgentToolCall::query()
+        .filter(AgentToolCall::firm_id.eq(firm_id) & AgentToolCall::run_id.eq(run_id))
+        .count()
+        .await?;
+    // 1 call in attempt 1 + 8 capped calls in attempt 2 (out of 10 requested) = 9
+    assert_eq!(tool_calls_count, 9, "tool calls per completion must be capped at 8");
+    Ok(())
+}
+
 #[laravel::test(app = app_with_gemini)]
 async fn subtask_retry_dedupes_proposals_and_caps_proposals_and_tool_calls(_: Application) -> laravel::Result<()> {
     let (mut firm, admin, _) = setup_firm_and_admin().await?;
@@ -411,19 +438,6 @@ async fn subtask_retry_dedupes_proposals_and_caps_proposals_and_tool_calls(_: Ap
     ))
     .await?;
     assert_eq!(finished.status, "completed");
-
-    let proposal_count = AgentProposal::query()
-        .filter(AgentProposal::firm_id.eq(firm.id) & AgentProposal::run_id.eq(finished.id))
-        .count()
-        .await?;
-    assert_eq!(proposal_count, 1, "retry must deduplicate identical proposals");
-
-    let tool_calls_count = AgentToolCall::query()
-        .filter(AgentToolCall::firm_id.eq(firm.id) & AgentToolCall::run_id.eq(finished.id))
-        .count()
-        .await?;
-    // 1 call in attempt 1 + 8 capped calls in attempt 2 (out of 10 requested) = 9
-    assert_eq!(tool_calls_count, 9, "tool calls per completion must be capped at 8");
-
+    assert_retry_proposals_and_tool_calls(firm.id, finished.id).await?;
     Ok(())
 }

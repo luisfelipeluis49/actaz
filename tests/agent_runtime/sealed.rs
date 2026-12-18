@@ -1,16 +1,17 @@
-use super::{app_with_gemini, completion, enable_erp_ai, setup_firm_and_admin};
+use super::{
+    app_with_gemini, case_tool_call, completion, enable_erp_ai, grant_agent_use, procedural_deadline_request,
+    seeded_user, setup_firm_and_admin, system_prompt,
+};
 use app::models::deadline::{NewDeadline, create_deadline_for_case_by};
 use app::models::{
     AgentMessageRecord, AgentProposal, AgentRun, AgentSession, AgentSubtask, AgentToolCall, CaseFeeAgreement,
-    CourtCredential, FirmUser, LegalCase, Permission, ProfilePermission, Publication, User,
+    CourtCredential, FirmUser, LegalCase, Publication, User,
 };
 use app::services::agent_runtime::{RuntimeLlmOverride, SEALED_PLACEHOLDER};
 use app::services::agents::{
     AgentCompletion, AgentTurn, BoxFuture, CompletionRequest, Embedding, EmbeddingRequest, LlmError, LlmProvider,
-    MessageRole, ToolCall,
 };
 use app::services::vault::{NewDocument, store_bytes};
-use app::support::deadlines::{CourtRef, DeadlineKind, DeadlineRequest, LengthUnit, TriggerKind};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel::time::civil;
@@ -93,25 +94,10 @@ impl SealedAllToolsProvider {
     }
 }
 
-fn case_tool_call(id: &str, name: &str, case_id: i64) -> ToolCall {
-    ToolCall {
-        id: id.to_string(),
-        name: name.to_string(),
-        arguments: json!({ "legal_case_id": case_id }),
-    }
-}
-
 impl LlmProvider for SealedAllToolsProvider {
     fn complete<'a>(&'a self, request: &'a CompletionRequest) -> BoxFuture<'a, Result<AgentCompletion, LlmError>> {
         self.captured.lock().unwrap().push(request.clone());
-        let sys = request
-            .turns
-            .iter()
-            .find_map(|t| match t {
-                AgentTurn::Message(m) if m.role == MessageRole::System => Some(m.content.as_str()),
-                _ => None,
-            })
-            .unwrap_or("");
+        let sys = system_prompt(request);
         let tool_count = request
             .turns
             .iter()
@@ -171,26 +157,11 @@ async fn attach_case_records(firm_id: i64, admin_id: i64, sealed_case: &LegalCas
         NewDeadline {
             title: "PRAZO_SIGILOSO_SECRETO".to_string(),
             assignee_id: Some(admin_id),
-            request: sealed_deadline_request(),
+            request: procedural_deadline_request(),
         },
     ))
     .await?;
     Ok(())
-}
-
-fn sealed_deadline_request() -> DeadlineRequest {
-    DeadlineRequest {
-        kind: DeadlineKind::Procedural,
-        trigger_kind: TriggerKind::Publication,
-        trigger_date: civil::date(2026, 12, 1),
-        length: 15,
-        unit: LengthUnit::BusinessDays,
-        doubled_reason: None,
-        substantive_nature: None,
-        court: CourtRef::default(),
-        soft_offset_days: 2,
-        alternate_trigger: None,
-    }
 }
 
 /// Attaches a fee agreement and a vault document to the sealed case.
@@ -300,25 +271,6 @@ async fn sealed_case_never_leaks_to_provider_requests(app: Application) -> larav
     assert!(serialized.contains(SEALED_PLACEHOLDER));
 
     assert_stored_agent_rows_secret_free().await
-}
-
-async fn grant_agent_use(firm_id: i64, lawyer: &User) -> laravel::Result<()> {
-    let use_perm = Permission::query()
-        .filter(Permission::key.eq("agentes.usar"))
-        .first()
-        .await?
-        .expect("agentes.usar");
-    let lawyer_membership = FirmUser::query()
-        .filter(FirmUser::firm_id.eq(firm_id) & FirmUser::user_id.eq(lawyer.id))
-        .first()
-        .await?
-        .expect("lawyer membership");
-    create!(ProfilePermission {
-        profile_id: lawyer_membership.profile_id,
-        permission_id: use_perm.id,
-    })
-    .await?;
-    Ok(())
 }
 
 async fn seed_subtask_and_proposal(
@@ -449,12 +401,7 @@ async fn assert_audit_exports_redacted(app: &Application, lawyer: &User, session
 #[laravel::test(app = app_with_gemini)]
 async fn session_show_redacts_run_when_case_access_is_revoked_or_sealed(app: Application) -> laravel::Result<()> {
     let (firm, _admin, _) = setup_firm_and_admin().await?;
-    let lawyer = User::query()
-        .filter(User::email.eq("autonomo@gammarogoncalves.com.br"))
-        .first()
-        .await?
-        .expect("autonomo");
-
+    let lawyer = seeded_user("autonomo@gammarogoncalves.com.br").await?;
     grant_agent_use(firm.id, &lawyer).await?;
     let (mut case, session, run) = seed_agent_session_for_case(firm.id, &lawyer).await?;
 

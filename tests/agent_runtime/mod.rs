@@ -1,11 +1,14 @@
 use crate::common::agents::{app_with_gemini, setup_firm_and_admin};
 use crate::common::pii_support::enable_erp_ai;
-use app::models::Firm;
+use app::models::{Firm, FirmUser, Permission, ProfilePermission, User};
 use app::services::agents::{
-    AgentCompletion, BoxFuture, CompletionRequest, Embedding, EmbeddingRequest, FakeLlmProvider, LlmError, LlmProvider,
-    TokenUsage, ToolCall,
+    AgentCompletion, AgentTurn, BoxFuture, CompletionRequest, Embedding, EmbeddingRequest, FakeLlmProvider, LlmError,
+    LlmProvider, MessageRole, TokenUsage, ToolCall,
 };
-use laravel::model::update;
+use app::support::deadlines::{CourtRef, DeadlineKind, DeadlineRequest, LengthUnit, TriggerKind};
+use laravel::model::{create, update};
+use laravel::time::civil;
+use serde_json::json;
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
@@ -102,6 +105,70 @@ async fn disable_auto_run(firm: &mut Firm) -> laravel::Result<()> {
     identity.erp_ai_auto_run_read_only = false;
     update!(firm {
         public_site_identity: Some(identity)
+    })
+    .await?;
+    Ok(())
+}
+
+/// The system prompt of the first system message, which identifies the agent role.
+fn system_prompt(request: &CompletionRequest) -> &str {
+    request
+        .turns
+        .iter()
+        .find_map(|t| match t {
+            AgentTurn::Message(m) if m.role == MessageRole::System => Some(m.content.as_str()),
+            _ => None,
+        })
+        .unwrap_or("")
+}
+
+fn has_tool_result(request: &CompletionRequest) -> bool {
+    request.turns.iter().any(|t| matches!(t, AgentTurn::ToolResult { .. }))
+}
+
+fn case_tool_call(id: &str, name: &str, case_id: i64) -> ToolCall {
+    ToolCall {
+        id: id.to_string(),
+        name: name.to_string(),
+        arguments: json!({ "legal_case_id": case_id }),
+    }
+}
+
+/// A 15 business-day procedural deadline triggered by a publication on 2026-12-01.
+fn procedural_deadline_request() -> DeadlineRequest {
+    DeadlineRequest {
+        kind: DeadlineKind::Procedural,
+        trigger_kind: TriggerKind::Publication,
+        trigger_date: civil::date(2026, 12, 1),
+        length: 15,
+        unit: LengthUnit::BusinessDays,
+        doubled_reason: None,
+        substantive_nature: None,
+        court: CourtRef::default(),
+        soft_offset_days: 2,
+        alternate_trigger: None,
+    }
+}
+
+async fn seeded_user(email: &str) -> laravel::Result<User> {
+    User::query().filter(User::email.eq(email)).first_or_fail().await
+}
+
+/// Grants `agentes.usar` to the profile the user has in the firm.
+async fn grant_agent_use(firm_id: i64, user: &User) -> laravel::Result<()> {
+    let use_perm = Permission::query()
+        .filter(Permission::key.eq("agentes.usar"))
+        .first()
+        .await?
+        .expect("agentes.usar");
+    let membership = FirmUser::query()
+        .filter(FirmUser::firm_id.eq(firm_id) & FirmUser::user_id.eq(user.id))
+        .first()
+        .await?
+        .expect("membership");
+    create!(ProfilePermission {
+        profile_id: membership.profile_id,
+        permission_id: use_perm.id,
     })
     .await?;
     Ok(())
