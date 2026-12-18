@@ -10,13 +10,13 @@ use laravel::time::civil;
 use laravel::validation::ValidatesRequest;
 use serde_json::json;
 
-use super::court_events::{field_error, find_visible_case, may_manage};
+use super::court_events::{ensure_active_assignee, explicit_court_ref, field_error, find_visible_case, may_manage};
 use super::expert_examinations::find_for_user;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::deadline::{NewDeadline, court_for, create_deadline_for_case};
 use crate::models::expert_examination::DerivedDeadlineRule;
-use crate::models::{DeadlinePolicy, ExpertExaminationPolicy, FirmUser, User, record_activity};
-use crate::support::deadlines::{CourtRef, DeadlineRequest, DoubledReason, TriggerKind};
+use crate::models::{DeadlinePolicy, ExpertExamination, ExpertExaminationPolicy, LegalCase, User, record_activity};
+use crate::support::deadlines::{DeadlineRequest, DoubledReason, TriggerKind};
 
 #[laravel::input]
 pub struct DerivedDeadlineForm {
@@ -57,31 +57,61 @@ pub async fn store(
     Params(examination_id): Params<i64>,
     Valid(form): Valid<DerivedDeadlineForm>,
 ) -> laravel::Result<Redirect> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
-    let examination = find_for_user(&user, ctx.firm.id, examination_id).await?;
-    user.authorize(ExpertExaminationPolicy::update, &examination).await?;
-    user.authorize(DeadlinePolicy::create, ctx.firm.id).await?;
-    let legal_case = find_visible_case(&user, ctx.firm.id, examination.legal_case_id).await?;
-
+    let (firm_id, examination, legal_case) = authorized_examination(&user, examination_id).await?;
     let rule =
         DerivedDeadlineRule::parse(&form.rule).ok_or_else(|| field_error("rule", "Selecione um prazo válido."))?;
-    let explicit_court = form.court_ref.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    if explicit_court.is_some_and(|code| CourtRef::parse(code).is_none()) {
-        return Err(field_error(
-            "court_ref",
-            "Informe o tribunal no formato J.TR do número CNJ (ex.: 8.26 para o TJSP).",
-        ));
-    }
-    if let Some(assignee_id) = form.assignee_id
-        && FirmUser::active_in_firm(assignee_id, ctx.firm.id).await?.is_none()
-    {
-        return Err(field_error(
-            "assignee_id",
-            "Selecione um responsável ativo do escritório.",
-        ));
-    }
+    let explicit_court = explicit_court_ref(form.court_ref.as_deref())?;
+    ensure_active_assignee(firm_id, form.assignee_id).await?;
 
-    let request = DeadlineRequest {
+    let request = deadline_request(&form, rule, &legal_case, explicit_court);
+    let new_deadline = NewDeadline {
+        title: cited_title(&form.title, rule),
+        assignee_id: form.assignee_id,
+        request,
+    };
+    let deadline = create_deadline_for_case(&legal_case, &user, new_deadline).await?;
+
+    let details = json!({
+        "legal_case_id": legal_case.id,
+        "deadline_id": deadline.id,
+        "rule": rule.code(),
+        "legal_basis": rule.legal_basis(),
+    });
+    let (firm_id, user_id) = (Some(firm_id), Some(user.id));
+    let activity = "expert_examination.deadline_created";
+    record_activity(
+        firm_id,
+        user_id,
+        activity,
+        Some("ExpertExamination"),
+        Some(examination.id),
+        details,
+    )
+    .await?;
+
+    Ok(Redirect::back().with("status", "Prazo da perícia cadastrado."))
+}
+
+/// The examination and its case, for a user who may update the examination and create deadlines.
+async fn authorized_examination(
+    user: &User,
+    examination_id: i64,
+) -> laravel::Result<(i64, ExpertExamination, LegalCase)> {
+    let ctx = FirmContext::resolve_for_user(user).await?;
+    let examination = find_for_user(user, ctx.firm.id, examination_id).await?;
+    user.authorize(ExpertExaminationPolicy::update, &examination).await?;
+    user.authorize(DeadlinePolicy::create, ctx.firm.id).await?;
+    let legal_case = find_visible_case(user, ctx.firm.id, examination.legal_case_id).await?;
+    Ok((ctx.firm.id, examination, legal_case))
+}
+
+fn deadline_request(
+    form: &DerivedDeadlineForm,
+    rule: DerivedDeadlineRule,
+    legal_case: &LegalCase,
+    explicit_court: Option<&str>,
+) -> DeadlineRequest {
+    DeadlineRequest {
         kind: rule.kind(),
         trigger_kind: form.trigger_kind,
         trigger_date: form.trigger_date,
@@ -89,38 +119,10 @@ pub async fn store(
         unit: rule.unit(),
         doubled_reason: form.doubled_reason,
         substantive_nature: None,
-        court: court_for(explicit_court, &legal_case),
+        court: court_for(explicit_court, legal_case),
         soft_offset_days: form.soft_offset_days,
         alternate_trigger: None,
-    };
-
-    let deadline = create_deadline_for_case(
-        &legal_case,
-        &user,
-        NewDeadline {
-            title: cited_title(&form.title, rule),
-            assignee_id: form.assignee_id,
-            request,
-        },
-    )
-    .await?;
-
-    record_activity(
-        Some(ctx.firm.id),
-        Some(user.id),
-        "expert_examination.deadline_created",
-        Some("ExpertExamination"),
-        Some(examination.id),
-        json!({
-            "legal_case_id": legal_case.id,
-            "deadline_id": deadline.id,
-            "rule": rule.code(),
-            "legal_basis": rule.legal_basis(),
-        }),
-    )
-    .await?;
-
-    Ok(Redirect::back().with("status", "Prazo da perícia cadastrado."))
+    }
 }
 
 /// The deadline title always carries the statute it comes from.

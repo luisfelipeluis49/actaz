@@ -9,14 +9,14 @@ use laravel::prelude::*;
 use laravel::validation::ValidatesRequest;
 use serde_json::json;
 
-use super::court_events::{field_error, find_visible_case, may_manage};
+use super::court_events::{ensure_active_assignee, explicit_court_ref, field_error, find_visible_case, may_manage};
 use super::hearings::find_for_user;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::court::time_zone_for;
 use crate::models::deadline::{NewDeadline, court_for, create_deadline_for_case};
 use crate::models::hearing::HearingDeadlineRule;
-use crate::models::{DeadlinePolicy, FirmUser, HearingPolicy, User, record_activity};
-use crate::support::deadlines::{CourtRef, DeadlineKind, DeadlineRequest, LengthUnit, TriggerKind};
+use crate::models::{DeadlinePolicy, Hearing, HearingPolicy, LegalCase, User, record_activity};
+use crate::support::deadlines::{DeadlineKind, DeadlineRequest, LengthUnit, TriggerKind};
 
 #[laravel::input]
 pub struct HearingDeadlineForm {
@@ -52,12 +52,74 @@ pub async fn store(
     Params(hearing_id): Params<i64>,
     Valid(form): Valid<HearingDeadlineForm>,
 ) -> laravel::Result<Redirect> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
-    let hearing = find_for_user(&user, ctx.firm.id, hearing_id).await?;
+    let (firm_id, hearing, legal_case) = authorized_hearing(&user, hearing_id).await?;
+    let rule = validated_rule(&form, &hearing)?;
+    let explicit_court = explicit_court_ref(form.court_ref.as_deref())?;
+    ensure_active_assignee(firm_id, form.assignee_id).await?;
+
+    let request = deadline_request(&form, rule, &hearing, &legal_case, explicit_court).await?;
+    let new_deadline = NewDeadline {
+        title: cited_title(&form.title, rule),
+        assignee_id: form.assignee_id,
+        request,
+    };
+    let deadline = create_deadline_for_case(&legal_case, &user, new_deadline).await?;
+
+    let details = json!({
+        "legal_case_id": legal_case.id,
+        "deadline_id": deadline.id,
+        "rule": rule.code(),
+        "legal_basis": rule.legal_basis(),
+    });
+    let (firm_id, user_id) = (Some(firm_id), Some(user.id));
+    record_activity(
+        firm_id,
+        user_id,
+        "hearing.deadline_created",
+        Some("Hearing"),
+        Some(hearing.id),
+        details,
+    )
+    .await?;
+
+    Ok(Redirect::back().with("status", "Prazo da audiência cadastrado."))
+}
+
+/// Counts back from the hearing's day where the court sits (CPC Art. 213 parágrafo único; #103, G1), not its UTC date.
+async fn deadline_request(
+    form: &HearingDeadlineForm,
+    rule: HearingDeadlineRule,
+    hearing: &Hearing,
+    legal_case: &LegalCase,
+    explicit_court: Option<&str>,
+) -> laravel::Result<DeadlineRequest> {
+    let court = court_for(explicit_court, legal_case);
+    let zone = time_zone_for(&court).await?;
+    Ok(DeadlineRequest {
+        kind: DeadlineKind::Procedural,
+        trigger_kind: TriggerKind::BackwardFromEvent,
+        trigger_date: hearing.starts_at.in_tz(&zone)?.date(),
+        length: rule.length(),
+        unit: LengthUnit::BusinessDays,
+        doubled_reason: None,
+        substantive_nature: None,
+        court,
+        soft_offset_days: form.soft_offset_days,
+        alternate_trigger: None,
+    })
+}
+
+/// The hearing and its case, for a user who may update the hearing and create deadlines.
+async fn authorized_hearing(user: &User, hearing_id: i64) -> laravel::Result<(i64, Hearing, LegalCase)> {
+    let ctx = FirmContext::resolve_for_user(user).await?;
+    let hearing = find_for_user(user, ctx.firm.id, hearing_id).await?;
     user.authorize(HearingPolicy::update, &hearing).await?;
     user.authorize(DeadlinePolicy::create, ctx.firm.id).await?;
-    let legal_case = find_visible_case(&user, ctx.firm.id, hearing.legal_case_id).await?;
+    let legal_case = find_visible_case(user, ctx.firm.id, hearing.legal_case_id).await?;
+    Ok((ctx.firm.id, hearing, legal_case))
+}
 
+fn validated_rule(form: &HearingDeadlineForm, hearing: &Hearing) -> laravel::Result<HearingDeadlineRule> {
     let rule =
         HearingDeadlineRule::parse(&form.rule).ok_or_else(|| field_error("rule", "Selecione um prazo válido."))?;
     if rule.hearing_type() != hearing.hearing_type {
@@ -72,67 +134,7 @@ pub async fn store(
             "A audiência foi cancelada: não há prazo a contar dela.",
         ));
     }
-    let explicit_court = form.court_ref.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    if explicit_court.is_some_and(|code| CourtRef::parse(code).is_none()) {
-        return Err(field_error(
-            "court_ref",
-            "Informe o tribunal no formato J.TR do número CNJ (ex.: 8.26 para o TJSP).",
-        ));
-    }
-    if let Some(assignee_id) = form.assignee_id
-        && FirmUser::active_in_firm(assignee_id, ctx.firm.id).await?.is_none()
-    {
-        return Err(field_error(
-            "assignee_id",
-            "Selecione um responsável ativo do escritório.",
-        ));
-    }
-
-    let court = court_for(explicit_court, &legal_case);
-    // The hearing's day where the court sits (CPC Art. 213 parágrafo único; #103, G1), not its UTC date.
-    let zone = time_zone_for(&court).await?;
-    let event_date = hearing.starts_at.in_tz(&zone)?.date();
-
-    let request = DeadlineRequest {
-        kind: DeadlineKind::Procedural,
-        trigger_kind: TriggerKind::BackwardFromEvent,
-        trigger_date: event_date,
-        length: rule.length(),
-        unit: LengthUnit::BusinessDays,
-        doubled_reason: None,
-        substantive_nature: None,
-        court,
-        soft_offset_days: form.soft_offset_days,
-        alternate_trigger: None,
-    };
-
-    let deadline = create_deadline_for_case(
-        &legal_case,
-        &user,
-        NewDeadline {
-            title: cited_title(&form.title, rule),
-            assignee_id: form.assignee_id,
-            request,
-        },
-    )
-    .await?;
-
-    record_activity(
-        Some(ctx.firm.id),
-        Some(user.id),
-        "hearing.deadline_created",
-        Some("Hearing"),
-        Some(hearing.id),
-        json!({
-            "legal_case_id": legal_case.id,
-            "deadline_id": deadline.id,
-            "rule": rule.code(),
-            "legal_basis": rule.legal_basis(),
-        }),
-    )
-    .await?;
-
-    Ok(Redirect::back().with("status", "Prazo da audiência cadastrado."))
+    Ok(rule)
 }
 
 /// The deadline title always carries the statute it comes from.

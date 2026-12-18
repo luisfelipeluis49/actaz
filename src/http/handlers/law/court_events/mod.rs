@@ -422,3 +422,28 @@ pub async fn may_manage(request: &Request) -> laravel::Result<bool> {
     };
     Ok(HearingPolicy::create(&user, membership.firm_id).await)
 }
+
+/// The court the user named explicitly (trimmed, `None` when blank), checked to be a valid J.TR reference.
+pub fn explicit_court_ref(raw: Option<&str>) -> laravel::Result<Option<&str>> {
+    let explicit_court = raw.map(str::trim).filter(|s| !s.is_empty());
+    if explicit_court.is_some_and(|code| crate::support::deadlines::CourtRef::parse(code).is_none()) {
+        return Err(field_error(
+            "court_ref",
+            "Informe o tribunal no formato J.TR do número CNJ (ex.: 8.26 para o TJSP).",
+        ));
+    }
+    Ok(explicit_court)
+}
+
+/// The assignee, when given, must be an active member of the firm.
+pub async fn ensure_active_assignee(firm_id: i64, assignee_id: Option<i64>) -> laravel::Result<()> {
+    if let Some(assignee_id) = assignee_id
+        && FirmUser::active_in_firm(assignee_id, firm_id).await?.is_none()
+    {
+        return Err(field_error(
+            "assignee_id",
+            "Selecione um responsável ativo do escritório.",
+        ));
+    }
+    Ok(())
+}
