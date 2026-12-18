@@ -16,93 +16,8 @@ pub(super) async fn build_run_audit(
     is_owner: bool,
     case_access_cache: &mut HashMap<i64, bool>,
 ) -> laravel::Result<RunAuditView> {
-    let messages = AgentMessageRecord::query()
-        .filter(
-            AgentMessageRecord::firm_id.eq(firm_id)
-                & AgentMessageRecord::run_id.eq(run.id)
-                & AgentMessageRecord::role.ne("user"),
-        )
-        .order_by(AgentMessageRecord::id.asc())
-        .get()
-        .await?;
-
-    let llm_calls = messages
-        .into_iter()
-        .map(|m| LlmCallAudit {
-            id: m.id,
-            role: m.role,
-            subtask_id: m.subtask_id,
-            tier: m.tier,
-            requested_tier: m.requested_tier,
-            routing_purpose: m.routing_purpose,
-            routing_reason_code: m.routing_reason_code,
-            routing_capped: m.routing_capped,
-            routing_degraded: m.routing_degraded,
-            routing_escalated: m.routing_escalated,
-            fallback_used: m.fallback_used,
-            provider: m.provider,
-            model: m.model,
-            finish_reason: m.finish_reason,
-            input_tokens: m.input_tokens,
-            output_tokens: m.output_tokens,
-            thought_tokens: m.thought_tokens,
-            total_tokens: m.total_tokens,
-            latency_ms: m.latency_ms,
-            request_id: m.request_id,
-            created_at: m.created_at.to_string(),
-        })
-        .collect();
-
-    let raw_tool_calls = AgentToolCall::query()
-        .filter(AgentToolCall::firm_id.eq(firm_id) & AgentToolCall::run_id.eq(run.id))
-        .order_by(AgentToolCall::id.asc())
-        .get()
-        .await?;
-
-    let case_links = AgentToolCallCase::query()
-        .filter(AgentToolCallCase::firm_id.eq(firm_id) & AgentToolCallCase::run_id.eq(run.id))
-        .order_by(AgentToolCallCase::legal_case_id.asc())
-        .get()
-        .await?;
-
-    let mut cases_by_tool_call: HashMap<i64, Vec<i64>> = HashMap::new();
-    for link in case_links {
-        cases_by_tool_call
-            .entry(link.tool_call_id)
-            .or_default()
-            .push(link.legal_case_id);
-    }
-
-    let mut has_legacy_tool_calls = false;
-    let mut valid_refs_set: HashSet<String> = HashSet::new();
-    let tool_calls: Vec<ToolCallAudit> = raw_tool_calls
-        .into_iter()
-        .map(|tc| {
-            let argument_ids = serde_json::from_str(&tc.argument_ids_json).unwrap_or_else(|_| json!({}));
-            let cited_refs: Vec<String> = match tc.cited_refs_json.as_deref() {
-                Some(raw) => serde_json::from_str(raw).unwrap_or_default(),
-                None => {
-                    has_legacy_tool_calls = true;
-                    Vec::new()
-                }
-            };
-            for r in &cited_refs {
-                valid_refs_set.insert(r.clone());
-            }
-            let touched_case_ids = cases_by_tool_call.remove(&tc.id).unwrap_or_default();
-            ToolCallAudit {
-                id: tc.id,
-                subtask_id: tc.subtask_id,
-                tool_name: tc.tool_name,
-                argument_ids,
-                cited_refs,
-                touched_case_ids,
-                outcome: tc.outcome,
-                created_at: tc.created_at.to_string(),
-            }
-        })
-        .collect();
-
+    let llm_calls = load_llm_calls(firm_id, run.id).await?;
+    let tools = load_tool_calls(firm_id, run.id).await?;
     let raw_proposals = AgentProposal::query()
         .filter(AgentProposal::firm_id.eq(firm_id) & AgentProposal::run_id.eq(run.id))
         .order_by(AgentProposal::id.asc())
@@ -120,124 +35,22 @@ pub(super) async fn build_run_audit(
     )
     .await?;
     let allow_prose = is_owner && !is_redacted;
-
-    let plan: Vec<PlanStepAudit> = run
-        .plan_json_encrypted
-        .as_deref()
-        .and_then(|raw| serde_json::from_str::<Vec<crate::services::agent_runtime::SubtaskPlan>>(raw).ok())
-        .unwrap_or_default()
-        .into_iter()
-        .map(|step| PlanStepAudit {
-            agent_type: step.agent_type.as_str().to_string(),
-            agent_label: step.agent_type.label_pt().to_string(),
-            objective: if allow_prose { Some(step.objective) } else { None },
-        })
-        .collect();
-
-    let plan_revisions: Vec<PlanRevisionAudit> = AgentPlanRevision::query()
-        .filter(AgentPlanRevision::firm_id.eq(firm_id) & AgentPlanRevision::run_id.eq(run.id))
-        .order_by(AgentPlanRevision::revision.asc())
-        .get()
-        .await?
-        .into_iter()
-        .map(|rev| PlanRevisionAudit {
-            id: rev.id,
-            revision: rev.revision,
-            action: rev.action,
-            user_id: rev.user_id,
-            created_at: rev.created_at.to_string(),
-        })
-        .collect();
-
-    let proposals: Vec<ProposalAudit> = raw_proposals
-        .into_iter()
-        .map(|prop| ProposalAudit {
-            id: prop.id,
-            subtask_id: prop.subtask_id,
-            agent_type: prop.agent_type,
-            kind: prop.kind,
-            status: prop.status,
-            legal_case_id: prop.legal_case_id,
-            decided_by_id: prop.decided_by_id,
-            decided_at: prop.decided_at.map(|t| t.to_string()),
-            executed_record_type: prop.executed_record_type,
-            executed_record_id: prop.executed_record_id,
-            created_at: prop.created_at.to_string(),
-        })
-        .collect();
-
-    let mut citations_data: StoredCitations = run
-        .citations_json_encrypted
-        .as_deref()
-        .and_then(|raw| serde_json::from_str(raw).ok())
-        .unwrap_or_default();
-
-    let mut fabricated_citations = if has_legacy_tool_calls {
-        let mut stored_fabricated = citations_data.fabricated_citations;
-        stored_fabricated.sort();
-        stored_fabricated.dedup();
-        stored_fabricated
-    } else {
-        let valid_refs: Vec<String> = valid_refs_set.into_iter().collect();
-        let mut fabricated_set: HashSet<String> = citations_data.fabricated_citations.into_iter().collect();
-        if let Some(answer) = run.answer_encrypted.as_deref() {
-            for f in find_fabricated_citations(answer, &valid_refs) {
-                fabricated_set.insert(f);
-            }
-        }
-        citations_data.citations.retain(|c| {
-            if valid_refs.iter().any(|r| r == &c.ref_key) {
-                true
-            } else {
-                fabricated_set.insert(c.ref_key.clone());
-                false
-            }
-        });
-        let mut fabricated: Vec<String> = fabricated_set.into_iter().collect();
-        fabricated.sort();
-        fabricated
-    };
-
-    let (citations, has_uncited_claims, fabricated_citations) = if is_redacted {
-        fabricated_citations.clear();
-        (Vec::new(), false, fabricated_citations)
-    } else if !is_owner {
-        let redacted_citations = citations_data
-            .citations
-            .into_iter()
-            .map(|mut c| {
-                c.label = c.ref_key.clone();
-                c
-            })
-            .collect();
-        (
-            redacted_citations,
-            citations_data.has_uncited_claims,
-            fabricated_citations,
-        )
-    } else {
-        (
-            citations_data.citations,
-            citations_data.has_uncited_claims,
-            fabricated_citations,
-        )
-    };
+    let plan_revisions = load_plan_revisions(firm_id, run.id).await?;
+    let proposals = raw_proposals.into_iter().map(proposal_audit).collect();
+    let (citations, has_uncited_claims, fabricated_citations) =
+        audited_citations(run, tools.has_legacy, tools.valid_refs, is_owner, is_redacted);
 
     Ok(RunAuditView {
         id: run.id,
         status: run.status.clone(),
         legal_case_id: run.legal_case_id,
-        prompt: if allow_prose {
-            Some(run.prompt_encrypted.as_str().to_string())
-        } else {
-            None
-        },
-        plan,
+        prompt: allow_prose.then(|| run.prompt_encrypted.as_str().to_string()),
+        plan: plan_steps(run, allow_prose),
         plan_auto_approved: run.plan_auto_approved,
         plan_revisions,
         proposals,
         llm_calls,
-        tool_calls,
+        tool_calls: tools.calls,
         answer: if allow_prose {
             run.answer_encrypted.as_deref().map(|s| s.to_string())
         } else {
@@ -246,7 +59,7 @@ pub(super) async fn build_run_audit(
         citations,
         has_uncited_claims,
         fabricated_citations,
-        citation_verification_unavailable: has_legacy_tool_calls,
+        citation_verification_unavailable: tools.has_legacy,
         error_code: run.error_code.clone(),
         token_budget: run.token_budget,
         tokens_used: run.tokens_used,
@@ -254,4 +67,206 @@ pub(super) async fn build_run_audit(
         finished_at: run.finished_at.map(|t| t.to_string()),
         created_at: run.created_at.to_string(),
     })
+}
+
+async fn load_llm_calls(firm_id: i64, run_id: i64) -> laravel::Result<Vec<LlmCallAudit>> {
+    let messages = AgentMessageRecord::query()
+        .filter(
+            AgentMessageRecord::firm_id.eq(firm_id)
+                & AgentMessageRecord::run_id.eq(run_id)
+                & AgentMessageRecord::role.ne("user"),
+        )
+        .order_by(AgentMessageRecord::id.asc())
+        .get()
+        .await?;
+    Ok(messages.into_iter().map(llm_call_audit).collect())
+}
+
+fn llm_call_audit(m: AgentMessageRecord) -> LlmCallAudit {
+    LlmCallAudit {
+        id: m.id,
+        role: m.role,
+        subtask_id: m.subtask_id,
+        tier: m.tier,
+        requested_tier: m.requested_tier,
+        routing_purpose: m.routing_purpose,
+        routing_reason_code: m.routing_reason_code,
+        routing_capped: m.routing_capped,
+        routing_degraded: m.routing_degraded,
+        routing_escalated: m.routing_escalated,
+        fallback_used: m.fallback_used,
+        provider: m.provider,
+        model: m.model,
+        finish_reason: m.finish_reason,
+        input_tokens: m.input_tokens,
+        output_tokens: m.output_tokens,
+        thought_tokens: m.thought_tokens,
+        total_tokens: m.total_tokens,
+        latency_ms: m.latency_ms,
+        request_id: m.request_id,
+        created_at: m.created_at.to_string(),
+    }
+}
+
+struct LoadedToolCalls {
+    calls: Vec<ToolCallAudit>,
+    has_legacy: bool,
+    valid_refs: HashSet<String>,
+}
+
+async fn load_tool_calls(firm_id: i64, run_id: i64) -> laravel::Result<LoadedToolCalls> {
+    let raw_tool_calls = AgentToolCall::query()
+        .filter(AgentToolCall::firm_id.eq(firm_id) & AgentToolCall::run_id.eq(run_id))
+        .order_by(AgentToolCall::id.asc())
+        .get()
+        .await?;
+    let case_links = AgentToolCallCase::query()
+        .filter(AgentToolCallCase::firm_id.eq(firm_id) & AgentToolCallCase::run_id.eq(run_id))
+        .order_by(AgentToolCallCase::legal_case_id.asc())
+        .get()
+        .await?;
+    let mut cases_by_tool_call: HashMap<i64, Vec<i64>> = HashMap::new();
+    for link in case_links {
+        cases_by_tool_call
+            .entry(link.tool_call_id)
+            .or_default()
+            .push(link.legal_case_id);
+    }
+
+    let mut loaded = LoadedToolCalls {
+        calls: Vec::new(),
+        has_legacy: false,
+        valid_refs: HashSet::new(),
+    };
+    for tc in raw_tool_calls {
+        let cited_refs: Vec<String> = match tc.cited_refs_json.as_deref() {
+            Some(raw) => serde_json::from_str(raw).unwrap_or_default(),
+            None => {
+                loaded.has_legacy = true;
+                Vec::new()
+            }
+        };
+        loaded.valid_refs.extend(cited_refs.iter().cloned());
+        let touched_case_ids = cases_by_tool_call.remove(&tc.id).unwrap_or_default();
+        loaded.calls.push(ToolCallAudit {
+            id: tc.id,
+            subtask_id: tc.subtask_id,
+            tool_name: tc.tool_name,
+            argument_ids: serde_json::from_str(&tc.argument_ids_json).unwrap_or_else(|_| json!({})),
+            cited_refs,
+            touched_case_ids,
+            outcome: tc.outcome,
+            created_at: tc.created_at.to_string(),
+        });
+    }
+    Ok(loaded)
+}
+
+fn plan_steps(run: &AgentRun, allow_prose: bool) -> Vec<PlanStepAudit> {
+    run.plan_json_encrypted
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<Vec<crate::services::agent_runtime::SubtaskPlan>>(raw).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|step| PlanStepAudit {
+            agent_type: step.agent_type.as_str().to_string(),
+            agent_label: step.agent_type.label_pt().to_string(),
+            objective: allow_prose.then_some(step.objective),
+        })
+        .collect()
+}
+
+async fn load_plan_revisions(firm_id: i64, run_id: i64) -> laravel::Result<Vec<PlanRevisionAudit>> {
+    let revisions = AgentPlanRevision::query()
+        .filter(AgentPlanRevision::firm_id.eq(firm_id) & AgentPlanRevision::run_id.eq(run_id))
+        .order_by(AgentPlanRevision::revision.asc())
+        .get()
+        .await?;
+    Ok(revisions
+        .into_iter()
+        .map(|rev| PlanRevisionAudit {
+            id: rev.id,
+            revision: rev.revision,
+            action: rev.action,
+            user_id: rev.user_id,
+            created_at: rev.created_at.to_string(),
+        })
+        .collect())
+}
+
+fn proposal_audit(prop: AgentProposal) -> ProposalAudit {
+    ProposalAudit {
+        id: prop.id,
+        subtask_id: prop.subtask_id,
+        agent_type: prop.agent_type,
+        kind: prop.kind,
+        status: prop.status,
+        legal_case_id: prop.legal_case_id,
+        decided_by_id: prop.decided_by_id,
+        decided_at: prop.decided_at.map(|t| t.to_string()),
+        executed_record_type: prop.executed_record_type,
+        executed_record_id: prop.executed_record_id,
+        created_at: prop.created_at.to_string(),
+    }
+}
+
+/// Returns the citations shown to the viewer, the uncited-claims flag and the fabricated refs.
+fn audited_citations(
+    run: &AgentRun,
+    has_legacy_tool_calls: bool,
+    valid_refs_set: HashSet<String>,
+    is_owner: bool,
+    is_redacted: bool,
+) -> (Vec<ToolCitation>, bool, Vec<String>) {
+    let mut citations_data: StoredCitations = run
+        .citations_json_encrypted
+        .as_deref()
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .unwrap_or_default();
+    let fabricated = if has_legacy_tool_calls {
+        let mut stored = std::mem::take(&mut citations_data.fabricated_citations);
+        stored.sort();
+        stored.dedup();
+        stored
+    } else {
+        verify_citations(run, &mut citations_data, valid_refs_set)
+    };
+
+    if is_redacted {
+        return (Vec::new(), false, Vec::new());
+    }
+    let citations = if is_owner {
+        citations_data.citations
+    } else {
+        citations_data
+            .citations
+            .into_iter()
+            .map(|mut c| {
+                c.label = c.ref_key.clone();
+                c
+            })
+            .collect()
+    };
+    (citations, citations_data.has_uncited_claims, fabricated)
+}
+
+/// Drops citations that no tool call produced and returns every fabricated ref, sorted.
+fn verify_citations(run: &AgentRun, citations_data: &mut StoredCitations, valid_refs: HashSet<String>) -> Vec<String> {
+    let mut fabricated_set: HashSet<String> = std::mem::take(&mut citations_data.fabricated_citations)
+        .into_iter()
+        .collect();
+    if let Some(answer) = run.answer_encrypted.as_deref() {
+        let refs: Vec<String> = valid_refs.iter().cloned().collect();
+        fabricated_set.extend(find_fabricated_citations(answer, &refs));
+    }
+    citations_data.citations.retain(|c| {
+        let keep = valid_refs.contains(&c.ref_key);
+        if !keep {
+            fabricated_set.insert(c.ref_key.clone());
+        }
+        keep
+    });
+    let mut fabricated: Vec<String> = fabricated_set.into_iter().collect();
+    fabricated.sort();
+    fabricated
 }
