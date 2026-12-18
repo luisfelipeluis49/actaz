@@ -13,43 +13,12 @@ pub struct EncryptedEntryDescription {
 pub fn parse_duration(value: &str) -> Option<i32> {
     let value = value.trim();
     let minutes = if let Some((hours, minutes)) = value.split_once(':') {
-        if minutes.len() != 2
-            || !hours.bytes().all(|byte| byte.is_ascii_digit())
-            || !minutes.bytes().all(|byte| byte.is_ascii_digit())
-        {
-            return None;
-        }
-        let minute_component = minutes.parse::<i32>().ok()?;
-        if minute_component >= 60 {
-            return None;
-        }
-        hours
-            .parse::<i32>()
-            .ok()?
-            .checked_mul(60)?
-            .checked_add(minute_component)?
+        hours_and_minutes(hours, minutes)?
     } else if let Some((hours, minutes)) = value.split_once('h') {
         if minutes.is_empty() {
-            if hours.is_empty() || !hours.bytes().all(|byte| byte.is_ascii_digit()) {
-                return None;
-            }
-            hours.parse::<i32>().ok()?.checked_mul(60)?
+            whole_hours(hours)?
         } else {
-            if minutes.len() != 2
-                || !hours.bytes().all(|byte| byte.is_ascii_digit())
-                || !minutes.bytes().all(|byte| byte.is_ascii_digit())
-            {
-                return None;
-            }
-            let minute_component = minutes.parse::<i32>().ok()?;
-            if minute_component >= 60 {
-                return None;
-            }
-            hours
-                .parse::<i32>()
-                .ok()?
-                .checked_mul(60)?
-                .checked_add(minute_component)?
+            hours_and_minutes(hours, minutes)?
         }
     } else {
         if !value.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -58,6 +27,33 @@ pub fn parse_duration(value: &str) -> Option<i32> {
         value.parse::<i32>().ok()?
     };
     (1..=1440).contains(&minutes).then_some(minutes)
+}
+
+/// `H:MM` or `HhMM`: digits for the hours and exactly two digits (below 60) for the minutes.
+fn hours_and_minutes(hours: &str, minutes: &str) -> Option<i32> {
+    if minutes.len() != 2
+        || !hours.bytes().all(|byte| byte.is_ascii_digit())
+        || !minutes.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    let minute_component = minutes.parse::<i32>().ok()?;
+    if minute_component >= 60 {
+        return None;
+    }
+    hours
+        .parse::<i32>()
+        .ok()?
+        .checked_mul(60)?
+        .checked_add(minute_component)
+}
+
+/// `Nh`: whole hours.
+fn whole_hours(hours: &str) -> Option<i32> {
+    if hours.is_empty() || !hours.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    hours.parse::<i32>().ok()?.checked_mul(60)
 }
 
 /// Round positive cent-minute products to the nearest cent, ties upward (integer half-up).
@@ -108,21 +104,27 @@ pub async fn rotate_descriptions() -> laravel::Result<u64> {
             }
             for row in rows {
                 after_id = row.id;
-                if row.description.uses_previous_key() {
-                    let plaintext = row.description.as_str().to_string();
-                    let ciphertext = encrypt_description(&plaintext)?;
-                    tx.query("UPDATE time_entries SET description = $1 WHERE firm_id = $2 AND id = $3")
-                        .bind(ciphertext)
-                        .bind(row.firm_id)
-                        .bind(row.id)
-                        .update()
-                        .await?;
-                    rotated += 1;
-                }
+                rotated += rotate_row(tx, row).await?;
             }
         }
     })
     .await
+}
+
+/// Re-encrypts the description under the current key; returns 1 when it was on the previous key.
+async fn rotate_row(tx: &mut db::Transaction<'_>, row: EncryptedEntryDescription) -> laravel::Result<u64> {
+    if !row.description.uses_previous_key() {
+        return Ok(0);
+    }
+    let plaintext = row.description.as_str().to_string();
+    let ciphertext = encrypt_description(&plaintext)?;
+    tx.query("UPDATE time_entries SET description = $1 WHERE firm_id = $2 AND id = $3")
+        .bind(ciphertext)
+        .bind(row.firm_id)
+        .bind(row.id)
+        .update()
+        .await?;
+    Ok(1)
 }
 
 /// Total-hour formatting preserves whole and fractional hours without floating point.
