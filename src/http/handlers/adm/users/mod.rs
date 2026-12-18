@@ -1,0 +1,192 @@
+use laravel::auth::Authenticated;
+use laravel::db::{self, query};
+use laravel::inertia::{self, props};
+use laravel::prelude::*;
+use laravel::validation::InvalidInput;
+use serde::Serialize;
+
+use crate::http::middleware::resolve_firm::FirmContext;
+use crate::models::{FirmUser, FirmUserPolicy, MemberOabRegistration, Profile, User};
+use crate::services::sod::{self, ProfileSodConflict};
+use crate::support::oab::OAB_SECTIONS;
+
+mod access_review;
+mod lifecycle;
+mod members;
+
+pub use access_review::{ConfirmAccessReviewInput, access_review, confirm_access_review, export_access_review_csv};
+pub use lifecycle::{
+    InviteMemberInput, RelaxSodInput, RevisionInput, SuspendMemberInput, cancel_invite, invite, reactivate, relax_sod,
+    resend_invite, restore_sod, suspend,
+};
+pub use members::{
+    DistributionInput, UpdateMemberProfileInput, destroy, update, update_distribution, update_practice_areas,
+};
+
+#[derive(db::FromRow)]
+struct MemberPracticeArea {
+    firm_user_id: i64,
+    practice_area: String,
+}
+
+#[derive(Serialize)]
+struct FirmMemberRow {
+    id: i64,
+    user_id: i64,
+    name: String,
+    email: String,
+    profile_id: i64,
+    profile_label: String,
+    supervision_kind: Option<String>,
+    supervisor_membership_id: Option<i64>,
+    active: bool,
+    status: String,
+    /// Removed from the firm (#105): a soft delete; the name and e-mail may already be a pseudonym.
+    removed: bool,
+    last_accessed_at: Option<String>,
+    invited_at: Option<String>,
+    invite_expires_at: Option<String>,
+    suspended_at: Option<String>,
+    suspension_reason: Option<String>,
+    revision: i64,
+    oab_registrations: Vec<OabRegistrationRow>,
+    practice_areas: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct ProfileWithConflicts {
+    id: i64,
+    name: String,
+    label_pt: String,
+    description: String,
+    sod_conflicts: Vec<ProfileSodConflict>,
+}
+
+#[derive(Serialize)]
+struct OabRegistrationRow {
+    id: i64,
+    number: String,
+    state: String,
+    kind: String,
+    active: bool,
+}
+
+pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Response> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FirmUserPolicy::manage, ctx.firm.id).await?;
+
+    let firm_id = ctx.firm.id;
+    let can_manage_distribution = FirmUserPolicy::manage_distribution(&user, firm_id).await;
+    let member_areas = if can_manage_distribution {
+        query!("SELECT firm_user_id, practice_area FROM firm_user_practice_areas WHERE firm_id = {firm_id}")
+            .select_as::<MemberPracticeArea>()
+            .await?
+    } else {
+        Vec::new()
+    };
+    let memberships = FirmUser::query()
+        .filter(FirmUser::firm_id.eq(ctx.firm.id))
+        .order_by(FirmUser::id.asc())
+        .get()
+        .await?;
+
+    let raw_profiles = Profile::query().order_by(Profile::id.asc()).get().await?;
+    let mut profiles = Vec::with_capacity(raw_profiles.len());
+    for profile in &raw_profiles {
+        let sod_conflicts = sod::profile_conflicts_for_profile(profile.id).await?;
+        profiles.push(ProfileWithConflicts {
+            id: profile.id,
+            name: profile.name.clone(),
+            label_pt: profile.label_pt.clone(),
+            description: profile.description.clone(),
+            sod_conflicts,
+        });
+    }
+
+    let registrations = MemberOabRegistration::query()
+        .filter(MemberOabRegistration::firm_id.eq(ctx.firm.id))
+        .order_by(MemberOabRegistration::id.asc())
+        .get()
+        .await?;
+    let mut members = Vec::with_capacity(memberships.len());
+
+    for m in memberships {
+        let member_user = User::find_or_fail(m.user_id).await?;
+        let profile_label = raw_profiles
+            .iter()
+            .find(|p| p.id == m.profile_id)
+            .map(|p| p.label_pt.clone())
+            .unwrap_or_else(|| "—".to_string());
+
+        members.push(FirmMemberRow {
+            id: m.id,
+            user_id: member_user.id,
+            name: member_user.name,
+            email: member_user.email,
+            profile_id: m.profile_id,
+            profile_label,
+            supervision_kind: m.supervision_kind,
+            supervisor_membership_id: m.supervisor_membership_id,
+            active: m.active,
+            status: m.status,
+            removed: m.removed_at.is_some(),
+            last_accessed_at: m.last_accessed_at.map(|ts| ts.to_string()),
+            invited_at: m.invited_at.map(|ts| ts.to_string()),
+            invite_expires_at: m.invite_expires_at.map(|ts| ts.to_string()),
+            suspended_at: m.suspended_at.map(|ts| ts.to_string()),
+            suspension_reason: m.suspension_reason,
+            revision: m.revision,
+            practice_areas: member_areas
+                .iter()
+                .filter(|area| area.firm_user_id == m.id)
+                .map(|area| area.practice_area.clone())
+                .collect(),
+            oab_registrations: registrations
+                .iter()
+                .filter(|r| r.user_id == m.user_id)
+                .map(|r| OabRegistrationRow {
+                    id: r.id,
+                    number: r.number.clone(),
+                    state: r.state.clone(),
+                    kind: r.kind.clone(),
+                    active: r.active,
+                })
+                .collect(),
+        });
+    }
+
+    let sod_rules = sod::all_rule_specs();
+    let sod_overrides = sod::active_overrides(firm_id).await?;
+
+    Ok(inertia::render(
+        "Erp/Adm/Users",
+        props! {
+            current_user_id => user.id,
+            firm => ctx.firm,
+            members => members,
+            profiles => profiles,
+            oab_sections => OAB_SECTIONS,
+            can_manage_distribution => can_manage_distribution,
+            sod_rules => sod_rules,
+            sod_overrides => sod_overrides,
+        },
+    )
+    .without_ssr()
+    .encrypt_history(true)
+    .into_response()
+    .with_header("cache-control", "private, no-store"))
+}
+
+fn member_error(message: &str) -> laravel::Error {
+    let mut errors = InvalidInput::new();
+    errors.add("member".to_string(), message.to_string());
+    errors.into()
+}
+
+async fn ensure_firm_member(firm_id: i64, member_id: i64) -> laravel::Result<FirmUser> {
+    FirmUser::query()
+        .filter(FirmUser::id.eq(member_id) & FirmUser::firm_id.eq(firm_id))
+        .first()
+        .await?
+        .ok_or_else(|| laravel::abort(404))
+}
