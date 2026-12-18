@@ -21,15 +21,8 @@ pub(super) struct CaseAttributes {
 }
 
 impl CaseAttributes {
-    /// `current_responsible` is the case's stored responsible member: keeping it is allowed even if
-    /// that member was deactivated since, so unrelated edits don't fail or clear it...
-    pub(super) async fn resolve(
-        input: CaseInput,
-        firm_id: i64,
-        current_responsible: Option<i64>,
-    ) -> laravel::Result<Self> {
+    async fn validate_links(input: &CaseInput, firm_id: i64, current_responsible: Option<i64>) -> laravel::Result<()> {
         let mut errors = InvalidInput::new();
-
         if let Some(contact_id) = input.contact_id {
             let in_firm = Contact::query()
                 .filter(Contact::id.eq(contact_id) & Contact::firm_id.eq(firm_id))
@@ -45,10 +38,21 @@ impl CaseAttributes {
         {
             errors.add("responsible_user_id", "Escolha um responsável ativo neste escritório.");
         }
-        if !errors.is_empty() {
-            return Err(errors.into());
-        }
+        if errors.is_empty() { Ok(()) } else { Err(errors.into()) }
+    }
 
+    /// `current_responsible` is the case's stored responsible member: keeping it is allowed even if
+    /// that member was deactivated since, so unrelated edits don't fail or clear it...
+    pub(super) async fn resolve(
+        input: CaseInput,
+        firm_id: i64,
+        current_responsible: Option<i64>,
+    ) -> laravel::Result<Self> {
+        Self::validate_links(&input, firm_id, current_responsible).await?;
+        Ok(Self::from_input(input))
+    }
+
+    fn from_input(input: CaseInput) -> Self {
         let judicial = input.case_type == CASE_TYPE_JUDICIAL;
         let judicial_only = |value: Option<String>| if judicial { value } else { None };
         let case_number = input
@@ -59,7 +63,7 @@ impl CaseAttributes {
         // The closing date is only what the user entered: closing or archiving never fills it in.
         let closed_on = input.closed_on;
 
-        Ok(Self {
+        Self {
             text: CaseText {
                 title: input.title,
                 case_number: judicial_only(case_number),
@@ -85,6 +89,6 @@ impl CaseAttributes {
             closed_on,
             contact_id: input.contact_id,
             responsible_user_id: input.responsible_user_id,
-        })
+        }
     }
 }

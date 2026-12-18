@@ -149,7 +149,11 @@ async fn authorize_links(
 }
 
 fn trimmed_field<'a>(fields: &'a Fields, key: &str) -> Option<&'a str> {
-    fields.get(key).map(String::as_str).map(str::trim).filter(|s| !s.is_empty())
+    fields
+        .get(key)
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
 }
 
 /// Returns the initial lifecycle state and whether the document requires review.

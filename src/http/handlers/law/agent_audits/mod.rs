@@ -266,12 +266,10 @@ async fn prepare_export(user: &User, session_id: i64, run_id: i64, format: &str)
 }
 
 fn export_download(filename: String, content_type: &str, body: Vec<u8>) -> Download {
-    Download::new(filename, body)
-        .content_type(content_type)
-        .with_headers([
-            ("cache-control", "private, no-store"),
-            ("x-content-type-options", "nosniff"),
-        ])
+    Download::new(filename, body).content_type(content_type).with_headers([
+        ("cache-control", "private, no-store"),
+        ("x-content-type-options", "nosniff"),
+    ])
 }
 
 pub async fn export_json(

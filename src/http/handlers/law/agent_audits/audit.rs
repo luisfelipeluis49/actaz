@@ -18,8 +18,7 @@ pub(super) async fn build_run_audit(
 ) -> laravel::Result<RunAuditView> {
     let llm_calls = load_llm_calls(firm_id, run.id).await?;
     let tools = load_tool_calls(firm_id, run.id).await?;
-    let (proposals, is_redacted) =
-        load_proposals(firm_id, user, session_case_id, run, case_access_cache).await?;
+    let (proposals, is_redacted) = load_proposals(firm_id, user, session_case_id, run, case_access_cache).await?;
     let allow_prose = is_owner && !is_redacted;
     let plan_revisions = load_plan_revisions(firm_id, run.id).await?;
     let (citations, has_uncited_claims, fabricated_citations) =
@@ -35,7 +34,11 @@ pub(super) async fn build_run_audit(
         proposals,
         llm_calls,
         tool_calls: tools.calls,
-        answer: run.answer_encrypted.as_deref().filter(|_| allow_prose).map(|s| s.to_string()),
+        answer: run
+            .answer_encrypted
+            .as_deref()
+            .filter(|_| allow_prose)
+            .map(|s| s.to_string()),
         citations,
         has_uncited_claims,
         fabricated_citations,

@@ -276,7 +276,11 @@ async fn cancel_run(
             "Este plano já foi alterado em outra aba. Recarregue a página.",
         ];
         ensure_decidable(&run, expected_revision, messages)?;
-        let plan_json = run.plan_json_encrypted.as_deref().map_or("[]", |s| s.as_str()).to_string();
+        let plan_json = run
+            .plan_json_encrypted
+            .as_deref()
+            .map_or("[]", |s| s.as_str())
+            .to_string();
         let (next_revision, now) = (run.plan_revision + 1, laravel::now().timestamp());
         record_revision(RevisionEntry {
             firm_id,

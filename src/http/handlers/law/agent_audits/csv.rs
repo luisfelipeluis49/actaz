@@ -126,9 +126,15 @@ fn proposal_row(run_id: i64, prop: &ProposalAudit) -> String {
         (RUN_ID, &run_id.to_string()),
         (SUBTASK_ID, &prop.subtask_id.to_string()),
         (ROLE, &prop.kind),
-        (TOUCHED_CASES, &prop.legal_case_id.map(|v| v.to_string()).unwrap_or_default()),
+        (
+            TOUCHED_CASES,
+            &prop.legal_case_id.map(|v| v.to_string()).unwrap_or_default(),
+        ),
         (OUTCOME, &prop.status),
-        (DECIDED_BY, &prop.decided_by_id.map(|v| v.to_string()).unwrap_or_default()),
+        (
+            DECIDED_BY,
+            &prop.decided_by_id.map(|v| v.to_string()).unwrap_or_default(),
+        ),
         (EXECUTED_RECORD, &executed_record),
         (CREATED_AT, &prop.created_at),
     ])
@@ -148,7 +154,10 @@ fn summary_row(view: &RunAuditView) -> String {
         (ROLE, "synthesis"),
         (TOKENS, &view.tokens_used.to_string()),
         (CITED_REFS, &citation_refs),
-        (TOUCHED_CASES, &view.legal_case_id.map(|v| v.to_string()).unwrap_or_default()),
+        (
+            TOUCHED_CASES,
+            &view.legal_case_id.map(|v| v.to_string()).unwrap_or_default(),
+        ),
         (OUTCOME, &view.status),
         (FABRICATED, &view.fabricated_citations.join(";")),
         (AUTO_APPROVED, bool_cell(view.plan_auto_approved)),

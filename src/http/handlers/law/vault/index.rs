@@ -68,9 +68,15 @@ impl DigitizationRow {
         Self {
             document_origin: document.document_origin.clone(),
             digitized_at: document.digitized_at,
-            digitized_by_name: document.digitized_by_name_encrypted.as_ref().map(|v| v.as_str().to_string()),
+            digitized_by_name: document
+                .digitized_by_name_encrypted
+                .as_ref()
+                .map(|v| v.as_str().to_string()),
             digitization_document_type: document.digitization_document_type.clone(),
-            digitization_process: document.digitization_process_encrypted.as_ref().map(|v| v.as_str().to_string()),
+            digitization_process: document
+                .digitization_process_encrypted
+                .as_ref()
+                .map(|v| v.as_str().to_string()),
         }
     }
 }
@@ -91,7 +97,10 @@ impl CustodyRow {
             last_integrity_status: document.last_integrity_status.clone(),
             retention_ends_on: document.retention_ends_on,
             legal_hold: document.legal_hold,
-            legal_hold_reason: document.legal_hold_reason_encrypted.as_ref().map(|v| v.as_str().to_string()),
+            legal_hold_reason: document
+                .legal_hold_reason_encrypted
+                .as_ref()
+                .map(|v| v.as_str().to_string()),
         }
     }
 }

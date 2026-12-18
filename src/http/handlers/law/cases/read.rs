@@ -212,7 +212,10 @@ async fn activity_rows(firm_id: i64, case_id: i64) -> laravel::Result<Vec<Activi
 async fn insert_permissions(props: &mut Props, user: &User, firm: &crate::models::Firm, legal_case: &LegalCase) {
     let firm_id = firm.id;
     props.insert("can_manage", LegalCasePolicy::update(user, legal_case).await);
-    props.insert("can_log_expenses", crate::models::CaseExpensePolicy::log(user, firm_id).await);
+    props.insert(
+        "can_log_expenses",
+        crate::models::CaseExpensePolicy::log(user, firm_id).await,
+    );
     props.insert("can_view_fees", crate::models::FinancePolicy::view(user, firm_id).await);
     props.insert(
         "can_validate_documents",
